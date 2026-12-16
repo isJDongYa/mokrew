@@ -100,3 +100,65 @@ export async function checkDocxRecipientRules(context) {
   await toggleMax(false);
   passed('DOCX-P225');
 }
+
+export const mergeDetachFixtures = [recipientRuleFixtures[0]];
+export async function checkDocxMergeDetach(context) {
+  const {setup} = await import('./check-docx-region-transfer-desktop.mjs');
+  const {resize, mouseClick, evaluate, until, shot, passed} = context;
+  const d = await setup(context,mergeDetachFixtures[0],'merge-detach');
+  await resize(1840,1050);
+  const ribbon = '.document-ribbon:not([hidden]) ';
+  const button = name => 'button[aria-label='+JSON.stringify(name)+']';
+  const paper = '.document-body .office-page';
+  const visible = text => until(() => evaluate('document.querySelector('+JSON.stringify(paper)+')?.innerText.includes('+JSON.stringify(text)+')'),text);
+  const disconnect = button('断开收件人数据源');
+  const disconnected = async () => {
+    await visible('Recipient: Template name');
+    assert.equal((await d.word()).mailMergeSource,undefined);
+    assert.equal(await evaluate('Boolean(document.querySelector("[data-word-merge-position]"))'),false);
+    for(const name of ['收件人表','预览合并结果','生成一个文档','生成独立文档','断开收件人数据源'])
+      await d.observe(ribbon + button(name) + ':disabled');
+    await d.observe(ribbon + button('选择收件人数据源') + ':enabled');
+  };
+  await mouseClick('[data-office-tab="reference"]');
+  await clickWordRibbon(context,button('打开邮件合并'));
+  await clickWordRibbon(context,button('预览合并结果'));
+  await visible('Recipient: Asha Lane');
+  await clickWordRibbon(context,button('下一收件人'));
+  await visible('Recipient: Cleo Ford');
+  await d.count(0);
+  await d.step('preview',{selected:3});
+  // An independent AST edit while the mailings tab is previewing a row.
+  const id = await context.activeDocument();
+  await context.host.runtime.dispatch('document.command', { id, revision:(await d.status()).revision,
+    command:{kind:'word.setMailMergeRecipientIncluded',ordinal:2,include:false} });
+  await d.count(1);
+  await visible('Recipient: Template name');
+  await until(() => evaluate('!document.querySelector("[data-word-merge-position]")'),'old preview closes on concurrent change');
+  assert.deepEqual((await d.word()).mailMergeSource.excludedRecords,[1,2]);
+  await d.step('stale selection cleared');
+  await d.back('撤销',0);
+  assert.deepEqual((await d.word()).mailMergeSource,d.original.mailMergeSource);
+  await clickWordRibbon(context,button('预览合并结果'));
+  await visible('Recipient: Asha Lane');
+  await clickWordRibbon(context,button('下一收件人'));
+  await visible('Recipient: Cleo Ford');
+  await shot('merge-detach-before');
+  await clickWordRibbon(context,disconnect);
+  await d.count(1);
+  await disconnected();
+  await d.step('detached');
+  await shot('merge-detach-after');
+  await d.back('撤销',0);
+  await d.observe(ribbon + disconnect + ':enabled');
+  assert.deepEqual((await d.word()).mailMergeSource,d.original.mailMergeSource);
+  await visible('Recipient: Template name');
+  await d.back('重做',1);
+  await disconnected();
+  const saved=await d.save(/^(?:word\/(?:settings\.xml|_rels\/settings\.xml\.rels|mailMerge\/.*|recipientData\.xml)|\[Content_Types\]\.xml)$/u);
+  assert.deepEqual(saved['word/document.xml'],d.before['word/document.xml']);
+  assert.doesNotMatch(Object.values(saved).map(bytes=>Buffer.from(bytes).toString()).join(''),/mailMergeSource|recipientData|Asha Lane|Cleo Ford|dispatch-list\.csv/iu);
+  assert.equal((await d.word()).mailMergeSource,undefined);
+  await visible('Recipient: Template name');
+  passed('FD-15');
+}

@@ -78,10 +78,16 @@ export function wordRulers(ruler: HTMLElement, center: HTMLElement, viewport: HT
   const direction = (target: Pick<WordIndent, 'direction'>) => target.direction === 'ltr' ? 1 : -1;
   function markers(track: HTMLElement, size: number): void {
     const fragment = document.createDocumentFragment();
-    for (let index = 0; index * 12 * scale <= size; index++) {
-      const tick = element('span', 'word-ruler-tick', index % 8 ? undefined : String(index / 8));
-      tick.style.setProperty('--word-tick-position', index * 12 * scale + 'px');
-      tick.dataset.wordTick = index % 8 === 0 ? 'inch' : index % 4 === 0 ? 'half' : 'minor';
+    const cm = 96 * scale / 2.54;
+    // Keep the unit stable as the user zooms. Thin the minor ticks and
+    // labels independently when a whole centimetre is only a few pixels.
+    const subdivisions=cm>=32?4:cm>=16?2:1;
+    const labelsEvery=cm>=20?1:cm>=10?2:5;
+    for (let index = 0; index * cm / subdivisions <= size; index++) {
+      const position=index/subdivisions;
+      const tick = element('span', 'word-ruler-tick', position % labelsEvery ? undefined : String(position));
+      tick.style.setProperty('--word-tick-position', position * cm + 'px');
+      tick.dataset.wordTick = Number.isInteger(position) ? 'cm' : Number.isInteger(position*2) ? 'half' : 'minor';
       fragment.append(tick);
     }
     track.replaceChildren(fragment);

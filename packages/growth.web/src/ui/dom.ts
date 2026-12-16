@@ -88,10 +88,13 @@ export interface MenuAction {
   disabled?: boolean;
   disabledReason?: string;
   checked?: boolean;
+  checkbox?: boolean;
   separated?: boolean;
   preview?: (active: boolean) => void;
   run: () => void;
   children?: MenuAction[];
+  hoverOpen?: boolean;
+  splitLabel?: string;
 }
 interface Layer { element: HTMLElement; passive: boolean; restore?: HTMLElement; cleanup: () => void }
 type PopupOptions = {
@@ -192,6 +195,9 @@ export class Popups {
     const wordLayers = document.fullscreenElement?.querySelector<HTMLElement>(':scope > [data-word-full-overlays]');
     (wordLayers ?? this.host).append(layer);
     const restore = !passive && document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    const wordParent = side === 'right' && anchor instanceof HTMLElement && anchor.closest('[data-word-menu]')
+      && anchor.matches('[aria-haspopup="menu"]') ? anchor : undefined;
+    wordParent?.setAttribute('aria-expanded', 'true');
     const wordTrigger = !passive && anchor instanceof HTMLElement && anchor.hasAttribute('data-word-split-arrow')
       ? anchor : restore?.hasAttribute('data-word-split-arrow') ? restore : undefined;
     if (wordTrigger) {
@@ -220,6 +226,10 @@ export class Popups {
       }
       const area = menuRect(rect, { width: Math.max(passive || preserveFocus ? 0 : 140, body.scrollWidth + 2), height: body.scrollHeight + 2 },
         viewport, { point: typeof anchor !== 'function' && !(anchor instanceof HTMLElement), gap: 4, padding: 6, side });
+      if (wordParent) {
+        wordParent.dataset.wordSubmenu = area.x < rect.x ? 'left' : 'right';
+        body.style.minInlineSize = Math.min(area.width, 164) + 'px';
+      }
       body.style.left = area.x + 'px';
       body.style.top = area.y + 'px';
       body.style.maxWidth = area.width + 'px';
@@ -249,6 +259,10 @@ export class Popups {
         window.visualViewport?.removeEventListener('scroll', update);
         if (preserveFocus) document.removeEventListener('pointerdown', outside, true);
         wordTrigger?.setAttribute('aria-expanded', 'false');
+        if (wordParent) {
+          wordParent.setAttribute('aria-expanded', 'false');
+          delete wordParent.dataset.wordSubmenu;
+        }
         onClose?.();
       },
     };
@@ -262,9 +276,20 @@ export class Popups {
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
     caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement; preserveFocus?: boolean; onClose?: () => void;
+    word?: boolean;
   } = {}): void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
+    if (options.word || (anchor instanceof HTMLElement && anchor.closest('[data-word-menu], [data-word-ribbon], .document-pane[data-office-format="docx"]'))) {
+      panel.dataset.wordMenu = '';
+    }
     let previewing: MenuAction['preview'];
+    let hoverTimer:number|undefined;
+    let hovered:HTMLButtonElement|undefined;
+    const canHover=actions.some(item=>item.hoverOpen);
+    const closeHovered=()=>{
+      window.clearTimeout(hoverTimer);
+      if (hovered) this.close();
+    };
     panel.setAttribute('role', 'menu');
     if (options.caption) panel.append(element('div', 'menu-label', options.caption));
     for (const item of actions) {
@@ -274,7 +299,8 @@ export class Popups {
         panel.append(separator);
       }
       const entry = button(item.label, () => {
-        if (item.children?.length) this.menu(entry, item.children, {
+        if (canHover) closeHovered();
+        if (!item.splitLabel && item.children?.length) this.menu(entry, item.children, {
           nested: true, session: options.session,
         });
         else { this.closeAll(); item.run?.() }
@@ -286,7 +312,12 @@ export class Popups {
         entry.title = item.disabledReason;
         entry.setAttribute('aria-description', item.disabledReason);
       }
-      entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
+      entry.setAttribute('role', item.checked === undefined ? 'menuitem' : item.checkbox ? 'menuitemcheckbox' : 'menuitemradio');
+      if (item.checkbox) {
+        const check=icon('check');
+        check.style.visibility=item.checked?'visible':'hidden';
+        entry.prepend(check);
+      }
       if (item.checked !== undefined) entry.setAttribute('aria-checked', String(item.checked));
       if (item.shortcut) entry.append(element('kbd', 'shortcut', item.shortcut));
       if (item.preview && !entry.disabled) {
@@ -307,9 +338,50 @@ export class Popups {
         entry.addEventListener('focus', enter);
         entry.addEventListener('blur', leave);
       }
+      if (item.children?.length && item.splitLabel) {
+        const pair=element('div','menu-split-action');
+        const choices=item.children;
+        const more=button(item.splitLabel,()=>{
+          more.setAttribute('aria-expanded','true');
+          this.menu(more,choices,{nested:true,session:options.session,
+            onClose:()=>more.setAttribute('aria-expanded','false')});
+        },'chevron-down');
+        more.setAttribute('role','menuitem');
+        more.setAttribute('aria-haspopup','menu');
+        more.setAttribute('aria-expanded','false');
+        more.disabled=choices.every(action=>action.disabled);
+        entry.addEventListener('keydown',event=>{
+          if (event.key!=='ArrowRight' || more.disabled) return;
+          event.preventDefault();event.stopPropagation();
+          more.focus();more.click();
+        });
+        pair.append(entry,more);
+        panel.append(pair);
+        continue;
+      }
       if (item.children?.length) {
         entry.setAttribute('aria-haspopup', 'menu');
+        if (panel.hasAttribute('data-word-menu')) entry.setAttribute('aria-expanded', 'false');
         entry.append(icon('chevron-right'));
+      }
+      if (canHover) {
+        entry.addEventListener('pointerenter',event=>{
+          if (event.pointerType!=='mouse') return;
+          window.clearTimeout(hoverTimer);
+          if (entry===hovered) return;
+          hoverTimer=window.setTimeout(()=>{
+            if (!entry.isConnected || !entry.matches(':hover')) return;
+            closeHovered();
+            if (!item.hoverOpen || !item.children?.length || entry.disabled) return;
+            hovered=entry;
+            entry.setAttribute('aria-expanded','true');
+            this.menu(entry,item.children,{nested:true,preserveFocus:true,onClose:()=>{
+              entry.setAttribute('aria-expanded','false');
+              hovered=undefined;
+            }});
+          },140);
+        });
+        entry.addEventListener('pointerleave',()=>window.clearTimeout(hoverTimer));
       }
       panel.append(entry);
     }
@@ -332,7 +404,10 @@ export class Popups {
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
     this.present(anchor, body, { replace: !options.nested, side: options.nested ? 'right' : 'bottom',
-      preserveFocus: options.preserveFocus, onClose: () => { previewing?.(false); options.onClose?.() } });
+      preserveFocus: options.preserveFocus, onClose: () => {
+        window.clearTimeout(hoverTimer);
+        previewing?.(false); options.onClose?.();
+      } });
     if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }
 }

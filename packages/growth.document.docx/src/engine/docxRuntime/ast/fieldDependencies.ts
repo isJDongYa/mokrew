@@ -1,7 +1,8 @@
+import { evaluateWordFormula } from '@mokrew/document/docx/table-formula';
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
 
 type Field = {
-  id: string; instruction?: string; result?: string; locked?: boolean; dirty?: boolean;
+  id: string; instruction?: string; result?: string; locked?: boolean; dirty?: boolean; preserveReason?:FieldProblem;
   sourcePartPath?: string; paragraphId?: string; instructionSegments?: readonly (string | { fieldId:string })[];
 };
 type Block = {
@@ -11,8 +12,11 @@ type Block = {
 type Mark = { name:string; startParagraphId:string; endParagraphId?:string; startOffset:number; endOffset?:number };
 type Projection = { blocks: readonly Block[]; fields?: readonly Field[]; bookmarks?: readonly Mark[] };
 type Dependency = { type:string; key:string };
-export type FieldProblem = 'field-cycle' | 'field-dependency-blocked' | 'field-bookmark-missing' | 'field-input-required';
-type Node = { sources:Dependency[]; inputs:string[]; consumers:string[]; dirty:boolean; problem?:FieldProblem };
+export type FieldProblem = 'field-deleted' | 'field-invalid-boundary' | 'field-cross-paragraph' | 'field-nested-result'
+  | 'field-cycle' | 'field-dependency-blocked' | 'field-bookmark-missing' | 'field-input-required'
+  | 'field-format-unsupported' | 'field-formula-division-by-zero' | 'field-formula-invalid-reference' | 'field-formula-error';
+type Node = { sources:Dependency[]; inputs:string[]; consumers:string[]; dirty:boolean; problem?:FieldProblem;
+  resultMismatch?: boolean };
 type Plan = { nodes: Map<string, Node>; order: string[] };
 const plans = new WeakMap<Projection,Plan>();
 
@@ -54,6 +58,7 @@ export function fieldDependencies(word: Projection): Plan {
   const blocks=[...paragraphs(word.blocks)];
   const positions=new Map(blocks.map((p,i)=>[p.id!,i]));
   const references=new Map<string,string[]>();
+  const bookmarkValues=new Map<string,string>();
   const assignments=new Map<string,string>();
   function inputs(mark:Mark) {
     const known=references.get(mark.name);
@@ -70,8 +75,9 @@ export function fieldDependencies(word: Projection): Plan {
     return result;
   }
   for (const field of fields) {
-    if (field.locked) continue;
     const node=nodes.get(field.id)!;
+    if (field.preserveReason) { node.problem=field.preserveReason; continue }
+    if (field.locked) continue;
     const deps=new Set<string>();
     for (const part of field.instructionSegments ?? []) if(typeof part!=='string')deps.add(part.fieldId);
     const code=parseWordFieldInstruction(field.instruction ?? '');
@@ -81,7 +87,7 @@ export function fieldDependencies(word: Projection): Plan {
     // Refresh is non-interactive. A blank prompt has no confirmed value
     // and cannot be used to clear the caches of dependent references.
     if ((op==='ASK'||op==='FILLIN') && !field.result) node.problem='field-input-required';
-    if (op==='REF' || op==='PAGEREF' || op==='NOTEREF') {
+    if (op==='REF' || op==='PAGEREF' || op==='NOTEREF' || op==='GOTOBUTTON') {
       const setter=op==='REF' && assignments.get(key);
       if (setter) deps.add(setter);
       else if (name && !deps.size) {
@@ -90,15 +96,52 @@ export function fieldDependencies(word: Projection): Plan {
         if (!mark) node.problem='field-bookmark-missing';
         else if (op==='REF' && !['n','r','w','p'].some(s=>code!.switches.has(s))) {
           for (const id of inputs(mark)) deps.add(id);
+          // A plain REF may have a cached result but no explicit w:dirty
+          // flag after its bookmark changed. Compare exactly the text the
+          // evaluator would use, without evaluating or mutating the field.
+          if (!deps.size && code!.args.length===1 && [...code!.switches.keys()].every(key=>key==='h')) {
+            const start=positions.get(mark.startParagraphId), end=positions.get(mark.endParagraphId ?? '');
+            if (start!==undefined && end!==undefined && start<=end && mark.endOffset!==undefined) {
+              let value=bookmarkValues.get(name);
+              if (value===undefined) {
+                value=blocks.slice(start,end+1).map((block,index)=>bookmarkFragments(block,
+                  index===0?mark.startOffset:0, start+index===end?mark.endOffset:undefined)
+                  .map(part=>part.text).join('')).join('\n');
+                bookmarkValues.set(name,value);
+              }
+              if (field.result!==value) node.resultMismatch=true;
+            }
+          }
         }
       }
     }
+    if (field.paragraphId && field.instruction?.trimStart().startsWith('=')) {
+      const formula=evaluateWordFormula(word.blocks,field.paragraphId,field.instruction);
+      for (const id of formula.paragraphs) {
+        source('paragraph',id);
+        const i=positions.get(id);
+        if (i!==undefined) for (const run of blocks[i]!.runs ?? []) if (run.fieldId) deps.add(run.fieldId);
+      }
+      for (const name of formula.bookmarks) {
+        const setter=assignments.get(field.sourcePartPath+'#'+name);
+        if (setter) deps.add(setter);
+        else {
+          source('bookmark',name);
+          const mark=marks.get(name);
+          if (mark) for (const id of inputs(mark)) deps.add(id);
+        }
+      }
+      if(formula.unsupportedFormat && !formula.bookmarks.size && !deps.size)node.problem='field-format-unsupported';
+      const expected=formula.error??formula.details?.result;
+      if (!formula.bookmarks.size && expected!==undefined && field.result!==expected) node.resultMismatch=true;
+    }
     if (op==='SET'||op==='ASK') assignments.set(key,field.id);
-    if (['PAGE','NUMPAGES','SECTION','SECTIONPAGES','PAGEREF','TOC'].includes(op)) source('pagination',field.paragraphId ?? '');
+    if (['PAGE','NUMPAGES','SECTION','SECTIONPAGES','PAGEREF','NOTEREF','TOC'].includes(op)) source('pagination',field.paragraphId ?? '');
     if (['TOC','STYLEREF'].includes(op)) source('headings',name);
     if (['LISTNUM','SEQ','AUTONUM'].includes(op) || op==='REF' && ['n','r','w'].some(s=>code!.switches.has(s))) source('numbering',name);
-    if (['DOCPROPERTY','DOCVARIABLE','DATE','TIME','TITLE','AUTHOR','SUBJECT','FILENAME','SAVEDATE','CREATEDATE'].includes(op)) source('property',name || op);
-    if (['MERGEFIELD','NEXT','NEXTIF','MERGEREC'].includes(op)) source('mailMerge',name);
+    if (['DOCPROPERTY','DOCVARIABLE','INFO','DATE','TIME','TITLE','AUTHOR','SUBJECT','FILENAME','SAVEDATE','CREATEDATE',
+      'KEYWORDS','COMMENTS','REVNUM','LASTSAVEDBY','PRINTDATE','EDITTIME'].includes(op)) source('property',name || op);
+    if (['MERGEFIELD','NEXT','NEXTIF','MERGEREC','MERGESEQ','SKIPIF','ADDRESSBLOCK','GREETINGLINE'].includes(op)) source('mailMerge',name);
     for (const id of deps) {
       const upstream=nodes.get(id);
       if (!upstream) continue;
@@ -127,7 +170,10 @@ export function fieldDependencies(word: Projection): Plan {
         continue;
       }
       if (!node.problem && node.inputs.some(id=>nodes.get(id)?.problem))node.problem='field-dependency-blocked';
-      node.dirty ||= node.inputs.some(id=>nodes.get(id)?.dirty);
+      node.dirty ||= node.inputs.some(id=>{
+        const upstream=nodes.get(id);
+        return upstream?.dirty || upstream?.resultMismatch;
+      });
       active.delete(frame.id);
       stack.pop();
       done.add(frame.id);

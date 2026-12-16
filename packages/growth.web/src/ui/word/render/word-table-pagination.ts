@@ -45,6 +45,73 @@ export function wordTableFragment(table: HTMLTableElement, geometry?: WordTableG
   return fragment;
 }
 
+// Native rowSpan cannot cross two table elements. Relax it only after a merged
+// group has failed to fit a fresh page. The text, links and note anchors stay
+// on the master. Empty continuations point at that same logical cell.
+export function expandWordTableMerges(rows: HTMLTableRowElement[], headerRows: number): boolean {
+  let expanded = false;
+  for (const [index, row] of rows.entries()) for (const cell of [...row.cells]) {
+    const span = cell.rowSpan;
+    if (span < 2 || index + span <= headerRows || index + span > rows.length) continue;
+    expanded = true;
+    cell.rowSpan = 1;
+    const column = Number(cell.dataset.wordColumn);
+    const parts = [cell];
+    for (let offset = 1; offset < span; offset++) {
+      const target = rows[index + offset]!;
+      const continuation = cell.cloneNode(false) as HTMLTableCellElement;
+      continuation.dataset.wordMergeContinuation = '';
+      // Retain gridBefore and gridAfter placeholders around the real cells.
+      const after = [...target.cells].find(other => Number(other.dataset.wordColumn) > column)
+        ?? (target.cells.length && target.cells[target.cells.length - 1]!.hasAttribute('data-word-grid-gap')
+          && (target.cells.length > 1 || column === 0) ? target.lastElementChild : null);
+      target.insertBefore(continuation, after);
+      parts.push(continuation);
+    }
+    const edges = cell.dataset.wordGridEdges?.split(' ');
+    for (const [offset, part] of parts.entries()) {
+      if (offset) {
+        part.style.borderTop = '0';
+        part.style.paddingTop = '0';
+      }
+      if (offset < span - 1) {
+        part.style.borderBottom = '0';
+        part.style.paddingBottom = '0';
+      }
+      if (edges) part.dataset.wordGridEdges = edges.filter(side =>
+        (side !== 'top' || offset === 0) && (side !== 'bottom' || offset === span - 1)).join(' ');
+    }
+    // Nonuniform vertical borders are painted as percentages of the merged
+    // cell height. Clip each segment to its own track before fragmenting.
+    const heights = rows.slice(index, index + span).map(track => parseFloat(track.style.height) || 1);
+    const height = heights.reduce((a, b) => a + b, 0);
+    for (const edge of cell.querySelectorAll<HTMLElement>(':scope > [data-word-table-shared-border]')) {
+      const side = edge.dataset.wordTableSharedBorder;
+      if (side === 'top') continue;
+      if (side === 'bottom') {
+        parts[span - 1]!.append(edge);
+        continue;
+      }
+      const start = parseFloat(edge.style.top) * height / 100;
+      const end = start + parseFloat(edge.style.height) * height / 100;
+      let top = 0;
+      for (const [offset, size] of heights.entries()) {
+        const from = Math.max(start, top);
+        const to = Math.min(end, top + size);
+        if (to > from + .001) {
+          const segment = edge.cloneNode(false) as HTMLElement;
+          segment.style.top = (from - top) / size * 100 + '%';
+          segment.style.height = (to - from) / size * 100 + '%';
+          parts[offset]!.append(segment);
+        }
+        top += size;
+      }
+      edge.remove();
+    }
+  }
+  return expanded;
+}
+
 type SplitParagraph = NonNullable<ReturnType<typeof planWordParagraphSplit>>;
 
 export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRowElement, geometry: WordTableGeometry,
@@ -73,6 +140,7 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
         const display = test.children[position]!;
         const box = display.getBoundingClientRect();
         const margin = parseFloat(getComputedStyle(display).marginBottom) || 0;
+        if (child.hasAttribute('data-word-table-shared-border')) continue;
         if (box.bottom + margin <= stop + .05) {
           parts.push(child);
           continue;
@@ -84,7 +152,7 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
         }
         break;
       }
-      return { parts, cut, count: children.length };
+      return { parts, cut, count: children.filter(child => !child.hasAttribute('data-word-table-shared-border')).length };
     });
     if (!pieces.some(({ parts, cut }) => parts.length > 0 || cut)
         || pieces.every(({ parts, cut, count }) => parts.length === count && !cut)) return;
@@ -107,6 +175,10 @@ export function planWordTableRowSplit(table: HTMLTableElement, row: HTMLTableRow
           const leading = cell.cloneNode(false) as HTMLTableCellElement;
           leading.style.verticalAlign = cell.style.verticalAlign = 'top';
           leading.append(...parts, ...(cut ? [cut.take()] : []));
+          for (const edge of cell.querySelectorAll<HTMLElement>(':scope > [data-word-table-shared-border]')) {
+            if (edge.dataset.wordTableSharedBorder === 'top') leading.append(edge);
+            else if (edge.dataset.wordTableSharedBorder !== 'bottom') leading.append(edge.cloneNode(false));
+          }
           head.append(leading);
         }
         return head;

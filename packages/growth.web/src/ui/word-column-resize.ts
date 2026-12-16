@@ -1,7 +1,7 @@
 import { element } from './dom.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
-import { wordTableMetrics, wordTablePointFactor } from './word-table-selection.js';
+import { wordTableContentBounds, wordTableMetrics, wordTablePointFactor } from './word-table-selection.js';
 import { measureWordTableContinuation, wordTableGeometry } from './word/render/word-table-pagination.js';
 
 export type WordTableResizeEdge = {
@@ -37,7 +37,7 @@ function columnEdge(table: HTMLTableElement, cell: HTMLTableCellElement, right: 
   const { left, right: far } = cell.getBoundingClientRect();
   const line = right ? far : left;
   const next = widths[column + 1];
-  const container = table.parentElement?.getBoundingClientRect() ?? table.getBoundingClientRect();
+  const container = wordTableContentBounds(table);
   const direction = (rtl ? -1 : 1) * (leading ? -1 : 1);
   const room = Math.max(0, (direction === 1 ? container.right - line : line - container.left) * wordTablePointFactor(table));
   const tableBox = table.getBoundingClientRect();

@@ -1,17 +1,37 @@
 import { button, element, icon, input } from './dom.js';
 import type { Caption, OfficeOption, OfficeTools } from './office-ribbon.js';
 
-import { officeFontAvailable, wordFontFamily, wordFontReplacement, type WordTypography } from './word-typography.js';
+import { missingWordFonts, officeFontAvailable, wordFontFamily, wordFontReplacement, type WordTypography } from './word-typography.js';
+import { fontSearchKeys, readPinnedFonts, writePinnedFonts } from './word-font-search.js';
 
 const fontAvailability = new Map<string, boolean>();
 const recentFamilies: string[] = [];
+type FontFaceFormat = {bold:boolean;italic:boolean};
+export type WordThemeFontChoice = {
+  name:string; label:string; slot:string; selected:boolean; apply:()=>void;
+};
+const localFaces = new Map<string,Set<number>>();
+const familyKey = (name: string) => name.trim().normalize('NFKC').toLowerCase();
 let localFamilies: string[] | undefined;
-async function discoverFonts(): Promise<string[]> {
+export async function discoverWordFonts(): Promise<string[]> {
   if (localFamilies) return localFamilies;
-  const api = window as Window & { queryLocalFonts?: () => Promise<{ family: string }[]> };
+  const api = window as Window & { queryLocalFonts?: () => Promise<{ family: string;style?:string }[]> };
   if (api.queryLocalFonts) {
     try {
       const fonts = await api.queryLocalFonts();
+      for(const {family,style} of fonts) {
+        // These are the four faces represented by Word's b and i switches.
+        // Do not map a light or condensed face to a different weight.
+        const name=familyKey(style ?? '').replace(/[-\s]/gu,'');
+        const code=/^(regular|normal|roman|book|常规体?|標準體)$/u.test(name)?0:
+          /^(italic|oblique|斜体)$/u.test(name)?1:/^(bold|粗体)$/u.test(name)?2:
+          /^(bolditalic|boldoblique|粗斜体)$/u.test(name)?3:undefined;
+        if(code===undefined)continue;
+        const key=familyKey(family);
+        const faces=localFaces.get(key)??new Set<number>();
+        faces.add(code);
+        localFaces.set(key,faces);
+      }
       if (fonts.length) return localFamilies = Array.from(new Set(fonts.map(font => font.family))).sort((a,b) => a.localeCompare(b));
     } catch { /* Use installed families that can be checked without enumerating the device. */ }
   }
@@ -53,8 +73,8 @@ export function wordSizeLimit(tools: OfficeTools, restore?: () => void): void {
 }
 
 export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'family' | 'size', value: string,
-  options: readonly OfficeOption[], change?: (value: string) => void, holdTarget?: () => (() => void) | undefined,
-  previewOnPaper?: (value?: string) => void, typography?: WordTypography): HTMLElement {
+  options: readonly OfficeOption[], change?: (value: string, face?:FontFaceFormat) => void, holdTarget?: () => ((() => void) & { isCurrent?: () => boolean }) | undefined,
+  previewOnPaper?: (value?: string) => void, typography?: WordTypography, themeFonts:WordThemeFontChoice[]=[]): HTMLElement {
   const label = tools.label(caption);
   const wrap = element('span', 'word-font-combo');
   const control = input(label, value);
@@ -115,18 +135,35 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
     const selection = control.ownerDocument.getSelection()?.toString().trim().slice(0, 42);
     const pane = element('div', 'menu word-font-combo-menu');
     const query = input(tools.label(size ? ['输入字号', 'Enter font size'] : ['筛选字体', 'Find a font']));
-    query.placeholder = value || label;
+    query.placeholder = size ? value || label : tools.label(['输入字体的首字母或全拼', 'Enter a font name or initials']);
     if (size) query.inputMode = 'decimal';
+    else {
+      query.autocomplete = 'off';
+      query.setAttribute('aria-autocomplete', 'both');
+    }
     const list = element('div', 'word-font-combo-options');
     list.id = 'word-font-combo-' + crypto.randomUUID();
     list.setAttribute('role', 'listbox');
     list.setAttribute('aria-label', label);
     query.setAttribute('aria-controls', list.id);
-    control.setAttribute('aria-controls', list.id);
+    const ribbon = wrap.closest('.document-ribbon');
+    let trigger = control;
+    const expanded = (on:boolean) => {
+      trigger.setAttribute('aria-expanded',String(on));
+      if (on) trigger.setAttribute('aria-controls',list.id);
+      else trigger.removeAttribute('aria-controls');
+    };
     query.setAttribute('role', 'combobox');
     query.setAttribute('aria-expanded', 'true');
     const preview = element('div', 'word-font-combo-preview', selection || value || label);
     preview.setAttribute('aria-hidden', 'true');
+    const maxSamplePt = 25;
+    if (size) {
+      // Reserve one line at the largest sample size so changing the active
+      // option cannot clip the glyphs or move the menu under the pointer.
+      preview.style.lineHeight = maxSamplePt * 1.4 + 'pt';
+      preview.style.flexShrink = '0';
+    }
     const error = element('div', 'word-font-combo-error', tools.label(size
       ? ['输入中文字号或 1–1638 磅，精确到半磅。', 'Enter 1–1638 points in half-point increments.']
       : ['请输入有效的字体名称。', 'Enter a valid font name.']));
@@ -135,16 +172,93 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
     error.setAttribute('role', 'status');
     const source = element('div', 'word-font-source');
     source.setAttribute('role', 'status');
-    pane.append(query, list, preview, source, error);
+    const custom = button('', () => choose(query.value), undefined, 'word-font-custom');
+    custom.hidden = true;
+    custom.addEventListener('pointerdown', event => event.preventDefault());
+    pane.append(query);
+    const pins = size ? [] : readPinnedFonts();
+    const lookup = new Map<string,string[]>();
+    const missing = size ? [] : missingWordFonts(typography);
+    const actions = element('div','word-font-filters');
+    const help = element('div','word-font-help',tools.label([
+      '输入字体名、拼音首字母或全拼。用 ↑ ↓ 预览，回车应用，Esc 取消。本机可用只列出已安装的字体。',
+      'Search by name, initials or pinyin. Preview with ↑ ↓, press Enter to apply or Esc to cancel. Local lists installed fonts only.',
+    ]));
+    help.hidden = true;
+    let localOnly = false;
+    const positions = [0,0];
+    const switchList = (local:boolean) => {
+      if (localOnly !== local) {
+        positions[Number(localOnly)] = list.scrollTop;
+        localOnly = local;
+        filter();
+        list.scrollTop = positions[Number(localOnly)] ?? 0;
+      }
+      query.focus({preventScroll:true});
+    };
+    const all = button(tools.label(['全部','All']),()=>switchList(false));
+    const available = button(tools.label(['本机可用','Installed']),()=>switchList(true));
+    const pin = button('',()=>{
+      const name=matches[active]?.value;
+      if(!name)return;
+      const i=pins.findIndex(n=>familyKey(n)===familyKey(name));
+      if(i<0)pins.unshift(name);
+      else pins.splice(i,1);
+      writePinnedFonts(pins);
+      collect(localFamilies ?? []);
+      filter(name);
+      query.focus({preventScroll:true});
+    });
+    const explain = button('?',()=>{
+      help.hidden = !help.hidden;
+      explain.setAttribute('aria-expanded',String(!help.hidden));
+      query.focus({preventScroll:true});
+    });
+    explain.setAttribute('aria-label',tools.label(['字体帮助','Font help']));
+    explain.setAttribute('aria-expanded','false');
+    if(!size){
+      pane.classList.add('word-font-picker');
+      if(missing.length){
+        const details = element('details','word-font-missing');
+        const title = tools.label(['文档中缺失 '+missing.length+' 个字体','Missing fonts in document: '+missing.length]);
+        details.append(element('summary','',title));
+        for (const name of missing) details.append(element('div','',name+' → '+wordFontReplacement(name,typography)));
+        pane.append(details);
+      }
+      actions.append(all,available,pin,explain);
+      pane.append(actions,help);
+    }
+    pane.append(list,preview,source,error);
+    if (!size) pane.append(custom);
     if (!size && value && !options.some(option => option[0] === value) && normalize(value) === value && value !== tools.label(['混合', 'Mixed'])) {
       options = [[value, [value, value]], ...options];
     }
     let candidates = options;
-    let matches: { value: string; element: HTMLButtonElement }[] = [];
+    const groups = new Map<string, string>();
+    const collect = (installed: string[]) => {
+      const choices: OfficeOption[] = [];
+      const add = (label: Caption, names: readonly string[]) => {
+        for (const name of names) {
+          const key = familyKey(name);
+          if (!key || groups.has(key)) continue;
+          groups.set(key, tools.label(label));
+          choices.push([name, [name, name]]);
+        }
+      };
+      groups.clear();
+      add(['置顶字体', 'Pinned fonts'], pins);
+      add(['最近使用', 'Recently used'], recentFamilies);
+      add(['已用字体', 'Used in this document'], [...(typography?.used ?? [])]);
+      add(['文档与常用字体', 'Document and common fonts'], options.map(([family]) => family));
+      add(['本机字体', 'Local fonts'], installed);
+      candidates = choices;
+    };
+    if (!size) collect(localFamilies ?? []);
+    let matches: { value: string; element: HTMLButtonElement; theme?:WordThemeFontChoice }[] = [];
     let active = -1;
     const paintPreview = (candidate?: string) => {
       const sample = normalize(candidate ?? '');
-      if (size) preview.style.fontSize = sample ? Math.min(25, Number(sample)) + 'pt' : '';
+      if (size) preview.style.fontSize = sample ? Math.min(maxSamplePt, Number(sample)) + 'pt' : '';
       else preview.style.fontFamily = sample ? wordFontFamily(sample, typography) : '';
       preview.textContent = size ? selection || sample || value || label : '中文 Aa 123' + (selection ? ' · ' + selection : '');
       const info = sample && describeFont(sample);
@@ -152,7 +266,7 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
       source.textContent = info ? sample + ' · ' + info.hint : '';
       source.dataset.wordFontSource = info ? info.source : '';
     };
-    const choose = (candidate: string) => {
+    const choose = (candidate: string,face?:FontFaceFormat,theme?:WordThemeFontChoice) => {
       const next = normalize(candidate);
       if (next === undefined) {
         const points = candidate.trim().replace(/\s*(?:pt|磅)$/iu,'').replace(',','.');
@@ -169,58 +283,172 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
         error.hidden = false;
         return;
       }
-      if (!size && next !== value) {
-        recentFamilies.splice(0, recentFamilies.length, next, ...recentFamilies.filter(item => item !== next).slice(0, 5));
+      if (!size && !theme && next !== value) {
+        recentFamilies.splice(0, recentFamilies.length, next,
+          ...recentFamilies.filter(item => familyKey(item) !== familyKey(next)).slice(0, 5));
       }
-      control.value = next;
+      // Finishing composition can repaint the ribbon while this menu still
+      // owns its range. Validate the editing target before releasing it.
+      const current = release?.isCurrent?.() ?? control.isConnected;
+      trigger.value = next;
       tools.app.popups.close();
-      if (control.isConnected && next !== value) change(next);
+      if (!current) return;
+      if (theme) theme.apply();
+      else if (next !== value || face || themeFonts.some(item=>item.selected)) change(next,face);
     };
     const point = (index: number, reveal: boolean) => {
       active = index;
       const next = matches[index];
+      if(!size){
+        const pinned = !!next && pins.some(name=>familyKey(name)===familyKey(next.value));
+        pin.disabled = !next || !!next.theme;
+        pin.textContent = tools.label(pinned ? ['取消置顶','Unpin'] : ['置顶','Pin']);
+        pin.setAttribute('aria-label',pin.textContent);
+        pin.title = next?.value ?? '';
+        pin.setAttribute('aria-pressed',String(pinned));
+      }
       for (const [index, item] of matches.entries()) item.element.toggleAttribute('data-word-font-option-current', index === active);
       if (next) {
         query.setAttribute('aria-activedescendant', next.element.id);
         if (reveal) next.element.scrollIntoView({ block: 'nearest' });
       } else query.removeAttribute('aria-activedescendant');
       paintPreview(next?.value || value);
-      previewOnPaper?.(reveal ? next?.value : undefined);
+      previewOnPaper?.(reveal && !next?.theme ? next?.value : undefined);
     };
-    const filter = (preserve?: string) => {
-      const search = query.value.trim().toLocaleLowerCase();
-      const items = candidates.filter(([item, name]) => item.toLocaleLowerCase().includes(search)
-        || tools.label(name).toLocaleLowerCase().includes(search));
-      const selectedIndex = items.findIndex(([id]) => id === normalize(control.value));
+    const filter = (preserve?: string, complete = false) => {
+      const search = familyKey(query.value);
+      all.setAttribute('aria-pressed',String(!localOnly));
+      available.setAttribute('aria-pressed',String(localOnly));
+      const installed = localOnly ? new Set(localFamilies?.map(familyKey)) : undefined;
+      const term = search.replace(/[._\s-]+/gu,'');
+      const items = candidates.filter(([item, name]) => {
+        if(installed && !installed.has(familyKey(item)) && !officeFontAvailable(item,typography?.availability ?? fontAvailability))return false;
+        if(familyKey(item).includes(search) || familyKey(tools.label(name)).includes(search))return true;
+        if(size || !term)return false;
+        if(!lookup.has(item))lookup.set(item,fontSearchKeys(item));
+        return lookup.get(item)!.some(key=>key.includes(term));
+      });
+      const themes = !localOnly && !search ? themeFonts : [];
+      // Identical display names can represent distinct heading/body bindings.
+      const themeStart = themes.length ? items.findIndex(([name])=>!pins.includes(name)&&!recentFamilies.includes(name)) : -1;
+      const offset = themeStart<0 ? items.length : themeStart;
+      items.splice(offset,0,...themes.map(font=>[font.name,[font.label,font.label]] as const));
+      const themeAt=(i:number)=>themes[i-offset];
+      const selectedTheme=themes.findIndex(item=>item.selected);
+      const selectedIndex = selectedTheme>=0 ? offset+selectedTheme : items.findIndex(([id],i) => !themeAt(i) &&
+        (size ? id === normalize(control.value) : familyKey(id) === familyKey(value)));
+      const exact = !size && search ? items.find(([id]) => familyKey(id) === search)?.[0] : undefined;
+      const suggestion = !size && complete && search && !exact
+        ? items.find(([id]) => familyKey(id).startsWith(search))?.[0] : undefined;
+      if (suggestion && suggestion.length > query.value.length && query.selectionStart === query.value.length) {
+        const at = query.value.length;
+        query.value = suggestion;
+        query.setSelectionRange(at, suggestion.length);
+      }
       matches = items.map(([value, caption], index) => {
-        const option = button(tools.label(caption), () => choose(value), undefined, 'word-font-combo-option');
+        const theme=themeAt(index);
+        const option = button(tools.label(caption), () => choose(value,undefined,theme), undefined, 'word-font-combo-option');
+        if(theme)option.dataset.wordFontTheme=theme.slot;
         option.id = list.id + '-' + index;
+        if(!size)option.style.fontFamily=wordFontFamily(value,typography);
         if (!size && (typography?.families.has(value.toLowerCase()) || value === control.value)) annotate(option, value);
         option.tabIndex = -1;
         option.setAttribute('role', 'option');
         option.setAttribute('aria-selected', String(index === selectedIndex));
         option.addEventListener('pointerdown', event => event.preventDefault());
-        option.addEventListener('pointerenter', () => { paintPreview(value); previewOnPaper?.(value) });
-        option.addEventListener('pointerleave', () => { paintPreview(matches[active]?.value || control.value); previewOnPaper?.(matches[active]?.value !== control.value ? matches[active]?.value : undefined) });
-        return { value, element: option };
+        option.addEventListener('pointerenter', () => { paintPreview(value); previewOnPaper?.(theme?undefined:value) });
+        option.addEventListener('pointerleave', () => {
+          paintPreview(matches[active]?.value || control.value);
+          previewOnPaper?.(size && matches[active]?.value !== control.value ? matches[active]?.value : undefined);
+        });
+        return { value, element: option, theme };
       });
       query.removeAttribute('aria-invalid');
       query.removeAttribute('aria-describedby');
       error.hidden = true;
-      list.replaceChildren(...matches.map(item => item.element));
-      const selected = preserve ?? (search ? undefined : normalize(control.value));
-      point(matches.findIndex(item => item.value === selected), Boolean(preserve));
+      const fragment = document.createDocumentFragment();
+      let lastGroup: string | undefined;
+      for (const { value, element: option, theme } of matches) {
+        const group = theme ? tools.label(['主题字体','Theme fonts']) : groups.get(familyKey(value));
+        if (group && group !== lastGroup) {
+          const header = element('div', 'menu-label word-font-section', group);
+          header.setAttribute('role', 'presentation');
+          fragment.append(header);
+          lastGroup = group;
+        }
+        const faces = size || theme ? undefined : localFaces.get(familyKey(value));
+        if(!faces || faces.size<2){
+          fragment.append(option);
+          continue;
+        }
+        const row=element('div','word-font-family-row');
+        row.setAttribute('role','presentation');
+        const variants=element('div','word-font-variants');
+        variants.hidden=true;
+        variants.id=option.id+'-faces';
+        const toggle=button('›',()=>{
+          const show=variants.hidden;
+          if(show && !variants.childElementCount)fillFaces();
+          for(const other of list.querySelectorAll<HTMLElement>('.word-font-variants:not([hidden])')){
+            other.hidden=true;
+            other.previousElementSibling?.setAttribute('aria-expanded','false');
+          }
+          toggle.setAttribute('aria-expanded',String(show));
+          variants.hidden=!show;
+          if(show)row.scrollIntoView({block:'nearest'});
+        });
+        toggle.className='word-font-expand';
+        toggle.setAttribute('aria-label',tools.label(['展开字族','Show faces'])+' '+value);
+        toggle.setAttribute('aria-expanded','false');
+        toggle.setAttribute('aria-controls',variants.id);
+        const fillFaces=()=>{
+          for(const code of [...faces].sort()){
+            const face={bold:!!(code&2),italic:!!(code&1)};
+            const name=tools.label(face.bold ? face.italic ? ['粗斜体','Bold italic'] : ['粗体','Bold']
+              : face.italic ? ['斜体','Italic'] : ['常规体','Regular']);
+            const use=button(name,()=>choose(value,face));
+            use.setAttribute('aria-label',value+' · '+name);
+            use.style.fontFamily=option.style.fontFamily;
+            use.style.fontWeight=face.bold?'700':'400';
+            use.style.fontStyle=face.italic?'italic':'normal';
+            variants.append(use);
+          }
+        };
+        row.append(option,toggle,variants);
+        fragment.append(row);
+      }
+      list.replaceChildren(fragment);
+      const best = !size && term ? items.find(([id])=>lookup.get(id)?.includes(term))?.[0] : undefined;
+      const selected = preserve ?? (search ? exact ?? suggestion ?? best ?? (!size ? items[0]?.[0] : undefined) : undefined);
+      point(selected ? matches.findIndex(item => item.value === selected) : search ? -1 : selectedIndex, Boolean(preserve));
+      custom.hidden = size || localOnly || !search || matches.length > 0 || !normalize(query.value);
+      if (!custom.hidden) {
+        custom.textContent = tools.label(['使用此字体名', 'Use this family name']);
+        custom.setAttribute('aria-label', custom.textContent);
+        paintPreview(query.value.trim());
+        source.hidden = false;
+        source.textContent = tools.label(['无匹配字体', 'No matching fonts']) + ' · ' + (source.textContent || query.value.trim());
+      }
     };
-    query.addEventListener('input', () => { if (!query.hasAttribute('data-composing')) filter() });
+    query.addEventListener('input', event => {
+      positions.fill(0);
+      if (!query.hasAttribute('data-composing')) filter(undefined, event instanceof InputEvent && event.inputType.startsWith('insert'));
+    });
     query.addEventListener('compositionstart', () => { query.dataset.composing = '' });
     query.addEventListener('compositionend', () => { delete query.dataset.composing; filter() });
     query.addEventListener('keydown', event => {
       if (event.isComposing) return;
+      if(event.key==='Escape'&&!help.hidden){
+        event.preventDefault();
+        event.stopPropagation();
+        explain.click();
+        return;
+      }
       if (size && event.key === 'Tab') {
         // A typed draft becomes a format only on Enter or an option click.
         event.preventDefault();
         tools.app.popups.close();
-        if (control.isConnected) control.focus({ preventScroll: true });
+        if (trigger.isConnected) trigger.focus({ preventScroll: true });
         return;
       }
       if (size && !query.value && (event.key === 'Home' || event.key === 'End')) {
@@ -233,31 +461,44 @@ export function wordFontCombo(tools: OfficeTools, caption: Caption, kind: 'famil
       } else if (event.key === 'Enter') {
         event.preventDefault();
         event.stopPropagation();
-        choose(matches[active]?.value || query.value || value);
+        if(!localOnly || matches[active]) choose(matches[active]?.value || query.value || value,undefined,matches[active]?.theme);
       }
     });
     filter();
-    control.setAttribute('aria-expanded', 'true');
-    tools.app.popups.toolbar(() => wrap.isConnected ? wrap.getBoundingClientRect() : undefined, pane, () => {
-      control.setAttribute('aria-expanded', 'false');
-      control.removeAttribute('aria-controls');
+    expanded(true);
+    // Opening a picker replaces a transient selection toolbar. Pin that picker
+    // to the original box, never to a different selection in the Home ribbon.
+    const floating = wrap.closest('.word-selection-toolbar') ? wrap.getBoundingClientRect() : undefined;
+    tools.app.popups.toolbar(() => {
+      if (floating) return release?.isCurrent?.() === false ? undefined : floating;
+      // An IME commit can replace the Home controls while this query has focus.
+      // Re-anchor only on the same ribbon and the same captured document range.
+      if (!trigger.isConnected) {
+        if (!ribbon?.isConnected || !release?.isCurrent?.()) return;
+        const next = [...ribbon.querySelectorAll<HTMLInputElement>('.word-font-combo input:enabled')]
+          .find(node=>node.ariaLabel===label && node.getClientRects().length);
+        if (!next) return;
+        expanded(false);
+        trigger = next;
+        expanded(true);
+      }
+      return trigger.closest('.word-font-combo')?.getBoundingClientRect();
+    }, pane, () => {
+      expanded(false);
       previewOnPaper?.();
       release?.();
     }, wrap);
     query.focus({ preventScroll: true });
     if (size) matches[active]?.element.scrollIntoView({block:'nearest'});
-    if (!size) void discoverFonts().then(fonts => {
+    if (!size) void discoverWordFonts().then(fonts => {
       if (!pane.isConnected) return;
       const keep = query.value ? matches[active]?.value : undefined;
-      const seen = new Set<string>();
-      const extras = (names: string[]) => names.map(name => [name, [name, name]] as const);
-      candidates = [...extras(recentFamilies), ...options, ...extras(fonts)].filter(([name]) => {
-        const key = name.toLocaleLowerCase();
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      });
-      if (!query.hasAttribute('data-composing')) filter(keep);
+      collect(fonts);
+      list.dataset.wordFontReady = '';
+      if (!query.hasAttribute('data-composing')) {
+        filter(keep);
+        if (!query.value) matches[active]?.element.scrollIntoView({ block:'nearest' });
+      }
     });
   };
   control.addEventListener('pointerdown', event => { if (event.pointerType === 'mouse') event.preventDefault() });

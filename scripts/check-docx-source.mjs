@@ -670,7 +670,7 @@ checks(permit, [
   }],
   ['P220', 'retain legacy form default value independently of its saved current text', s => {
     const legacy = field(s, 'FORMTEXT');
-    assert.deepEqual(legacy.legacyForm, { type: 'text', name: 'PermitOffice', defaultValue: 'West despatch' });
+    assert.deepEqual(legacy.legacyForm, { type: 'text', name: 'PermitOffice', enabled: true, inputType: 'regular', defaultValue: 'West despatch' });
     assert.equal(legacy.result, 'East dispatch');
   }],
   ['P221', 'distinguish content and control locks and reject a locked native edit', s => {

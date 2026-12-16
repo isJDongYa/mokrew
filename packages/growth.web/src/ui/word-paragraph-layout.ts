@@ -3,7 +3,8 @@ import { button, element, input } from './dom.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTab, OfficeTools } from './office-ribbon.js';
 
-type LayoutState = { id: string; block: Fields; siblings: Fields[]; selected: Fields[]; word: Fields; grid: boolean };
+type LayoutState = { id: string; block: Fields; siblings: Fields[]; selected: Fields[]; word: Fields; grid: boolean;
+  storyCommand?: Fields };
 type Side = 'spaceBefore' | 'spaceAfter' | 'leftIndent' | 'rightIndent' | 'firstLineIndent' | 'hangingIndent';
 const labels: Record<Side, Caption> = {
   spaceBefore: ['段前距','Space before'], spaceAfter: ['段后距','Space after'],
@@ -57,19 +58,93 @@ export function wordStyleShortcuts(word: Fields): { id: string; name: string; le
   return styles.sort((a,b) => rank(a) - rank(b));
 }
 
-const wordStylePages = new WeakMap<OfficeTools,{id:string;page:number}>();
+type StyleSample = ReturnType<typeof wordStyleShortcuts>[number];
+
+export function wordStylePreview(style: StyleSample, definitions: Map<string,Fields>) {
+  let definition = definitions.get(style.id);
+  let format = style.format;
+  let level = definition?.outlineLevel;
+  const visited = new Set<string>([style.id]);
+  while (definition?.basedOn) {
+    const parent = stringValue(definition.basedOn);
+    if (visited.has(parent)) break;
+    visited.add(parent);
+    const ancestor = definitions.get(parent);
+    if (ancestor?.type !== definition.type) break;
+    definition = ancestor;
+    format = {...object(definition?.runFormat),...format};
+    level ??= definition?.outlineLevel;
+  }
+  return {format,level};
+}
+
+export function wordStyleLabels(tools: OfficeTools, definitions: Map<string, Fields>) {
+  // A custom outline at level 2 or 3 must not displace a built-in heading.
+  function rank(style: StyleSample) {
+    const def = definitions.get(style.id);
+    if (def?.customStyle || def?.type==='character') return 10;
+    if (style.id === 'Normal' || /^(?:normal|正文)$/iu.test(style.name)) return 0;
+    const match = /^heading([1-9])$/iu.exec(style.id) ?? /^(?:heading|标题)\s*([1-9])$/iu.exec(style.name);
+    return match ? Number(match[1]) : 10;
+  }
+  const builtins:Record<string,Caption> = {
+    DefaultParagraphFont:['默认段落字体','Default Paragraph Font'], Strong:['重点','Strong'], Emphasis:['强调','Emphasis'],
+    Title:['标题','Title'], Subtitle:['副标题','Subtitle'], Caption:['题注','Caption'], Header:['页眉','Header'], Footer:['页脚','Footer'],
+    MacroText:['宏文本','Macro Text'], BodyText:['正文文本','Body Text'], List:['列表','List'],
+    ListBullet:['列表项目符号','List Bullet'], ListNumber:['列表编号','List Number'], ListContinue:['列表接续','List Continue'],
+  };
+  // Keep the document's order within each group, including user-defined
+  // styles. Localize built-in names only if the author has not renamed them.
+  function card(style: StyleSample) {
+    const def = definitions.get(style.id);
+    const level = rank(style);
+    const id = style.id.replace(/\d+$/u,'');
+    const standard = !def?.customStyle && style.name.replace(/\s+/gu,'').toLowerCase()===style.id.toLowerCase();
+    const caption = standard && Object.hasOwn(builtins,id) && builtins[id];
+    const name = !level && /^(?:normal|正文)$/iu.test(style.name) ? tools.label(['正文','Normal']) :
+      level<10 && /^(?:heading|标题)\s*[1-9]$/iu.test(style.name) ? tools.label(['标题 '+level,'Heading '+level]) :
+      caption ? tools.label(caption)+(id===style.id?'':' '+style.id.slice(id.length)) : style.name;
+    let order = level;
+    if (def?.type==='character') order = def.default ? 11 : caption ? 12 : 14;
+    else if (level===10 && def?.quickFormat && !def.customStyle && !caption) order = def.semiHidden ? 15 : 13;
+    return {...style,name,order};
+  }
+  return {rank,card};
+}
+
+const wordStylePages = new WeakMap<OfficeTools,{id:string;page:number;size:number}>();
 export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string, apply?: (value: string) => void,
-  update?: (anchor: HTMLElement) => void, gallery?: HTMLElement) {
+  update?: (anchor: HTMLElement) => void, gallery?: HTMLElement, character?: { current?: string; apply?: (id: string|null) => void }) {
   const strip = element('div', 'word-quick-styles');
-  const ordered = wordStyleShortcuts(word);
-  if (!ordered.length) return gallery;
+  const definitions = new Map(records(object(word.styleSheet).styles).map(style => [stringValue(style.id),style]));
+  const paragraphs = wordStyleShortcuts(word);
+  const used = new Set(records(word.blocks).map(block => block.styleId));
+  const {rank,card} = wordStyleLabels(tools,definitions);
+  // Leave unused, semi-hidden deeper headings in the full gallery. A linked
+  // character companion is already represented by its paragraph style.
+  const choices = paragraphs.filter(style => {
+    const level = rank(style), definition = definitions.get(style.id);
+    return level<=4 || level===10 || !definition?.semiHidden || current===style.id ||
+      definition.unhideWhenUsed && used.has(style.id);
+  });
+  for (const [id,style] of definitions) {
+    if (!id || style.type!=='character' || style.hidden || style.locked || style.duplicateId || style.link || style.linkedStyle) continue;
+    if (!style.default && !style.quickFormat) continue;
+    choices.push({id,name:stringValue(style.name) || id,format:object(style.runFormat)});
+  }
+  if (!choices.length) return { control:gallery };
+  const cards = choices.map(card).sort((a,b)=>a.order-b.order);
+  const seen = new Set<string>();
+  for (const card of cards) {
+    if (seen.has(card.name)) card.name+=' ('+card.id+')';
+    seen.add(card.name);
+  }
   const samples = element('div','word-style-samples');
   const pages = element('div','word-style-pages');
-  const pageSize = 5;
-  // Keep Normal and the first four headings in place when a custom style is selected.
-  const active = ordered.find(item => item.id === current);
-  const pinned = active && ordered.indexOf(active) >= pageSize ? active : undefined;
-  const choices = ordered.filter(style => style !== pinned);
+  const last = wordStylePages.get(tools);
+  let pageSize = last?.size ?? 5;
+  const selected = character?.current && cards.some(item => item.id===character.current) ? character.current : current;
+  const active = cards.findIndex(item => item.id === selected);
   let page = 0;
   const previous = button(tools.label(['上一组样式','Previous styles']), () => show(page-1), 'chevron-up');
   const next = button(tools.label(['下一组样式','Next styles']), () => show(page+1), 'chevron-down');
@@ -80,24 +155,34 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
   }
   strip.append(samples,pages);
   function show(index: number) {
-    page = Math.max(0, Math.min(Math.ceil(choices.length / pageSize) - 1, index));
-    wordStylePages.set(tools,{id:current,page});
+    page = Math.max(0, Math.min(Math.ceil(cards.length / pageSize) - 1, index));
+    wordStylePages.set(tools,{id:selected,page,size:pageSize});
     previous.disabled = !page;
-    next.disabled = (page+1)*pageSize >= choices.length;
-    const visible = choices.slice(page*pageSize,(page+1)*pageSize);
-    if (pinned) visible.push(pinned);
+    next.disabled = (page+1)*pageSize >= cards.length;
+    samples.style.minWidth = pageSize<5 ? (pageSize*(pageSize===4 ? 92 : 80)-2)+'px' : '';
+    const visible = cards.slice(page*pageSize,(page+1)*pageSize);
     samples.replaceChildren(...visible.map(tileFor));
   }
-  function tileFor(style: typeof ordered[number]) {
-    const heading = style.level !== undefined && /^heading|^标题/iu.test(style.name);
-    const name = heading ? tools.label(['标题 '+(style.level!+1),'Heading '+(style.level!+1)]) :
-      /^Normal$/iu.test(style.name) ? tools.label(['正文','Normal']) : style.name;
-    const tile = button(name, () => apply?.(style.id));
-    tile.title = style.name;
-    tile.setAttribute('aria-pressed', String(current === style.id));
-    tile.disabled = !apply;
+  function tileFor(style: typeof cards[number]) {
+    const {name} = style;
+    const definition = definitions.get(style.id);
+    const isCharacter = definition?.type==='character';
+    const reset = isCharacter && definition?.default === true;
+    const tile = button(name, () => isCharacter ? character?.apply?.(reset ? null : style.id) : apply?.(style.id));
+    if (pageSize<5) tile.style.width = pageSize===4 ? '90px' : '78px';
+    tile.dataset.wordStyleKind = isCharacter ? 'character' : 'paragraph';
+    const {format,level} = wordStylePreview(style,definitions);
+    const size = numeric(format.fontSize);
+    const family = stringValue((/\p{Script=Han}/u.test(name) && format.eastAsiaFont) || format.fontFamily);
+    const outline = isCharacter ? tools.label(['字符样式','Character style']) : typeof level === 'number' && level < 9
+      ? tools.label(['大纲级别 '+(level+1),'Outline level '+(level+1)]) : tools.label(['正文文本','Body text']);
+    const details = [family,size && tools.label([size+' 磅',size+' pt']),outline].filter(Boolean).join(' · ');
+    tile.title = name+' · '+details;
+    tile.setAttribute('aria-description',details);
+    tile.setAttribute('aria-pressed', String(selected === style.id));
+    tile.disabled = !(isCharacter ? character?.apply : apply);
     tile.dataset.wordStyleTile = style.id;
-    if (current === style.id && apply && update) {
+    if (!isCharacter && selected === style.id && apply && update) {
       tile.setAttribute('aria-haspopup','menu');
       tile.title += ' · ' + tools.label(['右键根据选区更新样式','Right-click to update from selection']);
       tile.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); update(tile) });
@@ -106,18 +191,23 @@ export function wordStyleStrip(tools: OfficeTools, word: Fields, current: string
       });
     }
     tile.addEventListener('pointerdown', event => event.preventDefault());
-    if (style.format.fontFamily) tile.style.fontFamily = stringValue(style.format.fontFamily);
-    if (style.format.italic) tile.style.fontStyle = 'italic';
-    if (style.format.bold) tile.style.fontWeight = '700';
-    const color = stringValue(style.format.color);
+    if (family) tile.style.fontFamily = family;
+    if (format.italic) tile.style.fontStyle = 'italic';
+    if (format.bold) tile.style.fontWeight = '700';
+    const color = stringValue(format.color);
     if (/^#?[a-f0-9]{6}$/iu.test(color)) tile.style.color = '#' + color.replace(/^#/u, '');
-    tile.style.fontSize = Math.max(11, Math.min(21, numeric(style.format.fontSize) || 13)) + 'px';
+    tile.style.fontSize = Math.max(11, Math.min(21, size || 13)) + 'px';
     return tile;
   }
-  const last=wordStylePages.get(tools);
-  show(last?.id===current?last.page:0);
-  strip.setAttribute('aria-label', tools.label(['常用段落样式','Quick paragraph styles']));
-  return strip;
+  show(last?.id===selected?last.page:Math.floor(active / pageSize));
+  strip.setAttribute('aria-label', tools.label(['常用样式','Quick styles']));
+  return { control:strip, fit(width:number) {
+    const count = width < 1480 ? 2 : width < 1560 ? 3 : width < 1680 ? 4 : 5;
+    if (count === pageSize) return;
+    const offset = active >= 0 ? active : page * pageSize;
+    pageSize = count;
+    show(Math.floor(offset / count));
+  }};
 }
 
 // The controls are siblings of the editor. They never become editable content, copied text or printed marks.
@@ -148,7 +238,8 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
   const patch = (values: Fields) => {
     if (!state) return;
     const targets = state.selected.length ? state.selected : [state.block];
-    const commands = targets.map(p => ({ kind:'word.setParagraphFormat', paragraphId:p.id, paragraphFormat:values }));
+    const commands = state.storyCommand ? [{...state.storyCommand,paragraphFormat:values}]
+      : targets.map(p => ({ kind:'word.setParagraphFormat', paragraphId:p.id, paragraphFormat:values }));
     tools.app.act(async () => {
       await tools.dispatch(commands.length===1 ? commands[0]! : {kind:'document.batch', commands});
       schedule();
@@ -305,8 +396,9 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     request = 0;
     if (cancelDrag) return;
     const paragraph = anchor();
-    layer.hidden = !paragraph;
-    if (!paragraph) return;
+    // Headers and footers carry their own margin button on the active sheet.
+    layer.hidden = !paragraph || (!!state?.storyCommand && !active);
+    if (layer.hidden || !paragraph) return;
     const view = root.getBoundingClientRect();
     if (!layer.isConnected) host.append(layer);
     const parent = layer.offsetParent?.getBoundingClientRect() ?? host.getBoundingClientRect();
@@ -332,9 +424,11 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     // Keep the cell's entry point outside the row-selection band and resize handles.
     const table = paragraph.closest('table');
     const fold = paragraph.querySelector<HTMLElement>('[data-word-paper-heading-toggle]')?.getBoundingClientRect();
-    // The disclosure scales with the page. Leave its entire hit box and the line-selection strip free.
+    // Both the disclosure and the list marker can extend into the hanging indent.
+    const marker = !table && paragraph.querySelector<HTMLElement>('.word-list-marker')?.getBoundingClientRect();
     const edge = table ? table.getBoundingClientRect().left - view.left - 55 :
-      fold?.width ? Math.min(x - 33, fold.left - view.left - 24) : x - 33;
+      Math.min(x - 33, fold?.width ? fold.left - view.left - 24 : Infinity,
+        marker && marker.width ? marker.left - view.left - 24 : Infinity);
     const flow = !table && paragraph.closest('.word-section-flow');
     let handleX = edge;
     if (flow && [...flow.querySelectorAll<HTMLElement>(':scope > .word-section-column-divider')].some(divider=>{
@@ -355,6 +449,18 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
       const left = rect.left - view.left + parseFloat(getComputedStyle(page).paddingLeft)*factor - 28;
       const right = rect.right - view.left - parseFloat(getComputedStyle(page).paddingRight)*factor + 6;
       locate(grip, Math.max(1,Math.min(root.clientWidth-22,left<1 ? right : left)),y);
+    } else if (marker && (handleX < 1 || handleX + 22 > root.clientWidth)) {
+      // Horizontal scrolling can leave neither paper margin visible. Use empty space
+      // after the actual line, or hide the grip while the line fills the entire viewport.
+      const line = document.createRange();
+      line.selectNodeContents(paragraph);
+      let end = marker.right;
+      for (const rect of line.getClientRects()) {
+        if (rect.bottom > box.top && rect.top < box.top + 22) end = Math.max(end, rect.right);
+      }
+      const outer = end - view.left + 6;
+      if (outer >= 1 && outer + 22 <= root.clientWidth) locate(grip, outer, y);
+      else grip.hidden = true;
     } else if ((table || fold) && edge < 1) {
       const outer = table ? table.getBoundingClientRect().right - view.left + 18 : right + 4;
       locate(grip, Math.min(root.clientWidth - 22, outer), y);
@@ -396,8 +502,10 @@ export function createWordParagraphLayout(host: HTMLElement, root: HTMLElement, 
     layer.remove();
   },{once:true});
   return {
+    startStory() { if (state?.storyCommand) start() },
     leave() { if (active) close() },
     update(next?: LayoutState): OfficeTab | undefined {
+      if (Boolean(next?.storyCommand)!==Boolean(state?.storyCommand)) active=false;
       if (state?.id !== next?.id) {
         cancelDrag?.();
         // Disarm the old hit area until the new paragraph has been measured.

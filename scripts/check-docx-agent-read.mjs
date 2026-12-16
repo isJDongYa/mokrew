@@ -138,8 +138,15 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     assert.notEqual(emoji.runs[0].italic, true);
     await assert.rejects(read({ scope: 'paragraph', id: paragraphId, offset: 6 }), /位于字符中间/u);
 
+    const format = { italic: true, underlineStyle: 'double', underlineColor: '#0070C0', highlightName: 'yellow',
+      capitalization: 'small-caps', characterSpacing: 1.5, kerning: 9, scaling: 85, position: -2 };
+    function checkAppearance(word) {
+      const reference = word.runs.find(run => run.text === '[ref]');
+      for (const [key, expected] of Object.entries(format)) assert.equal(reference[key], expected, key);
+      assert.equal(word.runs.find(run => run.text.includes('Lock')).underlineColor, undefined);
+    }
     const command = { kind: 'document.batch', commands: [
-      { kind: 'word.setRunFormat', paragraphId, startOffset: hit.startOffset, endOffset: hit.endOffset, format: { italic: true } },
+      { kind: 'word.setRunFormat', paragraphId, startOffset: hit.startOffset, endOffset: hit.endOffset, format },
       { kind: 'word.mergeTableCells', tableId: table.id, startCellId: cell.id, endCellId: neighbor.id },
     ] };
     await assert.rejects(invoke('document_edit', { revision: overview.document.revision, command }), /读取当前文档版本/u);
@@ -153,7 +160,7 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     await assert.rejects(invoke('document_edit', { ...write, command:command.commands[0] }), /请求 ID/u);
     const current = await read({ scope: 'paragraph', id: paragraphId });
     assert.equal(current.document.revision, match.document.revision + 1);
-    assert.equal(current.content.word.runs.find(run => run.text === '[ref]').italic, true);
+    checkAppearance(current.content.word);
     const column = (await read({ scope: 'table', id: table.id, column: 2, limit: 1 })).content.word;
     assert.deepEqual(column.items[0].cells.map(item => [item.id, item.column, item.colSpan]), [[cell.id, 1, 2]]);
     await assert.rejects(read({ scope: 'cell', id: neighbor.id }), /当前 Word AST 中没有 cell 节点/u);
@@ -163,7 +170,7 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     const preview = await tree.dispatch('document.preview', { id });
     const previewTable = preview.content.word.blocks.find(block => block.id === table.id);
     assert.equal(preview.document.revision, current.document.revision);
-    assert.equal(previewTable.rows[0].cells[0].blocks[0].runs.find(run => run.text === '[ref]').italic, true);
+    checkAppearance(previewTable.rows[0].cells[0].blocks[0]);
     const full = await read();
     assert.equal(full.content.word.blocks[0].id, body.items[0].id);
     const [liveOverview, liveOutline] = await Promise.all([read({scope:'overview'}),read({scope:'outline'})]);
@@ -192,7 +199,7 @@ test('DOCX agent reads scoped live AST selections and writes the same selections
     const reopened = await read({ scope: 'paragraph', id: paragraphId });
     assert.equal(reopened.document.id, id);
     assert.equal(reopened.content.word.text, targetText);
-    assert.equal(reopened.content.word.runs.find(run => run.text === '[ref]').italic, true);
+    checkAppearance(reopened.content.word);
     if (output) {
       mkdirSync(output, { recursive: true });
       copyFileSync(target, join(output, 'docx-22-agent-selection-saved-reopened.docx'));

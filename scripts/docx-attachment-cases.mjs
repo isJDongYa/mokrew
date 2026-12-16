@@ -7,6 +7,12 @@ export const attachmentName = 'Hydraulic 阀门 87.csv';
 export const fallbackImage = 'docx-87-fallback-certificate.png';
 export const attachmentFixtures = [attachmentDocument, attachmentName, fallbackImage];
 
+export function attachmentCommand(session, payload, previewImage) {
+  const afterParagraphId = session.preview().word.blocks.find(block => block.text?.includes('Registry witness')).id;
+  return { kind: 'word.insertFileAttachment', afterParagraphId, fileName: attachmentName,
+    base64: payload.toString('base64'), previewImage };
+}
+
 export function assertPackageAttachment(documentBytes, payload) {
   const entries = unzipSync(documentBytes);
   const body = Buffer.from(entries['word/document.xml']).toString();

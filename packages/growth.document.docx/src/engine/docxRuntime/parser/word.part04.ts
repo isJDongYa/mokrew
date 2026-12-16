@@ -1,4 +1,8 @@
 // @ts-nocheck
+import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
+import { internalDocxTarget } from '../opc/internalTarget.js';
+import { chartExChoiceSupport } from './wordChartEx.js';
+import { chartExNamespace } from '../wordChartDrawing.js';
 import { cacheNamespace } from '../fieldCache.js';
 import { readWordVmlAnchor, wordVmlWrap } from './wordVmlAnchor.js';
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
@@ -110,6 +114,7 @@ function parseRunProperties(node, themeFonts) {
         ...(shading ? { shading: { ...shading, ...wordFormattingAttributes(shadingElement, ['themeColor', 'themeTint', 'themeShade', 'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
         ...(border ? { border } : {}),
         ...optional('glyphFill', glyphFill),
+        ...wordOpenType(node),
         ...(word2010Child(node,'shadow')?{glyphShadow:true}:{}),
         ...(word2010Child(node,'glow')?{glyphGlow:true}:{}),
         ...(word2010Child(node,'reflection')?{glyphReflection:true}:{}),
@@ -232,7 +237,7 @@ function parsePageLayout(section, relationships, context) {
         && [manuscriptRows,manuscriptColumns].every(n => Number.isInteger(n) && n >= 1 && n <= 100)
         && /^[0-9a-f]{6}$/iu.test(manuscriptAttr('color'))
         && ['portrait','landscape'].includes(manuscriptAttr('previousOrientation'))
-        && ['lrTb','tbRl','tbRlV','btLr','tbLrV'].includes(manuscriptAttr('previousDirection'))
+        && ['lrTb','tbRl','tbRlV','btLr','tbLrV','lrTbV'].includes(manuscriptAttr('previousDirection'))
         ? {rows:manuscriptRows, columns:manuscriptColumns, color:manuscriptAttr('color'),
            previousOrientation:manuscriptAttr('previousOrientation'), previousDirection:manuscriptAttr('previousDirection')}
         : undefined;
@@ -253,6 +258,7 @@ function parsePageLayout(section, relationships, context) {
             ...optional('spacing', points(wordAttribute(column, 'space'))),
         })) : [];
     return {
+        ...optional('footnoteColumns', wordDecimal(wordAttribute(officeChild(section, OOXML_NAMESPACE.word2012, 'footnoteColumns'), 'val'))),
         width: roundPoint(width),
         height: roundPoint(height),
         orientation: orientationValue === 'landscape' || orientationValue === 'portrait'
@@ -323,8 +329,9 @@ function wordPageBorderImages(edge, side, relationships, context) {
         const id = relationshipAttribute(edge, name);
         if (!id) return [];
         const match = relationships?.get(id);
-        const resourceId = match?.targetMode !== 'External' && match?.type.endsWith('/image')
-            && context?.pkg.hasPart(match.target) ? context.addResource(match.target) : undefined;
+        const target = internalDocxTarget(match);
+        const resourceId = target && match.type.endsWith('/image')
+            && context?.pkg.hasPart(target) ? context.addResource(target) : undefined;
         return [[name === 'id' ? 'image' : name, { id, ...optional('resourceId', resourceId) }]];
     }));
 }
@@ -352,6 +359,9 @@ function nextListMarker(context, numberingId, level) {
         if (referencedLevel > level) return '';
         const referencedDefinition = context.numbering.get(numberingId)?.get(referencedLevel);
         const value = counters[referencedLevel] ?? referencedDefinition?.start ?? 0;
+        // A list started at a nested level may display a parent before its own
+        // first paragraph. That displayed prefix consumes the parent start value.
+        if (referencedLevel < level && referencedDefinition) counters[referencedLevel] ??= value;
         return definition.legal ? String(value) : formatListCounter(value, referencedDefinition?.format ?? 'decimal', referencedDefinition?.customFormat);
     });
     if (!text) return undefined;
@@ -521,10 +531,22 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
         if (ordinals && Object.hasOwn(indices, name) && isWord(element, name)) ordinals.set(element, indices[name]++);
     }
     try {
-        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace]), { ...callbacks, validateOrder: true,
-            onElement: sourceNodes && ((source, projected) => {
-                sourceNodes.set(projected, { span: locations?.get(source), index: ordinals.get(source), source });
-            }),
+        const visit = pkg.namespaceAudit?.visitPart(partPath);
+        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace]), { ...callbacks, validateOrder: true,
+            supportsChoice: chartExChoiceSupport(pkg, partPath),
+            onAlternate(decision, node) {
+                if (node.children.some(child => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim()))
+                    throw new Error('MCE AlternateContent cannot contain text outside a Choice or Fallback');
+                callbacks.onAlternate?.(decision, node);
+            },
+            onElement(source, projected) {
+                // Valid Choice and Fallback wrappers are consumed by the selector.
+                if (source.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility
+                    && (source.name.localName === 'Choice' || source.name.localName === 'Fallback'))
+                    throw new Error('MCE ' + source.name.localName + ' must be a direct child of AlternateContent');
+                visit?.(projected);
+                sourceNodes?.set(projected, { span: locations?.get(source), index: ordinals.get(source), source });
+            },
         });
     } catch (error) {
         throw new Error(`${partPath}: ${error.message}`, { cause: error });
@@ -539,7 +561,9 @@ function rootElement(document, localName) {
 }
 
 function relatedPart(relationships, suffix, pkg, fallback) {
-    const target = [...relationships.values()].find((relationship) => relationship.type.endsWith(suffix))?.target;
+    const relation = [...relationships.values()].find((relationship) => relationship.type.endsWith(suffix));
+    if (relation?.targetMode === 'External') return undefined;
+    const target = internalDocxTarget(relation);
     if (target && pkg.hasPart(target))
         return target;
     return pkg.hasPart(fallback) ? fallback : undefined;
@@ -715,6 +739,7 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
     const height = vmlLayoutLength(style.get('height'), 'vertical', coordinateSpace);
     const shapeId = getOoxmlAttribute(shape, undefined, 'id');
     const textBox = directVmlChildren(shape, 'textbox')[0];
+    const story = textBox && directWordChild(textBox, 'txbxContent');
     const group = shape.name.localName === 'group';
     const fill = directVmlChildren(shape, 'fill')[0];
     const stroke = directVmlChildren(shape, 'stroke')[0];
@@ -755,7 +780,7 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
         ...optional('verticalOffset', vmlLayoutLength(style.get('margin-top') ?? style.get('top'), 'vertical', coordinateSpace)),
         ...optional('rotation', numericStyleValue(style.get('rotation'))),
         ...optional('wrap', parseVmlWrap(shape)),
-        ...optional('text', textBox ? visibleText(textBox) || undefined : undefined),
+        ...optional('text', story ? visibleText(story) || undefined : undefined),
         ...optional('geometry', group ? 'group' : getOoxmlAttribute(shape, undefined, 'type')
             ?? shape.name.localName),
         ...optional('coordinateOrigin', coordinateOrigin),

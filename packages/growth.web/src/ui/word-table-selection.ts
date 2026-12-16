@@ -1,5 +1,22 @@
-export type WordCellRange = { startCellId: string; endCellId: string };
-export type WordTableMetrics = { rows: { rowId: string; height: number }[]; columns: number[] };
+import { records, stringValue, type Fields } from './office-ribbon.js';
+
+export type WordCellRange = { startCellId: string; endCellId: string; gridColumn?: number };
+export type WordTableMetrics = { rows: { rowId: string; height: number }[]; columns: number[]; autoHeights?: Record<string,number> };
+
+// Resize against the same text area used to lay out the table. An inline
+// table belongs to its column, containing cell or page, even at high zoom.
+export function wordTableContentBounds(table: HTMLTableElement) {
+  const parent = table.parentElement;
+  if (!parent) return table.getBoundingClientRect();
+  const frame = parent.getBoundingClientRect();
+  if (table.hasAttribute('data-word-floating-table')) return frame;
+  const scale = parent.offsetWidth > 0 ? frame.width / parent.offsetWidth : 1;
+  const style = getComputedStyle(parent);
+  return {
+    left: frame.left + (parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)) * scale,
+    right: frame.right - (parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)) * scale,
+  };
+}
 
 export function wordTablePointFactor(table: HTMLTableElement): number {
   const page = table.closest<HTMLElement>('.office-page');
@@ -7,10 +24,39 @@ export function wordTablePointFactor(table: HTMLTableElement): number {
   return .75 / (scale || 1);
 }
 
-export function wordTableMetrics(table: HTMLTableElement | null): WordTableMetrics | undefined {
+// The ribbon shows the automatic text height without shared border ink.
+// Chromium includes half of a collapsed stroke in each adjacent row's rect.
+// Keep that outer geometry for hit testing, dragging and distribution.
+function wordAutoTextHeight(row:HTMLTableRowElement,pointFactor:number) {
+  let tallest=0;
+  for (const cell of row.cells) {
+    if (cell.rowSpan!==1 || cell.colSpan!==1 || cell.dataset.wordTextDirection) return;
+    const blocks=[...cell.children].filter(child=>!child.matches('[data-word-table-shared-border],[data-word-fine-stroke]'));
+    const p=blocks[0];
+    if (blocks.length!==1 || !p?.matches('p')) return;
+    const text=getComputedStyle(p),box=getComputedStyle(cell);
+    const spacing=[text.marginTop,text.marginBottom,box.paddingTop,box.paddingBottom]
+      .reduce((sum,value)=>sum+Number.parseFloat(value),0);
+    tallest=Math.max(tallest,p.getBoundingClientRect().height*pointFactor+spacing*.75);
+  }
+  return tallest;
+}
+
+export function wordTableMetrics(table: HTMLTableElement | null, forRibbon=false): WordTableMetrics | undefined {
   if (!table) return;
   const pointFactor = wordTablePointFactor(table);
+  const autoHeights:Record<string,number>=Object.create(null);
+  if (forRibbon && table.style.borderCollapse!=='separate') {
+    for (const p of table.querySelectorAll('[data-word-east-asian-cell-line]')) {
+      const row=p.closest('tr'),id=row?.dataset.wordRow;
+      if (!row || !id || id in autoHeights || row.style.height || row.hasAttribute('data-word-row-fragment')
+          || row.closest('table')!==table) continue;
+      const height=wordAutoTextHeight(row,pointFactor);
+      if (height && height>0) autoHeights[id]=height;
+    }
+  }
   return {
+    autoHeights,
     rows: [...table.rows].flatMap(row => row.dataset.wordRow && !row.hasAttribute('data-word-row-fragment')
       ? [{ rowId: row.dataset.wordRow, height: row.getBoundingClientRect().height * pointFactor }] : []),
     columns: [...table.querySelectorAll('colgroup > col')].filter(col => col.closest('table') === table)
@@ -34,6 +80,43 @@ export function wordTableCells(root: HTMLElement, tableId: string): HTMLTableCel
       && cell.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable === tableId) cells.set(id, cell);
   }
   return [...cells.values()];
+}
+
+// Pick only visible logical cells, then read their values from the AST. The
+// paper may repeat a header or split one cell across several page fragments.
+export function wordTableClipboard(root: HTMLElement, table: Fields, range: WordCellRange) {
+  const ids = new Set(wordTableCells(root, stringValue(table.id))
+    .filter(cell => cell.hasAttribute('data-word-cell-selected')).map(cell => cell.dataset.wordCell!));
+  if (!ids.has(range.startCellId) || !ids.has(range.endCellId)) return;
+  const html = document.createElement('table');
+  const lines: string[][] = [];
+  let simple = true;
+  const contents = (block: Fields): string => block.type === 'table'
+    ? records(block.rows).map(row => records(row.cells).map(cell => records(cell.blocks).map(contents).join('\n')).join('\t')).join('\n')
+    : stringValue(block.text);
+  for (const row of records(table.rows)) {
+    const cells = records(row.cells).filter(cell => ids.delete(stringValue(cell.id)));
+    if (!cells.length) continue;
+    const tr = html.insertRow();
+    const values = cells.map(cell => {
+      const value = records(cell.blocks).map(contents).join('\n');
+      const td = tr.insertCell();
+      td.textContent = value;
+      if (Number(cell.colSpan)>1) td.colSpan = Number(cell.colSpan);
+      if (td.colSpan>1 || cell.verticalMerge || /[\n\r\t]/u.test(value)) simple = false;
+      return value;
+    });
+    lines.push(values);
+  }
+  if (ids.size || !lines.length) return;
+  const width = lines[0]!.length;
+  const plain = lines.map(row => row.join('\t')).join('\n');
+  // Native pasteTable takes rectangular TSV. Avoid interpreting a paragraph
+  // break inside a cell or a merged cell as a new row or column.
+  const grid = simple && width > 1 && width <= 63 && lines.length <= 1000 && lines.length * width <= 20000
+    && plain.length <= 1000000 && lines.every(row => row.length === width);
+  html.dataset.mokrewWordCells = grid ? 'grid' : 'text';
+  return { plain, html: html.outerHTML };
 }
 
 export function wordAdjacentTableCell(cells: HTMLTableCellElement[], rowIds: readonly string[], active: HTMLTableCellElement,
@@ -83,6 +166,15 @@ export function paintWordCellRange(root: HTMLElement, range?: WordCellRange): vo
   }
   const row = (cell: HTMLTableCellElement) => rows.get(cell.closest<HTMLElement>('[data-word-row]')?.dataset.wordRow ?? '') ?? 0;
   const column = (cell: HTMLTableCellElement) => Number(cell.dataset.wordColumn) || 0;
+  // The explicit column command highlights a spanning cell once. Only a
+  // rectangular drag should expand the other rows to match that cell's span.
+  if (range.gridColumn !== undefined) {
+    for (const cell of tableCells) {
+      if (column(cell) <= range.gridColumn && range.gridColumn < column(cell) + cell.colSpan)
+        cell.dataset.wordCellSelected = '';
+    }
+    return;
+  }
   let top = Math.min(row(first), row(last)), bottom = Math.max(row(first) + first.rowSpan, row(last) + last.rowSpan);
   let left = Math.min(column(first), column(last)), right = Math.max(column(first) + first.colSpan, column(last) + last.colSpan);
   const intersects = (cell: HTMLTableCellElement) => row(cell) < bottom && row(cell) + cell.rowSpan > top

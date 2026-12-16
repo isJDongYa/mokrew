@@ -31,7 +31,8 @@ export function copyOoxmlArchiveInput(input: Uint8Array, limits = {}) {
 }
 
 export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompressedPart?,
-    lazy?: Map<string,Uint8Array> & { accepts(path:string):boolean; defer(path:string,payload:Uint8Array,length:number,checksum:number):void }) {
+    lazy?: Map<string,Uint8Array> & { accepts(path:string):boolean; defer(path:string,payload:Uint8Array,length:number,checksum:number):void },
+    beforeExtract?: (part:string, size:number, logicalKey:string) => void) {
     if (input.byteLength >= 8
         && input[0] === 0xD0
         && input[1] === 0xCF
@@ -83,10 +84,12 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
             if (previous !== undefined) {
                 throw new Error(`Duplicate OPC part after URI normalization: ${previous.entryPath} and ${info.name}`);
             }
+            const piece = /^(.*)\/\[(0|[1-9]\d*)\]\.(last\.)?piece$/u.exec(normalized);
+            beforeExtract?.(piece ? piece[1] : normalized, info.originalSize, piece ? opcPartComparisonKey(piece[1]) : comparisonKey);
             const deferred = lazy && info.originalSize > 0 && info.compression === 8
                 && physical?.compression === 8 && physical.compressedSize === info.size && lazy.accepts(normalized)
                 ? zipCompressedPayload(input, physical) : undefined;
-            canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, deferred, length: info.originalSize,
+            canonicalParts.set(comparisonKey, { entryPath: info.name, normalized, checksum, physical, deferred, piece, length: info.originalSize,
                 compression: info.compression, compressedBytes: info.size });
             return !deferred;
         },
@@ -95,7 +98,7 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
     if (physicalIndex !== directory.length) throw new Error('OOXML ZIP entry count does not match the central directory');
     const interleaved = new Map();
     const wholeParts = new Set();
-    for (const { entryPath, normalized, checksum, physical, deferred, length, compression, compressedBytes } of canonicalParts.values()) {
+    for (const { entryPath, normalized, checksum, physical, deferred, piece, length, compression, compressedBytes } of canonicalParts.values()) {
         if (deferred) {
             wholeParts.add(opcPartComparisonKey(normalized));
             onPhysicalEntry?.({name:entryPath,part:normalized,compression,compressedBytes,bytes:length,crc32:checksum});
@@ -108,7 +111,6 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
             throw new Error(`OOXML ZIP extractor omitted validated part: ${entryPath}`);
         if (bytes.length !== length || crc32(bytes) !== checksum)
             throw new Error(`OOXML ZIP checksum or length does not match for part ${entryPath}`);
-        const piece = /^(.*)\/\[(0|[1-9]\d*)\]\.(last\.)?piece$/u.exec(normalized);
         if (onPhysicalEntry) onPhysicalEntry({ name: entryPath, part: piece ? piece[1] : normalized, compression, compressedBytes,
             bytes: length, crc32: checksum, ...(piece ? { piece: Number(piece[2]), last: Boolean(piece[3]) } : {}) });
         if (piece) {
@@ -130,8 +132,14 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
         pieces.sort((left, right) => left.index - right.index);
         const name = pieces[0].name;
         if (wholeParts.has(key)) throw new Error(`OOXML package mixes whole and interleaved values for part ${name}`);
-        if (pieces.some((piece, index) => piece.index !== index || piece.last !== (index === pieces.length - 1)))
-            throw new Error(`OOXML interleaved sequence is incomplete or has a misplaced last piece: ${name}`);
+        for (const [index, piece] of pieces.entries()) {
+            if (piece.index !== index || piece.last && index !== pieces.length - 1) {
+                const reason = piece.index < index ? 'duplicate index ' + piece.index
+                    : piece.index > index ? 'missing index ' + index : 'misplaced last piece ' + index;
+                throw new Error(`OOXML interleaved sequence for ${name}: ${reason}`);
+            }
+        }
+        if (!pieces.at(-1).last) throw new Error(`OOXML interleaved sequence for ${name}: missing last piece after index ${pieces.length - 1}`);
         const length = pieces.reduce((sum, piece) => sum + piece.bytes.length, 0);
         if (length > budget.maxPartUncompressedBytes) throw new Error(`OOXML interleaved part size limit exceeded for ${name}: ${length}`);
         const complete = new Uint8Array(length);
@@ -147,7 +155,7 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
     }
     return entries;
 }
-function archiveBudget(limits) {
+export function archiveBudget(limits = {}) {
     const value = (name) => {
         const candidate = limits[name] ?? DEFAULT_ARCHIVE_LIMITS[name];
         if (!Number.isSafeInteger(candidate) || candidate <= 0) {

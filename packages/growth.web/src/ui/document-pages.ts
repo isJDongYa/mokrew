@@ -600,6 +600,7 @@ export function mountDocumentPages(app: Workbench, viewport: HTMLElement, toolba
         const paper = papers[index]!;
         const paintedScale = scale * (Number(page.style.getPropertyValue('--word-device-scale')) || 1);
         page.style.setProperty('--word-page-zoom', String(scale));
+        if (page.hasAttribute('data-document-page')) page.toggleAttribute('data-word-enlarged', scale > 1);
         page.style.setProperty('--word-scale-inline', (paintedScale - 1) * paper.width / 2 + 'px');
         page.style.setProperty('--word-scale-block', (paintedScale - 1) * paper.height + 'px');
       }

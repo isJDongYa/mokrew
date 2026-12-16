@@ -14,6 +14,7 @@ import { defaultWordMergeMappings, readWordMergeInput, wordMailMergeMappings, wo
 
 export function writeWordMailMergeSettings(entries, docPart, context, command) {
     const importing = command.kind === 'word.setMailMergeSource';
+    if (importing && command.clear === true) return removeWordMailMergeSettings(entries, docPart, context);
     const settings = importing ? ensureWordSettingsPart(entries, docPart, context) : openWordSettingsPart(entries, docPart, context);
     if (!settings) throw new Error('DOCX mail merge settings are unavailable');
     context = wordSettingsContext(context, settings.root);

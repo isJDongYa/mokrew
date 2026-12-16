@@ -52,6 +52,19 @@ function initializeSchemaResolver(): void {
   if (!registered) throw new Error('Office XML Schema import provider unavailable');
 }
 
+// libxml2 accepts punctuation-only base64Binary values such as "!". In
+// WordprocessingML this can silently invalidate uniqueTag and the four
+// binary settings attributes. Restate the XSD lexical space, including
+// collapsed whitespace and the zero padding bits of the final sextet.
+function wordBinaryAttributes(schema: string): string {
+  const symbol = '[a-zA-Z0-9+/] *';
+  const pattern = ' *(' + symbol.repeat(4) + ')*(' + symbol + '[AQgw] *= *= *|'
+    + symbol.repeat(2) + '[AEIMQUYcgkosw048] *= *)?';
+  return schema.replace(/<xsd:attribute name="(val|hashValue|saltValue|hash|salt)" type="xsd:base64Binary"([^>]*)\/>/gu,
+    '<xsd:attribute name="$1"$2><xsd:simpleType><xsd:restriction base="xsd:base64Binary">'
+    + '<xsd:pattern value="' + pattern + '"/></xsd:restriction></xsd:simpleType></xsd:attribute>');
+}
+
 export function ooxmlSchemaProfile(family: OoxmlSchemaFamily): SchemaProfile {
   const existing = profiles.get(family);
   if (existing) return existing;
@@ -69,6 +82,7 @@ export function ooxmlSchemaProfile(family: OoxmlSchemaFamily): SchemaProfile {
     const url = prefix + name;
     xml = xml.replace('<xsd:import namespace="http://www.w3.org/XML/1998/namespace"/>',
       '<xsd:import namespace="http://www.w3.org/XML/1998/namespace" schemaLocation="xml.xsd"/>');
+    if (name === 'wml.xsd') xml = wordBinaryAttributes(xml);
     // The three Strict ST_OnOff constraints use the Transitional literal off.
     if (family === 'strict' && name === 'wml.xsd') {
       xml = xml.replaceAll('type="s:ST_OnOff" use="optional" default="off"', 'type="s:ST_OnOff" use="optional" default="false"');
@@ -91,7 +105,18 @@ export function readOoxmlSchemaDefinition(path: string): string {
 function validatorFor(profile: SchemaProfile, path: string): XsdValidator {
   const cached = profile.validators.get(path);
   if (cached) return cached;
-  const xml = XmlDocument.fromBuffer(schemaFiles.get(path)!, { url: path, option: readOptions });
+  // Transitional WML references VML through processContents="lax".
+  // Compile the three shipped entry points together so a declared shape
+  // is checked while genuinely undeclared extensions remain admissible.
+  // Do not change the WML archive, Strict or other document formats.
+  const { wordprocessingml, vml, officeVml } = OOXML_NAMESPACE;
+  const useVml = path === profile.paths.get(wordprocessingml) && profile.paths.has(vml) && profile.paths.has(officeVml);
+  const xml = useVml
+    ? XmlDocument.fromString('<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema">'
+      + [wordprocessingml, vml, officeVml].map(ns => '<xsd:import namespace="' + ns
+        + '" schemaLocation="' + profile.paths.get(ns) + '"/>').join('')
+      + '</xsd:schema>', { url: path + '.set', option: readOptions })
+    : XmlDocument.fromBuffer(schemaFiles.get(path)!, { url: path, option: readOptions });
   try {
     const compiled = XsdValidator.fromDoc(xml);
     profile.validators.set(path, compiled);

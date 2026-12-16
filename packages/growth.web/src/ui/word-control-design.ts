@@ -35,7 +35,7 @@ export function activateWordPaperControl(view: OfficeView, anchor: HTMLElement, 
   } else if (control.type === 'dropdown' || control.type === 'combo-box') {
     tools.app.popups.menu(anchor, records(control.listItems).map(item => ({
       label: stringValue(item.displayText ?? item.value),
-      checked: wordControlValue(control) === stringValue(item.value),
+      checked: !control.showingPlaceholder && wordControlValue(control) === stringValue(item.value),
       run: () => write({ value: stringValue(item.value) }),
     })));
   } else if (control.type === 'date') {
@@ -52,19 +52,80 @@ export function activateWordPaperControl(view: OfficeView, anchor: HTMLElement, 
     date.addEventListener('change', () => { if (date.validity.valid) commit(date.value) });
     const clear=textButton(tools.label(['清空日期','Clear date']),()=>commit(''),'x');
     clear.disabled=!existing;
-    picker.append(date,clear);
+    const cancel = button(tools.label(['取消','Cancel']), () => tools.app.popups.close());
+    const footer = element('div','word-date-actions');
+    footer.append(clear,cancel);
+    picker.append(date,wordDateCalendar(view,existing,commit),footer);
     tools.app.popups.open(anchor, picker);
-    date.focus();
+    date.focus({preventScroll:true});
   }
 }
 
-export function renderWordControlDesigner(view: OfficeView, word: Fields, active: boolean, toggle: () => void) {
+// Month navigation is transient. Only choosing a day or editing the date
+// field commits a value. Calendar arithmetic must not depend on DST.
+function wordDateCalendar({tools}:OfficeView, selected:string, commit:(date:string)=>void) {
+  const grid=element('div','word-date-calendar');
+  const caption=element('strong');
+  caption.setAttribute('aria-live','polite');
+  const locale=tools.label(['zh-CN','en-US']);
+  const monthName=new Intl.DateTimeFormat(locale,{year:'numeric',month:'long',timeZone:'UTC'});
+  const dayName=new Intl.DateTimeFormat(locale,{weekday:'short',timeZone:'UTC'});
+  const now=new Date();
+  const current=selected ? new Date(selected+'T00:00:00Z') : new Date(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate()));
+  const shown=new Date(current);
+  shown.setUTCDate(1);
+  const prev=button(tools.label(['上个月','Previous month']),()=>changeMonth(-1),'chevron-left');
+  const next=button(tools.label(['下个月','Next month']),()=>changeMonth(1),'chevron-right');
+  grid.append(prev,caption,next);
+  for(let i=0;i<7;i++) grid.append(element('span','',dayName.format(Date.UTC(2024,0,1+i))));
+  const days=element('div','word-date-days');
+  grid.append(days);
+  function changeMonth(delta:number) {
+    shown.setUTCMonth(shown.getUTCMonth()+delta);
+    draw();
+  }
+  function draw(focus?:Date) {
+    caption.textContent=monthName.format(shown);
+    prev.disabled=shown.getUTCFullYear()===1 && shown.getUTCMonth()===0;
+    next.disabled=shown.getUTCFullYear()===9999 && shown.getUTCMonth()===11;
+    days.replaceChildren();
+    const day=new Date(shown);
+    const active=focus ?? (current.getUTCFullYear()===shown.getUTCFullYear() && current.getUTCMonth()===shown.getUTCMonth() ? current : shown);
+    while(day.getUTCMonth()===shown.getUTCMonth()) {
+      const iso=day.toISOString().slice(0,10);
+      const pick=button(String(day.getUTCDate()),()=>commit(iso));
+      pick.setAttribute('aria-label',iso);
+      pick.setAttribute('aria-pressed',String(iso===selected));
+      pick.tabIndex=day.getTime()===active.getTime()?0:-1;
+      if(day.getUTCDate()===1) pick.style.gridColumnStart=String((day.getUTCDay()+6)%7+1);
+      days.append(pick);
+      day.setUTCDate(day.getUTCDate()+1);
+    }
+    if(focus) days.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus({preventScroll:true});
+  }
+  days.addEventListener('keydown',event=>{
+    const delta:Record<string,number>={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
+    const target=event.target;
+    if(!(target instanceof HTMLButtonElement) || !delta[event.key]) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const date=new Date(target.getAttribute('aria-label')+'T00:00:00Z');
+    date.setUTCDate(date.getUTCDate()+delta[event.key]!);
+    if(date.getUTCFullYear()<1 || date.getUTCFullYear()>9999) return;
+    shown.setUTCFullYear(date.getUTCFullYear(),date.getUTCMonth(),1);
+    draw(date);
+  });
+  draw();
+  return grid;
+}
+
+export function renderWordControlDesigner(view: OfficeView, word: Fields, active: boolean, toggle: () => void, selectedControl: () => string | undefined) {
   const tools = view.tools;
   const stores = records(word.customXmlParts).filter(store => store.storeItemId && records(object(store.bindingTargets).targets).length);
   const controls = records(word.contentControls).filter(control => isWordFillControl(control) && bindingTypes.has(stringValue(control.type)));
   const mode = tools.action(['控件设计模式', 'Control design mode'], 'drafting-compass', toggle, { pressed: active });
   const mapping = tools.action(['XML 映射窗格', 'XML mapping pane'], 'list-tree', anchor => {
-    openMapping(view, anchor, stores, controls, word.trackChanges === true
+    openMapping(view, anchor, stores, controls, selectedControl(), word.trackChanges === true
       || object(object(word.settings).documentProtection).enforcement === true);
   }, { disabled: !stores.length });
   if (!stores.length) {
@@ -86,6 +147,8 @@ export function renderWordControlDesigner(view: OfficeView, word: Fields, active
     const choice=form.querySelector('select')!;
     const field=form.querySelector('input')!;
     const submit=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const current=selectedControl();
+    if (current && available.some(c=>c.contentControlId===current)) choice.value=current;
     field.maxLength=255;
     const sync=()=>{submit.disabled=!read().prompt?.trim()};
     const load=()=>{
@@ -101,7 +164,7 @@ export function renderWordControlDesigner(view: OfficeView, word: Fields, active
   return tools.group(['控件设计', 'Control design'], mode, prompt || undefined, mapping);
 }
 
-function openMapping(view: OfficeView, anchor: HTMLElement, stores: Fields[], controls: Fields[], locked: boolean) {
+function openMapping(view: OfficeView, anchor: HTMLElement, stores: Fields[], controls: Fields[], current: string | undefined, locked: boolean) {
   const tools = view.tools;
   const local = tools.label.bind(tools);
   const panel = element('div', 'menu word-xml-mapping');
@@ -119,6 +182,7 @@ function openMapping(view: OfficeView, anchor: HTMLElement, stores: Fields[], co
     const label = stringValue(item.title) || stringValue(item.tag) || stringValue(item.contentControlId);
     return new Option(label, stringValue(item.contentControlId));
   }));
+  if (current && controls.some(c=>c.contentControlId===current)) control.value=current;
   const store = element('select');
   store.append(...stores.map(item => {
     const label = [item.rootName, item.rootNamespaceUri].map(stringValue).filter(Boolean).join(' · ');
@@ -151,6 +215,7 @@ function openMapping(view: OfficeView, anchor: HTMLElement, stores: Fields[], co
     targets.replaceChildren(...records(object(chosen?.bindingTargets).targets).map(target =>
       new Option(stringValue(target.xpath), stringValue(target.xpath))));
     if (preferred && [...targets.options].some(option => option.value === preferred)) targets.value = preferred;
+    else if (preferred) targets.selectedIndex = -1;
     else if (targets.options.length) targets.selectedIndex = 0;
     refreshTarget();
   }
@@ -162,7 +227,9 @@ function openMapping(view: OfficeView, anchor: HTMLElement, stores: Fields[], co
     selected.textContent = path || local(['尚未绑定', 'Unbound']);
     const boundStore = stringValue(existing.storeItemId);
     if ([...store.options].some(option => option.value === boundStore)) store.value = boundStore;
-    refreshStore(path);
+    // Preserve the authored XPath in the status text. Highlight only a
+    // target resolved by the document model, never an unrelated first row.
+    refreshStore(stringValue(existing.targetPath) || path);
   }
   control.addEventListener('change', refreshControl);
   store.addEventListener('change', () => refreshStore());

@@ -9,7 +9,8 @@ const batchSource = 'docx-26-tide-gate-revision-batches.docx';
 const comparisonSource = 'docx-28-auxiliary-relay-original.docx';
 const comparisonRevision = 'docx-28-auxiliary-relay-revised.docx';
 
-export const reviewEditFixtures = [reviewSource, batchSource, comparisonSource, comparisonRevision];
+const plainReview='docx-01-operations-handbook.docx';
+export const reviewEditFixtures = [reviewSource, batchSource, comparisonSource, comparisonRevision, plainReview];
 
 async function reopenReviewCopy({ host, workspace, project, savedChecklistSamples }, id, name, copyName) {
   const path = join(project, copyName);
@@ -313,7 +314,7 @@ export async function checkDocxComparisonReport(context){
   return checkDocxComparison({...context,reportOnly:true});
 }
 
-export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice, call, openOffice, activeDocument, saveDocument, evaluate, until, shot, passed,
+export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice, call, openOffice, activeDocument, saveDocument, evaluate, until, shot, passed, mouseClick,
   hit, toggleMax, resize, project, savedChecklistSamples, host, ui, valueOf, workspace, waitForFolder, pickerRow,
   pickerButton }) {
   const source = comparisonSource;
@@ -324,9 +325,19 @@ export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice,
   const change = id => dialog + ' [data-word-compare-change="word-change-' + id + '"]';
   const action = title => 'button[aria-label="' + title + '"]';
   const expected = ['text', 'text', 'insert-paragraph', 'delete-paragraph', 'run-format', 'paragraph-format', 'text'];
+  const compareItem='[role=menuitem][aria-label="比较…"]';
+  const ribbonMenu=async()=>{
+    await clickWordRibbon({evaluate,mouseClick,until},action('比较')+'[aria-haspopup=menu]');
+    await until(()=>evaluate('Boolean('+ui(compareItem)+')'),'compare menu');
+    const labels=await evaluate('Array.from(document.querySelectorAll(".menu [role=menuitem]"),n=>[n.ariaLabel,n.disabled])');
+    assert.deepEqual(labels,[['比较…',false],['显示源文档',true]]);
+  };
   const changes = () => evaluate(`Array.from(document.querySelectorAll('${dialog} [data-word-compare-change]'), item => item.dataset.kind)`);
   const choose = async (toolbar,cancel=false) => {
-    await hit('open the Word comparison source picker', toolbar + ' ' + action('比对 DOCX'));
+    if(toolbar==='.office-ribbon-body'){
+      await ribbonMenu();
+      await mouseClick(compareItem);
+    }else await hit('open the Word comparison source picker', toolbar + ' ' + action('比对 DOCX'));
     await waitForFolder(project);
     const candidate = pickerRow(join(project, revised));
     await until(() => evaluate(`Boolean(${candidate})`), 'the revised DOCX is available in the workspace');
@@ -355,11 +366,39 @@ export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice,
       await shot(prefix+'step-'+(index+1));
     }
     await shot(prefix+'three-views');
+    if(toolbar==='.office-ribbon-body'){
+      const choice=dialog+' select[aria-label="显示源文档"]';
+      for(const [key,files] of [['original',[source]],['revision',[revised]],['none',[]],['both',[source,revised]]]){
+        await valueOf(choice,key);
+        const shown=await evaluate('Array.from(document.querySelectorAll(".word-compare-columns span")).filter(e=>e.getClientRects().length).map(e=>e.textContent)');
+        assert.equal(shown.length,files.length);
+        files.forEach((f,i)=>assert.ok(shown[i].includes(f)));
+        assert.equal(await evaluate('Array.from(document.querySelectorAll(".word-compare-source")).filter(n=>n.getClientRects().length).length'),files.length);
+        assert.deepEqual(await mark(),[['del','07:30']]);
+        await hit('retained change when switching source visibility',dialog+' '+action('下一处差异'));
+        assert.deepEqual(await mark(),[['ins','08:15']]);
+        await shot(prefix+key);
+        await hit('return to the deletion in the same change',dialog+' '+action('上一处差异'));
+      }
+    }
     await valueOf(layout,'parallel');
     assert.equal(await evaluate('document.querySelectorAll(".word-compare-source").length'),0);
     await valueOf(layout,'result');
   };
   await resize(1536, 960);
+  if(!reportOnly){
+    const before=readFileSync(join(project,plainReview));
+    await openOffice(plainReview,'.office-page');
+    if(await evaluate('Boolean('+ui('.document-mode[aria-label="编辑"]')+')'))
+      await hit('edit the local handbook','.document-mode[aria-label="编辑"]');
+    await hit('open review before comparing','[role="tab"][aria-label="审阅"]');
+    await ribbonMenu();
+    await shot('top-235-disabled');
+    for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await until(()=>evaluate('!'+ui(compareItem)),'dismiss comparison menu');
+    assert.deepEqual(readFileSync(join(project,plainReview)),before);
+    await toggleMax(false);
+  }
   await openOffice(source, '.office-page[data-document-page="2"]');
   if (await evaluate('Boolean(' + ui('.document-mode[aria-label="只读"]') + ')')) await hit('show the original in the reader', '.document-mode[aria-label="只读"]');
   if(!reportOnly)await choose('.document-reading-controls',true);
@@ -454,10 +493,20 @@ export async function checkDocxComparison({ reportOnly=false, reopenSavedOffice,
   assert.deepEqual(readFileSync(join(project, revised)), revisedBytes);
   await shot('checklist-docx-28-compare');
   await hit('close the read-only Word comparison', dialog + ' ' + action('关闭比对'));
+  await until(async () => await evaluate(`!document.querySelector('${dialog}')`), 'comparison has closed');
+  assert.deepEqual(readFileSync(join(project, source)), sourceBytes);
+  assert.deepEqual(readFileSync(join(project, revised)), revisedBytes);
+  await shot('top-235-closed');
   passed('DOCX-E258');
 
   await hit('edit the original DOCX to select changes for merge', '.document-mode[aria-label="编辑"]');
   await hit('switch to the review ribbon', '[role="tab"][aria-label="审阅"]');
+  await choose('.office-ribbon-body');
+  await hit('close from review without merging', dialog + ' ' + action('关闭比对'));
+  await until(async()=>await evaluate('!'+ui(dialog)),'return from review comparison');
+  assert.deepEqual(readFileSync(join(project,source)),sourceBytes);
+  assert.deepEqual(readFileSync(join(project,revised)),revisedBytes);
+  passed('UI-T235','UI-L095','UI-L096');
   await choose('.office-ribbon-body');
   await hit('select one change before switching', change(1) + ' input[type="checkbox"]');
   await hit('swap from edit mode',swap);

@@ -188,6 +188,15 @@ function driver(context) {
 }
 
 export async function checkDocxPaperContextMenu(context) {
+  const { installMemoryClipboard } = await import('./docx-memory-clipboard.mjs');
+  const clip = await installMemoryClipboard(context);
+  try {
+    await clip.write({'text/plain':'Local context menu fixture'});
+    await checkPaperContextSelection(context);
+  } finally { await clip.dispose() }
+}
+
+async function checkPaperContextSelection(context) {
   const { call, evaluate, mouseClick, resize, shot, project, passed, until, ui } = context;
   const { scenario, clickGlyph, observe, press, status, record } = driver(context);
   const file = join(project, source);
@@ -221,6 +230,8 @@ export async function checkDocxPaperContextMenu(context) {
   const key = await evaluate(ui(item('复制') + ' .shortcut') + '.textContent');
   assert.equal(key, process.platform === 'darwin' ? '⌘C' : 'Ctrl+C');
   await press('Escape', 'Escape', 27);
+  await until(()=>evaluate('!document.querySelector(".menu [role=menuitem]")'),'dismiss menu inside original selection');
+  assert.equal(await plain(),'bravo');
   const outside = await measure(next, 15);
   await contextAt(outside);
   await until(async () => await plain() !== 'bravo', 'right-click outside an existing range moves to the new paragraph');
@@ -229,6 +240,9 @@ export async function checkDocxPaperContextMenu(context) {
     return { text: selection.toString(), owner: selection.focusNode?.parentElement?.closest('[data-paragraph]')?.dataset.paragraph };
   })()`);
   assert.equal(moved.owner, 'word:para:00004603');
+  assert.ok(!moved.text || moved.text==='keep');
+  await observe('.menu [role=menuitem]');
+  assert.equal(await evaluate('Boolean('+ui(item('复制')+':enabled')+')'),!!moved.text);
   await press('Escape', 'Escape', 27);
   const from = await measure(first, 1);
   const to = await measure(next, 20);
@@ -2406,6 +2420,59 @@ export async function checkDocxPaperTable(context) {
   passed('DOCX-099-grid-insert-paper-focus');
 }
 
+export async function checkDocxPaperRangeSpacing(context) {
+  const {evaluate,call,resize,hit,mouseClick,saveDocument,reopenSavedOffice,until,shot,passed}=context;
+  const {scenario,select,press,typing,observe,word,status,record,roundtrip}=localDocxDriver(context);
+  await resize(1590,940);
+  await scenario(source);
+  const a=paragraph('05'),b=paragraph('06');
+  await mouseClick(ribbon+' .office-file-menu');
+  await hit('open selection properties','[role=menuitem][aria-label="文档属性"]');
+  const selection=await select(a,b,2,9,true);
+  assert.match(selection,/per transfer[\s\S]*Lower tra/u);
+  const control='.office-properties:not([hidden]) input[aria-label="段前间距"]';
+  await observe(control);
+  const observed=()=>evaluate(`(()=>{
+    const s=getSelection();
+    return {direction:s.direction,selection:s.toString(),focus:document.activeElement.className};
+  })()`);
+  const restore=async()=>until(async()=>{
+    const s=await observed();
+    return s.direction==='backward'&&s.selection===selection&&s;
+  },'reverse multi-paragraph selection restored');
+  const input=async n=>{
+    await mouseClick(control);
+    const modifiers=process.platform==='darwin'?4:2;
+    for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{
+      type,key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers,...(type==='keyDown'?{commands:['selectAll']}:{})});
+    await typing(String(n));
+    assert.equal(await evaluate('document.querySelector('+JSON.stringify(control)+').valueAsNumber'),n);
+  };
+  const spacing=w=>w.blocks.map(p=>p.paragraphFormat?.spaceBefore??0);
+  const start=await status(),before=spacing(await word());
+  await input(24);
+  await press('Escape','Escape',27);
+  const cancelled=await restore();
+  assert.equal((await status()).revision,start.revision);
+  assert.deepEqual(spacing(await word()),before);
+  await input(19);
+  await press('Enter','Enter',13);
+  await until(async()=>(await status()).cursor===start.cursor+1,'one command for two paragraphs');
+  const expected=before.slice();
+  expected.splice(4,2,19,19);
+  assert.deepEqual(spacing(await word()),expected);
+  const committed=await restore();
+  await shot('docx-range-spacing');
+  const matches=(w,expected)=>JSON.stringify(spacing(w))===JSON.stringify(expected);
+  await roundtrip(w=>matches(w,before),w=>matches(w,expected));
+  await saveDocument();
+  await reopenSavedOffice(source,a);
+  assert.deepEqual(spacing(await word()),expected);
+  for(const selector of [a,b])assert.equal(await evaluate('document.querySelector('+JSON.stringify(selector)+').style.marginTop'),'19pt');
+  record('paper-range-spacing',source,{before,expected,cancelled,committed});
+  passed('UI-E040');
+}
+
 export async function checkDocxPaperInspector(context) {
   const { call, evaluate, resize, hit, mouseClick, mousePoint, shot, saveDocument, reopenSavedOffice, toggleMax, project, passed, until, ui } = context;
   const { scenario, observe, clickGlyph, text, expect, press, typing, cursor, status, record } = driver(context);
@@ -3361,6 +3428,59 @@ async function pageTypingDriver(context,name=corePageTypingFixtures[0]){
     return observed;
   };
   return {...driver,name,id,invoke,steps,inspect};
+}
+
+export async function checkDocxPaperMixedBurst(context) {
+  const {until, evaluate, shot, saveDocument, reopenSavedOffice, passed} = context;
+  const {name, clickGlyph, history, word, line, status, record, steps, inspect, cursor} = await pageTypingDriver(context);
+  const target = line('E0000003');
+  const original = (await word()).blocks;
+  const index = original.findIndex(b=>b.id.endsWith('E0000003'));
+  const p = original[index], offset = 17;
+  await clickGlyph(target, offset);
+  await inspect('before-mixed', p.id, offset, p.text);
+  const before = await status();
+  const left = '01码A02验B03查C', right = '04更D05改E06完F';
+  const input = [
+    ...left, '错', 'Backspace', 'Enter', ...right.slice(0,6), 'Z', 'Backspace', ...right.slice(6),
+  ];
+  // Same event loop turn: no wait for an edit receipt, repaint or a keyboard repeat.
+  const consumed = await evaluate(`(()=>{
+    const root=document.querySelector('.document-body[data-word-paper-editor]');
+    return ${JSON.stringify(input)}.map(key=>{
+      const control=key==='Enter'||key==='Backspace';
+      const event=control
+        ?new KeyboardEvent('keydown',{key,code:key,bubbles:true,cancelable:true})
+        :new InputEvent('beforeinput',{data:key,inputType:'insertText',bubbles:true,cancelable:true});
+      return !root.dispatchEvent(event);
+    });
+  })()`);
+  assert.ok(consumed.every(Boolean),JSON.stringify(consumed));
+  const first = p.text.slice(0,offset)+left, last = right+p.text.slice(offset);
+  await until(async()=> (await cursor())?.offset===right.length, 'mixed queue drains to the second line');
+  const split = (await word()).blocks[index+1];
+  await inspect('after-mixed', split.id, right.length, last);
+  const texts = blocks=>blocks.map(b=>b.text);
+  const expected = texts(original);
+  expected.splice(index,1,first,last);
+  assert.deepEqual(texts((await word()).blocks),expected);
+  const end = await status();
+  await shot('docx-mixed-burst');
+  const edits=end.cursor-before.cursor;
+  assert.ok(edits>1 && edits<=input.length);
+  for (const [label,start,delta,goal] of [['撤销',before.cursor, -1, texts(original)],['重做',end.cursor,1,expected]]) {
+    for(let step=1;step<=edits;step++) {
+      await history(label);
+      await until(async()=> (await status()).cursor===start+(step-edits)*delta,label+' step '+step);
+    }
+    assert.deepEqual(texts((await word()).blocks),goal);
+  }
+  await saveDocument();
+  await reopenSavedOffice(name,target);
+  assert.deepEqual(texts((await word()).blocks),expected);
+  await shot('docx-mixed-burst-reopened');
+  record('mixed-burst',name,{input,steps,edits,first,last,blocks:expected.length});
+  passed('UI-E012');
 }
 
 export async function checkDocxCoreInputBurst(context) {
@@ -4546,6 +4666,85 @@ export async function checkDocxPaperNotes(context) {
     if (!index) await toggleMax(false);
   }
   passed('DOCX-044-footnote-continuation-and-endnote-original-paper-roundtrip');
+}
+
+export async function checkDocxPaperPaintWords(context) {
+  const {evaluate,call,resize,mouseClick,mousePoint,saveDocument,reopenSavedOffice,until,shot,passed}=context;
+  const {scenario,press,clickGlyph,history,word,status,record}=localDocxDriver(context);
+  await resize(1560,960);
+  await scenario(source);
+  const a=paragraph('02'),s=paragraph('03'),brush=action('格式刷');
+  const original=(await word()).blocks[1].text;
+  const probe=()=>evaluate(`(()=>{
+    const p=document.querySelector(${JSON.stringify(a)});
+    const strokes=Array.from(p.querySelectorAll('span.word-run')).filter(e=>{
+      const v=getComputedStyle(e);
+      return v.color==='rgb(150, 53, 81)' && Number(v.fontWeight)>=600;
+    });
+    return {words:strokes.map(e=>e.textContent).join('').replaceAll(' ',''),
+      mode:document.querySelector('.document-body').dataset.wordFormatBrush??null,
+      pressed:document.querySelector(${JSON.stringify(brush)})?.getAttribute('aria-pressed'),
+      cursor:getComputedStyle(p.querySelector('.word-run')).cursor};
+  })()`);
+  const wait=async words=>until(async()=>{const p=await probe();return p.words===words&&p},'brushed '+words);
+  const point=offset=>evaluate(`(()=>{
+    const p=document.querySelector(${JSON.stringify(a)});
+    const nodes=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+    let i=${offset};
+    while(nodes.nextNode()){
+      const n=nodes.currentNode;
+      if(i>n.length){i-=n.length;continue;}
+      const r=new Range();
+      r.setStart(n,i);r.collapse(true);
+      const box=r.getBoundingClientRect();
+      return {x:box.left+.1,y:box.top+box.height/2};
+    }
+  })()`);
+  const mouse=(type,at,clickCount=1)=>call('Input.dispatchMouseEvent',{type,...at,button:'left',buttons:type==='mouseReleased'?0:1,clickCount});
+  const drag=async token=>{
+    const start=original.indexOf(token);
+    const first=await point(start),end=await point(start+token.length);
+    await mouse('mousePressed',first);
+    await mouse('mouseMoved',end);
+    await mouse('mouseReleased',end);
+  };
+  const pick=async persistent=>{
+    await clickGlyph(s,13,[1,2]);
+    assert.equal(await evaluate('getSelection().toString()'),'keep');
+    if(!persistent)await mouseClick(brush);
+    else{
+      const p=await mousePoint(brush);
+      for(const count of [1,2])for(const type of ['mousePressed','mouseReleased'])await mouse(type,p,count);
+    }
+    await until(async()=>(await probe()).mode===(persistent?'persistent':'once'),'paint tool armed');
+  };
+  const baseline=await status(),normal=await probe(),states=[];
+  await pick(false);
+  await drag('bravo');
+  states.push(await wait('bravo'));
+  assert.equal(states[0].mode,null);
+  await pick(true);
+  await drag('Alpha');
+  states.push(await wait('Alphabravo'));
+  assert.equal(states[1].mode,'persistent');
+  await drag('delta');
+  states.push(await wait('Alphabravodelta'));
+  assert.equal(states[2].mode,'persistent');
+  await press('Escape','Escape',27);
+  await clickGlyph(a,14);
+  await until(async()=>{const p=await probe();return !p.mode&&p.pressed===normal.pressed&&p.cursor===normal.cursor},'restore painter state and cursor');
+  const stopped=await probe();
+  assert.equal(stopped.words,'Alphabravodelta');
+  assert.equal((await status()).cursor,baseline.cursor+3);
+  await shot('docx-paint-words-stopped');
+  for(const words of ['Alphabravo','bravo','']){await history('撤销');await wait(words)}
+  for(const state of states){await history('重做');await wait(state.words)}
+  await saveDocument();
+  await reopenSavedOffice(source,a);
+  assert.equal((await word()).blocks[1].text,original);
+  assert.equal((await probe()).words,stopped.words);
+  record('paint-words',source,{original,normal,states,stopped});
+  passed('UI-E042');
 }
 
 export async function checkDocxPaperFormatPainter(context) {
@@ -8771,7 +8970,7 @@ export async function checkDocxPaperPersistence(context) {
   assert.deepEqual(unzipSync(readFileSync(file))['word/document.xml'], native['word/document.xml']);
   await shot('docx-cancel-close-keeps-draft');
   await mouseClick(close);
-  await choose('放弃');
+  await choose('不保存');
   await until(() => evaluate('!document.querySelector(' + JSON.stringify(title) + ')'), 'discard closes the document tab');
   assert.deepEqual(unzipSync(readFileSync(file))['word/document.xml'], native['word/document.xml']);
   await toggleMax(false);
@@ -8787,7 +8986,7 @@ export async function checkDocxPaperPersistence(context) {
   await history('重做');
   await expect(selector, final);
   await mouseClick(close);
-  await choose('保存并关闭');
+  await choose('保存');
   await until(() => evaluate('!document.querySelector(' + JSON.stringify(title) + ')'), 'save and close removes the saved document tab');
   const after = unzipSync(readFileSync(file));
   assert.match(strFromU8(after['word/document.xml']), /关闭保存/u);
@@ -11818,7 +12017,8 @@ export async function checkDocxLocalPicture(context) {
   const original=get(await word());
   await choose();
   const no=(await status()).cursor;
-  await mouseClick(action('锁定纵横比'));
+  assert.equal(original.lockAspect,true);
+  await observe(action('锁定纵横比')+'[aria-pressed=true]');
   const width='input[aria-label="图片宽度（厘米）"]';
   await observe(width);
   await evaluate('(()=>{const e=document.querySelector('+JSON.stringify(width)+');e.value="5.4";e.dispatchEvent(new Event("change"))})()');
@@ -11938,7 +12138,9 @@ export async function checkDocxLocalMixedFace(context) {
   assert.deepEqual(await readRun(),[false,'none','sub']);
   await mouseClick('button.document-mode[aria-label="编辑"]');
   await observe(ribbon);
-  await until(async()=>(await readRun())?.[0],'hidden text reveals itself only in the editor');
+  assert.deepEqual(await readRun(),[false,'none','sub']);
+  await mouseClick(action('显示格式标记'));
+  await until(async()=>(await readRun())?.[0],'hidden text revealed by formatting marks in the editor');
   const appearance=await readRun();
   assert.deepEqual(appearance,[true,'dotted','sub']);
   await shot('docx-displayed-hidden-effects');
@@ -12962,16 +13164,75 @@ export async function checkDocxLocalFindSpecial(context) {
   passed('DOCX-L2-063-065-066-067');
 }
 
-export async function checkDocxLocalGuardedReplace(context) {
+export async function checkDocxPaperSelectionHits(context) {
+  const {resize,mouseClick,evaluate,shot,passed,until,saveDocument,reopenSavedOffice}=context;
+  const {scenario,word,line,command,record,roundtrip,observe,status,select}=localDocxDriver(context);
+  await resize(1760,1002);
+  const name=localFindFixtures[1], target=line('00005003');
+  await scenario(name);
+  const texts=w=>w.blocks.map(b=>b.text);
+  const original=texts(await word()), changed=original.slice();
+  assert.equal(original[2],'Cross left: valve // valve // valve.');
+  changed[2]='Cross left: gate // gate // gate.';
+  const matches=(w,expected)=>texts(w).length===expected.length && texts(w).every((text,i)=>text===expected[i]);
+  const dialog='dialog.word-advanced-find[open]';
+  const preview=async()=>{
+    await select(target,target,0,original[2].length,true);
+    await command('替换文字');
+    await observe(dialog);
+    const counts=await evaluate(`(()=>{
+      const d=document.querySelector('dialog.word-advanced-find');
+      for(const [key,value] of [['查找范围','selection'],['查找内容','valve'],['替换为','gate']]){
+        const field=d.querySelector('[aria-label="'+key+'"]');
+        field.value=value;
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+      const state=d.querySelector('[data-word-find-count]').dataset;
+      return [Number(state.wordFindCount),Number(state.wordReplaceableCount)];
+    })()`);
+    assert.deepEqual(counts,[3,3]);
+    await mouseClick(dialog+' [aria-label=预览替换范围]');
+    assert.deepEqual(texts(await word()),original);
+    return counts;
+  };
+  const close=async()=>{
+    await mouseClick(dialog+' [aria-label=关闭]');
+    await until(()=>evaluate('!document.querySelector("dialog.word-advanced-find")&&!CSS.highlights.has("echo-word-find-all")'),'preview closed');
+  };
+  const before=await status();
+  const cancelled=await preview();
+  await close();
+  assert.equal((await status()).revision,before.revision);
+  assert.deepEqual(texts(await word()),original);
+  const applied=await preview();
+  await shot('docx-selection-only-preview');
+  await mouseClick(dialog+' [aria-label=全部替换]');
+  await until(async()=>matches(await word(),changed),'only the three selected matches changed');
+  await close();
+  await roundtrip(w=>matches(w,original),w=>matches(w,changed));
+  await saveDocument();
+  await reopenSavedOffice(name,target);
+  assert.deepEqual(texts(await word()),changed);
+  await shot('docx-selection-only-reopened');
+  record('selected-hits',name,{cancelled,applied,before:original.slice(1,4),after:changed.slice(1,4)});
+  passed('UI-E058');
+}
+
+export const checkDocxLocalGuardedReplace = context => guardedReplacement(context,false);
+export const checkDocxPaperGuardedHits = context => guardedReplacement(context,true);
+async function guardedReplacement(context,paired) {
   const {resize,mouseClick,mousePoint,evaluate,shot,passed,until,call,saveDocument,reopenSavedOffice,project,toggleMax,waitForForm}=context;
   const {scenario,word,line,command,record,roundtrip,observe,status,history,select,press,clickGlyph,modal,fill,submit,typing}=localDocxDriver(context);
   await resize(1760,1002);
   const name=paperPermissionFixtures[0];
   await scenario(name);
-  const p=w=>w.blocks.find(b=>b.text?.startsWith('Protected text.'));
-  const item=p(await word());
+  const p=w=>w.blocks.find(b=>b.text?.startsWith(paired?'Custody entry':'Protected text.'));
+  const source=await word(), item=p(source);
   const a=line(item.id.slice(-8));
-  const start=item.text.indexOf('Flow'),end=item.text.indexOf('. Locked');
+  const start=item.text.indexOf(paired?'Custody':'Flow'),end=item.text.indexOf(paired?' remains':'. Locked');
+  const needle=paired?'A41':'e', replacement=paired?'B42':'E2';
+  const texts=w=>w.blocks.map(b=>b.text);
+  const expected=texts(source).map((s,i)=>source.blocks[i].id===item.id?s.replace(needle,replacement):s);
   await select(a,a,start,end);
   await mouseClick(ribbon+' [role=tab][aria-label="审阅"]');
   await mouseClick(action('允许编辑选区'));
@@ -12991,17 +13252,18 @@ export async function checkDocxLocalGuardedReplace(context) {
   const [total,writable]=await evaluate(`(()=>{
     const dlg=document.querySelector('dialog.word-advanced-find');
     const needle=dlg.querySelector('[aria-label=查找内容]');
-    needle.value="e";
-    dlg.querySelector('[aria-label=替换为]').value='E2';
+    needle.value=${JSON.stringify(needle)};
+    dlg.querySelector('[aria-label=替换为]').value=${JSON.stringify(replacement)};
     needle.dispatchEvent(new Event('input',{bubbles:true}));
     const info=dlg.querySelector('[data-word-find-count]').dataset;
     return [Number(info.wordFindCount),Number(info.wordReplaceableCount)];
   })()`);
   assert.ok(total>1);
+  if(paired)assert.equal(total,2);
   assert.equal(writable,1);
   await shot('docx-guarded-replace');
   await mouseClick(d+' [aria-label=全部替换]');
-  const changed=w=>p(w).text===item.text.replace('setting','sE2tting');
+  const changed=w=>p(w).text===(paired?item.text.replace('A41','B42'):item.text.replace('setting','sE2tting'));
   await until(async()=>changed(await word()),'only the editable hit changed');
   await until(()=>evaluate('document.querySelector("dialog [data-word-find-count]").textContent.includes("已替换 1，跳过 '+(total-1)+'，失败 0")'),'replacement totals');
   await mouseClick(d+' [aria-label=关闭]');
@@ -13009,8 +13271,12 @@ export async function checkDocxLocalGuardedReplace(context) {
   await saveDocument();
   await reopenSavedOffice(name,paper);
   assert.ok(changed(await word()));
-  record('docx-guarded-replace',name,{total,writable});
-  passed('DOCX-L2-067');
+  if(paired) {
+    assert.deepEqual(texts(await word()),expected);
+    await shot('docx-guarded-reopened');
+  }
+  record('docx-guarded-replace',name,{total,writable,needle,replacement,hits:texts(await word()).filter(s=>s?.includes(needle)||s?.includes(replacement))});
+  passed(paired?'UI-E060':'DOCX-L2-067');
 }
 
 export async function checkDocxLocalGripStyles(context) {
@@ -14681,7 +14947,19 @@ export async function checkDocxLocalRibbonHome(context) {
   const name = localWordFixtures[0], heading = line('E0000003'), body = line('E0000004');
   await scenario(name);
   const paint = () => evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
-  const selected = id => observe(ribbon+' .word-style-samples [data-word-style-tile="'+id+'"][aria-pressed=true]');
+  const selected = async id => {
+    const tile = '.word-style-samples [data-word-style-tile="'+id+'"][aria-pressed=true]';
+    const trigger = ribbon+' [data-office-group=compact] .office-group-trigger[aria-label="快速样式"]';
+    if (!await evaluate('!!document.querySelector('+JSON.stringify(trigger)+')?.offsetWidth')) {
+      await observe(ribbon+' '+tile);
+      return;
+    }
+    await mouseClick(trigger);
+    await observe('.office-group-popup '+tile);
+    await shot('docx-writer-home-styles-'+id);
+    await press('Escape','Escape',27);
+    await until(()=>evaluate('!document.querySelector(".office-group-popup")'),'style panel dismissed');
+  };
   const widths = [];
   for (const width of [1760,1280,1440]) {
     await resize(width,940);
@@ -14701,7 +14979,9 @@ export async function checkDocxLocalRibbonHome(context) {
       return {buttons:items.map(el=>el.getAttribute('aria-label')), tiles:items.map(el=>el.dataset.wordStyleTile).filter(Boolean)};
     })()`);
     assert.deepEqual(labels.filter(item=>!visible.buttons.includes(item)),[],width+' '+JSON.stringify(visible));
-    assert.deepEqual(visible.tiles.slice(0,5),['Normal','Heading1','Heading2','Heading3','Heading4']);
+    assert.deepEqual(visible.tiles, width === 1760
+      ? ['Normal','Heading1','Heading2','Heading3','Heading4'] : width===1280 ? [] : ['Normal','Heading1']);
+    if (width===1280) assert.ok(visible.buttons.includes('快速样式'));
     widths.push({width,...visible});
     await shot('docx-writer-home-'+width);
   }
@@ -14710,6 +14990,7 @@ export async function checkDocxLocalRibbonHome(context) {
   await mouseClick(action('上一组样式'));
   await selected('Normal');
   await mouseClick(action('自定义快捷工具栏'));
+  await mouseClick('[role^=menuitem][aria-label="固定常用命令"]');
   await mouseClick('[role^=menuitem][aria-label="增大字号"]');
   await observe('.office-pinned-actions [aria-label="增大字号"] .icon');
   await mouseClick(action('自定义快捷工具栏'));
@@ -14908,7 +15189,7 @@ export async function checkDocxLocalRibbonPicture(context) {
   const change=(selector,value)=>evaluate('(()=>{const node=document.querySelector('+JSON.stringify(selector)+');node.value="'+value+'";node.dispatchEvent(new Event("change",{bubbles:true}))})()');
   await pick();
   steps.push(await state());
-  await mouseClick(lock);
+  assert.equal(at(await word()).lockAspect,true);
   await observe(lock+'[aria-pressed=true]');
   await resizeOnce(()=>change(height,3.81),(now,prior)=>Math.abs(now.height-108)<.05&&Math.abs(now.width/now.height-prior.width/prior.height)<.002);
   await resizeOnce(()=>drag('1,0',30,0),(now,prior)=>now.width>prior.width+10&&now.height>prior.height&&Math.abs(now.width/now.height-prior.width/prior.height)<.002);
@@ -16715,8 +16996,9 @@ export async function checkDocxLocalAutoFitWidths(context) {
   assert.ok(preferred(table(await word())));
   await roundtrip(w=>table(w).width.value===start.width.value,w=>preferred(table(w)));
   await open();
-  await fill('alignment','center');
   await fill('indent',0);
+  await fill('alignment','center');
+  assert.ok(await evaluate('document.querySelector("dialog.word-settings [name=indent]").disabled'));
   await mouseClick(modal+' [role=tab][aria-label=列]');
   await fill('column',4.7);
   await mouseClick(modal+' [role=tabpanel]:not([hidden]) button[aria-label=下一列]');

@@ -1,10 +1,11 @@
 import { changes, flag, openWordSettings, opt } from './word-settings.js';
 import { wordColorPicker, wordShadingColor } from './word-color-picker.js';
 import { tableFormPreview, tableProperties, tableSizeControls } from './word-table-settings.js';
+import { wordTableDirectionOption } from './word-table-appearance.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import { button, element, field, input } from './dom.js';
 import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
-import type { WordSelection } from './office-workbench.js';
+import type { OfficeView, WordSelection } from './office-workbench.js';
 import type { WordTableBorderMode } from './word-table-border-tool.js';
 import { openWordTableBorderPanel, wordTableBorderSplit, type WordTablePen, type WordPreviewTableBorder } from './word-table-border-panel.js';
 
@@ -15,6 +16,7 @@ const marginSides = [
 const directions: readonly OfficeOption[] = [
   ['lrTb', ['横向', 'Horizontal']], ['tbRl', ['纵向', 'Vertical']],
   ['tbRlV', ['纵向直立', 'Vertical upright']], ['btLr', ['纵向反转', 'Vertical reversed']],
+  ['tbLrV', ['纵向直立（从左向右）', 'Vertical upright (left to right)']],
 ];
 const outerStyles: readonly OfficeOption[] = [
   ['single', ['单线', 'Single']], ['double', ['双线', 'Double']], ['thick', ['粗线', 'Thick']],
@@ -81,9 +83,20 @@ export const wordSortFields = [
   ] as readonly OfficeOption[] },
 ];
 
-export function wordInsertTablePicker(tools: OfficeTools, plan?: (rows: number, columns: number) => Fields) {
+function convertTableButton(tools:OfficeTools,table:Fields|undefined,anchor:'position'|'element'){
+  return tools.form(['表格转换成文本', 'Convert table to text'], 'table-2', [
+    { id: 'separator', label: ['分隔方式', 'Separator'], options: wordTableSeparators },
+    { id: 'custom', label: ['自定义字符','Custom separator'], value:'|' },
+  ], table ? fields=>({kind:'word.convertTableToText',tableId:table.id,
+    separator:fields.separator==='custom'?fields.custom:fields.separator}) : undefined,
+  anchor,tableConversionPreview(tools,()=>records(table?.rows).map(row=>records(row.cells).map(cell=>
+    records(cell.blocks).map(b=>stringValue(b.text)).join('\n'))),false));
+}
+
+export function wordInsertTablePicker(tools: OfficeTools, plan: ((rows: number, columns: number) => Fields) | undefined,
+  textToTable: () => HTMLButtonElement,table?:Fields) {
   const trigger = tools.action(['表格', 'Table'], 'table-2', anchor => {
-    if (!plan) return;
+    if (!plan&&!table) return;
     const panel = element('div', 'menu word-table-picker');
     const insertLabel = tools.label(['插入表格', 'Insert table']);
     panel.setAttribute('role', 'dialog');
@@ -93,16 +106,19 @@ export function wordInsertTablePicker(tools: OfficeTools, plan?: (rows: number, 
     const grid = element('div', 'word-table-picker-grid');
     grid.setAttribute('role', 'grid');
     grid.setAttribute('aria-label', insertLabel);
-    const rows = 8, columns = 10;
+    const rows = 8, columns = 24;
+    grid.style.setProperty('--word-picker-columns',String(columns));
     const cells: HTMLButtonElement[][] = [];
     const describe = (row: number, column: number) => tools.label([
       row + ' 行 × ' + column + ' 列', row + ' rows × ' + column + ' columns',
     ]);
     const insert = (rows: number, columns: number, sizing:Fields={}) => {
+      if(!plan)return;
       tools.app.popups.close();
       tools.app.act(() => tools.dispatch({...plan(rows, columns),...sizing}));
     };
     function preview(row: number, column: number) {
+      if(!plan)return;
       caption.textContent = describe(row + 1, column + 1);
       cells.forEach((line, r) => line.forEach((cell, c) => {
         cell.toggleAttribute('data-preview', r <= row && c <= column);
@@ -116,6 +132,7 @@ export function wordInsertTablePicker(tools: OfficeTools, plan?: (rows: number, 
       for (let c = 0; c < columns; c++) {
         const cell = element('button', 'word-table-picker-cell');
         cell.type = 'button';
+        cell.disabled=!plan;
         cell.setAttribute('aria-label', describe(r + 1, c + 1));
         cell.addEventListener('click', () => insert(r + 1, c + 1));
         cell.setAttribute('role', 'gridcell');
@@ -182,9 +199,12 @@ export function wordInsertTablePicker(tools: OfficeTools, plan?: (rows: number, 
       const sync=()=>{ width.disabled=widthRow.hidden=mode.value!=='fixed' };
       mode.onchange=sync;
       sync();
+      const cancel=button(tools.label(['取消','Cancel']),()=>tools.app.popups.close());
+      cancel.type='button';
+      cancel.textContent=tools.label(['取消','Cancel']);
       const confirm = element('button', 'primary-button', tools.app.tr('confirm'));
       confirm.type = 'submit';
-      form.append(field(modeLabel,mode),widthRow,confirm);
+      form.append(field(modeLabel,mode),widthRow,cancel,confirm);
       form.addEventListener('submit', event => {
         event.preventDefault();
         if (!form.reportValidity()) return;
@@ -195,10 +215,14 @@ export function wordInsertTablePicker(tools: OfficeTools, plan?: (rows: number, 
       panel.replaceChildren(form);
       dimensions[0]!.focus({ preventScroll: true });
     }, undefined, 'word-table-picker-more');
-    panel.append(caption, grid, more);
+    more.disabled=!plan;
+    const convert = textToTable(),toText=convertTableButton(tools,table,'position');
+    for(const item of [convert,toText])item.classList.add('word-table-picker-more');
+    panel.append(caption, grid, more, convert,toText);
     tools.app.popups.open(anchor.getBoundingClientRect(), panel);
-    cells[0]?.[0]?.focus();
-  }, { disabled: !plan });
+    clearPreview();
+    (plan?cells[0]?.[0]:toText)?.focus();
+  }, { disabled: !plan&&!table });
   trigger.setAttribute('aria-haspopup', 'dialog');
   return trigger;
 }
@@ -247,6 +271,133 @@ function cellStructureActions(target: WordSelection) {
       ? { kind: 'word.insertTableColumn', tableId, referenceCellId: cellId, gridOffset: Math.max(1, numeric(target.cell?.colSpan)) } : undefined],
     [['删除列', 'Delete column'], 'trash-2', deletion(columnCommands,'column')],
   ] as const;
+}
+
+function tableInsertMenu(tools:OfficeTools, target:WordSelection, disabled:boolean,
+  insertCell:(anchor:HTMLElement)=>void) {
+  const choices=cellStructureActions(target).filter(([, ,command])=>command?.kind==='word.insertTableRow'||command?.kind==='word.insertTableColumn');
+  const control=tools.action(['插入','Insert rows or columns'],'table-2',anchor=>{
+    const panel=element('div','menu word-table-insert-menu');
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-label',tools.label(['插入行或列','Insert rows or columns']));
+    for (const [caption,,command] of choices) {
+      if (!command) continue;
+      const label=tools.label(caption);
+      const count=input(tools.label([caption[0]+'数量',caption[1]+' count']),'1','number');
+      count.min='1'; count.step='1'; count.required=true;
+      count.max=command.kind==='word.insertTableColumn' ? '63' : '1000';
+      count.style.inlineSize='5em';
+      const row=element('div');
+      row.style.cssText='display:flex;align-items:center;gap:8px;padding:2px 6px';
+      const add=button(label,()=>{
+        if (!count.reportValidity()) return;
+        const n=count.valueAsNumber;
+        tools.app.popups.close();
+        tools.app.act(()=>tools.dispatch(changes(Array.from({length:n},()=>({...command})))));
+      });
+      add.style.cssText='flex:1;text-align:start';
+      count.addEventListener('keydown',e=>{
+        if (e.key==='Enter' && !e.isComposing) { e.preventDefault();add.click() }
+      });
+      row.append(add,count);
+      panel.append(row);
+    }
+    panel.append(button(tools.label(['插入单元格…','Insert cells…']),()=>{
+      tools.app.popups.close();
+      insertCell(anchor);
+    }));
+    tools.app.popups.open(anchor,panel);
+  },{disabled:disabled||!choices.length});
+  control.setAttribute('aria-haspopup','dialog');
+  return control;
+}
+
+function showTableShift(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,initial='insertRight') {
+    const table=target.table;
+    if (!table || !target.cell || !target.row) return;
+    const rowId=target.row.id, cellId=target.cell.id, rows=records(table.rows);
+    const whole=cellStructureActions(target);
+    const plan=(direction:string)=>{
+      const index=['row','column','removeRow','removeColumn'].indexOf(direction);
+      if (index>=0) return whole[[0,3,2,5][index]!]![2];
+      const row = rows.findIndex(candidate=>candidate.id===rowId);
+      const alongRow = direction==='insertRight' || direction==='deleteLeft';
+      const width=records(table.columns).length || Math.max(...rows.map(r=>records(r.cells).reduce((sum,c)=>sum+Math.max(1,numeric(c.colSpan)),0)));
+      const blocked = row<0 || rows.some((r,i)=>{
+        const members=records(r.cells);
+        const affected=alongRow ? i===row : i>=row;
+        return numeric(r.gridBefore) || numeric(r.gridAfter) ||
+          members.reduce((sum,c)=>sum+Math.max(1,numeric(c.colSpan)),0)!==width ||
+          affected && members.some(c=>numeric(c.colSpan)>1 || !!c.verticalMerge || numeric(c.rowSpan)>1);
+      });
+      return blocked ? undefined : {kind:'word.reshapeTable',tableId:table.id,action:direction,cellId};
+    };
+    openWordSettings(tools,anchor,['插删单元格','Insert or delete cells'],[{name:['移位','Shift'],fields:[
+      {key:'direction',title:['补位方式','Direction'],value:initial,options:opt(
+        ['insertRight','插入，右移单元格','Insert and shift right'],['insertDown','插入，下移单元格','Insert and shift down'],
+        ['deleteLeft','删除，左移单元格','Delete and shift left'],['deleteUp','删除，上移单元格','Delete and shift up'],
+        ['row','插入整行','Insert row'],['column','插入整列','Insert column'],['removeRow','删除整行','Delete row'],['removeColumn','删除整列','Delete column'])},
+    ]}], d=>plan(d.direction!),(node,d)=>{
+      const allowed=!!plan(d.direction!);
+      const submit=node.closest('form')?.querySelector<HTMLButtonElement>('button[type=submit]');
+      if(submit) submit.disabled=!allowed;
+      node.textContent=tools.label(!allowed ? !['row','column','removeRow','removeColumn'].includes(d.direction!) ?
+        ['移位区域含合并或缺失单元格，请选择整行或整列操作。','Select an entire row or column for a merged or incomplete grid.']:
+        ['表格至少需要保留一行和一列。','At least one row and column must remain.'] :
+        d.direction==='insertRight'?['行末增加一列，其余行末补空格。','Append a column and pad the other rows.']:
+        d.direction==='insertDown'?['表尾增加一行，其余列底部补空格。','Append a row and pad the other columns.']:
+        d.direction==='deleteLeft'?['右侧单元格向左移动，行末补空单元格。','Shift cells left and pad the row end.']:
+        d.direction==='deleteUp'?['下方单元格向上移动，列底补空单元格。','Shift cells up and pad the column end.']:
+        d.direction==='row'?['在当前行上方插入整行。','Insert a row above this one.']:
+        d.direction==='column'?['在当前列左侧插入整列。','Insert a column to the left.']:
+        d.direction==='removeRow'?['删除当前行及其内容。','Delete this row and its contents.']:
+        ['删除当前列及其内容。','Delete this column and its contents.']);
+    });
+}
+
+function cellAlignmentChoices(tableId:unknown,cells:Fields[],enabled:boolean) {
+  const result=[];
+  const paragraphs=cells.flatMap(cell=>records(cell.blocks).filter(p=>p.type==='paragraph'));
+  for (const [v,zhV] of [['top','顶端'],['center','垂直居中'],['bottom','底端']] as const) {
+    for (const [h,zhH] of [['left','左对齐'],['center','居中'],['right','右对齐']] as const) {
+      const selected=cells.length>0 && cells.every(c=>(c.verticalAlign??'top')===v) &&
+        paragraphs.every(p=>(object(p.paragraphFormat).alignment??'left')===h);
+      const command=enabled && paragraphs.length ? {kind:'document.batch',commands:[
+        ...cells.map(cell=>({kind:'word.setTableCellProperties',tableId,cellId:cell.id,properties:{verticalAlign:v}})),
+        ...paragraphs.map(p=>({kind:'word.setParagraphFormat',paragraphId:p.id,paragraphFormat:{alignment:h}})),
+      ]} : undefined;
+      result.push({caption:[zhV+zhH,v+' '+h] as Caption,vertical:v,glyph:'align-'+h,selected,command});
+    }
+  }
+  return result;
+}
+
+export function wordTableContextMenu(tools:OfficeTools,target:WordSelection,anchor:HTMLElement,readOnly:boolean){
+  const single=!target.cellRange || target.cellRange.startCellId===target.cellRange.endCellId;
+  const disabled=readOnly || !single || !target.row || !target.cell;
+  const cells=single && target.cell ? [target.cell] : wordTableMergeTarget(target)?.cells ?? [];
+  const alignment=cellAlignmentChoices(target.table?.id,cells,!readOnly)
+    .map(option=>({...tools.item(option.caption,option.command,option.glyph),checked:option.selected}));
+  const insert=cellStructureActions(target).filter(([, ,command])=>command?.kind==='word.insertTableRow'||command?.kind==='word.insertTableColumn')
+    .map(([caption,glyph,command])=>tools.item(caption,command,glyph));
+  return [
+    {label:tools.label(['插入','Insert']),icon:'table-2',children:insert,disabled:readOnly||!insert.length,run:()=>{}},
+    {label:tools.label(['拆分单元格…','Split cells…']),icon:'split',disabled,run:()=>{
+      const columns=Math.max(1,numeric(target.cell?.colSpan));
+      openWordSettings(tools,anchor,['拆分单元格','Split cells'],[{name:['拆分','Split'],fields:[
+        {key:'columns',title:['列数','Columns'],type:'number',value:columns>1?columns:2,min:1,max:Math.max(16,columns),step:1},
+        {key:'rows',title:['行数','Rows'],type:'number',value:1,min:1,max:16,step:1},
+      ]}],d=>({kind:'word.splitTableCell',tableId:target.table?.id,cellId:target.cell?.id,rows:Number(d.rows),columns:Number(d.columns)}),
+      (node,d)=>{
+        const submit=node.closest('form')?.querySelector<HTMLButtonElement>('button[type=submit]');
+        if(submit)submit.disabled=Number(d.columns)*Number(d.rows)<2;
+        node.textContent=tools.label(['原文字保留在左上格','Text stays in the top left cell.']);
+      });
+    }},
+    {label:tools.label(['删除单元格…','Delete cells…']),icon:'trash-2',disabled,run:()=>showTableShift(tools,target,anchor,'deleteLeft')},
+    {label:tools.label(['单元格对齐方式','Cell alignment']),icon:'align-center',disabled:readOnly||!cells.length,
+      shortcut:alignment.find(item=>item.checked)?.label,children:alignment,run:()=>{}},
+  ];
 }
 
 export function wordTableContextActions(tools: OfficeTools, target: WordSelection) {
@@ -305,12 +456,20 @@ export function wordTableSelectionToolbar(tools: OfficeTools, target: WordSelect
   })), true, 'position'),
   tools.action(['表格边框', 'Table borders'], 'square', anchor => openWordTableBorderPanel(tools, anchor, table, preview, pen),
     { compact: true }), merge);
+  if (target.cellRange.startCellId===target.cellRange.endCellId || wordTableMergeTarget(target)) {
+    const bands=cellStructureActions(target);
+    const items=(remove:boolean)=>bands.filter(([, ,cmd])=>cmd &&
+      (cmd.kind==='word.deleteTableRow'||cmd.kind==='word.deleteTableColumn'||cmd.kind==='word.deleteLastTableBand')===remove)
+      .map(([caption,glyph,cmd])=>tools.item(caption,cmd,glyph));
+    toolbar.append(tools.menu(['插入','Insert'],'table-2',items(false),true,'position'),
+      tools.menu(['删除','Delete'],'trash-2',items(true),true,'position'));
+  }
   return toolbar;
 }
 
 export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readOnly: boolean,
   drawing?: { pen: WordTablePen; mode?: WordTableBorderMode; toggle: (mode: WordTableBorderMode) => void; preview: WordPreviewTableBorder },
-  holdTarget?: () => (() => void) | undefined, word:Fields={}) {
+  holdTarget?: () => (() => void) | undefined, word:Fields={}, selectPart?:OfficeView['selectWordTablePart']) {
   const table = target.table;
   if (!table) return;
   const tableId = table.id;
@@ -350,50 +509,16 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
   grid.setAttribute('aria-label',tools.label(['单元格对齐','Cell alignment']));
   const region = wordTableMergeTarget(target);
   const cells = range && range.startCellId!==range.endCellId ? region?.cells ?? [] : target.cell ? [target.cell] : [];
-  const paragraphs = cells.flatMap(c=>records(c.blocks).filter(b=>b.type==='paragraph'));
-  const directionsInRange = new Set(cells.map(c=>stringValue(c.textDirection)||'lrTb'));
+  const directionsInRange = new Set(cells.map(c=>wordTableDirectionOption(c.textDirection)));
   const direction = directionsInRange.size === 1 ? [...directionsInRange][0]! : '';
   const propertiesForCells = (properties:Fields) => cells.map(cell=>({...cellCommand(properties),cellId:cell.id}));
-  for (const [v,zhV] of [['top','顶端'],['center','垂直居中'],['bottom','底端']] as const) {
-    for (const [h,zhH] of [['left','左对齐'],['center','居中'],['right','右对齐']] as const) {
-      const selected = cells.length>0 && cells.every(c=>(c.verticalAlign ?? 'top')===v) && paragraphs.every(p=>(object(p.paragraphFormat).alignment??'left')===h);
-      const control = tools.command([zhV+zhH,v+' '+h], 'align-'+h, layout && paragraphs.length ?
-        {kind:'document.batch',commands:[...propertiesForCells({verticalAlign:v}),...paragraphs.map(p=>({
-          kind:'word.setParagraphFormat',paragraphId:p.id,paragraphFormat:{alignment:h},
-        }))]} : undefined, {pressed:selected,compact:true});
-      control.dataset.vertical = v;
-      grid.append(control);
-    }
+  for (const option of cellAlignmentChoices(tableId,cells,layout)) {
+    const control = tools.command(option.caption, option.glyph, option.command, {pressed:option.selected,compact:true});
+    control.dataset.vertical = option.vertical;
+    grid.append(control);
   }
-  const shifts = tools.action(['插删单元格','Insert or delete cells'],'table',anchor=>{
-    const whole=cellStructureActions(target);
-    const plan=(direction:string)=>{
-      const index=['row','column','removeRow','removeColumn'].indexOf(direction);
-      if (index>=0) return whole[[0,3,2,5][index]!]![2];
-      return ragged ? undefined : tableCommand('reshapeTable',{action:direction,cellId});
-    };
-    openWordSettings(tools,anchor,['插删单元格','Insert or delete cells'],[{name:['移位','Shift'],fields:[
-      {key:'direction',title:['补位方式','Direction'],value:'insertRight',options:opt(
-        ['insertRight','插入，右移单元格','Insert and shift right'],['insertDown','插入，下移单元格','Insert and shift down'],
-        ['deleteLeft','删除，左移单元格','Delete and shift left'],['deleteUp','删除，上移单元格','Delete and shift up'],
-        ['row','插入整行','Insert row'],['column','插入整列','Insert column'],['removeRow','删除整行','Delete row'],['removeColumn','删除整列','Delete column'])},
-    ]}], d=>plan(d.direction!),(node,d)=>{
-      const allowed=!!plan(d.direction!);
-      const submit=node.closest('form')?.querySelector<HTMLButtonElement>('button[type=submit]');
-      if(submit) submit.disabled=!allowed;
-      node.textContent=tools.label(!allowed ? ragged ?
-        ['合并或缺格的表格不能按单格移位，请选择整行或整列操作。','Select an entire row or column for a merged or incomplete grid.']:
-        ['表格至少需要保留一行和一列。','At least one row and column must remain.'] :
-        d.direction==='insertRight'?['行末增加一列，其余行末补空格。','Append a column and pad the other rows.']:
-        d.direction==='insertDown'?['表尾增加一行，其余列底部补空格。','Append a row and pad the other columns.']:
-        d.direction==='deleteLeft'?['右侧单元格向左移动，行末补空单元格。','Shift cells left and pad the row end.']:
-        d.direction==='deleteUp'?['下方单元格向上移动，列底补空单元格。','Shift cells up and pad the column end.']:
-        d.direction==='row'?['在当前行上方插入整行。','Insert a row above this one.']:
-        d.direction==='column'?['在当前列左侧插入整列。','Insert a column to the left.']:
-        d.direction==='removeRow'?['删除当前行及其内容。','Delete this row and its contents.']:
-        ['删除当前列及其内容。','Delete this column and its contents.']);
-    });
-  },{disabled:!layout || !cellId || !!range});
+  const showShift=(anchor:HTMLElement,initial='insertRight')=>showTableShift(tools,target,anchor,initial);
+  const shifts=tools.action(['插删单元格','Insert or delete cells'],'table',anchor=>showShift(anchor),{disabled:!layout || !cellId || !!range});
   const reshape = (action:string) => !layout || !cellId || ragged || range && range.startCellId !== range.endCellId ? undefined : tableCommand('reshapeTable',{action,cellId});
   const multiCell = range && range.startCellId !== range.endCellId;
   const invalidRange = multiCell && !cells.length;
@@ -487,7 +612,17 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
   const merge = tools.command(['合并单元格', 'Merge cells'], 'combine', readOnly ? undefined : region?.command);
   explain(merge,['请选择包含多个单元格的完整矩形','Select a complete rectangle with multiple cells']);
   return { ...tools.tab('table', ['表格工具', 'Table tools'],
-    tools.group(['行和列', 'Rows and columns'], tools.rows(structures.slice(0, 3), structures.slice(3))),
+    tools.group(['行和列', 'Rows and columns'], tools.rows(structures.slice(0, 3), structures.slice(3)),
+      tools.rows([tableInsertMenu(tools,target,!layout||!!invalidRange,anchor=>showShift(anchor))],[
+        tools.menu(['删除','Delete rows or columns'],'trash-2',layout && !invalidRange ? [
+          {label:tools.label(['单元格…','Cells…']),disabled:!!range,run:()=>showShift(shifts,'deleteLeft')},
+          ...cellStructureActions(target).flatMap(([label,glyph,command],i)=>i===2||i===5?[tools.item(label,command,glyph)]:[]),
+          tools.item(['表格','Table'],rowId && cellId ? {kind:'word.deleteTable',tableId,rowId,cellId} : undefined,'trash-2'),
+        ]:[]),
+      ]),
+      tools.menu(['选择','Select table parts'],'mouse-pointer-2',selectPart ? ([
+        ['cell',['单元格','Cell']],['column',['列','Column']],['row',['行','Row']],['table',['表格','Table']],
+      ] as const).map(([scope,caption])=>({ label:tools.label(caption),run:()=>selectPart(scope) })) : [])),
     tools.group(['表格属性','Table properties'],tableSizeControls(tools,target,layout,cells),
       tools.action(['表格属性','Table properties'],'table-properties',anchor=>tableProperties(tools,target,anchor,target.cellRange ? undefined : holdTarget?.()),{disabled:!layout||!rowId||!cellId})),
     tools.group(['表格布局', 'Table layout'],merge,splitButton,repeat),
@@ -542,7 +677,7 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
         shading: fields.mode === 'none' ? null : { pattern: 'clear', fill: fields.color },
       })}) : undefined),
       tools.select(['单元格文字方向', 'Cell text direction'], direction,
-        direction ? directions : [['',['混合','Mixed']],...directions], layout && cells.length ? value => {
+        direction ? directions : [['',['混合','Mixed']],...directions], layout && !target.webLayout && cells.length ? value => {
         if(value) tools.app.act(() => tools.dispatch({kind:'document.batch',commands:propertiesForCells({textDirection:value})}));
       } : undefined)),
     tools.group(['表格结构','Table structure'],tools.rows([shifts,splitColumn],[transpose])),
@@ -565,11 +700,6 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
         const message=tools.label(['第 '+range+' 行按第 '+column+' 列整行排序','Sort rows '+range+' by column '+column]);
         return {valid:true,message:message+'\n'+tools.label(['保留前 '+first+' 行，同值保持原顺序','Keep '+first+' header rows. Retain the order of ties.'])};
       })),
-    tools.form(['表格转换成文本', 'Convert table to text'], 'table-2', [
-      { id: 'separator', label: ['分隔方式', 'Separator'], options: wordTableSeparators },
-      { id: 'custom', label: ['自定义字符','Custom separator'], value:'|' },
-    ], layout ? fields => tableCommand('convertTableToText', { separator: fields.separator==='custom'?fields.custom:fields.separator }) : undefined,
-    'element',tableConversionPreview(tools,()=>rows.map(row=>records(row.cells).map(cell=>
-      records(cell.blocks).map(b=>stringValue(b.text)).join('\n'))),false))),
+    convertTableButton(tools,layout?table:undefined,'element')),
   ), contextual: true };
 }

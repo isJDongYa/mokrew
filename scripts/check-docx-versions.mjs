@@ -127,6 +127,17 @@ test('DOCX-E267 recovers the previous usable disk backup to a distinct Word file
   assert.equal(versions.backup.version, hash(first));
   assert.equal(versions.loadedVersion, hash(second));
   assert.equal(versions.conflict, false);
+  const backupView={id:reopened,view:'compare-word-file-version',versionSource:'backup',version:hash(first),revision:versions.revision};
+  const backupPreview=await call('document.preview',backupView);
+  assert.equal(backupPreview.reference.version,hash(first));
+  assert.ok(backupPreview.content.rows.some(row=>row.left?.text?.includes('Second native checkpoint')));
+  assert.ok(!backupPreview.content.rows.some(row=>row.right?.text?.includes('Second native checkpoint')));
+  assert.ok(backupPreview.content.rows.some(row=>row.right?.text?.includes('First native checkpoint')));
+  for(const change of [{version:hash(initial)},{version:undefined},{revision:-1},{versionSource:'other'}]){
+    await assert.rejects(call('document.preview',{...backupView,...change}),/备份已变更|编辑器中的版本已变更|未知的本地版本来源/u);
+  }
+  assert.deepEqual(await preview(reopened,{view:'word-file-versions'}),versions);
+  assert.deepEqual(readFileSync(path),second);
   const target = join(project,'backup-recovered.docx');
   await assert.rejects(copy(reopened, target, 'word-backup', hash(initial)), /备份已变更/u);
   const saved = await copy(reopened, target, 'word-backup', versions.backup.version);

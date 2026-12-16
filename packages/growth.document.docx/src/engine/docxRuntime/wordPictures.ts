@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
 const sides = { left: 'l', top: 't', right: 'r', bottom: 'b' };
@@ -13,11 +14,73 @@ export function wordPicturePart(placement) {
   const picture = directChild(data, 'pic', pictureNamespaces);
   const fill = directChild(picture, 'blipFill', pictureNamespaces);
   const blip = directChild(fill, 'blip', drawingNamespaces);
-  if (picture && fill && blip) return { picture, fill, blip };
+  if (picture && fill && blip) return { picture, fill, blip, placement };
 }
 
 const drawingChild = (parent, name) => directChild(parent,name,drawingNamespaces);
 const shape = target => directChild(target.picture,'spPr',pictureNamespaces);
+const frameNamespaces = new Set([OOXML_NAMESPACE.wordprocessingDrawing,OOXML_NAMESPACE.strictWordprocessingDrawing]);
+function pictureLocks(target) {
+  const frame=directChild(target.placement,'cNvGraphicFramePr',frameNamespaces);
+  const nonvisual=directChild(target.picture,'nvPicPr',pictureNamespaces);
+  const picture=directChild(nonvisual,'cNvPicPr',pictureNamespaces);
+  return {frame,picture,locks:[drawingChild(frame,'graphicFrameLocks'),drawingChild(picture,'picLocks')].filter(Boolean)};
+}
+export function readWordAspectLock(target) {
+  return pictureLocks(target).locks.some(lock=>['1','true','on'].includes(getOoxmlAttribute(lock,'','noChangeAspect')));
+}
+
+// Both frame locks and picture locks are authored by desktop editors. Avoid a
+// second, conflicting value on unlock and preserve all unrelated lock flags.
+function writeAspectLock(target,locked) {
+  if(typeof locked!=='boolean')throw new TypeError('The picture aspect lock must be a boolean');
+  const {locks,frame,picture}=pictureLocks(target);
+  if(locked&&!locks.length){
+    const parent=picture??frame;
+    if(!parent)throw new Error('Select a picture with non-visual properties');
+    const {prefix,namespaceUri}=target.blip.name;
+    const lock=ooxmlElement(ooxmlName(prefix,picture?'picLocks':'graphicFrameLocks',namespaceUri));
+    parent.children.unshift(lock);
+    locks.push(lock);
+  }
+  for(const lock of locks)setOoxmlAttribute(lock,ooxmlName('','noChangeAspect',''),locked?'1':undefined);
+}
+
+// Read only the direct picture shape. A grouped picture or an extension can
+// contain unrelated nested transforms and geometries.
+export function wordPictureMask(target) {
+  const preset=drawingChild(shape(target),'prstGeom');
+  const name=preset && getOoxmlAttribute(preset,'','prst');
+  if (!name || name==='rect' || !hasDrawingShapePreset(name)) return;
+  const adjustments=childOoxmlElements(drawingChild(preset,'avLst')??preset)
+    .filter(node=>drawingNamespaces.has(node.name.namespaceUri)&&node.name.localName==='gd')
+    .map(node=>({name:getOoxmlAttribute(node,'','name'),formula:getOoxmlAttribute(node,'','fmla')}))
+    .filter(g=>g.name&&g.formula);
+  return {cropShape:name,...(adjustments.length?{cropAdjustments:adjustments}:{})};
+}
+
+export function writeWordPictureGeometry(target,command) {
+  if(command.lockAspect!==undefined)writeAspectLock(target,command.lockAspect);
+  if(command.cropShape===undefined && command.flipH===undefined && command.flipV===undefined)return;
+  const props=shape(target);
+  if(!props)throw new Error('Select a DrawingML picture with shape properties');
+  for (const key of ['flipH','flipV']) if(command[key]!==undefined){
+    const transform=drawingChild(props,'xfrm');
+    if(typeof command[key]!=='boolean'||!transform)throw new Error('A picture transform and a boolean flip flag are required');
+    setOoxmlAttribute(transform,ooxmlName('',key,''),command[key]?'1':undefined);
+  }
+  if(command.cropShape!==undefined){
+    const name=command.cropShape;
+    if(typeof name!=='string'||!hasDrawingShapePreset(name)) throw new Error('Unknown picture crop shape');
+    const current=drawingChild(props,'prstGeom');
+    if(!current || drawingChild(props,'custGeom')) throw new Error('Select a DrawingML picture with preset geometry');
+    if(getOoxmlAttribute(current,'','prst')===name)return;
+    setOoxmlAttribute(current,ooxmlName('','prst',''),name);
+    const list=drawingChild(current,'avLst');
+    if(list)list.children=list.children.filter(item=>!(item.kind==='element'&&item.name.localName==='gd'&&drawingNamespaces.has(item.name.namespaceUri)));
+  }
+}
+
 function percentage(node,key) {
   const raw=node && getOoxmlAttribute(node,'',key);
   return !raw ? 0 : raw.endsWith('%') ? Number(raw.slice(0,-1)) : Number(raw)/1000;

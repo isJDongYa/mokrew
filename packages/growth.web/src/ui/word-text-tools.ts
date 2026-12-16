@@ -72,11 +72,14 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
   const conversions=tools.action(convert,'case-upper',anchor=>openConversion(anchor),{disabled:!enabled || !first?.paragraph});
 
   const clean:Caption = ['段落整理','Clean up paragraphs'];
-  const cleanup = tools.action(clean,'list-restart',anchor=>{
+  const openCleanup = (anchor:HTMLElement,initial='line')=>{
     const options = opt(['line','换行转回车','Breaks to paragraphs'],['empty','删除空段','Delete empty paragraphs'],
       ['trim','删除段首空格','Trim leading spaces'],['indent','首行缩进两字符','Indent first line by two characters'],
       ['hang','悬挂对齐','Hanging indent'],['separate','空段分隔','Separate with blank paragraphs'],
-      ['spaces','缩进转空格','Convert indent to spaces'],['join','段落重排','Join paragraphs']);
+      ['spaces','缩进转空格','Convert indent to spaces'],['join','段落重排','Join paragraphs'],
+      ['blankStyle','转为空段分割风格','Separate unindented paragraphs'],
+      ['insertEmpty','增加空段','Insert blank paragraphs'],['removeSpaces','删除空格','Remove spaces'],
+      ['removeLines','删除换行符','Remove manual breaks']);
     // Preview and submit the same plan, including all skipped paragraph boundaries.
     const plans = new Map<string,Fields[]>();
     const plan = (scope?:string,action?:string) => {
@@ -88,7 +91,7 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       const safe = (p?:Fields):p is Fields => !!p && !ends.has(p.id) && p.type==='paragraph' && !p.listType && !p.numberingId &&
         !/^(?:title|subtitle|heading[1-9])$/iu.test(stringValue(p.styleId)) && !(Number(p.outlineLevel)<9) && !p.sectionBreak && !p.sectionProperties && !p.pageBreakBefore &&
         !object(p.paragraphFormat).pageBreakBefore && !records(p.runs).some(r=>r.revision || r.reviewMarkers || r.ruby || r.field || r.drawing || r.math ||
-          r.href || r.lastRenderedPageBreak || r.dynamicBlock || r.noteReference || r.contentControl || r.break && object(r.break).kind!=='line');
+          r.href || r.hyperlink || r.image || r.lastRenderedPageBreak || r.dynamicBlock || r.noteReference || r.contentControl || r.break && object(r.break).kind!=='line');
       const commands:Fields[] = [];
       const positions = new Map(body.map((p,index)=>[p, index]));
       for (let i=targets.length-1;i>=0;i--) {
@@ -99,6 +102,14 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
         const size=numeric(records(p.runs)[0]?.fontSize)||11;
         const format = (paragraphFormat:Fields) => commands.push({kind:'word.setParagraphFormat',paragraphId,paragraphFormat});
         const split = (at:number,end=at)=>commands.push({kind:'word.splitAtSelection',paragraphId,startOffset:at,endOffset:end,newParagraphId:newId()});
+        if (action==='removeSpaces' || action==='removeLines' || action==='join') {
+          const pattern=action==='removeSpaces'?/[ \u3000]+/gu:/\n+/gu;
+          const ranges=Array.from(text.matchAll(pattern),m=>({
+            paragraphId,startOffset:m.index,endOffset:m.index+m[0].length,expected:m[0],
+          }));
+          if (ranges.length) commands.push({kind:'word.replaceFoundRanges',ranges,replacement:''});
+        }
+        if (action==='insertEmpty' && text.trim()) split(text.length);
         if (action==='indent') format({firstLineIndent:size*2,firstLineChars:2});
         if (action==='hang') format({hangingIndent:size*2,hangingChars:2,leftIndent:size*2});
         if (action==='trim') {
@@ -113,17 +124,18 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
           commands.push({kind:'word.editTextSelection',paragraphId,startOffset:0,endOffset:0,text:'　'.repeat(Math.max(1,Math.round(numeric(props.firstLineIndent)/size)))});
           format({firstLineIndent:null});
         }
-        if (action!=='join' && action!=='separate') continue;
+        if (action==='blankStyle' && numeric(props.firstLineIndent)>0) format({firstLineIndent:null});
+        if (action!=='join' && action!=='separate' && action!=='blankStyle') continue;
         const next=targets[i+1];
         if (!safe(next) || body[positions.get(p)!+1]!==next || !text.trim() || !stringValue(next.text).trim()) continue;
-        if (action==='separate') split(text.length);
+        if (action==='separate' || action==='blankStyle') split(text.length);
         if (action==='join' && p.styleId===next.styleId) commands.push({kind:'word.joinParagraphs',paragraphId,nextParagraphId:next.id});
       }
       plans.set(key,commands);
       return commands;
     };
     openWordSettings(tools,anchor,clean,[{name:clean,fields:[
-      {key:'action',title:['操作','Action'],value:'line',options},
+      {key:'action',title:['操作','Action'],value:initial,options},
       {key:'scope',title:['范围','Scope'],value:'target',options:opt(['target',aligned.length>1?'选中段落':'当前段落','Selected paragraphs'],['body','全文正文','Body paragraphs'])},
     ]}],d=>{
       const commands=plan(d.scope,d.action);
@@ -131,14 +143,40 @@ export function wordTextTools(tools:OfficeTools, word:Fields, parts:Part[], alig
       return changes(commands);
     },(node,d)=>{
       const operations=plan(d.scope,d.action);
-      const count = new Set(operations.map(op=>op.paragraphId)).size;
+      const count = new Set(operations.flatMap(op=>op.ranges?records(op.ranges).map(r=>r.paragraphId):[op.paragraphId])).size;
+      const breaks=operations.filter(op=>op.kind==='word.replaceFoundRanges')
+        .reduce((total,op)=>total+records(op.ranges).reduce((n,r)=>n+stringValue(r.expected).length,0),0);
+      const boundaries=operations.filter(op=>op.kind==='word.joinParagraphs'||op.kind==='word.splitAtSelection').length;
       const summary = d.action==='join' || d.action==='separate'
-        ? tools.label([operations.length+' 处段落边界',operations.length+' paragraph boundaries'])
+        ? tools.label([boundaries+' 处段落边界',boundaries+' paragraph boundaries'])+
+          (breaks?tools.label([' · '+breaks+' 个换行符',' · '+breaks+' manual breaks']):'')
         : tools.label([count+' 段正文',count+' body paragraphs']);
       node.textContent=summary + ' · ' + tools.label(['仅更改普通正文段落，跳过标题、列表、表格和对象。','Skip headings, lists, tables and objects.']) + ' ' +
         tools.label(['indent','hang'].includes(d.action!)?['更改段落属性','Paragraph formatting']:['更改文字或段落结构','Changes text or paragraph structure']);
     });
-  },{disabled:!enabled || !aligned.length || selectedBody.length!==aligned.length});
+  };
+  const cleanup=tools.action(clean,'list-restart',anchor=>openCleanup(anchor),{
+    disabled:!enabled || !aligned.length || selectedBody.length!==aligned.length,
+  });
+  const preset=(name:Caption,value:string)=>({label:tools.label(name),disabled:cleanup.disabled,
+    run:()=>openCleanup(cleanup,value)});
+  const paragraphItems=[
+    preset(['段落重排','Reflow paragraphs'],'join'),
+    preset(['文字悬挂对齐','Hanging indent'],'hang'),
+    preset(['段落首行缩进2字符','Indent first line by two characters'],'indent'),
+    {label:tools.label(['更多段落处理','More paragraph tools']),hoverOpen:true,disabled:cleanup.disabled,run:()=>{},children:[
+      preset(['转为空段分割风格','Separate unindented paragraphs'],'blankStyle'),
+      preset(['换行符转为回车','Convert line breaks to paragraphs'],'line'),
+      preset(['段落首行缩进转为空格','Convert first-line indentation to spaces'],'spaces'),
+      preset(['增加空段','Insert blank paragraphs'],'insertEmpty'),
+    ]},
+    {label:tools.label(['删除','Delete']),hoverOpen:true,disabled:cleanup.disabled,run:()=>{},children:[
+      preset(['删除空段','Remove blank paragraphs'],'empty'),
+      preset(['删除段首空格','Remove leading spaces'],'trim'),
+      preset(['删除空格','Remove spaces'],'removeSpaces'),
+      preset(['删除换行符','Remove manual breaks'],'removeLines'),
+    ]},
+  ];
   return {group:tools.group(['文字处理','Text tools'],typography,tools.rows([conversions],[cleanup])),
-    cleanup,openTypography,disabledTypography,quick,openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
+    cleanup,paragraphItems,openTypography,disabledTypography,quick,openConversion:(anchor:HTMLElement)=>openConversion(anchor,true)};
 }

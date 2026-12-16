@@ -1,3 +1,4 @@
+import { editThemeDrawingOptions } from '../../wordDrawingOptions.js';
 import { wordNodes } from './wordNodes.js';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
@@ -36,6 +37,10 @@ function defaults(namespace: string) {
 const keys = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
 const fontFace = (value: unknown) => typeof value === 'string' && value.length <= 64 && !/[\u0000-\u001f\u007f]/u.test(value);
 export function wordThemeRequest(command: Record<string,unknown>) {
+  if (command.drawingOptions !== undefined &&
+      Object.keys(command).some(key => !['kind','drawingOptions'].includes(key))) {
+    throw new TypeError('Edit detailed theme properties separately from a palette replacement');
+  }
   const colors = Object.fromEntries(keys(command.colors).map(([slot, value]) => {
     if (!wordThemeSlots.some(name=>name===slot) || typeof value !== 'string' || !/^#?[0-9a-f]{6}$/iu.test(value)) {
       throw new TypeError('Invalid DOCX theme color');
@@ -63,6 +68,15 @@ export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemeP
   const update = wordThemeRequest(command);
   let path = findRelatedWordPart(entries, main, /\/theme$/u, changes);
   const namespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+  if (command.drawingOptions !== undefined) {
+    if (!path || !changes.has(path)) throw new Error('The DOCX theme no longer exists');
+    const theme = changes.read(path);
+    const root = wordThemeRoot(theme);
+    if (!root || root.name.namespaceUri !== namespace) throw new Error('Inconsistent DOCX theme root');
+    editThemeDrawingOptions(root,command.drawingOptions);
+    changes.write(path,theme);
+    return;
+  }
   if (!path) {
     const parent = posix.dirname(main);
     let index = 1;

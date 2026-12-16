@@ -1,6 +1,8 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
+import { wordMeasure } from './parser/wordSchemaValues.js';
+
 export const wordAnchorWraps = new Map([
   ['wrapNone', 'none'], ['wrapSquare', 'square'], ['wrapTight', 'tight'],
   ['wrapThrough', 'through'], ['wrapTopAndBottom', 'top-bottom'],
@@ -10,7 +12,7 @@ const wpFamily = new Set([OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE
 const text = child => child?.children.filter(node => node.kind === 'text' || node.kind === 'cdata').map(node => node.value).join('').trim();
 const integer = token => typeof token === 'string' && /^[+-]?\d+$/u.test(token) && Number.isSafeInteger(Number(token)) ? Number(token) : undefined;
 const scalar = (node, name) => integer(getOoxmlAttribute(node, '', name));
-const distance = (node, name) => (scalar(node, name) ?? 0) / 12700;
+const distance = (node, name) => wordMeasure(getOoxmlAttribute(node, '', name), 12700, {signed:true}) ?? 0;
 const attr = (node, name) => getOoxmlAttribute(node, '', name);
 const on = (node, name) => ['1', 'true', 'on'].includes(attr(node, name));
 const child = (node, name) => node && childOoxmlElements(node, node.name.namespaceUri, name)[0];
@@ -38,6 +40,20 @@ function relativeSize(anchor, suffix) {
   const percent = token?.endsWith('%') ? Number(token.slice(0, -1)) : (integer(token) ?? 0) / 1000;
   // A zero percentage requests the fixed wp:extent fallback.
   if (relativeFrom && Number.isFinite(percent) && percent > 0) return {relativeFrom, percent};
+}
+
+export function readInlineDrawingMargins(node) {
+  if (node?.name.localName !== 'inline' || !wpFamily.has(node.name.namespaceUri)) return {};
+  const effect = child(node, 'effectExtent');
+  const sides = ['left', 'top', 'right', 'bottom'];
+  const margins = sides.flatMap((side,i) => {
+    const key = 'dist' + 'LTRB'[i];
+    return attr(node,key) === undefined ? [] : [[side,distance(node,key)]];
+  });
+  return {
+    ...(margins.length ? { wrapDistances: Object.fromEntries(margins) } : {}),
+    ...(effect ? { effectExtent: Object.fromEntries(sides.map((side,i) => [side,distance(effect,'ltrb'[i])])) } : {}),
+  };
 }
 
 export function readWordDrawingAnchor(node) {

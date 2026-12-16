@@ -37,6 +37,7 @@ export function mountWordSectionColumns(track: HTMLElement, viewport: HTMLElemen
   }
   function make(band: HTMLElement, index: number, ruler: boolean): HTMLButtonElement {
     const handle = button(options.label(index + 1), () => {}, undefined, ruler ? 'word-section-ruler-divider' : 'word-section-column-divider');
+    handle.textContent = '';
     handle.dataset.wordSectionColumnBoundary = String(index);
     handle.contentEditable = 'false';
     if (!ruler) handle.tabIndex = -1;

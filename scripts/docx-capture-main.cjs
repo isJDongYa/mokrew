@@ -8,7 +8,12 @@ app.on('web-contents-created',(_event,contents)=>{
   Object.defineProperty(contents,'getPrintersAsync',{value:async()=>[],writable:false,configurable:false});
   Object.defineProperty(contents,'print',{writable:false,configurable:false,value(options,done){
     const code='window.__capturePrint('+JSON.stringify(options)+')';
-    contents.executeJavaScript(code).then(()=>done(false,'Print job canceled'),e=>done(false,e.message));
+    contents.executeJavaScript(code).then(result=>{
+      // Simulate a successful first pass only in the manual duplex test.
+      // No scenario has access to the physical printing implementation.
+      if (process.env.MOKREW_DOCX_SCENARIO === 'coreJobT009' && result === true) done(true);
+      else done(false,'Print job canceled');
+    },e=>done(false,e.message));
   }});
   contents.on('did-finish-load',async()=>{
     console.error('Isolated DOCX print sink',contents.id,await contents.executeJavaScript('window.__isolatedPrintSink=true'));

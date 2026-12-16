@@ -4,7 +4,7 @@ import type { Fields } from './office-ribbon.js';
 
 const sides = ['top', 'right', 'bottom', 'left'] as const;
 type Side = typeof sides[number];
-type Border = { style: string; size: number; color: string };
+type Border = { style: string; size: number; color: string; level: number };
 export type WordTableCellBorderSource = { cell: Fields; row: Fields; last?: { cell: Fields; row: Fields } };
 type Owner = {
   node: HTMLTableCellElement; row: number; column: number; source: WordTableCellBorderSource;
@@ -20,12 +20,12 @@ const precedence = [
   'dashSmallGap', 'dashDotStroked', 'threeDEmboss', 'threeDEngrave', 'outset', 'inset',
 ];
 const missing = (style: string) => !style || style === 'none';
-const hiddenBorder: Border = { style: 'nil', size: 0, color: '' };
+const hiddenBorder: Border = { style: 'nil', size: 0, color: '', level: 2 };
 
-function border(value: unknown): Border | undefined {
+function border(value: unknown, level: number): Border | undefined {
   const fields = object(value);
   const style = stringValue(fields.style);
-  return missing(style) ? undefined : { style, size: numeric(fields.size) || .5, color: solidColor(fields.color) || '#000000' };
+  return missing(style) ? undefined : { style, level, size: numeric(fields.size) || .5, color: solidColor(fields.color) || '#000000' };
 }
 
 function priority(style: string) {
@@ -35,6 +35,9 @@ function priority(style: string) {
 
 // Resolve a shared edge using the property hierarchy and weight rules of Word tcBorders.
 function winner(first: Border | undefined, second: Border | undefined): Border | undefined {
+  // Compare two cell strokes by weight only after stripping table and
+  // row defaults. Those defaults are not competing cell declarations.
+  if (first && second && first.level !== second.level) return first.level > second.level ? first : second;
   if (first?.style === 'nil' || second?.style === 'nil') return hiddenBorder;
   if (!first || !second) return first ?? second;
   const weight = (candidate: Border) => {
@@ -59,9 +62,9 @@ function winner(first: Border | undefined, second: Border | undefined): Border |
 function edgeBorder(source: WordTableCellBorderSource, side: Side, table: Fields): Border | undefined {
   const { cell, row } = side === 'bottom' ? source.last ?? source : source;
   const inside = side === 'top' || side === 'bottom' ? 'insideHorizontal' : 'insideVertical';
-  const read = (from: unknown, key: string) => border(object(object(from).borders)[key]);
-  return read(cell, side) ?? border(object(cell.tableStyleBorders)[side])
-    ?? read(row.rowExceptionProperties, inside) ?? read(table, inside);
+  const read = (from: unknown, key: string, level: number) => border(object(object(from).borders)[key], level);
+  return read(cell, side, 2) ?? border(object(cell.tableStyleBorders)[side], 2)
+    ?? read(row.rowExceptionProperties, inside, 1) ?? read(table, inside, 0);
 }
 
 function cssBorder(border: Border): string {
@@ -73,6 +76,43 @@ function cssBorder(border: Border): string {
 
 function sameBorder(first?: Border, second?: Border): boolean {
   return first?.style === second?.style && first?.size === second?.size && first?.color === second?.color;
+}
+
+// Run after shared borders have been resolved. An interior edge belongs to
+// the cell on its top/left, including when that cell spans several tracks.
+function markWordTableGridlines(table: HTMLTableElement, cells: ReadonlyMap<HTMLTableCellElement, WordTableCellBorderSource>, columns: number, grid?: Map<number, Owner>[]): void {
+  const stroke = (node: HTMLElement, side: Side) => {
+    const style = node.style.getPropertyValue('border-' + side + '-style');
+    return !!style && style !== 'none' && style !== 'hidden';
+  };
+  const bordered = sides.some(side => stroke(table, side)) || [...cells.keys()].some(cell =>
+    sides.some(side => stroke(cell, side)) || cell.querySelector(':scope > [data-word-table-shared-border]'));
+  if (!bordered) {
+    table.dataset.wordBorderless = '';
+    return;
+  }
+  const rows = Array.from(table.rows);
+  for (const [index, row] of rows.entries()) {
+    for (const cell of row.cells) {
+      if (!cells.has(cell)) continue;
+      const col = Number(cell.dataset.wordColumn);
+      const guides: Side[] = [];
+      const owner = grid?.[index]?.get(col);
+      const guide = (side: Side, outside: boolean) => {
+        if (stroke(cell, side) || (outside && stroke(table, side) && cell.style.getPropertyValue('border-'+side+'-style')!=='hidden')) return;
+        // A heterogeneous merged edge can be painted entirely by several
+        // shorter neighbours. The merged cell's CSS border alone is then 0.
+        const edge = owner?.edges[side];
+        if (edge && !edge.uniform && edge.segments.some(segment => segment.border && segment.border.style !== 'nil')) return;
+        guides.push(side);
+      };
+      if (!grid || !grid[index - 1]?.has(col)) guide('top', index === 0);
+      if (!grid || !grid[index]?.has(col - 1)) guide('left', col === 0);
+      guide('right', col + cell.colSpan >= columns);
+      guide('bottom', index + cell.rowSpan >= rows.length);
+      if (guides.length) cell.dataset.wordGridEdges = guides.join(' ');
+    }
+  }
 }
 
 function edgeFor(owner: Owner, side: Side, source: Fields, edges: Edge[]): Edge {
@@ -87,8 +127,13 @@ function edgeFor(owner: Owner, side: Side, source: Fields, edges: Edge[]): Edge 
   return edge;
 }
 
-export function resolveWordTableBorders(table: HTMLTableElement, source: Fields, sources: ReadonlyMap<HTMLTableCellElement, WordTableCellBorderSource>): void {
-  if (numeric(source.cellSpacing) > 0 || !sources.size) return;
+export function resolveWordTableBorders(table: HTMLTableElement, source: Fields, sources: ReadonlyMap<HTMLTableCellElement, WordTableCellBorderSource>, editing = false): void {
+  if (!sources.size) return;
+  const columns = Array.isArray(source.columnWidths) ? source.columnWidths.length : 0;
+  if (numeric(source.cellSpacing) > 0) {
+    if (editing) markWordTableGridlines(table, sources, columns);
+    return;
+  }
   const rows = Array.from(table.rows);
   const grid = rows.map(() => new Map<number, Owner>());
   for (const [row, entry] of rows.entries()) for (const node of [...entry.cells]) {
@@ -136,6 +181,95 @@ export function resolveWordTableBorders(table: HTMLTableElement, source: Fields,
   for (const { from, to, border: winning, before, after } of segments) {
     if (!before.uniform && !after.uniform && winning && winning.style !== 'nil') partialBorder(before, from, to, winning, source, rows);
   }
+  // Preserve the authored stroke at the same shared edge in the editor and
+  // print tree. CSS border-style has neither dot-dash nor unequal double rules.
+  for(const [y,row] of grid.entries())for(const [x,owner] of row) {
+    if(owner.row!==y||owner.column!==x)continue;
+    for(const side of sides) {
+      const edge=owner.edges[side];
+      // An explicit nil on the outside must suppress the inherited table
+      // perimeter. A plain 0-width CSS border loses that collapse conflict.
+      const direct=object(object(owner.source.cell.directCellProperties).borders)[side];
+      if(!edge?.segments.length&&object(direct).style==='nil'){
+        owner.node.style.setProperty('border-'+side,'0 hidden');
+        continue;
+      }
+      if(edge?.segments.length&&!edge.uniform)continue;
+      const perimeter = side === 'top' ? y === 0 : side === 'bottom' ? y + owner.node.rowSpan === rows.length
+        : side === 'left' ? x === 0 : x + owner.node.colSpan === columns;
+      const { cell, row: rowSource } = side === 'bottom' ? owner.source.last ?? owner.source : owner.source;
+      const outer = perimeter ? border(object(cell.borders)[side], 2)
+        ?? border(object(object(rowSource.rowExceptionProperties).borders)[side], 1) : undefined;
+      if (outer) owner.node.style.setProperty('border-' + side, cssBorder(outer));
+      const stroke = perimeter ? outer : edge?.segments[0]?.border ?? edgeBorder(owner.source, side, source);
+      if(!stroke)continue;
+      const prior=side==='top'?grid[y-1]?.get(x)?.edges.bottom:side==='left'?row.get(x-1)?.edges.right:undefined;
+      // Chromium rounds sub-pixel collapsed borders before transforming a zoomed
+      // sheet. Keep the layout stroke and repaint only the fine, authored edge.
+      if(stroke.style==='single'&&stroke.size<=1&&stroke.size!==.75&&object(direct).style==='single'){
+        owner.node.dataset.wordFineEdges=((owner.node.dataset.wordFineEdges??'')+' '+side).trim();
+        if(prior?.uniform&&object(object(object(prior.owner.source.cell.directCellProperties).borders)[prior.side]).style==='single')continue;
+        const fine=element('span'),axis=side==='top'||side==='bottom';
+        fine.dataset.wordFineStroke=side;
+        fine.setAttribute('aria-hidden','true');
+        Object.assign(fine.style,{position:'absolute',pointerEvents:'none',zIndex:'1',backgroundColor:stroke.color,
+          [side]:'-1px',[axis?'height':'width']:'1px',[axis?'left':'top']:'-.5px',[axis?'right':'bottom']:'-.5px',
+          transform:(axis?'scaleY(':'scaleX(')+stroke.size*4/3+')'});
+        owner.node.style.position='relative';
+        owner.node.append(fine);
+        continue;
+      }
+      if(!/^(dotDash|dotDotDash|triple|thinThick|thickThin)/u.test(stroke.style))continue;
+      owner.node.style.setProperty('border-'+side+'-color','transparent');
+      if(prior?.uniform)continue;
+      const line=element('span'),horizontal=side==='top'||side==='bottom';
+      const dash=stroke.style.startsWith('dot');
+      line.dataset.wordTableLine=stroke.style;line.dataset.wordTableSide=side;
+      line.setAttribute('aria-hidden','true');
+      const w=Math.max(1,stroke.size*4/3);
+      const weights=stroke.style==='triple'?[1,1,1]:stroke.style.startsWith('thin')?[1,2]:[2,1];
+      const gap=stroke.style.endsWith('LargeGap')?3:stroke.style.endsWith('MediumGap')?2:1;
+      const total=dash?w:weights.reduce((n,v)=>n+v*Math.max(1,w/2),0)+(weights.length-1)*gap;
+      const offset=-(total+w)/2+'px';
+      Object.assign(line.style,{position:'absolute',pointerEvents:'none',zIndex:'1',color:stroke.color,
+        [side]:offset,[horizontal?'height':'width']:total+'px',[horizontal?'left':'top']:-w/2+'px',
+        [horizontal?'right':'bottom']:-w/2+'px'});
+      if(dash){
+        line.style.background='repeating-linear-gradient(to '+(horizontal?'right':'bottom')+
+          ',currentColor 0 5px,transparent 5px 7px,currentColor 7px 8px,transparent 8px 10px'+
+          (stroke.style==='dotDotDash'?',currentColor 10px 11px,transparent 11px 13px':'')+')';
+      }else{
+        const axis=horizontal?'column':'row';
+        // A shared border is painted by the preceding node. Find which
+        // side of its stroke faces the interior of a compound frame.
+        const offset=horizontal?grid[y+owner.node.rowSpan]?.get(x):row.get(x+owner.node.colSpan);
+        const corner=(cell:Owner|undefined)=>cell&&
+          (horizontal?['left','right']:['top','bottom']).some(k=>sameBorder(stroke,border(object(object(cell.source.cell.directCellProperties).borders)[k], 2)));
+        const reverse=(side==='right'||side==='bottom')&&(corner(owner)||!corner(offset));
+        Object.assign(line.style,{display:'flex',gap:gap+'px',flexDirection:axis+(reverse?'-reverse':'')});
+        const crosses=(cell:Owner|undefined,k:string)=>cell&&
+          sameBorder(stroke,border(object(object(cell.source.cell.directCellProperties).borders)[k], 2));
+        let inset=0;
+        for(const weight of weights){
+          const layer=element('i');
+          layer.style.cssText='background:currentColor;flex:'+weight;
+          // Extend each rule only to its matching corner, preserving the
+          // clear gap between the inner and outer strokes of the frame.
+          for(const k of horizontal?['left','right']:['top','bottom']){
+            const own=crosses(owner,k);
+            if(own||crosses(offset,k)){
+              layer.style.setProperty('margin-'+k,(inset-total/2+(own?0:w/2))+'px');
+            }
+          }
+          inset+=weight*Math.max(1,w/2)+gap;
+          line.append(layer);
+        }
+      }
+      owner.node.style.position='relative';
+      owner.node.append(line);
+    }
+  }
+  if (editing) markWordTableGridlines(table, sources, columns, grid);
 }
 
 function remainingEdge(edge: Edge): { from: number; to: number }[] {

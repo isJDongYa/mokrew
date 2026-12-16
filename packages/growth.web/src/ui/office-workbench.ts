@@ -9,29 +9,42 @@ import type { WordListRange } from './word-list-marker.js';
 import type { WordCellRange, WordTableMetrics } from './word-table-selection.js';
 
 export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'fieldShading' | 'layers' | 'notes';
-export type OfficeFile = { path: string; name: string; mime: string; base64: string };
+export type OfficeFile = { sourceSha256?: string; path: string; name: string; mime: string; base64: string };
 export type OfficeView = {
   tools: OfficeTools;
   pageTools: HTMLElement;
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
   search: (replace?: boolean) => void;
-  wordObjects?: { active: () => boolean; toggle: () => void; boxActive: () => boolean; toggleBox: () => void };
+  wordObjects?: {
+    active: () => boolean; toggle: () => void; boxActive: () => boolean;
+    toggleBox: () => void; toggleCells: () => void;
+    arrangement: () => {
+      count:number; group?:Fields; ungroup?:Fields;
+      aligned:(axis:'x'|'y',edge:0|.5|1|'distribute')=>Fields|undefined;
+      turn:(by:number)=>Fields|undefined;
+    };
+  };
   previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
   readonly wordTypography?: WordTypography;
   previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
+  wordPictureImage?: (drawingId:string)=>HTMLImageElement|null;
   previewWordWrap?: (drawingId: string, wrap?: string) => void;
   wordStyles?: ReturnType<typeof import('./word-style-pane.js').wordStylePane>;
+  wordTaskPane?:(name:'properties'|'styles'|'objects')=>void;
+  wordLinkLocation?:()=>{path?:string;workspace?:string};
   wordFullScreen?:()=>void;
   wordClip?:(target:Fields)=>void;
   wordPen?:ReturnType<typeof import('./word-draw-tools.js').bindWordPen>;
   wordSectionNavigation?:()=>void;
+  wordExportPdf?:()=>void;
   wordNavigationPane?:(mode:'outline'|'pages'|'sections'|'bookmarks'|'find')=>void;
   wordNavigationPosition?:()=> 'left'|'right'|'hidden';
   wordDockNavigation?:(position:'left'|'right'|'hidden')=>void;
-  wordSwitchTab?: (id:'mailings'|'reference'|'draw'|'review'|'layout')=>void;
+  wordSwitchTab?: (id:'mailings'|'reference'|'draw'|'review'|'layout'|'developer')=>void;
   wordStepNote?: (type:'footnote'|'endnote',direction:-1|1)=>void;
   wordGoTo?: (anchor:HTMLElement)=>void;
+  selectWordTablePart?: (scope: 'cell' | 'row' | 'column' | 'table') => void;
   holdWordColorTarget?: () => (() => void) | undefined;
   sheetData: (kind:'shareRange'|'surveyIntake',request:Fields) => Promise<Fields>;
   sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
@@ -43,11 +56,12 @@ export type OfficeView = {
     export: (mapId: string) => Promise<{ name: string; xml: string }>;
   };
   navigate: (page: number) => void;
-  file: (caption: Caption, anchor: HTMLElement, accept: readonly string[], run: (data: OfficeFile) => Promise<void>) => void;
+  file: (caption: Caption, anchor: HTMLElement, accept: readonly string[], run: (data: OfficeFile) => Promise<void>, purpose?: 'word-field') => void;
   files: (caption: Caption, accept: readonly string[], run: (data: OfficeFile[]) => Promise<void>) => void;
 };
 
 export type WordSelection = {
+  webLayout?: boolean;
   paragraph?: Fields;
   picture?: Fields;
   chart?: Fields;

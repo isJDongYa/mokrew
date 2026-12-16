@@ -1,15 +1,17 @@
 // @ts-nocheck
+import { cacheNamespace } from '../../fieldCache.js';
+import { parseWordFieldInstruction } from '../../wordFieldSyntax.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part03.mjs
 import { readWordInteractiveField } from '../../wordInteractiveFields.js';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
 import { replaceWordMathLinear } from '../../wordMathLinear.js';
-import { isEmptyMathArgument, isWordMathRoot, wordMathRoots } from '../../wordMathStructure.js';
+import { hasWordMathRevision, isEmptyMathArgument, isWordMathRoot, wordMathRoots } from '../../wordMathStructure.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart, resolveRelationshipTarget } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
 import { createOoxmlPartLookup, officePackageFromArchive, readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
+import { syntheticWordParagraphId, wordSupplementarySymbolMarker } from '../../wordIdentifiers.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
 import { wordNamespaces, applyWordDocumentCommand, materializeWordAltChunk, deleteWordAltChunk, createAltChunkMaterializedBlock, altChunkRunEdit, requireWordAltChunkTarget, updateWordContentControl, insertWordRepeatingSectionItem, deleteWordRepeatingSectionItem, openWordContentControl, wordContentControlType, assertWordContentControlEditable, parseContentControlBoolean, patchWordCheckbox, setExistingOrWordAttribute, replaceWordContentControlText, wordDataBinding, repeatingSectionItemIndex, requireWordRepeatingSection, wordRepeatingSectionItems, assertRepeatingSectionItemMutationAllowed, assertArrayIndex, resolveRepeatingSectionBinding, renumberClonedContentControls, clearClonedRepeatingSectionItem, clearCustomXmlLeafValues } from './wordDocumentEditor.part01.js';
@@ -105,6 +107,17 @@ function updateWordField(context, command, target = requireWordFieldTarget(conte
     const result = command.result === undefined
         ? undefined
         : validatedFieldResult(command.result);
+    // A redirected link keeps its offline display, not the old source's
+    // provenance. Manual cache replacement also severs that association.
+    const anchor = target.kind === 'simple' ? target.field : target.begin;
+    if (getOoxmlAttribute(anchor, cacheNamespace, 'digest') !== undefined) {
+        const previous = target.kind === 'simple' ? wordFieldValue(anchor, 'instr')
+            : target.instructionTexts.map(wordFieldText).join('');
+        if (result !== undefined || instruction !== undefined && instruction !== previous?.trim()) {
+            for (const key of ['digest', 'encoding', 'updatedAt'])
+                setOoxmlAttribute(anchor, ooxmlName('mkField', key, cacheNamespace), undefined);
+        }
+    }
     if (target.kind === 'simple') {
         if (instruction !== undefined) {
             setOoxmlAttribute(target.field, wordName(context, 'instr'), instruction);
@@ -138,13 +151,40 @@ function updateWordField(context, command, target = requireWordFieldTarget(conte
             if (!target.separate) {
                 insertBeforeComplexFieldBoundary(target, fieldControlRun(context, 'separate'), target.end);
             }
-            insertBeforeComplexFieldBoundary(target, createRun(context, { text: result }), target.end);
+            const run = createRun(context, { text: result });
+            applyFieldCharacterFormat(target,run);
+            insertBeforeComplexFieldBoundary(target, run, target.end);
         }
+    }
+}
+
+// CHARFORMAT uses the run carrying the first non-space instruction letter.
+// MERGEFORMAT leaves the existing cache's formatting intact.
+function applyFieldCharacterFormat(target, run) {
+    if (target.kind !== 'complex' || !run || !isWord(run,'r')) return;
+    const code = target.instructionTexts.map(wordFieldText).join('');
+    const formats = parseWordFieldInstruction(code)?.switches.get('*');
+    if (!formats?.some(value=>typeof value==='string' && value.toLowerCase()==='charformat')) return;
+    const letter = target.instructionTexts.find(node=>wordFieldText(node).trim());
+    const owner = letter && findParent(target.paragraph,letter);
+    if (!owner || !isWord(owner,'r')) return;
+    const style = directWordChild(owner,'rPr');
+    run.children = run.children.filter(node=>node.kind!=='element' || !isWord(node,'rPr'));
+    if (style) {
+        const copy = cloneOoxmlNode(style);
+        copy.children = copy.children.filter(node=>node.kind!=='element' || !isWord(node,'rPrChange'));
+        run.children.unshift(copy);
     }
 }
 
 function replaceWordCachedFieldResult(context, target, result) {
     const [first, ...rest] = target.resultTexts;
+    if (target.kind==='complex') {
+        const run = findParent(target.paragraph,first);
+        // Do not restyle an adjacent literal in a shared run.
+        if (run && childOoxmlElements(run).every(node=>isWord(node,'rPr') || target.resultTexts.includes(node)))
+            applyFieldCharacterFormat(target,run);
+    }
     if (!/[\n\t]/u.test(result) && [first, ...rest].every(node => isWord(node, 't') || isWord(node, 'delText'))) {
         setFieldText(first, result, true);
         for (const extra of rest) setFieldText(extra, '', false);
@@ -161,19 +201,79 @@ function replaceWordCachedFieldResult(context, target, result) {
     for (const extra of rest) removeNode(target.paragraph, extra);
 }
 
-function deleteWordField(context, fieldId, target = requireWordFieldTarget(context, fieldId)) {
+function deleteWordField(context, fieldId, target = requireWordFieldTarget(context, fieldId), keepResult = false) {
+    const paragraph = target.paragraph;
+    const start = target.kind === 'simple' ? target.field : target.begin;
+    const unsafe = () => { throw new Error('Cannot remove a locked, nested, revised or wrapped DOCX field'); };
+    if (/^(?:1|on|true)$/iu.test(wordFieldValue(start, 'fldLock') ?? '') || target.hiddenByParent) unsafe();
+
+    // Do not unwrap a field inside another field's result, including a
+    // simple field between a complex field's separate and end controls.
+    let depth = 0;
+    const inspect = parent => {
+        for (const child of childOoxmlElements(parent)) {
+            if (child === start) return true;
+            if (isWord(child, 'p')) continue;
+            if (isWord(child, 'fldChar')) {
+                const type = wordFieldValue(child, 'fldCharType');
+                if (type === 'begin') depth++;
+                if (type === 'end') depth--;
+            } else if (inspect(child)) return true;
+        }
+        return false;
+    };
+    if (!inspect(paragraph) || depth !== 0) unsafe();
+    const supported = node => {
+        if (node.kind !== 'element') return;
+        if (wordNamespaces.has(node.name.namespaceUri) && /^(?:fldSimple|fldChar|fldData|instrText|delInstrText|delText|ins|del|moveFrom|moveTo|.*Change|.*RangeStart|.*RangeEnd|bookmarkStart|bookmarkEnd)$/u.test(node.name.localName)) unsafe();
+        for (const child of node.children) supported(child);
+    };
     if (target.kind === 'simple') {
-        removeNode(context.root, target.field);
+        const index = paragraph.children.indexOf(target.field);
+        if (index < 0) unsafe();
+        for (const child of target.field.children) supported(child);
+        paragraph.children.splice(index, 1, ...(keepResult ? target.field.children : []));
         return;
     }
-    const start = topLevelFieldChild(target.paragraph, target.begin);
-    const end = topLevelFieldChild(target.paragraph, target.end);
-    const startIndex = target.paragraph.children.indexOf(start);
-    const endIndex = target.paragraph.children.indexOf(end);
-    if (startIndex < 0 || endIndex < startIndex) {
-        throw new Error(`DOCX complex field range is invalid: ${fieldId}`);
+
+    // Field boundaries can share a run with adjacent text. Strip only the
+    // actual field tokens, keeping the original runs and rPr on both sides.
+    const first = topLevelFieldChild(paragraph, start);
+    const last = topLevelFieldChild(paragraph, target.end);
+    const begin = paragraph.children.indexOf(first), end = paragraph.children.indexOf(last);
+    if (begin < 0 || end < begin) unsafe();
+    let phase = 'before';
+    const replacement = [];
+    for (const run of paragraph.children.slice(begin,end+1)) {
+        if (run.kind !== 'element') { replacement.push(run); continue; }
+        if (!isWord(run,'r')) unsafe();
+        const children = [];
+        for (const child of run.children) {
+            if (child === start) { phase = 'instruction'; continue; }
+            if (child === target.separate) { phase = 'result'; continue; }
+            if (child === target.end) { phase = 'after'; continue; }
+            if (child.kind !== 'element' || isWord(child,'rPr')) {
+                supported(child);
+                children.push(child);
+                continue;
+            }
+            if (phase === 'instruction') {
+                if (!isWord(child,'instrText')) unsafe();
+                continue;
+            }
+            if (phase === 'result') {
+                supported(child);
+                if (!keepResult) continue;
+            }
+            children.push(child);
+        }
+        if (children.some(node=>node.kind==='element' && !isWord(node,'rPr'))) {
+            run.children = children;
+            replacement.push(run);
+        }
     }
-    target.paragraph.children.splice(startIndex, endIndex - startIndex + 1);
+    if (phase !== 'after') unsafe();
+    paragraph.children.splice(begin,end-begin+1,...replacement);
 }
 
 function createComplexFieldNodes(context, instruction, result, state) {
@@ -245,9 +345,27 @@ export function applyWordFieldEdits(context, edits) {
             : target?.instructionTexts.map(wordFieldText).join('');
         if (!start || source?.trim() !== instruction) throw new Error('DOCX field changed before it could be updated');
         const locked = /^(?:1|on|true)$/iu.test(wordFieldValue(start, 'fldLock') ?? '');
-        if (remove) deleteWordField(context, '', target);
+        if (remove) deleteWordField(context, '', target, changes?.keepResult === true);
         else if (!locked || changes.locked === false || changes.instruction === undefined && changes.result === undefined) {
+            if (edit.formState) {
+                const { type, key, value } = edit.formState;
+                const form = directWordChild(directWordChild(start,'ffData'),type);
+                if (!form) throw new Error('The DOCX form field changed before the value could be set');
+                const state = ensureWordChild(context, form, key, type === 'ddList' ? 0 : form.children.length);
+                setOoxmlAttribute(state, wordName(context,'val'), value);
+            }
             updateWordField(context, changes, target);
+            if (edit.glossaryRuns) {
+                const updated = fieldTargets(paragraph, activeWordElements(context))[ordinal];
+                const texts = new Set(updated.resultTexts);
+                const runs = [...new Set([...texts].map(n => findParent(paragraph, n)))];
+                const parent = runs[0] && findParent(paragraph, runs[0]);
+                if (!parent || runs.some((run, i) => !run || !isWord(run,'r') ||
+                    parent.children[parent.children.indexOf(runs[0])+i] !== run ||
+                    childOoxmlElements(run).some(n=>!isWord(n,'rPr') && !texts.has(n))))
+                    throw new Error('Unable to replace a shared DOCX glossary field result');
+                parent.children.splice(parent.children.indexOf(runs[0]), runs.length, ...edit.glossaryRuns.map(run=>createRun(context,run)));
+            }
             if (changes.answerBookmark) {
                 const interactive = readWordInteractiveField(instruction);
                 if (interactive?.kind !== 'ask' || interactive.bookmark !== changes.answerBookmark) throw new Error('Invalid DOCX prompt bookmark');
@@ -388,11 +506,41 @@ function updateWordSymbol(context, command) {
     const paragraph = requireParagraph(context, command.paragraphId);
     const target = requireWordSymbolAtOffset(context, paragraph, command.offset);
     const symbol = validatedWordSymbol(command.codePoint, command.fontFamily);
-    setOoxmlAttribute(target, wordName(context, 'font'), symbol.fontFamily);
-    setOoxmlAttribute(target, wordName(context, 'char'), symbol.hex);
     const run = findAncestor(context.root, target, (element) => isWord(element, 'r'));
-    if (run)
-        setWordSymbolRunFont(context, run, symbol.fontFamily);
+    if (!run) throw new Error('DOCX symbol is not contained in a Word run');
+    // One native run may contain several w:sym and w:t nodes. Its rFonts
+    // belongs to all of them, so isolate this atom before changing the font.
+    const at = run.children.indexOf(target);
+    if (at < 0) throw new Error('DOCX symbol must be a direct child of its run');
+    const content = childOoxmlElements(run).filter(child => !isWord(child,'rPr'));
+    if (content.length > 1) {
+        const parent = findParent(context.root,run);
+        if (!parent) throw new Error('DOCX symbol run is detached');
+        const properties = directWordChild(run,'rPr');
+        const section = children => {
+            const nodes = children.filter(child => child !== properties);
+            return nodes.length ? [cloneWordElement(run,properties ? [cloneOoxmlNode(properties),...nodes] : nodes)] : [];
+        };
+        parent.children.splice(parent.children.indexOf(run),1,
+            ...section(run.children.slice(0,at)),run,...section(run.children.slice(at+1)));
+        run.children = properties ? [properties,target] : [target];
+    }
+    if (isWord(target,'sym') && symbol.codePoint<=0xffff) {
+        setOoxmlAttribute(target, wordName(context, 'font'), symbol.fontFamily);
+        setOoxmlAttribute(target, wordName(context, 'char'), symbol.hex);
+    } else if (isWord(target,'t') && symbol.codePoint > 0xffff) {
+        const marker = wordSupplementarySymbolMarker(target, target.children.map(c => c.value ?? '').join(''));
+        setOoxmlAttribute(target, marker.name, symbol.hex);
+        target.children = [{ kind:'text', value:String.fromCodePoint(symbol.codePoint) }];
+    } else {
+        const replacement=createWordSymbolRun(context,symbol);
+        run.children[run.children.indexOf(target)]=directWordChild(replacement,symbol.codePoint>0xffff?'t':'sym');
+    }
+    setWordSymbolRunFont(context, run, symbol.fontFamily);
+    if (symbol.codePoint>0xffff) {
+        const fonts = directWordChild(directWordChild(run,'rPr'),'rFonts');
+        setOoxmlAttribute(fonts,wordName(context,'hint'),'default');
+    }
 }
 
 function deleteWordSymbol(context, command) {
@@ -431,6 +579,8 @@ function setWordSymbolRunFont(context, run, fontFamily) {
     }
     setOoxmlAttribute(fonts, wordName(context, 'ascii'), fontFamily);
     setOoxmlAttribute(fonts, wordName(context, 'hAnsi'), fontFamily);
+    setOoxmlAttribute(fonts, wordName(context, 'eastAsia'), fontFamily);
+    setOoxmlAttribute(fonts, wordName(context, 'cs'), fontFamily);
 }
 
 function requireWordSymbolAtOffset(context, paragraph, offset) {
@@ -443,6 +593,15 @@ function requireWordSymbolAtOffset(context, paragraph, offset) {
     const visit = (node) => {
         if (result || node.kind !== 'element')
             return;
+        if (isWord(node,'t') && cursor===offset && wordVisibleTextLength(node)===2) {
+            const run=findParent(context.root,node);
+            const props=run&&directWordChild(run,'rPr');
+            const text = node.children.map(c => c.value ?? '').join('');
+            if (props && childOoxmlElements(run).length === 2 && wordSupplementarySymbolMarker(node,text)) {
+                result=node;
+                return;
+            }
+        }
         if (isWord(node, 'sym')) {
             const length = wordVisibleTextLength(node);
             if (cursor === offset && length > 0)
@@ -467,9 +626,9 @@ function requireWordSymbolAtOffset(context, paragraph, offset) {
 }
 
 function validatedWordSymbol(codePoint, requestedFontFamily) {
-    if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0xFFFF
+    if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0x10FFFF
         || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
-        throw new TypeError('DOCX w:sym code point must be in the Unicode basic multilingual plane and outside the surrogate range');
+        throw new TypeError('DOCX symbol code point must be a Unicode scalar value outside the surrogate range');
     }
     const fontFamily = requestedFontFamily?.trim() || 'Segoe UI Symbol';
     if (fontFamily.length > 255)
@@ -490,15 +649,59 @@ function wordSymbolCharacter(value) {
         : String.fromCodePoint(codePoint);
 }
 
+// Only number the explicit sequence introduced by the equation ribbon.
+const equationNumberCode=' SEQ MokrewEquation \\# "\u202f(0)" ';
+function matchingEquationNumber(context, paragraph, root) {
+    const node=paragraph.children[paragraph.children.indexOf(root)+1];
+    if(!node||node.kind!=='element'||!isWord(node,'fldSimple')
+      ||getOoxmlAttribute(node,context.wordNamespace,'instr')!==equationNumberCode)return;
+    const run=directWordChild(node,'r'), text=run && directWordChild(run,'t');
+    if(!text || childOoxmlElements(node).length!==1 || childOoxmlElements(run).some(item=>!isWord(item,'t')&&!isWord(item,'rPr'))
+      ||childOoxmlElements(run).filter(item=>isWord(item,'t')).length!==1
+      ||getOoxmlAttribute(node,context.wordNamespace,'fldLock') || hasWordMathRevision(root))
+        throw new Error('Resolve the protected or changed equation number first');
+    return {node,text};
+}
+
+function refreshEquationNumbers(context) {
+    let value=0;
+    for(const paragraph of wordParagraphs(context)){
+        for(const node of childOoxmlElements(paragraph)){
+            if(!isWordMathRoot(node))continue;
+            const number=matchingEquationNumber(context,paragraph,node);
+            if(number)number.text.children=[{kind:'text',value:'\u202f('+(++value)+')'}];
+        }
+    }
+}
+
 function insertWordMath(context, command) {
-    const paragraph = requireParagraph(context, command.paragraphId);
-    const offset = validatedTextOffset(command.offset, wordVisibleTextLength(paragraph), 'offset');
+    const moving=command.kind==='word.moveMath';
+    const paragraph = requireParagraph(context, moving ? command.destination : command.paragraphId);
+    let native,number,offsetAfterMove=command.offset;
+    if(moving){
+        const source=requireParagraph(context,command.paragraphId);
+        native=editableWordMathRoot(context,command.paragraphId,command.ordinal);
+        if(hasWordMathRevision(native)||!source.children.includes(native))throw new Error('Only independent body equations may be moved');
+        number=matchingEquationNumber(context,source,native)?.node;
+        if(number){
+            if(source===paragraph){
+                const prefix=source.children.slice(0,source.children.indexOf(native));
+                const start=wordVisibleTextLength({...source,children:prefix});
+                if(offsetAfterMove>start)offsetAfterMove=Math.max(start,offsetAfterMove-wordVisibleTextLength(number));
+            }
+            removeNode(source,number);
+        }
+        removeNode(source,native);
+    }
+    const offset = validatedTextOffset(offsetAfterMove, wordVisibleTextLength(paragraph), 'offset');
     const split = splitWordChildrenAtOffset(context, paragraph.children, offset);
     paragraph.children = [
         ...split.before,
-        createWordMathExpression(context, command.expression),
+        native ?? createWordMathExpression(context, command.expression),
+        ...(number?[number]:[]),
         ...split.after,
     ];
+    if(number)refreshEquationNumbers(context);
 }
 
 function editableWordMathRoot(context, paragraphId, ordinal) {
@@ -518,10 +721,48 @@ function editableWordMathRoot(context, paragraphId, ordinal) {
 
 function updateWordMathLinear(context, command) {
     const root = editableWordMathRoot(context, command.paragraphId, command.ordinal);
+    if (hasWordMathRevision(root))
+        throw new Error('Resolve the equation revision before changing its structure');
     replaceWordMathLinear(root, command.expected, command.text);
 }
 
 function updateWordMathSlot(context, command) {
+    if(command.kind==='word.toggleMathNumber'){
+        const paragraph=requireParagraph(context,command.paragraphId);
+        const root=editableWordMathRoot(context,command.paragraphId,command.ordinal);
+        const index=paragraph.children.indexOf(root);
+        if(index<0||hasWordMathRevision(root))throw new Error('Select an editable body equation');
+        const previous=matchingEquationNumber(context,paragraph,root);
+        if(previous)removeNode(paragraph,previous.node);
+        else paragraph.children.splice(index+1,0,wordElement(context,'fldSimple',[
+            wordAttribute(context,'instr',equationNumberCode),
+        ],[createRun(context,{text:'(1)'})]));
+        refreshEquationNumbers(context);
+        return;
+    }
+    if(command.kind==='word.setMathFont'){
+        const root=editableWordMathRoot(context,command.paragraphId,command.ordinal);
+        const font=validatedMathText(command.font,'font');
+        if(hasWordMathRevision(root)||!font.trim()||font.length>64||/[\u0000-\u001f]/u.test(font))
+            throw new Error('Invalid equation font or revision');
+        const patch=node=>{
+            if(node.name.namespaceUri===root.name.namespaceUri&&node.name.localName==='r'){
+                let props=directWordChild(node,'rPr');
+                if(!props){
+                    props=wordElement(context,'rPr');
+                    const first=node.children.find(c=>c.name?.localName==='t');
+                    node.children.splice(first ? node.children.indexOf(first):node.children.length,0,props);
+                }
+                const fonts=ensureWordChild(context,props,'rFonts',directWordChild(props,'rStyle')?1:0);
+                for(const key of ['ascii','hAnsi','eastAsia','cs']){
+                    setOoxmlAttribute(fonts,wordName(context,key==='cs'?'cstheme':key+'Theme'),undefined);
+                    setOoxmlAttribute(fonts,wordName(context,key),font);
+                }
+            }else childOoxmlElements(node).forEach(patch);
+        };
+        patch(root);
+        return;
+    }
     const path = command.path;
     if (!Array.isArray(path) || !path.length || path.length > 128
         || path.some(index => !Number.isSafeInteger(index) || index < 0)) {
@@ -534,8 +775,25 @@ function updateWordMathSlot(context, command) {
         if (!target || target.name.namespaceUri !== root.name.namespaceUri)
             throw new Error('DOCX equation slot address no longer exists');
     }
-    const text = validatedMathText(command.text, 'slot text');
     const expected = validatedMathText(command.expected, 'previous slot text');
+    if (command.expression) {
+        if (hasWordMathRevision(root)) throw new Error('Resolve the equation revision before nesting a formula');
+        const content = createWordMathExpression(context,command.expression).children;
+        if (target.name.localName === 't' && target.children.every(n=>n.kind==='text'||n.kind==='cdata')
+          && target.children.map(n=>n.value).join('')===expected) {
+            const run = findParent(root,target), owner = run && findParent(root,run);
+            if (owner && run.name.localName==='r' && childOoxmlElements(run).every(n=>['rPr','t'].includes(n.name.localName))
+              && childOoxmlElements(run).filter(n=>n.name.localName==='t').length===1) {
+                owner.children.splice(owner.children.indexOf(run),1,...content);
+                return;
+            }
+        }
+        if (expected || !isEmptyMathArgument(target)) throw new Error('Reopen the selected equation slot');
+        const last=target.children.find(n=>n.name?.localName==='ctrlPr');
+        target.children.splice(last?target.children.indexOf(last):target.children.length,0,...content);
+        return;
+    }
+    const text = validatedMathText(command.text, 'slot text');
     if (/[\u0000-\u001f\uFFFE\uFFFF]/u.test(text) || /[\uD800-\uDFFF]/u.test(text))
         throw new TypeError('DOCX equation slot expects text on a single line');
     if (target.name.localName === 't' && target.children.every(child => child.kind === 'text' || child.kind === 'cdata')) {
@@ -548,11 +806,22 @@ function updateWordMathSlot(context, command) {
     }
     if (expected || !isEmptyMathArgument(target))
         throw new Error('DOCX equation argument is no longer empty');
-    if (text) target.children.push(mathTextRun(context, text));
+    if (text) {
+        // OMML orders the optional argPr before, and ctrlPr after, the content.
+        const control = childOoxmlElements(target).find(node => node.name.localName === 'ctrlPr');
+        const at = control ? target.children.indexOf(control) : target.children.length;
+        target.children.splice(at, 0, mathTextRun(context, text));
+    }
 }
 
 function updateWordMath(context, command) {
-    const target = requireWordMathTarget(context, command.mathId);
+    let target = requireWordMathTarget(context, command.mathId);
+    if (target.name.localName === 'oMathPara') {
+        const equations = childOoxmlElements(target, target.name.namespaceUri, 'oMath');
+        if (equations.length !== 1)
+            throw new Error('A multi-equation paragraph must be edited one slot at a time');
+        target = equations[0];
+    }
     const parent = findParent(context.root, target);
     if (!parent)
         throw new Error(`DOCX equation is detached: ${command.mathId}`);
@@ -560,7 +829,12 @@ function updateWordMath(context, command) {
 }
 
 function deleteWordMath(context, mathId) {
-    removeNode(context.root, requireWordMathTarget(context, mathId));
+    const target=requireWordMathTarget(context,mathId);
+    const owner=findParent(context.root,target);
+    const number=owner&&isWord(owner,'p')&&matchingEquationNumber(context,owner,target);
+    if(number)removeNode(owner,number.node);
+    removeNode(context.root,target);
+    if(number)refreshEquationNumbers(context);
 }
 
 function requireWordMathTarget(context, mathId) {
@@ -569,6 +843,12 @@ function requireWordMathTarget(context, mathId) {
     const target = Number.isSafeInteger(index) ? enumerateWordMathTargets(context)[index] : undefined;
     if (!target)
         throw new Error(`DOCX equation was not found: ${mathId}`);
+    if (hasWordMathRevision(target))
+        throw new Error('Resolve the equation revision before replacing or deleting it');
+    for (let node = target; node && node !== context.root; node = findParent(context.root, node)) {
+        if (wordRevisionContainerKind(node))
+            throw new Error('Resolve the equation revision before replacing or deleting it');
+    }
     return target;
 }
 
@@ -590,16 +870,28 @@ function enumerateWordMathTargets(context) {
     return output;
 }
 
-function createWordMathExpression(context, expression) {
-    ensureNamespace(context.root, 'm', wordMathNamespace(context));
+function createWordMathExpression(context, expression, depth = 0) {
+    if (depth > 32) throw new RangeError('DOCX equation nesting exceeds 32 levels');
+    if (!depth) ensureNamespace(context.root, 'm', wordMathNamespace(context));
+    const argument = (value, label) => value && typeof value === 'object' && !Array.isArray(value)
+        ? createWordMathExpression(context, value, depth + 1).children
+        : [mathTextRun(context, validatedMathText(value, label))];
     const root = mathElement(context, 'oMath');
-    if (expression.kind === 'text') {
+    const val=(key,value)=>mathElement(context,key,[mathAttribute(context,'val',value)]);
+    if (expression.kind==='sequence') {
+        if(!Array.isArray(expression.items)||!expression.items.length||expression.items.length>256) throw new TypeError('Invalid formula sequence');
+        for (const item of expression.items) root.children.push(...argument(item,'sequence'));
+    }
+    else if (expression.kind === 'text') {
         root.children.push(mathTextRun(context, validatedMathText(expression.text, 'text')));
     }
     else if (expression.kind === 'fraction') {
+        const style=expression.style;
+        const argSize=()=>style==='small'?[mathElement(context,'argPr',[],[val('argSz','-1')])]:[];
         root.children.push(mathElement(context, 'f', [], [
-            mathElement(context, 'num', [], [mathTextRun(context, validatedMathText(expression.numerator, 'numerator'))]),
-            mathElement(context, 'den', [], [mathTextRun(context, validatedMathText(expression.denominator, 'denominator'))]),
+            ...(['lin','skw','noBar'].includes(style)?[mathElement(context,'fPr',[],[val('type',style)])]:[]),
+            mathElement(context, 'num', [], [...argSize(),...argument(expression.numerator, 'numerator')]),
+            mathElement(context, 'den', [], [...argSize(),...argument(expression.denominator, 'denominator')]),
         ]));
     }
     else if (expression.kind === 'radical') {
@@ -609,19 +901,19 @@ function createWordMathExpression(context, expression) {
                 ? [mathElement(context, 'radPr', [], [mathElement(context, 'degHide', [mathAttribute(context, 'val', '1')])])]
                 : []),
             mathElement(context, 'deg', [], degree === undefined ? [] : [mathTextRun(context, degree)]),
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.radicand, 'radicand'))]),
+            mathElement(context, 'e', [], argument(expression.radicand, 'radicand')),
         ]));
     }
     else if (expression.kind === 'superscript') {
         root.children.push(mathElement(context, 'sSup', [], [
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.base, 'base'))]),
-            mathElement(context, 'sup', [], [mathTextRun(context, validatedMathText(expression.superscript, 'superscript'))]),
+            mathElement(context, 'e', [], argument(expression.base,'base')),
+            mathElement(context, 'sup', [], argument(expression.superscript,'superscript')),
         ]));
     }
     else if (expression.kind === 'subscript') {
         root.children.push(mathElement(context, 'sSub', [], [
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.base, 'base'))]),
-            mathElement(context, 'sub', [], [mathTextRun(context, validatedMathText(expression.subscript, 'subscript'))]),
+            mathElement(context, 'e', [], argument(expression.base,'base')),
+            mathElement(context, 'sub', [], argument(expression.subscript,'subscript')),
         ]));
     }
     else if (expression.kind === 'matrix') {
@@ -629,12 +921,25 @@ function createWordMathExpression(context, expression) {
         root.children.push(mathElement(context, 'm', [], rows.map((row) => mathElement(context, 'mr', [], row.map((cell) => mathElement(context, 'e', [], [mathTextRun(context, cell)]))))));
     }
     else if (expression.kind === 'nary') {
-        const character = expression.operator === 'sum' ? '∑' : expression.operator === 'product' ? '∏' : '∫';
+        const character = ['∑','∏','∐','∫','∬','∭','∮','∯','∰','⋃','⋂','⋁','⋀','⨁','⨂'].includes(expression.operator)
+            ? expression.operator : expression.operator === 'sum' ? '∑' : expression.operator === 'product' ? '∏' : '∫';
         root.children.push(mathElement(context, 'nary', [], [
-            mathElement(context, 'naryPr', [], [mathElement(context, 'chr', [mathAttribute(context, 'val', character)])]),
+            mathElement(context, 'naryPr', [], [val('chr',character),...(expression.placement ? [
+                val('limLoc',expression.placement==='stack'?'undOvr':'subSup'),
+                val('subHide',expression.lower===undefined?'1':'0'),val('supHide',expression.upper===undefined?'1':'0'),
+            ]:[])]),
             mathElement(context, 'sub', [], expression.lower === undefined ? [] : [mathTextRun(context, validatedMathText(expression.lower, 'lower'))]),
             mathElement(context, 'sup', [], expression.upper === undefined ? [] : [mathTextRun(context, validatedMathText(expression.upper, 'upper'))]),
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.operand, 'operand'))]),
+            mathElement(context, 'e', [], argument(expression.operand,'operand')),
+        ]));
+    }
+    else if (expression.kind === 'fence') {
+        const {open,close,items}=expression;
+        if (![open,close].every(s=>typeof s==='string'&&['','(',')','[',']','{','}','|','‖','⟨','⟩','⌈','⌉','⌊','⌋','⟦','⟧'].includes(s))
+            || !Array.isArray(items)||!items.length||items.length>16) throw new TypeError('Invalid formula fence');
+        root.children.push(mathElement(context,'d',[],[
+          mathElement(context,'dPr',[],[val('begChr',open),...(items.length>1?[val('sepChr','|')]:[]),val('endChr',close),val('grow','1')]),
+          ...items.map(item=>mathElement(context,'e',[],argument(item,'fenced expression'))),
         ]));
     }
     else if (expression.kind === 'delimiter') {
@@ -648,15 +953,16 @@ function createWordMathExpression(context, expression) {
         ]));
     }
     else if (expression.kind === 'accent') {
-        const base = mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.base, 'base'))]);
+        const base = mathElement(context, 'e', [], argument(expression.base,'base'));
         if (expression.accent === 'bar') {
             root.children.push(mathElement(context, 'bar', [], [
-                mathElement(context, 'barPr', [], [mathElement(context, 'pos', [mathAttribute(context, 'val', 'top')])]),
+                mathElement(context, 'barPr', [], [mathElement(context, 'pos', [mathAttribute(context, 'val', expression.position==='bottom'?'bot':'top')])]),
                 base,
             ]));
         }
         else {
-            const characters = { hat: '̂', tilde: '̃', dot: '̇', doubleDot: '̈', vector: '⃗' };
+            const characters = { hat: '̂', tilde: '̃', dot: '̇', doubleDot: '̈', tripleDot:'⃛', vector: '⃗', arrow: '⃗',breve:'̆',check:'̌',acute:'́',grave:'̀',left:'⃖',both:'⃡' };
+            if (!Object.hasOwn(characters, expression.accent)) throw new TypeError('Unsupported DOCX equation accent');
             root.children.push(mathElement(context, 'acc', [], [
                 mathElement(context, 'accPr', [], [mathElement(context, 'chr', [mathAttribute(context, 'val', characters[expression.accent])])]),
                 base,
@@ -665,14 +971,14 @@ function createWordMathExpression(context, expression) {
     }
     else if (expression.kind === 'function') {
         root.children.push(mathElement(context, 'func', [], [
-            mathElement(context, 'fName', [], [mathTextRun(context, validatedMathText(expression.name, 'function name'))]),
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.argument, 'function argument'))]),
+            mathElement(context, 'fName', [], argument(expression.name,'function name')),
+            mathElement(context, 'e', [], argument(expression.argument,'function argument')),
         ]));
     }
     else if (expression.kind === 'limit') {
         root.children.push(mathElement(context, expression.position === 'lower' ? 'limLow' : 'limUpp', [], [
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.expression, 'limit expression'))]),
-            mathElement(context, 'lim', [], [mathTextRun(context, validatedMathText(expression.limit, 'limit condition'))]),
+            mathElement(context, 'e', [], argument(expression.expression,'limit expression')),
+            mathElement(context, 'lim', [], argument(expression.limit,'limit condition')),
         ]));
     }
     else if (expression.kind === 'group') {
@@ -684,21 +990,21 @@ function createWordMathExpression(context, expression) {
                 mathElement(context, 'chr', [mathAttribute(context, 'val', character)]),
                 mathElement(context, 'pos', [mathAttribute(context, 'val', expression.position === 'top' ? 'top' : 'bot')]),
             ]),
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.expression, 'group expression'))]),
+            mathElement(context, 'e', [], argument(expression.expression,'group expression')),
         ]));
     }
     else if (expression.kind === 'subsup') {
         root.children.push(mathElement(context, 'sSubSup', [], [
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.base, 'base'))]),
-            mathElement(context, 'sub', [], [mathTextRun(context, validatedMathText(expression.subscript, 'subscript'))]),
-            mathElement(context, 'sup', [], [mathTextRun(context, validatedMathText(expression.superscript, 'superscript'))]),
+            mathElement(context, 'e', [], argument(expression.base,'base')),
+            mathElement(context, 'sub', [], argument(expression.subscript,'subscript')),
+            mathElement(context, 'sup', [], argument(expression.superscript,'superscript')),
         ]));
     }
     else if (expression.kind === 'presubsup') {
         root.children.push(mathElement(context, 'sPre', [], [
             mathElement(context, 'sub', [], [mathTextRun(context, validatedMathText(expression.preSubscript, 'pre-subscript'))]),
             mathElement(context, 'sup', [], [mathTextRun(context, validatedMathText(expression.preSuperscript, 'pre-superscript'))]),
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.base, 'base'))]),
+            mathElement(context, 'e', [], argument(expression.base,'base')),
         ]));
     }
     else if (expression.kind === 'phantom') {
@@ -721,7 +1027,7 @@ function createWordMathExpression(context, expression) {
     }
     else if (expression.kind === 'box') {
         root.children.push(mathElement(context, expression.style === 'bordered' ? 'borderBox' : 'box', [], [
-            mathElement(context, 'e', [], [mathTextRun(context, validatedMathText(expression.expression, 'boxed expression'))]),
+            mathElement(context, 'e', [], argument(expression.expression,'boxed expression')),
         ]));
     }
     else {
@@ -895,6 +1201,68 @@ function validatedTextOffset(value, maximum, name) {
     return value;
 }
 
+// Validate both sides of each independent range. A drag may carry nested
+// ranges, but must not cut one, insert into another, or strand a reference.
+function checkInlineMoveRanges(context, paragraph, fromSource, toTarget, command, trackChanges) {
+    const names = ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'commentReference'];
+    const markers = names.flatMap(name => findOoxmlElements(paragraph, context.wordNamespace, name));
+    if (!markers.length) return;
+    const invalid = () => { throw new Error('Move complete DOCX bookmarks and comment ranges with their references without tracking changes'); };
+    if (trackChanges) invalid();
+    const ranges = new Map();
+    const pending = new Set(markers);
+    let offset = 0;
+    function remember(node) {
+        const id = getOoxmlAttribute(node, context.wordNamespace, 'id');
+        const name = node.name.localName;
+        const comment = name.startsWith('comment');
+        const key = (comment ? 'comment:' : 'bookmark:') + id;
+        const range = ranges.get(key) ?? { comment };
+        const role = name.endsWith('Start') ? 'start' : name.endsWith('End') ? 'end' : 'reference';
+        if (!id || range[role] !== undefined) invalid();
+        range[role] = offset;
+        pending.delete(node);
+        ranges.set(key, range);
+    }
+    for (const child of childOoxmlElements(paragraph)) {
+        if (pending.has(child)) remember(child);
+        else if (isWord(child,'r')) {
+            const reference = directWordChild(child,'commentReference');
+            if (reference) {
+                if (childOoxmlElements(child).some(item => item !== reference && !isWord(item,'rPr'))) invalid();
+                remember(reference);
+            }
+        }
+        offset += wordVisibleTextLength(child);
+    }
+    if (pending.size) invalid();
+    const { startOffset, endOffset, targetOffset } = command;
+    for (const { start, end, reference, comment } of ranges.values()) {
+        if (start === undefined || end === undefined || start > end || comment && reference !== end) invalid();
+        if (fromSource && start < endOffset && end > startOffset && (start < startOffset || end > endOffset)) invalid();
+        if (toTarget && start < targetOffset && targetOffset < end) invalid();
+    }
+}
+
+// The generic splitter leaves zero-width markers on the left. At either
+// selection boundary and at the destination, starts belong to the right.
+// Keep collapsed markers paired, and preserve their original document order.
+function alignMoveEdge(context, left, right) {
+    const starts = [];
+    const closed = new Set();
+    for (let i = left.length - 1; i >= 0 && !wordVisibleTextLength(left[i]); i--) {
+        const node = left[i];
+        if (node.kind !== 'element') continue;
+        const name = node.name.localName;
+        if (!['bookmarkStart','bookmarkEnd','commentRangeStart','commentRangeEnd'].includes(name)
+            || node.name.namespaceUri !== context.wordNamespace) continue;
+        const key = name.replace(/(?:Start|End)$/u,'') + ':' + getOoxmlAttribute(node,context.wordNamespace,'id');
+        if (name.endsWith('End')) closed.add(key);
+        else if (!closed.has(key)) starts.push(...left.splice(i,1));
+    }
+    if (starts.length) right.unshift(...starts.reverse());
+}
+
 function moveWordText(context, command, trackChanges) {
     const source = requireParagraph(context, command.startParagraphId);
     const end = requireParagraph(context, command.endParagraphId);
@@ -914,20 +1282,24 @@ function moveWordText(context, command, trackChanges) {
     if (source === target && (targetOffset === startOffset || targetOffset === endOffset)) {
         throw new TypeError('DOCX move target must differ from its source boundary');
     }
-    if (trackChanges) {
-        for (const paragraph of new Set([source, target])) {
-            if (findOoxmlElements(paragraph, context.wordNamespace, 'ins').length > 0
-                || findOoxmlElements(paragraph, context.wordNamespace, 'del').length > 0
-                || findOoxmlElements(paragraph, context.wordNamespace, 'moveFrom').length > 0
-                || findOoxmlElements(paragraph, context.wordNamespace, 'moveTo').length > 0
-                || findOoxmlElements(paragraph, context.wordNamespace, 'moveFromRangeStart').length > 0
-                || findOoxmlElements(paragraph, context.wordNamespace, 'moveToRangeStart').length > 0) {
-                throw new Error('DOCX move touches a paragraph with unresolved text revisions');
-            }
+    if (source !== target && findParent(context.root, source) !== findParent(context.root, target)) {
+        throw new Error('DOCX text move must stay in one block container');
+    }
+    for (const paragraph of new Set([source, target])) {
+        if (wordParagraphHasUnresolvedTextRevision(context, paragraph)) {
+            throw new Error('DOCX move touches a paragraph with unresolved text revisions');
         }
+        if (['sdt', 'permStart', 'permEnd',
+            'footnoteReference', 'endnoteReference', 'fldChar', 'fldSimple'].some(name =>
+                findOoxmlElements(paragraph, context.wordNamespace, name).length)) {
+            throw new Error('DOCX text move touches a protected control, note or field');
+        }
+        checkInlineMoveRanges(context, paragraph, paragraph === source, paragraph === target, command, trackChanges);
     }
     const sourcePrefix = splitWordChildrenAtOffset(context, source.children, startOffset);
     const sourceSelection = splitWordChildrenAtOffset(context, sourcePrefix.after, endOffset - startOffset);
+    alignMoveEdge(context, sourcePrefix.before, sourceSelection.before);
+    alignMoveEdge(context, sourceSelection.before, sourceSelection.after);
     const selectedNodes = sourceSelection.before.filter(isEditableTextContainer);
     if (selectedNodes.length === 0
         || selectedNodes.map(wordVisibleTextValue).join('').length !== endOffset - startOffset) {
@@ -941,11 +1313,13 @@ function moveWordText(context, command, trackChanges) {
                 ? targetOffset - (endOffset - startOffset)
                 : targetOffset;
             const destination = splitWordChildrenAtOffset(context, remainingSource, adjustedTargetOffset);
+            alignMoveEdge(context, destination.before, destination.after);
             source.children = [...destination.before, ...movedNodes, ...destination.after];
         }
         else {
             source.children = remainingSource;
             const destination = splitWordChildrenAtOffset(context, target.children, targetOffset);
+            alignMoveEdge(context, destination.before, destination.after);
             target.children = [...destination.before, ...movedNodes, ...destination.after];
         }
         return;

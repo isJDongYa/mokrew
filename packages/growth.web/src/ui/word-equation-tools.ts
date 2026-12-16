@@ -4,7 +4,8 @@ import type { Caption,Fields,OfficeTools } from './office-ribbon.js';
 import type { WordEquationAddress } from './word-equation-mode.js';
 import { openWordSettings } from './word-settings.js';
 
-export function equationHandles(span:HTMLElement,local:(name:Caption)=>string,select:()=>void,options:(anchor:HTMLElement)=>void) {
+export function equationHandles(span:HTMLElement,local:(name:Caption)=>string,select:()=>void,options:(anchor:HTMLElement)=>void,
+  move:(x:number,y:number)=>void) {
   for (const [name,glyph,action] of [
     [local(['选择整式','Select equation']),'grip-vertical',select],
     [local(['公式选项','Equation options']),'chevron-down',options],
@@ -13,7 +14,52 @@ export function equationHandles(span:HTMLElement,local:(name:Caption)=>string,se
     handle.title=name;
     handle.dataset.wordInlineLength='0';
     handle.contentEditable='false';
-    handle.onpointerdown=event=>{event.preventDefault();event.stopPropagation()};
+    handle.onpointerdown=event=>{
+      event.preventDefault();event.stopPropagation();
+      if(glyph!=='grip-vertical'||event.button!==0)return;
+      select();
+      const {clientX:x,clientY:y,pointerId}=event;
+      const abort=new AbortController(),capture={capture:true,signal:abort.signal};
+      let ghost:HTMLElement|undefined;
+      const cancel=()=>{
+        abort.abort();
+        ghost?.remove();
+        span.removeAttribute('data-word-equation-moving');
+        if(handle.hasPointerCapture(pointerId))handle.releasePointerCapture(pointerId);
+      };
+      handle.setPointerCapture(pointerId);
+      window.addEventListener('pointermove',pointer=>{
+        if(pointer.pointerId!==pointerId||Math.hypot(x-pointer.clientX,y-pointer.clientY)<4&&!ghost)return;
+        pointer.preventDefault();pointer.stopPropagation();
+        if(!ghost){
+          ghost=element('div','word-equation-drag');
+          ghost.setAttribute('aria-hidden','true');
+          ghost.style.cssText='position:fixed;z-index:99999;pointer-events:none;padding:6px;border:1px solid var(--focus);background:var(--raised);color:var(--text);opacity:.86';
+          const math=span.querySelector('math')?.cloneNode(true) as Element|undefined;
+          if(math){
+            for(const token of [math,...math.querySelectorAll('*')])for(const key of token.getAttributeNames())
+              if(key.startsWith('data-word-')||key==='tabindex')token.removeAttribute(key);
+            ghost.append(math);
+          }
+          document.body.append(ghost);
+          span.dataset.wordEquationMoving='';
+        }
+        ghost.style.left=pointer.clientX+10+'px';ghost.style.top=pointer.clientY+10+'px';
+      },capture);
+      window.addEventListener('pointerup',pointer=>{
+        if(pointer.pointerId!==pointerId)return;
+        cancel();
+        if(ghost){pointer.preventDefault();pointer.stopPropagation();move(pointer.clientX,pointer.clientY)}
+      },capture);
+      window.addEventListener('keydown',key=>{
+        if(key.key!=='Escape')return;
+        key.preventDefault();key.stopPropagation();cancel();
+        span.focus({preventScroll:true});
+      },capture);
+      handle.addEventListener('lostpointercapture',cancel,capture);
+      window.addEventListener('blur',cancel,capture);
+      window.addEventListener('pointercancel',cancel,capture);
+    };
     handle.onpointerup=event=>event.stopPropagation();
     span.append(handle);
   }

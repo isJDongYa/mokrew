@@ -22,7 +22,17 @@ export function wordMathRoots(paragraph: OoxmlElement): OoxmlElement[] {
   return roots;
 }
 
+// A control revision can live deep inside an operator's property tree. A
+// wholesale replacement (including a UnicodeMath rewrite) would erase it.
+export function hasWordMathRevision(node: OoxmlElement): boolean {
+  return elements(node).some(child => wordNamespaces.has(child.name.namespaceUri ?? '')
+    && ['ins', 'del', 'moveFrom', 'moveTo', 'rPrChange'].includes(child.name.localName)
+    || hasWordMathRevision(child));
+}
+
 export function isEmptyMathArgument(node: OoxmlElement): boolean {
-  return argumentsWithPlaceholders.has(node.name.localName)
-    && elements(node).every(child => child.name.namespaceUri === node.name.namespaceUri && child.name.localName === 'argPr');
+  if (!argumentsWithPlaceholders.has(node.name.localName)) return false;
+  const parts = elements(node);
+  return parts.every((child, index) => child.name.namespaceUri === node.name.namespaceUri &&
+    ((index === 0 && child.name.localName === 'argPr') || (index === parts.length - 1 && child.name.localName === 'ctrlPr')));
 }

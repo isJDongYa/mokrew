@@ -1,7 +1,7 @@
 // @ts-nocheck
-import { childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, ooxmlElement, ooxmlName, childOoxmlElements, getOoxmlAttribute, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { insertWordPropertyChild } from './wordDocumentEditor.part06.js';
-import { directWordChild, isWord, normalizeColor, removeNode, wordElement, wordName } from './wordDocumentEditor.part09.js';
+import { ensureNamespace, unqualifiedAttribute, directWordChild, isWord, normalizeColor, removeNode, wordElement, wordName } from './wordDocumentEditor.part09.js';
 
 const colors = ['color', 'themeColor', 'themeTint', 'themeShade'];
 const sides = ['top', 'left', 'bottom', 'right'];
@@ -9,8 +9,12 @@ const artStyles=new Set(['stars','apples','hearts','snowflakes','mapleLeaf','cha
     'flowersDaisies','checkered','basicBlackDots','doubleDiamonds','trees']);
 const strokeStyles = new Set(['single', 'thick', 'double', 'dotted', 'dashed']);
 
-export function patchWordPageBackground(context, color) {
+export function patchWordPageBackground(context, color, options={}) {
     const existing = directWordChild(context.root, 'background');
+    const old = existing && childOoxmlElements(existing).find(n => n.name.namespaceUri === OOXML_NAMESPACE.vml && n.name.localName === 'background');
+    // A color edit may replace the two-stop fill, but must not discard imported picture relationships.
+    if (old && getOoxmlAttribute(old,undefined,'id') === '_mokrew_page_gradient') removeNode(existing,old);
+    else if (options.gradient && old) throw new Error('The DOCX page already contains a native drawing');
     if (color === null) {
         if (!existing) return;
         for (const key of colors) setOoxmlAttribute(existing, wordName(context, key), undefined);
@@ -22,7 +26,26 @@ export function patchWordPageBackground(context, color) {
     const background = existing ?? wordElement(context, 'background');
     if (!existing) context.root.children.unshift(background);
     setOoxmlAttribute(background, wordName(context, 'color'), rgb);
-    for (const key of colors.slice(1)) setOoxmlAttribute(background, wordName(context, key), undefined);
+    if (options.gradient) {
+        if (context.wordNamespace !== OOXML_NAMESPACE.wordprocessingml) throw new Error('Strict DOCX does not support VML background fills');
+        const end = normalizeColor(options.gradient.endColor), angle = options.gradient.angle;
+        if (!end || options.themeColor || ![0,45,90,135].includes(angle)) throw new Error('Invalid DOCX page gradient');
+        ensureNamespace(context.root,'v',OOXML_NAMESPACE.vml);
+        const name = local => ooxmlName('v',local,OOXML_NAMESPACE.vml);
+        const attr = unqualifiedAttribute;
+        background.children.push(ooxmlElement(name('background'),[
+            attr('id','_mokrew_page_gradient'),attr('fillcolor','#'+rgb),
+        ],[ooxmlElement(name('fill'),[
+            attr('type','gradient'),attr('color2','#'+end),attr('angle',String(angle)),attr('focus','0%'),
+        ])]));
+    }
+    for (const key of colors.slice(1)){
+        const value=options[key]??undefined;
+        if(value!==undefined && (typeof value!=='string'||(key==='themeColor'
+            ? !/^(?:dark[12]|light[12]|accent[1-6]|hyperlink|followedHyperlink)$/u.test(value)
+            : !options.themeColor||!/^[a-f0-9]{2}$/iu.test(value))))throw new Error('Invalid DOCX page background theme color');
+        setOoxmlAttribute(background,wordName(context,key),value);
+    }
 }
 
 function sectionAt(context, id) {

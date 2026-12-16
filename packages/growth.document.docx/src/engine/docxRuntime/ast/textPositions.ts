@@ -4,6 +4,7 @@ export { mapWordPoint } from '@mokrew/document/docx/positions';
 
 type Command = { kind: string; paragraphId?: string; nextParagraphId?: string; newParagraphId?: string;
   startOffset?: number; endOffset?: number; text?: string; expectedText?: string;
+  startParagraphId?: string; endParagraphId?: string; targetParagraphId?: string; targetOffset?: number;
   replacement?: string; ranges?: readonly (Omit<Command, 'kind' | 'ranges'> & { expected?: string })[];
   target?: { storyId?: string; tableId?: string; rowId?: string; cellId?: string; kind?: string } };
 type Word = { blocks: readonly unknown[] };
@@ -45,6 +46,16 @@ export function checkTextTarget(word: Word, command: Command) {
     }
     return;
   }
+  if (kind === 'word.moveText') {
+    for (const [id, offset] of [[command.startParagraphId, start], [command.endParagraphId, end],
+      [command.targetParagraphId, command.targetOffset]] as const) {
+      if (typeof id !== 'string' || typeof offset !== 'number') throw new TypeError('Invalid Word drag position');
+      const point = findParagraphLocation(word.blocks, id);
+      if (!point) throw new Error('Word paragraph was not found');
+      if (!graphemeBoundary(point.paragraph.text, offset)) throw new RangeError('Word move splits a grapheme cluster');
+    }
+    return;
+  }
   if (!ranges.has(kind)) return;
   const found = findParagraphLocation(word.blocks, command.paragraphId);
   if (!found) throw new Error('Word paragraph was not found');
@@ -54,6 +65,19 @@ export function checkTextTarget(word: Word, command: Command) {
     const actual = { kind: 'paragraph', storyId: 'word:story:body', tableId: found.tableId, rowId: found.rowId, cellId: found.cellId };
     for (const [key, value] of Object.entries(target)) {
       if (!Object.hasOwn(actual, key) || value !== actual[key as keyof typeof actual]) throw new Error('Word edit target changed');
+    }
+  }
+  if (kind === 'word.replaceTextAsRevision' && command.endParagraphId !== undefined) {
+    const last = typeof command.endParagraphId === 'string' && findParagraphLocation(word.blocks, command.endParagraphId);
+    if (!last || last.container !== found.container || last.index < found.index) throw new Error('Word revision range no longer matches its paragraphs');
+    if (last.index !== found.index) {
+      if (start === undefined || end === undefined || !graphemeBoundary(text, start)
+        || !graphemeBoundary(last.paragraph.text, end)) throw new RangeError('Word range splits a grapheme cluster');
+      if (typeof command.text === 'string' && /[\uD800-\uDFFF]/u.test(command.text)) throw new Error('Unpaired UTF-16 surrogate');
+      if (expectedText !== undefined && found.container.slice(found.index, last.index + 1)
+        .map((block: {text?: string}, index: number) => block.text?.slice(index ? 0 : start, block === last.paragraph ? end : undefined)).join('\n') !== expectedText)
+        throw new Error('Word selection text changed');
+      return;
     }
   }
   if (expectedText !== undefined && (typeof expectedText !== 'string' || start === undefined || end === undefined
@@ -80,6 +104,11 @@ export function textPositionChanges(before: Word, after: Word, command: Command)
   const old = findParagraphLocation(before.blocks, paragraphId)?.paragraph;
   const current = findParagraphLocation(after.blocks, paragraphId)?.paragraph;
   if (!old || !current) return [];
+  if (kind === 'word.replaceTextAsRevision' && command.endParagraphId && command.endParagraphId !== paragraphId) {
+    // Deleted runs and paragraph boundaries remain in the markup story.
+    const at = old.text.length;
+    return [Object.freeze({ kind:'text', paragraphId, start:at, end:at, inserted:current.text.length - at })];
+  }
   const start = kind === 'word.joinParagraphs' ? old.text.length : startOffset;
   const end = kind === 'word.joinParagraphs' ? start : endOffset;
   if (start === undefined || end === undefined) return [];

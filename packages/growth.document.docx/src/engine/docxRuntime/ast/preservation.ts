@@ -71,10 +71,11 @@ export function packageDependencies(ast:DocxPackageView,offset:number,limit:numb
       if(!external && !['oleObject','package','subDocument','aFChunk','image','audio','video'].includes(type??'')) continue;
       const index=total++;
       if(index<offset||items.length>=limit)continue;
-      const available=!external && present.has(r.resolvedTarget);
+      const path=external ? undefined : r.resolvedTarget.split(/[?#]/u,1)[0];
+      const available=path!==undefined && present.has(path);
       items.push({part:set.sourcePart,id:r.id,type,target:r.target,external,
         status:external?'not-fetched':available?'embedded':'missing',
-        ...(available?{path:r.resolvedTarget}:{}), automaticRefresh:false});
+        ...(available?{path}:{}), automaticRefresh:false});
     }
   }
   return {offset,total,items,nextOffset:offset+items.length<total?offset+items.length:undefined};

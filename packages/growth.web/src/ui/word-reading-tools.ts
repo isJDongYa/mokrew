@@ -1,3 +1,5 @@
+import { countWordText, hiddenFromWordCount, omittedFromWordCount, wordStatistics, type CountPart } from '@mokrew/document/docx/word-statistics';
+export { countWordText, wordStatistics };
 import { button, element, input } from './dom.js';
 import { type Fields, type OfficeTools, records, stringValue, object } from './office-ribbon.js';
 
@@ -9,24 +11,6 @@ type PageRoot = HTMLElement | DocumentFragment;
 const auxiliary = '[data-word-story], .word-page-story, .word-page-notes';
 const decoration = 'button, select, textarea, rt, [hidden], [aria-hidden="true"], [data-word-repeated-header]';
 
-// Count Western tokens between spaces or CJK characters. Punctuation inside
-// a token (18:15 and NB-001) does not split it. The status bar is updated on
-// every selection change, so it does not need full grapheme segmentation.
-export function countWordText(text: string): number {
-  let count = 0, western = false;
-  for (const char of text) {
-    if (/\p{White_Space}/u.test(char)) western = false;
-    else if (char === '\ufffc' || asianCharacter.test(char)) {
-      count++;
-      western = false;
-    } else if (!western && !/\p{Mark}/u.test(char)) {
-      count++;
-      western = true;
-    }
-  }
-  return count;
-}
-
 // The status bar includes pending deletions as separate words. Join adjacent
 // runs of like kind so style boundaries never split a word.
 export function countWordParagraph(block: Fields): number {
@@ -34,6 +18,7 @@ export function countWordParagraph(block: Fields): number {
   if (!runs.some(run => run.math || omittedFromWordCount(run))) return countWordText(stringValue(block.text));
   let total = 0, text = '', deleted = false;
   for (const run of runs) {
+    if (hiddenFromWordCount(run)) continue;
     const removed = omittedFromWordCount(run);
     if (removed !== deleted || run.math) {
       total += countWordText(text);
@@ -74,110 +59,6 @@ export function countWordBody(word: Fields): number {
     if (notes.has(kind + ':' + note.id)) visit(records(note.blocks));
   }
   return total;
-}
-
-// The markup view keeps deletions in the AST for review and undo. Counts
-// describe the resulting text, with positions still relative to the source.
-function omittedFromWordCount(run: Fields): boolean {
-  const type = object(run.revision).type;
-  return type === 'delete' || type === 'move-from';
-}
-
-type CountPart = { paragraph?:Fields; start:number; end:number };
-const asianCharacter = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3001-\u3003\u3008-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/u;
-
-// Count model paragraphs once, independently of repeated table headings, page
-// fragments, generated list markers and decorations on the editing surface.
-export function wordStatistics(word: Fields, selected: string, ranges: CountPart[] | undefined, extras: boolean) {
-  let asian=0, western=0, spaces=0, chars=0, paragraphs=0;
-  const notes = new Set<string>();
-  const boxes:Fields[]=[];
-  function text(value:string, math=false) {
-    let inWord=false;
-    // WPS counts combining marks separately but keeps them in their word.
-    for (const segment of value) {
-      if (/^\p{White_Space}+$/u.test(segment)) {
-        if (segment === '\t' || /\p{Zs}/u.test(segment)) spaces++;
-        inWord=false;
-        continue;
-      }
-      chars++;
-      if (/\p{Mark}/u.test(segment)) continue;
-      if (asianCharacter.test(segment)) {
-        asian++;
-        inWord=false;
-      } else if (math && /^\p{Sm}$/u.test(segment)) inWord=false;
-      else {
-        if(!inWord)western++;
-        inWord=true;
-      }
-    }
-  }
-  function equation(node:Fields) {
-    // A fraction has two bounded argument slots and a separator. Neither
-    // the separator nor arithmetic operators are independent Latin words.
-    if(node.name==='f') {asian+=4; chars+=5}
-    if(node.name==='num'||node.name==='den'||node.name==='e') {
-      const collect=(n:Fields):string=>n.kind==='text'?stringValue(n.value ?? n.text):records(n.children).map(collect).join('');
-      if(!records(node.children).some(child=>child.name==='f')) {
-        text(collect(node),true);
-        return;
-      }
-    }
-    if(node.kind==='text')text(stringValue(node.value ?? node.text),true);
-    for(const child of records(node.children))equation(child);
-  }
-  function paragraph(p:Fields, start=0, end=stringValue(p.text).length) {
-    if (end===stringValue(p.text).length && !records(p.reviewMarkers).some(mark=>mark.type==='paragraph-delete')) paragraphs++;
-    const runs=records(p.runs);
-    if (!runs.some(r=>r.math||r.noteReference||r.storyReferenceMark||r.image||omittedFromWordCount(r))) {
-      text(stringValue(p.text).slice(start,end));
-      return;
-    }
-    let pos=0, value='';
-    for(const run of runs) {
-      const raw=stringValue(run.text);
-      const from=pos;
-      pos+=raw.length;
-      if (pos<start||from>end||omittedFromWordCount(run))continue;
-      if(run.noteReference||run.storyReferenceMark) {
-        if(!raw)chars++;
-        if(run.noteReference) {
-          const ref=object(run.noteReference);
-          notes.add(ref.noteType+':'+ref.noteId);
-        }
-      }
-      if (extras && run.image) boxes.push(...records(object(object(run.image).box).paragraphs));
-      if (run.math && from>=start && pos<=end) {
-        text(value);
-        value='';
-        const math=object(run.math);
-        if (math.ast && records(object(math.ast).children).some(child=>child.name==='f')) equation(object(math.ast));
-        else text(raw,true);
-      } else value+=raw.slice(Math.max(0,start-from),end-from);
-    }
-    text(value);
-  }
-  function visit(blocks:Fields[]) {
-    for (const block of blocks) {
-      if(block.type==='paragraph')paragraph(block);
-      else if(block.type==='table') {
-        for(const row of records(block.rows)) for(const cell of records(row.cells))
-          if(cell.verticalMerge!=='continue')visit(records(cell.blocks));
-      } else if(block.type==='alt-chunk')visit(records(block.blocks));
-    }
-  }
-  if(selected && ranges?.length && ranges.every(r=>r.paragraph)) {
-    for(const r of ranges)paragraph(r.paragraph!,r.start,r.end);
-  } else if(selected) {
-    for(const line of selected.split(/\r\n?|\n/)) {paragraphs++;text(line)}
-  } else visit(records(word.blocks));
-  if(extras) {
-    for(const p of boxes)paragraph(p);
-    for (const kind of ['footnote','endnote']) for(const note of records(word[kind+'s']))
-      if(notes.has(kind+':'+note.id))visit(records(note.blocks));
-  }
-  return {words:asian+western,characters:chars,'characters-with-spaces':chars+spaces,paragraphs,western,asian};
 }
 
 export function showWordCount(tools:OfficeTools, anchor:HTMLElement, selected:string, word:Fields, pages:number,
@@ -398,7 +279,8 @@ export function wordReaderThumbnails(papers: readonly HTMLElement[], roots: () =
   } };
 }
 
-export function wordOutlineFlow(blocks: HTMLElement[], collapsed: Set<string>) {
+export function wordOutlineFlow(blocks: HTMLElement[], collapsed: Set<string>,
+  selection?: { label:(level:number)=>string; select:(id:string,body:HTMLElement)=>void }) {
   const output = document.createDocumentFragment();
   const active: { level: number; body: HTMLElement }[] = [];
   for (const block of blocks) {
@@ -418,8 +300,23 @@ export function wordOutlineFlow(blocks: HTMLElement[], collapsed: Set<string>) {
     heading.addEventListener('click',event=>{
       if (event.target instanceof Node && block.contains(event.target)) event.preventDefault();
     });
-    heading.append(block);
     const body = element('div', 'word-outline-body');
+    if (selection) {
+      // The disclosure arrow changes visibility. The level marker selects
+      // the chapter without adding a character to the title or to a copy.
+      const marker = button(selection.label(level), event=>{
+        event.preventDefault();
+        event.stopPropagation();
+        group.open=true;
+        selection.select(id,body);
+      },undefined,'word-outline-select');
+      marker.replaceChildren();
+      marker.contentEditable='false';
+      marker.dataset.level=String(level);
+      marker.addEventListener('mousedown',event=>event.preventDefault());
+      heading.append(marker);
+    }
+    heading.append(block);
     group.append(heading, body);
     group.addEventListener('toggle', () => {
       if (group.open) collapsed.delete(id);

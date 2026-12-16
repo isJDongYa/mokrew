@@ -1,6 +1,7 @@
-import { wordPageAt, type WordPageMap } from '@mokrew/document/docx/pagination';
+import { wordStatistics } from '@mokrew/document/docx/word-statistics';
+import { wordPageAt, pageNumberText, wordFootnoteCounter, type WordPageMap } from '@mokrew/document/docx/pagination';
 import { referenceNumber } from '@mokrew/document/docx/reference-number';
-import { wordTableFormula } from '@mokrew/document/docx/table-formula';
+import { evaluateWordFormula, wordNumberPicture, wordResultSwitch } from '@mokrew/document/docx/table-formula';
 import { readWordInteractiveField } from './wordInteractiveFields.js';
 import { createWordMailMergeCursor, wordMergeOpcodes, wordMergeSwitches, type WordMergeRequest } from './wordMailMergeRules.js';
 import type { WordMailMergeSource } from './wordMailMergeSource.js';
@@ -16,15 +17,33 @@ type FieldRecord = {
   instruction: string; result: string; locked?: boolean; dirty?: boolean; sourceOrder?: number;
   boundaries?: Array<{ ordinal: number }>; hiddenByParent?: boolean;
   instructionSegments?: Array<string | { fieldId: string }>;
-  legacyForm?: { type: string; defaultValue?: string | boolean; checked?: boolean; selectedIndex?: number; defaultIndex?: number; options?: string[] };
+  legacyForm?: { type: string; enabled?: boolean; inputType?: string; maxLength?: number; defaultValue?: string | boolean; checked?: boolean; selectedIndex?: number; defaultIndex?: number; options?: string[] };
 };
+export function validFormText(input: {inputType?: string; maxLength?: number}, value: string) {
+  if (input.maxLength && [...value].length > input.maxLength) return false;
+  switch (input.inputType ?? 'regular') {
+    case 'regular': return true;
+    case 'number': return /^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)$/u.test(value.trim());
+    case 'date': {
+      const match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/u.exec(value.trim());
+      if (!match) return false;
+      const [, y, m, d] = match.map(Number);
+      const date = new Date(Date.UTC(y!, m! - 1, d!));
+      return date.getUTCFullYear() === y && date.getUTCMonth() === m! - 1 && date.getUTCDate() === d;
+    }
+    default: return false;
+  }
+}
+
 type Block = {
   type: string; id?: string; text?: string; styleId?: string; outlineLevel?: number;
   numberingId?: string; numberingLevel?: number; listMarker?: { fieldCounters?: number[]; text?:string; label?:string };
-  runs?: Array<{ text?: string; fieldId?: string; field?: string; language?: string; noteReference?: { noteId: string; noteType: string } }>;
+  runs?: Array<{ text?: string; fieldId?: string; field?: string; language?: string; noteReference?: { noteId: string; noteType: string; customMark?: string; brackets?: boolean } }>;
   rows?: Array<{ cells?: Array<{ blocks: Block[] }> }>;
 };
 type Bookmark = { name: string; startParagraphId: string; endParagraphId?: string; startOffset: number; endOffset?: number };
+type NoteNumbering = Record<string, { restart?: string; start?: number; format?: string }>;
+type NoteSection = { endBlockIndex: number; noteNumbering?: NoteNumbering };
 type FieldAst = {
   container: { documentPart: string; properties: { core: Record<string, unknown>; extended: Record<string, unknown>; custom: Array<{ name: string; value: unknown }> } };
   word: {
@@ -36,7 +55,8 @@ type FieldAst = {
     numbering?: FieldNumbering;
     mailMergeSource?: WordMailMergeSource;
     settings?: { documentVariables?: Array<{ name: string; value: string }>; template?: { target?: string }; };
-    noteNumbering?: Record<string, { restart?: string; start?: number; format?: string }>;
+    noteNumbering?: NoteNumbering;
+    sections?: NoteSection[];
   };
 };
 type RefreshInput = {
@@ -99,7 +119,12 @@ export function evaluateWordReferenceField(ast: FieldAst, instruction: string, o
   });
 }
 
-export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): { writes: FieldWrite[]; unresolved: string[]; problems: Map<string, FieldProblem>; skipped?: boolean } {
+export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput) {
+  return fieldResults(ast, options);
+}
+
+function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnType<typeof wordStatistics>): { writes: FieldWrite[]; unresolved: string[]; problems: Map<string, FieldProblem>; skipped?: boolean } {
+  let statistics = prepared;
   const bodyFields = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart);
   const requested = options.fieldIds;
   if (requested !== undefined && (!Array.isArray(requested) || requested.length === 0 || requested.length > 10_000
@@ -135,7 +160,7 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
     for (const id of dependencies.order) {
       const {sources,inputs}=dependencies.nodes.get(id)!;
       if (inputs.some(upstream=>chosen!.has(upstream)) || sources.some(source=>
-        source.type==='bookmark' && affectedMarks.has(source.key) || source.type==='headings' && heading ||
+        source.type==='paragraph' && affected.has(source.key) || source.type==='bookmark' && affectedMarks.has(source.key) || source.type==='headings' && heading ||
         source.type==='pagination' && !!options.pagination || source.type==='numbering')) chosen.add(id);
     }
   }
@@ -179,22 +204,61 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
     return scalar(value);
   }
 
+  // Count by reference order, independently for both note kinds. References
+  // can be in table cells, while section boundaries address top-level blocks.
+  const noteLabels = new Map<string, Map<string, string | undefined>>();
+  function labelsFor(type: string) {
+    const existing = noteLabels.get(type);
+    if (existing) return existing;
+    const labels = new Map<string, string | undefined>();
+    const sections = ast.word.sections ?? [];
+    const fallback: NoteSection = { endBlockIndex: ast.word.blocks.length };
+    const next = wordFootnoteCounter(ast.word, type);
+    let index = 0;
+    let uncertain = false;
+    let previous: NoteSection | undefined;
+    for (const [top, owner] of ast.word.blocks.entries()) {
+      while (index < sections.length && top >= sections[index]!.endBlockIndex) index++;
+      const section = sections[index] ?? fallback;
+      const restart = section.noteNumbering?.[type]?.restart ?? ast.word.noteNumbering?.[type]?.restart;
+      for (const block of paragraphs([owner])) {
+        let offset = 0;
+        for (const run of block.runs ?? []) {
+          const ref = run.noteReference;
+          const start = offset;
+          offset += run.text?.length ?? 0;
+          if (ref?.noteType !== type || labels.has(ref.noteId)) continue;
+          let label = ref.customMark;
+          if (!label) {
+            const page = block.id ? wordPageAt(options.pagination, block.id, start)?.physical : undefined;
+            if (restart === 'eachSect' && section !== previous) uncertain = false;
+            if (restart === 'eachPage' && page === undefined) uncertain = true;
+            const number = next({ section, page });
+            if (!uncertain) label = pageNumberText(number.value, number.format);
+            previous = section;
+          }
+          labels.set(ref.noteId, label !== undefined && ref.brackets ? '[' + label + ']' : label);
+        }
+      }
+    }
+    noteLabels.set(type, labels);
+    return labels;
+  }
+
   function referenceNote(bookmark: Bookmark): string | undefined {
-    const block = blocks[positions.get(bookmark.startParagraphId) ?? -1];
-    let offset = 0;
-    const target = block?.runs?.find(run => {
-      if (run.noteReference && offset >= bookmark.startOffset && (bookmark.endOffset === undefined || offset <= bookmark.endOffset)) return true;
-      offset += run.text?.length ?? 0;
-      return false;
-    })?.noteReference;
-    if (!target) return undefined;
-    const numbering = ast.word.noteNumbering?.[target.noteType];
-    if (numbering?.restart && numbering.restart !== 'continuous') return undefined;
-    const labels = new Set<string>();
-    for (const block of blocks) for (const { noteReference } of block.runs ?? []) {
-      if (noteReference?.noteType !== target.noteType) continue;
-      labels.add(noteReference.noteId);
-      if (noteReference.noteId === target.noteId) return String((numbering?.start ?? 1) + labels.size - 1);
+    const start = positions.get(bookmark.startParagraphId);
+    const end = positions.get(bookmark.endParagraphId ?? bookmark.startParagraphId);
+    if (start === undefined || end === undefined) return undefined;
+    for (let at = start; at <= end; at++) {
+      let offset = 0;
+      for (const run of blocks[at]?.runs ?? []) {
+        const ref = run.noteReference;
+        if (ref && (at > start || offset >= bookmark.startOffset)
+          && (at < end || bookmark.endOffset === undefined || offset <= bookmark.endOffset)) {
+          return labelsFor(ref.noteType).get(ref.noteId);
+        }
+        offset += run.text?.length ?? 0;
+      }
     }
     return undefined;
   }
@@ -204,9 +268,15 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
     const first = args[0], name = first?.toLowerCase();
     const location = positions.get(field.paragraphId);
     const page = options.pagination?.fields?.[field.id] ?? options.pagination?.paragraphs?.[field.paragraphId];
-    if (Object.hasOwn(metadataFields, command)) {
-      const source = readProperty(metadataFields[command]);
-      return dateCommands.has(command) ? toDate(source) : source;
+    // Transitional INFO selects a document property by keyword. It must
+    // never dispatch another instruction or fall back to the user's profile.
+    const property = command === 'INFO' && args.length === 1 ? first!.toUpperCase() : command;
+    if (Object.hasOwn(metadataFields, property)) {
+      const source = readProperty(metadataFields[property]);
+      return dateCommands.has(property) ? toDate(source) : source;
+    }
+    if (command === 'INFO' && args.length === 1 && name && Object.hasOwn(namedProperties, name)) {
+      return readProperty(namedProperties[name]);
     }
     if (command === 'DATE' || command === 'TIME') return now;
     if (wordMergeOpcodes.has(command)) return mailMerge?.evaluate(instruction);
@@ -308,19 +378,26 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
       const code = /^0[xX][\da-f]+$/iu.test(first) ? Number(first) : /^\d+$/u.test(first) ? Number(first) : NaN;
       if (Number.isInteger(code) && code >= 32 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff)) return String.fromCodePoint(code);
     }
-    if (command === 'FORMTEXT' && field.legacyForm?.type === 'text') return field.result || scalar(field.legacyForm.defaultValue);
+    if (field.legacyForm?.enabled === false) return undefined;
+    if (command === 'FORMTEXT' && field.legacyForm?.type === 'text') {
+      const text = field.result || scalar(field.legacyForm.defaultValue);
+      return typeof text === 'string' && validFormText(field.legacyForm, text) ? text : undefined;
+    }
     if (command === 'FORMCHECKBOX' && field.legacyForm?.type === 'checkbox') {
       return field.legacyForm.checked ?? field.legacyForm.defaultValue ? '☒' : '☐';
     }
     if (command === 'FORMDROPDOWN' && field.legacyForm?.type === 'dropdown') {
-      return field.legacyForm.options?.[field.legacyForm.selectedIndex ?? field.legacyForm.defaultIndex ?? 0];
+      const list = field.legacyForm;
+      const label = list.options?.[list.selectedIndex ?? list.defaultIndex ?? 0];
+      // An external edit can remove a candidate while leaving its former index.
+      // Never reinterpret a surviving cached label as a different selection.
+      return list.selectedIndex !== undefined && field.result && !list.options?.includes(field.result) ? undefined : label;
     }
     if (command === 'NUMWORDS' || command === 'NUMCHARS') {
-      const authored = properties.extended[command === 'NUMWORDS' ? 'Words' : 'Characters'];
-      if (typeof authored === 'number' && Number.isSafeInteger(authored) && authored >= 0) return authored;
-      const source = blocks.map(block => block.runs?.filter(run => !run.field).map(run => run.text ?? '').join('') ?? block.text ?? '').join('\n');
-      if (command === 'NUMCHARS') return Array.from(source.replace(/\s/gu, '')).length;
-      return Array.from(new Intl.Segmenter(locale, { granularity: 'word' }).segment(source)).filter(word => word.isWordLike).length;
+      // app.xml is the prior producer's snapshot. Recalculate only when
+      // explicitly evaluating fields, never while opening a saved cache.
+      statistics ??= wordStatistics(ast.word,'',undefined,false);
+      return command === 'NUMCHARS' ? statistics.characters : statistics.words;
     }
     return undefined;
   }
@@ -346,13 +423,47 @@ export function evaluateWordFieldResults(ast: FieldAst, options: RefreshInput): 
     const evaluated = instruction && (!field.locked || keyword === 'SET' || keyword === 'SEQ' || keyword === 'LISTNUM' || keyword === 'ASK') ? evaluate(field, instruction, source) : undefined;
     const currentBlock = blocks[positions.get(field.paragraphId) ?? -1];
     const fieldLanguage = options.locale !== undefined ? locale : supportedFieldLanguage(currentBlock?.runs?.find(run => run.fieldId === field.id)?.language) ?? locale;
-    const result = source.trimStart().startsWith('=') ? wordTableFormula(ast.word.blocks, field.paragraphId, source)
+    const formula=source.trimStart().startsWith('=') && !field.locked ? evaluateWordFormula(ast.word.blocks,field.paragraphId,source,{
+      locale:fieldLanguage,
+      bookmark(name) {
+        const mark=bookmarks.get(name);
+        return assigned.get(name) ?? (mark && bookmarkText(mark));
+      },
+      paragraph(id,text) {
+        const index=positions.get(id);
+        if (index===undefined) return text;
+        return bookmarkFragments(blocks[index]!).map(part=>{
+          const upstream=part.fieldId && byId.get(part.fieldId);
+          return part.whole && upstream && (!chosen || chosen.has(upstream.id)) && part.text===upstream.result
+            ? results.get(upstream.id) ?? part.text : part.text;
+        }).join('');
+      },
+    }) : undefined;
+    if (selected && formula?.unsupportedFormat) problems.set(field.id,'field-format-unsupported');
+    if (selected && formula?.error) problems.set(field.id,formula.error==='#DIV/0!'?'field-formula-division-by-zero'
+      : formula.error==='#REF!'?'field-formula-invalid-reference':'field-formula-error');
+    const result = formula ? formula.error ?? formula.details?.result
       : instruction && evaluated !== undefined ? formatWordFieldResult(evaluated, instruction, fieldLanguage, options.timeZone) : undefined;
     results.set(field.id, field.locked ? original : result ?? original);
     if (!selected || field.hiddenByParent && !chosen?.has(field.id)) continue;
     if (result === undefined) unresolved.push(field.id);
     else if ((result !== original || field.dirty) && result.length <= 100_000) {
       writes.push({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result, dirty: false });
+    }
+  }
+  if (!prepared && statistics && writes.length) {
+    // A full refresh may also replace another visible cache. Count that
+    // revision once, before publishing NUM* and their dependents together.
+    const updated = new Map<string,string>();
+    const ids = new Map(bodyFields.map(f=>[f.paragraphId+'/'+f.ordinal,f.id]));
+    for (const write of writes) {
+      const id = ids.get(write.paragraphId+'/'+write.ordinal);
+      if (id && !/^(?:NUMWORDS|NUMCHARS)(?:\s|$)/iu.test(write.instruction)) updated.set(id,write.result);
+    }
+    if (updated.size) {
+      const next = wordStatistics(ast.word,'',undefined,false,updated);
+      if (next.characters !== statistics.characters || next.words !== statistics.words)
+        return fieldResults(ast, {...options, now:now.toISOString()}, next);
     }
   }
   return { writes, unresolved, problems, ...(mailMerge ? { skipped: mailMerge.skipped } : {}) };
@@ -416,57 +527,19 @@ function formatWordFieldResult(value: FieldValue, field: Instruction, locale: st
     if (numericMask) return undefined;
     const zone = field.command === 'DATE' || field.command === 'TIME' ? timeZone ?? 'UTC' : 'UTC';
     result = formatWordDate(date, dateMask ?? (field.command === 'TIME' ? 'h:mm AM/PM' : 'M/d/yyyy'), locale, zone);
-  } else if (numericMask) {
-    if (typeof value === 'boolean' || !/^[0#][0#,]*(?:\.[0#]+)?$/u.test(numericMask)) return undefined;
-    const number = Number(value);
-    const [integer = '', decimals = ''] = numericMask.split('.');
-    const digits = Math.max(1, integer.replace(/[^0]/gu, '').length);
-    if (!Number.isFinite(number) || decimals.length > 20 || integer.length > 30 || digits > 21) return undefined;
-    result = new Intl.NumberFormat(locale, { useGrouping: integer.includes(','), minimumIntegerDigits: digits,
-      minimumFractionDigits: decimals.replace(/[^0]/gu, '').length, maximumFractionDigits: decimals.length }).format(number);
+  } else if (numericMask!==undefined) {
+    if (typeof value === 'boolean') return undefined;
+    const formatted = wordNumberPicture(Number(value),numericMask,locale);
+    if(formatted===undefined)return undefined;
+    result=formatted;
   } else result = typeof value === 'boolean' ? value ? 'True' : 'False' : String(value);
   for (const format of field.switches.get('*') ?? []) {
     if (typeof format !== 'string') return undefined;
-    switch (format.toLowerCase()) {
-      case 'mergeformat': case 'charformat': case 'arabic': break;
-      case 'upper': result = result.toLocaleUpperCase(locale); break;
-      case 'lower': result = result.toLocaleLowerCase(locale); break;
-      case 'firstcap': result = result.replace(/\p{L}/u, letter => letter.toLocaleUpperCase(locale)); break;
-      case 'caps': result = result.replace(/(^|\s)(\p{L})/gu, (_, space: string, letter: string) => space + letter.toLocaleUpperCase(locale)); break;
-      case 'roman': case 'alphabetic': {
-        const number = Number(result);
-        const candidate = format.toLowerCase() === 'roman' ? romanNumber(number) : alphabeticNumber(number);
-        if (candidate === undefined) return undefined;
-        result = /^[A-Z]/u.test(format) ? candidate : candidate.toLowerCase();
-        break;
-      }
-      default: return undefined;
-    }
+    const formatted=wordResultSwitch(result,format,locale);
+    if(formatted===undefined)return undefined;
+    result=formatted;
   }
   return result;
-}
-
-function romanNumber(number: number): string | undefined {
-  if (!Number.isInteger(number) || number < 1 || number >= 4000) return undefined;
-  let value = number, text = '';
-  for (const [size, letter] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'],
-    [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']] as const) {
-    const count = Math.trunc(value / size);
-    text += letter.repeat(count);
-    value %= size;
-  }
-  return text;
-}
-
-function alphabeticNumber(number: number): string | undefined {
-  if (!Number.isSafeInteger(number) || number < 1) return undefined;
-  let value = number, text = '';
-  while (value > 0) {
-    value--;
-    text = String.fromCharCode(65 + value % 26) + text;
-    value = Math.trunc(value / 26);
-  }
-  return text;
 }
 
 export function formatWordDate(date: Date, mask: string, locale: string, timeZone: string): string {
@@ -479,7 +552,8 @@ export function formatWordDate(date: Date, mask: string, locale: string, timeZon
     h: hour % 12 || 12, hh: hour % 12 || 12,
     m: minute, mm: minute, s: second, ss: second,
   };
-  return mask.replace(/'(?:[^']|'')*'|AM\/PM|am\/pm|yyyy|yy|MMMM|MMM|MM?|dddd|ddd|dd?|HH?|hh?|mm?|ss?/gu, token => {
+  return mask.replace(/\\.|'(?:[^']|'')*'|AM\/PM|am\/pm|yyyy|yy|MMMM|MMM|MM?|dddd|ddd|dd?|HH?|hh?|mm?|ss?/gu, token => {
+    if (token.startsWith('\\')) return token.slice(1);
     if (token.startsWith("'")) return token.slice(1, -1).replace(/''/gu, "'");
     if (token.toUpperCase() === 'AM/PM') {
       const label = hour < 12 ? 'AM' : 'PM';

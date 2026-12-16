@@ -541,3 +541,88 @@ export async function manuscriptAlignment(context) {
   record('docx-t178-grid',name,{initial:source,manuscript:layout(after),plain:layout(await word())});
   passed('DOCX-T178-manuscript');
 }
+
+export async function paragraphLayoutEnds(context){
+  const {resize,until,shot,passed,evaluate,call}=context;
+  const {scenario,clickGlyph,click,node,tool,word,observe,status,idle,record}=setup(context);
+  await resize(1760,1000);
+  await scenario(paragraphLayoutAlignmentFixtures[0]);
+  const initial=await status(),start=await word();
+  const paras=start.blocks.filter(p=>p.type==='paragraph');
+  const line=i=>paper+'p[data-paragraph="'+paras[i].id+'"]';
+  const title=paras.findIndex(p=>p.text==='设备交接');
+  assert.ok(title>0);
+  const progress=ribbon+'.word-layout-progress';
+  const band='.word-paragraph-overlay:not([hidden]) .word-paragraph-band:not([hidden])';
+  const grip='.word-paragraph-overlay:not([hidden]) .word-paragraph-grip:not([hidden])';
+  const target=tab('paragraph-layout')+'[aria-selected=true]';
+  const events=[];
+  const log=data=>{events.push(data);record('paragraph-layout-ends',null,{events})};
+  const geometry=async i=>evaluate('('+function(sel,band,progress){
+    const para=document.querySelector(sel),rect=para.getBoundingClientRect();
+    const strip=document.querySelector(band)?.getBoundingClientRect();
+    const grips=Array.from(document.querySelectorAll('.word-paragraph-overlay [data-word-layout-handle]'))
+      .filter(n=>n.getClientRects().length).map(n=>{
+        const r=n.getBoundingClientRect();
+        return {name:n.dataset.wordLayoutHandle,x:r.left+r.width/2,y:r.top+r.height/2};
+      });
+    return {page:para.closest('[data-document-page]').dataset.documentPage,top:rect.top,
+      visible:rect.bottom>140&&rect.top<innerHeight-40,bandTop:strip?.top,delta:strip&&Math.max(Math.abs(rect.top-strip.top),Math.abs(rect.left-strip.left)),
+      grips,position:document.querySelector(progress)?.textContent,spacing:document.querySelector('.document-ribbon:not([hidden]) input[aria-label="多倍行距"]')?.valueAsNumber};
+  }.toString()+')('+[line(i),band,progress].map(s=>JSON.stringify(s)).join(',')+')');
+  const expect=async i=>{
+    await observe(target);await observe(progress+'[data-word-layout-paragraph="'+paras[i].id+'"]');
+    await until(async()=>{const a=await geometry(i);return a.visible&&a.delta<1.5},'band follows '+i);
+    const a=await geometry(i);
+    log({stage:'at',i,...a});
+    assert.equal(a.grips.length,6);
+    assert.equal(a.position,'第 '+(i+1)+' / '+paras.length+' 段');
+    assert.equal(await node(ribbon+button('上一段'),'n.disabled'),i===0);
+    assert.equal(await node(ribbon+button('下一段'),'n.disabled'),i===paras.length-1);
+    const format=paras[i].paragraphFormat;
+    assert.equal(a.spacing,Number((format?.lineRule&&format.lineRule!=='auto'?null:((format?.lineSpacing||1).toFixed(2)))));
+    return a;
+  };
+  const enter=async i=>{
+    await clickGlyph(line(i),1);
+    await click(grip);
+    await observe('.word-paragraph-actions '+button('段落布局'));
+    await idle();if(i===title)await shot('paragraph-384-actions');
+    await click('.word-paragraph-actions '+button('段落布局'));
+    return expect(i);
+  };
+  const close=async()=>{
+    await tool('关闭段落布局');
+    await until(()=>node(tab('paragraph-layout'),'!n'),'leave paragraph layout');
+    assert.ok(await node('.word-paragraph-overlay','!Array.from(n.querySelectorAll("[data-word-layout-handle]")).some(b=>b.getClientRects().length)'));
+  };
+  const a=await enter(title);await shot('paragraph-384-handles');
+  const free=async state=>{
+    const blocked=await evaluate('('+function(points){return points.filter(p=>document.elementFromPoint(p.x,p.y)?.closest('[data-word-layout-handle]'))}.toString()+')('+JSON.stringify(state.grips)+')');
+    assert.deepEqual(blocked,[]);
+  };
+  await clickGlyph(line(title+1),3);
+  const b=await expect(title+1);
+  await close();await free(b);
+  const points=await evaluate('('+function(sel){
+    const p=document.querySelector(sel),walk=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+    while(walk.nextNode()){
+      const t=walk.currentNode;if(t.length<7)continue;
+      return [1,3,5].map(i=>{const r=new Range();r.setStart(t,i);r.collapse(true);const pos=r.getBoundingClientRect();return {x:pos.left,y:pos.top+pos.height/2}});
+    }
+  }.toString()+')('+JSON.stringify(line(title+1))+')');
+  const send=(type,i)=>call('Input.dispatchMouseEvent',{type,button:'left',buttons:type==='mouseReleased'?0:1,...points[i],clickCount:1});
+  await send('mousePressed',0);await send('mouseMoved',1);await send('mouseMoved',2);await send('mouseReleased',2);await idle();
+  const selection=await evaluate('getSelection().toString()');
+  assert.ok(selection.length>1&&paras[title+1].text.includes(selection));log({stage:'drag after close',selection});
+  const first=await enter(0);await shot('paragraph-385-first');
+  let next;
+  for(let i=1;i<=title;i++){await tool('下一段');next=await expect(i)}
+  assert.notEqual(first.page,next.page);assert.equal(next.page,a.page);
+  for(let i=title-1;i>=0;i--){await tool('上一段');await expect(i)}
+  await close();
+  await enter(paras.length-1);await shot('paragraph-385-last');await close();
+  const after=await status();
+  assert.equal(after.revision,initial.revision);assert.equal(after.cursor,initial.cursor);assert.equal(after.dirty,false);
+  passed('UI-T384','UI-T385');
+}

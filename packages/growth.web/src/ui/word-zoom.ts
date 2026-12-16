@@ -20,7 +20,12 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
   const label=(c:Caption)=>tools.label(c);
   const available=zooms.has(root);
   const action=(caption:Caption,icon:string,value:ZoomChoice,layout?:'single'|'spread')=>
-    tools.action(caption,icon,()=>zooms.get(root)?.apply(value,layout),{disabled:!available});
+    tools.action(caption,icon,()=>{
+      // A compact zoom group can also be opened by command search.
+      // Close it before reflow removes its anchor and leaves a backdrop.
+      tools.app.popups.closeAll();
+      zooms.get(root)?.apply(value,layout);
+    },{disabled:!available});
   const show=tools.action(['显示比例','Zoom'],'zoom-in',owner=>{
     const zoom=zooms.get(root);
     if (!zoom) return;
@@ -89,6 +94,6 @@ export function wordZoomTools(tools:OfficeTools, root:HTMLElement) {
     entry.select();
   },{disabled:!available});
   show.setAttribute('aria-haspopup','dialog');
-  return [show,tools.rows([action(['100%','100%'],'ratio',100),action(['页宽','Page width'],'move-horizontal','width')],
-    [action(['单页','One page'],'maximize-2','page','single'),action(['多页','Multiple pages'],'book-open','page','spread')])];
+  return [tools.primary(show),tools.rows([action(['100%','100%'],'ratio',100),action(['单页','One page'],'maximize-2','page','single')],
+    [action(['页宽','Page width'],'move-horizontal','width'),action(['多页','Multiple pages'],'book-open','page','spread')])];
 }

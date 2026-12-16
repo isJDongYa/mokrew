@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { basename, extname } from 'node:path';
 import { compileDocxArchive } from './compiler/package.js';
+import { bindDerivedPlan, fieldEditPlan } from './editor/derivedPlan.js';
 import { editDocxParts } from './editor/transaction.js';
 import { parseDocxDocumentAst } from './parser/document.js';
 import { projectDocxDocumentAst } from './render/projection.js';
@@ -39,7 +40,7 @@ export function materializeWordMailMergeRecord(ast, entries, filePath, request, 
     paragraphId, ordinal, instruction, changes: { result, dirty },
   }));
   const materialized = edits.length
-    ? editMergeSnapshot(ast, entries, filePath, { kind: 'word.applyFieldEdits', edits }, clock)
+    ? editMergeSnapshot(ast, entries, filePath, fieldEditPlan(ast, edits), clock)
     : { ast, entries };
   const unresolved = new Set(result.unresolved);
   return {
@@ -84,7 +85,8 @@ export function flattenWordMailMergeRecord(record, filePath, clock) {
   const fieldSet = new Set(record.fields.map(field => field.id));
   const edits = record.ast.word.fields.filter(field => fieldSet.has(field.id) && !field.hiddenByParent)
     .map(field => ({ paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction, result: field.result }));
-  return editMergeSnapshot(record.ast, record.entries, filePath, { kind: 'word.flattenMailMergeFields', edits }, clock);
+  const plan = bindDerivedPlan(record.ast, { kind: 'word.flattenMailMergeFields', edits: Object.freeze(edits.map(Object.freeze)) });
+  return editMergeSnapshot(record.ast, record.entries, filePath, plan, clock);
 }
 
 export function documentBytesAfterMerge(record, filePath, clock) {

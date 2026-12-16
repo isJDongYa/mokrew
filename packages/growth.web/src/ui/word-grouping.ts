@@ -20,7 +20,10 @@ export function wordCanGroup(drawing: Fields): boolean {
 }
 
 export function wordGroupSelection(root: HTMLElement, change: (active: boolean) => void, editable: () => boolean,
-  label: (caption: Caption) => string, commit: (command: Fields) => void) {
+  label: (caption: Caption) => string, commit: (command: Fields) => void, pick: {
+    picture: (node:HTMLElement)=>void;
+    cells: (first:HTMLTableCellElement,last:HTMLTableCellElement)=>void;
+  }) {
   const view = root.ownerDocument.defaultView!;
   const selected = new Set<HTMLElement>();
   const children=new Set<HTMLElement>();
@@ -75,11 +78,14 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     Object.assign(outline.style, { left: left - 4 + 'px', top: top - 4 + 'px', width: right - left + 8 + 'px', height: bottom - top + 8 + 'px' });
     if (!outline.isConnected) root.append(outline);
   }
+  function cancelBox(): void {
+    stopBox?.();
+    delete root.dataset.wordObjectBox;
+  }
   function clear(notify = false): void {
     resetChildren();
-    stopBox?.();
+    cancelBox();
     stopTransform?.();
-    delete root.dataset.wordObjectBox;
     const prior = [...selected];
     selected.clear();
     for (const node of prior) paint(node);
@@ -111,6 +117,13 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     if (boxActive()) return;
     const target=event.target instanceof Element?event.target:undefined;
     const frame=target?.closest<HTMLElement>(selector);
+    // Alt+click cycles to the next layer during pointerup. The subsequent
+    // click still targets the foremost image. Keep its group state aligned
+    // with the layer actually selected on paper and in the properties pane.
+    if (event.altKey && frame) {
+      const layer=root.querySelector<HTMLElement>('[data-word-floating-anchor][data-selected]');
+      if (layer && layer!==frame) {choose(layer,false); return}
+    }
     const child=target?.closest<HTMLElement>('[data-word-group-child]')?.dataset.wordGroupChild;
     const additive=event.metaKey || event.ctrlKey || event.shiftKey;
     if(frame && child && (event.detail===2 || children.size && selected.has(frame))) chooseChild(frame,child,additive);
@@ -118,6 +131,17 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
   });
   root.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.isComposing && (boxActive() || selected.size)) {
+      // A lone floating picture is also a grouping candidate. Let the paper
+      // handler return the caret to its paragraph in the same keystroke.
+      if (!boxActive() && selected.size===1 && !children.size) {
+        const [picture]=selected;
+        if (picture?.matches('[data-word-picture][data-selected][data-word-floating-anchor]:not([data-word-cropping])')
+            && (event.target===picture || event.target===root) && !event.defaultPrevented
+            && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          clear(false);
+          return;
+        }
+      }
       event.preventDefault();
       if (children.size) {resetChildren(); showOutline(); change(true)}
       else clear(true);
@@ -242,19 +266,41 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
       finish();
       if (!moved) return;
       const area = rectangle(next.clientX, next.clientY);
-      const targets = [...page.querySelectorAll<HTMLElement>(selector)].filter(node => {
+      const cells = root.dataset.wordObjectBox === 'cells';
+      const targets = [...page.querySelectorAll<HTMLElement>(selector+',[data-word-picture]')].filter(node => {
         if (node.hidden) return false;
         const rect = node.getBoundingClientRect();
         return rect.width && rect.height && rect.left >= area.left && rect.right <= area.right
           && rect.top >= area.top && rect.bottom <= area.bottom;
       });
       clear();
-      for (const node of targets.filter(node => sameLayer(targets[0]!,node))) {
-        selected.add(node);
-        paint(node);
+      if (cells) {
+        const from = (node:HTMLElement,x:number,y:number) => {
+          const r=node.getBoundingClientRect();
+          return Math.hypot(Math.max(0,r.left-x,x-r.right),Math.max(0,r.top-y,y-r.bottom));
+        };
+        // Pick the two corners on the same table, then let the grid expand
+        // the range around spanned cells just as with an ordinary cell drag.
+        const hits=[...page.querySelectorAll<HTMLTableCellElement>('[data-word-cell]')].filter(node=>{
+          const r=node.getBoundingClientRect();
+          return r.width && r.height && r.right>area.left && r.left<area.right && r.bottom>area.top && r.top<area.bottom;
+        });
+        const first=hits.sort((a,b)=>from(a,start.x,start.y)-from(b,start.x,start.y))[0];
+        const last=first && hits.filter(node=>node.closest('table')===first.closest('table'))
+          .sort((a,b)=>from(a,next.clientX,next.clientY)-from(b,next.clientX,next.clientY))[0];
+        if (first && last) pick.cells(first,last);
+        change(false);
+      } else if (targets.length===1 && targets[0]!.hasAttribute('data-word-picture')) {
+        pick.picture(targets[0]!);
+      } else {
+        const members=targets.filter(node=>node.matches(selector));
+        for (const node of members.filter(node=>sameLayer(members[0]!,node))) {
+          selected.add(node);
+          paint(node);
+        }
+        showOutline();
+        change(selected.size > 0);
       }
-      showOutline();
-      change(selected.size > 0);
       // Suppress the compatibility click from the release so it cannot replace the box selection.
       const blockClick = (click: MouseEvent) => click.stopImmediatePropagation();
       root.addEventListener('click', blockClick, { once: true, capture: true });
@@ -272,6 +318,38 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
     }, options);
     root.addEventListener('lostpointercapture', finish, options);
   }, { capture: true });
+
+  function arrangement(active:HTMLElement[]) {
+    const positioned = active.map(wordFloatingPlacement).filter(item => item !== undefined);
+    const aligned = (axis:'x'|'y',edge:0|.5|1|'distribute')=>{
+      if (positioned.length!==active.length || positioned.length < (edge==='distribute'?3:2)) return;
+      const size=axis==='x'?'width':'height';
+      const attr=axis==='x'?'horizontalOffset':'verticalOffset';
+      const ordered=[...positioned].sort((a,b)=>a[axis]-b[axis]);
+      const first=ordered[0]![axis];
+      const last=Math.max(...ordered.map(item=>item[axis]+item[size]));
+      const gap=(last-first-ordered.reduce((sum,item)=>sum+item[size],0))/(ordered.length-1);
+      let next=first;
+      const commands=ordered.map(item=>{
+        const at=edge==='distribute'?next:first+(last-first-item[size])*edge;
+        next+=item[size]+gap;
+        return {kind:'word.setImageProperties',drawingId:item.id,[attr]:wordFloatingOffset(item,axis,at)};
+      });
+      return {kind:'document.batch',commands};
+    };
+    const turn=(by:number)=>positioned.length && positioned.length===active.length ? {kind:'document.batch',commands:positioned.map(item=>({
+      kind:'word.setImageProperties',drawingId:item.id,rotation:((item.rotation*180/Math.PI+by)%360+360)%360,
+    }))}:undefined;
+    return {aligned,turn};
+  }
+  function homeArrangement() {
+    const active = editable() && !children.size ? [...selected].filter(node=>root.contains(node)) : [];
+    const ids = active.map(node=>node.dataset.wordGroupMember!);
+    return { ...arrangement(active), count:ids.length,
+      group:ids.length>1?{kind:'word.groupShapes',drawingIds:ids}:undefined,
+      ungroup:ids.length===1 && active[0]?.dataset.wordGroupKind==='shape-group'
+        ? {kind:'word.ungroupShapes',drawingId:ids[0]} : undefined };
+  }
 
   function ribbon(view: OfficeView): OfficeTab | undefined {
     const active = [...selected].filter(node => root.contains(node));
@@ -299,26 +377,7 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
           tools.command(['向右旋转 90°','Rotate right 90°'],'rotate-cw',op('clockwise',1)),
           tools.command(['向左旋转 90°','Rotate left 90°'],'rotate-ccw',op('counterclockwise',1)))),contextual:true};
     }
-    const positioned = active.map(wordFloatingPlacement).filter(item => item !== undefined);
-    const aligned = (axis:'x'|'y',edge:0|.5|1|'distribute')=>{
-      if (positioned.length!==active.length || positioned.length < (edge==='distribute'?3:2)) return;
-      const size=axis==='x'?'width':'height';
-      const attr=axis==='x'?'horizontalOffset':'verticalOffset';
-      const ordered=[...positioned].sort((a,b)=>a[axis]-b[axis]);
-      const first=ordered[0]![axis];
-      const last=Math.max(...ordered.map(item=>item[axis]+item[size]));
-      const gap=(last-first-ordered.reduce((sum,item)=>sum+item[size],0))/(ordered.length-1);
-      let next=first;
-      const commands=ordered.map(item=>{
-        const at=edge==='distribute'?next:first+(last-first-item[size])*edge;
-        next+=item[size]+gap;
-        return {kind:'word.setImageProperties',drawingId:item.id,[attr]:wordFloatingOffset(item,axis,at)};
-      });
-      return {kind:'document.batch',commands};
-    };
-    const turn=(by:number)=>positioned.length===active.length ? {kind:'document.batch',commands:positioned.map(item=>({
-      kind:'word.setImageProperties',drawingId:item.id,rotation:((item.rotation*180/Math.PI+by)%360+360)%360,
-    }))}:undefined;
+    const {aligned,turn}=arrangement(active);
     return { ...tools.tab('word-shapes', ['图形格式','Shape format'],
       tools.group(['排列','Arrange'],
         tools.command(['组合','Group'],'group', ids.length > 1 ? { kind:'word.groupShapes', drawingIds:ids } : undefined),
@@ -339,10 +398,11 @@ export function wordGroupSelection(root: HTMLElement, change: (active: boolean) 
         tools.command(['向左旋转 90°','Rotate left 90°'],'rotate-ccw',turn(-90)))), contextual:true };
   }
 
-  return { clear, ribbon, choose, chooseChild, childIds:()=>[...children].map(n=>n.dataset.wordGroupChild!), boxActive, toggleBox() {
+  return { clear, ribbon, homeArrangement, choose, chooseChild, childIds:()=>[...children].map(n=>n.dataset.wordGroupChild!), boxActive, cancelBox, toggleBox(mode:'objects'|'cells') {
     if (!editable()) return;
-    root.toggleAttribute('data-word-object-box');
-    if (!boxActive()) stopBox?.();
+    const cancel=root.dataset.wordObjectBox===mode;
+    cancelBox();
+    if (!cancel) root.dataset.wordObjectBox=mode;
     change(selected.size > 0);
   }, ids() { return [...selected].map(node => node.dataset.wordGroupMember!) },
   restore(ids: readonly string[], nested:readonly string[]=[]) {

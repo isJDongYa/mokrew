@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
+import { installMemoryClipboard } from './docx-memory-clipboard.mjs';
 
 const source = 'docx-84-basin-noncontinuous-copy-source.docx';
 const target = 'docx-84-basin-selection-register.docx';
@@ -18,7 +19,13 @@ const unneeded = 'Omitted stock codes were verified by the second team.';
 const draft = 'Discard this temporary correction.';
 const closeDialog = '.editor-close-dialog[open]';
 
-export async function checkDocxSelection({ openOffice, activeDocument, evaluate, until, shot, passed, hit, mouseClick,
+export async function checkDocxSelection(context) {
+  const clipboard = await installMemoryClipboard(context);
+  try { await checkSelection(context); }
+  finally { await clipboard.dispose(); }
+}
+
+async function checkSelection({ openOffice, activeDocument, evaluate, until, shot, passed, hit, mouseClick,
   click, toggleMax, resize, project, savedChecklistSamples, host, ui, waitForForm, valueOf }) {
   const edit = async () => {
     const reader = 'button.document-mode[aria-label="编辑"]';
@@ -67,7 +74,7 @@ export async function checkDocxSelection({ openOffice, activeDocument, evaluate,
     const list = await evaluate(ui(closeDialog + ' ul') + '.innerText');
     assert.equal(list.trim(), target);
     const buttons = await evaluate('Array.from(' + ui(closeDialog) + '.querySelectorAll("button"), button => button.getAttribute("aria-label"))');
-    assert.deepEqual(buttons, ['取消', '放弃', '保存并关闭']);
+    assert.deepEqual(buttons, ['关闭','不保存','取消','保存']);
     await hit('choose ' + option, closeDialog + ' button[aria-label=' + JSON.stringify(option) + ']');
     await until(() => evaluate('!' + ui(closeDialog)), 'the close confirmation resolves');
   }
@@ -124,12 +131,26 @@ export async function checkDocxSelection({ openOffice, activeDocument, evaluate,
   await openOffice(target, paper);
   await edit();
   await hit('activate the document clipboard toolbar', '[role=tab][aria-label="开始"]');
+  const original = await currentWord();
+  const history = async () => (await host.runtime.dispatch('document.status', { id:await activeDocument() })).cursor;
+  const initial = await history();
   await select('12', 0, 'Blank register checkpoint.'.length);
   await hit('reveal the Word paste formats', ribbon + ' button[aria-label="粘贴选项"]');
   await hit('paste collected source ranges as native rich text', menuItem('保留源格式'));
   await until(() => evaluate(ui(paper) + '.innerText.includes(' + JSON.stringify(last) + ')'), 'both collected spans are painted in the native target');
   await assertRenderedSelection();
   await shot('docx-84-native-selected-content');
+  assert.equal(await history(),initial+1);
+  await mouseClick(ribbon + ' button[aria-label="撤销"]:enabled');
+  await until(async()=>await history()===initial,'undo both pasted spans together');
+  const undone = await currentWord();
+  assert.deepEqual(undone.blocks, original.blocks);
+  assert.deepEqual(undone.styleSheet.styles, original.styleSheet.styles);
+  await shot('docx-84-undo');
+  await mouseClick(ribbon + ' button[aria-label="重做"]:enabled');
+  await until(() => evaluate(ui(paper) + '.innerText.includes(' + JSON.stringify(last) + ')'), 'restore both spans');
+  assert.equal(await history(),initial+1);
+  await assertRenderedSelection();
   const editId = await activeDocument();
   await closeTarget('取消');
   assert.ok(await evaluate('Boolean(' + activeTab(target) + ')'));
@@ -138,7 +159,7 @@ export async function checkDocxSelection({ openOffice, activeDocument, evaluate,
   await hit('reopen the close prompt with an unsaved change', tab(target) + ' ~ .tab-close');
   await until(() => evaluate('Boolean(' + ui(closeDialog) + ')'), 'close options are offered for the dirty Word tab');
   await shot('docx-84-dirty-tab-close-options');
-  await hit('save the draft and close the Word tab', closeDialog + ' button[aria-label="保存并关闭"]');
+  await hit('save the draft and close the Word tab', closeDialog + ' .actions button[aria-label="保存"]');
   await until(() => evaluate('!' + ui(tab(target))), 'Save and close removes the original tab after committing the native copy');
   const savedPath = join(project, target);
   const saved = readFileSync(savedPath);
@@ -157,7 +178,7 @@ export async function checkDocxSelection({ openOffice, activeDocument, evaluate,
   await assertRenderedSelection();
   await shot('docx-84-reopened-native-copy');
   if (savedChecklistSamples) copyFileSync(savedPath, join(savedChecklistSamples, 'docx-selection-source-format-saved.docx'));
-  passed('DOCX-E272', 'DOCX-V112');
+  passed('DOCX-E272', 'DOCX-V112', 'UI-E051');
 
   await edit();
   await hit('open the insert ribbon for the disposable draft', '[role=tab][aria-label="插入"]');
@@ -167,7 +188,7 @@ export async function checkDocxSelection({ openOffice, activeDocument, evaluate,
   await click('.form-popover button[type=submit]');
   await waitForForm();
   assert.ok((await currentWord()).blocks.some(block => block.text === draft));
-  await closeTarget('放弃');
+  await closeTarget('不保存');
   await until(() => evaluate('!' + ui(tab(target))), 'Discard removes the dirty Word tab');
   assert.deepEqual(readFileSync(savedPath), saved);
   await toggleMax(false);

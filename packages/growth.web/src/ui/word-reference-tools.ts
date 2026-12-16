@@ -1,5 +1,6 @@
 import { referenceNumber } from '@mokrew/document/docx/reference-number';
 import { button, element } from './dom.js';
+import { wordMissingReferences } from './word-formatting-marks.js';
 import { numeric, object, records, stringValue, type Fields, type Caption, type OfficeOption, type OfficeTools } from './office-ribbon.js';
 import { changes,flag,openWordSettings,opt, type Values } from './word-settings.js';
 
@@ -203,12 +204,9 @@ export const referenceTarget = (instruction: unknown) =>
 export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,locate?: (id:string)=>void) {
   const blocks=records(word.blocks);
   const bookmarks=records(word.bookmarks);
-  const known=new Set(bookmarks.map(item=>stringValue(item.name).toLowerCase()));
   const fields=records(word.fields).filter(f=>f.sourcePartPath===word.documentPart);
-  const missing=fields.filter(f=>{
-    const name=referenceTarget(f.instruction);
-    return name && !known.has(name);
-  });
+  const unresolved=wordMissingReferences(word);
+  const missing=fields.filter(f=>unresolved.has(stringValue(f.id)));
   const controls:HTMLElement[]=[];
   if (missing.length && locate) {
     const label=['定位失效引用','Find missing reference'] as const;
@@ -254,7 +252,7 @@ export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,loc
   return controls;
 }
 
-type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; bookmark?:string; note?:string; from?:number; to?:number };
+type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; bookmark?:string; bookmarkText?:()=>string; note?:string; from?:number; to?:number };
 export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,offset:number) {
   const blocks = records(word.blocks);
   const pane=anchor.closest('.document-pane');
@@ -262,11 +260,25 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   const positions=new Map<string,number>();
   const sources=new Map<string,Fields>();
   let tableIndex=0;
-  for (const [index,b] of blocks.entries()) {
+  // Keep inline bookmark offsets in the same paragraph order as REF evaluation,
+  // including paragraphs inside table cells. Relative references use block order.
+  const ordered: Fields[]=[];
+  const paragraphIndex = new Map<string,number>();
+  const collect=(b:Fields,index:number)=>{
     const id=stringValue(b.id);
-    positions.set(id,index);
-    sources.set(id,b);
-  }
+    if (id) {
+      positions.set(id,index);
+      sources.set(id,b);
+      if (b.type==='paragraph') {
+        paragraphIndex.set(id,ordered.length);
+        ordered.push(b);
+      }
+    }
+    if (b.type==='table') for (const row of records(b.rows)) for (const cell of records(row.cells)) {
+      for (const child of records(cell.blocks)) collect(child,index);
+    }
+  };
+  blocks.forEach(collect);
   const kinds = opt(['list','编号项','Numbered item'],['heading','标题','Heading'],['bookmark','书签','Bookmark'],
     ['footnote','脚注','Footnote'],['endnote','尾注','Endnote'],['table','表格','Table'],['picture','图','Figure'],['equation','公式','Equation'],['caption','题注','Caption']);
   const add=(candidate:Omit<Candidate,'key'>)=>entries.push({...candidate,key:candidate.kind+'-'+entries.length});
@@ -277,11 +289,6 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
       const cells=rows.flatMap(row=>records(row.cells));
       // Without a SEQ caption, use an actual paragraph as the table's link destination.
       const paragraphs=cells.flatMap(cell=>records(cell.blocks)).filter(p=>p.type==='paragraph');
-      for (const p of paragraphs) {
-        const key=stringValue(p.id);
-        positions.set(key,position(stringValue(b.id)));
-        sources.set(key,p);
-      }
       tableIndex++;
       const source=paragraphs.find(p=>stringValue(p.text).trim() && p.id!==paragraphId);
       if (source) {
@@ -324,16 +331,25 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   }
   for (const item of records(word.bookmarks)) {
     const name=stringValue(item.name),id=stringValue(item.startParagraphId);
-    const b=sources.get(id);
-    if (!name || !b || id===paragraphId || !item.endParagraphId) continue;
-    const text=stringValue(b.text).slice(numeric(item.startOffset),item.endParagraphId===id?numeric(item.endOffset):undefined);
-    add({kind:'bookmark',id,bookmark:name,title:name+' · '+text.slice(0,60),text});
+    const first=paragraphIndex.get(id),last=paragraphIndex.get(stringValue(item.endParagraphId));
+    if (!name || id===paragraphId || first===undefined || last===undefined || last<first || item.endOffset===undefined) continue;
+    const fragment=(index:number)=>stringValue(ordered[index]!.text).slice(
+      index===first?numeric(item.startOffset):0,index===last?numeric(item.endOffset):undefined);
+    // Do not allocate a whole multi-page selection for each menu item.
+    let excerpt='';
+    for (let i=first; i<=last && excerpt.length<60; i++) {
+      const part=fragment(i).trim();
+      if (part) excerpt+=(excerpt?' ':'')+part.slice(0,60);
+    }
+    let value:string|undefined;
+    const bookmarkText=()=>value??=Array.from({length:last-first+1},(_,i)=>fragment(first+i)).join('\n');
+    add({kind:'bookmark',id,bookmark:name,title:name+(excerpt?' · '+excerpt.slice(0,60):''),text:excerpt,bookmarkText});
   }
   const selected=(v:Values)=>entries.find(e=>v.target===e.key&&e.kind===v.kind);
   const numberSwitch=(mode:string)=>mode==='number'?'n':mode==='fullNumber'?'w':mode==='relativeNumber'?'r':undefined;
   const result=(e:Candidate,mode:string)=>mode==='page'?pageLabel(pane,e.id) : mode==='relative'
     ? position(e.id)<position(paragraphId)?tools.label(['上方','above']):tools.label(['下方','below'])
-    :numberSwitch(mode)?referenceNumber(sources.get(e.id),sources.get(paragraphId),numberSwitch(mode)!):mode==='note'?e.note:e.text;
+    :numberSwitch(mode)?referenceNumber(sources.get(e.id),sources.get(paragraphId),numberSwitch(mode)!):mode==='note'?e.note:e.bookmarkText?.()??e.text;
   openWordSettings(tools,anchor,['交叉引用','Cross-reference'],[{name:['引用目标','Reference target'],submitName:['插入','Insert'],fields:[
     {key:'kind',title:['引用类型','Reference type'],options:kinds,value:'list',link:v=>({
       target:entries.find(e=>e.kind===v.kind)?.key??'',mode:v.kind==='list'?'page':['footnote','endnote'].includes(v.kind!)?'note':'text',

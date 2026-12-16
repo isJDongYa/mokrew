@@ -23,8 +23,14 @@ export function prepareWordTabs(paragraph: HTMLElement, format: Fields, settings
     distance: numeric(settings.defaultTabStop) || 36, separator: containing } satisfies TabLayout);
   const source = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
   const tokens: Text[] = [];
-  while (source.nextNode()) if (source.currentNode instanceof Text && source.currentNode.data.includes('\t')
-    && !source.currentNode.parentElement?.closest('[data-word-inline-length]')) tokens.push(source.currentNode);
+  while (source.nextNode()) {
+    const token = source.currentNode;
+    if (!(token instanceof Text) || !token.data.includes('\t')) continue;
+    const atomic = token.parentElement?.closest('[data-word-inline-length]');
+    // A TOC result owns its tab as a field run. Lay out that tab while keeping
+    // the source length on the field, so selection still treats it as one run.
+    if (!atomic || atomic.matches('[data-word-field-id]:not([data-word-field-code])')) tokens.push(token);
+  }
   for (const token of tokens) {
     const pieces = token.data.split('\t');
     const children = [document.createTextNode(pieces[0]!) as Node];
@@ -32,7 +38,7 @@ export function prepareWordTabs(paragraph: HTMLElement, format: Fields, settings
       const tab = document.createElement('span');
       tab.textContent = '\t';
       tab.dataset.wordTab = '';
-      tab.dataset.wordInlineLength = '1';
+      if (!token.parentElement?.closest('[data-word-field-id]')) tab.dataset.wordInlineLength = '1';
       Object.assign(tab.style, { display: 'inline-block', width: '0px', height: '0px', whiteSpace: 'pre',
         overflow: 'hidden', fontSize: '0px', lineHeight: '0', textIndent: '0', letterSpacing: '0', verticalAlign: 'baseline' });
       children.push(tab);
@@ -84,12 +90,19 @@ export function layoutWordTabs(root: HTMLElement): void {
         stop = { position: (rtl ? origin - target : target - origin) * 3 / 4, alignment, leader: rule.dataset.wordTabFill };
       }
       const anchor = followingAnchor(paragraph, tab, tabs[index + 1], stop, layout.separator);
-      tab.style.width = Math.max(0, pt(stop.position) - start.x - anchor) + 'px';
+      // Print preview applies fractional CSS zoom after pagination. At the
+      // right edge a rounding difference can send the page number to the
+      // next line. Reserve one CSS pixel only for a field's trailing tab.
+      const edge = rtl ? origin - bounds.left : bounds.right - origin;
+      const trailing = index === tabs.length - 1 && (stop.alignment === 'right' || stop.alignment === 'end')
+        && Math.abs(pt(stop.position) - edge) <= 1 && tab.closest('[data-word-field-id]');
+      const target = pt(stop.position) - (trailing ? 1 : 0);
+      tab.style.width = Math.max(0, target - start.x - anchor) + 'px';
       const placed = caret();
       if (placed.y > start.y + 1) {
         const width = parseFloat(tab.style.width);
         const relocated = rtl ? placed.x + width : placed.x;
-        tab.style.width = Math.max(0, pt(stop.position) - relocated - anchor) + 'px';
+        tab.style.width = Math.max(0, target - relocated - anchor) + 'px';
       }
       paintLeader(tab, stop.leader);
     }

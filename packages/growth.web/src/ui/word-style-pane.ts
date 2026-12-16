@@ -99,18 +99,21 @@ export function wordStylePane(tools:OfficeTools, workspace:HTMLElement, key:stri
     }
     rendered=state;
   }
+  function toggle() {
+    if (!pane.hidden) close();
+    else {
+      pane.hidden=false;
+      launcher?.setAttribute('aria-expanded','true');
+      paint(true);
+    }
+  }
   return {
     close,
+    active:()=>!pane.hidden,
+    toggle,
     bind(next:State) {
       state=next;
-      launcher=tools.action(['样式窗格','Styles pane'],'square-arrow-out-down-right',()=>{
-        if(!pane.hidden)close();
-        else {
-          pane.hidden=false;
-          launcher?.setAttribute('aria-expanded','true');
-          paint(true);
-        }
-      },{compact:true});
+      launcher=tools.action(['样式窗格','Styles pane'],'square-arrow-out-down-right',toggle,{compact:true});
       launcher.classList.add('word-settings-launcher');
       launcher.setAttribute('aria-expanded',String(!pane.hidden));
       paint();

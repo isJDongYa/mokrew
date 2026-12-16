@@ -135,7 +135,9 @@ export async function checkDocxPaintOptions(context) {
   await roundtrip(w=>!hasFill(w,3),w=>hasFill(w,3));
   await both();
   await mouseClick(action('段落边框选项'));
-  await mouseClick(item('所有边框'));
+  await observe(item('内部横框线')+':enabled');
+  await observe(item('内部竖框线')+':disabled');
+  await mouseClick(item('所有框线'));
   const box=w=>[1,2].every(i=>['top','bottom','left','right','between'].every(edge=>
     w.blocks[i].directParagraphFormat.borders?.[edge]?.style==='single'));
   await until(async()=>box(await word()),'outside borders and one paragraph separator');

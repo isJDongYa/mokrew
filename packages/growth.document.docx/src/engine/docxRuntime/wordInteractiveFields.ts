@@ -3,7 +3,7 @@ import { parseWordFieldInstruction } from './wordFieldSyntax.js';
 type InputField = { kind: 'ask' | 'fill'; prompt: string; bookmark?: string; defaultValue?: string; once: boolean };
 type AutoTextList = { kind: 'autoTextList'; literal: string; style?: string; tip?: string };
 type GlossaryEntry = {
-  id: string; name: string; gallery?: string; types?: string[]; styleId?: string;
+  id: string; name: string; category?: string; gallery?: string; types?: string[]; styleId?: string;
   blocks: Array<{ type: string; text?: string; styleId?: string }>;
 };
 type Style = { id: string; name: string };
@@ -50,7 +50,7 @@ export function wordFieldAutoTextOptions(field: AutoTextList, paragraphStyle: st
     || item.types?.some(type => /^(?:autotext|autotxt)$/iu.test(type))).flatMap(item => {
     if (!item.blocks.length || item.blocks.some(block => block.type !== 'paragraph')) return [];
     const text = item.blocks.map(block => block.text ?? '').join('\n');
-    return text.trim() ? [{ id: item.id, name: item.name, text, styleId: item.styleId ?? item.blocks[0]?.styleId }] : [];
+    return text.trim() ? [{ id: item.id, name: item.name, category:item.category, text, styleId: item.styleId ?? item.blocks[0]?.styleId }] : [];
   });
   const requested = field.style ?? paragraphStyle;
   const restricted = available.filter(item => equivalent(item.styleId, requested));

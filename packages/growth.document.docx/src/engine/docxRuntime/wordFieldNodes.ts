@@ -6,8 +6,14 @@ export interface WordFieldElement {
   children: WordFieldNode[];
 }
 type WordFieldNode = WordFieldElement | { kind: string; value?: string };
-type ComplexField = {
+type FieldPolicy = { preserveReason?: 'field-deleted' | 'field-invalid-boundary' | 'field-cross-paragraph' | 'field-nested-result' };
+type ComplexField = FieldPolicy & {
   kind: 'complex';
+  startParagraph: WordFieldElement;
+  endParagraph: WordFieldElement;
+  resultParts?: (WordFieldElement | string)[];
+  boundaryParagraphs:WordFieldElement[];
+  suppressed?:{target:Set<WordFieldElement>; node:WordFieldElement}[];
   begin: WordFieldElement;
   end: WordFieldElement;
   separate?: WordFieldElement;
@@ -16,7 +22,52 @@ type ComplexField = {
   boundaries: WordFieldElement[];
   hiddenByParent: boolean;
 };
-type SimpleField = { kind: 'simple'; field: WordFieldElement; resultTexts: WordFieldElement[] };
+type SimpleField = FieldPolicy & { kind: 'simple'; field: WordFieldElement; resultTexts: WordFieldElement[] };
+type Pending = Omit<ComplexField,'end'|'endParagraph'>;
+type Issue = {reason:string; ordinal?:number};
+type Scan = {
+  fields:(SimpleField | ComplexField)[];
+  hiddenText:Set<WordFieldElement>;
+  ordinals:Map<WordFieldElement,number>;
+  starts:Map<WordFieldElement,number>;
+  completion:Map<WordFieldElement,number>;
+  issues:Issue[];
+};
+type Sequence = { stack:Pending[]; scans:WeakMap<WordFieldElement,Scan> };
+// Avoid retaining a set and three maps for every ordinary paragraph in a large story.
+const emptyScan:Scan={fields:[],issues:[],hiddenText:new Set(),ordinals:new Map(),starts:new Map(),completion:new Map()};
+
+function unclosed(scan:Scan,field:Pending) {
+  scan.issues.push({reason:'unclosed-begin',ordinal:scan.ordinals.get(field.begin)});
+  // An unfinished instruction must not hide all the following body text.
+  for(const {target,node} of field.suppressed??[])target.delete(node);
+}
+
+// A paired complex field can span sibling paragraphs, but never joins
+// independent stories or two table cells. Local writer ordinals are left
+// intact. Spanning fields are appended to their start paragraph for reading.
+export function prepareWordFieldScans(nodes:WordFieldNode[], scans:WeakMap<WordFieldElement,Scan>) {
+  const flow:Sequence = {stack:[],scans};
+  function finish() {
+    for (const field of flow.stack) {
+      unclosed(scans.get(field.startParagraph)!,field);
+    }
+    flow.stack.length=0;
+  }
+  for (const node of nodes) {
+    if (!isWordFieldElement(node)) continue;
+    const name=node.name.localName;
+    if (name==='p' && (node.name.namespaceUri===OOXML_NAMESPACE.wordprocessingml ||
+        node.name.namespaceUri===OOXML_NAMESPACE.strictWordprocessingml)) {
+      if (!scans.has(node)) {
+        const scanned=scanWordParagraphFields(node,undefined,flow);
+        scans.set(node,scanned.fields.length || scanned.issues.length || scanned.ordinals.size || scanned.hiddenText.size
+          ? scanned : emptyScan);
+      }
+    } else if (!/^(?:bookmark|commentRange|perm)(?:Start|End)$/u.test(name)) finish();
+  }
+  finish();
+}
 
 export function wordFieldValue(element: WordFieldElement, name: string): string | undefined {
   return getOoxmlAttribute(element, element.name.namespaceUri, name);
@@ -43,7 +94,7 @@ function isWordFieldElement(node: WordFieldNode): node is WordFieldElement {
   return node.kind === 'element' && 'name' in node;
 }
 
-export function scanWordParagraphFields(paragraph: WordFieldElement, includeElement?: (element: WordFieldElement) => boolean) {
+export function scanWordParagraphFields(paragraph: WordFieldElement, includeElement?: (element: WordFieldElement) => boolean, flow?:Sequence):Scan {
   const namespace = paragraph.name.namespaceUri;
   const simple: SimpleField[] = [];
   const complex: ComplexField[] = [];
@@ -51,56 +102,102 @@ export function scanWordParagraphFields(paragraph: WordFieldElement, includeElem
   const ordinals = new Map<WordFieldElement, number>();
   const starts = new Map<WordFieldElement, number>();
   const completion = new Map<WordFieldElement, number>();
-  const stack: Array<Omit<ComplexField, 'end'>> = [];
+  const issues: Issue[] = [];
+  const stack:Pending[] = flow?.stack ?? [];
+  for (const field of stack) {
+    if (field.separate) (field.resultParts ??= [...field.resultTexts]).push('\n');
+  }
   let boundaryIndex = 0;
-  const visit = (children: WordFieldNode[], simpleParent?: SimpleField) => {
+  const visit = (children: WordFieldNode[], simpleParent?: SimpleField, deleted = false) => {
     for (const node of children) {
       if (!isWordFieldElement(node)) continue;
       const word = node.name.namespaceUri === namespace || node.name.namespaceUri === OOXML_NAMESPACE.wordprocessingml
         || node.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml;
       if (word && node.name.localName === 'p') continue;
       if (includeElement && !includeElement(node)) {
-        if (!word) visit(node.children, simpleParent);
+        if (!word) visit(node.children, simpleParent, deleted);
         continue;
       }
       const kind = word ? node.name.localName : '';
       const current = stack.at(-1);
       if (kind === 'fldSimple') {
-        if (!wordFieldValue(node, 'instr')?.trim()) continue;
-        const item: SimpleField = { kind: 'simple', field: node, resultTexts: [] };
+        if (!wordFieldValue(node, 'instr')?.trim()) { issues.push({reason:'missing-instruction'}); continue }
+        const item: SimpleField = { kind: 'simple', field: node, resultTexts: [], ...(deleted?{preserveReason:'field-deleted'}:{}) };
+        if (simpleParent) simpleParent.preserveReason ??= 'field-nested-result';
+        if (current?.separate) {
+          current.preserveReason ??= 'field-nested-result';
+          (current.resultParts ??= [...current.resultTexts]).push(node);
+        }
         starts.set(node, starts.size);
         simple.push(item);
-        visit(node.children, item);
+        visit(node.children, item, deleted);
         completion.set(node, completion.size);
       } else if (kind === 'fldChar' && !simpleParent) {
         const marker = wordFieldValue(node, 'fldCharType');
         ordinals.set(node, boundaryIndex++);
         if (marker === 'begin') {
           starts.set(node, starts.size);
-          stack.push({ kind: 'complex', begin: node, instructionParts: [], resultTexts: [], boundaries: [node],
+          if (current?.separate) current.preserveReason ??= 'field-nested-result';
+          stack.push({ kind: 'complex', startParagraph:paragraph, begin: node, instructionParts: [], resultTexts: [], boundaries: [node], boundaryParagraphs:[paragraph],
+            ...(deleted ? {preserveReason:'field-deleted'}:{}),
             hiddenByParent: stack.some(field => !field.separate) });
         } else if (marker === 'separate' && current) {
-          current.separate = node;
+          if (current.separate) {
+            current.preserveReason='field-invalid-boundary';
+            issues.push({reason:'duplicate-separate',ordinal:ordinals.get(node)});
+          } else current.separate = node;
+          if (deleted) current.preserveReason ??= 'field-deleted';
           current.boundaries.push(node);
+          current.boundaryParagraphs.push(paragraph);
+          if (flow && current.startParagraph!==paragraph)
+            flow.scans.get(current.startParagraph)!.ordinals.set(node,ordinals.get(node)!);
         } else if (marker === 'end' && current) {
           stack.pop();
-          if (!current.instructionParts.some(part => part.kind === 'complex' || wordFieldText(part).trim())) continue;
-          const finished: ComplexField = { ...current, end: node, boundaries: [...current.boundaries, node] };
+          if (!current.instructionParts.some(part => part.kind === 'complex' || wordFieldText(part).trim())) {
+            issues.push({reason:'missing-instruction',ordinal:ordinals.get(node)});
+            continue;
+          }
+          const finished: ComplexField = { ...current, endParagraph:paragraph, end: node,
+            boundaries: [...current.boundaries, node], boundaryParagraphs:[...current.boundaryParagraphs,paragraph] };
+          if (deleted) finished.preserveReason ??= 'field-deleted';
           const parent = stack.at(-1);
           if (parent && !parent.separate) parent.instructionParts.push(finished);
-          complex.push(finished);
-          completion.set(finished.begin, completion.size);
-        }
+          else if (parent) {
+            const cache=parent.resultParts ??= [...parent.resultTexts];
+            for (const item of finished.resultParts ?? finished.resultTexts) cache.push(item);
+          }
+          const first = flow && current.startParagraph!==paragraph && flow.scans.get(current.startParagraph);
+          if (first) {
+            finished.preserveReason ??= 'field-cross-paragraph';
+            first.fields.push(finished);
+            first.completion.set(finished.begin,first.completion.size);
+            first.ordinals.set(node,ordinals.get(node)!);
+          } else {
+            complex.push(finished);
+            completion.set(finished.begin, completion.size);
+          }
+        } else issues.push({reason:'unmatched-'+(marker==='separate'||marker==='end'?marker:'marker'),ordinal:ordinals.get(node)});
       } else if ((kind === 'instrText' || kind === 'delInstrText') && current && !current.separate && !simpleParent) {
+        if (deleted || kind==='delInstrText') current.preserveReason ??= 'field-deleted';
         current.instructionParts.push(node);
       } else if (kind === 't' || kind === 'delText' || kind === 'cr' || kind === 'tab'
         || kind === 'br' && !['page', 'column'].includes(wordFieldValue(node, 'type') ?? '')) {
         if (simpleParent) simpleParent.resultTexts.push(node);
-        else if (current?.separate) current.resultTexts.push(node);
-        if (stack.some(field => !field.separate)) hiddenText.add(node);
-      } else visit(node.children, simpleParent);
+        else if (current?.separate) {
+          current.resultTexts.push(node);
+          current.resultParts?.push(node);
+          if (deleted || kind==='delText') current.preserveReason ??= 'field-deleted';
+        }
+        const owner=stack.findLast(field=>!field.separate);
+        if (owner) {
+          hiddenText.add(node);
+          (owner.suppressed??=[]).push({target:hiddenText,node});
+        }
+      } else visit(node.children, simpleParent, deleted || kind==='del' || kind==='moveFrom');
     }
   };
   visit(paragraph.children);
-  return { fields: [...simple, ...complex], hiddenText, ordinals, starts, completion };
+  const scan={ fields: [...simple, ...complex], hiddenText, ordinals, starts, completion, issues };
+  if (!flow) for(const field of stack)unclosed(scan,field);
+  return scan;
 }

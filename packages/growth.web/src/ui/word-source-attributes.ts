@@ -1,3 +1,4 @@
+import { appendWordSchemaNotes, schemaIssueLabel } from './word-schema-notes.js';
 import type { WordSourceAttribute, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
 import { button, element, field, input, textButton } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
@@ -150,15 +151,16 @@ export function mountWordSourceAttributes(app: Workbench, scope: Fields, view: H
       const kind = data.family === 'strict' ? 'Strict' : 'Transitional';
       const count = numeric(data.issueCount);
       const issues = records(data.issues);
-      message.textContent = selected + ' · ' + kind + ' · ' + (numeric(data.invalidParts)
+      message.textContent = selected + ' · ' + stringValue(data.edition) + ' · ' + kind + ' · ' + (numeric(data.invalidParts)
         ? label([count + ' 个模式问题', count + ' schema issues'])
         : numeric(data.checkedParts) ? label(['验证通过', 'Schema validation passed'])
           : label(['此部件的命名空间未纳入文档模式', 'The part namespace is outside the document schema']));
+      appendWordSchemaNotes(schema, data, label);
       if (issues.length) {
         const notes = element('ul', 'word-schema-issues');
         for (const item of issues) {
           const issue = element('li');
-          const at = [stringValue(item.xpath), stringValue(item.line)].filter(Boolean).join(' · ');
+          const at = [schemaIssueLabel(item, label), stringValue(item.xpath), stringValue(item.line)].filter(Boolean).join(' · ');
           if (at) issue.append(element('code', '', at));
           issue.append(element('span', '', stringValue(item.detail)));
           notes.append(issue);

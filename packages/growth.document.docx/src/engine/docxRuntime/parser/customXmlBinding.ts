@@ -15,7 +15,7 @@ export function parseWordCustomXmlStores(pkg, readData = partPath => readWordCus
         if (!root)
             return [];
         const propertiesPartPath = [...parseRelationships(pkg, partPath).values()]
-            .find(({ type }) => /\/customXmlProps$/u.test(type))?.target;
+            .find(({ type, targetMode }) => targetMode !== 'External' && /\/customXmlProps$/u.test(type))?.target;
         const propertiesDocument = propertiesPartPath && readWordCustomXmlPart(pkg, propertiesPartPath);
         const properties = propertiesDocument && childOoxmlElements(propertiesDocument)[0];
         const schemaUris = properties
@@ -51,7 +51,7 @@ function readWordCustomXmlPart(pkg, partPath) {
     return source ? parseOoxmlXml(source, partPath) : undefined;
 }
 
-export function summarizeWordCustomXmlStore(store) {
+export function summarizeWordCustomXmlStore(store, bindingPaths) {
     return {
         partPath: store.partPath,
         ...(store.propertiesPartPath ? { propertiesPartPath: store.propertiesPartPath } : {}),
@@ -59,10 +59,10 @@ export function summarizeWordCustomXmlStore(store) {
         schemaUris: store.schemaUris,
         rootName: store.rootName,
         rootNamespaceUri: store.rootNamespaceUri,
-        ...(store.storeItemId ? { bindingTargets: wordXmlBindingTargets(store.document) } : {}),
+        ...(store.storeItemId ? { bindingTargets: wordXmlBindingTargets(store.document, bindingPaths) } : {}),
     };
 }
-function wordXmlBindingTargets(document) {
+function wordXmlBindingTargets(document, bindingPaths) {
     const targets = [];
     const prefixes = new Map();
     const bindings = (name) => {
@@ -70,8 +70,10 @@ function wordXmlBindingTargets(document) {
         if (!prefixes.has(name.namespaceUri)) prefixes.set(name.namespaceUri, 'n' + (prefixes.size + 1));
         return prefixes.get(name.namespaceUri) + ':' + name.localName;
     };
-    const add = (xpath, value, kind) => {
-        if (targets.length < 1024 && xpath.length <= 4096) targets.push({ xpath, value: value.slice(0, 240), kind });
+    const add = (xpath, value, kind, node) => {
+        if (targets.length >= 1024 || xpath.length > 4096) return;
+        bindingPaths?.set(node, xpath);
+        targets.push({ xpath, value: value.slice(0, 240), kind });
     };
     let examined = 0;
     function walk(parent, path, depth) {
@@ -85,16 +87,30 @@ function wordXmlBindingTargets(document) {
             const xpath = path + '/' + name + '[' + nth + ']';
             for (const attr of element.attributes) {
                 if (attr.name.namespaceUri === 'http://www.w3.org/2000/xmlns/' || attr.name.localName === 'xmlns') continue;
-                add(xpath + '/@' + bindings(attr.name), attr.value, 'attribute');
+                add(xpath + '/@' + bindings(attr.name), attr.value, 'attribute', attr);
             }
             if (childOoxmlElements(element).length) walk(element, xpath, depth + 1);
-            else add(xpath, descendantText(element), 'element');
+            else add(xpath, descendantText(element), 'element', element);
         }
     }
     walk(document, '', 0);
     const prefixMappings = [...prefixes].map(([uri, prefix]) =>
         'xmlns:' + prefix + '=' + (uri.includes('"') ? "'" + uri + "'" : '"' + uri + '"')).join(' ');
     return { prefixMappings, targets };
+}
+
+class WordXmlPathError extends Error {}
+
+// Imported controls can carry paths outside the supported XPath subset.
+// Preserve the authored cache and expose the reason. Explicit edits still
+// use the strict resolver and must have a writable, unambiguous target.
+export function inspectWordCustomXmlBinding(stores, binding) {
+    try {
+        return { resolved: resolveWordCustomXmlBinding(stores, binding) };
+    } catch (error) {
+        if (!(error instanceof WordXmlPathError)) throw error;
+        return { diagnostic: error.message };
+    }
 }
 
 export function resolveWordCustomXmlBinding(stores, binding) {
@@ -123,7 +139,7 @@ export function selectWordCustomXmlNodes(document, xpath, prefixMappings) {
         const step = steps[index];
         if (step.test.startsWith('@')) {
             if (index !== steps.length - 1)
-                throw new Error('DOCX custom XML attribute binding must be the final XPath step');
+                throw new WordXmlPathError('DOCX custom XML attribute binding must be the final XPath step');
             const name = step.test.slice(1);
             return current.flatMap((parent) => parent.kind === 'element'
                 ? matchingAttributes(parent, name, namespaces).map((attribute) => ({
@@ -135,7 +151,7 @@ export function selectWordCustomXmlNodes(document, xpath, prefixMappings) {
         }
         if (step.test === 'text()') {
             if (index !== steps.length - 1)
-                throw new Error('DOCX custom XML text() binding must be the final XPath step');
+                throw new WordXmlPathError('DOCX custom XML text() binding must be the final XPath step');
             return current.flatMap((parent) => parent.kind === 'element'
                 ? [{ kind: 'element', element: parent }]
                 : []);
@@ -196,8 +212,8 @@ function parsePrefixMappings(value) {
     return output;
 }
 function parseLocationPath(expression) {
-    if (!expression.startsWith('/') && !expression.startsWith('.')) {
-        throw new Error(`Unsupported DOCX custom XML XPath (location path required): ${expression}`);
+    if (!expression.startsWith('/') && !expression.startsWith('./') && expression !== '.') {
+        throw new WordXmlPathError(`Unsupported DOCX custom XML XPath (location path required): ${expression}`);
     }
     let index = expression.startsWith('.') ? 1 : 0;
     const steps = [];
@@ -207,10 +223,10 @@ function parseLocationPath(expression) {
             descendant = expression[index + 1] === '/';
             index += descendant ? 2 : 1;
         }
-        if (index >= expression.length)
-            break;
         const start = index;
-        let depth = 0;
+        let test, predicateStart;
+        const predicates = [];
+        const invalid = () => new WordXmlPathError('Invalid DOCX custom XML XPath step: ' + expression.slice(start));
         let quote = '';
         while (index < expression.length) {
             const character = expression[index];
@@ -218,21 +234,27 @@ function parseLocationPath(expression) {
                 if (character === quote)
                     quote = '';
             }
-            else if (character === '"' || character === "'")
-                quote = character;
-            else if (character === '[')
-                depth += 1;
-            else if (character === ']')
-                depth -= 1;
-            else if (character === '/' && depth === 0)
-                break;
+            else if (character === '[') {
+                if (predicateStart !== undefined) throw invalid();
+                test ??= expression.slice(start,index).trim();
+                predicateStart=index+1;
+            }
+            else if (character === ']') {
+                if (predicateStart === undefined) throw invalid();
+                const predicate=expression.slice(predicateStart,index).trim();
+                if (!predicate) throw invalid();
+                predicates.push(predicate);
+                predicateStart=undefined;
+            }
+            else if (predicateStart !== undefined) {
+                if (character === '"' || character === "'") quote=character;
+            }
+            else if (character === '/') break;
+            else if (test !== undefined && character.trim()) throw invalid();
             index += 1;
         }
-        const raw = expression.slice(start, index).trim();
-        const test = raw.match(/^[^[]+/u)?.[0]?.trim();
-        if (!test)
-            throw new Error(`Invalid DOCX custom XML XPath step: ${raw}`);
-        const predicates = [...raw.matchAll(/\[([^\]]+)\]/gu)].map((match) => match[1]?.trim() ?? '');
+        test ??= expression.slice(start,index).trim();
+        if (!test || quote || predicateStart !== undefined) throw invalid();
         steps.push({ descendant, test, predicates });
     }
     return steps;
@@ -247,7 +269,7 @@ function matchesName(element, test, namespaces) {
     const localName = test.slice(separator + 1);
     const namespaceUri = namespaces.get(prefix);
     if (namespaceUri === undefined)
-        throw new Error(`DOCX custom XML XPath prefix is not mapped: ${prefix}`);
+        throw new WordXmlPathError(`DOCX custom XML XPath prefix is not mapped: ${prefix}`);
     return (localName === '*' || element.name.localName === localName) && element.name.namespaceUri === namespaceUri;
 }
 function matchingAttributes(element, test, namespaces) {
@@ -260,7 +282,7 @@ function matchingAttributes(element, test, namespaces) {
     const localName = test.slice(separator + 1);
     const namespaceUri = namespaces.get(prefix);
     if (namespaceUri === undefined)
-        throw new Error(`DOCX custom XML XPath prefix is not mapped: ${prefix}`);
+        throw new WordXmlPathError(`DOCX custom XML XPath prefix is not mapped: ${prefix}`);
     return element.attributes.filter(({ name }) => name.localName === localName && name.namespaceUri === namespaceUri);
 }
 function applyPredicates(elements, predicates, namespaces) {
@@ -291,7 +313,7 @@ function applyPredicates(elements, predicates, namespaces) {
                     .some((child) => descendantText(child) === expected));
             continue;
         }
-        throw new Error(`Unsupported DOCX custom XML XPath predicate: [${predicate}]`);
+        throw new WordXmlPathError(`Unsupported DOCX custom XML XPath predicate: [${predicate}]`);
     }
     return output;
 }

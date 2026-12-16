@@ -6,6 +6,7 @@ import type { OfficeView } from './office-workbench.js';
 type MergeSource = { kind: string; sourceName: string; partPath: string; columns: string[]; rows: string[][]; mappings: Fields; excluded: Set<number> };
 type MergeActions = {
   snapshot: () => Fields;
+  revision: () => number | undefined;
   reload: () => Promise<void>;
   export: (request: Fields) => Promise<Fields>;
   print: (snapshot: Fields) => Promise<void>;
@@ -35,6 +36,7 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
   const local = tools.label.bind(tools);
   let sourcePath = '';
   let active = false;
+  let previewRevision: number | undefined;
   let index = 0;
   let filterColumn = '';
   let filterValue = '';
@@ -65,13 +67,14 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
     const rows = selected(source);
     if (!active || source.kind !== 'table' || !rows.length) return undefined;
     index = Math.min(index, rows.length - 1);
-    return { rows, index };
+    return { rows, index, revision:previewRevision };
   }
   async function paint(next?: number) {
     const source = currentSource();
     const rows = selected(source);
     if (!rows.length) { active = false; index = 0 }
     else if (next !== undefined) { index = Math.max(0, Math.min(next, rows.length - 1)); active = true }
+    previewRevision = active ? actions.revision() : undefined;
     await actions.reload();
   }
   function showRecipients(anchor: HTMLElement, source: MergeSource, protectedFile: boolean) {
@@ -174,16 +177,28 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
   function tab(word: Fields, insertion: Fields | undefined) {
     const source = currentSource();
     const table = source.kind === 'table';
+    const revision = actions.revision();
     const protectedFile = object(object(word.settings).documentProtection).enforcement === true;
     const rows = selected(source);
     const sourceNotice = source.kind && source.kind !== 'table' ? element('span', 'word-merge-source-notice', source.sourceName) : undefined;
     const imported = tools.action(['选择收件人数据源', 'Select recipient source'], 'database', anchor => {
       const caption = ['选择 CSV／TSV 收件人文件', 'Select a CSV or TSV recipient file'] as const;
-      view.file(caption, anchor, ['csv', 'tsv'], data => {
+      view.file(caption, anchor, ['csv', 'tsv'], async data => {
+        const previous = currentSource().mappings;
         active = false;
-        return tools.dispatch({ kind: 'word.setMailMergeSource', sourceName: data.name, dataBase64: data.base64 });
+        await tools.dispatch({ kind: 'word.setMailMergeSource', sourceName: data.name, dataBase64: data.base64 });
+        const next = currentSource().mappings;
+        const reset = Object.keys(previous).filter(role => previous[role] !== next[role]);
+        if (reset.length) tools.app.alert(local([
+          '更换数据源后，请重新核对以下字段的映射。' + reset.map(role => roleLabels[role] ?? role).join('、'),
+          'Check these field mappings after changing the source. ' + reset.join(', '),
+        ]));
       });
     }, { disabled: protectedFile });
+    const disconnect = tools.action(['断开收件人数据源', 'Disconnect recipient source'], 'unlink', () => tools.app.act(async () => {
+      active = false;
+      await tools.dispatch({ kind: 'word.setMailMergeSource', clear: true });
+    }), { disabled: protectedFile || !source.kind });
     const recipients = tools.action(['收件人表', 'Recipient table'], 'table-2', anchor => showRecipients(anchor, source, protectedFile), { disabled: !table });
     const filter = tools.action(['筛选收件人', 'Filter recipients'], 'list-filter', anchor => {
       tools.app.form(anchor, [
@@ -232,21 +247,21 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
     const status = active && rows.length ? element('span', 'word-merge-record', String(index + 1) + ' / ' + rows.length) : undefined;
     if (status) status.dataset.wordMergePosition = '';
     const finish = (label: readonly [string, string], icon: string, destination: string) => tools.action(label, icon, () => tools.app.act(async () => {
-      const output = await actions.export({ destination, rows, index });
+      const output = await actions.export({ destination, rows, index, revision });
       if (destination === 'print') await actions.print(output); else download(output);
     }), { disabled: !rows.length || protectedFile });
     const emails = tools.action(['邮件发送预览', 'Preview merged email'], 'mail', anchor => {
       tools.app.form(anchor, [{ id: 'subject', label: local(['邮件主题', 'Subject']) }], async values => {
-        const result = await actions.export({ destination: 'email', rows, subject: values.subject });
+        const result = await actions.export({ destination: 'email', rows, revision, subject: values.subject });
         showEmails(anchor, records(result.messages));
       });
     }, { disabled: !rows.length || protectedFile || !source.mappings['E-mail Address'] });
     const envelope = tools.action(['生成信封', 'Create envelope'], 'mails', anchor => {
       tools.app.form(anchor, [{ id: 'sender', label: local(['寄件地址', 'Return address']), type: 'textarea' }], async values =>
-        download(await actions.export({ destination: 'envelope', rows, index, sender: values.sender })));
+        download(await actions.export({ destination: 'envelope', rows, index, revision, sender: values.sender })));
     }, { disabled: !rows.length || protectedFile || !source.mappings['Address 1'] });
     return tools.tab('mailings', ['邮件合并', 'Mailings'],
-      tools.group(['收件人', 'Recipients'], imported, recipients, filter, mappings, sourceNotice),
+      tools.group(['收件人', 'Recipients'], imported, recipients, filter, mappings, disconnect, sourceNotice),
       tools.group(['合并域', 'Merge fields'], mergeField,
         tools.command(['下一条记录域', 'Next Record field'], 'arrow-right-to-line', insert('NEXT')),
         tools.command(['地址块', 'Address block'], 'map-pin', table ? insert('ADDRESSBLOCK', '«AddressBlock»') : undefined),
@@ -257,7 +272,7 @@ export function createWordMailMerge(view: OfficeView, actions: MergeActions) {
         emails, envelope),tools.group(['关闭','Close'],close));
   }
 
-  return { tab, request, get previewing() { return active } };
+  return { tab, request, leavePreview() { active = false; index = 0; }, get previewing() { return active } };
 }
 
 export type WordMailMerge = ReturnType<typeof createWordMailMerge>;

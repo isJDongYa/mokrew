@@ -56,13 +56,22 @@ export function docxClipboardFragment(ast:Data,range:Data,resource:(name:string)
       if(at>=to||cursor<=from)continue;
       const text=r.text.slice(Math.max(0,from-at),to-at);
       if(!text)continue;
-      const format=Object.fromEntries(['bold','italic','fontFamily','fontSize','color','underlineStyle','strike','verticalAlign','characterSpacing']
+      const format=Object.fromEntries(['bold','italic','fontFamily','asciiFont','eastAsiaFont','complexScriptFont',
+        'fontSize','complexScriptFontSize','color','underlineStyle','strike','verticalAlign','characterSpacing']
         .filter(k=>r[k]!==undefined).map(k=>[k,r[k]]));
       const style=styles.get(r.styleId);
-      runs.push({text,format,href:r.href,...(style?.type==='character'?{named:{name:style.name,format:style.runFormat}}:{})});
+      const named=style?.type==='character'
+        ? {name:style.name,format:style.runFormat,
+          direct:Object.fromEntries(Object.keys(format).filter(key=>r.directFormat?.[key]!==undefined)
+            .map(key=>[key,r.directFormat[key]]))}
+        : undefined;
+      runs.push({text,format,href:r.href,...(named?{named}:{})});
     }
     indices.set(block.id,paragraphs.length);
-    paragraphs.push({runs,numberingId:block.numberingId,numberingLevel:block.numberingLevel,numberingDefinition:block.numberingDefinition});
+    const style=styles.get(block.styleId);
+    const paragraphStyle=style?.type==='paragraph'
+      ? { name:style.name,runFormat:style.runFormat,paragraphFormat:style.paragraphFormat } : undefined;
+    paragraphs.push({runs,paragraphStyle,numberingId:block.numberingId,numberingLevel:block.numberingLevel,numberingDefinition:block.numberingDefinition});
   }
   const marks=[];
   for(const b of bookmarks){
@@ -71,7 +80,9 @@ export function docxClipboardFragment(ast:Data,range:Data,resource:(name:string)
        finish===paragraphs.length-1&&b.endOffset>end.offset)continue;
     marks.push({name:b.name,begin,finish,start:b.startOffset-(begin===0?start.offset:0),end:b.endOffset-(finish===0?start.offset:0)});
   }
-  if(!(tables.length||images.length||marks.length))return;
+  // A text-only selection still needs its per-script fonts and run boundaries.
+  // HTML contains the projected glyph fonts, which can differ from the source AST.
+  if(!paragraphs.length)return;
   const result={paragraphs,tables,images,marks};
   if(JSON.stringify(result).length>16_000_000)return;
   return structuredClone(result);

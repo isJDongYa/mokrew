@@ -1,0 +1,86 @@
+// Test-side AST edit harness. No ZIP member is changed after the input is made.
+import assert from 'node:assert/strict';
+import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {unzipSync,strFromU8,zipSync,strToU8} from 'fflate';
+import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import {compileDocxArchive} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
+import {parseDocxDocumentAst} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/parser/document.js';
+import {editDocxSubtree} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/xmlPart.js';
+import {readOoxmlArchive} from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
+import {parseOoxmlXml} from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
+import {main,settings,readSource,sha} from './docx-edition-inputs.mjs';
+import {makePackage} from './docx-wml-roots.mjs';
+export {main,settings,open,sha};
+const [input,output]=process.argv.slice(2);
+export const out=resolve(output),build=readFileSync('dist/tree/tree-lock.sha256','utf8').trim();
+mkdirSync(out,{recursive:true});
+export const source=readSource(input);
+export const sample=file=>readFileSync(join(input,'__echoink_document_fixtures__','docx',file));
+export const w='http://schemas.openxmlformats.org/wordprocessingml/2006/main',w14='http://schemas.microsoft.com/office/word/2010/wordml',
+ w15='http://schemas.microsoft.com/office/word/2012/wordml',mc='http://schemas.openxmlformats.org/markup-compatibility/2006',
+ r='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const attrs=' xmlns:mc="'+mc+'" xmlns:w14="'+w14+'" xmlns:w15="'+w15+'" xmlns:z="urn:foreign" mc:Ignorable="w14 w15 z"';
+export const pack=entries=>Buffer.from(zipSync(entries,{level:1,mtime:new Date(2001,0,1)}));
+export const xml=(bytes,path=main)=>strFromU8(unzipSync(bytes)[path]);
+export function scene(fragment,parts=[],scope=''){
+ const base=makePackage(source,'transitional','document','<w:body>'+fragment+'</w:body>','correct',attrs+scope);
+ const content=unzipSync(base.bytes);
+ let types=strFromU8(content['[Content_Types].xml']);
+ const rels=parts.map(({role,body,target=role+'.xml',type,raw})=>{
+   const file='word/'+target;
+   content[file]=raw??strToU8('<w:'+role+' xmlns:w="'+w+'" xmlns:r="'+r+'"'+attrs+scope+'>'+body+'</w:'+role+'>');
+   types=types.replace('</Types>','<Override PartName="/'+file+'" ContentType="'+(type??'application/vnd.openxmlformats-officedocument.wordprocessingml.'+role+'+xml')+'"/></Types>');
+   return '<Relationship Id="'+role+'" Type="'+r+'/'+role+'" Target="'+target+'"/>';
+ });
+ content['[Content_Types].xml']=strToU8(types);
+ content['word/_rels/document.xml.rels']=strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rels.join('')+'</Relationships>');
+ return pack(content);
+}
+export const children=(n,k,ns)=>n?.children?.filter(c=>c.kind==='element'&&(!k||c.name.localName===k)&&(!ns||c.name.namespaceUri===ns))??[];
+export const nodes=(n,k,ns)=>children(n).flatMap(c=>[...(c.name.localName===k&&(!ns||c.name.namespaceUri===ns)?[c]:[]),...nodes(c,k,ns)]);
+export const at=(n,k,ns,i=0)=>{const a=nodes(n,k,ns)[i];assert.ok(a,k+'#'+i);return a};
+export const attr=(n,k='val',ns)=>n?.attributes?.find(a=>a.name.localName===k&&(!ns||a.name.namespaceUri===ns));
+export const tree=(ast,file=main)=>ast.xmlParts.find(p=>p.path===file)?.tree;
+export const parsed=(s)=>parseOoxmlXml(s);
+export const exact=n=>n.kind==='element'?[n.name.namespaceUri,n.name.localName,n.attributes.map(a=>[a.name.namespaceUri,a.name.localName,a.value]),n.children.map(exact)]:n.value;
+export const drop=(parent,child)=>{const i=parent.children.indexOf(child);assert.ok(i>=0);parent.children.splice(i,1)};
+export function edit(blob,file,apply,mode='incremental'){
+ const entries=readOoxmlArchive(blob),base=parseDocxDocumentAst(entries,'template.docx');
+ const part=base.xmlParts.find(p=>p.path===file);assert.ok(part,file);
+ const digest=sha(JSON.stringify(part.tree));
+ const next=editDocxSubtree(part,[],apply);
+ assert.equal(sha(JSON.stringify(part.tree)),digest);assert.notEqual(sha(JSON.stringify(next.tree)),digest);
+ const after=parseDocxDocumentAst(entries,'edited.docx',[next],base.sourceMissingTargets,[],base.sourceReferenceProblems);
+ return compileDocxArchive(after,entries,mode);
+}
+export const act=(s,command)=>{
+ const before=s.ast();assert.ok(s.apply(command).changed,command.kind);
+ const after=s.ast();assert.ok(s.undo());assert.strictEqual(s.ast(),before);
+ assert.ok(s.redo());assert.strictEqual(s.ast(),after);
+};
+export const append=s=>act(s,{kind:'word.insertParagraph',afterParagraphId:s.ast().word.blocks.findLast(b=>b.type==='paragraph').id,text:'Change'});
+export function roundtrip(name,bytes,prepare,verify){
+ const s=open(name+'.docx',bytes);
+ try {
+   const evidence=prepare(s);
+   const view=verify(s.ast(),bytes,false);
+   const outputs={};
+   for(const mode of ['incremental','full']){
+     const path=join(out,name+'-'+mode+'.docx');
+     writeFileSync(path,compileDocxArchive(s.ast(),readOoxmlArchive(bytes),mode));
+     const saved=readFileSync(path);assert.notEqual(sha(bytes),sha(saved));
+     const cold=open(name+'.docx',saved);
+     try{
+       assert.deepEqual(verify(cold.ast(),saved,true),view);
+       outputs[mode]=sha(saved);
+     }finally{cold.close()}
+   }
+   return {name,input:sha(bytes),evidence,view,outputs};
+ }finally{s.close()}
+}
+export function record(name,rows){
+ const file=join(out,name+'.json');
+ writeFileSync(file,JSON.stringify({build,source:sha(source),rows},null,2)+'\n');
+ console.log(name,rows.length,sha(readFileSync(file)));
+}

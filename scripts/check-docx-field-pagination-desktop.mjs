@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { archiveHeading, fieldPaginationFixtures, firstHeading } from './docx-field-pagination-cases.mjs';
+import { probe } from './check-docx-page-geometry-desktop.mjs';
 
 export { fieldPaginationFixtures };
 
@@ -10,6 +11,8 @@ export async function checkDocxFieldPagination(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, activeDocument, waitForForm,
     resize, project, savedChecklistSamples, toggleMax, ui, host, valueOf } = context;
   const [name] = fieldPaginationFixtures;
+  const paper=probe(context,name),versions=[];
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const body = '.document-body .office-page[data-document-page]';
   const button = label => '.document-ribbon button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
   const headingPage = heading => evaluate(`(() => {
@@ -25,6 +28,52 @@ export async function checkDocxFieldPagination(context) {
   await openOffice(name, '.office-page');
   const initial = await headingPage(firstHeading);
   assert.equal(initial, '8');
+  const titles=(await read()).blocks.filter(b=>b.outlineLevel===0).map(b=>b.text);
+  assert.equal(titles.length,20);
+  const tocPages=()=>evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(body)}),p=>({
+    label:p.dataset.pageLabel,
+    entries:Array.from(p.querySelectorAll('p[data-paragraph]'),b=>[b.dataset.paragraph,b.textContent])
+  }))`);
+  const before=await tocPages();
+  assert.equal(before.filter(p=>p.entries.some(([,t])=>t.includes('Previous commissioning contents'))).length,1);
+  const baseline=await status();
+  const undoRedo=async(label,beforeEdit,afterEdit)=>{
+    const cursor=(await status()).cursor;
+    for(const [direction,goal,match] of [['撤销',cursor-1,beforeEdit],['重做',cursor,afterEdit]]){
+      await hit(label+' '+direction,button(direction));
+      const state=await until(async()=>{
+        const s=await status();
+        return s.cursor===goal&&await match(await read())&&s;
+      },label+' '+direction+' native history');
+      versions.push({label,direction,cursor:state.cursor,revision:state.revision});
+    }
+  };
+  async function verifyPublished(label){
+    const pin=await status();
+    const inspected=await host.runtime.dispatch('document.preview',{id:pin.id});
+    assert.equal(inspected.document.revision,pin.revision);
+    const doc=inspected.content.word;
+    const pages=await paper.pages(label+'-published'),drawn=await tocPages();
+    const rows=titles.map(title=>{
+      const heading=doc.blocks.find(b=>b.text===title);
+      const row=expectedTableRow(doc,title);
+      assert.ok(row, title);
+      const target=pages.find(p=>p.items.some(i=>i.paragraphId===heading.id));
+      const entry=pages.find(p=>p.items.some(i=>i.paragraphId===row.id));
+      assert.ok(target&&entry,title+' has an AST and page location');
+      assert.equal(row.text,title+'\t'+target.label);
+      assert.ok(drawn[entry.physical-1].entries.some(([id,t])=>id===row.id&&t.startsWith(title)&&t.endsWith(target.label)),title);
+      assert.ok(drawn[target.physical-1].entries.some(([id,t])=>id===heading.id&&t.trim()===title),title);
+      return {title,entry:entry.physical,target:target.physical,printed:target.label};
+    });
+    assert.deepEqual([...new Set(rows.map(r=>r.entry))],[1,2]);
+    assert.equal(pages.length,before.length+1);
+    assert.equal(field(doc,'NUMPAGES').result,String(pages.length));
+    assert.equal(field(doc,'PAGEREF ArchiveTarget \\h').result,rows.find(r=>r.title===archiveHeading).printed);
+    assert.equal((await status()).revision,pin.revision);
+    versions.push({label,cursor:pin.cursor,revision:pin.revision,count:pages.length,rows});
+    return rows;
+  }
   await shot('docx-79-before-field-pagination');
   await hit('Edit the native Word document', 'button.document-mode[aria-label="编辑"]');
   await hit('Open References', '[role=tab][aria-label="引用"]');
@@ -65,6 +114,9 @@ export async function checkDocxFieldPagination(context) {
     assert.equal(await evaluate('document.querySelector(".tab[data-active=true] .tab-dirty").hidden'), false);
     const iterations = await evaluate('window.wordFieldLayoutPasses.filter(i => i.kind === "word.updateHeadingContents")');
     assert.ok(iterations.length >= 2 && iterations.length <= 4);
+    assert.equal((await status()).cursor,baseline.cursor+1);
+    await undoRedo('contents',w=>!expectedTableRow(w,firstHeading)&&w.blocks.some(b=>b.text.includes('Previous commissioning contents')),
+      w=>expectedTableRow(w,firstHeading)?.text===firstHeading+'\t'+after);
     await shot('docx-79-stabilized-contents');
 
     await hit('Refresh page-sensitive native body fields', button('更新所有正文域'));
@@ -74,7 +126,12 @@ export async function checkDocxFieldPagination(context) {
     const count = await evaluate(`document.querySelectorAll(${JSON.stringify(body)}).length`);
     assert.equal(field(word, 'NUMPAGES').result, String(count));
     assert.ok((await evaluate('window.wordFieldLayoutPasses')).some(pass => pass.kind === 'word.refreshFields'));
+    assert.equal((await status()).cursor,baseline.cursor+2);
+    await undoRedo('body',w=>field(w,'NUMPAGES').result==='0'&&field(w,'PAGEREF ArchiveTarget \\h').result==='0',
+      w=>field(w,'NUMPAGES').result===String(count)&&field(w,'PAGEREF ArchiveTarget \\h').result===delayed);
+    const published=await verifyPublished('current');
     await saveDocument();
+    assert.equal((await status()).dirty,false);
 
     const bytes = readFileSync(join(project, name));
     const archive = unzipSync(bytes);
@@ -97,9 +154,11 @@ export async function checkDocxFieldPagination(context) {
     assert.equal(field(word, 'PAGEREF ArchiveTarget \\h').result, delayed);
     assert.equal(field(word, 'NUMPAGES').result, String(count));
     await shot('docx-79-reopened-stabilized-field-pages');
+    assert.deepEqual(await verifyPublished('reopened'),published);
+    paper.report('fl19-settled',{before:before.map(p=>p.label),iterations,versions});
     await toggleMax(false);
   } finally {
     await evaluate('window.restoreWordFieldLayoutFetch?.()');
   }
-  passed('DOCX-R059', 'DOCX-V110');
+  passed('DOCX-R059', 'DOCX-V110','FL-19');
 }

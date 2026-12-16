@@ -91,6 +91,14 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
     ...(range ? { selection:range } : {}) });
 }
 
+// Selection reports can change the serial without changing any page number.
+// Only a changed page projection or an invalidation retires a contents plan.
+export function docxPaginationVersion(ast: DocxReadAst) {
+  const mark = latest.get(ast);
+  if (!mark) return undefined;
+  return JSON.stringify([mark.key, mark.revision, layouts.get(ast)?.fingerprint ?? mark.serial]);
+}
+
 export function matchingDocxLayout(ast:DocxReadAst,key:string) {
   const layout=layouts.get(ast);
   return layout?.key === key ? layout : undefined;
@@ -98,7 +106,8 @@ export function matchingDocxLayout(ast:DocxReadAst,key:string) {
 
 export function currentDocxLayout(ast: DocxReadAst, key?: string) {
   const layout = layouts.get(ast);
-  if (!layout || layout.key !== key) throw new Error('当前 Word 版本没有可用的纸面布局，请等待重新分页');
+  if (!layout || layout.key !== key) throw Object.assign(new Error('当前 Word 版本没有可用的纸面布局，请等待重新分页'),
+    {code:'docx-layout-unavailable',retryable:true});
   return layout;
 }
 
@@ -124,7 +133,7 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
   const selected = scope === 'selection';
   if (selected && !selection) throw new Error('当前纸面没有可读取的选区');
   if (!selected && (!Number.isSafeInteger(page) || page < 1 || page > layout.pages.length))
-    throw new RangeError('Word 物理页码超出范围');
+    throw Object.assign(new RangeError('Word 物理页码超出范围'),{code:'docx-page-out-of-range'});
   const pages = selected ? layout.pages : [layout.pages[page - 1]!];
   const items = [];
   let active = !selected, finished = false, count = 0, nextOffset: number | undefined;
@@ -171,8 +180,8 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
   }
   if (selected && nextOffset === undefined && !finished) throw new Error('Word 选区锚点已失效');
   return { offset, items, nextOffset, pageCount: layout.pages.length, environment: layout.environment,
-    layoutId: layout.fingerprint, offsetUnit: 'utf-16', interval: 'half-open',
-    ...(selected ? { backward: !!selection?.backward } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
+    layoutId: layout.fingerprint, layoutSerial:layout.serial, offsetUnit: 'utf-16', interval: 'half-open',
+    ...(selected ? { backward: !!selection?.backward, start:selection?.start, end:selection?.end } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
       sectionPage:pages[0]!.sectionPage, sectionPages:pages[0]!.sectionPages, blank:pages[0]!.blank===true,
       ...pageStories(ast,pages[0]!),
       ...(pages[0]!.metrics ? {metrics:pageMetrics(pages[0]!.metrics)} : {}),

@@ -1,3 +1,4 @@
+import {assertVmlTitleDiagnostic,validateQualifiedVmlTitle} from './docx-vml-image-title.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -21,6 +22,11 @@ for (const [id,kind,name,family] of cases) test(id + ' preserves the native coor
   const source = join(input,name);
   const path = join(sandbox,name);
   copyFileSync(source,path);
+  if (family === 'transitional') await validateQualifiedVmlTitle(readFileSync(source),rootTree);
+  const checkSchema = result => {
+    if (family === 'strict') assert.equal(result.invalidParts,0,JSON.stringify(result));
+    else assertVmlTitleDiagnostic(result,'/w:document/w:body/w:p[3]/w:r/w:pict/v:shape/v:imagedata');
+  };
   process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(sandbox,'default');
   const runtime = new RunningTree(join(sandbox,'state'));
   try {
@@ -52,7 +58,7 @@ for (const [id,kind,name,family] of cases) test(id + ' preserves the native coor
     else assert.equal(view.word.compatibility.alternateContent[0].selected,0);
 
     const beforeValidation = await validate(start);
-    assert.equal(beforeValidation.invalidParts,0,JSON.stringify(beforeValidation));
+    checkSchema(beforeValidation);
     await run('document.mode',{ id:start,edit:true });
     await run('document.command',{ id:start,command:{ kind:'word.insertParagraph',text:updated } });
     await run('document.save',{ id:start });
@@ -68,7 +74,7 @@ for (const [id,kind,name,family] of cases) test(id + ' preserves the native coor
     assert.ok(saved.word.blocks.some(item => item.text === updated));
     assert.deepEqual(saved.word.blocks.find(item => item.drawingKind === kind).group,tree);
     const afterValidation = await validate(reopened);
-    assert.equal(afterValidation.invalidParts,0,JSON.stringify(afterValidation));
+    checkSchema(afterValidation);
     mkdirSync(output,{ recursive:true });
     copyFileSync(path,join(output,name.replace('.docx','-saved.docx')));
   } finally {

@@ -39,6 +39,9 @@ export async function topEffects(context){
     await click(action(label));
     if(option)await click(item(option));
     await until(async()=>to(await word()),label+' changes only selected text');
+    assert.equal(first(await word()).fontFamily,first(base).fontFamily);
+    assert.equal(first(await word()).fontSize,first(base).fontSize);
+    assert.equal(await context.evaluate('!!document.querySelector("[data-word-strike-sample]")'),false);
     await roundtrip(from,to);
   };
   const superOnly=w=>first(w).verticalAlign==='superscript'&&!first(w).strike&&!first(w).doubleStrike;
@@ -46,8 +49,15 @@ export async function topEffects(context){
   const double=w=>first(w).doubleStrike&&!first(w).strike&&first(w).verticalAlign==='superscript';
   await click(tab('home'));
   await apply('上标',null,w=>!first(w).verticalAlign,superOnly);
+  await target();await click(action('删除线选项'));
+  assert.equal(await read(item('无删除线'),'ariaChecked'),'true');
+  assert.equal(await read('[data-word-strike-sample=none]','style.textDecorationLine'),'');
+  await shot('t042-none');
+  await exit('[data-word-strike-sample]');
   await apply('删除线',null,superOnly,single);
   await apply('删除线',null,single,superOnly);
+  await apply('删除线选项','单删除线',superOnly,single);
+  await apply('删除线选项','无删除线',single,superOnly);
   await apply('删除线选项','双删除线',superOnly,double);
   await apply('删除线',null,double,superOnly);
   await apply('删除线',null,superOnly,double);
@@ -261,11 +271,34 @@ export async function topShade(context){
   const apply=async(label,before,after)=>{
     await target();await click(action(label));await until(async()=>after(await word()),label);await roundtrip(before,after);
   };
-  await click(tab('home'));await target();await click(action('拼音指南选项'));
+  const samples=[];
+  await click(tab('home'));
+  const hint='.workbench-hint[role=tooltip]';
+  for(const length of [0,3,1]){
+    if(length)await select(line,line,0,length,true);else await clickGlyph(line,1);
+    const point=await context.mousePoint(action('字符底纹'));
+    await context.call('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+    await until(async()=>!!(await read(hint,'textContent'))?.includes('字符底纹'),'character shading tooltip');
+    const disabled=await read(action('字符底纹'),'disabled');
+    assert.equal(disabled,false);
+    samples.push({length,disabled,label:await read(hint,'textContent'),selected:await evaluate('getSelection().toString()')});
+    await shot('t051-hint-'+length);
+    await context.call('Input.dispatchMouseEvent',{type:'mouseMoved',x:650,y:470});
+    await until(async()=>!await read(hint,'offsetWidth'),'tooltip gone');
+  }
+  assert.deepEqual(samples.map(x=>x.selected),['','记录竖','记']);
+  await target();await click(action('拼音指南选项'));
   await click(item('带圈字符'));
   assert.equal(await read(settings+' [name=action]','value'),'enclose');await shot('t035-enclosure');await exit(settings);
   await target();await click(action('中文版式选项'));await click(item('合并字符'));
   assert.equal(await read(settings+' [name=action]','value'),'combine');await shot('t070-combine');await exit(settings);
+  await select(line,line,0,3,true);
+  const firstThree=w=>shade(w)&&run(w).text==='记录竖'&&!w.blocks[1].runs[1].shading;
+  await click(action('字符底纹'));await until(async()=>firstThree(await word()),'three shaded characters');
+  await roundtrip(clean,firstThree);
+  await select(line,line,0,3,true);await click(action('字符底纹'));
+  await until(async()=>clean(await word()),'clear three shaded characters');
+  await roundtrip(firstThree,clean);
   await apply('字符底纹',clean,shade);
   const border=w=>shade(w)&&run(w).border?.style==='single'&&run(w).border.width===.5;
   const plain=w=>shade(w)&&!run(w).border;
@@ -281,15 +314,34 @@ export async function topShade(context){
     await shot('t070-scale-'+value);
     await click(item(value));
   };
+  const measure=()=>evaluate(`(()=>{
+    const p=document.querySelector(${JSON.stringify(line)});
+    const walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT),r=document.createRange(),rects=[];
+    while(walker.nextNode()){
+      const n=walker.currentNode;if(!n.parentElement.closest('.word-run'))continue;
+      for(let i=0;i<n.length;i++){
+        r.setStart(n,i);r.setEnd(n,i+1);
+        const box=r.getBoundingClientRect();rects.push({width:box.width,top:box.top});
+      }
+    }
+    return {width:rects[0]?.width,lines:new Set(rects.map(b=>Math.round(b.top))).size};
+  })()`);
+  const geometry=[await measure()];
   for(const [from,to] of [[100,80],[80,100]]){
     await choose(to+'%');
     await until(async()=>scale(to)(await word()),'scale '+to);
     await roundtrip(scale(from),scale(to));
+    geometry.push(await measure());
   }
   await choose('其他…');
   assert.equal(await read(settings+' [role=tab][aria-label="字符间距"]','ariaSelected'),'true');
   await fill('scaling',87);await submit();
   await roundtrip(scale(100),scale(87));
+  geometry.push(await measure());
+  for(const [i,ratio] of [1,.8,1,.87].entries()){
+    assert.ok(Math.abs(geometry[i].width/geometry[0].width-ratio)<.025,JSON.stringify(geometry));
+    assert.equal(geometry[i].lines,geometry[0].lines);
+  }
   await saveDocument();await reopenSavedOffice(name,line);
   const final=await word();
   assert.ok(scale(87)(final));assert.ok(border(final));
@@ -298,7 +350,7 @@ export async function topShade(context){
   assert.equal(final.blocks[1].text,original.blocks[1].text);
   assert.equal(final.blocks[1].runs[1].shading,undefined);
   await shot('t051-t070-reopen');
-  record('character-shading-scale',name,{before:run(original),after:run(final)});
+  record('character-shading-scale',name,{before:run(original),after:run(final),samples,geometry});
   passed('DOCX-T-035-051-070 character shading independent of highlight and scale');
 }
 
@@ -365,6 +417,42 @@ export async function topGlyph(context){
   await exit('[role=menu]');
   assert.equal(await context.evaluate('!!document.querySelector(".word-font-hover-preview")'),false);
   assert.equal(await context.evaluate('getSelection().toString()'),'START');
+  const fill=w=>first(w).glyphFill?.toUpperCase()==='#2455BA';
+  const stroke=w=>fill(w)&&first(w).glyphOutline?.color?.toUpperCase()==='#BF2301'&&first(w).glyphOutline.width===1.25;
+  const changePaint=async(label,fields,from,to)=>{
+    await menu(label);
+    for(const [key,value] of Object.entries(fields))await context.valueOf('.form-popover [aria-label="'+key+'"]',value);
+    await click('.form-popover form button[type=submit]');
+    await until(async()=>to(await word()),label+' applied on START');
+    await roundtrip(from,to);
+  };
+  await changePaint('文本填充…',{'填充颜色':'#2455ba'},clean,fill);
+  await changePaint('文本轮廓…',{'描边颜色':'#bf2301','描边宽度（pt）':'1.25'},fill,stroke);
+  const paint=await context.evaluate(`(()=>{
+    const el=document.querySelector('${p} .word-run'),style=getComputedStyle(el);
+    return {text:el.textContent,fill:style.webkitTextFillColor,stroke:style.webkitTextStrokeColor,width:style.webkitTextStrokeWidth}
+  })()`);
+  assert.equal(paint.text,'START');assert.equal(paint.fill,'rgb(36, 85, 186)');
+  assert.equal(paint.stroke,'rgb(191, 35, 1)');assert.ok(parseFloat(paint.width)>1);
+  await shot('t046-painted');
+  const effectDialog=settings+'[aria-label="设置文本效果格式"]';
+  const verifyInk=async()=>{
+    for(const [key,value] of Object.entries({fillMode:'solid',fillColor:'#2455ba',outlineMode:'solid',outlineColor:'#bf2301',outlineWidth:'1.25'}))
+      assert.equal(await read(effectDialog+' [name="'+key+'"]','value'),value);
+    await exit(effectDialog);
+  };
+  await menu('设置文本效果格式…');await verifyInk();
+  await select(p,p,0,5,true);await click(action('字体设置'));
+  await click(settings+' '+button('文本效果…'));await verifyInk();await exit(settings);
+  await menu('清除填充与轮廓');await until(async()=>clean(await word()),'remove customized text effects');
+  await roundtrip(stroke,clean);
+  for(const [label,key] of [['阴影','glyphShadow'],['倒影','glyphReflection'],['发光','glyphGlow'],['三维格式','glyphDepth']]){
+    for(const next of [true,false]){
+      const state=w=>!!first(w)[key]===next;
+      await menu(label);await until(async()=>state(await word()),label+' '+next);
+      await roundtrip(w=>!state(w),state);
+    }
+  }
   for(const [before,after] of [[clean,outline],[outline,clean]]){
     assert.equal(await select(p,p,0,5,true),'START');
     await click(action('空心字效果'));
@@ -384,7 +472,7 @@ export async function topGlyph(context){
   assert.equal(first(final).color,first(base).color);
   assert.equal(final.blocks[4].runs[1].glyphOutline,undefined);
   await shot('t045-reopen');
-  record('glyph-presets',name,{base:first(base),after:first(final)});
+  record('glyph-presets',name,{base:first(base),paint,after:first(final)});
   passed('DOCX-T-045-046 outline, clear, base color and reopen');
 }
 
@@ -855,12 +943,12 @@ export async function topFitWidth(context){
   await until(async()=>changed(await word()),'independent fitText width');
   await roundtrip(w=>!first(w).fitWidth,changed);
   await target();await topCommand(context,'删除线选项');await click(item('着重号'));
-  await until(async()=>first(await word()).emphasis==='dot','emphasis from strike menu');
-  await roundtrip(w=>!first(w).emphasis,w=>first(w).emphasis==='dot');
+  await until(async()=>first(await word()).emphasis==='underDot','emphasis below the text from strike menu');
+  await roundtrip(w=>!first(w).emphasis,w=>first(w).emphasis==='underDot');
   await saveDocument();await reopenSavedOffice(name,p);
   const final=await word();
   assert.ok(changed(final));assert.equal(first(final).scaling,first(initial).scaling);
-  assert.equal(first(final).emphasis,'dot');
+  assert.equal(first(final).emphasis,'underDot');
   const edit='button.document-mode[aria-label="编辑"]';
   if(await read(edit,'isConnected'))await click(edit);
   await target();await click(tab('home'));await topCommand(context,'拼音指南');
@@ -991,11 +1079,19 @@ export async function topCapture(context){
 }
 export async function topWindows(context){
   const {evaluate,until,shot,passed,call}=context;
-  const {name,p,word,status,click,read,record,select,typing,idle,press}=await setupWordRibbon(context);
+  const {name,p,word,status,click,read,record,select,typing,idle,press,cursor:caret}=await setupWordRibbon(context);
+  const viewport=async()=>({
+    caret:await caret(),size:await evaluate('[innerWidth,innerHeight]'),
+    scroll:await read('.document-body','scrollTop'),
+    zoom:await read('.word-zoom-controls input[data-zoom]','value'),
+  });
   const old=(await word()).blocks[4].text;
   await select(p,p,0,0);await typing('窗口共享');
   await until(async()=>(await word()).blocks[4].text==='窗口共享'+old,'dirty before window');
   const cursor=(await status()).cursor;
+  await idle();
+  const before=await viewport();
+  assert.equal(before.caret?.offset,4);
   await click(tab('view'));
   assert.ok(await read(action('重设位置'),'disabled'));
   await topCommand(context,'全屏显示');
@@ -1008,13 +1104,37 @@ export async function topWindows(context){
   await topCommand(context,'重排窗口');
   await until(()=>evaluate('!!document.querySelector("[data-word-full-overlays] [role=menu]")'),'visible menu inside fullscreen');
   await shot('t268-reveal');
+  const fullState=()=>evaluate(`(()=>{
+    const root=document.fullscreenElement;
+    return {active:document.activeElement?.className,mode:root?.dataset.wordFullScreen,full:!!root,
+      dialogs:root?.querySelectorAll('dialog[open]').length,
+      menus:root?.querySelectorAll('[data-word-full-overlays] [role=menu]').length,
+      overlays:[...root?.querySelectorAll('[data-word-full-overlays] > *')??[]].map(e=>[e.className,e.getAttribute('role')])};
+  })()`);
+  const fullSteps=[await fullState()];
   await press('Escape','Escape',27);
-  assert.ok(await evaluate('!!document.fullscreenElement'));
+  await until(async()=> (await fullState()).menus===0,'escape closes the arrange menu before leaving fullscreen');
+  fullSteps.push(await fullState());
+  assert.equal(fullSteps.at(-1).mode,'ribbon');
   await press('F10','F10',121);
+  await until(async()=> (await fullState()).mode==='paper','F10 hides the fullscreen ribbon');
+  fullSteps.push(await fullState());
   await press('Escape','Escape',27);
-  await until(()=>evaluate('!document.fullscreenElement'),'escape restores editing');
+  try {
+    await until(()=>evaluate('!document.fullscreenElement'),'escape restores editing');
+  } finally {
+    fullSteps.push(await fullState());
+    record('t268-fullscreen',null,fullSteps);
+  }
   await idle();
   assert.equal(await evaluate('!!document.fullscreenElement'),false);
+  await until(()=>evaluate('!document.querySelector("[data-word-full-screen]")'),'fullscreen overlay removed');
+  await idle();
+  const restored=await viewport();
+  assert.deepEqual(restored,before);
+  assert.equal((await status()).cursor,cursor);
+  await shot('t268-restored');
+  record('t268-position',null,{before,restored});
   await evaluate('(()=>{const open=window.open.bind(window);window.open=(...args)=>{const child=open(...args);if(args[1]?.startsWith("mokrew-word-"))window.testDocxWindow=child;return child}})()');
   await click(tab('view'));await topCommand(context,'新建窗口');
   const windows=async()=>(await call('Target.getTargets')).targetInfos.filter(t=>t.type==='page'&&t.url==='about:blank');
@@ -1033,7 +1153,16 @@ export async function topWindows(context){
   await topCommand(context,'关闭文档窗口');await until(async()=>!(await windows()).length,'native child closed');
   await until(async()=>await read(action('重设位置'),'disabled')===true,'reset inactive');
   assert.equal((await status()).cursor,cursor);assert.equal((await word()).blocks[4].text,'窗口共享'+old);
-  record('child-window',name,{titles,cursor,sharedUndoRedo:true});passed('DOCX-T-268-285-286-290');
+  const saved=(await word()).blocks[4];
+  await context.saveDocument();
+  await context.reopenSavedOffice(name,p);
+  const reopened=(await word()).blocks[4];
+  assert.equal(reopened.text,'窗口共享'+old);
+  assert.equal(reopened.styleId,saved.styleId);
+  assert.equal(await read(p,'textContent'),reopened.text);
+  await shot('t286-reopen');
+  record('child-window',name,{titles,cursor,sharedUndoRedo:true,reopened});
+  passed('DOCX-T-268-285-286-290');
 }
 
 export async function topLocalDiagrams(context){
@@ -1232,4 +1361,176 @@ export async function topTwoWindows(context){
   await click('.tab button.title[aria-label="'+south+'"]');await until(async()=>await activeDocument()===second,'return to south');
   assert.equal((await status()).cursor,current);
   record('two-windows',south,{north,before,stacked,after,offset,offsetAfter,current});passed('DOCX-T-001-285-290 two local documents');
+}
+
+export async function topFontEffectsD027(context) {
+  const {readFileSync}=await import('node:fs');
+  const {createHash}=await import('node:crypto');
+  const {strFromU8,unzipSync}=await import('fflate');
+  const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const {shot,passed,evaluate,until,saveDocument,reopenSavedOffice,project}=context;
+  const {name,line,word,select,clickGlyph,status,observe,record,submit,roundtrip,idle}=await setupWordRibbon(context,effectFixtures[0]);
+  const click=async selector=>{await observe(selector);await context.mouseClick(selector)};
+  const file=join(project,name),original=readFileSync(file);
+  const paragraph=line('E0000002');
+  const source=await word(),initial=await status();
+  const text=source.blocks[2].text;
+  const tests=[
+    ['allCaps','Record','smallCaps'],['smallCaps','transferred','allCaps'],
+    ['strike','gauge','doubleStrike'],['doubleStrike','before','strike'],
+    ['superscript','next','subscript'],['subscript','reading','superscript'],['hidden','Review'],
+  ];
+  const keys=tests.map(([key])=>key);
+  const flags=r=>({allCaps:r.capitalization==='uppercase',smallCaps:r.capitalization==='small-caps',
+    strike:!!r.strike,doubleStrike:!!r.doubleStrike,superscript:r.verticalAlign==='superscript',
+    subscript:r.verticalAlign==='subscript',hidden:!!r.hidden});
+  const attrs=w=>w.blocks[2].runs.flatMap(r=>Array.from(r.text,c=>[c,...keys.filter(k=>flags(r)[k])]));
+  const initialEffects=attrs(source);
+  assert.ok(initialEffects.every(a=>a.length===1));
+  const data={id:'UI-T056',name,text,choices:[],history:[],print:[]};
+  const log=()=>record('top-font-effects-d027',null,data);
+  const measure=(node)=>{
+    const c=getComputedStyle(node),r=node.getBoundingClientRect();
+    return {text:node.textContent,ink:node.innerText,transform:c.textTransform,caps:c.fontVariantCaps,
+      strike:c.textDecorationLine,style:c.textDecorationStyle,align:c.verticalAlign,size:c.fontSize,
+      dy:new DOMMatrix(c.transform==='none'?undefined:c.transform).m42,opacity:c.opacity,hidden:node.hidden,
+      border:c.borderBottomStyle,display:c.display,width:r.width,height:r.height,top:r.top};
+  };
+
+  const checkText=(run,key)=>{
+    assert.equal(run.transform,key==='allCaps'?'uppercase':'none');
+    assert.equal(run.caps,key==='smallCaps'?'small-caps':'normal');
+    assert.equal(run.strike,['strike','doubleStrike'].includes(key)?'line-through':'none');
+    assert.equal(run.style,key==='doubleStrike'?'double':'solid');
+    if(key==='allCaps')assert.equal(run.ink,run.text.toUpperCase());
+  };
+  const checkSample=(sample,enabled)=>{
+    assert.equal(sample.length,1);
+    const [key]=enabled,run=sample[0];
+    checkText(run,key);
+    assert.equal(run.opacity,key==='hidden'?'0.45':'1');
+    assert.equal(Math.sign(run.dy),key==='superscript'?-1:key==='subscript'?1:0);
+    assert.ok(run.height>0 && run.width>0);
+  };
+  const checkPaper=(page,hiddenVisible,editing=false)=>{
+    assert.equal(page.text,text);
+    for(const [key,token] of tests) {
+      const run=page.runs[key];
+      assert.equal(run.text,token);
+      checkText(run,key);
+      assert.equal(run.align,key==='superscript'?'super':key==='subscript'?'sub':'baseline');
+      assert.equal(run.height>0 && run.width>0,key!=='hidden'||hiddenVisible);
+    }
+    const {hidden,allCaps,superscript,subscript}=page.runs;
+    assert.equal(hidden.hidden,!hiddenVisible);
+    assert.equal(hidden.border,editing?'dotted':'none');
+    assert.equal(page.ink.includes('Review'),hiddenVisible);
+    assert.ok(parseFloat(superscript.size)<parseFloat(allCaps.size));
+    assert.equal(superscript.size,subscript.size);
+    assert.ok(superscript.top<subscript.top);
+  };
+  const choice=async (key,expected)=>{
+    const label=settings+' label:has(input[name="'+key+'"])';
+    await evaluate('document.querySelector('+JSON.stringify(label)+').scrollIntoView({block:"nearest"})');
+    await context.mouseClick(label);
+    const state=await evaluate('(()=>{const d=document.querySelector('+JSON.stringify(settings)+');'+
+      'const enabled='+JSON.stringify(keys)+'.filter(k=>d.querySelector("[name="+k+"]").checked);'+
+      'const sample=[...d.querySelectorAll(".word-font-sample > span")].map('+measure.toString()+');return {enabled,sample}})()');
+    data.choices.push({key,...state});log();
+    assert.deepEqual(state.enabled,expected);
+    checkSample(state.sample,expected);
+  };
+  const expected=structuredClone(initialEffects);
+  const same=(w,rows)=>w.blocks[2].text===text && JSON.stringify(attrs(w))===JSON.stringify(rows);
+  await click(tab('home'));
+  for(const [key,token,other] of tests) {
+    const start=text.indexOf(token);
+    assert.ok(start>=0 && start===text.lastIndexOf(token));
+    const end=start+token.length;
+    await clickGlyph(paragraph,start);
+    assert.equal(await select(paragraph,paragraph,start,end,true),token);
+    await click(action('字体设置'));
+    await observe(settings+' .word-font-sample > span');
+    const before=structuredClone(expected);
+    if(other)await choice(other,[other]);
+    await choice(key,[key]);
+    await choice(key,[]);
+    await choice(key,[key]);
+    await shot('top-056-d027-'+key);
+    assert.ok(same(await word(),before));
+    await submit();
+    for(let i=start;i<end;i++)expected[i].push(key);
+    assert.ok(same(await word(),expected),key);
+    await roundtrip(w=>same(w,before),w=>same(w,expected));
+    data.history.push({key,token,start,end,cursor:(await status()).cursor-initial.cursor});
+    log();
+  }
+  function paperState(selector,tests,probe) {
+    const p=document.querySelector(selector);
+    if(!p)return;
+    const runs=Array.from(p.querySelectorAll('span'));
+    const result=Object.fromEntries(tests.map(([key,token])=>{
+      const node=runs.find(r=>r.textContent===token);
+      return [key,node && probe(node)];
+    }));
+    return {text:p.textContent,ink:p.innerText,runs:result};
+  }
+  const measurePaper=selector=>evaluate('('+paperState.toString()+')('+JSON.stringify(selector)+','+JSON.stringify(tests)+','+measure.toString()+')');
+  checkPaper(await measurePaper(paragraph),false);
+  await click(action('显示格式标记'));
+  data.edited=await measurePaper(paragraph);log();
+  checkPaper(data.edited,true,true);
+  await shot('top-056-d027-paper');
+  const preview='.word-print-preview[open]';
+  const printed=preview+' .word-print-sheets .word-print-paper p[data-paragraph="'+source.blocks[2].id+'"]';
+  const toggle=preview+' input[data-word-print-option=hidden]';
+  await click(action('打印预览'));
+  await observe(printed);
+  await observe(toggle);
+  for(const include of [false,true,false]) {
+    if(data.print.length)await click(toggle);
+    const enabled=await evaluate('document.querySelector('+JSON.stringify(toggle)+').checked');
+    assert.equal(enabled,include);
+    const sample=await until(async()=>{
+      const result=await measurePaper(printed);
+      return result && (result.runs.hidden?.width>0)===include && result;
+    },'print preview hidden text '+include);
+    data.print.push({include,...sample});log();
+    checkPaper(sample,include);
+    await shot('top-056-d027-print-'+data.print.length);
+  }
+  await click(preview+' '+button('关闭'));
+  await until(()=>evaluate('!document.querySelector(".word-print-preview[open]")'),'print preview closed');
+  await idle();
+  assert.equal((await status()).cursor,initial.cursor+tests.length);
+  assert.deepEqual(readFileSync(file),original);
+  await saveDocument();
+  await reopenSavedOffice(name,paragraph);
+  const final=await word();
+  assert.ok(same(final,expected));
+  data.reopened=await measurePaper(paragraph);
+  checkPaper(data.reopened,false);
+  const output=readFileSync(file);
+  assert.notDeepEqual(output,original);
+  const selected=unzipSync(output),before=unzipSync(original);
+  assert.deepEqual(Object.keys(selected).sort(),Object.keys(before).sort());
+  const changed=Object.keys(before).filter(k=>!Buffer.from(before[k]).equals(selected[k]));
+  assert.deepEqual(changed,['word/document.xml']);
+  const xml=strFromU8(selected['word/document.xml']);
+  const body=xml.match(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/gu)?.[2];
+  assert.ok(body);
+  const content=Array.from(body.matchAll(/<w:t\b[^>]*>([^<]*)<\/w:t>/gu),m=>m[1]).join('');
+  assert.equal(content,text);
+  data.saved={source:digest(original),result:digest(output),changed,body};
+  const elements=body.match(/<w:r\b[^>]*>[\s\S]*?<\/w:r>/gu);
+  const properties=['caps','smallCaps','strike','dstrike','vertAlign','vertAlign','vanish'];
+  for(const [i,[key,token]] of tests.entries()) {
+    const run=elements.find(r=>r.includes('>'+token+'</w:t>'));
+    const value=properties[i]==='vertAlign'?' w:val="'+key+'"':'';
+    assert.ok(run?.includes('<w:'+properties[i]+value+'/>'),key);
+  }
+  data.runs=final.blocks[2].runs.map(r=>({text:r.text,...flags(r)}));
+  await shot('top-056-d027-reopen');
+  record('top-font-effects-d027',name,data);
+  passed('UI-T056');
 }

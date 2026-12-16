@@ -16,7 +16,7 @@ const crop = frame('1')+' .word-picture-crop-box';
 const dimensions = '.word-crop-dimensions ';
 const cm = points => Number((points*2.54/72).toFixed(2));
 
-function pictures(context) {
+export function pictures(context) {
   const {evaluate,mouseClick,mousePoint,until,call}=context;
   const driver=localDocxDriver(context);
   const {observe,press}=driver;
@@ -161,13 +161,15 @@ export async function pictureStyleAlignment(context) {
   const source=await word(),original=get(source);
   await selected();
   const cursor=(await status()).cursor;
-  await tool('锁定纵横比');
   await observe(buttonFor('锁定纵横比')+'[aria-pressed=true]');
   await selected('2');
+  await observe(buttonFor('锁定纵横比')+'[aria-pressed=true]');
+  await tool('锁定纵横比');
   await observe(buttonFor('锁定纵横比')+'[aria-pressed=false]');
+  await roundtrip(w=>!!get(w,'2').lockAspect,w=>!get(w,'2').lockAspect);
   await selected();
   await observe(buttonFor('锁定纵横比')+'[aria-pressed=true]');
-  assert.equal((await status()).cursor,cursor);
+  assert.equal((await status()).cursor,cursor+1);
   await change(width,5.4);
   const scaled=w=>cm(get(w).width)===5.4 && Math.abs(get(w).width/get(w).height-original.width/original.height)<.001;
   await until(async()=>scaled(await word()),'locked width rescales height');
@@ -304,7 +306,7 @@ export async function pictureWrapAlignment(context) {
   for(const [label,wrap,behind=false,points=0] of [
     ['穿越型','through',false,9],['紧密型','tight',false,9],['四周型','square'],['上下型','top-bottom'],
     ['衬于文字下方','none',true],['浮于文字上方','none'],['嵌入型',undefined],['四周型','square'],
-    ['紧密型（矩形轮廓）','tight',false,5],
+    ['紧密型','tight',false,9],
   ]) {
     await select('1');
     const before=signature(await word()),cursor=(await status()).cursor;

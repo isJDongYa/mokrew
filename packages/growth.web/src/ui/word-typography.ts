@@ -26,6 +26,10 @@ const symbolOperators = new Map([[0x22, '∀'], [0x24, '∃'], [0x27, '∋'], [0
 // Both w:sym and w:lvlText can contain legacy Symbol private-use code
 // points. Convert only for display, keeping the original OOXML value intact.
 export function wordSymbolGlyph(family: unknown, codePoint: unknown): string | undefined {
+  if(typeof family==='string' && family.toLowerCase()==='wingdings 2' && typeof codePoint==='number'){
+    const slot=codePoint>=0xf000&&codePoint<=0xf0ff?codePoint-0xf000:codePoint;
+    return slot===0xa3?'☐':slot===0x52?'☑':slot===0x51?'☒':undefined;
+  }
   if (typeof family !== 'string' || family.toLowerCase() !== 'symbol'
     || typeof codePoint !== 'number' || codePoint < 0xf020 || codePoint > 0xf0ff) return;
   const slot = codePoint - 0xf000;
@@ -147,7 +151,37 @@ function wordFontRole(value: string, run: FontFields, previous: WordFontRole): W
   return 'highAnsi';
 }
 
+function wordRoleFamily(run: FontFields, role: WordFontRole) {
+  const eastAsiaFont = typeof run.eastAsiaFont === 'string' && run.eastAsiaFont.toLowerCase() === 'times new roman'
+    && run.asciiFont && run.asciiFont === run.highAnsiFont ? run.asciiFont : run.eastAsiaFont;
+  return role === 'complex' ? run.complexScriptFont : role === 'eastAsia' ? eastAsiaFont
+    : role === 'ascii' ? run.asciiFont : run.highAnsiFont;
+}
+
+// Use the same script selection as the page. Spaces between Chinese words
+// do not switch the font box to the Latin face. A mixed-script run keeps
+// the declared base family unless all its characters resolve identically.
+export function wordRangeFamily(run: FontFields, text: string) {
+  const fallback = run.fontFamily;
+  if (!text || !run.eastAsiaFont && !run.asciiFont && !run.highAnsiFont && !run.complexScriptFont) return fallback;
+  let previous: WordFontRole = 'ascii';
+  let family: unknown;
+  for (const char of text) {
+    if (/\s/u.test(char)) continue;
+    const role = wordFontRole(char, run, previous);
+    const next = wordRoleFamily(run, role) ?? fallback;
+    if (family !== undefined && family !== next) return fallback;
+    family = next;
+    previous = role;
+  }
+  return family ?? fallback;
+}
+
 export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography?: WordTypography): void {
+  if (typeof run.kerning==='number') {
+    const size=Number(run.fontSize ?? run.fontSizePt);
+    span.style.fontKerning=run.kerning>0 && size>=run.kerning ? 'normal' : 'none';
+  }
   const value = span.textContent ?? '';
   const baseFamily = typeof run.fontFamily === 'string' ? run.fontFamily : '';
   const baseLanguage = typeof run.language === 'string' ? run.language : '';
@@ -160,7 +194,10 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
     }
     if (typeof language === 'string' && language) element.lang = language;
     if (!complex) return;
-    if (typeof run.complexScriptFontSize === 'number') element.style.fontSize = run.complexScriptFontSize + 'pt';
+    if (typeof run.complexScriptFontSize === 'number') {
+      const raised=run.verticalAlign==='superscript'||run.verticalAlign==='subscript';
+      element.style.fontSize = run.complexScriptFontSize * (raised ? .75 : 1) + 'pt';
+    }
     if (typeof run.complexBold === 'boolean') element.style.fontWeight = run.complexBold ? 'bold' : 'normal';
     if (typeof run.complexItalic === 'boolean') element.style.fontStyle = run.complexItalic ? 'italic' : 'normal';
   };
@@ -179,11 +216,8 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
     else groups.push({ text: segment, role });
     previous = role;
   }
-  const eastAsiaFont = typeof run.eastAsiaFont === 'string' && run.eastAsiaFont.toLowerCase() === 'times new roman'
-    && run.asciiFont && run.asciiFont === run.highAnsiFont ? run.asciiFont : run.eastAsiaFont;
   const selected = groups.map(group => ({ ...group,
-    family: (group.role === 'complex' ? run.complexScriptFont : group.role === 'eastAsia' ? eastAsiaFont
-      : group.role === 'ascii' ? run.asciiFont : run.highAnsiFont) ?? baseFamily,
+    family: wordRoleFamily(run, group.role) ?? baseFamily,
     language: (group.role === 'complex' ? run.bidiLanguage : group.role === 'eastAsia' ? run.eastAsiaLanguage : undefined) ?? baseLanguage,
   }));
   if (selected.length === 1) {
@@ -278,6 +312,35 @@ export function officeFontAvailable(name: string, availability: Map<string,boole
   return installed;
 }
 
+// Legacy East Asian auto spacing in table cells treats an ideographic
+// line as 1.30 em. Arial Unicode MS also contributes the face's full
+// ascent and descent. The two profiles were checked on WPS for Mac with
+// single/multiple spacing and different point sizes (45fea8 and 7a4e).
+// Resolve the actual local face once, in em units, before CSS zoom.
+const tableLineMetrics=new WeakMap<WordTypography,Map<string,number>>();
+export function wordTableIdeographicLine(run:FontFields,typography?:WordTypography) {
+  if (!typography || typeof run.eastAsiaFont!=='string' || typeof run.fontSize!=='number'
+      || typeof run.text!=='string' || !/\p{Script=Han}/u.test(run.text)) return;
+  const name=run.eastAsiaFont.toLowerCase();
+  if ((name!=='arial unicode ms' && name!=='pingfang sc') || typography.embedded.has(name)) return;
+  let metrics=tableLineMetrics.get(typography);
+  if (!metrics) tableLineMetrics.set(typography,metrics=new Map());
+  let height=metrics.get(name);
+  if (height===undefined) {
+    if (!officeFontAvailable(name,typography.availability)) return;
+    const ctx=document.createElement('canvas').getContext('2d');
+    if (!ctx) return;
+    ctx.font='2048px '+wordFontFamily(name,typography);
+    const sample=ctx.measureText('中');
+    const natural=(sample.fontBoundingBoxAscent+sample.fontBoundingBoxDescent)/2048;
+    // PingFang SC includes 0.10 em of extra line gap in its native 1.40 em box.
+    height=name==='arial unicode ms' ? natural*1.30 : natural-.10;
+    if (!Number.isFinite(height) || natural<1 || natural>2) return;
+    metrics.set(name,height);
+  }
+  return height*run.fontSize;
+}
+
 export function wordFontReplacement(name: string, typography?: WordTypography): string {
   const available = typography?.availability ?? new Map();
   const families = wordFontFamily(name, typography).split(',').map(family => family.trim().replace(/^["']|["']$/gu, ''));
@@ -303,6 +366,7 @@ export function wordFontMetricsId(typography?:WordTypography, refresh=false) {
     }
   }
   const id=(hash>>>0).toString(16);
+  if (refresh && previous?.id!==id) tableLineMetrics.delete(typography);
   measurements.set(typography,{count:typography.used.size,id});
   return id;
 }

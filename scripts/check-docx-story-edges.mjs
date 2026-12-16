@@ -420,6 +420,29 @@ test('DOCX-K-095 body-adjacent regions share selection offsets without creating 
   artifact('k095-regions.json',evidence);
 });
 
+test('DOCX UI-E073 multiline plain controls expose interior and final breaks at the same offsets to readers and editors',()=>{
+  const name='docx-39-west-reach-calibration-release.docx',s=load(name);
+  const controls=s.ast().word.contentControls;
+  const id=controls.find(c=>c.title==='Permit number').contentControlId;
+  const date=controls.find(c=>c.title==='Reviewed date').contentControlId;
+  const command=(startOffset,endOffset,text)=>({kind:'word.updateContentControl',contentControlId:id,
+    range:{startOffset,endOffset,text}});
+  const check=(doc,expected)=>{
+    assert.equal(doc.ast().word.contentControls.find(c=>c.contentControlId===id).text,expected);
+    assert.equal(query(doc,{scope:'controls',id}).control.text,expected);
+    assert.equal(query(doc,{scope:'controls',id:date}).control.text,'22 Jan 2025');
+  };
+  check(s,'R-620');
+  checkpoint(s,command(3,3,'\n'));
+  check(s,'R-6\n20');
+  checkpoint(s,command(4,4,'续'));
+  check(s,'R-6\n续20');
+  checkpoint(s,command(3,4,''));
+  check(s,'R-6续20');
+  checkpoint(s,command(6,6,'\n'));
+  roundTrip(s,'e073-trailing-break.docx',doc=>check(doc,'R-6续20\n'));
+});
+
 test('DOCX-K-095/210 block and inline control ranges preserve rich runs, literal line breaks and neighbors',()=>{
   const name='docx-06-content-controls.docx',s=load(name);
   checkpoint(s,{kind:'word.insertContentControl',controlType:'rich-text',title:'受控测试',value:'字号'});
@@ -466,7 +489,8 @@ test('DOCX-K-095/210 block and inline control ranges preserve rich runs, literal
 test('DOCX-K-209 imported nested row, cell, block and inline controls remain addressable and independent',()=>{
   const name='docx-06-content-controls.docx';
   const archive=unzipSync(fixture(name));
-  const sdt=(id,tag,content,extra='')=>'<w:sdt><w:sdtPr><w:alias w:val="'+tag+'"/><w:tag w:val="'+tag+'"/><w:id w:val="'+id+'"/>'+extra+'</w:sdtPr><w:sdtContent>'+content+'</w:sdtContent></w:sdt>';
+  const end=tag=>'<w:sdtEndPr><w:rPr><w:color w:val="'+({key:'123456',blank:'789ABC',hint:'654321',block:'AABBCD',cell:'CCEEAA',row:'002244'})[tag]+'"/></w:rPr></w:sdtEndPr>';
+  const sdt=(id,tag,content,extra='')=>'<w:sdt><w:sdtPr><w:alias w:val="'+tag+'"/><w:tag w:val="'+tag+'"/><w:id w:val="'+id+'"/>'+extra+'</w:sdtPr>'+end(tag)+'<w:sdtContent>'+content+'</w:sdtContent></w:sdt>';
   const inline=sdt(700,'key','<w:r><w:t>待填</w:t></w:r>','<w:text/>');
   const blank=sdt(701,'blank','<w:r><w:t></w:t></w:r>','<w:text/>');
   const hint=sdt(702,'hint','<w:r><w:t>待填</w:t></w:r>','<w:placeholder><w:docPart w:val="HeaderPrompt"/></w:placeholder><w:showingPlcHdr/><w:text/>');
@@ -514,6 +538,28 @@ test('DOCX-K-209 imported nested row, cell, block and inline controls remain add
       assert.equal(placeholder.placeholderDocumentPart,'HeaderPrompt');
     }
     assert.equal(getParagraphs(s).filter(p=>p.text==='相邻').length,2);
+    const ids=s.ast().word.contentControls.map(c=>c.id);
+    assert.equal(new Set(ids).size,15);
+    assert.deepEqual(ids.slice(0,3),['700','701','702']);
+    const xml=strFromU8(unzipSync(s.serialize())['word/document.xml']);
+    const tags={key:'r',blank:'r',hint:'r',block:'p',cell:'tc',row:'tr'};
+    for(const [tag,child] of Object.entries(tags)){
+      const tail='</w:sdtPr>'+end(tag)+'<w:sdtContent><w:'+child;
+      const endings=xml.split(tail).slice(1);
+      assert.equal(endings.length,2,tag);
+      assert.ok(endings.every(suffix=>/^[ >]/u.test(suffix)));
+      const nodes=native(s,'sdt').filter(node=>node.children.find(n=>n.name?.localName==='sdtPr')?.children
+        .find(n=>n.name?.localName==='tag')?.attributes.some(a=>a.name.localName==='val'&&a.value===tag));
+      assert.equal(nodes.length,2);
+      for(const node of nodes){
+        assert.deepEqual(node.children.filter(n=>n.name).map(n=>n.name.localName),['sdtPr','sdtEndPr','sdtContent']);
+        const content=node.children.find(n=>n.name?.localName==='sdtContent');
+        assert.equal(content.children.find(n=>n.name)?.name.localName,child);
+      }
+      const copies=controls.filter(c=>c.tag===tag);
+      assert.equal(copies.length,2);
+      assert.deepEqual(copies.map(c=>c.type),Array(2).fill(child==='r'?'plain-text':'rich-text'));
+    }
     artifact('k209-controls.json',controls);
   });
 });
@@ -624,4 +670,137 @@ test('DOCX-K-179 heading dependents refresh once, cyclic and missing sources ret
   roundTrip(s,'k179-fields.docx',doc=>{
     assert.deepEqual(view(doc),['新标题','新标题','新标题','cacheA','cacheB','wait','keep','pinned','8','新标题\t8']);
   });
+});
+
+test('WM-21 distinguishes missing, inherited, explicitly shared and explicitly empty page story targets',async()=>{
+  const report=[];
+  const main='word/document.xml',rels='word/_rels/document.xml.rels',types='[Content_Types].xml';
+  const word='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const relationship='http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+  const attr=(tag,key)=>new RegExp(' '+key+'="([^"]+)"').exec(tag)?.[1];
+  const sections=parts=>strFromU8(parts[main]).match(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/gu);
+  const inputs=unzipSync(fixture(variants));
+  const layout=sections(inputs)[1];
+  for(const side of ['header','footer'])for(const slot of ['first','default','even']){
+    const parts={...inputs},root=side==='header'?'hdr':'ftr',prefix='wm21-'+side+'-'+slot;
+    const content=(suffix,label)=>{
+      const path='word/'+side+suffix+'.xml';
+      const run=label?'<w:r><w:t>'+label+'</w:t></w:r>':'';
+      parts[path]=strToU8('<w:'+root+' xmlns:w="'+word+'"><w:p>'+run+'</w:p></w:'+root+'>');
+      parts[types]=strToU8(strFromU8(parts[types]).replace('</Types>','<Override PartName="/'+path+
+        '" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.'+side+'+xml"/></Types>'));
+      return path;
+    };
+    const common=content('8','Base '+slot),blank=content('9','');
+    const links=[['rShared',common],['rAlias',common],['rBlank',blank]];
+    parts[rels]=strToU8(strFromU8(parts[rels]).replace('</Relationships>',links.map(([id,file])=>
+      '<Relationship Id="'+id+'" Type="'+relationship+side+'" Target="'+file.slice(5)+'"/>').join('')+'</Relationships>'));
+    const ids=[null,'rShared',null,'rAlias','rShared','rBlank',null];
+    const make=id=>id?layout.replace('<w:sectPr>','<w:sectPr><w:'+side+'Reference w:type="'+slot+'" r:id="'+id+'"/>'):layout;
+    const body=ids.map((id,i)=>'<w:p>'+(i<ids.length-1?'<w:pPr>'+make(id)+'</w:pPr>':'')+
+      '<w:r><w:t>Station '+(i+1)+'</w:t></w:r></w:p>').join('')+make(ids.at(-1));
+    parts[main]=strToU8(strFromU8(parts[main]).replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+body+'</w:body>'));
+    const input=zipSync(parts),name=prefix+'.docx',doc=open(name,input);
+    const inspect=(session,changed)=>{
+      const w=session.ast().word;
+      assert.equal(w.evenAndOddHeaders,true);
+      assert.equal(w.sections.length,ids.length);
+      assert.ok(w.sections.every(section=>section.differentFirstPage));
+      const slots=w.sections.map(s=>s[side+'s'].find(f=>f.type===slot));
+      const local=slots[3].partPath;
+      assert.equal(local!==common,changed);
+      assert.deepEqual(slots.map(s=>s?.partPath??null),[null,common,common,local,common,blank,blank]);
+      assert.deepEqual(slots.map(s=>s?.inherited??null),[null,false,true,false,false,false,true]);
+      assert.deepEqual(slots.map(s=>s?.blocks[0].text??null),
+        [null,'Base '+slot,'Base '+slot,(changed?'Local ':'Base ')+slot,'Base '+slot,'','']);
+      return local;
+    };
+    const original=await doc.validateSchema();
+    assert.equal(original.invalidParts,0,JSON.stringify(original));
+    inspect(doc,false);
+    checkpoint(doc,{kind:'word.editPageStory',story:side,type:slot,action:'setText',
+      sectionId:doc.ast().word.sections[3].id,paragraph:0,slot:0,text:'Local '+slot});
+    const local=inspect(doc,true);
+    const bytes=doc.save();
+    doc.close();
+    artifact(name,bytes);
+    const cold=open(name,bytes);
+    assert.equal(inspect(cold,true),local);
+    const schema=await cold.validateSchema();
+    assert.equal(schema.invalidParts,0,JSON.stringify(schema));
+    cold.close();
+    const after=unzipSync(bytes);
+    const allLinks=strFromU8(after[rels]).match(/<Relationship\b[^>]*>/gu);
+    const effective=sections(after).map(s=>{
+      assert.match(s,/<w:titlePg\s*\/>/u);
+      const references=s.match(/<w:(?:header|footer)Reference\b[^>]*>/gu)??[];
+      if(!references.length)return null;
+      assert.equal(references.length,1);
+      const ref=references[0];
+      assert.ok(ref.startsWith('<w:'+side+'Reference '));
+      assert.equal(attr(ref,'w:type'),slot);
+      const id=attr(ref,'r:id'),matching=allLinks.filter(link=>attr(link,'Id')===id);
+      assert.equal(matching.length,1);
+      assert.equal(attr(matching[0],'Type'),relationship+side);
+      const path='word/'+attr(matching[0],'Target');
+      assert.ok(after[path]);
+      return {id,path};
+    });
+    assert.deepEqual(effective.map(r=>r?.path??null),[null,common,null,local,common,blank,null]);
+    assert.notEqual(effective[3].id,effective[1].id);
+    assert.deepEqual(after[common],parts[common]);
+    assert.deepEqual(after[blank],parts[blank]);
+    assert.deepEqual(after['word/settings.xml'],inputs['word/settings.xml']);
+    assert.match(strFromU8(after['word/settings.xml']),/<w:evenAndOddHeaders\s*\/>/u);
+    assert.ok(strFromU8(after[local]).includes('Local '+slot));
+    assert.ok(strFromU8(after[types]).includes('PartName="/'+local+'"'));
+    report.push({side,slot,ids,effective,local,
+      checked:[original.checkedParts,schema.checkedParts],invalid:[original.invalidParts,schema.invalidParts],
+      sha256:createHash('sha256').update(bytes).digest('hex')});
+  }
+  artifact('wm21-relationships.json',report);
+});
+
+test('WM-09 ordinary document tags retain static lock metadata, typed values and distinct repeat copies',async()=>{
+  const formName='docx-06-content-controls.docx',tableName='docx-43-east-canal-shift-register.docx',part='word/document.xml';
+  const side=unzipSync(fixture(formName));
+  const locks=['sdtLocked','contentLocked','sdtContentLocked'];
+  let index=0;
+  side[part]=strToU8(strFromU8(side[part]).replaceAll('<w:sdtPr>',()=>'<w:sdtPr><w:lock w:val="'+locks[index++]+'"/>'));
+  const bytes=zipSync(side),doc=open(formName,bytes);
+  const hints=doc.ast().word.contentControls.map(c=>[c.id,c.type,c.level,c.lock]);
+  assert.deepEqual(hints,[['700','plain-text','inline','control'],['701','date','inline','content'],['702','dropdown','inline','both']]);
+  assert.deepEqual(Buffer.from(doc.serialize()),Buffer.from(bytes));
+  doc.close();
+  const normal=load(formName);
+  const update=(n,params)=>({kind:'word.updateContentControl',contentControlId:normal.ast().word.contentControls[n].contentControlId,...params});
+  denied(normal,update(0,{range:{startOffset:1,endOffset:1,text:'\n'}}),/one line/iu);
+  denied(normal,update(1,{value:'2025-02-29'}),/calendar date/iu);
+  denied(normal,update(2,{value:'unlisted'}),/declared items/iu);
+  const schema=async s=>(await s.validateSchema()).issues.map(issue=>[issue.part,issue.xpath]);
+  const formIssues=await schema(normal);
+  checkpoint(normal,update(1,{value:'2024-02-29'}));
+  const after=open(formName,normal.save());
+  normal.close();
+  assert.equal(after.ast().word.contentControls[1].text,'2024-02-29');
+  assert.deepEqual(await schema(after),formIssues);
+  after.close();
+  const table=load(tableName),tableIssues=await schema(table);
+  const get=s=>s.ast().word.contentControls;
+  assert.deepEqual(get(table).map(c=>c.id),['4301','4302','4303','4304','4305','4306']);
+  const group=get(table)[1].contentControlId;
+  checkpoint(table,{kind:'word.insertRepeatingSectionItem',contentControlId:group,itemIndex:0,position:'after',copy:true});
+  const inserted=get(table).map(c=>c.id);
+  assert.equal(new Set(inserted).size,8);
+  assert.deepEqual([inserted[0],inserted[1],inserted[2],inserted[3],...inserted.slice(6)],['4301','4302','4303','4304','4305','4306']);
+  const name='wm09-repeat.docx',saved=table.save();
+  table.close();
+  artifact(name,saved);
+  const cold=open(name,saved);
+  const copied=get(cold);
+  assert.deepEqual(copied.map(c=>c.id),inserted);
+  assert.deepEqual(copied.slice(4,6).map(c=>[c.level,c.type,c.text]),copied.slice(2,4).map(c=>[c.level,c.type,c.text]));
+  assert.deepEqual(await schema(cold),tableIssues);
+  cold.close();
+  artifact('wm09-summary.json',{hints,inserted,formIssues,tableIssues});
 });

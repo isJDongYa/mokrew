@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName,
   parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { drawingGeometry, wordDrawingFrame } from './wordDrawingFrame.js';
@@ -9,7 +10,7 @@ import { createParagraph, nextNumericId } from './wordDocumentEditor.part05.js';
 import { escapeXml, requireWordDrawing, descendantElementsByLocalName, setElementText, textContentInEngine } from './wordDocumentEditor.part09.js';
 import { wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { writeWordTextSelectionEdit } from './wordTextSelection.js';
-import { formatWordRunRange } from './runFormatting.js';
+import { formatWordRunRange, patchRunProperties } from './runFormatting.js';
 
 const shapeNamespace = OOXML_NAMESPACE.wordprocessingShape;
 const property = (name) => ooxmlName('', name, '');
@@ -174,7 +175,7 @@ function insertTextBox(context, command) {
     const a = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
     const shape = command.kind === 'word.insertShape';
     const geometry = shape ? command.geometry : 'rect';
-    if (!['rect','roundRect','ellipse','diamond','rightArrow','triangle'].includes(geometry))
+    if (typeof geometry !== 'string' || !hasDrawingShapePreset(geometry))
         throw new TypeError('Unsupported drawing geometry');
     const art = command.kind === 'word.insertWordArt';
     if (art && !wordArtPresets.includes(command.preset)) throw new TypeError('Choose a supported WordArt preset');
@@ -187,6 +188,9 @@ function insertTextBox(context, command) {
     const width = Number(command.width ?? (art ? 280 : 252)), height = Number(command.height ?? 90);
     if (!(width >= 24 && width <= 1200 && height >= 24 && height <= 1200)) throw new RangeError('Text box width and height must be between 24 and 1,200 points');
     const cx = Math.round(width * 12_700), cy = Math.round(height * 12_700);
+    if (art && command.effect !== undefined && command.effect !== 'outlineShadow')
+        throw new TypeError('Choose a supported WordArt effect');
+    const effects = art && command.effect === 'outlineShadow';
     const { node, declarations } = wordNodes({w:context.wordNamespace, wp, a, wps:shapeNamespace, mc:OOXML_NAMESPACE.markupCompatibility});
     const fill = (color, shade = false) => node('a:solidFill', {}, [
         node(shape ? 'a:schemeClr' : 'a:srgbClr', { val:color }, shade ? [node('a:shade', { val:65000 })] : []),
@@ -208,5 +212,9 @@ function insertTextBox(context, command) {
     if (!shape) findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent')[0].children = art
         ? [createParagraph(context, [{ text: validatedWordArtText(command.text), bold: true, fontSize: 28, fontFamily: 'Arial', color }], { alignment: 'center' })]
         : storyParagraphs(context, command.text ?? '');
+    if (effects) {
+        const runProperties = findOoxmlElements(paragraph,context.wordNamespace,'rPr')[0];
+        patchRunProperties(context,runProperties,{glyphOutline:{color:'#123149',width:0.75},glyphShadow:true});
+    }
     insertBodyBlock(context, command.afterParagraphId, paragraph);
 }

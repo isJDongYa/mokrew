@@ -393,9 +393,12 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await wait('.word-ruler-y:not([hidden])', 'vertical ruler follows the selected Word page');
   const rulers = await evaluate(`['.word-ruler-x','.word-ruler-y'].map(selector => {
     const ruler=document.querySelector(selector);
-    return [...ruler.querySelectorAll('[data-word-tick=inch]')].map(node=>Number(node.innerText));
+    const ticks=[...ruler.querySelectorAll('[data-word-tick=cm]')];
+    const distances=ticks.slice(0,3).map(node=>parseFloat(node.style.getPropertyValue('--word-tick-position')));
+    return {values:ticks.map(node=>Number(node.innerText)),distances};
   })`);
-  assert.deepEqual(rulers.map(ticks => ticks.slice(0,3)), [[0,1,2],[0,1,2]]);
+  assert.deepEqual(rulers.map(ticks => ticks.values.slice(0,3)), [[0,1,2],[0,1,2]]);
+  for (const ruler of rulers) assert.ok(Math.abs(ruler.distances[2]-2*ruler.distances[1])<.01&&ruler.distances[1]>0);
   passed('DOCX-E004', 'DOCX-E013', 'DOCX-E032');
 
   const saveButton = '.office-quick-actions button[aria-label="保存"]';

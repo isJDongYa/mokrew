@@ -1,20 +1,22 @@
 // @ts-nocheck
 import { isDeepStrictEqual } from 'node:util';
 import { Converter } from 'opencc-js';
-import { OOXML_NAMESPACE, childOoxmlElements, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
+import { graphemeBoundary } from '../../ast/textPositions.js';
+import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { assertStableWordParagraphMark, splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { cloneOoxmlNode, cloneWordElement, containsNode, descendantFieldControlTypes, validatedTextOffset, wordVisibleTextLength } from './wordDocumentEditor.part03.js';
 import { requireParagraph, requireTable } from './wordDocumentEditor.part04.js';
-import { createEditableRunNode, createParagraph, deletedWordRun, nextNumericId, revisionRuns, usedWordRevisionIds, validatedRevisionMetadata,
+import { createEditableRunNode, createParagraph, deletedWordRun, revisionRuns, usedWordRevisionIds, validatedRevisionMetadata,
   wordRevisionElement, wordVisibleTextValue } from './wordDocumentEditor.part05.js';
 import { patchRunProperties, validateWordRunFormat } from './runFormatting.js';
-import { directWordChild, findParent, insertAfter, isWord, removeNode, requireWordDrawing, wordAttribute, wordElement } from './wordDocumentEditor.part09.js';
+import { directWordChild, ensureWordChild, findParent, insertAfter, isWord, removeNode, requireWordDrawing, wordAttribute, wordElement } from './wordDocumentEditor.part09.js';
 
 const kinds = new Set(['word.editTextSelection', 'word.splitAtSelection', 'word.joinParagraphs', 'word.replaceFoundRanges',
   'word.setPhoneticGuide', 'word.addDropCap', 'word.replaceTextAsRevision', 'word.transformText']);
 const editableRunChildren = ['rPr', 't', 'tab', 'br', 'cr', 'noBreakHyphen', 'softHyphen'];
 const annotationBoundaries = ['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd'];
 const permissionMarker = node => node.kind === 'element' && (isWord(node, 'permStart') || isWord(node, 'permEnd'));
+const proofMarker = node => node.kind === 'element' && isWord(node, 'proofErr');
 const annotationMarker = node => node.kind === 'element'
   && (annotationBoundaries.some(name => isWord(node, name)) || isWord(node, 'r') && directWordChild(node, 'commentReference'));
 const plainRun = node => node?.kind === 'element' && isWord(node, 'r') && childOoxmlElements(node).every(part =>
@@ -22,14 +24,17 @@ const plainRun = node => node?.kind === 'element' && isWord(node, 'r') && childO
 export const isWordTextSelectionEdit = command => kinds.has(command.kind);
 
 const simpleLink = node => node?.kind === 'element' && isWord(node, 'hyperlink') && childOoxmlElements(node).every(plainRun);
-function textChildren(paragraph, allowAnnotations = false, preserveObjects = false, allowLinks = false, keepAnchors = false) {
+const plainInsertion = node => node?.kind === 'element' && isWord(node, 'ins') && childOoxmlElements(node).every(plainRun);
+function textChildren(paragraph, allowAnnotations = false, preserveObjects = false, allowLinks = false, keepAnchors = false, besideChanges = false, allowProof = false) {
   const props = directWordChild(paragraph, 'pPr');
   if (directWordChild(props ?? { children: [] }, 'pPrChange') || !preserveObjects && childOoxmlElements(paragraph)
       .some(node => node !== props && !permissionMarker(node) && !(allowLinks && simpleLink(node))
+        && !(allowProof && proofMarker(node))
+        && !(besideChanges && (plainInsertion(node) || isWord(node, 'del')))
         && !(allowAnnotations && annotationBoundaries.some(name => isWord(node, name)))
         && (!isWord(node, 'r') || childOoxmlElements(node).some(
           part => !(allowAnnotations && isWord(part, 'commentReference'))
-          && !(keepAnchors && ['drawing','footnoteReference','endnoteReference'].some(name => isWord(part,name)))
+          && !(keepAnchors && ['drawing','footnoteReference','endnoteReference','ruby'].some(name => isWord(part,name)))
           && !editableRunChildren.some(name => isWord(part, name))
           || isWord(part, 'rPr') && directWordChild(part, 'rPrChange'))))) {
     throw new Error('This selection contains Word objects or revisions that require their own editor');
@@ -55,14 +60,14 @@ function splitCommentReferenceRuns(node) {
   return result;
 }
 
-function split(context, paragraph, start, end, allowAnnotations = false, expectedLength, beforeInlinePictureId, allowLinks = false, keepAnchors = false) {
+function split(context, paragraph, start, end, allowAnnotations = false, expectedLength, beforeInlinePictureId, allowLinks = false, keepAnchors = false, besideChanges = false) {
   const markers = [];
   const annotations = [];
   let originalOffset = 0;
   const preserveObjects = expectedLength !== undefined;
-  const children = textChildren(paragraph, allowAnnotations, preserveObjects, allowLinks, keepAnchors);
+  const children = textChildren(paragraph, allowAnnotations, preserveObjects, allowLinks, keepAnchors, besideChanges, besideChanges);
   const source = (allowAnnotations ? children.flatMap(splitCommentReferenceRuns) : children).filter(node => {
-    if (permissionMarker(node)) {
+    if (permissionMarker(node) || besideChanges && proofMarker(node)) {
       markers.push({ node, offset: originalOffset });
       return false;
     }
@@ -89,7 +94,12 @@ function split(context, paragraph, start, end, allowAnnotations = false, expecte
       // Plain hyperlink text occupies ordinary character positions. Complex fields and objects
       // inside hyperlinks still require their own editors.
       const simple = allowLinks && simpleLink(node);
-      const opaque = !plainRun(node) && !simple;
+      // Trimming a pending insertion from one side retains exactly one
+      // original wrapper and its author. Never split its ID, silently accept
+      // an entire change, or include deleted text in an ordinary replacement.
+      const trimsInsertion = besideChanges && start < end && plainInsertion(node)
+        && (cursor < start && start < next && next <= end || start <= cursor && cursor < end && end < next);
+      const opaque = !plainRun(node) && !simple && !trimsInsertion;
       if (simple && cursor <= start && end <= next && (start < end || cursor < start && end < next)) {
         link = { node, left: cursor < start, right: end < next };
       }
@@ -152,15 +162,21 @@ function replacePayload(context, command, range) {
   // At a hyperlink boundary, inherit its adjacent run's formatting without
   // extending the hyperlink itself. A later plain run may use another style.
   const nearest = (nodes, last = false) => {
-    const eligible = node => plainRun(node) || simpleLink(node);
+    const eligible = node => plainRun(node) || simpleLink(node) || plainInsertion(node);
     const node = last ? nodes.findLast(eligible) : nodes.find(eligible);
-    return simpleLink(node) ? childOoxmlElements(node).filter(plainRun).at(last ? -1 : 0) : node;
+    return simpleLink(node) || plainInsertion(node) ? childOoxmlElements(node).filter(plainRun).at(last ? -1 : 0) : node;
   };
   const inherited = (inside && childOoxmlElements(inside).filter(plainRun).at(range.selection.length ? 0 : -1))
     ?? nearest(range.selection) ?? nearest(range.before, true) ?? nearest(range.after);
   const base = inherited && directWordChild(inherited, 'rPr');
   if (pasted !== undefined && (!Array.isArray(pasted) || pasted.length < 1 || pasted.length > 5000
     || !['source','destination'].includes(command.styleMode))) throw new TypeError('Invalid Word rich text selection');
+  // Clearing a whole paragraph keeps the first run's direct formatting for
+  // the next insertion. Do not carry links, field data or selected text.
+  if (command.keepEmptyFormat === true && command.text === '' && !pasted && base && !range.link &&
+    range.start === 0 && !range.before.length && !range.after.length && range.selection.every(plainRun)) {
+    return [cloneWordElement(inherited, [cloneOoxmlNode(base)])];
+  }
   const runs = pasted ?? [{ text: command.text }];
   if (runs.some(run => typeof run?.text !== 'string') || runs.reduce((count, run) => count + run.text.length, 0) > 1_000_000) {
     throw new TypeError('Word text must be at most 1,000,000 characters');
@@ -248,7 +264,8 @@ function replaceFoundRanges(context, command) {
     for (const { startOffset, endOffset } of positions) {
       if (endOffset > previous) throw new RangeError('Word replacement preview contains overlapping ranges');
       previous = startOffset;
-      writeWordTextSelectionEdit(context, { kind: 'word.editTextSelection', paragraphId, startOffset, endOffset, text: replacement });
+      writeWordTextSelectionEdit(context, { kind: 'word.editTextSelection', paragraphId, startOffset, endOffset, text: replacement,
+        keepEmptyFormat: command.keepEmptyFormat });
     }
   }
 }
@@ -305,22 +322,135 @@ function dropCap(context, source, props, command) {
   parent.children.splice(parent.children.indexOf(source),0,frame);
 }
 
-function replaceTextAsRevision(context, paragraph, properties, range, command) {
-  const original = range.selection.map(wordVisibleTextValue).join('');
-  if (!original || original !== command.expected) throw new Error('选区文字已经变化，请重新取得审阅建议');
-  if (range.markers.length || typeof command.text !== 'string' || !command.text.trim() || command.text.length > 8_000
+// The markup story keeps the old runs. Deleted paragraph marks join only in
+// the final projection or on acceptance, so rejection can restore each pPr.
+function replaceTextAsRevision(context, first, command) {
+  const last = command.endParagraphId ? requireParagraph(context, command.endParagraphId) : first;
+  // An explicit span inside a pending insertion can be revised independently.
+  // Never split its container into two changes with a duplicate revision ID.
+  if (first === last && !first.children.some(permissionMarker)) {
+    let offset = 0;
+    for (const child of childOoxmlElements(first)) {
+      const limit = offset + wordVisibleTextLength(child);
+      if (isWord(child, 'ins') && childOoxmlElements(child).every(plainRun)
+        && offset <= command.startOffset && command.startOffset < command.endOffset && command.endOffset <= limit) {
+        const inside = cloneWordElement(first, child.children);
+        replaceTextAsRevision(context, inside, { ...command, endParagraphId: undefined,
+          startOffset: command.startOffset - offset, endOffset: command.endOffset - offset });
+        child.children = inside.children;
+        return;
+      }
+      offset = limit;
+    }
+  }
+  const paragraphs = [first];
+  if (last !== first) {
+    const parent = findParent(context.root, first);
+    if (!parent || findParent(context.root, last) !== parent || !['body', 'tc'].some(name => isWord(parent, name))) {
+      throw new Error('修订选区必须位于同一正文区域或单元格');
+    }
+    const children = childOoxmlElements(parent), start = children.indexOf(first), end = children.indexOf(last);
+    const rest = children.slice(start + 1, end + 1);
+    if (end <= start || rest.some(node => !isWord(node, 'p'))) throw new Error('修订选区不能跨表格或控件');
+    paragraphs.push(...rest);
+  }
+  const spans = paragraphs.map(paragraph => {
+    const properties = directWordChild(paragraph, 'pPr');
+    const mark = properties && directWordChild(properties, 'rPr');
+    const nodes = textChildren(paragraph, true, false, true, false, true).flatMap(splitCommentReferenceRuns);
+    if (nodes.some(permissionMarker) || properties && paragraph !== last && directWordChild(properties, 'sectPr')
+      || mark && ['ins','del','moveFrom','moveTo','rPrChange'].some(kind => directWordChild(mark,kind))) {
+      throw new Error('修订选区包含权限标记、分节或未处理的段落标记');
+    }
+    const length = nodes.reduce((total, node) => total + wordVisibleTextLength(node), 0);
+    const start = paragraph === first ? validatedTextOffset(command.startOffset, length, 'startOffset') : 0;
+    const end = paragraph === last ? validatedTextOffset(command.endOffset, length, 'endOffset') : length;
+    if (start > end) throw new RangeError('Word text selection ends before it begins');
+    let offset = 0, startsInsideLink = false, endsInsideLink = false, startsInsideInsertion = false, endsInsideInsertion = false;
+    for (const node of nodes) {
+      const next = offset + wordVisibleTextLength(node);
+      if (node.kind === 'element' && isWord(node, 'del') && start < next && offset < end)
+        throw new Error('Select text outside deleted Word revisions');
+      if (plainInsertion(node)) {
+        if (offset < start && start < next) startsInsideInsertion = true;
+        if (offset < end && end < next) endsInsideInsertion = true;
+      }
+      if (simpleLink(node)) {
+        if (offset < start && start < next) startsInsideLink = true;
+        if (offset < end && end < next) endsInsideLink = true;
+      }
+      offset = next;
+    }
+    const left = splitWordChildrenAtOffset(context, nodes, start);
+    const right = splitWordChildrenAtOffset(context, left.after, end - start);
+    const selection = right.before;
+    // A trailing bookmark/comment end follows the replacement and stays in
+    // the original paragraph. Interior anchors retain their original order.
+    const tail = [];
+    while (selection.length && !wordVisibleTextLength(selection.at(-1))) tail.push(selection.pop());
+    return { paragraph, properties, before: left.before, selection, after: [...tail.reverse(), ...right.after], startsInsideLink, endsInsideLink, startsInsideInsertion, endsInsideInsertion };
+  });
+  const original = spans.map(span => span.selection.map(wordVisibleTextValue).join('')).join('\n');
+  if (!original || typeof command.expected !== 'string' || original !== command.expected.replace(/\r\n?/gu, '\n'))
+    throw new Error('选区文字已经变化，请重新选择要修订的文字');
+  if (typeof command.text !== 'string' || !command.text.trim() || command.text.length > 8_000
     || /[\u0000-\u0008\u000B\u000C\u000E-\u001F]/u.test(command.text)) throw new Error('此选区无法作为修订替换');
   if (original === command.text) return;
-  const deleted = revisionRuns(range.selection).map(run => deletedWordRun(context, run));
-  const inserted = replacePayload(context, { text: command.text }, { ...range, before: [] });
   const { author, date } = validatedRevisionMetadata({ author: command.revisionAuthor, date: command.revisionDate });
   const used = usedWordRevisionIds(context);
-  const removedId = nextNumericId(used, 0);
-  used.add(removedId);
-  const insertedId = nextNumericId(used, 0);
-  paragraph.children = [...(properties ? [properties] : []), ...range.before,
-    wordRevisionElement(context, 'del', removedId, author, date, deleted),
-    wordRevisionElement(context, 'ins', insertedId, author, date, inserted), ...range.after];
+  let candidate = 0;
+  const revision = (kind, children) => {
+    while (used.has(String(candidate))) candidate++;
+    return wordRevisionElement(context, kind, String(candidate++), author, date, children);
+  };
+  for (const span of spans) {
+    const { paragraph, before, selection, after } = span;
+    const nodes = [];
+    let properties = span.properties;
+    if (paragraph !== last) {
+      properties ??= ensureWordChild(context, paragraph, 'pPr', 0);
+      const mark = ensureWordChild(context, properties, 'rPr', properties.children.length);
+      mark.children.push(revision('del', []));
+    }
+    const pending = [];
+    const flush = () => {
+      if (pending.length) nodes.push(revision('del', pending.splice(0)));
+    };
+    for (const node of selection) {
+      if (plainRun(node) && wordVisibleTextLength(node)) {
+        pending.push(deletedWordRun(context, node));
+      } else {
+        flush();
+        // CT_RunTrackChange cannot wrap a hyperlink. A revision within
+        // its own wrapper keeps r:id, anchors and run formatting intact.
+        if ((simpleLink(node) || plainInsertion(node)) && wordVisibleTextLength(node)) {
+          const removed = revisionRuns([node]).map(run => deletedWordRun(context, run));
+          nodes.push(cloneWordElement(node, [revision('del', removed)]));
+        } else nodes.push(node);
+      }
+    }
+    flush();
+    // A deletion of part of a pending insertion is nested under that
+    // change. Restore both retained ends before adding the new author's
+    // replacement, which must be a sibling, never part of the old insertion.
+    if (span.startsInsideInsertion) nodes[0].children.unshift(...before.pop().children);
+    if (span.endsInsideInsertion) nodes.at(-1).children.push(...after.shift().children);
+    if (paragraph === first) {
+      const inserted = revision('ins', replacePayload(context, { text: command.text }, span));
+      if (first === last && nodes.length === 1 && isWord(nodes[0], 'hyperlink')) nodes[0].children.push(inserted);
+      else if (span.endsInsideInsertion) nodes.splice(nodes.length - 1, 0, inserted);
+      else nodes.push(inserted);
+    }
+    // Reunite fragments of the *same* original hyperlink only. Adjacent
+    // distinct links may deliberately point to the same relationship.
+    if (span.startsInsideLink && simpleLink(before.at(-1)) && nodes[0]?.kind === 'element' && isWord(nodes[0], 'hyperlink')) {
+      nodes[0].children.unshift(...before.pop().children);
+    }
+    if (span.endsInsideLink && simpleLink(after[0]) && nodes.at(-1)?.kind === 'element' && isWord(nodes.at(-1), 'hyperlink')) {
+      nodes.at(-1).children.push(...after.shift().children);
+    }
+    paragraph.children = [...(properties ? [properties] : []), ...before, ...nodes, ...after];
+  }
 }
 
 // Work on the text nodes in place so hyperlink wrappers, run styles and relationships survive.
@@ -579,6 +709,65 @@ function editBesideField(context, paragraph, command) {
   return true;
 }
 
+export function checkParagraphRemoval(context, paragraph) {
+  const parent = findParent(context.root, paragraph);
+  if (parent && isWord(parent,'tc')) {
+    const remaining = childOoxmlElements(parent).filter(node => node !== paragraph && !isWord(node,'tcPr'));
+    if (!remaining.length || isWord(remaining.at(-1),'tbl')) throw new Error('A DOCX table cell must retain its final paragraph');
+  }
+  const members = name => findOoxmlElements(paragraph, context.wordNamespace, name);
+  if (members('sdt').length || isWord(parent, 'sdtContent'))
+    throw new Error('Use the Word content control editor before deleting this paragraph');
+  if (['commentReference','commentRangeStart','commentRangeEnd','permStart','permEnd'].some(name => members(name).length))
+    throw new Error('Resolve the DOCX comment or permission range before deleting the paragraph');
+  const ids = name => members(name).map(node => getOoxmlAttribute(node,context.wordNamespace,'id')).sort();
+  if (!isDeepStrictEqual(ids('bookmarkStart'),ids('bookmarkEnd')))
+    throw new Error('Deleting the paragraph would orphan a DOCX bookmark boundary');
+}
+
+// The legacy split/merge commands may also replace the runs. When they
+// supply only the original text, keep the XML runs, links and annotation
+// anchors rather than rebuilding them from the text projection.
+export function preserveParagraphBoundary(context, command, first, second) {
+  const runs = second ? command.runs : [...command.beforeRuns,...command.afterRuns];
+  const text = wordVisibleTextValue(first) + (second ? wordVisibleTextValue(second) : '');
+  if (command.paragraphFormat || !runs.every(run => typeof run.text === 'string' && Object.keys(run).length === 1)
+    || runs.map(run => run.text).join('') !== text) {
+    // An arbitrary replacement has no position map for existing anchors.
+    // Never append the original control or move markers past the new text.
+    for (const p of second ? [first,second] : [first]) {
+      if (['sdt','permStart','permEnd','commentReference',...annotationBoundaries].some(name =>
+        findOoxmlElements(p,context.wordNamespace,name).length))
+        throw new Error('Split or merge before replacing text with Word controls, permissions, comments or bookmarks');
+    }
+    return false;
+  }
+  if (second) {
+    writeWordTextSelectionEdit(context,{kind:'word.joinParagraphs',nextParagraphId:command.secondParagraphId},first);
+  } else {
+    const offset = command.beforeRuns.map(run => run.text).join('').length;
+    if (!graphemeBoundary(text, offset)) throw new RangeError('Word split divides a grapheme cluster');
+    writeWordTextSelectionEdit(context,{kind:'word.splitAtSelection',startOffset:offset,endOffset:offset,
+      newParagraphId:command.newParagraphId},first);
+  }
+  return true;
+}
+
+// Use one insertion point for co-located markers. Independent start/end
+// affinity would expand a neighboring editor's range into the inserted text.
+function markerInsertionIndex(context, markers, offset) {
+  let firstEnd = -1;
+  for (const [index, marker] of markers.entries()) {
+    if (marker.offset !== offset) continue;
+    const {node} = marker;
+    const attr = name => getOoxmlAttribute(node, context.wordNamespace, name);
+    if (isWord(node, 'permStart') && attr('edGrp') === 'everyone' && !attr('ed')
+      && attr('colFirst') === undefined && attr('colLast') === undefined) return index + 1;
+    if (firstEnd < 0 && (isWord(node, 'permEnd') || proofMarker(node) && attr('type')?.endsWith('Start'))) firstEnd = index;
+  }
+  return firstEnd < 0 ? markers.length : firstEnd;
+}
+
 export function writeWordTextSelectionEdit(context, command, paragraph) {
   if (command.kind === 'word.replaceFoundRanges') return replaceFoundRanges(context, command);
   const source = paragraph ?? requireParagraph(context, command.paragraphId);
@@ -596,26 +785,32 @@ export function writeWordTextSelectionEdit(context, command, paragraph) {
     if (!parent || findParent(context.root, next) !== parent || sectPr) {
       throw new Error('Word paragraphs must be adjacent in the same section');
     }
+    assertStableWordParagraphMark(source);
+    assertStableWordParagraphMark(next);
     const retained = textChildren(source, true, false, true, true);
     const appended = textChildren(next, true, false, true, true);
     removeInterveningTables(context,parent,source,next,command.deleteTableIds ?? []);
     const lastProps = directWordChild(next, 'pPr');
     const lastSection = lastProps && directWordChild(lastProps, 'sectPr');
-    const firstProps = lastSection && !props
-      ? { kind: 'element', name: { ...lastProps.name }, attributes: [], children: [] } : props;
-    if (lastSection) firstProps.children.push(lastSection);
+    // Removing a leading blank line should not restyle the paragraph
+    // below it. Retain the surviving mark's full properties in that case.
+    const leadingBlank = !retained.some(node => node.kind === 'element' && (!plainRun(node) || wordVisibleTextLength(node)));
+    const firstProps = leadingBlank ? lastProps : props ?? (lastSection && wordElement(context, 'pPr'));
+    if (lastSection && !leadingBlank) firstProps.children.push(lastSection);
     source.children = [...(firstProps ? [firstProps] : []), ...retained, ...appended];
     removeNode(context.root, next);
     return;
   }
+  if (command.kind === 'word.replaceTextAsRevision') return replaceTextAsRevision(context, source, command);
   const splitting = command.kind === 'word.splitAtSelection';
+  if (splitting) assertStableWordParagraphMark(source);
   if (command.kind === 'word.editTextSelection' && !command.beforeInlinePictureId &&
     source.children.some(node=>node.kind==='element' && (isWord(node,'fldSimple') ||
       (isWord(node,'r') && directWordChild(node,'fldChar')))) && editBesideField(context,source,command)) return;
   const expectedLength = command.kind === 'word.editTextSelection' ? command.expectedLength : undefined;
   const range = split(context, source, command.startOffset, command.endOffset, true, expectedLength,
-    command.beforeInlinePictureId, splitting || command.kind === 'word.editTextSelection', splitting && command.startOffset === command.endOffset);
-  if (command.kind === 'word.replaceTextAsRevision') return replaceTextAsRevision(context, source, props, range, command);
+    command.beforeInlinePictureId, splitting || command.kind === 'word.editTextSelection', splitting && command.startOffset === command.endOffset,
+    command.kind === 'word.editTextSelection');
   if (splitting) {
     if (range.markers.length) throw new Error('请先移除编辑区间，再拆分带权限标记的段落。');
     const { before, after } = keepSplitAnnotations(context, range);
@@ -647,9 +842,18 @@ export function writeWordTextSelectionEdit(context, command, paragraph) {
     inserted = children.length ? [cloneWordElement(range.link.node, children)] : [];
   }
   let edited = [...retained.before, ...inserted, ...retained.after];
-  for (const { node, offset } of range.markers) {
-    const position = offset < range.start ? offset : offset > range.end ? offset + length - (range.end - range.start)
-      : range.start + (isWord(node, 'permEnd') ? length : 0);
+  const insertion = range.start === range.end ? markerInsertionIndex(context, range.markers, range.start) : -1;
+  for (const [index, { node, offset }] of range.markers.entries()) {
+    // Replacement endpoints stay on their original side, even when a
+    // different editor's start immediately follows the selected range.
+    let position = offset;
+    if (offset > range.end) position += length - (range.end - range.start);
+    else if (offset >= range.start) {
+      const atEnd = insertion >= 0 ? index >= insertion
+        : offset === range.end || offset > range.start && (isWord(node, 'permEnd')
+          || proofMarker(node) && getOoxmlAttribute(node, context.wordNamespace, 'type')?.endsWith('End'));
+      position = range.start + (atEnd ? length : 0);
+    }
     const boundary = splitWordChildrenAtOffset(context, edited, position);
     edited = [...boundary.before, node, ...boundary.after];
   }

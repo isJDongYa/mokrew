@@ -64,7 +64,12 @@ export const createPptxEngine = trait<CreatePptxEngine>('mokrew.document.create-
 export interface CreatePdfEngine { createBlankPdf(): Uint8Array }
 export const createPdfEngine = trait<CreatePdfEngine>('mokrew.document.create-pdf', 'call', 'createBlankPdf');
 
-export type PrintedPage = { label: string; width: number; height: number };
+export type WordPdfProperties = { title?: string; author?: string; subject?: string; keywords?: string };
+export type PrintedPage = {
+  label: string; width: number; height: number;
+  wordProperties?: WordPdfProperties;
+  wordOutline?: { title: string; level: number; top: number }[];
+};
 export interface PrintPdfEngine {
   labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[]): Uint8Array;
   rasterPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[], signal: AbortSignal): Promise<{ label: string; base64: string }[]>;

@@ -122,7 +122,17 @@ export function openWordComparison(app: Workbench, options: {
   display.append(new Option(local(['比较结果和源稿','Result and sources']),'result'),
     new Option(local(['并排查看','Side by side']),'parallel'));
   display.value=options.allowSwap && window.innerWidth>=1100 ? 'result':'parallel';
-  if(options.allowSwap)toolbar.insertBefore(display,previous);
+  const sources=element('select','office-select');
+  sources.setAttribute('aria-label',local(['显示源文档','Show source documents']));
+  sources.append(new Option(local(['显示两份源文档','Show both sources']),'both'),
+    new Option(local(['仅显示原稿','Show original']),'original'),
+    new Option(local(['仅显示修订稿','Show revised']),'revision'),
+    new Option(local(['隐藏源文档','Hide sources']),'none'));
+  if(options.allowSwap)previous.before(display,sources);
+  sources.onchange=()=>{
+    area.dataset.sources=sources.value;
+    if(active)pick(active,part);
+  };
   display.onchange=()=>render();
   const documents = element('div', 'word-compare-documents');
   const columns = element('header', 'word-compare-columns');
@@ -198,6 +208,7 @@ export function openWordComparison(app: Workbench, options: {
   function controls(): void {
     const busy = Boolean(controller) || merging || Boolean(pending);
     display.disabled=busy;
+    sources.disabled=busy||!comparison||display.value!=='result';
     toolbar.inert=footer.inert=Boolean(pending);
     notice.hidden=!pending;
     documents.inert=differences.inert=Boolean(pending);
@@ -331,6 +342,7 @@ export function openWordComparison(app: Workbench, options: {
   function render(): void {
     const stacked=display.value==='result' && Boolean(comparison);
     area.dataset.view=stacked?'result':'parallel';
+    area.dataset.sources=stacked?sources.value:'both';
     combined.hidden=!stacked;
     mergedText.replaceChildren();
     if (!comparison) {

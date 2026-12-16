@@ -31,7 +31,8 @@ export function docxSelection(command:Fields, beforeInput:unknown, afterInput:un
         item.kind==='word.splitAtSelection' && changes[i]?.kind==='split')) {
     const first=changes[0],last=changes.at(-1);
     before??=range({start:{paragraphId:first.paragraphId,offset:first.start},
-      end:{paragraphId:first.paragraphId,offset:first.end}});
+      end:{paragraphId:first.paragraphId,offset:first.end},
+      backward:command.kind==='word.splitAtSelection' && Number(command.startOffset)>Number(command.endOffset)});
     const caret=last.kind==='split' ? {paragraphId:last.nextParagraphId,offset:0}
       : {paragraphId:last.paragraphId,offset:last.start+last.inserted};
     after??=range({start:caret,end:caret});

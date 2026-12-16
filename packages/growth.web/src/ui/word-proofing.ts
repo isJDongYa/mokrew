@@ -344,7 +344,8 @@ type SpellingIssue = WordSpellingTarget & { language: string; suggestions: strin
 export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fields,
   ignored: ReturnType<typeof wordSpellingIgnores>, refresh: () => void,
   current: () => boolean, locate: (issue: WordSpellingTarget) => void,
-  correct: (targets: WordSpellingTarget[], replacement: string) => Promise<void>) {
+  correct: (targets: WordSpellingTarget[], replacement: string) => Promise<void>,
+  restoreSelection: () => void) {
   const local = (zh: string, en: string) => officeLabel(app, [zh,en]);
   const desktop = window.mokrew;
   const panel = element('div','menu word-spelling-dialog');
@@ -497,7 +498,10 @@ export function openWordSpelling(app: Workbench, anchor: HTMLElement, word: Fiel
     enable();
   }
   panel.append(header,language,output,excerpt,field(local('更改为','Change to'),entry),choices,actions);
-  app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',()=>{ticket++});
+  app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',()=>{
+    ticket++;
+    if (current()) restoreSelection();
+  });
 
   async function scan() {
     const sequence=++ticket;

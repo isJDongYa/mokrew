@@ -240,3 +240,89 @@ test('DOCX-K-086 diagnostics for cyclic, missing, duplicate and incompatible sty
   witness('18-style-graph.docx',saved);
   for(const s of [session,cold,reference])s.close();
 });
+
+test('DOCX applies a character style to a range without replacing text, paragraph styles or direct properties', () => {
+  const name = 'docx-18-named-style-inheritance.docx';
+  const bytes = source(name), session = open(name,bytes);
+  const before = session.ast(), first = paragraph(before,'Transfer entry');
+  const direct = first.runs[1];
+  assert.equal(direct.styleId,'ReadingEmphasis');
+  const startOffset = first.runs[0].text.length - 1;
+  const endOffset = startOffset + direct.text.length + 2;
+  const change = styleId => ({kind:'word.setRunFormat',paragraphId:first.id,startOffset,endOffset,format:{styleId}});
+  for (const id of ['MissingCharacterStyle','TransferNote','']) {
+    assert.throws(()=>session.apply(change(id)));
+    assert.equal(session.ast(),before);
+  }
+  const verify = (ast,id) => {
+    const line = paragraph(ast,'Transfer entry');
+    assert.equal(line.styleId,first.styleId);
+    assert.equal(line.text,first.text);
+    assert.deepEqual(line.runs.filter(run=>run.styleId===id).map(run=>run.text).join(''),
+      id ? first.text.slice(startOffset,endOffset) : first.text);
+    const middle = line.runs.find(run=>run.text===direct.text);
+    assert.deepEqual(middle.directFormat,direct.directFormat);
+    assert.equal(middle.fontSize,21);
+    assert.deepEqual(paragraph(ast,'Sibling transfer').runs,paragraph(before,'Sibling transfer').runs);
+  };
+  session.apply(change('Emphasis'));
+  verify(session.ast(),'Emphasis');
+  assert.ok(session.undo());
+  assert.equal(session.ast(),before);
+  assert.ok(session.redo());
+  verify(session.ast(),'Emphasis');
+  const saved = nativePackage(session,bytes,session.ast(),['word/document.xml']);
+  const cold = open(name,saved);
+  verify(cold.ast(),'Emphasis');
+  cold.apply(change(null));
+  verify(cold.ast(),undefined);
+  assert.ok(cold.undo());
+  verify(cold.ast(),'Emphasis');
+  assert.ok(cold.redo());
+  const cleared = open(name,cold.save());
+  verify(cleared.ast(),undefined);
+  cold.close();
+  cleared.close();
+  witness('18-character-style.docx',saved);
+});
+
+test('DOCX direct RGB, theme and automatic colors replace the whole inherited color on a styled heading', () => {
+  const name = 'docx-73-south-reach-cell-border-priorities.docx';
+  const bytes = source(name), session = open(name,bytes);
+  const before = session.ast(), heading = paragraph(before,'South reach');
+  const attrs = run => [run.color,run.themeColor,run.themeTint,run.themeShade];
+  const inherited = attrs(heading.runs[0]);
+  assert.deepEqual(inherited,['#17375E','text2',undefined,'BF']);
+  const change = (startOffset,endOffset,color,themeColor=null) => ({
+    kind:'word.setRunFormat',paragraphId:heading.id,startOffset,endOffset,format:{color,themeColor},
+  });
+  const commands = [change(0,5,'#4F81BD'),change(6,11,'#4F81BD','accent1'),change(12,22,'auto')];
+  session.apply({kind:'document.batch',commands});
+  const verify = (ast,accent) => {
+    const block = paragraph(ast,'South reach');
+    assert.equal(block.text,heading.text);
+    assert.equal(block.styleId,heading.styleId);
+    const all = block.runs.flatMap(run=>run.text.split('').map(()=>attrs(run)));
+    assert.deepEqual(all[0],['#4F81BD',undefined,undefined,undefined]);
+    assert.deepEqual(all[6],[accent,'accent1',undefined,undefined]);
+    assert.deepEqual(all[12],[undefined,undefined,undefined,undefined]);
+    for (const index of [5,11,22,23]) assert.deepEqual(all[index],inherited);
+  };
+  verify(session.ast(),'#4F81BD');
+  assert.ok(session.undo());
+  assert.equal(session.ast(),before);
+  assert.ok(session.redo());
+  verify(session.ast(),'#4F81BD');
+  const saved = nativePackage(session,bytes,session.ast(),['word/document.xml']);
+  const cold = open(name,saved);
+  verify(cold.ast(),'#4F81BD');
+  cold.apply({kind:'word.setDocumentTheme',colors:{accent1:'#B44918'}});
+  verify(cold.ast(),'#B44918');
+  cold.apply(change(12,22,null));
+  const cleared = open(name,cold.save());
+  const restored = paragraph(cleared.ast(),'South reach').runs.find(run=>run.text.includes('inspection'));
+  assert.deepEqual(attrs(restored),inherited);
+  cold.close();
+  cleared.close();
+  witness('73-direct-font-colors.docx',saved);
+});

@@ -6,6 +6,7 @@ type Insertion = {
   edge: HTMLTableRowElement | HTMLTableCellElement;
   axis: 'row' | 'column';
   rtl: boolean;
+  append?: boolean;
   command: Fields;
 };
 
@@ -35,12 +36,14 @@ export function wordTableInsertTargets(root: HTMLElement, overlay: HTMLElement, 
     const bounds = table.getBoundingClientRect();
     const boundary = edge.getBoundingClientRect();
     const row = axis === 'row';
-    const x = row ? (rtl ? bounds.right + 3 : bounds.left - 21) : (rtl ? boundary.left : boundary.right) - 9;
-    const y = row ? boundary.bottom - 9 : bounds.top - 21;
+    const x = current.append ? (bounds.left + bounds.right) / 2 - 9 : row ? (rtl ? bounds.right + 3 : bounds.left - 21) : (rtl ? boundary.left : boundary.right) - 9;
+    const y = current.append ? bounds.bottom + 2 : row ? boundary.bottom - 9 : bounds.top - 21;
     if (x < frame.left || x + 18 > frame.right || y < frame.top || y + 18 > frame.bottom) { clear(); return }
-    insert.hidden = line.hidden = false;
+    insert.hidden = false;
+    line.hidden = !!current.append;
     insert.dataset.wordTableInsert = axis;
-    const label = options.label(row ? ['在边界插入行', 'Insert row at boundary'] : ['在边界插入列', 'Insert column at boundary']);
+    insert.toggleAttribute('data-word-table-append',!!current.append);
+    const label = options.label(current.append ? ['在表格末尾插入行','Append table row'] : row ? ['在边界插入行', 'Insert row at boundary'] : ['在边界插入列', 'Insert column at boundary']);
     insert.setAttribute('aria-label', label);
     insert.dataset.hint = label;
     Object.assign(insert.style, { left: x + 'px', top: y + 'px' });
@@ -72,6 +75,19 @@ export function wordTableInsertTargets(root: HTMLElement, overlay: HTMLElement, 
         }
       }
     }
+    // The bottom affordance appends to the logical table, never to an
+    // intermediate page fragment or to a repeated copy of the header.
+    if (x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom + 18 &&
+        options.fragments(table).at(-1) === table) {
+      const edge = table.rows[table.rows.length - 1];
+      const rowId = edge?.dataset.wordRow;
+      if (edge && rowId && !edge.closest('[data-word-repeated-header]')) {
+        current = { table, edge, axis: 'row', rtl, append: true,
+          command: { kind: 'word.insertTableRow', tableId, referenceRowId: rowId, position: 'after' } };
+        position();
+        return;
+      }
+    }
     const top = bounds.top - y;
     const first = table.rows[0];
     if (top >= 3 && top <= 22 && first) {
@@ -99,6 +115,6 @@ export function wordTableInsertTargets(root: HTMLElement, overlay: HTMLElement, 
   }
   clear();
   window.addEventListener('blur', clear, { signal });
-  window.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.isComposing) clear() }, { signal });
+  window.addEventListener('keydown', event => { if (event.key === 'Escape' && !event.isComposing) clear() }, { signal, capture: true });
   return { update, clear, position, contains: (target: Node) => insert.contains(target) };
 }

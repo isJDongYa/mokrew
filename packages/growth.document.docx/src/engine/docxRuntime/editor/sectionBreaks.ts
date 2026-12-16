@@ -4,6 +4,25 @@ import { findParagraphLocation } from '../ast/documentTree.js';
 const sectionStarts = new Set(['continuous', 'nextPage', 'oddPage', 'evenPage']);
 
 export function prepareDocxBreakEdit(ast, command) {
+  if (command.kind === 'word.insertPageBreak') {
+    // Standalone page-break paragraphs belong to the body. Resolve the anchor
+    // in the current AST, never by treating the last cell as the table end.
+    const { afterParagraphId, tableId, position } = command;
+    if (position !== undefined && position !== 'before' && position !== 'after')
+      throw new TypeError('Invalid DOCX page break position');
+    if (afterParagraphId !== undefined && tableId !== undefined)
+      throw new Error('Choose one DOCX page break anchor');
+    const target = tableId === undefined ? afterParagraphId : tableId;
+    if (target === undefined) {
+      if (position !== undefined) throw new Error('A positioned page break requires an anchor');
+      return; // The existing anchorless command appends at the document end.
+    }
+    const type = tableId === undefined ? 'paragraph' : 'table';
+    const anchor = typeof target === 'string' && ast.word.blocks.find(block =>
+      block.type === type && block.id.toLowerCase() === target.toLowerCase());
+    if (!anchor) throw new Error('Select a body paragraph or table for a DOCX page break');
+    return describeEdit(ast, command, 'insert', anchor.meta.nodeId, [anchor.meta.nodeId]);
+  }
   if (command.kind === 'word.insertHardBreak') return prepareHardBreak(ast, command);
   if (command.kind === 'word.deleteHardBreak') {
     const location = typeof command.paragraphId === 'string' && findParagraphLocation(ast.word.blocks, command.paragraphId);

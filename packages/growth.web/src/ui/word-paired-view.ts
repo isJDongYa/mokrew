@@ -4,6 +4,7 @@ import { mountDocumentPages } from './document-pages.js';
 import { officeLabel } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
+import type { WordSettingsDraft, WordSettingsSwitch } from './word-settings.js';
 import { wordPageWindow } from './word-page-window.js';
 import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 
@@ -17,6 +18,7 @@ type Comparison = {
   linked: boolean;
   positions: Map<Tab,Position>;
   caret?: Caret;
+  paragraphDrafts?: Map<Tab,{target:string;draft:WordSettingsDraft}>;
 };
 // Only currently open tabs participate. A comparison never reopens a file from disk.
 const comparisons = new WeakMap<Tab,Comparison>();
@@ -32,6 +34,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   available: () => boolean;
   place: (paragraph: string, offset: number) => void;
   prepare: () => Promise<void>;
+  paragraphTarget: () => string | undefined;
   history: (direction:'undo'|'redo')=>void;
   editableText:(id:string)=>string|undefined;
   replaceText:(id:string,before:string,after:string)=>Promise<void>;
@@ -63,8 +66,14 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   const peers = () => app.openDocumentTabs().filter(t => t.resource !== tab.resource && /\.docx$/iu.test(t.name));
   let pair = comparisons.get(tab);
   const peer = () => pair && (pair.left===tab ? pair.right : pair.left);
+  const stale = () => local(['原文档窗口已关闭或编辑目标已更改，请重新打开段落设置。',
+    'The original window closed or the selection changed. Reopen Paragraph settings.']);
   function forget(comparison?: Comparison) {
     if (!comparison) return;
+    if (comparison.paragraphDrafts?.size) {
+      comparison.paragraphDrafts.clear();
+      app.alert(stale());
+    }
     comparisons.delete(comparison.left);
     comparisons.delete(comparison.right);
   }
@@ -134,7 +143,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   });
 
   // Only the active side owns the editor, document commands and native history.
-  function swap(caret?: Caret) {
+  function swap(caret?: Caret, suspend?:()=>boolean) {
     if (!dual()) return;
     const before = layout;
     const other = peer();
@@ -143,6 +152,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       if (stopped || before!==layout || other!==peer()) return;
       if (pair && other) {
         if (!peers().includes(other)) { close(); return }
+        if (suspend && !suspend()) return;
         pair.positions.set(tab,position(primary));
         pair.positions.set(other,position(viewport));
         pair.caret=caret;
@@ -164,6 +174,33 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
       else primary.focus({preventScroll:true});
       handlers.changed();
     });
+  }
+  // Remount from plain draft data only. An old panel's dispatch function belongs to a disposed editor.
+  let resumeParagraph: ((draft:WordSettingsDraft)=>void) | undefined;
+  function paragraphSettings(open:(owner:HTMLElement,windows?:WordSettingsSwitch)=>void, enabled:boolean) {
+    const launch = (owner:HTMLElement, resume?:WordSettingsDraft) => {
+      const active = pair;
+      const target = active && handlers.paragraphTarget();
+      if (!active || !target) {
+        if (resume) app.alert(stale());
+        else open(owner);
+        return;
+      }
+      open(owner,{
+        resume,
+        validate:()=>{
+          if (stopped || pair!==active || comparisons.get(tab)!==active || handlers.paragraphTarget()!==target) throw new Error(stale());
+        },
+        switchWindow:take=>swap(undefined,()=>{
+          const draft=take();
+          if (!draft) return false;
+          (active.paragraphDrafts ??= new Map()).set(tab,{target,draft});
+          return true;
+        }),
+      });
+    };
+    resumeParagraph = enabled ? draft=>launch(primary,draft) : undefined;
+    return (owner:HTMLElement)=>launch(owner);
   }
   viewport.addEventListener('click',event=>{
     if (!dual() || !(event.target instanceof Element) || event.target.closest('button,input,select,a,textarea')) return;
@@ -236,6 +273,12 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
           pair.caret=undefined;
           if (caret) handlers.place(caret.paragraph,caret.offset);
           restoring=false;
+          const pending = pair.paragraphDrafts?.get(tab);
+          if (pending) {
+            pair.paragraphDrafts?.delete(tab);
+            if (resumeParagraph && handlers.paragraphTarget()===pending.target) resumeParagraph(pending.draft);
+            else app.alert(stale());
+          }
         }
         if (pair?.linked) onPrimary();
       });
@@ -542,7 +585,7 @@ export function createWordPairedView(app: Workbench, center: HTMLElement, primar
   }
   let otherCount=peers().length;
   return {
-    open,split,splitOptions,compare,sync,swap,arrange,reset,canReset:()=>dual()||hasWindow(),
+    open,split,splitOptions,compare,sync,swap,arrange,reset,paragraphSettings,canReset:()=>dual()||hasWindow(),
     newWindow:native?()=>app.act(()=>openWindow()):undefined,
     hasWindow,closeWindow:()=>{closeWindow();handlers.changed()},
     splitting:()=>layout==='split',

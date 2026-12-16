@@ -17,24 +17,24 @@ function surface(properties:Fields):Paint {
 
 function tablePaint(style:Fields, look:Fields) {
   const resolved = object(style.computed);
-  const base = surface(resolved);
   const conditions = new Map(records(resolved.conditions).map(c=>[c.type,surface(object(c.computed))]));
+  const base = {...surface(resolved), ...conditions.get('wholeTable')};
   const band = (name:string) => numeric(Number(attr(child(resolved.table,name),'val'))) || 1;
   const rowBand = band('tblStyleRowBandSize'), columnBand = band('tblStyleColBandSize');
-  return (row:number, col:number, lastRow:boolean, lastCol:boolean) => {
+  return (row:number, col:number, lastRow:boolean, lastCol:boolean, rowLook:Fields=look) => {
     const cell = {...base};
     const apply = (key:string) => Object.assign(cell,conditions.get(key));
-    const r = row - Number(!!look.firstRow), c = col - Number(!!look.firstColumn);
-    if (look.horizontalBanding && r>=0) apply(Math.floor(r/rowBand)%2 ? 'band2Horz' : 'band1Horz');
-    if (look.verticalBanding && c>=0) apply(Math.floor(c/columnBand)%2 ? 'band2Vert' : 'band1Vert');
-    if (look.firstColumn && col===0) apply('firstCol');
-    if (look.lastColumn && lastCol) apply('lastCol');
-    if (look.firstRow && row===0) apply('firstRow');
-    if (look.lastRow && lastRow) apply('lastRow');
-    if (look.firstRow && look.firstColumn && row===0 && col===0) apply('nwCell');
-    if (look.firstRow && look.lastColumn && row===0 && lastCol) apply('neCell');
-    if (look.lastRow && look.firstColumn && lastRow && col===0) apply('swCell');
-    if (look.lastRow && look.lastColumn && lastRow && lastCol) apply('seCell');
+    const r = row - Number(!!rowLook.firstRow), c = col - Number(!!rowLook.firstColumn);
+    if (rowLook.horizontalBanding && r>=0) apply(Math.floor(r/rowBand)%2 ? 'band2Horz' : 'band1Horz');
+    if (rowLook.verticalBanding && c>=0) apply(Math.floor(c/columnBand)%2 ? 'band2Vert' : 'band1Vert');
+    if (rowLook.firstColumn && col===0) apply('firstCol');
+    if (rowLook.lastColumn && lastCol) apply('lastCol');
+    if (rowLook.firstRow && row===0) apply('firstRow');
+    if (rowLook.lastRow && lastRow) apply('lastRow');
+    if (rowLook.firstRow && rowLook.firstColumn && row===0 && col===0) apply('nwCell');
+    if (rowLook.firstRow && rowLook.lastColumn && row===0 && lastCol) apply('neCell');
+    if (rowLook.lastRow && rowLook.firstColumn && lastRow && col===0) apply('swCell');
+    if (rowLook.lastRow && rowLook.lastColumn && lastRow && lastCol) apply('seCell');
     return cell;
   };
 }
@@ -46,6 +46,7 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
   const set = (styleId:unknown) => ({kind:'word.setTableProperties',tableId:table.id,properties:{styleId}});
   const restores:(()=>void)[] = [];
   let owner:HTMLElement|undefined;
+  let origin:Element|null=null;
   const reset = () => {
     restores.splice(0).forEach(restore=>restore());
     owner=undefined;
@@ -53,14 +54,22 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
   const preview = (tile:HTMLElement, paint:ReturnType<typeof tablePaint>) => {
     if (owner===tile || readOnly) return;
     reset();
-    const pane=quick.closest('.document-pane');
-    if (!pane) return;
+    const pane=quick.closest('.document-pane')??origin;
+    if (!pane?.isConnected) return;
     owner=tile;
     const rows = records(table.rows);
     const cells = new Map<string,{cell:Fields; paint:Paint}>();
     rows.forEach((row,y)=>{
       const items=records(row.cells);
-      items.forEach((cell,x)=>cells.set(stringValue(cell.id),{cell,paint:paint(y,numeric(cell.gridColumnIndex),y===rows.length-1,x===items.length-1)}));
+      const exception = object(row.rowExceptionProperties).look;
+      const rowLook = exception ? object(exception) : look;
+      items.forEach((cell,x)=>{
+        const col=numeric(cell.gridColumnIndex);
+        const last=Array.isArray(table.columnWidths) && table.columnWidths.length
+          ? col + (numeric(cell.colSpan) || 1) === table.columnWidths.length
+          : x===items.length-1 && !row.gridAfter;
+        cells.set(stringValue(cell.id),{cell,paint:paint(y,col,y===rows.length-1,last,rowLook)});
+      });
     });
     const selector='table[data-word-table="'+CSS.escape(stringValue(table.id))+'"] [data-word-cell]';
     for (const node of pane.querySelectorAll<HTMLElement>(selector)) {
@@ -104,14 +113,18 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
     }
     control.replaceChildren(sample,element('span','word-style-gallery-sample',name));
     for(const event of ['pointerenter','focus']) control.addEventListener(event,()=>preview(control,paint));
-    for(const event of ['pointerleave','blur']) control.addEventListener(event,()=>{if(owner===control)reset()});
+    for(const event of ['pointerleave','blur']) control.addEventListener(event,()=>{
+      if(owner===control && (event==='blur'||control.ownerDocument.activeElement!==control))reset();
+    });
     return control;
   };
   const shortlist=styles.slice(0,6), active=styles.find(s=>s.id===table.styleId);
   if(active&&!shortlist.includes(active))shortlist[5]=active;
   for (const style of shortlist) quick.append(tile(style));
   const more=tools.action(['全部表格样式','All table styles'],'table-properties',anchor=>{
+    origin=anchor.closest('.document-pane')??origin;
     const panel=element('div','menu word-style-gallery');
+    panel.style.background='rgb(from var(--raised) r g b / 1)';
     const search=input(tools.label(['筛选表格样式','Filter table styles']),'','search');
     const grid=element('div','word-style-gallery-tiles');
     const filters=element('div');
@@ -177,9 +190,96 @@ export function wordTableStyleGallery(tools:OfficeTools, word:Fields, table:Fiel
       if (next<0) search.focus();
       else tiles[Math.min(next,tiles.length-1)]!.focus();
     });
-    tools.app.popups.toolbar(()=>anchor.isConnected?anchor.getBoundingClientRect():undefined,panel,reset,anchor);
+    tools.app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',reset);
     search.focus({preventScroll:true});
   },{disabled:readOnly||!styles.length});
+  const gallery=tools.action(['表格样式选项','Table style options'],'chevron-down',anchor=>{
+    origin=anchor.closest('.document-pane');
+    const panel=element('div','menu word-table-presets');
+    panel.setAttribute('role','dialog');panel.setAttribute('aria-label',tools.label(['表格样式','Table styles']));
+    panel.style.cssText='width:min(454px,94vw);padding:12px;display:grid;gap:10px;max-height:min(600px,75vh);overflow:auto;background:rgb(from var(--raised) r g b / 1)';
+    const theme=element('div'),flags=element('div'),standard=element('div'),other=element('div');
+    for (const row of [theme,flags])row.style.cssText='display:flex;gap:8px;align-items:center;justify-content:space-between';
+    theme.append(element('strong','',tools.label(['主题颜色','Theme colors'])));
+    for (const grid of [standard,other])grid.style.cssText='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px';
+    standard.dataset.wordTableTemplates='standard';other.dataset.wordTableTemplates='other';
+    const styleId=stringValue(table.styleId);
+    let accent=Number(/-Accent([1-6])$/u.exec(styleId)?.[1]??0);
+    const choices=[
+      ['firstRow',['首行','First row']],['firstColumn',['首列','First column']],
+      ['horizontalBanding',['隔行','Banded rows']],['verticalBanding',['隔列','Banded columns']],
+      ['lastRow',['末行','Last row']],['lastColumn',['末列','Last column']],
+    ] as const;
+    const draft=Object.fromEntries(choices.map(([key])=>[key,!!look[key]]));
+    const accentNodes:HTMLButtonElement[]=[];
+    const palette=object(object(word.themePalette).palette);
+    for(let i=0;i<=6;i++){
+      const name=tools.label(i?['强调色 '+i,'Accent '+i]:['黑色','Black']);
+      const swatch=button(name,()=>{accent=i;refresh()});
+      const bg=solidColor(palette[i?'accent'+i:'dk1'])||['#000000','#4F81BD','#C0504D','#9BBB59','#8064A2','#4BACC6','#F79646'][i]!;
+      swatch.style.cssText='min-width:22px;width:22px;height:22px;min-height:22px;border:1px solid var(--line);padding:0;border-radius:50%;background:'+bg+';color:white;text-shadow:0 1px 2px #222';
+      swatch.dataset.wordTableAccent=String(i);swatch.title=name;
+      accentNodes.push(swatch);theme.append(swatch);
+    }
+    for(const [key,title] of choices) {
+      const label=element('label'),check=input(tools.label(title),'','checkbox');
+      check.checked=!!draft[key];check.dataset.wordTableLook=key;
+      check.addEventListener('change',()=>{draft[key]=check.checked;refresh()});
+      label.style.cssText='display:inline-flex;gap:2px;align-items:center;white-space:nowrap';
+      label.append(check,tools.label(title));flags.append(label);
+    }
+    const apply=(item:Fields,diagonal=false)=>{
+      reset();tools.app.popups.close();
+      const change={kind:'word.setTableProperties',tableId:table.id,properties:{styleId:item.id,look:{...draft}}};
+      const cell=records(records(table.rows)[0]?.cells)[0];
+      if(diagonal&&cell){
+        const edge={style:'single',size:.5,color:solidColor(palette[accent?'accent'+accent:'dk1'])||'#000000'};
+        tools.app.act(()=>tools.dispatch({kind:'document.batch',commands:[change,{kind:'word.setTableCellProperties',tableId:table.id,cellId:cell.id,
+          properties:{borders:{...object(object(cell.directCellProperties).borders),diagonalDown:edge}}}]}));
+      }else tools.app.act(()=>tools.dispatch(change));
+    };
+    function refresh(){
+      reset();
+      accentNodes.forEach((n,i)=>{n.textContent=i===accent?'✓':'';n.setAttribute('aria-pressed',String(i===accent))});
+      standard.replaceChildren();other.replaceChildren();
+      const base=['TableNormal','LightShading','LightList','MediumList1','MediumList2','TableGrid',
+        'MediumShading1','TableGrid','MediumGrid1','MediumGrid2','LightGrid','MediumGrid3'];
+      const extras=['ColorfulShading','ColorfulGrid','MediumShading2','ColorfulList','DarkList','MediumGrid3','MediumShading1','MediumShading2'];
+      [...base,...extras].forEach((family,index)=>{
+        const item=styles.find(s=>s.id===family+'-Accent'+accent)??styles.find(s=>s.id===family);
+        if(!item)return;
+        const diagonal=index===5;
+        const name=diagonal?tools.label(['斜线表头','Diagonal header']):stringValue(item.name??item.id);
+        const control=button(name,()=>apply(item,diagonal));
+        control.replaceChildren();control.title=name;
+        control.dataset.wordTablePreset=String(index);control.dataset.wordStyleId=stringValue(item.id);
+        control.dataset.hint=name;
+        control.style.cssText='width:100%;height:48px;padding:4px;background:white;display:grid;gap:0;align-items:stretch;justify-items:stretch;overflow:hidden;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));border:1px solid var(--line)';
+        control.setAttribute('aria-pressed',String(item.id===styleId&&!diagonal));
+        const paint=tablePaint(item,draft);
+        const tint=solidColor(palette[accent?'accent'+accent:'dk1'])||'#000000';
+        for(let i=0;i<16;i++){
+          const part=element('span'),style=paint(Math.floor(i/4),i%4,i>=12,i%4===3);
+          const grid=/Grid/u.test(family);
+          const ink=style.edge||tint;
+          part.style.cssText='background-color:'+(style.fill||'white')+';color:'+ink+';position:relative';
+          if (grid||index!==0&&(i<4||i>=12||/List/u.test(family)))part.style.borderBottom='1px solid '+ink;
+          if(grid){part.style.borderRight='1px solid '+ink;if(i%4===0)part.style.borderLeft='1px solid '+ink}
+          if(index&&i<4)part.style.borderTop='1px solid '+ink;
+          if(diagonal&&i===0)part.style.backgroundImage='linear-gradient(to top right,transparent 46%,currentColor 47% 53%,transparent 54%)';
+          const dash=element('span');dash.style.cssText='position:absolute;left:30%;right:30%;top:45%;height:1px;background:'+tint;
+          part.append(dash);control.append(part);
+        }
+        for(const event of ['pointerenter','focus'])control.addEventListener(event,()=>preview(control,paint));
+        for(const event of ['pointerleave','blur'])control.addEventListener(event,()=>{if(owner===control)reset()});
+        (index<base.length?standard:other).append(control);
+      });
+    }
+    refresh();
+    const library=button(tools.label(['更多表格样式','More table styles']),()=>{reset();tools.app.popups.close();more.click()});
+    panel.append(theme,flags,standard,element('strong','',tools.label(['其他样式','Other styles'])),other,library);
+    tools.app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',reset);
+  },{disabled:readOnly||!styles.length,compact:true});
   const clear=tools.command(['清除表格样式','Clear table style'],'eraser',table.styleId && !readOnly ? set(null) : undefined);
-  return tools.group(['样式','Styles'],styles.length?quick:undefined,more,clear);
+  return tools.group(['样式','Styles'],styles.length?quick:undefined,gallery,more,clear);
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import { probe } from './check-docx-page-geometry-desktop.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
 export const coreFixtures = ['docx-04-multilingual-formatting.docx','docx-32-river-gate-asset-register.docx'];
@@ -240,20 +241,108 @@ async function observeLayout({host,workspace,hit,evaluate,until,resize,savedChec
   return {surface,request,inspect,editMode,persist};
 }
 
-export async function checkDocxCoreReflow(context) {
+// Test the physical lines independently of the renderer’s measurement cache.
+// Keep page reads pinned to the same revision, including very dense tables.
+async function reflowDetail(context,test,paragraphId) {
+  const {host,activeDocument,evaluate,until}=context;
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const {revision}=await status();
+  const visual=await evaluate(`(async()=>{
+    const sheets=Array.from(document.querySelectorAll('.document-body .office-page[data-document-page]'));
+    const paragraphs=sheets.flatMap(p=>[...p.querySelectorAll('p[data-paragraph]')]);
+    const target=paragraphs.find(p=>p.dataset.paragraph===${JSON.stringify(paragraphId)}&&!p.closest('[data-word-repeated-header]'));
+    target.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const lines=[],hits=[];
+    for(const [i,page] of sheets.entries()){
+      const box=page.getBoundingClientRect();
+      const scale=box.width/parseFloat(page.style.inlineSize);
+      const round=n=>Math.round(n/scale*64)/64;
+      for(const p of page.querySelectorAll('p[data-paragraph]')){
+        const walk=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+        const range=document.createRange();
+        let offset=Number(p.dataset.wordFragmentStart)||0;
+        for(let node;node=walk.nextNode();){
+          range.selectNodeContents(node);
+          for(const rect of range.getClientRects())if(rect.width>0&&rect.height>0)
+            lines.push([i+1,p.dataset.paragraph,offset,round(rect.x-box.x),round(rect.y-box.y),round(rect.width),round(rect.height)]);
+          if(p===target&&!node.parentElement.closest('[data-word-inline-length],button')){
+            for(const j of new Set([0,1,node.length-1])){
+              if(j<0||j>=node.length||!node.data[j].trim())continue;
+              range.setStart(node,j);range.setEnd(node,j+1);
+              const r=range.getBoundingClientRect();
+              const x=r.x+r.width*.3,y=r.y+r.height*.5;
+              if(!r.width||!target.contains(document.elementFromPoint(x,y)))continue;
+              const caret=document.caretPositionFromPoint(x,y);
+              if(!caret||!p.contains(caret.offsetNode))continue;
+              const before=document.createRange();
+              before.selectNodeContents(p);before.setEnd(caret.offsetNode,caret.offset);
+              hits.push([i+1,offset+j,Number(p.dataset.wordFragmentStart||0)+before.toString().length]);
+            }
+          }
+          offset+=node.length;
+        }
+      }
+    }
+    return {labels:sheets.map(s=>s.dataset.pageLabel),lines,hits};
+  })()`);
+  assert.ok(visual.hits.some(([,expected,actual])=>actual===expected),'glyph hit at '+paragraphId);
+  const pages=[];
+  let layout;
+  for(const [index,label] of visual.labels.entries()){
+    const read=cursor=>test.read({scope:'page',page:index+1,limit:100,cursor});
+    const page=await until(async()=>{
+      try {
+        const p=await read();
+        return p.pageCount===visual.labels.length&&p.metrics&&p;
+      }catch(error){if(!/排版|布局|分页/u.test(String(error)))throw error}
+    },'latest published revision for page '+(index+1));
+    layout??=page.layoutId;
+    assert.equal(page.layoutId,layout);
+    assert.equal(page.label,label);
+    const {physical,sectionId,paper,items,metrics}=page;
+    let cursor=page.nextCursor;
+    while(cursor){
+      const more=await read(cursor);
+      assert.equal(more.layoutId,layout);
+      assert.equal(more.offset,items.length);
+      items.push(...more.items);
+      cursor=more.nextCursor;
+    }
+    pages.push({physical,label,sectionId,paper,items,objects:metrics.objects});
+  }
+  assert.equal((await status()).revision,revision);
+  return {pages,...visual};
+}
+
+export const reflowEdgeFixtures=[...reflowFixtures,'docx-24-gantry-clearance-anchors.docx'];
+export const checkReflowEdges=context=>checkDocxCoreReflow(context,true);
+export async function checkDocxCoreReflow(context,edges=false) {
   const {project,openOffice,activeDocument,hit,evaluate,until,toggleMax,saveDocument,reopenSavedOffice,shot,savedChecklistSamples,passed}=context;
   const {surface,request,inspect,editMode,persist}=await observeLayout(context);
   const issues=[];
-  for(const [name,location] of [...reflowFixtures.map(name=>[name,'middle']),[reflowFixtures[3],'first'],[reflowFixtures[3],'last']]) try {
+  const cases=edges?[[reflowEdgeFixtures[4],'anchor'],[reflowFixtures[0],'table'],[reflowFixtures[1],'note'],
+    [reflowFixtures[3],'start'],[reflowFixtures[3],'end']]:
+    [...reflowFixtures.map(name=>[name,'middle']),[reflowFixtures[3],'first'],[reflowFixtures[3],'last']];
+  for(const [name,location] of cases) try {
     const code=name.slice(5,7)+(location==='middle'?'':'-'+location);
+    const test=probe(context,name);
+    if(location==='table')test.prepare(xml=>{
+      const sect=xml.match(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/u)[0];
+      const table=xml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/u)[0];
+      const rows=table.match(/<w:tr\b[\s\S]*?<\/w:tr>/gu);
+      const header=table.slice(0,table.indexOf(rows[0]))+rows[0];
+      const split='<w:p><w:pPr>'+sect.replace('w:left="1224"','w:left="930"')+'</w:pPr></w:p>';
+      return xml.replace(table,header+rows.slice(1,13).join('')+'</w:tbl>'+split+header+rows.slice(13).join('')+'</w:tbl>');
+    });
     const path=join(project,name), source=readFileSync(path), baseline=open(path,source);
     const paragraphIds=new Set();
     const visit=blocks=>{for(const b of blocks) {
-      if(b.type==='paragraph' && b.text?.length>=2 && !b.runs?.some(r=>r.fieldId||r.image))paragraphIds.add(b.id);
+      if(b.type==='paragraph' && b.text?.length>=2 && !b.runs?.some(r=>r.fieldId||(r.image&&location!=='anchor')))paragraphIds.add(b.id);
       for(const row of b.rows??[])for(const cell of row.cells)visit(cell.blocks);
     }};
     visit(baseline.ast().word.blocks);
-    if(location==='middle')await openOffice(name,surface);
+    if(location==='middle'||edges&&location!=='end')await openOffice(name,surface);
     else await toggleMax(true);
     await editMode();
     const id=await activeDocument();
@@ -265,13 +354,26 @@ export async function checkDocxCoreReflow(context) {
     // A long footnote may occupy an entire sheet without a body anchor.
     const middle=main.map((_,i)=>i).filter(i=>main[i].length)
       .sort((a,b)=>Math.abs(a-(main.length-1)/2)-Math.abs(b-(main.length-1)/2))[0];
-    const page=location==='first'?0:location==='last'?main.length-1:middle;
+    const chosen={note:'Record anchor for the long footnote',anchor:'Observe the opening',table:'NB-013'}[location];
+    const page=chosen?main.findIndex(list=>list.some(b=>b[2].startsWith(chosen))):
+      ['first','start'].includes(location)?0:['last','end'].includes(location)?main.length-1:middle;
     const candidates=main[page]??[];
-    const paragraphId=candidates[Math.floor(candidates.length/2)]?.[1];
+    const paragraphId=(chosen?candidates.find(b=>b[2].startsWith(chosen)):
+      location==='start'?candidates[0]:location==='end'?candidates.at(-1):candidates[Math.floor(candidates.length/2)])?.[1];
     assert.ok(paragraphId,'editable body paragraph on middle sheet of '+name);
+    const detail=async label=>{
+      if(!edges)return;
+      const result=await reflowDetail(context,test,paragraphId);
+      persist(code+'-'+label+'-lines',result);
+      if(location==='table')assert.equal(new Set(result.pages.map(p=>p.sectionId)).size,2);
+      if(location==='anchor')assert.equal(result.pages.flatMap(p=>p.objects).length,5);
+      return result;
+    };
+    const original=await detail('initial');
     const command={kind:'word.editTextSelection',paragraphId,startOffset:1,endOffset:1,text:'甲'};
     const before=(await request('document.status',{id})).revision;
     const expected=baseline.read({scope:'paragraph',id:paragraphId}).word.text;
+    if(location==='note'||location==='anchor')command.expectedLength=expected.length;
     const needle=expected[0]+'甲'+expected.slice(1,4);
     const update=await request('document.command',{id,revision:before,command});
     assert.equal(update.revision,before+1);
@@ -280,21 +382,25 @@ export async function checkDocxCoreReflow(context) {
       return snapshot.pages.some(p=>p.blocks.some(b=>b[1]===paragraphId && b[2].includes(needle)))===present && snapshot;
     },'edited paragraph is projected from the new AST on '+code);
     const live=await edited(true);
+    const active=await detail('live');
     console.log('DOCX reflow',code,initial.pages.length,paragraphId,JSON.stringify(live.stats));
     persist(code+'-live',{initial,live,paragraphId});
     if(!live.stats?.reused)issues.push(name+' did not reuse measurements');
     if (!live.stats?.firstAffected || live.stats.firstAffected>page+1 || live.stats.lastAffected<page+1)
       issues.push(name+' did not account for edited page '+(page+1));
     if(['03','79','12'].includes(code) && !live.stats?.restoredAfter)issues.push(name+' no equivalent placement after edit');
-    if(!live.stats?.restored)issues.push(name+' did not reuse equivalent flow checkpoints');
+    if(location==='anchor')assert.equal(live.stats?.restored,0,'recompute wrapping at current anchors');
+    else if(!live.stats?.restored)issues.push(name+' did not reuse equivalent flow checkpoints');
     if(code==='03' && !live.stats?.restoredRows)issues.push(name+' did not resume at a row boundary');
     assert.deepEqual(readFileSync(path),source);
     await hit('undo reflow','.office-quick-actions button[aria-label="撤销"]');
     const undone=await edited(false);
+    assert.deepEqual(await detail('undo'),original,'original line metrics and hits after undo '+code);
     persist(code+'-undo',undone);
     assert.deepEqual(undone.pages,initial.pages,'undo page geometry '+code);
     await hit('redo reflow','.office-quick-actions button[aria-label="重做"]');
     const redone=await edited(true);
+    assert.deepEqual(await detail('redo'),active,'same lines, offsets and hits after redo '+code);
     assert.deepEqual(redone.pages,live.pages,'redo page geometry '+code);
     await shot('docx-core-reflow-'+code);
     await saveDocument();
@@ -305,6 +411,7 @@ export async function checkDocxCoreReflow(context) {
     assert.notEqual(await activeDocument(),id);
     await editMode();
     const cold=await edited(true);
+    assert.deepEqual(await detail('cold'),active,'full composition, offsets and hits '+code);
     persist(code+'-cold',cold);
     assert.deepEqual(cold.pages,live.pages,'fully recomposed pages after cold open '+code);
     if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,location==='middle'?name:code+'.docx'),output);
@@ -317,6 +424,7 @@ export async function checkDocxCoreReflow(context) {
     if(await evaluate('document.querySelectorAll(".dock").length===1'))await toggleMax(false);
   }
   assert.deepEqual(issues,[]);
+  if(edges)passed('LY-02');
 }
 
 export const historyFixtures=[coreFixtures[0]];

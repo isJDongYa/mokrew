@@ -1,5 +1,6 @@
 import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { element } from './dom.js';
+import { wordSplitButton } from './word-split-button.js';
 import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
 import { wordCentimeters } from './word-settings.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
@@ -68,7 +69,8 @@ export function wordTextBoxFlows(blocks: Fields[]): TextBoxFlow {
       const vertical=object(drawing.box).direction!=='horz';
       const x = (numeric(drawing.width) - numeric(insets.left) - numeric(insets.right) - 2) * 4 / 3;
       const y = (numeric(drawing.height) - numeric(insets.top) - numeric(insets.bottom) - 2) * 4 / 3;
-      const width=vertical?y:x;
+      const available=vertical?y:x;
+      const width=available>0 && object(drawing.box).wrap===false ? Infinity : available;
       let room=vertical?x:y;
       const part: TextBoxFragment[] = [];
       while (remaining.length && room > 0 && width > 0) {
@@ -98,13 +100,34 @@ function fitTextBoxParagraph(ctx: CanvasRenderingContext2D, paragraph: Fields, w
   width=Math.max(1,width-(start+end)*4/3);
   let current = 1, advance = indent*4/3, seen = 0, limit = 0;
   const words = new Intl.Segmenter(undefined, { granularity: 'word' });
-  for (const run of runs) {
-    ctx.font = (run.italic ? 'italic ' : '') + (run.bold ? 'bold ' : '') + measure(size(run)) + ' serif';
+  let graphemes: Intl.Segmenter | undefined;
+  measureRuns: for (const run of runs) {
+    const family = stringValue(run.fontFamily);
+    ctx.font = (run.italic ? 'italic ' : '') + (run.bold ? 'bold ' : '') + measure(size(run))
+      + ' ' + (family ? JSON.stringify(family) + ', serif' : 'serif');
     for (const { segment } of words.segment(stringValue(run.text))) {
       if (segment === '\n') { current++; advance = 0 }
       else {
         const length = ctx.measureText(segment).width;
         if (seen && advance && advance + length > width && !/^\s+$/u.test(segment)) { current++; advance = 0 }
+        if (current > allowed) break measureRuns;
+        if (length > width) {
+          // Mirrors overflow-wrap:anywhere for a token wider than a whole
+          // line. A continuation offset is in UTF-16 units, but must not
+          // bisect an emoji, combining mark or other grapheme cluster.
+          graphemes ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+          for (const unit of graphemes.segment(segment)) {
+            const step = ctx.measureText(unit.segment).width;
+            if (advance > 0 && advance + step > width) {
+              if (++current > allowed) break measureRuns;
+              advance = 0;
+            }
+            advance += step;
+            seen += unit.segment.length;
+            limit = seen;
+          }
+          continue;
+        }
         advance += length;
       }
       seen += segment.length;
@@ -205,7 +228,14 @@ export function wordInsertTextBox(view: OfficeView, disabled: boolean, afterPara
   if (place) {
     const trigger = tools.action(caption, 'square-pen', ()=>place(vertical), { disabled });
     trigger.dataset.wordInsertTextBox = '';
-    return trigger;
+    if (vertical) return trigger;
+    const options = tools.menu(['文本框', 'Text box'], 'chevron-down', disabled ? [] : [
+      { label: tools.label(['横向', 'Horizontal']), icon: 'align-left', run: () => place(false) },
+      { label: tools.label(['竖向', 'Vertical']), icon: 'arrow-down', run: () => place(true) },
+      { label: tools.label(['多行文字', 'Multiline text']), icon: 'rows-3', run: () => place(false) },
+    ], true, 'position');
+    options.dataset.wordInsertTextBox = '';
+    return wordSplitButton(trigger, options);
   }
   return tools.form(caption, 'square-pen', [
     { id: 'name', label: ['名称', 'Name'], value: tools.label(['文本框', 'Text box']) },

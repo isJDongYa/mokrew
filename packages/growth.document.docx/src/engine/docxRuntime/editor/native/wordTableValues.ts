@@ -12,3 +12,13 @@ export function wordTableSide(namespace: string, side: string) {
   if (side === 'right') return 'end';
   return side;
 }
+
+// The ribbon accepts the older long forms. Strict only admits the short forms.
+const strictDirections = new Map([
+  ['lrTb', 'tb'], ['lrTbV', 'tbV'], ['tbRl', 'rl'],
+  ['tbRlV', 'rlV'], ['btLr', 'lr'], ['tbLrV', 'lrV'],
+]);
+
+export function wordCellDirection(namespace: string, direction: string) {
+  return namespace === OOXML_NAMESPACE.strictWordprocessingml ? strictDirections.get(direction) ?? direction : direction;
+}

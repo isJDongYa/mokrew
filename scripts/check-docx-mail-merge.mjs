@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { channel } from 'node:diagnostics_channel';
 import { aLetter, mailMergeFixtures } from './docx-mail-merge-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
@@ -220,4 +221,119 @@ test('DOCX-E243 writes a native Number 10 envelope page with real mapped address
   assert.deepEqual(content, ['Rail Supply Dispatch\nNorth Office', 'Cleo Ford\nAccess Office\n73 Signal Road\nBath BA3 3AA\nUnited Kingdom']);
   assert.equal(envelope.ast().word.pageLayout.width, 684);
   assert.equal(envelope.ast().word.pageLayout.height, 297);
+});
+
+test('WM-28 local template preserves its header relationship, query metadata and mappings while independent letters drop them', async () => {
+  const base = configured();
+  base.apply({kind:'word.setMailMergeRecipientIncluded',ordinal:1,include:false});
+  const template = unzipSync(base.save());
+  const header = 'word/mailMerge/columns.csv';
+  const connect = 'Data Source=OfflineRoster;Mode=Read';
+  const query = "SELECT * FROM [OfflineRoster] WHERE [Status] = 'Active'";
+  const replace = (name, before, after) => {
+    const xml = strFromU8(template[name]);
+    assert.ok(xml.includes(before),before);
+    template[name] = strToU8(xml.replace(before,after));
+  };
+  template[header] = Buffer.from(table.toString('utf8').split('\n')[0]+'\n');
+  replace('[Content_Types].xml','</Types>','<Override PartName="/'+header+'" ContentType="text/csv"/></Types>');
+  replace(settingsRelationships,'</Relationships>',
+    '<Relationship Id="rHeader" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/mailMergeHeaderSource" '+
+    'Target="mailMerge/columns.csv" TargetMode="Internal"/></Relationships>');
+  replace(settingsPart,'<w:dataType ','<w:linkToQuery/><w:dataType ');
+  replace(settingsPart,'<w:dataSource ','<w:connectString w:val="'+connect+'"/><w:query w:val="'+query+'"/><w:dataSource ');
+  replace(settingsPart,'<w:odso>','<w:headerSource r:id="rHeader"/><w:odso>');
+  replace(settingsPart,'<w:src ','<w:table w:val="OfflineRoster"/><w:src ');
+  const bytes = Buffer.from(zipSync(template));
+  const dataPart = base.ast().word.mailMergeSource.partPath;
+  const rulesPart = 'word/recipientData.xml';
+  const summary = {file, header, dataPart, rulesPart, connect, query, openedSockets:0, letters:[]};
+  const verify = (doc,excluded) => {
+    const {word,container} = doc.ast();
+    const mail = word.settings.mailMerge;
+    assert.equal(mail.linkToQuery,true);
+    assert.equal(mail.query,query);
+    assert.equal(mail.connectionString,connect);
+    assert.equal(mail.headerSourcePartPath,header);
+    assert.equal(mail.dataSourcePartPath,dataPart);
+    assert.equal(mail.odso.sourcePartPath,dataPart);
+    assert.equal(mail.odso.table,'OfflineRoster');
+    assert.equal(mail.odso.recipientDataPartPath,rulesPart);
+    assert.deepEqual(doc.readPart(header),Buffer.from(template[header]));
+    assert.deepEqual(doc.readPart(dataPart),table);
+    const src = word.mailMergeSource;
+    assert.equal(src.records.length,4);
+    assert.equal(src.mappings['First Name'],'Given');
+    assert.equal(src.mappings['Last Name'],'Family');
+    assert.deepEqual(src.excludedRecords,excluded);
+    const links=container.relationshipSets.find(set=>set.sourcePart===settingsPart).relationships
+      .filter(link=>[header,dataPart,rulesPart].includes(link.resolvedTarget))
+      .map(link=>({id:link.id,type:link.type.split('/').at(-1),part:link.resolvedTarget,mode:link.targetMode}))
+      .sort((left,right)=>left.part.localeCompare(right.part));
+    assert.deepEqual(links.map(link=>link.part).sort(),[header,dataPart,rulesPart].sort());
+    if(summary.links)assert.deepEqual(links,summary.links);
+    summary.links=links;
+    const projection=doc.preview();
+    assert.ok(results(projection).includes('Recipient: Previous recipient'));
+    for(const path of [header,dataPart,rulesPart])assert.ok(!Object.hasOwn(projection.resources,path));
+    const body = JSON.stringify(doc.read({scope:'body'}));
+    assert.doesNotMatch(body,/OfflineRoster|SELECT \*|Asha Lane|Cleo Ford|columns\.csv/);
+    assert.ok(body.includes('Previous recipient'));
+  };
+  const sockets = channel('net.client.socket');
+  const count = () => {summary.openedSockets++};
+  let doc;
+  sockets.subscribe(count);
+  try {
+    doc = open(file,bytes);
+    verify(doc,[1]);
+  } finally { sockets.unsubscribe(count) }
+  assert.equal(summary.openedSockets,0);
+  const schema = async session => (await session.validateSchema()).issues.map(({part,detail,xpath})=>({part,detail,xpath}));
+  assert.deepEqual(await schema(doc),await schema(base));
+  base.close();
+  doc.apply({kind:'word.setMailMergeRecipientIncluded',ordinal:2,include:false});
+  verify(doc,[1,2]);
+  assert.ok(doc.undo());
+  verify(doc,[1]);
+  assert.ok(doc.redo());
+  verify(doc,[1,2]);
+  const saved = doc.save();
+  const archive = unzipSync(saved);
+  assert.deepEqual(archive[docPart],template[docPart]);
+  // The renewed recipient relationship can move in the relation set. The
+  // projection above verifies each relationship's actual ID, role and target.
+  assert.notDeepEqual(archive[rulesPart],template[rulesPart]);
+  const cold = open(file,saved);
+  verify(cold,[1,2]);
+  summary.records = cold.ast().word.mailMergeSource.records.length;
+  summary.excludedOrdinals = cold.ast().word.mailMergeSource.excludedRecords;
+  summary.mappings = cold.ast().word.mailMergeSource.mappings;
+  const select = [0,1,2,3];
+  const display = cold.previewMailMerge({rows:select,index:1});
+  assert.deepEqual([display.mailMergePreview.count,display.mailMergePreview.record],[2,3]);
+  assert.ok(results(display).includes('Recipient: Denu Ali'));
+  const letters = unzipSync(decoded(cold.exportMailMerge({rows:select,destination:'separate'})));
+  assert.equal(Object.keys(letters).length,2);
+  for (const [name,letter] of Object.entries(letters)) {
+    const raw = unzipSync(letter);
+    assert.doesNotMatch(Object.keys(raw).join('\n'),/mailMerge|recipientData|\.csv/i);
+    assert.doesNotMatch(Object.values(raw).map(part=>Buffer.from(part).toString('utf8')).join('\n'),
+      /mailMerge|OfflineRoster|recipientData|columns\.csv|Bo Chen|Cleo Ford|Previous recipient|MERGEFIELD/iu);
+    const opened = open(name,Buffer.from(letter));
+    assert.equal(opened.ast().word.mailMergeSource,undefined);
+    const contact = results(opened.preview()).find(line=>line.startsWith('Recipient: '));
+    summary.letters.push({name,contact});
+    opened.close();
+  }
+  assert.deepEqual(summary.letters.map(row=>row.contact).sort(),['Recipient: Asha Lane','Recipient: Denu Ali']);
+  assert.deepEqual(cold.serialize(),saved);
+  cold.apply({kind:'word.setMailMergeSource',clear:true});
+  const clean = unzipSync(cold.save());
+  assert.doesNotMatch(Object.values(clean).map(part=>Buffer.from(part).toString('utf8')).join('\n'),/OfflineRoster|columns\.csv|recipientData|mailMergeSource/iu);
+  assert.deepEqual(clean[docPart],archive[docPart]);
+  cold.close();
+  doc.close();
+  copy('WM-28-template.docx',saved);
+  copy('WM-28.json',JSON.stringify(summary,null,2)+'\n');
 });

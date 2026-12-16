@@ -32,6 +32,7 @@ function attachFooter(source) {
 }
 
 export async function checkSectionFields(context) {
+  if(process.env.MOKREW_DOCX_FIELD_SCOPES==='1')return checkContinuousFieldScopes(context);
   const {project,openOffice,until,evaluate,shot,resize,passed,savedChecklistSamples:out,mouseClick,
     activeDocument,host,workspace,saveDocument,reopenSavedOffice}=context;
   const [name]=sectionFieldFixtures;
@@ -97,4 +98,71 @@ export async function checkSectionFields(context) {
   await verify('reopened');
   assert.deepEqual(results.reopened,results.open);
   passed('DOCX-K-181');
+}
+
+// WF-042/044/045/054/055. A shared page contains two independently
+// numbered sections. Drive reflow with native AST edits and commit from the ribbon.
+async function checkContinuousFieldScopes(context){
+  const {probe}=await import('./check-docx-page-geometry-desktop.mjs');
+  const {evaluate,until,shot,passed,hit,host,activeDocument}=context;
+  const test=probe(context,sectionFieldFixtures[0]);
+  const sec=(type,number='')=>'<w:sectPr><w:type w:val="'+type+'"/><w:pgSz w:w="8640" w:h="10800"/>'+
+    '<w:pgMar w:top="600" w:bottom="600" w:left="720" w:right="720" w:header="300" w:footer="300" w:gutter="0"/>'+
+    number+'</w:sectPr>';
+  const fields=keys=>keys.map(key=>'<w:fldSimple w:instr="'+key+'"><w:r><w:t>999</w:t></w:r></w:fldSimple>').join('<w:r><w:t>|</w:t></w:r>');
+  const batch=['PAGE','SECTION','SECTIONPAGES','NUMPAGES'];
+  const p=(i,runs,section='')=>'<w:p w14:paraId="'+String(40700000+i)+'"><w:pPr><w:snapToGrid w:val="0"/>'+
+    '<w:spacing w:before="0" w:after="0" w:line="600" w:lineRule="exact"/>'+section+'</w:pPr>'+runs+'</w:p>';
+  const head=p(0,fields([...batch,'PAGEREF Later']),sec('nextPage','<w:pgNumType w:start="8"/>'));
+  const next=p(1,fields(batch));
+  const rows=Array.from({length:10},(_,i)=>p(i+2,'<w:r><w:t>Detail '+i+'</w:t></w:r>')).join('');
+  const foot=p(12,'<w:bookmarkStart w:id="1" w:name="Later"/><w:r><w:t>Target</w:t></w:r><w:bookmarkEnd w:id="1"/>'+fields(batch));
+  test.prepare(xml=>xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+head+next+rows+foot+sec('continuous')+'</w:body>'));
+  const read=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument()})).content.word;
+  const cache=async()=>(await read()).fields.filter(f=>f.sourcePartPath==='word/document.xml').map(f=>f.result);
+  const inspect=()=>evaluate("Array.from(document.querySelectorAll('.document-body .office-page[data-document-page]'),p=>({label:p.dataset.pageLabel,rows:Array.from(p.querySelectorAll('p[data-paragraph]'),n=>[n.dataset.paragraph,...Array.from(n.querySelectorAll('[data-word-page-field]'),f=>f.textContent)])}))");
+  const check=async(name,count)=>{
+    const pages=await until(async()=>{const pages=await inspect(); if(pages.length===count)return pages;},'actual paper count for '+name);
+    test.report(name,pages);
+    const labels=Array.from({length:count},(_,i)=>String(i+8));
+    assert.deepEqual(pages.map(p=>p.label),labels);
+    const expected=[['8','1','1',String(count),labels.at(-1)],['8','2',String(count),String(count)],
+      [labels.at(-1),'2',String(count),String(count)]];
+    assert.deepEqual(pages.flatMap(p=>p.rows.filter(row=>row.length>1).map(row=>row.slice(1))),expected);
+    assert.deepEqual(pages[0].rows.slice(0,2).map(row=>row[0]),['word:para:40700000','word:para:40700001']);
+    return expected.flat();
+  };
+  const history=async label=>{
+    const button='.document-ribbon:not([hidden]) button[aria-label="'+label+'"]:enabled';
+    await until(()=>evaluate('Boolean(document.querySelector('+JSON.stringify(button)+'))'),label+' is ready');
+    await test.history(label);
+  };
+  await test.open();
+  await check('continuous',1);
+  for(const section of (await read()).sections){
+    await test.edit({kind:'word.setSectionLayout',sectionId:section.id,pageWidth:432,pageHeight:300,orientation:'landscape'});
+  }
+  await check('smaller-paper',2);
+  await test.edit({kind:'word.setParagraphFormat',paragraphId:'word:para:40700012',paragraphFormat:{pageBreakBefore:true}});
+  const expected=await check('new-page',3);
+  await history('撤销');
+  await check('undo-page',2);
+  await history('重做');
+  await check('redo-page',3);
+  const old=await cache();
+  assert.deepEqual(old,Array(13).fill('999'));
+  await hit('Open References','[role=tab][aria-label="引用"]');
+  await hit('Commit the reflowed body fields','.document-ribbon button[aria-label="更新所有正文域"]:not(:disabled)');
+  const equals=async values=>JSON.stringify(await cache())===JSON.stringify(values);
+  await until(()=>equals(expected),'native cache follows physical page labels');
+  await history('撤销');
+  await until(()=>equals(old),'field cache undo');
+  await history('重做');
+  await until(()=>equals(expected),'field cache redo');
+  await shot('docx-field-scopes-updated');
+  await test.reopen();
+  await check('reopened',3);
+  assert.deepEqual(await cache(),expected);
+  test.report('native-cache',{old,expected});
+  passed('WF-042','WF-044','WF-045','WF-054','WF-055');
 }

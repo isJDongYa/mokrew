@@ -43,7 +43,10 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
   paragraph:Fields,format?: (data:Fields)=>Fields|undefined,flags:Fields={}) {
   const page=object(layout.pageBorders),edges=object(page.edges);
   const shade=object(paragraph.shading);
+  const paragraphScope=(key:string):Field=>({key,title:['应用于','Apply to'],options:opt(['paragraph','当前段落','Current paragraph']),
+    value:'paragraph',disabled:()=>true});
   const shading:Field[]=[
+    paragraphScope('shadingScope'),
     {key:'pattern',title:['图案','Pattern'],value:shade.pattern??'clear',options:opt(['clear','纯色背景','Clear'],
       ['pct25','25% 网点','25%'],['pct50','50% 网点','50%'],['diagStripe','斜线','Diagonal stripes'],['nil','无底纹','No shading'])},
     {key:'fill',title:['填充','Fill'],value:colorValue(shade.fill,'#ffffff'),type:'color'},
@@ -57,6 +60,7 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
     ['snowflakes','雪花','Snowflakes'],['mapleLeaf','枫叶','Maple leaf'],['chainLink','链条','Chain link'],
     ['classicalWave','波浪','Classical wave'],['flowersDaisies','雏菊','Daisies'],['checkered','棋盘格','Checkered'],
     ['basicBlackDots','圆点','Dots'],['doubleDiamonds','菱形','Double diamonds'],['trees','树木','Trees']);
+  if(sourceArt&&!artStyles.some(([value])=>value===sourceArt))artStyles.push([sourceArt,[sourceArt,sourceArt]]);
   const options:Field[]=[
     ...sides.map(side=>({...unit('gap'+side,titles[side],object(edges[side]).space??(offset==='page'?24:textGaps[side]),0,31),step:1})),
     {key:'offset',title:['度量依据','Measure from'],value:offset,options:opt(['text','文字','Text'],['page','页边','Page edge']),
@@ -69,7 +73,7 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
   const display=page.display==='firstPage'||page.display==='notFirstPage'?page.display:
     sections.length>1&&Object.keys(edges).length?'section':'all';
   openWordSettings(tools,owner,['边框和底纹','Borders and shading'],[
-    {name:['边框','Borders'],fields:strokeFields('p',object(paragraph.borders),!!format)},
+    {name:['边框','Borders'],fields:[paragraphScope('paragraphScope'),...strokeFields('p',object(paragraph.borders),!!format)]},
     {name:['页面边框','Page border'],initial:true,fields:[
       ...strokeFields('b',edges,true).map(f=>['bstyle','bwidth','bcolor'].includes(f.key)?
         {...f,disabled:(d:Values)=>!!d.art,...(sourceArt&&f.key==='bstyle'?{value:'single'}:{}),...(sourceArt&&f.key==='bwidth'?{value:.5}:{})}:f),
@@ -135,11 +139,12 @@ export function openWordBorders(tools:OfficeTools,owner:HTMLElement,sections:Fie
   },(node,d)=>preview(tools,node,d));
 }
 
-function preview(tools:OfficeTools,node:HTMLElement,values:Values) {
+function preview(tools:OfficeTools,node:HTMLElement,values:Values,surface?:string,shading=false) {
   const form=node.closest('form')!;
   const current=Array.from(form.querySelectorAll('.word-settings-tabs [role=tab]')).findIndex(
     tab=>tab.getAttribute('aria-selected')==='true');
-  const prefix=current===1?'b':'p';
+  const prefix=surface??(current===1?'b':'p');
+  const fill=surface?shading:current===2;
   if(!node.childElementCount) {
     node.classList.add('word-border-preview');
     const sample=element('div','word-border-sample',tools.label(['示例文字','Sample text']));
@@ -157,9 +162,11 @@ function preview(tools:OfficeTools,node:HTMLElement,values:Values) {
   }
   node.dataset.prefix=prefix;
   const sample=node.firstElementChild as HTMLElement;
-  sample.style.backgroundColor=current===2&&values.pattern!=='nil'?values.fill!:'';
+  sample.style.backgroundColor=fill&&values.pattern!=='nil'?values.fill!:'';
+  sample.dataset.surface=prefix;
+  sample.style.width=surface==='text'?'fit-content':'';
   sample.style.color=sample.style.backgroundColor?'#222':'';
-  const art=current===1&&values.art?values.art:'';
+  const art=!surface&&current===1&&values.art?values.art:'';
   sample.style.backgroundImage=art?sides.filter(side=>values['b'+side]==='true').map(side=>
     'url("'+predefinedWordPageBorder(art,side)+'")').join(','):'';
   const activeSides=sides.filter(side=>values['b'+side]==='true');
@@ -168,7 +175,7 @@ function preview(tools:OfficeTools,node:HTMLElement,values:Values) {
   sample.style.backgroundSize=art?activeSides.map(()=>Math.min(24,Number(values.artSize))+'px').join(','):'';
   for(const side of sides){
     const control=node.querySelector<HTMLButtonElement>('[data-side='+side+']')!;
-    control.hidden=current===2;
+    control.hidden=fill||surface==='text';
     const input=form.elements.namedItem(prefix+side) as HTMLInputElement;
     control.disabled=input.disabled;
     const enabled=values[prefix+side]==='true';
@@ -178,4 +185,57 @@ function preview(tools:OfficeTools,node:HTMLElement,values:Values) {
     const width=Math.max(style==='double'?3:1,Number(values[prefix+'width'])*(style==='thick'?3:2));
     sample.style.setProperty('border-'+side,enabled&&art?'1px solid transparent':enabled?width+'px '+stroke+' '+values[prefix+'color']:'1px dashed #bbc1c6');
   }
+}
+
+export type SurfaceTarget = {
+  id:'paragraph'|'text'|'table'|'cell';name:Caption;source:Fields;apply:(patch:Fields)=>Fields|undefined;
+};
+
+// Retain one independent draft per target. A scope change is a view operation,
+// so confirming a different target cannot commit stale edges from the old one.
+export function openWordSurfaceBorders(tools:OfficeTools,owner:HTMLElement,targets:SurfaceTarget[],
+  initial:SurfaceTarget['id'],restore?:()=>void) {
+  if(!targets.length)return;
+  const scope=targets.some(t=>t.id===initial)?initial:targets[0]!.id;
+  const picker=(key:string,other:string):Field=>({key,title:['应用于','Apply to'],value:scope,
+    options:targets.map(t=>[t.id,t.name] as const),link:d=>({[other]:d[key]!})});
+  const controls:Field[]=[picker('surface','shadeSurface')],fills:Field[]=[picker('shadeSurface','surface')];
+  for(const {id,source} of targets){
+    const visible=(d:Values)=>d.surface===id;
+    for (const spec of strokeFields(id,object(source.borders),true)){
+      const key=spec.key.slice(id.length);
+      if(id==='text'&&key==='mode')spec.options=styles.filter(([value])=>value!=='custom');
+      controls.push({...spec,visible:d=>visible(d)&&!(id==='text'&&spec.type==='check')});
+    }
+    const shade=object(source.shading);
+    fills.push({key:id+'pattern',title:['图案','Pattern'],options:opt(['nil','无底纹','None'],['clear','纯色背景','Clear'],
+      ['pct25','25% 网点','25%'],['pct50','50% 网点','50%']),value:shade.pattern??'nil',visible},
+      {key:id+'fill',title:['填充','Fill'],type:'color',value:colorValue(shade.fill,'#ffffff'),visible,
+        link:d=>({[id+'pattern']:d[id+'pattern']==='nil'?'clear':d[id+'pattern']!})},
+      {key:id+'ink',title:['图案色','Pattern color'],type:'color',value:colorValue(shade.color),visible});
+  }
+  openWordSettings(tools,owner,['边框和底纹','Borders and shading'],[
+    {name:['边框','Borders'],fields:controls},{name:['底纹','Shading'],fields:fills},
+  ],(draft,dirty)=>{
+    const target=targets.find(t=>t.id===draft.surface)!;
+    const id=target.id,props:Fields={},borders:Fields={},was=object(target.source.borders);
+    const edited=(name:string)=>dirty.has(id+name);
+    const whole=edited('mode')&&draft[id+'mode']!=='custom';
+    for(const side of sides){
+      const old=object(was[side]),on=draft[id+side]==='true';
+      if(!whole&&!edited(side)&&!(on&&['style','width','color'].some(edited)))continue;
+      borders[side]=on?{style:edited('style')||!old.style||['nil','none'].includes(String(old.style))?draft[id+'style']:old.style,
+        size:Number(edited('width')?draft[id+'width']:old.size??draft[id+'width']),
+        color:edited('color')?draft[id+'color']:colorValue(old.color,draft[id+'color']),
+        space:Number(old.space??2)}:{style:'nil'};
+    }
+    if(Object.keys(borders).length)props.borders=borders;
+    if(['fill','pattern','ink'].some(edited))props.shading=draft[id+'pattern']==='nil'?{pattern:'nil'}:
+      {pattern:draft[id+'pattern'],fill:draft[id+'fill'],color:draft[id+'ink']};
+    if(Object.keys(props).length)return target.apply(props);
+  },(node,d)=>{
+    const id=d.surface!;
+    const current=Number(node.closest('form')?.querySelectorAll('.word-settings-tabs [role=tab]')[1]?.ariaSelected==='true');
+    preview(tools,node,{...d,fill:d[id+'fill']!,pattern:d[id+'pattern']!},id,!!current);
+  },restore);
 }

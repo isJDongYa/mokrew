@@ -37,7 +37,7 @@ function deletionReason(word:Fields,styles:Fields[],item:Fields):Caption|undefin
   }
 }
 const fold=(value:string)=>value.trim().normalize('NFKC').toLocaleLowerCase();
-function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:string,source:()=>WordStyleSource|undefined) {
+export function paragraphStyleCreator(tools:OfficeTools,styles:Fields[],current:string,source:()=>WordStyleSource|undefined) {
   let active:WordStyleSource|undefined;
   const candidates=styles.filter(style=>style.type==='paragraph' && !style.inheritanceCycle);
   const defaults=candidates.find(style=>style.default) ?? candidates.find(style=>style.id==='Normal');
@@ -232,13 +232,49 @@ function styleUpdate(style: Fields, fields: readonly OfficeField[], values: Reco
 }
 
 // Templates change paragraph style definitions. Direct formatting is never flattened.
-export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
+export function wordStyleSetStorage(tools:OfficeTools,word:Fields){
   const styles=records(object(word.styleSheet).styles??word.styles).filter(style=>style.type==='paragraph');
   const ids=['Normal','Title','Heading1','Heading2'];
   const aliases=[['normal','正文'],['title','标题','文档标题'],['heading1','标题1','一级标题'],['heading2','标题2','二级标题']];
   const normalized=(value:unknown)=>stringValue(value).toLowerCase().replace(/\s+/gu,'');
   const targets=aliases.map(names=>styles.find(style=>names.includes(normalized(style.id))||names.includes(normalized(style.name))));
   const key=tools.app.storage(':word:style-set');
+  const keys=['fontSize','fontFamily','color','bold','italic'];
+  const clean=(value:unknown)=>Object.fromEntries(Object.entries(object(value)).filter(([k,v])=>
+    keys.includes(k) && (typeof v==='string'||typeof v==='number'||typeof v==='boolean')));
+  const saved=targets.map(style=>clean(style?.runFormat));
+  const catalog=key+':named';
+  type Entry={name:string;formats:Fields[]};
+  function readNamed():Entry[]{
+    let value:unknown;
+    try { value=JSON.parse(localStorage.getItem(catalog)??'[]') } catch { return [] }
+    return records(value).flatMap(row=>typeof row.name==='string'&&Array.isArray(row.formats)&&row.formats.length===ids.length
+      ? [{name:row.name,formats:row.formats.map(clean)}]:[]);
+  }
+  function save(anchor:HTMLElement) {
+    const conflict=(name:string)=>readNamed().some(row=>normalized(row.name)===normalized(name));
+    const error=(name:string)=>!name ? tools.label(['请输入样式集名称。','Enter a style set name.'])
+      : name.length>100 ? tools.label(['名称不能超过 100 个字符。','Use at most 100 characters.'])
+      : conflict(name) ? tools.label(['已有同名样式集，请更换名称。','A style set with this name already exists.']) : '';
+    tools.app.form(anchor.getBoundingClientRect(),[{id:'name',label:tools.label(['样式集名称','Style set name'])}],fields=>{
+      const name=fields.name!.trim(),problem=error(name);
+      if(problem)throw new Error(problem);
+      localStorage.setItem(catalog,JSON.stringify([...readNamed(),{name,formats:saved}]));
+      // Keep the previous one-click "My style set" shortcut readable.
+      localStorage.setItem(key,JSON.stringify(saved));
+    },tools.label(['保存到本机','Save locally']),(form,read)=>{
+      const feedback=element('output'),ok=form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+      feedback.setAttribute('role','status');
+      const check=()=>{const message=error(read().name!.trim());feedback.textContent=message;ok.disabled=!!message};
+      form.insertBefore(feedback,ok);form.addEventListener('input',check);form.addEventListener('change',check);check();
+      return undefined;
+    });
+  }
+  return {key,targets,ids,clean,readNamed,available:saved.some(style=>Object.keys(style).length),save};
+}
+
+export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
+  const {key,targets,ids,clean,readNamed,available,save:store}=wordStyleSetStorage(tools,word);
   const presets:[Caption,string,number[],string[]][]=[
     [['简洁','Simple'],'#23538c',[11,24,18,15],['一级标题','二级标题']],
     [['中文标题','Chinese headings'],'#374357',[12,22,16,14],['一、标题','（一）标题']],
@@ -247,9 +283,6 @@ export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
     [['行政公文','Official document'],'#222222',[16,22,16,16],['一、标题','（一）标题']],
     [['论文','Thesis'],'#141414',[12,18,15,14],['1. 标题','1.1. 标题']],
   ];
-  const keys=['fontSize','fontFamily','color','bold','italic'];
-  const clean=(value:unknown)=>Object.fromEntries(Object.entries(object(value)).filter(([k,v])=>
-    keys.includes(k) && (typeof v==='string'||typeof v==='number'||typeof v==='boolean')));
   const open=(anchor:HTMLElement)=>{
     const panel=element('div','menu word-style-sets');
     panel.setAttribute('aria-label',tools.label(['样式集','Style sets']));
@@ -266,11 +299,16 @@ export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
       tools.app.popups.close();
       await tools.dispatch({kind:'document.batch',commands});
     });
+    const current=(formats:Fields[])=>formats.every((format,i)=>Object.entries(format).every(([k,v])=>
+      object(targets[i]?.runFormat)[k]===v));
+    const entries:{name:string;formats:Fields[]}[]=[];
     for(const [name,color,sizes,examples] of presets){
       const formats=sizes.map((fontSize,i)=>({fontSize,...(i?{bold:true,color}:{}),
         ...(name[0]==='行政公文'?{fontFamily:i?'黑体':'仿宋'}:name[0]==='论文'?{fontFamily:'宋体'}:{})}));
+      entries.push({name:tools.label(name),formats});
       const tile=button(tools.label(name),()=>apply(formats));
       tile.replaceChildren();
+      tile.setAttribute('aria-pressed',String(current(formats)));
       [tools.label(['文档标题','Document title']),...examples].forEach((value,i)=>{
         const span=element('span','',value);
         span.style.fontSize=Math.min(19,sizes[i+1]!*.85)+'px';span.style.color=color;tile.append(span);
@@ -283,12 +321,52 @@ export function wordStyleSets(tools:OfficeTools,word:Fields,disabled:boolean){
       if(Array.isArray(stored))apply(stored.slice(0,4).map(clean));
     });
     mine.disabled=!localStorage.getItem(key);
-    const save=button(tools.label(['保存此文档为我的样式集','Save this document as my style set']),()=>{
-      localStorage.setItem(key,JSON.stringify(targets.map(style=>clean(style?.runFormat))));
-      mine.disabled=false;mine.focus();
+    const save=button(tools.label(['保存此文档为我的样式集','Save this document as my style set']),()=>store(save));
+    save.disabled=!available;
+    const more=button(tools.label(['更多本机样式集','More local style sets']),()=>{
+      const choices=[...entries,...readNamed()];
+      const dialog=element('div','menu word-style-sets word-local-sets');
+      dialog.setAttribute('role','dialog');
+      dialog.setAttribute('aria-label',tools.label(['本机样式集','Local style sets']));
+      const list=element('select','office-select');
+      list.setAttribute('aria-label',tools.label(['样式集名称','Style set name']));
+      choices.forEach(({name},i)=>list.add(new Option(i<entries.length?name:tools.label(['我的 · ','My · '])+name,String(i))));
+      const matched=choices.findIndex(choice=>current(choice.formats));
+      if(matched>=0)list.selectedIndex=matched;
+      const preview=element('div','word-set-preview');
+      const paragraphs=records(word.blocks).filter(b=>b.type==='paragraph'&&stringValue(b.text).trim());
+      const sample=()=>{
+        const choice=choices[list.selectedIndex]!;
+        const names=targets.map((style,i)=>style?.id??ids[i]);
+        const paint=(node:HTMLElement,appearance:Fields)=>{
+          if(typeof appearance.fontSize==='number')node.style.fontSize=appearance.fontSize+'pt';
+          if(typeof appearance.fontFamily==='string')node.style.fontFamily=appearance.fontFamily;
+          if(typeof appearance.color==='string')node.style.color=appearance.color;
+          if(typeof appearance.bold==='boolean')node.style.fontWeight=appearance.bold?'bold':'normal';
+          if(typeof appearance.italic==='boolean')node.style.fontStyle=appearance.italic?'italic':'normal';
+        };
+        const elements=paragraphs.map(b=>{
+          const index=names.indexOf(b.styleId??names[0]);
+          const para=element('p');
+          para.dataset.styleId=stringValue(b.styleId)||'Normal';
+          const runs=records(b.runs);
+          for(const run of runs){
+            const span=element('span','',stringValue(run.text));
+            paint(span,{...run,...(index>=0?choice.formats[index]:{}),...object(run.directFormat)});
+            para.append(span);
+          }
+          if(!runs.length)para.textContent=stringValue(b.text);
+          return para;
+        });
+        preview.replaceChildren(...elements);preview.scrollTop=0;
+      };
+      list.addEventListener('change',sample);sample();
+      const ok=button(tools.label(['应用样式集','Apply style set']),()=>apply(choices[list.selectedIndex]!.formats));
+      const cancel=button(tools.label(['取消','Cancel']),()=>tools.app.popups.close());
+      dialog.append(list,preview,ok,cancel);
+      tools.app.popups.open(anchor,dialog);
     });
-    save.disabled=!targets.some(style=>Object.keys(clean(style?.runFormat)).length);
-    panel.append(mine,save);
+    panel.append(more,mine,save);
     tools.app.popups.open(anchor,panel,true,false,'bottom');
   };
   return tools.action(['样式集','Style sets'],'layout-grid',open,{disabled});

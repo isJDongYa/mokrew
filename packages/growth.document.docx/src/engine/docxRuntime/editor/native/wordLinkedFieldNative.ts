@@ -22,7 +22,7 @@ export function markFieldRefresh(context,anchor,command) {
     setOoxmlAttribute(anchor,ooxmlName(prefix,name,cacheNamespace),value);
 }
 
-export function writeWordLinkedFieldCache(entries, path, context, command) {
+export function markLinkedFieldRefresh(context, command) {
   const paragraph = requireParagraph(context, command.paragraphId);
   const active = activeWordElements(context);
   const field = scanWordParagraphFields(paragraph, node => active.has(node)).fields[command.ordinal];
@@ -33,6 +33,11 @@ export function writeWordLinkedFieldCache(entries, path, context, command) {
     throw new Error('The DOCX linked field changed before refresh');
   }
   markFieldRefresh(context,anchor,command);
+  return { paragraph, field, anchor };
+}
+
+export function writeWordLinkedFieldCache(entries, path, context, command) {
+  const { paragraph, field, anchor } = markLinkedFieldRefresh(context, command);
   const makeRuns = () => {
     if (!command.picture) return command.runs.map(run => createRun(context, run));
     const imageParagraph = addWordImage(entries, path, context, command.picture);

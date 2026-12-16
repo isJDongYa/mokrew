@@ -192,10 +192,69 @@ function downloadPrintedFile(name: string, mimeType: string, bytes: Uint8Array) 
 const decoded = (base64: string) => Uint8Array.from(atob(base64), character => character.charCodeAt(0));
 
 export async function exportWordPrintPdf(name: string, pages: readonly (PrintablePage & PrintedPage)[], signal: AbortSignal,
-  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>): Promise<void> {
-  const { base64, plan } = await wordPrintPdfSource(name, pages, signal);
+  finalize: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<string>,
+  scan?: (base64: string, plan: PrintedPage[], signal: AbortSignal) => Promise<PrintedWordImage[]>, quality?:string,
+  metadata?:Pick<PrintedPage,'wordProperties'|'wordOutline'>[]): Promise<void> {
+  const prepared=quality&&quality!=='high'?await prepareWordPdfPictures(pages,quality==='standard'?1.5:.75,signal):pages;
+  // Keep the source and download file names out of the underlying PDF Info
+  // dictionary, including the earlier revision before finalization.
+  const caption=metadata?'PDF':name;
+  let { base64, plan } = await wordPrintPdfSource(caption, prepared, signal);
+  if(scan){
+    signal.throwIfAborted();
+    const images=await scan(base64,plan,signal);
+    if(images.length!==plan.length)throw new Error('The PDF raster preview changed page count.');
+    const scanned=images.map((image,i)=>{
+      const node=element('div','word-print-paper');
+      const paper=plan[i]!;
+      node.style.inlineSize=paper.width+'px';node.style.blockSize=paper.height+'px';
+      const raster=element('img');
+      raster.alt='';raster.src='data:image/png;base64,'+image.base64;
+      Object.assign(raster.style,{display:'block',width:'100%',height:'100%'});
+      node.append(raster);
+      return {...plan[i]!,node};
+    });
+    signal.throwIfAborted();
+    ({base64,plan}=await wordPrintPdfSource(caption,scanned,signal));
+  }
+  if(metadata)plan.forEach((item,i)=>Object.assign(item,metadata[i]));
   const pdf = await finalize(base64, plan, signal);
   if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', decoded(pdf));
+}
+
+// Resample only the cloned pictures. Keep text, hyperlinks, vector art and
+// transparency intact and base the pixel budget on paper size, not preview zoom.
+async function prepareWordPdfPictures(pages:readonly (PrintablePage & PrintedPage)[],scale:number,signal:AbortSignal){
+  const output:(PrintablePage & PrintedPage)[]=[];
+  for(const page of pages){
+    const images=Array.from(page.node.querySelectorAll('img'));
+    if(!images.length){output.push(page);continue}
+    const node=page.node.cloneNode(true) as HTMLElement;
+    const copies=node.querySelectorAll('img');
+    for(const [index,image] of images.entries()){
+      if(image.hidden||!image.offsetWidth||!image.offsetHeight||image.src.startsWith('data:image/svg+xml'))continue;
+      try{await image.decode()}catch{continue}
+      signal.throwIfAborted();
+      const factor=Math.min(1,Math.max(image.offsetWidth*scale/image.naturalWidth,image.offsetHeight*scale/image.naturalHeight));
+      if(!(factor<1))continue;
+      const canvas=element('canvas');
+      canvas.width=Math.max(1,Math.round(image.naturalWidth*factor));
+      canvas.height=Math.max(1,Math.round(image.naturalHeight*factor));
+      const context=canvas.getContext('2d');
+      if(!context)continue;
+      context.imageSmoothingQuality='high';
+      context.drawImage(image,0,0,canvas.width,canvas.height);
+      const copy=copies[index]!;
+      try{
+        const data=canvas.toDataURL('image/png');
+        if(!data.startsWith('data:image/'))continue;
+        copy.src=data;copy.removeAttribute('srcset');
+        copy.style.width=image.offsetWidth+'px';copy.style.height=image.offsetHeight+'px';
+      }catch{ /* Preserve original pixels for non-readable sources. */ }
+    }
+    output.push({...page,node});
+  }
+  return output;
 }
 
 export async function exportSheetPrintPdf(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {

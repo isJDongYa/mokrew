@@ -1,12 +1,49 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { strFromU8, unzipSync } from 'fflate';
 import { probe, floatFixtures } from './check-docx-page-geometry-desktop.mjs';
 import { renderedPages, collectDownloads } from './check-docx-theme-print-desktop.mjs';
 
 export { floatFixtures };
 export const unitFixtures=['docx-09-section-paper-settings.docx'];
 export const checkFloatOutput=context=>checkOutput(context,floatFixtures[0]);
+
+// Check the input units independently of the renderer's unit conversion.
+function checkPhysicalUnits(file,{ast,geom},exportPages) {
+  const parts=unzipSync(readFileSync(file));
+  const xml=strFromU8(parts['word/document.xml']);
+  const mirrored=/<w:mirrorMargins\b/u.test(strFromU8(parts['word/settings.xml']));
+  const sections=Array.from(xml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/gu),m=>m[0]);
+  const extents=new Map(Array.from(xml.matchAll(/<wp:anchor\b[\s\S]*?<\/wp:anchor>/gu),([anchor])=>{
+    const [,cx,cy]=anchor.match(/<wp:extent cx="(\d+)" cy="(\d+)"/u);
+    return [anchor.match(/<wp:docPr id="(\d+)"/u)[1],[Number(cx),Number(cy)]];
+  }));
+  const close=(a,b,tolerance=.00001)=>assert.ok(Math.abs(a-b)<tolerance,a+' vs '+b);
+  assert.ok(sections.length===1||sections.length===ast.length);
+  return ast.map(([label,paper,metrics],i)=>{
+    const section=sections.length===1?sections[0]:sections[i];
+    const attr=(tag,key)=>Number(section.match(new RegExp('<w:'+tag+' [^>]*w:'+key+'="([0-9]+)"'))[1]);
+    const size=['w','h'].map(k=>attr('pgSz',k));
+    const [left,right,gutter]=['left','right','gutter'].map(k=>attr('pgMar',k));
+    const margins=[left,right];
+    margins[Number(/<w:rtlGutter\b/u.test(section))]+=gutter;
+    if(mirrored&&i%2)margins.reverse();
+    assert.deepEqual([paper.width,paper.height],size.map(v=>v/15));
+    assert.deepEqual([geom[i].width,geom[i].height],size.map(v=>v/15));
+    assert.deepEqual(exportPages[i].size,size.map(v=>v/10)); // PDF at 2 pixels per point
+    close(metrics.left,margins[0]/15);close(metrics.right,margins[1]/15);
+    const objects=metrics.objects.map(({id,x,y,width,height})=>{
+      const emu=extents.get(id);
+      close(width,emu[0]/9525);close(height,emu[1]/9525);
+      const box=geom[i].boxes.find(b=>b.kind!=='TD'&&Math.abs(b.left-x)<.1);
+      assert.ok(box);
+      close(box.right-box.left,width,.1);close(box.bottom,y+height,.1);
+      return {id,emu,width,height};
+    });
+    return {label,sizeTwips:size,paper,mirrored,gutter,marginsTwips:margins,objects,pdfAt2x:exportPages[i].size};
+  });
+}
 
 // Compare layout in physical CSS units. The desktop is launched twice, once
 // visibly and once with --headless. Both use the same printToPDF service.
@@ -92,6 +129,7 @@ export async function checkOutput(context,name=unitFixtures[0]) {
     if(out)writeFileSync(join(out,'output.pdf'),pdf);
     const exportPages=await renderedPages(pdf);
     assert.equal(exportPages.length,before.geom.length);
+    test.report('physical',checkPhysicalUnits(join(context.project,name),before,exportPages));
     test.report('output',{visible:process.env.MOKREW_TEST_DESKTOP_VISIBLE==='1',deviceScale,zoom,scale,before,exportPages});
     // Point this at the same scenario's output.json from the other native
     // scale. The compositor override alone cannot exercise native rounding.

@@ -23,8 +23,9 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
   const relationshipsBySource = new Map(container.relationshipSets.map(({ sourcePart, relationships }) => [sourcePart, relationships]));
   const office = officePackageFromArchive(entries);
   const isSvgPart = path => isWordSvgResource(entries.get(office.resolvePartPath(path)));
-  const word = parseWordContent({ ...office, isSvgPart, readXmlPart, relationshipsBySource }, addResource, documentPart);
-  for(const font of word.fonts??[])for(const variant of font.embeddings??[]){
+  const partTypes = new Map(parts.map(({path,contentType}) => [path,contentType]));
+  const word = parseWordContent({ ...office, isSvgPart, readXmlPart, relationshipsBySource, partTypes }, addResource, documentPart);
+  for(const font of [...word.fonts,...(word.glossaryDefinitions?.fonts??[])])for(const variant of font.embeddings??[]){
     const bytes=entries.get(variant.partPath);
     if(!bytes)continue;
     const digest=fontDigests.get(bytes)??createHash('sha256').update(bytes).digest('hex');
@@ -41,7 +42,10 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
       documentPart, identity, contentType, partCount: parts.length, expectedExtension,
       extensionMismatch: extname(filePath).toLowerCase() !== expectedExtension,
       schemaFamily: word.documentFamily, standard, missingTargets, invalidExternalUris,
-      contentTypeDiagnostics: contentTypes.diagnostics ?? [], properties,
+      ...(word.partDiagnostics ? {partDiagnostics:word.partDiagnostics} : {}),
+      contentTypeDiagnostics: [...(contentTypes.diagnostics ?? []),
+        ...parts.filter(part=>part.retainedDigest).map(part=>({code:'missing-content-type',part:part.path}))], properties,
+      ...(container.coreDiagnostics?.length ? {coreDiagnostics:container.coreDiagnostics} : {}),
       thumbnails: specialParts.thumbnails, signatures: signatureInspection.signatures,
       signatureOrigins: signatureInspection.origins, macros: specialParts.macros,
       embeddedObjects: specialParts.embeddedObjects, auxiliary,

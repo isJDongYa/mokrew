@@ -1,9 +1,12 @@
 // @ts-nocheck
+import { wordControlBinding } from '../../wordControlBinding.js';
 import {writeLocalWordDiagram} from './wordDocumentEditor.part08.js';
 import { wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
 import { insertWordSetting } from './wordSettingsOrder.js';
 import { writeWordPermissionRange } from './writeWordPermissionRange.js';
+import { wordBoolean } from '../../parser/wordSchemaValues.js';
 import { wordHardBreaks } from '../../wordHardBreaks.js';
+import { wordTableMembers } from '../../wordTableGrid.js';
 import { moveWordChapter } from './wordChapterEditing.js';
 import { activeWordElements } from './wordDocumentEditor.part04.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part01.mjs
@@ -12,9 +15,8 @@ import * as path from 'node:path';
 import { parseRelationships, resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
 import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
-import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
-import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, wordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
-import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
+import { syntheticWordParagraphId, wordAltChunkTargets } from '../../wordIdentifiers.js';
+import { findWordCustomXmlParent, inspectWordCustomXmlBinding, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, wordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { removeWordMailMergeSettings, writeWordMailMergeSettings } from './wordMailMergeSettings.js';
 import { writeWordCaption, writeWordCaptionReference } from './wordCaptions.js';
 import { insertWordDocument } from './wordInsertDocument.js';
@@ -29,14 +31,14 @@ import { setWordParagraphColumnBreak } from './paragraphSurface.js';
 import { editWordStyles, isWordStyleEdit } from './wordStyleEditing.js';
 import { writeWordListEdits } from './wordListEditing.js';
 import { isWordTableLayoutEdit, writeWordTableLayoutEdit } from './wordTableLayoutEditing.js';
-import { isWordTextSelectionEdit, writeWordTextSelectionEdit, moveWordParagraphRange } from './wordTextSelection.js';
+import { isWordTextSelectionEdit, writeWordTextSelectionEdit, moveWordParagraphRange, checkParagraphRemoval, preserveParagraphBoundary } from './wordTextSelection.js';
 import { writeWordHyperlink } from './wordHyperlinkEditing.js';
 import { patchWordCellBorderEdges } from './wordDocumentEditor.part06.js';
 import { isWordTableContentEdit, writeWordTableContentEdit } from './wordTableContentEditing.js';
 import { writeWordPageStory, writeWordSectionWatermarks } from './wordPageStoryEditing.js';
 import { writeWordComparisonEdits } from './wordComparisonEditing.js';
 import { moveWordPictureAnchor, shiftWordPictureLayer } from './wordAnchorEditing.js';
-import { replaceWordImage } from './wordDocumentEditor.part07.js';
+import { collectWordRemoval, replaceWordImage } from './wordDocumentEditor.part07.js';
 import { isWordTextBoxCommand, writeWordTextBoxCommand } from './wordTextBoxEditing.js';
 import { isWordShapeGroupCommand, writeWordShapeGrouping } from './wordShapeGrouping.js';
 import { insertWordChart } from './wordDocumentEditor.part07.js';
@@ -115,6 +117,10 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     if (command.kind === 'word.refreshDiagramDrawing') return refreshWordDiagramDrawing(entries, partPath, context, command);
     if (command.kind === 'word.changeDiagramLevel') return changeWordDiagramLevel(entries, partPath, context, command);
     if (command.kind === 'word.insertDiagramNode') return insertWordDiagramNode(entries, partPath, context, command);
+    // Editing note text does not move the reference. Materializing structural
+    // IDs in the main story here would rewrite an otherwise untouched part.
+    if (command.kind === 'word.editNoteRange' || (command.kind === 'word.updateNote' && command.moveTo === undefined))
+        return updateWordNote(entries, partPath, context, command);
     ensureStableContextStructuralIdentifiers(context, ensureStableParagraphIdentifiers(context));
     const trackChanges = wordTrackChangesEnabled(entries, partPath, partChanges);
     if (isWordShapeGroupCommand(command)) {
@@ -170,6 +176,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
             replaceTrackedParagraphContent(context, paragraph, command.runs, {
                 author: command.revisionAuthor,
                 date: command.revisionDate,
+                adjacentInsertionId: command.adjacentInsertionId,
             });
         }
         else {
@@ -231,13 +238,16 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         pasteWordParagraphs(context, entries, partPath, command);
     }
     else if (command.kind === 'word.insertParagraph') {
-        insertBodyBlock(context, command.afterParagraphId, createParagraph(context, [{ text: command.text }], command.styleId ? { styleId: command.styleId } : undefined, command.paragraphId));
+        insertBodyBlock(context, command.afterParagraphId, createParagraph(context, [{ text: command.text }], command.styleId ? { styleId: command.styleId } : undefined, command.paragraphId),command.position==='before');
     }
     else if (command.kind === 'word.deleteParagraph') {
         const paragraphs = wordParagraphs(context);
         if (paragraphs.length <= 1)
             throw new Error('A DOCX document must retain at least one paragraph');
         const paragraph = requireParagraph(context, command.paragraphId);
+        if (wordParagraphHasUnresolvedTextRevision(context,paragraph))
+            throw new Error('Resolve DOCX revisions before deleting the paragraph');
+        checkParagraphRemoval(context, paragraph);
         if (wordNoteReferenceKeysFromNode(context, paragraph).length > 0) {
             throw new Error('Delete the DOCX notes before deleting a paragraph that contains note references');
         }
@@ -261,24 +271,39 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     else if (command.kind === 'word.insertTable') {
         assertGridSize(command.rows, command.columns);
-        insertBodyBlock(context, command.afterParagraphId, createTable(context, command.rows, command.columns, command.firstParagraphId, command), command.position === 'before');
+        const table = createTable(context, command.rows, command.columns, command.firstParagraphId, command);
+        const paragraph = command.afterParagraphId && requireParagraph(context, command.afterParagraphId);
+        const parent = paragraph && findParent(context.root, paragraph);
+        if (!parent || parent === context.body) {
+            insertBodyBlock(context, command.afterParagraphId, table, command.position === 'before');
+        } else {
+            if (!isWord(parent, 'tc')) throw new Error('Select a DOCX body or cell paragraph to insert a table');
+            for (let owner = parent; owner && owner !== context.body; owner = findParent(context.root, owner)) {
+                if (isWord(owner, 'sdt')) assertWordContentControlEditable(owner);
+            }
+            const at = parent.children.indexOf(paragraph) + Number(command.position !== 'before');
+            parent.children.splice(at, 0, table);
+            // A nested table at the end must still leave a place to type in its outer cell.
+            if (childOoxmlElements(parent).at(-1) === table) parent.children.push(createParagraph(context, []));
+        }
     }
     else if (command.kind === 'word.setTableProperties') {
         setWordTableProperties(context, requireTable(context, command.tableId), command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
     }
     else if (command.kind === 'word.setTableRowProperties') {
         const table = requireTable(context, command.tableId);
-        setWordTableRowProperties(context, table, requireTableRowIndex(table, command.rowId), command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
+        const row = editableTableMember(table, 'row', command.rowId);
+        setWordTableRowProperties(context, table, row, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
     }
     else if (command.kind === 'word.patchTableCellBorders') {
         if (trackChanges) throw new Error('Turn off tracking before drawing Word table borders');
-        const cell = requireTableCellPosition(requireTable(context, command.tableId), command.cellId);
-        patchWordCellBorderEdges(context, cell.cell, command.borders);
+        const cell = editableTableMember(requireTable(context, command.tableId), 'cell', command.cellId);
+        patchWordCellBorderEdges(context, cell, command.borders);
     }
     else if (command.kind === 'word.setTableCellProperties') {
         const table = requireTable(context, command.tableId);
-        const cell = requireTableCellPosition(table, command.cellId);
-        setWordTableCellProperties(context, table, cell.rowIndex, cell.gridColumnIndex, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
+        const cell = editableTableMember(table, 'cell', command.cellId);
+        setWordTableCellProperties(context, cell, command.properties, trackChanges, { author: command.revisionAuthor, date: command.revisionDate });
     }
     else if (isWordTableContentEdit(command)) {
         writeWordTableContentEdit(context, command);
@@ -288,7 +313,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         writeWordTableLayoutEdit(context, requireTable(context, command.tableId), command);
     }
     else if (command.kind === 'word.insertTableRow') {
-        const table = requireTable(context, command.tableId);
+        const table = editableTableGrid(context, command);
         const rowIndex = requireTableRowIndex(table, command.referenceRowId);
         const inserted = insertWordTableRow(context, table, rowIndex + (command.position === 'after' ? 1 : 0), rowIndex);
         if (trackChanges) {
@@ -299,7 +324,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         }
     }
     else if (command.kind === 'word.deleteTableRow') {
-        const table = requireTable(context, command.tableId);
+        const table = editableTableGrid(context, command);
         const rowIndex = requireTableRowIndex(table, command.rowId);
         if (trackChanges) {
             markWordTableRowRevision(context, tableRows(table)[rowIndex], 'del', {
@@ -312,7 +337,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         }
     }
     else if (command.kind === 'word.insertTableColumn') {
-        const table = requireTable(context, command.tableId);
+        const table = editableTableGrid(context, command);
         const cell = requireTableCellPosition(table, command.referenceCellId);
         const span = tableCellGridSpan(cell.cell);
         const offset = validatedStructureIndex(command.gridOffset, span, true, 'gridOffset');
@@ -328,7 +353,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         }
     }
     else if (command.kind === 'word.deleteTableColumn') {
-        const table = requireTable(context, command.tableId);
+        const table = editableTableGrid(context, command);
         const columnIndex = requireTableCellPosition(table, command.cellId).gridColumnIndex;
         if (trackChanges) {
             markWordTableColumnDeletion(context, table, columnIndex, {
@@ -341,18 +366,24 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         }
     }
     else if (command.kind === 'word.mergeTableCells') {
-        const table = requireTable(context, command.tableId);
+        const table = editableTableGrid(context, command);
         const start = requireTableCellPosition(table, command.startCellId);
         const end = requireTableCellPosition(table, command.endCellId);
         mergeWordTableCells(context, table, Math.min(start.rowIndex, end.rowIndex), Math.max(start.rowIndex, end.rowIndex), Math.min(start.gridColumnIndex, end.gridColumnIndex), Math.max(start.gridColumnIndex + tableCellGridSpan(start.cell) - 1, end.gridColumnIndex + tableCellGridSpan(end.cell) - 1));
     }
     else if (command.kind === 'word.splitTableCell') {
-        const table = requireTable(context, command.tableId);
+        const table = editableTableGrid(context, command);
         const cell = requireTableCellPosition(table, command.cellId);
         splitWordTableCell(context, table, cell.rowIndex, cell.gridColumnIndex, command);
     }
     else if (command.kind === 'word.insertPageBreak') {
-        insertBodyBlock(context, command.afterParagraphId, createPageBreak(context));
+        if (command.tableId !== undefined) {
+            const table = requireTable(context, command.tableId);
+            const index = context.body.children.indexOf(table);
+            if (index < 0) throw new Error('Select a body table for a DOCX page break');
+            context.body.children.splice(index + Number(command.position !== 'before'), 0, createPageBreak(context));
+        }
+        else insertBodyBlock(context, command.afterParagraphId, createPageBreak(context), command.position === 'before');
     }
     else if (command.kind === 'word.insertHardBreak') {
         const paragraph = requireParagraph(context, command.paragraphId);
@@ -383,7 +414,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.insertNote') {
         insertWordNote(entries, partPath, context, command);
     }
-    else if (command.kind === 'word.updateNote' || command.kind === 'word.editNoteRange') {
+    else if (command.kind === 'word.updateNote') {
         updateWordNote(entries, partPath, context, command);
     }
     else if (command.kind === 'word.updateNoteSpecialStory') {
@@ -397,6 +428,9 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     }
     else if (command.kind === 'word.splitParagraph') {
         const paragraph = requireParagraph(context, command.paragraphId);
+        if (trackChanges || wordParagraphHasUnresolvedTextRevision(context,paragraph))
+            throw new Error('Resolve DOCX revisions before splitting the paragraph');
+        if (preserveParagraphBoundary(context,command,paragraph)) return;
         assertWordNoteReferencesPreserved(context, [paragraph], [...command.beforeRuns, ...command.afterRuns]);
         assertWordDynamicBlocksPreserved([paragraph], [...command.beforeRuns, ...command.afterRuns]);
         assertWordLastRenderedPageBreaksPreserved([paragraph], [...command.beforeRuns, ...command.afterRuns]);
@@ -407,7 +441,14 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         });
         if (command.paragraphFormat)
             patchParagraphFormat(context, paragraph, command.paragraphFormat);
-        insertAfter(context.root, paragraph, createParagraph(context, command.afterRuns, command.paragraphFormat));
+        const next = createParagraph(context, command.afterRuns, command.paragraphFormat, command.newParagraphId);
+        const props = directWordChild(paragraph,'pPr');
+        const section = props && directWordChild(props,'sectPr');
+        if (section) {
+            removeNode(props,section);
+            ensureWordChild(context,next,'pPr',0).children.push(section);
+        }
+        insertAfter(context.root, paragraph, next);
     }
     else if (command.kind === 'word.mergeParagraph') {
         const first = requireParagraph(context, command.firstParagraphId);
@@ -422,6 +463,14 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
             || parent.children.slice(firstIndex + 1, secondIndex).some((node) => node.kind !== 'text' || Boolean(node.value.trim()))) {
             throw new Error('DOCX paragraphs must be adjacent before they can be merged');
         }
+        if (trackChanges || [first,second].some(p => wordParagraphHasUnresolvedTextRevision(context,p)))
+            throw new Error('Resolve DOCX revisions before merging paragraphs');
+        const props = directWordChild(first,'pPr');
+        if (props && directWordChild(props,'sectPr')) throw new Error('DOCX paragraphs must be in the same section');
+        if (preserveParagraphBoundary(context,command,first,second)) return;
+        const endProps = directWordChild(second,'pPr');
+        const section = endProps && directWordChild(endProps,'sectPr');
+        if (section) ensureWordChild(context,first,'pPr',0).children.push(section);
         assertWordNoteReferencesPreserved(context, [first, second], command.runs);
         assertWordDynamicBlocksPreserved([first, second], command.runs);
         assertWordLastRenderedPageBreaksPreserved([first, second], command.runs);
@@ -500,13 +549,13 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         }
     }
     else if (command.kind === 'word.materializeAltChunk') {
-        materializeWordAltChunk(entries, partPath, context, command.altChunkId);
+        materializeWordAltChunk(entries, partPath, context, command);
     }
     else if (command.kind === 'word.deleteAltChunk') {
         deleteWordAltChunk(entries, partPath, context, command.altChunkId);
     }
     else if (command.kind === 'word.setPageBackground') {
-        patchWordPageBackground(context, command.color);
+        patchWordPageBackground(context, command.color, command);
     }
     else if (command.kind === 'word.setSectionPageBorders') {
         patchWordSectionPageBorders(context, command);
@@ -572,10 +621,10 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
     else if (command.kind === 'word.deleteSymbol') {
         deleteWordSymbol(context, command);
     }
-    else if (command.kind === 'word.insertMath') {
+    else if (command.kind === 'word.insertMath' || command.kind === 'word.moveMath') {
         insertWordMath(context, command);
     }
-    else if (command.kind === 'word.editMathSlot') {
+    else if (command.kind === 'word.editMathSlot'||command.kind==='word.setMathFont'||command.kind==='word.toggleMathNumber') {
         updateWordMathSlot(context, command);
     }
     else if (command.kind === 'word.writeMathLinear') {
@@ -636,16 +685,32 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         const exhaustive = command;
         throw new Error(`Unsupported DOCX edit command: ${exhaustive.kind}`);
     }
+    const boundary = command.kind === 'word.deleteRepeatingSectionItem' ? 'repeating item' : 'table';
+    // Both bookmark endpoints may leave together in different cells.
+    // Reject a partial deletion while the edit is still transactional.
+    for (const markers of context.removedBookmarks?.values() ?? []) {
+        if (markers.start !== 1 || markers.end !== 1)
+            throw new Error(`A DOCX bookmark crosses the deleted ${boundary} boundary or has incomplete anchors`);
+    }
+    // Collect complete threads only after all affected physical cells have
+    // been removed. A range may span several cells of the same deleted row.
+    if (context.removedComments?.size) {
+        for (const markers of context.removedComments.values()) {
+            if (markers.reference !== 1 || markers.start !== markers.end || markers.start > 1) {
+                throw new Error(`A DOCX comment crosses the deleted ${boundary} boundary or has incomplete anchors`);
+            }
+        }
+        deleteWordComment(entries, partPath, context, [...context.removedComments.keys()]);
+    }
     pruneGeneratedWordListDefinitions(context);
     ensureStableContextStructuralIdentifiers(context);
 }
 
-function materializeWordAltChunk(entries, documentPartPath, context, altChunkId) {
+function materializeWordAltChunk(entries, documentPartPath, context, source) {
+    const { altChunkId } = source;
     const target = requireWordAltChunkTarget(entries, documentPartPath, context, altChunkId);
-    const source = parseWordAltChunkSource(officePackageFromArchive(entries), target.partPath);
-    if (!source.materializable) {
-        throw new Error(`DOCX altChunk content type cannot be materialized: ${source.contentType}`);
-    }
+    if (target.partPath !== source.partPath || !Array.isArray(source.materialized))
+        throw new Error('DOCX altChunk edit does not match the selected import');
     if (source.materialized.length > 100_000) {
         throw new TypeError('DOCX altChunk contains more than 100,000 materialized blocks');
     }
@@ -659,7 +724,7 @@ function materializeWordAltChunk(entries, documentPartPath, context, altChunkId)
     if (index < 0)
         throw new Error(`DOCX altChunk parent is disconnected: ${altChunkId}`);
     target.parent.children.splice(index, 1, ...replacement);
-    removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId, context.partChanges);
+    if (!target.shared) removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId, context.partChanges);
 }
 
 function deleteWordAltChunk(entries, documentPartPath, context, altChunkId) {
@@ -668,7 +733,7 @@ function deleteWordAltChunk(entries, documentPartPath, context, altChunkId) {
     if (index < 0)
         throw new Error(`DOCX altChunk parent is disconnected: ${altChunkId}`);
     target.parent.children.splice(index, 1);
-    removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId, context.partChanges);
+    if (!target.shared) removeRelationshipAndUnusedPart(entries, documentPartPath, target.relationshipId, context.partChanges);
 }
 
 function createAltChunkMaterializedBlock(context, block) {
@@ -705,24 +770,24 @@ function altChunkRunEdit(run) {
 }
 
 function requireWordAltChunkTarget(entries, documentPartPath, context, altChunkId) {
-    const prefix = 'word:alt-chunk:';
-    const relationshipId = altChunkId.startsWith(prefix) ? altChunkId.slice(prefix.length) : '';
-    if (!relationshipId || relationshipId.length > 512)
+    if (typeof altChunkId !== 'string' || !/^word:alt-chunk(?:-occurrence:[1-9]\d*)?:.{1,512}$/u.test(altChunkId))
         throw new TypeError(`DOCX altChunk id is invalid: ${altChunkId}`);
-    const matches = findOoxmlElements(context.root, context.wordNamespace, 'altChunk').filter((element) => getRelationshipId(element) === relationshipId);
-    if (matches.length !== 1)
+    const target = [...wordAltChunkTargets(context.root).values()].find(item => item.id === altChunkId);
+    if (!target || !activeWordElements(context).has(target.element))
         throw new Error(`DOCX altChunk does not exist or is not unique: ${altChunkId}`);
+    const { element, relationshipId, shared } = target;
     const relationship = partRelationshipById(entries, documentPartPath, relationshipId, false, context.partChanges);
-    if (!relationship || !relationship.type.endsWith('/aFChunk') || relationship.targetMode === 'External') {
+    if (!relationship || ![OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes]
+        .some(base => relationship.type === base + '/aFChunk') || relationship.targetMode === 'External') {
         throw new Error(`DOCX altChunk relationship is invalid: ${relationshipId}`);
     }
-    const parent = findParent(context.root, matches[0]);
+    const parent = findParent(context.root, element);
     if (!parent)
         throw new Error(`DOCX altChunk parent does not exist: ${altChunkId}`);
     const partPath = relationshipTargetById(entries, documentPartPath, relationshipId, context.partChanges);
     if (!partPath || !entries.has(partPath))
         throw new Error(`DOCX altChunk part does not exist: ${relationshipId}`);
-    return { element: matches[0], parent, relationshipId, partPath };
+    return { element, parent, relationshipId, partPath, shared };
 }
 
 function insertWordContentControl(entries, documentPart, pkg, context, command) {
@@ -731,6 +796,11 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     }
     const existing = findOoxmlElements(context.root, context.wordNamespace, 'sdtPr');
     const id = nextNumericId(new Set(existing.map(node => getOoxmlAttribute(directWordChild(node, 'id'), context.wordNamespace, 'val'))), 1);
+    if (command.controlType === 'repeating-section') {
+        const used = new Set(existing.map(node=>getOoxmlAttribute(directWordChild(node,'id'),context.wordNamespace,'val')));
+        used.add(id);
+        return wrapWordRepeatingSection(entries, context, command, id, nextNumericId(used,1));
+    }
     let kind;
     let content;
     if (command.controlType === 'text') kind = wordElement(context, 'text');
@@ -744,7 +814,7 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
         ]);
         kind = ooxmlElement(ooxmlName('w14', 'checkbox', ns), [], [option('checked', command.checked ? '1' : '0'),
             option('checkedState', '2612', 'Segoe UI Symbol'), option('uncheckedState', '2610', 'Segoe UI Symbol')]);
-        content = [createParagraph(context, [{ text: command.checked ? '☒' : '☐' }])];
+        content = [createParagraph(context, [{ text: command.checked ? '☒' : '☐', fontFamily:'Segoe UI Symbol' }])];
     }
     else if (command.controlType === 'picture') {
         kind = wordElement(context, 'picture');
@@ -780,17 +850,26 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     }
     else if (command.controlType === 'date') {
         if (command.value || !command.emptyPrompt) checkedControlDate(command.value);
-        kind = wordElement(context, 'date', command.value ? [wordAttribute(context, 'fullDate', command.value + 'T00:00:00Z')] : [], [
-            wordValElement(context, 'dateFormat', 'yyyy-MM-dd'),
+        const mask = command.dateFormat ?? 'yyyy-MM-dd';
+        if (!['yyyy-MM-dd','yyyy年M月d日','yyyy/MM/dd','dd MMM yyyy'].includes(mask))
+            throw new TypeError('Invalid DOCX date control format');
+        const fullDate = command.value.length === 10 ? command.value + 'T00:00:00Z' : command.value;
+        kind = wordElement(context, 'date', fullDate ? [wordAttribute(context, 'fullDate', fullDate)] : [], [
+            wordValElement(context, 'dateFormat', mask),
         ]);
+        if (command.value) {
+            const text = formatWordDate(new Date(fullDate.slice(0,19) + 'Z'), mask, 'en-US', 'UTC');
+            content = [createParagraph(context,[{text}])];
+        }
     }
-    else if (command.controlType === 'dropdown') {
+    else if (command.controlType === 'dropdown' || command.controlType === 'combo-box') {
         if (!Array.isArray(command.choices) || !command.choices.length || command.choices.length > 128
             || command.choices.some(value => typeof value !== 'string' || !value.length || value.length > 255)
             || !command.choices.includes(command.value) || new Set(command.choices).size !== command.choices.length) {
             throw new TypeError('DOCX dropdown options must be unique and include the initial value');
         }
-        kind = wordElement(context, 'dropDownList', [], command.choices.map(value => wordElement(context, 'listItem', [
+        const name = command.controlType === 'dropdown' ? 'dropDownList' : 'comboBox';
+        kind = wordElement(context, name, [wordAttribute(context,'lastValue',command.value)], command.choices.map(value => wordElement(context, 'listItem', [
             wordAttribute(context, 'displayText', value), wordAttribute(context, 'value', value),
         ])));
     }
@@ -803,14 +882,72 @@ function insertWordContentControl(entries, documentPart, pkg, context, command) 
     insertBodyBlock(context, command.afterParagraphId, wordElement(context, 'sdt', [], [properties, contents]));
 }
 
+// Wrap complete body paragraphs (including their labels) without recreating
+// any of the user's runs or control IDs. Only simple form rows may repeat.
+function wrapWordRepeatingSection(entries, context, command, id, itemId) {
+    const root = context.body;
+    const locate = controlId => {
+        const target = openWordContentControl(entries, context, controlId);
+        if (target.root !== context.root) throw new Error('Select DOCX controls in the main body');
+        const parent = findParent(root, target.sdt);
+        return root.children.indexOf(parent === root ? target.sdt : parent);
+    };
+    const start = locate(command.firstControlId), end = locate(command.lastControlId);
+    if (start < 0 || end < start) throw new Error('按正文顺序选择起始和结束控件。');
+    const blocks = root.children.slice(start,end+1);
+    const check = node => {
+        if (node.kind !== 'element') return;
+        if (isWord(node,'sdt')) {
+            const props = directWordChild(node,'sdtPr');
+            if (!['plain-text','date','checkbox','dropdown','combo-box'].includes(wordContentControlType(props)))
+                throw new Error('仅可将普通文本、日期、复选框和列表控件放入重复分区。');
+        }
+        if (['tbl','sectPr','drawing','object','pict','ins','del','moveFrom','moveTo','bookmarkStart','bookmarkEnd',
+            'commentReference','commentRangeStart','commentRangeEnd','permStart','permEnd','fldChar','fldSimple','dataBinding',
+            'lock','footnoteReference','endnoteReference','altChunk','customXml'].includes(node.name.localName))
+            throw new Error('所选区域包含跨段标记、锁定、绑定或对象，请仅选择可重复的表单段落。');
+        for (const child of node.children) check(child);
+    };
+    for (const block of blocks) {
+        if (block.kind !== 'element') continue;
+        if (!isWord(block,'p') && !isWord(block,'sdt')) throw new Error('Select only DOCX form paragraphs');
+        check(block);
+    }
+    const ns = OOXML_NAMESPACE.word2012;
+    ensureIgnorableNamespace(context.root,'w15',ns);
+    const wrap = (type,identifier,children,alias) => wordElement(context,'sdt',[],[
+        wordElement(context,'sdtPr',[],[
+            ...(alias ? [wordValElement(context,'alias',alias)] : []),
+            wordValElement(context,'id',identifier),ooxmlElement(ooxmlName('w15',type,ns),[],[]),
+        ]),wordElement(context,'sdtContent',[],children),
+    ]);
+    const item = wrap('repeatingSectionItem',itemId,blocks);
+    root.children.splice(start,blocks.length,wrap('repeatingSection',id,[item],command.title));
+}
+
 function updateWordContentControlOptions(entries, pkg, context, command) {
     const target = openWordContentControl(entries, context, command.contentControlId);
+    const properties = directWordChild(target.sdt, 'sdtPr');
+    if (command.contentLocked !== undefined) {
+        // The two independent restrictions share a single ST_Lock attribute.
+        const lock = directWordChild(properties,'lock');
+        const fixed = ['sdtLocked','sdtContentLocked'].includes(getOoxmlAttribute(lock,undefined,'val'));
+        if (!fixed && !command.contentLocked) {
+            if (lock) removeNode(properties,lock);
+        } else {
+            const value = command.contentLocked ? fixed ? 'sdtContentLocked' : 'contentLocked' : 'sdtLocked';
+            const index = properties.children.indexOf(directWordChild(properties,'id'));
+            setOoxmlAttribute(lock ?? ensureWordChild(context,properties,'lock',Math.max(0,index)),wordName(context,'val'),value);
+        }
+        target.write();
+        return;
+    }
     assertWordContentControlEditable(target.sdt);
-    const list = directWordChild(directWordChild(target.sdt, 'sdtPr'), 'dropDownList');
+    const list = directWordChild(properties,'dropDownList') ?? directWordChild(properties,'comboBox');
     if (!list) throw new Error('DOCX dropdown control was not found');
     const choices = command.options;
     if (!Array.isArray(choices) || choices.length < 1 || choices.length > 128 || choices.some(choice =>
-        !choice || typeof choice.value !== 'string' || !choice.value || choice.value.length > 255
+        !choice || typeof choice.value !== 'string' || choice.value.length > 255
         || typeof choice.displayText !== 'string' || choice.displayText.length > 255)
         || new Set(choices.map(choice => choice.value)).size !== choices.length
         || !choices.some(choice => choice.value === command.selectedValue)) {
@@ -834,11 +971,11 @@ function setWordContentControlBinding(entries, pkg, context, command) {
     const resolved = resolveWordCustomXmlBinding(stores, { storeItemId, xpath, prefixMappings });
     const selection = resolved?.selections[0];
     if (!selection || resolved.selections.length !== 1 || selection.kind === 'element'
-        && childOoxmlElements(selection.element).length) throw new Error('Choose a single simple-content DOCX XML target');
+        && childOoxmlElements(selection.element).length) throw new Error('Choose a single simple-content DOCX XML target at ' + xpath.trim());
     if (!['plain-text', 'date', 'checkbox', 'dropdown', 'combo-box'].includes(wordContentControlType(properties))) {
         throw new Error('This DOCX content control does not support a simple data binding');
     }
-    let binding = directWordChild(properties, 'dataBinding');
+    let binding = wordControlBinding(properties);
     if (!binding) {
         binding = wordElement(context, 'dataBinding');
         const afterBinding = new Set(['label', 'tabIndex', 'equation', 'comboBox', 'date', 'docPartObj', 'docPartList',
@@ -950,12 +1087,12 @@ function checkedControlDate(value) {
 // The Agent addresses a block control by the visible offsets of its story.
 // A paragraph owns its runs and pPr. Never give its surrounding sdtContent
 // (or a neighbouring control) to the run editor as if it were a paragraph.
-function controlRangeOwner(content, type, range) {
+function controlRangeOwner(content, multiline, range) {
     const nodes = childOoxmlElements(content);
     if (!nodes.some(node=>isWord(node,'p'))) return { owner:content, current:wordVisibleTextValue(content), range };
     if (!nodes.every(node=>isWord(node,'p'))) throw new Error('Select a paragraph inside the content control');
     const values = nodes.map(wordVisibleTextValue);
-    const separator = type==='rich-text' ? '\n' : '';
+    const separator = multiline ? '\n' : '';
     const current = values.join(separator);
     const start = validatedTextOffset(range.startOffset, current.length, 'startOffset');
     const end = validatedTextOffset(range.endOffset, current.length, 'endOffset');
@@ -969,11 +1106,47 @@ function controlRangeOwner(content, type, range) {
     throw new Error('Select text within one content control paragraph');
 }
 
+// The plain-text value covers authored tabs and line breaks as well as
+// text. Replacing w:t nodes alone leaves old separators behind. Keep existing
+// paragraph IDs, properties and run formatting wherever a paragraph survives.
+function replaceMultilineControl(context, content, value) {
+    if (!content) throw new Error('DOCX content control content is missing');
+    const nodes = childOoxmlElements(content);
+    const paragraphs = nodes.filter(node => isWord(node,'p'));
+    if (paragraphs.length && paragraphs.length !== nodes.length)
+        throw new Error('Select a paragraph inside the content control');
+    const owners = paragraphs.length ? paragraphs : [content];
+    const texts = owners.map(wordVisibleTextValue);
+    if (texts.join('\n') === value) return;
+    let offset = 0;
+    for (const [index, owner] of owners.entries()) {
+        if (offset > value.length) {
+            // Never silently delete an anchor, section or other opaque object.
+            if (childOoxmlElements(owner).some(node => isWord(node,'pPr')
+                ? directWordChild(node,'sectPr') || directWordChild(node,'pPrChange')
+                : !isWord(node,'r') || childOoxmlElements(node).some(part =>
+                    !['rPr','t','br','cr','tab'].some(name => isWord(part,name)) || directWordChild(part,'rPrChange'))))
+                throw new Error('Cannot remove a protected DOCX content control paragraph');
+            removeNode(content, owner);
+            continue;
+        }
+        const separator = index + 1 < owners.length ? value.indexOf('\n',offset) : -1;
+        const end = separator < 0 ? value.length : separator;
+        writeWordTextSelectionEdit(context, { kind:'word.editTextSelection', startOffset:0, endOffset:texts[index].length,
+            text:value.slice(offset,end), keepEmptyFormat:true }, owner);
+        offset = end + 1;
+    }
+}
+
 function updateWordContentControlValue(entries, pkg, mainContext, target, command, writeLinkedValue = true) {
     const properties = directWordChild(target.sdt, 'sdtPr');
     if (!properties)
         throw new Error('DOCX content control properties are missing');
     const type = wordContentControlType(properties);
+    const binding = wordControlBinding(properties);
+    if (type === 'rich-text' && binding?.name.namespaceUri === OOXML_NAMESPACE.word2012) {
+        throw new Error('暂不支持同步绑定到 XML 的富文本控件，原文和数据源已保留。');
+    }
     if (type === 'repeating-section' || type === 'repeating-section-item' || type === 'group') {
         throw new Error(`DOCX ${type} content is edited through its child controls`);
     }
@@ -987,11 +1160,15 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
         throw new TypeError('DOCX content control value must not exceed 1,000,000 characters');
     }
     const edit = command.range;
-    const content = edit && directWordChild(target.sdt, 'sdtContent');
+    const plain = directWordChild(properties, 'text');
+    const flag = plain?.attributes.find(({ name }) => name.localName === 'multiLine'
+        && (wordNamespaces.has(name.namespaceUri) || !name.namespaceUri));
+    const multiline = type === 'rich-text' || wordBoolean(flag?.value, plain?.name.namespaceUri) === true;
+    const content = directWordChild(target.sdt, 'sdtContent');
     if (edit && (!content || !['text', 'plain-text', 'rich-text'].includes(type))) {
         throw new Error('Select an editable text content control');
     }
-    const selection = edit ? controlRangeOwner(content,type,edit) : undefined;
+    const selection = edit ? controlRangeOwner(content,multiline,edit) : undefined;
     if (edit?.formatOnly === true) {
         if (type !== 'rich-text') throw new Error('Select a rich text content control to change formatting');
         formatWordRunRange(mainContext, selection.owner, selection.range, false);
@@ -1000,13 +1177,13 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     }
     const current = selection?.current ?? '';
     let storedValue = command.value ?? '';
+    if (multiline && type === 'plain-text') storedValue = storedValue.replace(/\r\n?/gu, '\n');
     if (edit) {
         const start = validatedTextOffset(edit.startOffset, current.length, 'startOffset');
         const end = validatedTextOffset(edit.endOffset, current.length, 'endOffset');
         if (end < start || typeof edit.text !== 'string') throw new TypeError('Invalid content control text range');
         const inserts = edit.text.replace(/\r\n?/gu, '\n');
-        if (type !== 'rich-text' && !['1', 'true', 'on'].includes(
-            getOoxmlAttribute(directWordChild(properties, 'text'), undefined, 'multiLine')) && /\n/u.test(inserts)) {
+        if (!multiline && /\n/u.test(inserts)) {
             throw new Error('This DOCX content control accepts one line of text');
         }
         storedValue = current.slice(0, start) + inserts + current.slice(end);
@@ -1015,11 +1192,11 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     const fallback = contentControlPlaceholder(entries,pkg,mainContext,target,properties) ??
         (!storedValue && type==='date' && command.emptyPrompt && !directWordChild(properties,'placeholder')
             ? contentControlPlaceholder(entries,pkg,mainContext,target,properties,validateControlPrompt(command.emptyPrompt)) : undefined);
-    let displayValue = storedValue;
+    let displayValue = storedValue, checkboxFont, selectedOption = false;
     if (type === 'checkbox') {
         const checked = command.checked ?? parseContentControlBoolean(command.value);
         storedValue = checked ? 'true' : 'false';
-        displayValue = patchWordCheckbox(properties, checked);
+        ({ text: displayValue, font: checkboxFont } = patchWordCheckbox(properties, checked));
     }
     else if (command.checked !== undefined) {
         throw new TypeError('DOCX checked state is only valid for checkbox content controls');
@@ -1034,7 +1211,10 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
         displayValue = item
             ? getOoxmlAttribute(item, undefined, 'displayText') ?? storedValue
             : storedValue;
-        if (list && !storedValue) list.attributes=list.attributes.filter(a=>a.name.localName!=='lastValue');
+        // Empty may be the actual key of a list entry. Only a clear with no
+        // matching entry restores the placeholder and drops the last key.
+        selectedOption = !!item;
+        if (list && !storedValue && !selectedOption) list.attributes=list.attributes.filter(a=>a.name.localName!=='lastValue');
         else if (list) setExistingOrWordAttribute(list, 'lastValue', storedValue);
     }
     else if (type === 'date') {
@@ -1060,8 +1240,9 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
             }
         }
     }
-    if (storedValue==='' && fallback) displayValue=fallback;
-    if (edit && !(storedValue==='' && fallback)) {
+    const showPlaceholder = storedValue === '' && !selectedOption && fallback;
+    if (showPlaceholder) displayValue=fallback;
+    if (edit && !showPlaceholder) {
         const { startOffset, endOffset, text } = selection.range;
         if (edit.runs && (type!=='rich-text' || !Array.isArray(edit.runs) || edit.runs.map(run=>run.text).join('')!==text)) {
             throw new Error('The content control does not accept this formatted text');
@@ -1069,14 +1250,16 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
         const style = edit.runs ? {runs:edit.runs,styleMode:edit.styleMode}
             : type === 'rich-text' && edit.format ? { runs: [{ text, format: edit.format }], styleMode: 'destination' } : { text };
         writeWordTextSelectionEdit(mainContext, { kind: 'word.editTextSelection', startOffset, endOffset, ...style }, selection.owner);
+    } else if (multiline && type === 'plain-text') {
+        replaceMultilineControl(mainContext, content, displayValue);
     } else replaceWordContentControlText(target.sdt, displayValue);
+    if (checkboxFont) setCheckboxFallbackFont(target.sdt, checkboxFont);
     const placeholder = directWordChild(properties, 'showingPlcHdr');
-    if (storedValue==='' && fallback) {
+    if (showPlaceholder) {
         const ref = directWordChild(properties,'placeholder');
         const marker = ensureWordChild(mainContext,properties,'showingPlcHdr',properties.children.indexOf(ref)+1);
         setOoxmlAttribute(marker,wordName(mainContext,'val'),undefined);
     } else if (placeholder) removeNode(properties, placeholder);
-    const binding = directWordChild(properties, 'dataBinding');
     if (binding && type !== 'rich-text' && writeLinkedValue) {
         const rawBinding = wordDataBinding(binding);
         const stores = parseWordCustomXmlStores(pkg, mainContext.partChanges?.read);
@@ -1099,9 +1282,9 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
             for (const sdt of descendantElementsByLocalName(story.root,'sdt')) {
                 if (sdt===target.sdt || !isWord(sdt,'sdt')) continue;
                 const props=directWordChild(sdt,'sdtPr');
-                const ref=props && directWordChild(props,'dataBinding');
+                const ref=props && wordControlBinding(props);
                 if (!ref || !['plain-text','date','checkbox','dropdown','combo-box'].includes(wordContentControlType(props))) continue;
-                const peer=resolveWordCustomXmlBinding(stores,wordDataBinding(ref));
+                const peer=inspectWordCustomXmlBinding(stores,wordDataBinding(ref)).resolved;
                 const slot=peer?.selections[repeatingSectionItemIndex(story.root,sdt)??0];
                 if (!slot || slot.kind!==selection.kind || slot.element!==selection.element || slot.attribute!==selection.attribute) continue;
                 assertWordContentControlEditable(sdt);
@@ -1116,12 +1299,25 @@ function updateWordContentControlValue(entries, pkg, mainContext, target, comman
     target.write();
 }
 
-function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
-    const target = openWordContentControl(entries, mainContext, command.contentControlId);
+function prepareRepeatingSectionEdit(target, command, pkg, mainContext) {
     const repeating = requireWordRepeatingSection(target.sdt);
     assertRepeatingSectionItemMutationAllowed(repeating.properties);
     const items = wordRepeatingSectionItems(repeating.content);
     assertArrayIndex(command.itemIndex, items.length, 'repeating section item');
+    if (items.length !== childOoxmlElements(repeating.content).filter(child => isWord(child, 'sdt')).length)
+        throw new Error('DOCX repeating section contains an unexpected control');
+    for (let owner = target.sdt; owner; owner = findParent(target.root, owner)) {
+        if (isWord(owner, 'sdt')) assertWordContentControlEditable(owner);
+    }
+    const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties, mainContext.partChanges?.read);
+    if (resolved && (resolved.selections.length !== items.length || resolved.selections.some(node => node.kind !== 'element')))
+        throw new Error('DOCX repeating-section binding must resolve exactly one XML element for each item');
+    return { repeating, items, resolved };
+}
+
+function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
+    const target = openWordContentControl(entries, mainContext, command.contentControlId);
+    const { repeating, items, resolved } = prepareRepeatingSectionEdit(target, command, pkg, mainContext);
     const sourceItem = items[command.itemIndex];
     const clone = cloneOoxmlNode(sourceItem);
     renumberClonedContentControls(target.root, clone);
@@ -1147,12 +1343,8 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
     }
     const sourceIndex = repeating.content.children.indexOf(sourceItem);
     repeating.content.children.splice(sourceIndex + (command.position === 'after' ? 1 : 0), 0, clone);
-    const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties, mainContext.partChanges?.read);
     if (resolved) {
         const sourceSelection = resolved.selections[command.itemIndex];
-        if (!sourceSelection || sourceSelection.kind !== 'element') {
-            throw new Error('DOCX repeating-section binding must resolve an XML element for every item');
-        }
         const customParent = findWordCustomXmlParent(resolved.store.document, sourceSelection.element);
         if (!customParent)
             throw new Error('DOCX repeating-section custom XML parent is missing');
@@ -1167,24 +1359,22 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
 
 function deleteWordRepeatingSectionItem(entries, pkg, mainContext, command) {
     const target = openWordContentControl(entries, mainContext, command.contentControlId);
-    const repeating = requireWordRepeatingSection(target.sdt);
-    assertRepeatingSectionItemMutationAllowed(repeating.properties);
-    const items = wordRepeatingSectionItems(repeating.content);
-    assertArrayIndex(command.itemIndex, items.length, 'repeating section item');
+    const { repeating, items, resolved } = prepareRepeatingSectionEdit(target, command, pkg, mainContext);
+    // Insertion clones a real item, including its nested controls and mappings.
+    // Removing the only template would leave an uneditable, disconnected group.
+    if (items.length === 1)
+        throw new Error('重复区域需要保留一条记录作为模板。可直接修改这条记录，或先添加新记录，再删除原记录。');
     const item = items[command.itemIndex];
-    repeating.content.children.splice(repeating.content.children.indexOf(item), 1);
-    const resolved = resolveRepeatingSectionBinding(pkg, repeating.properties, mainContext.partChanges?.read);
+    collectWordRemoval(mainContext, item, 'repeating item');
     if (resolved) {
         const selection = resolved.selections[command.itemIndex];
-        if (!selection || selection.kind !== 'element') {
-            throw new Error('DOCX repeating-section binding must resolve an XML element for every item');
-        }
         const customParent = findWordCustomXmlParent(resolved.store.document, selection.element);
         if (!customParent)
             throw new Error('DOCX repeating-section custom XML parent is missing');
         customParent.children.splice(customParent.children.indexOf(selection.element), 1);
         writeWordContentControlPart(entries, mainContext, resolved.store.partPath, resolved.store.document);
     }
+    repeating.content.children.splice(repeating.content.children.indexOf(item), 1);
     target.write();
 }
 
@@ -1240,8 +1430,57 @@ function wordContentControlType(properties) {
     ];
     if (!properties)
         return 'other';
-    return types.find(([localName]) => childOoxmlElements(properties)
-        .some((child) => child.name.localName === localName))?.[1] ?? 'rich-text';
+    return types.find(([localName]) => {
+        const ns = localName === 'checkbox' ? OOXML_NAMESPACE.word2010
+            : localName.startsWith('repeating') ? OOXML_NAMESPACE.word2012 : properties.name.namespaceUri;
+        return childOoxmlElements(properties, ns, localName).length > 0;
+    })?.[1] ?? 'rich-text';
+}
+
+// A column action operates on every row, even when its reference cell
+// belongs to a different row. Check controls at the affected coordinates.
+function editableTableGrid(context, command) {
+    const table = requireTable(context, command.tableId);
+    const controls = new Map();
+    const rows = wordTableMembers(table, 'tr', controls);
+    const wrappedCells = rows.some(row => childOoxmlElements(row).some(child => isWord(child, 'sdt') || isWord(child, 'customXml')));
+    if (!controls.size && !wrappedCells) return table;
+    const rowIndex = command.rowId || command.referenceRowId
+        ? requireTableRowIndex(table, command.rowId ?? command.referenceRowId) : undefined;
+    const column = command.kind === 'word.deleteTableColumn' || command.kind === 'word.insertTableColumn'
+        ? requireTableCellPosition(table, command.cellId ?? command.referenceCellId).gridColumnIndex : undefined;
+    const grid = directWordChild(table, 'tblGrid');
+    const count = grid && childOoxmlElements(grid).filter(n => isWord(n, 'gridCol')).length;
+    const check = member => {
+        for (const owner of controls.get(member) ?? []) assertWordContentControlEditable(owner);
+    };
+    for (const [index, row] of rows.entries()) {
+        if (rowIndex !== undefined && index !== rowIndex) continue;
+        check(row);
+        if (command.kind === 'word.insertTableRow') continue;
+        const cells = wordTableMembers(row, 'tc', controls);
+        if (column !== undefined) {
+            const target = tableCellAtGridColumn(row, column, count || undefined);
+            if (target) check(target.cell);
+        } else for (const cell of cells) check(cell);
+    }
+    return table;
+}
+
+function editableTableMember(table, kind, id) {
+    const controls = new Map();
+    const target = id.toLowerCase();
+    for (const row of wordTableMembers(table, 'tr', controls)) {
+        const cells = kind === 'row' ? [row] : wordTableMembers(row, 'tc', controls);
+        for (const member of cells) {
+            const key = getOoxmlAttribute(member, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id');
+            if (!key || 'word:' + kind + ':' + key.toLowerCase() !== target) continue;
+            for (const owner of controls.get(row) ?? []) assertWordContentControlEditable(owner);
+            if (member !== row) for (const owner of controls.get(member) ?? []) assertWordContentControlEditable(owner);
+            return member;
+        }
+    }
+    throw new Error('DOCX table ' + kind + ' was not found: ' + id);
 }
 
 function assertWordContentControlEditable(sdt) {
@@ -1261,16 +1500,40 @@ function parseContentControlBoolean(value) {
 }
 
 function patchWordCheckbox(properties, checkedValue) {
-    const checkbox = properties ? childOoxmlElements(properties).find(({ name }) => name.localName === 'checkbox') : undefined;
-    if (!checkbox)
-        throw new Error('DOCX checkbox properties are missing');
-    const checked = childOoxmlElements(checkbox).find(({ name }) => name.localName === 'checked');
-    if (!checked)
-        throw new Error('DOCX checkbox checked state is missing');
-    setExistingOrWordAttribute(checked, 'val', checkedValue ? '1' : '0');
-    const state = childOoxmlElements(checkbox).find(({ name }) => (name.localName === (checkedValue ? 'checkedState' : 'uncheckedState')));
-    const codePoint = Number.parseInt(getOoxmlAttribute(state, undefined, 'val') ?? '', 16);
-    return Number.isSafeInteger(codePoint) && codePoint > 0 ? String.fromCodePoint(codePoint) : checkedValue ? '☒' : '☐';
+    const ns = OOXML_NAMESPACE.word2010;
+    const checkbox = properties && childOoxmlElements(properties, ns, 'checkbox')[0];
+    if (!checkbox) throw new Error('DOCX checkbox properties are missing');
+    let checked = childOoxmlElements(checkbox, ns, 'checked')[0];
+    // MS-DOCX CT_SdtCheckbox: checked is optional, before both symbols.
+    if (!checked) {
+        checked = ooxmlElement(ooxmlName(checkbox.name.prefix, 'checked', ns));
+        checkbox.children.unshift(checked);
+    }
+    setOoxmlAttribute(checked, ooxmlName(checked.name.prefix, 'val', ns), checkedValue ? '1' : '0');
+    const state = childOoxmlElements(checkbox, ns, checkedValue ? 'checkedState' : 'uncheckedState')[0];
+    const raw = getOoxmlAttribute(state, ns, 'val');
+    const point = /^[0-9a-f]{4}$/iu.test(raw) ? Number.parseInt(raw, 16) : 0;
+    const text = point >= 32 && (point < 0xd800 || point > 0xdfff && point < 0xfffe)
+        ? String.fromCodePoint(point) : checkedValue ? '☒' : '☐';
+    return { text, font: getOoxmlAttribute(state, ns, 'font') || 'MS Gothic' };
+}
+
+function setCheckboxFallbackFont(sdt, family) {
+    const content = directWordChild(sdt, 'sdtContent');
+    const run = descendantElementsByLocalName(content, 'r').find(element =>
+        wordNamespaces.has(element.name.namespaceUri) && directWordChild(element, 't'));
+    if (!run) return;
+    const name = local => ooxmlName(run.name.prefix, local, run.name.namespaceUri);
+    let props = directWordChild(run, 'rPr');
+    if (!props) run.children.unshift(props = ooxmlElement(name('rPr')));
+    let fonts = directWordChild(props, 'rFonts');
+    if (!fonts) {
+        const style = directWordChild(props, 'rStyle');
+        props.children.splice(style ? props.children.indexOf(style) + 1 : 0, 0, fonts = ooxmlElement(name('rFonts')));
+    }
+    const theme = new Set(['asciiTheme','hAnsiTheme','eastAsiaTheme','cstheme']);
+    fonts.attributes = fonts.attributes.filter(a => a.name.namespaceUri !== run.name.namespaceUri || !theme.has(a.name.localName));
+    for (const key of ['ascii','hAnsi','eastAsia','cs']) setOoxmlAttribute(fonts, name(key), family);
 }
 
 function setExistingOrWordAttribute(element, localName, value) {
@@ -1362,7 +1625,7 @@ function assertArrayIndex(index, length, label) {
 }
 
 function resolveRepeatingSectionBinding(pkg, properties, readData) {
-    const binding = directWordChild(properties, 'dataBinding');
+    const binding = wordControlBinding(properties);
     if (!binding)
         return undefined;
     const resolved = resolveWordCustomXmlBinding(parseWordCustomXmlStores(pkg, readData), wordDataBinding(binding));
@@ -1372,18 +1635,37 @@ function resolveRepeatingSectionBinding(pkg, properties, readData) {
 }
 
 function renumberClonedContentControls(root, clone) {
-    const used = descendantElementsByLocalName(root, 'sdt')
-        .flatMap((sdt) => {
-        const value = Number(getOoxmlAttribute(directWordChild(directWordChild(sdt, 'sdtPr') ?? sdt, 'id'), undefined, 'val'));
-        return Number.isSafeInteger(value) && value >= 0 ? [value] : [];
-    });
-    let next = used.length > 0 ? Math.max(...used) + 1 : 1;
-    for (const sdt of [clone, ...descendantElementsByLocalName(clone, 'sdt')]) {
-        if (!isWord(sdt, 'sdt'))
-            continue;
+    const used = new Set();
+    let next = 1;
+    for (const sdt of descendantElementsByLocalName(root, 'sdt')) {
         const id = directWordChild(directWordChild(sdt, 'sdtPr') ?? sdt, 'id');
-        if (id)
-            setExistingOrWordAttribute(id, 'val', String(next++));
+        const value = Number(getOoxmlAttribute(id, undefined, 'val'));
+        if (Number.isSafeInteger(value) && value >= 0) {
+            used.add(value);
+            next = Math.max(next, value + 1);
+        }
+    }
+    for (const sdt of [clone, ...descendantElementsByLocalName(clone, 'sdt')]) {
+        if (!isWord(sdt, 'sdt')) continue;
+        // Missing source IDs are optional in Word. Only the copy receives new
+        // persisted IDs so its children can be addressed after a cold open.
+        const create = name => ooxmlElement(ooxmlName(sdt.name.prefix, name, sdt.name.namespaceUri), [], []);
+        let properties = directWordChild(sdt, 'sdtPr');
+        if (!properties) {
+            properties = create('sdtPr');
+            sdt.children.unshift(properties);
+        }
+        let id = directWordChild(properties, 'id');
+        if (!id) {
+            id = create('id');
+            const index = properties.children.findIndex(child => child.kind === 'element'
+                && !['rPr', 'alias', 'tag'].some(name => isWord(child, name)));
+            properties.children.splice(index < 0 ? properties.children.length : index, 0, id);
+        }
+        if (next > 0x7fffffff) next = 1;
+        while (used.has(next)) next++;
+        used.add(next);
+        setExistingOrWordAttribute(id, 'val', String(next++));
     }
 }
 
@@ -1392,11 +1674,19 @@ function clearClonedRepeatingSectionItem(item) {
         if (!isWord(sdt, 'sdt'))
             continue;
         const properties = directWordChild(sdt, 'sdtPr');
-        if (wordContentControlType(properties) === 'repeating-section-item')
+        const type = wordContentControlType(properties);
+        if (['repeating-section-item','repeating-section','group','picture'].includes(type)) continue;
+        if (type === 'checkbox') {
+            const {text,font} = patchWordCheckbox(properties, false);
+            replaceWordContentControlText(sdt, text);
+            if (font) setCheckboxFallbackFont(sdt,font);
             continue;
+        }
+        const date = directWordChild(properties,'date');
+        const list = directWordChild(properties,'dropDownList') ?? directWordChild(properties,'comboBox');
+        if (date) date.attributes=date.attributes.filter(a=>a.name.localName!=='fullDate');
+        if (list) list.attributes=list.attributes.filter(a=>a.name.localName!=='lastValue');
         replaceWordContentControlText(sdt, '');
-        if (wordContentControlType(properties) === 'checkbox')
-            patchWordCheckbox(properties, false);
     }
 }
 

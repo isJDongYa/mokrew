@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { findParagraphLocation } from '../ast/documentTree.js';
+import { bindDerivedPlan } from './derivedPlan.js';
 
 export function applyWordListCommand(ast, command) {
   const { action, startParagraphId, endParagraphId = startParagraphId } = command;
@@ -28,13 +29,14 @@ export function applyWordListCommand(ast, command) {
   const level = firstParagraph.numberingLevel ?? 0;
   let edits;
   let create;
+  let restarted;
   if (action === 'set') {
     if (!['bullet', 'number', 'none'].includes(command.listType)) throw new TypeError('Unknown DOCX list type');
     if (command.listType === 'none') {
       edits = selection.filter(block => block.numberingId).map(block => edit(block, '0'));
     } else if (command.levels) {
       if (!Array.isArray(command.levels) || command.levels.length!==9) throw new TypeError('A list needs nine level definitions');
-      const formats = ['bullet','decimal','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'];
+      const formats = ['bullet','decimal','decimalEnclosedCircle','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'];
       const levels = command.levels.map((item,i)=>{
         const {format,pattern,start,restart,suffix,indent,hanging,font,styleId} = item;
         if (!formats.includes(format) || !['tab','space','nothing'].includes(suffix)
@@ -52,7 +54,10 @@ export function applyWordListCommand(ast, command) {
         || paragraphLevels.length!==selection.length || paragraphLevels.some(level=>!Number.isInteger(level)||level<0||level>8))) {
         throw new TypeError('Invalid DOCX paragraph list levels');
       }
-      edits=selection.map((block,index)=>edit(block,undefined,paragraphLevels?.[index]??block.numberingLevel??0));
+      edits=selection.map((block,index)=>{
+        const linked = block.styleId ? levels.findIndex(level=>level.styleId===block.styleId) : -1;
+        return edit(block,undefined,paragraphLevels?.[index]??block.numberingLevel??Math.max(0,linked));
+      });
     } else if (source && selection.every(block => block.numberingId === source && block.listType === command.listType)) {
       edits = [];
     } else {
@@ -60,10 +65,23 @@ export function applyWordListCommand(ast, command) {
       edits = selection.map(block => edit(block, undefined, block.listType === command.listType ? block.numberingLevel : 0));
     }
   } else if (action === 'level') {
-    if (command.delta !== -1 && command.delta !== 1) throw new TypeError('DOCX list levels can move by one level');
+    if (command.targetLevel !== undefined) {
+      if (command.delta !== undefined || !Number.isInteger(command.targetLevel) || command.targetLevel<0 || command.targetLevel>8)
+        throw new TypeError('Select a DOCX list level from 1 to 9');
+    } else if (command.delta !== -1 && command.delta !== 1) throw new TypeError('DOCX list levels can move by one level');
     edits = selection.flatMap(block => {
-      const nextLevel = (block.numberingLevel ?? 0) + command.delta;
-      return block.numberingId && hasLevel(block.numberingId, nextLevel) ? [edit(block, block.numberingId, nextLevel)] : [];
+      const currentLevel=block.numberingLevel ?? 0;
+      const nextLevel = command.targetLevel ?? currentLevel + command.delta;
+      const levels = instances.get(block.numberingId)?.levels ?? [];
+      const target = levels.find(item => item.index === nextLevel);
+      if (!target || nextLevel === currentLevel) return [];
+      const value = edit(block, block.numberingId, nextLevel);
+      // Move a linked heading with its list level without restyling paragraphs
+      // whose style did not come from this list in the first place.
+      const owner = levels.find(item => item.index === currentLevel)?.paragraphStyleId;
+      if (owner && owner===block.styleId && target.paragraphStyleId &&
+        ast.word.styles.some(s=>s.id===target.paragraphStyleId && s.type==='paragraph')) value.styleId=target.paragraphStyleId;
+      return [value];
     });
   } else {
     if (firstParagraph.listType !== 'number' || !source
@@ -80,7 +98,15 @@ export function applyWordListCommand(ast, command) {
       if (!Number.isSafeInteger(command.start) || command.start < 0 || command.start > 2_147_483_647) {
         throw new TypeError('DOCX numbering start must be an integer between 0 and 2147483647');
       }
-      create = { source, level, start: command.start };
+      // A new numId starts all counters from their definitions. Retain the visible
+      // parent prefix, while resetting the target level and its subordinate counters.
+      const starts = { [level]: command.start };
+      const counters = firstParagraph.listMarker?.fieldCounters;
+      for (let i = 0; i < level; i++) {
+        if (Number.isSafeInteger(counters?.[i])) starts[i] = counters[i];
+      }
+      create = { source, starts };
+      restarted = sequence;
       edits = sequence.map(block => edit(block));
     } else {
       const previous = blocks.slice(0, index).findLast(block => block.type === 'paragraph' && block.listType === 'number'
@@ -89,14 +115,27 @@ export function applyWordListCommand(ast, command) {
     }
   }
   if (!edits.length) return { ast, changed: false, skipWrite: true, changedNodeIds: [], structuralChanges: [] };
-  const continuations = create?.levels && command.scope
-    ? preserveFollowingCounters(ast.word.blocks, selection, instances, edits) : [];
+  const continuations = restarted || (create?.levels && command.scope)
+    ? preserveFollowingCounters(ast.word.blocks, restarted ?? selection, instances, edits) : [];
   const changedNodeIds = Object.freeze(edits.map(({ nodeId }) => nodeId));
+  // The writer allocates numbering instances before editing the paragraphs.
+  // Bind both the selected run and its following counters to this snapshot.
+  if (create?.levels) create.levels = freezeItems(create.levels);
+  if (create?.starts) Object.freeze(create.starts);
+  for (const item of continuations) Object.freeze(item.starts);
+  const writeCommand = bindDerivedPlan(ast, { kind: 'word.applyListEdits',
+    edits: freezeItems(edits), create: create && Object.freeze(create),
+    continuations: freezeItems(continuations) });
   return Object.freeze({ ast, changed: true, reparseAfterWrite: true, changedNodeIds,
     structuralChanges: Object.freeze(changedNodeIds.map(nodeId => Object.freeze({ kind: 'replace', nodeId }))),
     inverse: Object.freeze({ kind: 'docx.internal.restore', commandKind: command.kind }),
-    writeCommand: { kind: 'word.applyListEdits', edits, create, continuations },
+    writeCommand,
   });
+}
+
+function freezeItems(items) {
+  for (const item of items) Object.freeze(item);
+  return Object.freeze(items);
 }
 
 // Removing paragraphs from a numId changes later counters even across ordinary paragraphs.
@@ -138,6 +177,8 @@ function preserveFollowingCounters(blocks, selection, instances, edits) {
       }
       counters[level] = (counters[level] ?? start(level) - 1) + 1;
       const references = [...def.levelText.matchAll(/%([1-9])/gu)].map(match => Number(match[1]) - 1);
+      // Use the same implicit parent starts as the list marker renderer.
+      for (const i of references) if (i < level && state.definitions.has(i)) counters[i] ??= start(i);
       if (references.some(i => (counters[i] ?? start(i)) !== (expected[i] ?? state.definitions.get(i)?.start ?? 1))) {
         const starts = {};
         for (let i = 0; i <= level; i++) {
@@ -146,6 +187,7 @@ function preserveFollowingCounters(blocks, selection, instances, edits) {
         state.starts = starts;
         state.counters = [];
         state.counters[level] = expected[level];
+        for (const i of references) if (i < level && state.definitions.has(i)) state.counters[i] = start(i);
         state.continuation = continuations.length;
         continuations.push({ source: p.numberingId, starts });
       }

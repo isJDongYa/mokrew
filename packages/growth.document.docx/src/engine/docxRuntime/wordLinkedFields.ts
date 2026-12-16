@@ -18,6 +18,19 @@ const supportedPictureExtensions = new Set(['.png', '.jpg', '.jpeg', '.gif']);
 const allowedTypes = new Set(['Word.Document.12', 'Word.Document.8']);
 const maxSize = 8 * 1024 * 1024;
 
+// A URI authority or UNC server is never a local field source. Preserve
+// the instruction on import, but do not offer a refresh by its basename.
+export function localFieldSource(source: string): boolean {
+  // Quoted field tokens unescape pairs of backslashes. Both a literal
+  // UNC prefix and an escaped UNC prefix can appear in imported fields.
+  if (source.startsWith('\\') || /^[\\/]{2}/u.test(source)) return false;
+  if (/^file:/iu.test(source)) {
+    if (/^[\\/]{4}/u.test(source.slice(5))) return false;
+    try { return !new URL(source).hostname } catch { return false }
+  }
+  return !/^[a-z][a-z0-9+.-]*:/iu.test(source) || /^[a-z]:[\\/]/iu.test(source);
+}
+
 export function readWordLinkedField(instruction: string): LinkedField | undefined {
   const field = parseWordFieldInstruction(instruction, ['c']);
   if (!field) return undefined;
@@ -26,7 +39,7 @@ export function readWordLinkedField(instruction: string): LinkedField | undefine
     || [...switches.keys()].some(key => !allowedSwitches[command].has(key))) return undefined;
   const source = command === 'LINK' ? args[1] : args[0];
   if (!source || source.length > 2048 || /[\x00-\x1f]/u.test(source)
-    || /^[a-z][a-z0-9+.-]+:/iu.test(source) && !source.startsWith('file:') && !/^[a-z]:[\\/]/iu.test(source)) return undefined;
+    || !localFieldSource(source)) return undefined;
   const name = source.split(/[\\/]/u).at(-1);
   if (!name || name.length > 255) return undefined;
   const extension = extname(name).toLowerCase();

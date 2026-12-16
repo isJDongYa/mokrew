@@ -42,7 +42,6 @@ export type WordBreakTarget = { sectionId: string } | { paragraphId: string; bre
 
 export function wordBookmarkMarks(word: Fields) {
   const bookmarks = records(word.bookmarks);
-  const names = new Set(bookmarks.map(bookmark => stringValue(bookmark.name).toLowerCase()));
   const boundaries = new Map<string, BookmarkBoundary[]>();
   for (const bookmark of bookmarks) {
     const name = stringValue(bookmark.name);
@@ -56,15 +55,19 @@ export function wordBookmarkMarks(word: Fields) {
       boundaries.set(paragraph, markers);
     }
   }
+  return { boundaries, missing:wordMissingReferences(word) };
+}
+
+export function wordMissingReferences(word: Fields) {
+  const names = new Set(records(word.bookmarks).map(bookmark => stringValue(bookmark.name).toLowerCase()));
   const fields = records(word.fields).flatMap(field => {
     const match = /^\s*(REF|PAGEREF|NOTEREF|ASK|SET)\s+(?:"([^"]+)"|([^\s\\]+))/iu.exec(stringValue(field.instruction));
     return match && typeof field.id === 'string' ? [{ id: field.id, command: match[1]!.toUpperCase(),
       name: (match[2] ?? match[3])! }] : [];
   });
   const variables = new Set(fields.filter(field => ['ASK', 'SET'].includes(field.command)).map(field => field.name.toLowerCase()));
-  const missing = new Map(fields.filter(field => !['ASK', 'SET'].includes(field.command) && !names.has(field.name.toLowerCase())
+  return new Map(fields.filter(field => !['ASK', 'SET'].includes(field.command) && !names.has(field.name.toLowerCase())
     && (field.command !== 'REF' || !variables.has(field.name.toLowerCase()))).map(field => [field.id, field.name]));
-  return { boundaries, missing };
 }
 
 export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal, options: {

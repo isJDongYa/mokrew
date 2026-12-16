@@ -1,0 +1,237 @@
+// Pure DOCX fragment planning. The editor supplies random paragraph IDs;
+// command sessions supply snapshot-scoped IDs. Never import the source OPC IDs.
+type Fields = Record<string, unknown>;
+const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
+const stringValue = (value: unknown): string => ['number', 'boolean', 'string'].includes(typeof value) ? String(value) : '';
+
+export type ClipboardRun = { text: string; href?: string; format?: Fields; named?: { name: string; format: Fields; direct?: Fields }; styleId?: string; paragraphBreak?: boolean };
+export type SelectedWordRange = { paragraphId: string; startOffset: number; endOffset: number };
+const clipboardStyle = ['fontFamily', 'asciiFont', 'eastAsiaFont', 'complexScriptFont', 'fontSize', 'complexScriptFontSize',
+  'color', 'bold', 'italic', 'underlineStyle', 'strike',
+  'verticalAlign', 'characterSpacing'] as const;
+
+const styleKey = (name: string) => name.normalize('NFKC').toLowerCase();
+
+export function allowedFormat(format: Fields): Fields {
+  const clean: Fields = {};
+  for (const key of clipboardStyle) {
+    const value = format[key];
+    if (key === 'bold' || key === 'italic' || key === 'strike') {
+      if (typeof value === 'boolean') clean[key] = value;
+    } else if (key === 'fontFamily' || key === 'asciiFont' || key === 'eastAsiaFont' || key === 'complexScriptFont') {
+      if (typeof value === 'string' && value.trim() && value.length <= 255 && !/[\u0000-\u001f]/u.test(value)) clean[key] = value.trim();
+    } else if (key === 'fontSize' || key === 'complexScriptFontSize' || key === 'characterSpacing') {
+      const bounds = key === 'characterSpacing' ? [-1584,1584] : [1,1638];
+      if (typeof value === 'number' && value >= bounds[0]! && value <= bounds[1]!) clean[key] = value;
+    } else if (key === 'color') {
+      if (typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value)) clean[key] = value.replace(/^#/u,'').toUpperCase();
+    } else if (key === 'underlineStyle') {
+      if (typeof value === 'string' && ['none', 'single', 'double', 'dotted', 'dash', 'wave'].includes(value)) clean[key] = value;
+    } else if (['baseline','superscript','subscript'].includes(String(value))) clean[key] = value;
+  }
+  return clean;
+}
+
+// Preserve ordinary links without resolving clipboard-relative addresses against the editor.
+export function clipboardHref(value: string | null): string | undefined {
+  const href = value?.trim();
+  if (!href || href.length > 8192) return;
+  if (/^#[\p{L}\p{N}_][\p{L}\p{N}_.:-]*$/u.test(href)) return href;
+  if (URL.canParse(href) && ['http:', 'https:', 'mailto:'].includes(new URL(href).protocol)) return href;
+}
+
+// Use logical list membership, never source document relationship IDs, when
+// rebuilding copied paragraphs in a second document.
+export type ClipboardList = { group:string; level:number; definition:Fields };
+export function serializeList(block:Fields | undefined) {
+  if (!block?.numberingId || !block.numberingDefinition) return;
+  const level = object(block.numberingDefinition);
+  const format = object(level.paragraphFormat);
+  return JSON.stringify({group:block.numberingId, level:block.numberingLevel ?? 0,
+    format:level.format, pattern:level.levelText, start:level.start, suffix:level.suffix,
+    restart:level.restartAfterLevel === null ? 0 : typeof level.restartAfterLevel === 'number' ? level.restartAfterLevel+1 : undefined,
+    indent:format.leftIndent, hanging:format.hangingIndent, font:object(level.textStyle).fontFamily});
+}
+export function clipboardList(value:string|null):ClipboardList | undefined {
+  if (!value || value.length>2048) return;
+  let data:Fields;
+  try { data=object(JSON.parse(value)) } catch { return }
+  const group=stringValue(data.group), level=Number(data.level);
+  if (!/^\d{1,12}$/u.test(group) || !Number.isInteger(level) || level<0 || level>8) return;
+  const within=(n:unknown,max:number,fallback:number)=>typeof n==='number' && Number.isFinite(n) && n>=0 && n<=max ? n : fallback;
+  const indent=within(data.indent,720,(level+1)*24);
+  const format=stringValue(data.format), suffix=stringValue(data.suffix);
+  const clean=(v:unknown,max:number)=>stringValue(v).replace(/[\u0000-\u001f\u007f]/gu,'').slice(0,max);
+  if (!['decimal','bullet','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'].includes(format)) return;
+  const pattern=clean(data.pattern,80);
+  if (!pattern) return;
+  return {group,level,definition:{format,pattern,indent,hanging:within(data.hanging,indent,Math.min(18,indent)),
+    font:clean(data.font,100), suffix:['space','nothing'].includes(suffix)?suffix:'tab',
+    restart:Math.floor(within(data.restart,level,level)), start:Math.floor(within(data.start,2147483647,1))}};
+}
+
+export function pasteLists(commands:Fields[],ids:string[],lists:(ClipboardList|undefined)[],hasPrefix:boolean,hasSuffix:boolean) {
+  if (ids.length!==lists.length) return;
+  // A paragraph containing the existing start or end of the destination keeps its list.
+  const end = ids.length - Number(hasSuffix);
+  for (let i=Number(hasPrefix);i<end;) {
+    const first=lists[i];
+    if (!first) { i++; continue }
+    const start=i, paragraphLevels:number[]=[];
+    const levels:Fields[]=Array.from({length:9},(_,k)=>({format:'decimal',pattern:'%'+(k+1)+'.',indent:(k+1)*24,
+      hanging:18,start:1,restart:k,suffix:'tab'}));
+    while (i<end && lists[i]?.group===first.group) {
+      const item=lists[i++]!;
+      levels[item.level]=item.definition;
+      paragraphLevels.push(item.level);
+    }
+    commands.push({kind:'word.editList',action:'set',scope:'selected',startParagraphId:ids[start],endParagraphId:ids[i-1],
+      listType:first.definition.format==='bullet'?'bullet':'number',levels,paragraphLevels});
+  }
+}
+
+function paragraphProperties(values:Fields = {}) {
+  const clean:Fields = {};
+  for(const [key,val] of Object.entries(values)) {
+    if (['spaceBefore','spaceAfter','leftIndent','rightIndent','firstLineIndent','hangingIndent','lineSpacing'].includes(key)
+        && typeof val==='number' && Number.isFinite(val) && Math.abs(val)<=1584) clean[key]=val;
+    if (['bidi','keepWithNext','keepLines','widowControl','pageBreakBefore'].includes(key)
+        && typeof val==='boolean') clean[key]=val;
+    if (key==='alignment' && typeof val==='string' && ['left','right','center','justify','distribute','start','end'].includes(val)) clean[key]=val;
+    if (key==='lineRule' && typeof val==='string' && ['auto','exact','atLeast'].includes(val)) clean[key]=val;
+    if (key==='outlineLevel' && typeof val==='number' && Number.isInteger(val) && val>=0 && val<=9) clean[key]=val;
+  }
+  return clean;
+}
+
+function styleImporter(styles: WordClipboardStyle[], commands: Fields[]) {
+  const lookup = new Map(styles.map(item => [item.type+':'+styleKey(item.name || item.id), item]));
+  const used = new Set(styles.map(item => styleKey(item.id)));
+  const normalized = (value:Fields) => Object.entries(value).sort(([first],[last]) => first.localeCompare(last));
+  const signature = (run?:Fields,paragraph?:Fields) => JSON.stringify([normalized(allowedFormat(run??{})),normalized(paragraphProperties(paragraph))]);
+  return (type:'paragraph'|'character', source:string, format:Fields, paragraphFormat?:Fields) => {
+    let name = source.trim();
+    if (!name || name.length>253 || /[\u0000-\u001f\u007f]/u.test(name)) throw new TypeError('Invalid pasted DOCX style name');
+    const baseName = name, key = signature(format,paragraphFormat);
+    let index = 1;
+    let candidate = lookup.get(type+':'+styleKey(name));
+    while (candidate && signature(candidate.runFormat,candidate.paragraphFormat)!==key) {
+      name = baseName.slice(0,240) + ' (' + ++index + ')';
+      candidate = lookup.get(type+':'+styleKey(name));
+    }
+    if (candidate) return candidate.id;
+    const base = name.normalize('NFKC').replace(/[^\p{L}\p{N}_-]/gu,'').slice(0,120) || 'PastedStyle';
+    let id = base, suffix = 1;
+    while (used.has(styleKey(id))) id = base + ++suffix;
+    used.add(styleKey(id));
+    lookup.set(type+':'+styleKey(name), { id, name, type, runFormat: format, paragraphFormat });
+    const runFormat = { ...format };
+    // fontFamily is also the parser's display alias for a single rFonts
+    // slot. Writing that alias sets the East Asian and complex slots too.
+    if (runFormat.asciiFont || runFormat.eastAsiaFont || runFormat.complexScriptFont) delete runFormat.fontFamily;
+    // Leave the complex-script size inherited when only w:sz was authored.
+    if (runFormat.fontSize !== undefined && runFormat.complexScriptFontSize === undefined) runFormat.complexScriptFontSize = null;
+    commands.push({ kind: 'word.createStyle', styleId: id, name, styleType: type, quickFormat: true, runFormat, paragraphFormat });
+    return id;
+  };
+}
+
+export function importedRuns(runs:ClipboardRun[],styles:WordClipboardStyle[],commands:Fields[],
+  importStyle=styleImporter(styles,commands)): ClipboardRun[] {
+  return runs.map(({ named, format, text, href }) => {
+    const run = { text, format: format && Object.keys(format).length ? format : undefined, ...(href ? { href } : {}) };
+    if (!named) return run;
+    // Do not bake CSS inherited from a named style into direct formatting.
+    // Preserve explicit overrides, even if equal to the current style.
+    const direct = { ...format, ...named.direct };
+    for (const key of Object.keys(direct)) {
+      if (direct[key] === named.format[key] && named.direct?.[key] === undefined) delete direct[key];
+    }
+    if (direct.asciiFont || direct.eastAsiaFont || direct.complexScriptFont) delete direct.fontFamily;
+    run.format = Object.keys(direct).length ? direct : undefined;
+    return { ...run, styleId: importStyle('character', named.name, named.format) };
+  });
+}
+
+export type WordClipboardStyle = { id: string; type: string; name: string; runFormat?: Fields; paragraphFormat?: Fields };
+export type Fragment = {
+  paragraphs:(Fields & {runs:ClipboardRun[]; paragraphStyle?: {name:string;runFormat?:Fields;paragraphFormat?:Fields}})[];
+  tables:{after:number;rows:string[][]}[];
+  images:{index:number;offset:number;mimeType:string;base64:string;width:number;height:number;alt?:string}[];
+  marks:{begin:number;finish:number;start:number;end:number;name:string}[];
+};
+export function planWordFragment(fragment:Fragment,mode:'source'|'destination',selection:SelectedWordRange,
+  styles:WordClipboardStyle[],hasSuffix:boolean,bookmarkNames:string[],paragraphId:()=>string){
+  const {paragraphs,tables,images,marks}=fragment;
+  if(!Array.isArray(paragraphs)||!paragraphs.length||paragraphs.length>129||!Array.isArray(images)||!Array.isArray(marks)
+      ||!Array.isArray(tables)||images.length+marks.length+tables.length>1000) throw new TypeError('Invalid DOCX clipboard fragment');
+  const lengths=paragraphs.map(p=>{
+    if(!Array.isArray(p.runs)) throw new TypeError('Missing DOCX clipboard runs');
+    return p.runs.reduce((sum,r)=>{
+      if(typeof r.text!=='string') throw new TypeError('Invalid DOCX clipboard text');
+      return sum+r.text.length;
+    },0);
+  });
+  const position=(index:number,offset:number)=>Number.isInteger(index)&&Number.isInteger(offset)
+    && index>=0 && index<lengths.length && offset>=0 && offset<=lengths[index]!;
+  const commands:Fields[]=[],items:ClipboardRun[]=[],ids=[selection.paragraphId];
+  const used=new Set(bookmarkNames.map(name=>name.toLowerCase()));
+  const names=new Map<string,string>();
+  for(const {name,begin,finish,start,end} of marks){
+    if(!position(begin,start)||!position(finish,end)||begin>finish||begin===finish && start>end
+        ||typeof name!=='string'||!name||names.has(name.toLowerCase())) throw new TypeError('Invalid DOCX clipboard bookmark');
+    let next=name,counter=1;
+    while(used.has(next.toLowerCase()))next=name.slice(0,30)+'_'+counter++;
+    used.add(next.toLowerCase());
+    names.set(name.toLowerCase(),next);
+  }
+  const splits:Fields[]=[];
+  for(const [i,block] of paragraphs.entries()){
+    let length=i?0:selection.startOffset;
+    for(const run of block.runs){
+      let href=clipboardHref(run.href??null);
+      if(href?.startsWith('#'))href='#'+(names.get(href.slice(1).toLowerCase())??href.slice(1));
+      const named = run.named;
+      items.push({ text:run.text, href, ...mode==='source' ? {
+        format:allowedFormat(run.format??{}),
+        named:named?.name ? { name:named.name, format:allowedFormat(named.format??{}), direct:allowedFormat(named.direct??{}) } : undefined,
+      } : {} });
+      length+=run.text.length;
+    }
+    if(i<paragraphs.length-1){
+      items.push({text:'\n'});
+      const next=paragraphId();
+      splits.push({kind:'word.splitAtSelection',paragraphId:ids[i],startOffset:length,endOffset:length+1,newParagraphId:next});
+      ids.push(next);
+    }
+  }
+  const importStyle=styleImporter(styles,commands);
+  const runs=importedRuns(items,styles,commands,importStyle);
+  commands.push({kind:'word.editTextSelection',...selection,styleMode:mode,runs},...splits);
+  // Preserve the destination paragraph style around partially replaced text.
+  if(mode==='source') for (const [i,{paragraphStyle:style}] of paragraphs.entries()) {
+    if(!style?.name || i===0 && selection.startOffset>0 || i===paragraphs.length-1 && hasSuffix) continue;
+    const styleId=importStyle('paragraph',style.name,allowedFormat(style.runFormat??{}),paragraphProperties(style.paragraphFormat));
+    commands.push({kind:'word.setParagraphFormat',paragraphId:ids[i],paragraphFormat:{styleId}});
+  }
+  pasteLists(commands,ids,paragraphs.map(p=>clipboardList(serializeList(p)??null)),selection.startOffset>0,hasSuffix);
+  for(const {after,rows} of tables){
+    if(!position(after,0)) throw new TypeError('Invalid DOCX clipboard table');
+    commands.push({kind:'word.pasteTable',afterParagraphId:ids[after],
+      text:rows.map(row=>row.join('\t')).join('\n')});
+  }
+  for(const [i,{index,offset,mimeType,base64,width,height,alt}] of images.entries()){
+    if(!position(index,offset)||typeof base64!=='string'||base64.length%4!==0||!/^[A-Za-z0-9+/]+={0,2}$/u.test(base64)
+        ||!(mimeType==='image/png'?base64.startsWith('iVBORw0KGgo'):mimeType==='image/jpeg'?base64.startsWith('/9j/')
+          :mimeType==='image/gif' && /^R0lGOD[ld]h/u.test(base64))) {
+      throw new TypeError('Invalid DOCX clipboard picture');
+    }
+    const ext=mimeType==='image/jpeg'?'jpg':mimeType.slice(6);
+    commands.push({kind:'word.insertImage',paragraphId:ids[index],offset:offset+(index===0?selection.startOffset:0),
+      fileName:'Clipboard image '+(i+1)+'.'+ext,mimeType,base64,width,height,alt});
+  }
+  for(const mark of marks)commands.push({kind:'word.insertBookmark',name:names.get(mark.name.toLowerCase()),
+    startParagraphId:ids[mark.begin],endParagraphId:ids[mark.finish],
+    startOffset:mark.start+(mark.begin===0?selection.startOffset:0),endOffset:mark.end+(mark.finish===0?selection.startOffset:0)});
+  return commands;
+}

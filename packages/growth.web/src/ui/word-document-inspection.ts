@@ -252,3 +252,33 @@ export function openOfficeCustomProperties(app: Workbench, name: string, values:
   body.append(form);
   selectProperty();
 }
+
+export function openWordCoreProperties(app:Workbench, name:string, values:Fields, signal:AbortSignal, apply:Apply) {
+  const panel = openPanel(app,['标题和作者','Title and author'],name,signal);
+  if (!panel) return;
+  const {body,local,dialog} = panel;
+  const form = element('form','pdf-signing-form');
+  const controls = (['title','creator'] as const).map(key=>{
+    const label = local(key==='title'?['标题','Title']:['作者','Author']);
+    const original = stringValue(values[key]);
+    const control = input(label,original);
+    control.maxLength=32767;
+    form.append(field(label,control));
+    return {key,control,original};
+  });
+  const actions = element('div','pdf-signing-actions');
+  const save = element('button','primary-button',local(['应用','Apply']));
+  save.type='submit';
+  actions.append(button(local(['取消','Cancel']),()=>dialog.close(),undefined,'flat-button'),save);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const commands = controls.flatMap(({key,control,original})=>control.value===original ? [] : [{
+      kind:'word.setCoreProperty',name:key,...(control.value ? {value:control.value} : {remove:true}),
+    }]);
+    dialog.close();
+    if (commands.length) app.act(()=>apply({kind:'document.batch',commands}));
+  });
+  form.append(actions);
+  body.append(form);
+  controls[0]?.control.focus();
+}

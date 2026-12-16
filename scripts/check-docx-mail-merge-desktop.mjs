@@ -125,7 +125,7 @@ export async function checkDocxMailMerge(context) {
     const count=async()=>(await inspect()).fields.filter(f=>f.instruction.trim()===code).length;
     const before=await count();
     if(label==='插入合并域')await submit(label,{'合并列':'Given'});
-    else await hit('Insert '+code,enabled(label));
+    else await clickWordRibbon(context,'button[aria-label='+q(label)+']:enabled');
     await until(async()=>await count()===before+1,code+' inserted');await waitFrame();
     await shot('t315-'+code.split(' ')[0]);
     for(const [action,expected] of [['撤销',before],['重做',before+1],['撤销',before]]){
@@ -281,4 +281,86 @@ export async function checkDocxMailMerge(context) {
 
   passed('DOCX-E232', 'DOCX-E233', 'DOCX-E234', 'DOCX-E235', 'DOCX-E236', 'DOCX-E237', 'DOCX-E238', 'DOCX-E239', 'DOCX-E240',
     'DOCX-E241', 'DOCX-E242', 'DOCX-E243', 'DOCX-V021', 'DOCX-V044', 'DOCX-V055', 'DOCX-V056', 'DOCX-V057', 'DOCX-V058', 'DOCX-V059', 'DOCX-V078');
+}
+
+export const resetFixtures=[mailMergeFixtures[0],mailMergeFixtures[2],'docx-78-dispatch-list.csv'];
+export async function checkMergeReset(context) {
+  const {setup}=await import('./check-docx-region-transfer-desktop.mjs');
+  const {evaluate,mouseClick,until,valueOf,shot,passed,project}=context;
+  const [file,first,second]=resetFixtures;
+  const d=await setup(context,file,'merge-reset');
+  await context.resize(1840,1050);
+  await mouseClick('[data-office-tab="reference"]');
+  await clickWordRibbon(context,'button[aria-label="打开邮件合并"]');
+  const picker='.path-picker[open]';
+  const select=async name=>{
+    await d.observe('.document-ribbon:not([hidden]) button[aria-label="选择收件人数据源"]:enabled');
+    await mouseClick('.document-ribbon:not([hidden]) button[aria-label="选择收件人数据源"]:enabled');
+    const address=picker+' .path-picker-toolbar input';
+    await d.observe(address);
+    await evaluate('('+function(selector,path) {
+      const input=document.querySelector(selector);
+      input.value=path;
+      input.form.requestSubmit();
+    }+')('+JSON.stringify(address)+','+JSON.stringify(project)+')');
+    const row=picker+' .path-picker-row[data-path='+JSON.stringify(join(project,name))+']';
+    await d.observe(row);
+    await mouseClick(row);
+    await d.observe(row+'[aria-selected=true]');
+    await mouseClick(picker+' .path-picker-accept:enabled');
+    await until(async()=>(await d.word()).mailMergeSource?.sourceName===name,'local source '+name);
+    await until(()=>evaluate('!document.querySelector(".path-picker[open]")'),'recipient file picker closes');
+    await d.observe('.document-ribbon:not([hidden]) button[aria-label="匹配域"]:enabled');
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+  };
+  const check=async (name,mapping)=>{
+    const w=await d.word(),src=w.mailMergeSource;
+    assert.equal(src.sourceName,name);
+    assert.deepEqual(src.mappings,mapping);
+    assert.deepEqual(w.blocks.map(b=>b.text),d.original.blocks.map(b=>b.text));
+    await d.step('source',{name,roles:Object.keys(mapping),columns:src.columns});
+  };
+  await select(first);
+  await d.count(1);
+  const defaults=(await d.word()).mailMergeSource.mappings;
+  await mouseClick('.document-ribbon:not([hidden]) button[aria-label="匹配域"]:enabled');
+  const panel='.form-popover form';
+  await d.observe(panel+' select[aria-label="名字"]');
+  await valueOf(panel+' select[aria-label="名字"]','Given');
+  await valueOf(panel+' select[aria-label="姓氏"]','Family');
+  await mouseClick(panel+' button[type=submit]');
+  await d.count(2);
+  await until(()=>evaluate('!document.querySelector(".form-popover form")'),'field mapping accepted');
+  const previous=(await d.word()).mailMergeSource.mappings;
+  assert.equal(previous['First Name'],'Given');
+  assert.equal(previous['Last Name'],'Family');
+  await select(second);
+  const message=await until(()=>evaluate('document.querySelector("#notice").innerText.includes("重新核对")&&document.querySelector("#notice").innerText'),'mapping reset alert');
+  await d.step('notice',{message});
+  assert.ok(message.includes('名字')&&message.includes('姓氏'));
+  assert.doesNotMatch(message,/Asha|Cleo|Deliver|@/u);
+  await shot('merge-reset-warning');
+  await d.count(3);
+  const next=(await d.word()).mailMergeSource.mappings;
+  assert.deepEqual({...next},{Unique:'Record ID'});
+  assert.equal(message.split('。').at(-1).split('、').length,9);
+  await check(second,next);
+  await d.back('撤销',2);
+  await check(first,previous);
+  await d.back('撤销',1);
+  await check(first,defaults);
+  await d.back('撤销',0);
+  assert.deepEqual((await d.word()).mailMergeSource,d.original.mailMergeSource);
+  await d.back('重做',1);
+  await check(first,defaults);
+  await d.back('重做',2);
+  await check(first,previous);
+  await d.back('重做',3);
+  await check(second,next);
+  const saved=await d.save(/^(word\/(settings\.xml|_rels\/settings.xml.rels|mailMerge\/.*)|\[Content_Types\]\.xml)$/u);
+  assert.deepEqual(saved['word/document.xml'],d.before['word/document.xml']);
+  assert.ok(!saved['word/mailMerge/'+first]);
+  assert.deepEqual(Buffer.from(saved['word/mailMerge/'+second]),readFileSync(join(project,second)));
+  await check(second,next);
+  passed('WC-170');
 }

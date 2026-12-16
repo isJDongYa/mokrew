@@ -1,7 +1,11 @@
+import { wordTableStylePaint } from './word-table-style-paint.js';
+import type { WordTablePen } from './word-table-border-panel.js';
 import { wordTableStyleGallery } from './word-table-style-gallery.js';
+import { wordTableDirectionOption } from './word-table-appearance.js';
 import { isWordTextEditable } from './word-format-controls.js';
 import { wordTableFormula, wordTableFormulaDetails } from '@mokrew/document/docx/table-formula';
 import { button, element } from './dom.js';
+import { wordTableMergeTarget } from './word-table-tools.js';
 import { type Caption, type Fields, type OfficeTools, type OfficeTab, object, records, numeric, stringValue } from './office-ribbon.js';
 import type { WordSelection } from './office-workbench.js';
 import { cm, pts, wordCentimeters, openWordSettings, changes, unit, flag, opt, type Field } from './word-settings.js';
@@ -13,7 +17,7 @@ function cellMetrics(target:WordSelection) {
   const table = target.table!, row = target.row!, cell = target.cell!;
   const tableId = table.id, rowId = row.id, cellId = cell.id;
   const metrics = target.tableMetrics;
-  const height = numeric(row.height) || metrics?.rows.find(r=>r.rowId===rowId)?.height || 0;
+  const height = numeric(row.height) || metrics?.autoHeights?.[stringValue(rowId)] || metrics?.rows.find(r=>r.rowId===rowId)?.height || 0;
   const columns = metrics?.columns ?? (Array.isArray(table.columnWidths) ? table.columnWidths.map(numeric) : []);
   const column = numeric(cell.gridColumnIndex);
   const width = columns[column] ?? 0;
@@ -43,7 +47,7 @@ export function tableSizeControls(tools:OfficeTools, target:WordSelection, enabl
   const rows = records(table.rows).filter(r=>records(r.cells).some(c=>ids.has(c.id)));
   const indices = [...new Set(cells.map(c=>numeric(c.gridColumnIndex)))];
   const uniform = (items:number[])=>items.length && items.every(num=>cm(num)===cm(items[0]!)) ? items[0] : undefined;
-  const heights = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,r.height]));
+  const heights = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,target.tableMetrics?.autoHeights?.[r.rowId]??r.height]));
   const sizes=wordCentimeters(tools,[
     {name:['行高（厘米）','Row height (cm)'],value:uniform(rows.map(row=>numeric(row.height)||heights.get(stringValue(row.id))||0)),
       update:next=>changes(rows.map(row=>({kind:'word.setTableRowProperties',tableId:table.id,rowId:row.id,
@@ -76,7 +80,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
   ];
   const rowKey = (at:number,key:string) => at===index ? key : key+'-'+at;
   const header = (d:Record<string,string>,at:number) => (d[rowKey(at,'header')] ?? String(!!rows[at]?.repeatHeader)) === 'true';
-  const measured = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,r.height]));
+  const measured = new Map(target.tableMetrics?.rows.map(r=>[r.rowId,target.tableMetrics?.autoHeights?.[r.rowId]??r.height]));
   const visited = new Set<number>();
   function rowFields(at:number):Field[] {
     visited.add(at);
@@ -95,6 +99,11 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
   }
   const gridWidth=columns.reduce((total,width)=>total+width,0);
   const percent=(width:number)=>Number((width*100/gridWidth).toFixed(2));
+  const selectedColumns = wordTableMergeTarget(target)?.cells.map(c=>numeric(c.gridColumnIndex)+1) ?? [];
+  const firstColumn = selectedColumns.reduce((n,c)=>Math.min(n,c),Infinity);
+  const lastColumn = selectedColumns.reduce((n,c)=>Math.max(n,c),0);
+  const scope = firstColumn < lastColumn ? tools.label(['选区第 '+firstColumn+'–'+lastColumn+' 列 · ',
+    'Selection columns '+firstColumn+'–'+lastColumn+' · ']) : '';
   function columnFields(i:number):Field[] {
     const width=columns[i]!, key=columnKey(i), unitKey=key+'Unit';
     const disabled=()=>!width || !gridWidth;
@@ -111,19 +120,30 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
     return [
       {key:unitKey,title:['列宽单位','Column width unit'],value:'cm',disabled,
         options:opt(['cm','厘米','cm'],['percent','百分比','Percent']),link:changed},
-      {...unit(key,['第 '+(i+1)+' 列宽','Column '+(i+1)+' width'],cm(width),.01),disabled},
+      {...unit(key,[scope+'第 '+(i+1)+' 列宽',scope+'Column '+(i+1)+' width'],cm(width),.01),disabled},
     ];
   }
   const fixedWidth = tableWidth.type !== 'auto' && tableWidth.value!==undefined;
+  let preferredUnit=fixedWidth ? tableWidth.type==='percent'?'percent':'point':'auto';
+  const switchWidth=(unit:string,current:number)=>{
+    const from=preferredUnit;
+    preferredUnit=unit;
+    const points=from==='auto'||!current ? gridWidth : from==='percent'?gridWidth*current/100:pts(current);
+    const value=from===unit?current:unit==='auto'?0:unit==='percent'?gridWidth?percent(points):100:cm(points);
+    return {specifiedWidth:String(unit!=='auto'),widthType:unit,tableWidth:String(value)};
+  };
   openWordSettings(tools,anchor,title,[
     { name:['表格','Table'],fields:[
       {key:'alignment',title:['表格对齐','Alignment'],value:table.alignment ?? 'left',
         options:opt(['left','左对齐','Left'],['center','居中','Center'],['right','右对齐','Right'])},
-      unit('indent',['左缩进（厘米）','Indent (cm)'],cm(numeric(table.indent))),
+      {...unit('indent',['左缩进（厘米）','Indent (cm)'],cm(numeric(table.indent))),disabled:d=>d.alignment!=='left'},
       {key:'layout',title:['布局','Layout'],value:table.layout??'autofit',options:opt(['autofit','自动调整','Autofit'],['fixed','固定列宽','Fixed'])},
       unit('cellSpacing',['单元格间距（厘米）','Cell spacing (cm)'],cm(numeric(table.cellSpacing))),
-      {key:'widthType',title:['首选宽度单位','Width unit'],value:fixedWidth ? tableWidth.type==='percent'?'percent':'point':'auto',
-        options:opt(['auto','自动','Auto'],['point','厘米','cm'],['percent','百分比','Percent'])},
+      {...flag('specifiedWidth',['指定宽度','Specify width'],fixedWidth),
+        link:d=>switchWidth(d.specifiedWidth==='true'?'point':'auto',Number(d.tableWidth))},
+      {key:'widthType',title:['首选宽度单位','Width unit'],value:preferredUnit,
+        options:opt(['auto','自动','Auto'],['point','厘米','cm'],['percent','百分比','Percent']),
+        link:d=>switchWidth(d.widthType!,Number(d.tableWidth))},
       {...unit('tableWidth',['首选宽度','Preferred width'],tableWidth.type==='percent'?tableWidth.value:cm(numeric(tableWidth.value)),.01),
         disabled:d=>d.widthType==='auto'},
       flag('floating',['文字环绕','Wrap text'],!!table.floatingPosition),
@@ -138,10 +158,13 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
       fields:columnFields,
     }},
     { name:['单元格','Cell'],fields:[
+      unit('cellWidth',['单元格宽度（厘米）','Cell width (cm)'],
+        cm(columns.slice(column,column+Math.max(1,numeric(cell.colSpan))).reduce((n,w)=>n+w,0)),.01),
       {key:'verticalAlign',title:['垂直对齐','Vertical alignment'],value:cell.verticalAlign??'top',
         options:opt(['top','顶端','Top'],['center','居中','Center'],['bottom','底端','Bottom'])},
-      {key:'direction',title:['文字方向','Direction'],value:cell.textDirection??'lrTb',
-        options:opt(['lrTb','横向','Horizontal'],['tbRl','纵向','Vertical'],['btLr','纵向反转','Reverse vertical'])},
+      {key:'direction',title:['文字方向','Direction'],value:wordTableDirectionOption(cell.textDirection),
+        options:opt(['lrTb','横向','Horizontal'],['tbRl','纵向','Vertical'],['btLr','纵向反转','Reverse vertical'],
+          ['tbRlV','纵向直立','Vertical upright'],['tbLrV','纵向直立（从左向右）','Vertical upright (left to right)'])},
     ], options:{name:['单元格选项','Cell options'],fields:[
       flag('inherit',['与整张表格相同','Use table margins'],!Object.keys(direct).length),flag('fitText',['适应文字','Fit text'],!!cell.fitText),
       ...sides.map(([key,name]):Field=>({...unit(key,name,cm(numeric(margins[key]))),inheritFrom:'default-'+key,disabled:d=>d.inherit==='true'})),
@@ -180,6 +203,7 @@ export function tableProperties(tools:OfficeTools,target:WordSelection,anchor:HT
       }
       if (Object.keys(r).length) rowCommands.push({kind:'word.setTableRowProperties',tableId:table.id,rowId:rows[at]!.id,properties:r});
     }
+    if (dirty.has('cellWidth')) c.width={type:'points',value:pts(Number(d.cellWidth))};
     if (dirty.has('verticalAlign')) c.verticalAlign=d.verticalAlign;
     if (dirty.has('direction')) c.textDirection=d.direction;
     if (dirty.has('fitText')) c.fitText=d.fitText==='true';
@@ -247,29 +271,57 @@ export function tableFormPreview(describe:(fields:Record<string,string>)=>{messa
   };
 }
 
+// Resolve a column selection without ever using the focused source as the destination.
+function quickColumn(target:WordSelection,word:Fields) {
+  const region=wordTableMergeTarget(target);
+  if (!region || region.top===region.bottom) return;
+  const column=numeric(region.cells[0]?.gridColumnIndex);
+  if (region.cells.some(c=>c.gridColumnIndex!==column || numeric(c.colSpan)>1 || c.verticalMerge)) return;
+  let letters='';
+  for (let n=column+1;n>0;n=Math.floor((n-1)/26)) letters=String.fromCharCode(65+(n-1)%26)+letters;
+  const range=letters+(region.top+1)+':'+letters+(region.bottom+1);
+  const rows=records(target.table?.rows);
+  const next=records(rows[region.bottom+1]?.cells).find(c=>c.gridColumnIndex===column);
+  const blocks=records(next?.blocks);
+  const candidate=blocks[0];
+  const writable=blocks.length===1 && !next?.verticalMerge && numeric(next?.colSpan)<=1
+    && candidate?.type==='paragraph' && !candidate.text && isWordTextEditable(records(candidate.runs))
+    && !records(word.fields).some(f=>f.paragraphId===candidate.id);
+  // An occupied result cell can locate the range for preview, but is never modified.
+  let anchor=candidate;
+  if (anchor?.type!=='paragraph' || next?.verticalMerge) {
+    const selected=new Set(region.cells.map(c=>c.id));
+    const outside=rows.flatMap(r=>records(r.cells)).find(c=>!selected.has(c.id) && !c.verticalMerge && records(c.blocks)[0]?.type==='paragraph');
+    anchor=records(outside?.blocks)[0];
+  }
+  if (anchor?.id) return {range,paragraphId:stringValue(anchor.id),writable};
+}
+
 export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fields,readOnly:boolean) {
-  const paragraphId = stringValue(target.paragraph?.id);
+  const multiple=target.cellRange && target.cellRange.startCellId!==target.cellRange.endCellId;
+  const selection=multiple ? quickColumn(target,word) : undefined;
+  const paragraphId = multiple ? selection?.paragraphId??'' : stringValue(target.paragraph?.id);
   const table = target.table!;
   const fields = records(word.fields).filter(field=>field.paragraphId===paragraphId && /^\s*=/u.test(stringValue(field.instruction)));
   const existing = fields[0];
-  const available = paragraphId && !readOnly && fields.length<2 && !existing?.locked;
+  const available = paragraphId && !readOnly && (!multiple || selection?.writable) && fields.length<2 && !existing?.locked;
   const compute = (instruction:string) => {
     const result = wordTableFormula([table],paragraphId,instruction);
-    if (result===undefined) throw new Error(tools.label(['请检查函数、计算方向及数值。合并单元格无法按方向计算。','Check the formula, direction and numeric cells. Merged ranges cannot be calculated.']));
+    if (result===undefined) throw new Error(tools.label(['请检查函数、单元格引用、计算方向及数值。','Check the function, cell references, direction and numeric values.']));
     return existing ? {kind:'word.updateField',fieldId:existing.id,instruction,result}
-      : {kind:'word.insertField',paragraphId,offset:target.end??0,representation:'simple',instruction,result};
+      : {kind:'word.insertField',paragraphId,offset:multiple?0:target.end??0,representation:'simple',instruction,result};
   };
   const ops = ['SUM','AVERAGE','MAX','MIN','COUNT','SUM'];
   const names = ['求和','平均值','最大值','最小值','计数','人民币大写'];
-  const preferred = wordTableFormula([table],paragraphId,'=SUM(ABOVE)')!==undefined ? 'ABOVE'
-    : wordTableFormula([table],paragraphId,'=SUM(LEFT)')!==undefined?'LEFT':'ABOVE';
-  const base = stringValue(existing?.instruction) || '=SUM('+preferred+')';
+  const preferred = selection?.range ?? (wordTableFormula([table],paragraphId,'=SUM(ABOVE)')!==undefined ? 'ABOVE'
+    : wordTableFormula([table],paragraphId,'=SUM(LEFT)')!==undefined?'LEFT':'ABOVE');
+  const base = (!multiple && stringValue(existing?.instruction)) || '=SUM('+preferred+')';
   const format = base.match(/\\#\s*"([^"]+)"|\\\*\s*DBNUM2/iu);
   const expression=(d:Record<string,string>)=>(d.formula??'').trim() +
     (!d.number?'':d.number==='DBNUM2'?' \\* DBNUM2':' \\# "'+d.number+'"');
   const preview=tableFormPreview(d=>{
     const info=wordTableFormulaDetails([table],paragraphId,expression(d));
-    if (!info) return {valid:false,message:tools.label(['请检查公式和方向。合并单元格不支持按方向计算。','Check the formula and direction. Merged cells are unsupported.'])};
+    if (!info) return {valid:false,message:tools.label(['请检查公式、引用范围及计算方向。','Check the formula, range and direction.'])};
     const {range,target,numeric,blank,text,result}=info;
     const empty=tools.label(['无可用数值','No numeric result']);
     const counts=tools.label(['数值 '+numeric+'，跳过空白 '+blank+'、文本 '+text,
@@ -281,17 +333,42 @@ export function tableFormulaGroup(tools:OfficeTools,target:WordSelection,word:Fi
     {id:'formula',label:['公式','Formula'],value:base.split('\\')[0]?.trim()},
     {id:'number',label:['数字格式','Number format'],value:format?.[1]??(format?'DBNUM2':''),
       options:opt(['','常规','General'],['0','整数','Integer'],['0.00','0.00','0.00'],['#,##0.00','#,##0.00','#,##0.00'],['DBNUM2','人民币大写','RMB in words'])},
-  ],available ? d=>compute(expression(d)):undefined,'position',preview),
-  tools.menu(['快速计算','Quick calculation'],'sigma',available?ops.map((op,i)=>({
-    label:tools.label([names[i]!,op])+' ('+preferred+')',
-    shortcut:quick?.range ? quick.range+' → '+quick.target : undefined,
-    disabled: !quick || (!quick.numeric && op!=='COUNT'),
-    disabledReason:tools.label(['此方向没有可用于该计算的数值','No usable numbers in this direction']),
-    run:()=>tools.app.act(()=>tools.dispatch(compute('='+op+'('+preferred+')'+(i===5?' \\* DBNUM2':'')))),
-  })):[]));
+    {id:'library',label:['函数库','Functions'],value:'',options:[
+      ['', ['插入函数','Insert function']],...['SUM','AVERAGE','MIN','MAX','COUNT','PRODUCT','ABS','AND','OR','NOT','DEFINED','IF','INT','MOD','ROUND','SIGN'].map(name=>[name,[name,name]] as const),
+    ]},
+  ],available ? d=>compute(expression(d)):undefined,'position',(form,read)=>{
+    const entry=form.querySelector('input')!;
+    const library=form.querySelectorAll('select')[1]!;
+    library.addEventListener('change',()=>{
+      const name=library.value;
+      if (!name) return;
+      const value=entry.value.trim();
+      const argument=/^=\s*[A-Z]+\(([^()]*)\)$/iu.exec(value)?.[1]??(value.replace(/^=\s*/u,'')||preferred);
+      entry.value='='+name+'('+argument+')';
+      library.value='';
+      entry.focus();
+      entry.setSelectionRange(name.length+2,entry.value.length-1);
+      entry.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    return preview(form,read);
+  }),
+  tools.menu(['快速计算','Quick calculation'],'sigma',available||selection?ops.map((op,i)=>{
+    const instruction='='+op+'('+preferred+')'+(i===5?' \\* DBNUM2':'');
+    const info=selection ? wordTableFormulaDetails([table],paragraphId,instruction) : quick;
+    const temporary=tools.label(['仅预览','Preview only']);
+    return {
+      label:tools.label([names[i]!,op])+' ('+preferred+')',
+      shortcut:selection ? (info?.result??'—')+' · '+(available?'→ '+(info?.target??''):temporary)
+        : quick?.range ? quick.range+' → '+quick.target : undefined,
+      disabled: !available || !info || (!info.numeric && op!=='COUNT') || !!selection && info.result===undefined,
+      disabledReason:!available ? tools.label(['请在选区下方预留空单元格','Leave an empty cell below the selection'])
+        : tools.label(['此方向没有可用于该计算的数值','No usable numbers in this direction']),
+      run:()=>{if(available)tools.app.act(()=>tools.dispatch(compute(instruction)))},
+    };
+  }):[]));
 }
 
-export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:Fields, readOnly:boolean, tab:OfficeTab):OfficeTab {
+export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:Fields, readOnly:boolean, tab:OfficeTab, pen?:WordTablePen):OfficeTab {
   const table = target.table!;
   const selected = target.cell;
   const diagonal = (name:string) => {
@@ -344,7 +421,9 @@ export function wordTableStyleTab(tools:OfficeTools, target:WordSelection, word:
     blocks.some(p=>p.type!=='paragraph' || !isWordTextEditable(records(p.runs)))});
   return {...tools.tab('table-style',['表格样式','Table styles'],
     wordTableStyleGallery(tools,word,table,readOnly),
-    ...tab.groups.filter(g=>g.caption===tools.label(['边框工具','Border tools'])||g.caption===tools.label(['单元格','Cell'])),
+    wordTableStylePaint(tools,target,word,readOnly?undefined:pen),
+    ...tab.groups.filter(g=>g.caption===tools.label(['边框工具','Border tools'])||g.caption===tools.label(['单元格','Cell']))
+      .map(g=>g.caption===tools.label(['边框工具','Border tools'])?{...g,controls:g.controls.slice(1)}:g),
     tools.group(['表头','Header'],tools.menu(['斜线表头','Diagonal header'],'slash',[
       tools.item(['左上至右下','Top left to bottom right'],diagonal('diagonalDown')),
       tools.item(['左下至右上','Bottom left to top right'],diagonal('diagonalUp')),

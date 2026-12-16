@@ -1,25 +1,73 @@
+import { allowedFormat, clipboardHref, clipboardList, serializeList, pasteLists, importedRuns, planWordFragment,
+  type ClipboardList, type ClipboardRun, type Fragment, type SelectedWordRange, type WordClipboardStyle } from '@mokrew/document/docx/clipboard-paste';
+export type { WordClipboardStyle } from '@mokrew/document/docx/clipboard-paste';
 import type { Fields } from './office-ribbon.js';
-import { officeLabel, object, stringValue } from './office-ribbon.js';
+import { officeLabel, object } from './office-ribbon.js';
 import { countWordText, plainWordRange } from './word-reading-tools.js';
 import type { Workbench } from './web.js';
 
 export type WordPasteMode = 'source' | 'destination' | 'plain';
 export type WordClipboardData = { plain: string; html?: string; images?: Blob[] };
 
-type ClipboardRun = { text: string; href?: string; format?: Fields; named?: { name: string; format: Fields }; styleId?: string; paragraphBreak?: boolean };
-type SelectedWordRange = { paragraphId: string; startOffset: number; endOffset: number };
 const qualifiedImages = new Set(['image/png', 'image/jpeg', 'image/gif']);
-const clipboardStyle = ['fontFamily', 'fontSize', 'color', 'bold', 'italic', 'underlineStyle', 'strike',
-  'verticalAlign', 'characterSpacing'] as const;
-
 const blocks = new Set(['P', 'DIV', 'PRE', 'LI', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TR']);
 const ignored = new Set(['SCRIPT', 'STYLE', 'META', 'LINK', 'HEAD', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG']);
 const normalizeNewlines = (text: string) => text.replace(/\r\n?/gu, '\n');
-const styleKey = (name: string) => name.normalize('NFKC').toLowerCase();
-
 export function wordClipboardEvent(source: DataTransfer): WordClipboardData {
   return { plain: source.getData('text/plain'), html: source.getData('text/html'),
     images: [...source.files].filter(file => qualifiedImages.has(file.type)) };
+}
+
+// Right-click must not request access or decode clipboard contents.
+// Unknown availability retains the normal user-initiated Paste action.
+export async function wordPasteFormats(allowImages: boolean) {
+  try {
+    if (!navigator.clipboard?.read || !navigator.permissions?.query) return;
+    const access = await navigator.permissions.query({ name: 'clipboard-read' as PermissionName });
+    if (access.state !== 'granted') return;
+    const items = await navigator.clipboard.read();
+    const types = new Set(items.flatMap(item => [...item.types]));
+    const plain = types.has('text/plain'), rich = types.has('text/html');
+    const image=allowImages && [...types].some(type=>qualifiedImages.has(type));
+    return {plain,rich,image,any:plain || rich || image};
+  } catch { return undefined }
+}
+
+// Public clipboard data is an ordinary PNG. A local opaque marker lets a
+// second DOCX tab recover the authored metrics without trusting HTML fields.
+let pictureCopy:{token:string;properties:Fields}|undefined;
+export async function copyWordPicture(picture:Fields,asset:{mime:string;base64:string}){
+  const bytes=Uint8Array.from(atob(asset.base64),ch=>ch.charCodeAt(0));
+  let png=new Blob([bytes],{type:asset.mime});
+  if(png.type!=='image/png'){
+    const image=await createImageBitmap(png);
+    try{
+      const canvas=new OffscreenCanvas(image.width,image.height);
+      const ctx=canvas.getContext('2d');
+      if(!ctx)throw new Error('Could not prepare the copied picture');
+      ctx.drawImage(image,0,0);
+      png=await canvas.convertToBlob({type:'image/png'});
+    }finally{image.close()}
+  }
+  if(png.size>10_000_000)throw new RangeError('Clipboard image exceeds the DOCX image limit');
+  const token=crypto.randomUUID(),properties:Fields={lockAspect:picture.lockAspect===true};
+  for(const key of ['width','height','rotation','alt','crop','pictureStyle','cropShape','flipH','flipV']){
+    if(picture[key]!==undefined)properties[key]=picture[key];
+  }
+  const marker=new Blob(['<div data-mokrew-image="'+token+'"></div>'],{type:'text/html'});
+  await navigator.clipboard.write([new ClipboardItem({'image/png':png,'text/html':marker})]);
+  pictureCopy={token,properties};
+}
+
+export async function clipboardPictureData(image:Blob){
+  if(!qualifiedImages.has(image.type)||!image.size||image.size>10_000_000)throw new Error('Unsupported clipboard image');
+  const base64=await new Promise<string>((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result).split(',',2)[1]??'');
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(image);
+  });
+  return {base64,mimeType:image.type};
 }
 
 export async function readWordClipboard(mode: WordPasteMode): Promise<WordClipboardData> {
@@ -35,26 +83,6 @@ export async function readWordClipboard(mode: WordPasteMode): Promise<WordClipbo
     if (type) result.images!.push(await item.getType(type));
   }
   return result;
-}
-
-function allowedFormat(format: Fields): Fields {
-  const clean: Fields = {};
-  for (const key of clipboardStyle) {
-    const value = format[key];
-    if (key === 'bold' || key === 'italic' || key === 'strike') {
-      if (typeof value === 'boolean') clean[key] = value;
-    } else if (key === 'fontFamily') {
-      if (typeof value === 'string' && value.trim() && value.length <= 255 && !/[\u0000-\u001f]/u.test(value)) clean[key] = value.trim();
-    } else if (key === 'fontSize' || key === 'characterSpacing') {
-      const bounds = key === 'fontSize' ? [1,1638] : [-1584,1584];
-      if (typeof value === 'number' && value >= bounds[0]! && value <= bounds[1]!) clean[key] = value;
-    } else if (key === 'color') {
-      if (typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value)) clean[key] = value.replace(/^#/u,'').toUpperCase();
-    } else if (key === 'underlineStyle') {
-      if (typeof value === 'string' && ['none', 'single', 'double', 'dotted', 'dash', 'wave'].includes(value)) clean[key] = value;
-    } else if (['baseline','superscript','subscript'].includes(String(value))) clean[key] = value;
-  }
-  return clean;
 }
 
 function formatCss(color: string): string | undefined {
@@ -91,70 +119,13 @@ function directClipboardFormat(node: HTMLElement): Fields {
 function namedStyle(value: string | undefined): ClipboardRun['named'] {
   if (!value || value.length > 2048) return undefined;
   try {
-    const source = JSON.parse(value) as { name: unknown; format: Fields };
+    const source = JSON.parse(value) as { name: unknown; format: Fields; direct?: Fields };
     if (typeof source.name === 'string' && source.name.trim() && source.name.length <= 224
       && !/[\u0000-\u001f\u007f]/u.test(source.name) && source.format && typeof source.format === 'object') {
-      return { name: source.name.trim(), format: allowedFormat(source.format) };
+      return { name: source.name.trim(), format: allowedFormat(source.format),
+        direct: allowedFormat(object(source.direct)) };
     }
   } catch { /* Clipboard markup may come from another application. */ }
-}
-
-// Preserve ordinary links without resolving clipboard-relative addresses against the editor.
-function clipboardHref(value: string | null): string | undefined {
-  const href = value?.trim();
-  if (!href || href.length > 8192) return;
-  if (/^#[\p{L}\p{N}_][\p{L}\p{N}_.:-]*$/u.test(href)) return href;
-  if (URL.canParse(href) && ['http:', 'https:', 'mailto:'].includes(new URL(href).protocol)) return href;
-}
-
-// Use logical list membership, never source document relationship IDs, when
-// rebuilding copied paragraphs in a second document.
-type ClipboardList = { group:string; level:number; definition:Fields };
-function serializeList(block:Fields | undefined) {
-  if (!block?.numberingId || !block.numberingDefinition) return;
-  const level = object(block.numberingDefinition);
-  const format = object(level.paragraphFormat);
-  return JSON.stringify({group:block.numberingId, level:block.numberingLevel ?? 0,
-    format:level.format, pattern:level.levelText, start:level.start, suffix:level.suffix,
-    restart:level.restartAfterLevel === null ? 0 : typeof level.restartAfterLevel === 'number' ? level.restartAfterLevel+1 : undefined,
-    indent:format.leftIndent, hanging:format.hangingIndent, font:object(level.textStyle).fontFamily});
-}
-function clipboardList(value:string|null):ClipboardList | undefined {
-  if (!value || value.length>2048) return;
-  let data:Fields;
-  try { data=object(JSON.parse(value)) } catch { return }
-  const group=stringValue(data.group), level=Number(data.level);
-  if (!/^\d{1,12}$/u.test(group) || !Number.isInteger(level) || level<0 || level>8) return;
-  const within=(n:unknown,max:number,fallback:number)=>typeof n==='number' && Number.isFinite(n) && n>=0 && n<=max ? n : fallback;
-  const indent=within(data.indent,720,(level+1)*24);
-  const format=stringValue(data.format), suffix=stringValue(data.suffix);
-  const clean=(v:unknown,max:number)=>stringValue(v).replace(/[\u0000-\u001f\u007f]/gu,'').slice(0,max);
-  if (!['decimal','bullet','lowerLetter','upperLetter','lowerRoman','upperRoman','chineseCounting','chineseLegalSimplified'].includes(format)) return;
-  const pattern=clean(data.pattern,80);
-  if (!pattern) return;
-  return {group,level,definition:{format,pattern,indent,hanging:within(data.hanging,indent,Math.min(18,indent)),
-    font:clean(data.font,100), suffix:['space','nothing'].includes(suffix)?suffix:'tab',
-    restart:Math.floor(within(data.restart,level,level)), start:Math.floor(within(data.start,2147483647,1))}};
-}
-
-function pasteLists(commands:Fields[],ids:string[],lists:(ClipboardList|undefined)[],hasPrefix:boolean,hasSuffix:boolean) {
-  if (ids.length!==lists.length) return;
-  // A paragraph containing the existing start or end of the destination keeps its list.
-  const end = ids.length - Number(hasSuffix);
-  for (let i=Number(hasPrefix);i<end;) {
-    const first=lists[i];
-    if (!first) { i++; continue }
-    const start=i, paragraphLevels:number[]=[];
-    const levels:Fields[]=Array.from({length:9},(_,k)=>({format:'decimal',pattern:'%'+(k+1)+'.',indent:(k+1)*24,
-      hanging:18,start:1,restart:k,suffix:'tab'}));
-    while (i<end && lists[i]?.group===first.group) {
-      const item=lists[i++]!;
-      levels[item.level]=item.definition;
-      paragraphLevels.push(item.level);
-    }
-    commands.push({kind:'word.editList',action:'set',scope:'selected',startParagraphId:ids[start],endParagraphId:ids[i-1],
-      listType:first.definition.format==='bullet'?'bullet':'number',levels,paragraphLevels});
-  }
 }
 
 function richRuns(html: string, mode: WordPasteMode, lists:(ClipboardList|undefined)[]): ClipboardRun[] {
@@ -178,7 +149,8 @@ function richRuns(html: string, mode: WordPasteMode, lists:(ClipboardList|undefi
       append(value, format, named, link);
       return;
     }
-    if (!(node instanceof HTMLElement) || ignored.has(node.tagName) || node.hidden || node.getAttribute('aria-hidden') === 'true') return;
+    if (!(node instanceof HTMLElement) || ignored.has(node.tagName) || node.hidden || node.getAttribute('aria-hidden') === 'true'
+      || node.style.display === 'none' || node.style.visibility === 'hidden' || node.style.visibility === 'collapse') return;
     if (node.tagName === 'BR') { append('\n'); return }
     const block = blocks.has(node.tagName);
     if (block && output.length) separateBlock = true;
@@ -202,35 +174,12 @@ function richRuns(html: string, mode: WordPasteMode, lists:(ClipboardList|undefi
   return output;
 }
 
-function importedRuns(runs: ClipboardRun[], styles: WordClipboardStyle[], commands: Fields[]): ClipboardRun[] {
-  const lookup = new Map(styles.filter(item => item.type === 'character').map(item => [styleKey(item.name || item.id), item]));
-  const used = new Set(styles.map(item => styleKey(item.id)));
-  const normalized = (item: Fields) => JSON.stringify(Object.entries(allowedFormat(item)).sort(([first],[last]) => first.localeCompare(last)));
-  return runs.map(({ named, format, text, href }) => {
-    const run = { text, format, ...(href ? { href } : {}) };
-    if (!named) return run;
-    let name = named.name;
-    let index = 1;
-    let candidate = lookup.get(styleKey(name));
-    while (candidate && normalized(candidate.runFormat ?? {}) !== normalized(named.format)) {
-      name = named.name + ' (' + ++index + ')';
-      candidate = lookup.get(styleKey(name));
-    }
-    if (candidate) return { ...run, styleId: candidate.id };
-    const base = name.normalize('NFKC').replace(/[^\p{L}\p{N}_-]/gu,'').slice(0,120) || 'PastedStyle';
-    let id = base, suffix = 1;
-    while (used.has(styleKey(id))) id = base + ++suffix;
-    used.add(styleKey(id));
-    lookup.set(styleKey(name), { id, name, type: 'character', runFormat: named.format });
-    commands.push({ kind: 'word.createStyle', styleId: id, name, styleType: 'character', runFormat: named.format });
-    return { ...run, styleId: id };
-  });
-}
-
-export type WordClipboardStyle = { id: string; type: string; name: string; runFormat?: Fields };
-export function setWordClipboardStyle(node: HTMLElement, styles: WordClipboardStyle[], id: string): void {
+export function setWordClipboardStyle(node: HTMLElement, styles: WordClipboardStyle[], id: string, appearance: Fields): void {
   const style = styles.find(item => item.id === id && item.type === 'character');
-  if (style) node.dataset.echoWordStyle = JSON.stringify({ name: style.name || style.id, format: allowedFormat(style.runFormat ?? {}) });
+  if (!style) return;
+  const format = allowedFormat(style.runFormat ?? {});
+  const direct = allowedFormat(object(appearance.directFormat));
+  node.dataset.echoWordStyle = JSON.stringify({ name: style.name || style.id, format, direct });
 }
 
 export function wordClipboardMarkup(selection: Selection | null, nodes?:ReadonlyMap<string,Fields>): string {
@@ -427,12 +376,6 @@ export function createWordCopySelection(app: Workbench, documentBody: HTMLElemen
 
 // Keep one in-process clipboard entry. The system clipboard carries only
 // ordinary HTML, plain text and a random lookup key, never encoded DOCX data.
-type Fragment = {
-  paragraphs:(Fields & {runs:ClipboardRun[]})[];
-  tables:{after:number;rows:string[][]}[];
-  images:{index:number;offset:number;mimeType:string;base64:string;width:number;height:number;alt?:string}[];
-  marks:{begin:number;finish:number;start:number;end:number;name:string}[];
-};
 let transfer:{key:string;data:Promise<Fragment|undefined>}|undefined;
 export function rememberWordFragment(html:string, read?:()=>Promise<unknown>):string {
   transfer=undefined;
@@ -452,46 +395,8 @@ async function fragmentCommands(html:string|undefined,mode:WordPasteMode,selecti
   if(mode==='plain'||!item||!html?.includes('data-mokrew-clip="'+item.key+'"'))return;
   const fragment=await item.data;
   if(!fragment||item!==transfer)return;
-  const {paragraphs,tables,images,marks}=fragment;
-  const commands:Fields[]=[],items:ClipboardRun[]=[],ids=[selection.paragraphId];
-  const used=new Set(bookmarkNames.map(name=>name.toLowerCase()));
-  const names=new Map<string,string>();
-  for(const {name} of marks){
-    let next=name,counter=1;
-    while(used.has(next.toLowerCase()))next=name.slice(0,30)+'_'+counter++;
-    used.add(next.toLowerCase());
-    names.set(name.toLowerCase(),next);
-  }
-  const splits:Fields[]=[];
-  for(const [i,block] of paragraphs.entries()){
-    let length=i?0:selection.startOffset;
-    for(const run of block.runs){
-      let href=clipboardHref(run.href??null);
-      if(href?.startsWith('#'))href='#'+(names.get(href.slice(1).toLowerCase())??href.slice(1));
-      items.push({text:run.text,href,...mode==='source'?{format:allowedFormat(run.format??{}),named:run.named?.name?{name:run.named.name,format:allowedFormat(run.named.format??{})}:undefined}:{}});
-      length+=run.text.length;
-    }
-    if(i<paragraphs.length-1){
-      items.push({text:'\n'});
-      const next='word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase();
-      splits.push({kind:'word.splitAtSelection',paragraphId:ids[i],startOffset:length,endOffset:length+1,newParagraphId:next});
-      ids.push(next);
-    }
-  }
-  const runs=importedRuns(items,styles,commands);
-  commands.push({kind:'word.editTextSelection',...selection,styleMode:mode,runs},...splits);
-  pasteLists(commands,ids,paragraphs.map(p=>clipboardList(serializeList(p)??null)),selection.startOffset>0,hasSuffix);
-  for(const {after,rows} of tables)commands.push({kind:'word.pasteTable',afterParagraphId:ids[after],
-    text:rows.map(row=>row.join('\t')).join('\n')});
-  for(const [i,{index,offset,...picture}] of images.entries()){
-    const ext=picture.mimeType==='image/jpeg'?'jpg':picture.mimeType.slice(6);
-    commands.push({kind:'word.insertImage',paragraphId:ids[index],offset:offset+(index===0?selection.startOffset:0),
-      fileName:'Clipboard image '+(i+1)+'.'+ext,...picture});
-  }
-  for(const mark of marks)commands.push({kind:'word.insertBookmark',name:names.get(mark.name.toLowerCase()),
-    startParagraphId:ids[mark.begin],endParagraphId:ids[mark.finish],
-    startOffset:mark.start+(mark.begin===0?selection.startOffset:0),endOffset:mark.end+(mark.finish===0?selection.startOffset:0)});
-  return commands;
+  return planWordFragment(fragment,mode,selection,styles,hasSuffix,bookmarkNames,()=>
+    'word:para:'+crypto.getRandomValues(new Uint32Array(1))[0]!.toString(16).padStart(8,'0').toUpperCase());
 }
 
 export async function wordPasteCommands(clipboard: WordClipboardData, mode: WordPasteMode, selection: SelectedWordRange,
@@ -553,15 +458,12 @@ export async function wordPasteCommands(clipboard: WordClipboardData, mode: Word
       commands.push({ kind: 'word.editTextSelection', ...selection, text: '' });
       consumed = true;
     }
-    const base64 = await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result).split(',',2)[1] ?? '');
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(image);
-    });
+    const {base64}=await clipboardPictureData(image);
+    const original=mode==='source'&&index===0&&pictureCopy&&clipboard.html?.includes('data-mokrew-image="'+pictureCopy.token+'"')
+      ? pictureCopy.properties : {};
     const suffix = image.type === 'image/jpeg' ? 'jpg' : image.type.slice(6);
     commands.push({ kind: 'word.insertImage', paragraphId: selection.paragraphId, offset, mimeType: image.type,
-      fileName: 'Clipboard image ' + (index + 1) + '.' + suffix, base64, width, height });
+      fileName: 'Clipboard image ' + (index + 1) + '.' + suffix, base64, width, height, ...original });
   }
   return commands;
 }

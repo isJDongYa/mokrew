@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
-import { attachmentDocument, attachmentName, fallbackImage, assertPackageAttachment, assertUpdatedFallback } from './docx-attachment-cases.mjs';
+import { attachmentCommand, attachmentDocument, attachmentName, fallbackImage, assertPackageAttachment, assertUpdatedFallback } from './docx-attachment-cases.mjs';
 
 const dir = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/docx');
 const output = resolve(process.argv[3] ?? 'dist/test-results/docx-attachments');
@@ -26,10 +26,8 @@ const reopen = (working, as) => {
 
 test('DOCX-E193 inserts a real OLE file attachment with original Unicode name and exact file bytes', async () => {
   const session = source();
-  const afterParagraphId = session.preview().word.blocks.find(block => block.text?.includes('Registry witness')).id;
   const payload = read(attachmentName);
-  const command = { kind: 'word.insertFileAttachment', afterParagraphId, fileName: attachmentName,
-    base64: payload.toString('base64'), previewImage: picture };
+  const command = attachmentCommand(session, payload, picture);
   const apply = session.apply(command);
   assert.ok(apply.changed);
   assert.equal(session.state().legacyFallbackCount, 0);

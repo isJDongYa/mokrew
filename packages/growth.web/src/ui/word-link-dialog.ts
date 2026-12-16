@@ -1,9 +1,23 @@
 import { button, element, field, input } from './dom.js';
 import { records, stringValue, type Caption, type Fields, type OfficeTools } from './office-ribbon.js';
 import { changes } from './word-settings.js';
+import { openPathPicker } from './path-picker.js';
 
 type Destination = { label: string; href?: string; paragraph?: Fields };
 type Target = { paragraph: Fields; start: number; end: number };
+
+// Document and target are supplied by the same local path picker. Encode each
+// component separately so that spaces, '#' and '?' remain part of the name.
+function relativeFileLink(source: string, target: string): string | undefined {
+  const split=(path:string)=>path.split(/[/\\]/u);
+  const base=split(source),file=split(target);
+  base.pop();
+  if (!file.at(-1) || base[0]!==file[0]) return;
+  let common=0;
+  while (common<base.length && common<file.length-1 && base[common]===file[common]) common++;
+  if (!common) return;
+  return ('../'.repeat(base.length-common)||'./')+file.slice(common).map(encodeURIComponent).join('/');
+}
 
 // Split at the two text boundaries only. Linking a selection keeps the original
 // run properties, including style references and the separate script fonts.
@@ -27,7 +41,8 @@ function linkedRuns(runs: Fields[], from: number, to: number, value: string, hre
 }
 
 export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Fields,
-  target: Target, release?: () => void): void {
+  target: Target, release?: (()=>void)&{ isCurrent?:()=>boolean; selectLink?:(id:string,start:number,end:number)=>void },
+  location?:{path?:string;workspace?:string}): void {
   const {paragraph} = target;
   let {start,end}=target;
   const spans:{href:string;tip:string;start:number;end:number}[]=[];
@@ -100,7 +115,7 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
   const remove=button(label(['删除链接','Remove link']),()=>commit('',true));
   if(editing)footer.append(remove);
   footer.append(cancel,ok);
-  let manual=!!selected, mode=0, sending=false;
+  let manual=!!selected, mode=0, sending=false, acceptedEnd:number|undefined;
   const destination=()=>options[destinations.selectedIndex];
   const address=()=> mode===0 ? url.value.trim() : mode===1 ? destination()?.label ?? ''
     : mail.value.trim() ? 'mailto:'+mail.value.trim()+(subject.value?'?subject='+encodeURIComponent(subject.value):'') : '';
@@ -116,10 +131,30 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
   }
   const choices:Caption[]=[['原有文件或网页','Existing file or web page'],['本文档中的位置','Place in this document'],['电子邮件地址','Email address']];
   const buttons=choices.map((choice,i)=>button(label(choice),()=>pick(i)));
+  const browse=button(label(['选择本地文件','Choose local file']),()=>{
+    const path=location?.path;
+    if (!path) return;
+    openPathPicker(tools.app,{kind:'file',path,workspace:location?.workspace,
+      title:label(['选择链接文件','Choose link target']),accept:tools.app.tr('confirm'),
+      confirm:async([file])=>{
+        if (!dialog.open || mode!==0 || release?.isCurrent?.()===false) return;
+        const relative=relativeFileLink(path,file);
+        if (!relative) {
+          error.textContent=label(['请选择同一卷上的文件。','Choose a file on the same volume.']);
+          return;
+        }
+        url.value=relative;
+        sync();
+      }});
+  },'folder');
+  browse.type='button';
+  browse.disabled=!location?.path;
+  if (browse.disabled) browse.title=label(['请先保存当前文档。','Save the document first.']);
   function pick(i:number) {
     mode=i;
     buttons.forEach((b,index)=>b.setAttribute('aria-pressed',String(i===index)));
-    if (i===0) pane.replaceChildren(field(label(['地址','Address']),url),element('small','',label(['支持 HTTP 和 HTTPS 网址','HTTP and HTTPS addresses'])));
+    if (i===0) pane.replaceChildren(field(label(['地址','Address']),url),browse,element('small','',label([
+      '支持 HTTP、HTTPS 网址。选取本地文件时仅保存相对路径。','Use HTTP or HTTPS. A local file is stored as a relative path.'])));
     if (i===1) pane.replaceChildren(element('span','',destinations.getAttribute('aria-label')!),destinations);
     if (i===2) pane.replaceChildren(field(mail.placeholder,mail),field(subject.placeholder,subject));
     sync();
@@ -145,8 +180,8 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
         if (!previous) commands.push({kind:'word.insertBookmark',name:mark,startParagraphId:id,endParagraphId:id,
           startOffset:0,endOffset:stringValue(entry.paragraph.text).length});
       }
-    } else if (mode===0 && (!URL.canParse(href) || !/^https?:\/\//iu.test(href))) {
-      error.textContent=label(['请输入完整的 HTTP 或 HTTPS 网址','Enter a complete HTTP or HTTPS address']);
+    } else if (mode===0 && !(location?.path && /^\.\.?\//u.test(href)) && (!URL.canParse(href) || !/^https?:\/\//iu.test(href))) {
+      error.textContent=label(['请输入完整的 HTTP 或 HTTPS 网址，或选择本地文件','Enter an HTTP or HTTPS address or choose a local file']);
       url.focus();
       return;
     }
@@ -154,17 +189,29 @@ export function openWordLink(tools: OfficeTools, owner: HTMLElement, word: Field
   };
   function commit(href:string,unlink:boolean,commands:Fields[]=[]) {
     if(sending)return;
+    if(release?.isCurrent && !release.isCurrent()){
+      error.textContent=label(['原文已更改，请重新选择链接文字。','The document changed. Select the link text again.']);
+      return;
+    }
+    const value=unlink?selected:name.value;
     commands.unshift({kind:'word.setParagraph',paragraphId:paragraph.id,
-      runs:linkedRuns(records(paragraph.runs),start,end,unlink?selected:name.value,href,tip.value.trim())});
+      runs:linkedRuns(records(paragraph.runs),start,end,value,href,tip.value.trim())});
     sending=ok.disabled=cancel.disabled=remove.disabled=true;
-    tools.dispatch(changes(commands)).then(()=>dialog.close(),reason=>{
+    tools.dispatch(changes(commands)).then(()=>{
+      acceptedEnd=start+value.length;
+      dialog.close();
+    },reason=>{
       sending=cancel.disabled=remove.disabled=false;
       sync();
       error.textContent=String(reason instanceof Error?reason.message:reason);
     });
   };
   dialog.oncancel=event=>{if (sending) event.preventDefault()};
-  dialog.onclose=()=>{dialog.remove();release?.()};
+  dialog.onclose=()=>{
+    dialog.remove();
+    if(acceptedEnd!==undefined)release?.selectLink?.(stringValue(paragraph.id),start,acceptedEnd);
+    release?.();
+  };
   tools.app.popups.closeAll();
   (owner.closest('.document-pane')??document.body).append(dialog);
   dialog.showModal();

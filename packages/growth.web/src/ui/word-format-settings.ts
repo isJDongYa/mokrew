@@ -1,14 +1,34 @@
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
-import {button} from './dom.js';
+import {button,element} from './dom.js';
+import {attachWordFontFields} from './word-font-fields.js';
 import { type Fields, type OfficeTools, type Caption, numeric, object, records, stringValue, solidColor } from './office-ribbon.js';
-import { type Field, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
-import { officeFontAvailable, paintWordEmphasis } from './word-typography.js';
+import { type Field, type WordSettingsSwitch, changes, flag, openWordSettings, opt, unit, wordLauncher } from './word-settings.js';
+import { isGenericOfficeFont, officeFontAvailable, paintWordEmphasis, paintWordRunFonts, wordFontReplacement } from './word-typography.js';
 import { wordSizeValue } from './word-font-combo.js';
 import { decorateWordRun, quickUnderlines } from './word-run-decoration.js';
-import type { wordRunFormatting } from './word-format-controls.js';
+import { lastWordFormat, type wordRunFormatting } from './word-format-controls.js';
 import type { OfficeView } from './office-workbench.js';
 
-export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wordRunFormatting>, sample:string) {
+function fontSamples(selection:ReturnType<typeof wordRunFormatting>, sample:string) {
+  const trimmed=sample.trim();
+  if (!trimmed) return [{text:'字体预览  AaBb  123',format:selection.format}];
+  // Preserve partial first/last runs and paragraph separators in the selection preview.
+  const start=sample.indexOf(trimmed);
+  const end=start+Array.from(trimmed.slice(0,180)).slice(0,90).join('').length;
+  const samples:{text:string;format:Fields}[]=[];
+  let offset=0, prior='';
+  for (const {paragraphId,text,format} of selection.selectedRuns()) {
+    const piece=prior && prior!==paragraphId ? ' '+text : text;
+    const value=piece.slice(Math.max(0,start-offset),end-offset);
+    if (value) samples.push({text:value,format});
+    offset+=piece.length;
+    if (offset>=end) break;
+    prior=paragraphId;
+  }
+  return samples;
+}
+
+export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wordRunFormatting>, sample:string, word:Fields) {
   const {tools} = view;
   const {format,uniform,canFormat,patch} = selection;
   const read = (key:string, fallback?:unknown) => uniform(key) ? format[key] ?? fallback : undefined;
@@ -28,9 +48,23 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
   const initialSpacing = read('characterSpacing',0);
   const spacing = (d:Record<string,string>) => d.spacingMode === 'standard' ? 0 :
     Number(d.characterSpacing || 0) * (d.spacingMode === 'condensed' ? -1 : 1);
-  function open(anchor:HTMLElement, showSpacing=false, effectsOnly=false) {
+  function open(anchor:HTMLElement, showSpacing=false, effectsOnly=false, focusLine=false) {
     const restore = view.holdWordColorTarget?.();
+    const samples=fontSamples(selection,sample);
+    const ink:{color?:string;themeColor?:string;underlineColor?:string}={
+      color:uniform('color')&&!solidColor(format.color)?'auto':undefined,
+      underlineColor:uniform('underlineColor')&&!solidColor(format.underlineColor)?'auto':undefined,
+      themeColor:stringValue(read('themeColor')) || undefined,
+    };
+    const defaultStyles=records(word.styles).filter(s=>s.default===true&&s.type==='paragraph');
+    const defaultStyle=defaultStyles.length===1?defaultStyles[0]:undefined;
+    const defaultKeys=['asciiFont','eastAsiaFont','complexScriptFont','face','complexFace','fontSize','complexScriptFontSize'];
+    let useDefault=false;
+    let reset:HTMLButtonElement|undefined;
+    let lineChoice:{underlineStyle:string;underlineColor:string|undefined}|undefined;
     const typography=view.wordTypography;
+    // Previewing a face must not add it to the document's used-font list.
+    const previewFonts = typography && { ...typography, used:new Set<string>() };
     const availability=typography?.availability ?? new Map<string,boolean>();
     const typefaces=opt(['normal','常规','Regular'],['italic','倾斜','Italic'],['bold','加粗','Bold'],['both','加粗 倾斜','Bold italic']);
     const face=(bold:string,italic:string)=>uniform(bold)&&uniform(italic)
@@ -68,9 +102,9 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
         {key:'complexScriptFont',title:['复杂文种','Complex script'],value:read('complexScriptFont')},
         {key:'complexFace',title:['复杂文种字形','Complex script style'],value:face('complexBold','complexItalic'),options:typefaces},
         {key:'complexScriptFontSize',title:['复杂文种字号','Complex script size'],value:read('complexScriptFontSize',read('fontSize'))},
-        {key:'color',title:['文字颜色','Font color'],type:'color',value:solidColor(read('color')) || '#000000'},
+        {key:'color',title:['字体颜色','Font color'],type:'color',explicit:true,value:solidColor(read('color')) || '#202126'},
         {key:'underlineStyle',title:['下划线线型','Underline'],value:read('underlineStyle','none'),options:lines},
-        {key:'underlineColor',title:['下划线颜色','Underline color'],type:'color',value:solidColor(read('underlineColor')) || '#000000',
+        {key:'underlineColor',title:['下划线颜色','Underline color'],type:'color',explicit:true,value:solidColor(read('underlineColor')) || '#000000',
           disabled:d=>!d.underlineStyle || d.underlineStyle==='none'},
         {key:'emphasis',title:['着重号','Emphasis'],value:read('emphasis','none'),options:marks},
         exclusive('allCaps',['全部大写字母','All caps'],'smallCaps',state('capitalization','uppercase')),
@@ -96,8 +130,14 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
     ],(d,dirty)=>{
       const updates:Fields = {};
       for (const key of dirty) {
+        if(useDefault&&!defaultKeys.includes(key))continue;
         const v = d[key]!;
-        if (key === 'fontSize' || key === 'complexScriptFontSize') {
+        if(key==='color'){
+          updates.color=ink.color??v;
+          updates.themeColor=ink.themeColor??null;
+        } else if(key==='underlineColor'){
+          updates.underlineColor=ink.underlineColor??v;
+        } else if (key === 'fontSize' || key === 'complexScriptFontSize') {
           const size = wordSizeValue(v);
           if (!size) throw new Error(tools.label(['请输入中文字号或 1–1638 磅。','Use a Chinese size name or 1–1638 pt.']));
           updates[key] = size;
@@ -127,44 +167,78 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
         else if (key === 'scaling' || key === 'position') updates[key] = Number(v);
         else if (v.trim()) updates[key] = v.trim();
       }
-      // A normal toolbar size change affects all scripts. The dialog has
-      // independent values, so preserve untouched complex-script properties.
-      if(dirty.has('fontSize') && !dirty.has('complexScriptFontSize') && wordSizeValue(d.complexScriptFontSize??''))
-        updates.complexScriptFontSize=wordSizeValue(d.complexScriptFontSize!);
-      if(dirty.has('face') && !dirty.has('complexFace') && d.complexFace) {
-        updates.complexBold=d.complexFace==='bold'||d.complexFace==='both';
-        updates.complexItalic=d.complexFace==='italic'||d.complexFace==='both';
-      }
-      return Object.keys(updates).length ? patch(updates) : undefined;
-    },(preview,d)=>{
-      preview.classList.add('word-font-sample');
-      const node = document.createElement('span');
-      preview.replaceChildren(node);
-      node.textContent = sample.trim().slice(0,90) || '字体预览  AaBb  123';
-      const line = d.underlineStyle && d.underlineStyle !== 'none';
-      const baseline = d.subscript==='true' ? 4 : d.superscript==='true' ? -6 : 0;
-      const size = Math.min(34,wordSizeValue(d.fontSize ?? '') ?? 12);
-      paintWordEmphasis(node,d.emphasis);
-      Object.assign(node.style,{
-        fontWeight:d.face==='bold'||d.face==='both' ? '700':'400', fontStyle:d.face==='italic'||d.face==='both'?'italic':'normal',
-        textTransform:d.allCaps==='true'?'uppercase':'none',fontVariantCaps:d.smallCaps==='true'?'small-caps':'normal',
-        webkitTextFillColor:d.fillMode==='solid'?d.fillColor:d.fillMode==='none'?'transparent':'currentColor',
-        webkitTextStroke:d.outlineMode==='solid'?d.outlineWidth+'pt '+d.outlineColor:'0 transparent',
-        fontFamily:[d.asciiFont,d.eastAsiaFont,d.complexScriptFont].filter(Boolean).join(', '),
-        color:d.color, fontSize:size * (baseline ? .75 : 1)+'pt',
-        letterSpacing:spacing(d)+'pt', opacity:d.hidden==='true'?'.45':'1',
-        transform:'translateY('+Math.max(-15,Math.min(15,baseline-Number(d.position || 0)))+'pt) scaleX('+Math.max(.01,Math.min(6,Number(d.scaling)/100||1))+')',
+      // The toolbar changes both script groups together. Here their controls are independent.
+      if (!Object.keys(updates).length) return;
+      if(useDefault&&defaultStyle)return {kind:'word.updateStyle',styleId:defaultStyle.id,runFormat:updates};
+      lineChoice=(dirty.has('underlineStyle') || dirty.has('underlineColor')) && d.underlineStyle && d.underlineStyle!=='none'
+        ? {underlineStyle:d.underlineStyle,underlineColor:dirty.has('underlineColor') ? ink.underlineColor??d.underlineColor : stringValue(read('underlineColor')) || undefined}
+        : undefined;
+      const keepSize=dirty.has('fontSize') && !dirty.has('complexScriptFontSize');
+      const keepFace=dirty.has('face') && !dirty.has('complexFace');
+      const preserve=(run:Fields) => ({
+        ...updates,
+        ...(keepSize ? {complexScriptFontSize:run.complexScriptFontSize ?? run.fontSize} : {}),
+        ...(keepFace ? {complexBold:!!run.complexBold,complexItalic:!!run.complexItalic} : {}),
       });
-      decorateWordRun(node,line?{style:d.underlineStyle!,color:d.underlineColor||''}:undefined,
-        d.strike==='true',d.doubleStrike==='true');
-      paintGlyphEffects(node,{
-        glyphFill:d.fillMode==='solid'||d.fillMode==='gradient'?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd}:{}),transparency:Number(d.fillAlpha)}:d.fillMode,
-        glyphOutline:{color:d.outlineColor,width:d.outlineMode==='none'?0:Number(d.outlineWidth),transparency:Number(d.outlineAlpha),
-          ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{})},
-        glyphShadow:d.glyphShadow==='true',glyphReflection:d.glyphReflection==='true',glyphGlow:d.glyphGlow==='true',glyphDepth:d.glyphDepth==='true',
-      },true);
-      const missing=[...new Set([d.eastAsiaFont,d.asciiFont,d.complexScriptFont].map(v=>v?.trim()).filter(name=>
-        name && !typography?.embedded.has(name.toLowerCase()) && !officeFontAvailable(name,availability)))];
+      if (keepSize && !d.complexScriptFontSize || keepFace && !d.complexFace) {
+        const commands=Array.from(selection.selectedRuns(),({paragraphId,startOffset,endOffset,format})=>
+          ({kind:'word.setRunFormat',paragraphId,startOffset,endOffset,format:preserve(format)}));
+        if (commands.length) return changes(commands);
+      }
+      return patch(preserve(format));
+    },(preview,d,dirty)=>{
+      preview.classList.add('word-font-sample');
+      if(reset)reset.disabled=!defaultStyle||!defaultKeys.some(k=>dirty.has(k)&&!!d[k]?.trim());
+      preview.replaceChildren();
+      previewFonts?.used.clear();
+      for (const {text,format:run} of samples) {
+        const node = document.createElement('span');
+        preview.append(node);
+        node.textContent=text;
+        const line = d.underlineStyle || stringValue(run.underlineStyle);
+        const bold=d.face ? d.face==='bold'||d.face==='both' : run.bold;
+        const italic=d.face ? d.face==='italic'||d.face==='both' : run.italic;
+        const baseline = d.subscript==='true' ? 4 : d.superscript==='true' ? -6 : 0;
+        const fontSize = wordSizeValue(d.fontSize ?? '') ?? (numeric(run.fontSize)||12);
+        const size = Math.min(34,fontSize);
+        paintWordEmphasis(node,d.emphasis);
+        Object.assign(node.style,{
+          fontWeight:bold?'700':'400', fontStyle:italic?'italic':'normal',
+          textTransform:d.allCaps==='true'?'uppercase':'none',fontVariantCaps:d.smallCaps==='true'?'small-caps':'normal',
+          webkitTextFillColor:d.fillMode==='solid'?d.fillColor:d.fillMode==='none'?'transparent':'currentColor',
+          webkitTextStroke:d.outlineMode==='solid'?d.outlineWidth+'pt '+d.outlineColor:'0 transparent',
+          color:dirty.has('color')?(ink.color==='auto'?'var(--word-paper-ink,#202126)':ink.color??d.color):solidColor(run.color)||'var(--word-paper-ink,#202126)',
+          fontSize:size * (baseline ? .75 : 1)+'pt',
+          letterSpacing:spacing(d)+'pt', opacity:d.hidden==='true'?'.45':'1',
+          transform:'translateY('+Math.max(-15,Math.min(15,baseline-Number(d.position || 0)))+'pt) scaleX('+Math.max(.01,Math.min(6,Number(d.scaling)/100||1))+')',
+        });
+        // Match paper shaping, including embedded faces. A CSS fallback list
+        // alone picks the first installed face that contains the glyph.
+        paintWordRunFonts(node,{
+          fontSize,kerning:dirty.has('kerning')||dirty.has('kernEnabled')
+            ? d.kernEnabled==='true' ? Number(d.kerning) : 0 : run.kerning,
+          fontFamily:d.asciiFont || run.fontFamily || d.eastAsiaFont || d.complexScriptFont,
+          asciiFont:d.asciiFont || run.asciiFont, highAnsiFont:dirty.has('asciiFont')?d.asciiFont:run.highAnsiFont || d.asciiFont,
+          eastAsiaFont:d.eastAsiaFont || run.eastAsiaFont, complexScriptFont:d.complexScriptFont || run.complexScriptFont,
+          complexScriptFontSize:Math.min(34,wordSizeValue(d.complexScriptFontSize ?? '') ?? (numeric(run.complexScriptFontSize)||size)) * (baseline ? .75 : 1),
+          complexBold:d.complexFace ? d.complexFace==='bold'||d.complexFace==='both' : run.complexBold,
+          complexItalic:d.complexFace ? d.complexFace==='italic'||d.complexFace==='both' : run.complexItalic,
+          language:run.language, eastAsiaLanguage:run.eastAsiaLanguage, bidiLanguage:run.bidiLanguage, fontHint:run.fontHint,
+          complexScript:run.complexScript, rightToLeft:run.rightToLeft,
+        },previewFonts);
+        const lineInk=dirty.has('underlineColor') ? (ink.underlineColor==='auto'?'':ink.underlineColor??d.underlineColor) : solidColor(run.underlineColor);
+        decorateWordRun(node,line && line!=='none'?{style:line,color:lineInk||''}:undefined,
+          d.strike==='true',d.doubleStrike==='true');
+        paintGlyphEffects(node,{
+          glyphFill:d.fillMode==='solid'||d.fillMode==='gradient'?{color:d.fillColor,...(d.fillMode==='gradient'?{endColor:d.fillEnd}:{}),transparency:Number(d.fillAlpha)}:d.fillMode,
+          glyphOutline:{color:d.outlineColor,width:d.outlineMode==='none'?0:Number(d.outlineWidth),transparency:Number(d.outlineAlpha),
+            ...(d.outlineMode==='gradient'?{endColor:d.outlineEnd}:{})},
+          glyphShadow:d.glyphShadow==='true',glyphReflection:d.glyphReflection==='true',glyphGlow:d.glyphGlow==='true',glyphDepth:d.glyphDepth==='true',
+        },true);
+      }
+      const names=[d.eastAsiaFont,d.asciiFont,d.complexScriptFont,...(previewFonts?.used ?? [])];
+      const missing=[...new Set(names.map(v=>v?.trim()).filter((name):name is string=>
+        !!name && !typography?.embedded.has(name.toLowerCase()) && !officeFontAvailable(name,availability)))];
       let hint=preview.nextElementSibling;
       if(!hint?.matches('.word-font-availability')) {
         hint=document.createElement('small');
@@ -172,23 +246,152 @@ export function wordFontSettings(view:OfficeView, selection:ReturnType<typeof wo
         hint.setAttribute('role','status');
         preview.after(hint);
       }
-      hint.textContent=missing.length?tools.label(['尚未安装字体，将采用替代字体。','Missing fonts will use a substitute. '])+missing.join('、'):'';
+      hint.textContent=missing.length ? tools.label(['尚未安装此字体，打印时将采用最相近的有效字体。','These fonts are unavailable. Printing will use the closest available font. '])+
+        missing.map(name=>{
+          const substitute=wordFontReplacement(name,previewFonts);
+          const label=isGenericOfficeFont(substitute) ? tools.label(['系统回退字体','System fallback']) : substitute;
+          return name+' → '+label;
+        }).join('、') : '';
       (hint as HTMLElement).hidden=!missing.length;
-    },restore);
+    },restore,()=>{ if(lineChoice) Object.assign(lastWordFormat(tools),lineChoice) });
     if(effectsOnly)return;
-    const reset = button(tools.label(['默认…','Default…']),()=>{});
+    const page=dialog.querySelector('.word-settings-page')!;
+    const columns=document.createElement('div');
+    columns.className='word-font-choices';
+    for (const name of ['eastAsiaFont','asciiFont','face','fontSize','complexScriptFont','complexFace','complexScriptFontSize']) {
+      columns.append(page.querySelector('[name="'+name+'"]')!.closest('label')!);
+    }
+    page.prepend(columns);
+    dialog.classList.add('word-font-dialog');
+    const move=(parent:HTMLElement,keys:string[])=>{
+      for(const name of keys)parent.append(page.querySelector('[name="'+name+'"]')!.closest('label')!);
+    };
+    const common=element('div','word-font-common');
+    const checkboxes=element('div','word-font-checkboxes');
+    move(common,['color','underlineStyle','underlineColor','emphasis']);
+    move(checkboxes,['strike','smallCaps','doubleStrike','allCaps','superscript','hidden','subscript']);
+    const section=(title:Caption)=>element('strong','word-font-heading',tools.label(title));
+    columns.append(section(['复杂文种','Complex script']));
+    page.append(section(['所有文字','All text']),common,section(['效果','Effects']),checkboxes);
+    const preview=dialog.querySelector<HTMLElement>('.word-font-sample')!;
+    preview.before(section(['预览','Preview']));
+    attachWordFontFields(dialog,tools,word,typography,ink);
+    reset = button(tools.label(['默认…','Default…']),()=>{
+      if(!defaultStyle)return;
+      const prompt=element('dialog','word-font-default');
+      const name=tools.label(['默认字体','Default font']);
+      prompt.setAttribute('aria-label',name);
+      const cancel=button(tools.label(['取消','Cancel']),()=>prompt.close());
+      const apply=button(tools.label(['仅此文档','This document only']),()=>{
+        prompt.close();
+        useDefault=true;
+        try{dialog.querySelector('form')!.requestSubmit()}finally{useDefault=false}
+      },undefined,'primary-button');
+      const text=tools.label([
+        '将改动的字体、字形和字号应用到本文档的默认段落样式。此操作会影响继承该样式的文字，其他文档和模板保持原样。',
+        'Apply the edited font families, faces and sizes to this document’s default paragraph style. Text inheriting the style will change. Other documents and templates will stay as they are.',
+      ]);
+      const footer=element('div','word-settings-footer');
+      footer.append(cancel,apply);
+      prompt.append(element('h2','',name),element('p','',text),footer);
+      prompt.addEventListener('close',()=>prompt.remove(),{once:true});
+      dialog.append(prompt);
+      prompt.showModal();
+      cancel.focus();
+    });
     reset.disabled=true;
-    reset.title=tools.label(['仅修改当前文档，不更改默认模板','Only the current document is editable']);
+    reset.title=tools.label(defaultStyle?['更改字体、字形或字号后可设为本文档默认值','Change a font, face or size to set this document’s default']:
+      ['本文档没有唯一的默认段落样式','This document has no unique default paragraph style']);
     dialog.querySelector('.word-settings-footer')!.prepend(reset);
+    if (focusLine) dialog.querySelector<HTMLSelectElement>('select[name=underlineStyle]')?.focus();
+    else if (!showSpacing) {
+      const face=dialog.querySelector<HTMLInputElement>('input[name=eastAsiaFont]');
+      face?.focus({preventScroll:true});
+      face?.select();
+    }
   }
   const launcher=wordLauncher(tools,title,anchor=>open(anchor),canFormat);
-  return {launcher,spacing:()=>open(launcher,true),effects:(anchor:HTMLElement)=>open(anchor,false,true)};
+  return {launcher,spacing:()=>open(launcher,true),effects:(anchor:HTMLElement)=>open(anchor,false,true),
+    underline:(anchor:HTMLElement)=>open(anchor,false,false,true)};
 
 }
 
-export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], apply:(patch:Fields)=>Fields | undefined) {
+// Keep the fields and their event handlers owned by openWordSettings. The
+// paragraph page groups each number next to its unit, in reading order.
+function arrangeParagraphSettings(dialog:HTMLDialogElement,tools:OfficeTools) {
+  const panel=dialog.querySelector<HTMLElement>('.word-settings-page')!;
+  const field=(key:string)=>panel.querySelector<HTMLInputElement>('[name="'+key+'"]')!;
+  const row=(key:string)=>field(key).closest('label')!;
+  field('amount').placeholder='';
+  const section=(label:Caption)=>{
+    const group=document.createElement('fieldset'),legend=document.createElement('legend');
+    legend.textContent=tools.label(label);
+    group.append(legend);
+    return group;
+  };
+  function measure(key:string,unit=key+'Unit') {
+    const pair=document.createElement('div');
+    pair.className='word-paragraph-measure';
+    pair.append(row(key),row(unit));
+    return pair;
+  }
+  const general=section(['常规','General']),indent=section(['缩进','Indentation']),spacing=section(['间距','Spacing']);
+  const direction=document.createElement('div'),heading=document.createElement('span');
+  heading.textContent=tools.label(['方向','Direction']);
+  direction.className='word-paragraph-direction';
+  direction.setAttribute('role','radiogroup');
+  direction.setAttribute('aria-label',heading.textContent);
+  const check=field('bidi');
+  row('bidi').hidden=true;
+  direction.append(heading,row('bidi'));
+  for(const rtl of [true,false]) {
+    const label=document.createElement('label'),radio=document.createElement('input');
+    radio.name='paragraphDirection';
+    radio.type='radio';
+    radio.value=rtl?'rtl':'ltr';
+    radio.checked=!check.indeterminate && check.checked===rtl;
+    radio.addEventListener('change',()=>{
+      if (!radio.checked) return;
+      check.indeterminate=false;
+      check.checked=rtl;
+      check.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    label.append(radio,tools.label(rtl?['从右向左','Right to left']:['从左向右','Left to right']));
+    direction.append(label);
+  }
+  general.append(row('alignment'),row('outlineLevel'),direction);
+  indent.append(measure('leftIndent'),row('special'),measure('rightIndent'),measure('amount','indentUnit'),row('adjustRightIndent'));
+  spacing.append(measure('spaceBefore'),row('lineRule'),measure('spaceAfter'),row('lineSpacing'),row('snapToGrid'));
+  panel.append(general,indent,spacing);
+  const preview=dialog.querySelector<HTMLElement>('.word-settings-preview')!;
+  const label=document.createElement('strong');
+  label.className='word-paragraph-preview-label';
+  label.textContent=tools.label(['预览','Preview']);
+  preview.before(label);
+  const trigger=dialog.querySelector<HTMLElement>('.word-settings-footer [data-word-settings-page="2"]');
+  if(trigger)trigger.textContent=tools.label(['制表位…','Tabs…']);
+  dialog.classList.add('word-paragraph-settings');
+}
+
+export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[],
+  pairedView?:ReturnType<typeof import('./word-paired-view.js').createWordPairedView>) {
   const {tools} = view;
   const title:Caption = ['段落设置','Paragraph settings'];
+  const apply = (changes:Fields)=>{
+    const commands=paragraphs.map(block=>{
+      const patch={...changes};
+      for (const key of ['leftIndent','leftChars','rightIndent','rightChars']) delete patch[key];
+      for (const side of ['left','right']) {
+        if (!(side+'Indent' in changes)) continue;
+        const source=object(block.paragraphFormat);
+        const indent=wordTextIndent({...source,bidi:changes.bidi??source.bidi},side==='left');
+        patch[indent.points]=changes[side+'Indent'];
+        patch[indent.chars]=changes[side+'Chars'];
+      }
+      return {kind:'word.setParagraphFormat',paragraphId:block.id,paragraphFormat:patch};
+    });
+    return commands.length>1?{kind:'document.batch',commands}:commands[0];
+  };
   const first = paragraphs[0];
   const props = paragraphs.map(p=>object(p.paragraphFormat));
   const read = (key:string,fallback?:unknown) => props.every(p=>p[key]===props[0]?.[key]) ? props[0]?.[key] ?? fallback : undefined;
@@ -222,27 +425,41 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
         options:opt(['chars','字符','Characters'],['pt','磅','Points'])},
     ];
   };
-  return wordLauncher(tools,title,anchor=>{
+  const open = (anchor:HTMLElement, windows?:WordSettingsSwitch) => {
+    // Multipliers and point values must never be interpreted as one another.
+    // Remember each editable value when comparing rules in the same draft.
+    let lastRule = String(windows?.resume?.values.lineRule ?? initialRule ?? '');
+    let factor = rule === 'auto' && typeof spacing === 'number' ? String(spacing) : '1';
+    let points = (rule === 'exact' || rule === 'atLeast') && typeof spacing === 'number'
+      ? String(spacing) : String(Math.round(size * 1.2 * 20) / 20);
+    const switchRule = (next:string, current:string) => {
+      if (Number(current)>0) {
+        if (lastRule==='auto') factor=current;
+        if (lastRule==='exact' || lastRule==='atLeast') points=current;
+      }
+      lastRule=next;
+      return {lineSpacing:String(multiples[next] ?? (next==='auto'?factor:points))};
+    };
     const fields:Field[] = [
       {key:'alignment',title:['对齐方式','Alignment'],value:read('alignment','left'),
         options:opt(['left','左对齐','Left'],['center','居中','Center'],['right','右对齐','Right'],['justify','两端对齐','Justify'],['distribute','分散对齐','Distributed'])},
       {key:'outlineLevel',title:['大纲级别','Outline level'],value:paragraphs.every(p=>p.outlineLevel===first?.outlineLevel)?first?.outlineLevel ?? 9:undefined,options:[['9',['正文文本','Body text']],...levels]},
       ...sideFields('left',['文本之前','Before text'],['文本之前单位','Before text unit']),
       ...sideFields('right',['文本之后','After text'],['文本之后单位','After text unit']),
-      {key:'special',title:['特殊缩进','Special indent'],value:special,options:opt(['none','无','None'],['firstLineIndent','首行','First line'],['hangingIndent','悬挂','Hanging'])},
-      {...unit('amount',['缩进量','Amount'],special==='none' ? 2 : amount??read(special)),disabled:d=>d.special==='none'},
-      {key:'indentUnit',title:['缩进单位','Indent unit'],value:special==='none'||typeof amount==='number'?'chars':'pt',options:opt(['chars','字符','Characters'],['pt','磅','Points'])},
+      {key:'special',title:['特殊格式','Special indent'],value:special,options:opt(['none','无','None'],['firstLineIndent','首行','First line'],['hangingIndent','悬挂','Hanging'])},
+      {...unit('amount',['度量值','Amount'],special==='none' ? 2 : amount??read(special)),disabled:d=>d.special==='none',inheritedValue:''},
+      {key:'indentUnit',title:['缩进单位','Indent unit'],disabled:d=>d.special==='none',value:special==='none'||typeof amount==='number'?'chars':'pt',options:opt(['chars','字符','Characters'],['pt','磅','Points'])},
       flag('bidi',['从右向左','Right to left'],read('bidi',false)),
-      flag('adjustRightIndent',['根据网格自动调整右缩进','Adjust right indent for grid'],read('adjustRightIndent',true)),
+      flag('adjustRightIndent',['如果定义了文档网格，则自动调整右缩进','Adjust right indent for grid'],read('adjustRightIndent',true)),
       flag('snapToGrid',['如果定义了文档网格，则与网格对齐','Snap to grid'],read('snapToGrid',true)),
       unit('spaceBefore',['段前','Before'],read('spaceBeforeLines')??read('spaceBefore',0)),
       unit('spaceAfter',['段后','After'],read('spaceAfterLines')??read('spaceAfter',0)),
-      ...(['spaceBefore','spaceAfter'] as const).map((key):Field=>({key:key+'Unit',title:key==='spaceBefore'?['段前单位','Before unit']:['段后单位','After unit'],value:typeof read(key+'Lines')==='number'?'lines':'pt',
+      ...(['spaceBefore','spaceAfter'] as const).map((key):Field=>({key:key+'Unit',title:key==='spaceBefore'?['段前单位','Before unit']:['段后单位','After unit'],value:typeof read(key+'Lines')==='number'||read(key,0)===0?'lines':'pt',
         options:opt(['pt','磅','Points'],['lines','行','Lines'])})),
-      {key:'lineRule',title:['行距规则','Line rule'],value:initialRule,options:opt(['single','单倍行距','Single'],
+      {key:'lineRule',title:['行距','Line rule'],value:initialRule,options:opt(['single','单倍行距','Single'],
         ['oneAndHalf','1.5 倍行距','1.5 lines'],['double','2 倍行距','Double'],['atLeast','最小值（磅）','At least (pt)'],
         ['exact','固定值（磅）','Exact (pt)'],['auto','多倍行距','Multiple']),
-        link:d=>({lineSpacing:String(multiples[d.lineRule!]??d.lineSpacing)})},
+        link:d=>switchRule(d.lineRule!,d.lineSpacing!)},
       {...num('lineSpacing',['行距值','Line spacing'],1,.05),value:typeof spacing==='number'?Number(spacing.toFixed(2)):spacing,
         disabled:d=>!!multiples[d.lineRule!]},
     ];
@@ -254,7 +471,7 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
       {key:'leader'+index,title:['前导符','Leader'] as Caption,value:stop.leader??'none',options:opt(['none','无','None'],['dot','点线','Dots'],['hyphen','短线','Dash'],['underscore','下划线','Line'])},
       ...(index < stops.length ? [flag('delete'+index,['删除此制表位','Delete tab stop'],false)] : []),
     ]);
-    openWordSettings(tools,anchor,title,[
+    const dialog=openWordSettings(tools,anchor,title,[
       {name:['缩进和间距','Indents and spacing'],fields},
       {name:['换行和分页','Line and page breaks'],fields:[...checks.filter(([key])=>key!=='snapToGrid').map(([key,name])=>({...flag(key,name,read(key,defaults.has(key))),explicit:props.every(p=>p[key]===undefined)})),
         {key:'textAlignment',title:['文本基线','Text alignment'],value:read('textAlignment','auto'),options:opt(['auto','自动','Auto'],
@@ -304,10 +521,13 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
       node.style.paddingInlineStart = inset('leftIndent');
       node.style.textIndent = d.special==='none'?'0':Number(d.amount)*(d.special==='hangingIndent'?-1:1)+(d.indentUnit==='chars'?'em':'pt');
       node.style.paddingInlineEnd = inset('rightIndent');
-      node.style.textAlign = d.alignment ?? '';
+      node.style.fontSize = size+'pt';
+      node.style.textAlign = d.alignment==='distribute'?'justify':d.alignment ?? '';
+      node.style.textAlignLast = d.alignment==='distribute'?'justify':'auto';
       node.style.direction = d.bidi==='true'?'rtl':'ltr';
       const multiple = d.lineRule==='auto'||!!multiples[d.lineRule!];
-      node.style.lineHeight = d.lineSpacing + (multiple?'':'pt');
+      const requested = Number(d.lineSpacing);
+      node.style.lineHeight = requested>0 ? lineHeight(d.lineRule,requested)+'pt' : 'normal';
       const unit=node.closest('form')?.querySelector<HTMLInputElement>('[name=lineSpacing]');
       if (unit) {
         const caption=tools.label(multiple?['行距倍数','Multiple']:['行距（磅）','Line spacing (pt)']);
@@ -315,7 +535,11 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
         unit.max=multiple?'100':'1584';
         unit.setAttribute('aria-label',caption);
         const label=unit.previousElementSibling;
-        if (label) label.textContent=caption;
+        if (label) label.textContent=tools.label(['设置值','At']);
+        const suffix=unit.nextElementSibling??document.createElement('span');
+        suffix.className='word-paragraph-line-unit';
+        suffix.textContent=tools.label(multiple?['倍','lines']:['磅','pt']);
+        if (!suffix.isConnected) unit.after(suffix);
       }
       for(const [k,side] of [['spaceBefore','paddingTop'],['spaceAfter','paddingBottom']] as const) {
         const raw=Number(d[k])*(d[k+'Unit']==='lines'?lineHeight(d.lineRule,Number(d.lineSpacing)||1):1);
@@ -328,8 +552,10 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[], appl
         badge.textContent=rules.join(' · ');
         node.prepend(badge);
       }
-    },view.holdWordColorTarget?.());
-  },paragraphs.length>0);
+    },view.holdWordColorTarget?.(),undefined,undefined,windows);
+    arrangeParagraphSettings(dialog,tools);
+  };
+  return wordLauncher(tools,title,pairedView?.paragraphSettings(open,paragraphs.length>0) ?? (anchor=>open(anchor)),paragraphs.length>0);
 }
 
 // A CSS text stroke accepts one color. Mask a vertical gradient with the

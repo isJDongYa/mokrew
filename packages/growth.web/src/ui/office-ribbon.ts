@@ -1,12 +1,19 @@
 import { button, element, icon, input } from './dom.js';
 import type { MenuAction } from './dom.js';
+import {wordQuickAccess,type WordQuickAction} from './word-quick-access.js';
 import type { Workbench } from './web.js';
 
 export type Fields = Record<string, unknown>;
 export type Caption = readonly [chinese: string, english: string];
 export type OfficeOption = readonly [value: string, caption: Caption];
 export type OfficeField = { step?: string; id: string; label: Caption; value?: string; type?: string; options?: readonly OfficeOption[] };
-type OfficeGroup = { caption: string; controls: HTMLElement[] };
+type OfficeGroup = {
+  caption: string; controls: HTMLElement[];
+  fit?: (width: number) => void;
+  compactIcon?: string;
+  compactBelow?: number;
+  keepVisible?: boolean;
+};
 export type OfficeTab = { id: string; caption: string; groups: OfficeGroup[]; contextual?: boolean };
 
 export const object = (value: unknown): Fields => value && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
@@ -20,6 +27,7 @@ export const solidColor = (value: unknown): string => {
 };
 export const officeLabel = (app: Workbench, caption: Caption): string => caption[app.language.startsWith('zh') ? 0 : 1];
 const popupAnchors = new WeakMap<Element, HTMLElement>();
+const wordGroupReturns = new WeakMap<HTMLElement, () => void>();
 const officeFormOpeners = new WeakMap<HTMLElement, (anchor: HTMLElement) => void>();
 
 export class OfficeTools {
@@ -80,10 +88,21 @@ export class OfficeTools {
     decorate?: (form: HTMLFormElement, read: () => Record<string, string>) => (() => void) | undefined): HTMLButtonElement {
     const open = (anchor: HTMLElement) => {
       if (!run) return;
+      const restore = wordGroupReturns.get(anchor);
+      let applied = false;
       this.app.form(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, fields.map(spec => ({ ...spec, label: this.label(spec.label),
         step: spec.type === 'number' ? 'any' : undefined,
         options: spec.options?.map(([value, caption]) => ({ value, label: this.label(caption) })),
-      })), async values => this.dispatch(await run(values)), undefined, decorate);
+      })), async values => {
+        await this.dispatch(await run(values));
+        applied = true;
+      }, undefined, restore ? (form, read) => {
+        const close = decorate?.(form, read);
+        return () => {
+          close?.();
+          if (!applied) queueMicrotask(restore);
+        };
+      } : decorate);
     };
     const control = this.action(caption, glyph, open, { disabled: !run });
     if (run) officeFormOpeners.set(control, open);
@@ -137,14 +156,27 @@ export class OfficeTools {
   }
 }
 
-type RibbonGroup = { frame: HTMLElement; slot: HTMLElement; trigger: HTMLButtonElement; inlineWidth: number; details: HTMLElement[] };
+type RibbonGroup = { group: OfficeGroup; frame: HTMLElement; slot: HTMLElement; trigger: HTMLButtonElement; inlineWidth: number; details: HTMLElement[] };
 type GroupDisplay = 'inline' | 'compact' | 'hidden';
 
-function fitGroups(widths: { inline: number; compact: number }[], room: number): GroupDisplay[] {
+function fitGroups(widths: { inline: number; compact: number; menuOnly: boolean }[], room: number, keepThrough = -1): GroupDisplay[] {
+  // Reserve compact buttons through the last essential group. This lets a
+  // wide paragraph or style gallery yield space to its neighbours.
+  let reserved = 0;
+  for (let i = 0; i <= keepThrough; i++) reserved += widths[i]!.compact;
+  if (reserved > room) keepThrough = -1;
   let canExpand = true;
   let canFit = true;
-  return widths.map(width => {
-    if (canExpand && width.inline <= room) {
+  return widths.map((width, index) => {
+    if (index <= keepThrough) {
+      reserved -= width.compact;
+      // Keep the remaining groups compact once the row starts folding.
+      if (!width.menuOnly && width.inline > room - reserved) canExpand = false;
+      const mode = canExpand && !width.menuOnly ? 'inline' : 'compact';
+      room -= width[mode];
+      return mode;
+    }
+    if (canExpand && !width.menuOnly && width.inline <= room) {
       room -= width.inline;
       return 'inline';
     }
@@ -166,7 +198,7 @@ function groupCommands(group: OfficeGroup): HTMLElement[] {
 }
 
 export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage: string, file: HTMLButtonElement, quick: HTMLElement[],
-  pinFormat?: () => string | undefined) {
+  pinFormat?: () => string | undefined, holdWordTarget?: () => () => void, wordActions?:WordQuickAction[]) {
   const head = element('div', 'office-ribbon-head');
   const actions = element('div', 'office-quick-actions');
   const pinnedActions = element('div', 'office-pinned-actions');
@@ -183,6 +215,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         return [{id, label:control.dataset.officeCommand!, checked:pinned.includes(id), run:() => changePin(id)}];
       })));
     const unique = new Map(choices.map(item => [item.id,item]));
+    if (wordRibbon && preferences) return preferences.menu(customize,[...unique.values()],resetPins);
     app.popups.menu(customize, [...unique.values(), {
       label:officeLabel(app,['恢复默认快捷工具栏','Reset Quick Access Toolbar']),
       separated:true, disabled: !pinned.length, run: resetPins,
@@ -233,6 +266,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   let current = localStorage.getItem(storage + ':tab') ?? 'home';
   let wordReturnTab = current;
   let folded = localStorage.getItem(storage + ':fold') === 'true';
+  const preferences=wordActions && wordQuickAccess(app,ribbon,pinnedActions,wordActions,()=>folded,setFolded,fit,holdWordTarget);
   let peek = false;
   const events = new AbortController();
   let groupViews: RibbonGroup[] = [];
@@ -360,7 +394,10 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
         if (wordRibbon) {
           item.id = results.id + '-' + itemIndex;
           const hint = candidate.dataset.hint ?? candidate.title;
-          if (item.disabled && hint && hint !== command) item.append(element('small','',hint));
+          if (item.disabled && hint && hint !== command) {
+            item.append(element('small','',hint));
+            item.setAttribute('aria-description',candidate.getAttribute('aria-description') || hint);
+          }
         }
         return item;
       }));
@@ -416,10 +453,18 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   ribbon.append(head, body);
   const observer = new ResizeObserver(fit);
   for (const node of [head, body, tabTrack, groupTrack]) observer.observe(node);
+  let groupWidth = 0;
 
   function fit(): void {
     if (!head.clientWidth) return;
     allTabs.hidden = tabTrack.offsetWidth <= tabs.clientWidth + allTabs.offsetWidth;
+    // Leave room for the document search field at wide widths. Pinned
+    // commands and contextual tabs have priority over the leading margin.
+    if (wordRibbon && allTabs.hidden) {
+      const free = Math.max(0, tabs.clientWidth - tabTrack.offsetWidth);
+      const inset = Math.max(0, ribbon.clientWidth / 4 - (tabs.getBoundingClientRect().left - ribbon.getBoundingClientRect().left) - 16);
+      tabTrack.style.marginInlineStart = Math.floor(Math.min(free / 2, inset)) + 'px';
+    } else tabTrack.style.removeProperty('margin-inline-start');
     const tabEntries = [...tabTrack.children] as HTMLButtonElement[];
     const selected = Math.max(0, tabEntries.findIndex(entry => entry.dataset.officeTab === current));
     const lastEdge = tabEntries[selected] ? tabEntries[selected]!.offsetLeft + tabEntries[selected]!.offsetWidth : 0;
@@ -433,15 +478,31 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     tabs.scrollLeft = 0;
 
     if (body.hidden || !body.clientWidth) return;
-    const condensed = wordRibbon && body.clientWidth < 680 && current === 'home';
+    // A hidden group can stay in More even after the ribbon widens. Retire
+    // its previous menu and backdrop before measuring the restored row.
+    if (wordRibbon && groupWidth && groupWidth !== body.clientWidth &&
+        (groupPopup?.panel.isConnected || overflow.ariaExpanded === 'true' ||
+          groupViews.some(view => view.trigger.ariaExpanded === 'true'))) app.popups.closeAll();
+    groupWidth = body.clientWidth;
+    // The condensed row reduces its own margins. Use the stable container
+    // width so a borderline Dock cannot alternate between layouts.
+    const condensed = wordRibbon && ribbon.clientWidth < 680 && current === 'home';
     ribbon.toggleAttribute('data-word-condensed',condensed);
+    // A tab switch updates current before replacing the old frames. Size
+    // only the groups that are actually mounted in this measurement.
+    const keepThrough = wordRibbon && !condensed ? groupViews.findIndex(v => v.group.keepVisible) : -1;
+    const room = body.clientWidth;
+    if (wordRibbon) groupViews.forEach(v => v.group.fit?.(room));
     const widths = groupViews.map(view => {
       if (view.slot.contains(view.frame)) view.inlineWidth = Math.ceil(view.frame.getBoundingClientRect().width);
-      return { inline: view.inlineWidth, compact: Math.ceil(view.trigger.getBoundingClientRect().width) };
+      const compact = Math.ceil(view.trigger.getBoundingClientRect().width);
+      // A gallery with no room for its minimum number of tiles turns into
+      // a menu, independently of the following groups.
+      return { inline:view.inlineWidth, compact, menuOnly:room < (view.group.compactBelow ?? 0) };
     });
-    let layout = fitGroups(widths, groups.clientWidth + overflow.offsetWidth);
+    let layout = fitGroups(widths, groups.clientWidth + overflow.offsetWidth, keepThrough);
     overflow.hidden = !condensed && !layout.includes('hidden');
-    if (!overflow.hidden) layout = fitGroups(widths, groups.clientWidth);
+    if (!overflow.hidden) layout = fitGroups(widths, groups.clientWidth, keepThrough);
     groupViews.forEach(({ slot, frame, trigger }, index) => {
       const mode = layout[index]!;
       slot.dataset.officeGroup = mode;
@@ -472,10 +533,12 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     } else popup.append(frame);
     frame.inert = false;
     popupAnchors.set(popup, anchor);
+    if (wordRibbon && holdWordTarget) wordGroupReturns.set(anchor, holdWordTarget());
     groupPopup = { panel: popup, anchor, view };
     anchor.setAttribute('aria-expanded', 'true');
     app.popups.open(anchor, popup, true, false, 'bottom', () => {
       if (groupPopup?.panel === popup) groupPopup = undefined;
+      wordGroupReturns.delete(anchor);
       if (moved.length) for (const {control,marker} of moved) marker.replaceWith(control);
       else slot.append(frame);
       frame.inert = slot.dataset.officeGroup !== 'inline';
@@ -530,7 +593,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     if (!selected.contextual && !isTemporary(id)) wordReturnTab = current;
     if(wordRibbon)ribbon.dispatchEvent(new CustomEvent('word-tab-change',{detail:id}));
     localStorage.setItem(storage + ':tab', selected.contextual || isTemporary(id) ? (pinFormat?.() === 'word' ? wordReturnTab : 'home') : current);
-    if (folded && wordRibbon && fromTab) displayFold(true);
+    if (folded && wordRibbon && fromTab && (preferences?.auto()??true)) displayFold(true);
     else setFolded(false);
     if (changed) paint();
     if (focus) tabButtons.get(id)?.focus({ preventScroll: true });
@@ -586,14 +649,16 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       frame.append(contents, element('span', 'office-group-caption', group.caption));
       const trigger = button(group.caption, () => openGroup(view, trigger), undefined, 'office-group-trigger');
       if (wordRibbon) {
+        trigger.dataset.wordSplitArrow = '';
         const art = contents.querySelector('.icon:not(.office-menu-arrow)');
-        if (art) trigger.prepend(art.cloneNode(true));
+        if (group.compactIcon) trigger.prepend(icon(group.compactIcon));
+        else if (art) trigger.prepend(art.cloneNode(true));
       }
       trigger.append(icon('chevron-down'));
       trigger.setAttribute('aria-haspopup', 'dialog');
       trigger.setAttribute('aria-expanded', 'false');
       const details = wordRibbon ? [...frame.querySelectorAll<HTMLElement>('[data-word-detail]')] : [];
-      const view = { frame, slot, trigger, inlineWidth: 0, details };
+      const view = { group, frame, slot, trigger, inlineWidth: 0, details };
       slot.append(frame, trigger);
       return view;
     });
@@ -629,6 +694,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     available=next;
     for(const [i,group] of updated.entries()){
       const view=groupViews[i]!;
+      view.group=group;
       view.frame.firstElementChild!.replaceChildren(...group.controls);
       view.details=[...view.frame.querySelectorAll<HTMLElement>('[data-word-detail]')];
     }
@@ -651,13 +717,20 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       }
       if (wordRibbon !== isWord) {
         wordRibbon = isWord;
+        overflow.toggleAttribute('data-word-split-arrow', isWord);
         dismissPeek();
         ribbon.toggleAttribute('data-word-ribbon',isWord);
         if (isWord) {
           tabs.before(actions);
           actions.append(customize);
           file.prepend(fileGlyph);
+          preferences?.load();
         } else {
+          for(const {control} of wordActions??[]) {
+            control.hidden=!quick.includes(control);
+            delete control.dataset.wordQuick;
+          }
+          for (const control of quick) pinnedActions.before(control);
           allTabs.after(actions);
           customize.remove();
           fileGlyph.remove();

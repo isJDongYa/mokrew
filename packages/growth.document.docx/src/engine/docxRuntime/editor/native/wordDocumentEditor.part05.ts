@@ -467,8 +467,10 @@ function requireParagraphListNumberingId(context, format) {
 function ensureWordListDefinitions(entries, documentPartPath, context) {
     const wordDirectory = path.posix.dirname(documentPartPath);
     const partChanges = context.partChanges;
-    const related = findRelatedWordPart(entries, documentPartPath, /\/numbering$/u, partChanges);
-    const numberingPath = related ?? path.posix.join(wordDirectory, 'numbering.xml');
+    const conventional = path.posix.join(wordDirectory, 'numbering.xml');
+    const related = partChanges ? partChanges.definitionPart('numbering', conventional)
+        : findRelatedWordPart(entries, documentPartPath, /\/numbering$/u);
+    const numberingPath = related ?? conventional;
     const numberingDocument = openWordNumberingDraft(entries, numberingPath, context);
     const root = numberingDocument.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
@@ -511,8 +513,10 @@ function ensureWordCustomListDefinition(context, definition, levelIndex) {
     validateWordListDefinition(definition);
     const wordDirectory = path.posix.dirname(context.partPath);
     const partChanges = context.partChanges;
-    const related = findRelatedWordPart(context.entries, context.partPath, /\/numbering$/u, partChanges);
-    const numberingPath = related ?? path.posix.join(wordDirectory, 'numbering.xml');
+    const conventional = path.posix.join(wordDirectory, 'numbering.xml');
+    const related = partChanges ? partChanges.definitionPart('numbering', conventional)
+        : findRelatedWordPart(context.entries, context.partPath, /\/numbering$/u);
+    const numberingPath = related ?? conventional;
     const numberingDocument = openWordNumberingDraft(context.entries, numberingPath, context);
     const root = numberingDocument.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
@@ -663,7 +667,7 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
     const mediaDirectory = path.posix.join(path.posix.dirname(numberingPath), 'media');
     const partPath = uniquePartPath(context.entries, mediaDirectory, requestedName);
     context.entries.set(partPath, bytes);
-    ensureImageContentType(context.entries, extension, picture.mimeType, context.partChanges);
+    ensureImageContentType(context.entries, extension, picture.mimeType, partPath, context.partChanges);
     const relationshipId = ensurePartRelationship(context.entries, numberingPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/image'
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', path.posix.relative(path.posix.dirname(numberingPath), partPath), undefined, context.partChanges);
@@ -724,9 +728,12 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
 
 function pruneGeneratedWordListDefinitions(context) {
     const { entries, partChanges } = context;
-    const numberingPath = findRelatedWordPart(entries, context.partPath, /\/numbering$/u, partChanges)
-        ?? path.posix.join(path.posix.dirname(context.partPath), 'numbering.xml');
-    if (!(partChanges ?? entries).has(numberingPath))
+    // The parser binds exactly one validated definition part to this owner.
+    // A conventional filename may also belong to an unrelated or rejected
+    // part. An ordinary text edit must neither parse nor prune that payload.
+    const numberingPath = partChanges ? partChanges.numberingPart
+        : findRelatedWordPart(entries, context.partPath, /\/numbering$/u, partChanges);
+    if (!numberingPath || !(partChanges ?? entries).has(numberingPath))
         return;
     const document = openWordNumberingDraft(entries, numberingPath, context);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');

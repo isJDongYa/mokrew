@@ -36,6 +36,21 @@ export function prepareDocxBlockMove(ast, command) {
     throw new Error('DOCX paragraph move source paragraphs must be contiguous block siblings');
   }
 
+  // A comment's reference may be in a third paragraph. Keep all of its
+  // anchors together, including a range spanning multiple paragraphs.
+  const moved = new Set(requestedIds);
+  const insert = target.index + (command.position === 'after' ? 1 : 0);
+  for (const marker of [...ast.word.bookmarks ?? [], ...ast.word.comments ?? []]) {
+    const ids = [marker.startParagraphId, marker.endParagraphId, marker.referenceParagraphId]
+      .filter(Boolean).map(normalizedId);
+    const [from, to] = ids.map(id => locations.get(id));
+    if (ids.some(id => moved.has(id)) && !ids.every(id => moved.has(id))
+      || from?.container === container && to?.container === container
+        && from.index < firstIndex && lastIndex < to.index && (insert <= from.index || insert > to.index)) {
+      throw new Error('Move all paragraphs in the DOCX bookmark or comment range together');
+    }
+  }
+
   const changedNodeIds = Object.freeze(container.slice(firstIndex, lastIndex + 1).map(({ meta }) => meta.nodeId));
   return Object.freeze({
     ast,

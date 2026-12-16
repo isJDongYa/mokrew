@@ -201,7 +201,8 @@ export interface DocumentEntry {
   password?: string;
   modifyPasswordCredential?: string;
   pdfXrefCompanions?: PdfXrefCompanion[];
-  pending?: { hash: string; path: string; cursor: number; wordBackup?: string };
+  pending?: { hash: string; path: string; cursor: number; wordBackup?: string;
+    docxStage?: { name: string; dev: number; ino: number } };
 }
 
 export class Documents {
@@ -274,6 +275,7 @@ export class Documents {
           entry.recoveryBase ??= retained.get(entry.id);
           if (reset.has(entry.id)) {
             entry.history = [];
+            delete entry.docxSelections;
             delete entry.protectedHistory;
             delete entry.recoveryBase;
             entry.cursor = entry.cleanCursor = 0;
@@ -300,7 +302,7 @@ export class Documents {
     const length = this.historyLength(entry);
     if ((entry.schema !== undefined && entry.schema !== 1) || !Array.isArray(entry.history)
       || entry.recoveryBase && !/^base-[a-f0-9]{64}$/u.test(entry.recoveryBase)
-      || sealed && (entry.format !== 'pdf' || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
+      || sealed && (entry.format !== 'pdf' && entry.format !== 'docx' || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
       || entry.pdfXrefCompanions && (entry.format !== 'pdf' || !Array.isArray(entry.pdfXrefCompanions)
         || entry.pdfXrefCompanions.length > xrefCompanionLimit || entry.pdfXrefCompanions.some(item =>
           !xrefStorageId.test(item.id) || !pdfExternalXrefName.test(item.name) || !isAbsolute(item.path)
@@ -320,9 +322,10 @@ export class Documents {
   private history(entry: DocumentEntry): Fields[] {
     const sealed = entry.protectedHistory;
     if (!sealed) return entry.history;
-    const saved = record(JSON.parse(this.credentials.get(sealed.credential)), '受保护的 PDF 编辑历史');
+    const description = entry.format === 'docx' ? '受保护的 Word 编辑历史' : '受保护的 PDF 编辑历史';
+    const saved = record(JSON.parse(this.credentials.get(sealed.credential)), description);
     if (saved.id !== entry.id || !Array.isArray(saved.commands) || saved.commands.length !== sealed.length)
-      throw new Error('受保护的 PDF 编辑历史无效');
+      throw new Error(description + '无效');
     return saved.commands;
   }
   private input(entry: DocumentEntry): OpenDocument {
@@ -397,8 +400,25 @@ export class Documents {
   private recoverSave(entry: DocumentEntry): DocumentEntry {
     const pending = entry.pending!;
     const written = historyFormat(entry.format) ? readWordVersion(pending.path, this.files) : undefined;
-    const saved = written ? written.state === 'available' && written.file.version === pending.hash
+    const stage = entry.format === 'docx' ? pending.docxStage : undefined;
+    const sameFile = (path: string) => {
+      if (!stage) return true; // Existing pending records predate staging identities.
+      try {
+        const stat = this.files.lstatSync(path);
+        return stat.isFile() && stat.dev === stage.dev && stat.ino === stage.ino;
+      } catch { return false }
+    };
+    // A different process can win Save As with identical bytes. Its file
+    // must not become the active document, even after an abrupt restart.
+    const saved = written ? written.state === 'available' && written.file.version === pending.hash && sameFile(pending.path)
       : this.files.existsSync(pending.path) && versionOf(this.files.readFileSync(pending.path)) === pending.hash;
+    if (stage && /^\.[0-9a-f-]{36}\.tmp$/u.test(stage.name)) {
+      const temporary = join(dirname(pending.path), stage.name);
+      if (temporary !== pending.path && sameFile(temporary)) {
+        const leftover = readWordVersion(temporary, this.files);
+        if (leftover.state === 'available' && leftover.file.version === pending.hash) this.files.unlinkSync(temporary);
+      }
+    }
     if (pending.wordBackup) this.wordBackups.settle(pending.path, pending.wordBackup, saved);
     const result = this.store.write(next => {
       const document = next.documents!.find(item => item.id === entry.id)!;
@@ -442,6 +462,7 @@ export class Documents {
       this.update(entry.id, entry.revision, item => {
         item.version = version;
         item.history = [];
+        delete item.docxSelections;
         item.cursor = item.cleanCursor = 0;
         delete item.protectedHistory;
         delete item.recoveryBase;
@@ -702,6 +723,10 @@ export class Documents {
     const wordAst = request.view === 'word-agent-ast' || request.view === 'word-paper-positions';
     if (request.view === 'word-paper-positions' && request.revision !== entry.revision)
       throw new Error('Word 纸面布局的版本已过期');
+    // Recipient ordinals only identify rows in the revision that supplied the selection.
+    if (entry.format === 'docx' && (request.view === 'word-mail-merge-preview' || request.view === 'word-mail-merge-export')
+      && request.revision !== undefined && request.revision !== entry.revision)
+      throw new Error('邮件合并的文档版本已过期，请重新选择收件人');
     if (wordAst && entry.format !== 'docx') {
       throw new Error('Word AST 按需读取只支持 DOCX 文档');
     }
@@ -827,13 +852,40 @@ export class Documents {
     const pdf = Buffer.from(input, 'base64');
     if (pdf.subarray(0, 5).toString() !== '%PDF-' || !Array.isArray(request.plan) || !request.plan.length
       || request.plan.length > 100_000) throw new Error('打印 PDF 或所选页无效');
-    const plan = request.plan.map(item => {
+    let remainingTargets=20_000;
+    const plan = request.plan.map((item,index) => {
       const { label, width, height } = record(item, '打印页');
       if (typeof label !== 'string' || label.length > 256 || typeof width !== 'number' || typeof height !== 'number'
         || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
         throw new Error('打印页页码或纸张尺寸无效');
       }
-      return { label, width, height };
+      const page:import('@mokrew/contracts/document-engine').PrintedPage={label,width,height};
+      if(request.view==='word-print-pdf'){
+        const {wordProperties,wordOutline}=record(item,'打印页');
+        if(index===0&&wordProperties){
+          const properties=record(wordProperties,'文档信息');
+          page.wordProperties={};
+          for(const key of ['title','author','subject','keywords'] as const){
+            const value=properties[key];
+            if(value!==undefined){
+              if(typeof value!=='string'||value.length>16_384)throw new Error('无效的文档信息');
+              page.wordProperties[key]=value;
+            }
+          }
+        }
+        if(wordOutline){
+          if(!Array.isArray(wordOutline)||wordOutline.length>remainingTargets)throw new Error('输出书签数目过多');
+          remainingTargets-=wordOutline.length;
+          page.wordOutline=wordOutline.map(target=>{
+            const {title,level,top}=record(target,'PDF 书签');
+            if(typeof title!=='string'||!title.trim()||title.length>2048||
+              typeof level!=='number'||!Number.isInteger(level)||level<1||level>9||
+              typeof top!=='number'||!Number.isFinite(top)||top<0||top>1)throw new Error('无效的 PDF 书签');
+            return {title,level,top};
+          });
+        }
+      }
+      return page;
     });
     const bytes = printer.labelPrintedPdf(pdf, plan);
     if (request.view === 'word-print-images' || sheetImage) {
@@ -1098,7 +1150,9 @@ export class Documents {
     if (args.revision !== undefined) checkRevision(args.revision,entry.revision);
     const native = await this.engine(entry);
     const sealed = entry.protectedHistory;
-    const protectHistory = entry.format === 'pdf' && (!!sealed || !!entry.password
+    // DOCX replay commands contain the text and resources of a draft.
+    // Keep them out of the workspace database and its write-ahead log.
+    let protectHistory = entry.format === 'docx' ? !!entry.password || !!sealed : entry.format === 'pdf' && (!!sealed || !!entry.password
       && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
     checkRevision(entry.revision,this.get(id).revision);
     signal?.throwIfAborted();
@@ -1122,6 +1176,14 @@ export class Documents {
         throw new Error('请选择 PDF Editor 操作');
       }
       checkRevision(entry.revision,this.get(id).revision);
+      // Resolving the comparison and preparing its command both yield. Recheck
+      // the other document at the same commit boundary as the edited one.
+      if (entry.format === 'docx' && change.kind === 'word.applyComparisonEdits') {
+        const { referenceId, referenceRevision } = nativeDocumentCommand(args.command);
+        if (this.get(string(referenceId, '对比文档 ID')).revision !== referenceRevision) {
+          throw new Error('比对文档已发生变化，请重新比对');
+        }
+      }
       signal?.throwIfAborted();
       const replaceWordPaste = entry.format === 'docx' && args.replaceWordPaste === true;
       if (replaceWordPaste) {
@@ -1153,6 +1215,13 @@ export class Documents {
         receipt = { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup,
           ...(Array.isArray((result as Fields).diagnostics) ? {warnings:(result as Fields).diagnostics} : {}),
           ...(paragraphUpdate && !fromAgent ? {paragraphUpdate} : {}) };
+      }
+      if (entry.format === 'docx') {
+        // A salted proof permits recovery of a successful stop-protection edit.
+        // Never put that command in the ordinary workspace history or its WAL.
+        const commands = change.kind === 'document.batch' && Array.isArray(change.commands) ? change.commands : [change];
+        if (commands.some(item => item?.kind === 'word.setDocumentProtection' && item.editRestrictionProof !== undefined))
+          protectHistory = true;
       }
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
@@ -1261,9 +1330,17 @@ export class Documents {
 
   private async compareWordFileVersion(entry: DocumentEntry, request: Fields, context: ToolContext) {
     if (entry.format !== 'docx' || !entry.path) throw new Error('此文档没有可比对的磁盘版本');
-    const disk = readWordVersion(this.tools.path(context, entry.path), this.files);
-    if (disk.state !== 'available') throw new Error('磁盘文件不可读取。可以保存当前文档的审阅副本。');
-    if (request.version !== undefined && request.version !== disk.file.version) throw new Error('磁盘版本已再次变化，请重新比对');
+    if (request.versionSource !== undefined && request.versionSource !== 'disk' && request.versionSource !== 'backup')
+      throw new Error('未知的本地版本来源');
+    const backup = request.versionSource === 'backup';
+    const path = this.tools.path(context, entry.path);
+    const read = () => backup ? this.wordBackups.read(path) : readWordVersion(path, this.files);
+    const changed = backup ? '本地备份已变更，请重新选择' : '磁盘版本已再次变化，请重新比对';
+    const { revision, version } = entry;
+    if (request.revision !== undefined && request.revision !== revision) throw new Error('编辑器中的版本已变更，请重新比对');
+    const disk = read();
+    if (disk.state !== 'available') throw new Error(backup ? '当前文档没有可读取的本地备份' : '磁盘文件不可读取。可以保存当前文档的审阅副本。');
+    if ((backup || request.version !== undefined) && request.version !== disk.file.version) throw new Error(changed);
     const engine = await this.engine(entry);
     const versionId = randomUUID();
     const source = {
@@ -1278,11 +1355,11 @@ export class Documents {
         reference: () => engine.project(versionId, { view: 'compare-docx-source' }, context.signal),
       }, context.signal);
       const current = this.get(entry.id);
-      if (current.revision !== entry.revision || current.path !== entry.path || current.version !== entry.version)
+      if (current.revision !== revision || current.path !== entry.path || current.version !== version)
         throw new Error('编辑器中的版本已变更，请重新比对');
-      const final = readWordVersion(entry.path, this.files);
+      const final = read();
       if (final.state !== 'available' || final.file.version !== disk.file.version)
-        throw new Error('磁盘版本已再次变化，请重新比对');
+        throw new Error(changed);
       return { document: this.view(entry),
         reference: { name: basename(entry.path), revision: 0, version: disk.file.version, modifiedAt: disk.file.modifiedAt }, content };
     } finally { engine.close(versionId) }
@@ -1293,7 +1370,7 @@ export class Documents {
     const entry = this.get(id);
     const format = kind === 'xlsx-backup' ? 'xlsx' : kind === 'pptx-backup' ? 'pptx' : 'docx';
     if (entry.format !== format || documentFormat(target) !== format
-      || extname(target).toLowerCase() !== extname(entry.name).toLowerCase()) {
+      || (format !== 'docx' && extname(target).toLowerCase() !== extname(entry.name).toLowerCase())) {
       throw new Error('副本须使用与原文件相同的 Office 封装类型');
     }
     if (entry.revision !== request.revision) throw new Error('当前文档已变更，请重新打开这项操作');
@@ -1305,12 +1382,17 @@ export class Documents {
       const snapshot = this.wordBackups.read(entry.path);
       if (snapshot.state !== 'available' || snapshot.file.version !== request.version) throw new Error('备份已变更，请刷新后选择');
       bytes = snapshot.bytes;
+      if (kind === 'word-backup') await this.assertWordDestination(entry, target, signal, bytes);
     } else if (kind === 'word-conformance') {
-      const engine = await this.engine(entry);
+      // A schema conversion changes the namespace family, not the Word identity.
+      const engine = await this.assertWordDestination(entry, target, signal);
       await engine.project(id, { view: 'word-conformance-conversion', target: request.conformance,
         publish: (converted: Uint8Array) => { bytes = Buffer.from(converted) } }, signal);
       if (!bytes) throw new Error('文档含有无法转换的兼容功能，请查看一致性转换报告。');
-    } else bytes = await this.serialized(id);
+    } else {
+      await this.assertWordDestination(entry, target, signal);
+      bytes = await this.serialized(id);
+    }
     signal.throwIfAborted();
     const current = this.get(id);
     if (current.revision !== entry.revision || current.version !== entry.version || current.path !== entry.path) {
@@ -1322,10 +1404,30 @@ export class Documents {
 
   // A Save As confirmation applies only to the destination revision shown in
   // the picker. Ordinary saves and the document_save tool never opt into this.
-  wordSaveTarget(id: string, destination: string, context: ToolContext) {
+  private async assertWordDestination(entry: DocumentEntry, path: string, signal?: AbortSignal, backup?: Buffer) {
+    const engine = await this.engine(entry);
+    // A replacement can displace a different package under a renamed file.
+    // Inspect the prior ZIP in an isolated session. Never unlock a sealed
+    // backup or serialize the snapshot just to choose its extension.
+    let expected: unknown;
+    if (backup && backup[0] === 0x50 && backup[1] === 0x4b) {
+      const id = randomUUID();
+      try {
+        signal?.throwIfAborted();
+        await engine.open({ id, name: entry.name, bytes: backup, history: [], cursor: 0, cleanCursor: 0 });
+        expected = await engine.project(id, { view:'word-save-extension' }, signal);
+      } finally { engine.close(id) }
+    } else expected = await engine.project(entry.id, { view:'word-save-extension' }, signal);
+    const extension = typeof expected === 'string' ? expected : extname(entry.name).toLowerCase();
+    if (extname(path).toLowerCase() !== extension) throw new Error('请按文档实际类型另存为 ' + extension + ' 文件');
+    return engine;
+  }
+
+  async wordSaveTarget(id: string, destination: string, context: ToolContext) {
     const entry = this.get(id);
     const path = this.tools.path(context, destination, {mode: 'write'});
-    if (entry.format !== 'docx' || extname(path).toLowerCase() !== '.docx') throw new Error('请指定 DOCX 文件');
+    if (entry.format !== 'docx') throw new Error('请指定 DOCX 文件');
+    await this.assertWordDestination(entry, path, context.signal);
     if (path === entry.path || !this.files.existsSync(path)) return null;
     if (entry.docxRecovery?.source === path) throw new Error('请另存到其他位置，保留原稿。');
     if (!this.files.lstatSync(path).isFile()) throw new Error('目标不是普通文件，请选择其他文件名。');
@@ -1335,9 +1437,12 @@ export class Documents {
   }
 
   async save(id: string, target?: string, context?: ToolContext, signal = context?.signal,
-    replace?: { path: string; version: string; revision: number }): Promise<ReturnType<Documents['view']>> {
+    replace?: { path: string; version: string; revision: number }, revision?: unknown): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
-    if (entry.format === 'docx') signal?.throwIfAborted();
+    if (entry.format === 'docx') {
+      signal?.throwIfAborted();
+      if (revision !== undefined && revision !== entry.revision) throw docxRevisionConflict(revision, entry.revision);
+    }
     const destination = target ?? entry.path;
     if (!destination) throw new Error('请为资源副本选择保存路径');
     const path = context ? this.tools.path(context, destination, { mode: 'write' }) : destination;
@@ -1346,9 +1451,10 @@ export class Documents {
       throw new Error('原稿或另存位置已变更，请重新确认。');
     }
     const extension = entry.format === 'pdf' ? '.pdf' : extname(entry.name).toLowerCase();
-    if (path !== entry.path && extname(path).toLowerCase() !== extension)
+    if (entry.format !== 'docx' && path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
-    const engine = await this.engine(entry);
+    const engine = entry.format === 'docx' && (path !== entry.path || entry.cursor !== entry.cleanCursor)
+      ? await this.assertWordDestination(entry, path, signal) : await this.engine(entry);
     const assertSaveRevision = () => {
       if (entry.format === 'docx') signal?.throwIfAborted();
       const latest = this.get(id);
@@ -1411,7 +1517,7 @@ export class Documents {
         const latest = readWordVersion(path, this.files);
         if (latest.state !== 'available' || latest.file.version !== (replace?.version ?? entry.version)) throw externalChange();
       }
-      this.update(id, entry.revision, item => { item.pending = pending });
+      if (entry.format !== 'docx') this.update(id, entry.revision, item => { item.pending = pending });
     }
     catch (error) {
       if (wordBackup) this.wordBackups.settle(path, wordBackup, false);
@@ -1424,6 +1530,12 @@ export class Documents {
       const staged = readWordVersion(staging, this.files);
       if (staged.state !== 'available' || staged.file.version !== hash)
         throw Object.assign(new Error('Word 临时文件校验失败，未写入目标文件。'), { code: 'docx-save-verification' });
+      // Record the exact verified inode before rename/link. Saving the hash
+      // alone cannot distinguish a racing writer of the same content.
+      const { dev, ino } = this.files.lstatSync(staging);
+      this.update(id, entry.revision, item => {
+        item.pending = { ...pending, docxStage: { name: basename(staging), dev, ino } };
+      });
       if (path === entry.path || replace) {
         checkReplacement();
         const latest = readWordVersion(path, this.files);
@@ -1437,6 +1549,8 @@ export class Documents {
       } else this.files.atomicWriteNew(path, bytes, 0o644, verify);
     } catch (error) {
       const settled = this.get(id);
+      // A failure before verification leaves no pending record to settle.
+      if (verify && wordBackup) this.wordBackups.settle(path, wordBackup, false);
       if (verify && settled.path === path && settled.version === hash && settled.cleanCursor === entry.cursor)
         engine.saved(id);
       throw error;
@@ -1453,12 +1567,14 @@ export class Documents {
     const entry = this.get(id);
     if (documentFormat(target) !== entry.format
       || !/\.(?:docx|docm|dotx|dotm|xlsx|xlsm|xltx|xltm|pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(target)
-      || extname(target).toLowerCase() !== extname(entry.name).toLowerCase())
+      || (entry.format !== 'docx' && extname(target).toLowerCase() !== extname(entry.name).toLowerCase()))
       throw new Error('受保护副本须使用与原文件相同的 Office 封装类型');
     if (revision !== undefined && revision !== entry.revision) throw new Error('原文档已变更，请重新打开保护设置');
     if (!password || password.length > 255) throw new Error('打开密码长度须为 1 至 255 个字符');
     if (this.files.existsSync(target)) throw new Error('目标文件已存在，请选择另一个名称');
-    const bytes = await (await this.engine(entry)).serialize(id, false, { password });
+    if (entry.format === 'docx') signal.throwIfAborted();
+    const engine = entry.format === 'docx' ? await this.assertWordDestination(entry, target, signal) : await this.engine(entry);
+    const bytes = await engine.serialize(id, false, { password });
     signal.throwIfAborted();
     const current = this.get(id);
     if (current.revision !== entry.revision || current.version !== entry.version || current.path !== entry.path) {
@@ -1920,7 +2036,7 @@ export const documentOperations = {
     const replace = args.replaceWordTarget === undefined ? undefined : record(args.replaceWordTarget);
     if (replace && typeof replace.revision !== 'number') throw new Error('请确认同名文档版本');
     return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context, signal,
-      replace ? {path: string(replace.path, '目标路径'), version: string(replace.version, '目标版本'), revision: Number(replace.revision)} : undefined);
+      replace ? {path: string(replace.path, '目标路径'), version: string(replace.version, '目标版本'), revision: Number(replace.revision)} : undefined, args.revision);
   },
   'document.download': (owner, args, signal) => owner.download(documentId(owner, args, signal)),
   'document.discard': (owner, args, signal) => owner.discard(documentId(owner, args, signal), args.revision),

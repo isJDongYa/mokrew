@@ -1,9 +1,12 @@
+import { checkDerivedPlan } from './derivedPlan.js';
+import { editCoreProperty } from '../opc/coreProperties.js';
 import { anonymizeReviewers } from './reviewerPrivacy.js';
 import { DocxPartStore } from '../opc/partStore.js';
 import { isDeepStrictEqual } from 'node:util';
 import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { applyOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
 import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { writeStoryPicture } from './native/wordStoryPicture.js';
 import { applyWordDocumentCommand } from './native/wordDocumentEditor.js';
 import { isWordTableContentEdit } from './native/wordTableContentEditing.js';
 import { isWordTableLayoutEdit } from './native/wordTableLayoutEditing.js';
@@ -93,6 +96,9 @@ const nativeCommands = new Set([
   'word.writeLinkedFieldCache',
   'word.insertMath',
   'word.updateMath',
+  'word.moveMath',
+  'word.setMathFont',
+  'word.toggleMathNumber',
   'word.editMathSlot',
   'word.writeMathLinear',
   'word.deleteMath',
@@ -130,6 +136,7 @@ const nativeCommands = new Set([
   'word.deleteRepeatingSectionItem',
   'word.insertCoverPage',
   'word.setCustomProperty',
+  'word.setCoreProperty',
   'word.addComment',
   'word.updateComment',
   'word.deleteComment',
@@ -157,7 +164,12 @@ export function supportsDocxPartEdit(command: { kind: string }) {
 const workbooks = new WeakMap<Uint8Array, ReturnType<typeof inspectChartWorkbook>>();
 
 export function editDocxParts(
-  ast: { word?: {contentControls?:readonly {contentControlId:string;dataBinding?:unknown}[]};
+  ast: { word?: {
+      contentControls?: readonly {contentControlId:string; dataBinding?:unknown}[];
+      numbering?: {partPath:string};
+      styleSheet?: {partPath:string};
+      partDiagnostics?: readonly {part:string; role?:string}[];
+    };
     embeddedWorkbooks?: readonly DocxWorkbook[]; mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
   sourceEntries: ReadonlyMap<string, Uint8Array>,
   command: { kind: string },
@@ -165,6 +177,7 @@ export function editDocxParts(
   importCache?: Map<string, unknown>,
 ) {
   if (!supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
+  checkDerivedPlan(ast, command);
   const resources = sourceEntries instanceof DocxPartStore ? sourceEntries.fork() : new Map(sourceEntries);
   const embedded = new Map(ast.embeddedWorkbooks?.map(item => [item.path, item]));
   docxStage('native-operation',command.kind);
@@ -222,6 +235,19 @@ export function editDocxParts(
   const partChanges = {
     importCache,
     documentPart: ast.mainPart.path,
+    numberingPart: ast.word?.numbering?.partPath,
+    definitionPart(role: 'numbering' | 'styles', conventional: string) {
+      // Creating a missing definition is allowed. Adopting an unrelated XML
+      // part or trying to repair an invalid relationship is a separate edit.
+      const bound = role === 'styles' ? ast.word?.styleSheet?.partPath : ast.word?.numbering?.partPath;
+      if (bound) return bound;
+      if (changedParts.has(conventional) && parts.has(conventional)) return conventional;
+      if (entries.has(conventional) || ast.word?.partDiagnostics?.some(d => d.part === ast.mainPart.path && d.role === role)) {
+        throw Object.assign(new Error('DOCX definition is not bound to the main document: ' + role),
+          { code: 'docx-unbound-definition', role });
+      }
+      return undefined;
+    },
     boundControlIds: () => ast.word?.contentControls?.filter(control=>control.dataBinding).map(control=>control.contentControlId) ?? [],
     createWorkbook(path: string, series: readonly OfficeChartSeriesData[], strict: boolean) {
       if (entries.has(path)) throw new Error('Chart workbook path already exists');
@@ -267,7 +293,10 @@ export function editDocxParts(
       changedParts.add(target);
     },
   };
-  if (command.kind === 'document.removeDigitalSignatures') {
+  if ('storyId' in command && command.storyId !== undefined && ['word.replaceImage','word.setImageProperties',
+    'word.shiftImageLayer','word.moveImageAnchor','word.deleteDrawing'].includes(command.kind)) {
+    writeStoryPicture(entries, ast, partChanges, command);
+  } else if (command.kind === 'document.removeDigitalSignatures') {
     removeOoxmlDigitalSignatures(entries, ast.container, partChanges);
   } else if(command.kind==='word.anonymizeReviewers'){
     const paths=new Set([ast.mainPart.path]);
@@ -275,6 +304,8 @@ export function editDocxParts(
       for(const rel of set.relationships)if(rel.targetMode==='Internal'&&rel.resolvedTarget
         &&/\/(?:comments|people|header|footer|footnotes|endnotes)$/u.test(rel.type)) paths.add(rel.resolvedTarget);
     anonymizeReviewers(partChanges,paths);
+  } else if (command.kind === 'word.setCoreProperty') {
+    editCoreProperty(entries,ast.container,partChanges,command);
   } else if (command.kind === 'word.setCustomProperty') {
     applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges });
   } else {

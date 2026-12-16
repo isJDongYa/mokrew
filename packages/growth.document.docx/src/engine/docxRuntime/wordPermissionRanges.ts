@@ -1,3 +1,5 @@
+import { canStopWordRestriction } from './editRestriction.js';
+
 type Point = { paragraphId: string; offset: number };
 type PermissionRange = { id: string; group?: string; editor?: string; colFirst?: number; colLast?: number; start: Point; end: Point };
 type Block = { type?: string; id?: string; text?: string; rows?: Array<{ cells?: Array<{ blocks?: Block[] }> }> };
@@ -12,7 +14,8 @@ type Command = Record<string, unknown>;
 export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void {
   const protection = word.settings?.documentProtection;
   if (!protection?.enforcement) return;
-  const canStop = !protection.hash && !protection.hashValue;
+  const canStop = canStopWordRestriction(protection,command);
+  if (!canStop && command.kind === 'word.setDocumentProtection') throw new Error('请先停止文档的编辑保护。');
   if (protection.edit === 'comments' || protection.edit === 'trackedChanges') {
     if (command.kind === 'word.setDocumentProtection' && command.protection === null && canStop) return;
     if (['word.addComment','word.updateComment','word.deleteComment','word.replyComment','word.setCommentResolved'].includes(String(command.kind))) return;

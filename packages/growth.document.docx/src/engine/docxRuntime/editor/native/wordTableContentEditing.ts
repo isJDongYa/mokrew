@@ -1,8 +1,9 @@
 // @ts-nocheck
-import { childOoxmlElements } from '@mokrew/document/opc/ooxml/index';
+import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { requireParagraph, requireTable, tableRows } from './wordDocumentEditor.part04.js';
 import { createParagraph, wordVisibleTextValue } from './wordDocumentEditor.part05.js';
+import { copyWordTable } from './wordTableLayoutEditing.js';
 import { createTable } from './wordDocumentEditor.part06.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { directWordChild, findParent, isWord } from './wordDocumentEditor.part09.js';
@@ -13,6 +14,12 @@ const child = (node, name) => node && directWordChild(node, name);
 
 export function writeWordTableContentEdit(context, command) {
     if (command.kind === 'word.pasteTable') {
+        if (command.tableId !== undefined && command.text === undefined) {
+            const source = requireTable(context, command.tableId);
+            const copy = copyWordTable(context, source, command.afterParagraphId);
+            insertBodyBlock(context, command.afterParagraphId, copy);
+            return;
+        }
         if (typeof command.text !== 'string' || command.text.length > 1_000_000 || !command.text.includes('\t')) {
             throw new TypeError('Clipboard must contain tab-separated table cells');
         }
@@ -29,7 +36,7 @@ export function writeWordTableContentEdit(context, command) {
         const end = context.body.children.indexOf(last);
         if (start < 0 || end < start) throw new Error('Select a range of consecutive body paragraphs');
         const paragraphs = childOoxmlElements({ children: context.body.children.slice(start, end + 1) });
-        paragraphs.forEach(assertPlainParagraph);
+        for (const paragraph of paragraphs) assertPlainParagraph(paragraph, command.kind==='word.sortParagraphs'?context.wordNamespace:undefined);
         if (command.kind === 'word.sortParagraphs') {
             if (paragraphs.length < 2) throw new Error('Select at least two paragraphs to sort');
             const skip = command.headers === 'first' ? 1 : 0;
@@ -158,13 +165,29 @@ function assertSortableRows(rows) {
     }
 }
 
-function assertPlainParagraph(paragraph) {
+function assertPlainParagraph(paragraph, bookmarkNamespace) {
+    // Sorting moves whole paragraphs. Only ranges closed within that same
+    // paragraph can travel safely, never an endpoint of a spanning bookmark.
+    const bookmarks = new Set();
+    if (typeof bookmarkNamespace==='string') {
+        const starts = new Set(),seen = new Set();
+        for (const mark of childOoxmlElements(paragraph)) {
+            const first=isWord(mark,'bookmarkStart');
+            if (!first&&!isWord(mark,'bookmarkEnd')) continue;
+            const id=getOoxmlAttribute(mark,bookmarkNamespace,'id');
+            if (!id || (first ? seen.has(id) : !starts.has(id))) throw new Error('Invalid bookmark in sorted paragraph');
+            if (first) {starts.add(id);seen.add(id)}
+            else starts.delete(id);
+            bookmarks.add(mark);
+        }
+        if (starts.size) throw new Error('Cannot sort a bookmark spanning paragraphs');
+    }
     const props = child(paragraph, 'pPr');
     const unsupportedRun = node => isWord(node, 'rPr') ? Boolean(child(node, 'rPrChange'))
         : !['t', 'tab', 'cr', 'br', 'noBreakHyphen', 'softHyphen'].some(name => isWord(node, name));
     const editable=node=>isWord(node,'r') && !childOoxmlElements(node).some(unsupportedRun);
     if (!isWord(paragraph, 'p') || child(props, 'sectPr') || child(props, 'pPrChange')
-        || childOoxmlElements(paragraph).some(node => node !== props && !editable(node)
+        || childOoxmlElements(paragraph).some(node => node !== props && !bookmarks.has(node) && !editable(node)
             && !(isWord(node,'hyperlink') && childOoxmlElements(node).every(editable)))) {
         throw new Error('This operation requires ordinary text paragraphs without section breaks or embedded objects');
     }

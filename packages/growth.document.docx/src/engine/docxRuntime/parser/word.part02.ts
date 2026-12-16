@@ -1,10 +1,17 @@
 // @ts-nocheck
+import { activeDrawingBlips, shapeVisibility } from '../wordHiddenAppearance.js';
+import { decorativeDrawing, pictureResolution, drawingExtension } from './wordOfficeFeatures.js';
+import { wordVmlImage } from './wordVmlImage.js';
+import { diagramReference } from '../wordDiagramOptions.js';
+import { chartExRoot } from './wordChartEx.js';
+import { chartExNamespace, wordChartReferenceIssue } from '../wordChartDrawing.js';
+import { internalDocxTarget } from '../opc/internalTarget.js';
 import { isWordSvgImage, wordSvgExtension } from '../wordVectorIcon.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part02.mjs
 import { parseInkMl, parseInkElement, parseInkTraceSamples, inkTracePoints, xmlId, finiteNumber } from '@mokrew/document/opc/ooxml/ink-ml';
 import { parseOfficeMathElement } from '@mokrew/document/opc/ooxml/office-math';
 import { wordMathLinearSource } from '../wordMathLinear.js';
-import { isWordMathRoot } from '../wordMathStructure.js';
+import { hasWordMathRevision, isWordMathRoot } from '../wordMathStructure.js';
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
 import { parseWordAltChunkSource } from './wordAltChunk.js';
 import { parseWordDocumentSettings, parseWordFontTable, parseWordWebSettings, wordInfrastructureAst, } from './wordInfrastructure.js';
@@ -13,12 +20,14 @@ import { parseRelationships, resolveOfficeDocumentPart, } from '@mokrew/document
 import { parseWordChartContent, parseWordDiagramContent, } from './wordDrawing.js';
 import { readWordDrawingGroup } from './wordGroupDrawing.js';
 import { readWordTextBox } from './wordTextBox.js';
+import { hasDrawingShapePreset } from '@mokrew/document/drawing/shape-geometry-core';
 import { readWordShapeGeometry } from './wordShapeGeometry.js';
 import { paint } from './wordDiagramDrawing.js';
-import { stableWordNodeId, syntheticWordParagraphId, syntheticWordStructuralId } from '../wordIdentifiers.js';
-import { wordTableCellSpan, wordTableRowGrid } from '../wordTableGrid.js';
-import { readWordPictureCrop, readWordPictureStyle, wordPicturePart } from '../wordPictures.js';
-import { readWordDrawingAnchor } from '../wordAnchor.js';
+import { stableWordNodeId, syntheticWordParagraphId, syntheticWordStructuralId, wordSupplementarySymbolMarker } from '../wordIdentifiers.js';
+import { wordTableCellSpan, wordTableMembers, wordTableRowGrid } from '../wordTableGrid.js';
+import { wordBoolean, wordHex } from './wordSchemaValues.js';
+import { readWordPictureCrop, readWordPictureStyle, readWordAspectLock, wordPictureMask, wordPicturePart } from '../wordPictures.js';
+import { readWordDrawingAnchor, readInlineDrawingMargins } from '../wordAnchor.js';
 import { parseWordCustomXmlStores, resolveWordCustomXmlBinding, summarizeWordCustomXmlStore, wordCustomXmlSelectionValue, } from './customXmlBinding.js';
 import { wordRevisionMarkers, DEFAULT_PAGE_LAYOUT, wordNamespaces, INKML_NAMESPACE, parseWordContent, parseWordGlossary, parseRevisionSummaries, deduplicateWordStructuralRevisionSummaries, collapseWordMoveRevisionSummaries, collapseWordMoveRevisionSide, parseWordMovePairMetadata, revisionSummaryType, revisionSummaryText, wordToggleEnabled, parseStyles, parseStylePropertySet, optionalStyleProperty, mergeStylePropertySets, mergeStylePropertyElements, stylePropertyElementIdentity, resolveLinkedStyle, parseLatentStyles, latentStyleSummary, optionalOnOffAttribute, wordBooleanValue, styleToggleSummary, optionalNumberSummary, parseTableStyle, mergeTableStyle, mergeTableSurface, mergeTableCellSurface, parseNumbering, parseNumberingLevel, parseWordBlocks, parseAltChunk, parseParagraph } from './word.part01.js';
 import { parseTableWidth, tableMeasurePoints, parseTableBorders, parseShading, parseCellMargins, twipPoints, ooxmlColor, onOffElement, parseWordBody, mergeInheritedStoryReferences, parseStoryReferences, editableWordStoryPrefix, editableWordStoryText, parseComments, parseCommentTasks, parseCommentTaskEvent, TASK_EVENT_TYPE_BY_ELEMENT, resolveUndoneTaskEventIds, parseTaskUser, taskUserKey, taskCommentDurableId, normalizeCommentDurableId, signedDecimalCommentIdToHex, boundedInteger, parseNotes, parseNoteSpecialStories, registerNoteReferences, noteBodyText, registerContentControl, contentControlType, directChildByLocalName, onOffAnyAttribute, registerBookmarks, registerCommentRanges, registerFields, walkComplexFieldNodes, classifyFieldInstruction, onOffAttribute, parseParagraphProperties, parseTabStops, mergeParagraphFormats, mergeTabStops } from './word.part03.js';
@@ -33,7 +42,7 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
         if (isWord(node, 'pPr'))
             continue;
         if (isWord(node, 'r')) {
-            const runResult = parseRun(node, state, context);
+            const runResult = parseRun(node, state, context, sourcePartPath);
             runs.push(...runResult.runs);
             images.push(...runResult.images);
             continue;
@@ -67,7 +76,7 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
         if (isWordMathRoot(node)) {
             const text = descendantTextByLocalName(node, 't');
             const ordinal = location.mathRoots?.get(node);
-            const linear = ordinal === undefined || state.revision ? undefined : wordMathLinearSource(node);
+            const linear = ordinal === undefined || state.revision || hasWordMathRevision(node) ? undefined : wordMathLinearSource(node);
             runs.push({
                 text,
                 ...state.paragraphRun,
@@ -114,7 +123,7 @@ function parseInlineNodes(nodes, state, context, sourcePartPath = context.docume
     return { runs, images };
 }
 
-function parseRun(run, state, context) {
+function parseRun(run, state, context, sourcePartPath) {
     const properties = directWordChild(run, 'rPr');
     const direct = parseRunProperties(properties, context.themeFonts);
     const reviewMarkers = wordRevisionMarkers(properties);
@@ -131,6 +140,22 @@ function parseRun(run, state, context) {
         directFormat: direct,
         ...(reviewMarkers.length ? { reviewMarkers } : {}),
     };
+    if (format.openType) {
+        format.openType = { ...state.paragraphRun?.openType, ...characterStyle?.openType, ...direct.openType };
+        format.openTypeEnabled = context.openTypeEnabled === true;
+    }
+    // A direct East Asian font supplies a fallback alias within rPr, but
+    // does not replace the Latin family inherited from a character style.
+    if (direct.eastAsiaFont && !direct.asciiFont && !direct.highAnsiFont) {
+        format.fontFamily = format.asciiFont ?? format.highAnsiFont ?? format.eastAsiaFont;
+    }
+    // w:color replaces the entire inherited color. A fixed RGB has no theme
+    // reference, and explicit auto has no resolved RGB to inherit either.
+    if (properties && (format.color || format.themeColor) && directWordChild(properties, 'color')) {
+        for (const key of ['color','themeColor','themeTint','themeShade']) {
+            if (!Object.hasOwn(direct, key)) delete format[key];
+        }
+    }
     const runs = [];
     const images = [];
     const textParts = [];
@@ -138,9 +163,12 @@ function parseRun(run, state, context) {
         const text = textParts.splice(0).join('');
         if (!text)
             return;
+        const supplemental = text.length === 2 && direct.asciiFont && childOoxmlElements(run).length === 2 &&
+            wordSupplementarySymbolMarker(directWordChild(run,'t'),text);
         runs.push({
             text,
             ...format,
+            ...(supplemental?{symbol:{codePoint:text.codePointAt(0),character:text,fontFamily:direct.asciiFont}}:{}),
             ...(state.href ? { href: state.href, ...(state.linkTip ? {linkTip:state.linkTip} : {}) } : {}),
             ...(state.revision ? { revision: state.revision } : {}),
         });
@@ -172,7 +200,7 @@ function parseRun(run, state, context) {
         }
         else if (isWord(child, 'drawing') || isWord(child, 'pict') || isWord(child, 'object')) {
             pushText();
-            for (const parsed of parseRunImages(child, state.relationships, context)) {
+            for (const parsed of parseRunImages(child, state.relationships, context, sourcePartPath)) {
                 const image = parsed.inParagraph && parsed.placement === 'inline'
                     ? { ...parsed, baseline: format.position ?? 0 } : parsed;
                 images.push(image);
@@ -408,8 +436,19 @@ function parseWordRuby(element, state, context) {
     };
 }
 
-function parseRunImages(run, relationships, context) {
+// Drawings in a text box own their placement, blip and transform. A lookup
+// on the enclosing shape must not consume a descendant's picture metadata.
+function withoutBoxContents(node) {
+    if (node.kind !== 'element') return node;
+    if (isWord(node, 'txbxContent')) return { ...node, children: [] };
+    return { ...node, children: node.children.map(withoutBoxContents) };
+}
+
+function parseRunImages(run, relationships, context, sourcePartPath = context.storyOwner ?? context.documentPart) {
     const output = [];
+    const source = run;
+    if (isWord(run, 'drawing') && descendantsByLocalName(run, 'txbxContent').length)
+        run = withoutBoxContents(run);
     const drawingElement = isWord(run, 'drawing') ? run : descendantsByLocalName(run, 'drawing')[0];
     const placementContainer = descendantsByLocalName(drawingElement ?? run, 'inline')[0]
         ?? descendantsByLocalName(drawingElement ?? run, 'anchor')[0];
@@ -423,8 +462,30 @@ function parseRunImages(run, relationships, context) {
     const drawingHidden = getOoxmlAttribute(docPr, undefined, 'hidden');
     const visibility = docPr?.name.localName === 'docPr' && drawingHidden !== undefined
         ? { hidden: ['1', 'true'].includes(drawingHidden) } : {};
+    Object.assign(visibility, readInlineDrawingMargins(placementContainer), decorativeDrawing(docPr));
     const alt = getOoxmlAttribute(docPr, undefined, 'descr') ?? getOoxmlAttribute(docPr, undefined, 'title');
+    // Keep unsupported presets intact, including alternate markup and group
+    // children. A future Office preset can still be round-tripped losslessly.
+    if (drawingElement) {
+        const unknown = new Set();
+        for (const item of descendantsByLocalName(drawingElement, 'prstGeom')) {
+            if (![OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml].includes(item.name.namespaceUri)) continue;
+            const preset = getOoxmlAttribute(item, undefined, 'prst');
+            if (preset !== undefined && !hasDrawingShapePreset(preset)) unknown.add(preset);
+        }
+        if (unknown.size) {
+            visibility.unsupportedShapePresets = [...unknown];
+            for (const preset of unknown) context.partDiagnostics?.push({
+                part: context.storyOwner ?? context.documentPart, code: 'unsupported-shape-preset',
+                drawingId, preset, recovery: 'source-retained',
+            });
+        }
+    }
     const picture = wordPicturePart(placementContainer);
+    // The transient outline can be restored while cycling wrapping modes.
+    // It is not the active exclusion polygon and must not affect layout.
+    const savedOutline=picture && [...childOoxmlElements(placementContainer),...(placementContainer.formerAnchor?.children??[])].some(
+        node=>node.name.localName.startsWith('wrap') && (node.formerOutline || childOoxmlElements(node,node.name.namespaceUri,'wrapPolygon').length));
     const measure = key => {
         const source = getOoxmlAttribute(extent, undefined, key);
         if (!picture) return emuPoints(source);
@@ -439,15 +500,14 @@ function parseRunImages(run, relationships, context) {
     const verticalOffset = drawingPositionOffset(placementContainer, 'positionV');
     const rotation = drawingRotation(run);
     const group = placementContainer && readWordDrawingGroup(placementContainer, { width, height }, id => {
-        const relation = relationships.get(id);
-        const target = relation?.targetMode !== 'External' && relation?.target;
+        const target = internalDocxTarget(relationships.get(id));
         const resourceId = target && context.addResource(target);
         return resourceId ? { resourceId, relationshipId: id } : undefined;
     }, (kind, id) => {
-        const relation = relationships.get(id);
-        if (!relation || relation.targetMode === 'External' || !context.pkg.hasPart(relation.target)) return;
-        const model = kind === 'ink' ? parseWordInkContent(context.pkg, relation.target) : parseWordChartContent(context.pkg, relation.target);
-        return model ? { partPath: relation.target, model } : undefined;
+        const partPath = internalDocxTarget(relationships.get(id));
+        if (!partPath || !context.pkg.hasPart(partPath)) return;
+        const model = kind === 'ink' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath);
+        return model ? { partPath, model } : undefined;
     }, context.themeFonts?.themePalette?.palette);
     if (group) return [{
         type: 'drawing',
@@ -469,7 +529,7 @@ function parseRunImages(run, relationships, context) {
     }];
     for (const contentPart of descendantsByLocalName(run, 'contentPart')) {
         const relationshipId = relationshipAttribute(contentPart, 'id');
-        const partPath = relationshipId ? relationships.get(relationshipId)?.target : undefined;
+        const partPath = relationshipId ? internalDocxTarget(relationships.get(relationshipId)) : undefined;
         if (!partPath || !context.pkg.hasPart(partPath))
             continue;
         const ink = parseWordInkContent(context.pkg, partPath);
@@ -497,17 +557,15 @@ function parseRunImages(run, relationships, context) {
             ink,
         });
     }
-    for (const blip of descendantsByLocalName(run, 'blip')) {
+    for (const blip of activeDrawingBlips(run)) {
         const relationshipId = relationshipAttribute(blip, 'embed') ?? relationshipAttribute(blip, 'link');
-        const target = relationshipId ? relationships.get(relationshipId)?.target : undefined;
+        const target = relationshipId ? internalDocxTarget(relationships.get(relationshipId)) : undefined;
         const fallbackResourceId = target ? context.addResource(target) : '';
-        const vector = descendantsByLocalName(blip, 'ext').find(extension =>
-            getOoxmlAttribute(extension, '', 'uri')?.toUpperCase() === wordSvgExtension);
-        const svg = vector && descendantsByLocalName(vector, 'svgBlip').find(item => item.name.namespaceUri === OOXML_NAMESPACE.drawingSvg);
+        const svg = drawingExtension(blip,wordSvgExtension,OOXML_NAMESPACE.drawingSvg,'svgBlip');
         const svgId = relationshipAttribute(svg, 'embed');
         const relation = svgId ? relationships.get(svgId) : undefined;
-        const svgPath = relation?.type.endsWith('/image') && relation.targetMode !== 'External'
-            && context.pkg.hasPart(relation.target) ? relation.target : undefined;
+        const svgTarget = internalDocxTarget(relation);
+        const svgPath = svgTarget && relation.type.endsWith('/image') && context.pkg.hasPart(svgTarget) ? svgTarget : undefined;
         const valid = svgPath && (context.pkg.isSvgPart?.(svgPath) ?? isWordSvgImage(context.pkg.readText(svgPath) ?? ''));
         const vectorResourceId = valid ? context.addResource(svgPath) : '';
         const resourceId = vectorResourceId || fallbackResourceId;
@@ -520,6 +578,8 @@ function parseRunImages(run, relationships, context) {
         output.push({
             type: 'image',
             resourceId,
+            ...pictureResolution(blip, primary?.fill, context.defaultDpi),
+            ...optional('relationshipId', vectorResourceId ? svgId : relationshipId),
             ...(vectorResourceId ? { vectorResourceId, vectorPartPath: svgPath, fallbackResourceId } : {}),
             placement,
             ...optional('drawingId', drawingId),
@@ -537,12 +597,19 @@ function parseRunImages(run, relationships, context) {
             ...(['1','true'].includes(getOoxmlAttribute(primaryTransform,undefined,'flipV')) ? { flipV:true } : {}),
             ...optional('anchor', anchor),
             ...optional('crop', crop),
+            ...(primary && savedOutline && !anchor?.polygon ? {savedWrapOutline:true} : {}),
+            ...(primary && wordPictureMask(primary)),
+            ...(primary && readWordAspectLock(primary) ? {lockAspect:true} : {}),
             ...optional('pictureStyle',primary && readWordPictureStyle(primary)),
         });
     }
     const vmlShapes = allElements(run).filter((element) => element.name.namespaceUri === OOXML_NAMESPACE.vml && isVmlDrawable(element));
     const vmlShapeById = new Map();
     for (const shape of vmlShapes) {
+        for (const role of ['fill', 'stroke']) {
+            for (const child of directVmlChildren(shape, role))
+                wordVmlImage(child, relationships, context, sourcePartPath, role);
+        }
         const shapeId = getOoxmlAttribute(shape, undefined, 'id');
         if (shapeId)
             vmlShapeById.set(shapeId.toLowerCase(), shape);
@@ -556,12 +623,13 @@ function parseRunImages(run, relationships, context) {
         const surface = parseVmlDrawingSurface(shape);
         const imageData = directVmlChildren(shape, 'imagedata');
         for (const image of imageData) {
-            const relationshipId = relationshipAttribute(image, 'id');
-            const target = relationshipId ? relationships.get(relationshipId)?.target : undefined;
-            const resourceId = target ? context.addResource(target) : '';
-            if (!resourceId)
-                continue;
-            const title = getOoxmlAttribute(image, undefined, 'title');
+            const link = wordVmlImage(image, relationships, context, sourcePartPath, 'imagedata');
+            if (!link) continue;
+            const { id: relationshipId, path: target } = link;
+            const resourceId = context.addResource(target);
+            if (!resourceId) continue;
+            const title = getOoxmlAttribute(image, OOXML_NAMESPACE.officeVml, 'title')
+                ?? getOoxmlAttribute(image, '', 'title');
             output.push({
                 type: 'image',
                 resourceId,
@@ -595,20 +663,22 @@ function parseRunImages(run, relationships, context) {
     for (const object of oleObjects) {
         const relationshipId = relationshipAttribute(object, 'id');
         const relationship = relationshipId ? relationships.get(relationshipId) : undefined;
-        const partPath = relationship?.targetMode === 'External' ? undefined : relationship?.target;
+        const partPath = internalDocxTarget(relationship);
         const linkTarget = relationship?.targetMode === 'External' ? relationship.target : undefined;
         const shapeId = elementAttribute(object, 'ShapeID', 'shapeId');
         const shape = shapeId ? vmlShapeById.get(shapeId.toLowerCase()) : undefined;
         const surface = shape ? parseVmlDrawingSurface(shape) : undefined;
         const preview = shape ? directVmlChildren(shape, 'imagedata')[0] : undefined;
-        const previewRelationshipId = relationshipAttribute(preview, 'id');
-        const previewPath = previewRelationshipId
-            ? relationships.get(previewRelationshipId)?.target
-            : undefined;
+        // Never show an embedded object payload as the fallback image.
+        const previewLink = wordVmlImage(preview, relationships, context, sourcePartPath, 'preview');
+        const previewPath = previewLink?.path !== partPath ? previewLink?.path : undefined;
         const type = elementAttribute(object, 'Type', 'type')?.toLowerCase();
         const aspect = elementAttribute(object, 'DrawAspect', 'dvAspect')?.toLowerCase();
         const programId = elementAttribute(object, 'ProgID', 'progId');
-        const attachmentName = programId?.toLowerCase() === 'package' ? getOoxmlAttribute(shape, '', 'alt') : undefined;
+        const attachmentName = object.name.namespaceUri === OOXML_NAMESPACE.officeVml
+            && programId?.toLowerCase() === 'package' && type === 'embed'
+            && relationship?.type === OOXML_NAMESPACE.relationshipAttributes + '/oleObject'
+            && partPath && context.pkg.hasPart(partPath) ? getOoxmlAttribute(shape, '', 'alt') : undefined;
         output.push({
             ...(surface ?? { placement: 'inline' }),
             type: 'drawing',
@@ -634,8 +704,23 @@ function parseRunImages(run, relationships, context) {
     }
     for (const chart of descendantsByLocalName(run, 'chart')) {
         const relationshipId = relationshipAttribute(chart, 'id');
-        const partPath = relationshipId ? relationships.get(relationshipId)?.target : undefined;
+        const relation = relationshipId && relationships.get(relationshipId);
+        const issue = wordChartReferenceIssue(placementContainer,chart,relation?.type);
+        if (issue) {
+            context.partDiagnostics?.push({code:issue,part:context.storyOwner ?? context.documentPart,
+                drawingId,relationshipId,recovery:'source-retained'});
+            continue;
+        }
+        const partPath = relation ? internalDocxTarget(relation) : undefined;
+        if (chart.name.namespaceUri===chartExNamespace && !chartExRoot(context.pkg,partPath)) {
+            context.partDiagnostics?.push({code:'chart-extension-target',part:context.storyOwner ?? context.documentPart,
+                drawingId,relationshipId,recovery:'source-retained'});
+            continue;
+        }
         const chartContent = partPath ? parseWordChartContent(context.pkg, partPath) : undefined;
+        if (chartContent?.userShapes?.issue)
+            context.partDiagnostics?.push({code:chartContent.userShapes.issue,part:chartContent.userShapes.partPath??partPath,
+                drawingId,relationshipId:chartContent.userShapes.relationshipId,recovery:'source-retained'});
         output.push({
             type: 'drawing',
             id: `word:drawing:${context.drawingIndex++}`,
@@ -659,19 +744,30 @@ function parseRunImages(run, relationships, context) {
         });
     }
     for (const relIds of descendantsByLocalName(run, 'relIds')) {
+        const reference = diagramReference(placementContainer, relIds, id => relationships.get(id)?.type);
+        if (reference.issue) {
+            context.partDiagnostics?.push({code:reference.issue,part:context.storyOwner ?? context.documentPart,
+                drawingId,relationshipId:reference.id,slot:reference.slot,recovery:'source-retained'});
+            if (reference.issue !== 'diagram-relationship') continue;
+        }
         const relationshipId = relationshipAttribute(relIds, 'dm');
-        const partPath = relationshipId ? relationships.get(relationshipId)?.target : undefined;
+        const partPath = relationshipId ? internalDocxTarget(relationships.get(relationshipId)) : undefined;
         const layoutRelationshipId = relationshipAttribute(relIds, 'lo');
         const quickStyleRelationshipId = relationshipAttribute(relIds, 'qs');
         const colorsRelationshipId = relationshipAttribute(relIds, 'cs');
         const diagramContent = parseWordDiagramContent(context.pkg, {
+            namespace: relIds.name.namespaceUri,
             data: partPath,
             relationships,
             size: { width: (width ?? 0) * 12_700, height: (height ?? 0) * 12_700 },
-            layout: layoutRelationshipId ? relationships.get(layoutRelationshipId)?.target : undefined,
-            quickStyle: quickStyleRelationshipId ? relationships.get(quickStyleRelationshipId)?.target : undefined,
-            colors: colorsRelationshipId ? relationships.get(colorsRelationshipId)?.target : undefined,
+            layout: layoutRelationshipId ? internalDocxTarget(relationships.get(layoutRelationshipId)) : undefined,
+            quickStyle: quickStyleRelationshipId ? internalDocxTarget(relationships.get(quickStyleRelationshipId)) : undefined,
+            colors: colorsRelationshipId ? internalDocxTarget(relationships.get(colorsRelationshipId)) : undefined,
         });
+        for (const definition of diagramContent?.definitions ?? []) {
+            if (definition.issue) context.partDiagnostics?.push({code:definition.issue,part:diagramContent.parts[definition.part],
+                drawingId,recovery:'source-retained'});
+        }
         output.push({
             type: 'drawing',
             id: `word:drawing:${context.drawingIndex++}`,
@@ -699,8 +795,11 @@ function parseRunImages(run, relationships, context) {
         && (descendantsByLocalName(run, 'wsp').length > 0 || descendantsByLocalName(run, 'sp').length > 0
             || descendantsByLocalName(run, 'cxnSp').length > 0)) {
         const theme = context.themeFonts?.themePalette?.palette;
-        const box = readWordTextBox(drawingElement, theme);
-        const text = descendantsByLocalName(run, 'txbxContent').map(visibleText).join('\n');
+        const box = readWordTextBox(isWord(source, 'drawing') ? source : drawingElement, theme, child => {
+            const placement = childOoxmlElements(child).find(n => ['anchor', 'inline'].includes(n.name.localName));
+            if (wordPicturePart(placement)) return parseRunImages(child, relationships, context, sourcePartPath)[0];
+        });
+        const text = descendantsByLocalName(source, 'txbxContent').map(visibleText).join('\n');
         const geometry = getOoxmlAttribute(descendantsByLocalName(run, 'prstGeom')[0], undefined, 'prst');
         const shape = descendantsByLocalName(run, 'wsp')[0] ?? descendantsByLocalName(run, 'sp')[0] ?? descendantsByLocalName(run, 'cxnSp')[0];
         const properties = shape && childOoxmlElements(shape, undefined, 'spPr')[0];
@@ -722,6 +821,7 @@ function parseRunImages(run, relationships, context) {
             ...optional('drawingId', drawingId),
             ...visibility,
             drawingKind: box || text ? 'text-box' : 'shape',
+            ...optional('shapeVisibility',!box && !text ? shapeVisibility(properties) : undefined),
             ...(box ? { box, inParagraph: true } : {}),
             placement,
             ...optional('name', name),
@@ -770,8 +870,8 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
     const id = stableWordNodeId('table', persistedTableId
         ?? syntheticWordStructuralId(sourcePartPath, 'table', tableAnchor?.index ?? tableIndex));
     const properties = directWordChild(table, 'tblPr');
-    const reviewMarkers = wordRevisionMarkers(properties);
     const grid = directWordChild(table, 'tblGrid');
+    const reviewMarkers = [...wordRevisionMarkers(properties), ...wordRevisionMarkers(grid)];
     const styleId = wordAttribute(directWordChild(properties, 'tblStyle'), 'val');
     const style = styleId ? context.styles.get(styleId)?.table : undefined;
     const wholeTable = style?.conditions.get('wholeTable');
@@ -779,21 +879,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
     const directTableProperties = parseTableSurface(properties);
     const inheritedTableProperties = { layout: 'autofit', ...resolvedStyle.table };
     const tableSurface = mergeTableSurface(inheritedTableProperties, directTableProperties);
-    // Only descend through SDT content. A nested table owns its own rows.
     const wrappers = new Map();
-    function members(parent, kind, owner = []) {
-        const children = [];
-        for (const node of childOoxmlElements(parent)) {
-            if (isWord(node, kind)) {
-                if (owner.length) wrappers.set(node, owner);
-                children.push(node);
-            } else if (isWord(node, 'sdt')) {
-                const content = directWordChild(node, 'sdtContent');
-                if (content) children.push(...members(content, kind, [...owner, node]));
-            }
-        }
-        return children;
-    }
     const registered = new Map();
     function locate(node, level, scope) {
         const key = level === 'row' ? 'rowId' : 'cellId';
@@ -809,15 +895,21 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
         }
         return scope;
     }
-    const rows = members(table, 'tr');
-    const look = parseTableLook(directWordChild(properties, 'tblLook'));
+    const rows = wordTableMembers(table, 'tr', wrappers);
+    // WPS can retain a style's conditional definitions while removing tblLook.
+    // Keep the base and wholeTable formats, without inventing active regions.
+    const look = tableSurface.look ?? {
+        firstRow: false, lastRow: false, firstColumn: false, lastColumn: false,
+        horizontalBanding: false, verticalBanding: false,
+    };
     const authored = directWordChildren(grid, 'gridCol').map(column => twipPoints(wordAttribute(column, 'w')));
-    const rowGrids = rows.map(row => wordTableRowGrid(row, authored.length || undefined, members(row, 'tc')));
+    const rowGrids = rows.map(row => wordTableRowGrid(row, authored.length || undefined, wordTableMembers(row, 'tc', wrappers)));
     const columnCount = rowGrids.reduce((count, row) => Math.max(count, row.before + row.occupied + row.after), authored.length);
     const columnWidths = Array.from({ length: columnCount }, (_, index) => authored[index] ?? 0);
     return {
         type: 'table',
         id,
+        ...optional('parentContentControlId', location.parentContentControlId),
         ...optional('sourceSpan', tableAnchor?.span),
         ...optional('caption', wordAttribute(directWordChild(properties, 'tblCaption'), 'val')),
         ...optional('description', wordAttribute(directWordChild(properties, 'tblDescription'), 'val')),
@@ -834,19 +926,22 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
             const stableRowIndex = context.rowIndex++;
             const rowAnchor = context.sourceNodes.get(row);
             const rowProperties = directWordChild(row, 'trPr');
-            const reviewMarkers = wordRevisionMarkers(rowProperties);
-            const rowConditions = tableConditionalStyles(resolvedStyle, look, rowIndex, rows.length, undefined, undefined, tableSurface);
+            const exceptions = directWordChild(row, 'tblPrEx');
+            const reviewMarkers = [...wordRevisionMarkers(rowProperties), ...wordRevisionMarkers(exceptions)];
+            const rowExceptionProperties = parseTableSurface(exceptions);
+            const rowLook = rowExceptionProperties.look ?? look;
+            const rowConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, undefined, undefined, tableSurface);
             const rowSurface = rowConditions.reduce((current, condition) => ({ ...current, ...condition.row }), { ...resolvedStyle.row });
             const shape = rowGrids[rowIndex];
             const cells = shape.cells;
             const directRowProperties = parseTableRowSurface(rowProperties);
-            const rowExceptionProperties = parseTableSurface(directWordChild(row, 'tblPrEx'));
             let logicalColumn = shape.before;
             const rowId = stableWordNodeId('row', getOoxmlAttribute(row, OOXML_NAMESPACE.mokrewWordIdentifiers, 'id')
                 ?? syntheticWordStructuralId(sourcePartPath, 'row', rowAnchor?.index ?? stableRowIndex));
             const rowLocation = locate(row, 'row', { ...location, tableId: id, rowId });
             return {
                 id: rowId,
+                ...optional('paraId', getOoxmlAttribute(row, OOXML_NAMESPACE.word2010, 'paraId')),
                 ...optional('parentContentControlId', rowLocation.parentContentControlId),
                 ...optional('sourceSpan', rowAnchor?.span),
                 ...(reviewMarkers.length ? { reviewMarkers } : {}),
@@ -871,7 +966,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
                     const mergeValue = merge
                         ? wordAttribute(merge, 'val') === 'restart' ? 'restart' : 'continue'
                         : undefined;
-                    const cellConditions = tableConditionalStyles(resolvedStyle, look, rowIndex, rows.length, gridColumnIndex, columnCount, tableSurface, colSpan);
+                    const cellConditions = tableConditionalStyles(resolvedStyle, rowLook, rowIndex, rows.length, gridColumnIndex, columnCount, tableSurface, colSpan);
                     const conditionalCell = cellConditions.reduce((current, condition) => mergeTableCellSurface(current, condition.cell), resolvedStyle.cell);
                     const margins = { ...conditionalCell?.margins, ...tableSurface.cellMargins, ...rowExceptionProperties.cellMargins };
                     const styledCell = Object.keys(margins).length ? mergeTableCellSurface(conditionalCell, { margins }) : conditionalCell;
@@ -930,7 +1025,9 @@ function parseWordTablePosition(properties) {
 }
 
 function parseTableSurface(properties) {
-    const alignment = wordAttribute(directWordChild(properties, 'jc'), 'val');
+    const jc = wordAttribute(directWordChild(properties, 'jc'), 'val');
+    const rtl = onOffElement(directWordChild(properties, 'bidiVisual'));
+    const alignment = jc === 'start' ? (rtl ? 'right' : 'left') : jc === 'end' ? (rtl ? 'left' : 'right') : jc;
     const layout = wordAttribute(directWordChild(properties, 'tblLayout'), 'type');
     return {
         ...optional('width', parseTableWidth(directWordChild(properties, 'tblW'))),
@@ -942,6 +1039,7 @@ function parseTableSurface(properties) {
         ...optional('borders', parseTableBorders(directWordChild(properties, 'tblBorders'))),
         ...optional('rowBandSize', bandSize(properties, 'tblStyleRowBandSize')),
         ...optional('columnBandSize', bandSize(properties, 'tblStyleColBandSize')),
+        ...optional('look', parseTableLook(directWordChild(properties, 'tblLook'))),
         ...optional('borderDeclarations', directWordChild(properties, 'tblBorders') && wordInfrastructureAst(directWordChild(properties, 'tblBorders'))),
         ...optional('cellMargins', parseCellMargins(directWordChild(properties, 'tblCellMar'))),
     };
@@ -971,7 +1069,7 @@ function parseTableCellSurface(properties) {
     const verticalAlign = wordAttribute(directWordChild(properties, 'vAlign'), 'val');
     return {
         ...optional('width', parseTableWidth(directWordChild(properties, 'tcW'))),
-        ...(verticalAlign === 'top' || verticalAlign === 'center' || verticalAlign === 'bottom' ? { verticalAlign } : {}),
+        ...(['top', 'center', 'bottom', 'both'].includes(verticalAlign) ? { verticalAlign } : {}),
         ...optional('textDirection', wordAttribute(directWordChild(properties, 'textDirection'), 'val')),
         ...optional('shading', parseShading(directWordChild(properties, 'shd'))),
         ...optional('borders', parseTableBorders(directWordChild(properties, 'tcBorders'))),
@@ -982,20 +1080,25 @@ function parseTableCellSurface(properties) {
 }
 
 function parseTableLook(element) {
-    const value = Number.parseInt(wordAttribute(element, 'val') ?? '0', 16) || 0;
-    const flag = (name, mask, fallback) => {
-        const attribute = wordAttribute(element, name);
-        if (attribute === undefined)
-            return value ? (value & mask) !== 0 : fallback;
-        return !['0', 'false', 'off'].includes(attribute.toLowerCase());
+    if (!element) return undefined;
+    const value = wordHex(wordAttribute(element, 'val'), 2);
+    // Only Transitional admits the legacy short hex mask. 0000 is a valid
+    // mask with neither noHBand nor noVBand set. A named switch wins per bit.
+    const bits = element.name.namespaceUri === OOXML_NAMESPACE.wordprocessingml && value !== undefined
+        ? Number.parseInt(value, 16) : undefined;
+    const flag = (name, mask) => {
+        const attribute = wordBoolean(wordAttribute(element, name), element.name.namespaceUri);
+        return attribute ?? (bits === undefined ? undefined : (bits & mask) !== 0);
     };
+    const firstRow = flag('firstRow', 0x20), lastRow = flag('lastRow', 0x40);
+    const firstColumn = flag('firstColumn', 0x80), lastColumn = flag('lastColumn', 0x100);
+    const noHBand = flag('noHBand', 0x200), noVBand = flag('noVBand', 0x400);
+    if ([firstRow, lastRow, firstColumn, lastColumn, noHBand, noVBand].every(option => option === undefined))
+        return undefined;
     return {
-        firstRow: flag('firstRow', 0x20, true),
-        lastRow: flag('lastRow', 0x40, false),
-        firstColumn: flag('firstColumn', 0x80, false),
-        lastColumn: flag('lastColumn', 0x100, false),
-        horizontalBanding: !flag('noHBand', 0x200, false),
-        verticalBanding: !flag('noVBand', 0x400, true),
+        firstRow: firstRow ?? false, lastRow: lastRow ?? false,
+        firstColumn: firstColumn ?? false, lastColumn: lastColumn ?? false,
+        horizontalBanding: !noHBand, verticalBanding: !noVBand,
     };
 }
 
@@ -1009,10 +1112,12 @@ const regionFlags = ['firstRow', 'lastRow', 'firstColumn', 'lastColumn', 'oddVBa
 
 function tableConditionalRegion(element) {
     if (!element) return undefined;
-    const mask = wordAttribute(element, 'val');
+    const raw = wordAttribute(element, 'val');
+    const mask = element.name.namespaceUri === OOXML_NAMESPACE.wordprocessingml && /^[01]{12}$/u.test(raw ?? '') ? raw : undefined;
     const flags = Object.fromEntries(regionFlags.flatMap((flag, index) => {
-        const value = wordAttribute(element, flag) ?? (/^[01]{12}$/u.test(mask ?? '') ? mask[index] : undefined);
-        return value === undefined ? [] : [[flag, !['0', 'false', 'off'].includes(value.toLowerCase())]];
+        const value = wordBoolean(wordAttribute(element, flag), element.name.namespaceUri) ??
+            (mask === undefined ? undefined : mask[index] === '1');
+        return value === undefined ? [] : [[flag, value]];
     }));
     return { ...optional('mask', mask), flags };
 }

@@ -68,6 +68,9 @@ async function launch(): Promise<void> {
     backgroundColor: '#2f2f2f',
     webPreferences: {
       nodeIntegration: false, contextIsolation: true, sandbox: true,
+      // On macOS a hidden window entering native full screen can surface on a
+      // user Space and race an immediate exit. Keep HTML fullscreen in the renderer.
+      disableHtmlFullscreenWindowResize: headless,
       preload: fileURLToPath(new URL('../assets/desktop-preload.cjs', import.meta.url)),
     },
   });

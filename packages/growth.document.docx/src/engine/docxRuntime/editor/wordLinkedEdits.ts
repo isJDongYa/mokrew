@@ -12,7 +12,7 @@ function linkedDocument(bytes, name) {
   finally { docxStage('external-source-end') }
 }
 
-export function prepareWordLinkedFieldCache(ast, command) {
+export function prepareWordLinkedFieldCache(ast, command, filePath) {
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
   if (!field || field.locked || field.hiddenByParent || ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
     throw new Error('Select an unlocked Word body field with editing permitted');
@@ -21,7 +21,7 @@ export function prepareWordLinkedFieldCache(ast, command) {
   if (!item || item.mode === 'reference' || item.omitPictureCache) throw new Error('This DOCX linked field has no supported cached value');
   const bytes = readWordLinkedSource(item, command.sourceName, command.base64);
   const start = { paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction,
-    stamp:fieldSourceStamp(bytes,command.sourceName) };
+    stamp:fieldSourceStamp(bytes,command.sourceName,command,field.instruction) };
   if (item.mode === 'picture') {
     const image = wordLinkedPicture(bytes);
     if (!image.width || !image.height || image.width > 50_000 || image.height > 50_000) throw new Error('Invalid linked picture dimensions');
@@ -36,6 +36,7 @@ export function prepareWordLinkedFieldCache(ast, command) {
     runs = [{ text: value }];
   } else {
     const source = linkedDocument(bytes, item.name);
+    checkWordReferenceCycle(source, filePath, item.name);
     runs = readWordLinkedRuns(source, item.bookmark, item.mode === 'link');
   }
   if (!runs.length || runs.length > 2000 || runs.reduce((sum, run) => sum + run.text.length, 0) > 200_000
@@ -110,14 +111,20 @@ export function readWordReferencedDocument(ast, command, filePath) {
     checkWordReferenceCycle(source, filePath, ref.name);
     return source;
   }
+  return readWordReferenceTarget(ast, command, filePath).document;
+}
+
+export function readWordReferenceTarget(ast, command, filePath) {
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
   if (!field || field.locked || field.hiddenByParent) throw new Error('Select an available DOCX reference document field');
   const parsed = readWordLinkedField(field.instruction);
   if (!parsed || parsed.mode !== 'reference') throw new Error('Select a DOCX RD field');
   const source = readWordLinkedSource(parsed, command.sourceName, command.base64);
+  const stamp = fieldSourceStamp(source, command.sourceName, command, field.instruction);
   const doc = linkedDocument(source, parsed.name);
   checkWordReferenceCycle(doc, filePath, parsed.name);
-  return doc;
+  return { document: doc, reference: { stamp, paragraphId: field.paragraphId,
+    ordinal: field.ordinal, instruction: field.instruction } };
 }
 
 import { wordContentsLevel } from '../wordContentsGroups.js';

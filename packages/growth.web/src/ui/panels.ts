@@ -21,6 +21,7 @@ export interface Panel {
   update?: () => void;
   preserveDockLayout?: () => (() => void) | undefined;
   preserveCloseSelection?: () => (() => void) | undefined;
+  saveWordTab?: (asCopy: boolean) => void;
   flushEdits?: () => Promise<void>;
   dispose?: () => void;
   refreshFiles?: (paths: Set<string>) => Promise<void>;

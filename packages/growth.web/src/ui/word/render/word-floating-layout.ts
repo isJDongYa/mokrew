@@ -1,7 +1,7 @@
 import { recordWordBreak, recordWordPlacement } from './word-page-metrics.js';
 import { element } from '../../dom.js';
 import { measureWordFloatingTable, paintWordFloatingTable } from './word-floating-table.js';
-import { numeric, object, stringValue } from '../../office-ribbon.js';
+import { numeric, object, records, stringValue } from '../../office-ribbon.js';
 import type { Fields } from '../../office-ribbon.js';
 
 type Point = { x: number; y: number };
@@ -144,7 +144,10 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
           if (x < previous.x + previous.width && x + width > previous.x) obstacles.push([previous.y,previous.y+previous.height]);
         }
         const {y,blocked} = avoidWordOverlap(preferred,height,paper.height,obstacles);
-        const rotation = numeric(item.picture.rotation) * Math.PI / 180;
+        // A native group's transform belongs to the root grpSpPr, not its first child.
+        const transform = item.picture.drawingKind === 'shape-group'
+          ? records(object(item.picture.group).items)[0] : item.picture;
+        const rotation = numeric(transform?.rotation) * Math.PI / 180;
         const outlineSource = object(anchor.polygon).points;
         const outline = (Array.isArray(outlineSource) ? outlineSource.map(object) : []).map(point => {
           const a = width * (numeric(point.x) / 21600 - .5);
@@ -174,6 +177,12 @@ export function paintFloatingWordObjects(pages: readonly WordFloatingPage[], pla
       recordWordPlacement(paper.node,item);
       if (item.blocked || item.y+item.height>paper.height) recordWordBreak(paper.node,
         item.blocked ? 'float-overlap' : 'float-overflow',item.id,0,item.height,paper.height-item.y);
+      // Keep the authored anchor. Report the visible horizontal extent
+      // separately so the caller can resize a figure that crosses a sheet edge.
+      const visibleWidth = Math.min(paper.width, item.x + item.width) - Math.max(0, item.x);
+      if (item.width > visibleWidth + .05) {
+        recordWordBreak(paper.node, 'float-overflow', item.id, 0, item.width, visibleWidth);
+      }
       if (!item.tableOrigin) continue;
       const table = frames.get(item.id)?.frame;
       if (table) paintWordFloatingTable(table, item);

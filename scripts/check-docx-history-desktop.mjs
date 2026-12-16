@@ -9,7 +9,7 @@ const paper = '.document-body .office-page[data-document-page="1"]';
 const paragraph = paper + ' [data-paragraph="word:para:00005802"]';
 const row = '.file-row[aria-label="' + name + '"]';
 const mode = name => 'button.document-mode[aria-label="' + name + '"]';
-const field = paragraph + ' .document-inline-input';
+const field = '.document-body[data-word-paper-editor]';
 const q = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
 
 export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, shot, passed, resize, toggleMax, call, project,
@@ -45,9 +45,18 @@ export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, sho
     const status = await host.runtime.dispatch('document.status', { id });
     assert.deepEqual([status.canUndo, status.canRedo], [canUndo, canRedo]);
   }
-  const currentRange = () => evaluate('(() => {const selected=getSelection();' +
-    'const owner=selected.anchorNode?.parentElement.closest("[data-paragraph]")?.dataset.paragraph;' +
-    'return [owner,selected.anchorOffset,selected.focusOffset,selected.toString()];})()');
+  const currentRange = () => evaluate(`(()=>{
+    const selected=getSelection(), para=${q(paragraph)};
+    const offset=(node,n)=>{
+      if(!para.contains(node))return -1;
+      const r=new Range();
+      r.selectNodeContents(para);
+      r.setEnd(node,n);
+      return r.toString().length;
+    };
+    return [para.dataset.paragraph,offset(selected.anchorNode,selected.anchorOffset),
+      offset(selected.focusNode,selected.focusOffset),selected.toString()];
+  })()`);
 
   await resize(1560,960);
   await until(() => evaluate('Boolean(' + q(row) + ')'), 'the fixture is present in the Word file tree');
@@ -62,26 +71,38 @@ export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, sho
   await until(() => evaluate('Boolean(' + q('.document-ribbon:not([hidden])') + ')'),'keyboard activates the native Word editor');
   const id = await activeDocument();
   await historyAvailability(id, false, false);
-  await tabTo(paragraph);
-  await key('F2');
-  await until(() => isFocused(field),'keyboard enters the selected Word paragraph');
-  for (let index=0;index<'Replace witness paragraph'.length;index++) await key('ArrowLeft');
+  const first=await evaluate(`(()=>{
+    const p=${q(paragraph)};
+    p.scrollIntoView({block:'center'});
+    const walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+    while(walker.nextNode()){
+      if(!walker.currentNode.data.startsWith('Replace'))continue;
+      const r=new Range();
+      r.setStart(walker.currentNode,0);
+      r.setEnd(walker.currentNode,1);
+      const b=r.getBoundingClientRect();
+      return {x:b.left+b.width*.15,y:b.top+b.height*.5};
+    }
+  })()`);
+  for (const type of ['mousePressed','mouseReleased']) await call('Input.dispatchMouseEvent',
+    {type,...first,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+  assert.equal(await isFocused(field),true);
+  assert.deepEqual(await currentRange(),['word:para:00005802',0,0,'']);
   for (let index=0;index<'Replace'.length;index++) await key('ArrowRight',8);
-  assert.deepEqual(await evaluate('['+q(field)+'.selectionStart,'+q(field)+'.selectionEnd]'),[0,'Replace'.length]);
+  assert.deepEqual(await currentRange(),['word:para:00005802',0,'Replace'.length,'Replace']);
 
   const changed='Verified correction';
   await call('Input.insertText',{text:changed});
-  await key('Tab');
   await textIs(changed+' witness paragraph');
   await historyAvailability(id, true, false);
-  await tabTo(paragraph);
+  assert.equal(await isFocused(field),true);
   await key('z',primary);
   await textIs('Replace witness paragraph');
   assert.deepEqual(await currentRange(),['word:para:00005802',0,'Replace'.length,'Replace']);
   await historyAvailability(id, false, true);
   passed('DOCX-E017');
 
-  assert.equal(await isFocused(paragraph),true);
+  assert.equal(await isFocused(field),true);
   await key('z',primary | 8);
   await textIs(changed+' witness paragraph');
   assert.deepEqual(await currentRange(),['word:para:00005802',changed.length,changed.length,'']);
@@ -91,7 +112,9 @@ export async function checkDocxHistory({ reopenSavedOffice, evaluate, until, sho
   await key('s',primary);
   await until(async () => !(await host.runtime.dispatch('document.status',{id})).dirty,'keyboard Save durably commits the native Word edit');
   const archive=unzipSync(readFileSync(join(project,name)));
-  assert.match(Buffer.from(archive['word/document.xml']).toString(),/>Verified correction<[\s\S]*?> witness paragraph</u);
+  const xml=Buffer.from(archive['word/document.xml']).toString();
+  const native=xml.match(/<w:p\b[^>]*>[^]*?<\/w:p>/gu).find(p=>p.includes('w14:paraId="00005802"'));
+  assert.equal([...native.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/gu)].map(m=>m[1]).join(''),changed+' witness paragraph');
   await shot('docx-58-keyboard-history-saved');
 
   await toggleMax(true);

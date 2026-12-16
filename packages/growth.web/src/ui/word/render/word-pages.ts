@@ -4,11 +4,11 @@ import { recordWordBreak, recordWordPageUsage, wordDeviceScale } from './word-pa
 import { paintWordDropCaps } from './word-typography-layout.js';
 import { element } from '../../dom.js';
 import { paintWordPageMargins } from './word-page-margins.js';
-import { fitWordFootnote } from './word-footnotes.js';
+import { fitWordFootnote, measureWordFootnoteStart } from './word-footnotes.js';
 import { planWordParagraphSplit } from './word-paragraph-flow.js';
 import { paintWordParagraphBorders } from './word-paragraph-surface.js';
 import { captureWordTabs, layoutWordTabs, paintWordTabBars, restoreWordTabs } from './word-tabs.js';
-import { measureWordTableContinuation, planWordTableRowSplit, wordTableFragment, wordTableGeometry, wordTableStartHeight } from './word-table-pagination.js';
+import { expandWordTableMerges, measureWordTableContinuation, planWordTableRowSplit, wordTableFragment, wordTableGeometry, wordTableStartHeight } from './word-table-pagination.js';
 import { floatingWordPlacements, paintFloatingWordObjects, sameWordFloatPositions } from './word-floating-layout.js';
 import type { WordFloatingFrame, WordFloatingPlacement } from './word-floating-layout.js';
 import { planWordWrappedParagraph } from './word-wrapped-paragraph.js';
@@ -27,7 +27,7 @@ const points = (value: unknown, fallback: number): number =>
 const pixels = (point: number): number => point * 4 / 3;
 
 type Break = 'page' | 'column';
-type PageChunk = { block: Fields; before?: Break; breakOrdinal?: number; breakParagraph?: string; breakFormat?: boolean };
+type PageChunk = { block: Fields; before?: Break; breakOrdinal?: number; breakParagraph?: string; breakFormat?: boolean; continues?: boolean };
 type Margin = { top: number; right: number; bottom: number; left: number };
 type PageStories = { header?: HTMLElement; footer?: HTMLElement };
 type Paper = { node: HTMLDivElement; section: Fields; margin: Margin; width: number; height: number; used: number;
@@ -57,7 +57,7 @@ export function applyWordContextSpacing(blocks: Fields[], nodes: HTMLElement[], 
   }
 }
 
-function explicitPages(block: Fields): PageChunk[] {
+function explicitPages(block: Fields, documentStart: boolean): PageChunk[] {
   let before: Break | undefined = object(block.paragraphFormat).pageBreakBefore === true ? 'page' : undefined;
   let breakFormat = before === 'page';
   let breakOrdinal: number | undefined;
@@ -72,12 +72,14 @@ function explicitPages(block: Fields): PageChunk[] {
   let chunk: Fields[] = [];
   let offset = 0;
   let chunkOffset = 0;
-  function push(): void {
+  function push(continues: boolean): void {
     // Even a zero-length fragment between two explicit breaks is an editable
-    // position in the same AST paragraph.
+    // position in the same AST paragraph. A stale renderer hint alone must
+    // neither create a fragment nor prevent its normal empty-line placeholder.
+    if (chunk.every(run => run.lastRenderedPageBreak === true)) chunk = [];
     pages.push({ block: { ...block, wordSourceParagraph: block,
       wordSourceOffset: chunkOffset, runs: chunk, text: chunk.map(run => run.text ?? '').join('') },
-      before, breakFormat, breakOrdinal, breakParagraph });
+      before, breakFormat, breakOrdinal, breakParagraph, continues });
     chunk = [];
   }
   for (const run of runs) {
@@ -85,23 +87,30 @@ function explicitPages(block: Fields): PageChunk[] {
     const kind = hard(run);
     if (!kind) chunk.push(run);
     else {
-      push();
+      push(true);
       before = kind;
       chunkOffset = offset;
       breakFormat = false;
       breakOrdinal = typeof run.hardBreakOrdinal === 'number' && !run.revision && !run.field ? run.hardBreakOrdinal : undefined;
     }
   }
-  push();
-  // A break at the start of a paragraph moves that paragraph without duplicating it on the preceding page.
-  if (!pages[0]?.before && !items(pages[0]?.block.runs).length) pages.shift();
+  push(false);
+  // At document start a leading hard page break explicitly creates a first
+  // blank page. Elsewhere move the paragraph without a duplicate empty line.
+  const firstPageBreak = documentStart && pages[1]?.before === 'page';
+  if (!firstPageBreak && !pages[0]?.before && !items(pages[0]?.block.runs).length) pages.shift();
   return pages;
 }
 
 function paperMargin(layout: Fields, settings: Fields, index: number): { margin: Margin; gutterSide: keyof Margin } {
   const margins = object(layout.margins);
   const margin = { top: 0, right: 0, bottom: 0, left: 0 };
-  for (const side of ['top', 'right', 'bottom', 'left'] as const) margin[side] = pixels(Math.max(0, points(margins[side], 36)));
+  for (const side of ['top', 'right', 'bottom', 'left'] as const) {
+    const value=points(margins[side],36);
+    // A signed vertical margin fixes the body edge at the given distance.
+    // Negative values opt out of expansion for a taller header or footer.
+    margin[side]=pixels(side==='top'||side==='bottom' ? Math.abs(value) : Math.max(0,value));
+  }
   const mirrored = settings.mirrorMargins === true && index % 2 === 0;
   if (mirrored) [margin.left, margin.right] = [margin.right, margin.left];
   const gutterSide = settings.gutterAtTop === true && !settings.mirrorMargins ? 'top'
@@ -116,10 +125,24 @@ function columnsFor(layout: Fields, width: number) {
   const count = Math.max(1, Math.min(45, Math.floor(points(properties.count, 1))));
   const equalGap = Math.max(0, pixels(points(properties.spacing, 36)));
   const equalWidth = Math.max(1, (width - equalGap * (count - 1)) / count);
-  return Array.from({ length: count }, (_, index) => ({
+  const columns = Array.from({ length: count }, (_, index) => ({
     width: Math.max(1, points(authored[index]?.width, equalWidth * 3 / 4) * 4 / 3),
     gap: index === count - 1 ? 0 : Math.max(0, points(authored[index]?.spacing, equalGap * 3 / 4) * 4 / 3),
   }));
+  // A narrower paper or a larger margin can leave fixed-width columns outside
+  // the text area. Fit them for this layout pass without rewriting their sizes.
+  const content = columns.reduce((sum, column) => sum + column.width, 0);
+  const gaps = columns.reduce((sum, column) => sum + column.gap, 0);
+  if (content + gaps > width + .001) {
+    const available = Math.max(1, width);
+    const gapScale = gaps > available - count ? available / (content + gaps) : 1;
+    const scale = (available - gaps * gapScale) / content;
+    for (const column of columns) {
+      column.width *= scale;
+      column.gap *= gapScale;
+    }
+  }
+  return columns;
 }
 
 // A vertical section consumes the column's width as paragraphs are added.
@@ -210,7 +233,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
   reflow?:{cache:WordReflowCache;view:Fields}): HTMLElement[] {
   let active:WordReflowPass|undefined;
   const layout = (floating:readonly WordFloatingPlacement[],labels:ReadonlyMap<string,string>) => {
-    active=reflow && !floating.length && document.fonts.status==='loaded'
+    active=reflow && document.fonts.status==='loaded'
       ? startWordReflow(reflow.cache,word,{...reflow.view,noteLabels:[...labels],folded:hiddenBlocks && [...hiddenBlocks]}) : undefined;
     return layoutWordPages(word,viewport,render,editStories,floating,watermark,labels,hiddenBlocks,active);
   };
@@ -244,7 +267,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
     paintFloatingWordObjects(papers, placements, frames);
   }
   paintWordPageMargins(word, papers, viewport, borderImage);
-  if (active && papers.length && !frames.size) papers[0]!.node.dataset.wordReflow=active.finish();
+  if (active && papers.length) papers[0]!.node.dataset.wordReflow=active.finish();
   else if (reflow) reflow.cache.last=undefined;
   return papers.map(paper => paper.node);
 }
@@ -361,6 +384,10 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       node.style.minBlockSize = paperHeight + 'px';
       if (typeof word.pageBackground === 'string' && /^[0-9A-F]{6}$/iu.test(word.pageBackground)) {
         node.style.backgroundColor = '#' + word.pageBackground;
+        const gradient=object(word.pageBackgroundGradient);
+        if(typeof gradient.endColor==='string' && /^[0-9A-F]{6}$/iu.test(gradient.endColor)){
+          node.style.backgroundImage='linear-gradient('+(180-Number(gradient.angle))+'deg,#'+word.pageBackground+',#'+gradient.endColor+')';
+        }
       }
       const { margin, gutterSide } = paperMargin(layout, settings, pages.length + 1);
       node.dataset.gutterSide = gutterSide;
@@ -459,8 +486,11 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       .filter((block, index) => block.inParagraph !== true && !hiddenBlocks?.has(firstBlock + index))
       .flatMap(block => block.type === 'alt-chunk' && items(block.blocks).length
         ? items(block.blocks).map(child => ({ ...child, wordAltChunkPath: block.partPath })) : [block])
-      .flatMap(explicitPages).map(item => {
+      .flatMap((block,index) => explicitPages(block, sectionIndex === 0 && index === 0)).map(item => {
         const node = render({ ...item.block, wordPageLayout: layout });
+        // Publish a bounded AST span, including [n,n) for an editable blank.
+        // Otherwise the previous page also exposes all text after the break.
+        if (item.continues) node.dataset.wordContinues = '';
         if (item.before) {
           node.dataset.wordHardBreakBefore = item.before;
           if (item.breakParagraph && (item.breakFormat || item.breakOrdinal !== undefined)) {
@@ -486,7 +516,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     probeBody.append(...flow.map(({ node }) => node));
     probe.append(probeBody);
     viewport.append(probe);
-    const notes = new Map<string, { node: HTMLElement; height: number }>();
+    const notes = new Map<string, { node: HTMLElement; height: number; start?: number }>();
     for (const marker of probe.querySelectorAll<HTMLAnchorElement>('a[data-word-note-ref]')) labelReference(marker, section);
     const noteProbe = element('div', 'word-notes');
     noteProbe.style.inlineSize = paperWidth - sample.margin.left - sample.margin.right + 'px';
@@ -519,7 +549,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     // A measurement key includes the authored run/row content and all
     // computed block attributes. Notes, drop caps and live media are measured
     // in context. Distinct column widths never share an observation.
-    const pass=vertical || initials.size || floating.length ? undefined : reflow;
+    // Width-specific measurements precede wrapping and can be reused even
+    // when an anchor moves. Placement decisions depend on current obstacles.
+    const pass=vertical || initials.size ? undefined : reflow;
     const sources = pass && flow.map(({block,node,before})=>
       node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin],[data-word-scale]') ? undefined
         : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent]));
@@ -612,9 +644,21 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     }
     function noteSpace(keys: readonly string[], anchorHeight: number): number {
       if (!keys.length) return 0;
-      const separator = page.separator ? 0 : separators[0]!.height;
-      const total = keys.reduce((height, key) => height + notes.get(key)!.height, separator);
-      return total <= capacity - anchorHeight ? total : Math.min(total, separator + 27);
+      let reserved = page.separator ? 0 : separators[0]!.height;
+      for (const key of keys) {
+        const note = notes.get(key)!;
+        if (reserved + note.height > capacity - anchorHeight) {
+          // An oversized note can continue, but its first line still belongs
+          // on the reference page, even when the authored line height is large.
+          if (note.start === undefined) {
+            try { note.start = measureWordFootnoteStart(note.node, measureNote) }
+            finally { probe.remove() }
+          }
+          return reserved + note.start;
+        }
+        reserved += note.height;
+      }
+      return reserved;
     }
     function addNotes(keys: readonly string[]): void {
       for (const key of keys) {
@@ -669,7 +713,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       }
     }
     function checkpoint(key:string,source:unknown,isRow:boolean) {
-      if (!pass || remainingNotes.length || !source) return;
+      if (!pass || floating.length || remainingNotes.length || !source) return;
       const input=JSON.stringify([pages.length,column,offset,used,tallest,capacity,trailingMargin,
         page.first,page.reserved,page.margin,Boolean(shared && page===preceding),
         page.notes.map(n=>n.id),[...assignedFootnotes],source]);
@@ -822,7 +866,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           trailingMargin=old.trailing;
         } else {
           const first = pages.length;
-          if (!independent && remeasured.has(index)) pass?.replan(first);
+          if (floating.length || !independent && remeasured.has(index)) pass?.replan(first);
           placeParagraph(index,block,node);
           if (remeasured.has(index) && pages.length !== first) pass?.replan(pages.length);
           complete();
@@ -858,7 +902,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       }
       const rows = [...node.rows];
       const firstDataRow = rows.findIndex(row => !row.hasAttribute('data-word-repeat-header'));
-      const repeat = firstDataRow < 0 ? rows.length : firstDataRow;
+      // An all-header table has no body to repeat over. If the headers
+      // themselves exceed a full sheet, paginate the authored rows once.
+      const repeat = firstDataRow < 0 ? (measurement.height > capacity + offset ? 0 : rows.length) : firstDataRow;
       trailingMargin = 0;
       let table: HTMLTableElement | undefined;
       function openTable(repeatHeader: boolean): HTMLTableElement {
@@ -877,9 +923,10 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       }
       const headerHeight = () => measure(index).rows.slice(0, repeat).reduce((sum, height) => sum + height, 0);
       const rowSources=pass && items(block.rows);
-      const canRestoreRows=pass && rowSources?.length===rows.length &&
+      const canRestoreRows=pass && !floating.length && rowSources?.length===rows.length &&
         !node.querySelector('[data-word-note-ref],[data-word-floating-origin]');
-      for (let rowIndex = 0; rowIndex < rows.length;) {
+      const expanded = new Set<HTMLTableRowElement>();
+      rowGroups: for (let rowIndex = 0; rowIndex < rows.length;) {
         let end = rowIndex === 0 ? Math.min(rows.length, repeat + 1) : rowIndex + 1;
         // A single merged cell must stay with the continuation rows that belong to it.
         for (let row = rowIndex; row < end; row++) for (const cell of rows[row]!.cells) {
@@ -887,12 +934,13 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         }
         const last = rows[end - 1]!;
         const individual = end - 1 >= repeat && (end === rowIndex + 1 || rowIndex === 0 && end === repeat + 1)
-          && rows.slice(rowIndex, end).every(row => [...row.cells].every(cell => cell.rowSpan === 1));
+          && rows.slice(rowIndex, end).every((row, i) => [...row.cells].every(cell =>
+            cell.rowSpan === 1 || rowIndex + i + cell.rowSpan <= repeat));
         // A row group is indivisible across vertical merges. A resumed
         // fragment has no checkpoint until its last continuation has landed.
         // Re-measure edited tables first, including auto-fit widths. If one
         // width changes, all affected group plans become invalid.
-        const old=canRestoreRows && checkpoint('r/'+index+'/'+rowIndex,[
+        const old=canRestoreRows && !expanded.has(last) && checkpoint('r/'+index+'/'+rowIndex,[
           Boolean(table),repeat,end,rowSources!.slice(rowIndex,end),
           [...measurements.values()].map(rows=>{
             const m=rows[index]!;
@@ -919,15 +967,26 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           const headerPrefix = individual && !continued && rowIndex === 0 ? headerHeight() : 0;
           const geometry = measure(index).tableGeometry!;
           let total = measure(index).rows.slice(rowIndex, end).reduce((sum, height) => sum + height, 0);
-          if (continued) {
+          if (continued || expanded.has(last)) {
+            // Native rowspan distributed its height over several tracks. Use
+            // the actual content and the width of the destination column now.
             viewport.append(probe);
-            try { total = measureWordTableContinuation(node, last, geometry, probeBody) } finally { probe.remove() }
+            try {
+              total = measureWordTableContinuation(node, last, geometry, probeBody)
+                + (continued ? 0 : headerPrefix);
+            } finally { probe.remove() }
           }
           const keys = footnotes(group);
           const fits = (bodyHeight: number, notesHeight: number) =>
             page.reserved + notesHeight + Math.max(tallest, used + repeated + bodyHeight) <= capacity + .05;
           const canAdvance = used > 0 || offset > 0 || page.reserved > 0;
           const mustBreak = !fits(total, noteSpace(keys, total));
+          if (mustBreak && !canAdvance && !individual && end > repeat &&
+              expandWordTableMerges(group, rowIndex === 0 ? repeat : 0)) {
+            for (const row of group) expanded.add(row);
+            decision('merge-split', group[0]!, total + repeated);
+            continue rowGroups;
+          }
           if (mustBreak && individual && (last.dataset.wordCanSplit !== 'false' || !canAdvance)) {
             function fitPart(notesHeight: number) {
               viewport.append(probe);

@@ -8,7 +8,8 @@ import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
 import { officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
-import { wordTableRowGrid } from '../../wordTableGrid.js';
+import { collectWordTableRemoval, insertWordTableMember } from './wordDocumentEditor.part07.js';
+import { wordTableMembers, wordTableRowGrid } from '../../wordTableGrid.js';
 import { changeWordRowGap } from './wordDocumentEditor.part07.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
@@ -22,7 +23,7 @@ import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension,
 import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension, escapeXml } from './wordDocumentEditor.part09.js';
 
 import { wordMeasure } from '../../parser/wordSchemaValues.js';
-import { wordTableSide, wordTableWidthLexical } from './wordTableValues.js';
+import { wordCellDirection, wordTableSide, wordTableWidthLexical } from './wordTableValues.js';
 
 function importWordMathAstNode(context, node, budget, depth) {
     budget.nodes += 1;
@@ -104,6 +105,19 @@ function validatedWordHyperlink(value) {
         }
         return href;
     }
+    // A relative external file relationship is serialized without reading the
+    // file or navigating to it. Absolute paths and URL schemes stay separate.
+    if (/^\.\.?\//u.test(href)) {
+        const suffix = href.replace(/^(?:\.\.\/)+|^\.\//u, '');
+        for (const component of suffix.split('/')) {
+            let decoded;
+            try { decoded = decodeURIComponent(component); } catch { throw new TypeError('Invalid DOCX file link encoding'); }
+            if (!decoded || decoded === '.' || decoded === '..' || /[\\/:?#\x00-\x1f\x7f]/u.test(component)
+                || /[\\/:\x00-\x1f\x7f]/u.test(decoded))
+                throw new TypeError('Invalid DOCX relative file link');
+        }
+        return href;
+    }
     let url;
     try {
         url = new URL(href);
@@ -168,6 +182,8 @@ function createRun(context, edit) {
             wordAttribute(context, 'ascii', font),
             wordAttribute(context, 'hAnsi', font),
             wordAttribute(context, 'eastAsia', font),
+            ...(symbol ? [wordAttribute(context,'cs',font)] : []),
+            ...(symbol?.codePoint > 0xffff ? [wordAttribute(context,'hint','default')] : []),
         ]));
     }
     if (edit.fontSize !== undefined) {
@@ -273,11 +289,21 @@ function createRun(context, edit) {
             wordAttribute(context, 'leader', edit.positionalTab.leader),
         ]));
     }
+    // w:sym/@w:char is a two-byte hex number. A supplementary symbol
+    // stays Unicode text for every reader. Scope the optional identity to
+    // that text node so conversions and deletions remove it automatically.
     else if (symbol) {
-        run.children.push(wordElement(context, 'sym', [
-            wordAttribute(context, 'font', symbol.fontFamily),
-            wordAttribute(context, 'char', symbol.hex),
-        ]));
+        if (symbol.codePoint <= 0xffff) {
+            run.children.push(wordElement(context, 'sym', [
+                wordAttribute(context, 'font', symbol.fontFamily),
+                wordAttribute(context, 'char', symbol.hex),
+            ]));
+        } else {
+            const text = wordElement(context, 't', [], [{ kind: 'text', value: edit.text }]);
+            ensureIgnorableNamespace(text, 'eink', OOXML_NAMESPACE.mokrewWordIdentifiers);
+            setOoxmlAttribute(text, ooxmlName('eink','symbol',OOXML_NAMESPACE.mokrewWordIdentifiers), symbol.hex);
+            run.children.push(text);
+        }
     }
     else if (edit.break) {
         const wordBreak = edit.break;
@@ -292,11 +318,13 @@ function createRun(context, edit) {
         }
     }
     else {
-        for (const segment of edit.text.split(/([\t\n])/u)) {
+        for (const segment of edit.text.split(/([\t\n\u00ad\u2011])/u)) {
             if (segment === '\t')
                 run.children.push(wordElement(context, 'tab'));
             else if (segment === '\n')
                 run.children.push(wordElement(context, 'br'));
+            else if (segment === '\u00ad' || segment === '\u2011')
+                run.children.push(wordElement(context, segment === '\u00ad' ? 'softHyphen' : 'noBreakHyphen'));
             else if (segment) {
                 run.children.push(wordElement(context, 't', [attribute(ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), 'preserve')], [{ kind: 'text', value: segment }]));
             }
@@ -460,6 +488,16 @@ function createTable(context, rows, columns, firstParagraphId, {tableSizing, col
         layout: fixed ? 'fixed' : 'autofit',
         width: fixed ? {type:'points',value:gridWidth*columns/20} : window ? {type:'percent',value:100} : {type:'auto'},
     });
+    // Set new-table options here, never while reading an existing table.
+    // Strict supports only the six named flags.
+    const look = [
+        wordAttribute(context, 'firstRow', '1'), wordAttribute(context, 'lastRow', '0'),
+        wordAttribute(context, 'firstColumn', '1'), wordAttribute(context, 'lastColumn', '0'),
+        wordAttribute(context, 'noHBand', '0'), wordAttribute(context, 'noVBand', '1'),
+    ];
+    if (context.wordNamespace === OOXML_NAMESPACE.wordprocessingml)
+        look.push(wordAttribute(context, 'val', '04A0'));
+    insertWordPropertyChild(context, properties, wordElement(context, 'tblLook', look));
     table.children.push(properties);
     const grid = wordElement(context, 'tblGrid');
     for (let column = 0; column < columns; column += 1)
@@ -483,22 +521,17 @@ function setWordTableProperties(context, table, edit, trackChanges, metadata) {
     patchTrackedWordProperties(context, table, 'tblPr', 'tblPrChange', 0, trackChanges, metadata, 'table format', (properties) => patchWordTableProperties(context, properties, edit));
 }
 
-function setWordTableRowProperties(context, table, rowIndex, edit, trackChanges, metadata) {
-    const rows = childOoxmlElements(table).filter((element) => isWord(element, 'tr'));
-    const index = validatedStructureIndex(rowIndex, rows.length, false, 'rowIndex');
-    patchTrackedWordProperties(context, rows[index], 'trPr', 'trPrChange', 0, trackChanges, metadata, 'row format', (properties) => patchWordTableRowProperties(context, properties, edit));
+function setWordTableRowProperties(context, table, rowOrIndex, edit, trackChanges, metadata) {
+    let row = rowOrIndex;
+    if (typeof rowOrIndex === 'number') {
+        const rows = tableRows(table);
+        row = rows[validatedStructureIndex(rowOrIndex, rows.length, false, 'rowIndex')];
+    }
+    patchTrackedWordProperties(context, row, 'trPr', 'trPrChange', 0, trackChanges, metadata, 'row format', (properties) => patchWordTableRowProperties(context, properties, edit));
 }
 
-function setWordTableCellProperties(context, table, rowIndex, columnIndex, edit, trackChanges, metadata) {
-    const rows = childOoxmlElements(table).filter((element) => isWord(element, 'tr'));
-    const row = rows[validatedStructureIndex(rowIndex, rows.length, false, 'rowIndex')];
-    const grid = ensureWordTableGrid(context, table);
-    const columnCount = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol')).length;
-    const logicalColumn = validatedStructureIndex(columnIndex, columnCount, false, 'columnIndex');
-    const target = tableCellAtGridColumn(row, logicalColumn);
-    if (!target)
-        throw new Error(`DOCX table cell was not found at column ${logicalColumn}`);
-    patchTrackedWordProperties(context, target.cell, 'tcPr', 'tcPrChange', 0, trackChanges, metadata, 'cell format', (properties) => patchWordTableCellProperties(context, properties, edit));
+function setWordTableCellProperties(context, cell, edit, trackChanges, metadata) {
+    patchTrackedWordProperties(context, cell, 'tcPr', 'tcPrChange', 0, trackChanges, metadata, 'cell format', (properties) => patchWordTableCellProperties(context, properties, edit));
 }
 
 function patchTrackedWordProperties(context, owner, propertiesName, revisionName, propertiesIndex, trackChanges, metadata, description, patch) {
@@ -524,12 +557,37 @@ function patchTrackedWordProperties(context, owner, propertiesName, revisionName
     ], [snapshot]));
 }
 
+function patchWordTableLook(context, properties, look) {
+    if (look === undefined) return;
+    // A full six-flag snapshot prevents masked transitional bits from
+    // re-enabling a checkbox when the file is opened in another editor.
+    const keys = ['firstRow','lastRow','firstColumn','lastColumn','horizontalBanding','verticalBanding'];
+    if (!look || Object.keys(look).length !== 6 || !keys.every(k => typeof look[k] === 'boolean'))
+        throw new TypeError('Specify all six DOCX table style flags');
+    const present = directWordChild(properties,'tblLook');
+    const node = present ?? wordElement(context,'tblLook');
+    const flags = keys.map((k,index) => index < 4 ? look[k] : !look[k]);
+    const names = [...keys.slice(0,4),'noHBand','noVBand'];
+    names.forEach((k,index) => setOoxmlAttribute(node,wordName(context,k), flags[index] ? '1' : '0'));
+    if (context.wordNamespace === OOXML_NAMESPACE.wordprocessingml) {
+        const mask = flags.reduce((n,on,index) => on ? n | (32 << index) : n,0);
+        setOoxmlAttribute(node,wordName(context,'val'),mask.toString(16).toUpperCase().padStart(4,'0'));
+    }
+    if (!present) insertWordPropertyChild(context,properties,node);
+}
+
 function patchWordTableProperties(context, properties, edit) {
+    patchWordTableLook(context,properties,edit.look);
     patchWordPropertyValue(context, properties, 'tblStyle', edit.styleId, 'val');
     patchWordPropertyValue(context, properties, 'tblCaption', edit.caption, 'val');
     patchWordPropertyValue(context, properties, 'tblDescription', edit.description, 'val');
     patchWordTableWidth(context, properties, 'tblW', edit.width);
-    patchWordPropertyValue(context, properties, 'jc', edit.alignment, 'val');
+    const bidi = directWordChild(properties, 'bidiVisual');
+    const rtl = bidi && !['0','false','off'].includes(getOoxmlAttribute(bidi, context.wordNamespace, 'val'));
+    const logicalSide = rtl && context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
+        ? edit.alignment === 'left' ? 'right' : edit.alignment === 'right' ? 'left' : edit.alignment
+        : edit.alignment;
+    patchWordPropertyValue(context, properties, 'jc', wordTableSide(context.wordNamespace, logicalSide), 'val');
     patchWordPropertyValue(context, properties, 'tblLayout', edit.layout, 'type');
     patchWordPointMeasure(context, properties, 'tblInd', edit.indent);
     patchWordPointMeasure(context, properties, 'tblCellSpacing', edit.cellSpacing);
@@ -572,7 +630,7 @@ function patchWordTableCellProperties(context, properties, edit) {
     if (edit.textDirection !== undefined && edit.textDirection !== null) {
         validateWordTableTextDirection(edit.textDirection);
     }
-    patchWordPropertyValue(context, properties, 'textDirection', edit.textDirection, 'val');
+    patchWordPropertyValue(context, properties, 'textDirection', wordCellDirection(context.wordNamespace, edit.textDirection), 'val');
     patchWordShading(context, properties, edit.shading);
     patchWordBorders(context, properties, 'tcBorders', edit.borders);
     patchWordCellMargins(context, properties, edit.margins);
@@ -684,6 +742,13 @@ function patchWordShading(context, properties, shading) {
             throw new TypeError('Invalid DOCX shading theme color');
         }
         target.attributes.push(wordAttribute(context, 'themeFill', shading.themeFill));
+        for(const key of ['themeFillTint','themeFillShade']) {
+            const value=shading[key];
+            if(value===undefined)continue;
+            if(typeof value!=='string'||!/^[a-f\d]{2}$/iu.test(value))
+                throw new TypeError('Invalid DOCX shading brightness');
+            target.attributes.push(wordAttribute(context,key,value.toUpperCase()));
+        }
     }
     if (!existing)
         insertWordPropertyChild(context, properties, target);
@@ -825,6 +890,7 @@ function insertWordPropertyChild(context, properties, child) {
             'textDirection', 'tcFitText', 'vAlign', 'hideMark', 'headers', 'cellIns', 'cellDel', 'cellMerge',
             'tcPrChange',
         ],
+        tcBorders: ['top', 'start', 'left', 'bottom', 'end', 'right', 'insideH', 'insideV', 'tl2br', 'tr2bl'],
         sectPr: [
             'headerReference', 'footerReference', 'footnotePr', 'endnotePr', 'type', 'pgSz', 'pgMar',
             'paperSrc', 'pgBorders', 'lnNumType', 'pgNumType', 'cols', 'formProt', 'vAlign', 'noEndnote',
@@ -851,12 +917,15 @@ function inheritTableCellAppearance(context, target, source) {
     const properties = ensureWordChild(context, target, 'tcPr', 0);
     for (const key of ['tcBorders', 'shd', 'noWrap', 'tcMar', 'textDirection', 'tcFitText', 'vAlign', 'hideMark']) {
         const property = directWordChild(base, key);
-        if (property) insertWordPropertyChild(context, properties, cloneOoxmlNode(property));
+        if (property) {
+            removeDirectWordChild(properties, key);
+            insertWordPropertyChild(context, properties, cloneOoxmlNode(property));
+        }
     }
 }
 
 function insertWordTableRow(context, table, rowIndex, referenceIndex) {
-    const rows = childOoxmlElements(table).filter((element) => isWord(element, 'tr'));
+    const rows = tableRows(table);
     const index = validatedStructureIndex(rowIndex, rows.length, true, 'rowIndex');
     const grid = ensureWordTableGrid(context, table);
     const widths = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'))
@@ -896,12 +965,7 @@ function insertWordTableRow(context, table, rowIndex, referenceIndex) {
     const row = wordElement(context, 'tr', [], added);
     assignNewStructuralIdentity(row);
     docxStage('object-allocated','row');
-    const insertionPoint = index < rows.length
-        ? table.children.indexOf(rows[index])
-        : rows.length > 0
-            ? table.children.indexOf(rows.at(-1)) + 1
-            : table.children.length;
-    table.children.splice(insertionPoint, 0, row);
+    insertWordTableMember(table, rows, index, row);
     return row;
 }
 
@@ -914,26 +978,74 @@ function assignNewStructuralIdentity(element) {
 }
 
 function deleteWordTableRow(context, table, rowIndex) {
-    const rows = childOoxmlElements(table).filter((element) => isWord(element, 'tr'));
+    const controls = new Map();
+    const rows = wordTableMembers(table, 'tr', controls);
+    // Only cells receiving the old master or losing a merge flag are written.
+    // An unrelated control in either neighbouring row remains untouched.
+    const checked = new Set();
+    const checkNeighbour = (row, cell) => {
+        if (!context.partChanges) return;
+        if (!checked.has(row)) {
+            for (const owner of controls.get(row) ?? []) assertWordContentControlEditable(owner);
+            wordTableMembers(row, 'tc', controls);
+            checked.add(row);
+        }
+        for (const owner of controls.get(cell) ?? []) assertWordContentControlEditable(owner);
+    };
     if (rows.length <= 1)
         throw new Error('A DOCX table must retain at least one row');
     const index = validatedStructureIndex(rowIndex, rows.length, false, 'rowIndex');
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter(element => isWord(element, 'gridCol')).length;
-    for (let column = 0; column < columns;) {
-        const current = tableCellAtGridColumn(rows[index], column, columns);
-        if (current && tableCellVerticalMerge(current.cell) === 'restart') {
-            const next = tableCellAtGridColumn(rows[index + 1], column, columns);
-            if (next?.start === current.start && next.end === current.end && tableCellVerticalMerge(next.cell) === 'continue') {
-                setTableCellVerticalMerge(context, next.cell, 'restart');
-                const properties = directWordChild(next.cell, 'tcPr');
-                next.cell.children.splice(next.cell.children.indexOf(properties) + 1, 0,
-                    ...current.cell.children.filter(node => node.kind !== 'element' || !isWord(node, 'tcPr')));
+    const transferred = new Set();
+    const shape = wordTableRowGrid(rows[index], columns);
+    let column = shape.before;
+    for (const cell of shape.cells) {
+        const start = column;
+        column += tableCellGridSpan(cell);
+        const merge = tableCellVerticalMerge(cell);
+        if (merge === 'none') continue;
+        const matching = (offset, state) => {
+            const other = tableCellAtGridColumn(rows[index + offset], start, columns);
+            return other?.start === start && other.end + 1 === column && tableCellVerticalMerge(other.cell) === state
+                ? other.cell : undefined;
+        };
+        const next = matching(1, 'continue');
+        if (merge === 'restart' && next) {
+            checkNeighbour(rows[index + 1], next);
+            const properties = directWordChild(next, 'tcPr');
+            const bottom = directWordChild(directWordChild(properties, 'tcBorders') ?? properties, 'bottom');
+            inheritTableCellAppearance(context, next, cell);
+            const borders = directWordChild(properties, 'tcBorders');
+            if (bottom && borders && bottom !== directWordChild(borders, 'bottom')) {
+                removeDirectWordChild(borders, 'bottom');
+                insertWordPropertyChild(context, borders, cloneOoxmlNode(bottom));
+            }
+            setTableCellVerticalMerge(context, next, matching(2, 'continue') ? 'restart' : undefined);
+            // A continuation has to contain a paragraph, even when it has no
+            // content. Do not turn that placeholder into a visible blank line
+            // when promoting it. Preserve formatted runs and any other markup.
+            const tail = next.children.filter(node => node !== properties);
+            const blank = tail.length === 1 && tail[0].kind === 'element' && isWord(tail[0], 'p') ? tail[0] : undefined;
+            if (blank && blank.attributes.every(({ name }) => name.namespaceUri === OOXML_NAMESPACE.word2010 && name.localName === 'paraId')
+                && blank.children.length <= 1 && blank.children.every(run => run.kind === 'element' && isWord(run, 'r')
+                    && !run.attributes.length && !run.children.length)
+                && childOoxmlElements(cell).some(node => isWord(node, 'p'))) {
+                next.children.splice(next.children.indexOf(blank), 1);
+            }
+            next.children.splice(next.children.indexOf(properties) + 1, 0,
+                ...cell.children.filter(node => node.kind !== 'element' || !isWord(node, 'tcPr')));
+            transferred.add(cell);
+        } else if (merge === 'continue' && !next) {
+            const previous = matching(-1, 'restart');
+            if (previous) {
+                checkNeighbour(rows[index - 1], previous);
+                setTableCellVerticalMerge(context, previous, undefined);
             }
         }
-        column = current ? current.end + 1 : column + 1;
     }
-    table.children.splice(table.children.indexOf(rows[index]), 1);
+    collectWordTableRemoval(context, rows[index], transferred);
+    removeNode(table, rows[index]);
 }
 
 function insertWordTableColumn(context, table, columnIndex, referenceIndex) {
@@ -949,7 +1061,7 @@ function insertWordTableColumn(context, table, columnIndex, referenceIndex) {
         : grid.children.length;
     grid.children.splice(gridInsertion, 0, wordElement(context, 'gridCol', [wordAttribute(context, 'w', width)]));
     const insertedCells = [];
-    for (const row of childOoxmlElements(table).filter((element) => isWord(element, 'tr'))) {
+    for (const row of tableRows(table)) {
         const source = referenceIndex === undefined ? undefined : tableCellAtGridColumn(row, referenceIndex, columns.length);
         const cell = insertWordTableCellAtGridColumn(context, row, index, width, columns.length);
         if (cell) {
@@ -969,7 +1081,7 @@ function deleteWordTableColumn(context, table, columnIndex) {
     const index = validatedStructureIndex(columnIndex, columns.length, false, 'columnIndex');
     const width = getOoxmlAttribute(columns[index], context.wordNamespace, 'w') ?? '2400';
     grid.children.splice(grid.children.indexOf(columns[index]), 1);
-    for (const row of childOoxmlElements(table).filter((element) => isWord(element, 'tr'))) {
+    for (const row of tableRows(table)) {
         deleteWordTableCellAtGridColumn(context, row, index, width, columns.length);
     }
     offsetWordTableWidth(context, table, -Number(width));
@@ -1029,8 +1141,9 @@ function markWordTableColumnDeletion(context, table, columnIndex, metadata) {
         throw new Error('A DOCX table must retain at least one column');
     validatedStructureIndex(columnIndex, columns.length, false, 'columnIndex');
     const cells = tableRows(table).map((row) => {
-        let cursor = 0;
-        for (const cell of childOoxmlElements(row).filter((element) => isWord(element, 'tc'))) {
+        const shape = wordTableRowGrid(row, columns.length);
+        let cursor = shape.before;
+        for (const cell of shape.cells) {
             const span = tableCellGridSpan(cell);
             if (cursor === columnIndex && span === 1)
                 return cell;
@@ -1044,8 +1157,40 @@ function markWordTableColumnDeletion(context, table, columnIndex, metadata) {
     markWordTableCellRevision(context, cells, 'cellDel', metadata);
 }
 
+// Keep the authored outer edges (including nil, theme colour and Strict
+// start/end spelling). Interior seams inherit the table's inside borders.
+function tableCellEdge(cell, side) {
+    const properties = cell && directWordChild(cell, 'tcPr');
+    const borders = properties && directWordChild(properties, 'tcBorders');
+    if (!borders) return;
+    const alias = side === 'left' ? 'start' : side === 'right' ? 'end' : side;
+    return directWordChild(borders, side) ?? directWordChild(borders, alias);
+}
+
+function replaceTableCellEdge(context, cell, side, value) {
+    const existing = tableCellEdge(cell, side);
+    if (existing === value) return;
+    const properties = ensureWordChild(context, cell, 'tcPr', 0);
+    let borders = directWordChild(properties, 'tcBorders');
+    if (!borders) {
+        borders = wordElement(context, 'tcBorders');
+        insertWordPropertyChild(context, properties, borders);
+    }
+    removeDirectWordChild(borders, side);
+    if (side === 'left' || side === 'right') removeDirectWordChild(borders, side === 'left' ? 'start' : 'end');
+    if (value) insertWordPropertyChild(context, borders, cloneOoxmlNode(value));
+    if (!childOoxmlElements(borders).length) removeDirectWordChild(properties, 'tcBorders');
+}
+
+function distributeCellEdges(context, cells) {
+    for (const [i, cell] of cells.entries()) {
+        if (i > 0) replaceTableCellEdge(context, cell, 'left');
+        if (i < cells.length - 1) replaceTableCellEdge(context, cell, 'right');
+    }
+}
+
 function mergeWordTableCells(context, table, startRowIndex, endRowIndex, startColumnIndex, endColumnIndex) {
-    const rows = childOoxmlElements(table).filter((element) => isWord(element, 'tr'));
+    const rows = tableRows(table);
     const firstRow = validatedStructureIndex(startRowIndex, rows.length, false, 'startRowIndex');
     const lastRow = validatedStructureIndex(endRowIndex, rows.length, false, 'endRowIndex');
     const grid = ensureWordTableGrid(context, table);
@@ -1063,7 +1208,7 @@ function mergeWordTableCells(context, table, startRowIndex, endRowIndex, startCo
         throw new Error('Expand the selection to include the entire vertically merged DOCX cell');
     }
     const next = rows[lastRow + 1];
-    if (next && childOoxmlElements(next).some(cell => isWord(cell, 'tc') && tableCellVerticalMerge(cell) === 'continue')) {
+    if (next && wordTableRowGrid(next, columnCount).cells.some(cell => tableCellVerticalMerge(cell) === 'continue')) {
         for (let column = firstColumn; column <= lastColumn; column += 1) {
             const previousCell = tableCellAtGridColumn(rows[lastRow], column, columnCount);
             const nextCell = tableCellAtGridColumn(next, column, columnCount);
@@ -1081,11 +1226,20 @@ function mergeWordTableCells(context, table, startRowIndex, endRowIndex, startCo
     for (let rowOffset = 0; rowOffset < ranges.length; rowOffset += 1) {
         const { row, cells } = ranges[rowOffset];
         const target = cells[0];
+        if (cells.length > 1) {
+            replaceTableCellEdge(context, target, 'right', tableCellEdge(cells.at(-1), 'right'));
+            // A single edge cannot hold several segment styles. Keep the
+            // first explicit declaration in document order on each side.
+            for (const side of ['top', 'bottom']) {
+                const source = cells.find(cell => tableCellEdge(cell, side));
+                if (source) replaceTableCellEdge(context, target, side, tableCellEdge(source, side));
+            }
+        }
         setTableCellGridSpan(context, target, span);
         setCellGridWidth(context, target, width);
         setTableCellVerticalMerge(context, target, ranges.length > 1 ? (rowOffset === 0 ? 'restart' : 'continue') : undefined);
         for (const cell of cells.slice(1))
-            row.children.splice(row.children.indexOf(cell), 1);
+            removeNode(row, cell);
         if (rowOffset > 0) {
             target.children = [
                 ...target.children.filter((node) => node.kind === 'element' && isWord(node, 'tcPr')),
@@ -1100,7 +1254,7 @@ function mergeWordTableCells(context, table, startRowIndex, endRowIndex, startCo
 }
 
 function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {}) {
-    const rows = childOoxmlElements(table).filter((element) => isWord(element, 'tr'));
+    const rows = tableRows(table);
     const grid = ensureWordTableGrid(context, table);
     const columns = childOoxmlElements(grid).filter((element) => isWord(element, 'gridCol'));
     const startRow = validatedStructureIndex(rowIndex, rows.length, false, 'rowIndex');
@@ -1139,10 +1293,9 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
     if (rowCount > targets.length) {
         const last = startRow + targets.length - 1;
         splitUnmergedWordTableCell(context, table, rows, grid, columns, last, targets.at(-1), 1 + rowCount - targets.length, 1);
-        const updated = childOoxmlElements(table).filter(row => isWord(row, 'tr'));
+        const updated = tableRows(table);
         while (targets.length < rowCount) {
             const next = tableCellAtGridColumn(updated[startRow + targets.length], logicalColumn, columns.length);
-            inheritTableCellAppearance(context, next.cell, first.cell);
             targets.push(next);
         }
     }
@@ -1163,7 +1316,7 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
     // the refined tracks and retain their original physical width.
     const refined = [...new Set([...edges, ...boundaries])].sort((a,b) => a-b);
     if (refined.length !== edges.length) {
-        const updated = childOoxmlElements(table).filter(row => isWord(row, 'tr'));
+        const updated = tableRows(table);
         const shift = pos => pos <= logicalColumn ? 0 : pos >= logicalColumn+span
             ? refined.length-edges.length : refined.indexOf(edges[pos-logicalColumn]) - (pos-logicalColumn);
         for (const row of updated) {
@@ -1196,14 +1349,18 @@ function splitWordTableCell(context, table, rowIndex, columnIndex, requested = {
         setTableCellGridSpan(context, target.cell, sizes[0]);
         setTableCellVerticalMerge(context, target.cell, merge);
         setCellGridWidth(context, target.cell, widths[0]);
-        let insertionPoint = target.row.children.indexOf(target.cell) + 1;
+        const owner = findParent(target.row, target.cell);
+        let insertionPoint = owner.children.indexOf(target.cell) + 1;
+        const fragments = [target.cell];
         for (let offset = 1; offset < columnCount; offset += 1) {
             const cell = createTableCell(context, String(widths[offset]));
             inheritTableCellAppearance(context, cell, target.cell);
             if (sizes[offset] > 1) setTableCellGridSpan(context, cell, sizes[offset]);
             if (merge) setTableCellVerticalMerge(context, cell, merge);
-            target.row.children.splice(insertionPoint++, 0, cell);
+            owner.children.splice(insertionPoint++, 0, cell);
+            fragments.push(cell);
         }
+        distributeCellEdges(context, fragments);
     }
 }
 
@@ -1237,8 +1394,9 @@ function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowInde
         inheritTableCellAppearance(context, cell, target.cell);
         return cell;
     });
-    const insertion = row.children.indexOf(target.cell);
-    row.children.splice(insertion + 1, 0, ...added);
+    const cellOwner = findParent(row, target.cell);
+    cellOwner.children.splice(cellOwner.children.indexOf(target.cell) + 1, 0, ...added);
+    distributeCellEdges(context, [target.cell, ...added]);
     if (rowCount === 1) return;
     const selected = new Set([target.cell, ...added]);
     const gridColumns = childOoxmlElements(grid).filter(column => isWord(column, 'gridCol'));
@@ -1251,23 +1409,28 @@ function splitUnmergedWordTableCell(context, table, rows, grid, columns, rowInde
         cursor += span;
         const continues = !selected.has(cell);
         if (continues && tableCellVerticalMerge(cell) === 'none') setTableCellVerticalMerge(context, cell, 'restart');
-        return { span, width, continues };
+        return { span, width, continues, source: cell };
     });
     const properties = directWordChild(row, 'trPr');
     const rowFlags = properties && cloneOoxmlNode(properties);
     if (rowFlags) for (const name of ['ins', 'del', 'trPrChange', 'trHeight']) removeDirectWordChild(rowFlags, name);
-    const insertAt = table.children.indexOf(row) + 1;
+    const rowOwner = findParent(table, row);
+    const insertAt = rowOwner.children.indexOf(row) + 1;
     for (let count = 1; count < rowCount; count += 1) {
-        const cells = cellSpecs.map(({ span, width, continues }) => {
+        const cells = cellSpecs.map(({ span, width, continues, source }) => {
             const cell = createTableCell(context, String(width));
+            inheritTableCellAppearance(context, cell, source);
+            replaceTableCellEdge(context, cell, 'top');
+            if (count < rowCount - 1) replaceTableCellEdge(context, cell, 'bottom');
             if (span > 1) setTableCellGridSpan(context, cell, span);
             if (continues) setTableCellVerticalMerge(context, cell, 'continue');
             return cell;
         });
         const addedRow = wordElement(context, 'tr', [], [...(rowFlags ? [cloneOoxmlNode(rowFlags)] : []), ...cells]);
         assignNewStructuralIdentity(addedRow);
-        table.children.splice(insertAt + count - 1, 0, addedRow);
+        rowOwner.children.splice(insertAt + count - 1, 0, addedRow);
     }
+    for (const cell of shape.cells) replaceTableCellEdge(context, cell, 'bottom');
 }
 
 function setCellGridWidth(context, cell, twips) {

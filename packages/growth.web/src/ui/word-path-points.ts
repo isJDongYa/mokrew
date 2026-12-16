@@ -43,11 +43,42 @@ export async function mountWordPathPoints(frame: HTMLElement, vector: SVGSVGElem
     exit();
     frame.focus({ preventScroll: true });
   }, { signal });
+  const svg = 'http://www.w3.org/2000/svg';
+  const guides = document.createElementNS(svg, 'svg');
+  guides.setAttribute('class', 'word-path-tangents');
+  guides.setAttribute('aria-hidden', 'true');
+  guides.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+  guides.setAttribute('preserveAspectRatio', 'none');
   for (const path of records(object(drawing.geometryDetail).paths)) {
     const index = numeric(path.index);
     const nativePath = source.paths[index];
     const sx = numeric(path.width) / width, sy = numeric(path.height) / height;
     if (!nativePath || sx <= 0 || sy <= 0) continue;
+    // Quadratic curves share one control for both tangents. A cubic
+    // curve has one control at each end. Keep the guides in the same
+    // local coordinates as the handles, not in the saved path geometry.
+    const tangents = new Map<string, ((at: Coordinates) => void)[]>();
+    const join = (start: string, end: string) => {
+      const line = document.createElementNS(svg, 'line');
+      for (const [key, side] of [[start, '1'], [end, '2']] as const) {
+        const updates = tangents.get(key) ?? [];
+        updates.push(at => {
+          line.setAttribute('x' + side, String(at.x));
+          line.setAttribute('y' + side, String(at.y));
+        });
+        tangents.set(key, updates);
+      }
+      guides.append(line);
+    };
+    nativePath.commands.forEach(({ kind, points }, step) => {
+      const end = kind === 'cubicBezTo' ? 2 : kind === 'quadBezTo' ? 1 : 0;
+      if (!end || points.length !== end + 1) return;
+      const prior = nativePath.commands[step - 1];
+      if (prior && supported.has(prior.kind) && prior.points.length) {
+        join((step - 1) + ':' + (prior.points.length - 1), step + ':0');
+      }
+      join(step + ':' + (end - 1), step + ':' + end);
+    });
     const last = nativePath.commands.findLastIndex(step => supported.has(step.kind));
     for (const item of records(path.points)) {
       if (typeof item.kind !== 'string' || !supported.has(item.kind)) continue;
@@ -67,7 +98,11 @@ export async function mountWordPathPoints(frame: HTMLElement, vector: SVGSVGElem
       handle.title = title;
       const base = { x: numeric(item.x), y: numeric(item.y) };
       let at = end && wordConnectedEndpoint(frame, end) || base;
-      const place = ({ x, y }: Coordinates) => { handle.style.left = x / width * 100 + '%'; handle.style.top = y / height * 100 + '%' };
+      const place = ({ x, y }: Coordinates) => {
+        handle.style.left = x / width * 100 + '%';
+        handle.style.top = y / height * 100 + '%';
+        tangents.get(step + ':' + point)?.forEach(update => update({ x, y }));
+      };
       const change = ({ x, y }: Coordinates): WordPathPoint => ({ path: index, step, point, x: Math.round(x * sx), y: Math.round(y * sy) });
       const apply = (point: Coordinates, linked?: WordConnection) => {
         const result = change(point);
@@ -167,6 +202,7 @@ export async function mountWordPathPoints(frame: HTMLElement, vector: SVGSVGElem
     }
   }
   if (!controls.childElementCount) return;
+  if (guides.childElementCount) controls.prepend(guides);
   frame.dataset.wordPathEditable = '';
   frame.append(controls);
 }

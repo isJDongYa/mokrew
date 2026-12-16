@@ -19,7 +19,7 @@ export function writeWordListEdits(context, command) {
   for (const edit of command.edits) {
     const paragraph = requireParagraph(context, edit.paragraphId);
     const properties = ensureWordChild(context, paragraph, 'pPr', 0);
-    const styleId = edit.continuation === undefined && command.create?.levels?.[edit.level]?.styleId;
+    const styleId = edit.continuation === undefined && (edit.styleId || command.create?.levels?.[edit.level]?.styleId);
     if (styleId) setOoxmlAttribute(ensureWordChild(context,properties,'pStyle',0),ooxmlName(context.wordPrefix,'val',context.wordNamespace),styleId);
     let numbering = directWordChild(properties, 'numPr');
     if (!numbering) {
@@ -40,9 +40,11 @@ export function writeWordListEdits(context, command) {
 
 function appendNumberingInstance(context, create) {
   const { entries, partPath, wordNamespace, partChanges } = context;
-  const relation = findRelatedWordPart(entries, partPath, /\/numbering$/u, partChanges);
   const folder = path.posix.dirname(partPath);
-  const target = relation ?? path.posix.join(folder, 'numbering.xml');
+  const conventional = path.posix.join(folder, 'numbering.xml');
+  const relation = partChanges ? partChanges.definitionPart('numbering', conventional)
+    : findRelatedWordPart(entries, partPath, /\/numbering$/u);
+  const target = relation ?? conventional;
   const existing = entries.has(target);
   const document = existing && partChanges ? partChanges.read(target)
     : existing ? parseOoxmlXml(readArchiveText(entries, target), target) : newWordPart(wordNamespace, 'numbering');

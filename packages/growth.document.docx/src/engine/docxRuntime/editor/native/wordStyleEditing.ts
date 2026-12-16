@@ -15,6 +15,7 @@ const styleTypes = new Set(['paragraph', 'character', 'table', 'numbering']);
 const styleOrder = ['name', 'aliases', 'basedOn', 'next', 'link', 'autoRedefine', 'hidden', 'uiPriority', 'semiHidden',
     'unhideWhenUsed', 'qFormat', 'locked', 'personal', 'personalCompose', 'personalReply', 'rsid', 'pPr', 'rPr', 'tblPr', 'trPr', 'tcPr', 'tblStylePr'];
 const runKeys = new Map([['fontFamily', ['rFonts']], ['fontSize', ['sz', 'szCs']], ['bold', ['b', 'bCs']],
+    ['complexScriptFontSize',['szCs']],
     ['italic', ['i', 'iCs']], ['color', ['color']], ['strike', ['strike', 'dstrike']],
     ['underlineStyle', ['u']], ['characterSpacing', ['spacing']], ['highlightName', ['highlight']], ['verticalAlign', ['vertAlign']]]);
 const paragraphKeys = new Set(['alignment', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'leftIndent', 'rightIndent',
@@ -89,9 +90,10 @@ export function editWordStyles(entries, context, command) {
 
 function openStyles(entries, context, companion, create) {
     const changes = context.partChanges;
-    const relation = findRelatedWordPart(entries, context.partPath, companion ? /\/stylesWithEffects$/u : /\/styles$/u, changes);
     const ordinary = path.posix.join(path.posix.dirname(context.partPath), 'styles.xml');
-    const partPath = relation ?? (companion || !create && !changes.has(ordinary) ? undefined : ordinary);
+    const relation = companion ? findRelatedWordPart(entries, context.partPath, /\/stylesWithEffects$/u, changes)
+        : changes.definitionPart('styles', ordinary);
+    const partPath = relation ?? (companion || !create ? undefined : ordinary);
     if (!partPath) return undefined;
     const existing = changes.has(partPath);
     if (!existing && !create) throw new Error(`DOCX style definitions part is missing: ${partPath}`);
@@ -228,6 +230,9 @@ function patchStyle(context, style, command, name) {
             else filtered[key] = value;
         }
         patchRunProperties(context, node, filtered);
+        // A fontSize write sets both sizes. A style may deliberately leave
+        // the complex script value to its parent even when sz is explicit.
+        if (command.runFormat.complexScriptFontSize === null) removeDirectWordChild(node, 'szCs');
         if (!node.children.length && !node.attributes.length) removeNode(style, node);
         else if (!previous) reorderStyleChild(style, 'rPr');
     }

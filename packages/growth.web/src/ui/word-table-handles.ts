@@ -1,7 +1,7 @@
 import { button, element, icon } from './dom.js';
 import { scrollWordPaperEdge } from './word-paper-edge-scroll.js';
 import type { Caption, Fields } from './office-ribbon.js';
-import { wordCell, wordCellRange, wordTableMetrics, wordTablePointFactor, type WordCellRange, type WordTableMetrics } from './word-table-selection.js';
+import { wordCell, wordCellRange, wordTableContentBounds, wordTableMetrics, wordTablePointFactor, type WordCellRange, type WordTableMetrics } from './word-table-selection.js';
 import { wordTableInsertTargets } from './word-table-insert-targets.js';
 import { isWordTableBandSelected, wordTableBandDrag } from './word-table-reorder.js';
 
@@ -96,6 +96,14 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
     handles.hidden = top >= bottom || left >= right;
     if (handles.hidden) { insertion.clear(); return }
     move.hidden = top !== box.top || left !== box.left;
+    const inlineHint = options.label(['按住 Shift 拖到正文段落，将浮动表格改为行内表格', 'Shift-drag to a body paragraph to move the floating table inline']);
+    if (hover.hasAttribute('data-word-floating-table')) {
+      move.dataset.hint = inlineHint;
+      move.setAttribute('aria-description', inlineHint);
+    } else {
+      move.dataset.hint = move.ariaLabel ?? '';
+      move.removeAttribute('aria-description');
+    }
     resize.hidden = bottom !== box.bottom || right !== box.right || hover.hasAttribute('data-word-table-fragment');
     rowBand.hidden = left !== box.left;
     columnBand.hidden = top !== box.top;
@@ -176,7 +184,8 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
       ? !!(target.row.compareDocumentPosition(original.row) & Node.DOCUMENT_POSITION_FOLLOWING)
       : (target.column ?? 0) < (original.column ?? 0);
     const range = wordCellRange(backward ? target.first : original.first, backward ? original.last : target.last, true);
-    if (range) options.select(target.cell, range);
+    if (range) options.select(target.cell, axis === 'column' && original.column === target.column
+      ? { ...range, gridColumn: target.column } : range);
     return original;
   }
   function start(event: PointerEvent): void {
@@ -193,7 +202,11 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
     const geometry = table.getBoundingClientRect();
     const sheet = table.hasAttribute('data-word-floating-table') ? table.closest<HTMLElement>('.office-page') : null;
     const sheetOrigin = sheet?.getBoundingClientRect();
+    // Capture the modifier when the grip is pressed. Releasing Shift must not
+    // switch to a floating drop after showing an inline insertion marker.
+    const toInline = !!sheet && event.shiftKey;
     const metrics = wordTableMetrics(table);
+    const resizeBounds = origin === resize ? wordTableContentBounds(table) : undefined;
     const measure = origin === resize && metrics ? tableResizeMeasurement(table, metrics) : undefined;
     const minimumWidth = metrics?.columns.length ? Math.max(...metrics.columns.map(width => Math.min(1, 12 / width))) : .2;
     const minimumHeight = metrics?.rows.length ? Math.max(...metrics.rows.map(row => Math.min(1, 10 / row.height))) : 1;
@@ -252,7 +265,7 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
           return pointer.clientY >= box.top && pointer.clientY <= box.bottom;
         });
         selectBand(fragment || table, last.clientX, last.clientY, axis, first || undefined);
-      } else if (origin === move && sheet && sheetOrigin) {
+      } else if (origin === move && sheet && sheetOrigin && !toInline) {
         const bounds = sheet.getBoundingClientRect();
         const inside = last.clientX >= bounds.left && last.clientX <= bounds.right && last.clientY >= bounds.top && last.clientY <= bounds.bottom;
         const factor = wordTablePointFactor(table);
@@ -271,15 +284,18 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
         target = paragraph && wordCell(paragraph) === owner && section(paragraph) === section(table) ? paragraph : undefined;
         if (target) {
           const line = target.getBoundingClientRect();
-          targetPosition = owner && last.clientY < line.top + line.height / 2 ? 'before' : 'after';
+          targetPosition = !toInline && last.clientY < line.top + line.height / 2 ? 'before' : 'after';
           target.dataset.wordTableDrop = targetPosition;
         }
+        hint.textContent = !toInline ? '' : target ? options.label(['移到段落后，改为行内表格', 'Move inline after paragraph'])
+          : options.label(['请拖到同节的正文段落', 'Drop on a body paragraph in this section']);
         preview.toggleAttribute('data-invalid', !target);
         Object.assign(preview.style, { left: geometry.left + dx + 'px', top: geometry.top + dy + 'px',
           width: geometry.width + 'px', height: geometry.height + 'px' });
       } else {
         const requestedWidth = 1 + dx / geometry.width, requestedHeight = 1 + dy / geometry.height;
-        widthScale = Math.max(minimumWidth, Math.min((viewport.right - geometry.left) / geometry.width, requestedWidth));
+        const right = resizeBounds?.right ?? viewport.right;
+        widthScale = Math.max(minimumWidth, Math.min((right - geometry.left) / geometry.width, requestedWidth));
         heightScale = Math.max(minimumHeight, requestedHeight);
         const { left, top, width, height } = table!.getBoundingClientRect();
         const natural = measure?.(widthScale, heightScale);
@@ -323,7 +339,10 @@ export function mountWordTableHandles(root: HTMLElement, signal: AbortSignal, op
       if (bandCommand) options.commit(bandCommand);
       if (moved && origin === move && paragraphId) {
         selectTable(table);
-        options.commit({ kind: 'word.moveTable', tableId, paragraphId, position: targetPosition });
+        const command = { kind: 'word.moveTable', tableId, paragraphId, position: targetPosition };
+        options.commit(toInline ? { kind: 'document.batch', commands: [
+          { kind: 'word.positionTable', tableId, position: null }, command,
+        ] } : command);
       }
       if (moved && origin === move && floatingPosition) {
         selectTable(table);

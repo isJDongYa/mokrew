@@ -1,3 +1,4 @@
+import { readDocxPackageModel } from '../opc/xmlPolicy.js';
 import { assertDocxProjection } from '../ast/projectionBinding.js';
 import { assertDocxReferences, type ReferenceProblem } from '../ast/nativeReferences.js';
 import type { DocxWorkbook } from '../ast/chartWorkbook.js';
@@ -5,11 +6,10 @@ import { createChartWorkbook } from '@mokrew/document/drawing/chart-creation';
 import { writeChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
 import { docxStage } from '../diagnostics.js';
 import { writeOoxmlArchive, writeOoxmlArchiveFromParts, type OoxmlCompressedPart } from '@mokrew/document/opc/opc/package';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { isDeepStrictEqual } from 'node:util';
 import { DocxPartStore } from '../opc/partStore.js';
-import type { DocxXmlPart } from '../ast/xmlPart.js';
+import { originalDocxXmlPartBytes, type DocxXmlPart } from '../ast/xmlPart.js';
 import { findMissingDocxTargets, type MissingDocxTarget } from '../opc/missingTargets.js';
 import { docxXmlPartBytes, serializeDocxXmlTree } from '../opc/xmlPartBytes.js';
 
@@ -46,7 +46,7 @@ type DocxPackageSnapshot = {
   xmlParts: readonly DocxXmlPart[];
   sourceMissingTargets: readonly MissingDocxTarget[];
   sourceReferenceProblems?: readonly ReferenceProblem[];
-  container: { parts: readonly { path: string }[]; signatureInspection: ReturnType<typeof inspectOoxmlDigitalSignatures> };
+  container: { documentPart?: string; contentType?: string; parts: readonly { path: string; contentType?: string }[]; signatureInspection: ReturnType<typeof inspectOoxmlDigitalSignatures> };
 };
 
 export function compileDocxArchive(ast: DocxPackageSnapshot, resources: ReadonlyMap<string, Uint8Array>,
@@ -61,9 +61,16 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   for (const path of index) {
     if (!entries.has(path)) throw new Error(`DOCX resource for compilation is missing: ${path}`);
   }
-  const model = parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
+  const { model, documentPart, contentType, parts } = readDocxPackageModel(entries);
+  if (documentPart !== ast.container.documentPart || contentType !== ast.container.contentType) {
+    throw new Error('DOCX compiled main part does not match the AST');
+  }
+  const expected = new Map(ast.container.parts.map(p => [p.path, p.contentType]));
+  for (const part of parts) {
+    if (part.contentType !== expected.get(part.path)) throw new Error('DOCX compiled content type differs from the AST for ' + part.path);
+  }
   validateCompiledTargets(entries, model, ast.sourceMissingTargets);
-  assertDocxReferences(ast.xmlParts, model.relationshipSets, ast.sourceReferenceProblems);
+  assertDocxReferences(ast.xmlParts, model.relationshipSets, ast.sourceReferenceProblems, parts);
   // Prefer the exact broken relationship or range if a malformed snapshot
   // also lost its projection binding. Neither may reach the archive writer.
   assertDocxProjection(ast);
@@ -75,6 +82,17 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
     && !isDeepStrictEqual(inspectOoxmlDigitalSignatures(entries, model), expectedSignatures)) {
     throw new Error('DOCX digital signature coverage or integrity would change on save');
   }
+  // A caller may supply a detached resource map. An untouched XML part is
+  // normally reused from that map, so bind the main bytes to the parsed tree
+  // before publishing. Edited and full-mode parts already come from the AST.
+  if (mode === 'incremental') {
+    const main = ast.xmlParts.find(part => part.path === documentPart);
+    const bytes = main && !main.modified ? originalDocxXmlPartBytes(main) : undefined;
+    const output = bytes && entries.get(documentPart);
+    if (bytes && bytes !== output && (!output || Buffer.compare(bytes, output) !== 0))
+      throw Object.assign(new Error('DOCX compiled main XML does not match the AST: ' + documentPart),
+        { code: 'docx-main-mismatch', part: documentPart });
+  }
   if (reuse && mode === 'incremental') {
     const output = writeOoxmlArchiveFromParts(entries, reuse.entries, reuse.compressed,
       entries instanceof DocxPartStore ? (path,source) => entries.reusePayload(path,source) : undefined);
@@ -84,7 +102,7 @@ export function compileDocxArchive(ast: DocxPackageSnapshot, resources: Readonly
   return writeOoxmlArchive(entries);
 }
 
-function validateCompiledTargets(entries: ReadonlyMap<string, Uint8Array>, model: ReturnType<typeof parseOoxmlPackageModel>,
+function validateCompiledTargets(entries: ReadonlyMap<string, Uint8Array>, model: ReturnType<typeof readDocxPackageModel>['model'],
   sourceMissingTargets: readonly MissingDocxTarget[]) {
   const key = ({ part, id, target }: MissingDocxTarget) => JSON.stringify([part, id, target]);
   // A save can preserve an unresolved source relationship, but must never create one.

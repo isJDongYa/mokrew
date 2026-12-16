@@ -1,3 +1,4 @@
+import { appendWordSchemaNotes, schemaIssueLabel } from './word-schema-notes.js';
 import { button, element } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Caption } from './office-ribbon.js';
@@ -42,11 +43,13 @@ export function openOfficeSchemaValidation(app: Workbench, scope: Record<string,
     const verdict: Caption = invalid
       ? [invalid + ' 个部件有错误', invalid + ' parts have errors']
       : ['模式验证通过', 'Schema validation passed'];
-    status.textContent = local(heading) + ' · ' + local(verdict);
+    const edition = format === 'docx' ? stringValue(result.edition) : '';
+    status.textContent = (edition ? edition + ' · ' : '') + local(heading) + ' · ' + local(verdict);
     if (skipped) body.append(element('p', 'muted', local([
       skipped + ' 个部件的命名空间不在已加载的模式范围内。',
       skipped + ' parts have namespaces outside the loaded schemas.',
     ])));
+    if (format === 'docx') appendWordSchemaNotes(body, result, local);
     if (!invalid) return;
     const issues = records(result.issues);
     const list = element('ul', 'word-schema-issues');
@@ -54,7 +57,8 @@ export function openOfficeSchemaValidation(app: Workbench, scope: Record<string,
       const item = element('li');
       const position = numeric(issue.line) > 0 ? ':' + stringValue(issue.line) : '';
       const pointer = typeof issue.xpath === 'string' ? ' · ' + issue.xpath : '';
-      item.append(element('code', '', stringValue(issue.part) + position + pointer), element('span', '', stringValue(issue.detail)));
+      const category = format === 'docx' ? schemaIssueLabel(issue, local) + ' · ' : '';
+      item.append(element('code', '', category + stringValue(issue.part) + position + pointer), element('span', '', stringValue(issue.detail)));
       list.append(item);
     }
     body.append(list);

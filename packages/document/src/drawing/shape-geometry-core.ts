@@ -108,8 +108,11 @@ function pathOutline(path: GeometryPath, width: number, height: number, coordina
 }
 
 export type DrawingGeometrySource = { kind: string; preset?: string; source?: GeometryDefinition; adjustments: Guide[] };
+export function hasDrawingShapePreset(name: string): boolean {
+  return Object.hasOwn(drawingShapePresets, name);
+}
 const geometryDefinition = ({ preset, source }: DrawingGeometrySource) => source
-  ?? (preset && Object.hasOwn(drawingShapePresets,preset) ? drawingShapePresets[preset] : undefined);
+  ?? (preset && hasDrawingShapePreset(preset) ? drawingShapePresets[preset] : undefined);
 
 export function resolveDrawingShapeGeometry(geometry: DrawingGeometrySource, width: number, height: number) {
   const { preset, source, adjustments: overrides } = geometry;

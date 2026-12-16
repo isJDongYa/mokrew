@@ -1,41 +1,74 @@
-// Directional formulas do not use a script evaluator. Unknown expressions keep their original cached fields.
-type Block = {type?:unknown; id?:unknown; text?:unknown; rows?:unknown};
+import { wordNumberPicture, wordResultSwitch } from './field-format.js';
+export { wordNumberPicture, wordResultSwitch } from './field-format.js';
+// Word field expressions use a bounded numeric grammar and read only the supplied AST.
+type Block = {type?:unknown; id?:unknown; text?:unknown; rows?:unknown; columnWidths?:unknown};
 type Cell = { blocks?:Block[]; colSpan?:number; verticalMerge?:string; gridColumnIndex?:number };
-function locate(blocks:readonly Block[], paragraphId:string): {grid:Cell[][]; row:number; column:number} | undefined {
+type Row = { cells?:Cell[]; gridBefore?:number; gridAfter?:number };
+type Anchor = {cell:Cell; row:number; column:number; right:number; bottom:number};
+type Grid = {rows:Anchor[][]; width:number};
+type Location = Anchor & {grid:Grid};
+const grids=new WeakMap<Block,Grid>();
+
+// Keep one interval per physical cell. Never allocate a rectangular array
+// from a document's gridSpan. Continuations share their visible anchor and
+// must agree with the previous row's start column and width.
+function logicalGrid(table:Block, rows:Row[]):Grid {
+  const cached=grids.get(table);
+  if (cached) return cached;
+  let width=Array.isArray(table.columnWidths) ? table.columnWidths.length : 0;
+  const grid:Anchor[][]=[];
+  let previous=new Map<number,Anchor>();
+  for (const [row,record] of rows.entries()) {
+    const spans:Anchor[]=[];
+    const active=new Map<number,Anchor>();
+    let column=record.gridBefore??0;
+    const after=record.gridAfter??0;
+    if (!Number.isSafeInteger(column) || column<0 || !Number.isSafeInteger(after) || after<0) fail('#REF!');
+    for (const cell of record.cells??[]) {
+      const span=cell.colSpan??1;
+      if (!Number.isSafeInteger(span) || span<1 || !Number.isSafeInteger(column+span)
+        || cell.gridColumnIndex!==undefined && cell.gridColumnIndex!==column) fail('#REF!');
+      const right=column+span-1;
+      let anchor:Anchor;
+      if (cell.verticalMerge==='continue') {
+        const prior=previous.get(column);
+        if (!prior || prior.right!==right) fail('#REF!');
+        anchor=prior;
+        anchor.bottom=row;
+      } else {
+        if (cell.verticalMerge!==undefined && cell.verticalMerge!=='restart') fail('#REF!');
+        anchor={cell,row,column,right,bottom:row};
+      }
+      if (cell.verticalMerge) active.set(column,anchor);
+      spans.push(anchor);
+      column=right+1;
+    }
+    width ||= column+after;
+    if (column+after!==width || !Number.isSafeInteger(width)) fail('#REF!');
+    grid.push(spans);
+    previous=active;
+  }
+  const result={width,rows:grid};
+  if (Object.isFrozen(table)&&Object.isFrozen(rows)) grids.set(table,result);
+  return result;
+}
+
+function locate(blocks:readonly Block[], paragraphId:string):Location|undefined {
   for (const block of blocks) {
-    if (block.type !== 'table' || !Array.isArray(block.rows)) continue;
-    const grid:Cell[][] = block.rows.map(row => row.cells ?? []);
-    for (const [row,cells] of grid.entries()) for (const [column,cell] of cells.entries()) {
-      const children = cell.blocks ?? [];
-      if (children.some(item=>item.id===paragraphId)) return {grid,row,column};
-      const nested = locate(children,paragraphId);
+    if (block.type!=='table'||!Array.isArray(block.rows)) continue;
+    const rows=block.rows as Row[];
+    for (const [r,row] of rows.entries()) for (const [i,cell] of (row.cells??[]).entries()) {
+      const children=cell.blocks??[];
+      if (children.some(item=>item.id===paragraphId)) {
+        const grid=logicalGrid(block,rows);
+        const anchor=grid.rows[r]![i]!;
+        if (anchor.cell!==cell) fail('#REF!'); // hidden continuation is not an editing target
+        return {...anchor,grid};
+      }
+      const nested=locate(children,paragraphId);
       if (nested) return nested;
     }
   }
-}
-
-function rmb(amount:number):string | undefined {
-  const cents = Math.round(Math.abs(amount)*100);
-  if (!Number.isSafeInteger(cents) || cents >= 1e14) return;
-  const digits = '零壹贰叁肆伍陆柒捌玖';
-  const integer = String(Math.floor(cents/100));
-  let label = amount<0 ? '负' : '', zero=false;
-  for (let n=0;n<integer.length;n++) {
-    const i = integer.length - n - 1, digit = Number(integer[n]);
-    if (digit) {
-      if (zero && n) label+='零';
-      label+=digits.charAt(digit) + ['', '拾','佰','仟'][i%4]!;
-      zero=false;
-    } else zero=true;
-    if (i && i%4===0 && Number(integer.slice(Math.max(0,n-3),n+1))) label+=i===8?'亿':'万';
-  }
-  label+=(integer==='0'?'零':'')+'元';
-  const j = Math.floor(cents%100/10), f = cents%10;
-  if (!j&&!f) return label+'整';
-  if (j) label+=digits.charAt(j)+'角';
-  else if (integer!=='0') label+='零';
-  if (f) label+=digits.charAt(f)+'分';
-  return label;
 }
 
 export function wordTableFormula(blocks:readonly Block[], paragraphId:string, instruction:string):string | undefined {
@@ -48,37 +81,254 @@ function address(row:number,column:number) {
   return letters+(row+1);
 }
 
+type Result = number | number[];
+type Term = () => Result;
+type Context = {
+  locale?:string;
+  paragraph?:(id:string,text:string)=>string;
+  bookmark?:(name:string)=>string|undefined;
+};
+type FormulaError = '#DIV/0!' | '#VALUE!' | '#REF!' | '#NUM!' | '#NAME?' | '#CIRC!';
+class InvalidFormula extends Error {
+  readonly code:FormulaError;
+  constructor(code:FormulaError) { super(code); this.code=code; }
+}
+function fail(code:FormulaError):never { throw new InvalidFormula(code); }
+function finite(value:number) { return Number.isFinite(value) ? value : fail('#NUM!'); }
+function scalar(value:Result) {
+  if (!Array.isArray(value)) return value;
+  return value.length===1 ? value[0]! : fail('#VALUE!');
+}
+function numeric(text:string) {
+  if (!/^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)$/u.test(text)) return undefined;
+  return finite(Number(text.replaceAll(',','')));
+}
+function binary(op:string,a:number,b:number) {
+  switch (op) {
+    case '+':return finite(a+b);
+    case '-':return finite(a-b);
+    case '*':return finite(a*b);
+    case '/':return b===0 ? fail('#DIV/0!') : finite(a/b);
+    case '^':return finite(a**b);
+    case '<':return Number(a<b);
+    case '>':return Number(a>b);
+    case '<=':return Number(a<=b);
+    case '>=':return Number(a>=b);
+    case '<>':return Number(a!==b);
+    case '=':return Number(a===b);
+    default:return fail('#VALUE!');
+  }
+}
+function calculate(name:string, args:Term[]):number {
+  if (name==='DEFINED' && args.length===1) {
+    try { scalar(args[0]!()); return 1; }
+    catch (error) { if (error instanceof InvalidFormula) return 0; throw error; }
+  }
+  if (name==='IF' && args.length===3) return scalar(args[scalar(args[0]!())?1:2]!());
+  const values=args.flatMap(arg=>arg());
+  const n=values.length;
+  if (name==='COUNT') return n;
+  if (!n) fail('#VALUE!');
+  switch(name) {
+    case 'SUM':return finite(values.reduce((a,b)=>a+b,0));
+    case 'AVERAGE':return finite(values.reduce((a,b)=>a+b,0)/n);
+    case 'MIN':return values.reduce((a,b)=>Math.min(a,b));
+    case 'MAX':return values.reduce((a,b)=>Math.max(a,b));
+    case 'PRODUCT':return finite(values.reduce((a,b)=>a*b,1));
+    case 'AND':return Number(values.every(Boolean));
+    case 'OR':return Number(values.some(Boolean));
+  }
+  const a=values[0]!, b=values[1]!;
+  if(n===1) {
+    if(name==='ABS') return Math.abs(a);
+    if(name==='SIGN') return Math.sign(a);
+    if(name==='INT') return Math.trunc(a);
+    if(name==='NOT') return Number(!a);
+  }
+  if(n===2 && name==='MOD') return b===0 ? fail('#DIV/0!') : a%b;
+  if(n===2 && name==='ROUND') {
+    if (!Number.isInteger(b) || Math.abs(b)>100) fail('#NUM!');
+    // Shift the decimal exponent before rounding, including negative ties.
+    const shift=(v:number,offset:number)=>{
+      const [mantissa,exponent]=String(v).split('e');
+      return Number(mantissa+'e'+(Number(exponent??0)+offset));
+    };
+    return finite(Math.sign(a)*shift(Math.round(shift(Math.abs(a),b)),-b));
+  }
+  return fail('#VALUE!');
+}
+
+function coordinates(token:string) {
+  const match=/^([A-Z]*)([1-9]\d*)?$/u.exec(token);
+  if (!match || !token) fail('#REF!');
+  let column=0;
+  for(const letter of match[1]!) column=column*26+letter.charCodeAt(0)-64;
+  return {column:column-1,row:match[2]?Number(match[2])-1:-1};
+}
+function bounds(location:Location,from:string,to?:string) {
+  const {grid,row,column}=location, height=grid.rows.length, width=grid.width;
+  if (!to) {
+    if (from==='ABOVE') return [0,column,row-1,column] as const;
+    if (from==='BELOW') return [location.bottom+1,column,height-1,column] as const;
+    if (from==='LEFT') return [row,0,row,column-1] as const;
+    if (from==='RIGHT') return [row,location.right+1,row,width-1] as const;
+  }
+  const a=coordinates(from), b=coordinates(to??from);
+  if ((a.column<0)!==(b.column<0) || (a.row<0)!==(b.row<0)) fail('#REF!');
+  const r1=a.row<0?0:Math.min(a.row,b.row), r2=b.row<0?height-1:Math.max(a.row,b.row);
+  const c1=a.column<0?0:Math.min(a.column,b.column), c2=b.column<0?width-1:Math.max(a.column,b.column);
+  if (r2>=height || c2>=width) fail('#REF!');
+  return [r1,c1,r2,c2] as const;
+}
+
+const precedence = new Map([['=',1],['<>',1],['<',1],['>',1],['<=',1],['>=',1],
+  ['+',2],['-',2],['*',3],['/',3],['^',4]]);
+type FormulaDetails = {target:string;range:string;numeric:number;blank:number;text:number;result?:string};
+type Evaluation = { unsupportedFormat?:boolean; details?:FormulaDetails; error?:FormulaError; paragraphs:Set<string>; bookmarks:Set<string> };
+export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,instruction:string,context:Context={}):Evaluation {
+  const answer:Evaluation={paragraphs:new Set(),bookmarks:new Set()};
+  if (!/^\s*=/u.test(instruction) || instruction.length>8192) return answer;
+  const source=instruction.slice(instruction.indexOf('=')+1);
+  const firstSwitch=source.indexOf('\\');
+  const body=firstSwitch<0 ? source : source.slice(0,firstSwitch);
+  const modifiers:string[]=[];
+  let format:string|undefined;
+  if(firstSwitch>=0) {
+    const pattern=/\\([#*])\s*(?:"((?:\\.|[^"\\])*)"|([^\s"\\]+))\s*/gyu;
+    pattern.lastIndex=firstSwitch;
+    while(pattern.lastIndex<source.length) {
+      const item=pattern.exec(source);
+      if(!item) return {...answer,unsupportedFormat:true};
+      const value=item[2]?.replace(/\\(["\\])/gu,'$1')??item[3]!;
+      if(item[1]==='#')format=value;
+      else modifiers.push(value);
+    }
+  }
+  const scope:FormulaDetails={target:'',range:'',blank:0,numeric:0,text:0,result:undefined};
+  const ranges:string[]=[];
+  let location:Location|undefined, remaining=65536;
+  function reference(from:string,to?:string):Term {
+    if (!location) {
+      location=locate(blocks,paragraphId);
+      if (!location) fail('#REF!');
+      scope.target=address(location.row,location.column);
+    }
+    const [r1,c1,r2,c2]=bounds(location,from,to);
+    remaining-=(r2-r1+1)*(c2-c1+1);
+    if (remaining<0) fail('#NUM!');
+    // Covered addresses identify the master. Within one range the same
+    // merged cell is counted once, even if the range misses its upper left.
+    const cells=new Set<Cell>();
+    for(let r=r1;r<=r2;++r) {
+      let next=c1;
+      for(const anchor of location.grid.rows[r]??[]) {
+        if (next>c2) break;
+        if (anchor.right<next) continue;
+        if (anchor.column>next) fail('#REF!'); // omitted grid columns have no value
+        cells.add(anchor.cell);
+        next=anchor.right+1;
+      }
+      if (next<=c2) fail('#REF!');
+    }
+    for (const cell of cells) for(const block of cell.blocks??[])
+      if (typeof block.id==='string') answer.paragraphs.add(block.id);
+    if (cells.size) ranges.push(address(r1,c1)+(to||cells.size!==1||/^(ABOVE|BELOW|LEFT|RIGHT)$/u.test(from)?':'+address(r2,c2):''));
+    return ()=>{
+      if (cells.has(location!.cell)) fail('#CIRC!');
+      const values:number[]=[];
+      for (const cell of cells) {
+        const content=(cell.blocks??[]).map(block=>{
+          const current=String(block.text??'');
+          return typeof block.id==='string' && context.paragraph ? context.paragraph(block.id,current) : current;
+        }).join(' ').trim();
+        if (!content) { scope.blank++; continue; }
+        if (/^#(?:DIV\/0!|VALUE!|REF!|NUM!|NAME\?|CIRC!)$/u.test(content)) fail(content as FormulaError);
+        const value=numeric(content);
+        if (value===undefined) scope.text++;
+        else { scope.numeric++; values.push(value); }
+      }
+      return values;
+    };
+  }
+  try {
+    const input=body!.trim(), tokens:string[]=[];
+    const lexer=/\s*(<=|>=|<>|\d+(?:\.\d*)?|\.\d+|[\p{L}_][\p{L}\p{N}_]*|[+*/^%=<>()\-:,;])/uy;
+    for(let index=0;index<input.length;index=lexer.lastIndex) {
+      const token=lexer.exec(input);
+      if (!token || tokens.length>=512) fail('#VALUE!');
+      tokens.push(token[1]!.toUpperCase());
+    }
+    let index=0;
+    function consume(token:string) {
+      if(tokens[index]!==token) return false;
+      ++index;
+      return true;
+    }
+    function expression(level:number,depth:number):Term {
+      if (depth>48) fail('#NUM!');
+      const token=tokens[index++];
+      if (token===undefined) fail('#VALUE!');
+      let left:Term;
+      if (token==='(') {
+        left=expression(1,depth+1);
+        if (!consume(')')) fail('#VALUE!');
+      } else if (token==='-' || token==='+') {
+        const operand=expression(5,depth+1);
+        left=()=>scalar(operand())*(token==='-'?-1:1);
+      } else if (consume(':')) {
+        left=reference(token,tokens[index++]??fail('#REF!'));
+      } else if (consume('(')) {
+        const args:Term[]=[];
+        do { args.push(expression(1,depth+1)); } while (consume(',')||consume(';'));
+        if (!consume(')')) fail('#VALUE!');
+        left=()=>calculate(token,args);
+      } else if (/^(?:[A-Z]+[1-9]\d*|ABOVE|BELOW|LEFT|RIGHT)$/u.test(token)) {
+        left=reference(token);
+      } else if (token==='TRUE'||token==='FALSE') left=()=>Number(token==='TRUE');
+      else if (/^[\d.]/u.test(token)) left=()=>finite(Number(token));
+      else if (/^[\p{L}_]/u.test(token)) {
+        const name=token.toLowerCase();
+        answer.bookmarks.add(name);
+        left=()=>{
+          const value=context.bookmark?.(name);
+          if (value===undefined) fail('#NAME?');
+          return numeric(value.trim())??fail('#VALUE!');
+        };
+      } else fail('#VALUE!');
+      while(consume('%')) {
+        const previous=left;
+        left=()=>scalar(previous())/100;
+      }
+      // Word associates operators of equal precedence left-to-right,
+      // including exponentiation. Unary signs bind before exponentiation.
+      for (;;) {
+        const operator=tokens[index]??'';
+        const rank=precedence.get(operator);
+        if (rank===undefined || rank<level) return left;
+        index++;
+        const previous=left, right=expression(rank+1,depth+1);
+        left=()=>binary(operator,scalar(previous()),scalar(right()));
+      }
+    }
+    const term=expression(1,0);
+    if (index!==tokens.length) fail('#VALUE!');
+    scope.range=ranges.join(',');
+    answer.details=scope;
+    const value=scalar(term());
+    let result=format===undefined ? String(Number(value.toPrecision(15))) : wordNumberPicture(value,format,context.locale);
+    for(const modifier of modifiers) {
+      if(result===undefined)break;
+      result=wordResultSwitch(result,modifier,context.locale);
+    }
+    if(result===undefined)answer.unsupportedFormat=true;
+    else scope.result=result;
+  } catch(error) {
+    if (!(error instanceof InvalidFormula)) throw error;
+    answer.error=error.code;
+  }
+  return answer;
+}
+
 export function wordTableFormulaDetails(blocks:readonly Block[], paragraphId:string, instruction:string) {
-  const match = /^\s*=\s*(SUM|AVERAGE|MAX|MIN|COUNT)\s*\(\s*(ABOVE|BELOW|LEFT|RIGHT)\s*\)\s*(?:\\#\s*"(0(?:\.00)?|#,##0\.00)"|\\\*\s*(DBNUM2)\s*)?\s*$/iu.exec(instruction);
-  if (!match) return;
-  const location = locate(blocks,paragraphId);
-  if (!location) return;
-  const {grid,row,column}=location;
-  if (grid.some(cells=>cells.some((cell,i)=>(cell.colSpan??1)>1||cell.verticalMerge||cell.gridColumnIndex!==undefined&&cell.gridColumnIndex!==i))) return;
-  const direction = match[2]!.toUpperCase();
-  const source = direction==='ABOVE' ? grid.slice(0,row).map(r=>r[column])
-    : direction==='BELOW' ? grid.slice(row+1).map(r=>r[column])
-    : direction==='LEFT' ? grid[row]!.slice(0,column) : grid[row]!.slice(column+1);
-  const vertical = direction==='ABOVE' || direction==='BELOW';
-  const y = direction==='ABOVE' ? 0 : direction==='BELOW' ? row+1 : row;
-  const x = direction==='LEFT' ? 0 : direction==='RIGHT' ? column+1 : column;
-  const range = source.length ? address(y,x)+':'+address(y+(vertical?source.length-1:0),x+(vertical?0:source.length-1)) : '';
-  let blank = 0;
-  const values = source.flatMap(cell=>{
-    const text = cell?.blocks?.map(b=>String(b.text ?? '')).join(' ').trim() ?? '';
-    if (!text) blank++;
-    if (!/^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$/u.test(text)) return [];
-    const value = Number(text.replaceAll(',',''));
-    return Number.isFinite(value)?[value]:[];
-  });
-  const op = match[1]!.toUpperCase();
-  const scope = { target:address(row,column), range, blank, numeric:values.length, text:source.length-values.length-blank };
-  if (!values.length && op !== 'COUNT') return { ...scope, result: undefined };
-  const sum = values.reduce((a,b)=>a+b,0);
-  const result = op==='AVERAGE'?sum/values.length:op==='COUNT'?values.length:op==='MAX'?values.reduce((a,b)=>Math.max(a,b))
-    :op==='MIN'?values.reduce((a,b)=>Math.min(a,b)):sum;
-  if (!Number.isFinite(result)) return;
-  const formatted = match[4] ? rmb(result) : match[3] ? new Intl.NumberFormat('en-US',{useGrouping:match[3].includes(','),
-    minimumFractionDigits:match[3]==='0'?0:2,maximumFractionDigits:match[3]==='0'?0:2}).format(result) : String(Number(result.toPrecision(15)));
-  return { ...scope, result:formatted };
+  return evaluateWordFormula(blocks,paragraphId,instruction).details;
 }

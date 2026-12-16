@@ -1,7 +1,14 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordDrawing.mjs
-import { getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
+import { OOXML_NAMESPACE, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
+import { diagramSources, diagramDefinition } from '../wordDiagramOptions.js';
+import { chartDrawingLink, chartDrawingMembers } from '../wordChartDrawing.js';
+import { chartDrawingOptions, themeDrawingOptions } from '../wordDrawingOptions.js';
+import { officeChartExtensions } from '../wordChartExtensions.js';
+import { chartExCanDraw } from './wordChartEx.js';
+import { filteredChartSeries, filteredChartCaptions, chartFilterReferences } from '../wordChartFilters.js';
+import { wordChartOptions } from '../wordChartOptions.js';
 import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
 import { readWordDiagramCache, readWordDrawingPartRoot } from './wordDiagramDrawing.js';
 const CHART_PLOTS = new Map([
@@ -51,6 +58,39 @@ export function parseWordChartContent(pkg, partPath) {
         : [...parseRelationships(pkg, partPath).values()].map(relationship => ({
             ...relationship, resolvedTarget: relationship.target,
         }));
+    const link = root && chartDrawingLink(root);
+    let userShapes;
+    if (link) {
+        const relation = relationships.find(item=>item.id===link.id);
+        const part = relation?.targetMode!=='External' && relation?.type===link.type && relation.resolvedTarget;
+        userShapes = {relationshipId:link.id};
+        if (!part || !pkg.hasPart(part)) userShapes.issue = 'chart-drawing-relationship';
+        else {
+            userShapes.partPath=part;
+            try {
+                const source = pkg.readXmlPart?.(part)?.tree ?? parseOoxmlXml(pkg.readText(part));
+                userShapes.members=chartDrawingMembers(firstElement(source),root.name.namespaceUri);
+            } catch { userShapes.issue='chart-drawing-structure' }
+        }
+    }
+    const drawingOptions=chartDrawingOptions(root);
+    const overrides=relationships.filter(r=>r.type?.endsWith('/themeOverride'));
+    if(overrides.length===1){
+        const strict=root.name.namespaceUri===OOXML_NAMESPACE.strictChart;
+        const ns=strict?OOXML_NAMESPACE.strictDrawingml:OOXML_NAMESPACE.drawingml;
+        const rel=strict?OOXML_NAMESPACE.strictRelationshipAttributes:OOXML_NAMESPACE.relationshipAttributes;
+        const target=overrides[0];
+        if(target.targetMode!=='External' && target.type===rel+'/themeOverride'
+            && target.resolvedTarget && pkg.hasPart(target.resolvedTarget)) {
+            try {
+                const document=pkg.readXmlPart?.(target.resolvedTarget)?.tree??parseOoxmlXml(pkg.readText(target.resolvedTarget));
+                const host=firstElement(document);
+                if(host?.name.localName==='themeOverride' && host.name.namespaceUri===ns){
+                    for (const option of themeDrawingOptions(host))drawingOptions.push(option);
+                }
+            } catch { /* Leave unreadable optional parts intact for schema diagnostics. */ }
+        }
+    }
     const data = chartWorkbook(root, relationships);
     const workbook = data?.kind === 'embedded' && !pkg.hasPart(data.partPath)
         ? { kind: 'missing', relationshipId: data.relationshipId, partPath: data.partPath } : data;
@@ -64,12 +104,19 @@ export function parseWordChartContent(pkg, partPath) {
         .map(parseChartAxis);
     const title = drawingText(firstChild(chart, 'title'));
     const legendElement = firstChild(chart, 'legend');
-    const legendPosition = chartLegendPosition(valueOf(firstChild(legendElement, 'legendPos')));
+    const position = firstChild(legendElement, 'legendPos');
+    const legendPosition = position && chartLegendPosition(valueOf(position) ?? 'r');
     const legendOverlay = booleanValue(firstChild(legendElement, 'overlay'));
     const plotVisibleOnly = booleanValue(firstChild(chart, 'plotVisOnly'));
-    const displayBlanksAs = valueOf(firstChild(chart, 'dispBlanksAs'));
+    const blanks = firstChild(chart, 'dispBlanksAs');
+    const displayBlanksAs = blanks && (valueOf(blanks) ?? 'zero');
+    const extensions = officeChartExtensions(root);
     return {
         format: 'classic',
+        ...(extensions.length ? {extensions} : {}),
+        options: wordChartOptions(root),
+        drawingOptions,
+        ...(userShapes ? { userShapes } : {}),
         ...(title ? { title } : {}),
         ...(workbook ? { workbook } : {}),
         plots,
@@ -120,6 +167,7 @@ function parseChartExContent(root) {
     const title = drawingText(firstChild(chart, 'title'));
     return {
         format: 'chartex',
+        ...(chartExCanDraw(root) ? {renderAs:'clustered-column'} : {}),
         ...(title ? { title } : {}),
         plots: [...plotMap.values()],
         axes: childElements(plotArea, 'axis').map(parseChartExAxis),
@@ -146,16 +194,27 @@ function parseChartExData(element) {
     return result;
 }
 function parseChartExDimension(element, numeric) {
-    const levels = childElements(element, 'lvl').map((level) => childElements(level, 'pt')
-        .sort((left, right) => (integerAttribute(left, 'idx') ?? 0) - (integerAttribute(right, 'idx') ?? 0))
-        .map((point) => numeric ? Number(textValue(point)) : textValue(point))
-        .filter((value) => typeof value === 'string' || Number.isFinite(value)));
+    // A missing pt index is a hole, not a shift of later values. Keep
+    // explicit indexes compact even for a very large declared ptCount.
+    let count=0;
+    const levels=childElements(element,'lvl').map(level=>{
+        count=Math.max(count,integerAttribute(level,'ptCount')??0);
+        const slots=new Map();
+        for (const point of childElements(level,'pt')) {
+            const index=integerAttribute(point,'idx'), text=textValue(point);
+            if (!Number.isInteger(index) || index<0 || index>0xffffffff ||
+                numeric && (!text?.trim() || !Number.isFinite(Number(text)))) continue;
+            slots.set(index,numeric ? Number(text) : text);
+            count=Math.max(count,index+1);
+        }
+        return [...slots].sort(([a],[b])=>a-b).map(([index,value])=>({index,value}));
+    });
     const firstLevel = childElements(element, 'lvl')[0];
     const formula = textValue(firstChild(element, 'f')) || undefined;
     const numberFormat = valueOf(firstLevel, 'formatCode');
     return {
         ...(formula ? { formula } : {}),
-        levels,
+        levels, count,
         ...(numberFormat ? { numberFormat } : {}),
     };
 }
@@ -163,7 +222,19 @@ function parseChartExSeries(element, index, dataById) {
     const dataId = valueOf(firstChild(element, 'dataId'));
     const data = dataById.get(dataId ?? '');
     const categories = data?.category?.levels ?? [];
-    const categoryCount = Math.max(0, ...categories.map((level) => level.length));
+    const labels = new Map();
+    for (const level of categories) for (const {index,value} of level) {
+        const current=labels.get(index)??[];
+        if (value!==undefined && value!=='') current.push(value);
+        labels.set(index,current);
+    }
+    const categoryIndexes=[...labels.keys()].sort((a,b)=>a-b);
+    const sparse=(key,indices,count=indices.length)=>count!==indices.length || indices.some((v,i)=>v!==i)
+        ? {[key+'Indexes']:indices,[key+'PointCount']:count} : {};
+    const numeric=(field,key,dim)=>{
+        const points=dim?.levels[0]??[];
+        return {[field]:points.map(p=>p.value),...sparse(key,points.map(p=>p.index),dim?.count)};
+    };
     const nameSource = firstChild(element, 'tx');
     const name = drawingText(nameSource);
     const nameFormula = textValue(firstDescendant(nameSource, 'f')) || undefined;
@@ -185,21 +256,15 @@ function parseChartExSeries(element, index, dataById) {
         ...(data?.x?.formula ? { xFormula: data.x.formula } : {}),
         ...(data?.y?.formula ? { yFormula: data.y.formula } : {}),
         ...(data?.size?.formula ? { bubbleSizeFormula: data.size.formula } : {}),
-        categories: Array.from({ length: categoryCount }, (_, categoryIndex) => categories
-            .map((level) => level[categoryIndex])
-            .filter((value) => value !== undefined && value !== '')
-            .join(' / ')),
-        ...(categories.length ? { categoryLevels: categories.map((level) => level.map(String)) } : {}),
-        values: numericChartExValues(data?.value),
-        ...(data?.x ? { xValues: numericChartExValues(data.x) } : {}),
-        ...(data?.y ? { yValues: numericChartExValues(data.y) } : {}),
-        ...(data?.size ? { bubbleSizes: numericChartExValues(data.size) } : {}),
+        categories:categoryIndexes.map(i=>labels.get(i).join(' / ')),
+        ...(categories.length ? {categoryLevels:categories,...sparse('category',categoryIndexes,data.category.count)} : {}),
+        ...numeric('values','value',data?.value),
+        ...(data?.x ? numeric('xValues','x',data.x) : {}),
+        ...(data?.y ? numeric('yValues','y',data.y) : {}),
+        ...(data?.size ? numeric('bubbleSizes','bubbleSize',data.size) : {}),
         ...(data?.value?.numberFormat ? { numberFormat: data.value.numberFormat } : {}),
         ...(layoutProperties ? { layoutProperties } : {}),
     };
-}
-function numericChartExValues(data) {
-    return (data?.levels[0] ?? []).map(Number).filter(Number.isFinite);
 }
 function parseChartExLayoutProperties(element) {
     if (!element)
@@ -275,11 +340,15 @@ export function parseWordDiagramContent(pkg, input) {
     if (!dataRoot)
         return undefined;
     const cache = readWordDiagramCache(pkg, input.data, dataRoot, input.relationships ?? new Map(), input.size);
-    const nodes = descendants(dataRoot, 'pt').map(parseDiagramNode);
-    const connections = descendants(dataRoot, 'cxn').map(parseDiagramConnection);
+    const listItems=(list,child)=>childElements(firstChild(dataRoot,list),child).filter(n=>n.name.namespaceUri===dataRoot.name.namespaceUri);
+    const nodes = listItems('ptLst','pt').map(parseDiagramNode);
+    const connections = listItems('cxnLst','cxn').map(parseDiagramConnection);
     const layoutRoot = input.layout ? readWordDrawingPartRoot(pkg, input.layout) : undefined;
     const styleRoot = input.quickStyle ? readWordDrawingPartRoot(pkg, input.quickStyle) : undefined;
     const colorsRoot = input.colors ? readWordDrawingPartRoot(pkg, input.colors) : undefined;
+    const roots={data:dataRoot,layout:layoutRoot,quickStyle:styleRoot,colors:colorsRoot};
+    const definitions=diagramSources.filter(source=>input[source.part]).map(source=>
+        diagramDefinition(roots[source.part],source,input.namespace ?? dataRoot.name.namespaceUri));
     const algorithm = firstDescendant(layoutRoot, 'alg');
     const layoutType = diagramLayoutType(valueOf(algorithm, 'type'));
     const layoutDirection = diagramLayoutDirection(valueOf(descendants(algorithm, 'param').find((param) => valueOf(param, 'type') === 'linDir')));
@@ -294,6 +363,7 @@ export function parseWordDiagramContent(pkg, input) {
             ...(input.colors ? { colors: input.colors } : {}),
             ...(cache ? { drawing: cache.partPath } : {}),
         },
+        definitions,
         ...(layoutName ? { layoutName } : {}),
         ...(layoutType ? { layoutType } : {}),
         ...(layoutDirection ? { layoutDirection } : {}),
@@ -306,13 +376,53 @@ export function parseWordDiagramContent(pkg, input) {
         ...(cache?.hierarchy ? { hierarchy: cache.hierarchy } : {}),
     };
 }
+function chartPercentage(parent, tag, key, fallback) {
+    const element = firstChild(parent, tag);
+    if (!element) return {};
+    const value = valueOf(element);
+    if (value === undefined) return { [key]: fallback };
+    if (!/^[+-]?\d+%?$/u.test(value.trim())) return {};
+    const number = Number(value.trim().replace(/%$/u, ''));
+    return Number.isSafeInteger(number) ? { [key]: number } : {};
+}
+// Keep explicit false values. A series can turn off labels inherited
+// from the plot, while a point can hide one value or supply its own text.
+function chartLabels(host) {
+    const child = (node, key) => childElements(node, key).find(item => item.name.namespaceUri === host.name.namespaceUri);
+    const labels = child(host, 'dLbls');
+    if (!labels) return {};
+    const settings = node => {
+        const data = {};
+        for (const [field, key] of [['hidden','delete'], ['showValue','showVal'], ['showCategory','showCatName'], ['showSeries','showSerName']]) {
+            const flag = booleanValue(child(node, key));
+            if (flag !== undefined) data[field] = flag;
+        }
+        const position = valueOf(child(node, 'dLblPos'));
+        if (position) data.position = position;
+        const separator = child(node, 'separator');
+        if (separator) data.separator = textValue(separator);
+        return data;
+    };
+    const dataLabels = settings(labels);
+    const points = [];
+    for (const item of childElements(labels, 'dLbl')) {
+        if (item.name.namespaceUri !== host.name.namespaceUri) continue;
+        const index = numberValue(child(item, 'idx'));
+        if (!Number.isSafeInteger(index) || index < 0) continue;
+        const source = child(item, 'tx');
+        const value = drawingText(child(source, 'rich')) || textValue(child(child(child(source, 'strRef'), 'strCache'), 'pt'));
+        points.push({ index, ...settings(item), ...(value ? { textSource: { value } } : {}) });
+    }
+    if (points.length) dataLabels.points = points;
+    return { dataLabels };
+}
 function parseChartPlot(element) {
+    const filtered = filteredChartSeries(element);
     const type = CHART_PLOTS.get(element.name.localName) ?? 'unknown';
     const directionValue = valueOf(firstChild(element, 'barDir'));
     const grouping = valueOf(firstChild(element, 'grouping'));
     const scatterStyle = valueOf(firstChild(element, 'scatterStyle'));
     const radarStyle = valueOf(firstChild(element, 'radarStyle'));
-    const holeSize = numberValue(firstChild(element, 'holeSize'));
     const firstSliceAngle = numberValue(firstChild(element, 'firstSliceAng'));
     const varyColors = booleanValue(firstChild(element, 'varyColors'));
     return {
@@ -323,11 +433,16 @@ function parseChartPlot(element) {
         ...(grouping ? { grouping } : {}),
         ...(scatterStyle ? { scatterStyle } : {}),
         ...(radarStyle ? { radarStyle } : {}),
-        ...(holeSize === undefined ? {} : { holeSize }),
+        ...chartPercentage(element, 'holeSize', 'holeSize', 10),
+        ...chartPercentage(element, 'gapWidth', 'gapWidth', 150),
+        ...chartPercentage(element, 'gapDepth', 'gapDepth', 150),
+        ...chartPercentage(element, 'overlap', 'overlap', 0),
         ...(firstSliceAngle === undefined ? {} : { firstSliceAngle }),
         ...(varyColors === undefined ? {} : { varyColors }),
+        ...chartLabels(element),
         axisIds: childElements(element, 'axId').map((axis) => valueOf(axis)).filter(isString),
-        series: childElements(element, 'ser').map(parseChartSeries),
+        series: childElements(element, 'ser').filter(ser=>ser.name.namespaceUri===element.name.namespaceUri).map(parseChartSeries),
+        ...(filtered.length ? { filteredSeries:filtered.map(({node})=>parseChartSeries(node)) } : {}),
     };
 }
 function parseChartSeries(element) {
@@ -337,7 +452,18 @@ function parseChartSeries(element) {
     const xSource = firstChild(element, 'xVal');
     const ySource = firstChild(element, 'yVal');
     const bubbleSource = firstChild(element, 'bubbleSize');
+    const captions = filteredChartCaptions(element);
+    const filteredTitle = captions.title[0]?.node;
+    const filteredCategories = captions.categories[0]?.node;
+    const filteredTitleData = referenceData(filteredTitle, 'string');
+    const filterReferences = Object.fromEntries([['title', nameSource], ['categories', categorySource],
+        ['values', valueSource], ['x', xSource], ['y', ySource], ['sizes', bubbleSource]]
+        .flatMap(([key,source]) => {
+            const references = chartFilterReferences(source);
+            return references ? [[key, references]] : [];
+        }));
     const nameData = referenceData(nameSource, 'string');
+    const name = nameData.values[0] ?? textValue(firstChild(nameSource, 'v'));
     const categoryData = referenceData(categorySource, 'category');
     const valueData = referenceData(valueSource, 'number');
     const xData = referenceData(xSource, 'number');
@@ -346,20 +472,31 @@ function parseChartSeries(element) {
     const smooth = booleanValue(firstChild(element, 'smooth'));
     const marker = valueOf(firstDescendant(firstChild(element, 'marker'), 'symbol'));
     return {
+        ...(filteredTitle ? {filteredTitle:{name:filteredTitleData.values[0] ?? textValue(firstChild(filteredTitle,'v')),
+            formula:filteredTitleData.formula}} : {}),
+        ...(filteredCategories ? {filteredCategories:referenceData(filteredCategories,'category')} : {}),
+        ...(Object.keys(filterReferences).length ? {filterReferences} : {}),
         index: integerValue(firstChild(element, 'idx')) ?? 0,
         order: integerValue(firstChild(element, 'order')) ?? 0,
-        ...(nameData.values[0] ? { name: String(nameData.values[0]) } : {}),
+        ...(name ? { name: String(name) } : {}),
         ...(nameData.formula ? { nameFormula: nameData.formula } : {}),
         ...(categoryData.formula ? { categoryFormula: categoryData.formula } : {}),
         ...(valueData.formula ? { valueFormula: valueData.formula } : {}),
         ...(xData.formula ? { xFormula: xData.formula } : {}),
         ...(yData.formula ? { yFormula: yData.formula } : {}),
         ...(bubbleData.formula ? { bubbleSizeFormula: bubbleData.formula } : {}),
+        ...chartLabels(element),
         categories: categoryData.values.map(String),
+        ...(categoryData.levels ? { categoryLevels:categoryData.levels } : {}),
+        ...(categoryData.indexes ? { categoryIndexes:categoryData.indexes, categoryPointCount:categoryData.count } : {}),
         values: valueData.values.filter(isNumber),
+        ...(valueData.indexes ? { valueIndexes:valueData.indexes, valuePointCount:valueData.count } : {}),
         ...(xData.values.length ? { xValues: xData.values.filter(isNumber) } : {}),
+        ...(xData.indexes ? { xIndexes:xData.indexes, xPointCount:xData.count } : {}),
         ...(yData.values.length ? { yValues: yData.values.filter(isNumber) } : {}),
+        ...(yData.indexes ? { yIndexes:yData.indexes, yPointCount:yData.count } : {}),
         ...(bubbleData.values.length ? { bubbleSizes: bubbleData.values.filter(isNumber) } : {}),
+        ...(bubbleData.indexes ? { bubbleSizeIndexes:bubbleData.indexes, bubbleSizePointCount:bubbleData.count } : {}),
         ...(valueData.numberFormat ? { numberFormat: valueData.numberFormat } : {}),
         ...(smooth === undefined ? {} : { smooth }),
         ...(marker ? { marker } : {}),
@@ -386,6 +523,7 @@ function parseChartAxis(element) {
         ...(position ? { position } : {}),
         ...(title ? { title } : {}),
         ...(crossesAxisId ? { crossesAxisId } : {}),
+        ...chartPercentage(element, 'lblOffset', 'labelOffset', 100),
         ...(minimum === undefined ? {} : { minimum }),
         ...(maximum === undefined ? {} : { maximum }),
         ...(majorUnit === undefined ? {} : { majorUnit }),
@@ -445,17 +583,29 @@ function referenceData(element, kind) {
         .map((points) => points.get(index))
         .filter(isString)
         .join(pointMaps.length > 1 ? ' / ' : ''));
-    const values = kind === 'number'
-        ? rawValues.map((value) => Number(value)).filter(Number.isFinite)
-        : rawValues;
+    // A missing c:pt is a gap, not an instruction to move subsequent
+    // points to earlier categories. Retain sparse coordinates without
+    // allocating an array whose length comes from untrusted OOXML.
+    const numeric = kind === 'number';
+    const values = [], positions = [];
+    for (const [i, raw] of rawValues.entries()) {
+        if (numeric && (!raw.trim() || !Number.isFinite(Number(raw)))) continue;
+        positions.push(indexes[i]);
+        values.push(numeric ? Number(raw) : raw);
+    }
+    const count = Math.max(integerValue(firstChild(cache, 'ptCount')) ?? 0, (positions.at(-1) ?? -1) + 1);
+    const sparse = (numeric || kind === 'category') && (count !== values.length || positions.some((v,i) => v !== i));
     return {
         ...(formula ? { formula } : {}),
+        ...(cache?.name.localName==='multiLvlStrCache' ? { levels:pointMaps.map(points=>
+            [...points].sort(([a],[b])=>a-b).map(([index,value])=>({index,value}))) } : {}),
+        ...(sparse ? { indexes:positions, count } : {}),
         values,
         ...(numberFormat ? { numberFormat } : {}),
     };
 }
 function definitionTitle(root) {
-    const title = firstDescendant(root, 'title');
+    const title = firstChild(root, 'title');
     return valueOf(title) ?? (textValue(title) || undefined);
 }
 function drawingText(element) {

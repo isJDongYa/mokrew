@@ -82,3 +82,118 @@ export async function checkDocxInteractiveFields({ openOffice, reopenSavedOffice
   await toggleMax(false);
   await resize(1280, 900);
 }
+
+export async function checkPromptAnswer(context) {
+  const {setup}=await import('./check-docx-region-transfer-desktop.mjs');
+  const d=await setup(context,interactiveFieldFixtures[0],'prompt-answer');
+  const {shot,passed,evaluate,until,mouseClick}=context;
+  const form='.form-popover form';
+  const verify=async value=>{
+    const expected=['Confirmed reporting period: '+value,'Repeated reporting period: '+value,
+      'Frozen reporting period: Signed earlier','Terminal assignment: Station 2'];
+    const lines=()=>evaluate('Array.from(document.querySelectorAll(".document-body .office-page p[data-paragraph]"),n=>n.innerText.trim()).filter(s=>/^(Confirmed reporting|Repeated reporting|Frozen reporting|Terminal assignment)/.test(s))');
+    await until(async()=>JSON.stringify(await lines())===JSON.stringify(expected),'prompt updates both unlocked references only');
+    assert.equal(await evaluate('document.querySelectorAll("[data-word-missing-reference]").length'),0);
+    await d.step('values',{lines:await lines()});
+  };
+  const open=async value=>{
+    await mouseClick('[role=tab][aria-label="引用"]');
+    await d.command('回答域提示');
+    await d.observe(form+' textarea[aria-label="回答"]');
+    const match=await evaluate('Array.from(document.querySelector('+
+      JSON.stringify(form+' select[aria-label="域提示"]')+').options).find(o=>o.text==="Which reporting week?")?.value');
+    assert.ok(match);
+    await evaluate('('+function(value){
+      const select=document.querySelector('.form-popover form select[aria-label="域提示"]');
+      select.value=value;
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+    }+')('+JSON.stringify(match)+')');
+    await mouseClick(form+' textarea[aria-label="回答"]');
+    await d.typing(value);
+    assert.equal(await evaluate('document.querySelector('+JSON.stringify(form+' textarea')+').value'),value);
+  };
+  const old='Awaiting period';
+  await verify(old);
+  const rev=(await d.status()).revision;
+  await open('Unsent period');
+  await shot('prompt-answer-draft');
+  await d.press('Escape','Escape',27);
+  await until(()=>evaluate('!document.querySelector(".form-popover form")'),'cancel reporting week prompt');
+  assert.equal((await d.status()).revision,rev);
+  await d.count(0);
+  await verify(old);
+  await open(routingAnswer);
+  await mouseClick(form+' button[type=submit]');
+  await d.count(1);
+  await verify(routingAnswer);
+  await shot('prompt-answer-period');
+  await d.back('撤销',0);
+  await verify(old);
+  await d.back('重做',1);
+  await verify(routingAnswer);
+  const parts=await d.save(/^word\/document\.xml$/u);
+  const xml=Buffer.from(parts['word/document.xml']).toString();
+  assert.match(xml,/w:name="RoutingPeriod"/u);
+  assert.match(xml,/w:instr="ASK [^"]+"[\s\S]{0,130}<w:vanish w:val="1"\/>/u);
+  assert.ok(xml.includes('Signed earlier')&&!xml.includes('Unsent period')&&!xml.includes(old));
+  await verify(routingAnswer);
+  passed('UI-E071');
+}
+
+export const brokenRefFixtures=['mokrew-docx-visual-missing-bookmark-20261211-01.docx'];
+export async function checkBrokenRef(context) {
+  const {setup}=await import('./check-docx-region-transfer-desktop.mjs');
+  const {evaluate,mouseClick,call,mousePoint,until,shot,passed}=context;
+  const d=await setup(context,brokenRefFixtures[0],'broken-ref');
+  const field='[data-word-field-id][data-word-missing-reference="MissingCalibration"]';
+  const warning='[data-word-format-mark="missing-reference"]';
+  const button=n=>' button[aria-label="'+n+'"]';
+  const original=await d.status();
+  const unchanged=async label=>{
+    await until(()=>evaluate('getSelection().toString()==="Old result" && !!getSelection().focusNode?.parentElement?.closest(\'[data-paragraph="word:para:7B0C0002"]\')'),'stale result remains in the original field');
+    await d.observe(field+'[data-word-field-focused]');
+    await d.observe(warning);
+    const {cursor,revision,dirty}=await d.status();
+    assert.equal(cursor,original.cursor);
+    assert.equal(revision,original.revision);
+    assert.equal(dirty,false);
+    const w=await d.word();
+    assert.deepEqual(w.fields,d.original.fields);
+    assert.deepEqual(w.blocks.map(p=>p.text),d.original.blocks.map(p=>p.text));
+    await d.step(label,{text:await d.text(field),selected:await evaluate('getSelection().toString()')});
+  };
+  await d.observe(warning);
+  assert.equal(await d.text(field),'Old result');
+  await d.command('定位失效引用');
+  await unchanged('locate');
+  await shot('broken-ref-original');
+  const point=await mousePoint(field);
+  const modifiers=await evaluate('navigator.platform.startsWith("Mac")?4:2');
+  for(const type of ['mousePressed','mouseReleased']) {
+    await call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1,modifiers});
+  }
+  const alert='.word-missing-reference';
+  await d.observe(alert+' [role=alert]');
+  const message=await d.text(alert+' [role=alert]');
+  assert.match(message,/找不到引用源.*MissingCalibration/u);
+  await d.step('jump',{message});
+  await shot('broken-ref-jump');
+  await mouseClick(alert+button('返回原域'));
+  await unchanged('jump closed');
+  await d.command('更新选定域');
+  const panel='.form-popover form';
+  await d.observe(panel+' select');
+  const active=await evaluate('document.querySelector(".form-popover form select").value');
+  assert.equal(active,d.original.fields.find(f=>f.result==='Old result').id);
+  await mouseClick(panel+' button[type=submit]');
+  await d.observe(panel+' .word-ref-update-error:not([hidden])');
+  const result=await d.text(panel+' .word-ref-update-error');
+  assert.match(result,/未更新.*MissingCalibration/u);
+  await d.step('refresh',{result});
+  await shot('broken-ref-refresh');
+  await mouseClick(panel+button('返回原域'));
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  await unchanged('refresh closed');
+  await shot('broken-ref-return');
+  passed('UI-E070');
+}

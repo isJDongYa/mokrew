@@ -39,6 +39,7 @@ export function wordCommentAnchor(comment: Fields, paragraphs: Paragraphs): HTML
 
 export function createWordComments(app: Workbench, documentBody: HTMLElement, options: {
   changeVisibility: () => void;
+  visible: (comment: Fields) => boolean;
   editable: () => boolean;
   write: (command: Fields) => Promise<void>;
 }) {
@@ -51,9 +52,11 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
   heading.append(element('span', '', title), button(label(['关闭批注', 'Close comments']), () => setOpen(false), 'x'));
   const tools = element('div', 'word-comments-tools');
   const filters = element('div', 'word-comments-filters');
-  const active = button(label(['未解决', 'Open']), () => setFilter(false));
-  const all = button(label(['全部', 'All']), () => setFilter(true));
-  filters.append(active, all);
+  type Filter = 'open' | 'resolved' | 'all';
+  const active = button(label(['未解决', 'Open']), () => setFilter('open'));
+  const done = button(label(['已解决', 'Resolved']), () => setFilter('resolved'));
+  const all = button(label(['全部', 'All']), () => setFilter('all'));
+  filters.append(active, done, all);
   const previous = button(label(['上一条批注', 'Previous comment']), () => step(-1), 'chevron-up');
   const next = button(label(['下一条批注', 'Next comment']), () => step(1), 'chevron-down');
   tools.append(filters, previous, next);
@@ -65,7 +68,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
   const across = element('span'), along = element('span');
   leader.append(across, along);
 
-  let showAll = false;
+  let filter: Filter = 'open';
   let selected = '';
   let selectedReply = '';
   let threads: Thread[] = [];
@@ -73,7 +76,10 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
   let painted: { name: string; range: StaticRange }[] = [];
   let geometryFrame = 0;
   const drafts = new Map<string, string>();
-  const visible = (thread: Thread) => showAll || thread.comment.resolved !== true;
+  const collapsedReplies = new Set<string>();
+  const visible = (thread: Thread) => (options.visible(thread.comment) || thread.replies.some(options.visible))
+    && (filter === 'all' || filter === (thread.comment.resolved === true ? 'resolved' : 'open'));
+  const complete = (thread: Thread) => options.visible(thread.comment) && thread.replies.every(options.visible);
   const enabled = () => threads.some(visible);
   const caption = (comment: Fields) => stringValue(comment.author) || label(['未知作者', 'Unknown author']);
   const dateFormat = new Intl.DateTimeFormat(app.language, { dateStyle: 'medium', timeStyle: 'short' });
@@ -130,12 +136,18 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     scheduleLeader();
   }
 
-  function setFilter(value: boolean): void {
-    showAll = value;
-    if (!threads.some(thread=>thread.id===selected && visible(thread))) selected=selectedReply='';
+  function setFilter(value: Filter): void {
+    filter = value;
+    refreshFilter();
+    options.changeVisibility();
+  }
+
+  function refreshFilter(): void {
+    const thread = threads.find(thread=>thread.id===selected && visible(thread));
+    if (!thread) selected=selectedReply='';
+    else if (selectedReply && !thread.replies.some(r=>r.id===selectedReply && options.visible(r))) selectedReply='';
     paint();
     render();
-    options.changeVisibility();
   }
 
   function clearPaint(): void {
@@ -197,6 +209,9 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
     const current = items.findIndex(thread => thread.id === selected);
     const index = current < 0 ? (direction === 1 ? 0 : items.length - 1) : (current + direction + items.length) % items.length;
     choose(items[index]!);
+    // Move keyboard focus with ribbon/pane navigation after scrolling both surfaces.
+    cards.querySelector<HTMLButtonElement>('[data-word-comment-active="true"] [data-word-comment-locate]')
+      ?.focus({ preventScroll: true });
   }
 
   function deleteButton(commentId: string, caption: Caption): HTMLButtonElement {
@@ -209,11 +224,14 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
 
   function render(): void {
     if (pane.hidden) return;
-    active.setAttribute('aria-pressed', String(!showAll));
-    all.setAttribute('aria-pressed', String(showAll));
+    active.setAttribute('aria-pressed', String(filter === 'open'));
+    done.setAttribute('aria-pressed', String(filter === 'resolved'));
+    all.setAttribute('aria-pressed', String(filter === 'all'));
     previous.disabled = next.disabled = !enabled();
     const rows = threads.filter(visible).map(thread => {
-      const { id, comment, replies, marker } = thread;
+      const { id, comment, marker } = thread;
+      const replies = thread.replies.filter(options.visible);
+      const showRoot = options.visible(comment);
       const editing = options.editable() && id === selected;
       const card = element('article', 'word-comment-card');
       card.dataset.wordCommentThread = id;
@@ -233,7 +251,36 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       if (comment.resolved) header.append(element('span', 'word-comment-resolved', label(['已解决', 'Resolved'])));
       const excerpt = element('div', 'word-comment-text', stringValue(comment.text));
       excerpt.addEventListener('click', () => choose(thread));
-      card.append(header, excerpt);
+      if (showRoot) card.append(header, excerpt);
+      else {
+        const hidden = label(['首条批注已由作者筛选隐藏', 'Original comment filtered by author']);
+        const context = button(hidden, () => choose(thread), undefined, 'word-comment-locate');
+        context.dataset.wordCommentLocate = id;
+        card.append(context);
+      }
+      let replyList: HTMLElement = card;
+      if (replies.length && options.editable()) {
+        replyList = element('div', 'word-comment-replies');
+        const expand = button('', () => {
+          if (collapsedReplies.has(id)) collapsedReplies.delete(id);
+          else {
+            collapsedReplies.add(id);
+            if (selected === id) selectedReply = '';
+            replyList.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed', 'false');
+          }
+          update();
+        }, undefined, 'word-comment-expand');
+        const update = () => {
+          const closed = collapsedReplies.has(id);
+          replyList.hidden = closed;
+          const title = label(closed ? ['展开回复', 'Show replies'] : ['收起回复', 'Hide replies']);
+          expand.setAttribute('aria-expanded', String(!closed));
+          expand.setAttribute('aria-label', title);
+          expand.textContent = title + ' (' + replies.length + ')';
+        };
+        update();
+        card.append(expand, replyList);
+      }
       for (const reply of replies) {
         const row = element('div', 'word-comment-reply');
         const replyId = stringValue(reply.id);
@@ -249,16 +296,18 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
         content.setAttribute('aria-pressed',String(id===selected && replyId===selectedReply));
         const chooseReply=()=>{
           choose(thread,true,replyId);
-          cards.querySelector<HTMLElement>('[data-word-comment-reply] [aria-pressed=true]')?.focus({preventScroll:true});
+          const activeReply = cards.querySelector<HTMLElement>('[data-word-comment-reply] [aria-pressed=true]');
+          activeReply?.scrollIntoView({ block: 'nearest' });
+          activeReply?.focus({ preventScroll: true });
         };
         content.addEventListener('click',chooseReply);
         content.addEventListener('keydown',event=>{
           if (event.key==='Enter' || event.key===' ') { event.preventDefault(); chooseReply() }
         });
         row.append(author,content);
-        card.append(row);
+        replyList.append(row);
       }
-      if (!editing) return card;
+      if (!editing || !showRoot) return card;
       const actions = element('div', 'word-comment-actions');
       const resolved = comment.resolved === true;
       const toggle = button(label(resolved ? ['重新打开批注', 'Reopen comment'] : ['解决批注', 'Resolve comment']), () => {
@@ -274,7 +323,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
             type: 'textarea', value: stringValue(comment.text) }], async ({ text }) => {
             if (text?.trim() && text !== comment.text) await options.write({ kind: 'word.updateComment', commentId: id, text });
           }) },
-          { label: remove, icon: 'trash-2', separated: true, run: () => {
+          { label: remove, disabled: !complete(thread), icon: 'trash-2', separated: true, run: () => {
             if (drafts.get(id)?.trim()) confirmThreads(anchor,[thread]);
             else app.act(() => options.write({ kind:'word.deleteComment',commentId:id }));
           } },
@@ -290,27 +339,53 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
         field.setAttribute('aria-label', prompt);
         field.value = drafts.get(id) ?? '';
         const send = button(label(['发送回复', 'Send reply']), () => form.requestSubmit(), 'send');
-        send.disabled = !field.value.trim();
+        const cancel = button(label(['取消回复', 'Discard reply']), () => {
+          drafts.delete(id);
+          field.value = '';
+          updateDraft();
+          field.focus({ preventScroll: true });
+        }, 'x');
+        const updateDraft = () => {
+          send.disabled = field.readOnly || !field.value.trim();
+          cancel.disabled = field.readOnly || !field.value;
+        };
+        updateDraft();
         field.addEventListener('input', () => {
-          drafts.set(id, field.value);
-          send.disabled = !field.value.trim();
+          if (field.value) drafts.set(id, field.value);
+          else drafts.delete(id);
+          updateDraft();
+        });
+        field.addEventListener('keydown', event => {
+          if (event.key !== 'Escape' || event.isComposing || cancel.disabled) return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancel.click();
         });
         form.addEventListener('submit', event => {
           event.preventDefault();
           const text = field.value.trim();
           if (!text || send.disabled) return;
-          send.disabled = true;
+          field.readOnly = true;
+          updateDraft();
           app.act(async () => {
             try {
               await options.write({ kind: 'word.replyComment', commentId: id, author: 'mokrew', text });
               if (drafts.get(id)?.trim() === text) drafts.delete(id);
+              collapsedReplies.delete(id);
               render();
+              if (selected === id) {
+                const list = cards.querySelector<HTMLElement>('[data-word-comment-active=true] .word-comment-replies');
+                if (list) list.scrollTop = list.scrollHeight;
+              }
             } finally {
-              if (send.isConnected) send.disabled = !field.value.trim();
+              field.readOnly = false;
+              updateDraft();
             }
           });
         });
-        form.append(field, send);
+        const controls = element('div', 'word-comment-reply-controls');
+        controls.append(cancel, send);
+        form.append(field, controls);
         card.append(form);
       }
       card.append(actions);
@@ -363,6 +438,7 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       return thread;
     });
     for (const id of drafts.keys()) if (!byId.has(id)) drafts.delete(id);
+    for (const id of collapsedReplies) if (!replies.has(id)) collapsedReplies.delete(id);
     if (!threads.some(thread => thread.id === selected)) selected = '';
     if (!byId.has(selectedReply)) selectedReply='';
     documentBody.addEventListener('click', event => {
@@ -423,31 +499,33 @@ export function createWordComments(app: Workbench, documentBody: HTMLElement, op
       return;
     }
     if (selectedReply) {
-      const reply = thread.replies.find(item => item.id === selectedReply);
+      const reply = thread.replies.find(item => item.id === selectedReply && options.visible(item));
       if (reply) app.act(() => options.write({ kind: 'word.deleteComment', commentId: reply.id }));
       return;
     }
-    confirmThreads(anchor,[thread]);
+    if (complete(thread)) confirmThreads(anchor,[thread]);
+    else deleteMenu(anchor);
   }
 
   function deleteMenu(anchor:HTMLElement):void {
     const activeThread=threads.find(thread=>thread.id===selected && visible(thread));
-    const current=activeThread?.replies.find(reply=>reply.id===selectedReply);
+    const current=activeThread?.replies.find(reply=>reply.id===selectedReply && options.visible(reply));
     const choice=(caption:Caption,items:Thread[])=>({
       label:label(caption),disabled:!options.editable() || !items.length,run:()=>confirmThreads(anchor,items),
     });
     app.popups.menu(anchor,[
       { label:label(['删除当前回复','Delete current reply']),disabled:!options.editable()||!current,
         run:()=>{ if (current && options.editable() && current.id===selectedReply) app.act(()=>options.write({kind:'word.deleteComment',commentId:current.id})) } },
-      choice(['删除当前线程','Delete current thread'],activeThread?[activeThread]:[]),
-      ...(activeThread?.replies??[]).filter(reply=>reply!==current).map(reply=>({
+      choice(['删除当前线程','Delete current thread'],activeThread && complete(activeThread)?[activeThread]:[]),
+      ...(activeThread?.replies??[]).filter(reply=>reply!==current && options.visible(reply)).map(reply=>({
         label:label(['删除回复','Delete reply'])+' · '+stringValue(reply.text).slice(0,28),
         disabled:!options.editable(),
         run:()=>app.act(()=>options.write({kind:'word.deleteComment',commentId:reply.id})),
       })),
+      choice(['删除可见的完整线程','Delete fully visible threads'], threads.filter(item=>visible(item) && complete(item))),
       choice(['删除已解决批注','Delete resolved comments'],threads.filter(item=>item.comment.resolved===true)),
       choice(['删除全部批注','Delete all comments'],threads),
     ]);
   }
-  return { pane, mount, select, deleteCurrent, deleteMenu, toggle: () => setOpen(pane.hidden), step, enabled, get open() { return !pane.hidden } };
+  return { pane, mount, select, refreshFilter, deleteCurrent, deleteMenu, toggle: () => setOpen(pane.hidden), step, enabled, get open() { return !pane.hidden } };
 }

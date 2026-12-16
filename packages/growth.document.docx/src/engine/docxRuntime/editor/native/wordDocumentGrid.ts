@@ -9,7 +9,7 @@ function manuscriptSettings(value: unknown, type: string) {
     || typeof columns !== 'number' || !Number.isInteger(columns) || columns < 1 || columns > 100
     || typeof color !== 'string' || !/^[0-9a-f]{6}$/iu.test(color)
     || previousOrientation !== 'portrait' && previousOrientation !== 'landscape'
-    || typeof previousDirection !== 'string' || !['lrTb','tbRl','tbRlV','btLr','tbLrV'].includes(previousDirection)) {
+    || typeof previousDirection !== 'string' || !['lrTb','tbRl','tbRlV','btLr','tbLrV','lrTbV'].includes(previousDirection)) {
     throw new TypeError('Invalid DOCX manuscript grid');
   }
   return { rows, columns, color, previousOrientation, previousDirection };

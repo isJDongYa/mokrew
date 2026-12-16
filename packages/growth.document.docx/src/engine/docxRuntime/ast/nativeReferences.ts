@@ -1,18 +1,41 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import type { DocxXmlPart } from './xmlPart.js';
 
-type LinkSet = {sourcePart:string; relationships:readonly {id:string; type:string}[]};
+type LinkSet = {sourcePart:string; relationshipPart?:string; relationships:readonly {id:string; type:string}[]};
+type Registration = {path:string; contentType?:string; retainedDigest?:string};
 type Tag = {namespaceUri:string; localName:string};
 type Tree = {name?:Tag; attributes?: readonly {name:Tag; value:string}[]; children?:readonly Tree[]};
-type Markers = Map<string, {starts:number; ends:number; missing:number}>;
+type Markers = Map<string, {starts:number; ends:number; missing:number; refs:number}>;
 type NativeIndex = {
-  references: {id:string; owner:string; image:boolean}[];
+  references: {id:string; owner:string; expected?:string}[];
   markers: Markers;
   commentRanges: Markers;
 };
 export type MissingDocxTarget = Readonly<{ part: string; id: string; target: string }>;
-export type ReferenceProblem = Readonly<{part:string; kind:string; id:string; owner:string; count:number}>;
+export type ReferenceProblem = Readonly<{part:string; kind:string; id:string; owner:string; count:number; retainedDigest?:string}>;
 const byPart = new WeakMap<DocxXmlPart,NativeIndex>();
+
+// Use expanded names so that a vendor element named 'chart' or 'blip'
+// cannot accidentally inherit the constraints of an Office element.
+const wordLinks = new Map([
+  ['headerReference','header'], ['footerReference','footer'], ['hyperlink','hyperlink'],
+  ['altChunk','aFChunk'], ['sourceFileName','frame'], ['subDoc','subDocument'],
+  ['attachedTemplate','attachedTemplate'], ['embedRegular','font'], ['embedBold','font'],
+  ['embedItalic','font'], ['embedBoldItalic','font'],
+]);
+const diagramLinks = new Map([['dm','diagramData'], ['lo','diagramLayout'], ['qs','diagramQuickStyle'], ['cs','diagramColors']]);
+function relationshipKind(tag:Tag, attribute:string, word:boolean) {
+  const {namespaceUri:uri,localName:local} = tag;
+  if (word && attribute === 'id') return wordLinks.get(local);
+  if (uri === ns.drawingml || uri === ns.strictDrawingml) {
+    if (local === 'blip') return 'image';
+    if (local === 'hlinkClick' || local === 'hlinkHover') return 'hyperlink';
+  }
+  if (uri === ns.drawingSvg && local === 'svgBlip') return 'image';
+  if (uri === ns.vml && (local === 'imagedata' || local === 'fill')) return 'image';
+  if ((uri === ns.chart || uri === ns.strictChart) && local === 'chart') return 'chart';
+  if (uri === ns.diagram && local === 'relIds') return diagramLinks.get(attribute);
+}
 
 function nativeIndex(part:DocxXmlPart) {
   const cached = byPart.get(part);
@@ -23,20 +46,22 @@ function nativeIndex(part:DocxXmlPart) {
     if (tag) {
       const local = tag.localName;
       const word = tag.namespaceUri === ns.wordprocessingml || tag.namespaceUri === ns.strictWordprocessingml;
-      const comment = local === 'commentRangeStart' || local === 'commentRangeEnd';
+      const comment = local === 'commentRangeStart' || local === 'commentRangeEnd' || local === 'commentReference';
       if (word && (comment || local === 'bookmarkStart' || local === 'bookmarkEnd')) {
         const markers = comment ? index.commentRanges : index.markers;
         const id = node.attributes?.find(a => a.name.localName === 'id' && a.name.namespaceUri === tag.namespaceUri)?.value ?? '';
-        const counts = markers.get(id) ?? {starts:0, ends:0, missing:0};
+        const counts = markers.get(id) ?? {starts:0, ends:0, missing:0, refs:0};
         if (!id) ++counts.missing;
-        if (local.endsWith('Start')) ++counts.starts;
+        if (local === 'commentReference') ++counts.refs;
+        else if (local.endsWith('Start')) ++counts.starts;
         else ++counts.ends;
         markers.set(id,counts);
       }
       for (const {name,value} of node.attributes ?? []) {
         if (name.namespaceUri !== ns.relationshipAttributes && name.namespaceUri !== ns.strictRelationshipAttributes) continue;
-        if (!['id','embed','link'].includes(name.localName)) continue;
-        index.references.push({id:value,owner:local + '/@' + name.localName,image:local === 'blip' || local === 'svgBlip'});
+        const expected = relationshipKind(tag, name.localName, word);
+        if (!expected && !['id','embed','link'].includes(name.localName)) continue;
+        index.references.push({id:value,owner:local + '/@' + name.localName,expected});
       }
     }
     for (const child of node.children ?? []) visit(child);
@@ -48,7 +73,7 @@ function nativeIndex(part:DocxXmlPart) {
 
 // The same rId in a header and in the main story denotes two independent relationships.
 // An authored defect may survive a round trip but must not multiply or move to a new owner.
-export function docxReferenceProblems(parts: Iterable<DocxXmlPart>, sets:readonly LinkSet[]) {
+export function docxReferenceProblems(parts: Iterable<DocxXmlPart>, sets:readonly LinkSet[], registry:readonly Registration[] = []) {
   const relationships = new Map(sets.map(set => [set.sourcePart,new Map(set.relationships.map(r => [r.id,r.type]))]));
   const problems = new Map<string,ReferenceProblem>();
   for (const part of parts) {
@@ -58,15 +83,19 @@ export function docxReferenceProblems(parts: Iterable<DocxXmlPart>, sets:readonl
     };
     const links = relationships.get(part.path);
     const {references,markers,commentRanges} = nativeIndex(part);
-    for (const {id,owner,image} of references) {
+    for (const {id,owner,expected} of references) {
       const type = links?.get(id);
       if (!type) add('missing-relationship',id,owner);
-      else if (image && !type.endsWith('/image')) add('invalid-image-relationship',id,owner);
+      else if (expected && type !== ns.relationshipAttributes + '/' + expected
+        && type !== ns.strictRelationshipAttributes + '/' + expected) add('invalid-' + expected + '-relationship',id,owner);
     }
     // Point comments have no range markers. Keep their IDs separate from
     // bookmarks and compare each start/end imbalance with the imported part.
-    for (const [id, {starts,ends,missing}] of commentRanges) {
+    for (const [id, {starts,ends,missing,refs}] of commentRanges) {
       if (missing) add('missing-comment-id',id,'commentRange',missing);
+      if (!refs) add('missing-comment-reference',id,'commentReference');
+      if (refs > 1) add('duplicate-comment-reference',id,'commentReference',refs-1);
+      if (Math.min(starts,ends)>1) add('duplicate-comment-range',id,'commentRange',Math.min(starts,ends)-1);
       if (starts !== ends) add('unpaired-comment',id,starts > ends ? 'commentRangeStart' : 'commentRangeEnd',Math.abs(starts-ends));
     }
     for (const [id, {starts,ends,missing}] of markers) {
@@ -75,12 +104,17 @@ export function docxReferenceProblems(parts: Iterable<DocxXmlPart>, sets:readonl
       if (Math.min(starts,ends)>1) add('duplicate-bookmark',id,'bookmark',Math.min(starts,ends)-1);
     }
   }
+  for (const {path,contentType,retainedDigest} of registry) {
+    if (contentType || path === '[Content_Types].xml') continue;
+    problems.set(path,Object.freeze({part:path,kind:'missing-content-type',id:path,owner:'[Content_Types].xml',count:1,retainedDigest}));
+  }
   return Object.freeze([...problems.values()]);
 }
 
-export function assertDocxReferences(parts:Iterable<DocxXmlPart>, sets:readonly LinkSet[], original:readonly ReferenceProblem[] = []) {
-  const key = ({part,kind,id,owner}:ReferenceProblem) => JSON.stringify([part,kind,id,owner]);
+export function assertDocxReferences(parts:Iterable<DocxXmlPart>, sets:readonly LinkSet[], original:readonly ReferenceProblem[] = [],
+  registry:readonly Registration[] = []) {
+  const key = ({part,kind,id,owner,retainedDigest}:ReferenceProblem) => JSON.stringify([part,kind,id,owner,retainedDigest]);
   const known = new Map(original.map(problem => [key(problem),problem.count]));
-  const issue = docxReferenceProblems(parts,sets).find(problem => problem.count > (known.get(key(problem)) ?? 0));
+  const issue = docxReferenceProblems(parts,sets,registry).find(problem => problem.count > (known.get(key(problem)) ?? 0));
   if (issue) throw new Error(`DOCX ${issue.kind} in ${issue.part} at ${issue.owner}#${issue.id}`);
 }

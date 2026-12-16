@@ -22,6 +22,8 @@ export const wordReadSelectorSchema = {
     maxBytes: { type: 'integer', minimum: 2048, maximum: 8388608, description: '当前 AST 查询返回值的 UTF-8 字节上限，必要时按 nextCursor 继续。' },
     timeoutMs: { type: 'integer', minimum: 1, maximum: 60000, description: '查询时间上限，超时返回 docx-read-timeout，可缩小范围后重试。' },
     dependencies: { type: 'boolean', description: 'package 可列出嵌入部件与外部依赖，不访问外部地址。' },
+    plotIndex: { type:'integer', minimum:0, description:'charts 指定图表 id 时，与 seriesIndex 一起使用。按返回的绘图区和系列索引分页读取当前 AST 数据点。' },
+    seriesIndex: { type:'integer', minimum:0, description:'绘图区内从 0 起的系列索引。与 plotIndex 同时填写，返回类别、数值、坐标及气泡大小。' },
     commentText: { type:'boolean', description:'comments 指定批注 id 后按 UTF-16 偏移分段读取正文，按字素边界续读。' },
     explainFormat: { type: 'boolean', description: 'paragraph 可附样式继承路径、显式设置、最终属性与选段混合状态。' },
     column: { type: 'integer', minimum: 1, description: 'table 可选，只返回与指定网格列相交的单元格。第一列为 1。' },

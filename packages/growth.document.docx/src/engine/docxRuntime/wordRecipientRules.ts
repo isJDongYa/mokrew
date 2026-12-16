@@ -1,5 +1,6 @@
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
+import { internalDocxTarget } from './opc/internalTarget.js';
 import type { DocxXmlPart } from './ast/xmlPart.js';
 
 type Key = { column: number; tag: string };
@@ -10,13 +11,13 @@ type Relationship = { id: string; type: string; target: string; resolvedTarget?:
 export type WordMergePartReader = {
   readText(path: string): string | undefined | null;
   hasPart?(path: string): boolean;
+  partTypes?: ReadonlyMap<string, string>;
   readXmlPart?(path: string, maxSourceCharacters: number): DocxXmlPart | undefined;
   relationshipsBySource?: ReadonlyMap<string, readonly Relationship[]>;
 };
 export const maxWordRecipientRuleCharacters = 5 * 1024 * 1024;
 
 const microsoftWordNamespace = 'http://schemas.microsoft.com/office/word/2006/wordml';
-const wordNamespaces = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml, microsoftWordNamespace]);
 const links = [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes];
 
 export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart: string, id: string) {
@@ -25,23 +26,39 @@ export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart
   return relation && { ...relation, target: relation.resolvedTarget ?? relation.target };
 }
 
+// The legacy Microsoft vocabulary and the standard vocabulary use distinct
+// content types. A part of an unrelated kind must not supply recipient rules.
+export function wordRecipientPart(pkg: WordMergePartReader, relation?: Relationship) {
+  const path = internalDocxTarget(relation);
+  if (!path || !relation || !links.some(ns => relation.type === ns + '/recipientData'
+    || relation.type === ns + '/mailMergeRecipientData')) return;
+  const type = pkg.partTypes?.get(path);
+  const legacy = type === 'application/vnd.ms-word.mailMergeRecipientData+xml';
+  if (pkg.partTypes && !legacy && type !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.mailMergeRecipientData+xml') return;
+  let document;
+  if (pkg.readXmlPart && pkg.hasPart) {
+    if (!pkg.hasPart(path)) return;
+    document = pkg.readXmlPart(path, maxWordRecipientRuleCharacters)?.tree;
+  } else {
+    const source = pkg.readText(path);
+    if (source && source.length <= maxWordRecipientRuleCharacters) document = parseOoxmlXml(source, path);
+  }
+  if (!document) return;
+  const root = [OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml, microsoftWordNamespace]
+    .map(namespace => childOoxmlElements(document, namespace, 'recipients')[0]).find(Boolean);
+  if (!root) return;
+  const ns = root.name.namespaceUri;
+  if (pkg.partTypes && legacy !== (ns === microsoftWordNamespace)) return;
+  return { path, root };
+}
+
 export function parseWordRecipientRules(pkg: WordMergePartReader, settingsPart: string, odso: WordChild) {
   if (!odso) return [];
   const link = childOoxmlElements(odso, odso.name.namespaceUri, 'recipientData')[0];
   if (!link) return [];
   const id = links.map(namespace => getOoxmlAttribute(link, namespace, 'id')).find(Boolean);
   const relation = id ? readWordMergeRelationship(pkg, settingsPart, id) : undefined;
-  if (!relation || relation.targetMode === 'External' || !/\/(?:recipientData|mailMergeRecipientData)$/u.test(relation.type)) return [];
-  let document;
-  if (pkg.readXmlPart && pkg.hasPart) {
-    if (!pkg.hasPart(relation.target)) return [];
-    document = pkg.readXmlPart(relation.target, maxWordRecipientRuleCharacters)?.tree;
-  } else {
-    const source = pkg.readText(relation.target);
-    if (source && source.length <= maxWordRecipientRuleCharacters) document = parseOoxmlXml(source, relation.target);
-  }
-  if (!document) return [];
-  const root = [...wordNamespaces].map(namespace => childOoxmlElements(document, namespace, 'recipients')[0]).find(Boolean);
+  const root = wordRecipientPart(pkg, relation)?.root;
   if (!root) return [];
   const ns = root.name.namespaceUri;
   const rules: WordRecipientRule[] = [];

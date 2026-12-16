@@ -4,7 +4,7 @@ import { openWordSettings, opt } from './word-settings.js';
 import { wordFragmentStart, wordSourceOffset } from './word/render/word-paragraph-flow.js';
 import { visibleLines } from './word/render/word-page-margins.js';
 
-type Point = { id:string; offset:number; page:number };
+type Point = { id:string; offset:number; page:number; comment?:string };
 export type WordLocation = Point & {name:string;comment?:string};
 function destinations(word:Fields,pages:HTMLElement[],current:Point) {
   const items:Record<string,WordLocation[]>={page:[],section:[],bookmark:[],comment:[],footnote:[],endnote:[]};
@@ -99,8 +99,13 @@ function destinations(word:Fields,pages:HTMLElement[],current:Point) {
       return targets.find(t=>t.page===(relative?page+n:n));
     }
     const here=order.get(current.id)??-1;
-    const index=targets.findLastIndex(t=>order.get(t.id)!<here || t.id===current.id && t.offset<=current.offset);
     if (!relative) return targets[n-1];
+    // A thread and its replies share an anchor. Use the actual selected
+    // comment when stepping within the modeless locator.
+    const active=kind==='comment' && current.comment!==undefined
+      ? targets.findIndex(t=>t.comment===current.comment) : -1;
+    if (active>=0) return targets[active+n];
+    const index=targets.findLastIndex(t=>order.get(t.id)!<here || t.id===current.id && t.offset<=current.offset);
     const previous=targets[index];
     const between=previous && (previous.id!==current.id || previous.offset!==current.offset);
     const anchor=['bookmark','comment','footnote','endnote'].includes(kind);

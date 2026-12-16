@@ -13,6 +13,15 @@ export function paintWordFontHover(range: Range, format: Fields): (() => void) |
     const last = node === range.endContainer ? range.endOffset : node.length;
     if (last > first) parts.push({ node, first, last });
   }
+  // Replacing text nodes shifts both endpoints of the live inactive highlight.
+  // The temporary spans draw their own selection until the original nodes return.
+  const inactive = CSS.highlights?.get('word-paper-inactive');
+  const highlight = [...inactive ?? []].find((item): item is Range => item instanceof Range && item.intersectsNode(owner));
+  const original = highlight && new StaticRange({
+    startContainer: highlight.startContainer, startOffset: highlight.startOffset,
+    endContainer: highlight.endContainer, endOffset: highlight.endOffset,
+  });
+  if (highlight) inactive?.delete(highlight);
   const restore = parts.map(({ node, first, last }) => {
     const sample = element('span', 'word-font-hover-preview', node.data.slice(first, last));
     if (typeof format.fontFamily === 'string') sample.style.fontFamily = format.fontFamily;
@@ -34,5 +43,13 @@ export function paintWordFontHover(range: Range, format: Fields): (() => void) |
       after.remove();
     };
   });
-  return () => { for (const undo of restore) undo() };
+  return () => {
+    for (const undo of restore) undo();
+    if (inactive && highlight && original && CSS.highlights?.get('word-paper-inactive') === inactive
+      && original.startContainer.isConnected && original.endContainer.isConnected) {
+      highlight.setStart(original.startContainer, original.startOffset);
+      highlight.setEnd(original.endContainer, original.endOffset);
+      inactive.add(highlight);
+    }
+  };
 }

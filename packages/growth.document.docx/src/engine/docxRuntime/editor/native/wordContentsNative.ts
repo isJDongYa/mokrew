@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { markLinkedFieldRefresh } from './wordLinkedFieldNative.js';
 import { collectWordContentsGroups } from '../../wordContentsGroups.js';
 import { createRun } from './wordDocumentEditor.part06.js';
 import { activeWordElements, requireParagraph } from './wordDocumentEditor.part04.js';
@@ -17,6 +18,8 @@ export function writeWordHeadingContents(context, command) {
         throw new Error('DOCX table of contents changed before the update');
     }
     if (group && !hasReplaceableContentsBoundary(group)) throw new Error('This DOCX table of contents contains content outside its field boundaries');
+
+    if (command.reference) markLinkedFieldRefresh(context, { ...command.reference, revisionDate: command.revisionDate });
 
     const knownBookmarks = findOoxmlElements(context.root, context.wordNamespace, 'bookmarkStart');
     const occupiedNames = new Set(knownBookmarks.map(node => getOoxmlAttribute(node, context.wordNamespace, 'name')?.toLowerCase()));

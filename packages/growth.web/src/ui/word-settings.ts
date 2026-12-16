@@ -2,6 +2,12 @@ import { button, element, input } from './dom.js';
 import { type Caption, type OfficeTools, type Fields, stringValue } from './office-ribbon.js';
 
 export type Values = Record<string,string>;
+export type WordSettingsDraft = { page:number; values:Values };
+export type WordSettingsSwitch = {
+  resume?:WordSettingsDraft;
+  validate:()=>void;
+  switchWindow:(take:()=>WordSettingsDraft | undefined)=>void;
+};
 export type Field = {
   key: string; title: Caption; value?: unknown; explicit?:boolean; type?: 'text' | 'number' | 'color' | 'check';
   options?: readonly (readonly [string,Caption])[];
@@ -34,11 +40,27 @@ export const unit = (key:string, title:Caption, value:unknown, min = 0, max = 15
 export const flag = (key:string,title:Caption,value:unknown,disabled?:Field['disabled']):Field =>
   ({key,title,value,type:'check',disabled});
 
+// A Dock resize temporarily detaches the pane. Chromium leaves the dialogs
+// open but removes them from the top layer, disabling their Escape handling.
+export function preserveWordSettings(host:HTMLElement) {
+  const stack = [...host.querySelectorAll<HTMLDialogElement>('dialog.word-settings:modal')];
+  if (!stack.length) return;
+  const saved = stack.map(dialog=>({dialog,top:dialog.scrollTop}));
+  return () => {
+    for (const {dialog,top} of saved) {
+      if (!dialog.isConnected || !dialog.open || dialog.matches(':modal')) continue;
+      dialog.removeAttribute('open');
+      dialog.showModal();
+      dialog.scrollTop = top;
+    }
+  };
+}
+
 // Only changed, enabled fields are written. Blank mixed selections and inherited values are not defaults.
 export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Caption, pages:Page[],
   submit:(values:Values, dirty:Set<string>) => Fields | Promise<Fields> | undefined,
-  preview?:(node:HTMLElement, values:Values) => void, restore?:()=>void, committed?: (values:Values)=>void,
-  insert?:(values:Values,dirty:Set<string>,index:number)=>Fields|undefined) {
+  preview?:(node:HTMLElement, values:Values, dirty:ReadonlySet<string>) => void, restore?:()=>void, committed?: (values:Values)=>void,
+  insert?:(values:Values,dirty:Set<string>,index:number)=>Fields|undefined, windows?:WordSettingsSwitch) {
   const text = (name:Caption) => tools.label(name);
   const dialog = element('dialog','word-settings');
   const form = element('form');
@@ -65,6 +87,19 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
   const changes = new Set<string>();
   const draft:Values = {};
   const controls = new Map<string,{node:HTMLSelectElement | HTMLInputElement; spec:Field; page:number; reveal?:()=>void}>();
+  if (windows) {
+    const change = button(text(['切换窗口','Switch window']),()=>windows.switchWindow(()=>{
+      if (!dialog.open || cancel.disabled) return;
+      try { windows.validate() }
+      catch (error) { feedback.textContent = String(error instanceof Error ? error.message : error); return }
+      const values:Values = {};
+      for (const key of changes) values[key] = draft[key]!;
+      dialog.close();
+      return {page:currentPage,values};
+    }));
+    change.dataset.wordSettingsPage = '';
+    footer.prepend(change);
+  }
   const selectTab = (index:number) => {
     currentPage=index;
     const footerPage=pages[index]?.footer;
@@ -93,7 +128,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     const trigger = parent.trigger;
     parent = undefined;
     refresh();
-    trigger.focus({preventScroll:true});
+    trigger.focus();
     return true;
   }
   const submenus = new Map<HTMLButtonElement,NonNullable<Page['options']>>();
@@ -123,7 +158,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     const missing = [...controls.values()].some(({spec,node})=>spec.required && !node.disabled && !node.value);
     ok.disabled = missing || !!pages[0]?.submitDisabled?.(draft) || !!pages[0]?.requireChanges && ![...changes].some(key=>!controls.get(key)?.node.disabled);
     if(extra)extra.disabled = missing || !!pages[currentPage]?.insert?.disabled;
-    preview?.(sample,draft);
+    preview?.(sample,draft,changes);
   }
   for (const [index,page] of pages.entries()) {
     const tab = button(text(page.name),()=>{selectTab(index); refresh()});
@@ -264,7 +299,19 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     refresh();
     (tabs.children[index] as HTMLElement).focus();
   });
-  selectTab(Math.max(0,pages.findIndex(page=>page.initial)));
+  const resume = windows?.resume;
+  if (resume) for (const [key,value] of Object.entries(resume.values)) {
+    const control = controls.get(key);
+    if (!control) continue;
+    const {node,spec} = control;
+    if (spec.type==='check' && node instanceof HTMLInputElement) {
+      node.indeterminate=false;
+      node.checked=value==='true';
+    } else node.value=value;
+    changes.add(key);
+    draft[key]=value;
+  }
+  selectTab(resume?.page ?? Math.max(0,pages.findIndex(page=>page.initial)));
   refresh();
   form.addEventListener('submit',event => {
     event.preventDefault();
@@ -283,6 +330,7 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
     }
     try {
       if (returnToParent(true)) return;
+      windows?.validate();
       const command = inserting ? insert?.(draft,touched,currentPage) : submit(draft,touched);
       if (!command) { dialog.close(); return }
       ok.disabled = cancel.disabled = true;
@@ -297,9 +345,14 @@ export function openWordSettings(tools:OfficeTools, owner:HTMLElement, title:Cap
   dialog.addEventListener('cancel',event => {
     if (cancel.disabled || returnToParent(false)) event.preventDefault();
   });
+  const parentDialog = owner.closest('dialog[open]');
+  const returnFocus = parentDialog || owner.matches(':focus-visible');
   dialog.addEventListener('close',()=>{
     dialog.remove();
     restore?.();
+    if (returnFocus && (parentDialog || !cancel.disabled)) queueMicrotask(()=>{
+      if (owner.isConnected && owner.getClientRects().length) owner.focus();
+    });
   },{once:true});
   tools.app.popups.close();
   (owner.closest('.document-pane') ?? document.body).append(dialog);
@@ -339,6 +392,13 @@ export function wordCentimeters(tools:OfficeTools, items:readonly { name:Caption
       if (event.key === 'Enter') { event.preventDefault(); control.blur() }
     });
     control.addEventListener('change',() => {
+      if (control.validity.rangeUnderflow) {
+        control.value = saved;
+        tools.app.alert(tools.label(saved
+          ? [label + '不能为负数，已恢复为 ' + saved + ' 厘米。', label + ' cannot be negative. Restored ' + saved + ' cm.']
+          : [label + '不能为负数，请重新输入。', label + ' cannot be negative. Enter a new value.']));
+        return;
+      }
       if (!control.value || !control.reportValidity()) { control.value = saved; return }
       if (saved === '' || control.valueAsNumber !== Number(saved)) tools.app.act(async()=>{
         try {await tools.dispatch(item.update(pts(control.valueAsNumber)))}

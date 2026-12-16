@@ -35,6 +35,9 @@ export function mountWordFloatingMove(root: HTMLElement, signal: AbortSignal, op
       const x = event.clientX, y = event.clientY;
       if (event.target.closest('.word-text-box-story')
         || Math.min(x - bounds.left, bounds.right - x, y - bounds.top, bounds.bottom - y) > 6) return;
+      // A drag starting on the frame must not also extend the native
+      // selection through the editable story while the ghost is moving.
+      event.preventDefault();
     }
     const start = { x: event.clientX, y: event.clientY, pointer: event.pointerId };
     const geometry = page.getBoundingClientRect();

@@ -97,11 +97,20 @@ func run() throws {
     let pinyinKeys: [CGKeyCode] = [6, 4, 31, 45, 5, 13, 14, 45]
     while let command = readLine() {
         switch command {
-        case "compose":
+        case "compose", "jiaojie", "jiaodui", "jixu":
             guard identifier(TISCopyCurrentKeyboardInputSource().takeRetainedValue()) == pinyinID else {
                 throw InputTestError.inputSource
             }
-            for key in pinyinKeys { try postKey(key, target: app) }
+            let spellings: [String: [CGKeyCode]] = [
+                "jiaojie": [38, 34, 0, 31, 38, 34, 14],
+                "jiaodui": [38, 34, 0, 31, 2, 32, 34],
+                "jixu": [38, 34, 7, 32]
+            ]
+            for key in spellings[command] ?? pinyinKeys { try postKey(key, target: app) }
+        case "candidateSecond":
+            try postKey(19, target: app)
+        case "candidateThird":
+            try postKey(20, target: app)
         case "confirm":
             try postKey(49, target: app)
         case "confirmFirst":

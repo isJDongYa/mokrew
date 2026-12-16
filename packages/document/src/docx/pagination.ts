@@ -21,3 +21,5 @@ export function wordPageAt(layout: WordPageMap | undefined, id: string, offset: 
   }
   return edge;
 }
+
+export { defaultWordNoteFormat, pageNumberText, wordFootnoteCounter, wordFootnotesRestartByPage } from './note-numbering.js';

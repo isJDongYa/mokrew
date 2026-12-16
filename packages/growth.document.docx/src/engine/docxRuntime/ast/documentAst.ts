@@ -25,7 +25,7 @@ export function createDocxDocumentAst(container, mainPart, parts, content, sourc
     container: freezeDocxTree(container),
     source: freezeDocxTree({ standard, parts: sourceParts }),
     sourceMissingTargets: freezeDocxTree(sourceMissingTargets),
-    sourceReferenceProblems: sourceReferenceProblems ?? docxReferenceProblems(parts.values(), container.relationshipSets),
+    sourceReferenceProblems: sourceReferenceProblems ?? docxReferenceProblems(parts.values(), container.relationshipSets, container.parts),
     mainPart,
     embeddedWorkbooks: Object.freeze(embeddedWorkbooks),
     xmlParts: Object.freeze([...parts.values()]),

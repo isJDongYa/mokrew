@@ -99,6 +99,10 @@ exercise('04','paragraphs',(apply,get)=>{
     paragraphs:[{runs:[{text:'再看',italic:true}]},{runs:runs('第二行')}]}));
   apply({kind:'deleteParagraph',paragraphId:get().blocks.find(b=>b.text==='第二行稿件').id});
 });
+exercise('36','core-properties',apply=>{
+  apply({kind:'setCoreProperty',name:'title',value:'Revised gate register'});
+  apply({kind:'setCoreProperty',name:'creator',value:'Archive office'});
+});
 exercise('04','typography',apply=>{
   apply(p({kind:'setPhoneticGuide',startOffset:0,endOffset:2,guide:'pǔ tōng'}));
   apply({kind:'addDropCap',paragraphId:key(4),variant:'drop',lines:2,spacing:3});

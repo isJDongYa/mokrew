@@ -18,6 +18,21 @@ export function writeWordPermissionRange(context, command) {
     return;
   }
   const { start, end } = command.range ?? {};
+  // The legacy unqualified command explicitly grants the selected span to
+  // everyone. Never widen a named or malformed recipient to that default.
+  const recipient = key => {
+    if (command[key] !== undefined && command.range?.[key] !== undefined && command[key] !== command.range[key])
+      throw new Error('允许编辑的用户或组存在冲突');
+    return command[key] === undefined ? command.range?.[key] : command[key];
+  };
+  const editor = recipient('editor'), group = recipient('group');
+  if (['ed','edGrp','user','colFirst','colLast'].some(key => recipient(key) !== undefined))
+    throw new Error('请使用 editor 或 group 指定允许编辑的正文区间');
+  if (editor !== undefined && (group !== undefined || typeof editor !== 'string' || editor.trim() !== editor ||
+      !editor || editor.length > 255 || /[\u0000-\u001f\ud800-\udfff]/u.test(editor)))
+    throw new Error('允许编辑的用户无效或同时指定了用户组');
+  if (group !== undefined && !['none','everyone','administrators','contributors','editors','owners','current'].includes(group))
+    throw new Error('允许编辑的用户组无效');
   if (!start || !end) throw new Error('请先选择允许编辑的文本');
   const paragraphs = all('p');
   const startParagraph = requireParagraph(context, start.paragraphId);
@@ -35,6 +50,7 @@ export function writeWordPermissionRange(context, command) {
   const id = String(next);
   insertCommentBoundary(context, endParagraph, to, wordElement(context, 'permEnd', [wordAttribute(context, 'id', id)]));
   insertCommentBoundary(context, startParagraph, from, wordElement(context, 'permStart', [
-    wordAttribute(context, 'id', id), wordAttribute(context, 'edGrp', 'everyone'),
+    wordAttribute(context, 'id', id),
+    editor === undefined ? wordAttribute(context, 'edGrp', group ?? 'everyone') : wordAttribute(context, 'ed', editor),
   ]));
 }

@@ -65,8 +65,27 @@ export async function checkDocxControlDesign(context) {
   await valueOf(control('绑定目标'), boundPath);
   assert.equal(await evaluate(`${ui('[data-word-xml-target-preview]')}.textContent`), namedStation);
   await shot('docx-76-xml-mapping-targets');
+  const original=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const mapped=async()=>{
+    const {content}=await host.runtime.dispatch('document.preview',{id:original.id});
+    return content.word.contentControls.find(c=>c.title==='Inspection station');
+  };
+  await click(target + ' [aria-label="关闭"]');
+  await until(()=>evaluate('!'+ui(target)),'cancel pending XML mapping');
+  assert.equal((await mapped()).dataBinding,undefined);
+  assert.equal((await host.runtime.dispatch('document.status',{id:original.id})).revision,original.revision);
+  await openMapping();
+  await valueOf(controlsList,ids['Inspection station']);
+  await valueOf(control('XML 部件'),boundStoreId);
+  await valueOf(control('绑定目标'),boundPath);
   await hit('Bind native XML target to the selected content control', target + ' button[aria-label="绑定到控件"]:not(:disabled)');
   await expectText('Inspection station: ' + namedStation, 'The actual paper paints the newly bound store value');
+  await mouseClick('.office-quick-actions button[aria-label="撤销"]');
+  await until(async()=>!(await mapped()).dataBinding,'undo binding');
+  await expectText('Inspection station: Choose station','show the original cache');
+  await mouseClick('.office-quick-actions button[aria-label="重做"]');
+  await until(async()=>(await mapped()).dataBinding?.xpath===boundPath,'redo binding');
+  await expectText('Inspection station: '+namedStation,'restore the linked value');
   await saveDocument();
   const mappedNative = readFileSync(join(project, mapping));
   const mappedArchive = unzipSync(mappedNative);

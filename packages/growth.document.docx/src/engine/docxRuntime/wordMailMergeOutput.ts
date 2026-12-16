@@ -198,7 +198,7 @@ function reindexMergeRecipient(context, copy, number, path) {
       setOoxmlAttribute(node, wordName(context, 'name'), name);
     }
   });
-  const reanchor = (instruction) => instruction.replace(/^(\s*(?:REF|PAGEREF|NOTEREF)\s+)("[^"]+"|[^\\\s]+)/iu,
+  const reanchor = (instruction) => instruction.replace(/^(\s*(?:REF|PAGEREF|NOTEREF|GOTOBUTTON)\s+)("[^"]+"|[^\\\s]+)/iu,
     (match, prefix, name) => {
       const key = name.startsWith('"') ? name.slice(1, -1) : name;
       const target = names.get(key);

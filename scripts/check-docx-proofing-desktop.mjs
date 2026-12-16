@@ -107,7 +107,7 @@ export async function checkDocxProofing({ openOffice, reopenSavedOffice, saveDoc
 export async function checkDocxTopSpellCheck(context) {
   const {localDocxDriver}=await import('./check-docx-visual-desktop.mjs');
   const {resize,mouseClick,until,shot,evaluate,saveDocument,reopenSavedOffice,passed}=context;
-  const {scenario,word,status,record,roundtrip,observe,history}=localDocxDriver(context);
+  const {scenario,word,status,record,roundtrip,observe,history,clickGlyph,press,cursor}=localDocxDriver(context);
   await resize(1810,980);
   await scenario(name);
   const start=(await status()).cursor;
@@ -124,6 +124,16 @@ export async function checkDocxTopSpellCheck(context) {
   const item=title=>check+'button[aria-label="'+title+'"]:enabled';
   const entry=check+'input';
   const at=async offset=>until(()=>evaluate('(()=>{const mark=document.querySelector('+JSON.stringify(mark)+');return mark?.textContent==="speling" && mark.previousSibling?.textContent.length==='+offset+'})()'),'spelling candidate at '+offset);
+  await clickGlyph(paragraph(3),3);
+  const beforeF7=await cursor();
+  assert.equal(beforeF7?.id,'word:para:00006403');
+  await press('F7','F7',118);
+  await at(0);
+  await shot('top-239-f7');
+  await press('Escape','Escape',27);
+  await until(async()=>!await evaluate('Boolean(document.querySelector(".word-spelling-dialog"))'),'F7 popup dismissed');
+  assert.deepEqual(await cursor(),beforeF7,'Esc restores the original paper insertion point');
+  assert.equal((await status()).cursor,start);
   await click(review);
   const launch=async()=>{
     await click(action('Check spelling'));
@@ -131,7 +141,40 @@ export async function checkDocxTopSpellCheck(context) {
     await observe(entry+':enabled');
   };
   await launch();
+  const localeSelector = '.word-spelling-dialog select[aria-label="词典语言"]';
+  const selectLanguage = async locale => {
+    const result=await evaluate(`(()=>{
+      const field=document.querySelector(${JSON.stringify(localeSelector)});
+      field.value=${JSON.stringify(locale)};
+      field.dispatchEvent(new Event('change',{bubbles:true}));
+      return field.value;
+    })()`);
+    assert.equal(result,locale);
+    await observe(localeSelector+':enabled');
+    await at(0);
+  };
+  const locales=await evaluate('Array.from(document.querySelector('+JSON.stringify(localeSelector)+').options,o=>o.value)');
+  const english=['en-US','en','en-GB'].find(v=>locales.includes(v)) ?? locales.find(v=>v.startsWith('en-'));
+  assert.ok(english,'an installed English spelling dictionary');
+  await selectLanguage(english);
+  const candidates=await evaluate('Array.from(document.querySelectorAll(\'.word-spelling-dialog select[aria-label="更改建议"] option\'),o=>o.value)');
+  assert.ok(candidates.includes('spelling'));
   await shot('top-239-suggestions');
+  // Extra dictionary flags vary by the installed system dictionaries. Drain
+  // the current scan and restore every ignore before testing persistent entries.
+  let skips=0;
+  while (await evaluate('!!document.querySelector(".word-spelling-dialog mark")')) {
+    assert.ok(++skips<=32,'spelling scan must advance');
+    await click(item('全部忽略'));
+  }
+  const completed=await evaluate('document.querySelector(".word-spelling-dialog output").textContent');
+  assert.match(completed,/^检查完毕/u);
+  await observe(check+'button[aria-label="更改"]:disabled');
+  await shot('top-239-complete');
+  for (let n=0;n<skips;n++) await click(item('撤销忽略'));
+  await selectLanguage('');
+  assert.equal((await status()).cursor,start);
+  assert.equal(line(await word()),source);
   await click(item('添加到词典'));
   await until(()=>evaluate('document.querySelector(".word-spelling-dialog mark")?.textContent!=="speling"'),'local dictionary accepts both occurrences');
   await click(item('自定义词典'));
@@ -190,6 +233,7 @@ export async function checkDocxTopSpellCheck(context) {
   assert.ok(all(saved));
   assert.equal(saved.blocks[3].text,initial.blocks[3].text);
   await shot('top-240-spelling-reopen');
-  record('top-spelling-check',name,{before:source,after:line(saved),ignoredUndo:true});
+  record('top-spelling-check',name,{before:source,after:line(saved),ignoredUndo:true,restoredF7Caret:beforeF7,
+    languages:['document',english,'document'],candidates,completed,undoneIgnores:skips});
   passed('DOCX-T239-personal-dictionary','DOCX-T239-delete','DOCX-T239-ignore-undo','DOCX-T240-single-batch');
 }

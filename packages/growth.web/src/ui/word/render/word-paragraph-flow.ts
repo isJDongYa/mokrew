@@ -26,8 +26,12 @@ export function wordSourceOffset(paragraph: HTMLElement, point: Point): number {
   const range = document.createRange();
   range.selectNodeContents(paragraph);
   const atomic = (point.node instanceof Element ? point.node : point.node.parentElement)?.closest('[data-word-inline-length]');
-  if (atomic && atomic !== paragraph && paragraph.contains(atomic)) range.setEndBefore(atomic);
-  else range.setEnd(point.node, point.offset);
+  if (atomic && atomic !== paragraph && paragraph.contains(atomic)) {
+    // Chromium can leave the caret inside the tab's one-character text node.
+    // Its trailing edge must map past the tab, including after a soft break.
+    if (atomic.hasAttribute('data-word-tab') && point.offset > 0) range.setEndAfter(atomic);
+    else range.setEndBefore(atomic);
+  } else range.setEnd(point.node, point.offset);
   return wordFragmentStart(paragraph) + sourceLength(range.cloneContents());
 }
 

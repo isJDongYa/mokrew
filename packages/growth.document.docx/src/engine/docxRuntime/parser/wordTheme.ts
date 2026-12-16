@@ -1,3 +1,4 @@
+import { themeDrawingOptions } from '../wordDrawingOptions.js';
 import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName } from '@mokrew/document/opc/ooxml/index';
 
 export const wordThemeSlots = ['dk1','lt1','dk2','lt2','accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink'] as const;
@@ -30,6 +31,7 @@ type WordThemePalette = {
   colorName?: string;
   fontName?: string;
   mappings: Record<string,string>;
+  drawingOptions?: ReturnType<typeof themeDrawingOptions>;
 };
 
 export function wordThemeRoot(document: unknown): WordThemeElement | undefined {
@@ -52,6 +54,7 @@ export function parseWordThemePalette(document: unknown, mapping: WordThemeEleme
     palette[name] = hex(value) ?? palette[name];
   }
   return {
+    ...(root ? { drawingOptions:themeDrawingOptions(root) } : {}),
     palette, authored: Boolean(colors), colorName: getOoxmlAttribute(colors,undefined,'name'), fontName: getOoxmlAttribute(fonts,undefined,'name'),
     mappings: Object.fromEntries(Object.entries(mappingKeys).flatMap(([name,key]) => {
       const value = mapping && getOoxmlAttribute(mapping,mapping.name.namespaceUri,key);

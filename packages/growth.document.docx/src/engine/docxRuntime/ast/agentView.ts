@@ -24,14 +24,15 @@ type Paragraph = Fields & {
   outlineLevel?: number; styleId?: string; paragraphFormat?: Fields;
 };
 type Cell = {
-  id: string; gridColumnIndex: number; colSpan?: number; verticalMerge?: string; blocks: readonly Block[];
+  id: string; parentContentControlId?: string; gridColumnIndex: number; colSpan?: number; verticalMerge?: string; blocks: readonly Block[];
 };
-type Row = { id: string; repeatHeader?: boolean; gridBefore?: number; gridAfter?: number; cells: readonly Cell[] };
+type Row = { id: string; paraId?: string; parentContentControlId?: string; repeatHeader?: boolean; gridBefore?: number; gridAfter?: number; cells: readonly Cell[] };
 type Table = {
-  type: 'table'; id: string; caption?: string; columnWidths: readonly number[]; rows: readonly Row[];
+  type: 'table'; id: string; parentContentControlId?: string; caption?: string; columnWidths: readonly number[]; rows: readonly Row[];
 };
-type Block = Paragraph | Table | { type: string; id?: string; text?: string };
-type Story = { type: string; partPath: string; inherited?: boolean; textParagraphs?: readonly (readonly string[])[] };
+type Block = Paragraph | Table | { type: string; id?: string; text?: string; drawingId?: string; anchorParagraphId?: string };
+type Story = { type: string; partPath: string; inherited?: boolean; textParagraphs?: readonly (readonly string[])[];
+  watermarks?: readonly (Fields & {text?:string})[] };
 type Section = {
   id: string; startBlockIndex: number; endBlockIndex: number; pageLayout: Fields;
   differentFirstPage?: boolean; headers?: readonly Story[]; footers?: readonly Story[];
@@ -40,22 +41,25 @@ export type DocxReadAst = DocxPackageView & {
   container: Parameters<typeof wordStories>[1];
   word: Omit<DocxAgentObjectWord, 'blocks'> & {
     blocks: readonly Block[]; sections: readonly Section[]; trackChanges?: boolean; revisions?: readonly unknown[];
+    editableRanges?: readonly (Fields & {editor?:string})[];
+    settings?: { documentProtection?: { enforcement?: boolean; edit?: string } };
   };
 };
 type Location = { tablePath?: string[]; storyId?: string; storyKind?: string; partPath?: string; sectionId?: string; tableId?: string; rowId?: string; cellId?: string };
 type LocatedNode = { kind: 'paragraph'; node: Paragraph; location: Location }
   | { kind: 'table'; node: Table; location: Location }
-  | { kind: 'cell'; node: Cell; location: Location };
+  | { kind: 'cell'; node: Cell; location: Location; table: Table };
 
 
 const identifiers = new Set(['section', 'paragraph', 'table', 'cell']);
 const paragraphProperties = ['alignment', 'leftIndent', 'rightIndent', 'startIndent', 'endIndent', 'firstLineIndent',
   'hangingIndent', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'keepWithNext', 'keepLines', 'widowControl', 'contextualSpacing', 'spaceBeforeAuto', 'spaceAfterAuto',
   'spaceBeforeLines', 'spaceAfterLines', 'leftChars', 'rightChars', 'startChars', 'endChars', 'hangingChars', 'firstLineChars', 'bidi', 'kinsoku', 'overflowPunctuation', 'pageBreakBefore',
-  'numberingId', 'numberingLevel', 'tabStops', 'textDirection'];
-const textProperties = ['bold', 'italic', 'strike', 'underline', 'underlineStyle', 'fontFamily', 'fontSize',
+  'numberingId', 'numberingLevel', 'tabStops', 'textDirection', 'dropCap', 'suppressLineNumbers'];
+const textProperties = ['bold', 'italic', 'strike', 'underline', 'underlineStyle', 'underlineColor', 'fontFamily', 'fontSize',
   'asciiFont', 'highAnsiFont', 'eastAsiaFont', 'complexScriptFont', 'complexScriptFontSize', 'fontHint', 'rightToLeft',
-  'color', 'highlight', 'styleId', 'href', 'fieldId', 'verticalAlign', 'complexBold', 'complexItalic', 'complexScript',
+  'color', 'themeColor', 'themeShade', 'themeTint', 'highlight', 'highlightName', 'styleId', 'href', 'fieldId',
+  'verticalAlign', 'complexBold', 'complexItalic', 'complexScript', 'hidden', 'capitalization', 'snapToGrid',
   'language', 'eastAsiaLanguage', 'bidiLanguage', 'characterSpacing', 'characterScale', 'position', 'kerning',
   'scaling', 'fitWidth', 'emphasis', 'doubleStrike', 'glyphFill', 'glyphOutline', 'glyphShadow', 'glyphReflection', 'glyphGlow', 'glyphDepth'];
 
@@ -77,7 +81,7 @@ function *walkBlock(block: Block, location: Location): Generator<LocatedNode> {
   yield { kind: 'table', node: block, location };
   for (const row of block.rows) for (const cell of row.cells) {
     const nested = { ...location, tablePath:[...(location.tablePath??[]),block.id], tableId: block.id, rowId: row.id, cellId: cell.id };
-    yield { kind: 'cell', node: cell, location: nested };
+    yield { kind: 'cell', node: cell, location: nested, table: block };
     for (const child of cell.blocks) yield* walkBlock(child, nested);
   }
 }
@@ -109,10 +113,13 @@ function brief(text: string | undefined, limit = 160): string | undefined {
 
 function summarizeBlock(block: Block) {
   if (isParagraph(block)) return { type: block.type, id: block.id, preview: brief(block.text),
-    length: block.text.length, styleId: block.styleId, outlineLevel: block.outlineLevel };
+    length: block.text.length, styleId: block.styleId, outlineLevel: block.outlineLevel,
+    parentContentControlId:block.parentContentControlId };
   if (isTable(block)) return { type: block.type, id: block.id, caption: brief(block.caption),
+    ...(block.parentContentControlId ? { parentContentControlId:block.parentContentControlId } : {}),
     rowCount: block.rows.length, columnCount: block.columnWidths.length };
-  return { type: block.type, id: block.id, preview: brief(block.text) };
+  return { type: block.type, id: block.id ?? block.drawingId, preview: brief(block.text),
+    drawingId:block.drawingId, anchorParagraphId:block.anchorParagraphId };
 }
 
 function summarizeSection(section: Section, endBlockIndex: number) {
@@ -120,10 +127,18 @@ function summarizeSection(section: Section, endBlockIndex: number) {
     type: story.type, partPath: story.partPath, inherited: story.inherited === true,
     paragraphCount: story.textParagraphs?.length ?? 0,
     preview: brief(story.textParagraphs?.[0]?.[0]),
+    ...(story.watermarks?.length ? {
+      watermarkCount:story.watermarks.length,
+      watermarks:story.watermarks.slice(0,8).map(mark => ({
+        ...pickProperties(mark,['width','height','rotation','opacity','color','fontSize','bold','italic']),
+        text:brief(mark.text),
+      })),
+    } : {}),
   }));
   return {
     id: section.id, startBlockIndex: section.startBlockIndex, endBlockIndex,
-    pageLayout: pickProperties(section.pageLayout, ['width', 'height', 'orientation', 'margins', 'gutter', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'verticalAlignment', 'headerDistance', 'footerDistance']),
+    pageLayout: pickProperties(section.pageLayout, ['width', 'height', 'orientation', 'margins', 'gutter', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'verticalAlignment', 'headerDistance', 'footerDistance',
+      'columns','lineNumbering','pageBorders','textDirection']),
     differentFirstPage: section.differentFirstPage === true, headers: stories(section.headers), footers: stories(section.footers),
   };
 }
@@ -147,12 +162,35 @@ function scanPage<T>(found: Iterable<T>, offset: number, limit: number) {
 
 function *headings(word: DocxReadAst['word']) {
   for (const entry of walkBody(word)) {
-    if (entry.kind !== 'paragraph' || entry.node.outlineLevel === undefined || !entry.node.text.trim()) continue;
+    if (entry.kind !== 'paragraph' || entry.node.outlineLevel === undefined ||
+      entry.node.outlineLevel < 0 || entry.node.outlineLevel >= 9 || !entry.node.text.trim()) continue;
     yield { ...summarizeBlock(entry.node), ...entry.location };
   }
 }
 
-function *matches(nodes: Iterable<LocatedNode>, query: string, reviewMode:unknown, signal?: AbortSignal) {
+// A positive result must be usable with word.replaceFoundRanges. Controls,
+// restricted stories and structured runs require their own editing routes.
+function textRestriction(node:Paragraph, word:DocxReadAst['word'], reviewMode:unknown) {
+  if (reviewMode === 'original' || reviewMode === 'final') return 'review-view';
+  const protection = word.settings?.documentProtection;
+  if (protection?.enforcement && protection.edit !== 'none') return 'document-protected';
+  if (node.parentContentControlId || node.runs.some(run => run.contentControl)) return 'content-control';
+  if (node.reviewContainers || node.reviewMarkers ||
+    node.runs.some(run => run.revision || run.href || run.fieldId || run.image || run.math || run.equation || run.noteReference))
+    return 'structured-paragraph';
+  return undefined;
+}
+
+function firstEditablePosition(word:DocxReadAst['word'], reviewMode:unknown, signal?:AbortSignal) {
+  for (const entry of walkBody(word)) {
+    signal?.throwIfAborted();
+    if (entry.kind === 'paragraph' && !textRestriction(entry.node,word,reviewMode))
+      return { storyId:'word:story:body', ...entry.location, paragraphId:entry.node.id, offset:0, offsetUnit:'utf-16' };
+  }
+  return undefined;
+}
+
+function *matches(nodes: Iterable<LocatedNode>, word:DocxReadAst['word'], query: string, reviewMode:unknown, signal?: AbortSignal) {
   const literal = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu');
   for (const entry of nodes) {
     signal?.throwIfAborted();
@@ -166,9 +204,7 @@ function *matches(nodes: Iterable<LocatedNode>, query: string, reviewMode:unknow
       const before = Math.max(0, startOffset - 40), after = Math.min(text.length, endOffset + 40);
       const editableBoundary = graphemeBoundary(text,startOffset) && graphemeBoundary(text,endOffset);
       const restriction = !editableBoundary ? 'grapheme' : storyId !== 'word:story:body' ? 'story'
-        : reviewMode === 'original' || reviewMode === 'final' ? 'review-view'
-        : entry.node.runs.some(run => run.revision || run.href || run.fieldId || run.image || run.math || run.noteReference)
-          ? 'structured-paragraph' : undefined;
+        : textRestriction(entry.node,word,reviewMode);
       yield { paragraphId: id, storyId, ...entry.location, startOffset, endOffset, text: match[0],
         offsetUnit:'utf-16', expectedText:match[0], editableBoundary,
         replacementCandidate: !restriction, ...(restriction ? { restriction } : {}),
@@ -177,6 +213,18 @@ function *matches(nodes: Iterable<LocatedNode>, query: string, reviewMode:unknow
         suffix: text.slice(endOffset, after - Number(splitsCharacter(text, after))) };
     }
   }
+}
+
+// A compact reading is sufficient here. Do not expose nested run properties
+// or include the entire annotation tree in every paragraph slice.
+function rubySummary(ruby:Fields){
+  let annotation='';
+  if(Array.isArray(ruby.annotationRuns))for(const run of ruby.annotationRuns){
+    if(typeof run.text==='string')annotation+=run.text.slice(0,513-annotation.length);
+    if(annotation.length>512)break;
+  }
+  return {...pickProperties(ruby,['alignment','language','fontSize','raise','baseFontSize']),
+    annotation:annotation.length<=512?annotation:annotation.slice(0,graphemePageEnd(annotation,0,512))+'…'};
 }
 
 function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
@@ -199,6 +247,10 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
         kind:run.image?'drawing':run.noteReference?'note':run.fieldId?'field':'equation' });
       else objectsTruncated = true;
     }
+    if (run.lastRenderedPageBreak && start>=offset && (start<endOffset || start===endOffset && endOffset===text.length)) {
+      if (objects.length<64) objects.push({offset:start,runIndex:index,kind:'lastRenderedPageBreak'});
+      else objectsTruncated=true;
+    }
     if (cursor <= offset || !run.text.length) continue;
     if (start >= endOffset) break;
     if (runs.length >= 64 && graphemeBoundary(text,start)) {
@@ -210,6 +262,8 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
     runs.push({
       startOffset: from, endOffset: to, text: text.slice(from, to),
       ...pickProperties(run, textProperties), directFormat: run.directFormat,
+      ...(run.break?{break:run.break}:{}),...(run.symbol?{symbol:run.symbol}:{}),
+      ...(run.ruby?{ruby:rubySummary(run.ruby as Fields)}:{}),
       formatSources: wordFormatSources(paragraph, run, textProperties),
       fontReferences: run.fontReferences, language: run.language, fieldId: run.fieldId,
       drawingId: run.image?.drawingId, noteReference: run.noteReference, revision: run.revision && { id: run.revision.id, type: run.revision.type },
@@ -222,6 +276,8 @@ function readParagraph(paragraph: Paragraph, offset: number, limit: number) {
     ...(objects.length ? {objects:objects.filter(obj=>obj.offset<endOffset || endOffset===text.length),objectsTruncated} : {}),
     offsetUnit: 'utf-16', directParagraphFormat: paragraph.directParagraphFormat,
     drawingId: paragraph.drawingId, ordinal: paragraph.ordinal, parentContentControlId: paragraph.parentContentControlId,
+    ...(paragraph.numberingId!==undefined?{numberingId:paragraph.numberingId,numberingLevel:paragraph.numberingLevel,
+      listMarker:pickProperties(paragraph.listMarker as Fields|undefined,['kind','text','numberFormat','referenceNumbers'])}:{}),
     paragraphFormat: pickProperties(paragraph.paragraphFormat, paragraphProperties),
     formatSources: wordFormatSources(paragraph, undefined, paragraphProperties),
   };
@@ -231,12 +287,26 @@ function readTable(table: Table, offset: number, limit: number, column?: number)
   const {slots,problems} = wordLogicalGrid(table);
   return {
     ...(problems.length ? { gridIssues:problems.slice(0,100), gridIssueCount:problems.length } : {}),
-    table: summarizeBlock(table),
+    // Keep grid and formatting data on the targeted read. Body summaries
+    // and each of the many cell thumbnails stay independent of table width.
+    table: {
+      ...summarizeBlock(table),
+      ...pickProperties(table,['styleId','width','layout','indent','alignment','look','borders',
+        'cellMargins','cellSpacing','floatingPosition','rowBandSize','columnBandSize']),
+      ...(column === undefined ? {
+        columnWidths: table.columnWidths.slice(0,256),
+        ...(table.columnWidths.length>256?{columnWidthsTruncated:true}:{}),
+      } : {column,columnWidth:table.columnWidths[column-1]}),
+    },
     ...arrayPage(table.rows, offset, limit, (row, index) => ({
+      ...(row.paraId ? {paraId:row.paraId} : {}),
+      ...(row.parentContentControlId ? { parentContentControlId:row.parentContentControlId } : {}),
       id: row.id, row: index + 1, repeatHeader:row.repeatHeader===true, gridBefore: row.gridBefore, gridAfter: row.gridAfter,
+      ...pickProperties(row,['height','heightRule','cantSplit']),
       cells: row.cells.filter(cell => column === undefined
         || column > cell.gridColumnIndex && column <= cell.gridColumnIndex + (cell.colSpan ?? 1))
         .map(cell => ({
+          ...(cell.parentContentControlId ? { parentContentControlId:cell.parentContentControlId } : {}),
           id: cell.id, column: cell.gridColumnIndex + 1, colSpan: cell.colSpan, verticalMerge: cell.verticalMerge,
           masterCellId: slots.get(cell.id)?.masterCellId, rowSpan: slots.get(cell.id)?.rowSpan,
           paragraphIds:cell.blocks.filter(isParagraph).slice(0,32).map(p=>p.id),
@@ -314,12 +384,14 @@ function describeObject(object: Fields, location: Location, equation: boolean) {
   const commands: Record<string, string[]> = {
     image: ['word.setImageProperties','word.replaceImage'],
     chart: ['word.updateChart'], diagram: ['word.updateDiagram','word.refreshDiagramDrawing'],
-    ink: ['word.updateInk'], 'text-box': ['word.updateDrawing'], shape: ['word.updateDrawing'],
+    ink: ['word.updateInk'], 'text-box': ['word.updateDrawing'], shape: object.shapeVisibility ? ['word.updateDrawing','word.setImageProperties'] : ['word.updateDrawing'],
     equation: ['word.editMathSlot', ...(typeof object.linear === 'string' ? ['word.writeMathLinear'] : [])],
     'embedded-object': [...(object.previewResourceId ? ['word.setEmbeddedObjectPreview'] : []),
       ...(object.attachmentName?['word.replaceFileAttachment']:[])],
   };
-  const editable = location.storyKind === 'body' && (equation || !!object.drawingId);
+  const editable = location.storyKind === 'body' && (equation || !!object.drawingId)
+    || kind === 'image' && !!object.drawingId && object.inParagraph === true
+      && ['header','footer','comment','footnote','endnote','text-box'].includes(location.storyKind ?? '');
   const operations = editable ? commands[kind] ?? [] : [];
   const access = (kind === 'embedded-object' && !object.attachmentName) || kind === 'retained' ? 'preserve'
     : operations.length ? 'editable' : 'read-only';
@@ -343,7 +415,7 @@ function *separateDrawings(blocks: readonly Block[], location: Location): Genera
   }
 }
 
-function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined, offset: number, limit: number) {
+function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined, offset: number, limit: number, storyId?: string) {
   if (scope === 'stories') {
     const { list, blocks } = storyIndex(ast);
     if (!id) return arrayPage(list, offset, limit, ({ blockIds, ...story }) => ({ ...story, blockCount: blockIds.length }));
@@ -369,6 +441,20 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
       }
     };
     for (const entry of walkBody(ast.word)) {
+      if (entry.kind==='paragraph') {
+        let offset=0;
+        for (const run of entry.node.runs) {
+          if (run.revision) {
+            const key=run.revision.type+'/'+run.revision.id;
+            const locations=ownership.get(key)??[];
+            locations.push({...entry.location,paragraphId:entry.node.id,startOffset:offset,
+              endOffset:offset+run.text.length,offsetUnit:'utf-16'});
+            ownership.set(key,locations);
+          }
+          offset+=run.text.length;
+        }
+        continue;
+      }
       if (entry.kind !== 'table') continue;
       const tableId = entry.node.id;
       add(entry.node,{tableId});
@@ -389,7 +475,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
       items.push({...revision,logicalId:owners.get(revision.id) ?? (revision.type==='move-to' && revision.pairedRevisionId || revision.id),...(locations?{locations}:{})});
     }
   } else if (scope === 'drawings' || scope === 'equations') {
-    for (const entry of walkSelected(ast, '*')) {
+    for (const entry of walkSelected(ast, storyId ?? '*')) {
       if (entry.kind !== 'paragraph') continue;
       let cursor = 0;
       for (const [index, run] of entry.node.runs.entries()) {
@@ -403,6 +489,7 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
     if (scope === 'drawings') {
       const {list,blocks} = storyIndex(ast);
       for (const story of list) {
+        if (storyId && story.id !== storyId) continue;
         for (const item of separateDrawings(blocks.get(story.id) ?? [], {
           storyId:story.id, storyKind:story.kind, partPath:story.partPath,
         })) items.push(item);
@@ -414,9 +501,24 @@ function readAdditional(ast: DocxReadAst, scope: string, id: string | undefined,
   if (id) {
     const selected = items.filter(item => String(item.id) === id);
     if (selected.length !== 1) throw new Error('Word 对象已失效或标识不唯一');
-    return { item: selected[0] };
+    const item=selected[0]!;
+    const group=item.group as Fields|undefined;
+    if(scope==='drawings' && group && Array.isArray(group.drawingOptions)) {
+      return { item:{...item,group:{...group,drawingOptions:arrayPage(group.drawingOptions,offset,limit,value=>value)}} };
+    }
+    return { item };
   }
-  return arrayPage(items, offset, limit, item => pickProperties(item, ['id', 'name', 'type', 'mimeType', 'path', 'text',
+  if (scope==='fonts') {
+    const {themeFonts,fontTable,partDiagnostics,themePalette}=ast.word as Fields;
+    const options=(themePalette as Fields|undefined)?.drawingOptions;
+    const themeOptions=Array.isArray(options)?arrayPage(options,offset,limit,item=>item):undefined;
+    const diagnostics=Array.isArray(partDiagnostics)?partDiagnostics.filter(d=>d.role==='fontTable'||d.role==='font'):[];
+    return {themeFonts,fontTable,...(themeOptions?{themeOptions}:{}),...(diagnostics.length?{diagnostics}:{}),...arrayPage(items,offset,limit,item=>({
+      id:item.id,name:item.name,alternateName:item.alternateName,
+      embeddingCount:Array.isArray(item.embeddings)?item.embeddings.length:0,
+    }))};
+  }
+  return arrayPage(items, offset, limit, item => pickProperties(item, ['id', 'name', 'type', 'mimeType', 'path', 'text', 'placement',
     'partPath', 'storyId', 'paragraphId', 'startParagraphId', 'endParagraphId', 'startOffset', 'endOffset', 'drawingKind', 'resourceId',
     'author','date','logicalId','pairedRevisionId','moveName','locations','objectPartPath','objectKind','operations',
     'access','width','height','previewOnly','objectResourceId','previewResourceId','relationshipId','graphicUri']));
@@ -458,7 +560,7 @@ function digest(ast: DocxReadAst,signal?:AbortSignal) {
 function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[number], snapshotKey?: string, signal?: AbortSignal): Fields {
   const { word } = ast;
   const { id, query, storyId } = request;
-  if (storyId !== undefined && (typeof storyId !== 'string' || !storyId.trim() || !['search','paragraph','cell','table'].includes(scope)
+  if (storyId !== undefined && (typeof storyId !== 'string' || !storyId.trim() || !['search','paragraph','cell','table','drawings'].includes(scope)
     || storyId === '*' && scope !== 'search')) throw new TypeError('Word 读取区域参数 storyId 无效');
   const objectScope = docxObjectScopes.find(value => value === scope);
   if (id !== undefined && (typeof id !== 'string' || !id.trim() || !objectScope && !identifiers.has(scope) && !otherScopes.has(scope) && scope !== 'package')
@@ -473,6 +575,15 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   const limit = boundedInteger(request.limit, 'limit', 1, scope === 'paragraph' || request.commentText ? wordReadSelectorSchema.properties.limit.maximum : 100,
     scope === 'paragraph' || request.commentText ? 1600 : scope === 'table' ? 6 : 24);
   if (scope !== 'page' && request.page !== undefined) throw new TypeError('page 只用于纸面页码查询');
+  if (request.plotIndex !== undefined || request.seriesIndex !== undefined) {
+    if (objectScope !== 'charts' || typeof id !== 'string' || request.plotIndex === undefined || request.seriesIndex === undefined) {
+      throw new TypeError('plotIndex 和 seriesIndex 仅用于指定图表 id 的 charts 查询，请同时填写');
+    }
+    return readDocxAgentObjects(word, objectScope, id, offset, limit, {
+      plotIndex: boundedInteger(request.plotIndex, 'plotIndex', 0, Number.MAX_SAFE_INTEGER, 0),
+      seriesIndex: boundedInteger(request.seriesIndex, 'seriesIndex', 0, Number.MAX_SAFE_INTEGER, 0),
+    });
+  }
   if (scope === 'digest') {
     const layout = snapshotKey && matchingDocxLayout(ast,snapshotKey);
     return {...digest(ast,signal), ...(layout ? { layout:layout.fingerprint } : {})};
@@ -481,7 +592,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
     ...scanPage(docxReadingOrder(word as unknown as Parameters<typeof docxReadingOrder>[0],signal),offset,limit) };
   if (scope === 'page' || scope === 'selection') return readDocxLayout(ast, currentDocxLayout(ast, snapshotKey), scope,
     boundedInteger(request.page, 'page', 1, Number.MAX_SAFE_INTEGER, 1), offset, limit);
-  if (otherScopes.has(scope)) return readAdditional(ast, scope, id as string | undefined, offset, limit);
+  if (otherScopes.has(scope)) return readAdditional(ast, scope, id as string | undefined, offset, limit, storyId as string | undefined);
   if (scope === 'package' && request.dependencies) return packageDependencies(ast,offset,limit,signal);
   if (scope === 'package') return readDocxPackageView(ast, id as string | undefined, offset, limit);
   if (scope==='comments' && request.commentText) {
@@ -495,13 +606,22 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   }
   if (objectScope) return readDocxAgentObjects(word, objectScope, id as string | undefined, offset, limit);
   if (scope === 'overview') return {
+    ...pickProperties(word as Fields,['pageBackground','pageBackgroundTheme','pageBackgroundGradient']),
+    ...((word as Fields).themePalette?{themePalette:pickProperties((word as Fields).themePalette as Fields,['colorName','palette'])}:{}),
+    firstEditablePosition:firstEditablePosition(word,request.reviewMode,signal),
     blockCount: word.blocks.length, trackChanges: word.trackChanges === true, revisionCount: word.revisions?.length ?? 0,
+    ...(word.editableRanges?.length ? {
+      editableRangeCount: word.editableRanges.length,
+      editableRanges: word.editableRanges.slice(0,64).map(range=>({
+        ...pickProperties(range,['id','group','start','end','colFirst','colLast']), editor:brief(range.editor,255),
+      })),
+    } : {}),
     logicalRevisionCount: wordLogicalRevisions((word.revisions ?? []) as Fields[]).length,
     ...arrayPage(word.sections, offset, limit, (section, index) => summarizeSection(section, sectionEnd(word, index))),
   };
   if (scope === 'body') return arrayPage(word.blocks, offset, limit, summarizeBlock);
   if (scope === 'outline') return scanPage(headings(word), offset, limit);
-  if (scope === 'search') return scanPage(matches(walkSelected(ast, storyId as string | undefined), query as string,request.reviewMode,signal), offset, limit);
+  if (scope === 'search') return scanPage(matches(walkSelected(ast, storyId as string | undefined), word, query as string,request.reviewMode,signal), offset, limit);
   const normalized = (id as string).toLowerCase();
   if (scope === 'section') {
     const index = word.sections.findIndex(section => section.id.toLowerCase() === normalized);
@@ -539,7 +659,17 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
       const characters=Array.from(new Set(slice.runs.map(run=>(run as Fields).styleId).filter(Boolean)),path);
       return {...entry.location,...slice,format:{paragraph:path(entry.node.styleId),characters,common,mixed}};
     }
-    if (entry.kind === 'cell') return { ...entry.location, ...arrayPage(entry.node.blocks, offset, limit, summarizeBlock) };
+    if (entry.kind === 'cell') {
+      const grid=wordLogicalGrid(entry.table);
+      const slot=grid.slots.get(entry.node.id);
+      const issues=grid.problems.filter(problem=>problem.cellId===entry.node.id);
+      return { ...entry.location, ...slot, verticalMerge:entry.node.verticalMerge,
+        ...pickProperties(entry.node,['width','verticalAlign','textDirection','margins','shading','borders',
+          'tableStyleBorders','noWrap','fitText']),
+        ...(entry.node.parentContentControlId ? { parentContentControlId:entry.node.parentContentControlId } : {}),
+        ...(issues.length ? {gridIssues:issues} : {}),
+        ...arrayPage(entry.node.blocks, offset, limit, summarizeBlock) };
+    }
     return { ...entry.location, depth:(entry.location.tablePath?.length??0)+1, ...readTable(entry.node, offset, limit, request.column === undefined
       ? undefined : boundedInteger(request.column, 'column', 1, entry.node.columnWidths.length, 1)) };
   }
@@ -616,6 +746,7 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
   const cursorFor = (offset: number,cell=0) => String(offset) + (cell?'.'+cell:'') + '.' + sha256Hex(Buffer.from(JSON.stringify([
     snapshotKey, request.scope, request.id, request.storyId, request.reviewMode, request.query, request.column, request.page,
     layout?.fingerprint, request.scope === 'selection' ? layout?.selection : undefined, offset, cell, request.dependencies,request.explainFormat,request.commentText,
+    ...(request.plotIndex === undefined ? [] : [request.plotIndex, request.seriesIndex]),
   ])));
   if (request.cursor !== undefined) {
     if (typeof request.cursor !== 'string' || request.cursor.length > wordReadSelectorSchema.properties.cursor.maxLength)
@@ -670,6 +801,18 @@ export function readDocxAgentView(ast: DocxReadAst, selector: unknown, snapshotK
       signal?.throwIfAborted();
       output=render(data);
       if(fits(output))return output;
+    }
+  } else if ((scope === 'fields' || scope === 'controls') && request.id !== undefined) {
+    // A single cursor moves through the field references, syntax and dependency
+    // lists (or options and members) together. Cutting only the first array
+    // would repeat items from the adjacent lists on the continuation.
+    let limit = Number(request.limit ?? 24);
+    while (limit > 1) {
+      request.limit = limit = Math.floor(limit / 2);
+      data = readSlice();
+      signal?.throwIfAborted();
+      output = render(data);
+      if (fits(output)) return output;
     }
   } else if(Array.isArray(data.items)) {
     while(data.items.length>1){

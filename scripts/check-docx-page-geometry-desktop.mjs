@@ -108,7 +108,7 @@ export async function checkPageLimits(context) {
   context.passed('DOCX-K-134','DOCX-K-137');
 }
 
-function embeddedPicture(context,parts,relPart) {
+export function embeddedPicture(context,parts,relPart,originalSize=false) {
   const donor=unzipSync(readFileSync(join(context.project,tableFixtures[1])));
   const drawing=strFromU8(donor[main]).match(/<w:drawing>.*?<\/w:drawing>/u)[0];
   const id=drawing.match(/r:embed="([^"]+)"/)[1];
@@ -121,8 +121,9 @@ function embeddedPicture(context,parts,relPart) {
   const types=strFromU8(parts['[Content_Types].xml']);
   if (!types.includes('Extension="png"'))parts['[Content_Types].xml']=strToU8(types.replace('</Types>',
     '<Default Extension="png" ContentType="image/png"/></Types>'));
-  return drawing.replace('<w:drawing>','<w:drawing xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">')
-    .replace(id,'rIdInkPicture').replace('2157984','457200').replace('1348740','285750');
+  const embedded=drawing.replace('<w:drawing>','<w:drawing xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">')
+    .replace(id,'rIdInkPicture');
+  return originalSize?embedded:embedded.replace('2157984','457200').replace('1348740','285750');
 }
 
 export async function checkTableFlow(context) {

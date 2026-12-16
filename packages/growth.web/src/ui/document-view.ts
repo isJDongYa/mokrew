@@ -14,6 +14,8 @@ import { toolOwnerArgs } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
+import { openWordDocument, rememberWordDocument, wordRecentDocuments } from './word-open-document.js';
+import { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
 import { openPathPicker } from './path-picker.js';
 import { patchWordProjection } from './word/word-paragraph-update.js';
 import { createWordParagraphLayout } from './word-paragraph-layout.js';
@@ -24,9 +26,9 @@ import type { OfficeDisplay, OfficeFile, OfficeView, PdfSelection, SheetSelectio
 import { wordRibbon } from './office-word.js';
 import { wordPageMetrics } from './word/render/word-page-metrics.js';
 import { wordFormatSample, wordPaintFormat, type WordFormatSample } from './word-format-painter.js';
-import { isWordTextEditable, wordRangeAllowed, wordRangePermission, wordFontControls, wordRunFormatting, wordSimilarText, wordSelectionFormatBar, wordTextFormatMenu, type WordFormatRange } from './word-format-controls.js';
+import { isWordTextEditable, lastWordFormat, wordFormattingTarget, wordRangeAllowed, wordRangePermission, markWordEditableRanges, wordFontControls, wordRunFormatting, wordSimilarText, wordSelectionFormatBar, wordTextFormatMenu, type WordFormatRange } from './word-format-controls.js';
 import { paintWordFontHover } from './word-font-hover.js';
-import { createWordCopySelection, rememberWordFragment, readWordClipboard, setWordClipboardStyle, wordClipboardEvent, wordClipboardMarkup, wordPasteCommands } from './word-clipboard.js';
+import { copyWordPicture, clipboardPictureData, createWordCopySelection, rememberWordFragment, readWordClipboard, setWordClipboardStyle, wordClipboardEvent, wordClipboardMarkup, wordPasteCommands, wordPasteFormats } from './word-clipboard.js';
 import type { WordClipboardData, WordClipboardStyle, WordPasteMode } from './word-clipboard.js';
 import { openSheetFindReplace } from './sheet-find-replace.js';
 import { openSheetSmartFill } from './sheet-smart-fill.js';
@@ -45,7 +47,8 @@ import { createWordComments } from './word-comments.js';
 import { wordReadingOrder } from './word-reading-order.js';
 import { countWordBody, countWordParagraph, countWordText, findWordText, plainWordSelection, revealWordOutline, showWordCount, wordOutlineFlow, wordReaderThumbnails } from './word-reading-tools.js';
 import { openWordComparison } from './word-compare-dialog.js';
-import { confirmOfficeDraftRestore, openOfficeFileVersions, saveOfficeVersionCopy } from './word-file-versions.js';
+import { confirmOfficeDraftRestore, openOfficeFileVersions, saveOfficeVersionCopy, type WordVersionPage } from './word-file-versions.js';
+import { openWordFileDetails } from './word-file-details.js';
 import type { WordSourceVersions } from '@mokrew/contracts/document-version';
 import { openWordConformanceDialog } from './word-conformance-dialog.js';
 import type { WordComparison } from './word-compare-dialog.js';
@@ -56,13 +59,16 @@ import { wordAuxiliaryProperties } from './word-package-info.js';
 import { openOfficeSchemaValidation } from './word-schema-dialog.js';
 import { renderWordEmbeddedObject } from './word-embedded-object.js';
 import {clipWordPaper} from './word-picture.js';
-import {paintGlyphEffects} from './word-format-settings.js';
+import {paintGlyphEffects,wordFontSettings,wordParagraphSettings} from './word-format-settings.js';
+import {openWordLink} from './word-link-dialog.js';
+import { preserveWordSettings } from './word-settings.js';
 import { bindWordPen } from './word-draw-tools.js';
 import { renderWordInk } from './word-ink.js';
 import { wordColumnResize, wordTableRulerEdges } from './word-column-resize.js';
 import { mountWordTableHandles } from './word-table-handles.js';
 import { tableProperties } from './word-table-settings.js';
-import { wordTableContextActions, wordTableMergeTarget, wordTableSelectionToolbar } from './word-table-tools.js';
+import { openWordCellBorders } from './word-table-style-paint.js';
+import { wordTableContextActions, wordTableContextMenu, wordTableMergeTarget, wordTableSelectionToolbar } from './word-table-tools.js';
 import { wordTableBorderPreview, type WordTablePen } from './word-table-border-panel.js';
 import { mountWordTableBorderTool, type WordTableBorderMode } from './word-table-border-tool.js';
 import { mountWordTextDrag } from './word-text-drag.js';
@@ -70,10 +76,10 @@ import { mountWordFloatingMove, wordFloatingPositionCommand } from './word-float
 import { wordObjectPane, type WordObjectItem } from './word-object-pane.js';
 import { wordFloatingOffset, wordFloatingPlacement } from './word/render/word-floating-layout.js';
 import { wordFloatingWrapPreview } from './word-floating-wrap-preview.js';
-import { mountWordFormattingMarks, wordMarkOptions, wordBookmarkMarks, type WordBreakTarget } from './word-formatting-marks.js';
+import { mountWordFormattingMarks, wordMarkOptions, wordBookmarkMarks, wordMissingReferences, type WordBreakTarget } from './word-formatting-marks.js';
 import { showWordSelectionSlides, wordSelectionSlides } from './word-presentation-preview.js';
 import { renderWordVmlShape } from './word-vml-shape.js';
-import { openOfficeCustomProperties, openWordDocumentInspection } from './word-document-inspection.js';
+import { openOfficeCustomProperties, openWordCoreProperties, openWordDocumentInspection } from './word-document-inspection.js';
 import { sheetRibbon } from './office-sheet.js';
 import { clearSheetSelection, sheetCellMenu, sheetQuickFormat, sheetSelectionStyle } from './sheet-edit-controls.js';
 import { openWorkbookPackageInspection } from './workbook-package-inspection.js';
@@ -158,7 +164,6 @@ import { mountPdfFormFields, orderPdfFormFields } from './pdf-form-controls.js';
 import { renderOfficeChart } from './office-chart.js';
 import { renderWordChart } from './word-chart.js';
 import { placeWordDrawingConnections } from './word-shape-connections.js';
-import { referenceTarget } from './word-reference-tools.js';
 import { bindDiagramNodes, clearDiagramNode, renderWordDiagram, renderWordShapeGroup } from './word-diagram.js';
 import { renderWordShape } from './word-shape-geometry.js';
 import { wordCanGroup, wordGroupSelection } from './word-grouping.js';
@@ -193,7 +198,7 @@ import { openSheetConditionalFormatting } from './sheet-conditional-format.js';
 import type { SheetConditionalRule } from './sheet-conditional-format.js';
 import { inlineText, replaceRunText, textReplacement } from './document-inline.js';
 import { bindWordPaperInput, wordPaperPoint, wordPaperSelection, type WordPaperInput, type WordPaperRange } from './word-paper-input.js';
-import { moveWordPaperBoundary } from './word-paper-navigation.js';
+import { moveWordPaperBoundary, trackWordCaretOnResize } from './word-paper-navigation.js';
 import { mountWordPaperTouch } from './word-paper-touch.js';
 import { wordPaperSelectionBand } from './word-paper-selection-band.js';
 import { mountDocumentPages } from './document-pages.js';
@@ -228,24 +233,25 @@ import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
 import { renderWordWatermark } from './word-watermark.js';
 import { pictureStyleTool } from './word-picture-style.js';
-import { renderWordPicture, wordPictureCrop, wordPictureWrapActions } from './word-picture.js';
+import { mountWordDrawingControls, renderWordPicture, replaceWordPicture, wordPictureCrop, wordPictureTurns, wordPictureWrapActions } from './word-picture.js';
 import type { WordDrawingControls } from './word-picture.js';
-import { openWordPageNumbers, openWordPageStory, wordPageStoryTarget, wordStoryTab } from './word-page-story.js';
-import type { WordPageStory } from './word-page-story.js';
+import { openWordPageNumbers, openWordPageStory, pageNumberBoundary, paperPageNumbers, wordPageStoryTarget, wordStoryTab } from './word-page-story.js';
+import type { WordPageStory, WordStorySurface } from './word-page-story.js';
 import { wordFragmentEnd, wordFragmentStart, wordSourceOffset, wordTextPoint } from './word/render/word-paragraph-flow.js';
 import { decorateWordRun } from './word-run-decoration.js';
 import { renderWordListMarker, selectedWordListRange } from './word-list-marker.js';
-import { wordTableCellContent, wordTableGap, wordTableSize } from './word-table-appearance.js';
+import { wordAutomaticList } from './word-list-tools.js';
+import { constrainWordTableRows, wordTableCellContent, wordTableGap, wordTableSize } from './word-table-appearance.js';
 import { resolveWordTableBorders } from './word-table-borders.js';
 import type { WordTableCellBorderSource } from './word-table-borders.js';
-import { paintWordCellRange, wordAdjacentTableCell, wordCell, wordCellParagraph, wordCellRange, wordTableCells, wordTableMetrics } from './word-table-selection.js';
+import { paintWordCellRange, wordAdjacentTableCell, wordCell, wordCellParagraph, wordCellRange, wordTableCells, wordTableClipboard, wordTableMetrics } from './word-table-selection.js';
 import { paintWordParagraphBorders, paintWordShading, prepareWordParagraphSurface } from './word/render/word-paragraph-surface.js';
 import { layoutWordTabs, prepareWordTabs } from './word/render/word-tabs.js';
-import { renderWordMath, wordMathFont, wordMathNode, wordMathSlot } from './word-math.js';
+import { renderWordMath, wordFormulaFont, wordMathFont, wordMathNode, wordMathSlot } from './word-math.js';
 import { equationHandles,wordLatexForm } from './word-equation-tools.js';
 import { wordEquationModes } from './word-equation-mode.js';
 import type { WordEquationAddress } from './word-equation-mode.js';
-import { wordFontMetricsId, missingWordFonts, wordFontReplacement, paintWordAutospace, paintWordEmphasis, paintWordHangingPunctuation, paintWordRunFonts, readWordTypography, wordFontFamily } from './word-typography.js';
+import { wordTableIdeographicLine, wordFontMetricsId, missingWordFonts, wordFontReplacement, paintWordAutospace, paintWordEmphasis, paintWordHangingPunctuation, paintWordRunFonts, readWordTypography, wordFontFamily } from './word-typography.js';
 import type { WordTypography } from './word-typography.js';
 import { paintSlideTypeface, readSlideTypography } from './slide-typography.js';
 import type { SlideTypography } from './slide-typography.js';
@@ -270,7 +276,7 @@ const color = (value: unknown) => {
 };
 const points = (value: unknown): string => typeof value === 'number' && Number.isFinite(value) ? value + 'pt' : '';
 type WordRender = { word: Fields; markup: boolean; printing: boolean; deferredImages: boolean; floats: Map<string, WordFloatingFrame>;
-  textBoxFlows: ReturnType<typeof wordTextBoxFlows>; webLayout?: boolean };
+  textBoxFlows: ReturnType<typeof wordTextBoxFlows>; webLayout?: boolean; missingReferences?:Map<string,string> };
 
 function officeLinkTarget(value: string): string | undefined {
   try {
@@ -536,7 +542,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (wordObjectInspector && !properties.hidden) renderInspector();
   }, () => wordEditable() && obj(snapshot.word).trackChanges !== true
     && obj(obj(obj(snapshot.word).settings).documentProtection).enforcement !== true,
-  caption => officeLabel(app, caption), native => command({ command: native }));
+  caption => officeLabel(app, caption), native => command({ command: native }), {
+    picture: node => {
+      window.getSelection()?.removeAllRanges();
+      selectWord(node);
+      officeRibbon.activate('picture');
+    },
+    cells: (first,last) => {
+      const range=wordCellRange(first,last,true);
+      if (range) selectWordCells(last,range);
+    },
+  });
   const navigation = element('aside', 'office-side office-nav');
   const properties = element('aside', 'office-side office-properties');
   const navContent = element('div', 'office-side-content');
@@ -588,7 +604,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let dictionaries:Promise<string[]>|undefined;
   let wordSpelling: ReturnType<typeof mountWordSpelling>;
   let wordSearchHighlight: Highlight | undefined;
-  let wordRibbonPasteMode: WordPasteMode = 'source';
+  const wordPasteKey = app.storage(':docx-default-paste');
+  function defaultWordPaste(): WordPasteMode {
+    const stored = localStorage.getItem(wordPasteKey);
+    return stored === 'plain' || stored === 'destination' ? stored : 'source';
+  }
   let wordSearchMatches: Highlight | undefined;
   let wordSearchHits: WordFindHit[] = [];
   let wordSearchFrame = 0;
@@ -663,7 +683,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         })),
       }));
       void get({ view: 'word-paper-positions', revision, serial,
-        environment: [wordReview.mode, wordLayout, window.document.fonts.status, fontEpoch, navigator.language, wordFontMetricsId(wordTypography)].join('/'),
+        environment: [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, wordFontMetricsId(wordTypography)].join('/'),
         pages, selection: wordPaperSelection(documentRoot) }).catch(error => {
           if (!disposed && generation === paperPositionGeneration && document?.revision === revision
             && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
@@ -678,6 +698,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordFieldCodes = false;
   let wordIndexMarks = false;
   let focusedWordField: HTMLElement | undefined;
+  let focusedWordControl: HTMLElement | undefined;
   let wordWindow: ReturnType<typeof wordPageWindow> | undefined;
   let disposed = false;
   let loadController: AbortController | undefined;
@@ -690,6 +711,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let sheet = Math.max(0, Number(localStorage.getItem(savedSheet)) || 0);
   let slide = Math.max(0, Number(localStorage.getItem(savedSlide)) || 0);
   let wordPage = Math.max(1, Number(localStorage.getItem(savedWord)) || 1);
+  // Keep navigation and virtualization anchored to the viewport. In edit mode
+  // the caret can be on the next sheet while the previous footer is visible.
+  let wordCaretPage: { index: number; scrollTop: number } | undefined;
+  function paintWordPageStatus(): void {
+    const label = local(['第 ', 'Page ']) + (wordCaretPage?.index ?? wordPage) + ' / ' + wordPapers.length;
+    if (wordPageStatus.textContent !== label) wordPageStatus.textContent = label;
+  }
   let wordSection: string | undefined;
   let openPage: ((index: number) => void) | undefined;
   let openWordBookmark: ((name: string) => void) | undefined;
@@ -750,6 +778,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     && !wordMailMerge?.previewing && !wordFormsProtected();
 
   const wordComments = createWordComments(app, documentRoot, {
+    visible: wordReview.commentVisible,
     editable: () => {
       const protection = obj(obj(obj(snapshot.word).settings).documentProtection);
       return wordEditable() && (protection.enforcement !== true || protection.edit === 'comments' || protection.edit === 'trackedChanges');
@@ -758,13 +787,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     write: native => applyCommand({ command: native }),
   });
   workspace.append(wordComments.pane);
-  const wordAssistance = createWordReviewAssistance(app, scope.session, {
-    changed: () => { syncDisplay(); scheduleRibbon() },
-    canWrite: revision => document?.revision === revision && wordEditable()
-      && obj(obj(obj(snapshot.word).settings).documentProtection).enforcement !== true,
-    write: native => applyCommand({ command: native }),
-  });
-  workspace.append(wordAssistance.pane);
   const wordPair = createWordPairedView(app,center,documentRoot,savedWord+':second-view',tab,{
     render: (viewport,other) => renderWordPapers(other ?? obj(snapshot.word),viewport,other ? true : wordReview.mode === 'markup',true,true),
     async readOther(other,signal) {
@@ -801,6 +823,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (edit) await applyCommand({command:edit});
     },
     prepare: async () => { await commitInlineWordInput(); await pendingMutation },
+    paragraphTarget: () => {
+      const range = currentWordRange();
+      if (disposed || !document || !wordEditable() || !range) return;
+      return JSON.stringify([document.id,document.revision,range.start.paragraphId,range.start.offset,
+        range.end.paragraphId,range.end.offset,wordTarget.cellRange]);
+    },
     available: () => document?.format === 'docx',
     changed: () => { syncDisplay(); scheduleRibbon() },
   });
@@ -813,7 +841,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordStoryEdit: { target: WordPageStory; page: number; field?: number; bodyRange?: WordHistorySelection; bodyScroll: { left: number; top: number } } | undefined;
   let wordBodyRange: WordHistorySelection | undefined;
   const wordPictures = new Map<string, Fields>();
-  const pictureRatios = new Map<string,boolean>();
   const originalPictures = new Map<string, { width:number; height:number; rotation:number }>();
   let pictureCrop: { drawingId: string; frame: HTMLElement; editor: NonNullable<ReturnType<typeof wordPictureCrop>> } | undefined;
   const wordGraphics = new Map<string, Fields>();
@@ -925,6 +952,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let sheetPainter: { sheetId: string; cell: string } | undefined;
   let sheetDrawingRestore: Parameters<typeof mountSheetView>[3]['retainDrawing'];
   let ribbonFrame = 0;
+  let wordControlPress: { pointer: number; revision: number; repaint: boolean } | undefined;
   let searchTick = 0;
   let searchKey = '';
   let searchIndex = -1;
@@ -934,6 +962,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfPageSelection = new Set<number>();
   const pdfLayerVisibility: Record<string, boolean> = {};
   let pendingMutation: Promise<void> = Promise.resolve();
+  let pendingWordSize: { paragraph: string; base: number; committed?: number } | undefined;
   const pictures = new Map<string, Promise<string>>();
   const slideMediaSources = new Map<string, { url?: string; ready: Promise<string> }>();
   let slideMediaRequests = new AbortController();
@@ -1035,19 +1064,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const id = text(wordTarget.paragraph?.id);
     if (id) return wordParagraphSelection(id,wordTarget.start ?? 0,wordTarget.end ?? 0);
   }
-  function showWordAssistance(): void {
-    if (document?.format !== 'docx') return;
-    const input = window.document.activeElement;
-    const selected = input instanceof HTMLTextAreaElement && documentRoot.contains(input) && input.matches('.document-inline-input')
-      ? input.value.slice(input.selectionStart, input.selectionEnd) : plainWordSelection(documentRoot, window.getSelection());
-    if (!selected.trim()) { wordAssistance.open(); return }
-    const source = currentWordRange();
-    const paragraph = source && wordNodes.get(source.start.paragraphId);
-    const range = paragraph && source.start.paragraphId === source.end.paragraphId
-      && isWordTextEditable(list(paragraph.runs)) && text(paragraph.text).slice(source.start.offset, source.end.offset) === selected
-      ? { paragraphId: source.start.paragraphId, startOffset: source.start.offset, endOffset: source.end.offset } : undefined;
-    wordAssistance.open({ text: selected, revision: document.revision, range });
-  }
   function wordParagraphSelection(paragraphId: string, start: number, end: number, repeatedOnPage?: number): WordHistorySelection {
     return { start: { paragraphId, offset: start, repeatedOnPage }, end: { paragraphId, offset: end, repeatedOnPage } };
   }
@@ -1096,6 +1112,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function applyCommand(data: Fields, selectedPdfPage?: number, wordSelection?: WordSelectionChange, sheetSelection?: SheetViewAnchor,
     makePaperChange?: () => WordPaperChange | undefined | Promise<WordPaperChange | undefined>): Promise<void> {
     const expected = document?.revision;
+    // A paragraph dialog can open while a preceding size edit is still
+    // painting. Only chain these two local, disjoint changes to the same
+    // paragraph. An unrelated edit must still fail the revision check.
+    const queuedWordCommand = document?.format === 'docx' && !data.direction && !makePaperChange ? obj(data.command) : undefined;
+    const predecessor = queuedWordCommand?.kind === 'word.setParagraphFormat' && queuedWordCommand.paragraphId === pendingWordSize?.paragraph
+      && pendingWordSize?.base === expected ? pendingWordSize : undefined;
+    const sizeEdit: typeof pendingWordSize = queuedWordCommand?.kind === 'word.setRunFormat' && typeof queuedWordCommand.paragraphId === 'string'
+      && typeof obj(queuedWordCommand.format).fontSize === 'number' && Object.keys(obj(queuedWordCommand.format)).length === 1 && expected !== undefined
+      ? { paragraph: queuedWordCommand.paragraphId, base: expected } : undefined;
+    pendingWordSize = sizeEdit;
     let beforeSelection = document?.format === 'docx' && !data.direction
       ? wordSelection?.before ?? (wordTarget.cellRange ? undefined :
         wordColorTarget?.revision === document.revision ? wordColorTarget.selection : currentWordRange()) : undefined;
@@ -1165,7 +1191,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         || mutation.kind === 'presentation.setNotesText' && Array.isArray(mutation.expectedParagraphTexts);
       const usesCurrentGeometry = mutation.kind === 'presentation.nudgeShapes';
       const revision = paperChange || data.direction || usesCommittedRange || usesCurrentGeometry || pdfEdit?.operation === 'setFormFieldValue'
-        ? document.revision : expected;
+        || predecessor?.committed === document.revision ? document.revision : expected;
       const beforeGroup = document.format === 'pptx' && mutation.kind === 'presentation.ungroupShape'
         ? slideTargets(list(currentSlide().elements)).find(({ shape }) => shape.id === mutation.shapeId)
         : undefined;
@@ -1193,7 +1219,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const appendTableRow = document.format === 'docx' && mutation.kind === 'word.insertTableRow' && data.editInsertedTableRow === true
         ? { tableId: text(mutation.tableId), after: text(mutation.referenceRowId) } : undefined;
       const tableForm=document.format==='docx' && mutation.tableId ? host.querySelector('dialog.word-settings[open]') : undefined;
-      const removedTableIndex = document.format==='docx' && mutation.kind==='word.deleteLastTableBand'
+      const removedTableIndex = document.format==='docx' && (mutation.kind==='word.deleteLastTableBand'||mutation.kind==='word.deleteTable')
         ? list(obj(snapshot.word).blocks).findIndex(block=>block.id===mutation.tableId) : -1;
       const reshaped = document.format==='docx' && mutation.tableId && mutation.tableId===wordTarget.table?.id && !appendTableRow &&
         ['word.reshapeTable','word.insertTableRow','word.insertTableColumn','word.deleteTableRow','word.deleteTableColumn'].includes(text(mutation.kind)) ?
@@ -1246,6 +1272,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       const previousCursor = document.cursor;
       const update = await app.api<View & {change?:{historyMerged?:boolean;selection?:WordHistorySelection;documentId?:string;baseRevision?:number;revision?:number;paragraphUpdate?:unknown}}>(pdfEdit ? 'document.pdfEdit' : 'document.command', { ...scope, ...commandData, revision });
+      if (sizeEdit && update.id === id && update.revision === sizeEdit.base + 1) sizeEdit.committed = update.revision;
       if (pdfEdit && !data.direction && update.revision === document.revision) return;
       if (document.format === 'docx' && update.revision === document.revision) return;
       const revisedWordPaste = document.format === 'docx' && data.replaceWordPaste === true && update.revision !== document.revision;
@@ -1287,6 +1314,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           'word.resizeTableColumn', 'word.setTableRowProperties', 'word.resizeTable', 'word.moveTable',
           'word.setTableCellProperties', 'word.patchTableCellBorders', 'word.setTextBoxDirection',
           'word.insertTableRow', 'word.insertTableColumn', 'word.setEditableRange', 'word.setDocumentProtection'].includes(text(item.kind))
+          || item.kind === 'word.editPageStory' && item.paragraphFormat
           || (item.kind === 'word.editTextBoxParagraph' || item.kind === 'word.editPageStory' || item.kind === 'word.editNoteRange') && item.format
           || item.kind === 'word.updateContentControl' && obj(item.range).formatOnly === true)) {
           wordHistorySelection = beforeSelection;
@@ -1328,6 +1356,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           pdfTarget = { page: pdf, annotation: pdfTarget.annotation };
         }
       }
+      // Section splitting creates fresh paragraph identities at compile time.
+      // Resolve the destination against the refreshed AST, including an
+      // oriented insertion at the very start of the document.
+      const sectionAnchor = document.format==='docx' && mutation.kind==='word.insertSectionBreak'
+        && typeof mutation.offset==='number' && !data.direction
+        ? list(obj(snapshot.word).blocks).findIndex(item=>item.id===mutation.paragraphId) : -1;
       const textUpdate = paperChange && {
         revision: update.revision, update,
         paragraph: mutation.kind === 'word.editTextSelection' && paperChange.canRestore()
@@ -1336,6 +1370,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await load(false, textUpdate);
       paperChange?.committed(update.revision);
       if (movedWordCursor && !data.direction && document.format==='docx' && !wordSelection) {
+        if (sectionAnchor>=0) {
+          const firstBlank=mutation.blankOrientation && sectionAnchor===0 && mutation.offset===0;
+          const target=list(obj(snapshot.word).blocks)[sectionAnchor+(firstBlank?0:1)];
+          const id=text(target?.id);
+          if (target?.type==='paragraph' && wordNodes.has(id)) {
+            const after=wordParagraphSelection(id,0,0);
+            wordSelection={before:beforeSelection,after};
+            placeWordRange?.(after,true);
+          }
+        }
         if (newNote) {
           const entry = list(obj(snapshot.word)[newNote.type+'s']).find(note=>!newNote.previous.has(note.id));
           const id = entry && wordNoteParagraphId(newNote.type,text(entry.id),0);
@@ -1421,6 +1465,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           };
           if (tableForm) tableForm.addEventListener('close',focus,{once:true});
           else focus();
+          if (mutation.kind === 'word.insertTableColumn') {
+            const tableNode = documentRoot.querySelector('[data-paragraph="' + CSS.escape(id) + '"]')?.closest('table');
+            const page = tableNode?.closest<HTMLElement>('.office-page');
+            if (tableNode && page?.offsetWidth) {
+              const pageBox = page.getBoundingClientRect(), box = tableNode.getBoundingClientRect();
+              const style = getComputedStyle(page), scale = pageBox.width / page.offsetWidth;
+              // Ignore the half-border that a collapsed grid can paint outside its box.
+              const left = pageBox.left + parseFloat(style.paddingLeft) * scale;
+              const right = pageBox.right - parseFloat(style.paddingRight) * scale;
+              if (box.left < left - 3 * scale || box.right > right + 3 * scale)
+                app.alert(local(['插入列后表格超出版心。可在“自动调整”中选择“根据窗口调整”。',
+                  'The added column extends past the page margins. Choose AutoFit to Window to fit the table.']));
+            }
+          }
           wordSelection = {before:beforeSelection,after};
         }
       }
@@ -1446,7 +1504,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (frame.hasAttribute('data-word-group-member') && mutation.kind==='word.insertShape') grouping.choose(frame,false);
           else {
             flushWordRibbon();
-            officeRibbon.activate(mutation.kind==='word.insertImage' ? 'picture' : 'word-text-box');
+            officeRibbon.activate(frame.hasAttribute('data-word-picture') ? 'picture' : 'word-text-box');
           }
         }
       }
@@ -1502,6 +1560,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ? paragraph?.querySelector<MathMLElement>(`[data-word-math-ordinal="${number(mutation.ordinal)}"] [data-word-math-slot="${mutation.path.map(number).join('.')}"]`)
           : undefined;
         let insertedSlot: MathMLElement | undefined;
+        if (mutation.kind==='word.editMathSlot' && mutation.expression && Array.isArray(mutation.path)) {
+          const prefix=mutation.path.slice(0,-2).map(number).join('.');
+          const parent=paragraph?.querySelector('[data-word-math-ordinal="'+number(mutation.ordinal)+'"]');
+          insertedSlot=[...(parent?.querySelectorAll<MathMLElement>('[data-word-math-slot][tabindex]')??[])].find(item=>
+            (!prefix || item.getAttribute('data-word-math-slot')?.startsWith(prefix+'.'))&&!item.querySelector('[data-word-math-slot][tabindex]'));
+        }
         if (mutation.kind === 'word.insertMath' && obj(mutation.expression).kind !== 'text') {
           const id = text(mutation.paragraphId);
           const runs = list(wordNodes.get(id)?.runs);
@@ -1581,7 +1645,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         slideSelectionHistory.set(update.cursor, { before: beforeSlide, after: slideNativeSelection() });
       }
     });
-    pendingMutation = task.catch(() => {});
+    pendingMutation = task.catch(() => { if (sizeEdit) sizeEdit.committed = undefined });
+    if (sizeEdit) void pendingMutation.then(() => {
+      if (pendingWordSize === sizeEdit) pendingWordSize = undefined;
+    });
     return task;
   }
   const command = (data: Fields) => app.act(() => applyCommand(data));
@@ -1667,6 +1734,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     commitInput();
     await Promise.resolve().then(() => pendingMutation);
   }
+  let wordSaveError: Error | undefined;
   const persistDocument = async () => {
     closeWordPasteResult?.();
     await commitInput(true);
@@ -1677,11 +1745,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await pendingMutation;
     const paperRange = document?.format === 'docx' ? wordPaperSelection(documentRoot) : undefined;
     const source = document;
-    if (source?.format === 'docx' && source.dirty && source.path && source.docxRecovery?.source === source.path) {
-      const name = source.name.replace(/(\.[^.]+)$/u, '-recovered$1');
-      app.saveDocumentAs(scope, {name, path:source.path}, load);
-      return;
+    if (source?.format === 'docx' && source.dirty && source.path) {
+      const recovered = source.docxRecovery?.source === source.path;
+      const extension = text(obj(snapshot.wordPackage).expectedExtension);
+      // A relabelled package cannot be written back under a different Word identity.
+      if (recovered || (/^\.do[ct][xm]$/iu.test(extension) && !source.path.toLowerCase().endsWith(extension.toLowerCase()))) {
+        const name = recovered ? source.name.replace(/(\.[^.]+)$/u, '-recovered$1') : source.name;
+        app.saveDocumentAs(scope, {name, path:source.path, format:'docx'}, load, extension);
+        return;
+      }
     }
+    // A concurrent failure may replace this error while the retry is in flight.
+    const retryError = source?.format === 'docx' ? wordSaveError : undefined;
     let saved: View;
     try { saved = await app.api<View>('document.save', scope) }
     catch (error) {
@@ -1703,7 +1778,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return;
         }
       }
+      if (source?.format === 'docx' && error instanceof Error) wordSaveError = error;
       throw error;
+    }
+    if (retryError && retryError === wordSaveError) {
+      app.dismissError(retryError);
+      wordSaveError = undefined;
     }
     if (source?.format === 'docx' && document === source && saved.cursor === source.cursor && saved.path === source.path) {
       document = saved;
@@ -1756,6 +1836,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (event.key === 'Escape' && window.document.fullscreenElement === host && !documentRoot.hasAttribute('data-word-pen')) {
         event.preventDefault();
         app.act(() => window.document.exitFullscreen());
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'o') {
+        event.preventDefault();
+        event.stopPropagation();
+        chooseLocalWordDocument();
         return;
       }
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'n') {
@@ -1893,7 +1979,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   }
   mode.addEventListener('pointerdown', event => {
-    if (document?.format === 'docx' && document.mode === 'edit') event.preventDefault();
+    if (document?.format === 'docx' && document.mode === 'edit') {
+      if (event.button===0) paperInput.prepareHandoff();
+      event.preventDefault();
+    }
   });
   const download = button(app.tr('download'), () => app.act(async () => {
     const saved = await app.api<{ id: string }>('document.download', scope);
@@ -1951,6 +2040,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   window.document.addEventListener('copy', event => {
     if (document?.format !== 'docx' || wordIndependentClipboardTarget(event.target)) return;
     if (!event.clipboardData) return;
+    if (wordTarget.table && wordTarget.cellRange && event.target instanceof Node && documentRoot.contains(event.target)) {
+      const cells = wordTableClipboard(documentRoot, wordTarget.table, wordTarget.cellRange);
+      if (cells) {
+        event.clipboardData.setData('text/plain', cells.plain);
+        event.clipboardData.setData('text/html', cells.html);
+        event.preventDefault();
+        return;
+      }
+    }
     const selected = plainWordSelection(documentRoot, window.getSelection());
     if (!selected) return;
     event.clipboardData.setData('text/plain', selected);
@@ -1980,6 +2078,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         && !event.target.closest('.office-group-popup,[data-word-popup]')) setWordFormatBrush();
   },{signal:viewEvents.signal,capture:true});
   function setWordFormatBrush(value?: typeof wordFormatBrush): void {
+    if (value) cancelWordObjectBox();
     wordFormatBrush = value;
     if (value) {
       documentRoot.dataset.wordFormatBrush = value.persistent ? 'persistent' : 'once';
@@ -2033,7 +2132,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const startOffset=range?.start.offset ?? wordTarget.start ?? 0;
     const endOffset=range?.end.offset ?? wordTarget.end ?? text(block?.text).length;
     if (wordRangePermission(obj(snapshot.word))?.(paragraphId,startOffset,endOffset)===false) return;
-    return { paragraphId, startOffset, endOffset };
+    // A single paragraph still has an anchor and a focus. Keep their
+    // direction for undo before asynchronous clipboard reads can move focus.
+    return { paragraphId, startOffset, endOffset, range:range ?? (wordTarget.backward
+      ? { ...wordParagraphSelection(paragraphId,startOffset,endOffset), backward:true } : undefined) };
   }
 
   // Replacements are replayed against the original document when a paste option changes.
@@ -2070,9 +2172,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     before?: WordHistorySelection): Promise<void> {
     if (!selected) return;
     const revision = document?.revision;
-    const source = clipboard ?? await readWordClipboard(mode);
+    let source = clipboard ?? await readWordClipboard(mode);
     if (revision !== document?.revision) return;
     const localRange = wordParagraphSelection(selected.paragraphId, selected.startOffset, selected.endOffset);
+    if (source.plain && source.html?.includes('<table data-mokrew-word-cells=') && !source.images?.length) {
+      // Empty main-body paragraphs can accept a table. In a cell, story or
+      // partial text range preserve the TSV separators as text instead.
+      if (mode !== 'plain' && source.html.includes('data-mokrew-word-cells="grid"') && source.plain.includes('\t')
+        && !selected.joins && !selected.startOffset && !selected.endOffset
+        && list(obj(snapshot.word).blocks).some(p => p.id === localRange.start.paragraphId && p.type === 'paragraph' && !text(p.text))) {
+        await applyCommand({ command: { kind: 'word.pasteTable', afterParagraphId: selected.paragraphId, text: source.plain } },
+          undefined, { before: before ?? selected.range ?? localRange });
+        return;
+      }
+      source = { plain: source.plain };
+    }
     if (wordLocalPaste(localRange)) {
       selected={...selected,expectedLength:text(wordNodes.get(selected.paragraphId)?.text).length};
       if (wordControlParagraphs.has(selected.paragraphId) && wordControlParagraphs.get(selected.paragraphId)?.type!=='rich-text') {
@@ -2146,34 +2260,142 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return id === range.end.paragraphId
       && (wordTextBoxParagraphs.has(id) || wordControlParagraphs.has(id) || wordPageStoryParagraphs.has(id) || wordNoteParagraphs.has(id));
   }
-  async function wordPasteSpecial(anchor:HTMLElement):Promise<void> {
-    const at = wordClipboardSelection(), revision=document?.revision, rect=anchor.getBoundingClientRect();
+  async function wordPasteSpecial(anchor: HTMLElement, modes = false, captured?: WordQuickSelection, point?: DOMRect): Promise<void> {
+    const at = wordClipboardSelection(captured?.range), revision = document?.revision, rect = point ?? anchor.getBoundingClientRect();
     if (!at) return;
-    const range=at.range??currentWordRange()??wordParagraphSelection(at.paragraphId,at.startOffset,at.endOffset);
-    const id=document?.id;
-    const valid=()=>!disposed && wordEditable() && document?.id===id && document?.revision===revision;
-    let chosen=false;
-    const restore=()=>queueMicrotask(()=>{
-      if (valid() && !chosen && host.isConnected && !host.closest('[hidden]')) placeWordRange?.(range,true);
+    const range = captured?.range ?? at.range ?? currentWordRange() ?? wordParagraphSelection(at.paragraphId, at.startOffset, at.endOffset);
+    const id = document?.id;
+    const valid = () => !disposed && wordEditable() && document?.id === id && document?.revision === revision;
+    let chosen = false;
+    const restore = () => queueMicrotask(() => {
+      if (valid() && !chosen && host.isConnected && !host.closest('[hidden]')) placeWordRange?.(range, true);
     });
-    const data=await readWordClipboard('source').catch(error=>{restore();throw error});
+    const data = await readWordClipboard('source').catch(error => { restore(); throw error });
     if (!valid()) return;
-    const menu:{label:string;run:()=>void}[]=[];
-    const add=(title:Caption,mode:WordPasteMode,value:WordClipboardData)=>menu.push({label:local(title),run:()=>{
-      chosen=true;
-      if (valid()) app.act(()=>pasteWord(mode,value,at,range));
-    }});
-    if (data.html && (!wordControlParagraphs.has(at.paragraphId) || wordControlParagraphs.get(at.paragraphId)?.type==='rich-text')) {
-      add(['带格式文本（HTML）','Formatted text (HTML)'],'source',{plain:data.plain,html:data.html});
-      add(['匹配目标格式','Match destination formatting'],'destination',{plain:data.plain,html:data.html});
+    const control = wordControlParagraphs.get(at.paragraphId);
+    const rich = !!data.html && (!control || control.type === 'rich-text');
+    const formatted = { plain:data.plain, html:data.html };
+    const plain = { plain:data.plain };
+    const images = wordLocalPaste(range) ? [] : (data.images ?? []).filter(blob => blob.size && blob.size <= 10_000_000);
+    const apply = (mode: WordPasteMode, value: WordClipboardData) => {
+      if (!valid()) return;
+      chosen = true;
+      app.act(() => pasteWord(mode, value, at, range));
+    };
+    const formats: MenuAction[] = [];
+    const add = (title: Caption, mode: WordPasteMode, value: WordClipboardData) =>
+      formats.push({ label:local(title), run:() => apply(mode, value) });
+    if (rich) {
+      add(['带格式文本（HTML）','Formatted text (HTML)'], 'source', formatted);
+      add(['匹配目标格式','Match destination formatting'], 'destination', formatted);
     }
-    if (data.plain) add(['无格式文本','Unformatted text'],'plain',{plain:data.plain});
-    if (!wordLocalPaste(range)) for (const image of data.images??[]) add(['图片 · '+image.type,'Picture · '+image.type],'source',{plain:'',images:[image]});
-    if (menu.length) app.popups.menu(rect,menu,{onClose:restore});
-    else {
-      restore();
-      app.alert(local(['剪贴板中没有此处可用的内容。','No compatible clipboard data is available.']));
+    if (data.plain) add(['无格式文本','Unformatted text'], 'plain', plain);
+    for (const image of images) add(['图片 · ' + image.type,'Picture · ' + image.type], 'source', { plain:'', images:[image] });
+    const empty = local(['剪贴板中没有此处可用的内容。','No compatible clipboard data is available.']);
+    const special = () => {
+      if (formats.length) app.popups.menu(rect, formats, { onClose:restore });
+      else { restore(); app.alert(empty) }
+    };
+    if (!modes) return special();
+
+    // Read and parse just once. A hover never attaches clipboard markup to
+    // the live document or dispatches an edit, and a click uses this snapshot.
+    const edits = rich ? await wordPasteCommands(formatted, 'source', at, wordClipboardStyles()) : [];
+    if (!valid() || !anchor.isConnected || (!captured && window.document.activeElement !== anchor)) return;
+    const runs = list(edits.find(edit => edit.kind === 'word.editTextSelection')?.runs);
+    const preview = element('div', 'word-paste-preview');
+    const title = element('div', 'menu-label');
+    const sample = element('div');
+    sample.dataset.pasteSample = '';
+    sample.hidden = !formats.length;
+    preview.setAttribute('role', 'status');
+    preview.append(title, sample);
+    const reset = () => {
+      delete preview.dataset.mode;
+      title.textContent = formats.length ? local(['粘贴预览','Paste preview']) : empty;
+      sample.replaceChildren();
+    };
+    reset();
+    let blobUrl: string | undefined;
+    const items: MenuAction[] = [], hints: string[] = [];
+    const option = (caption: Caption, glyph: string, description: Caption, mode: WordPasteMode, value?: WordClipboardData) => {
+      const label = local(caption);
+      const hint = value ? local(description) : local(['当前内容不支持此格式。','This format is unavailable.']);
+      hints.push(hint);
+      items.push({ label, icon:value && !value.images && mode === defaultWordPaste() ? 'check' : glyph,
+        disabled:!value, disabledReason:hint, run:() => { if (value) apply(mode, value) },
+        preview:active => {
+          reset();
+          if (!active || !value) return;
+          preview.dataset.mode = label;
+          title.textContent = hint;
+          const image = value.images?.[0];
+          if (image) {
+            const thumbnail = element('img');
+            thumbnail.alt = label;
+            thumbnail.src = blobUrl ??= URL.createObjectURL(image);
+            sample.append(thumbnail);
+          } else if (mode === 'plain' || !runs.length) {
+            sample.append(element('span', '', data.plain.slice(0, 180)));
+          } else {
+            let remaining = 180;
+            for (const run of runs) {
+              const span = element('span', '', text(run.text).slice(0, remaining));
+              const format = obj(run.format);
+              if (format.bold) span.style.fontWeight = 'bold';
+              if (format.italic) span.style.fontStyle = 'italic';
+              if (format.underlineStyle) span.style.textDecoration = 'underline';
+              if (mode === 'source') {
+                if (/^[0-9a-f]{6}$/iu.test(text(format.color))) span.style.color = '#' + text(format.color);
+                if (format.fontFamily) span.style.fontFamily = text(format.fontFamily);
+                if (format.fontSize) span.style.fontSize = Math.min(22, number(format.fontSize)) + 'pt';
+              }
+              sample.append(span);
+              remaining -= span.textContent?.length ?? 0;
+              if (!remaining) break;
+            }
+          }
+        },
+      });
+    };
+    const picture = images.length ? { plain:'', images } : undefined;
+    if (picture && !rich && !data.plain) {
+      option(['保留源格式','Keep source formatting'], 'image', ['按图片粘贴','Paste as picture'], 'source', picture);
+    } else {
+      option(['保留源格式','Keep source formatting'], 'clipboard-paste', ['保留原文字格式','Keep original text formatting'], 'source', rich ? formatted : undefined);
+      if (picture) option(['图片','Picture'], 'image', ['按图片粘贴','Paste as picture'], 'source', picture);
     }
+    option(['匹配目标格式','Match destination formatting'], 'paintbrush', ['采用目标字体，保留强调','Use destination font and keep emphasis'], 'destination', rich ? formatted : data.plain ? plain : undefined);
+    option(['仅保留文本','Keep text only'], 'type', ['仅粘贴文字和换行','Paste text and line breaks only'], 'plain', data.plain ? plain : undefined);
+    hints.push(formats.length ? local(['列出可用的粘贴格式','List available paste formats']) : empty);
+    items.push({ label:local(['选择性粘贴','Paste special']), icon:'clipboard-list', separated:true,
+      disabled:!formats.length, disabledReason:empty, run:special });
+    if (!captured) {
+      const defaults = [
+        ['source',['保留源格式','Keep source formatting']],
+        ['destination',['匹配目标格式','Match destination formatting']],
+        ['plain',['仅保留文本','Keep text only']],
+      ] as const;
+      hints.push(local(['设置粘贴主按钮的默认方式','Set the default for the Paste button']));
+      items.push({label:local(['设置默认粘贴…','Set default paste…']),icon:'settings',run:()=>{
+        if (!valid()) return;
+        app.popups.menu(rect, defaults.map(([mode,title])=>({
+          label:local(title),checked:mode===defaultWordPaste(),run:()=>{
+            if (valid()) localStorage.setItem(wordPasteKey,mode);
+          },
+        })),{onClose:restore});
+      }});
+    }
+    // Opening a menu replaces the selection toolbar, including its trigger.
+    app.popups.menu(captured ? rect : anchor, items, { toolbar:preview, onClose:() => {
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      if (captured) restore();
+    } });
+    anchor.setAttribute('aria-haspopup', 'menu');
+    preview.parentElement?.querySelectorAll<HTMLElement>('[role=menuitem]').forEach((item, index) => {
+      item.title = hints[index]!;
+      item.setAttribute('aria-description', hints[index]!);
+    });
   }
   function wordTransferHtml(html:string,range?:WordHistorySelection){
     const revision=document?.revision,source=document?.id;
@@ -2188,11 +2410,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       'text/html': new Blob([html], { type: 'text/html' }) })]);
     else await navigator.clipboard.writeText(plain);
   }
-  async function deleteCopiedWordText(selected: ClipboardTarget, before?: WordHistorySelection) {
+  async function deleteWordSelection(selected: ClipboardTarget, before?: WordHistorySelection, keepEmptyFormat = false) {
     const { paragraphId, startOffset, endOffset } = selected;
     const control = wordControlParagraphs.get(paragraphId);
     const edit = control ? {kind:'word.updateContentControl',contentControlId:control.contentControlId,range:{startOffset,endOffset,text:''}}
-      : { kind: 'word.editTextSelection', paragraphId, startOffset, endOffset, text: '',
+      : { kind: 'word.editTextSelection', paragraphId, startOffset, endOffset, text: '', keepEmptyFormat,
         expectedLength:wordNoteParagraphs.has(paragraphId)||wordPageStoryParagraphs.has(paragraphId) ? text(wordNodes.get(paragraphId)?.text).length : undefined };
     const change = selected.joins ? { kind: 'document.batch', commands: [...selected.joins, edit] } : edit;
     await applyCommand({ command: change }, undefined, {
@@ -2207,7 +2429,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await copyWordText(copied?.plain ?? selected.plain ?? text(wordTarget.paragraph?.text).slice(selected.startOffset, selected.endOffset),
       copied?.html ?? wordClipboardMarkup(window.getSelection(), wordNodes),before??selected.range);
     if (documentId === document?.id && revision === document?.revision && wordEditable()) {
-      await deleteCopiedWordText(selected, before);
+      await deleteWordSelection(selected, before);
     }
   }
   window.document.addEventListener('cut', event => {
@@ -2286,12 +2508,36 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function selectedWordLocale(): string {
     return wordProofingLocale(wordTarget.paragraph, wordTarget.start ?? 0, defaultWordLocale());
   }
+  function scanWordSpelling(anchor: HTMLElement): void {
+    if (document?.format !== 'docx' || !wordEditable() || paperInput.composing
+      || obj(obj(obj(snapshot.word).settings).documentProtection).enforcement || !window.mokrew?.checkSpelling) return;
+    const previous = currentWordRange();
+    const revision = document.revision;
+    const valid = () => !disposed && wordEditable() && document?.revision === revision;
+    openWordSpelling(app, anchor, obj(snapshot.word), ignored, () => wordSpelling?.refresh(), valid,
+      target => placeWordRange?.(wordParagraphSelection(target.paragraphId,target.start,target.end),true),
+      async (matches, replacement) => {
+        if (!valid() || !matches.length) return;
+        const first=matches[0]!;
+        const before=wordParagraphSelection(first.paragraphId,first.start,first.end);
+        const after=wordParagraphSelection(first.paragraphId,first.start,first.start+replacement.length);
+        await applyCommand({command:{kind:'word.replaceFoundRanges',replacement,ranges:matches.map(target=>({
+          paragraphId:target.paragraphId,startOffset:target.start,endOffset:target.end,expected:target.word,
+        }))}},undefined,{before,after});
+      },
+      () => {
+        if (previous) placeWordRange?.(previous, true);
+      });
+  }
   function wordSuggestionTarget() {
     const range = wordClipboardSelection();
     if (!range || range.joins) return undefined;
     const candidate = wordProofingRange(text(wordTarget.paragraph?.text), range.startOffset, range.endOffset);
     return candidate ? { paragraphId: range.paragraphId, ...candidate } : undefined;
   }
+  // The dictionary result belongs to the displayed revision. Keep an
+  // ownership flag only while this exact, non-nested menu is open.
+  let wordSuggestionsOpen = false;
   async function showWordSuggestions(anchor: HTMLElement): Promise<void> {
     const candidate = wordSuggestionTarget();
     if (!candidate) return;
@@ -2330,7 +2576,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       { label:local(['恢复本文档拼写检查','Reset ignored words in this document']),disabled:!ignored.count,run:()=>ignore('clear') },
       { label:local(['校对语言','Proofing language'])+' · '+language, separated:true,run:()=>wordLanguage.click() },
       { label:local(['自动更正','AutoCorrect'])+' · '+language,run:()=>openWordAutoCorrect(app,anchor,language) },
-    ],{ caption:candidate.word+' · '+language });
+    ],{ caption:candidate.word+' · '+language, onClose:()=>{wordSuggestionsOpen=false} });
+    wordSuggestionsOpen=true;
   }
   function replaceWordSuggestion(candidate: { paragraphId: string; start: number; end: number; word: string }, replacement: string) {
     const before = wordParagraphSelection(candidate.paragraphId, candidate.start, candidate.end);
@@ -2404,7 +2651,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         await equationModes.commitAll(commands => applyCommand({ command: { kind: 'document.batch', commands } }));
       }
       await pendingMutation;
-      if (document) app.saveDocumentAs(scope, document, load);
+      if (document) app.saveDocumentAs(scope, document, load,
+        document.format === 'docx' ? text(obj(snapshot.wordPackage).expectedExtension) : undefined);
     });
   }
   const quickSave = button(app.tr('save'), () => {
@@ -2417,39 +2665,70 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   for (const [action, shortcut] of [[quickSave, 'S'], [undo, 'Z'], [redo, navigator.platform.startsWith('Mac') ? '⇧Z' : 'Y']] as const) {
     action.dataset.hint = action.getAttribute('aria-label') + ' · ' + shortcutPrefix + shortcut;
   }
+  function wordFileReturn() {
+    const range = currentWordRange(), revision = document?.revision;
+    return () => {
+      if (range && !disposed && wordEditable() && document?.revision === revision) placeWordRange?.(range, true);
+    };
+  }
+  async function openLocalWordDocument(path: string) {
+    await commitInput(true);
+    await pendingMutation;
+    if (disposed) return;
+    await app.openPath(path, tab.workspaceId, undefined, tab);
+    if (app.activeEditorFile()?.localFile === path) rememberWordDocument(app, tab.workspaceId, path);
+  }
+  function chooseLocalWordDocument() {
+    openWordDocument(app, tab.workspaceId, openLocalWordDocument, wordFileReturn());
+  }
+  function wordSourceAction(run: (source: View, signal: AbortSignal) => HTMLDialogElement | undefined) {
+    return () => app.act(async () => {
+      const id = document?.id;
+      const restore = wordFileReturn();
+      await commitInput(true);
+      await pendingMutation;
+      if (document?.format !== 'docx' || document.id !== id || !request || request.signal.aborted) return;
+      const signal = request.signal;
+      const modal = run(document, signal);
+      modal?.addEventListener('close', () => {
+        if (document?.id === id && !signal.aborted && !window.document.querySelector('dialog[open]')) restore();
+      }, { once:true, signal });
+    });
+  }
+  const encryptCopy = wordSourceAction((source, signal) =>
+    openOfficePackageProtection(app, scope, source, signal, path => app.openPath(path, tab.workspaceId, undefined, tab)));
+  const wordDetails = (page: 'protection' | 'properties') => wordSourceAction((source, signal) =>
+    openWordFileDetails(app, source, snapshot, signal, page, encryptCopy, source.mode === 'edit'
+      ? () => ribbon.querySelector<HTMLButtonElement>('[data-office-tab="review"]')?.click() : undefined));
+  const wordVersions = (page: WordVersionPage) => wordSourceAction((source, signal) =>
+    openOfficeFileVersions(app, scope, source, signal, openWordVersionCopy, 'docx', showWordDiskComparison, page));
   const fileMenu = button(local(['文件', 'File']), event => {
     if (!document) return;
     const item = document;
     const wordSeal = item.format === 'docx' ? list(obj(snapshot.wordPackage).signatures) : [];
-    app.popups.menu(event.currentTarget as HTMLElement, [
+    const actions: WordFileAction[] = [
       ...(wordSeal.length ? [{
         label: local(['原始签名', 'Original signature']) + ' · ' + wordSeal.map(wordSignatureStatus).join(' · '),
-        icon: 'shield-check', disabled: true, run: () => undefined,
+        icon: 'shield-check', disabled: true, disabledReason: local(['原始签名仅供查看', 'The original signature is read-only']), run: () => undefined,
       }] : []),
       ...(item.format==='docx' ? [{
-        label:local(['新建…','New…']),icon:'file-plus',run:newWordDraft,
+        fileCommand: 'new' as const, label:local(['新建…','New…']),icon:'file-plus',run:newWordDraft,
       },{
-        label:local(['打开','Open']), icon:'folder-open', run:()=>{
-          openPathPicker(app,{kind:'file',workspace:scope.workspace,title:local(['打开文档','Open document']),accept:local(['打开','Open']),
-            confirm:async ([path])=>{
-              await commitInput(true);
-              await pendingMutation;
-              await app.openPath(path,tab.workspaceId,undefined,tab);
-            },
-          });
-        },
+        fileCommand: 'open' as const, label:local(['打开','Open']), icon:'folder-open', run:chooseLocalWordDocument,
       }]:[]),
-      { label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
-      { label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs },
-      ...(item.format==='docx' && window.mokrew?.wordPrintPdf ? [{label:local(['导出 PDF','Export PDF']),
-        icon:'file-down',run:()=>app.act(()=>printWordDocument(undefined,true))}]:[]),
+      { fileCommand: 'save' as const, label: app.tr('save'), icon: 'save', run: () => quickSave.click() },
+      { fileCommand: 'saveAs' as const, label: app.tr('saveAs'), icon: 'save-all', run: saveCurrentAs },
+      ...(item.format==='docx' && window.mokrew?.wordPrintPdf ? [{fileCommand: 'pdf' as const, label:local(['导出 PDF','Export PDF']),
+        icon:'file-down',run:()=>app.act(()=>printWordDocument(undefined, 'pdf'))},
+        {fileCommand: 'image' as const, label:local(['导出页面图片','Export page images']),icon:'image',run:()=>app.act(()=>printWordDocument(undefined, 'images'))}]:[]),
       ...(item.format === 'docx' ? [{
-        label: local(['保护 Word 副本', 'Protect a Word copy']), icon: 'lock', run: () => app.act(async () => {
-          commitInput();
-          await pendingMutation;
-          if (document && request) openOfficePackageProtection(app, scope, document, request.signal,
-            path => app.openPath(path, tab.workspaceId, undefined, tab));
-        }),
+        fileCommand: 'protect' as const, label: local(['文档加密', 'Document encryption']), icon: 'lock', run: wordDetails('protection'),
+        protectedCopy: {label:local(['保护 Word 副本','Protect a Word copy']),icon:'lock',run:encryptCopy},
+        children: [
+          {label:local(['文档加密','Document encryption']),icon:'shield',run:wordDetails('protection')},
+          {label:local(['密码加密','Encrypt with password']),icon:'lock',run:encryptCopy},
+          {label:local(['属性…','Properties…']),icon:'info',run:wordDetails('properties')},
+        ],
       }, {
         label: local(['验证 XML 模式', 'Validate XML schema']), icon: 'file-check', run: () => app.act(async () => {
           commitInput();
@@ -2465,26 +2744,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             openWordConformanceDialog(app, scope, document, family, request.signal, openWordVersionCopy);
         }),
       }, {
-        label: local(['文件版本', 'File versions']), icon: 'history', run: () => app.act(async () => {
-          commitInput();
-          await pendingMutation;
-          if (document && request) openOfficeFileVersions(app, scope, document, request.signal, openWordVersionCopy, 'docx', showWordDiskComparison);
-        }),
+        fileCommand: 'history' as const, label: local(['备份与恢复', 'Backup and recovery']), icon: 'history', run: wordVersions('history'),
+        children: [
+          {label:local(['本地备份','Local backup']),icon:'folder-open',run:wordVersions('backup')},
+          {label:local(['备份管理','Manage backups']),icon:'files',run:wordVersions('manage')},
+          {label:local(['本地历史版本','Local version history']),icon:'history',run:wordVersions('history')},
+        ],
       }, {
-        label: local(['保存审阅副本', 'Save reviewed copy']), icon: 'files', run: () => app.act(async () => {
+        fileCommand: 'reviewCopy' as const, label: local(['保存审阅副本', 'Save reviewed copy']), icon: 'files', run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
           if (document && request) saveOfficeVersionCopy(app, scope, document, 'word-reviewed', request.signal, openWordVersionCopy);
         }),
       }, {
-        label: local(['检查文档', 'Inspect document']), icon: 'clipboard-check', run: () => app.act(async () => {
+        fileCommand: 'inspect' as const, label: local(['检查文档', 'Inspect document']), icon: 'clipboard-check', run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
           if (document && request) openWordDocumentInspection(app, scope, document.name, request.signal, wordReview.caption,
             wordEditable() ? native => applyCommand({ command: native }) : undefined);
         }),
       }, {
-        label: local(['自定义属性', 'Custom properties']), icon: 'list-plus', disabled: !wordEditable(), run: () => app.act(async () => {
+        label: local(['自定义属性', 'Custom properties']), icon: 'list-plus', disabled: !wordEditable(),
+        disabledReason: local(['进入编辑模式后可修改属性', 'Enter edit mode to edit properties']), run: () => app.act(async () => {
           commitInput();
           await pendingMutation;
           if (document && request) openOfficeCustomProperties(app, document.name, list(obj(obj(snapshot.wordPackage).properties).custom),
@@ -2570,38 +2851,68 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (document && request) openOfficeSchemaValidation(app, scope, document.name, request.signal, 'pptx');
         }),
       }] : []),
-      ...(item.format==='docx'?[{label:local(['打印','Print']),icon:'printer',run:()=>app.act(()=>printWordDocument(undefined,false,true))}]:[]),
-      { label: app.tr('printPreview'), icon: 'printer', separated: true, run: () => {
+      ...(item.format==='docx'?[{fileCommand: 'print' as const, label:local(['打印','Print']),icon:'printer',run:()=>app.act(()=>printWordDocument(undefined, 'print'))}]:[]),
+      { fileCommand: 'preview' as const, label: app.tr('printPreview'), icon: 'printer', separated: true, run: () => {
         if (item.format === 'xlsx') { sheetView?.print(); officeRibbon.activate('view') }
         else app.act(() => printDocument());
       } },
-      { label: local(['打印', 'Print']), icon: 'printer', run: () => app.act(printDocument) },
-      { label: local(['下载原格式', 'Download in original format']), icon: 'download', run: () => download.click() },
+      ...(item.format === 'docx' ? [] : [{ label: local(['打印', 'Print']), icon: 'printer', run: () => app.act(printDocument) }]),
+      { fileCommand: 'download' as const, label: local(['下载原格式', 'Download in original format']), icon: 'download', run: () => download.click() },
       ...(item.format === 'pdf' ? [{ label: local(['导出全文纯文本', 'Export full text']), icon: 'file-text', run: () => app.act(() => exportPdf('text')) }] : []),
       { label: local(['文档属性', 'Document properties']), icon: 'info', separated: true, run: () => { display.properties = true; syncDisplay(); renderInspector(); syncRibbon() } },
-    ]);
+    ];
+    const anchor = event.currentTarget as HTMLElement;
+    if (item.format === 'docx') {
+      const extension=text(obj(snapshot.wordPackage).expectedExtension);
+      openWordFileMenu(app, anchor, actions, wordRecentDocuments(app, tab.workspaceId),
+        path => app.act(() => openLocalWordDocument(path)), wordFileReturn(), () => app.act(() => printWordDocument(undefined, 'manual')),
+        /^\.do[ct][xm]$/iu.test(extension)?extension:/\.do[ct][xm]$/iu.exec(item.name)?.[0]??'.docx');
+    } else app.popups.menu(anchor, actions);
   }, undefined, 'office-file-menu');
+  fileMenu.addEventListener('mousedown', event => {
+    if (document?.format === 'docx' && event.button === 0) event.preventDefault();
+  });
   fileMenu.append(icon('chevron-down'));
   fileMenu.setAttribute('aria-haspopup', 'menu');
-  const wordDirectPrint=button(local(['打印','Print']),()=>app.act(()=>printWordDocument(undefined,false,true)),'printer','word-quick-extra');
+  const wordDirectPrint=button(local(['打印','Print']),()=>app.act(()=>printWordDocument(undefined, 'print')),'printer','word-quick-extra');
   wordDirectPrint.dataset.wordDirectPrint='';
   const wordQuickPrint = button(app.tr('printPreview'),()=>app.act(()=>printDocument()),'printer','word-preview-button');
   wordQuickPrint.append(icon('search'));
+  wordQuickPrint.dataset.hint+=' · '+(navigator.platform.startsWith('Mac')?'⌘⌥P':'Ctrl+Alt+P');
   const wordQuickSaveAs = button(app.tr('saveAs'),saveCurrentAs,'save-all','word-quick-extra');
-  const wordQuickPdf = button(local(['导出 PDF','Export PDF']),()=>app.act(()=>printWordDocument(undefined,true)),'file-down','word-quick-extra');
-  wordDirectPrint.hidden = wordQuickSaveAs.hidden = wordQuickPdf.hidden = wordQuickPrint.hidden = true;
+  const wordQuickPdf = button(local(['导出 PDF','Export PDF']),()=>app.act(()=>printWordDocument(undefined, 'pdf')),'file-down','word-quick-extra');
+  const quickNew=button(local(['新建','New']),newWordDraft,'file-plus','word-quick-extra');
+  const quickOpen=button(local(['打开','Open']),chooseLocalWordDocument,'folder-open','word-quick-extra');
+  const quickDuplex=button(local(['手动双面打印','Manual duplex printing']),()=>app.act(()=>printWordDocument(undefined,'manual')),'printer','word-quick-extra word-quick-duplex');
+  const quickDirect=button(local(['直接打印','Quick print']),()=>app.act(()=>printWordDocument(undefined,'quick')),'printer','word-quick-extra word-quick-direct');
+  quickDirect.append(icon('zap'));
+  quickDuplex.append(icon('copy'));
+  wordDirectPrint.dataset.hint+= ' · '+shortcutPrefix+'P';
+  wordQuickPdf.dataset.hint=local(['输出为 PDF','Export PDF']);
   const paperPen=bindWordPen(documentRoot,ribbon,viewEvents.signal,()=>wordEditable() && !obj(snapshot.word).trackChanges,
     () => officeRibbon.activate('review',true), command=>app.act(()=>tools.dispatch(command)));
-  const officeRibbon = createOfficeRibbon(app, ribbon, app.storage(':office-ribbon:' + id), fileMenu, [quickSave, wordQuickSaveAs, wordQuickPdf, wordDirectPrint, wordQuickPrint, undo, redo],
+  const officeRibbon = createOfficeRibbon(app, ribbon, app.storage(':office-ribbon:' + id), fileMenu, [quickSave, undo, redo],
     () => document?.format === 'docx' ? 'word' : document?.format === 'xlsx' ? 'sheet' : document?.format === 'pptx' ? 'slide'
-      : document?.format === 'pdf' ? 'pdf' : undefined);
+      : document?.format === 'pdf' ? 'pdf' : undefined, wordFileReturn,[
+        {id:'new',control:quickNew},{id:'open',control:quickOpen},
+        {id:'save',control:quickSave,standard:true},
+        {id:'pdf',control:wordQuickPdf,label:local(['输出为PDF','Export PDF']),standard:true,unavailable:!window.mokrew?.wordPrintPdf},
+        {id:'print',control:wordDirectPrint,standard:true},{id:'preview',control:wordQuickPrint,standard:true},
+        {id:'direct',control:quickDirect},{id:'manual',control:quickDuplex},
+        {id:'undo',control:undo,label:local(['撤消','Undo']),standard:true},
+        {id:'redo',control:redo,label:local(['恢复','Redo']),standard:true},
+        {id:'save-as',control:wordQuickSaveAs},
+      ]);
   const tools = new OfficeTools(app, native => {
     if (document?.format === 'pdf') return applyCommand({ edit: native });
     if (native.kind === 'word.insertLineBreak') {
       const range=currentWordRange();
       if (range && range.start.paragraphId===native.paragraphId && range.end.paragraphId===native.paragraphId &&
-        range.start.offset===native.offset && range.end.offset===native.offset)
-        applyWordPaperInput({type:'insertLineBreak',text:'',range});
+        range.start.offset===native.offset && range.end.offset===native.offset) {
+        // Menu focus must return to the paper before the input transaction
+        // captures its caret. Keep the normal post-edit interaction guard.
+        if (placeWordRange?.(range,true)) applyWordPaperInput({type:'insertLineBreak',text:'',range});
+      }
       return Promise.resolve();
     }
     if (native.kind === 'word.setTypingFormat') {
@@ -2610,11 +2921,31 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         || range.start.offset !== native.offset || range.end.offset !== native.offset) return Promise.resolve();
       const format=obj(native.format);
       const keep=!format.clear && wordTyping?.paragraphId===range.start.paragraphId && wordTyping.offset===range.start.offset;
-      wordTyping = { paragraphId: range.start.paragraphId, offset: range.start.offset,
-        format: { ...(keep?wordTyping?.format:undefined), ...format } };
+      const next:Fields={...(keep?wordTyping?.format:undefined)};
+      if (format.color!==undefined) {
+        delete next.themeColor;
+        delete next.themeTint;
+        delete next.themeShade;
+      }
+      if (format.fontFamily || format.asciiFont) delete next.latinFontTheme;
+      if (format.fontFamily || format.eastAsiaFont) delete next.eastAsiaFontTheme;
+      if (format.latinFontTheme) delete next.asciiFont;
+      if (format.eastAsiaFontTheme) delete next.eastAsiaFont;
+      wordTyping = { paragraphId: range.start.paragraphId, offset: range.start.offset, format: { ...next, ...format } };
       placeWordRange?.(range, true);
       scheduleRibbon();
       return Promise.resolve();
+    }
+    if ((native.kind==='word.insertSymbol' || native.kind==='word.editTextSelection' && native.placeCaretAfter)
+        && document?.format==='docx' && wordEditable()) {
+      const {placeCaretAfter,...command}=native;
+      const offset=native.kind==='word.insertSymbol'?number(native.offset)+1:number(native.startOffset)
+        +(typeof placeCaretAfter==='number'?placeCaretAfter:text(native.text).length);
+      return applyCommand({command},undefined,{after:wordParagraphSelection(text(native.paragraphId),offset,offset)});
+    }
+    if (document?.format==='docx' && wordEditable() && (native.kind==='word.insertImage' ||
+        native.kind==='document.batch' && list(native.commands).length>0 && list(native.commands).every(c=>c.kind==='word.insertImage'))) {
+      return applyCommand({command:native,selectPlacedDrawing:true});
     }
     if (native.kind === 'word.insertTable' && document?.format === 'docx' && wordEditable()) {
       const { paperOffset, ...insert } = native;
@@ -2628,7 +2959,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         ? { kind: 'word.splitAtSelection', paragraphId, startOffset: offset, endOffset: offset, newParagraphId: newWordParagraphId() }
         : undefined;
       return applyCommand({ command: split ? { kind: 'document.batch', commands: [split, table] } : table },
-        undefined, { after: wordParagraphSelection(firstParagraphId, 0, 0) });
+        undefined, { after: wordParagraphSelection(firstParagraphId, 0, 0) }).then(()=>{
+          if(!disposed && wordEditable() && wordTarget.paragraph?.id===firstParagraphId && wordTarget.table)
+            officeRibbon.activate('table');
+        });
     }
     if (native.kind === 'presentation.formatTextRange' || native.kind === 'presentation.clearTextFormatting') commitInput();
     return applyCommand({ command: native });
@@ -2651,7 +2985,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return;
     }
     const closingWordInspector = area === 'properties' && document?.format === 'docx' && show(area);
-    const wordRange = closingWordInspector ? currentWordRange() : undefined;
+    const reflowHidden = area==='marks' && document?.format==='docx' && wordEditable()
+      && !!documentRoot.querySelector('[data-word-hidden-run]');
+    if (reflowHidden && paperInput.composing) return;
+    let wordRange = closingWordInspector || reflowHidden ? currentWordRange() : undefined;
+    if (closingWordInspector && wordObjectInspector) {
+      grouping.clear();
+      inspector.replaceChildren();
+      if (!wordRange && wordTarget.paragraph?.id) {
+        const id=text(wordTarget.paragraph.id);
+        wordRange=wordParagraphSelection(id,0,0);
+      }
+    }
     if (closingWordInspector) wordObjectInspector = false;
     display[area] = !show(area);
     if (area === 'navigation' && document?.format === 'docx' && wordNavMode === 'find') {
@@ -2659,6 +3004,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       else if (!wordSearchDialog?.open) dismissWordSearch();
     }
     localStorage.setItem(displayKey, JSON.stringify(display));
+    if (reflowHidden) {
+      wordViewportToRestore = wordViewportAnchor();
+      content();
+    }
     syncDisplay();
     if (area === 'notes') renderSlideNotes();
     renderInspector();
@@ -3084,7 +3433,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordWebLayout.setAttribute('aria-pressed', String(wordLayout === 'web'));
     wordOutlineLayout.setAttribute('aria-pressed', String(wordLayout === 'outline'));
     wordTone.setAttribute('aria-pressed', String(wordPaperTone));
-    if (document?.format === 'docx') workspace.dataset.wordPaperTone = !edit && wordPaperTone ? 'warm' : 'original';
+    if (document?.format === 'docx') workspace.dataset.wordPaperTone = wordPaperTone ? 'warm' : 'original';
     else delete workspace.dataset.wordPaperTone;
     wordCommentsButton.setAttribute('aria-pressed', String(wordComments.open));
     const slideReview = document?.format === 'pptx' && !masterView && slideInspector === 'comments';
@@ -3121,26 +3470,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slideReviewButton.setAttribute('aria-pressed', String(Boolean(slideReview && !properties.hidden)));
   }
 
-  async function readOfficeFile(path: string, extensions: readonly string[]): Promise<OfficeFile> {
+  async function readOfficeFile(path: string, extensions: readonly string[], purpose?: 'word-field'): Promise<OfficeFile> {
     const mimeByExtension: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif',
       mp4: 'video/mp4', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', svg: 'image/svg+xml', ttf: 'font/ttf' };
     const name = path.split(/[\\/]/u).at(-1) ?? path;
     const extension = name.split('.').at(-1)?.toLowerCase() ?? '';
     if (extensions.length && !extensions.includes(extension)) throw new Error(local(['请选择支持的文件格式', 'Choose a supported file format']) + ' · ' + extensions.join(', '));
-    const inspected = await invoke(app, 'file_inspect', { path }, scope.workspace);
+    const inspected = await invoke(app, 'file_inspect', { path, ...(purpose ? { sha256: true } : {}) }, scope.workspace);
     const file = obj(inspected.value);
     if (number(file.size) > 20 * 1024 * 1024) throw new Error(local(['插入的文件不能超过 20 MiB', 'Inserted files must be at most 20 MiB']));
-    const asset = await app.api<{ id: string }>('resource.import', { path, workspace: scope.workspace });
+    const asset = await app.api<{ id: string; file: string }>('resource.import', { path, workspace: scope.workspace });
+    if (purpose && (!file.sha256 || file.sha256 !== asset.file))
+      throw new Error(local(['源文件版本已变化，请重新选择文件', 'Source changed. Choose the file again.']));
     const blob = await app.resourceBlob(asset.id);
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let binary = '';
     for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-    return { path,name,mime:mimeByExtension[extension] ?? blob.type ?? 'application/octet-stream',base64:btoa(binary) };
+    return { path,name,...(purpose ? { sourceSha256: asset.file } : {}),mime:mimeByExtension[extension] ?? blob.type ?? 'application/octet-stream',base64:btoa(binary) };
   }
 
-  function chooseFile(caption: Caption, _anchor: HTMLElement, extensions: readonly string[], run: (data: OfficeFile) => Promise<void>): void {
+  function chooseFile(caption: Caption, _anchor: HTMLElement, extensions: readonly string[], run: (data: OfficeFile) => Promise<void>, purpose?: 'word-field'): void {
     openPathPicker(app,{ kind:'file',title:local(caption),accept:app.tr('confirm'),workspace:scope.workspace,
-      confirm:async ([path]) => run(await readOfficeFile(path,extensions)),
+      confirm:async ([path]) => run(await readOfficeFile(path,extensions,purpose)),
     });
   }
   function chooseFiles(caption: Caption, extensions: readonly string[], run: (data: OfficeFile[]) => Promise<void>): void {
@@ -3561,6 +3912,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   const stylesPane=wordStylePane(tools,workspace,wordPreferenceKey+':style-pane');
   const view: OfficeView = { wordStyles:stylesPane, tools, pageTools, show, toggle, file: chooseFile, files: chooseFiles, navigate: page => openPage?.(page),
+    wordLinkLocation:()=>({path:document?.path,workspace:scope.workspace}),
     search: replace => searchForm(ribbon, replace), wordGoTo:()=>advancedWordSearch(false,true,true), wordStepNote:stepWordNote,
     wordNavigationPosition:()=>show('navigation')?wordNavSide:'hidden',
     wordDockNavigation:position=>{
@@ -3575,6 +3927,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (!show('navigation')) toggle('navigation');
       navigation.querySelector<HTMLButtonElement>('[data-word-nav-tab="'+mode+'"]')?.click();
     },
+    wordExportPdf:window.mokrew?.wordPrintPdf?()=>app.act(()=>printWordDocument(undefined,'pdf')):undefined,
     wordSectionNavigation:()=>{
       if (show('navigation') && wordNavMode==='sections') {toggle('navigation'); return}
       view.wordNavigationPane?.('sections');
@@ -3586,6 +3939,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },
     wordPen:paperPen,
     wordClip:window.mokrew?.wordClip?target=>clipWordPaper(documentRoot,viewEvents.signal,tools,target):undefined,
+    wordTaskPane(name) {
+      const range=currentWordRange();
+      if (name!=='styles') stylesPane.close();
+      if (name==='styles') {
+        if (show('properties')) toggle('properties');
+        stylesPane.toggle();
+      } else if (name==='objects') {
+        view.wordObjects?.toggle();
+      } else {
+        if (view.wordObjects?.active()) view.wordObjects.toggle();
+        toggle('properties');
+      }
+      if (range && wordEditable()) placeWordRange?.(range,true);
+    },
     wordFullScreen:()=>app.act(async()=>{
       const owner=window.document;
       app.popups.closeAll();
@@ -3600,8 +3967,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const overlay = element('div');
       overlay.dataset.wordFullOverlays = '';
       const reveal = (on: boolean) => {
+        const focused = owner.activeElement;
+        const hidingFocus = on ? focused === toggle : focused?.closest('.document-ribbon')?.parentElement === host;
         host.dataset.wordFullScreen = on ? 'ribbon' : 'paper';
         toggle.setAttribute('aria-expanded', String(on));
+        // Hiding a focused ribbon control would send subsequent keys to the document body.
+        if (hidingFocus) documentRoot.focus({preventScroll:true});
       };
       const toggle = button(local(['全屏工具栏（F10）','Full-screen ribbon (F10)']),
         () => reveal(host.dataset.wordFullScreen !== 'ribbon'), 'chevron-down', 'word-full-trigger');
@@ -3625,18 +3996,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (!changed) documentRoot.scrollTo(left,top);
         });
       };
-      host.addEventListener('keydown',event=>{
-        if (event.key !== 'F10' || event.shiftKey || event.isComposing || event.defaultPrevented || host.querySelector('dialog[open]')) return;
-        event.preventDefault();
-        reveal(host.dataset.wordFullScreen !== 'ribbon');
+      owner.addEventListener('keydown',event=>{
+        if (owner.fullscreenElement !== host || event.shiftKey || event.isComposing || event.defaultPrevented ||
+          host.querySelector('dialog[open]') || overlay.querySelector('[role=menu], [role=dialog]')) return;
+        if (event.key === 'F10') {
+          event.preventDefault();
+          reveal(host.dataset.wordFullScreen !== 'ribbon');
+        } else if (event.key === 'Escape' && event.target === owner.body && !documentRoot.hasAttribute('data-word-pen')) {
+          event.preventDefault();
+          app.act(()=>owner.exitFullscreen());
+        }
       },{signal});
       documentRoot.addEventListener('pointerdown', () => reveal(false), {signal});
       owner.addEventListener('fullscreenchange', restore, {signal});
       viewEvents.signal.addEventListener('abort', restore, {once:true});
     }),
+    selectWordTablePart,
     holdWordColorTarget,
     previewWordFont,
     get wordTypography() { return wordTypography },
+    wordPictureImage: id=>documentRoot.querySelector<HTMLImageElement>('[data-word-picture="'+CSS.escape(id)+'"] .word-picture-surface > img'),
     previewWordWrap: (drawingId, wrap) => {
       if (!wrap || !wordEditable()) { wrapPreview.clear(); return }
       const frame = documentRoot.querySelector<HTMLElement>('[data-word-picture="' + CSS.escape(drawingId) + '"]');
@@ -3665,9 +4044,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },
 
     wordObjects: {
+      arrangement: grouping.homeArrangement,
       active: () => wordObjectInspector && !properties.hidden,
       boxActive: grouping.boxActive,
-      toggleBox: grouping.toggleBox,
+      toggleBox: () => toggleWordRectangle('objects'),
+      toggleCells: () => toggleWordRectangle('cells'),
       toggle: () => {
         if (wordComments.open) wordComments.toggle();
         if (wordObjectInspector && show('properties')) { toggle('properties'); return }
@@ -3699,6 +4080,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   };
   wordMailMerge = createWordMailMerge(view, {
     snapshot: () => obj(snapshot.word),
+    revision: () => document?.revision,
     reload: load,
     export: async request => {
       commitInput();
@@ -4051,15 +4433,85 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     syncRibbon();
     officeRibbon.activate(outlineTools.enabled()?'word-outline':'view');
   }
+  let hideStoryLayout=false;
+  const wordNumbers:WordStorySurface={
+    settings:target=>editPageStory(target.story,target),
+    current:()=>{
+      if(wordStoryEdit)return {...wordStoryEdit.target,page:wordStoryEdit.page};
+      const paper=wordFocusElement()?.closest<HTMLElement>('.office-page')??wordPapers[wordPage-1];
+      const footer=paper?.querySelector<HTMLElement>('[data-word-story="footer"]');
+      const target=footer&&wordPageStoryTarget(footer);
+      if(target&&paper)return {...target,page:Number(paper.dataset.documentPage)};
+    },
+    reveal:(story,sectionId,page,mirror)=>{
+      if(!wordEditable())return;
+      const region=(p?:HTMLElement)=>{
+        if(p?.dataset.wordSection!==sectionId)return;
+        const area=p.querySelector<HTMLElement>('[data-word-story="'+story+'"]');
+        if(mirror&&area?.dataset.wordStoryType==='first')return;
+        if(area?.querySelector('[data-word-page-field="PAGE"]'))return area;
+      };
+      const next=region(wordPapers[page-1])??wordPapers.map(region).find(Boolean);
+      const target=next&&wordPageStoryTarget(next);
+      if(next&&target)enterWordPageStory(next,target,undefined,true);
+    },
+  };
   let ribbonPaints=0;
+  function selectWordScope(scope:'paragraph'|'body'|'all'|'similar') {
+    closeWordFormatBar?.();
+    wordCopySelection.clear();
+    if (scope === 'paragraph') {
+      const block = wordTarget.paragraph;
+      if (block) placeWordRange?.(wordParagraphSelection(text(block.id),0,text(block.text).length),true);
+      return;
+    }
+    const paragraphs: Fields[] = [];
+    const visit = (blocks:Fields[]) => {
+      for (const block of blocks) {
+        if (block.type === 'paragraph') paragraphs.push(block);
+        else if (block.type === 'table') for (const row of list(block.rows)) for (const cell of list(row.cells)) visit(list(cell.blocks));
+      }
+    };
+    const target=wordTarget.paragraph;
+    const owner=text(target?.id), box=wordTextBoxParagraphs.get(owner);
+    if (scope==='all' && wordTarget.table && wordTarget.cell) {
+      const cells=wordTableCells(documentRoot,text(wordTarget.table.id));
+      if (cells.length && (!wordTarget.cellRange || cells.some(cell=>!cell.hasAttribute('data-word-cell-selected')))) {
+        const first=cells[0]!, range=wordCellRange(first,cells.at(-1),true);
+        if (range) selectWordCells(first,range);
+        return;
+      }
+    }
+    if (scope==='all' || scope==='similar') {
+      if (box) {
+        // Linked frames share the drawing ID of their source story. Repeated
+        // Select All stays in that story, including overflow into the next frame.
+        for (const [id,item] of [...wordTextBoxParagraphs].sort((a,b)=>a[1].index-b[1].index)) {
+          const paragraph=wordNodes.get(id);
+          if (item.drawingId===box.drawingId && paragraph) paragraphs.push(paragraph);
+        }
+      } else if (scope==='similar' && wordTarget.cell && !wordTarget.cellRange) visit(list(wordTarget.cell.blocks));
+    }
+    if (!paragraphs.length) visit(list(obj(snapshot.word).blocks));
+    if (scope==='similar' && target) {
+      const from=wordTarget.start??0;
+      const matches=wordSimilarText(target,from,wordTarget.end??from,paragraphs);
+      const focus=matches.findIndex(hit=>hit.id===owner && hit.start<=from && hit.end>=from);
+      const collected=matches.map((hit,i)=>({...wordParagraphSelection(hit.id,hit.start,hit.end),active:i===Math.max(0,focus)}));
+      const active=collected.find(item=>item.active);
+      if(active)placeWordRange?.({...active,collected},true);
+      return;
+    }
+    const first = paragraphs[0], last = paragraphs.at(-1);
+    if (first && last) placeWordRange?.({ start:{paragraphId:text(first.id),offset:0},
+      end:{paragraphId:text(last.id),offset:text(last.text).length} },true);
+  }
+
   function syncRibbon(sameWordRun=false): void {
     if (document?.format!=='docx' || !wordEditable()) stylesPane.close();
-    if (!wordAssistance.pane.hidden) wordAssistance.update();
     if (!document || document.mode !== 'edit') { paragraphLayout.update(); wordReview.hidePane(); return }
     undo.disabled = !document.canUndo;
     redo.disabled = !document.canRedo;
-    wordDirectPrint.hidden = wordQuickSaveAs.hidden = wordQuickPrint.hidden = document.format!=='docx';
-    wordQuickPdf.hidden = wordQuickPrint.hidden || !window.mokrew?.wordPrintPdf;
     const current = currentSlide();
     const shapes = slideTargets(list(current.elements)).map(({ shape }) => shape).filter(shape => shapeIds.includes(text(shape.id)));
     const paperRange = document.format === 'docx' && wordEditable() ? currentWordRange() : undefined;
@@ -4068,7 +4520,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       && paperRange.start.paragraphId === paperRange.end.paragraphId && paperRange.start.offset === paperRange.end.offset;
     const wordRibbonTarget = insertionPoint ? { ...wordTarget, typingFormat: wordTyping?.paragraphId === paperRange.start.paragraphId
       && wordTyping.offset === paperRange.start.offset ? wordTyping.format : {} } : wordTarget;
-    const tabs = document.format === 'docx' ? wordRibbon(view, obj(snapshot.word), wordRibbonTarget, wordSection, wordReview, wordComments,
+    const tabs = document.format === 'docx' ? wordRibbon(view, obj(snapshot.word), wordWebEditing ? {...wordRibbonTarget, webLayout:true} : wordRibbonTarget, wordSection, wordReview, wordComments,
       (story, focusPageNumber, onPaper) => {
         const word = obj(snapshot.word);
         if (onPaper && wordEditable() && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement) {
@@ -4086,6 +4538,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         editPageStory(story, undefined, focusPageNumber);
       }, locateWordReview, chooseWordComparison, selectedEquation ? {
         linear: equationModes.linear(selectedEquation),
+        address: selectedEquation,
+        font: wordFormulaFont(obj(list(wordNodes.get(selectedEquation.paragraphId)?.runs)
+          .find(r=>obj(r.math).ordinal===selectedEquation?.ordinal)?.math))||wordMathFont(obj(obj(snapshot.word).mathSettings))||'Cambria Math',
+        restore:()=>{if(selectedTerm?.isConnected)(selectedTerm as MathMLElement).focus({preventScroll:true});else if(selectedEquation)revealWordEquation(selectedEquation,true)},
         switch: linear => app.act(() => switchWordEquationView(linear)),
         latex: anchor => openWordLatex(anchor),
         term: () => selectedTerm?.isConnected && selectedTerm.closest('[data-word-equation-ordinal][data-selected]')
@@ -4097,7 +4553,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const field=documentRoot.querySelector<HTMLElement>('[data-word-field-id="'+CSS.escape(id)+'"]');
           if (!field) return;
           field.scrollIntoView({block:'center'});
-          selectWord(field);
+          if (field.dataset.wordMissingReference) focusMissingReference(field);
+          else selectWord(field);
         },
         toggle: () => { wordFieldCodes = !wordFieldCodes; content() },
         settle: settleDocumentWordFields,
@@ -4136,13 +4593,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(wordPapers.length ? { pagination: wordFieldPagination(wordPapers, list(obj(snapshot.word).sections)) } : {}),
         }),
       }, {
-        special:anchor=>app.act(()=>wordPasteSpecial(anchor)),
-        clear:()=>{
-          const selected=wordClipboardSelection();
-          if (selected && (selected.joins || selected.startOffset!==selected.endOffset)) app.act(()=>deleteCopiedWordText(selected));
+        special:(anchor, modes) => app.act(() => wordPasteSpecial(anchor, modes)),
+        clear: () => {
+          if (wordTarget.cellRange) return clearWordCells();
+          const selected = wordClipboardSelection();
+          if (selected && (selected.joins || selected.startOffset !== selected.endOffset)) {
+            app.act(() => deleteWordSelection(selected, selected.range, true));
+          }
         },
-        available: Boolean(wordClipboardSelection()), mode: () => wordRibbonPasteMode, cut: () => app.act(cutWord),
+        available: Boolean(wordClipboardSelection()), mode:defaultWordPaste, cut: () => app.act(cutWord),
         copy: () => app.act(async () => {
+          if (wordTarget.table && wordTarget.cellRange) {
+            const cells = wordTableClipboard(documentRoot, wordTarget.table, wordTarget.cellRange);
+            if (cells) await copyWordText(cells.plain, cells.html);
+            return;
+          }
           const selected = wordQuickSelection();
           if (selected?.plain) await copyWordText(selected.plain, selected.html,selected.range);
           else {
@@ -4150,7 +4615,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (value) await copyWordText(value.plain ?? text(wordTarget.paragraph?.text).slice(value.startOffset, value.endOffset), '');
           }
         }),
-        paste: mode => { wordRibbonPasteMode = mode; app.act(() => pasteWord(mode)) },
+        paste: mode => app.act(() => pasteWord(mode)),
       }, advancedWordSearch, {
         available: Boolean(brushFormat()), armed: Boolean(wordFormatBrush&&!wordFormatBrush.marker),
         marker:!!wordFormatBrush?.marker,
@@ -4163,103 +4628,50 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           else if (sample) setWordFormatBrush({ ...sample, persistent: false });
         },
       }, wordEditable() ? {
-        scan: anchor => {
-          const revision = document?.revision;
-          const valid = () => !disposed && wordEditable() && document?.revision === revision;
-          openWordSpelling(app, anchor, obj(snapshot.word), ignored, () => wordSpelling?.refresh(), valid,
-            target => placeWordRange?.(wordParagraphSelection(target.paragraphId,target.start,target.end),true),
-            async (matches, replacement) => {
-              if (!valid() || !matches.length) return;
-              const first=matches[0]!;
-              const before=wordParagraphSelection(first.paragraphId,first.start,first.end);
-              const after=wordParagraphSelection(first.paragraphId,first.start,first.start+replacement.length);
-              await applyCommand({command:{kind:'word.replaceFoundRanges',replacement,ranges:matches.map(target=>({
-                paragraphId:target.paragraphId,startOffset:target.start,endOffset:target.end,expected:target.word,
-              }))}},undefined,{before,after});
-            });
-        },
+        scan: scanWordSpelling,
         canSuggest: Boolean(wordSuggestionTarget()), suggest: anchor => app.act(() => showWordSuggestions(anchor)),
         configure: anchor => openWordAutoCorrect(app, anchor, selectedWordLocale()),
       } : undefined, wordPair, wordMailMerge, {
         active: wordDesignMode,
-        toggle: () => { wordDesignMode = !wordDesignMode; content() },
+        selectedControl: () => focusedWordControl?.isConnected ? focusedWordControl.dataset.wordControlId : undefined,
+        toggle: () => {
+          wordDesignMode = !wordDesignMode;
+          // Switching label visibility must not discard the caret, its owning
+          // control or the cell under edit by replacing the entire paper.
+          const controls = list(obj(snapshot.word).contentControls);
+          for (const node of documentRoot.querySelectorAll<HTMLElement>('[data-word-control-id]')) {
+            const owner = controls.find(c=>c.contentControlId===node.dataset.wordControlId);
+            if (wordDesignMode && owner) node.dataset.wordControlDesign=text(owner.title)||text(owner.type);
+            else delete node.dataset.wordControlDesign;
+          }
+          syncRibbon();
+        },
       }, {
         count: anchor => {
           const input = window.document.activeElement;
           const selection = input instanceof HTMLTextAreaElement && documentRoot.contains(input) && input.matches('.document-inline-input')
             ? input.value.slice(input.selectionStart, input.selectionEnd)
+            : wordTarget.cellRange && wordTarget.table ? selectedCellText(wordTarget.table)
             : plainWordSelection(documentRoot, window.getSelection());
           const live=window.getSelection();
           const pageOf=(node?:Node|null)=>Number(node?.parentElement?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1;
           const pages=selection ? Math.abs(pageOf(live?.focusNode)-pageOf(live?.anchorNode))+1 : wordPapers.length;
           showWordCount(view.tools, anchor, selection, obj(snapshot.word), pages, selection ? wordQuickSelection()?.parts : undefined);
         },
-        select: scope => {
-          if (scope === 'paragraph') {
-            const block = wordTarget.paragraph;
-            if (block) placeWordRange?.(wordParagraphSelection(text(block.id),0,text(block.text).length),true);
-            return;
-          }
-          const paragraphs: Fields[] = [];
-          const visit = (blocks:Fields[]) => {
-            for (const block of blocks) {
-              if (block.type === 'paragraph') paragraphs.push(block);
-              else if (block.type === 'table') for (const row of list(block.rows)) for (const cell of list(row.cells)) visit(list(cell.blocks));
-            }
-          };
-          const target=wordTarget.paragraph;
-          const owner=text(target?.id), box=wordTextBoxParagraphs.get(owner);
-          if ((scope==='all' || scope==='similar') && !wordTarget.cellRange) {
-            if (box) {
-              for (const [id,item] of [...wordTextBoxParagraphs].sort((a,b)=>a[1].index-b[1].index)) {
-                const paragraph=wordNodes.get(id);
-                if (item.drawingId===box.drawingId && paragraph) paragraphs.push(paragraph);
-              }
-            } else if (wordTarget.cell) visit(list(wordTarget.cell.blocks));
-          }
-          const localFirst=paragraphs[0], localLast=paragraphs.at(-1);
-          const range=currentWordRange();
-          if (scope==='all' && localFirst && localLast && range &&
-              range.start.paragraphId===localFirst.id && range.start.offset===0 && range.end.paragraphId===localLast.id &&
-              range.end.offset===text(localLast.text).length) {
-            if (wordTarget.table) {
-              const cells=wordTableCells(documentRoot,text(wordTarget.table.id));
-              const head=cells[0], startCellId=head?.dataset.wordCell,endCellId=cells.at(-1)?.dataset.wordCell;
-              if(head && startCellId && endCellId && startCellId!==endCellId) {
-                selectWordCells(head,{startCellId,endCellId});
-                return;
-              }
-            }
-            paragraphs.length=0;
-          }
-          if (!paragraphs.length) visit(list(obj(snapshot.word).blocks));
-          if (scope==='similar' && target) {
-            const from=wordTarget.start??0;
-            const matches=wordSimilarText(target,from,wordTarget.end??from,paragraphs);
-            const focus=matches.findIndex(hit=>hit.id===owner && hit.start<=from && hit.end>=from);
-            const collected=matches.map((hit,i)=>({...wordParagraphSelection(hit.id,hit.start,hit.end),active:i===Math.max(0,focus)}));
-            const active=collected.find(item=>item.active);
-            if(active)placeWordRange?.({...active,collected},true);
-            return;
-          }
-          const first = paragraphs[0], last = paragraphs.at(-1);
-          if (first && last) placeWordRange?.({ start:{paragraphId:text(first.id),offset:0},
-            end:{paragraphId:text(last.id),offset:text(last.text).length} },true);
-        },
+        select: selectWordScope,
         copy: wordCopySelection.open, collected: wordCopySelection.summary(),
-        review: showWordAssistance,
         presentation: anchor => {
           const selection = currentWordRange();
           showWordSelectionSlides(tools, anchor, selection ? wordSelectionSlides(list(obj(snapshot.word).blocks), selection) : []);
         },
-      }, { active: pictureCrop?.drawingId, sizes:pictureCrop?.editor.sizes, ratios:pictureRatios, originals:originalPictures,
+      }, { active: pictureCrop?.drawingId, sizes:pictureCrop?.editor.sizes, originals:originalPictures,
         start: startWordPictureCrop, apply: applyWordPictureCrop, cancel: () => {
           const frame = pictureCrop?.frame;
           closeWordPictureCrop();
           if (frame?.isConnected && frame.hasAttribute('data-selected')) frame.focus({preventScroll:true});
         } },
       placeWordTextBox, previewWordColor, { pen:wordTablePen, mode: wordTableBorderMode,
-        toggle: mode => setWordTableBorderMode(wordTableBorderMode === mode ? undefined : mode), preview: previewTableBorder },wordMarks())
+        toggle: mode => setWordTableBorderMode(wordTableBorderMode === mode ? undefined : mode), preview: previewTableBorder },wordMarks(),wordNumbers)
       : document.format === 'xlsx' ? sheetRibbon(view, sheets(), () => sheetTarget, selectedDrawing, obj(obj(snapshot.workbook).calculation),
         list(obj(snapshot.workbook).namedStyles), obj(obj(snapshot.workbook).theme), obj(obj(snapshot.workbook).protection),
         () => list(obj(snapshot.workbook).definedNameEntries),
@@ -4591,10 +5003,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const reviewTab=tabs.find(tab=>tab.id==='review');
       reviewTab?.groups.push(tools.group(['定稿','Finalize'],tools.action(wordFinal()?['继续编辑','Edit anyway']:['标记为定稿','Mark as final'],
         'file-check',()=>finalPrompt(!wordFinal()),{disabled:!!tab.readOnly||wordReview.mode!=='markup',pressed:wordFinal()})));
-      const focusMode=tools.action(['写作模式','Focus mode'],'maximize',beginWriting,
+      const focusMode=tools.action(['写作模式','Focus mode'],'pen-line',beginWriting,
         {pressed:!!writing,disabled:!wordEditable()||!!wordStoryEdit||outlineTools.enabled()});
       focusMode.dataset.wordPreserveTab='';
-      viewTab?.groups[0]?.controls.push(focusMode);
       const editGroup = tabs.find(tab=>tab.id==='home')?.groups.find(g=>g.caption===local(['编辑','Editing']));
       editGroup?.controls.push(tools.action(['定位','Go to'],'map-pin',locateWordTarget));
       const back = beforeContents;
@@ -4604,13 +5015,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (!outlineTools.enabled()) toggleOutline();
           placeWordRange?.(back,true);
         })));
-      viewTab?.groups[0]?.controls.push(
-        tools.action(['页面视图','Print layout'],'file',()=>switchWordEditLayout('pages'),
-          {pressed:!wordWebEditing && !outlineTools.enabled(),disabled:!!wordStoryEdit}),
-        tools.action(['网页布局','Web layout'],'globe',()=>switchWordEditLayout('web'),
-          {pressed:wordWebEditing,disabled:!!wordStoryEdit}),
-        tools.action(['大纲视图','Outline view'],'list-tree',toggleOutline,
-          {pressed:outlineTools.enabled(),disabled:!!wordStoryEdit}));
+      const layouts = viewTab?.groups[0]?.controls;
+      if (layouts) {
+        layouts.push(tools.primary(focusMode),
+          tools.primary(tools.action(['页面视图','Print layout'],'file',()=>switchWordEditLayout('pages'),
+            {pressed:!wordWebEditing && !outlineTools.enabled(),disabled:!!wordStoryEdit})),
+          tools.primary(tools.action(['大纲视图','Outline view'],'list-tree',toggleOutline,
+            {pressed:outlineTools.enabled(),disabled:!!wordStoryEdit})),
+          tools.primary(tools.action(['网页布局','Web layout'],'globe',()=>switchWordEditLayout('web'),
+            {pressed:wordWebEditing,disabled:!!wordStoryEdit})),
+          tools.action(['护眼模式','Paper tint'],'sun',()=>{wordTone.click();syncRibbon()},{pressed:wordPaperTone}));
+      }
       if (wordEditable() && viewTab) {
         const zoom=tools.group(['缩放','Zoom'],...wordZoomTools(tools,wordStatusTools));
         const windows=viewTab.groups.findIndex(group=>group.caption===local(['窗口','Window']));
@@ -4618,7 +5033,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if(windows>=0 && show>windows) viewTab.groups.splice(windows,0,...viewTab.groups.splice(show,1));
         viewTab.groups.splice(2,0,zoom);
       }
-      if (outlineTools.enabled()) tabs.push(outlineTools.tab(word,owner,wordEditable(),syncRibbon));
+      if (outlineTools.enabled()) tabs.push(outlineTools.tab(word,owner,wordEditable(),syncRibbon,settleDocumentWordFields));
       const section = list(word.sections).find(item => item.id === wordSection);
       const grid = obj(obj(section?.pageLayout ?? word.pageLayout).grid).type;
       const hasGrid = list(word.sections).some(item => {
@@ -4630,7 +5045,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         tools.action(['页面网格线','Page gridlines'],'grid-3x3',button=>{
           button.setAttribute('aria-pressed',String(documentRoot.toggleAttribute('data-word-show-grid')));
         },{disabled:!hasGrid,pressed:documentRoot.hasAttribute('data-word-show-grid')}));
-      const allowed = block && wordEditable() && !wordStoryEdit && !wordTarget.cellRange && !wordTarget.picture && !wordTarget.chart
+      const allowed = block && wordEditable() && !outlineTools.enabled() && !wordStoryEdit && !wordTarget.cellRange && !wordTarget.picture && !wordTarget.chart
         && !wordTarget.diagram && !wordTarget.shape && !wordTarget.textBox && !selectedEquation && !wordTableBorderMode && !wordBoxTool
         && !wordFormatBrush && !wordControlParagraphs.has(owner) && !wordNoteParagraphs.has(owner) && !wordTextBoxParagraphs.has(owner)
         && obj(obj(word.settings).documentProtection).enforcement !== true;
@@ -4639,8 +5054,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const begin = siblings.findIndex(p=>p.id===selection?.start.paragraphId);
       const last = siblings.findIndex(p=>p.id===selection?.end.paragraphId);
       const selected = begin>=0 && last>begin ? siblings.slice(begin,last+Number(!!selection?.end.offset)).filter(p=>p.type==='paragraph') : [];
+      const storyEntry = wordStoryEdit && !word.trackChanges && wordEditable()
+        && obj(obj(word.settings).documentProtection).enforcement !== true ? wordPageStoryParagraphs.get(owner) : undefined;
       const layoutTab = paragraphLayout.update(allowed ? {id:owner, word, block, siblings, selected,
-        grid:Boolean(grid && grid !== 'default')} : undefined);
+        grid:Boolean(grid && grid !== 'default')} : storyEntry && block ? {
+        id:owner,word,block,selected:[],grid:Boolean(grid && grid !== 'default'),
+        siblings:[...wordPageStoryParagraphs.keys()].map(id=>wordNodes.get(id)!),
+        storyCommand:{kind:'word.editPageStory',...storyEntry.target,action:'decorate',paragraph:storyEntry.index},
+      } : undefined);
       if (layoutTab) tabs.push(layoutTab);
       if (wordStoryEdit && wordEditable() && obj(obj(word.settings).documentProtection).enforcement !== true) {
         const edit = wordStoryEdit;
@@ -4655,14 +5076,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const preferred=pages.find(page=>page.querySelector(selector)?.getAttribute('data-word-story-type')===edit.target.type);
           return (preferred??pages[0])?.querySelector<HTMLElement>(selector);
         };
-        const story = wordStoryTab(tools,edit.target,word,(delta,bySection)=>!!region(edit.target.story,delta,bySection),(side,delta,bySection)=>{
+        const story = wordStoryTab(view,edit.target,word,(delta,bySection)=>!!region(edit.target.story,delta,bySection),(side,delta,bySection)=>{
           const next = region(side,delta,bySection);
           const target = next && wordPageStoryTarget(next);
           if (next && target) {
             const page=wordPapers.findIndex(p=>p.contains(next));
             if (page>=0) { openPage?.(page+1); enterWordPageStory(next,target) }
           }
-        },closeWordPageStory,wordPageStoryParagraphs.get(currentWordRange()?.start.paragraphId??'')?.index??0);
+        },closeWordPageStory,wordNumbers,wordPageStoryParagraphs.get(currentWordRange()?.start.paragraphId??'')?.index??0,()=>{
+          const point=currentWordRange()?.start;
+          const entry=point && wordPageStoryParagraphs.get(point.paragraphId);
+          return entry && point ? {paragraph:entry.index,fieldOffset:point.offset} : undefined;
+        });
         if (story) tabs.push(story);
       }
     }
@@ -4680,7 +5105,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function scheduleRibbon(): void {
     if (document?.mode !== 'edit' || ribbonFrame) return;
-    ribbonFrame = requestAnimationFrame(() => { ribbonFrame = 0; if (!disposed) syncRibbon() });
+    ribbonFrame = requestAnimationFrame(() => {
+      ribbonFrame = 0;
+      if (disposed) return;
+      // A late selection paint after IME confirmation must not replace the
+      // pressed control before Chromium dispatches its click. A new revision
+      // or an explicit target change still refreshes the commands immediately.
+      if (wordControlPress && document?.format==='docx' && wordControlPress.revision===document.revision) {
+        wordControlPress.repaint=true;
+        return;
+      }
+      syncRibbon();
+    });
   }
   function syncPdfSelectionStatus(): void {
     const caption = document?.format === 'pdf' && document.mode === 'edit' ? pdfSelectionCaption(pdfTarget) : undefined;
@@ -4777,7 +5213,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const valid = () => wordTarget.picture?.drawingId === id;
       const plan = (key: string) => (value: number) => {
         const ratio=number(picture.width)/number(picture.height);
-        const pair = pictureRatios.get(id) && ratio>0 && Number.isFinite(ratio)
+        const pair = picture.lockAspect===true && ratio>0 && Number.isFinite(ratio)
           ? key==='width'?{height:value/ratio}:key==='height'?{width:value*ratio}:{} : {};
         return {kind:'word.setImageProperties',drawingId:id,[key]:value,...pair};
       };
@@ -4864,19 +5300,27 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             value => edge.command(value - displayed, false));
         }
       }
-      const start = wordTarget.start ?? 0, end = wordTarget.end ?? start;
-      const collapsed = range.start.paragraphId === range.end.paragraphId && start === end;
-      const region=[{paragraph:wordTarget.paragraph,start,end}];
-      const format = wordRunFormatting(region, collapsed ? wordTyping?.format ?? {} : undefined, wordRangeAllowed(obj(snapshot.word),region));
+      const word = obj(snapshot.word);
+      const start = range.start.offset, end = range.end.offset;
+      const { from, to, across, aligned, parts, paragraphCommand } =
+        wordFormattingTarget(list(word.blocks),wordTarget.paragraph,range,start,end);
+      // Nested stories have their own local offsets. Never apply an unresolved
+      // multi-paragraph selection to only its anchor paragraph.
+      if (across && (wordTarget.nestedTextRange || from == null || to == null || from < 0 || to <= from)) return;
+      const permitted = wordRangeAllowed(word,parts);
+      const format = wordRunFormatting(parts,!across && start === end ? wordTyping?.format : undefined,permitted);
       const { family, size, switches, underline, color } = wordFontControls(tools, format, false, obj(snapshot.word),
         previewWordColor, holdWordColorTarget, previewWordFont, wordTypography);
       fields.append(tools.font(family, size, ...switches, underline, color));
-      if (!wordControlParagraphs.has(paragraphId) && !wordTextBoxParagraphs.has(paragraphId)
+      if (permitted && aligned.length && !wordControlParagraphs.has(paragraphId) && !wordTextBoxParagraphs.has(paragraphId)
         && !wordPageStoryParagraphs.has(paragraphId) && !wordNoteParagraphs.has(paragraphId)) {
-        const properties = obj(wordTarget.paragraph?.paragraphFormat);
+        const properties = obj(aligned[0]?.paragraphFormat);
         numericField(['段前间距', 'Spacing before'], number(properties.spaceBefore), { min: 0, max: 100_000, precision: 20 },
-          () => wordTarget.paragraph?.id === paragraphId,
-          value => ({ kind: 'word.setParagraphFormat', paragraphId, paragraphFormat: { spaceBefore: value } }));
+          () => wordTarget.paragraph?.id === paragraphId && (!across ||
+            wordTarget.revisionRange?.start.paragraphId === range.start.paragraphId &&
+            wordTarget.revisionRange.end.paragraphId === range.end.paragraphId &&
+            wordTarget.revisionRange.start.offset === start && wordTarget.revisionRange.end.offset === end),
+          value => paragraphCommand({ spaceBefore: value })!);
       }
     }
     if (fields.children.length > 1) inspector.append(fields);
@@ -4929,6 +5373,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const extended = obj(info.extended);
       property(['标题', 'Title'], text(core.title));
       property(['作者', 'Author'], text(core.creator));
+      if (wordEditable() && !list(wordPackage.signatures).length && !obj(obj(obj(snapshot.word).settings).documentProtection).enforcement) {
+        inspector.append(button(local(['编辑标题和作者', 'Edit title and author']), () => app.act(async () => {
+          await commitInput(true);
+          await pendingMutation;
+          if (document?.format==='docx' && request && wordEditable()) {
+            openWordCoreProperties(app,document.name,obj(obj(obj(snapshot.wordPackage).properties).core),
+              request.signal,native=>applyCommand({command:native}));
+          }
+        }),undefined,'text-button'));
+      }
       property(['主题', 'Subject'], text(core.subject));
       property(['创建时间', 'Created'], text(core.created));
       property(['最近修改', 'Modified'], text(core.modified));
@@ -5514,14 +5968,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function openSelectedTranslation(selected: string, revision: number, replace?: (text:string)=>Promise<void>): void {
-    if (!selected.trim()) return;
+    if (!selected.trim() || (document?.format !== 'pptx' && document?.format !== 'pdf')) return;
     const dialog = element('dialog', 'office-slide-language-assistance');
     dialog.setAttribute('aria-label', local(['所选文字的翻译建议', 'Translate selected text']));
     const review = createWordReviewAssistance(app, scope.session, {
       changed: () => { if (dialog.open && review.pane.hidden) dialog.close() },
       canWrite: expected => Boolean(replace && document?.mode==='edit' && document.revision===expected),
       replaceTranslation:replace,
-      async write() {},
     });
     dialog.append(review.pane);
     window.document.body.append(dialog);
@@ -6325,7 +6778,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
-  async function printWordDocument(merged?: Fields, exportPdf = false, directPrint = false): Promise<void> {
+  async function printWordDocument(merged?: Fields, mode: 'preview' | 'print' | 'pdf' | 'images' | 'manual' | 'quick' = 'preview'): Promise<void> {
+    const directPrint = mode === 'print' || mode === 'manual' || mode === 'quick';
     if (printPreview?.open) return;
     commitInput();
     await pendingMutation;
@@ -6342,10 +6796,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const hasRevisions = list(word.revisions).length > 0;
     const selection = !merged && wordEditable() ? currentWordRange() : undefined;
     const selectedWord = selection && wordPrintSelection(word,selection);
+    const focus = selection && wordFocusElement();
+    const caretPage = focus?.checkVisibility() && focus.getBoundingClientRect().bottom > documentRoot.getBoundingClientRect().top
+      && focus.getBoundingClientRect().top < documentRoot.getBoundingClientRect().bottom
+      ? Number(focus.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) : undefined;
     const dialog = openWordPrintPreview(app, {
-      directPrint, selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
+      directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
       fieldsAvailable:!merged && !hasRevisions && list(word.fields).some(f=>!f.locked),
-      bookmarks:list(word.bookmarks), exportPdf, name: item.name, current: merged ? 1 : wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
+      bookmarks:list(word.bookmarks), exportPdf: mode === 'pdf', exportImages: mode === 'images', manualDuplex: mode === 'manual',
+      ...(mode==='pdf'?{pdfSource:{core:obj(obj(obj(snapshot.wordPackage).properties).core),
+        styles:list(word.styles),blocks:list(word.blocks),bookmarks:list(word.bookmarks)}}:{}),
+      name: item.name, current: merged ? 1 : caretPage || wordPage, hasRevisions, hasComments: list(word.comments).length > 0,
       markup: currentMode === 'markup', fonts: wordTypography?.faces ?? [],
       layout: reverseFold || flags.bookFoldPrinting === true ? 'booklet' : flags.printTwoOnOne === true ? 'two' : 'single',
       binding: reverseFold ? 'right' : 'left',
@@ -6766,7 +7227,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       reading.replaceChildren(findField, presentationFind, slideNavigation, pageTools, slideReadOptions, slideReadMore);
     } else if (!editable) {
       const extra = document.format === 'docx' ? [wordNavigation, wordWebLayout, wordOutlineLayout, wordTone, wordPairButton, wordPrintButton, wordCompareButton, ...(list(obj(snapshot.word).comments).length ? [wordCommentsButton] : []),
-        ...(list(obj(snapshot.word).revisions).length ? [wordReview.modeButton()] : [])] : document.format === 'xlsx'
+        ...(list(obj(snapshot.word).revisions).length || list(obj(snapshot.word).comments).length ? [wordReview.modeButton()] : [])] : document.format === 'xlsx'
         ? [sheetFind, ...(hasSheetAnnotations() ? [sheetAnnotations] : []),
           ...(obj(snapshot.workbook).revisionHistory ? [sheetRevisionHistory] : [])] : document.format === 'pdf'
         ? [pdfThumbnails, pdfPrintButton, ...(hasPdfProcessScreen() ? [pdfProcessScreen] : []), pdfCompareButton, pdfProtectionButton, ...(signedPdf ? [pdfCleanupImpact] : []),
@@ -7098,7 +7559,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }, !printing && wordEditable(), floats, mark =>
       renderWordWatermark(mark, resource => deferredImages ? wordPageImage(resource) : pic(resource)), pictureUrl, hiddenBlocks,
       !printing && viewport===documentRoot && wordEditable() ? {cache:wordReflowCache,
-        view:{viewId:id,markup,reviewMode:wordReview.projection,wordLayout,wordFieldCodes,wordIndexMarks,deferredImages,
+        view:{viewId:id,markup,reviewMode:wordReview.projection,wordLayout,wordFieldCodes,wordIndexMarks,deferredImages,showHidden:show('marks'),
           pixelRatio:window.devicePixelRatio,locale:navigator.language,workbenchTheme:window.document.documentElement.dataset.theme,
           fontEpoch,fontFamilies:[...(wordTypography?.families??[])]}} : undefined);
     for (const page of pages) addWordPageBackground(page, word);
@@ -7184,7 +7645,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const painted = wordBlocks(blocks, render);
     const initials = paintWordDropCaps(painted);
     const lines = painted.filter(line => !initials.has(line));
-    page.append(mode === 'outline' ? wordOutlineFlow(lines, collapsedHeadings) : fragmentOf(lines));
+    page.append(mode === 'outline' ? wordOutlineFlow(lines,collapsedHeadings,document?.mode==='edit'?{
+      label:level=>local(['选中第 '+level+' 级章节','Select level '+level+' chapter']),
+      select:(id,body)=>{
+        const last=Array.from(body.querySelectorAll<HTMLElement>('p[data-paragraph]')).at(-1);
+        const end=last?.dataset.paragraph??id;
+        // Keep the focus on the heading so move and level commands still
+        // operate on this chapter when its last paragraph is body text.
+        placeWordRange?.({start:{paragraphId:id,offset:0},end:{paragraphId:end,offset:text(wordNodes.get(end)?.text).length},backward:true},true);
+        flushWordRibbon();
+      },
+    }:undefined) : fragmentOf(lines));
     if (document?.mode==='edit') {
       page.dataset.documentPage='1';
       if (mode==='outline') outlineTools.paint(page);
@@ -7254,7 +7725,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
   }
 
-  function wordBlocks(blocks: Fields[], render: WordRender, story = false, cell = false): HTMLElement[] {
+  function wordBlocks(blocks: Fields[], render: WordRender, story = false, cell = false, autoCellHeight = false): HTMLElement[] {
     const compatibility = obj(obj(render.word.settings).legacyCompatibility);
     const { word, markup, printing, deferredImages, floats } = render;
     const picture = (resource: string, width?: number, height?: number, fallback?: string) => deferredImages
@@ -7297,16 +7768,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const borders = obj(block.borders);
         const rows = list(block.rows);
         const widths = Array.isArray(block.columnWidths) ? block.columnWidths : [];
-        wordTableSize(table, block, widths);
-        if (widths.length) {
-          const columns = element('colgroup');
-          for (const width of widths) {
-            const col = element('col');
-            if (number(width) > 0) col.style.width = points(width);
-            columns.append(col);
-          }
-          table.append(columns);
-        }
+        wordTableSize(table, block, widths, cell);
         const cellBorders = new Map<HTMLTableCellElement, WordTableCellBorderSource>();
         let previousMerges = new Map<string, HTMLTableCellElement>();
         const firstDataRow = rows.findIndex(row => row.repeatHeader !== true);
@@ -7342,7 +7804,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               top: index > 0 ? borders.insideHorizontal : undefined, bottom: index < rows.length - 1 ? borders.insideHorizontal : undefined,
               left: column > span ? borders.insideVertical : undefined, right: column < widths.length ? borders.insideVertical : undefined,
             });
-            const children = wordBlocks(list(cell.blocks), render, story, true);
+            const children = wordBlocks(list(cell.blocks), render, story, true, row.heightRule==='auto' || typeof row.height!=='number');
             applyWordContextSpacing(list(cell.blocks).filter(block=>block.inParagraph!==true), children, true);
             wordTableCellContent(td, cell, children);
             if (!children.length) td.textContent = text(cell.text);
@@ -7357,17 +7819,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           previousMerges = nextMerges;
         }
         appendReview(table.querySelector('p') ?? table.rows[0]?.cells[0] ?? null, block.reviewMarkers);
-        resolveWordTableBorders(table, block, cellBorders);
-        if (!printing && !story) {
-          const sides = ['top', 'right', 'bottom', 'left'];
-          const hasStroke = (node: HTMLElement) => sides.some(side => {
-            const style = node.style.getPropertyValue('border-' + side + '-style');
-            return style && style !== 'none' && style !== 'hidden';
-          });
-          const bordered = hasStroke(table) || [...cellBorders.keys()].some(cell =>
-            hasStroke(cell) || cell.querySelector(':scope > [data-word-table-shared-border]'));
-          if (!bordered) table.dataset.wordBorderless = '';
-        }
+        resolveWordTableBorders(table, block, cellBorders, !printing && !story);
+        constrainWordTableRows(table);
         return table;
       }
       const paragraph = element('p');
@@ -7401,6 +7854,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const direction = text(style.textDirection ?? paper.textDirection);
       const vertical = wordVerticalParagraph(direction);
       const grid = obj(paper.grid);
+      // Snap only the rendered end of horizontal lines. The authored indent
+      // stays available for the dialog and ruler. Resolve percentages in the
+      // current column so that a resize or page split can reflow the margin.
+      if (!vertical && style.adjustRightIndent!==false && (grid.type==='linesAndChars'||grid.type==='snapToChars')) {
+        const cell=sizePt+number(grid.characterSpace)/4096;
+        const {end}=wordParagraphInsets(style,sizePt);
+        if (cell>0) paragraph.style.marginInlineEnd='calc(100% - round(down, 100% - '+end+'pt, '+cell+'pt))';
+      }
       const gridPitch = style.snapToGrid !== false && ['lines','linesAndChars','snapToChars'].includes(text(grid.type))
         && style.lineRule !== 'exact' ? number(grid.linePitch) : 0;
       if (gridPitch > 0) {
@@ -7412,9 +7873,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (vertical) {
         paragraph.dataset.wordVerticalFlow = direction;
-        paragraph.style.writingMode = vertical.mode;
-        paragraph.style.textOrientation = vertical.orientation;
-        if (vertical.reverse) paragraph.dir = 'rtl';
+        const sideways=!style.textDirection&&!grid.manuscript&&(direction==='tbRl'||direction==='btLr');
+        paragraph.style.writingMode = sideways && vertical.reverse ? 'sideways-lr' : vertical.mode;
+        paragraph.style.textOrientation = sideways ? 'sideways' : vertical.orientation;
+        if (vertical.reverse&&!sideways) paragraph.dir = 'rtl';
         const margins = obj(paper.margins);
         const bodyHeight = number(paper.height) - number(margins.top) - number(margins.bottom);
         paragraph.style.inlineSize = 'max-content';
@@ -7506,8 +7968,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         if (typeof run.fieldId === 'string') {
           span.dataset.wordFieldId = run.fieldId;
-          const reference = !printing && referenceTarget(instruction);
-          if (reference && !list(word.bookmarks).some(bookmark => text(bookmark.name).toLowerCase() === reference)) {
+          const reference = !printing && (render.missingReferences ??= wordMissingReferences(word)).get(run.fieldId);
+          if (reference) {
             span.dataset.wordMissingReference = reference;
             span.title = local(['找不到引用源', 'Reference source not found']) + ' · ' + reference;
           }
@@ -7538,7 +8000,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           span.dataset.wordFieldInstruction = instruction;
         }
         const appearance = { ...run, ...obj(run.style) };
-        if (!printing && typeof appearance.styleId === 'string') setWordClipboardStyle(span, wordClipboardStyles(word), appearance.styleId);
+        if (!printing && typeof appearance.styleId === 'string') setWordClipboardStyle(span, wordClipboardStyles(word), appearance.styleId, appearance);
         if (appearance.bold === true) span.style.fontWeight = 'bold';
         if (appearance.italic === true) span.style.fontStyle = 'italic';
         decorateWordRun(span, appearance.underline ? { style: text(appearance.underlineStyle), color: color(appearance.underlineColor) } : undefined,
@@ -7610,16 +8072,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           span.style.verticalAlign = appearance.verticalAlign === 'superscript' ? 'super' : 'sub';
           span.style.fontSize = size >= 1 ? points(size * .75) : '.75em';
         }
-        if (size >= 1 && size <= 400) {
+        if (size >= 1 && size <= 1638) {
           span.classList.add('word-run');
           span.style.setProperty('--run-size', size + 'pt');
         }
         if (appearance.hidden) span.dataset.wordHiddenRun='';
-        if ((appearance.hidden === true && (printing ? word.includeHiddenText!==true : !wordEditable())) || (appearance.webHidden === true && render.webLayout)) span.hidden = true;
+        if ((appearance.hidden === true && (printing ? word.includeHiddenText!==true : !wordEditable() || !show('marks'))) || (appearance.webHidden === true && render.webLayout)) span.hidden = true;
         if (appearance.hidden && !span.hidden && !printing) span.style.borderBottom = '1px dotted currentColor';
-        if(typeof appearance.kerning==='number')span.style.fontKerning=size>=appearance.kerning?'normal':'none';
         if (appearance.emphasis) paintWordEmphasis(span, appearance.emphasis);
         paintWordRunFonts(span, appearance, wordTypography);
+        if (autoCellHeight && !vertical && !gridPitch && style.lineRule==='auto' && compatibility.useFELayout
+            && !compatibility.noLeading && !compatibility.adjustLineHeightInTable && !compatibility.spacingInWholePoints) {
+          const line=wordTableIdeographicLine(appearance,wordTypography);
+          if (line) {
+            span.style.lineHeight=points(line*(number(style.lineSpacing)||1));
+            paragraph.dataset.wordEastAsianCellLine='';
+          }
+        }
         const ruby = obj(run.ruby);
         if (!list(ruby.annotationRuns).length) {
           paintWordEastAsianLayout(span, obj(appearance.eastAsianLayout), Boolean(vertical), ['lrTbV', 'tbV'].includes(direction));
@@ -7661,7 +8130,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           editMath ? local(['填写公式占位符', 'Fill equation placeholder']) : undefined);
         if (math) {
           paragraph.dataset.wordContainsMath='';
-          const family = wordMathFont(obj(word.mathSettings));
+          const family = wordFormulaFont(obj(run.math))||wordMathFont(obj(word.mathSettings));
           if (family) math.style.fontFamily = wordFontFamily(family, wordTypography) + ', var(--word-math-fallback)';
           const ordinal = obj(run.math).ordinal;
           const paragraphId = text(block.id);
@@ -7677,12 +8146,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (editMath && !linear && typeof ordinal === 'number' && paragraphId) {
             const address = {paragraphId,ordinal};
             equationHandles(span,local,()=>revealWordEquation(address,true),anchor=>{
+              const previous=selectedTerm?.isConnected && span.contains(selectedTerm) ? selectedTerm as MathMLElement : span;
               revealWordEquation(address);
               app.popups.menu(anchor.getBoundingClientRect(),[
                 {label:local(['线性输入','Linear input']),run:()=>app.act(()=>switchWordEquationView(true,address))},
                 {label:local(['LaTeX 输入','LaTeX input']),run:()=>openWordLatex(anchor,address)},
                 {label:local(['编辑第一项','Edit first term']),run:()=>{editWordEquationSlot(span.querySelector('[data-word-math-slot][tabindex]'))}},
-              ]);
+              ],{onClose:()=>{if(previous.isConnected)previous.focus({preventScroll:true})}});
+            },(x,y)=>{
+              const hit=window.document.elementFromPoint(x,y);
+              if(!hit||!documentRoot.contains(hit)||hit.closest('[data-word-equation-ordinal],table,header,footer'))return;
+              const range=window.document.caretRangeFromPoint(x,y);
+              const to=range&&wordPaperPoint(documentRoot,range.startContainer,range.startOffset);
+              if(to&&span.isConnected&&wordEditable())app.act(()=>applyCommand({command:{kind:'word.moveMath',...address,destination:to.paragraphId,offset:to.offset}}));
             });
           }
         }
@@ -7739,7 +8215,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ? renderWordPicture(image, picture(resource, undefined, undefined, text(image.fallbackResourceId)),
             canEditPicture && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
             ...wordDrawingControls(image, pictureId, float),
-            ratio: () => pictureRatios.get(pictureId),
+            ratio: () => image.lockAspect===true,
             quick: {local, crop:()=>startWordPictureCrop(pictureId), rotate:()=>command({command:{
               kind:'word.setImageProperties', drawingId:pictureId, rotation:(number(image.rotation)+90)%360,
             }})},
@@ -7757,14 +8233,43 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             } } : {}),
           } : undefined)
           : resource ? picture(resource, number(image.width) || undefined, number(image.height) || undefined, text(image.fallbackResourceId)) : span;
+        if (canEditGraphic && image.drawingKind === 'locked-canvas') {
+          const frame: HTMLElement = rendered;
+          const notice = local(['画布已锁定，无法单独编辑其中的图形。', 'The canvas is locked. Its shapes cannot be edited individually.']);
+          frame.title = notice;
+          frame.setAttribute('aria-description', notice);
+          frame.contentEditable = 'false';
+          frame.tabIndex = 0;
+          frame.addEventListener('click', event => {
+            if (event.button || event.altKey || event.ctrlKey || event.shiftKey || event.metaKey) return;
+            event.preventDefault();
+            event.stopPropagation();
+            window.getSelection()?.removeAllRanges();
+            selectWord(frame);
+            frame.focus({ preventScroll: true });
+            syncRibbon();
+          });
+        }
         if (textBoxDrawing && canEditGraphic && !printing && !story) {
+          // Floating drawings are replaced below with a zero-size origin in
+          // the paragraph. Keep the actual frame for layout and overflow.
+          const frame = rendered;
+          const surface = frame.querySelector<HTMLElement>('.word-text-box-story');
+          const resizeSurface = surface ?? (frame.dataset.wordArt ? frame : undefined);
+          if (resizeSurface && request?.signal && image.noResize !== true && word.trackChanges !== true
+            && obj(obj(word.settings).documentProtection).enforcement !== true && number(image.width)>0 && number(image.height)>0) {
+            mountWordDrawingControls(frame, resizeSurface, image, number(image.width), number(image.height), {
+              ...wordDrawingControls(image, graphicId, float, true),
+              label: local(['调整文本框大小', 'Resize text box']), rotate: undefined,
+            });
+          }
           requestAnimationFrame(() => {
-            if (!rendered.isConnected) return;
-            const block = rendered.querySelector<HTMLElement>('.word-text-box-story');
+            if (!frame.isConnected) return;
+            const block = surface;
             if (!block) return;
             const overflow = block.scrollWidth > block.clientWidth + 1 || block.scrollHeight > block.clientHeight + 1;
-            rendered.toggleAttribute('data-word-box-overflow', overflow);
-            if (overflow) rendered.title = local(['文字溢出，请放大文本框或链接到空文本框','Text overflows. Enlarge the box or link to an empty box.']);
+            frame.toggleAttribute('data-word-box-overflow', overflow);
+            if (overflow) frame.title = local(['文字溢出，请放大文本框或链接到空文本框','Text overflows. Enlarge the box or link to an empty box.']);
           });
         }
         if (legacyPicture) rendered.dataset.wordVmlImage = pictureId;
@@ -7822,9 +8327,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (graphic || inkDrawing || groupDrawing || legacyShape || nativeShape || resource || math || span.dataset.wordPageField) rendered.dataset.wordInlineLength = String(text(run.text).length);
         const href = fieldCodeVisible ? '' : text(run.href);
         const external = officeLinkTarget(href);
-        if (href.startsWith('#') || external) {
+        const relativeFile=/^\.\.?\//u.test(href);
+        if (href.startsWith('#') || external || relativeFile) {
           const link = element('a', 'office-word-link');
-          link.href = external ?? href;
+          // Local file references are stored in OOXML only. A DOM href would
+          // resolve them against the workbench URL instead of the document.
+          if (!relativeFile) link.href = external ?? href;
           if (!printing) {
             link.title = text(run.linkTip) || href;
             if (!run.fieldId && !story && !controlRun && !contentControl.id && typeof run.text === 'string' && run.text) {
@@ -7832,7 +8340,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             }
           }
           if (external) { link.target = '_blank'; link.rel = 'noopener noreferrer' }
-          else link.dataset.wordBookmarkRef = href.slice(1);
+          else if (!relativeFile) link.dataset.wordBookmarkRef = href.slice(1);
           const drawing = float?.get(floatingId)?.frame;
           const surface = drawing?.querySelector('.word-picture-surface');
           if (drawing && surface) {
@@ -7881,10 +8389,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (ordinary || sourceParagraph.revision === undefined && list(sourceParagraph.runs).some(run => text(run.text) && isWordTextEditable([run]))) {
           paragraph.dataset.wordPaperText = '';
         }
-        if (ordinary && !block.wordSourceParagraph) {
-          paragraph.tabIndex = 0;
-          paragraph.dataset.inlineEditable = '';
-        }
+        // Keep Blink's editing host focused from the first key. A nested tab stop
+        // hands focus to the paper after the first preedit and resets macOS Pinyin.
+        if (ordinary && !block.wordSourceParagraph) paragraph.dataset.inlineEditable = '';
       }
       if (!printing && document?.mode==='edit' && parentControl && ['text','plain-text','rich-text'].includes(text(parentControl.type))
           && text(parentControl.text)===text(block.text) && typeof block.id==='string') {
@@ -7931,9 +8438,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (document?.mode === 'edit' && wordReview.mode === 'markup' && !wordMailMerge?.previewing && isWordFillControl(control)) {
           current.dataset.wordFillControl = id;
           current.dataset.wordFocusedControlLabel = label;
-          current.tabIndex = 0;
+          const textControl = ['text', 'plain-text', 'rich-text'].includes(text(control.type));
+          if (!textControl || !wordEditable()) current.tabIndex = 0;
           current.setAttribute('aria-label', label);
-          if (['text', 'plain-text', 'rich-text'].includes(text(control.type))) {
+          if (textControl) {
             const owner = 'word:control:' + id;
             const contents = runs.filter(run => obj(run.contentControl).id === id).map(({ contentControl: _, ...run }) => run);
             const nativeText = contents.map(run => text(run.text)).join('');
@@ -7991,6 +8499,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const slots = [...frame.querySelectorAll<MathMLElement>(editableSlot)].filter(slot => !slot.querySelector(editableSlot));
     if (!slots.length) return false;
     const index = current ? slots.indexOf(current) : -1;
+    if (current && index>=0 && !event.isComposing && event.key==='Backspace') {
+      const term=equationTermCommand(current);
+      if (term?.expected){
+        const value=[...term.expected].slice(0,-1).join('');
+        app.act(()=>applyCommand({command:{...term,text:value}}));
+      } else slots[index-1]?.focus({preventScroll:true});
+      return true;
+    }
     const tab = event.key === 'Tab';
     const next = () => {
       if (tab) return slots[index < 0 ? event.shiftKey ? slots.length - 1 : 0 : index + (event.shiftKey ? -1 : 1)];
@@ -7999,14 +8515,28 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return undefined;
       const source = current.getBoundingClientRect();
       const direction = event.key === 'ArrowDown' ? 1 : -1;
+      // A script's base is often closer than its opposite limit. Prefer
+      // the other script, or the same matrix column, before comparing
+      // distances. Within a nested script retain the nearer vertical slot.
+      const pair = current.closest('msubsup, munderover, mmultiscripts');
+      const lower = pair?.children[pair.localName === 'mmultiscripts' ? 2 : 1];
+      const upper = lower?.nextElementSibling;
+      const from = direction === 1 ? upper : lower;
+      const to = direction === 1 ? lower : upper;
+      const cell = current.closest('mtd');
+      const row = cell?.parentElement;
+      const column = cell && row ? [...row.children].indexOf(cell) : -1;
+      const adjacent = direction === 1 ? row?.nextElementSibling : row?.previousElementSibling;
+      const aligned = from?.contains(current) ? to : column >= 0 ? adjacent?.children[column] : undefined;
       const candidates = slots.flatMap(slot => {
         const box = slot.getBoundingClientRect();
         const distance = (box.top + box.height / 2 - source.top - source.height / 2) * direction;
         if (distance <= 1) return [];
         const horizontal = Math.abs(box.left + box.width / 2 - source.left - source.width / 2);
-        return [{ slot, score: distance + horizontal * .4 }];
+        const paired = aligned?.contains(slot) || (from?.contains(current) && from.contains(slot));
+        return [{ slot, priority: paired ? 0 : 1, score: distance + horizontal * .4 }];
       });
-      return candidates.sort((a, b) => a.score - b.score)[0]?.slot;
+      return candidates.sort((a, b) => a.priority - b.priority || a.score - b.score)[0]?.slot;
     };
     const target = next();
     if (target) {
@@ -8070,7 +8600,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (refresh) scheduleRibbon();
   }
 
-  function startWordPictureCrop(drawingId: string): void {
+  function startWordPictureCrop(drawingId: string, ratio?:number): void {
     if (document?.format !== 'docx' || !wordEditable() || obj(snapshot.word).trackChanges === true
       || obj(obj(obj(snapshot.word).settings).documentProtection).enforcement === true) return;
     const picture = wordPictures.get(drawingId);
@@ -8078,7 +8608,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const frame = documentRoot.querySelector<HTMLElement>(selector + '[data-selected]') ?? documentRoot.querySelector<HTMLElement>(selector);
     if (!picture || !frame) return;
     closeWordPictureCrop(false);
-    const editor = wordPictureCrop(frame, picture, local);
+    cancelWordObjectBox();
+    const editor = wordPictureCrop(frame, picture, local, ratio);
     if (!editor) return;
     pictureCrop = { drawingId, frame, editor };
     frame.focus({ preventScroll: true });
@@ -8100,6 +8631,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     schedulePaperPositions();
     const focus = selection?.focusNode;
     const position = focus instanceof Element ? focus : focus?.parentElement;
+    if (wordPapers.length && position && documentRoot.contains(position)) {
+      const page = position.closest<HTMLElement>('.office-page[data-document-page]');
+      const index = Number(page?.dataset.documentPage);
+      if (page && wordPapers[index - 1] === page) {
+        wordCaretPage = { index, scrollTop: documentRoot.scrollTop };
+        paintWordPageStatus();
+      }
+    }
+    // Keep the paper control while its date picker or the ribbon has focus.
+    if (node !== documentRoot && documentRoot.contains(node)) {
+      const control = node.closest<HTMLElement>('[data-word-control-id]')
+        ?? (position && node.contains(position) ? position.closest<HTMLElement>('[data-word-control-id]') : null);
+      focusedWordControl = control && (!selection || selection.isCollapsed ||
+        control.contains(selection.anchorNode) && control.contains(selection.focusNode)) ? control : undefined;
+    }
     const field = node.closest<HTMLElement>('[data-word-field-id]:not([hidden])')
       ?? (position && node.contains(position) ? position.closest<HTMLElement>('[data-word-field-id]:not([hidden])') : null) ?? undefined;
     if (field !== focusedWordField) {
@@ -8203,7 +8749,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const rangeChanged = textSelectionChanged || wordTarget.cellRange?.startCellId !== cellRange?.startCellId ||
       wordTarget.cellRange?.endCellId !== cellRange?.endCellId;
     const selectionText = selection && !selection.isCollapsed ? plainWordSelection(documentRoot, selection, 'count') : '';
-    setWordBodyCount(wordBodyWords, selectionText);
+    // Selecting the entire manuscript includes referenced notes and text
+    // frames, which need not be descendants of the on-screen DOM range.
+    const bodyBlocks=revisionRange && !cellRange ? list(obj(snapshot.word).blocks) : undefined;
+    const whole=!!(revisionRange && bodyBlocks && revisionRange.start.offset===0
+      && revisionRange.start.paragraphId===bodyBlocks[0]?.id && revisionRange.end.paragraphId===bodyBlocks.at(-1)?.id
+      && revisionRange.end.offset===text(bodyBlocks.at(-1)?.text).length);
+    setWordBodyCount(wordBodyWords, selectionText, whole);
     // A caret moving inside the active body paragraph has no object or
     // cell highlights to remove. Keep the new AST target and offsets even
     // when the active DOM node survives an incremental text projection.
@@ -8217,11 +8769,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       floatingPeers, table, row, cell, start, end, listRange, cellRange, revisionRange, backward,
       nestedTextRange: revisionRange && [revisionRange.start,revisionRange.end].some(({paragraphId}) =>
         wordControlParagraphs.has(paragraphId) || wordTextBoxParagraphs.has(paragraphId)),
-      tableMetrics: table ? wordTableMetrics(node.closest<HTMLTableElement>('[data-word-table]')) : undefined });
+      tableMetrics: table ? wordTableMetrics(node.closest<HTMLTableElement>('[data-word-table]'),true) : undefined });
     if (!sameBodyCaret) {
       documentRoot.querySelector('.office-active-object')?.classList.remove('office-active-object');
       selected?.classList.add('office-active-object');
       paintWordCellRange(documentRoot, cellRange);
+      if (cellRange && table) setWordBodyCount(wordBodyWords,selectedCellText(table));
       const previous = documentRoot.querySelector<HTMLElement>(':is([data-word-picture],[data-word-graphic],[data-word-equation-ordinal])[data-selected]');
       if (previous?.dataset.wordDiagramNode && previous !== graphicElement) clearDiagramNode(previous);
       previous?.removeAttribute('data-selected');
@@ -8254,10 +8807,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return drawingId + '/paragraph/' + index;
   }
   let wordBoxTool: AbortController | undefined;
+  function toggleWordRectangle(mode:'objects'|'cells') {
+    closeWordFormatBar?.();
+    wordBoxTool?.abort();
+    closeWordPictureCrop(false);
+    setWordFormatBrush();
+    if (wordTableBorderMode) setWordTableBorderMode();
+    grouping.toggleBox(mode);
+    documentRoot.focus({preventScroll:true});
+  }
+  function cancelWordObjectBox(): void {
+    if (!grouping.boxActive()) return;
+    grouping.cancelBox();
+    scheduleRibbon();
+  }
   function leaveWordTool(event: Event): void {
-    if (document?.format !== 'docx' || !(event.target instanceof Element)) return;
-    const active = event.target.closest<HTMLElement>('[role=tab][aria-selected=true][data-office-tab]')?.dataset.officeTab;
-    if (!active) return;
+    if (document?.format !== 'docx' || !(event instanceof CustomEvent)) return;
+    const active = event.detail;
+    if (active !== ribbon.querySelector<HTMLElement>('[role=tab][aria-selected=true]')?.dataset.officeTab)
+      cancelWordObjectBox();
     closeWordFormatBar?.();
     if (active !== 'paragraph-layout') paragraphLayout.leave();
     if (active !== 'insert') wordBoxTool?.abort();
@@ -8268,26 +8836,44 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function setWordTableBorderMode(mode?: WordTableBorderMode): void {
     clearWordTableBorderTool?.();
     closeWordFormatBar?.();
+    if (mode) cancelWordObjectBox();
     wordTableBorderMode = mode;
     if (mode) documentRoot.dataset.wordTableBorderTool = mode;
     else delete documentRoot.dataset.wordTableBorderTool;
     scheduleRibbon();
   }
+  const endWordControlPress = (event: Event) => {
+    if (!wordControlPress || (event instanceof PointerEvent && event.pointerId!==wordControlPress.pointer)) return;
+    const { repaint }=wordControlPress;
+    wordControlPress=undefined;
+    if (repaint && !disposed) scheduleRibbon();
+  };
+  for (const name of ['pointerup','pointercancel','blur']) {
+    window.addEventListener(name,endWordControlPress,{capture:name!=='blur',signal:viewEvents.signal});
+  }
   // A composition commit can repaginate the document and replace the toolbar.
   // Activate the fresh control only after the new caret has been recorded.
   for (const surface of [ribbon, properties]) {
-    const control = (event: Event) => document?.format === 'docx' && paperInput.composing && event.target instanceof Element
-      ? event.target.closest<HTMLElement>('.word-font-combo input[aria-label], .word-inspector-number input[aria-label], button[data-word-style-tile], button[aria-label].office-action')
+    const control = (event: Event) => document?.format === 'docx' && event.target instanceof Element
+      ? event.target.closest<HTMLElement>('.word-font-combo input[aria-label], .word-inspector-number input[aria-label], button[data-word-style-tile], button[aria-label].office-action, button[aria-label].office-group-trigger')
       : null;
     surface.addEventListener('pointerdown', event => {
-      if (event.button === 0 && control(event)) event.preventDefault();
+      if (event.button!==0 || !event.isPrimary || !control(event) || document?.format!=='docx') return;
+      if (paperInput.composing) {
+        paperInput.prepareHandoff();
+        event.preventDefault();
+      }
+      else wordControlPress={pointer:event.pointerId,revision:document.revision,repaint:!!wordControlPress?.repaint};
     }, { capture: true, signal: viewEvents.signal });
     surface.addEventListener('click', event => {
+      if (!paperInput.composing) return;
       const target = control(event);
       if (!target || event.button !== 0) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      const selector = target.dataset.wordStyleTile
+      const selector = target.classList.contains('office-group-trigger')
+        ? 'button.office-group-trigger[aria-label="' + CSS.escape(target.getAttribute('aria-label') ?? '') + '"]'
+        : target.dataset.wordStyleTile
         ? 'button[data-word-style-tile="' + CSS.escape(target.dataset.wordStyleTile) + '"]'
         : target.localName + '[aria-label="' + CSS.escape(target.getAttribute('aria-label') ?? '') + '"]';
       const interaction = paperInteraction;
@@ -8311,9 +8897,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       || !documentRoot.contains(window.document.activeElement) || !(event.target instanceof Element)) return;
     if (event.target.closest('button') && wordPaperSelection(documentRoot)) event.preventDefault();
   }, { signal: viewEvents.signal });
-  ribbon.addEventListener('click', leaveWordTool, { signal: viewEvents.signal });
-  ribbon.addEventListener('keyup', event => {
-    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) leaveWordTool(event);
+  // Tab changes can come from a key, an overflow menu or a contextual command.
+  ribbon.addEventListener('word-tab-change', leaveWordTool, { signal: viewEvents.signal });
+  ribbon.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !grouping.boxActive()) return;
+    event.preventDefault();
+    cancelWordObjectBox();
+    documentRoot.focus({ preventScroll: true });
   }, { signal: viewEvents.signal });
   function placeWordTextBox(vertical=false,drawing?:Fields): void {
     const mode = drawing ? text(drawing.kind) : vertical?'vertical':'horizontal';
@@ -8328,6 +8918,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     closeWordPictureCrop();
     setWordFormatBrush();
     app.popups.closeAll();
+    cancelWordObjectBox();
     const controller = wordBoxTool = new AbortController();
     const { signal } = controller;
     const ghost = element('div', 'word-text-box-placement');
@@ -8440,6 +9031,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const editing = wordStoryEdit;
     documentRoot.toggleAttribute('data-word-story-editing', Boolean(editing && wordEditable()));
     if (!editing || !wordEditable()) return;
+    // A first/even-page switch changes which part owns this sheet. Resolve
+    // that part before looking for the old variant elsewhere in the section.
+    const here = pages[editing.page - 1]?.querySelector<HTMLElement>('[data-word-story="' + editing.target.story + '"]');
+    const current = here && wordPageStoryTarget(here);
+    if (current && current.sectionId === editing.target.sectionId && current.type !== editing.target.type) {
+      editing.target = current;
+      editing.field = undefined;
+      wordHistorySelection = wordParagraphSelection(pageStoryParagraphId(current, 0), 0, 0);
+    }
     const { target, page } = editing;
     const selector = '[data-word-story="' + target.story + '"][data-word-story-type="' + target.type + '"]';
     const matches = (page: HTMLElement | undefined) => {
@@ -8447,7 +9047,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return region && wordPageStoryTarget(region)?.sectionId === target.sectionId ? region : undefined;
     };
     const region = matches(pages[page - 1]) ?? pages.map(matches).find(Boolean);
-    if (!region) return;
+    if (!region) {
+      documentRoot.removeAttribute('data-word-story-editing');
+      return;
+    }
+    editing.page = pages.findIndex(sheet => sheet.contains(region)) + 1;
+    // Labels are presentation only. Keep them out of story text, caret
+    // offsets, accessibility names for the editable runs and print output.
+    for (const sheet of pages) for (const block of sheet.querySelectorAll<HTMLElement>(':scope > [data-word-story]')) {
+      block.dataset.wordStoryLabel = local(block.dataset.wordStory === 'header' ? ['页眉','Header'] : ['页脚','Footer']);
+    }
     region.dataset.wordStoryActive = '';
     const sections = list(obj(snapshot.word).sections);
     const sectionIndex = sections.findIndex(item => item.id === target.sectionId);
@@ -8470,7 +9079,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     collect(list(story?.blocks));
     for (const [index, node] of paragraphs.entries()) {
       const id = pageStoryParagraphId(target, index);
-      const block = models[index] ?? { text: node.textContent, runs: [] };
+      const block = models[index] ?? { type:'paragraph', text: node.textContent, runs: [] };
       node.dataset.paragraph = id;
       node.dataset.wordPaperText = '';
       wordNodes.set(id, { ...block, id });
@@ -8520,6 +9129,50 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     tools.append(button(local(['页眉页脚设置','Header and footer settings']),()=>editPageStory(target.story,target),'settings'),close);
     region.append(tools);
     const fields = [...region.querySelectorAll<HTMLElement>('[data-word-page-field="PAGE"]')];
+    if (!word.trackChanges && obj(obj(word.settings).documentProtection).enforcement !== true) {
+      const margin = element('div','word-story-margin');
+      margin.contentEditable = 'false';
+      const layout = button(local(['段落布局','Paragraph layout']),()=>{
+        syncRibbon();
+        paragraphLayout.startStory();
+      },'align-left');
+      const menu = button(local(['段落布局菜单','Paragraph layout menu']),()=>{
+        const entry = wordPageStoryParagraphs.get(currentWordRange()?.start.paragraphId ?? '');
+        menu.setAttribute('aria-expanded','true');
+        app.popups.menu(menu,[{
+          label:local(['清除段落布局','Clear paragraph layout']),
+          disabled:!entry || !models[entry.index],
+          run:()=>{
+            if (!entry || !margin.isConnected || wordStoryEdit !== editing) return;
+            const paragraphFormat={leftIndent:null,rightIndent:null,startIndent:null,endIndent:null,firstLineIndent:null,hangingIndent:null,
+              spaceBefore:null,spaceAfter:null,spaceBeforeAuto:null,spaceAfterAuto:null,lineRule:null,
+              lineSpacing:null,alignment:null,snapToGrid:null};
+            app.act(()=>applyCommand({command:{kind:'word.editPageStory',...target,paragraph:entry.index,
+              action:'decorate',paragraphFormat}}));
+          },
+        },{
+          label:local(['隐藏段落布局按钮','Hide paragraph layout button']),
+          run:()=>{ hideStoryLayout=true; margin.remove() },
+        }],{onClose:()=>menu.setAttribute('aria-expanded','false')});
+      },'chevron-down');
+      menu.setAttribute('aria-haspopup','menu');menu.setAttribute('aria-expanded','false');
+      margin.append(layout,menu);
+      if (!hideStoryLayout) region.append(margin);
+      if (!fields.length) {
+        const sheet=pages[editing.page-1]!;
+        const firstBlock=sheet.querySelector<HTMLElement>(':scope > :is(p,table,.word-section-flow)');
+        const start=firstBlock?.matches('.word-section-flow')?firstBlock.querySelector<HTMLElement>('p[data-paragraph],table'):firstBlock;
+        const first=pages[editing.page-2]?.dataset.wordSection!==target.sectionId;
+        const split=!first&&start?pageNumberBoundary(word,start,wordFragmentStart(start)):undefined;
+        const insert=paperPageNumbers(view.tools,word,wordNumbers,first,split);
+        insert.contentEditable='false';
+        region.append(insert);
+      }
+      for (const control of region.querySelectorAll<HTMLElement>('.word-story-margin,.word-paper-number-trigger')) {
+        control.onpointerdown=event=>{event.preventDefault();event.stopPropagation()};
+        control.ondblclick=event=>event.stopPropagation();
+      }
+    }
     if (fields.length && obj(obj(word.settings).documentProtection).enforcement !== true) {
       const controls = element('div','word-page-number-actions');
       controls.contentEditable = 'false';
@@ -8539,6 +9192,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           label:local(['仅删除本节此类'+name+'中的页码','Remove PAGE fields only in this section and variant'])+' · '+(variant||name),
           run:()=>{ if(valid()) app.act(()=>applyCommand({command:{kind:'word.editPageStory',...target,action:'deletePageNumbers'}})) },
         },{
+          label:local(['删除本节全部页码','Remove all page numbers in this section']),
+          run:()=>{ if(valid()) app.act(()=>applyCommand({command:{kind:'word.editPageStory',...target,action:'deletePageNumbers',scope:'section'}})) },
+        },{
           label:local(['删除全文页码','Remove page numbers from the whole document']),
           run:()=>{ if(valid()) app.act(()=>applyCommand({command:{kind:'word.editPageStory',...target,action:'deletePageNumbers',scope:'document'}})) },
         }]);
@@ -8554,8 +9210,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const field=fields[index];
         controls.hidden=!field;
         if (!field) return;
-        controls.style.left = Math.max(0,Math.min(region.clientWidth-controls.offsetWidth,field.offsetLeft))+'px';
-        controls.style.top = (target.story==='header' ? field.offsetTop+field.offsetHeight+4 : field.offsetTop-controls.offsetHeight-4)+'px';
+        let left=Math.max(0,Math.min(region.clientWidth-controls.offsetWidth,field.offsetLeft));
+        let top=target.story==='header'?field.offsetTop+field.offsetHeight+4:field.offsetTop-controls.offsetHeight-4;
+        // The page number commands and the story label share the strip above
+        // a footer. Leave the link, settings and close buttons reachable.
+        if(top<0 && left+controls.offsetWidth+4>tools.offsetLeft){
+          const beside=tools.offsetLeft-controls.offsetWidth-4;
+          if(beside>=0)left=beside;
+          else top=-tools.offsetHeight-controls.offsetHeight-4;
+        }
+        controls.style.left=left+'px';
+        controls.style.top=top+'px';
       };
       region.addEventListener('pointerdown',event=>{
         if (event.target instanceof Element && !controls.contains(event.target)) show(fields.indexOf(event.target.closest<HTMLElement>('[data-word-page-field="PAGE"]')!));
@@ -8565,6 +9230,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function closeWordPageStory(): void {
     closeWordPasteResult?.();
+    hideStoryLayout = false;
     const previous = wordStoryEdit;
     wordStoryEdit = undefined;
     wordBodyRange = undefined;
@@ -8579,15 +9245,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (previous) documentRoot.scrollTo(previous.bodyScroll);
     if (previous?.bodyRange) placeWordRange?.(previous.bodyRange, true);
   }
-  function enterWordPageStory(region: HTMLElement, target: WordPageStory, point?: Pick<MouseEvent, 'clientX' | 'clientY'>): void {
+  function enterWordPageStory(region: HTMLElement, target: WordPageStory, point?: Pick<MouseEvent, 'clientX' | 'clientY'>, revealNumber=false): void {
     if (obj(snapshot.word).trackChanges === true) return;
     const page = Number(region.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage);
     const offset = point && window.document.caretRangeFromPoint(point.clientX, point.clientY);
     const storyParagraphs = [...region.querySelectorAll('p')];
-    const selected = offset && storyParagraphs.find(node => node.contains(offset.startContainer));
+    const number = revealNumber ? region.querySelector<HTMLElement>('[data-word-page-field="PAGE"]') : undefined;
+    const selected = number ? storyParagraphs.find(node=>node.contains(number)) : offset && storyParagraphs.find(node => node.contains(offset.startContainer));
     const index = selected ? storyParagraphs.indexOf(selected) : 0;
     const position = selected && offset ? wordSourceOffset(selected, { node: offset.startContainer, offset: offset.startOffset }) : 0;
-    const field = point && window.document.elementFromPoint(point.clientX,point.clientY)?.closest<HTMLElement>('[data-word-page-field="PAGE"]');
+    const field = number ?? (point && window.document.elementFromPoint(point.clientX,point.clientY)?.closest<HTMLElement>('[data-word-page-field="PAGE"]'));
     const at = field ? [...region.querySelectorAll('[data-word-page-field="PAGE"]')].indexOf(field) : -1;
     wordSearchDialog?.close();
     navOrigin = undefined;
@@ -8642,8 +9309,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const byCharacter = input.type === 'deleteContentBackward' || input.type === 'deleteContentForward';
       const atBoundary = backward ? offset === 0 : offset === value.length;
       if (atBoundary) {
-        const siblings = wordBodySiblings(paragraphId);
-        const neighbor = siblings?.[siblings.findIndex(item => item.id === paragraphId) + (backward ? -1 : 1)];
+        // Text box paragraphs belong to their logical story, including
+        // fragments displayed in linked frames. Never join to the body
+        // paragraph underneath a floating box.
+        const owner = wordTextBoxParagraphs.get(paragraphId);
+        const siblings = owner ? undefined : wordBodySiblings(paragraphId);
+        const step = backward ? -1 : 1;
+        const neighbor = owner
+          ? wordNodes.get(wordBoxParagraphId(owner.drawingId, owner.index + step))
+          : siblings?.[siblings.findIndex(item => item.id === paragraphId) + step];
         if (neighbor?.type !== 'paragraph') return;
         const first = backward ? neighbor : block;
         const last = backward ? block : neighbor;
@@ -8745,9 +9419,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (obj(snapshot.word).trackChanges === true) {
         const runs = list(block.runs);
         const value = text(block.text);
-        commands.push({ kind: 'word.setParagraph', paragraphId: start.paragraphId,
-          runs: replaceRunText(runs, value.slice(0, start.offset) + insert + value.slice(end.offset)) });
+        const updated = value.slice(0, start.offset) + insert + value.slice(end.offset);
+        commands.push({ kind: 'word.setParagraph', paragraphId: start.paragraphId, runs: replaceRunText(runs, updated) });
+        // Markup retains the deleted middle before the insertion. Common
+        // prefix/suffix text stays unmarked, even when selected in the UI.
+        if (wordReview.mode === 'markup' && insert && start.offset < end.offset) {
+          const changed = textReplacement(value, updated);
+          if (changed.start < caret && changed.start < changed.end) {
+            const offset = caret + changed.end - changed.start;
+            after = wordParagraphSelection(start.paragraphId, offset, offset, start.repeatedOnPage);
+          }
+        }
       } else {
+        if (input.type==='insertText' && insert===' ' && !input.composed && !wordTyping && sameOffset &&
+            start.offset>0 && start.offset<=5 && start.offset===text(block.text).length && !block.numberingId &&
+            !inlinePicture && !box && !wordStoryEdit && !wordTarget.table && !block.parentContentControlId &&
+            (!target || target.start.paragraphId===paragraphId && target.end.paragraphId===paragraphId &&
+              target.start.offset===start.offset && target.end.offset===start.offset) &&
+            !obj(obj(obj(snapshot.word).settings).documentProtection).enforcement && isWordTextEditable(list(block.runs))) {
+          const automatic=wordAutomaticList(app,paragraphId,text(block.text));
+          if (automatic && list(obj(snapshot.word).blocks).some(b=>b.id===paragraphId)) {
+            return {command:{kind:'document.batch',commands:[replace(paragraphId,0,start.offset,''),automatic]},
+              after:wordParagraphSelection(paragraphId,0,0)};
+          }
+        }
         // Apply a delimiter-triggered correction and the typed delimiter in one undo step.
         const correction = sameOffset && !box && !inlinePicture && input.type==='insertText'
           && !obj(obj(obj(snapshot.word).settings).documentProtection).enforcement && isWordTextEditable(list(block.runs))
@@ -8761,6 +9456,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
     }
     if (input.type === 'insertParagraph') {
+      if (sameOffset && !start.offset && block.numberingId && !text(block.text) && !inlinePicture
+        && isWordTextEditable(list(block.runs))
+        && obj(snapshot.word).trackChanges!==true && !obj(obj(obj(snapshot.word).settings).documentProtection).enforcement) {
+        const level=Number(block.numberingLevel ?? 0);
+        const instance=list(obj(obj(snapshot.word).numbering).instances).find(item=>item.id===block.numberingId);
+        // An empty nested item moves up by one level. Only the first level exits the list.
+        if (level===0 || list(instance?.levels).some(item=>item.index===level-1)) {
+          return { command:{kind:'word.editList', startParagraphId:paragraphId,
+            ...(level===0 ? {action:'set',listType:'none'} : {action:'level',delta:-1})}, after };
+        }
+      }
       const next = newWordParagraphId();
       commands.push({ kind: 'word.splitAtSelection', paragraphId: start.paragraphId, startOffset: start.offset,
         endOffset: commands.length ? start.offset : end.offset, newParagraphId: next,
@@ -8776,6 +9482,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   // collapsed caret. No timer, no speculative DOM. Seal before the AST edit.
   let waitingKeys: {input:WordPaperInput; tail:Promise<void>; interaction:number; revision:number} | undefined;
   function applyWordPaperInput(input: WordPaperInput): void {
+    // A cell selected from the inner edge has a native insertion anchor for
+    // IME, while the replacement range comes from the logical cell contents.
+    const selectedCell = wordTarget.cellRange;
+    if (selectedCell && selectedCell.startCellId === selectedCell.endCellId
+      && (input.type === 'insertText' || input.type === 'insertReplacementText') && input.text) {
+      const blocks = list(wordTarget.cell?.blocks);
+      const first = blocks[0], last = blocks.at(-1);
+      if (!first || !last || first.id !== input.range.start.paragraphId
+        || blocks.some(block => block.type !== 'paragraph' || block.parentContentControlId || !isWordTextEditable(list(block.runs)))) return;
+      input = { ...input, targetRange: undefined, range: {
+        start: { paragraphId: text(first.id), offset: 0 },
+        end: { paragraphId: text(last.id), offset: text(last.text).length },
+      } };
+      closeWordFormatBar?.();
+    }
     const canType = () => wordEditable() || wordFormsProtected() && wordControlParagraphs.has(input.range.start.paragraphId);
     if (document?.format !== 'docx' || document.mode !== 'edit' || !canType()
       || !input.type.startsWith('delete') && !['insertText', 'insertReplacementText', 'insertLineBreak', 'insertParagraph'].includes(input.type)) return;
@@ -9228,6 +9949,53 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
+  function wordSelectionDialogs(selection: WordQuickSelection) {
+    const word = obj(snapshot.word);
+    if (obj(obj(word.settings).documentProtection).enforcement === true || !selection.plain || !wordEditable()) return [];
+    const {start,end}=selection.range;
+    const paragraph=wordNodes.get(start.paragraphId);
+    if (!paragraph) return [];
+    const {aligned}=wordFormattingTarget(list(word.blocks),paragraph,selection.range,start.offset,end.offset);
+    const formatting=wordRunFormatting(selection.parts);
+    const selectedTools=wordQuickTools(selection);
+    const target={...view,tools:selectedTools};
+    const mac=navigator.platform.startsWith('Mac');
+    const dialogs:MenuAction[]=[];
+    if (formatting.canFormat) dialogs.push({label:local(['字体','Font']),icon:'type',shortcut:mac?'⌘D':'Ctrl+D',
+      run:()=>wordFontSettings(target,formatting,selection.plain,word).launcher.click()});
+    if (aligned.length && aligned.length>=selection.parts.length) dialogs.push({label:local(['段落','Paragraph']),icon:'pilcrow',
+      shortcut:mac?'⌥⌘M':'Ctrl+Alt+M',run:()=>wordParagraphSettings(target,aligned).click()});
+    if (formatting.canFormat && start.paragraphId===end.paragraphId && word.trackChanges!==true)
+      dialogs.push({label:local(['超链接','Hyperlink']),icon:'link',shortcut:mac?'⌘K':'Ctrl+K',run:()=>
+        openWordLink(selectedTools,documentRoot,word,{paragraph,start:start.offset,end:end.offset},holdWordColorTarget(),view.wordLinkLocation?.())});
+    return dialogs;
+  }
+  function selectionPainter(selection: WordQuickSelection,persistent=false) {
+    if (obj(obj(obj(snapshot.word).settings).documentProtection).enforcement === true) return;
+    const part = selection.parts[0];
+    const sample = part?.paragraph && wordFormatSample(part.paragraph,part.start,part.end);
+    if (sample) return () => app.act(async () => {
+      if (persistent && wordFormatBrush?.persistent && !wordFormatBrush.marker) { setWordFormatBrush(); return }
+      if (await prepareWordQuickAction(selection)) setWordFormatBrush({ ...sample, persistent });
+    });
+  }
+
+  function wordQuickFormatToolbar(selected: WordQuickSelection, word: Fields): HTMLElement | undefined {
+    const clipboard = wordClipboardSelection(selected.range);
+    const write = (operation: () => Promise<void>) => app.act(async () => {
+      closeWordFormatBar?.();
+      if (await prepareWordQuickAction(selected)) await operation();
+    });
+    return wordSelectionFormatBar(wordQuickTools(selected, true), selected.parts, word, {
+      ribbon:tools, typography:wordTypography, previewFont:previewWordFont, previewColor:previewWordColor, hold:holdWordColorTarget,
+      copy:() => app.act(() => copyWordText(selected.plain, selected.html, selected.range)),
+      cut:clipboard && (() => write(() => cutWord(clipboard,selected,selected.range))),
+      paste:clipboard && (() => write(() => pasteWord(defaultWordPaste(),undefined,clipboard,selected.range))),
+      options:anchor => app.act(() => wordPasteSpecial(anchor,true,selected)),
+      available:clipboard && wordPasteFormats(!wordLocalPaste(selected.range)).then(value=>value?.any), paint:selectionPainter(selected),
+    });
+  }
+
   function showWordFormatBar(event?: MouseEvent): void {
     closeWordFormatBar?.();
     if (document?.format !== 'docx' || wordTarget.cellRange || pictureCrop || wordFormatBrush) return;
@@ -9237,7 +10005,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const selected = wordQuickSelection(event);
     if (selected && !wordRangeAllowed(word,selected.parts)) return;
     if (!selected?.plain.trim() || !selected.anchor()) return;
-    const toolbar = wordSelectionFormatBar(wordQuickTools(selected, true), selected.parts, word, previewWordColor, holdWordColorTarget);
+    const toolbar = wordQuickFormatToolbar(selected, word);
     if (!toolbar) return;
     const hover = new AbortController();
     let timer = 0;
@@ -9252,6 +10020,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
     if (hover.signal.aborted) return;
     closeWordFormatBar = dismiss;
+    // Release this document's temporary selection toolbar before the document
+    // hint listener handles the first pointer or keyboard entry on the ribbon.
+    ribbon.addEventListener('pointerover', dismiss, { capture: true, signal: hover.signal });
+    ribbon.addEventListener('focusin', dismiss, { capture: true, signal: hover.signal });
     toolbar.addEventListener('pointerenter', hold, { signal: hover.signal });
     documentRoot.addEventListener('scroll', () => {
       if (!selected.anchor()) dismiss();
@@ -9288,10 +10060,42 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       () => { closeWordFormatBar = undefined }, undefined, documentRoot);
   }
 
+  function selectedCellText(table:Fields):string {
+    const chosen=new Set(wordTableCells(documentRoot,text(table.id))
+      .filter(cell=>cell.hasAttribute('data-word-cell-selected')).map(cell=>cell.dataset.wordCell));
+    const contents=(block:Fields):string=>block.type==='table'
+      ? list(block.rows).flatMap(row=>list(row.cells).flatMap(cell=>list(cell.blocks).map(contents))).join('\n')
+      : text(block.text);
+    return list(table.rows).flatMap(row=>list(row.cells).filter(cell=>chosen.has(text(cell.id)))
+      .flatMap(cell=>list(cell.blocks).map(contents))).join('\n');
+  }
   function selectWordCells(cell: HTMLTableCellElement, range: NonNullable<WordSelection['cellRange']>): void {
     documentRoot.focus({ preventScroll: true });
     window.getSelection()?.removeAllRanges();
-    selectWord(wordCellParagraph(cell) ?? cell, undefined, { start: 0, end: 0 }, range);
+    const paragraph = wordCellParagraph(cell);
+    if (range.startCellId === range.endCellId && paragraph?.hasAttribute('data-word-paper-text')
+      && !cell.closest('[data-word-repeated-header]')) window.getSelection()?.collapse(paragraph, 0);
+    selectWord(paragraph ?? cell, undefined, { start: 0, end: 0 }, range);
+  }
+
+  function selectWordTablePart(scope: 'cell' | 'row' | 'column' | 'table'): void {
+    if (!wordEditable() || !wordTarget.table || !wordTarget.cell) return;
+    const cells = wordTableCells(documentRoot, text(wordTarget.table.id));
+    const cell = cells.find(node => node.dataset.wordCell === wordTarget.cell?.id);
+    if (!cell) return;
+    const column = Number(cell.dataset.wordColumn);
+    const row = cell.closest('[data-word-row]')?.getAttribute('data-word-row');
+    const selected = cells.filter(node => {
+      if (scope === 'cell') return node === cell;
+      if (scope === 'row') return node.closest('[data-word-row]')?.getAttribute('data-word-row') === row;
+      const left = Number(node.dataset.wordColumn);
+      return scope === 'table' || left <= column && column < left + node.colSpan;
+    });
+    const range = wordCellRange(selected[0], selected.at(-1), true);
+    if (range) {
+      selectWordCells(cell, scope === 'column' ? { ...range, gridColumn: column } : range);
+      showWordTableSelectionTools();
+    }
   }
 
   function enterWordTableCell(cell: HTMLTableCellElement): void {
@@ -9302,6 +10106,47 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
     target.focus({ preventScroll: true });
     target.scrollIntoView({ block: 'nearest' });
+  }
+
+  function clearWordCells(): void {
+    const range = wordTarget.cellRange;
+    const tableId = text(wordTarget.table?.id);
+    if (!range || !tableId || !wordEditable()) return;
+    const word = obj(snapshot.word);
+    if (word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true) {
+      app.alert(local(['修订或保护已开启，无法清空所选单元格。', 'Tracking or protection prevents clearing the selected cells.']));
+      return;
+    }
+    const selected = wordTableCells(documentRoot, tableId).filter(cell => cell.hasAttribute('data-word-cell-selected'));
+    const ids = new Set(selected.map(cell => cell.dataset.wordCell!));
+    if (!ids.has(range.startCellId) || !ids.has(range.endCellId)) return;
+    // Use the selection only to identify cells. Validate all AST paragraphs
+    // before sending a single undoable edit, including any nested tables.
+    const ranges: Fields[] = [];
+    function collect(blocks: Fields[]): boolean {
+      for (const block of blocks) {
+        if (block.type === 'table') {
+          for (const row of list(block.rows)) for (const cell of list(row.cells)) {
+            if (!collect(list(cell.blocks))) return false;
+          }
+          continue;
+        }
+        if (block.type !== 'paragraph' || !block.id || block.parentContentControlId || list(block.reviewMarkers).length) return false;
+        const value = text(block.text);
+        if (!value) continue;
+        if (!isWordTextEditable(list(block.runs))) return false;
+        ranges.push({ paragraphId: text(block.id), startOffset: 0, endOffset: value.length, expected: value });
+      }
+      return true;
+    }
+    for (const id of ids) {
+      const cell = wordNodes.get(id);
+      if (!cell || !collect(list(cell.blocks))) {
+        app.alert(local(['所选单元格包含不可编辑的内容，未清除任何文字。', 'The selection contains non-editable content. No text was cleared.']));
+        return;
+      }
+    }
+    if (ranges.length) command({ command: { kind: 'word.replaceFoundRanges', replacement: '', ranges, keepEmptyFormat: true } });
   }
 
   function wordTableSelectionKey(event: KeyboardEvent): boolean {
@@ -9320,19 +10165,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return true;
     }
     if (key === 'Delete' || key === 'Backspace') {
-      if (event.repeat) return true;
-      const word = obj(snapshot.word);
-      if (word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true) {
-        app.act(() => { throw new Error(local(['当前文档不允许清空所选单元格', 'The document does not allow clearing selected cells'])) });
-        return true;
-      }
-      const ranges = cells.filter(cell => cell.hasAttribute('data-word-cell-selected')).flatMap(cell =>
-        list(wordNodes.get(cell.dataset.wordCell!)?.blocks).flatMap(block => {
-          const value = text(block.text);
-          return block.type === 'paragraph' && value && isWordTextEditable(list(block.runs)) && !list(block.reviewMarkers).length
-            ? [{ paragraphId: text(block.id), startOffset: 0, endOffset: value.length, expected: value }] : [];
-        }));
-      if (ranges.length) command({ command: { kind: 'word.replaceFoundRanges', replacement: '', ranges } });
+      if (!event.repeat) clearWordCells();
       return true;
     }
     if (key === 'Enter' || key === 'Escape') {
@@ -9435,7 +10268,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordColorPreview: Highlight | undefined;
   let restoreWordFontHover: (() => void) | undefined;
   let wordColorTarget: { selection: WordHistorySelection; dom?: Range; original?: StaticRange; revision: number } | undefined;
-  function holdWordColorTarget(): (() => void) | undefined {
+  function holdWordColorTarget() {
     const selection = currentWordRange();
     const revision = document?.revision;
     if (!selection || revision === undefined) return;
@@ -9444,16 +10277,32 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const original = dom && new StaticRange({ startContainer: dom.startContainer, startOffset: dom.startOffset,
       endContainer: dom.endContainer, endOffset: dom.endOffset });
     const target = wordColorTarget = { selection, dom, original, revision };
-    return () => {
+    const owner = document?.id;
+    const interaction = paperInteraction;
+    const isCurrent = () => !disposed && wordColorTarget === target && document?.id === owner
+      && document?.revision === revision && wordEditable() && paperInteraction === interaction
+      && documentRoot.isConnected && !!documentRoot.getClientRects().length;
+    const release = () => {
       if (wordColorTarget !== target) return;
       // Commit callbacks run through app.act in a microtask. Keep the captured direction until
       // the command has read its undo selection, including when focus was in a color input.
       queueMicrotask(() => {
         if (wordColorTarget !== target) return;
-        if (!disposed && wordEditable() && document?.revision === target.revision) placeWordRange?.(target.selection, true);
+        if (isCurrent()) placeWordRange?.(target.selection, true);
         queueMicrotask(() => { if (wordColorTarget === target) wordColorTarget = undefined });
       });
     };
+    const cursor=document?.cursor;
+    const selectLink=(id:string,start:number,end:number)=>{
+      if(disposed || !wordEditable() || !document || document.id!==owner || cursor===undefined
+        || document.cursor!==cursor+1 || document.revision===revision || !wordNodes.has(id)
+        || !documentRoot.getClientRects().length || wordColorTarget!==target)return;
+      const range=wordParagraphSelection(id,start,end);
+      const change=wordSelectionHistory.get(document.cursor);
+      if(change)wordSelectionHistory.set(document.cursor,{before:change.before,after:range});
+      placeWordRange?.(range,true);
+    };
+    return Object.assign(release, { isCurrent,selectLink });
   }
   function previewWordFont(format?: Fields, paragraph = false): void {
     restoreWordFontHover?.();
@@ -9494,6 +10343,27 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   viewEvents.signal.addEventListener('abort', () => previewWordColor(), { once: true });
   viewEvents.signal.addEventListener('abort', () => previewWordFont(), { once: true });
+
+  function wordTableMenuToolbar(target: Element): HTMLElement | undefined {
+    if (!wordEditable() || !wordTarget.table || !wordTarget.cell) return;
+    const word=obj(snapshot.word);
+    if (word.trackChanges===true || obj(obj(word.settings).documentProtection).enforcement===true) return;
+    const cell=wordCell(target);
+    if (!cell || cell.closest<HTMLElement>('[data-word-table]')?.dataset.wordTable!==wordTarget.table.id) return;
+    const selection = !wordTarget.cellRange && wordQuickSelection();
+    if (selection && selection.plain.trim() && selection.parts.length === 1
+      && selection.parts[0]?.paragraph?.id === wordTarget.paragraph?.id && wordRangeAllowed(word, selection.parts)) {
+      const textBar = wordQuickFormatToolbar(selection, word);
+      if (textBar) {
+        textBar.style.position = 'static';
+        return textBar;
+      }
+    }
+    const cellRange=wordTarget.cellRange ?? wordCellRange(cell,cell,true);
+    const toolbar=wordTableSelectionToolbar(tools,{...wordTarget,cellRange},word,previewTableBorder,wordTablePen);
+    if (toolbar) toolbar.style.position='static';
+    return toolbar;
+  }
 
   function wordContextActions(event: MouseEvent, target: Element): MenuAction[] {
     if (!wordEditable()) return [];
@@ -9551,7 +10421,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (link) {
       const at = cursor(event);
       const modifier = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl';
-      actions.push({ label: local(['打开链接', 'Open link']), icon: 'external-link', shortcut: modifier + '+' + local(['单击', 'Click']),
+      if (link.hasAttribute('href')) actions.push({ label: local(['打开链接', 'Open link']), icon: 'external-link', shortcut: modifier + '+' + local(['单击', 'Click']),
         run: () => followWordLink(link) });
       const owner = wordBodyParagraph(link);
       const paragraphId = owner?.dataset.paragraph;
@@ -9575,13 +10445,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const shortcut = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl+';
     const clipboardRestriction = canChange ? local(['请选择同一正文或单元格中的连续可编辑文字', 'Select contiguous editable text in one story or cell'])
       : local(['文档保护限制此操作', 'Document protection restricts this command']);
-    if (utterance) actions.push({label:local(['停止朗读','Stop reading']),run:stopReading});
-    if (selection?.plain && window.speechSynthesis) actions.push({
-      label:local(['朗读所选文字','Read selection aloud']),run:()=>readSelectedWord(selection.plain)});
-    if (selection?.plain) actions.push({ label: local(['剪切', 'Cut']), icon: 'scissors', shortcut: shortcut + 'X',
-      disabled: !clipboard, disabledReason: clipboardRestriction,
-      run: () => app.act(async () => { if (clipboard && await prepareWordQuickAction(selection)) await cutWord(clipboard, selection, range) }) },
-      { label: app.tr('copy'), icon: 'copy', shortcut: shortcut + 'C',
+    const quickClipboard = (kind:string) => {
+      const marker=element('span');
+      marker.hidden=true;
+      if (selection?.plain && clipboard && !target.closest('[data-word-cell]')) {
+        marker.dataset.wordQuickClipboard=kind;
+        queueMicrotask(()=>{
+          const entry=marker.closest('button');
+          if (entry && !entry.title) entry.title=entry.getAttribute('aria-label') ?? '';
+        });
+      }
+      return marker;
+    };
+    if (selection?.plain) actions.push({ label: app.tr('copy'), icon: 'copy', shortcut: shortcut + 'C',sample:()=>quickClipboard('copy'),
         run: () => app.act(() => {
           // The menu button has been removed. Restore the original editing surface
           // before the clipboard write so a later focus change is never overwritten.
@@ -9592,12 +10468,75 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             placeWordRange?.(range, false);
           }
           return copyWordText(selection.plain, selection.html,selection.range);
-        }) });
+        }) },
+      { label: local(['剪切', 'Cut']), icon: 'scissors', shortcut: shortcut + 'X',sample:()=>quickClipboard('cut'),
+      disabled: !clipboard, disabledReason: clipboardRestriction,
+      run: () => app.act(async () => { if (clipboard && await prepareWordQuickAction(selection)) await cutWord(clipboard, selection, range) }) });
+    const formats = clipboard && range && wordPasteFormats(!wordLocalPaste(range));
+    const pasteState = (kind:'plain'|'rich'|'any',compact=false) => () => {
+      const marker=compact?quickClipboard(kind):element('span');
+      marker.hidden=true;
+      void formats?.then(types=>{
+        const item=marker.closest('button');
+        if (!item?.isConnected || !types) return;
+        item.disabled=!types[kind];
+        if (kind==='rich') {
+          item.title=local(types.rich?['保留源格式粘贴','Keep source formatting']:['带格式粘贴','Paste formatted text']);
+          item.setAttribute('aria-label',item.title);
+          const caption=[...item.childNodes].find(node=>node.nodeType===Node.TEXT_NODE);
+          if (caption) caption.textContent=item.title;
+        } else if (item.disabled) {
+          item.title=local(['剪贴板中没有此处可用的内容。','No compatible clipboard data is available.']);
+          item.setAttribute('aria-description',item.title);
+        }
+      });
+      return marker;
+    };
     if (selection) actions.push({ label: local(['粘贴', 'Paste']), icon: 'clipboard-paste', shortcut: shortcut + 'V',
       disabled: !clipboard, disabledReason: clipboardRestriction,
-      run: () => app.act(async () => { if (clipboard && await prepareWordQuickAction(selection)) await pasteWord('source', undefined, clipboard, range) }) });
+      sample:pasteState('any',true),
+      run: () => app.act(async () => { if (clipboard && await prepareWordQuickAction(selection)) await pasteWord(defaultWordPaste(), undefined, clipboard, range) }) });
+    if (selection && range && clipboard) {
+      const point = new DOMRect(event.clientX,event.clientY,0,0);
+      const mac = navigator.platform.startsWith('Mac');
+      if (!wordControlParagraphs.has(clipboard.paragraphId) || wordControlParagraphs.get(clipboard.paragraphId)?.type==='rich-text') actions.push({
+        label:local(['保留源格式粘贴','Keep source formatting']),icon:'clipboard-pen',sample:pasteState('rich',true),
+        run:()=>app.act(async()=>{
+          if (!await prepareWordQuickAction(selection)) return;
+          const revision=document?.revision;
+          const data=await readWordClipboard('source');
+          if (revision===document?.revision && data.html && wordEditable())
+            await pasteWord('source',{plain:data.plain,html:data.html},clipboard,range);
+        })});
+      actions.push({label:local(['只粘贴文本','Paste text only']), icon:'type', shortcut:mac?'⌥⇧⌘V':'Ctrl+Shift+V',sample:pasteState('plain'),
+        run:()=>app.act(async()=>{ if (await prepareWordQuickAction(selection)) await pasteWord('plain',undefined,clipboard,range) })},
+        {label:local(['选择性粘贴','Paste special']),icon:'clipboard-list',shortcut:mac?'⌃⌘V':'Ctrl+Alt+V',sample:pasteState('any'),
+          run:()=>app.act(()=>wordPasteSpecial(documentRoot,false,selection,point))});
+    }
+    if (utterance) actions.push({label:local(['停止朗读','Stop reading']),run:stopReading});
+    if (selection?.plain && window.speechSynthesis) actions.push({
+      label:local(['朗读所选文字','Read selection aloud']),run:()=>readSelectedWord(selection.plain)});
     if (selection && range) {
       const selectedTools = wordQuickTools(selection);
+      actions.push(...wordSelectionDialogs(selection));
+      const paint = selection.plain && selectionPainter(selection);
+      const persistent = selection.plain && selectionPainter(selection,true);
+      if (paint && persistent) {
+        const label=local(['持续格式刷','Persistent format painter']);
+        actions.push({label:local(['格式刷','Format painter']),icon:'paintbrush',run:paint,
+          sample:()=>element('span','word-context-brush')},
+          {label,icon:'paintbrush',run:persistent,sample:()=>{
+            const badge=element('span','word-context-persistent');
+            badge.append(icon('clock'));
+            queueMicrotask(()=>{
+              const entry=badge.closest('button');
+              if (!entry) return;
+              entry.title=label;
+              entry.setAttribute('aria-pressed',String(!!wordFormatBrush?.persistent&&!wordFormatBrush.marker));
+            });
+            return badge;
+          }});
+      }
       const formats = canEditText ? wordTextFormatMenu(selectedTools, activeParts) : [];
       if (formats.length) actions.push({ label: local(['文字格式', 'Text formatting']), icon: 'type', separated: actions.length > 0,
         children: formats, run: () => {} });
@@ -9609,6 +10548,55 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (canChange && picture?.dataset.wordPicture && word.trackChanges !== true) {
       const drawingId = picture.dataset.wordPicture;
       actions.push({ label: local(['裁剪图片', 'Crop picture']), icon: 'crop', run: () => startWordPictureCrop(drawingId) });
+      const current=wordPictures.get(drawingId);
+      const frame=picture;
+      if(current && current.inParagraph===true){
+        const source=text(current.fallbackResourceId)||text(current.resourceId);
+        const revision=document?.revision;
+        const valid=()=>frame.isConnected && document?.revision===revision && wordTarget.picture?.drawingId===drawingId && wordEditable();
+        const copy=(cut:boolean)=>app.act(async()=>{
+          const data=await app.api<{mime:string;base64:string}>('document.resource',{...scope,resource:source},request?.signal);
+          if(!valid())return;
+          await copyWordPicture(current,data);
+          if(cut && valid())await applyCommand({command:{kind:'word.deleteDrawing',drawingId}});
+        });
+        const formats=wordPasteFormats(true);
+        actions.push(
+          {label:app.tr('copy'),icon:'copy',disabled:!source,run:()=>copy(false)},
+          {label:local(['剪切','Cut']),icon:'scissors',disabled:!source||!!current.vectorResourceId,run:()=>copy(true)},
+          {label:local(['粘贴','Paste']),icon:'clipboard-paste',sample:()=>{
+            const marker=element('span');
+            marker.hidden=true;
+            void formats.then(types=>{
+              const item=marker.closest('button');
+              if(item?.isConnected&&types)item.disabled=!types.image;
+            });
+            return marker;
+          },run:()=>app.act(async()=>{
+            const image=(await readWordClipboard('source')).images?.[0];
+            if(!image){app.alert(local(['剪贴板中没有可用图片。','No picture on the clipboard.']));return}
+            const data=await clipboardPictureData(image);
+            const suffix=image.type==='image/jpeg'?'jpg':image.type.slice(6);
+            if(valid())await applyCommand({command:{kind:'word.replaceImage',drawingId,...data,fileName:'Clipboard.'+suffix}});
+          })},
+        );
+        actions.push(
+          {label:local(['预览','Preview']),icon:'eye',run:()=>frame.querySelector<HTMLButtonElement>('[data-word-image-preview]')?.click()},
+          {label:local(['旋转','Rotate']),icon:'rotate-cw',children:wordPictureTurns(view,current),run:()=>{}},
+          {...tools.item(['删除','Delete'],{kind:'word.deleteDrawing',drawingId},'trash-2'),separated:true},
+          {label:local(['更改图片','Change picture']),icon:'image-up',run:()=>{},children:[{
+            label:local(['本地图片','Local picture']),icon:'image',run:()=>replaceWordPicture(view,frame,drawingId),
+          }]},
+          {label:local(['文字环绕','Wrap text']),icon:'text-wrap',children:wordPictureWrapActions(view,current,true),run:()=>{}},
+          {label:local(['设置对象格式…','Format object…']),icon:'settings',run:()=>{
+            if (!frame.isConnected || wordTarget.picture?.drawingId!==drawingId) return;
+            if (wordComments.open) wordComments.toggle();
+            wordObjectInspector=false;
+            if(!show('properties'))toggle('properties');
+            else {renderInspector();syncRibbon()}
+          }},
+        );
+      }
     }
     const path = target.closest<HTMLElement>('[data-word-path-editable]');
     if (canChange && path && word.trackChanges !== true) {
@@ -9622,9 +10610,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (nextDrawing) actions.push({ label: local(['选择下一个重叠对象', 'Select next overlapping object']), icon: 'layers',
       run: () => selectWordFloatingObject(nextDrawing) });
     if (canChange && wordTarget.table && target.closest('[data-word-cell]')) {
-      const tableActions = wordTableContextActions(tools, wordTarget);
+      const tableActions: MenuAction[] = wordTableContextActions(tools, wordTarget);
+      if (wordTarget.cell && wordTarget.row) {
+        const select = (scope: 'cell' | 'row' | 'column' | 'table', caption: [string, string]) =>
+          ({label:local(caption),run:()=>selectWordTablePart(scope)});
+        tableActions.push({ label:local(['选择','Select']), icon:'mouse-pointer-2', separated: true,
+          children:[select('cell',['单元格','Cell']),select('row',['行','Row']),
+            select('column',['列','Column']),select('table',['表格','Table'])], run:()=>{} });
+      }
+      actions.push(...wordTableContextMenu(tools,{...wordTarget},target.closest<HTMLElement>('[data-word-cell]')!,word.trackChanges===true));
+      actions.push({label:local(['全选表格','Select table']),icon:'table-2',separated:true,
+        run:()=>selectWordTablePart('table')});
       if (wordTarget.cell && wordTarget.row) {
         const tableTarget = {...wordTarget};
+        actions.push({label:local(['边框和底纹…','Borders and shading…']),icon:'square',disabled:word.trackChanges===true,
+          run:()=>openWordCellBorders(tools,tableTarget,documentRoot,tableTarget.cellRange?undefined:holdWordColorTarget())});
         actions.push({label:local(['表格属性','Table properties']),icon:'table-properties',disabled:!canChange || word.trackChanges===true,
           run:()=>tableProperties(tools,tableTarget,documentRoot,tableTarget.cellRange ? undefined : holdWordColorTarget())});
       }
@@ -9640,6 +10640,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return object && documentRoot.contains(object) ? [object] : [];
     });
     return [...new Set(matched)];
+  }
+  function focusMissingReference(field:HTMLElement):void {
+    if (!field.isConnected) return;
+    documentRoot.focus({preventScroll:true});
+    const range=new Range();
+    range.selectNodeContents(field);
+    const selection=window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    selectWord(field,selection);
   }
   function followWordLink(link: HTMLAnchorElement): void {
     const bookmark = link.dataset.wordBookmarkRef;
@@ -9770,15 +10780,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const field = wordEditable() && obj(snapshot.word).trackChanges !== true && fieldId
       ? list(obj(snapshot.word).fields).find(item => item.id === fieldId) : undefined;
     const choices = list(obj(field?.interactive).options);
+    const names = new Map<string,number>();
+    for (const item of choices) names.set(text(item.name), (names.get(text(item.name)) ?? 0) + 1);
     if (!actions.length && !reference && !choices.length) return;
     event.preventDefault();
     app.popups.menu(cursor(event), [
       ...actions,
       ...(reference ? [{ label: app.tr('addToConversation'), icon: 'link', separated: actions.length > 0,
         run: () => app.act(() => addDocumentReference(reference)) }] : []),
-      ...choices.map(choice => ({ label: text(choice.name),
+      ...choices.map(choice => ({ label: names.get(text(choice.name)) === 1 ? text(choice.name)
+        : text(choice.name) + ' · ' + (text(choice.category) || text(choice.id)),
         run: () => app.act(() => tools.dispatch({ kind: 'word.selectAutoTextFieldEntry', fieldId, entryId: choice.id })), })),
-    ]);
+    ], { word: document.format === 'docx', toolbar: document.format === 'docx' ? wordTableMenuToolbar(event.target) : undefined });
   });
   let lastPaperClick: { id: number; x: number; y: number } | undefined;
   documentRoot.addEventListener('pointerdown', event => {
@@ -9804,6 +10817,33 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       : undefined;
     wordPointerCell = shiftAnchor || target;
   });
+  // Keep the browser's character anchor intact while the drag can return to
+  // its source cell. Only the rectangular preview is visible across cells.
+  let wordDragEnd: HTMLTableCellElement | undefined;
+  const clearTablePreview = () => {
+    if (!wordDragEnd) return;
+    wordDragEnd = undefined;
+    documentRoot.removeAttribute('data-word-cell-drag');
+    paintWordCellRange(documentRoot, wordTarget.cellRange);
+  };
+  documentRoot.addEventListener('pointermove', event => {
+    if (!wordPointerCell || !wordEditable() || !(event.buttons & 1) || !(event.target instanceof Element)) return;
+    const next = wordCell(event.target);
+    const range = wordCellRange(wordPointerCell, next);
+    if (!range || !next) { clearTablePreview(); return }
+    if (next === wordDragEnd) return;
+    wordDragEnd = next;
+    documentRoot.setAttribute('data-word-cell-drag','');
+    paintWordCellRange(documentRoot,range);
+  });
+  const cancelTablePreview = () => { clearTablePreview(); wordPointerCell = undefined };
+  window.addEventListener('pointerup', event => {
+    if (!(event.target instanceof Node) || !documentRoot.contains(event.target)) cancelTablePreview();
+    else clearTablePreview();
+  }, { capture:true,signal:viewEvents.signal });
+  window.addEventListener('pointercancel', cancelTablePreview, { signal:viewEvents.signal });
+  window.addEventListener('blur', cancelTablePreview, { signal:viewEvents.signal });
+
   documentRoot.addEventListener('pointerup', event => {
     if (event.button !== 0 && document?.format === 'docx') return;
     const start = lastPaperClick;
@@ -9874,6 +10914,27 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         return;
       }
       const caret = paperBlank && wordBodyParagraph(selection?.focusNode ?? null);
+      // A text box needs its own tab stop for selecting and moving the object.
+      // Once the user places a text range inside it, focus the editing host
+      // before the first IME input and keep both endpoints in their original order.
+      const active = window.document.activeElement;
+      const textTarget = event.target.closest<HTMLElement>('[data-word-paper-text]');
+      if (!cells && !paperInput.composing && documentRoot.hasAttribute('data-word-paper-editor') &&
+        active && active !== documentRoot && documentRoot.contains(active) && textTarget && active.contains(textTarget) &&
+        selection?.anchorNode && selection.focusNode && textTarget.contains(selection.focusNode) && wordPaperSelection(documentRoot)) {
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+        documentRoot.focus({ preventScroll:true });
+        selection.setBaseAndExtent(anchorNode,anchorOffset,focusNode,focusOffset);
+      }
+      if (cells && event.button === 0) {
+        const last = wordCell(event.target);
+        if (last) {
+          selectWordCells(last, cells);
+          flushWordRibbon();
+          showWordTableSelectionTools();
+          return;
+        }
+      }
       selectWord(caret || event.target, selection, undefined, cells);
       flushWordRibbon();
       if (wordFormatBrush && paragraph && wordEditable()) {
@@ -9901,7 +10962,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const equation = event.target.closest<HTMLElement>('[data-word-equation-ordinal]');
         if (simpleClick && equation && !event.target.closest('input')) {
           window.getSelection()?.removeAllRanges();
-          equation.focus({ preventScroll: true });
+          // A click inside a term addresses that term. Focusing the frame
+          // here instead loses it before the symbol gallery can read it.
+          const term = event.target.closest<MathMLElement>('[data-word-math-slot][tabindex]');
+          (term ?? equation).focus({ preventScroll: true });
         }
         syncRibbon();
         officeRibbon.activate('equation');
@@ -9929,12 +10993,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if ((['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)
         || (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') && event.target instanceof Element) {
       if (paperInput.composing || event.isComposing) return;
+      if (wordTarget.cellRange && (event.shiftKey && event.key.startsWith('Arrow') || event.key.toLowerCase()==='a')) return;
       const selection = window.getSelection();
       selectWord(event.target === documentRoot ? wordBodyParagraph(selection?.focusNode ?? null) : event.target, selection);
       if (event.shiftKey || (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') showWordFormatBar();
       else closeWordFormatBar?.();
     }
   });
+  // On mouseup inside a backward multi-paragraph selection Chromium may still
+  // report the old range. Reconcile the collapse once the native caret settles.
+  window.document.addEventListener('selectionchange', () => {
+    const prior = wordTarget.revisionRange;
+    if (!prior || prior.start.paragraphId === prior.end.paragraphId || wordTarget.cellRange ||
+        !wordEditable() || paperInput.composing || wordStoryEdit) return;
+    const active = window.document.activeElement;
+    if (active !== documentRoot && !(active instanceof HTMLElement && active.isContentEditable && documentRoot.contains(active))) return;
+    const selection = window.getSelection();
+    if (!selection?.isCollapsed || !selection.rangeCount) return;
+    const owner = wordBodyParagraph(selection.focusNode);
+    if (owner && documentRoot.contains(owner)) selectWord(owner, selection);
+  }, { signal: viewEvents.signal });
   function clearWordInactiveSelection(): void {
     if (wordInactiveHighlight && CSS.highlights?.get('word-paper-inactive') === wordInactiveHighlight) {
       CSS.highlights.delete('word-paper-inactive');
@@ -9953,6 +11031,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }, { signal: viewEvents.signal });
   documentRoot.addEventListener('focusin', clearWordInactiveSelection, { signal: viewEvents.signal });
   let wordFocusBeforeTool: { range: WordHistorySelection; revision: number } | undefined;
+  documentRoot.addEventListener('keydown', event => {
+    if (document?.format !== 'docx' || event.key !== 'F7' || event.defaultPrevented || event.isComposing
+      || paperInput.composing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || !(event.target instanceof HTMLElement) || event.target.closest('input,textarea,select,dialog')) return;
+    event.preventDefault();
+    if (!event.repeat) scanWordSpelling(ribbon);
+  }, { signal: viewEvents.signal });
   host.addEventListener('keydown', event => {
     if (document?.format !== 'docx' || event.key !== 'F6' || event.isComposing || paperInput.composing
       || event.altKey || event.ctrlKey || event.metaKey || !(event.target instanceof HTMLElement)
@@ -10085,12 +11170,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   documentRoot.addEventListener('keydown', event => {
     if (document?.format === 'docx' && (event.isComposing || paperInput.composing || event.keyCode === 229)) return;
+    if (event.target===documentRoot && wordEditable() && !wordStoryEdit && !event.defaultPrevented
+        && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase()==='a') {
+      event.preventDefault();
+      event.stopPropagation();
+      selectWordScope('all');
+      return;
+    }
     // Crop owns Enter before the ordinary picture-selection handler can consume it.
     if (pictureCrop && (event.key === 'Escape' || event.key === 'Enter')
       && (event.target === documentRoot || event.target instanceof Node && pictureCrop.frame.contains(event.target))) {
       event.preventDefault();
       event.stopPropagation();
       if (event.key === 'Escape' && pictureCrop.editor.cancelDrag()) return;
+      if (event.key === 'Escape' && pictureCrop.editor.ratio) { closeWordPictureCrop(); return }
       applyWordPictureCrop();
       return;
     }
@@ -10126,8 +11219,78 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         return;
       }
     }
-    if (document?.format === 'docx' && wordEditable() && (navigator.platform.startsWith('Mac') ? event.metaKey : event.ctrlKey)
-      && !event.altKey && !event.shiftKey && ['b', 'i', 'u'].includes(event.key.toLowerCase())
+    if (document?.format === 'docx' && wordEditable() && !event.defaultPrevented && !object
+      && (navigator.platform.startsWith('Mac') ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+      && !event.altKey && !event.shiftKey && ['1','5','2'].includes(event.key) && event.target===documentRoot) {
+      const selected=wordQuickSelection(undefined,false,true);
+      if (!selected) return;
+      const {start,end}=selected.range;
+      const word=obj(snapshot.word), first=wordNodes.get(start.paragraphId);
+      const {aligned,paragraphCommand}=wordFormattingTarget(list(word.blocks),first,selected.range,start.offset,end.offset);
+      if (!aligned.length || start.paragraphId!==end.paragraphId && aligned.length<selected.parts.length
+        || !wordRangeAllowed(word,selected.parts)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const update=paragraphCommand({lineRule:'auto',lineSpacing:event.key==='5'?1.5:Number(event.key)});
+      if (!event.repeat && update) app.act(()=>tools.dispatch(update));
+      return;
+    }
+    if (document?.format==='docx' && event.target===documentRoot && wordEditable() && !object && !event.defaultPrevented) {
+      const mac=navigator.platform.startsWith('Mac');
+      const primary=mac ? event.metaKey : event.ctrlKey;
+      const key=event.code || 'Key'+event.key.toUpperCase();
+      if(primary && !(mac?event.ctrlKey:event.metaKey) && !event.shiftKey && key==='KeyP' && !event.isComposing && !paperInput.composing) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) app.act(()=>printWordDocument(undefined,event.altKey?'preview':'print'));
+        return;
+      }
+      if(primary && !(mac?event.ctrlKey:event.metaKey) && !event.shiftKey && !event.altKey && event.key==='Enter' && !event.isComposing) {
+        const selected=wordQuickSelection(undefined,false,true);
+        const word=obj(snapshot.word),start=selected?.range.start,end=selected?.range.end;
+        if(selected && start && end && start.paragraphId===end.paragraphId && start.offset===end.offset
+          && !word.trackChanges && !obj(obj(word.settings).documentProtection).enforcement && wordRangeAllowed(word,selected.parts)
+          && list(word.blocks).some(p=>p.type==='paragraph'&&p.id===start.paragraphId&&!p.parentContentControlId)){
+          event.preventDefault();
+          event.stopPropagation();
+          if(!event.repeat)app.act(()=>tools.dispatch({kind:'word.insertHardBreak',breakType:'page',
+            paragraphId:start.paragraphId,offset:start.offset}));
+          return;
+        }
+      }
+      const special=primary && !event.shiftKey && key==='KeyV' && (mac ? event.ctrlKey && !event.altKey : event.altKey && !event.metaKey);
+      const plain=primary && event.shiftKey && key==='KeyV' && (mac ? event.altKey && !event.ctrlKey : !event.altKey && !event.metaKey);
+      if (plain || special) {
+        const selected=wordQuickSelection(undefined,false,true);
+        const at=selected && wordClipboardSelection(selected.range);
+        if (selected && at) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.repeat) return;
+          const anchor=selected.anchor();
+          closeWordFormatBar?.();
+          if (special) app.act(()=>wordPasteSpecial(documentRoot,false,selected,anchor));
+          else app.act(async()=>{if(await prepareWordQuickAction(selected))await pasteWord('plain',undefined,at,selected.range)});
+          return;
+        }
+      }
+      if (primary && !(mac?event.ctrlKey:event.metaKey) && !event.shiftKey &&
+          (event.altKey ? key==='KeyM' : key==='KeyD'||key==='KeyK')) {
+        const selected=wordQuickSelection();
+        const dialog=selected && wordSelectionDialogs(selected).find(item=>item.shortcut?.endsWith(key.slice(-1)));
+        if (dialog) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.repeat) { closeWordFormatBar?.(); dialog.run?.() }
+          return;
+        }
+      }
+    }
+    const strikeKey=event.shiftKey && event.key.toLowerCase()==='x';
+    const scriptKey=event.code==='Equal'||event.key==='='||event.shiftKey && event.key==='+';
+    if (document?.format === 'docx' && wordEditable() && !object && !event.defaultPrevented && !event.isComposing && !paperInput.composing
+      && (navigator.platform.startsWith('Mac') ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
+      && !event.altKey && (strikeKey || scriptKey || !event.shiftKey && ['b', 'i', 'u'].includes(event.key.toLowerCase()))
       && event.target === documentRoot) {
       const selected = wordQuickSelection(undefined, false, true);
       if (!selected) return;
@@ -10135,10 +11298,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         && selected.range.start.offset === selected.range.end.offset;
       const formatting = wordRunFormatting(selected.parts, collapsed ? wordTyping?.format ?? {} : undefined, wordRangeAllowed(obj(snapshot.word),selected.parts));
       const key = event.key.toLowerCase();
-      const changes = key === 'u' ? formatting.toggleUnderline()
-        : formatting.toggle(key === 'b' ? 'bold' : 'italic');
       event.preventDefault();
       event.stopPropagation();
+      if (event.repeat || !formatting.canFormat) return;
+      const position=event.shiftKey?'superscript':'subscript';
+      if (scriptKey) lastWordFormat(tools).script=position;
+      const changes = strikeKey ? formatting.patch({strike:!formatting.formats.every(r=>r.strike || r.doubleStrike), doubleStrike:false})
+        : scriptKey ? formatting.patch({verticalAlign:formatting.uniform('verticalAlign') && formatting.format.verticalAlign===position?'baseline':position})
+        : key === 'u' ? formatting.toggleUnderline() : formatting.toggle(key === 'b' ? 'bold' : 'italic');
       if (changes) app.act(() => tools.dispatch(changes));
       return;
     }
@@ -10240,10 +11407,31 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         return;
       }
     }
+    // Locating a hit moves focus out of the modeless Find window and back
+    // to the page. Escape still dismisses Find before exiting the story.
+    if (wordSearchDialog?.open && event.key === 'Escape' && !event.isComposing && !paperInput.composing
+      && !event.defaultPrevented && (event.target === documentRoot ||
+        event.target instanceof HTMLElement && !!event.target.closest('[data-paragraph]'))) {
+      event.preventDefault();
+      event.stopPropagation();
+      wordSearchDialog.close();
+      return;
+    }
     if (event.target === documentRoot && event.key === 'Escape') {
+      if (wordEditable() && !event.defaultPrevented && !wordStoryEdit && !wordTarget.cellRange
+          && !wordFormatBrush && !wordTableBorderMode && !wordBoxTool && !pictureCrop && !grouping.boxActive()) {
+        const range=wordPaperSelection(documentRoot);
+        if (range && (range.start.paragraphId!==range.end.paragraphId || range.start.offset!==range.end.offset)) {
+          event.preventDefault();
+          closeWordFormatBar?.();
+          wordCopySelection.clear();
+          const focus=range.backward?range.start:range.end;
+          placeWordRange?.({start:focus,end:focus},true);
+          return;
+        }
+      }
       if (wordStoryEdit) {
         event.preventDefault();
-        if (wordSearchDialog?.open) { wordSearchDialog.close(); return }
         closeWordPageStory();
         return;
       }
@@ -11470,6 +12658,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     clearWordInactiveSelection();
     placeWordRange = undefined;
     focusedWordField = undefined;
+    focusedWordControl = undefined;
     wordViewportToRestore = undefined;
     clearWordSearch();
     request?.abort();
@@ -11508,6 +12697,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordPictures.clear();
     wordGraphics.clear();
     wordPapers = [];
+    wordCaretPage = undefined;
     editableWordFragments = undefined;
     wordWindow = undefined;
     documentRoot.classList.toggle('pdf-document', document?.format === 'pdf');
@@ -11516,6 +12706,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (documentRoot.hasAttribute('data-word-paper-editor')) {
       documentRoot.contentEditable = 'true';
       documentRoot.spellcheck = false;
+      trackWordCaretOnResize(documentRoot, controller.signal);
     } else {
       documentRoot.removeAttribute('contenteditable');
       documentRoot.removeAttribute('spellcheck');
@@ -11557,7 +12748,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           : wordLayout !== 'pages' ? wordLayout : undefined;
         documentRoot.setAttribute('role', 'document');
         documentRoot.setAttribute('aria-label', document.name);
-        documentRoot.dataset.wordReviewMode = wordReview.mode;
+        documentRoot.dataset.wordReviewMode = wordReview.displayMode;
         if (wordEditable()) wordPaperSelectionBand(documentRoot, controller.signal, {
           enabled: () => wordEditable() && !wordStoryEdit && !wordBoxTool && !pictureCrop && !wordFormatBrush,
           selectParagraph: paragraphId => {
@@ -11578,7 +12769,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (!target.isConnected || !wordEditable()) return;
             const event = new MouseEvent('contextmenu', { ...point, button: 2 });
             const items = wordContextActions(event, target);
-            if (items.length) app.popups.menu(new DOMRect(point.clientX, point.clientY, 0, 0), items, { preserveFocus: true });
+            if (items.length) app.popups.menu(new DOMRect(point.clientX, point.clientY, 0, 0), items,
+              { word: true, preserveFocus: true, toolbar: wordTableMenuToolbar(target) });
           },
           label: local,
         });
@@ -11649,7 +12841,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             wordWindow?.select(index);
             thumbs?.select(index);
             markHeadingPage?.(index);
-            wordPageStatus.textContent = local(['第 ', 'Page ']) + index + ' / ' + pages.length;
+            // A reveal can dispatch a delayed scroll after selectWord. Only
+            // switch back to the reading position when the viewport moves on.
+            if (wordCaretPage && (wordCaretPage.scrollTop !== documentRoot.scrollTop
+              || wordPapers[wordCaretPage.index - 1]?.closest('[hidden]'))) wordCaretPage = undefined;
+            paintWordPageStatus();
             refreshWordRulers?.();
             if (changed) scheduleRibbon();
           },
@@ -11952,6 +13148,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           node.scrollIntoView({ block: 'nearest' });
           selectWord(node);
         };
+        if (wordEditable()) markWordEditableRanges(word, bodyParagraphs, controller.signal);
         wordComments.mount(list(word.comments), bodyParagraphs, (node, range) => {
           const start = range && { node: range.startContainer, offset: range.startOffset };
           const end = range && { node: range.endContainer, offset: range.endOffset };
@@ -12241,7 +13438,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         } else navContent.append(headings);
         documentRoot.addEventListener('click', event => {
           if (event.target instanceof Element) {
-            const hyperlink = event.target.closest<HTMLAnchorElement>('a.office-word-link');
+            const missing=event.target.closest<HTMLElement>('[data-word-missing-reference]');
+            if (missing && (!wordEditable() || (navigator.platform.startsWith('Mac') ? event.metaKey : event.ctrlKey))) {
+              event.preventDefault();
+              const panel=element('div','menu word-missing-reference');
+              const message=element('span','',missing.title);
+              message.setAttribute('role','alert');
+              const close=button(local(['返回原域','Return to field']),()=>app.popups.close());
+              panel.append(message,close);
+              app.popups.open(missing.getBoundingClientRect(),panel,true,false,'bottom',()=>focusMissingReference(missing));
+              close.focus({preventScroll:true});
+              return;
+            }
+            const hyperlink = event.target.closest<HTMLAnchorElement>('a.office-word-link[href]');
             if (hyperlink) {
               const editing = document?.mode === 'edit';
               const explicit = navigator.platform.startsWith('Mac') ? event.metaKey : event.ctrlKey;
@@ -12643,9 +13852,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     syncRibbon();
     if (resumeGroupTab && grouping.ids().length) officeRibbon.activate('word-shapes');
   }
-  function setWordBodyCount(count: number, selection = ''): void {
+  function setWordBodyCount(count: number, selection = '', whole = false): void {
     wordBodyWords = count;
-    const label = selection ? local(['字数 ', 'Words ']) + countWordText(selection) + '/' + count
+    const label = selection ? local(['字数 ', 'Words ']) + (whole ? count : countWordText(selection)) + '/' + count
       : local(['正文词数 ', 'Body words ']) + count;
     if (wordCountStatus.textContent !== label) wordCountStatus.textContent = label;
   }
@@ -12677,7 +13886,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function repaintWordText(paragraphId: string): boolean {
     if (!wordEditable() || !placeWordRange || !wordHistorySelection || paperInput.composing
-      || wordPair.paired() || wordStoryEdit || wordDesignMode || wordBoxTool || pictureCrop || wordTableBorderMode) return false;
+      || wordPair.paired() || wordStoryEdit || wordDesignMode || wordBoxTool || pictureCrop || wordTableBorderMode || grouping.boxActive()) return false;
     const word = obj(snapshot.word);
     if (word.trackChanges === true || obj(obj(word.settings).documentProtection).enforcement === true
       || list(word.fields).some(field => !isWordPageField(field)) || list(word.comments).length || list(word.revisions).length
@@ -12811,7 +14020,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         : undefined;
       const fetched = patch && textUpdate
         ? { document: textUpdate.update, content: patch }
-        : await get(merge ? { view: 'word-mail-merge-preview', ...merge } : undefined, controller.signal);
+        : !merge ? await get(undefined, controller.signal)
+        : await get({ view: 'word-mail-merge-preview', ...merge }, controller.signal).catch(async error => {
+          if (disposed || controller.signal.aborted || generation !== sequence) throw error;
+          // A simultaneous edit can change the source behind the visible row numbers.
+          // Restore the template without trying the old ordinals on a different revision.
+          const template = await get(undefined, controller.signal);
+          if (template.document.revision === merge.revision || controller.signal.aborted || generation !== sequence) throw error;
+          wordMailMerge?.leavePreview();
+          return template;
+        });
       const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
       if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
       if (preservePdfTextDraft && value.document.format === 'pdf' && pdfReader?.hasTextEdit()) return;
@@ -12875,6 +14093,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (!document && value.document.format === 'docx') {
         wordHistorySelection = recoverWordRange(value.document.revision);
+        if (!wordHistorySelection && !value.document.path && value.document.mode==='edit') {
+          const blocks=list(obj(value.content.word).blocks);
+          const first=blocks[0];
+          if (blocks.length===1 && first?.id && first.type==='paragraph' && !text(first.text))
+            wordHistorySelection=wordParagraphSelection(text(first.id),0,0);
+        }
         if (!wordLayoutPreference) {
           const sourceView = obj(obj(obj(value.content.word).settings).view).mode;
           if (sourceView === 'web' || sourceView === 'outline') wordLayout = sourceView;
@@ -12890,11 +14114,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const start = mapWordPoint(range.start, movement.changes);
           const end = mapWordPoint(range.end, movement.changes);
           wordHistorySelection = { ...range, start, end };
+          // An Agent command knows its edit site, not the user's live caret.
+          // Keep the viewer's own endpoints for one identified history step.
+          // A page break or section change may move the whole selection
+          // without changing any text offsets. Its history step still needs
+          // the viewer's range when undo rebuilds the paper.
+          if (movement.to === movement.from + 1 &&
+              value.document.cursor === document.cursor + 1) {
+            wordSelectionHistory.set(value.document.cursor, { before: range, after: wordHistorySelection });
+          }
         }
       }
       const sameWordView = patch && document?.mode === 'edit' && value.document.mode === 'edit'
         && document.path === value.document.path && document.format === 'docx' && value.document.format === 'docx'
         && wordTarget.paragraph?.id === textUpdate?.paragraph && wordTarget.start === wordTarget.end;
+      if (value.document.format === 'docx' && value.document.path && document?.path !== value.document.path && tab.localFile)
+        rememberWordDocument(app, tab.workspaceId, value.document.path);
+      if (wordSuggestionsOpen && (value.document.revision!==document?.revision
+          || value.document.mode!=='edit' || value.document.id!==document?.id)) app.popups.close();
       document = value.document;
       snapshot = value.content;
       wordMarkupRevision = document.format === 'docx' && markup ? document.revision : undefined;
@@ -12906,8 +14143,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (document.astRevision !== undefined) documentRoot.dataset.previewAstRevision = String(document.astRevision);
         cancelSlidePreviewRetry();
       }
-      if (document.format === 'docx' && wordReview.mode !== 'markup' && !list(obj(snapshot.word).revisions).length) {
-        wordReview.setMode('markup');
+      if (document.format === 'docx' && wordReview.displayMode !== 'markup') {
+        if (list(obj(snapshot.word).revisions).length || list(obj(snapshot.word).comments).length) {
+          wordReview.resetEmptyDisplay();
+        } else if (wordReview.mode !== 'markup') wordReview.setMode('markup');
       }
       if (document.format === 'pdf' && pdfTarget.annotation) {
         const annotation = list(snapshot.annotationIndex).find(item => item.id === pdfTarget.annotation?.id);
@@ -13022,19 +14261,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
   });
   app.act(load);
-  let wordDockLocation: { revision: number; top: number; left: number; range?: WordHistorySelection } | undefined;
+  let wordDockLocation: { revision: number; top: number; left: number; range?: WordHistorySelection;
+    restoreSettings?: () => void } | undefined;
   function preserveWordDockLayout() {
     if (document?.format !== 'docx') return;
     if (documentRoot.isConnected) {
       const range = wordEditable() ? wordPaperSelection(documentRoot) : visibleWordTextRange();
-      wordDockLocation = { revision: document.revision, range, top: documentRoot.scrollTop, left: documentRoot.scrollLeft };
+      wordDockLocation = { revision: document.revision, range, top: documentRoot.scrollTop, left: documentRoot.scrollLeft,
+        restoreSettings: preserveWordSettings(host) };
     }
     return () => {
       if (disposed || !documentRoot.isConnected) return;
       const location = wordDockLocation;
       wordDockLocation = undefined;
+      location?.restoreSettings?.();
       if (!location || location.revision !== document?.revision) return;
-      if (location.range) placeWordRange?.(location.range);
+      if (location.range && !location.restoreSettings) placeWordRange?.(location.range);
       documentRoot.scrollTo({ top: location.top, left: location.left, behavior: 'instant' });
     };
   }
@@ -13063,7 +14305,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       sourcePending = true;
       await watch();
     },
-    get flushEdits() { return document?.format === 'pdf' ? flushPdfEdits : undefined },
+    get saveWordTab() {
+      if (document?.format !== 'docx') return;
+      return (asCopy:boolean) => asCopy || !document?.path ? saveCurrentAs() : app.act(save);
+    },
+    get flushEdits() {
+      if (document?.format === 'docx') return async () => {
+        await commitInput(true);
+        await equationModes.commitAll(commands => applyCommand({ command: { kind:'document.batch', commands } }));
+        await pendingMutation;
+      };
+      return document?.format === 'pdf' ? flushPdfEdits : undefined;
+    },
     dispose: () => {
       slideViewport?.remember();
       closeSlideViewOptions?.();
@@ -13090,7 +14343,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       closeWordPasteResult?.();
       closeWordPictureCrop(false);
       wordCopySelection.clear();
-      wordAssistance.dispose();
+      if (wordSuggestionsOpen) app.popups.close();
       viewEvents.abort();
       if (rtdFeed.current()) void get({ view: 'rtd-feed', payload: null, connection: rtdConnection }).catch(() => undefined);
       wordSearchDialog?.close();

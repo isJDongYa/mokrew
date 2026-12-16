@@ -23,12 +23,14 @@ const word14 = OOXML_NAMESPACE.word2010;
 const effectOrder = ['glow', 'shadow', 'reflection', 'textOutline', 'textFill', 'scene3d', 'props3d',
     'ligatures', 'numForm', 'numSpacing', 'stylisticSets', 'cntxtAlts'];
 
-export function validateWordRunFormat(format) {
+export function validateWordRunFormat(format, allowCharacterStyle = false) {
     if (!format || typeof format !== 'object' || Array.isArray(format) || !Object.keys(format).length) {
         throw new TypeError('DOCX character format must specify at least one property');
     }
     const validColor = value => typeof value === 'string' && /^#?[\da-f]{6}$/iu.test(value);
     for (const [key, value] of Object.entries(format)) {
+        if (allowCharacterStyle && key === 'styleId' && (value === null ||
+            typeof value === 'string' && value.trim() && value.length <= 255)) continue;
         if (key === 'clear' && value === true) continue;
         if (toggles.has(key) && typeof value === 'boolean') continue;
         if (tokens.get(key)?.has(value)) continue;
@@ -37,14 +39,23 @@ export function validateWordRunFormat(format) {
         if (key === 'underlineColor' && (value === 'auto' || validColor(value))) continue;
         if (key === 'fitWidth' && (value === null || Number.isFinite(value) && value > 0 && value <= 1584)) continue;
         if (key === 'emphasis' && ['none','dot','comma','circle','underDot'].includes(value)) continue;
+        if ((key === 'latinFontTheme' && format.asciiFont === undefined ||
+             key === 'eastAsiaFontTheme' && format.eastAsiaFont === undefined) &&
+             (value === 'major' || value === 'minor')) continue;
         if (['fontFamily','asciiFont','complexScriptFont','eastAsiaFont'].includes(key) && typeof value === 'string' && value.trim() && value.length <= 255) continue;
         if (key === 'eastAsianLayout' && validEastAsianLayout(value)) continue;
         if (key === 'language' && typeof value === 'string' && value.length <= 63 && validLanguage(value)) continue;
         if (key === 'color' && (value === null || value === 'auto' || validColor(value))) continue;
         if (key === 'themeColor' && (value === null || typeof value === 'string' && themeColors.test(value) && validColor(format.color))) continue;
-        if (key === 'border' && (value === null || value?.style === 'single' && value.width === 0.5 && value.space === 0
-            && Object.keys(value).every(k => ['style', 'width', 'space'].includes(k)))) continue;
-        if (key === 'shading' && (value === null || value?.pattern === 'clear' && validColor(value.fill)
+        if ((key === 'themeTint' || key === 'themeShade') && typeof value === 'string' && /^[0-9a-f]{2}$/iu.test(value) &&
+            format.themeColor && validColor(format.color) && !(format.themeTint && format.themeShade)) continue;
+        if (key === 'border' && (value === null || ['single','double','dashed','dotted','thick'].includes(value?.style)
+            && Number.isFinite(value.width) && Number.isInteger(value.width * 8) && value.width >= .25 && value.width <= 12
+            && Number.isInteger(value.space) && value.space >= 0 && value.space <= 31
+            && (value.color === undefined || validColor(value.color))
+            && Object.keys(value).every(k => ['style', 'width', 'space', 'color'].includes(k)))) continue;
+        if (key === 'shading' && (value === null || value?.pattern === 'nil' && Object.keys(value).length === 1
+            || ['clear','pct25','pct50'].includes(value?.pattern) && validColor(value.fill)
             && (value.color === undefined || validColor(value.color)) && Object.keys(value).every(k => ['pattern', 'fill', 'color'].includes(k)))) continue;
         if (['glyphShadow','glyphGlow','glyphReflection','glyphDepth'].includes(key) && typeof value==='boolean') continue;
         const paint = validColor(value?.color) && (value.endColor===undefined || validColor(value.endColor))
@@ -71,7 +82,7 @@ function validLanguage(value) {
 export function formatWordRunRange(context, paragraph, command, trackChanges) {
     const { startOffset, endOffset, format } = command;
     const fitId = format?.fitWidth>0 ? String(nextDocumentIdentifierBytes(4).readUInt32BE()) : undefined;
-    validateWordRunFormat(format);
+    validateWordRunFormat(format, true);
     if (!Number.isSafeInteger(startOffset) || !Number.isSafeInteger(endOffset) || startOffset < 0
         || endOffset <= startOffset || endOffset > wordVisibleTextLength(paragraph)) {
         throw new RangeError('DOCX character format range is outside the paragraph');
@@ -98,6 +109,10 @@ export function formatWordRunRange(context, paragraph, command, trackChanges) {
             const updated = direct ? cloneOoxmlNode(direct) : wordElement(context, 'rPr');
             if (directWordChild(updated, 'rPrChange')) throw new Error('Resolve the existing DOCX format revision before editing this text');
             patchRunProperties(context, updated, format);
+            if (format.styleId !== undefined) {
+                if (format.styleId !== null) ensureWordChild(context, updated, 'rStyle', 0);
+                patchValChild(context, updated, 'rStyle', format.styleId);
+            }
             if(fitId)setOoxmlAttribute(directWordChild(updated,'fitText'),wordName(context,'id'),fitId);
             if (JSON.stringify(direct?.children ?? []) === JSON.stringify(updated.children)) return [child];
             const { before, after: tail } = splitWordNodeAtOffset(context, child, from);
@@ -151,6 +166,16 @@ export function patchRunProperties(context, properties, format) {
             setOoxmlAttribute(fonts, wordName(context, slot), format[key].trim());
         }
     }
+    // A theme choice targets a script. Leave explicit faces in the other slots alone.
+    for (const [key, slots] of [['latinFontTheme',['ascii','hAnsi']], ['eastAsiaFontTheme',['eastAsia']]]) {
+        if (format[key] === undefined) continue;
+        const fonts = ensureWordChild(context, properties, 'rFonts', directWordChild(properties, 'rStyle') ? 1 : 0);
+        for (const slot of slots) {
+            const suffix = slot === 'ascii' ? 'Ascii' : slot === 'hAnsi' ? 'HAnsi' : 'EastAsia';
+            setOoxmlAttribute(fonts, wordName(context, slot), undefined);
+            setOoxmlAttribute(fonts, wordName(context, slot + 'Theme'), format[key] + suffix);
+        }
+    }
     if (format.position !== undefined) patchValChild(context, properties, 'position', String(Math.round(format.position*2)));
     if (format.fitWidth !== undefined) {
         patchValChild(context, properties, 'fitText', format.fitWidth === null ? null : String(Math.round(format.fitWidth * 20)));
@@ -181,6 +206,8 @@ export function patchRunProperties(context, properties, format) {
             setOoxmlAttribute(edge, wordName(context,'val'), format.border.style);
             setOoxmlAttribute(edge, wordName(context,'sz'), String(format.border.width * 8));
             setOoxmlAttribute(edge, wordName(context,'space'), String(format.border.space));
+            if (format.border.color !== undefined)
+                setOoxmlAttribute(edge, wordName(context,'color'), normalizeColor(format.border.color));
         }
     }
     patchWordShading(context, properties, format.shading);
@@ -201,7 +228,7 @@ export function patchRunProperties(context, properties, format) {
         patchValChild(context, properties, 'color', direct);
         const color = directWordChild(properties, 'color');
         if (color) {
-            for (const attribute of ['themeTint', 'themeShade']) setOoxmlAttribute(color, wordName(context, attribute), undefined);
+            for (const attribute of ['themeTint', 'themeShade']) setOoxmlAttribute(color, wordName(context, attribute), format[attribute]?.toUpperCase());
             setOoxmlAttribute(color, wordName(context, 'themeColor'), format.themeColor ?? undefined);
         }
     }
