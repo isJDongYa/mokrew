@@ -1,3 +1,4 @@
+import { DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
 import type { FileEnvironment, ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import type { Operations } from '@mokrew/contracts/operations';
 import { documentEngine, pdfAccessPermissions } from '@mokrew/contracts/document-engine';
@@ -189,6 +190,7 @@ function pdfRequestIdentity(args:Fields, actor:PdfTransaction['actor']) {
 }
 
 export interface DocumentEntry {
+  lineage?: string[];
   id: string;
   schema?: 1;
   path?: string;
@@ -216,14 +218,15 @@ export interface DocumentEntry {
   password?: string;
   modifyPasswordCredential?: string;
   pdfXrefCompanions?: PdfXrefCompanion[];
-  pending?: { hash: string; path: string; cursor: number; wordBackup?: string };
+  pending?: { saveId?: string; node?: string; revision?: number; hash: string; path: string; cursor: number; wordBackup?: string };
 }
 
 export class Documents {
   readonly certificates: PdfCertificateRegistry;
   private readonly folder: string;
   private readonly wordBackups: WordFileBackups;
-  private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void>; pdfAccess?:PdfLiveAccess }>();
+  private readonly sessions = new DocumentSessions<{ format: Format; provider: DocumentEngine; path?: string; ready: Promise<void>; pdfAccess?:PdfLiveAccess }>(format => this.formatEngine(format));
+  private readonly engines = this.sessions.bindings;
   private readonly originals = new Map<string, Buffer>();
   // An engine session can have multiple async saves. A completed save invalidates
   // older continuations even when the resulting bytes match the previous version.
@@ -297,6 +300,7 @@ export class Documents {
             delete entry.protectedHistory;
             delete entry.recoveryBase;
             entry.cursor = entry.cleanCursor = 0;
+            delete entry.lineage;
             entry.revision += 1;
           }
         }
@@ -454,6 +458,8 @@ export class Documents {
   }
   private recoverSave(entry: DocumentEntry): DocumentEntry {
     const pending = entry.pending!;
+    if (pending.node !== undefined && pending.node !== historyNode(entry, pending.cursor))
+      throw new Error('待确认保存对应的历史分支已失效');
     const written = historyFormat(entry.format) ? readWordVersion(pending.path, this.files) : undefined;
     const saved = written ? written.state === 'available' && written.file.version === pending.hash
       : this.files.existsSync(pending.path) && versionOf(this.files.readFileSync(pending.path)) === pending.hash;
@@ -480,7 +486,7 @@ export class Documents {
 
   private provider(format: Format): DocumentEngine {
     const provider = this.formatEngine(format);
-    if (!provider) throw new Error('支持 DOCX、XLSX、PPTX、PDF 文档');
+    if (!provider) throw new Error(format.toUpperCase() + ' 文档引擎不可用');
     return provider;
   }
 
@@ -507,6 +513,7 @@ export class Documents {
         item.history = [];
         delete item.pdfTransactions;
         item.cursor = item.cleanCursor = 0;
+        delete item.lineage;
         delete item.protectedHistory;
         delete item.recoveryBase;
       });
@@ -591,7 +598,7 @@ export class Documents {
   }
 
   private view(entry: DocumentEntry) {
-    const { history: _history, protectedHistory: _protectedHistory, password: _password, pending: _pending,
+    const { lineage: _lineage, history: _history, protectedHistory: _protectedHistory, password: _password, pending: _pending,
       modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions,
       pdfCertificateSession: _certificate, recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, pdfTransactions, pdfEditorOwner: _owner, ...display } = entry;
     const current=pdfTransactions?.[entry.cursor-1];
@@ -600,7 +607,8 @@ export class Documents {
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
       saved: Boolean(peerDiskVersion && peerDiskVersion !== entry.version),
     } : undefined;
-    return { ...display, dirty: entry.cleanCursor !== entry.cursor, canUndo: entry.cursor > 0, canRedo: entry.cursor < this.historyLength(entry),
+    return { ...display, source: 'session' as const, binding: this.sessions.generation(entry.id), historyNode: historyNode(entry),
+      savedNode: historyNode(entry, entry.cleanCursor), dirty: entry.cleanCursor !== entry.cursor, canUndo: entry.cursor > 0, canRedo: entry.cursor < this.historyLength(entry),
       ...(current ? {pdfTransaction:{actor:current.actor,operations:[...current.operations],revision:current.revision}} : {}),
       ...(peerChanges ? { peerChanges } : {}) };
   }
@@ -936,7 +944,9 @@ export class Documents {
       }
       request={...request,sources};
     }
+    const verify = this.sessions.guard(entry, provider);
     const content = await provider.project(id, request, signal);
+    verify(this.get(id));
     if (planning) {
       signal?.throwIfAborted();
       this.checkPdfSources(record(request.edit));
@@ -958,9 +968,11 @@ export class Documents {
     for (let attempt = 0; attempt < 4; attempt++) {
       signal?.throwIfAborted();
       const before = this.get(id);
+      const checkBinding = this.sessions.guard(before, provider);
       const content = await provider.project(id, request, signal);
       const after = this.get(id);
       if (before.revision === after.revision && this.engines.get(id)?.provider === provider) {
+        checkBinding(after);
         const revision = content && typeof content === 'object' && 'revision' in content ? content.revision : undefined;
         return { document: { ...this.view(after), ...(typeof revision === 'number' ? { astRevision: revision } : {}) }, content };
       }
@@ -1130,7 +1142,9 @@ export class Documents {
     if (entry.format==='pdf' && revision!==undefined && revision!==expectedPdfRevision)
       throw new Error('PDF 资源版本已更改，请重新读取。');
     const provider = await this.engine(entry);
+    const verify = this.sessions.guard(entry, provider);
     const asset = await provider.asset(id, resource);
+    verify(this.get(id));
     if (entry.format==='pdf' && this.get(id).revision!==expectedPdfRevision)
       throw new Error('读取资源期间 PDF 版本已更改，请重新读取。');
     if (entry.format === 'pptx' && revision !== undefined && this.get(id).revision !== revision) {
@@ -1267,6 +1281,9 @@ export class Documents {
   }
 
   async mode(id: string, editing: boolean, suppliedPassword?: unknown, revision?: unknown, signal?: AbortSignal): Promise<ReturnType<Documents['view']>> {
+    return this.sessions.run(id, () => this.modeInSession(id, editing, suppliedPassword, revision, signal));
+  }
+  private async modeInSession(id: string, editing: boolean, suppliedPassword?: unknown, revision?: unknown, signal?: AbortSignal): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
     if (revision !== undefined && revision !== entry.revision) throw new Error('请先读取当前文档版本');
     if (!editing) return this.update(id, entry.revision, item => { item.mode = 'read' });
@@ -1334,6 +1351,13 @@ export class Documents {
   }
 
   private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false): Promise<unknown> {
+    const execute = () => this.applyChange(id, args, fromAgent, pdfEditor);
+    // This adapter can confirm a frozen prefix while later appends are live.
+    if (this.get(id).format === 'pdf') return this.sessions.run('edit/' + id, execute);
+    return this.sessions.edit(id, args, fromAgent, execute);
+  }
+
+  private async applyChange(id: string, args: Fields, fromAgent: boolean, pdfEditor = false): Promise<unknown> {
     const entry = this.get(id);
     if (entry.format==='pdf' && (args.signedRevision!==undefined || args.view==='signed-revision'))
       throw new Error('PDF 签名历史修订只允许查看。');
@@ -1354,6 +1378,8 @@ export class Documents {
       throw new Error('请先读取当前文档版本');
     }
     const native = await this.engine(entry);
+    const verify = this.sessions.guard(entry, native);
+    if (args.binding !== undefined && args.binding !== this.sessions.generation(id)) throw new Error('文档绑定已变更，请重新读取');
     const sealed = entry.protectedHistory;
     const protectHistory = entry.format === 'pdf' && (!!sealed || !!entry.password
       && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
@@ -1365,6 +1391,7 @@ export class Documents {
     let pdfChange:Fields|undefined;
     let transaction:PdfTransaction|undefined;
     let clean = entry.cleanCursor;
+    verify(this.get(id));
     if (verb === 'undo') {
       if (!native.undo(id)) return this.view(entry);
       cursor -= 1;
@@ -1399,6 +1426,7 @@ export class Documents {
           }
         }
       }
+      verify(this.get(id));
       const result = native.apply(id, change);
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) return this.view(entry);
       if (entry.format==='pdf' && result && typeof result==='object') {
@@ -1436,6 +1464,7 @@ export class Documents {
       updated = this.update(id, entry.revision, item => {
         item.cursor = cursor;
         item.cleanCursor = clean;
+        if (verb !== 'undo' && verb !== 'redo') item.lineage = branchHistory(entry, cursor);
         item.history = next ? [] : history;
         if (transaction) {
           item.pdfTransactions=Array.from({length:cursor-1},(_,i)=>entry.pdfTransactions?.[i]??null);
@@ -1563,6 +1592,9 @@ export class Documents {
   }
 
   async save(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
+    return this.sessions.run(id, () => this.saveInSession(id, target, context));
+  }
+  private async saveInSession(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
     const destination = target ?? entry.path;
     if (!destination) throw new Error('请为资源副本选择保存路径');
@@ -1571,9 +1603,11 @@ export class Documents {
     if (path !== entry.path && extname(path).toLowerCase() !== extension)
       throw new Error('另存路径须使用相同格式');
     const engine = await this.engine(entry);
+    const saveId = randomUUID();
+    const binding = this.engines.get(id);
     const assertSaveRevision = () => {
       const latest = this.get(id);
-      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
+      if (this.engines.get(id) !== binding || latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
         || this.engines.get(id)?.provider !== engine || this.formatEngine(entry.format) !== engine) {
         throw new Error('当前文档已变更，请重新保存');
       }
@@ -1583,7 +1617,7 @@ export class Documents {
     const session = this.engines.get(id)!;
     const publication = this.pdfPublications.get(session);
     const snapshotHistory = entry.format==='pdf' ? this.history(entry).slice(0,entry.cursor) : undefined;
-    const bytes = Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
+    const bytes = Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0, { saveId }));
     const latest = this.get(id);
     if (snapshotHistory && (this.engines.get(id)!==session || this.pdfPublications.get(session)!==publication)) {
       throw new Error('当前文档已变更，请重新保存');
@@ -1621,7 +1655,7 @@ export class Documents {
     const hash = versionOf(bytes);
     const wordBackup = current?.state === 'available' && current.file.version !== hash
       ? this.wordBackups.stage(current.bytes) : undefined;
-    const pending = { hash, path, cursor: entry.cursor, ...(wordBackup ? { wordBackup } : {}) };
+    const pending = { hash, path, saveId, revision: entry.revision, node: historyNode(entry), cursor: entry.cursor, ...(wordBackup ? { wordBackup } : {}) };
     try {
       if (wordBackup) {
         const latest = readWordVersion(path, this.files);
@@ -1651,12 +1685,15 @@ export class Documents {
       throw error;
     }
     const result = this.get(id);
+    if (result.path !== path || result.version !== hash || result.cleanCursor !== pending.cursor
+      || historyNode(result, result.cleanCursor) !== pending.node || this.engines.get(id) !== binding
+      || this.formatEngine(entry.format) !== engine) throw externalChange();
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
     // XLSX saved to a new path reopens from the persisted cursor on the next access.
     if (entry.format==='pdf') {
       this.pdfPublications.set(session,{});
-      engine.saved(id,entry.cursor);
-    } else if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id);
+      engine.saved(id, entry.cursor, saveId);
+    } else if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id, undefined, saveId);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
@@ -1844,6 +1881,9 @@ export class Documents {
     return this.resources.describe(asset.id);
   }
   async discard(id: string, revision?: unknown): Promise<{ closed: boolean }> {
+    return this.sessions.run(id, () => this.discardInSession(id, revision));
+  }
+  private async discardInSession(id: string, revision?: unknown): Promise<{ closed: boolean }> {
     const entry = this.get(id);
     if (revision !== undefined && revision !== entry.revision) throw new Error('文档已被另一个操作修改');
     await this.closeLive(id);
@@ -1862,9 +1902,11 @@ export class Documents {
     if (entry.password) this.credentials.remove(entry.password);
     if (modifyPasswordCredential) this.credentials.remove(modifyPasswordCredential);
     if (entry.protectedHistory) this.credentials.remove(entry.protectedHistory.credential);
+    this.sessions.forget(id);
     return { closed: true };
   }
   async close(): Promise<void> {
+    await this.sessions.drain();
     for (const id of this.engines.keys()) await this.closeLive(id);
     this.engines.clear();
     this.originals.clear();
@@ -1885,10 +1927,10 @@ export class Documents {
       if (value.shared) {
         // Match the desktop's explicit selection. An Agent must have the document
         // attached to its own session, not just know a path or another tab's ID.
-        if (value.format !== 'pdf' || !value.path || (context.callId !== undefined && !this.referenced(value.id, context))) {
+        if (!value.path || ((context.callId !== undefined || sessionOwner(context)) && !this.referenced(value.id, context))) {
           throw new Error('请在当前 Agent 会话中打开或引用此文件');
         }
-        this.checkPdfEditorOwner(value,context);
+        if (value.format === 'pdf') this.checkPdfEditorOwner(value,context);
         this.tools.path(context, value.path, { mode:'read', workspaceOnly:true });
         return value;
       }
@@ -1976,18 +2018,9 @@ export class Documents {
       pptx: pptxReadSelectorSchema, xlsx: xlsxAgentSelectorSchema,
     }, [], (args, context) => {
       const { entry, path, view } = target(args, context);
-      const request = context.callId === undefined && entry ? args : {};
       const readRequest = (format: Format) => {
-        const expected = format === 'docx' ? 'word' : format;
-        const requested = ['word', 'pdf', 'pptx', 'xlsx'].filter(key => args[key] !== undefined);
-        if (requested.length > 1 || requested.some(kind => kind !== expected)) throw new Error('请选择与文档格式一致的 AST 范围');
-        const officeDefault = request.view === undefined && (format === 'pptx' || format === 'xlsx' && request.sheet === undefined);
-        const kind = requested[0] ?? (officeDefault ? expected : undefined);
-        return kind ? {
-          view: kind + '-agent-ast',
-          selector: kind === 'xlsx' && args.xlsx === undefined ? { scope: 'overview' } : args[kind],
-          ...(kind === 'pptx' ? { page: args.page } : {}),
-        } : { ...request, page: args.page ?? 1 };
+        if (args.view !== undefined) throw new Error(format.toUpperCase() + ' document_read 请指定 AST 范围');
+        return astRequest(format, args);
       };
       return { canRetry: true,
         execute: () => withTarget(view, async () => {
@@ -2004,13 +2037,16 @@ export class Documents {
               const current = document(args, context);
               if (current.revision !== entry.revision) throw new Error('PDF 版本已变化，请重新读取');
               const info = this.view(current);
-              const result = await pdfQuery(info, await this.engine(current));
+              const engine = await this.engine(current);
+              const checkBinding = this.sessions.guard(current, engine);
+              const result = await pdfQuery(info, engine);
+              checkBinding(document(args, context));
               if (document(args, context).revision !== current.revision) throw new Error('PDF 读取期间版本已变化');
               return { document:info, content:result };
             })()
             : entry ? await this.preview(entry.id, readRequest(entry.format), context.signal)
             : await this.withSavedDocument(this.documentReadPath(context,path!), context.signal, async ({ id, ...document }, provider) => ({
-              document, content: document.format === 'pdf' ? await pdfQuery({id,...document},provider)
+              document: { ...document, source: 'disk' }, content: document.format === 'pdf' ? await pdfQuery({id,...document},provider)
                 : await provider.project(id, readRequest(document.format), context.signal),
             }));
           return { ok: true, text: JSON.stringify(content), value: content, views: [view],
@@ -2054,7 +2090,7 @@ export class Documents {
       if ((args.command === undefined) === (args.edit === undefined)) throw new Error('请选择一种文档编辑操作');
       const command = args.command === undefined ? undefined : nativeDocumentCommand(args.command);
       const revision = args.revision;
-      if ((value.format === 'pdf' || context.callId !== undefined || command === undefined || revision !== undefined)
+      if ((value.shared || value.format === 'pdf' || context.callId !== undefined || command === undefined || revision !== undefined)
         && (!Number.isSafeInteger(revision) || Number(revision) < 0)) throw new Error('请提交当前文档 revision');
       const target = value.path ? this.tools.path(context, value.path, { mode: 'write' }) : undefined;
       const view = documentView(value);
