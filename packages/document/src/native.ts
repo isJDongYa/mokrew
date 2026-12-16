@@ -1,5 +1,5 @@
 import { documentFormat } from '@mokrew/contracts/file-format';
-import type { DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocument } from '@mokrew/contracts/document-engine';
+import type { DocumentTarget, DocumentCompileOptions, DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocument } from '@mokrew/contracts/document-engine';
 
 export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
@@ -21,7 +21,26 @@ export type NativeSession = {
   close(): void;
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession }
+export type TargetDecision = Readonly<{
+  rule: string; behavior: string; basis: 'standard' | 'document' | 'observed'; evidence?: string;
+}>;
+
+export function documentTarget(input: unknown): Readonly<DocumentTarget> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('缺少文档目标');
+  const fields = input as DocumentFields;
+  const text = (key: string) => {
+    const value = fields[key];
+    if (typeof value !== 'string' || !value.trim() || value.length > 512) throw new TypeError('文档目标参数无效 ' + key);
+    return value.trim();
+  };
+  const purpose = fields.purpose;
+  if (purpose !== 'print' && purpose !== 'display' && purpose !== 'compatible-copy') throw new TypeError('文档目标用途无效');
+  return Object.freeze({ product: text('product'), version: text('version'), platform: text('platform'),
+    language: text('language'), fonts: text('fonts'), purpose });
+}
+
 export type FormatDriver = {
+  policy?(target: Readonly<DocumentTarget>): readonly TargetDecision[];
   open(source: OpenDocument, signal?: AbortSignal): Promise<NativeSession | undefined>;
   projection?(value: LiveDocument, request: DocumentFields, signal?: AbortSignal): Promise<unknown> | unknown;
   asset?(value: LiveDocument, resource: string, serialized: () => Promise<Uint8Array>): Promise<DocumentAsset | undefined>;
@@ -124,13 +143,30 @@ export class NativeFormat implements DocumentEngine {
     signal?.throwIfAborted();
     const value = this.get(id);
     const verify = value.native?.projectionGuard?.(request);
+    if (request.view === 'document-policy') {
+      const target = documentTarget(request.target);
+      const decisions = this.driver.policy?.(target) ?? [];
+      if (decisions.some(rule => rule.basis === 'observed' && !rule.evidence?.trim()))
+        throw new Error('目标差异需要实测依据');
+      return { target, decisions, key: JSON.stringify([this.format, target, decisions]) };
+    }
     const result = this.driver.projection ? await this.driver.projection(value, request, signal)
       : value.native?.preview?.({ resourceUrlBuilder: resourceUrl });
     signal?.throwIfAborted();
     verify?.(result);
     return result;
   }
-  async serialize(id: string, unchanged: boolean, options?: { password?: string }): Promise<Uint8Array> {
+  // Only one ordinary save may be in flight per binding. Other compilations
+  // cannot acquire or replace its receipt, even if they produce equal bytes.
+  private readonly publications = new WeakMap<LiveDocument, { saveId: string; receipt?: unknown }>();
+  async serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
+    const live = this.get(id);
+    const output = await this.compile(id, unchanged, options);
+    if (this.get(id) !== live) throw new Error('文档已重新打开，请重新编译');
+    if (options?.saveId) this.publications.set(live, { saveId: options.saveId });
+    return output;
+  }
+  private async compile(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const { source, native } = this.get(id);
     if (options?.password !== undefined) {
       if (!native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
@@ -151,7 +187,15 @@ export class NativeFormat implements DocumentEngine {
     if (!this.driver.render) throw new Error('请指定此文档中的图像资源 ID');
     return this.driver.render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);
   }
-  saved(id: string): void { this.get(id).native?.acceptSaved() }
+  saved(id: string, legacy?: Uint8Array | number, saveId?: string): void {
+    const live = this.get(id);
+    const publication = this.publications.get(live);
+    if (saveId !== undefined && publication?.saveId !== saveId) {
+      throw Object.assign(new Error('保存回执已过期或不属于此文档'), { code: 'DOCUMENT_STALE_SAVE' });
+    }
+    this.publications.delete(live);
+    live.native?.acceptSaved();
+  }
   close(id: string): void {
     const value = this.live.get(id);
     this.live.delete(id);
