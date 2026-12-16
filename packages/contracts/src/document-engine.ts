@@ -21,6 +21,16 @@ export interface OpenDocument {
   cleanCursor: number;
 }
 export interface DocumentAsset { bytes: Uint8Array; mimeType: string }
+/** saveId identifies one ordinary save in this binding. Export/print never receive it. */
+export interface DocumentCompileOptions { password?: string; saveId?: string }
+export interface DocumentTarget {
+  product: string;
+  version: string;
+  platform: string;
+  language: string;
+  fonts: string;
+  purpose: 'display' | 'print' | 'compatible-copy';
+}
 export interface DocumentEngine {
   probe(name: string, signature?: Uint8Array): boolean;
   open(source: OpenDocument): Promise<void>;
@@ -29,10 +39,10 @@ export interface DocumentEngine {
   apply(id: string, command: DocumentFields): unknown;
   undo(id: string): boolean;
   redo(id: string): boolean;
-  serialize(id: string, unchanged: boolean, options?: { password?: string }): Promise<Uint8Array>;
+  serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array>;
   asset(id: string, resource: string): Promise<DocumentAsset | undefined>;
   render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset>;
-  saved(id: string): void;
+  saved(id: string, legacy?: Uint8Array | number, saveId?: string): void;
   close(id: string): void;
 }
 export const documentEngine = (format: Format) => trait<DocumentEngine>('mokrew.document.engine.' + format, 'mixed',
