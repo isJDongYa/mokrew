@@ -124,6 +124,7 @@ export class Drafts {
       } else if (operation === 'directive') {
         if (kind !== 'message' || (data.directive !== 'goal' && data.directive !== null)) throw new Error('消息草稿标记无效');
         const directive = data.directive ?? undefined;
+        if (draft.copyFrom && directive) throw new Error('编辑上一条消息时不能设为目标');
         if (draft.directive === directive) return this.expose(draft);
         if (directive && data.session !== undefined) {
           const session = this.sessions.get(target.target);
@@ -134,6 +135,7 @@ export class Drafts {
       } else if (operation === 'copy') {
         const source = this.sessions.get(target.target).turns.findLast(turn => turn.input.source.kind === 'user');
         if (!source) throw new Error('找不到可复制的开轮用户消息');
+        if (source.input.directive === 'goal') throw new Error('目标消息请用 mk goal edit 编辑');
         draft.body = source.input.text;
         draft.references = parseReferences(source.input.references);
         draft.copyFrom = { turnId: source.id, requestId: source.input.requestId };
@@ -182,6 +184,9 @@ export class Drafts {
     const draft = this.store.write(next => {
       const saved = next.drafts.find(item => sameTarget(item, identity));
       if (!saved) throw new Error('没有可提交的草稿');
+      if (data.steer !== undefined && (kind !== 'message' || !data.session || saved.directive || saved.copyFrom || data.replace)) {
+        throw new Error('补充输入需要运行中会话的普通消息草稿');
+      }
       if (data.version !== undefined && data.version !== saved.version) throw new Error('草稿版本已变化');
       if (requestId && next.receipts.some(receipt => receipt.requestId === requestId)
         && saved.pendingRequestId !== requestId && saved.submission?.requestId !== requestId) throw new Error('请求 ID 已有回执');
@@ -201,7 +206,7 @@ export class Drafts {
         template: session ? undefined : draft.template, language: data.language, permissionMode: data.permissionMode,
         requestId: draft.submission!.requestId,
         submissionId: draft.submission!.submissionId,
-        mode: data.replace === true ? 'replace' : 'send',
+        mode: data.steer !== undefined ? 'steer' : data.replace === true ? 'replace' : 'send', turnId: data.steer,
         commandDraft: { version: draft.version, slot },
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
       }, undefined, false, data.model === undefined ? undefined : this.models.validateSelection(data.model), signal);

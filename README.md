@@ -93,21 +93,33 @@ mk msg send
 | --- | --- | --- |
 | 查看最后一轮 | `mokrew session content` | `mk ss ct` |
 | 查看第一轮 | `mokrew session content 1` | `mk ss ct 1` |
+| 搜索会话 | `mokrew session list 关键词` | `mk ss ls 关键词` |
+| 查看会话树 | `mokrew session tree` | `mk ss tree` |
+| 重命名会话 | `mokrew session rename 名称` | `mk ss rename 名称` |
+| 更换空会话的工作区 | `mokrew session move 2` | `mk ss move 2` |
+| 查看消息队列 | `mokrew session queue` | `mk ss queue` |
+| 完整查看第一轮 | `mokrew session content 1 --full` | `mk ss ct 1 --full` |
+| 查看工具输出 | `mokrew session output <资源ID>` | `mk ss output <资源ID>` |
 | 列出全部轮次 | `mokrew session content list` | `mk ss ct ls` |
 | 查看当前会话状态 | `mokrew session status` | `mk ss st` |
 | 切换到授权模式 | `mokrew session permission approval` | `mk ss perm ask` |
 | 列出提供商 | `mokrew provider list` | `mk prov ls` |
+| 查看内置和已连接的提供商 | `mokrew provider list --all` | `mk prov ls --all` |
+| 测试当前提供商 | `mokrew provider test` | `mk prov test` |
 | 列出模型 | `mokrew session model list` | `mk ss mdl ls` |
 | 列出思考档位 | `mokrew session thinking list` | `mk ss th ls` |
 | 列出系统提示词 | `mokrew sysprompt list` | `mk sp ls` |
 | 为新会话选择第二项 | `mokrew sysprompt use 2` | `mk sp use 2` |
 | 查看当前系统提示词 | `mokrew sysprompt show` | `mk sp show` |
 | 恢复默认系统提示词 | `mokrew sysprompt reset` | `mk sp reset` |
+| 将上一条用户消息载入草稿 | `mokrew message edit` | `mk msg edit` |
+| 将草稿补充到运行中的轮次 | `mokrew message steer` | `mk msg steer` |
 | 发送当前草稿 | `mokrew message send` | `mk msg send` |
 | 移除第一条引用 | `mokrew reference remove 1` | `mk ref rm 1` |
 | 列出待授权请求 | `mokrew approval pending` | `mk ap pend` |
 | 回答提问 | `mokrew question answer` | `mk que ans` |
 | 列出归档会话 | `mokrew archive list` | `mk arc ls` |
+| 只读查看归档 | `mokrew archive show 1` | `mk arc show 1` |
 | 查看会话工具输入 | `mokrew session input list` | `mk ss in ls` |
 
 **`mk ss ct` 默认查看最后一轮**，包括请求、工具步骤和回复。用 `mk ss ct 1 3` 查看第一轮和第三轮，添加 `--tools` 查看工具输出预览。等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端继续执行。用 `mk ss wait` 恢复等待，用 `mk ss stop` 停止当前轮次。
@@ -121,6 +133,8 @@ mk msg send
 首条消息发送成功后，会话绑定选定的系统提示词。已有会话只能查看，每轮继续读取绑定的提示词及其语言版本。要换用其他提示词，请用 `mk ss new` 返回首页，新草稿默认使用「默认助手」。如需创建或编辑系统提示词，可在会话中请 Agent 操作。
 
 #### 草稿、引用与目标
+
+用 `mk msg edit` 载入上一条开轮消息和引用，再用 `mk msg 新正文` 修改。`mk msg send` 替换原轮次并重新执行，`mk msg clear` 取消编辑。任务运行期间，普通草稿可以用 `mk msg steer` 补充到当前轮次，用 `mk msg send` 排队等待下一轮。
 
 `mk msg` 查看当前草稿，`mk ref ls` 查看引用，`mk sk ls` 列出可用技能。用 `mk ref sk 2` 或 `mk ref sk <技能ID>` 将技能加入草稿，作为发送后这一轮的必用技能。正文或文件名与子命令同名时，用 `--` 分隔。例如 `mk msg -- send` 将正文设为 `send`，`mk ref -- ls` 引用名为 `ls` 的文件。
 

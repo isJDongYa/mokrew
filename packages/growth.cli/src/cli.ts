@@ -90,7 +90,7 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
     const activity = { inputs: sessionInputs(context.snapshot, context.session).length, ...sessionStatus(context.session, context.snapshot), permission: context.permission() };
     const draftAvailable = context.workspace && (context.session || context.snapshot.available.homeDraftSlots);
     const draft = draftAvailable ? await context.draft() : undefined;
-    const composer = draft ? { directive: draft.directive, characters: Array.from(draft.body).length,
+    const composer = draft ? { directive: draft.directive, editing: Boolean(draft.copyFrom), characters: Array.from(draft.body).length,
       references: draft.references.length, version: draft.version } : null;
     const approvals = { pending: pendingApprovals(context.session, context.snapshot).length, saved: savedApprovals(context).length };
     const effort = (selected?: typeof current.selection | null) => {
@@ -111,13 +111,10 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
       selection: current.selection ?? null, systemPrompt, approvals, draft: composer,
     };
     const lines = [
+      '会话  ' + (session ? session.name + ' (' + session.id + ')' : '会话首页'),
+      '工作区  ' + (workspace ? workspace.name + (workspace.path ? '  ' + workspace.path : '') : '未选择'),
       '运行端  ' + endpoint + ' · 已连接 · PID ' + identity.pid + (identity.mode ? ' · ' + modeLabels[identity.mode] : ''),
       ...(local?.mode ? ['本机服务  ' + modeLabels[local.mode]] : []),
-      '墨伴账号  ' + accountLabel(account),
-      ...(url ? ['访问地址  ' + url] : []),
-      ...(identity.directory ? ['数据目录  ' + identity.directory] : []),
-      '工作区  ' + (workspace ? workspace.name + ' (' + workspace.id + ')' + (workspace.path ? '  ' + workspace.path : '') : '未选择'),
-      '会话  ' + (session ? session.name + ' (' + session.id + ')' : '会话首页'),
       '系统提示词  ' + systemPrompt.name + (!systemPrompt.available ? ' · 不可用' : systemPrompt.isDefault ? ' · 默认' : ''),
       '执行  ' + progressLabels[activity.state] + (activity.turn ? ' · 第 ' + activity.turn + ' 轮' : '')
         + (activity.queued ? ' · 排队 ' + activity.queued : ''),
@@ -128,8 +125,12 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
       '授权  待处理 ' + approvals.pending + ' · 已保存 ' + approvals.saved,
       ...(activity.inputs ? ['工具输入  ' + activity.inputs + ' 项待处理 · mk ss in ls'] : []),
       ...(activity.questions ? ['提问  ' + activity.questions + ' 组可回答 · mk que ls'] : []),
-      '草稿  ' + (composer ? (composer.directive ? '^goal · ' : '') + composer.characters + ' 字符 · ' + composer.references + ' 项引用'
+      ...(session?.goal ? ['目标  ' + session.goal.status + ' · ' + session.goal.objective.slice(0, 100)] : []),
+      '草稿  ' + (composer ? (composer.editing ? '编辑上一轮 · ' : composer.directive ? '^goal · ' : '') + composer.characters + ' 字符 · ' + composer.references + ' 项引用'
         : workspace ? '运行端需更新' : '未选择工作区'),
+      '墨伴账号  ' + accountLabel(account),
+      ...(url ? ['访问地址  ' + url] : []),
+      ...(identity.directory ? ['数据目录  ' + identity.directory] : []),
     ];
     const active = activity.activeModel;
     if (active && (active.providerId !== current.selection?.providerId || active.modelId !== current.selection?.modelId

@@ -3768,6 +3768,63 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await assert.rejects(command('ss', 'use', sent.sessionId), /未找到会话/);
 });
 
+test('CLI follows a full conversation across provider test, edit, steer, search, queue and archive preview', { timeout: 80_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-session-cli-'));
+  const host = await Host.open(join(folder, 'data'));
+  const { runtime } = host;
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  t.after(async () => { finish.resolve(); await host.close(); rmSync(folder, { recursive: true, force: true }); });
+  await choose(runtime, await fakeProvider(t, async body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') return text('Verified terminal output');
+    const input = userText(last.content);
+    if (input === 'hold') { started.resolve(); await finish.promise }
+    if (input === 'revised') return [text('Checking')[0], ...called('terminal_run', { command: 'echo cli-host' })];
+    return text(input === 'Reply with OK.' ? 'OK' : 'Reply to ' + input);
+  }));
+  const { command } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'full-cli' });
+  const all = await command('prov', 'ls', '--all');
+  assert.ok(all.some(item => item.id === 'deepseek' && !item.connected));
+  assert.equal((await command('prov', 'test', String(all.find(item => item.id === 'local').number))).modelId, 'fixture');
+  const empty = await runtime.dispatch('session.new', { name: 'A blank chat', workspace: runtime.snapshot().defaultWorkspaceId, permissionMode: 'full' });
+  await command('ss', 'use', empty.id);
+  const work = await command('ws', 'add', folder);
+  assert.equal((await command('ss', 'move', work.id)).workspaceId, work.id);
+  await command('msg', 'first');
+  assert.equal((await command('msg', 'send')).state, 'complete');
+  await command('ss', 'rename', 'UX fixture');
+  assert.equal((await command('ss', 'ls', 'UX'))[0].id, empty.id);
+  await assert.rejects(command('ss', 'move', work.id), /空闲主会话/u);
+  assert.equal((await command('ss', 'tree'))[0].current, true);
+  assert.equal((await command('msg', 'edit')).body, 'first');
+  await assert.rejects(command('msg', 'edit'), /草稿保留/u);
+  await assert.rejects(command('goal', 'set'), /不能设为目标/u);
+  await command('msg', 'revised');
+  assert.equal((await command('msg', 'send')).reply, 'Verified terminal output');
+  const [detail] = await command('ss', 'ct', '--full');
+  assert.equal(detail.number, 1);
+  assert.equal(detail.steps[0].text, 'Checking');
+  assert.equal(detail.steps.at(-1).text, 'Verified terminal output');
+  assert.match(detail.tools[0].output, /cli-host/u);
+  const pending = await runtime.dispatch('message.send', { session: empty.id, text: 'hold' });
+  await started.promise;
+  const next = await runtime.dispatch('message.send', { session: empty.id, text: 'queued' });
+  await command('msg', 'more context');
+  assert.equal((await command('msg', 'steer')).state, 'supplement');
+  assert.deepEqual((await command('ss', 'queue')).map(entry => entry.text), ['more context', 'queued']);
+  finish.resolve();
+  await runtime.sessions.waitRequest(pending.requestId, wait());
+  await runtime.sessions.waitRequest(next.requestId, wait());
+  assert.equal((await command('ss', 'ct', '2', '--full'))[0].supplements[0].input, 'more context');
+  assert.equal((await command('ss', 'ct'))[0].input, 'queued');
+  await command('ss', 'shelve');
+  await command('arc', 'ls');
+  assert.equal((await command('arc', 'show', '1')).length, 3);
+  assert.equal((await command('arc', 'ls'))[0].id, empty.id);
+});
+
 test('CLI archives sessions and resolves archive actions using the last displayed numbers across workspaces', { timeout: 35_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-archive-'));
   const project = join(folder, 'project');

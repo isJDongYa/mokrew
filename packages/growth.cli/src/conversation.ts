@@ -27,6 +27,8 @@ interface Progress {
   receipt: Receipt;
   status?: Turn['status'];
   stage?: Turn['stage'];
+  startedAt?: string;
+  finished?: { index: number; name: string; ok: boolean; code?: number; status?: string }[];
   toolName?: string;
   reviewId?: string;
   questionIds?: string[];
@@ -137,6 +139,11 @@ function liveDisplay(controller: AbortController, json: boolean) {
   };
   return {
     keyboard,
+    tool(line: string) {
+      if (!terminal) return;
+      clear();
+      output.write(safeTerminal(line) + '\n');
+    },
     get prompt() { return prompt },
     question(text: string) {
       clear();
@@ -202,12 +209,22 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
     display.show(receipt.state === 'queued' ? '排队中' : '正在生成回复');
     const args = { id: receipt.requestId, goalId };
     const announced = new Set<string>();
+    const shown = new Map<string, string>();
     for (;;) {
       const progress = await read<Progress>('message.observe', args);
       const { state, requestId } = progress.receipt;
       const waiting = progress.status === 'waiting' || progress.blocked;
       const reviewKey = progress.reviewId ?? (waiting || progress.toolName === 'external_terminal_connect' ? requestId : undefined);
       if (display.prompt && display.prompt.key !== reviewKey) display.finish();
+      if (!json && !display.prompt) {
+        for (const item of progress.finished ?? []) {
+          const key = requestId + ':' + item.index;
+          const status = item.status === 'running' ? '后台运行' : item.ok ? '完成' : '失败';
+          const line = [item.name, status, typeof item.code === 'number' ? '退出码 ' + item.code : ''].filter(Boolean).join(' · ');
+          if (shown.get(key) !== line) display.tool('  ' + (item.index + 1) + '. ' + line);
+          shown.set(key, line);
+        }
+      }
       if (!json && !display.prompt && progress.questionIds?.some(id => !announced.has(id))) {
         const snapshot = await read<Snapshot>('runtime.snapshot', {});
         const batches = pendingQuestions(snapshot.sessions.find(item => item.id === receipt.sessionId));
@@ -278,7 +295,8 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         return { data: { ...progress.receipt, state: 'waiting' },
           notice: '等待授权。运行 mokrew approval pending 或 mk ap pend 查看请求，处理后用 mk ss wait 继续等待。' };
       }
-      display.show(progressLine(progress));
+      const elapsed = progress.startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(progress.startedAt)) / 1000)) : 0;
+      display.show(progressLine(progress) + (elapsed ? ' · ' + elapsed + ' 秒' : ''));
       await delay(300, undefined, { signal });
     }
   } catch (error) {

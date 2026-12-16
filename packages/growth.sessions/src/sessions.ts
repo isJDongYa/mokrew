@@ -538,7 +538,13 @@ export class Sessions {
     const active = current(session);
     const review = active && (active === turn ? tools : toolsIn(active)).find(tool =>
       tool.state === 'permission' || tool.state === 'running' && tool.name === 'external_terminal_connect');
+    const finished = tools.flatMap((tool, index) => {
+      const result = tool.completion ?? tool.result;
+      if (tool.state !== 'done' || !result) return [];
+      return [{ index, name: tool.name, ok: result.ok, status: result.summary?.status, code: result.summary?.code }];
+    });
     return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
+      startedAt: turn?.startedAt, finished,
       ...(review ? { reviewId: review.authorization?.id ?? active!.id + ':' + review.id } : {}),
       questionIds: pendingQuestions(session).map(batch => batch.requestId),
       ...(goalId ? { goal: goal ?? null } : {}),
