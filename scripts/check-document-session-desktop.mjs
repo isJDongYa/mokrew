@@ -44,7 +44,7 @@ export async function checkSessionDesktop(ctx, options) {
       assert.equal(reply.document.id,id);
     } else {
       assert.notEqual(reply.document?.id,id);
-      const origin=reply.content.origin?.kind ?? reply.source?.kind ?? reply.document?.source;
+      const origin=reply.content.origin?.kind ?? reply.source?.kind ?? reply.document?.readSource ?? reply.document?.source;
       assert.ok(['saved','file','disk'].includes(origin),'disk provenance '+origin);
     }
     return detail;
