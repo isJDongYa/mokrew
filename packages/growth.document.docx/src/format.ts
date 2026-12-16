@@ -28,6 +28,10 @@ type WordSession = Omit<NativeSession, 'ast'> & {
 
 export function create() {
   return new NativeFormat('docx', {
+    policy: () => [
+      {rule:'pagination',behavior:'section-and-paragraph-constraints',basis:'document'},
+      {rule:'keep-lines',behavior:'relax-only-if-taller-than-empty-page',basis:'standard'},
+    ],
     originalIfUnchanged: true,
     async projection({ native, source }, request, signal) {
       if (request.view === 'word-save-extension') {

@@ -1,3 +1,4 @@
+import { exactLineExtent, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
 import { pageNumberText } from '../../word-page-number.js';
 import { startWordReflow, type WordReflowCache, type WordReflowPass } from './word-reflow.js';
 import { recordWordBreak, recordWordPageUsage, wordDeviceScale } from './word-page-metrics.js';
@@ -201,7 +202,12 @@ function blockSize(node: HTMLElement) {
   const equationWidth=node.hasAttribute('data-word-contains-math')?
     Array.from(node.querySelectorAll('math')).reduce((max,m)=>Math.max(max,m.scrollWidth,m.getBoundingClientRect().width,
       m.firstElementChild?.getBoundingClientRect().width??0),0):0;
-  return { before, after, height: rect.height + before + after,
+  const exact = node.tagName==='P' && node.dataset.wordLineRule==='exact'
+    && !node.querySelector('img,canvas,svg,math,video') && !parseFloat(style.paddingBlockStart)
+    && !parseFloat(style.paddingBlockEnd) && !parseFloat(style.borderBlockStartWidth) && !parseFloat(style.borderBlockEndWidth);
+  const pitch = node.style.lineHeight.endsWith('pt') ? pixels(parseFloat(node.style.lineHeight)) : parseFloat(style.lineHeight);
+  const extent = exact ? exactLineExtent(rect.height,pitch,1/64) : rect.height;
+  return { before, after, height: extent + before + after,
     ...(equationWidth>available+.5?{equationOverflow:{available,required:equationWidth}}:{}),
     ...(available<required && node.tagName==='P' ? {narrow:{available,required}} : {}) };
 }
@@ -268,7 +274,10 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
   }
   paintWordPageMargins(word, papers, viewport, borderImage);
   if (active && papers.length) papers[0]!.node.dataset.wordReflow=active.finish();
-  else if (reflow) reflow.cache.last=undefined;
+  else if (reflow) {
+    reflow.cache.generation = (reflow.cache.generation ?? 0) + 1;
+    reflow.cache.last=undefined;
+  }
   return papers.map(paper => paper.node);
 }
 
@@ -552,6 +561,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     // Width-specific measurements precede wrapping and can be reused even
     // when an anchor moves. Placement decisions depend on current obstacles.
     const pass=vertical || initials.size ? undefined : reflow;
+    const identities = pass && reflowKeys(flow.map(({node})=>node.dataset.paragraph));
     const sources = pass && flow.map(({block,node,before})=>
       node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin],[data-word-scale]') ? undefined
         : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent]));
@@ -569,7 +579,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             ...(rows.length ? { tableStart: wordTableStartHeight(rows, heights) } : {}),
             tableGeometry: node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined };
         };
-        return pass ? pass.measure(sectionIndex+'/'+width+'/'+index,sources?.[index],read) : read();
+        return pass ? pass.measure(sectionIndex+'/'+width+'/'+identities![index],sources?.[index],read) : read();
       })] as const;
     });
     const measurements = new Map(measured);
@@ -775,36 +785,23 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         const height = size.height - collapsed;
         const keys = footnotes([shown]);
         const reserved = noteSpace(keys, height);
-        let chain = size.height;
-        let after = size.after;
-        for (let next = index + 1; next < flow.length; next++) {
-          if (flow[next]!.before || object(flow[next - 1]!.block.paragraphFormat).keepWithNext !== true) break;
-          const following = measure(next);
-          chain += (following.tableStart ?? following.height) - Math.min(after, following.before);
-          after = following.after;
-          if (chain + reserved > capacity) {
-            // A continuous band can be shorter than a full page. Move an
-            // otherwise feasible chain before relaxing any keep constraint.
-            const full = paperHeight - sample.margin.top - sample.margin.bottom;
-            if (!offset || chain + reserved > full) {
-              decision('keep-next-relaxed',node,chain + reserved);
-              chain = size.height;
-              break;
-            }
-          }
-        }
-        const canAdvance = used > 0 || offset > 0 || page.reserved > 0;
-        const fits = (bodyHeight: number, notesHeight: number) =>
-          page.reserved + notesHeight + Math.max(tallest, used + bodyHeight) <= capacity + .05;
-        if (fits(chain - collapsed, reserved)) {
+        const emptyPageCapacity = paperHeight - sample.margin.top - sample.margin.bottom;
+        const {chain, canAdvance, keep, fits, whole, relaxed} = paragraphPlacement(size, {
+          capacity, fullHeight:emptyPageCapacity, offset, used, tallest, reserved:page.reserved,
+          noteHeight:reserved, collapsed,
+        }, style.keepLines === true, delta => {
+          const next = index + delta;
+          if (!flow[next] || flow[next]!.before || object(flow[next - 1]!.block.paragraphFormat).keepWithNext !== true) return;
+          return measure(next);
+        });
+        if (relaxed !== undefined) decision('keep-next-relaxed',node,relaxed);
+        if (whole) {
           body.append(shown);
           used += height;
           trailingMargin = size.after;
           addNotes(keys);
           return;
         }
-        const emptyPageCapacity = paperHeight - sample.margin.top - sample.margin.bottom;
-        const keep = canAdvance && (chain > size.height || style.keepLines === true && size.height <= emptyPageCapacity);
         if (keep) decision(chain > size.height ? 'keep-next' : 'keep-lines',node,chain+reserved);
         if (!keep) {
           if (style.keepLines === true && size.height > emptyPageCapacity) decision('keep-lines-relaxed',node,size.height);
@@ -857,7 +854,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
         // Keep chains depend on the following block. Split, wrapped and
         // note-bearing paragraphs always go through the full fitting path.
         const independent = object(block.paragraphFormat).keepWithNext !== true && sources?.[index];
-        const old = independent && checkpoint('p/'+index, independent, false);
+        const old = independent && checkpoint('p/'+identities![index], independent, false);
         if (old) {
           for (const kind of old.advances) advance(kind);
           restoreWordTabs(node,measure(index).tabs);

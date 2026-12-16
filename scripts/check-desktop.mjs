@@ -1235,6 +1235,9 @@ try {
       watermark: ['./check-docx-watermark-desktop.mjs', 'watermarkFixtures', 'checkDocxWatermark'],
       recipient: ['./check-docx-recipient-rules-desktop.mjs', 'recipientRuleFixtures', 'checkDocxRecipientRules'],
     } : docxBatch === '42' ? {
+      ...(process.env.MOKREW_DOCX_SCENARIO==='flow417' ? {
+        flow417: ['./check-docx-flow-desktop.mjs','flowFixtures','checkDocxFlow'],
+      } : {}),
       coreKeepRules: ['./check-docx-break-constraints-desktop.mjs','breakFixtures','checkKeepRules'],
       corePageMarkers: ['./check-docx-break-constraints-desktop.mjs','breakFixtures','checkPageMarkers'],
       coreBreakCommands: ['./check-docx-break-constraints-desktop.mjs','breakCommandFixtures','checkBreakCommands'],
@@ -1357,6 +1360,9 @@ try {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
       sourceAttributes: ['./check-docx-source-attributes-desktop.mjs', 'wordSourceAttributeFixtures', 'checkDocxSourceAttributes'],
+      ...(process.env.MOKREW_DOCX_SCENARIO==='session417' ? {
+        session417: ['./check-docx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
+      } : {}),
       astFidelity: ['./check-docx-ast-fidelity-desktop.mjs', 'astFidelityFixtures', 'checkDocxAstFidelity'],
       evidencePipeline: ['./check-docx-evidence-desktop.mjs', 'evidenceFixtures', 'checkDocxEvidence'],
       vendorExtension: ['./check-docx-vendor-extension-desktop.mjs', 'vendorExtensionFixtures', 'checkDocxVendorExtension'],

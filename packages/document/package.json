@@ -59,6 +59,10 @@
       "types": "./src/drawing/shapeGeometry.ts",
       "default": "./dist/drawing/shapeGeometry.js"
     },
+    "./docx/reflow": {
+      "types": "./src/docx/reflow.ts",
+      "default": "./dist/docx/reflow.js"
+    },
     "./docx/static-svg": {
       "types": "./src/docx/static-svg.ts",
       "default": "./dist/docx/static-svg.js"

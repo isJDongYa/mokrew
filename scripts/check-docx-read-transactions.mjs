@@ -161,20 +161,20 @@ test('TX-08 duplicate transport, reordered previews, abandoned branch and late c
   const current=async()=>(await read({id},{scope:'paragraph',id:p.id})).content.word.text;
   assert.equal(await current(),'一次'+p.preview);
   await assert.rejects(edit(insert(p.id,'冲突'),initial.revision,'once'),/请求 ID/u);
-  const owner=tree.tree.startById('mokrew.documents');
-  const engineFor=owner.engine;
+  // Hold the result on the actual bound driver. Replacing the engine would
+  // exercise a provider change instead of the history race under test.
+  const driver=tree.tree.startById('mokrew.document.docx').driver;
+  const project=driver.projection;
   const entered=Promise.withResolvers(),gate=Promise.withResolvers();
   let blocked=true;
-  owner.engine=async function(...args){
-    const trusted=await engineFor.call(this,...args);
-    if(!blocked||args[0].id!==id)return trusted;
-    blocked=false;
-    return {async project(...request){
-      const result=await trusted.project(...request);
+  driver.projection=async function(value,...args){
+    const result=await project.call(this,value,...args);
+    if(blocked && value.source.id===id){
+      blocked=false;
       entered.resolve();
       await gate.promise;
-      return result;
-    }};
+    }
+    return result;
   };
   try {
     const old=read({id},{scope:'paragraph',id:p.id});
@@ -192,7 +192,7 @@ test('TX-08 duplicate transport, reordered previews, abandoned branch and late c
     assert.deepEqual(await edit(request,initial.revision,'once'),one);
     assert.equal(await current(),'分支'+p.preview);
     clean();
-  } finally {gate.resolve();owner.engine=engineFor}
+  } finally {gate.resolve();driver.projection=project}
   const branch=await status();
   await restart();
   assert.equal(await current(),'分支'+p.preview);
