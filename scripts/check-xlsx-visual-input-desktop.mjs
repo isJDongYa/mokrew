@@ -640,10 +640,13 @@ export async function checkXlsxVisualInput(context) {
   await select('F5');
   await type(longLabel);
   await keyed('Enter');
-  await wait(alert + '[data-severity="information"]','the authored long-label rule is informational');
-  await hit('accept the longer label',alert + ' button[aria-label="确认"]');
+  const notice='.sheet-validation-information[data-cell="F5"]';
+  await wait(notice,'the authored long-label rule is informational');
+  await selected('F5');
   await display('F5',longLabel);
-  await selected('F6');
+  await hit('dismiss the notice after the longer label is already committed',notice+' button[aria-label="关闭提示"]');
+  await display('F5',longLabel);
+  await selected('F5');
   await undo();
   await display('F5',String(shortLabel.value));
   await redo();
@@ -690,6 +693,7 @@ export async function checkXlsxVisualInput(context) {
     assert.equal((await status()).revision,beforeNative.revision);
     assert.deepEqual(await Promise.all(nativeReferences.map(ref => view(ref))),nativeOriginal);
     assert.equal(await evaluate('navigator.clipboard.readText()'),'Visual, assisted\t90');
+    assert.ok(await evaluate(ui(grid)+'.contains(document.activeElement)'), 'blocked paste returns focus to the grid');
     await keyed('Escape');
     await until(()=>evaluate('!'+ui(clipboard)),'Escape clears the tracked source after a blocked paste');
   }

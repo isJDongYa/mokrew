@@ -1,4 +1,4 @@
-import { NumericSum } from '../ast/accumulator.js';
+import { NumericSum, sumNumbers } from '../ast/accumulator.js';
 
 type Matrix = ReadonlyArray<ReadonlyArray<number>>;
 type MatrixError = '#NUM!' | '#VALUE!' | '#N/A' | '#DIV/0!';
@@ -125,10 +125,20 @@ export function probabilityBetween(values: readonly number[], probabilities: rea
 
 /** Orthogonal columns avoid squaring the condition number as normal equations do. */
 function fitRegression(predictors: Matrix, observed: readonly number[], constant: boolean) {
-  const columns = transpose(predictors);
   const count = observed.length;
-  const columnsWithConstant = constant ? [observed.map(() => 1), ...columns] : columns;
-  if (count * columnsWithConstant.length ** 2 > maxDenseOperations) return;
+  if (count * (predictors[0]!.length + Number(constant)) ** 2 > maxDenseOperations) return;
+  // Translate before forming the QR basis. With an intercept this preserves
+  // the model, but prevents a narrow column at a large offset being dropped
+  // as collinear with the constant. No translation is valid through zero.
+  const offset = (v:readonly number[]) => constant && v.every(x => Number.isFinite(x-v[0]!)) ? v[0]! : 0;
+  const columns = transpose(predictors);
+  const origins = columns.map(offset);
+  const shifts = columns.map((column,j) => column.map(x => x - origins[j]!));
+  const scales = shifts.map(column => column.reduce((m,v) => Math.max(m,Math.abs(v)),0) || 1);
+  const normalized = shifts.map((column,j) => column.map(v => v / scales[j]!));
+  const y0 = offset(observed);
+  const target = observed.map(y => y-y0);
+  const columnsWithConstant = constant ? [observed.map(() => 1), ...normalized] : normalized;
   const retained: number[] = [];
   const basis: number[][] = [];
   const triangular: number[][] = [];
@@ -161,14 +171,16 @@ function fitRegression(predictors: Matrix, observed: readonly number[], constant
     }
     return target;
   };
-  solve(basis.map(axis => dot(axis, observed))).forEach((value, index) => { coefficients[retained[index]!] = value; });
+  solve(basis.map(axis => dot(axis, target))).forEach((value, index) => { coefficients[retained[index]!] = value; });
   if (!coefficients.every(Number.isFinite)) return;
-  const intercept = constant ? coefficients[0]! : 0;
-  const slopes = constant ? coefficients.slice(1) : coefficients;
-  const predict = (row: readonly number[]) => intercept + dot(row, slopes);
-  const residualSS = observed.reduce((sum, truth, index) => sum + (truth - predict(predictors[index]!)) ** 2, 0);
-  const mean = constant ? observed.reduce((sum, value) => sum + value, 0) / count : 0;
-  const totalSS = observed.reduce((sum, truth) => sum + (truth - mean) ** 2, 0);
+  const localConstant = constant ? coefficients[0]! : 0;
+  const slopes = coefficients.slice(Number(constant)).map((v,j) => v / scales[j]!);
+  const intercept = sumNumbers([y0, localConstant, ...slopes.map((s,j) => -s*origins[j]!)]);
+  const fitted = (row:readonly number[]) => sumNumbers([localConstant, ...row.map((x,j) => (x-origins[j]!)*slopes[j]!)]);
+  const predict = (row:readonly number[]) => y0 + fitted(row);
+  const residualSS = target.reduce((sum, truth, index) => sum + (truth - fitted(predictors[index]!)) ** 2, 0);
+  const mean = constant ? sumNumbers(target) / count : 0;
+  const totalSS = target.reduce((sum, truth) => sum + (truth - mean) ** 2, 0);
   const df = count - retained.length;
   const regressionDF = retained.length - Number(constant);
   const standardVariance = df ? residualSS / df : NaN;
@@ -176,10 +188,18 @@ function fitRegression(predictors: Matrix, observed: readonly number[], constant
     const variances = coefficients.map(() => 0);
     for (const col of retained.keys()) {
       const inverse = solve(retained.map((_, index) => Number(col === index)));
+      // The inverse triangular factors describe the translated model.
+      // Apply the same change of basis to each column before taking norms.
+      let interceptFactor = 0;
       inverse.forEach((value, index) => {
         const key = retained[index]!;
-        variances[key] = variances[key]! + value ** 2;
+        if (constant && key === 0) { interceptFactor = value; return; }
+        const axis = key - Number(constant);
+        const unscaled = value / scales[axis]!;
+        variances[key] = variances[key]! + unscaled ** 2;
+        interceptFactor -= origins[axis]! * unscaled;
       });
+      if (constant) variances[0] = variances[0]! + interceptFactor ** 2;
     }
     return variances.map(value => Math.sqrt(value * standardVariance));
   };

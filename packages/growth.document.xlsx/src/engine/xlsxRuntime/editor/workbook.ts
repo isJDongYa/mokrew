@@ -1239,15 +1239,16 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
       !previousFilter.columns.some(c=>c.columnId===command.columnId && c.criteria)))
     throw new Error('筛选区域或条件已更改，请重新选择。');
   const dateSystem=xlsxCalendarSystem(ast.workbook);
-  const refreshed=reapply?refreshedFilter(sheet,previousFilter,command.criteria.asOf,dateSystem):undefined;
+  const strict=ast.workbook.conformance==='strict';
+  const refreshed=reapply?refreshedFilter(sheet,previousFilter,command.criteria.asOf,dateSystem,strict):undefined;
   const edit = reapply ? {reference:previousFilter.reference,thresholds:refreshed.changes} :
     refreshVisibility ? {reference:sheet.autoFilter.reference} :
-    replacing ? normalizeXlsxAutoFilter(command.filter,sheetId) : normalizeXlsxFilterColumn(command,sheet);
+    replacing ? normalizeXlsxAutoFilter(command.filter,sheetId,dateSystem,strict) : normalizeXlsxFilterColumn(command,sheet);
   if(edit.criteria?.kind==='top10'||edit.criteria?.kind==='dynamic'){
     // Calculate against all data rows, including rows hidden by another
     // column. Cached thresholds supplied by a client are never authoritative.
     const single={reference:edit.reference,columns:[{columnId:edit.columnId,criteria:edit.criteria}]};
-    edit.criteria=refreshedFilter(sheet,single,command.criteria.asOf,dateSystem).filter.columns[0].criteria;
+    edit.criteria=refreshedFilter(sheet,single,command.criteria.asOf,dateSystem,strict).filter.columns[0].criteria;
   }
   if (edit.criteria?.kind === 'color' && !styles[edit.criteria.differentialFormatId])
     throw new Error('筛选引用的颜色样式不存在');

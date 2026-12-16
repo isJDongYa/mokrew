@@ -746,12 +746,12 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     passed('XLSX-L-064');
     const dialog='.sheet-validation-dialog';
     const control=caption=>dialog+' [aria-label="'+caption+'"]';
-    const source=control('列表来源');
+    const source=control('来源');
     const submit=dialog+' button[type=submit]';
     const options=async cell=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),
       view:'validationOptions',sheet:'workbook:sheet:1',cell})).content.options;
     const defaults=['Pending','Reviewed','Follow-up'];
-    const open=async (name='数据验证')=>{
+    const open=async (name='有效性')=>{
       await hit('select Data',tab('data'));
       await hit('open '+name,tool(name));
       await wait(source);
@@ -759,9 +759,9 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     };
     await open();
     await shot('L065-rule');
-    await hit('message tab',control('输入提示'));
-    const toggle=control('选择单元格时显示输入提示');
-    const title=control('提示标题');
+    await hit('message tab',dialog+' [role=tab][aria-label="输入信息"]');
+    const toggle=control('选定单元格时显示输入信息');
+    const title=dialog+' .sheet-validation-tab:not([hidden]) input[aria-label="标题"]';
     await wait(title+':disabled');
     await hit('activate',toggle);
     await fill(title,'Keep this');
@@ -770,19 +770,16 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     await hit('activate again',toggle);
     assert.equal(await read(title),'Keep this');
     await hit('close without changing input prompts',control('取消'));
-    await open('下拉列表');
+    await open();
     await fill(source,'Pending,,Reviewed');
     await hit('reject empty item',submit);
     await until(()=>evaluate(ui(dialog+' .sheet-validation-status')+'.textContent.includes("空项")'),'blank list item is rejected');
-    await hit('open full settings',control('高级设置'));
-    await fill(control('来源类型'),'reference');
-    await fill(source,'NoSuchValidationName');
+    await fill(source,'=NoSuchValidationName');
     await hit('check name',submit);
     await until(()=>evaluate(ui(dialog+' .sheet-validation-status')+'.textContent.includes("找不到此名称")'),'unknown name explained');
     await shot('L069-name');
-    await fill(control('来源类型'),'items');
     await fill(source,'Pending,Corrected');
-    await hit('only edit the current cell',control('仅当前单元格 D5'));
+    await hit('show the affected range',dialog+' summary');
     assert.equal(await read(control('应用范围')),'D5');
     await shot('L067-scope');
     await changed(()=>hit('split the original rule',submit));
@@ -793,8 +790,8 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     assert.deepEqual(await options('D5'),defaults);
     await select('D5');
     await open();
-    await hit('clear this cell only',control('仅当前单元格 D5'));
-    await hit('clear validation',control('清除规则'));
+    assert.equal(await read(control('应用范围')),'D5');
+    await hit('clear validation',control('全部清除'));
     await changed(()=>hit('confirm clearing',submit));
     assert.deepEqual(await options('D5'),[]);
     assert.deepEqual(await options('D6'),defaults);

@@ -114,7 +114,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   audit: (action: SheetAuditAction, anchor: HTMLElement, list?:boolean) => void, hasTrace: boolean,
   editNumberFormat: (anchor: HTMLElement, selection: SheetSelection) => void,
   editCellFormat: (anchor: HTMLElement, selection: SheetSelection, tab:string) => void,
-  editDataValidation: (anchor: HTMLElement, selection: SheetSelection,quick?:boolean) => void,
+  editDataValidation: (anchor: HTMLElement, selection: SheetSelection,quick?:boolean|'circle'|'clearCircles') => void,
   conditionalFormat: (anchor: HTMLElement, selection: SheetSelection) => void,
   dataTool: (mode: SheetDataTool, anchor: HTMLElement, selection: SheetSelection) => void,
   revisionHistory: ((anchor: HTMLElement) => void) | undefined,
@@ -1464,10 +1464,20 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       tools.group(['数据工具', 'Data tools'],
       tools.menu(['重复项','Duplicates'],'copy',duplicateTools.menu),
       localPanels.lookup(),launchTool('split', ['分列', 'Text to columns'], 'columns-2'),
-      tools.action(['数据验证', 'Data validation'], 'list-checks', anchor => {
-        const selection = selected();
-        if (selection) editDataValidation(anchor, selection);
-      }, { disabled: !sheetId }),directionFill(),
+      dataSplit(tools.action(['有效性','Data validation'], 'list-checks', anchor => {
+        const selection=selected();
+        if(selection)editDataValidation(anchor,selection);
+      },{disabled:!sheetId||sheetProtected}),tools.menu(['有效性选项','Data validation options'],'chevron-down',[
+        {label:tools.label(['有效性','Data validation']),icon:'list-checks',disabled:sheetProtected,run:()=>{
+          const selection=selected();if(selection)editDataValidation(document.body,selection);
+        }},
+        {label:tools.label(['圈释无效数据','Circle invalid data']),icon:'circle-alert',run:()=>{
+          const selection=selected();if(selection)editDataValidation(document.body,selection,'circle');
+        }},
+        {label:tools.label(['清除验证标识圈','Clear validation circles']),icon:'circle-off',run:()=>{
+          const selection=selected();if(selection)editDataValidation(document.body,selection,'clearCircles');
+        }},
+      ])),directionFill(),
         tools.action(['高级分列','Advanced text to columns'],'columns-2',()=>advancedSplit.run(),{disabled:!target||sheetProtected}),
         launchTool('smartFill',['智能填充','Smart fill'],'sparkles'),
       tools.action(['下拉列表','Drop-down list'],'list',anchor=>{

@@ -37,11 +37,9 @@ async function exercise({project,tree,activeDocument,host,ui,evaluate,until,open
   const frames=()=>evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   const tap=async s=>{
     await wait(s);
-    if(s===submit){
-      await frames();
-      await until(()=>evaluate(`(()=>{const el=`+ui(s)+`;if(!el)return false;
-        const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`),'submit reachable');
-    }
+    await frames();
+    await until(()=>evaluate(`(()=>{const el=`+ui(s)+`;if(!el)return false;
+      const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))})()`),'reachable '+s);
     await mouseClick(s);
   };
   const read=(s,k='value')=>evaluate(ui(s)+'?.'+k);

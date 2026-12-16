@@ -70,10 +70,11 @@ export async function checkXlsxForeignClipboard({openOffice,reopenSavedOffice,sa
   async function setList(ref,items) {
     await select(ref);
     await hit('open the Data tab for the validation rule','.document-ribbon [role=tab][aria-label="数据"]');
-    await hit('open the native data-validation editor',command('数据验证'));
+    await hit('open the native data-validation editor',command('有效性'));
     const dialog='.sheet-validation-dialog';
-    await wait(dialog+' [aria-label="列表来源"]','literal validation items are editable');
-    await valueOf(dialog+' [aria-label="列表来源"]',items);
+    await valueOf(dialog+' select[aria-label="允许"]','list');
+    await wait(dialog+' [aria-label="来源"]','literal validation items are editable');
+    await valueOf(dialog+' [aria-label="来源"]',items);
     await hit('apply the list to the selected cells',dialog+' button[type=submit]');
     await waitForForm();
   }

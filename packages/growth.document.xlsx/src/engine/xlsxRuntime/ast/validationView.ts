@@ -21,13 +21,13 @@ function scalar(value) {
   return value?.kind === 'blank' ? null : value?.kind === 'error' ? undefined : value?.value;
 }
 
-function resultList(result) {
+function resultList(result, includeBlanks=false) {
   if (!result || result.kind === 'error') return undefined;
   const values = result.kind === 'array' ? result.rows.flat() : result.kind === 'sparse' ? result.values : [result];
-  return values.map(scalar).filter(value => value !== undefined && value !== null && value !== '');
+  return values.map(scalar).filter(value => value !== undefined && (includeBlanks || value !== null && value !== ''));
 }
 
-function ruleContext(calculation, rule, sheetId, cell) {
+function ruleContext(calculation, rule, sheetId, cell, includeBlanks=false) {
   const anchor = parseXlsxCellRangeReference(rule.ranges[0]).start;
   const { row, column } = parseXlsxCellReference(cell);
   const evaluate = expression => calculation.evaluateAt(sheetId, cell,
@@ -38,7 +38,7 @@ function ruleContext(calculation, rule, sheetId, cell) {
       if (result.kind === 'error' && ['#CALC!', '#NAME?', '#BLOCKED!'].includes(result.code)) return undefined;
       return (result.kind === 'number' || result.kind === 'boolean') && Boolean(result.value);
     },
-    resolveList: expression => resultList(evaluate(expression)) };
+    resolveList: expression => resultList(evaluate(expression), includeBlanks) };
 }
 
 function calculation(ast, options) {
@@ -118,6 +118,24 @@ export function xlsxTransferValidationTargets(ast, command) {
 
 export function readXlsxValidationOptions(ast, request, options) {
   const sheet = ast.worksheets.get(request.sheet);
+  // A viewport can span several frozen panes. Evaluate its visible rules against
+  // a single snapshot, including advisory rules, without making a trial edit.
+  if (request.checkCells!==undefined) {
+    if (!sheet || !Array.isArray(request.checkCells) || request.checkCells.length>4096)
+      throw new RangeError('Invalid validation viewport');
+    const invalid=[],unknown=[];
+    let values;
+    for(const cell of new Set(request.checkCells)) {
+      const rules=applicable(sheet,cell);
+      if(!rules.length)continue;
+      values??=calculation(ast,options);
+      const proposed=scalar(values.readAt(sheet.id,cell));
+      const verdicts=rules.map(rule=>validationVerdict(proposed,values,rule,sheet.id,cell));
+      if(verdicts.some(v=>!v.valid&&!unavailable.has(v.reason)))invalid.push(cell);
+      else if(verdicts.some(v=>unavailable.has(v.reason)))unknown.push(cell);
+    }
+    return {invalid,unknown};
+  }
   if (typeof request.sourcePreview==='string') {
     const source=request.sourcePreview;
     if (!sheet || !source || source.length>8192) throw new RangeError('Invalid list source');
@@ -130,8 +148,11 @@ export function readXlsxValidationOptions(ast, request, options) {
   if (typeof request.splitValidationId==='string') {
     const rule=applicable(sheet,request.cell).find(item=>item.id===request.splitValidationId);
     if (!rule) throw new Error('Validation target has changed');
-    const remove=parseXlsxCellRangeReference(request.cell);
+    const remove=parseXlsxCellRangeReference(request.splitRange??request.cell);
     const areas=rule.ranges.map(parseXlsxCellRangeReference);
+    if(!areas.some(area=>remove.start.row>=area.start.row&&remove.end.row<=area.end.row&&
+      remove.start.column>=area.start.column&&remove.end.column<=area.end.column))
+      throw new RangeError('Select a range within the validation rule');
     const keep=areas.flatMap(area=>subtractXlsxRectangle(area,remove));
     if (!keep.length) return {};
     const ranges=keep.map(({start,end})=>{
@@ -153,7 +174,7 @@ export function readXlsxValidationOptions(ast, request, options) {
   const offset = Number.isSafeInteger(request.offset) && request.offset >= 0 ? request.offset : 0;
   const count = Number.isSafeInteger(request.count) && request.count > 0 ? Math.min(200, request.count) : 35;
   const values = calculation(ast, options);
-  const choices = validationList(rule, ruleContext(values, rule, sheet.id, request.cell));
+  const choices = validationList(rule, ruleContext(values, rule, sheet.id, request.cell, request.includeBlanks===true));
   if (!choices) return { options: [], total: 0, issue: 'list-source-unavailable' };
   return { options: choices.slice(offset, offset + count), total: choices.length };
 }

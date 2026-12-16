@@ -47,7 +47,7 @@ function interval(type:string,asOf:string,system:string) {
     valueIso:from+'T00:00:00',maximumValueIso:to+'T00:00:00'};
 }
 
-function refresh(criteria:Criteria,values:number[],asOf:string,system:string):Criteria {
+function refresh(criteria:Criteria,values:number[],asOf:string,system:string,strict:boolean):Criteria {
   if(criteria.kind==='top10'){
     const requested=criteria.value!;
     const size=criteria.percent?Math.max(1,Math.floor(values.length*requested/100)):Math.floor(requested);
@@ -58,7 +58,7 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string):Cr
     return {...other,filterValue:sorted[criteria.top?sorted.length-rank:rank-1]};
   }
   const type=criteria.type!;
-  if(type==='null'||/^[QM]\d+$/u.test(type))return criteria;
+  if(type==='null'||/^[QM]\d+$/u.test(type))return {kind:criteria.kind,type};
   if(type==='aboveAverage'||type==='belowAverage'){
     const {value,maximumValue,valueIso,maximumValueIso,...other}=criteria;
     if(!values.length)return other;
@@ -71,13 +71,14 @@ function refresh(criteria:Criteria,values:number[],asOf:string,system:string):Cr
     return {...other,value:mean};
   }
   const bounds=interval(type,asOf,system);
-  const iso=criteria.valueIso!==undefined||criteria.maximumValueIso!==undefined;
-  const serial=!iso||criteria.value!==undefined||criteria.maximumValue!==undefined;
+  // Strict omits maxVal, including for workbooks using the 1904 calendar.
+  const iso=strict||criteria.valueIso!==undefined||criteria.maximumValueIso!==undefined;
+  const serial=!strict&&(!iso||criteria.value!==undefined||criteria.maximumValue!==undefined);
   return {kind:criteria.kind,type,...(serial&&{value:bounds.value,maximumValue:bounds.maximumValue}),
     ...(iso&&{valueIso:bounds.valueIso,maximumValueIso:bounds.maximumValueIso})};
 }
 
-export function refreshedFilter(sheet:Sheet,filter:Filter,asOf:string,system:string) {
+export function refreshedFilter(sheet:Sheet,filter:Filter,asOf:string,system:string,strict=false) {
   const {start,end}=parseXlsxCellRangeReference(filter.reference);
   const changes:Threshold[]=[];
   const columns=filter.columns.map(column=>{
@@ -91,7 +92,7 @@ export function refreshedFilter(sheet:Sheet,filter:Filter,asOf:string,system:str
       if(value!==undefined)values.push(value);
       else if(!cell.content&&cell.formula)throw new Error('筛选列中的公式缺少计算结果，请先重算。');
     }
-    const criteria=Object.freeze(refresh(rule,values,asOf,system));
+    const criteria=Object.freeze(refresh(rule,values,asOf,system,strict));
     if(['value','maximumValue','filterValue','valueIso','maximumValueIso'].every(
         key=>rule[key as keyof Criteria]===criteria[key as keyof Criteria]))return column;
     changes.push({columnId:column.columnId,kind:rule.kind,criteria});

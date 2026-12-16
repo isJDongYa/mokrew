@@ -227,18 +227,21 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     await hit('redo the merge with the same rule', 'button[aria-label="重做"]:not(:disabled)');
     await span('B5', '74', 1, 3);
     await go('B8:C8', 'C8');
-    await hit('open merge rules for an empty covered cell', mergeButton);
-    await hit('use the empty-only merge rule', safe);
+    const beforeEmpty = await status();
+    await hit('merge an empty covered cell without a destructive confirmation',mergeButton);
     await span('B8', 'Ready for release', 1, 2);
+    assert.equal((await status()).cursor,beforeEmpty.cursor+1);
+    assert.equal(await evaluate('Boolean('+ui(keep)+')'),false);
     if (checkRestrictions) {
       const rule = '.sheet-validation-dialog';
-      const source = rule+' [aria-label="列表来源"]';
+      const source = rule+' [aria-label="来源"]';
       const mergedCells = async document => (await inspect(document,editing,{view:'grid',rowStart:8,rowCount:1,columnStart:2,columnCount:3})).rows[0].cells;
       const original = await mergedCells(id);
       await go('C8','B8','B8');
       await hit('show the Data ribbon','[role=tab][aria-label="数据"]');
       await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
-      await hit('add a list rule to the merged anchor','[data-office-command="数据验证"]');
+      await hit('add a list rule to the merged anchor','[data-office-command="有效性"]');
+      await valueOf(rule+' select[aria-label="允许"]','list');
       await shot('merge-validation-settings');
       await until(()=>evaluate('Boolean('+ui(source)+')'),'the original editable target is in the validation form');
       assert.equal(await evaluate(ui(rule+' [aria-label="应用范围"]')+'.value'),'B8');

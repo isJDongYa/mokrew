@@ -1,3 +1,5 @@
+import { sumNumbers } from '../ast/accumulator.js';
+
 type NumericResult = number | '#DIV/0!' | '#NUM!' | '#N/A';
 type Pair = readonly [number, number];
 
@@ -19,7 +21,7 @@ export function centeredSample(values: readonly number[]) {
   const mean = values.reduce((s,x) => s+(x-origin)/scale,0)/values.length;
   const centered = (x:number) => (x-origin)/scale-mean;
   const squared = values.reduce((s,x) => s+centered(x)**2,0);
-  return {scale,centered,squared};
+  return {origin,scale,mean,centered,squared};
 }
 
 export function varianceStatistic(values:readonly number[], population:boolean, deviation:boolean): NumericResult {
@@ -85,43 +87,25 @@ export function regressionStatistic(name: string, pairs: readonly Pair[], foreca
     const covariance = pairs.reduce((sum,[y,x])=>sum+a.centered(y)*b.centered(x),0)/count;
     return covariance*Math.max(a.scale,b.scale)*Math.min(a.scale,b.scale);
   }
-  let xScale = 0;
-  let yScale = 0;
-  for (const [y, x] of pairs) {
-    xScale = Math.max(xScale, Math.abs(x));
-    yScale = Math.max(yScale, Math.abs(y));
-  }
-  xScale ||= 1;
-  yScale ||= 1;
-  let count = 0;
-  let meanX = 0;
-  let meanY = 0;
-  let varianceX = 0;
-  let varianceY = 0;
-  let covariance = 0;
-  for (const [y, x] of pairs) {
-    const dx = x / xScale - meanX;
-    const dy = y / yScale - meanY;
-    count++;
-    meanX += dx / count;
-    meanY += dy / count;
-    varianceX += dx * (x / xScale - meanX);
-    varianceY += dy * (y / yScale - meanY);
-    covariance += dx * (y / yScale - meanY);
-  }
-  if (!varianceX) return '#DIV/0!';
+  const x = centeredSample(pairs.map(pair => pair[1]));
+  const y = centeredSample(pairs.map(pair => pair[0]));
+  if (!x.squared) return '#DIV/0!';
+  const covariance = pairs.reduce((sum, [v, u]) => sum + x.centered(u) * y.centered(v), 0);
   if (name === 'CORREL' || name === 'PEARSON' || name === 'RSQ') {
-    if (!varianceY) return '#DIV/0!';
-    const coefficient = Math.max(-1, Math.min(1, covariance / (Math.sqrt(varianceX) * Math.sqrt(varianceY))));
+    if (!y.squared) return '#DIV/0!';
+    const coefficient = Math.max(-1, Math.min(1, covariance / (Math.sqrt(x.squared) * Math.sqrt(y.squared))));
     return name === 'RSQ' ? coefficient * coefficient : coefficient;
   }
-  const slope = covariance / varianceX;
-  if (name === 'SLOPE') return slope * yScale / xScale;
+  const slope = covariance / x.squared;
+  if (name === 'SLOPE') return slope * y.scale / x.scale;
   if (name === 'STEYX') {
-    if (count < 3) return '#DIV/0!';
-    const squared = pairs.reduce((sum, [y, x]) => sum + (y / yScale - meanY - slope * (x / xScale - meanX)) ** 2, 0);
-    return Math.sqrt(squared / (count - 2)) * yScale;
+    if (pairs.length < 3) return '#DIV/0!';
+    const residual = pairs.reduce((sum, [v, u]) => sum + (y.centered(v) - slope * x.centered(u)) ** 2, 0);
+    return Math.sqrt(residual / (pairs.length - 2)) * y.scale;
   }
-  const x = (forecast ?? 0) / xScale;
-  return (meanY + slope * (x - meanX)) * yScale;
+  // Keep the large constant and the small regression residual separate. If
+  // both axes are offset, an early addition would round away the intercept.
+  const offset = (forecast ?? 0) - x.origin;
+  const position = Number.isFinite(offset) ? offset / x.scale : (forecast ?? 0) / x.scale - x.origin / x.scale;
+  return sumNumbers([y.origin, y.mean * y.scale, slope * position * y.scale, -slope * x.mean * y.scale]);
 }

@@ -137,6 +137,7 @@ export type SheetTrace = {
   source: { sheetId:string; cell:string };
 };
 type SheetOptions = {
+  circledValidationSheets?:Set<string>;
   finalized?: boolean;
   resumeEditing?: () => Promise<void>;
   referenceMode?: 'A1' | 'R1C1';
@@ -1987,7 +1988,58 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         && value.column >= range.start.column && value.column <= range.end.column;
     }));
   }
+  const circledSheets=options.circledValidationSheets??new Set<string>();
+  let circleGeneration=0;
+  function paintValidationCircles(){
+    const generation=++circleGeneration;
+    const sheet=current?.sheet.id;
+    grid.querySelectorAll('.sheet-validation-circle').forEach(el=>el.remove());
+    if(!sheet||!circledSheets.has(sheet)||!current?.sheet.dataValidations?.length)return;
+    const cells=new Map<string,HTMLElement[]>();
+    for(const td of grid.querySelectorAll<HTMLElement>('td[data-cell]')){
+      const cell=td.dataset.cell!;
+      if(!rulesAt(cell).length)continue;
+      const nodes=cells.get(cell)??[];
+      nodes.push(td);cells.set(cell,nodes);
+    }
+    const addresses=Array.from(cells.keys());
+    if(!addresses.length)return;
+    app.act(async()=>{
+      for(let i=0;i<addresses.length;i+=4096){
+        try{
+          const result=await options.read({view:'validationOptions',sheet,checkCells:addresses.slice(i,i+4096)},options.signal);
+          if(options.signal.aborted||generation!==circleGeneration||sheet!==current?.sheet.id)return;
+          for(const address of Array.isArray(result.invalid)?result.invalid:[]){
+            for(const node of cells.get(address)??[]){
+              const mark=element('span','sheet-validation-circle');
+              mark.setAttribute('role','img');
+              mark.setAttribute('aria-label',app.language.startsWith('zh')?'无效数据':'Invalid value');
+              node.append(mark);
+            }
+          }
+        }catch(error){
+          if(options.signal.aborted||generation!==circleGeneration)return;
+          throw error;
+        }
+      }
+    });
+  }
+  let notice:{sheet:string;cell:string;node:HTMLElement;dismiss:()=>void}|undefined;
+  function positionNotice(){
+    if(!notice)return;
+    const {sheet,cell,node}=notice;
+    const target=activePane?.surface.querySelector<HTMLElement>('td[data-cell="'+CSS.escape(cell)+'"]');
+    node.hidden=true;
+    if(current?.sheet.id!==sheet||!activePane||!target||print)return;
+    const rect=target.getBoundingClientRect(),viewport=activePane.scroller.getBoundingClientRect();
+    if(!rect.width||rect.left>=viewport.right||rect.right<=viewport.left||rect.top>=viewport.bottom||rect.bottom<=viewport.top)return;
+    const bounds=grid.getBoundingClientRect(),scale=bounds.width/grid.offsetWidth||1;
+    node.hidden=false;
+    positionValidationPrompt(node,grid,undefined,{left:(rect.left-bounds.left)/scale,
+      top:(rect.top-bounds.top)/scale,bottom:(rect.bottom-bounds.top)/scale});
+  }
   function updateValidation(id: string): void {
+    positionNotice();
     validationList.hidden = validationPrompt.hidden = true;
     if (!writable() || print || entry || !current) return;
     const key = current.sheet.id + '!' + id;
@@ -2042,7 +2094,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!target || validationList.hidden || writing) return;
     const size = 35;
     const page = (offset: number) => app.act(async () => {
-      const result = await options.read({ view: 'validationOptions', sheet: target.sheetId, cell: target.cell, offset, count: size }, options.signal);
+      const result = await options.read({ view: 'validationOptions', sheet: target.sheetId, cell: target.cell, offset, count: size, includeBlanks:true }, options.signal);
       const latest = currentEntry();
       if (latest?.sheetId !== target.sheetId || latest.cell !== target.cell || validationList.hidden) return;
       const values: unknown[] = Array.isArray(result.options) ? result.options : [];
@@ -3574,6 +3626,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           groups[index]!.map(projection => ({boundaries:(projection.pageBreaks as SheetPageBoundary[] | undefined) ?? [],
             pages:(projection.printPages as SheetPrintPage[] | undefined) ?? []})));
         grid.dataset.documentRevision = String(options.revision);
+        paintValidationCircles();
         updateFormula();
         refreshClipboard();
       }).catch(error => {
@@ -4668,7 +4721,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   function showQuickFormat(): void {
     const selection = latestSelection;
-    if (!options.quickFormat || !activePane || !selection || entry || supplemental.length || !selection.range.includes(':')) return;
+    // A range picker owns its hidden dialog. Opening a format toolbar here
+    // would dismiss that dialog before returning the selected address.
+    if (pickRange || wizardSheet || !options.quickFormat || !activePane || !selection || entry || supplemental.length || !selection.range.includes(':')) return;
     const panel = options.quickFormat(selection);
     const pane = activePane;
     const anchor = () => {
@@ -5457,6 +5512,39 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       }
       for (const pane of panes) paintTraceArrows(pane);
       paintTraceNavigation();
+    },
+    showValidationInfo({sheet,cell,title,message}:{sheet:string;cell:string;title:string;message:string}){
+      if(options.signal.aborted||sheet!==current?.sheet.id)return;
+      notice?.dismiss();
+      const node=element('div','sheet-validation-information');
+      node.dataset.cell=cell;
+      node.setAttribute('role','status');
+      const events=new AbortController();
+      const dismiss=()=>{
+        events.abort();node.remove();
+        if(notice?.node===node)notice=undefined;
+      };
+      notice={sheet,cell,node,dismiss};
+      const zh=app.language.startsWith('zh');
+      node.append(icon('info'),element('strong','',title||(zh?'数据验证提示':'Data validation information')),
+        button(zh?'关闭提示':'Close message',dismiss,'x'),
+        element('span','',message||(zh?'输入与该单元格的验证规则不符。':'The value does not meet this cell’s validation rule.')));
+      grid.append(node);
+      positionNotice();
+      document.addEventListener('pointerdown',event=>{if(!node.contains(event.target as Node))dismiss()},
+        {capture:true,signal:events.signal});
+      document.addEventListener('keydown',event=>{
+        if(event.key==='Escape'){event.stopImmediatePropagation();event.preventDefault()}
+        dismiss();
+      },{capture:true,signal:events.signal});
+      options.signal.addEventListener('abort',dismiss,{once:true,signal:events.signal});
+    },
+    circleInvalid(sheetId:string,enabled:boolean){
+      if(sheetId!==current?.sheet.id)return;
+      if(enabled)circledSheets.add(sheetId);
+      else circledSheets.delete(sheetId);
+      paintValidationCircles();
+      focusGrid();
     },
     previewConditional(sheetId: string, rule?: SheetConditionalRule) {
       conditionalPreview = rule ? { sheetId, id: rule.id, preset:rule.id==='preset'?rule:undefined,ranges: rule.ranges.map(sheetRange).filter(range => range !== undefined) } : undefined;

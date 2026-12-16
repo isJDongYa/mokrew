@@ -13,7 +13,7 @@ type ForecastCache={entry?:ForecastEntry;fits?:number};
 
 function aggregate(group:number[],mode:number){
   switch(mode){
-    case 1:return sumNumbers(group)/group.length;
+    case 0:case 1:return sumNumbers(group)/group.length;
     case 2:case 3:return group.length;
     case 4:return Math.max(...group);
     case 5:{
@@ -121,7 +121,7 @@ export function forecastSeries(input:ForecastInput):number|string {
   signal?.throwIfAborted();
   if(times.length!==values.length)return '#N/A';
   if(times.length<2||times.length>100000||![0,1].includes(fill)||!Number.isInteger(aggregation)||
-      aggregation<1||aggregation>7||!Number.isInteger(input.period)||input.period<0||input.period>8760)return '#NUM!';
+      aggregation<0||aggregation>7||!Number.isInteger(input.period)||input.period<0||input.period>8760)return '#NUM!';
   const groups=new Map<number,number[]>();
   times.forEach((t,i)=>{
     if((i&1023)===0)signal?.throwIfAborted();
@@ -197,7 +197,7 @@ export function forecastSeries(input:ForecastInput):number|string {
   if(report)report.horizon=h;
   if(!(h>=0))return '#NUM!';
   if(input.level!==undefined){
-    if(!(input.level>=0&&input.level<1))return '#NUM!';
+    if(!(input.level>0&&input.level<1))return '#NUM!';
     const future=Math.max(0,h-1);
     const variance=1+alpha**2*future*(1+beta*(future+1)+beta**2*(future+1)*(2*future+1)/6);
     if(report)report.varianceMultiplier=variance;

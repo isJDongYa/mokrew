@@ -200,10 +200,10 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   assert.equal((await status()).revision,initialRevision);
 
   await pressEnter(nameBox,'B4:B8');
-  await hit('protect the numeric scores with a range validation rule',button('数据验证'));
-  await valueOf(field('规则类型'),'whole');
-  await valueOf(field('比较值或下限'),'0');
-  await valueOf(field('上限'),'100');
+  await hit('protect the numeric scores with a range validation rule',button('有效性'));
+  await valueOf(field('允许'),'whole');
+  await valueOf(field('最小值'),'0');
+  await valueOf(field('最大值'),'100');
   await change('apply integer validation for all scores',()=>hit('save the score rule',form+' button[type=submit]'));
   await waitForForm();
 

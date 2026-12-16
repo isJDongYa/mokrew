@@ -100,7 +100,7 @@ function hypergeometric(sampleSuccesses: number, sample: number, populationSucce
     const n = Math.trunc(sample);
     const available = Math.trunc(populationSuccesses);
     const all = Math.trunc(population);
-    if (![k, n, available, all].every(validCount) || n < 1 || n > all || available > all) return NaN;
+    if (![k, n, available, all].every(validCount) || n < 1 || n > all || available < 1 || available > all) return NaN;
     const lo = Math.max(0, n + available - all);
     const hi = Math.min(n, available);
     if (k < lo || k > hi) return NaN;
@@ -164,14 +164,14 @@ function tailQuantile(p: number, distribution: (x: number) => readonly [number, 
 
 function chiDistribution(x: number, df: number, cumulative: number, right: boolean): number {
     const degrees = Math.trunc(df);
-    if (x < 0 || !validDegrees(degrees)) return NaN;
+    if (x < 0 || degrees < 1 || degrees > 1e10) return NaN;
     if (right) return gammaTails(x / 2, degrees / 2)[1];
     return gammaDistribution(x, degrees / 2, 2, cumulative);
 }
 
 function chiInverse(p: number, df: number, right: boolean): number {
     const degrees = Math.trunc(df);
-    if (!validProbability(p) || !validDegrees(degrees) || p === Number(!right)) return NaN;
+    if (!validProbability(p) || degrees < 1 || (!right && degrees > 1e10) || p === Number(!right)) return NaN;
     if (p === Number(right)) return 0;
     return tailQuantile(p, x => gammaTails(x / 2, degrees / 2), right, degrees);
 }
@@ -179,7 +179,7 @@ function chiInverse(p: number, df: number, right: boolean): number {
 function fisherDistribution(x: number, df1: number, df2: number, cumulative: number, right: boolean): number {
     const first = Math.trunc(df1);
     const second = Math.trunc(df2);
-    if (x < 0 || !validDegrees(first) || !validDegrees(second)) return NaN;
+    if (x < 0 || first < 1 || second < 1) return NaN;
     if (cumulative || right) return fTails(x, first, second)[Number(right) as 0 | 1];
     if (!x) return first === 2 ? 1 : first > 2 ? 0 : NaN;
     const [current, other] = fWeights(x, first, second);
@@ -189,7 +189,7 @@ function fisherDistribution(x: number, df1: number, df2: number, cumulative: num
 function fisherInverse(p: number, df1: number, df2: number, right: boolean): number {
     const first = Math.trunc(df1);
     const second = Math.trunc(df2);
-    if (!validProbability(p) || !validDegrees(first) || !validDegrees(second) || p === Number(!right)) return NaN;
+    if (!validProbability(p) || first < 1 || second < 1 || (right && second >= 1e10) || p === Number(!right)) return NaN;
     return p === Number(right) ? 0 : tailQuantile(p, x => fTails(x, first, second), right, 1);
 }
 
@@ -227,7 +227,11 @@ define('GAUSS',1,x=>erf(x/Math.SQRT2)/2);
 define('PHI',1,gaussianDensity);
 define('GAMMA',1,x=>x>0 ? Math.exp(logGamma(x)) : Number.isInteger(x)?NaN:
     Math.PI/(Math.sin(Math.PI*x)*Math.exp(logGamma(1-x))));
-define('PERMUTATIONA',2,(n,k)=>n<0||k<0 ? NaN:Math.trunc(n)**Math.trunc(k));
+define('PERMUTATIONA', 2, (n, k) => {
+    n = Math.trunc(n);
+    k = Math.trunc(k);
+    return n < 0 || k < 0 || (!n && k > 0) ? NaN : n ** k;
+});
 define('COMBINA',2,(n,k)=>{
     if(n<0||k<0)return NaN;
     n=Math.trunc(n);
@@ -246,18 +250,23 @@ define('BINOM.INV CRITBINOM', 3, inverseBinomial);
 define('GAMMADIST GAMMA.DIST', 4, gammaDistribution);
 define('GAMMAINV GAMMA.INV', 3, (p, a, scale) => p >= 0 && p < 1 && a > 0 && scale > 0 ? scale * gammaQuantile(p, a) : NaN);
 define('GAMMALN GAMMALN.PRECISE', 1, x => x > 0 ? logGamma(x) : NaN);
-// P1 §§18.17.7.36–37 allow exactly 10^10 for CHIDIST but not CHIINV.
-define('CHIDIST', 2, (x, df) => x >= 0 && Math.trunc(df) === 1e10
-    ? gammaTails(x / 2, 5e9)[1] : chiDistribution(x,df,1,true));
-define('CHISQ.DIST.RT', 2, (x, df) => chiDistribution(x, df, 1, true));
+define('CHIDIST CHISQ.DIST.RT', 2, (x, df) => chiDistribution(x, df, 1, true));
 define('CHISQ.DIST', 3, (x, df, cumulative) => chiDistribution(x, df, cumulative, false));
-define('CHIINV CHISQ.INV.RT', 2, (p, df) => chiInverse(p, df, true));
+// P1 §18.17.7.37 excludes 10^10 for CHIINV. The newer right-tail
+// inverse only requires positive degrees of freedom.
+define('CHIINV', 2, (p, df) => validDegrees(Math.trunc(df)) ? chiInverse(p, df, true) : NaN);
+define('CHISQ.INV.RT', 2, (p, df) => chiInverse(p, df, true));
 define('CHISQ.INV', 2, (p, df) => chiInverse(p, df, false));
-define('FDIST F.DIST.RT', 3, (x, first, second) => fisherDistribution(x, first, second, 1, true));
+// P1 limits both legacy degrees. The modern F functions only retain an
+// upper bound on denominator degrees for the inverse right tail.
+define('FDIST', 3, (x, first, second) => validDegrees(Math.trunc(first)) && validDegrees(Math.trunc(second))
+    ? fisherDistribution(x, first, second, 1, true) : NaN);
+define('F.DIST.RT', 3, (x, first, second) => fisherDistribution(x, first, second, 1, true));
 define('F.DIST', 4, (x, first, second, cumulative) => fisherDistribution(x, first, second, cumulative, false));
-define('FINV F.INV.RT', 3, (p, first, second) => fisherInverse(p, first, second, true));
+define('FINV', 3, (p, first, second) => validDegrees(Math.trunc(first)) ? fisherInverse(p, first, second, true) : NaN);
+define('F.INV.RT', 3, (p, first, second) => fisherInverse(p, first, second, true));
 define('F.INV', 3, (p, first, second) => fisherInverse(p, first, second, false));
-define('HYPGEOMDIST', 4, (k, n, available, all) => Math.trunc(available) > 0 ? hypergeometric(k, n, available, all, 0) : NaN);
+define('HYPGEOMDIST', 4, (k, n, available, all) => hypergeometric(k, n, available, all, 0));
 define('HYPGEOM.DIST', 5, hypergeometric);
 define('NEGBINOMDIST', 3, (failures, successes, p) => interiorProbability(p) ? negativeBinomial(failures, successes, p, 0) : NaN);
 define('NEGBINOM.DIST', 4, negativeBinomial);
@@ -290,11 +299,11 @@ define('TDIST', 3, (x, df, tails) => {
     const count = Math.trunc(tails), degrees = Math.trunc(df);
     return x >= 0 && degrees >= 1 && (count === 1 || count === 2) ? count * tTails(x,degrees)[1] : NaN;
 });
-define('T.DIST.RT', 2, (x, df) => validDegrees(Math.trunc(df)) ? tTails(x, Math.trunc(df))[1] : NaN);
-define('T.DIST.2T', 2, (x, df) => x >= 0 && validDegrees(Math.trunc(df)) ? 2 * tTails(x, Math.trunc(df))[1] : NaN);
+define('T.DIST.RT', 2, (x, df) => Math.trunc(df) >= 1 ? tTails(x, Math.trunc(df))[1] : NaN);
+define('T.DIST.2T', 2, (x, df) => x >= 0 && Math.trunc(df) >= 1 ? 2 * tTails(x, Math.trunc(df))[1] : NaN);
 define('T.DIST', 3, (x, df, cumulative) => {
     const degrees = Math.trunc(df);
-    if (!validDegrees(degrees)) return NaN;
+    if (degrees < 1) return NaN;
     if (cumulative) return tTails(x, degrees)[0];
     const root = Math.abs(x) / Math.sqrt(degrees);
     return Math.exp(-logBeta(degrees / 2, .5) - Math.log(degrees) / 2 - (degrees + 1) / 2 * Math.log1p(root * root));

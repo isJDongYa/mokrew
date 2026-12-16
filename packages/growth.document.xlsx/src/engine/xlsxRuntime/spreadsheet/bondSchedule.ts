@@ -31,11 +31,10 @@ export function couponSchedule(settlementSerial: number, maturitySerial: number,
     const count = cycles + Number(!matchIsPrevious);
     const periodDays = basis === 1 ? nextSerial - previousSerial : (basis === 3 ? 365 : 360) / frequency;
     const thirty = basis === 0 || basis === 4;
-    const previousEndsFebruary = previous.month === 2 && previous.day === monthLength(previous.year, 2, system);
-    const accrualStart = basis === 0 && previousEndsFebruary ? { ...previous, day: 30 } : previous;
-    const before = thirty ? days360(accrualStart, settlement, basis === 4) : settlementSerial - previousSerial;
-    const after = basis === 0 ? periodDays - before : basis === 4
-        ? days360(settlement, next, true) : nextSerial - settlementSerial;
+    // P1's coupon day-count table normalizes both February endpoints.
+    // Adjusting only the start gave negative accrued days on a coupon date.
+    const before = thirty ? days360(previous, settlement, basis === 4, true) : settlementSerial - previousSerial;
+    const after = thirty ? days360(settlement, next, basis === 4, true) : nextSerial - settlementSerial;
     return { previousSerial, nextSerial, count, periodDays, before, after };
 }
 

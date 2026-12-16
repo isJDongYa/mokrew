@@ -66,14 +66,18 @@ function cumulativePayment(kind: string, rate: number, periods: number, present:
 
 // Rates are solved in log(1+rate), so the iteration cannot cross the singularity at -100%.
 export function solveFinanceRate(equation: (logarithm: number) => number, guess: number,
-    observe?: (details: Record<string, string|number>) => void): FinanceResult {
+    observe?: (details: Record<string, string|number>) => void, name='RATE'): FinanceResult {
     let stepCount=0;
     const finish=(method:string,x?:number):FinanceResult=>{
-        const residual=x===undefined?undefined:Math.abs(equation(x));
+        // Validate the rate that can actually be stored in an XLSX cell.
+        // Near -1 the inverse log transformation can lose most of the
+        // precision even when the equation was solved accurately in log space.
+        const result=x===undefined ? NaN : Math.expm1(x);
+        const residual=Number.isFinite(result) && result>-1 ? Math.abs(equation(Math.log1p(result))) : undefined;
         const valid=residual!==undefined&&Number.isFinite(residual)&&residual<=2e-13;
-        observe?.({name:'RATE',method,iterations:stepCount,status:valid?'converged':'not-converged',
+        observe?.({name,method,iterations:stepCount,status:valid?'converged':'not-converged',
             ...(Number.isFinite(residual)?{normalizedResidual:residual!}:{})});
-        return valid?Math.expm1(x!):'#NUM!';
+        return valid?result:'#NUM!';
     };
     if (!Number.isFinite(guess) || guess <= -1) return finish('invalid-guess');
     const minimum = Math.log(Number.EPSILON / 2);
@@ -169,7 +173,9 @@ define('PV', 3, (rate, periods, payment, future, timing) => rate <= -1 || !dueTy
 define('PMT', 3, periodicPayment, [0, 0]);
 for (const name of ['IPMT', 'PPMT']) define(name, 4, (r, p, n, pv, fv, t) => interestAndPrincipal(name, r, p, n, pv, fv, t), [0, 0]);
 for (const name of ['CUMIPMT', 'CUMPRINC']) define(name, 6, (r, n, pv, a, b, t) => cumulativePayment(name, r, n, pv, a, b, t));
-define('ISPMT', 4, (rate, period, periods, present) => periods === 0 ? '#DIV/0!' : rate * present * (period / periods - 1));
+// P1 includes the terminal period; Excel also numbers the first one 0.
+define('ISPMT', 4, (rate, period, periods, present) => periods === 0 ? '#DIV/0!'
+    : period < 0 || period > periods ? '#NUM!' : rate * present * (period / periods - 1));
 define('NPER', 3, (rate, payment, present, future, timing) => {
     if (rate <= -1 || !dueType(timing)) return '#NUM!';
     if (!rate) return payment ? -(present + future) / payment : '#DIV/0!';
@@ -197,10 +203,19 @@ export function evaluateFinanceFunction(name: string, values: (number | undefine
     const operation = functions.get(name)!;
     if (values.length < operation.required || values.length > operation.required + operation.defaults.length) return '#VALUE!';
     const required = values.slice(0, operation.required);
-    // ECMA-376 §18.17.7.270 permits an omitted payment only with an explicit future value.
-    if (name === 'RATE' && required[1] === undefined && values[3] !== undefined) required[1] = 0;
+    // The annuity definitions permit a missing payment only when the
+    // corresponding lump sum is supplied (FV, PV and RATE).
+    if (values[3] !== undefined) {
+        if (name === 'RATE' && required[1] === undefined) required[1] = 0;
+        if ((name === 'FV' || name === 'PV') && required[2] === undefined) required[2] = 0;
+    }
     if (required.includes(undefined)) return '#VALUE!';
     const optional = operation.defaults.map((fallback, index) => values[operation.required + index] ?? fallback);
+    // P1 treats payment timing as a truncated integer. The same applies
+    // to nper for FV and the two cumulative functions, but not e.g. PV.
+    if (name==='FV' || name==='CUMIPMT' || name==='CUMPRINC') required[1]=Math.trunc(required[1]!);
+    if (name==='CUMIPMT' || name==='CUMPRINC') required[5]=Math.trunc(required[5]!);
+    if (['FV','PV','PMT','NPER','IPMT','PPMT'].includes(name)) optional[1]=Math.trunc(optional[1]!);
     if(name==='RATE'&&observe)return annuityRate(required[0]!,required[1]!,required[2]!,optional[0]!,optional[1]!,optional[2]!,observe);
     const value = operation.calculate(...required as number[], ...optional);
     return typeof value === 'number' && !Number.isFinite(value) ? '#NUM!' : value;

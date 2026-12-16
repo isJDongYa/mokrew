@@ -294,11 +294,16 @@ if(process.env.XLSX_TEST_CHROME)test('S-G066 browser loads and edits one choice 
         open:(_,node)=>{popup=node;document.body.append(node)},close:()=>popup.remove(),
       }};
       const rule={id:'sample',type:'list',source:'x14',ranges:['C1:C3'],listText:'"Green, blue","Two ""quoted""","Plain"'};
-      tools.openSheetDataValidation(app,anchor,'workbook:sheet:1','C1:C3',rule,async item=>{command=item},()=>{});
-      const choices=popup.querySelectorAll('.sheet-validation-item input');
-      if(choices.length!==3||choices[0].value!=='Green, blue'||choices[1].value!=='Two "quoted"')throw Error('lost choice');
-      choices[2].value='One, "Two"';
-      choices[2].dispatchEvent(new Event('input',{bubbles:true}));
+      tools.openSheetDataValidation(app,anchor,'workbook:sheet:1','C1:C3',rule,async item=>{command=item},()=>{},true);
+      const choices=popup.querySelectorAll('.sheet-quick-option');
+      if(choices.length!==3||choices[0].textContent!=='Green, blue'||choices[1].textContent!=='Two "quoted"')throw Error('lost choice');
+      choices[2].click();
+      popup.querySelector('.sheet-quick-toolbar button:last-child').click();
+      const input=choices[2].querySelector('input');
+      if(input.value!=='Plain')throw Error('wrong selection');
+      input.value='One, "Two"';
+      input.dispatchEvent(new Event('input',{bubbles:true}));
+      input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
       popup.querySelector('[type="submit"]').click();await Promise.resolve();
       if(command?.listText!=='"Green, blue","Two ""quoted""","One, ""Two"""'||command.formula1!==undefined)
         throw Error('replaced quoted source '+JSON.stringify(command));

@@ -95,7 +95,10 @@ export function convertDynamicFilter(element:Element, dateSystem:string) {
   const read = (key:string) => getOoxmlAttribute(element,'',key) as string|undefined;
   const type = read('type');
   if (!type || !XLSX_DYNAMIC_FILTER_TYPES.includes(type)) throw new Error('invalid dynamicFilter type '+(type ?? '<missing>'));
-  if (type==='null') return;
+  if (type==='null') {
+    if (read('maxVal')!==undefined) throw new Error('dynamicFilter null cannot retain maxVal in Strict');
+    return;
+  }
   if (type==='aboveAverage' || type==='belowAverage') {
     if (!read('val') || !Number.isFinite(Number(read('val'))) ||
         ['valIso','maxValIso','maxVal'].some(key=>read(key)!==undefined)) {
@@ -119,4 +122,6 @@ export function convertDynamicFilter(element:Element, dateSystem:string) {
     }
     setOoxmlAttribute(element,ooxmlName('',key,''),undefined);
   }
+  if (xlsxIsoDateSerial(read('valIso')!,dateSystem)>=xlsxIsoDateSerial(read('maxValIso')!,dateSystem))
+    throw new Error('dynamicFilter requires an increasing date interval');
 }

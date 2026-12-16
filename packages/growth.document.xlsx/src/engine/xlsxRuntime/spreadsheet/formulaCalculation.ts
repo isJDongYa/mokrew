@@ -40,7 +40,7 @@ import { evaluateBondFunction, isBondFunction } from './bondSchedule.js';
 import { evaluateSecurityFunction, isSecurityFunction } from './securityPricing.js';
 import { formatXlsxNumber, parseXlsxNumberFormat } from './numberFormat.js';
 import { orderStatisticFunctions, percentileRankFunctions, rankFunctions, xlsxOrderStatistic } from './formulaOrderStatistics.js';
-import { varianceStatistic, distributionStatistic, distributionStatistics, regressionStatistic, regressionStatistics, trimmedMean } from './formulaStatistics.js';
+import { centeredSample, varianceStatistic, distributionStatistic, distributionStatistics, regressionStatistic, regressionStatistics, trimmedMean } from './formulaStatistics.js';
 import { xlsxAddress, xlsxIndexAxes, xlsxLookupCoordinate, xlsxR1C1ToA1 } from './formulaLookupReferences.js';
 
 import { xlsxCellInformation, xlsxEnvironmentInformation } from './formulaInformation.js';
@@ -70,7 +70,7 @@ function fixedMatrixExpression(node,depth=0){
     if(node?.kind!=='call'||depth>32)return false;
     if(node.name==='IF')return node.arguments.some(arg=>['array','range','axisRange'].includes(arg.kind)
         || fixedMatrixExpression(arg,depth+1));
-    return ['MUNIT','RANDARRAY','IFERROR','IFNA','CHOOSE','COLUMN','ROW','INDEX','XLOOKUP','NOT','SWITCH','IFS'].includes(node.name)
+    return ['MUNIT','RANDARRAY','MODE.MULT','IFERROR','IFNA','CHOOSE','COLUMN','ROW','INDEX','XLOOKUP','NOT','SWITCH','IFS'].includes(node.name)
         || matrixFunctions.has(node.name);
 }
 const matrixFunctions = new Set(['TRANSPOSE', 'FREQUENCY', 'MDETERM', 'MINVERSE', 'MMULT', 'PROB', 'LINEST', 'LOGEST', 'TREND', 'GROWTH']);
@@ -1459,17 +1459,7 @@ function evaluateCall(ast, current, context) {
         if (typeof result === 'number') return finiteNumber(result);
         return result.startsWith('#') ? error(result) : text(result);
     }
-    if(ast.name==='MODE.MULT'){
-        const counts=new Map();
-        let high=1;
-        for(const v of values)if(v.kind==='number'){
-            const n=(counts.get(v.value)??0)+1;
-            high=Math.max(n,high);
-            counts.set(v.value,n);
-        }
-        if(high<2)return error('#N/A');
-        return array([...counts].filter(([,n])=>n===high).map(([n])=>[number(n)]));
-    }
+    if (ast.name === 'MODE.MULT') return evaluateAggregate(ast.name, ast.arguments, args);
     const numbers = args.map(value => toNumber(scalar(value)));
     if (ast.name === 'GCD' || ast.name === 'LCM') {
         // Count arguments, not the cells supplied by a single reference.
@@ -1521,7 +1511,7 @@ function evaluateCall(ast, current, context) {
         const parameters = numbers.map((value, index) => ast.arguments[index].kind === 'missing' ? undefined : value);
         if (parameters.some((value, index) => value === undefined && ast.arguments[index].kind !== 'missing')) return error('#VALUE!');
         if (isBondFunction(ast.name)) return numericStatistic(evaluateBondFunction(ast.name, parameters, xlsxCalendarSystem(context.workbook)));
-        if (isSecurityFunction(ast.name)) return numericStatistic(evaluateSecurityFunction(ast.name, parameters, xlsxCalendarSystem(context.workbook)));
+        if (isSecurityFunction(ast.name)) return numericStatistic(evaluateSecurityFunction(ast.name, parameters, xlsxCalendarSystem(context.workbook),details=>recordSolver(current,context,details)));
         if (isFinanceFunction(ast.name)) return numericStatistic(evaluateFinanceFunction(ast.name, parameters,details=>recordSolver(current,context,details)));
         return numericStatistic(evaluateProbabilityFunction(ast.name, parameters));
     }
@@ -1851,6 +1841,17 @@ function evaluateAggregate(name, operands, args) {
             }
         }
     }
+    if (operation === 'MODE.MULT') {
+        const counts = new Map();
+        let high = 1;
+        for (const n of numbers) {
+            const frequency = (counts.get(n) ?? 0) + 1;
+            high = Math.max(high, frequency);
+            counts.set(n, frequency);
+        }
+        if (high < 2) return error('#N/A');
+        return array([...counts].filter(([, n]) => n === high).map(([n]) => [number(n)]));
+    }
     return evaluateNumericAggregate(operation, numbers);
 }
 
@@ -1958,8 +1959,8 @@ export function evaluateNumericAggregate(operation, numbers) {
     }
     if (operation === 'AVERAGE') return finiteNumber(sum()/count);
     if (operation === 'DEVSQ') {
-        const mean = sum()/count;
-        return finiteNumber(numbers.reduce((total,value)=>total+(value-mean)**2,0));
+        const { squared, scale } = centeredSample(numbers);
+        return finiteNumber(squared * scale * scale);
     }
     const population = ['VARP', 'VAR.P', 'STDEVP', 'STDEV.P'].includes(operation);
     return numericStatistic(varianceStatistic(numbers,population,operation.startsWith('STDEV')));
@@ -1971,7 +1972,11 @@ function numericStatistic(result) {
 
 function evaluateCashFlow(name, operands, current, context) {
     const fixed = { IRR: [1, 2], MIRR: [3, 3], XIRR: [2, 3], XNPV: [3, 3], FVSCHEDULE: [2, 2], NPV: [2, 255] }[name];
-    if (operands.length < fixed[0] || operands.length > fixed[1]) return error('#VALUE!');
+    // An explicitly empty NPV cash-flow slot still consumes a period.
+    // Only its rate is required to have a value before the variadic list.
+    const required=name==='NPV'?1:fixed[0];
+    if (operands.length < fixed[0] || operands.length > fixed[1] ||
+        operands.slice(0,required).some(item=>item.kind==='missing')) return error('#VALUE!');
     const read = index => scalar(evaluateAst(operands[index], current, context));
     const numeric = index => {
         const actual = read(index);
@@ -2001,7 +2006,7 @@ function evaluateCashFlow(name, operands, current, context) {
     if (grid.kind === 'error') return grid;
     const cells = orderedCashCells(grid);
     const failure = cells.find(value => value.kind === 'error');
-    if (failure) return failure;
+    if (failure) return name==='FVSCHEDULE' ? error('#VALUE!') : failure;
     const amounts = cells.filter(cell => cell.kind === 'number').map(cell => cell.value);
     if (name === 'FVSCHEDULE') {
         const principal = numeric(0);
@@ -2020,7 +2025,8 @@ function evaluateCashFlow(name, operands, current, context) {
     const option = dated ? name === 'XIRR' ? 2 : 0 : 1;
     const rate = operands[option] && operands[option].kind !== 'missing' ? numeric(option) : .1;
     if (typeof rate !== 'number') return rate;
-    if (!dated) return numericStatistic(internalRate(amounts, rate));
+    const observe=details=>recordSolver(current,context,details);
+    if (!dated) return numericStatistic(internalRate(amounts, rate, undefined, observe));
     const dateGrid = formulaGrid(operands[first + 1], current, context);
     if (dateGrid.kind === 'error') return dateGrid;
     const calendar = orderedCashCells(dateGrid);
@@ -2032,12 +2038,12 @@ function evaluateCashFlow(name, operands, current, context) {
     const dates = calendar.map(cell => Math.trunc(cell.value));
     try {
         for (const day of dates) {
-            xlsxSerialToDateTime(day, xlsxCalendarSystem(context.workbook));
-            if (day < dates[0]) return error('#NUM!');
+            const date=xlsxSerialToDateTime(day, xlsxCalendarSystem(context.workbook));
+            if (!('year' in date) || day < dates[0]) return error('#NUM!');
         }
     } catch { return error('#NUM!'); }
-    if (name === 'XIRR') return numericStatistic(internalRate(amounts, rate, dates));
-    if (!amounts.some(value => value > 0) || !amounts.some(value => value < 0)) return error('#NUM!');
+    if (name === 'XIRR') return numericStatistic(internalRate(amounts, rate, dates, observe));
+    if (rate<=0 || !amounts.some(value => value > 0) || !amounts.some(value => value < 0)) return error('#NUM!');
     return finiteNumber(netPresentValue(rate, amounts, dates));
 }
 
@@ -2565,7 +2571,8 @@ function evaluateCriteriaFunction({ name, arguments: args }, current, context) {
     if (result.kind === 'error') return result;
     if (!sameGrid(size, result)) return error('#VALUE!');
     const extremum = name === 'MAXIFS' ? Math.max : name === 'MINIFS' ? Math.min : undefined;
-    const total = name === 'SUMIF' || name === 'SUMIFS' ? new NumericSum() : undefined;
+    const average = name === 'AVERAGEIF' || name === 'AVERAGEIFS';
+    const total = extremum ? undefined : new NumericSum();
     let sum = 0;
     let count = 0;
     for (const [index, value] of result.values) {
@@ -2573,14 +2580,21 @@ function evaluateCriteriaFunction({ name, arguments: args }, current, context) {
         if (value.kind === 'error') return value;
         if (value.kind === 'number') {
             if (total) total.add(value.value);
-            else sum = extremum ? (count ? extremum(sum, value.value) : value.value) : sum + value.value;
+            else sum = count ? extremum(sum, value.value) : value.value;
             count++;
         }
         else if (value.kind === 'boolean' && name === 'SUMIFS') total.add(Number(value.value));
     }
-    if (total) return finiteNumber(total.total());
     if (extremum) return finiteNumber(sum);
-    return count ? finiteNumber(sum / count) : error('#DIV/0!');
+    if (!average) return finiteNumber(total.total());
+    if (!count) return error('#DIV/0!');
+    const resultSum = total.total();
+    if (Number.isFinite(resultSum)) return finiteNumber(resultSum / count);
+    // A mean may still be finite when the intermediate sum overflowed.
+    const scaled = new NumericSum();
+    for (const [index, value] of result.values)
+        if (value.kind === 'number' && matches(index)) scaled.add(value.value / count);
+    return finiteNumber(scaled.total());
 }
 
 function productGrid(node, current, context) {

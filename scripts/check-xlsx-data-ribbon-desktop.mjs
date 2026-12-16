@@ -93,7 +93,7 @@ export async function checkXlsxDataRibbon({project,tree,activeDocument,host,ui,e
   await wait(button('筛选选项'));
   await frames();
   await shot('data-initial');
-  const tools=['数据透视表','自动筛选','全部显示','重新应用','排序','重复项','分列','数据验证'];
+  const tools=['数据透视表','自动筛选','全部显示','重新应用','排序','重复项','分列','有效性'];
   record.tools=await evaluate('['+tools.map(label=>ui(button(label))).join(',')+'].map(el=>{const r=el.getBoundingClientRect();return [el.getAttribute("aria-label"),r.x,r.y,r.width,r.height]})');
   const x=i=>record.tools[i][1];
   assert.ok(record.tools.every(([,x,y,w,h])=>x>=0&&y>=0&&w>0&&h>0),JSON.stringify(record.tools));

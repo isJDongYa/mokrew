@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/filter.mjs
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
+import { xmlDateTime } from './xmlDateTime.js';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeSpreadsheetText } from './spreadsheetText.js';
 import { readRichFilter, richSortEntries, richSortFields } from './richFilterSort.js';
@@ -384,7 +385,7 @@ function optionalDateTime(element, name, label) {
     const value = getOoxmlAttribute(element, '', name);
     if (value === undefined)
         return undefined;
-    if (!/^\d{4,}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u.test(value) || Number.isNaN(Date.parse(value))) {
+    if (!xmlDateTime(value)) {
         throw new Error(`XLSX ${label} ${name} is not a valid dateTime: ${value}`);
     }
     return value;

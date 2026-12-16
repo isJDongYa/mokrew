@@ -416,7 +416,7 @@ assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
   ['PROPER("i I ı İ ß éCOLE éCOLE 汉字a-b c2d")','I I I İ SS École ÉCole 汉字a-B C2D'],
   ['MAXA("12",1)',12],['AVERAGEA(TRUE,"ABC")','#VALUE!'],['MINA({TRUE;"ABC"})',0],
   ['MAXA({-5;"abc"})',0],['AVERAGEA({TRUE;"ABC"})',.5],['MAX({-5;"abc"})',-5],
-  ['COMBINA(0,0)',1],['COMBINA(0,1)','#NUM!'],['PERMUTATIONA(0,0)',1],['PERMUTATIONA(0,3)',0],
+  ['COMBINA(0,0)',1],['COMBINA(0,1)','#NUM!'],['PERMUTATIONA(0,0)',1],['PERMUTATIONA(0,3)','#NUM!'],
   ['INDEX(FILTERXML("<r><x>1</x><x>2</x></r>","/r/x"),2,1)',2],
   ['FILTERXML("<!DOCTYPE r><r/>","/r")','#VALUE!'],['FILTERXML("<r/>",REPT("a",513))','#VALUE!'],
   ['RMB(1.005,2)','￥1.01'],['DOLLAR(-1.005,2)','￥-1.01'],['USDOLLAR(-1.005,2)','($1.01)'],

@@ -4393,8 +4393,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-column-breaks button { flex:0 0 22px; font-family:monospace; white-space:pre; border-inline-end:2px solid transparent }
 .sheet-column-breaks button[aria-pressed=true] { border-inline-end-color:#17935e; background:#17935e18 }
 .sheet-data-tool .sheet-data-actions { flex-wrap:wrap }
-.sheet-validation-items { max-block-size:152px; overflow:auto }
-.sheet-validation-item { display:grid; grid-template-columns:minmax(0,1fr) repeat(3,26px); gap:3px; padding:2px }
 .sheet-views select { display:block; width:100%; margin:10px 0 }
 .worksheet-task-pane { flex:0 0 min(264px,38%); min-width:0; padding:10px; overflow:auto; border-inline-start:1px solid var(--line); overflow-wrap:anywhere; background:var(--panel) }
 .worksheet-task-pane.floating { position:absolute; inset:4px 4px 4px auto; width:min(264px,50%); z-index:14; box-shadow:var(--popup-shadow) }
@@ -4753,3 +4751,75 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   .sheet-series-dialog .sheet-series-choices { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .sheet-series-dialog .sheet-series-parameters { grid-template-columns:minmax(0,1fr) }
 }
+
+/* Data validation and the compact list editor share native rule controls. */
+.menu.sheet-validation-dialog {
+  inline-size:min(383px,calc(100vw - 20px)); padding:10px 14px 12px;
+  max-block-size:calc(100vh - 22px); color:var(--text); overflow:auto; white-space:normal;
+}
+.menu.sheet-validation-dialog[data-quick=true] { inline-size:min(366px,calc(100vw - 20px)) }
+.sheet-valid-title { display:block; text-align:center; font-size:12px; margin-block-end:6px }
+.sheet-validation-dialog form { gap:7px; grid-template-columns:minmax(0,1fr) }
+.sheet-validation-dialog :is(.sheet-validation-tab,.sheet-validation-tabs,.sheet-validation-actions,.sheet-valid-row,.sheet-quick-pane) > * { min-inline-size:0 }
+.sheet-validation-dialog [hidden] { display:none !important }
+.sheet-validation-dialog .sheet-validation-tabs { gap:5px; margin:0 }
+.sheet-validation-tabs > button { border-radius:0; padding:5px 8px; color:inherit }
+.sheet-validation-tabs > button[aria-selected=true] { color:var(--accent) }
+.sheet-validation-dialog .sheet-validation-tab:not([hidden]) {
+  padding:12px; background:color-mix(in srgb, var(--line) 21%, transparent); border:1px solid var(--line);
+  border-radius:9px; min-block-size:272px; grid-template-columns:minmax(0,1fr); align-content:start; gap:10px;
+}
+.sheet-validation-dialog input:not([type=checkbox],[type=radio]), .sheet-validation-dialog :is(select,textarea) { min-width:0; width:100%; padding:4px 7px }
+.sheet-validation-dialog :is(input[type=checkbox],input[type=radio]) { height:14px; width:14px; margin:0; accent-color:var(--accent); flex:none }
+.sheet-validation-dialog .sheet-validation-checkbox { gap:5px; line-height:18px }
+.sheet-validation-dialog :is(label:has(> :disabled),[inert]) { opacity:.53 }
+.sheet-validation-dialog .field { color:inherit; gap:4px; align-items:center }
+.sheet-valid-conditions { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; min-height:182px; align-content:start; font-size:12px }
+.sheet-valid-row, .sheet-valid-error-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px }
+.sheet-valid-row:has(.sheet-validation-checkbox) { display:flex; flex-wrap:wrap }
+.sheet-valid-error-fields { grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start }
+.sheet-valid-icon { place-self:center; color:#e74738 }
+.sheet-valid-icon[data-severity=warning] { color:#da9200 }
+.sheet-valid-icon[data-severity=information] { color:#327ddd }
+.sheet-valid-icon svg { width:54px; height:54px }
+.sheet-validation-dialog textarea { min-block-size:126px; resize:vertical }
+.sheet-validation-dialog .field.sheet-valid-value:has(> button.icon-button) { grid-template-columns:auto minmax(0,1fr) 25px; gap:4px }
+.sheet-validation-dialog .field.sheet-valid-value:has(> button.icon-button) > span { grid-column:auto; padding-inline-end:5px }
+.sheet-validation-dialog .sheet-validation-actions { margin:1px 0 0; flex-wrap:wrap }
+.sheet-validation-actions button { min-inline-size:66px; padding-inline:8px }
+.sheet-validation-dialog .sheet-validation-actions > button:first-child { margin-inline-end:auto }
+.sheet-validation-dialog .sheet-validation-actions > button:not(.primary-button) { border:1px solid var(--line) }
+.sheet-valid-range { font-size:11px; color:var(--muted); overflow-wrap:anywhere }
+.sheet-valid-range summary { cursor:pointer }
+.sheet-validation-status { color:var(--danger,#b73b30); overflow-wrap:anywhere; white-space:normal }
+.sheet-validation-dialog[data-quick=true] .sheet-validation-tab:not([hidden]) { background:none; border:none; padding:4px 0 8px; gap:14px }
+.sheet-quick-pane { display:grid; gap:7px; grid-template-columns:minmax(0,1fr) }
+.sheet-quick-header,.sheet-quick-toolbar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:3px }
+.sheet-quick-header .icon-button { width:25px; height:25px }
+.sheet-quick-rows { height:188px; padding:4px; overflow-y:auto; overflow-x:hidden; border:1px solid var(--line); border-radius:6px }
+.sheet-quick-option { display:flex; align-items:center; min-height:29px; padding:0 6px; font-size:12px; border-radius:4px; overflow-wrap:anywhere }
+.sheet-quick-option[aria-selected=true] { background:color-mix(in srgb,var(--line) 78%,transparent) }
+.sheet-quick-option:has(input) { padding:0; background:none }
+.sheet-quick-pane > .field.sheet-valid-value > span { display:none }
+.sheet-quick-pane > .field.sheet-valid-value:has(> button.icon-button) { grid-template-columns:minmax(0,1fr) 25px }
+.worksheet-window td > .sheet-validation-circle {
+  position:absolute; inset:0; z-index:5; border:2px solid #f22; border-radius:50%;
+  box-sizing:border-box; pointer-events:none;
+}
+.sheet-validation-alert[data-inline] { background:light-dark(#fffde0,#353120); border:1px solid var(--line) }
+@media (max-width:360px) {
+  .sheet-validation-dialog .sheet-validation-tab:not([hidden]) { padding:7px }
+  .sheet-valid-row,.sheet-valid-error-fields { grid-template-columns:minmax(0,1fr); gap:5px }
+  .sheet-validation-dialog .sheet-validation-tabs { gap:0; flex-wrap:wrap }
+  .sheet-validation-dialog .sheet-validation-tabs button { padding-inline:4px }
+}
+
+.sheet-validation-information {
+  display:grid; grid-template-columns:24px minmax(0,1fr) 24px; align-items:center; gap:3px 8px;
+  position:absolute; z-index:14; width:min(256px,95%); background:light-dark(#fffde0,#353120);
+  color:var(--text); border:1px solid var(--line); padding:6px 9px 10px; font-size:12px;
+  overflow-wrap:anywhere; white-space:pre-wrap; max-height:80%; overflow:auto;
+}
+.sheet-validation-information[hidden] { display:none }
+.sheet-validation-information > .icon { color:#548ff0; width:22px; height:22px }
+.sheet-validation-information > span:last-child { grid-column:2/-1 }

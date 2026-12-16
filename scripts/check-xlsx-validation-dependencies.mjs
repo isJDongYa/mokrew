@@ -456,28 +456,37 @@ if(process.env.XLSX_TEST_CHROME)test('C-051 browser validation dialog and prompt
         async item=>{command=item},()=>{});
       const input=label=>popup.querySelector('[aria-label="'+label+'"]');
       const set=(label,value)=>{
-        const field=input(label);
+        const field=popup.querySelector(':is(select,textarea,input)[aria-label="'+label+'"]');
+        check(field,'missing field '+label);
         field.value=value;field.dispatchEvent(new Event(field.tagName==='SELECT'?'change':'input',{bubbles:true}));
       };
       const submit=async()=>{popup.querySelector('[type="submit"]').click();await Promise.resolve()};
       open();
-      set('列表来源','Ready,Ready');await submit();
-      check(!command&&popup.textContent.includes('重复项'),'duplicate list accepted');
-      set('列表来源','Ready, Hold');
+      check(input('允许').value==='none'&&input('数据').disabled,'any value from an unconfigured cell');
+      set('允许','list');set('来源','Ready,,Hold');await submit();
+      check(!command&&popup.textContent.includes('空项'),'empty list item accepted');
+      // Native data validation retains intentional repetitions in a literal sequence.
+      set('来源','Ready, Hold, Ready');
       popup.querySelectorAll('[role=tab]')[1].click();
-      input('选择单元格时显示输入提示').click();set('提示内容','Pick');
+      const toggle=input('选定单元格时显示输入信息');
+      check(toggle.checked,'input message default');
+      toggle.click();check(popup.querySelector('textarea[aria-label="输入信息"]').disabled,'toggle off');
+      toggle.click();set('输入信息','Pick');
       popup.querySelectorAll('[role=tab]')[2].click();
-      set('警告级别','warning');
+      set('样式','warning');
       await submit();
-      check(command.kind==='sheet.setDataValidation'&&command.formula1==='"Ready,Hold"'&&
+      check(command.kind==='sheet.setDataValidation'&&command.formula1==='"Ready,Hold,Ready"'&&
         command.showInputMessage&&command.prompt==='Pick'&&command.errorStyle==='warning','list settings');
       open({...command,id:'test'});
-      input('清除规则').click();await submit();
+      input('全部清除').click();await submit();
       check(command.kind==='sheet.deleteDataValidation'&&command.validationId==='test','delete rule');
       for(const type of ['whole','decimal','textLength','date','time','custom']){
-        open();set('规则类型',type);
-        if(type==='custom')set('验证公式','=C1>D1');
-        else{set('比较值或下限','1');set('上限','4');}
+        open();set('允许',type);
+        if(type==='custom')set('公式','=C1>D1');
+        else{
+          set(type==='date'?'开始日期':type==='time'?'开始时间':'最小值','1');
+          set(type==='date'?'结束日期':type==='time'?'结束时间':'最大值','4');
+        }
         await submit();
         check(command.type===type&&command.formula1===(type==='custom'?'C1>D1':'1')&&
           command.formula2===(type==='custom'?undefined:'4'),'rule '+type);

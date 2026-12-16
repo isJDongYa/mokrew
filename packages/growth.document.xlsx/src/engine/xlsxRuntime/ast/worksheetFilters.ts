@@ -3,6 +3,8 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { compileRichFilter } from '../spreadsheet/richFilterSort.js';
 import { parseXlsxAutoFilter } from '../spreadsheet/filter.js';
+import { childOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+import { convertDynamicFilter } from '../spreadsheet/conformanceLexicals.js';
 import { buildXlsxAutoFilterElement } from '../spreadsheet/filterEditor.js';
 import { wildcardExpression } from '../spreadsheet/formulaCalculation.js';
 import { xlsxWorksheetFilterKey } from '../spreadsheet/rowVisibilitySource.js';
@@ -16,10 +18,34 @@ const MAX_FILTER_ROWS = 1_000_000;
 const missingCache = Symbol('missing-cache');
 const comparison = new Intl.Collator('und', { sensitivity: 'accent' });
 
-export function normalizeXlsxAutoFilter(filter, sheetId) {
+function dateBounds(criteria,system) {
+  // P4 §15.4.2.1. Evaluate each endpoint independently. A transitional
+  // document can supply only one ISO endpoint alongside its numeric pair.
+  const from=criteria.valueIso===undefined?criteria.value:xlsxIsoDateSerial(criteria.valueIso,system);
+  const until=criteria.maximumValueIso===undefined?criteria.maximumValue:xlsxIsoDateSerial(criteria.maximumValueIso,system);
+  return {from,until};
+}
+
+export function normalizeXlsxAutoFilter(filter, sheetId, dateSystem, strict) {
   if (filter===null) return {replacement:null};
   if (!filter || typeof filter!=='object') throw new TypeError('XLSX autoFilter edit must be an object or null');
-  const replacement=parseXlsxAutoFilter(buildXlsxAutoFilterElement('',namespace,filter),namespace,sheetId+':auto-filter');
+  const element=buildXlsxAutoFilterElement('',namespace,filter);
+  if(strict)for(const column of childOoxmlElements(element,namespace,'filterColumn')){
+    for(const item of childOoxmlElements(column,namespace,'dynamicFilter'))convertDynamicFilter(item,dateSystem);
+  }
+  const replacement=parseXlsxAutoFilter(element,namespace,sheetId+':auto-filter');
+  for(const {criteria} of replacement.columns){
+    if(criteria?.kind!=='dynamic')continue;
+    const {from,until}=dateBounds(criteria,dateSystem);
+    if(criteria.type.endsWith('Average')){
+      if(criteria.value===undefined||criteria.valueIso!==undefined||until!==undefined)
+        throw new Error('dynamicFilter '+criteria.type+' requires a numeric val only');
+    }else if(criteria.type==='null'||/^[QM]\d+$/u.test(criteria.type)){
+      if(from!==undefined||until!==undefined)throw new Error('dynamicFilter '+criteria.type+' does not have date bounds');
+    }else if(from===undefined||until===undefined||from>=until){
+      throw new Error('dynamicFilter requires an increasing date interval');
+    }
+  }
   const range=parseXlsxCellRangeReference(replacement.reference);
   if (range.end.row-range.start.row>MAX_FILTER_ROWS && replacement.columns.some(c=>c.criteria))
     throw new RangeError('XLSX filter range exceeds '+MAX_FILTER_ROWS+' data rows');
@@ -441,8 +467,7 @@ function compileCriteria(criteria,styles,dateSystem) {
     if(type==='null')return ()=>true;
     if(/^M\d+$/u.test(type))return (_,date)=>date?.month===Number(type.slice(1));
     if(/^Q\d$/u.test(type))return (_,date)=>!!date&&Math.ceil(date.month/3)===Number(type.slice(1));
-    const from=criteria.value??(criteria.valueIso?xlsxIsoDateSerial(criteria.valueIso,dateSystem):undefined);
-    const until=criteria.maximumValue??(criteria.maximumValueIso?xlsxIsoDateSerial(criteria.maximumValueIso,dateSystem):undefined);
+    const {from,until}=dateBounds(criteria,dateSystem);
     return value=>{
       if(typeof value!=='number')return false;
       if(from===undefined)return;

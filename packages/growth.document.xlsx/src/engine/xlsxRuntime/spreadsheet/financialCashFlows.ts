@@ -40,21 +40,30 @@ export function scheduledFutureValue(principal: number, rates: readonly number[]
 }
 
 export function netPresentValue(rate: number, values: readonly number[], dates?: readonly number[]): number {
-    if (rate <= -1) return NaN;
-    const points = dates ? values.map((value, index) => ({ value, time: (dates[index]! - dates[0]!) / 365 })) : periodic(values, 1);
-    const { total, logScale } = aggregate(points, Math.log1p(rate));
+    if (rate === -1 || (dates && rate <= 0)) return NaN;
+    // NPV discounts at integer exponents. A negative discount factor
+    // alternates the signs. XNPV's fractional periods have a separate domain.
+    const signed = rate < -1 ? values.map((amount,i) => i%2 ? amount : -amount) : values;
+    const points = dates ? values.map((value, index) => ({ value, time: (dates[index]! - dates[0]!) / 365 })) : periodic(signed, 1);
+    const { total, logScale } = aggregate(points, rate < -1 ? Math.log(-1-rate) : Math.log1p(rate));
     return total ? Math.sign(total) * Math.exp(Math.log(Math.abs(total)) + logScale) : 0;
 }
 
-export function internalRate(values: readonly number[], guess: number, dates?: readonly number[]): number | '#NUM!' {
-    if (!values.some(value => value < 0) || !values.some(value => value > 0)) return '#NUM!';
+export function internalRate(values: readonly number[], guess: number, dates?: readonly number[],
+    observe?: (details:Record<string,string|number>)=>void): number | '#NUM!' {
+    const name=dates?'XIRR':'IRR';
+    const invalid=(reason:string)=>{
+        observe?.({name,status:'invalid-domain',reason,iterations:0});
+        return '#NUM!' as const;
+    };
+    if (!values.some(value => value < 0) || !values.some(value => value > 0)) return invalid('cash-flow-sign');
     const points = dates ? values.map((value, index) => ({ value, time: (dates[index]! - dates[0]!) / 365 })) : periodic(values);
     const initialTime = points.find(point => point.value)!.time;
-    if (!points.some(point => point.value && point.time !== initialTime)) return '#NUM!';
+    if (!points.some(point => point.value && point.time !== initialTime)) return invalid('same-date');
     return solveFinanceRate(logarithm => {
         const { total, magnitude } = aggregate(points, logarithm);
         return total / magnitude;
-    }, guess) as number | '#NUM!';
+    }, guess, observe, name) as number | '#NUM!';
 }
 
 export function modifiedInternalRate(values: readonly number[], finance: number, reinvest: number): number | '#NUM!' | '#DIV/0!' {

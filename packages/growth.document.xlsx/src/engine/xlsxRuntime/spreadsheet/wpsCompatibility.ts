@@ -103,9 +103,7 @@ function legacy(node:Node):Node|undefined{
     return rename('BETADIST',[...args.slice(0,3),...args.slice(4)]);
   if(name==='BETA.INV'&&arity>=3&&arity<=5&&x!==undefined&&x>0&&x<1)return rename('BETAINV');
   if(name==='LOGNORM.DIST'&&arity===4&&bool(3)===true)return rename('LOGNORMDIST',args.slice(0,3));
-  // Legacy HYPGEOMDIST requires at least one population success.
-  if(name==='HYPGEOM.DIST'&&arity===5&&bool(4)===false&&c!==undefined&&c>=1)
-    return rename('HYPGEOMDIST',args.slice(0,4));
+  if(name==='HYPGEOM.DIST'&&arity===5&&bool(4)===false)return rename('HYPGEOMDIST',args.slice(0,4));
   if(name==='MODE.SNGL'&&arity===1&&simple(args[0]!))return rename('MODE');
   if((name==='Z.TEST'||name==='ZTEST')&&(arity===2||arity===3)&&b!==undefined&&
      (arity===2||c!==undefined&&c>0)&&(args[0]?.kind==='range'||constantList(args[0]))){
@@ -116,9 +114,9 @@ function legacy(node:Node):Node|undefined{
     const z='(AVERAGE('+data+')-'+literal(1)+')*SQRT(COUNT('+data+')/2)/'+sigma;
     return expr('ERFC('+z+')/2');
   }
-  if(name==='F.DIST'&&arity===4&&bool(3)===true&&args.slice(0,3).every(v=>numeric(v)!==undefined))
+  if(name==='F.DIST'&&arity===4&&bool(3)===true&&x!==undefined&&b!<1e10&&c!<1e10)
     return expr('1-FDIST('+args.slice(0,3).map(v=>serializeXlsxFormula(v)).join(',')+')');
-  if(name==='F.INV'&&arity===3&&allNumbers&&x!>=1e-5&&x!<1)return expr('FINV(1-'+literal(0)+','+b+','+c+')');
+  if(name==='F.INV'&&arity===3&&allNumbers&&x!>=1e-5&&x!<1&&b!<1e10&&c!<1e10)return expr('FINV(1-'+literal(0)+','+b+','+c+')');
   if(name==='T.DIST'&&arity===3&&bool(2)===true&&x!==undefined&&b!==undefined)
     return expr((x<0?'':'1-')+'TDIST(ABS('+literal(0)+'),'+b+',1)');
   if(name==='T.DIST.RT'&&arity===2&&allNumbers)
@@ -319,6 +317,9 @@ function replaceCall(node:Node,locale?:string,lookup?:FormulaLookup):Node|undefi
   // Old BETA.INV rejects 1. Never substitute it unconditionally.
   const alternative=legacy(node);
   if(alternative)return alternative;
+  // The legacy names have stricter bounds. A reference could cross one on edit.
+  if ((name==='CHISQ.INV.RT'||name==='F.DIST.RT'||name==='F.INV.RT') && (numeric(args[1])??Infinity)>=1e10) return;
+  if (name==='F.DIST.RT' && (numeric(args[2])??Infinity)>=1e10) return;
   const mapping=alias.get(name);
   if(!mapping||mapping[1]!==args.length||args.some(a=>['missing','invoke','spill'].includes(a.kind)||
     a.kind==='array'&&!constantList(a)))return;

@@ -704,6 +704,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let pdfReader: ReturnType<typeof mountPdfReader>;
   let toggleSheetFilter: (()=>void) | undefined;
   let sheetView: ReturnType<typeof mountSheetView> | undefined;
+  const circledValidationSheets=new Set<string>();
   let companion: ReturnType<typeof createSheetCompanion> | undefined;
   let sheetPainter: SheetFormatPainter | undefined;
   let sheetDrawingRestore: Parameters<typeof mountSheetView>[3]['retainDrawing'];
@@ -862,11 +863,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const viewport = document.format === 'xlsx' && !data.direction ? sheetView?.formulaViewport() : undefined;
       const proposedMutation = viewport ? { ...mutation, formulaViewport: viewport } : mutation;
       let commandData = viewport ? { ...data, command: proposedMutation } : data;
+      let information:{sheet:string;cell:string;title:string;message:string}|undefined;
       if (document.format === 'xlsx' && !data.direction && requiresDataValidation(mutation)) {
         const { content } = await get({ view: 'validateInput', command: proposedMutation }, request?.signal);
         const issues = list(content.issues);
         const rejected = issues.find(issue => issue.severity === 'stop');
-        const issue = rejected ?? issues[0];
+        const issue = rejected ?? issues.find(issue=>issue.severity==='warning') ?? issues[0];
         if (issue) {
           const inTool = ['sheet.appendRecord', 'sheet.categorizedSubtotal', 'sheet.consolidateRanges', 'sheet.createPivotTable'].includes(text(mutation.kind));
           if (inTool && rejected) throw new Error([text(issue.title) || local(['输入不符合验证规则', 'Value does not meet validation rules']),
@@ -879,7 +881,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const cell = location(issue);
           const anchor = sheetInput && issues.length === 1 && !inTool && /^[A-Z]+\d+$/u.test(cell)
             ? documentRoot.querySelector<HTMLElement>('.worksheet-grid:not([hidden]) td[data-cell="' + cell + '"]') : null;
-          const decision = await promptSheetValidation(app, { cell, anchor, title: text(issue.title),
+          // Only a directly typed single-cell value can carry an informational
+          // notice after the edit. Bulk edits, tools and approvals keep their review.
+          if(sheetInput&&issues.length===1&&issue.severity==='information'&&mutation.kind==='sheet.setCell'&&
+              !sheetInput.groupedSheets?.length&&cell===mutation.cell&&issue.sheetId===mutation.sheet){
+            information={sheet:text(mutation.sheet),cell,title:text(issue.title),message:text(issue.message)};
+          }
+          const decision = information?'accepted':await promptSheetValidation(app, { cell, anchor, title: text(issue.title),
             message: text(issue.message), severity: text(issue.severity),
             related: [...new Set(issues.map(location).filter(candidate=>candidate && candidate!==cell))] }, inTool);
           if (!sheetInput && decision === 'retry' && mutation.kind === 'sheet.setCell') {
@@ -888,6 +896,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           if (decision !== 'accepted' || rejected) {
             if (sheetInput) sheetInput.result = decision === 'retry' ? 'retry' : 'cancelled';
+            // A special-paste menu can be gone when its rejection closes. Keep
+            // keyboard actions, including Esc on the copy outline, on the sheet.
+            else if (sheetSelection && !inTool && sheetNavigation === sheetNavigationVersion) sheetView?.focus();
             if (inTool) throw new Error(mutation.kind === 'sheet.appendRecord'
               ? local(['录入记录待修改', 'Revise the record before adding it'])
               : local(['请调整输出后重试', 'Revise the report output before retrying']));
@@ -923,7 +934,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         sheetDrawingRestore = {sheet:text(mutation.sheetId),id:text(mutation.drawingId),
           ...(mutation.kind==='sheet.updateChartSeries' ? {seriesIndex:number(mutation.seriesIndex)} : {})};
       }
-      if ((movedSheetCursor || changedSheetInteraction) && (sheetInput || sheetSelection)) restoredSheet = sheetInput?.after ?? sheetSelection;
+      if ((movedSheetCursor || changedSheetInteraction) && (sheetInput || sheetSelection)) restoredSheet = information ? sheetInput?.before : sheetInput?.after ?? sheetSelection;
       else if (movedSheetCursor && mutation.kind === 'workbook.moveSheet') restoredSheet = beforeSheet;
       if (restoredSheet) sheetHistoryAnchor = { selection: restoredSheet, navigation: sheetNavigation };
       if (movedWordCursor && data.direction === 'undo') wordHistorySelection = wordSelectionHistory.get(previousCursor)?.before;
@@ -965,6 +976,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
       }
       await load();
+      if(information&&movedSheetCursor)sheetView?.showValidationInfo(information);
       if (movedPdfCursor && beforePdf) {
         for (const cursor of pdfSelectionHistory.keys()) if (cursor >= update.cursor) pdfSelectionHistory.delete(cursor);
         pdfSelectionHistory.set(update.cursor, { before:beforePdf, after:pdfHistoryAnchor() });
@@ -2836,6 +2848,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           final:list(obj(obj(snapshot.workbook).documentProperties).custom).some(c=>c.name==='_MarkAsFinal'&&c.value===true)},
         () => list(obj(snapshot.workbook).definedNameEntries), () => obj(snapshot.workbook).dateSystem === '1904' ? '1904' : '1900',
         auditFormula, sheetTraces.length > 0, editSheetNumberFormat, editSheetCellFormat, (anchor, selection,quick) => {
+          if(quick==='circle'||quick==='clearCircles'){
+            sheetView?.circleInvalid(selection.sheet,quick==='circle');
+            return;
+          }
           const sheet = sheets().find(entry => entry.id === selection.sheet);
           const rule = list(sheet?.dataValidations).find(item => Array.isArray(item.ranges) && item.ranges.some(range => {
             const area = sheetRange(String(range));
@@ -2844,7 +2860,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }));
           openSheetDataValidation(app, anchor, selection.sheet, selection.range, rule as SheetValidationRule | undefined, command => tools.dispatch(command),
             change=>sheetView?.pickLocalRange(change),quick,list(sheet?.dataValidations) as unknown as SheetValidationRule[],
-            selection.cell,async fields=>(await get({view:'validationOptions',sheet:selection.sheet,cell:selection.cell,...fields},request?.signal)).content);
+            selection.cell,async fields=>(await get({view:'validationOptions',sheet:selection.sheet,cell:selection.cell,...fields},request?.signal)).content,
+            obj(snapshot.workbook).dateSystem==='1904'?'1904':'1900');
         }, (anchor, selection) => {
           const sheet = sheets().find(entry => entry.id === selection.sheet);
           const rules = list(sheet?.conditionalFormattingRules) as unknown as SheetConditionalRule[];
@@ -8445,6 +8462,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const pictureMenu = sheetPictureContext(view,()=>sheetTarget,fields=>source.read(fields,controller.signal),
           change=>sheetView?.pickLocalRange(change),pictureUrl);
         sheetView = mountSheetView(app, documentRoot, pageTools, {
+          circledValidationSheets,
           ...source, retainDrawing:sheetDrawingRestore, companion: mode => companion?.open(mode), companionControls:()=>companion, compareTo: own => companion?.compareTo(own),
           calculation: obj(obj(snapshot.workbook).calculation),
           auditFormula,

@@ -43,7 +43,8 @@ export function evaluateXlsxMath(name: string, values: (number | undefined)[]): 
   if (name === 'STANDARDIZE') {
     const [value, mean, deviation] = values;
     if (values.length !== 3 || value === undefined || mean === undefined || deviation === undefined) return '#VALUE!';
-    return deviation <= 0 ? '#NUM!' : finite((value - mean) / deviation);
+    if (deviation <= 0) return '#NUM!';
+    return finite(Number.isFinite(value - mean) ? (value - mean) / deviation : value / deviation - mean / deviation);
   }
   if (name === 'GCD' || name === 'LCM') return commonFactor(name, values);
   const first = values[0];
