@@ -1,4 +1,4 @@
-import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
+import {beautifySheet} from './sheet-beautify.js';
 import { button,element,field,input } from './dom.js';
 import { object,records,stringValue,type Fields,type OfficeTools } from './office-ribbon.js';
 import { openLookupEntry } from './sheet-lookup-entry.js';
@@ -63,46 +63,7 @@ export function localSheetPanels(view:OfficeView,sheets:Fields[],sheet:Fields,se
     }},
     tools.item(['删除水印','Remove watermark'],!disabled&&mark?{kind:'sheet.deleteDrawing',sheetId,drawingId:mark.id}:undefined),
   ]);
-  const beautify=()=>tools.action(['表格美化','Beautify range'],'palette',a=>{
-    const range=input(t('美化范围','Format range'),selected()?.range);
-    const name=t('配色方案','Palette');
-    const palettes=[['125A7C','E4F2FA'],['186749','DBF1E6'],['7C4532','F7E6DA']];
-    const scheme=selectField(name,[['0',t('海蓝','Ocean')],['1',t('青绿','Forest')],['2',t('暖棕','Walnut')]]);
-    const stripe=input(t('隔行底纹','Banded rows'),'','checkbox');stripe.checked=true;
-    const preview=element('table','sheet-table-style-preview');
-    const p=localPanel(tools,a,t('表格美化','Beautify range'),t('应用','Apply'),async()=>{
-      const b=sheetRange(range.value.trim());
-      if(!b||b.sheet||b.end.row-b.start.row>500||b.end.column-b.start.column>255)
-        throw new Error(t('请选择本表 501 行、256 列以内的区域','Select up to 501 rows and 256 columns on this sheet'));
-      const rgb=(hex:string)=>({kind:'rgb',rgb:'FF'+hex});
-      const colors=palettes[Number(scheme.value)]!;
-      const style=(row:number,last:number,hex:string,header=false)=>({kind:'sheet.setRangeStyle',sheetId,
-        range:sheetColumn(b.start.column)+row+':'+sheetColumn(b.end.column)+last,style:{
-          fill:{pattern:'solid',foreground:rgb(hex)},...(header?{font:{bold:true,color:rgb('FFFFFF')}}:{})}});
-      const commands:Fields[]=[style(b.start.row,b.start.row,colors[0]!,true)];
-      if(b.end.row>b.start.row)commands.push(style(b.start.row+1,b.end.row,'FFFFFF'));
-      if(stripe.checked)for(let r=b.start.row+1;r<=b.end.row;r+=2)commands.push(style(r,r,colors[1]!));
-      await tools.dispatch({kind:'document.batch',commands});p.close();
-    });
-    let sequence=0;
-    const repaint=async()=>{
-      const request=++sequence,b=sheetRange(range.value.trim());
-      preview.replaceChildren();
-      if(!b||b.sheet)return;
-      const grid=await view.sheetData('grid',{sheet:sheetId,rowStart:b.start.row,columnStart:b.start.column,
-        rowCount:Math.min(6,b.end.row-b.start.row+1),columnCount:Math.min(4,b.end.column-b.start.column+1)});
-      if(request!==sequence)return;
-      const [accent,pale]=palettes[Number(scheme.value)]!;
-      records(grid.rows).forEach((row,i)=>{
-        const tr=preview.insertRow();tr.style.backgroundColor=!i?'#'+accent:stripe.checked&&i%2?'#'+pale:'#fff';
-        tr.style.color=i?'#223447':'white';
-        for(const c of records(row.cells))tr.insertCell().textContent=stringValue(c.value)||' ';
-      });
-    };
-    p.body.append(field(range.placeholder,range),field(name,scheme),field(stripe.placeholder,stripe),preview,
-      element('small','muted',t('设置区域格式，保留原表结构。','Formats cells and retains the existing table structure.')));
-    p.body.oninput=()=>tools.app.act(repaint);p.open();tools.app.act(repaint);
-  },{disabled});
+  const beautify=()=>beautifySheet(view,sheet,selected,read,disabled);
   const lookup=()=>tools.action(['查找录入','Lookup and fill'],'search',()=>{
     openLookupEntry(tools,sheetId,sheets,pick,read);
   },{disabled});

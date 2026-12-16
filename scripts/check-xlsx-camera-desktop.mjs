@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {blockWorksheetCapture,checkWorksheetCapture} from './check-xlsx-retained-pictures-desktop.mjs';
 import {copyFileSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {assertCameraPackage,cameraFixture,cameraLabel,cameraReference,cameraRequest} from './check-xlsx-camera.mjs';
@@ -40,6 +41,7 @@ export async function checkXlsxCamera({openOffice,reopenSavedOffice,saveDocument
   }
   await resize(1700,1020);
   await openOffice(cameraFixture,grid);
+  await blockWorksheetCapture(evaluate);
   await hit('open edit mode','button.document-mode[aria-label="编辑"]');
   await ready(nameBox,'show the editable grid');
   await pressEnter(nameBox,'B3');
@@ -130,5 +132,6 @@ export async function checkXlsxCamera({openOffice,reopenSavedOffice,saveDocument
   await shot('xlsx-116-camera-point-undo');
   await toggleMax(false);
   await resize(1280,900);
+  await checkWorksheetCapture(evaluate);
   passed('XLSX-E231','XLSX-E232');
 }

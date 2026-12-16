@@ -1364,6 +1364,10 @@ export function assertCellDestination(ast, worksheet, reference, address) {
   if (ast.workbook.advancedData?.pivotTables?.some(table=>{
     if (table.sourcePart!==worksheet.partPath || !table.location?.reference) return false;
     const range=parseXlsxCellRangeReference(table.location.reference);
+    if(table.pageFields?.length===1&&reference.row===range.start.row-2&&reference.column>=range.start.column&&
+      reference.column<=range.start.column+1&&ast.workbook.advancedData.pivotCacheDefinitions?.some(cache=>
+        cache.cacheId===table.cacheId&&cache.source.kind==='external'&&ast.workbook.connections?.some(connection=>
+          connection.connectionId===cache.source.connectionId&&connection.localSpec&&!connection.deleted)))return true;
     return reference.row>=range.start.row && reference.row<=range.end.row
       && reference.column>=range.start.column && reference.column<=range.end.column;
   })) throw Object.assign(new Error('无法直接编辑透视表单元格 '+address+'。'),

@@ -492,7 +492,7 @@ function *sheetObjects(worksheet: Worksheet,workbook:Workbook) {
   }
 }
 
-type ViewSelection = {activeCell:string;activeCellId:number;ranges:readonly string[];rawSqref?:string;rawActiveCell?:string};
+type ViewSelection = {pane?:string;activeCell:string;activeCellId:number;ranges:readonly string[];rawSqref?:string;rawActiveCell?:string};
 function *selectionDiagnostics(worksheet:Worksheet|undefined,sheet:Sheet) {
   const describe=(sourceNodeId:string|undefined,selection:ViewSelection)=>({
     kind:'selection',code:'XLSX_SELECTION_ABSOLUTE',sheetId:sheet.id,partPath:sheet.partPath,sourceNodeId,
@@ -1073,8 +1073,15 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     protection:sheetProtectionFlags(worksheet?.protection),protectedRanges,
     sheet: summary, pane: worksheet?.views?.[0]?.pane
       && pick(worksheet.views[0].pane, ['state', 'xSplit', 'ySplit', 'topLeftCell']),
-    views:pageArray(worksheet?.views ?? [],offset,limit,v=>pick(v,['id','workbookViewId','showDataTypeIcons',
-      'view','zoomScale','zoomScaleNormal','zoomScalePageLayoutView','zoomScaleSheetLayoutView'])),
+    views:pageArray(worksheet?.views ?? [],offset,limit,v=>({
+      ...pick(v,['id','workbookViewId','showDataTypeIcons','topLeftCell',
+        'view','zoomScale','zoomScaleNormal','zoomScalePageLayoutView','zoomScaleSheetLayoutView']),
+      ...(v.pane && {pane:pick(v.pane,['state','xSplit','ySplit','topLeftCell','activePane'])}),
+      ...(v.selections?.length && {selections:v.selections.map(s=>({
+        pane:s.pane??'topLeft',activeCell:s.activeCell,activeCellId:s.activeCellId,
+        activeRange:s.ranges[s.activeCellId],rangeCount:s.ranges.length,ranges:s.ranges.slice(0,16),
+      }))}),
+    })),
     customViews:pageArray(worksheet?.customViews ?? [],offset,limit,v=>pick(v,['id','guid','showDataTypeIcons'])),
     autoFilterRange: worksheet?.autoFilter?.reference,
     ...(worksheet?.dataConsolidate && {dataConsolidate:{

@@ -61,6 +61,8 @@ function findReport(ast,request) {
     if(item.sourcePart!==sheet.partPath) return false;
     if(request.pivotId!==undefined) return item.id===request.pivotId;
     const area=position&&item.location&&bounds(item.location.reference);
+    if(area&&item.pageFields.length===1&&position.row===area.start.row-2&&position.column>=area.start.column&&
+       position.column<=area.start.column+1&&catalog.pivotCacheDefinitions.some(c=>c.cacheId===item.cacheId&&c.source.kind==='external'))return true;
     return area && position.row>=area.start.row && position.row<=area.end.row
       && position.column>=area.start.column&&position.column<=area.end.column;
   });
@@ -138,20 +140,31 @@ function queryReport(ast,request){
   if(sources?.length!==1||!localSourceKind(sources[0].localSpec)||sources[0].refreshOnLoad||
     cache.invalid||!cache.saveData||cache.refreshOnLoad||cacheBlocked(cache))return;
   const fields=cache.fields,rows=cache.records.rows;
+  const page=table.pageFields[0],filter=page?.field??null;
   if(!table.location||table.fields.length!==fields.length||fields.length<2||!rows.length||
      rows.length!==cache.records.count||rows.length!==cache.recordCount||
      (rows.length+1)*fields.length>50000||rows.some(row=>row.length!==fields.length)||
      fields.some(f=>f.group||f.formula||!f.databaseField)||cache.calculatedItems.length||
      catalog.pivotTables.filter(t=>t.cacheId===cache.cacheId).length!==1||
-     table.rowAxis.fields.length>1||table.columnAxis.fields.length>1||table.pageFields.length||
+     table.rowAxis.fields.length>1||table.columnAxis.fields.length>1||table.pageFields.length>1||
      table.dataFields.length>1||table.dataFields[0]?.aggregationType||cache.extensionCacheId!==undefined||
-     table.fields.some(f=>f.items.some(i=>i.hidden||i.detailsHidden)))return;
+     table.fields.some(f=>f.items.some(i=>i.detailsHidden||i.hidden&&f.index!==filter&&
+       (f.axis||!f.properties?.multipleItemSelectionAllowed||table.dataFields.some(m=>m.field===f.index)))))return;
+  let selected=null;
+  if(page){
+    if(!fields[filter]||bounds(table.location.reference).start.row<3||
+       [...table.rowAxis.fields,...table.columnAxis.fields,table.dataFields[0]?.field].includes(filter))return;
+    const items=table.fields[filter].items;
+    if(page.selected!=null)selected=[items[page.selected]?.cacheIndex];
+    else if(items.some(i=>i.hidden))selected=items.filter(i=>!i.hidden&&i.cacheIndex!=null).map(i=>i.cacheIndex);
+    if(selected&&(!selected.length||selected.some(i=>!Number.isInteger(i)||i<0||i>=fields[filter].sharedItems.length)))return;
+  }
   // Bind the picker to this exact report and the cache the user inspected.
   // A stale field index must not target a replacement source or layout.
   const digest=createHash('sha256').update(JSON.stringify([table.id,table.location.reference,table.cacheId,
-    table.rowAxis.fields,table.columnAxis.fields,table.dataFields,cache.source.connectionId,
+    table.rowAxis.fields,table.columnAxis.fields,table.dataFields,filter,selected,cache.source.connectionId,
     sources[0].localSpec,fields.map(f=>[f.name,f.sharedItems,f.sharedItemTypes]),rows])).digest('hex');
-  return {table,cache,fields,rows,digest};
+  return {table,cache,fields,rows,digest,filter,selected};
 }
 
 function reviseQueryReport(ast,command){
@@ -160,12 +173,23 @@ function reviseQueryReport(ast,command){
     throw Error('请重新选择本地查询透视表。');
   const {table,cache,fields,rows}=info;
   if(command.queryFields?.digest!==info.digest)throw Error('查询缓存或布局已变化，请重新选择透视表。');
-  const {row,column,value,subtotal}=command.queryFields??{};
-  if([row,column,value].some(i=>i!==null&&(!Number.isInteger(i)||!fields[i]))||!totals.has(subtotal))
+  const {row,column,value,subtotal,filter=null,selected=null}=command.queryFields??{};
+  if([row,column,value,filter].some(i=>i!==null&&(!Number.isInteger(i)||!fields[i]))||!totals.has(subtotal)||
+    filter!==null&&[row,column,value].includes(filter))
     throw Error('请选择有效的本地透视表字段。');
+  if(selected!==null&&(!Array.isArray(selected)||!selected.length||filter===null||
+    selected.some(i=>!Number.isInteger(i)||i<0||i>=fields[filter].sharedItems.length)||new Set(selected).size!==selected.length))
+    throw Error('请选择有效的报表筛选项。');
   const previous=bounds(table.location.reference);
+  // A page field occupies two cells above the report, with a one-row gap.
+  // WPS shifts the body only when it starts too high; removing a page field
+  // clears its cells but does not pull other cells back up through the gap.
+  const origin={...previous.start,row:Math.max(1,previous.start.row-2)};
+  const pageCells=filter===null&&info.filter===null?[]:
+    [0,1].map(delta=>formatXlsxCellReference({...origin,column:origin.column+delta}));
+  const ownedPage=new Set(info.filter!==null?pageCells:[]);
   const data={source:cache.source,headers:fields.map(f=>f.name),records:rows.map(r=>r.map(scalar))};
-  const target={sheetId:command.sheetId,destination:formatXlsxCellReference(previous.start),
+  const target={sheetId:command.sheetId,destination:formatXlsxCellReference(filter===null?previous.start:{...origin,row:origin.row+2}),
     rowField:row,columnField:column,valueField:value,subtotal};
   const shared=fields.map(f=>f.sharedItems.map(scalar));
   const keys=shared.map(items=>new Map(items.map((v,i)=>[pivotKey(v),i])));
@@ -174,11 +198,33 @@ function reviseQueryReport(ast,command){
     if(index===undefined)throw Error('透视缓存与字段不一致。');
     return index;
   }};
+  const selection=selected&&new Set(selected);
+  if(selection){
+    data.records=data.records.filter(r=>selection.has(scope.cacheIndex(filter,r[filter])));
+    if(!data.records.length)throw Error('报表筛选项没有匹配的记录。');
+  }
   const report=planNativeXlsxPivot(ast,target,{table,data,shared,scope});
   if(report.blockers.length)throw Error(report.blockers.join(' · '));
   if(report.collisions.length)throw Error('目标区域已有数据，请先腾出 '+report.collisions[0]);
   const writes=report.rows.flatMap(r=>r.fields.map(({cell,content})=>({cell,content})));
+  if(filter!==null){
+    const area={start:origin,end:{...origin,column:origin.column+1}};
+    for(const structure of [...report.sheet.mergedRanges??[],...report.sheet.tables??[],
+      ...ast.workbook.advancedData.pivotTables.filter(t=>t.id!==table.id&&t.sourcePart===report.sheet.partPath)]){
+      const ref=structure.reference??structure.range??structure.location?.reference;
+      if(ref&&intersect(area,bounds(ref)))throw Error('报表筛选区与其他工作表结构重叠。');
+    }
+    const all=fields[filter].sharedItems;
+    const members=all.map((v,i)=>i).sort((a,b)=>String(all[a]).localeCompare(String(all[b]),undefined,{numeric:true}));
+    const visible=members.filter(i=>!selection||selection.has(i));
+    const hidden=members.filter(i=>selection&&!selection.has(i));
+    report.definition.queryPage={filter,members,hidden:new Set(hidden)};
+    const label=!hidden.length?'(全部)':visible.length===1?String(all[visible[0]]??'(空白)'):'(多项)';
+    for(const [index,text] of [fields[filter].name,label].entries())
+      writes.push({cell:pageCells[index],content:{kind:'inlineString',value:{kind:'plain',text}}});
+  }else report.definition.queryPage={filter:null};
   const occupied=new Set(writes.map(w=>w.cell));
+  for(const cell of ownedPage)if(!occupied.has(cell))writes.push({cell,content:{kind:'blank'}});
   for(let r=previous.start.row;r<=previous.end.row;r++)for(let c=previous.start.column;c<=previous.end.column;c++){
     const cell=formatXlsxCellReference({row:r,column:c});
     if(!occupied.has(cell))writes.push({cell,content:{kind:'blank'}});
@@ -186,8 +232,9 @@ function reviseQueryReport(ast,command){
   }
   const empty=!table.rowAxis.fields.length&&!table.columnAxis.fields.length&&!table.dataFields.length;
   for(const cell of report.sheet.cells){
-    if(cell.row<previous.start.row||cell.row>previous.end.row||cell.column<previous.start.column||cell.column>previous.end.column)continue;
-    if(cell.formula||cell.formulaMembership||cell.metadata||empty&&cell.content&&cell.content.kind!=='blank')
+    const inside=cell.row>=previous.start.row&&cell.row<=previous.end.row&&cell.column>=previous.start.column&&cell.column<=previous.end.column;
+    if(!inside&&!ownedPage.has(cell.reference)&&!(filter!==null&&pageCells.includes(cell.reference)))continue;
+    if(cell.formula||cell.formulaMembership||cell.metadata||!ownedPage.has(cell.reference)&&(!inside||empty)&&cell.content&&cell.content.kind!=='blank')
       throw Error('原透视表区域含有其他数据，请先检查。');
   }
   assertPivotWrites(ast,report.sheet,writes);
@@ -199,7 +246,11 @@ export function readXlsxPivotRevision(ast,request) {
   const query=queryReport(ast,request);
   if(query){
     const {table,cache,fields,rows}=query;
-    return {query:true,id:table.id,name:table.name,range:table.location.reference,cacheId:cache.cacheId,digest:query.digest,
+    const {start,end}=bounds(table.location.reference);
+    const range=query.filter===null?table.location.reference:formatXlsxCellReference({...start,row:start.row-2})+':'+
+      formatXlsxCellReference({...end,column:Math.max(end.column,start.column+1)});
+    return {query:true,id:table.id,name:table.name,range,cacheId:cache.cacheId,digest:query.digest,
+      filter:query.filter,selected:query.selected,filterItems:fields[query.filter]?.sharedItems.map(v=>String(v??'(空白)'))??[],
       fields:fields.map(({index,name})=>({index,name,numeric:rows.some(r=>typeof r[index]==='number')})),
       rows:table.rowAxis.fields[0]??null,columns:table.columnAxis.fields[0]??null,
       values:table.dataFields[0]?.field??null,subtotal:table.dataFields[0]?.subtotal??'sum',records:rows.length};

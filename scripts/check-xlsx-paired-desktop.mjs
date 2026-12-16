@@ -287,7 +287,7 @@ export async function checkXlsxPaired({openOffice,reopenSavedOffice,saveDocument
 }
 
 export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit,host,mouseClick,mousePoint,openOffice,pressEnter,project,
-  reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,tree,ui,until}) {
+  reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}) {
   const root = primary+grid;
   const field = primary+name;
   const handle = axis=>root+' .worksheet-splitter[data-axis='+JSON.stringify(axis)+']:not([hidden])';
@@ -299,7 +299,9 @@ export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit
   const wait = (selector,description)=>until(()=>evaluate('Boolean('+ui(selector)+')'),description);
   const expectPane = (x,y)=>until(async()=>{
     const value = await nativePane();
-    return value?.state==='split' && (value.xSplit ?? 0)===x && (value.ySplit ?? 0)===y;
+    if(value?.state!=='split' || (value.xSplit ?? 0)!==x || (value.ySplit ?? 0)!==y)return false;
+    const {revision}=await status();
+    return evaluate(ui(root)+'?.dataset.documentRevision === '+JSON.stringify(String(revision)));
   },`the native split is ${x} by ${y} twips`);
   const selected = value=>until(()=>evaluate(ui(field)+'?.value === '+JSON.stringify(value)),'worksheet selection '+value);
   const key = async (key,windowsVirtualKeyCode)=>{
@@ -311,7 +313,7 @@ export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit
   const offsets = value=>evaluate(`[Math.abs(${ui(scroller(value))}.scrollLeft),${ui(scroller(value))}.scrollTop]`);
   const read = async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'grid',sheet:'workbook:sheet:1',
     rowStart:2,rowCount:4,columnStart:2,columnCount:4})).content.rows.flatMap(row=>row.cells);
-  async function drag(axis,distance,cancel=false) {
+  async function drag(axis,distance,escape=false) {
     const selector = handle(axis);
     await wait(selector,axis+' splitter can be edited');
     const at = await mousePoint(selector);
@@ -320,7 +322,10 @@ export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit
     await pointer('mousePressed',at,1);
     await pointer('mouseMoved',next,1);
     await wait(guide+'[data-axis='+JSON.stringify(axis)+']','the divider previews its new position');
-    if (cancel) await key('Escape',27);
+    if (escape) {
+      await key('Escape',27);
+      await wait(guide,'Escape keeps the drag preview until release');
+    }
     await pointer('mouseReleased',next,0);
     await until(()=>evaluate('!'+ui(guide)),'the splitter preview has been cleared');
   }
@@ -337,6 +342,9 @@ export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit
   await wait(handle('row'),'horizontal splitter is visible');
   const first = await nativePane(), seed = await status(), original = await read();
   await drag('row',44,true);
+  await until(async()=>Math.abs((await nativePane()).ySplit-first.ySplit-44*15)<=15,'row drag commits on release after Escape');
+  assert.equal((await status()).cursor,seed.cursor+1);
+  await history('撤销');
   await expectPane(first.xSplit,first.ySplit);
   assert.equal((await status()).cursor,seed.cursor);
   await selected('D15');
@@ -369,13 +377,13 @@ export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit
     return node && panel.contains(node) && {x,y,ref:node.dataset.cell,row:Number(node.dataset.row),column:Number(node.dataset.column)};
   })()`),value+' exposes a real cell at its own scrolled coordinates');
   const from = await target('topLeft'), to = await target('topRight');
-  const {sheetColumn} = await import(pathToFileURL(join(tree,'node_modules/@mokrew/document/dist/sheet-layout.js')).href);
-  const selection = sheetColumn(Math.min(from.column,to.column))+Math.min(from.row,to.row)+':'
-    +sheetColumn(Math.max(from.column,to.column))+Math.max(from.row,to.row);
+  const selection = from.ref;
   await pointer('mousePressed',{x:from.x,y:from.y},1);
   await pointer('mouseMoved',{x:to.x,y:to.y},1);
+  await until(async()=> (await offsets('topLeft'))[0]>beforeTop[0],'origin scrolls to the right while dragging');
   await pointer('mouseReleased',{x:to.x,y:to.y},0);
   await selected(selection);
+  assert.ok(await evaluate(ui(pane('topLeft'))+`.querySelectorAll('td[aria-selected=true]').length>1`));
   await shot('xlsx-visual-009-cross-pane-selection');
   const divider = await mousePoint(handle('column'));
   for (const clicks of [1,2]) {
@@ -403,5 +411,5 @@ export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit
   assert.deepEqual(await read(),original);
   if (savedChecklistSamples) copyFileSync(join(project,fixture),join(savedChecklistSamples,'xlsx-visual-009-native-split-reopened.xlsx'));
   await shot('xlsx-visual-009-native-split-reopened');
-  console.log('XLSX-009: pane hit zones, drag preview/cancel, native size, independent bands, cross-divider selection, close and reopen verified.');
+  console.log('XLSX-009: pane hit zones, drag preview/release, native size, independent bands, cross-divider selection, close and reopen verified.');
 }

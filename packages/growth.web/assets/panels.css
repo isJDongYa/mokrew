@@ -2493,14 +2493,21 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 }
 @keyframes worksheet-freeze-spin { to { transform:rotate(1turn) } }
 .worksheet-scroll { position: absolute; inset: 0; overflow: auto; outline-offset: -2px; overscroll-behavior: contain; overflow-anchor: none }
-.worksheet-scroll::-webkit-scrollbar { width: 12px; height: 12px }
+.worksheet-scroll { --worksheet-scroll-size: 12px }
+.worksheet-scroll::-webkit-scrollbar {
+  width: calc(var(--worksheet-scroll-size) / var(--worksheet-control-zoom, 1));
+  height: calc(var(--worksheet-scroll-size) / var(--worksheet-control-zoom, 1));
+}
 /* One scrollbar per band, on the outside of the sheet. The inside panes
    share their horizontal/vertical positions with those outer controls. */
 .worksheet-pane[data-next-column] .worksheet-scroll::-webkit-scrollbar { width:0 }
 .worksheet-pane[data-next-row] .worksheet-scroll::-webkit-scrollbar { height:0 }
 .worksheet-scroll::-webkit-scrollbar-track, .worksheet-scroll::-webkit-scrollbar-corner { background: var(--sheet-heading) }
 .worksheet-scroll::-webkit-scrollbar-thumb {
-  background: var(--muted); border: 2px solid var(--sheet-heading); border-radius: 7px; min-width: 24px; min-height: 24px;
+  background: var(--muted); border: calc(2px / var(--worksheet-control-zoom, 1)) solid var(--sheet-heading);
+  border-radius: calc(7px / var(--worksheet-control-zoom, 1));
+  min-width: calc(24px / var(--worksheet-control-zoom, 1));
+  min-height: calc(24px / var(--worksheet-control-zoom, 1));
 }
 .worksheet-scroll::-webkit-scrollbar-thumb:hover { background: var(--sheet-heading-ink) }
 .worksheet-surface { position: relative; isolation: isolate; overflow: clip }
@@ -5614,3 +5621,43 @@ dialog.sheet-zoom-warning { width:min(422px,calc(100vw - 16px)); background:colo
   pointer-events:auto; outline:1px solid var(--sheet-active-outline); box-shadow:0 1px 2px #0002
 }
 .worksheet-note-bubble[data-selected-note] .worksheet-note-text { user-select:text }
+
+/* Worksheet design pane is shared by the Page and Tools ribbon tabs. */
+.sheet-beautify-pane {
+  display:flex; flex:none; flex-direction:column; background:var(--chrome); border-inline-start:1px solid var(--line);
+  inline-size:min(308px,46%); min-inline-size:0; overflow:hidden; font-size:12px;
+}
+.sheet-beautify-pane:focus {outline:none}
+.sheet-beautify-body {display:flex; flex-direction:column; gap:10px; padding:10px; overflow:auto; min-block-size:0; flex:1}
+.sheet-beautify-body > * {flex:none; min-inline-size:0}
+.sheet-beautify-row {display:flex; align-items:center; justify-content:space-between; gap:6px}
+.sheet-beautify-row .field {min-inline-size:0; padding:0; margin:0}
+.sheet-beautify-row:first-child .field {flex:1}
+.sheet-beautify-row input[type=text] {min-inline-size:0; inline-size:100%}
+.sheet-beautify-pane .field:has(input[type=checkbox]) {display:flex; align-items:center; gap:5px; flex-direction:row-reverse; justify-content:end; white-space:nowrap}
+.sheet-beautify-pane .field input[type=checkbox] {inline-size:14px; flex:none}
+.sheet-beautify-pane .field:has(input[type=checkbox]) > span {flex:none; white-space:nowrap}
+.sheet-beautify-layouts,.sheet-beautify-colors,.sheet-beautify-styles {display:grid; gap:5px; grid-template-columns:repeat(4,minmax(0,1fr))}
+.sheet-beautify-layouts button {font-size:12px; min-inline-size:0; padding-inline:2px; overflow-wrap:anywhere; white-space:normal}
+.sheet-beautify-colors {display:flex; flex-wrap:wrap; gap:11px; padding:3px 2px}
+.sheet-beautify-colors button {padding:0; block-size:18px; min-block-size:18px; inline-size:18px; border-radius:100%; color:white; font-size:0}
+.sheet-beautify-colors button[aria-pressed=true]::after {content:"✓"; font-size:12px; font-weight:bold}
+.sheet-beautify-styles {grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+.sheet-beautify-styles button {display:block; padding:3px; border:1px solid var(--line); border-radius:3px; background:white}
+.sheet-beautify-styles button[aria-pressed=true],.sheet-beautify-styles button:hover,.sheet-beautify-layouts button[aria-pressed=true] {
+  outline:2px solid var(--beauty-accent); outline-offset:0;
+}
+.sheet-beautify-pane table {border-collapse:collapse; table-layout:fixed; inline-size:100%; background:white; color:#223447}
+.sheet-beautify-styles td {block-size:10px; padding:0 3px}
+.sheet-beautify-styles i {display:block; block-size:1px; background:currentColor; opacity:.55}
+.sheet-beautify-pane [data-header] tr:first-child {background:var(--beauty-accent); color:white; font-weight:600}
+.sheet-beautify-pane [data-header="1"] tr:first-child {background:var(--beauty-pale); color:var(--beauty-accent)}
+.sheet-beautify-pane [data-header="2"] tr:first-child {background:white; color:var(--beauty-accent)}
+.sheet-beautify-pane [data-striped] tr:nth-child(even) {background:var(--beauty-pale)}
+.sheet-beautify-preview td {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; block-size:var(--beauty-row); padding:1px 4px; font-size:10px}
+.sheet-beautify-preview[data-gridlines] td {border:1px solid #cbd4df}
+.sheet-beautify-pane .sheet-settings-actions,.sheet-beautify-status {padding:6px 10px; overflow-wrap:anywhere}
+.sheet-beautify-status {font-size:11px; line-height:1.35; max-block-size:56px; overflow:auto}
+@container (max-width: 560px) {
+  .sheet-beautify-pane {position:absolute; inset-block:0; inset-inline-end:0; inline-size:min(295px,100%); z-index:8}
+}

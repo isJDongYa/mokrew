@@ -215,7 +215,7 @@ export function bookOutputMenu(tools:OfficeTools,services:Services){
   const modes:[Mode,string][]=[['split',t('工作簿按工作表拆分','Split by worksheet')],['append',t('合并成一个工作表','Append to one sheet')],
     ['same',t('按相同表名合并工作表','Append by sheet name')],['combine',t('整合成一个工作簿','Combine in one workbook')],
     ['regroup',t('按相同表名整合工作簿','Group workbooks by sheet name')]];
-  return (anchor:HTMLElement)=>[...modes.map(([initial,label])=>({label,run:()=>{
+  return (anchor:HTMLElement)=>[...modes.map(([initial,label])=>({operation:initial,label,run:()=>{
     const source=services.current();
     const mode=selectField(t('处理方式','Operation'),modes,initial);
     const first=input(t('起始行','Starting row'),'1','number');first.min='1';first.max=String(sheetLimits.rows);
@@ -317,7 +317,7 @@ export function worksheetPlan(inputs:WorksheetRange[],split:number|undefined,pre
 function worksheetActions(tools:OfficeTools,services:Services,anchor:HTMLElement,t:Label){
   return [true,false].map(split=>{
     const label=split?t('按整表拆分文档','Split document by worksheet'):t('按整表合并文档','Merge whole worksheets');
-    return {label,run:()=>{
+    return {operation:split?'byCount':'whole',label,run:()=>{
       const source=services.current();
       const items:WorksheetRange[]=[];
       const list=element('div','sheet-local-body'),preview=element('div','sheet-local-body');

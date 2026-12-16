@@ -107,8 +107,11 @@ export function mountSheetSplitters(grid: HTMLElement, signal: AbortSignal, labe
     if (event.key!=='Escape' || !drag) return;
     event.preventDefault();
     event.stopPropagation();
-    cancel();
+    // WPS keeps the preview under the held mouse after Escape. Only a
+    // pointer release commits. Pointer cancellation or loss still aborts.
+    if (!drag.moved) cancel();
   },{capture:true,signal});
+  window.addEventListener('blur',cancel,{signal});
   signal.addEventListener('abort',cancel,{once:true});
   return {
     cancel,
@@ -126,4 +129,23 @@ export function mountSheetSplitters(grid: HTMLElement, signal: AbortSignal, labe
       }
     },
   };
+}
+
+export type SplitEdge = { direction: number; next: number };
+export const splitEdge = (): SplitEdge => ({ direction: 0, next: 0 });
+
+// While a selection is captured the originating pane owns the drag. Step
+// by visible cells even when the pointer is over a different pane. A short
+// excursion must not traverse the entire distance to the cell underneath.
+export function stepSplitEdge(edge: SplitEdge, direction: number, time: number, column: boolean) {
+  if (direction !== edge.direction) {
+    edge.direction = direction;
+    edge.next = time + (column && direction > 0 ? 440 : 0);
+  }
+  if (!direction || time < edge.next) return 0;
+  const interval = column ? 440 : 190;
+  // Coalesce repeats when a busy renderer delivers frames late.
+  const steps = Math.min(16,1 + Math.floor((time - edge.next) / interval));
+  edge.next += steps * interval;
+  return steps;
 }

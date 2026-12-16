@@ -372,5 +372,6 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       };
     },
   });
-  return {sourceTools,editLinks,split,merge,outputs};
+  const queryEditor=()=>app.act(()=>queries.manager('editor'));
+  return {sourceTools,editLinks,split,merge,outputs,queryEditor};
 }

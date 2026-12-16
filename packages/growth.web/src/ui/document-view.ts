@@ -603,6 +603,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const sheet=point&&sheets().find(s=>s.id===point.sheet);
     const report=point&&list(sheet?.pivotReports).find(item=>{
       const area=item.localQuery===true&&sheetRange(text(item.reference));
+      if(area&&item.pageField!=null&&point.row===area.start.row-2&&
+        point.column>=area.start.column&&point.column<=area.start.column+1)return true;
       return area&&point.row>=area.start.row&&point.row<=area.end.row&&
         point.column>=area.start.column&&point.column<=area.end.column;
     });

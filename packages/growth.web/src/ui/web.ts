@@ -49,7 +49,6 @@ declare global {
   interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
     connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;sheetWindow?:{slot:number;tab:Tab} }>;
     sheetWindow?(action:string,arg?:unknown):Promise<SheetWindowInfo[]>;
-    sheetCapture?(hide:boolean,settings:boolean):Promise<{status:string;image?:string}>;
     onSheetScroll?(move:(p:SheetWindowMessage)=>void,link:(state:SheetWindowInfo[])=>void):()=>void;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;

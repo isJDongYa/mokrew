@@ -2,7 +2,6 @@ const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('mokrew', {
   connection: () => ipcRenderer.invoke('mokrew/connection'),
   sheetWindow: (action, arg) => ipcRenderer.invoke('mokrew/sheet-window',action,arg),
-  sheetCapture: (hide,settings) => ipcRenderer.invoke('mokrew/sheet-capture',!!hide,!!settings),
   onSheetScroll: (scroll,link) => {
     const position=(_,value)=>scroll(value), state=(_,value)=>link(value);
     ipcRenderer.on('mokrew/sheet-scroll',position);

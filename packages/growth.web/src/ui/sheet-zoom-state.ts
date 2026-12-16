@@ -1,6 +1,8 @@
-// A zoom gesture only changes the visible worksheet. Coalesce the user's
-// explicit edits, then use the normal AST transaction when they elect to save.
-type NativeView={
+import type {SheetView,SheetPaneName} from '@mokrew/document/sheet-layout';
+
+// Coalesce explicit view changes. Keep ordinary navigation local and submit
+// one AST transaction only when the user elects to save the workbook.
+type NativeView=SheetView & {
   workbookViewId?:number;view?:string;zoomScale?:number;
   zoomScaleNormal?:number;zoomScaleSheetLayoutView?:number;zoomScalePageLayoutView?:number;
 };
@@ -11,7 +13,27 @@ const zoomField=(view?:NativeView)=>view?.view==='pageBreakPreview'?'zoomScaleSh
 const signature=(view?:NativeView)=>JSON.stringify([view?.workbookViewId??0,zoomField(view),
   view?.zoomScale??100,view?.[zoomField(view)]??null]);
 
+type SplitPosition={
+  topLeftCell:string; second:string; pane:SheetPaneName; visible:SheetPaneName[];
+  active:string; ranges:string[]; activeCellId:number;
+};
+const splitKey=(view?:NativeView)=>JSON.stringify([view?.workbookViewId??0,view?.topLeftCell,
+  view?.pane?.state,view?.pane?.xSplit,view?.pane?.ySplit,view?.pane?.activePane,
+  view?.pane?.topLeftCell,view?.selections]);
+
 export function worksheetZoomEdits(){
+  const splits=new Map<string,{key:string;position:SplitPosition}>();
+  function recordSplit(sheet:Target,position:SplitPosition){
+    if(sheet.view?.pane?.state!=='split'||position.activeCellId<0)return;
+    splits.set(sheet.id,{key:splitKey(sheet.view),position});
+  }
+  function trackingSplit(sheet:Target){
+    const saved=splits.get(sheet.id);
+    if(!saved)return false;
+    if(saved.key===splitKey(sheet.view))return true;
+    splits.delete(sheet.id);
+    return false;
+  }
   const pending=new Map<string,Change>();
   function restore(sheet:Target,storage:string){
     // A normal reload keeps the local preference. A different native scale
@@ -30,17 +52,29 @@ export function worksheetZoomEdits(){
     else pending.set(sheet.id,{signature:signature(sheet.view),value,storage});
   }
   async function flush(sheets:readonly Target[],apply:(command:Record<string,unknown>)=>Promise<void>){
-    if(!pending.size)return;
+    if(!pending.size&&!splits.size)return;
     const captured=[...pending];
     const live=new Map(sheets.map(sheet=>[sheet.id,sheet]));
-    const commands=captured.flatMap(([id,edit])=>{
+    const commands:Record<string,unknown>[]=captured.flatMap(([id,edit])=>{
       const sheet=live.get(id);
       if(!sheet||edit.signature!==signature(sheet.view))return [];
       const value=edit.value===100?null:edit.value;
       return [{kind:'sheet.setViewState',sheetId:id,workbookViewId:sheet.view?.workbookViewId??0,
         zoomScale:value,[zoomField(sheet.view)]:value}];
     });
+    const positions=[...splits];
+    for(const [id,edit] of positions){
+      const view=live.get(id)?.view;
+      if(view?.pane?.state!=='split'||edit.key!==splitKey(view))continue;
+      const p=edit.position;
+      const selections=p.visible.map(pane=>pane===p.pane
+        ? {pane,activeCell:p.active,activeCellId:p.activeCellId,ranges:p.ranges}
+        : view.selections?.find(s=>(s.pane??'topLeft')===pane)??{pane});
+      commands.push({kind:'sheet.setViewState',sheetId:id,workbookViewId:view.workbookViewId??0,
+        topLeftCell:p.topLeftCell,pane:{...view.pane,topLeftCell:p.second,activePane:p.pane},selections});
+    }
     if(commands.length)await apply({kind:'document.batch',commands});
+    for(const [id,edit] of positions)if(splits.get(id)===edit)splits.delete(id);
     for(const [id,edit] of captured){
       if(pending.get(id)!==edit)continue;
       pending.delete(id);
@@ -55,5 +89,5 @@ export function worksheetZoomEdits(){
       }
     }
   }
-  return {restore,record,flush};
+  return {restore,record,recordSplit,trackingSplit,flush};
 }

@@ -17,7 +17,7 @@ export type SheetView = {
   zoomScale?: number;
   topLeftCell?: string;
   pane?: { state?: string; xSplit?: number; ySplit?: number; topLeftCell?: string; activePane?: SheetPaneName };
-  selections?: { pane?: SheetPaneName; activeCell?: string }[];
+  selections?: { pane?: SheetPaneName; activeCell?: string; activeCellId?:number; ranges?:readonly string[] }[];
 };
 
 export function sheetHiddenDimensions(layout: SheetLayout | undefined,

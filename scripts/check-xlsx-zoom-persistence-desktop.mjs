@@ -72,15 +72,17 @@ export async function checkZoomSave({openOffice,evaluate,ui,until,mouseClick,hit
     const [first,last]=ref.split(':');
     await pressEnter(names,ref);await wait(cell(last)+'.worksheet-active-cell');
     await tap(top('显示比例'));await tap(dialog+' input[value="fit"]');
-    const candidate=Number(await read(dialog+' input[type=text]'));
+    const prefill=Number(await read(dialog+' input[type=text]'));
+    assert.equal(prefill,400);
     await tap(dialog+' button[aria-label="确定"]');
+    const candidate=parseInt(await read(zoom),10);
     await current('Review',candidate);await wait(cell(first)+'.worksheet-active-cell');await wait(cell(last));
     assert.equal(await read(names),first);
     const geometry=await evaluate('(()=>{const g='+ui(grid+' .worksheet-scroll')+',a='+ui(cell(first))+'.getBoundingClientRect(),b='+
       ui(cell(last))+'.getBoundingClientRect(),v=g.getBoundingClientRect(),s=v.width/g.offsetWidth;return {left:a.left-v.left,top:a.top-v.top,'+
       'right:v.left+g.clientWidth*s-b.right,bottom:v.top+g.clientHeight*s-b.bottom,x:g.scrollLeft,y:g.scrollTop}})()');
     for(const key of ['left','top','right','bottom'])assert.ok(geometry[key]>=-1.8,ref+' '+JSON.stringify(geometry));
-    trace[label]={ref,candidate,geometry};await pic(label,review);
+    trace[label]={ref,prefill,candidate,geometry};await pic(label,review);
     return candidate;
   };
   const saveAs=async()=>{

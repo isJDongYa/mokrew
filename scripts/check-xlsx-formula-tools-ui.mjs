@@ -100,7 +100,6 @@ try {
     ['D2:D5','fill("输出方式","custom");fill("输出位置","K8")','K8 K9 K10 K11',[5,12,20,6]],
     ['A2:B5','fill("输出位置","K2")','K2 K3 K4 K5',['K190','K280','K380','K460']],
     ['E2:F5','fill("输出位置","L2")','L2 L3 L4 L5',[3,7,31,60]],
-    ['G20:G22','fill("输出方式","custom");fill("输出位置","I20")','I20 I21 I22',['格式不正确','格式不正确','格式不正确']],
     ['B2:B5','fill("同名次是否占用排序","dense");fill("输出位置","I8")','I8 I9 I10 I11',[1,2,2,3]],
     ['A1','choose("查找表区域","A8:B12");choose("录入表区域","D8:E12");by("下一步").click();await ready();fill("录入方式","replace")','E9 E10 E11 E12',['Two','One','Four',null]],
   ];
@@ -109,15 +108,14 @@ try {
     const set=(startCell,values)=>session.apply({kind:'sheet.setRange',sheet,startCell,values});
     set('A2',[['K1',90,'Red','2+3',45292,45295],['K2',80,'Blue','3*4',45292,45299],
       ['K3',80,'Red','(2+3)*4',45292,45323],['K4',60,'Blue','18/3',45292,45352]]);
-    set('G20',[['bad'],['test'],['invalid']]);
     set('A8',[['Key','Label'],['K1','One'],['K2','Two'],['K3','Three'],['K4','Four']]);
     set('D8',[['Key','Label'],['K2','Old'],['K1',null],['K4',null],['K9',null]]);
     const status=await evaluate('runCase('+i+',"'+range+'",async()=>{'+steps+'})');
     const saved=open(name,session.save(),{preview:false});
     const value=cell=>saved.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId:sheet,cell}}).xlsx.cell?.value??null;
     assert.deepEqual(refs.split(' ').map(value),expected);
-    if(i===7)assert.match(status,/未匹配.*K9/u);
-    console.log('V00'+(i+1),status);
+    if(i===6)assert.match(status,/未匹配.*K9/u);
+    console.log('V00'+(i<5?i+1:i+2),status);
     session.close();saved.close();
   }
 }finally{

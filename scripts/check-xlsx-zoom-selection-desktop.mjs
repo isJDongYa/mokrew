@@ -54,6 +54,11 @@ export async function checkSelectionZoom({openOffice,evaluate,ui,until,mouseClic
     assert.ok(scale>=10&&scale<=400);
     await tap(dialog+' button[aria-label="确定"]');
     await until(async()=>!(await visible(dialog)),'close scale window');
+    if(n==='fit'){
+      assert.equal(scale,400);
+      await frames();
+      return parseInt(await read(bar+'input[data-zoom]'),10);
+    }
     return scale;
   };
   const pic=async(name,sheet,value)=>{

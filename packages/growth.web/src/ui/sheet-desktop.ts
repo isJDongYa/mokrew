@@ -1,7 +1,5 @@
 import {sheetWindows,windowAction,windowZoom} from './sheet-window-state.js';
-import {type MenuAction} from './dom.js';
-import {sheetCaptureAction} from './sheet-capture-tools.js';
-import type {OfficeView,SheetSelection} from './office-workbench.js';
+import type {OfficeView} from './office-workbench.js';
 
 export function windowTools(view:OfficeView){
   const {tools}=view;
@@ -32,19 +30,4 @@ export function windowTools(view:OfficeView){
         run:()=>tools.app.act(async()=>{await invoke?.('focus',w.id)})})));
     }),{disabled}),
   ];
-}
-
-export function captureTool(view:OfficeView,selected:()=>SheetSelection|undefined,locked:boolean,extra:MenuAction[]=[]){
-  const {tools}=view;
-  const capture=window.mokrew?.sheetCapture;
-  const t=(zh:string,en:string)=>tools.label([zh,en]);
-  const pref='mokrew:sheet:capture-hide';
-  const items=[sheetCaptureAction(view,selected,'rectangle'),sheetCaptureAction(view,selected,'ellipse'),
-    ...extra,sheetCaptureAction(view,selected,'screen')];
-  return tools.menu(['截屏','Screen capture'],'camera',[
-    ...items.map(item=>({...item,disabled:locked||item.disabled})),
-    {label:t('截屏时隐藏当前窗口','Hide window during capture'),get checked(){return localStorage.getItem(pref)==='1'},
-      run:()=>localStorage.setItem(pref,localStorage.getItem(pref)==='1'?'0':'1')},
-    {label:t('截屏工具窗口','Screen capture settings'),disabled:!capture,run:()=>tools.app.act(async()=>{await capture?.(false,true)})},
-  ]);
 }

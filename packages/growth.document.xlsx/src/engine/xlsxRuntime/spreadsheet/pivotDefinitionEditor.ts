@@ -142,6 +142,12 @@ function axisItems(edit,index,prefix) {
 }
 function pivotDefinition(edit,ns) {
   const fields=edit.headers.map((_,index)=>{
+    if(index===edit.queryPage?.filter){
+      const {members,hidden}=edit.queryPage;
+      return '<pivotField axis="axisPage" compact="0" showAll="0"'+(hidden.size?' multipleItemSelectionAllowed="1"':'')+
+        '><items count="'+(members.length+1)+'">'+members.map(i=>'<item x="'+i+'"'+(hidden.has(i)?' h="1"':'')+'/>').join('')+
+        '<item t="default"/></items></pivotField>';
+    }
     const axis=index===edit.rowField?'axisRow':index===edit.columnField?'axisCol':index===edit.presentation?.filter?'axisPage':'';
     const atoms=axis ? ' axis="'+axis+'" defaultSubtotal="0"' : (index===edit.valueField ? ' dataField="1"' : '');
     const members=axis?[...axisCacheIndexes(edit,index),...(edit.unusedAxisMembers?.[index]??[])]:[];
@@ -160,6 +166,7 @@ function pivotDefinition(edit,ns) {
     '<location ref="'+xml(edit.location)+'" firstHeaderRow="'+Number(query||twoAxes)+'" firstDataRow="'+(twoAxes&&edit.rowField!==null?2:1)+'" firstDataCol="'+Number(edit.rowField!==null)+'"/>'+
     '<pivotFields count="'+edit.headers.length+'">'+fields+'</pivotFields>'+
     axisItems(edit,edit.rowField,'row')+axisItems(edit,edit.columnField,'col')+defaultColumns+
+    (edit.queryPage?.filter!=null?'<pageFields count="1"><pageField fld="'+edit.queryPage.filter+'"/></pageFields>':'')+
     (edit.presentation?.filter!=null?'<pageFields count="1"><pageField fld="'+edit.presentation.filter+'" hier="-1"'+
       (edit.presentation.selected!=null?' item="'+edit.presentation.selected+'"':'')+'/></pageFields>':'')+
     (edit.valueField===null?'':'<dataFields count="1"><dataField name="'+xml(edit.fieldCaption)+'" fld="'+edit.valueField+'" subtotal="'+edit.subtotal+'" numFmtId="0"/></dataFields>')+
@@ -265,12 +272,20 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     if(originalFields.length!==plannedFields.length) throw new Error('Pivot report field count changed');
     for(const [index,field] of plannedFields.entries()){
       const original=originalFields[index];
+      if(plan.queryPage&&plan.table.fields[index].properties?.multipleItemSelectionAllowed&&
+          ![plan.queryPage.filter,plan.rowField,plan.columnField,plan.valueField].includes(index)){
+        // A dormant filter keeps its item flags, without a page-axis binding.
+        field.attributes=original.attributes.filter(attribute=>attribute.name.localName!=='axis');
+        field.children=original.children;
+        continue;
+      }
       if(plan.table.fields[index]?.ignored){
         field.attributes=original.attributes;
         field.children=original.children;
         continue;
       }
       const updates=new Set(plan.writePresentation?['axis','dataField','defaultSubtotal','showAll']:['axis','dataField']);
+      if(plan.queryPage)updates.add('multipleItemSelectionAllowed');
       if(plan.table.dataFields[0]?.aggregationType)updates.delete('dataField');
       field.attributes=[...original.attributes.filter(attribute=>!updates.has(attribute.name.localName)),
         ...field.attributes.filter(attribute=>updates.has(attribute.name.localName))];
@@ -299,6 +314,8 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     const plannedLocation=firstOoxmlElement(replacement,ns,'location');
     plannedLocation.attributes.push(...originalLocation.attributes.filter(attribute=>
       !['ref','firstHeaderRow','firstDataRow','firstDataCol'].includes(attribute.name.localName)));
+    if(plan.queryPage)for(const name of ['rowPageCount','colPageCount'])
+      setOoxmlAttribute(plannedLocation,attr(name),plan.queryPage.filter===null?undefined:'1');
     if(!plan.writePresentation&&plan.baseItem!==undefined&&plan.baseItem!==plan.table.dataFields[0].baseItem)
       setOoxmlAttribute(plannedMeasure,attr('baseItem'),String(plan.baseItem));
     const settings=plan.writePresentation?plan.presentation:undefined;

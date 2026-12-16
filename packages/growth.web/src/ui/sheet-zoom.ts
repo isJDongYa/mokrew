@@ -9,7 +9,7 @@ type Label=(zh:string,en:string)=>string;
 
 // Keep the draft local to the dialog. Merely visiting a preset must never
 // change the visible grid or the sheet's stored scale.
-export function openSheetZoom(label:Label,value:number,fit:number,apply:(value:number,fit:boolean)=>void,signal:AbortSignal){
+export function openSheetZoom(label:Label,value:number,apply:(value:number,fit:boolean)=>void,signal:AbortSignal){
   const title=label('显示比例','Zoom');
   const cancel=label('取消','Cancel'),accept=label('确定','OK');
   const close=label('关闭','Close');
@@ -47,7 +47,11 @@ export function openSheetZoom(label:Label,value:number,fit:number,apply:(value:n
   const initial=buttons.find(option=>Number(option.value)===value)??custom;
   initial.checked=true;
   for(const option of [...buttons,toSelection]){
-    option.onchange=()=>{if(option.checked)textbox.value=option===toSelection?String(fit):option.value};
+    // Fit keeps the custom field at its manual upper bound in the WPS
+    // dialog. Its value is never the result of fitting the viewport.
+    option.onchange=()=>{
+      if(option.checked)textbox.value=option===toSelection?String(worksheetZoomBounds.max):option.value;
+    };
   }
   custom.onchange=selectText;
   textbox.onfocus=()=>{custom.checked=true};
@@ -99,4 +103,25 @@ export function openSheetZoom(label:Label,value:number,fit:number,apply:(value:n
   dialog.showModal();
   if(initial===custom)selectText();
   else initial.focus();
+}
+
+// The grid is zoomed with its contents, but the scrollbar belongs to the
+// window. Keep it at the screen size defined by the workbench theme.
+export function setupWorksheetZoomScrollbar(scroller:HTMLElement){
+  if(!CSS.supports('selector(::-webkit-scrollbar)')||matchMedia('(forced-colors: active)').matches)return;
+  scroller.style.setProperty('--worksheet-control-zoom','var(--sheet-axis-zoom, 1)');
+}
+
+export function worksheetFitScale(scroller:HTMLElement,box:DOMRect,width:number,height:number){
+  const scrollbarWidth=scroller.offsetWidth-scroller.clientWidth;
+  const scrollbarHeight=scroller.offsetHeight-scroller.clientHeight;
+  const fixed=scroller.style.getPropertyValue('--worksheet-control-zoom')?
+    parseFloat(getComputedStyle(scroller).getPropertyValue('--worksheet-scroll-size')):0;
+  // Overlay scrollbars reserve no space. For native or split-pane controls
+  // retain the measured scrollbar in the grid's coordinate system.
+  function ratio(available:number,content:number,scrollbar:number){
+    return fixed&&scrollbar?(available-fixed)/Math.max(1,content):available/Math.max(1,content+scrollbar);
+  }
+  const scale=Math.min(ratio(box.width,width,scrollbarWidth),ratio(box.height,height,scrollbarHeight));
+  return Math.max(worksheetZoomBounds.min,Math.min(automaticZoomLimit,Math.floor(100*scale)));
 }

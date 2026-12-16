@@ -1,6 +1,6 @@
 import { sheetColumn, sheetAddress, sheetRange, sheetLimits } from '@mokrew/document/sheet-layout';
 import { parseXlsxFormula, visitXlsxFormula } from '@mokrew/document/xlsx/formula-language';
-import { xlsxDateTimeToSerial, xlsxSerialToDateTime } from '@mokrew/document/xlsx/date-serial';
+import { xlsxSerialToDateTime } from '@mokrew/document/xlsx/date-serial';
 import { object, records, stringValue, type Fields } from './office-ribbon.js';
 import { parseSheetDateEntry } from './sheet-date-entry.js';
 
@@ -12,10 +12,10 @@ type System='1900'|'1904';
 type Area=NonNullable<ReturnType<typeof sheetRange>>;
 type Grid={area:Area;rows:Cell[][];dateSystem:System};
 export type Rule={range:string;op:string;value:string;result:string};
-export type Operation='condition'|'stats'|'evaluate'|'join'|'interval'|'identity'|'rank'|'lookup';
+export type Operation='condition'|'stats'|'evaluate'|'join'|'interval'|'rank'|'lookup';
 export type FormulaRequest={
   kind:Operation;range:string;target:string;mode?:string;option?:string;second?:string;
-  separator?:string;rules?:Rule[];fallback?:string;parts?:string[];columns?:number[];
+  separator?:string;rules?:Rule[];fallback?:string;columns?:number[];
 };
 export type FormulaPlan={commands:Fields[];preview:string[][];warnings:string[];written:number;occupied:number};
 const reference=(row:number,column:number)=>sheetColumn(column)+row;
@@ -98,29 +98,6 @@ function dateDifference(a:Value,b:Value,system:System,unit:string|undefined,t:La
   return unit==='weeks'?Math.floor(days/7):days;
 }
 
-// The first two digits describe the issuing province. No lookup service or persisted ID is involved.
-const provinces:Record<string,string>={
-  11:'北京',12:'天津',13:'河北',14:'山西',15:'内蒙古',21:'辽宁',22:'吉林',23:'黑龙江',
-  31:'上海',32:'江苏',33:'浙江',34:'安徽',35:'福建',36:'江西',37:'山东',41:'河南',42:'湖北',
-  43:'湖南',44:'广东',45:'广西',46:'海南',50:'重庆',51:'四川',52:'贵州',53:'云南',54:'西藏',
-  61:'陕西',62:'甘肃',63:'青海',64:'宁夏',65:'新疆',71:'台湾',81:'香港',82:'澳门',
-};
-function identity(value:Value,system:System,t:Label,today:Date) {
-  if(typeof value!=='string')return;
-  const raw=value.trim().toUpperCase();
-  if(!/^\d{17}[\dX]$/u.test(raw))return;
-  const sum=[7,9,10,5,8,4,2,1,6,3,7,9,10,5,8,4,2].reduce((n,w,i)=>n+w*Number(raw[i]),0);
-  if(raw[17]!=='10X98765432'[sum%11])return;
-  const year=Number(raw.slice(6,10)),month=Number(raw.slice(10,12)),day=Number(raw.slice(12,14));
-  const region=provinces[raw.slice(0,2)],birthday=new Date(year,month-1,day);
-  if(!region||birthday.getFullYear()!==year||birthday.getMonth()!==month-1||birthday.getDate()!==day||birthday>today)return;
-  const age=today.getFullYear()-year-Number(today.getMonth()+1<month||today.getMonth()+1===month&&today.getDate()<day);
-  let birth:Value;
-  try{birth=xlsxDateTimeToSerial({year,month,day},system)}
-  catch{birth=year+'-'+raw.slice(10,12)+'-'+raw.slice(12,14)}
-  return {birth,age,region,gender:Number(raw[16])%2?t('男','Male'):t('女','Female')} as Record<string,Value>;
-}
-
 export async function lookupHeaders(read:Read,sheet:string,ranges:string[],t:Label) {
   return Promise.all(ranges.map(async range=>{
     const bounds=sheetRange(range);
@@ -163,6 +140,8 @@ function lookup(source:Grid,target:Grid,request:FormulaRequest,sheet:string,t:La
 
 export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequest,t:Label):Promise<FormulaPlan> {
   const {kind,range,mode,option}=request;
+  if(!['condition','stats','evaluate','join','interval','rank','lookup'].includes(kind))
+    throw new Error(t('不支持的便捷公式操作','Unsupported formula helper operation'));
   const cache=new Map<string,Grid>();
   async function source(range:string) {
     const data=cache.get(range)??await readFormulaGrid(read,sheet,range,t);
@@ -177,7 +156,7 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
   if(!output)throw new Error(t('请选择一个输出首格','Select one output cell'));
   const startCell=reference(output.row,output.column);
   const commands:Fields[]=[],preview:string[][]=[],warnings:string[]=[];
-  let values:Value[][]=[],formulas:string[]=[],birth=-1;
+  let values:Value[][]=[],formulas:string[]=[];
   if(kind==='condition'||kind==='stats'){
     const rules=request.rules??[];
     if(!rules.length)throw new Error(t('请添加条件','Add a condition'));
@@ -230,16 +209,6 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
       if(typeof result==='string')warnings.push(c!.ref+' / '+other.rows[i]![0]!.ref+' '+result);
       return [result];
     });
-  }else if(kind==='identity'){
-    const parts=request.parts??[];
-    if(!parts.length)throw new Error(t('请选择提取字段','Select at least one field'));
-    birth=parts.indexOf('birth');
-    const today=new Date(),invalid=t('格式不正确','Incorrect format');
-    values=rows.map(([c])=>{
-      const entry=identity(c!.value,dateSystem,t,today);
-      if(!entry)warnings.push(c!.ref+' '+invalid);
-      return parts.map(key=>entry?.[key]??invalid);
-    });
   }else if(kind==='rank'){
     const numbers=rows.map(([cell])=>cell!.value).filter((v):v is number=>typeof v==='number');
     numbers.sort((a,b)=>option==='asc'?a-b:b-a);
@@ -260,17 +229,7 @@ export async function planFormulaTool(read:Read,sheet:string,request:FormulaRequ
   if(inserted)commands.push({kind:'sheet.insertColumns',sheetId:sheet,beforeColumn:output.column,count:width});
   if(values.length){
     commands.push({kind:'sheet.setRange',sheet,startCell,values});
-    if(birth>=0)commands.push({kind:'sheet.setRangeStyle',sheetId:sheet,
-      range:reference(output.row,output.column+birth)+':'+reference(end.row,output.column+birth),
-      style:{numberFormat:'yyyy"年"m"月"d"日"'}});
-    values.slice(0,8).forEach((line,i)=>{
-      const formatted=line.map((v,j)=>{
-        if(j!==birth||typeof v!=='number')return text(v);
-        const date=xlsxSerialToDateTime(v,dateSystem);
-        return date.kind==='timeOnly'?text(v):date.year+'-'+date.month+'-'+date.day;
-      });
-      preview.push([reference(output.row+i,output.column),...formatted]);
-    });
+    values.slice(0,8).forEach((line,i)=>preview.push([reference(output.row+i,output.column),...line.map(text)]));
   }
   if(commands.length>1000)throw new Error(t('单次操作最多可写入 1000 条公式','Write up to 1,000 formulas at a time'));
   const occupied=inserted||overwrite?0:(await readFormulaGrid(read,sheet,startCell+':'+reference(end.row,end.column),t)).rows.flat().filter(nonempty).length;

@@ -11,13 +11,13 @@ type SelectItem=[string,string];
 const operations:readonly [Operation,string,string][]=[
   ['condition','条件判断','Conditional results'],['stats','条件统计','Conditional summary'],
   ['evaluate','算式求值','Evaluate expressions'],['join','合并内容','Combine contents'],
-  ['interval','计算日期差','Date difference'],['identity','提取身份信息','Extract ID details'],
+  ['interval','计算日期差','Date difference'],
   ['rank','计算排名','Calculate ranks'],['lookup','查找录入','Match and fill'],
 ];
 
-export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|undefined,read:Read,batch:Batch,pick?:RangePicker):MenuAction[] {
+export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|undefined,read:Read,batch:Batch,pick?:RangePicker):(MenuAction&{operation:Operation})[] {
   const t=(zh:string,en:string)=>tools.label([zh,en]);
-  return operations.map(([kind,zh,en])=>({label:t(zh,en),run:()=>tools.app.act(async()=>{
+  return operations.map(([kind,zh,en])=>({operation:kind,label:t(zh,en),run:()=>tools.app.act(async()=>{
     const selection=active();
     if(!selection||(selection.ranges?.length??1)>1)throw new Error(t('请先选择一处数据区域','Select a single data range first'));
     openTool(t(zh,en),kind,selection);
@@ -48,7 +48,7 @@ export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|un
     body.append(params,mapping,preview,report,warning);
     dialog.append(element('h3','',title),body,footer);
     let generation=0,timer=0,mapped=false,busy=false,current:FormulaPlan|undefined,columns:HTMLSelectElement[]=[];
-    const rules:Array<()=>Rule>=[],parts=new Map<string,HTMLInputElement>();
+    const rules:Array<()=>Rule>=[];
     let source:HTMLInputElement|undefined,second:HTMLInputElement|undefined,option:HTMLSelectElement|undefined;
     let target:HTMLInputElement|undefined,mode:HTMLSelectElement|undefined,separator:HTMLInputElement|undefined,fallback:HTMLInputElement|undefined;
 
@@ -127,14 +127,8 @@ export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|un
       option=select(params,t('排名顺序','Order'),[['desc',t('从大到小','Descending')],['asc',t('从小到大','Ascending')]]);
       mode=select(params,t('同名次是否占用排序','Ties'),[['skip',t('占用 · 1、2、2、4','Skip · 1, 2, 2, 4')],['dense',t('不占用 · 1、2、2、3','Dense · 1, 2, 2, 3')]]);
     }else{
-      source=range(params,kind==='identity'?t('身份证号区域','ID number range'):t('文字算式区域','Expressions'),column(start.column));
-      if(kind==='identity'){
-        params.append(element('small','muted',t('仅在本机处理 18 位身份证文本。籍贯按号码前两位显示省级地区。','18-character IDs are processed locally. The first two digits identify the issuing province.')));
-        for(const [key,label] of [['birth',t('出生日期','Birth date')],['gender',t('性别','Gender')],['age',t('年龄','Age')],['region',t('籍贯','Province')]] as const){
-          const box=input(label,'','checkbox');box.checked=key==='birth';
-          parts.set(key,box);params.append(field(label,box));
-        }
-      }else params.append(element('small','muted',t('支持数字、括号、加减乘除、乘方和百分号。','Use numbers, parentheses, arithmetic operators, powers and percentages.')));
+      source=range(params,t('文字算式区域','Expressions'),column(start.column));
+      params.append(element('small','muted',t('支持数字、括号、加减乘除、乘方和百分号。','Use numbers, parentheses, arithmetic operators, powers and percentages.')));
       const positions:SelectItem[]=[['insert',t('在原位置后插入新列','Insert columns after source')],['custom',t('自定义输出位置','Custom location')]];
       if(kind==='evaluate')positions.splice(1,0,['overwrite',t('原位覆盖','Replace source')]);
       mode=select(params,t('输出方式','Output mode'),positions);
@@ -151,7 +145,7 @@ export function sheetFormulaTools(tools:OfficeTools,active:()=>SheetSelection|un
       return {kind,range:(kind==='stats'&&option?.value==='count'?undefined:source?.value)??conditions[0]?.range??'',
         second:second?.value,target:target?.value??'',mode:mode?.value,option:option?.value,
         separator:separator?.value,rules:conditions,fallback:fallback?.value,
-        parts:[...parts].filter(([,box])=>box.checked).map(([key])=>key),columns:columns.map(c=>Number(c.value))};
+        columns:columns.map(c=>Number(c.value))};
     };
     function show(plan:FormulaPlan){
       current=plan;

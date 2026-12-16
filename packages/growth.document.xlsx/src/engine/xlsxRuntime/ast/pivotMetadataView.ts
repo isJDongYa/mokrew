@@ -171,6 +171,7 @@ export function xlsxPivotOutline(catalog: XlsxPivotMetadata | undefined, partPat
       const row=table.rowAxis?.fields[0],column=table.columnAxis?.fields[0],measure=table.dataFields[0];
       const linked=catalog?.pivotLinks?.slicers.filter(link=>link.kind==='tabular'&&cache?.extensionCacheId!==undefined&&link.extensionCacheId===cache.extensionCacheId);
       return {id:table.id,name:table.name,reference:table.location?.reference,location:table.location,
+        ...(cache?.source.kind==='external'&&table.pageFields?.length===1?{pageField:table.pageFields[0]?.field}:{}),
         calculations:pivotCalculations(catalog,table,cache),
         grouped:cache?.fields.some(f=>!!f.group),
         rowLabels:row===undefined?undefined:table.rowAxis?.items?.map(item=>{

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createXlsxDocumentSession as open,createEmptyXlsxDocumentSession as blank} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+import {planAdvancedSplit} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-advanced-split.js';
 import {sheetFormulaTools} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-formula-tools.js';
 import {planFormulaTool,lookupHeaders} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-formula-plan.js';
 const t=zh=>zh,name='local-tools.xlsx',sheet='workbook:sheet:1',options={preview:false};
@@ -27,9 +28,9 @@ function roundTrip(s,verify) {
   s.close();
 }
 
-test('Local formula menu exposes eight distinct commands',()=>{
+test('Local formula menu exposes seven distinct commands',()=>{
   assert.deepEqual(sheetFormulaTools({label:([zh])=>zh}).map(item=>item.label),
-    ['条件判断','条件统计','算式求值','合并内容','计算日期差','提取身份信息','计算排名','查找录入']);
+    ['条件判断','条件统计','算式求值','合并内容','计算日期差','计算排名','查找录入']);
 });
 test('V001 ordered rules generate live row-relative IF formulas, preserving boundary decisions',async()=>{
   const s=base(),range='B2:B5';
@@ -98,25 +99,16 @@ test('V005 date difference retains actual serials and diagnoses reversed dates a
   run(s,(await plan(s,{...request,option:'months',target:'M2'})).commands);
   roundTrip(s,saved=>assert.deepEqual(values(saved,'L2 L3 L4 L5 L6 L7 L8 E5 M4 M5'),[3,7,31,60,1,'结束日期早于开始日期','日期无效',45292,1,2]));
 });
-test('V006 synthetic checked IDs only, no raw identifiers in preview, commands or diagnostics',async()=>{
+test('X01 removed helper rejects stale actions before reading any data and leaves leading zeros intact',async()=>{
   const s=base();
-  function synthetic(date) {
-    const prefix='110000'+date+'001';
-    const mod=[7,9,10,5,8,4,2,1,6,3,7,9,10,5,8,4,2].reduce((n,w,i)=>n+w*Number(prefix[i]),0)%11;
-    return prefix+'10X98765432'[mod];
-  }
-  const valid=synthetic('19000101');
-  run(s,[set('G20',[[valid],[synthetic('19000229')],['Bad'],[valid.slice(0,-1)+(valid.endsWith('1')?'2':'1')]])]);
-  const request={kind:'identity',range:'G20:G23',target:'I20',parts:['birth','gender','age','region']};
-  const result=await plan(s,request);
-  assert.equal(JSON.stringify(result).includes(valid),false);
-  assert.deepEqual(result.warnings,['G21 格式不正确','G22 格式不正确','G23 格式不正确']);
-  run(s,result.commands);
-  roundTrip(s,saved=>{
-    assert.deepEqual(values(saved,'I20 I21 I22 I23 J20 K20 L20'),[1,'格式不正确','格式不正确','格式不正确','男',new Date().getFullYear()-1900,'北京']);
-    const c=saved.readWorkbookView({view:'foreign-clipboard',sheet,range:'I20'}).content.cells[0];
-    assert.equal(c.style.numberFormat,'yyyy"年"m"月"d"日"');
-  });
+  const original='000001000002000003';
+  run(s,[set('G20',[[original]])]);
+  await assert.rejects(planFormulaTool(()=>assert.fail('retired operation read source data'),sheet,
+    {kind:'identity',range:'G20',target:'I20'},t),/不支持的便捷公式操作/u);
+  const split=await planAdvancedSplit(read(s),sheet,{mode:'fixed',range:'G20',target:'I20',width:6},t);
+  assert.deepEqual(values(s,'G20 I20 J20 K20'),[original,null,null,null]);
+  run(s,split.commands);
+  roundTrip(s,saved=>assert.deepEqual(values(saved,'G20 I20 J20 K20'),[original,'000001','000002','000003']));
 });
 test('V007 ascending, descending and dense rankings with adjacent ties',async()=>{
   const s=base(),request={kind:'rank',range:'B2:B5',target:'I8'};

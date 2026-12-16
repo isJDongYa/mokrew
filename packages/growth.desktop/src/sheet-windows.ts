@@ -1,6 +1,5 @@
-import {BrowserWindow, desktopCapturer,ipcMain,screen,shell,systemPreferences,type IpcMainInvokeEvent} from 'electron';
+import {BrowserWindow,ipcMain,screen,type IpcMainInvokeEvent} from 'electron';
 import {randomUUID} from 'node:crypto';
-import {setTimeout as delay} from 'node:timers/promises';
 
 type TabInfo={type:'document';resource:string;name:string};
 type Frame={slot:number;tab:TabInfo};
@@ -151,24 +150,6 @@ export function installSheetWindows(primary:BrowserWindow,authorize:(event:IpcMa
       return [];
     }
     return report(owner);
-  });
-  ipcMain.handle('mokrew/sheet-capture',async(event,hide:boolean,settings:boolean)=>{
-    const owner=authorize(event);
-    if(settings){
-      if(process.platform==='darwin'&&!headless)await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
-      return {status:'settings'};
-    }
-    const display=screen.getDisplayMatching(owner.getBounds());
-    const permission=()=>process.platform==='darwin'?systemPreferences.getMediaAccessStatus('screen'):'granted';
-    if(headless||permission()==='denied'||permission()==='restricted')return {status:'permission'};
-    try{
-      if(hide){owner.hide();await delay(250)}
-      const width=Math.floor(display.size.width*display.scaleFactor),height=Math.floor(display.size.height*display.scaleFactor);
-      const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width,height}});
-      const capture=sources.find(s=>s.display_id===String(display.id))??(sources.length===1?sources[0]:undefined);
-      if(!capture||capture.thumbnail.isEmpty()||permission()!=='granted')return {status:'permission'};
-      return {status:'ok',image:capture.thumbnail.toDataURL()};
-    }finally{if(hide)reveal(owner)}
   });
   return {children,linked:()=>!!comparison?.linked,hidePrimary:async()=>{
     await flush(primary);if(comparing(primary))restoreComparison();primaryHidden=true;primary.hide();broadcast();
