@@ -90,15 +90,16 @@ function storedSlideViewport(key: string | undefined): SlideViewport | undefined
   } catch { /* Use the initial page for a damaged view preference. */ }
 }
 
-export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage: string, apply: (scale: number) => void, initial = 100, slider = false) {
-  let scale = Math.min(300, Math.max(25, Number(localStorage.getItem(storage)) || initial));
+export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage: string, apply: (scale: number) => void, initial = 100, slider = false,
+  {min,max} = {min:25,max:300}) {
+  let scale = Math.min(max, Math.max(min, Number(localStorage.getItem(storage)) || initial));
   const tools = element('div', 'page-controls zoom-controls');
   const field = input(app.tr('zoomLevel'));
   field.dataset.zoom = '';
   const range = slider ? input(app.tr('zoomLevel'), '', 'range') : undefined;
   if (range) {
-    range.min = '25';
-    range.max = '300';
+    range.min = String(min);
+    range.max = String(max);
     range.className = 'worksheet-zoom-slider';
     range.oninput = () => change(range.valueAsNumber);
   }
@@ -106,11 +107,11 @@ export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage:
   const into = button(app.tr('zoomIn'), () => change(scale + 10), 'plus');
   const reset = button(app.tr('actualSize'), () => change(100), 'ratio');
   function change(value: number): void {
-    if (Number.isFinite(value) && value > 0) scale = Math.round(Math.min(300, Math.max(25, value)));
+    if (Number.isFinite(value) && value > 0) scale = Math.round(Math.min(max, Math.max(min, value)));
     field.value = scale + '%';
     if (range) range.value = String(scale);
-    out.disabled = scale === 25;
-    into.disabled = scale === 300;
+    out.disabled = scale === min;
+    into.disabled = scale === max;
     localStorage.setItem(storage, String(scale));
     apply(scale / 100);
   }

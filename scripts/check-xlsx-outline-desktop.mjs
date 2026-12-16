@@ -6,7 +6,9 @@ import {sha} from './xlsx-function-roundtrip.mjs';
 
 const file='xlsx-85-native-sheet-operations.xlsx';
 const frozenFile='xlsx-06-frozen-panes-merged-grid.xlsx';
-export const outlineFixtures=[file,frozenFile];
+const filterFile='xlsx-29-pressure-register-filters.xlsx';
+const visibility=process.env.MOKREW_OUTLINE_VISIBILITY==='1';
+export const outlineFixtures=visibility?[file,frozenFile,filterFile]:[file,frozenFile];
 const grid='.worksheet-grid:not([hidden])',box='.worksheet-formula-editing > input:first-child';
 const label=name=>'[aria-label="'+name+'"]';
 const group='.office-tool-group'+label('分组');
@@ -18,7 +20,7 @@ const cell=ref=>grid+' td[data-cell="'+ref+'"]';
 const level=(axis,n)=>grid+' .worksheet-outline-control'+label(axis+'大纲级别 '+n);
 
 export async function checkOutline({activeDocument,host,call,ui,evaluate,until,resize,openOffice,mouseClick,mousePoint,
-    pressEnter,shot,saveDocument,toggleMax,project,savedChecklistSamples}) {
+    pressEnter,shot,saveDocument,reopenSavedOffice,toggleMax,project,savedChecklistSamples}) {
   const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const view=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'})).content.workbook.sheets[0];
   const state=async()=>((await view()).outlineGroups??[]).map(g=>[g.axis,g.first,g.last,g.level,g.collapsed]);
@@ -37,7 +39,9 @@ export async function checkOutline({activeDocument,host,call,ui,evaluate,until,r
     const mode=await evaluate(ui(group)+'?.closest(".office-group-slot")?.dataset.officeGroup');
     if(mode==='hidden'){await tap('.office-group-overflow');await tap(menu('分组'))}
     if(mode==='compact')await tap('.office-group-trigger'+label('分组'));
-    await tap(command(name));
+    try { await tap(command(name)) } catch(error) {
+      await shot('outline-ribbon-error');throw error;
+    }
   };
   const pic=async name=>{
     await frames();
@@ -91,6 +95,109 @@ export async function checkOutline({activeDocument,host,call,ui,evaluate,until,r
     await tool('取消组合选项');await wait(menu('清除分级显示'));
     assert.deepEqual(await evaluate('[...document.querySelectorAll("[role=menuitem]")].filter(n=>n.getClientRects().length).map(n=>n.ariaLabel)'),['取消组合','清除分级显示']);
   };
+  if(visibility){
+    const notice=grid+' .worksheet-outline-notice';
+    const axisHeader=(axis,n)=>grid+' span[data-axis='+axis+'][data-index="'+n+'"]';
+    const checkNotice=async (action,texts,name)=>{
+      const panel=notice+'[data-action='+action+']';
+      await wait(panel);
+      const message=await get(panel+' [role=status]','textContent');
+      for(const term of texts)assert.ok(message.includes(term),name+' '+message);
+      const before=await status();
+      await tap(panel+' '+label('查看明细'));await wait(panel+' .worksheet-outline-details');
+      const details=await evaluate('[...'+ui(panel)+'.querySelectorAll("[data-cause]")].map(e=>({cause:e.dataset.cause,range:e.firstChild.textContent}))');
+      assert.equal(details.length,texts.length);
+      assert.ok(await evaluate(ui(panel)+'.scrollWidth<='+ui(panel)+'.clientWidth+1'));
+      assert.equal((await status()).revision,before.revision);
+      history.notices.push({name,action,message,details});
+      await pic(name);
+    };
+    const dismiss=async()=>{await tap(notice+' '+label('关闭说明'));await gone(notice)};
+    const begin=async (name,reopen=false)=>{
+      currentFile=name;
+      if(!reopen)history.sources[name]=sha(readFileSync(join(project,currentFile)));
+      await (reopen?reopenSavedOffice:openOffice)(currentFile,grid);
+      if(!await visible(box))await tap('.document-mode[aria-label="编辑"]');
+      await wait(box);await tap('.document-ribbon [data-office-tab="data"]');
+    };
+    const hide=async (axis,n,expected=[])=>{
+      const ref=axisHeader(axis,n);
+      await wait(ref);await frames();
+      const at=await mousePoint(ref);
+      await call('Input.dispatchMouseEvent',{type:'mousePressed',...at,button:'right',buttons:2,clickCount:1});
+      await call('Input.dispatchMouseEvent',{type:'mouseReleased',...at,button:'right',buttons:0,clickCount:1});
+      await change('手动隐藏 '+axis+' '+n,()=>tap(menu(axis==='row'?'隐藏行':'隐藏列')),expected);
+      await gone(ref);
+    };
+    const group=async (selection,axis,groups)=>{
+      await select(selection);await tap('.document-ribbon [data-office-tab="data"]');await frames();
+      await choose('创建组');
+      if(axis==='column')await tap(field('列'));
+      await change('创建组 '+selection+' '+axis,confirm,groups);
+    };
+    const clear=async title=>{await openMenu();await change(title,()=>tap(menu('清除分级显示')),[])};
+    const frozen=hidden=>[['row',3,7,1,hidden]];
+    const manual=['第 5 行 · 手动隐藏'];
+    const plus=(axis,span,opening)=>grid+' .worksheet-outline-toggle'+label((opening?'展开':'折叠')+axis+'组 '+span);
+    history.notices=[];history.sources={};
+    await resize(1800,1000);await begin(frozenFile);
+    await hide('row',5);await hide('row',10);
+    await group('B3:B7','row',frozen(false));
+    await checkNotice('group',manual,'frozen-group');await dismiss();
+    await change('冻结区级别 1',()=>tap(level('行',1)),frozen(true));
+    await checkNotice('showLevel',manual,'frozen-one');await dismiss();await save('frone');
+    await begin(frozenFile,true);await gone(notice);
+    await change('重开后级别 2',()=>tap(level('行',2)),frozen(false));
+    await gone(axisHeader('row',5));await wait(axisHeader('row',6));
+    await checkNotice('showLevel',manual,'frozen-two');
+    const revision=(await status()).revision;
+    await tap(notice+' button[aria-label^="定位到 "]');await gone(notice);
+    await until(async()=>/^[A-Z]+6$/u.test(await get(box)),'locate the next visible row');
+    assert.equal((await status()).revision,revision);await pic('frozen-neighbor');await save('frtwo');
+    await change('摘要减号折叠',()=>tap(plus('行','3:7',false)),frozen(true));
+    await checkNotice('collapse',manual,'frozen-minus');
+    await change('摘要加号展开',()=>tap(plus('行','3:7',true)),frozen(false));
+    await checkNotice('expand',manual,'frozen-plus');
+    await clear('冻结区清除分级');await checkNotice('clear',manual,'frozen-clear');
+    await gone(axisHeader('row',5));await gone(axisHeader('row',10));await dismiss();await save('frdel');
+    const undo=()=>tap('.office-quick-actions button'+label('撤销')+':not(:disabled)');
+    await change('撤销清除后保留第 5 行',undo,frozen(false),-1);
+    await gone(axisHeader('row',5));await gone(notice);
+    await change('重做清除',()=>tap('.office-quick-actions button'+label('重做')+':not(:disabled)'),[]);
+    await toggleMax(false);await begin(file);
+    await hide('column',4);await hide('row',4);
+    await group('B3:B5','row',[row()]);
+    await group('C3:D4','column',[row(),col()]);
+    await checkNotice('group',['D 列 · 手动隐藏'],'column-group');await dismiss();
+    await select('C3');
+    const cross=['第 4 行 · 手动隐藏','D 列 · 手动隐藏'];
+    await change('同步折叠两轴',()=>tool('折叠'),[row(1,true),col(true)]);
+    await checkNotice('collapse',cross,'both-collapsed');await save('both');
+    await change('同步展开两轴',()=>tool('展开'),[row(),col()]);
+    await checkNotice('expand',cross,'both-expanded');await save('expanded');
+    await change('列大纲级别 1',()=>tap(level('列',1)),[row(),col(true)]);
+    await checkNotice('showLevel',[cross[1]],'column-one');
+    await change('摘要加号只展开列组',()=>tap(plus('列','C:D',true)),[row(),col()]);
+    await checkNotice('expand',[cross[1]],'column-plus');
+    await clear('清除交叉分级');await checkNotice('clear',cross,'both-clear');
+    await gone(axisHeader('column',4));await gone(axisHeader('row',4));await dismiss();await save('crossdel');
+    await toggleMax(false);await begin(filterFile);
+    await tap('td[data-cell="E4"] button'+label('筛选 E 列'));
+    await tap('.worksheet-filter-picker '+label('仅选 Mira'));
+    await change('按 Inspector 筛选 Mira',()=>tap('.worksheet-filter-picker '+label('确定')),[]);
+    await group('B5:B10','row',[['row',5,10,1,false]]);
+    const filters=['第 6–8 行 · 原有隐藏，来源不明','第 9–10 行 · 筛选隐藏'];
+    await checkNotice('group',filters,'filtered-group');
+    await change('折叠筛选区域',()=>tap(level('行',1)),[['row',5,10,1,true]]);
+    await checkNotice('showLevel',filters,'filtered-collapse');
+    await clear('从折叠状态清除分级');await checkNotice('clear',filters,'filtered-clear');
+    await wait(axisHeader('row',5));await gone(axisHeader('row',9));await save('filterdel');
+    const after=await view();
+    assert.deepEqual(after.filteredHiddenRows.filter(r=>r>=9&&r<=10).sort((a,b)=>a-b),[9,10]);
+    assert.deepEqual(after.unattributedHiddenRows.filter(r=>r>=6&&r<=8).sort((a,b)=>a-b),[6,7,8]);
+    archive();
+    return;
+  }
   await resize(1800,1000);await openOffice(file,grid);
   if(!await visible(box))await tap('.document-mode[aria-label="编辑"]');
   await wait(box);await tap('.document-ribbon [data-office-tab="data"]');await select('C5');

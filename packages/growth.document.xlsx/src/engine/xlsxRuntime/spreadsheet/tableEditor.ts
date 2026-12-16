@@ -1,6 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/tableEditor.mjs
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
+import { requireUnusedConnection } from './dataSourceBindings.js';
+import { deleteOwnedPartGraph } from './workbookEditor.js';
+import { localQueryNode,localQueryTitle,validateLocalQueryUpdate } from './localQuery.js';
 import { applyXlsxDefinedNameEdit } from './definedNameEditor.js';
 import { ensureLocalQueryTableStyle } from './styleEditor.js';
 import { localQueryNamespace, localSourceKind, localTextProperties, validateLocalQuery } from './localQuery.js';
@@ -15,7 +18,7 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement,
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { rewriteFormulaHost } from './formulaHosts.js';
 import { inspectXlsxPackage } from './package.js';
-import { rewriteTableNames } from './tableReferenceEditor.js';
+import { rewriteTableNames, rewriteWorkbookTables } from './tableReferenceEditor.js';
 import { parseXlsxWorkbookModel, validateXlsxDefinedName } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
@@ -77,14 +80,24 @@ export function addLocalQuery(entries, input, binding) {
     const names=new Set(existing.map(node=>getOoxmlAttribute(node,'','name')?.toLowerCase()));
     let id=1, title=input.name, suffix=1;
     const prefix=binding?'查询 - ':'';
-    while (ids.has(id)) id++;
-    while (names.has((prefix+title).toLowerCase())) title=input.name.slice(0,240)+' ('+(++suffix)+')';
-    const text=!binding&&localSourceKind(input.spec)==='text';
-    const connection=child(root,'connection',{id,name:prefix+title,...(text?{type:6}:{}),
-        refreshedVersion:2,background:0,refreshOnLoad:0,saveData:1,keepAlive:0,savePassword:0});
-    if(text)connection.children.push(localTextProperties(connection.name.prefix,ns,input.spec));
-    recipe(connection);
-    writeXlsxPartTree(entries,connectionPart,tree);
+    if(input.connectionId!==undefined){
+        const selected=existing.find(node=>Number(getOoxmlAttribute(node,'','id'))===input.connectionId);
+        if(!binding||!selected||!localQueryNode(selected)||getOoxmlAttribute(localQueryNode(selected),'','spec')!==input.spec
+            ||['1','true'].includes(getOoxmlAttribute(selected,'','deleted')))
+            throw Error('找不到可复用的本地查询连接。');
+        requireUnusedConnection(entries,graph,inspectXlsxPackage(entries),input.connectionId);
+        id=input.connectionId;
+        title=localQueryTitle(selected)??getOoxmlAttribute(selected,'','name');
+    }else{
+        while (ids.has(id)) id++;
+        while (names.has((prefix+title).toLowerCase())) title=input.name.slice(0,240)+' ('+(++suffix)+')';
+        const text=!binding&&localSourceKind(input.spec)==='text';
+        const connection=child(root,'connection',{id,name:prefix+title,...(text?{type:6}:{}),
+            refreshedVersion:2,background:0,refreshOnLoad:0,saveData:1,keepAlive:0,savePassword:0});
+        if(text)connection.children.push(localTextProperties(connection.name.prefix,ns,input.spec));
+        recipe(connection);
+        writeXlsxPartTree(entries,connectionPart,tree);
+    }
     const overrides={[connectionPart]:'application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml'};
     if (!link)connect(workbook,connectionPart,'connections');
     if (binding) {
@@ -207,15 +220,55 @@ export function applyXlsxAddTableEdit(entries, edit) {
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
+// A bound local query is the sole exception to the table relationship
+// guard. Check ownership in both directions before dropping its two parts.
+function releaseLocalQuery(entries,context,graph,table,release) {
+    const {part,connectionId,spec}=release, {inspection,sheet,workbook}=context;
+    const {spreadsheetml:ns,documentRelationships:role}=inspection.profile;
+    const links=source=>graph.relationshipSets.find(item=>item.sourcePart===source)?.relationships??[];
+    const incoming=target=>graph.relationshipSets.flatMap(set=>set.relationships.filter(r=>
+        r.targetMode==='Internal'&&r.resolvedTarget.split(/[?#]/u)[0]===target));
+    const outgoing=links(table.partPath);
+    if(release.confirmed!==true||table.range!==release.range||table.connectionId!==connectionId
+        ||outgoing.length!==1||outgoing[0].type!==role+'/queryTable'||outgoing[0].resolvedTarget!==part
+        ||links(part).length||incoming(part).length!==1||incoming(table.partPath).length!==1
+        ||table.columns.some(column=>column.xmlColumn||column.calculatedColumnFormula))
+        throw Error('查询输出有关联部件或已更改，无法移除。');
+    const query=firstOoxmlElement(readXlsxPartTree(entries,part),ns,'queryTable');
+    const connections=links(inspection.parts.workbook).filter(r=>r.type===role+'/connections'&&r.targetMode==='Internal');
+    if(connections.length!==1)throw Error('查询连接关系已变更。');
+    const path=connections[0].resolvedTarget;
+    const tree=readXlsxPartTree(entries,path);
+    const records=childOoxmlElements(firstOoxmlElement(tree,ns,'connections'),ns,'connection');
+    const connection=records.find(c=>Number(getOoxmlAttribute(c,'','id'))===connectionId);
+    const recipe=connection&&localQueryNode(connection);
+    const current=recipe&&getOoxmlAttribute(recipe,'','spec');
+    if(!localSourceKind(current)||!localSourceKind(spec)||!query||Number(getOoxmlAttribute(query,'','connectionId'))!==connectionId
+        ||current!==getOoxmlAttribute(localQueryNode(query),'','spec'))
+        throw Error('查询连接与结果表的来源不一致。');
+    rewriteWorkbookTables(entries,workbook,sheet,table,parseXlsxCellRangeReference(table.range),()=>()=>{
+        throw Error('其他公式仍引用此查询表。');
+    });
+    if(current!==spec){
+        validateLocalQueryUpdate(current,spec);
+        setOoxmlAttribute(recipe,ooxmlName('','spec',''),spec);
+        writeXlsxPartTree(entries,path,tree);
+    }
+}
 export function applyXlsxDeleteTableEdit(entries, edit) {
     const before = snapshotXlsxPartState(entries);
     const context = tableContext(entries, edit.sheetId);
     const model = parseXlsxWorksheetModel(entries, edit.sheetId);
-    const table = model.tables.find(({ id }) => id === edit.tableId);
+    const release=edit.queryRelease;
+    const table = release!==undefined
+        ?model.tables.find(t=>t.connectionId===release?.connectionId&&t.range===release?.range)
+        :model.tables.find(({ id }) => id === edit.tableId);
     if (!table)
         throw new Error(`XLSX table was not found: ${edit.tableId}`);
-    const outgoing = readXlsxPackageGraph(entries).relationshipSets.find(item=>item.sourcePart===table.partPath);
-    if (outgoing?.relationships.length || table.columns.some(column=>column.xmlColumn))
+    const graph=readXlsxPackageGraph(entries);
+    const outgoing = graph.relationshipSets.find(item=>item.sourcePart===table.partPath);
+    if(release!==undefined)releaseLocalQuery(entries,context,graph,table,release);
+    else if (outgoing?.relationships.length || table.columns.some(column=>column.xmlColumn))
         throw new Error('Cannot delete a table with XML bindings or dependent relationships');
     const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context);
@@ -232,8 +285,10 @@ export function applyXlsxDeleteTableEdit(entries, edit) {
         setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(remaining.length));
     writeXlsxPartTree(entries, context.sheet.partPath, document);
     updateOoxmlRelationships(entries, context.sheet.partPath, { removeIds: [table.relationshipId] }, xlsxPartDrafts(entries));
-    entries.delete(table.partPath);
-    updateOoxmlContentTypes(entries, { overrides: { [table.partPath]: null }, cleanupOrphans: true }, xlsxPartDrafts(entries));
+    if(release!==undefined)deleteOwnedPartGraph(entries,graph,table.partPath);
+    else entries.delete(table.partPath);
+    updateOoxmlContentTypes(entries, { overrides: { [table.partPath]: null,...(release?{[release.part]:null}:{}) }, cleanupOrphans: true }, xlsxPartDrafts(entries));
+    if(release!==undefined)requireUnusedConnection(entries,readXlsxPackageGraph(entries),inspectXlsxPackage(entries),release.connectionId);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }

@@ -7,14 +7,31 @@ export type SheetNoteBox = { x:number; y:number; width:number; height:number };
 type Location = { box:SheetNoteBox; cell:{x:number;y:number}; bounds:{left:number;right:number;top:number;bottom:number}; scale:number };
 type Handle = 'move'|'width'|'height'|'both';
 
+// The selection pane uses the worksheet's existing note renderer. Object focus
+// and per-window visibility do not rewrite a thread or its legacy fallback.
+type NoteObject = {ref:string;name:string;fallback?:string};
+type NoteSelection = {
+  active():NoteObject|undefined;
+  visible(ref:string):boolean;
+  pick(item?:NoteObject):void;
+  show(refs:string[],visible:boolean):void;
+  focus():boolean;
+};
+const noteObjects=new WeakMap<HTMLElement,NoteSelection>();
+export const sheetNoteObjects=(grid?:HTMLElement)=>grid && noteObjects.get(grid);
+
 export function mountSheetNoteBubbles(grid:HTMLElement,options:{
   signal:AbortSignal; label(zh:string,en:string):string; locate(ref:string,note:SheetReviewHint):Location|undefined;
   commit(ref:string,note:SheetReviewHint,box:SheetNoteBox):void;
+  selectObject?(name?:string):void;
+  restoreFocus?():void;
 }) {
   const layer = element('div','worksheet-note-layer');
   grid.append(layer);
   let notes:ReadonlyMap<string,SheetReviewHint> = new Map();
   let pinned:readonly string[] = [];
+  let picked:NoteObject|undefined;
+  const visibility=new Map<string,boolean>();
   let hovered:string|undefined,editing:string|undefined;
   const mounted = new Map<string,ReturnType<typeof createBubble>>();
 
@@ -109,6 +126,8 @@ export function mountSheetNoteBubbles(grid:HTMLElement,options:{
   }
   function render():void {
     const keys = new Set(pinned);
+    for(const [ref,visible] of visibility) if(visible)keys.add(ref);else keys.delete(ref);
+    if(picked)keys.add(picked.ref);
     if (hovered) keys.add(hovered);
     if (editing) keys.add(editing);
     for (const [ref,preview] of mounted) {
@@ -121,6 +140,17 @@ export function mountSheetNoteBubbles(grid:HTMLElement,options:{
       if (!note) continue;
       const preview = mounted.get(ref) ?? createBubble(ref,note,ref===editing);
       mounted.set(ref,preview);
+      const selected=picked?.ref===ref&&!editing;
+      if(selected!==preview.bubble.hasAttribute('data-selected-note')){
+        preview.bubble.toggleAttribute('data-selected-note',selected);
+        if(selected)preview.bubble.tabIndex=-1;
+        else preview.bubble.removeAttribute('tabindex');
+        const fallback=selected?picked?.fallback:undefined;
+        const title=preview.bubble.querySelector<HTMLElement>('.worksheet-note-heading');
+        const text=preview.bubble.querySelector<HTMLElement>('.worksheet-note-text');
+        if(title)title.textContent=fallback?fallback.split('\n',1)[0]!:note.author;
+        if(text)text.textContent=fallback?fallback.slice(fallback.indexOf('\n')+1).trim():note.text;
+      }
       preview.place();
     }
   }
@@ -130,12 +160,52 @@ export function mountSheetNoteBubbles(grid:HTMLElement,options:{
     render();
     if (ref) grid.querySelector<HTMLElement>('td[data-cell="'+ref+'"] .worksheet-review-marker')?.focus({preventScroll:true});
   }
+  function select(item?:NoteObject):void{
+    if(item && (!notes.has(item.ref)||editing))return;
+    if(!item&&!picked)return;
+    picked=item;
+    render();
+    options.selectObject?.(item?.name);
+    grid.dispatchEvent(new Event('worksheet-note-selection'));
+  }
+  const selection:NoteSelection={
+    active:()=>picked,
+    visible:ref=>picked?.ref===ref || (visibility.get(ref)??pinned.includes(ref)),
+    pick:select,
+    show(refs,visible){
+      for(const ref of refs)if(notes.has(ref))visibility.set(ref,visible);
+      if(!visible&&picked&&refs.includes(picked.ref))select();
+      else render();
+      grid.dispatchEvent(new Event('worksheet-note-selection'));
+    },
+    focus(){
+      const target=picked&&mounted.get(picked.ref)?.bubble;
+      if(!target||target.hidden)return false;
+      target.focus({preventScroll:true});
+      return true;
+    },
+  };
+  noteObjects.set(grid,selection);
+  grid.addEventListener('pointerdown',event=>{
+    if(picked&&!(event.target instanceof Element&&event.target.closest('[data-selected-note]')))select();
+  },{capture:true,signal:options.signal});
+  grid.addEventListener('keydown',event=>{
+    if(!picked||!(event.target instanceof Element&&event.target.closest('[data-selected-note]')))return;
+    if(event.key==='Escape'){
+      event.preventDefault();
+      event.stopPropagation();
+      select();options.restoreFocus?.();
+    }
+  },{capture:true,signal:options.signal});
   function clear():void {
+    if(picked)options.selectObject?.();
+    picked=undefined;
+    visibility.clear();
     for (const item of mounted.values()) item.remove();
     mounted.clear();
     editing = hovered = undefined;
   }
-  options.signal.addEventListener('abort',clear,{once:true});
+  options.signal.addEventListener('abort',()=>{noteObjects.delete(grid);clear()},{once:true});
   return {
     reset(next:ReadonlyMap<string,SheetReviewHint>){
       clear();
@@ -143,8 +213,10 @@ export function mountSheetNoteBubbles(grid:HTMLElement,options:{
       pinned = [...next].flatMap(([ref,note])=>note.visible ? [ref] : []);
       render();
     },
+    deselect:()=>select(),
     hover(ref?:string){ if (hovered!==ref) { hovered=ref; render() } },
     layout(ref:string){
+      select();
       hovered = undefined;
       editing = ref;
       render();

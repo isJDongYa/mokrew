@@ -2,7 +2,8 @@ import type {OfficeView} from './office-workbench.js';
 import {objectFonts,effectMenu,objectPaint} from './sheet-object-format.js';
 import { sheetAxes, sheetDrawingBox, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { worksheetWordArt } from '@mokrew/document/drawing/worksheet-shapes';
-import { button,element,field,input } from './dom.js';
+import { button,element,field,input,updateIconButton } from './dom.js';
+import { sheetNoteObjects } from './sheet-note-bubble.js';
 import { object,records,stringValue,numeric,type Caption,type OfficeTools,type Fields } from './office-ribbon.js';
 import { openShapeGallery } from './sheet-shape-gallery.js';
 import { shapePreview } from './sheet-shape-preview.js';
@@ -155,7 +156,7 @@ function anchorCommand(axes:ReturnType<typeof sheetAxes>,sheetId:string) {
   };
 }
 
-export function openSelectionPane(tools:OfficeTools,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,anchor:HTMLElement,drawing?:Fields,multi=false,dock?:HTMLElement) {
+export function openSelectionPane(tools:OfficeTools,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,anchor:HTMLElement,drawing?:Fields,multi=false) {
     const sheetId=stringValue(sheet.id),id=stringValue(drawing?.id);
     const objects=records(sheet.drawings),hidden=records(sheet.hiddenDrawings);
     const axes=sheetAxes(object(sheet.layout) as SheetLayout);
@@ -242,69 +243,188 @@ export function openSelectionPane(tools:OfficeTools,sheet:Fields,grid:()=>HTMLEl
       tools.app.popups.close();
     },undefined,'flat-button'));
     panel.append(actions,status);
-    if(dock){
-      panel.className='sheet-selection-pane';
-      panel.removeAttribute('role');
-      panel.firstElementChild?.remove();
-      dock.append(panel);
-    } else tools.app.popups.open(anchor.getBoundingClientRect(),panel);
-
+    tools.app.popups.open(anchor.getBoundingClientRect(),panel);
 }
 
-const lastPane=new WeakMap<HTMLElement,'selection'|'data'>();
-export function sheetTaskPanes(tools:OfficeTools,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,drawing?:Fields){
+type ToolPane='selection'|'data';
+const lastPane=new WeakMap<HTMLElement,ToolPane>();
+const bindings=new WeakMap<HTMLElement,()=>void>();
+const removeUpdates=new WeakMap<HTMLElement,()=>void>();
+
+export function sheetTaskPanes(view:OfficeView,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,
+  locate:(id:string,ref:string)=>void,drawing?:Fields){
+  const {tools}=view;
   const workspace=()=>grid()?.closest<HTMLElement>('.office-workspace');
   const current=()=>workspace()?.querySelector<HTMLElement>(':scope > .worksheet-task-pane');
-  const name=tools.label(['数据管理','Data management']);
-  const selection=tools.label(['选择窗格','Selection pane']);
-  const controls=[tools.action(['任务窗格','Task pane'],'panel-right',()=>{
+  const titles={selection:tools.label(['选择窗格','Selection pane']),data:tools.label(['数据管理','Data management'])};
+  const prop=tools.label(['属性','Properties']);
+  const notes=()=>sheetNoteObjects(grid());
+  const toggle=tools.action(['任务窗格','Task pane'],'panel-right',()=>{
     const owner=workspace();
     if(!owner)return;
     if(current())close();
+    else if(view.show('properties'))view.toggle('properties');
     else show(lastPane.get(owner)??'selection');
-  }),tools.action(['数据管理','Data management'],'database',()=>show('data')),
-  tools.action(['选择窗格','Selection pane'],'list',()=>show('selection'))] as const;
+  });
+  const data=tools.action(['数据管理','Data management'],'database',()=>show('data'));
+  function openProperties(){
+    close(false);
+    view.toggle('properties');
+  }
+  const properties=tools.action(['属性窗格','Properties pane'],'panel-right',openProperties,{pressed:view.show('properties')});
   function sync(){
     const pane=current();
-    controls.forEach((control,i)=>control.setAttribute('aria-pressed',String(!!pane&&(!i||pane.dataset.pane===(i===1?'data':'selection')))));
+    toggle.setAttribute('aria-pressed',String(!!pane||view.show('properties')));
+    data.setAttribute('aria-pressed',String(pane?.dataset.pane==='data'));
   }
-  function close(){
-    current()?.remove();
-    sync();
-    grid()?.focus({preventScroll:true});
-  }
-  function show(kind:'selection'|'data',update=false){
+  function close(focus=true){
+    const node=current();
+    if(!node)return;
+    removeUpdates.get(node)?.();
+    node.remove();
     const owner=workspace();
-    if(!owner)return;
+    if(owner)bindings.get(owner)?.();
+    if(focus&&!notes()?.focus()){
+      const target=grid()?.querySelector<HTMLElement>('.office-active-object,.worksheet-cell-input:not(:disabled),.worksheet-pane[data-active-pane] .worksheet-scroll');
+      target?.focus({preventScroll:true});
+    }
+  }
+  function show(kind:ToolPane){
+    const owner=workspace(),surface=grid();
+    if(!owner||!surface)return;
+    if(view.show('properties'))view.toggle('properties');
     const node=current()??element('aside','worksheet-task-pane');
+    removeUpdates.get(node)?.();
+    const controller=new AbortController();
+    removeUpdates.set(node,()=>controller.abort());
     node.dataset.pane=kind;
-    node.dataset.sheet=String(sheet.id);
-    node.dataset.revision=grid()?.dataset.documentRevision;
+    node.dataset.sheet=stringValue(sheet.id);
+    node.dataset.revision=surface.dataset.documentRevision;
+    node.dataset.drawing=stringValue(drawing?.id);
     lastPane.set(owner,kind);
+    const content=element('div','worksheet-task-content');
     const header=element('div','office-side-title');
-    const title=kind==='data'?name:selection;
+    const title=titles[kind];
     node.setAttribute('aria-label',title);
+    const choose=button(title,()=>tools.app.popups.menu(choose,[
+      {label:titles.selection,checked:kind==='selection',icon:'mouse-pointer',run:()=>show('selection')},
+      {label:titles.data,checked:kind==='data',icon:'database',run:()=>show('data')},
+      {label:prop,icon:'sliders-horizontal',disabled:!!notes()?.active(),run:openProperties},
+    ]),'chevron-down','worksheet-task-choose');
+    choose.prepend(element('strong','',title));
+    choose.setAttribute('aria-haspopup','menu');
     const pin=button(tools.label(['固定窗格','Pin pane']),()=>{
       node.classList.toggle('floating');
       pin.setAttribute('aria-pressed',String(!node.classList.contains('floating')));
     },'pin');
     pin.setAttribute('aria-pressed',String(!node.classList.contains('floating')));
-    header.append(element('strong','',title),pin,button(tools.label(['关闭任务窗格','Close task pane']),close,'x'));
-    node.replaceChildren(header);
-    if(kind==='selection')openSelectionPane(tools,sheet,grid,locked,node,drawing,false,node);
+    header.append(choose,pin,button(tools.label(['关闭任务窗格','Close task pane']),()=>close(),'x'));
+    content.append(header);
+    const rail=element('div','worksheet-task-rail');
+    const select=button(titles.selection,()=>show('selection'),'mouse-pointer');
+    const inspect=button(prop,openProperties,'sliders-horizontal');
+    const manage=button(titles.data,()=>show('data'),'database');
+    select.setAttribute('aria-pressed',String(kind==='selection'));
+    manage.setAttribute('aria-pressed',String(kind==='data'));
+    const refreshProp=()=>{inspect.disabled=!!notes()?.active()};
+    refreshProp();surface.addEventListener('worksheet-note-selection',refreshProp,{signal:controller.signal});
+    rail.append(select,inspect,manage);
+    node.replaceChildren(content,rail);
+    if(kind==='selection')objects(surface,content,controller.signal);
     else {
-      node.append(element('strong','',String(sheet.name)));
+      const list=element('div','worksheet-task-data');
+      list.append(element('strong','',String(sheet.name)));
       for(const [key,zh,en] of [['tables','表格','Tables'],['pivotTables','数据透视表','PivotTables'],['dataValidations','数据验证','Validation rules']] as const){
-        node.append(element('p','muted',tools.label([zh,en])+' · '+records(sheet[key]).length));
-        for(const item of records(sheet[key]).slice(0,100))node.append(element('div','',String(item.name??item.range??item.ranges??'')));
+        list.append(element('p','muted',tools.label([zh,en])+' · '+records(sheet[key]).length));
+        for(const item of records(sheet[key]).slice(0,100))list.append(element('div','',String(item.name??item.range??item.ranges??'')));
       }
+      content.append(list);
     }
-    if(!update)owner.append(node);
-    sync();
+    if(!node.isConnected)owner.append(node);
+    bindings.get(owner)?.();
   }
-  const existing=current();
-  if(existing&&(existing.dataset.sheet!==sheet.id||existing.dataset.revision!==grid()?.dataset.documentRevision))
-    show(existing.dataset.pane==='data'?'data':'selection',true);
+
+  function objects(surface:HTMLElement,content:HTMLElement,signal:AbortSignal){
+    const sheetId=stringValue(sheet.id);
+    const list=element('div','worksheet-task-objects');
+    const heading=tools.label(['文档中的对象','Objects in this document']);
+    list.setAttribute('aria-label',heading);
+    list.setAttribute('role','group');
+    const marks=object(sheet.review);
+    const comments=new Map<string,string>();
+    for(const note of records(marks.classicComments)){
+      const ref=stringValue(note.ref);
+      if(ref)comments.set(ref,note.threadFallback?stringValue(note.text):'');
+    }
+    for(const thread of records(marks.conversations)){
+      const ref=stringValue(thread.reference);
+      if(ref&&!comments.has(ref))comments.set(ref,'');
+    }
+    const updates:(()=>void)[]=[];
+    function row(name:string,pick:()=>void,flip:()=>void){
+      const item=element('div','worksheet-task-object');
+      const label=button(name,pick,undefined,'flat-button');
+      const eye=button(name,flip,'eye');
+      item.append(label,eye);list.append(item);
+      return {label,eye,update:(active:boolean,visible:boolean)=>{
+        label.setAttribute('aria-pressed',String(active));
+        updateIconButton(eye,tools.label(visible?['隐藏 ','Hide ']:['显示 ','Show '])+name,visible?'eye':'eye-off');
+      }};
+    }
+    for(const [i,[ref,fallback]] of [...comments].entries()){
+      const name='Comment '+(i+1);
+      const control=row(name,()=>{
+        if(!surface.querySelector('td[data-cell="'+CSS.escape(ref)+'"] .worksheet-review-marker'))locate(sheetId,ref);
+        notes()?.pick({name,ref,fallback});
+        notes()?.focus();
+      },()=>notes()?.show([ref],!notes()?.visible(ref)));
+      control.label.dataset.commentCell=ref;
+      updates.push(()=>control.update(notes()?.active()?.ref===ref,!!notes()?.visible(ref)));
+    }
+    surface.addEventListener('worksheet-note-selection',()=>updates.forEach(f=>f()),{signal});
+    const drawings=[...records(sheet.drawings),...records(sheet.hiddenDrawings)].reverse();
+    const appearance=(d:Fields,change:Fields)=>({kind:'sheet.setDrawingAppearance',sheetId,drawingId:d.id,appearance:change});
+    const edit=(d:Fields,change:Fields)=>tools.app.act(()=>tools.dispatch(appearance(d,change)));
+    for(const d of drawings){
+      const name=stringValue(d.name)||stringValue(d.id);
+      const control=row(name,()=>{
+        const item=surface.querySelector<HTMLElement>('[data-drawing-id="'+CSS.escape(stringValue(d.id))+'"]');
+        if(!item)return;
+        notes()?.pick();
+        item.focus();
+        item.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      },()=>edit(d,{hidden:!d.hidden}));
+      control.eye.disabled=locked;
+      control.label.disabled=!!d.hidden;
+      updates.push(()=>control.update(d.id===drawing?.id&&!notes()?.active(),!d.hidden));
+    }
+    const order=element('div','worksheet-task-order',tools.label(['叠放次序','Stacking order']));
+    const position=drawings.findIndex(d=>d.id===drawing?.id);
+    for(const [direction,caption] of [['down',['下移一层','Send backward']],['up',['上移一层','Bring forward']]] as const){
+      const arrow=button(tools.label(caption),()=>{if(drawing)edit(drawing,{order:direction})},'chevron-'+direction);
+      updates.push(()=>{arrow.disabled=locked||!!notes()?.active()||position<0||(direction==='up'?position===0:position===drawings.length-1)});
+      order.append(arrow);
+    }
+    const actions=element('div','worksheet-task-all');
+    for(const visible of [true,false]){
+      const all=button(tools.label(visible?['全部显示','Show all']:['全部隐藏','Hide all']),()=>{
+        const commands=locked?[]:drawings.filter(d=>!!d.hidden===visible).map(d=>appearance(d,{hidden:!visible}));
+        if(commands.length)tools.app.act(async()=>{
+          await tools.dispatch({kind:'document.batch',commands});
+          if(current()?.dataset.sheet===sheetId)notes()?.show([...comments.keys()],visible);
+        });
+        else notes()?.show([...comments.keys()],visible);
+      },undefined,'flat-button');
+      all.disabled=!comments.size&&(locked||!drawings.length);
+      actions.append(all);
+    }
+    updates.forEach(f=>f());
+    content.append(element('span','',heading),list,order,actions);
+  }
+  const owner=workspace(),existing=current();
+  if(owner)bindings.set(owner,sync);
+  if(existing&&(existing.dataset.sheet!==sheet.id||existing.dataset.revision!==grid()?.dataset.documentRevision||
+    existing.dataset.drawing!==stringValue(drawing?.id)))show(existing.dataset.pane==='data'?'data':'selection');
   sync();
-  return {toggle:controls[0],data:controls[1],selection:controls[2]};
+  return {toggle,data,properties};
 }

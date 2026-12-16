@@ -180,12 +180,12 @@ function characterUnits(ch:string) {
   if ('.:;'.includes(ch))return 5;
   return ch==='\t'?52:13;
 }
-export function queryColumnWidths(values:readonly (readonly unknown[])[]) {
+export function queryColumnWidths(values:readonly (readonly unknown[])[],headerPadding=26) {
   const widths=Array<number>(values[0]!.length).fill(0);
   for (const [row,cells] of values.entries()) {
     for (const [index,value] of cells.entries()) {
       if(value==null||widths[index]===255)continue;
-      const pad=row===0?26:27;
+      const pad=row===0?headerPadding:27;
       let width=0,max=0;
       for(const ch of String(value)) {
         width=ch==='\n'||ch==='\r'?0:width+characterUnits(ch);

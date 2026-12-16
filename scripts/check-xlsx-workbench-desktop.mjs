@@ -136,10 +136,13 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
     await hit(command, menu(command));
     assert.equal(await evaluate(`${ui(grid)}.hasAttribute(${JSON.stringify('data-'+property)})`),true);
   }
-  assert.notEqual(await evaluate(`getComputedStyle(${ui(cell('B4'))}).backgroundImage`),'none');
-  assert.notEqual(await evaluate(`getComputedStyle(${ui(cell('C2'))}).backgroundImage`),'none');
-  assert.equal(await evaluate(`getComputedStyle(${ui(header)}).backgroundColor`),'rgb(202, 227, 210)');
-  assert.equal(await evaluate(`getComputedStyle(${ui(grid)}).backgroundColor`),'rgb(244, 246, 232)');
+  for(const ref of ['B4','C2']){
+    assert.equal(await evaluate('getComputedStyle('+ui(cell(ref))+').backgroundColor'),'rgb(252, 242, 224)');
+  }
+  assert.ok(await evaluate(ui(header)+'.hasAttribute("data-active-heading")'));
+  assert.notEqual(await evaluate('getComputedStyle('+ui(header)+').backgroundColor'),
+    await evaluate('getComputedStyle('+ui('.worksheet-column-heads [data-index="3"]')+').backgroundColor'));
+  assert.equal(await evaluate('getComputedStyle('+ui(grid)+').backgroundColor'),'rgb(204, 232, 207)');
   passed('XLSX-R013','XLSX-R014','XLSX-R019');
 
   const headers = await evaluate(`${ui(cell('B2'))}.headers.split(' ').map(id => {
@@ -177,16 +180,16 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   passed('XLSX-R026');
 
   await mouseClick('.worksheet-fullscreen');
-  await until(() => evaluate(`document.fullscreenElement === document.documentElement
+  await until(() => evaluate(`document.fullscreenElement === ${ui(grid)}.closest('.worksheet')
     && document.fullscreenElement.contains(${ui(grid)}) && ${ui(grid)}?.getClientRects().length > 0
     && ${ui('.worksheet-fullscreen')}.getAttribute('aria-pressed') === 'true'
-    && ${ui(grid+' .worksheet-exit-fullscreen')}.getClientRects().length > 0`),
+    && ${ui('.worksheet > .worksheet-exit-fullscreen')}.getClientRects().length > 0`),
     'the document enters native fullscreen with the worksheet and its exit button visible');
   await shot('xlsx-46-workbench-fullscreen');
-  await mouseClick(grid+' .worksheet-exit-fullscreen');
+  await mouseClick('.worksheet > .worksheet-exit-fullscreen');
   await until(() => evaluate(`document.fullscreenElement === null
     && ${ui('.worksheet-fullscreen')}.getAttribute('aria-pressed') === 'false'
-    && !${ui(grid+' .worksheet-exit-fullscreen')}.getClientRects().length`), 'fullscreen grid exits to the workbench');
+    && !${ui('.worksheet > .worksheet-exit-fullscreen')}.getClientRects().length`), 'fullscreen grid exits to the workbench');
   passed('XLSX-E034');
 
   await select('D62');
@@ -310,8 +313,8 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   assert.equal(await text(activeCell('C4')),'50');
   await shot('xlsx-46-wide-ribbon-and-grid');
   passed('XLSX-E005','XLSX-V400');
-  await hit('select worksheet View tab',tab('view'));
-  await wait(tool('属性窗格'),'worksheet view includes properties');
+  await hit('select worksheet Tools tab',tab('tools'));
+  await wait(tool('属性窗格'),'worksheet tools include properties');
   await evaluate(ui(tool('属性窗格')) + '.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}))');
   await hit('pin worksheet properties to Quick Access toolbar',menu('固定到快捷工具栏'));
   const pin = '.office-pinned-actions button[aria-label="属性窗格"]';

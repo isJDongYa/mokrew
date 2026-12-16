@@ -52,7 +52,7 @@ import { splitTool, numberActions, stepSize } from './sheet-style-actions.js';
 import { icon, input, element, button, field as formField } from './dom.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
-import { alignments, officeViewTools } from './office-workbench.js';
+import { alignments } from './office-workbench.js';
 import type { OfficeView, SheetSelection, SheetSelectionEdit, SheetFillEdit } from './office-workbench.js';
 import type { SheetDataTool } from './sheet-data-tools.js';
 import { sheetAxisFit, sheetAxisSizes, sheetAxisVisibility, sheetColumnFieldWidth } from './sheet-dimensions.js';
@@ -144,7 +144,11 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const structureLocked = workbookProtection.lockStructure === true;
   const sheetProtection = object(sheet.protection);
   const sheetProtected = sheetProtection.sheet === true;
-  const taskPanes=sheetTaskPanes(tools,sheet,formulaTools.drawingGrid,sheetProtected,drawing);
+  const taskPanes=sheetTaskPanes(view,sheet,formulaTools.drawingGrid,sheetProtected,formulaTools.locate,drawing);
+  const displayCheck=(control:HTMLButtonElement)=>{
+    control.classList.add('worksheet-view-check');
+    return control;
+  };
   const autoSum = () => tools.action(['自动求和','AutoSum'],'sigma',() => {
     const current = selected();
     if (!current) return;
@@ -1068,6 +1072,18 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     arrow.toggleAttribute('data-search-duplicate', true);
     return splitTool(main, arrow);
   };
+  const viewChecks=[
+    displayCheck(tools.command(['网格线', 'Gridlines'], 'grid-2x2', changeView({ showGridLines: viewState.showGridLines === false }), { pressed: viewState.showGridLines !== false })),
+    displayCheck(tools.command(['行号列标', 'Row and column headings'], 'table-2', changeView({ showRowColumnHeaders: viewState.showRowColumnHeaders === false }), { pressed: viewState.showRowColumnHeaders !== false })),
+    ...(sheet.hasDataTypeIcons ? [tools.command(['数据类型图标', 'Data type icons'], 'table-2',
+      changeView({ showDataTypeIcons: viewState.showDataTypeIcons === false }), { pressed: viewState.showDataTypeIcons !== false })] : []),
+    displayCheck(taskPanes.toggle)
+  ];
+  const checks=view.pageTools.querySelector('.worksheet-view-checks');
+  if(checks){
+    checks.querySelectorAll('.office-action').forEach(control=>control.remove());
+    checks.append(...viewChecks);
+  }
   const tabs = [
     tools.tab('home', ['开始', 'Home'],
       tools.group(['剪贴板', 'Clipboard'], sheetPasteControl(tools,clipboard,target,copyTools),
@@ -1622,14 +1638,10 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           {disabled:!sheetId||sheetProtected})),
       tools.group(['简繁转换','Chinese conversion'],rangeTools.convertChinese(false),rangeTools.convertChinese(true))),
     tools.tab('view', ['视图', 'View'], tools.group(['工作表视图', 'Worksheet view'], view.pageTools,pageDialog()),
-      tools.group(['显示', 'Show'], tools.command(['网格线', 'Gridlines'], 'grid-2x2', changeView({ showGridLines: viewState.showGridLines === false }), { pressed: viewState.showGridLines !== false }),
-        tools.command(['行列标题', 'Row and column headings'], 'table-2', changeView({ showRowColumnHeaders: viewState.showRowColumnHeaders === false }), { pressed: viewState.showRowColumnHeaders !== false }),
-        ...(sheet.hasDataTypeIcons ? [tools.command(['数据类型图标', 'Data type icons'], 'table-2',
-          changeView({ showDataTypeIcons: viewState.showDataTypeIcons === false }), { pressed: viewState.showDataTypeIcons !== false })] : []),
-        taskPanes.toggle,taskPanes.selection,
-        ...officeViewTools(view, ['properties'])),
+      ...(!checks?[tools.group(['显示','Show'],...viewChecks)]:[]),
       tools.group(['窗格', 'Panes'], freeze(), split),tools.group(['窗口','Window'],...windowTools(view))),
     tools.tab('tools',['工具','Tools'],
+      tools.group(['文档','Document'],taskPanes.properties),
       tools.group(['图片处理','Image tools'],
         tools.menu(['图片识别','Picture recognition'],'scan-text',pictureOcr),
         tools.menu(['截图与取字','Screenshots'],'scan',captures),

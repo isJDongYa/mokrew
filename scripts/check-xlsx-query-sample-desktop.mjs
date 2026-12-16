@@ -18,10 +18,15 @@ export async function checkQuerySample(context){
   catch(error){await context.shot('qs-failure').catch(()=>{});throw error}
 }
 
-async function exercise(context){
+export async function checkQuerySampleConnection(context){
+  try{await exercise(context,true)}
+  catch(error){await context.shot('qs-failure').catch(()=>{});throw error}
+}
+
+async function exercise(context,onlyConnection=false){
   const {openOffice,saveDocument,reopenSavedOffice,toggleMax,ui,until,evaluate,shot,savedChecklistSamples,resize}=context;
   const {status,bytes,get,wait,gone,frames,tap,click,value,edit,obtain,choose,change,gridRows,output,
-    grid,importer,editor,btn,input,sel}=queryDesktopControls(context);
+    grid,importer,editor,btn,input,sel,menuOpen,next,present}=queryDesktopControls(context);
   const trace={inputs:Object.fromEntries(querySampleFixtures.map(f=>[f.name,sha(bytes(f.name))])),
     saves:{},cancel:{},previews:{},screens:[]};
   assert.equal(trace.inputs[book],trace.inputs[second]);
@@ -77,12 +82,15 @@ async function exercise(context){
     await value(combined,'C4','Bay, West');await value(combined,'D5',0);
   };
   const save=async(name,stage,on)=>{
-    await output();await verifyGrid(on);await saveDocument();
+    if(!onlyConnection)await output();
+    await verifyGrid(on);await saveDocument();
     const data=bytes(name),parts=unzipSync(data),xml=strFromU8(parts['xl/workbook.xml']);
     const sheets=[...xml.matchAll(/<(?:\w+:)?sheet\b[^>]*\bname="([^"]+)"/gu)].map(m=>m[1]);
     assert.deepEqual(sheets,[combined,...on?[sample]:[],'Readings','Archive']);
     const queries=Object.keys(parts).filter(n=>/^xl\/queryTables\/queryTable\d+\.xml$/u.test(n));
     assert.equal(queries.length,on?2:1);
+    const count=(strFromU8(parts['xl/connections.xml']).match(/<(?:\w+:)?connection\s/gu)||[]).length;
+    assert.equal(count,on||onlyConnection?2:1);
     trace.saves[stage]={...await state(name),sheets,queries};
     assert.equal(trace.saves[stage].cursor,1);assert.equal(trace.saves[stage].dirty,false);
     if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,stage+'.xlsx'),data);
@@ -91,6 +99,32 @@ async function exercise(context){
 
   await resize(1920,1050);await openOffice(book,grid);await edit();
   const initial=await state(book);
+  if(onlyConnection){
+    await selectWest(true);await pic('west-on');await combine(true,'both');
+    await click(editor,sample);await preview('west',sample,'new','string');
+    await click(editor,combined);await preview('combined',combined,'new','number');
+    const options='.sheet-query-output[open]';
+    await menuOpen();await click(editor,'其他输出方式');await wait(options);
+    await change(sel(options,'输出为 · '+sample),'connection');
+    assert.equal(await get(sel(options,'输出位置 · '+sample),'disabled'),true);
+    assert.equal(await get(sel(options,'输出为 · '+combined),'value'),'table');
+    await pic('connection');await click(options,'输出');await gone(options);await gone(editor);
+    await next(initial,'sample as connection and combined output as table');
+    await save(book,'sample-connection',false);
+    const saved=await state(book);
+    await obtain('查询编辑器(Y)…');await wait(btn(editor,sample));await click(editor,sample);
+    await preview('existing-west',sample,'existing','string');
+    assert.match(await get(editor+' .sheet-query-warning'),/仅创建连接/u);
+    assert.equal(await present(btn(editor,'更新原表')),false);
+    await click(editor,combined);await preview('existing-merged',combined,'existing','number');
+    assert.equal(await present(btn(editor,'更新原表')),true);
+    await click(editor,sample);await preview('existing-back',sample,'existing','string');
+    await cancel(editor,'关闭','close-editor',book,saved);
+    await reopenSavedOffice(book,grid);await verifyGrid(false);await pic('reopened');
+    for(const path of ['east.csv','west.csv'])assert.equal(sha(bytes(folder+'/'+path)),trace.inputs[folder+'/'+path]);
+    console.log('Query sample connection passed');
+    return;
+  }
   await selectWest(false,true);await pic('west-off');
   await click(importer,'上一步');await wait(importer+'[data-step=filter]');
   await click(importer,'选择合并工作表');await checkImport('west.csv',false);await pic('back');

@@ -197,7 +197,12 @@ async function exercise(context){
     await click(wizard,'完成(F)');await gone(wizard);
   };
   const prev=await status();
-  await click(manager,'添加(A)…');await choose(source);await wait(importer+' .query-import-grid');
+  const failure='.sheet-connection-error[open]';
+  await click(manager,'添加(A)…');await choose(source);await wait(failure);
+  await pic('unsupported-book');await click(failure,'取消');await gone(failure);await wait(manager);
+  assert.equal((await status()).revision,prev.revision);
+  await click(manager,'添加(A)…');await choose(source);await wait(failure);
+  await click(failure,'从文件获取');await gone(failure);await wait(importer+' .query-import-grid');
   await pic('cross-book');await click(importer,'取消');await gone(importer);
   assert.equal((await status()).revision,prev.revision);
   await obtain('跨工作簿连接(O)…');await wait(manager);

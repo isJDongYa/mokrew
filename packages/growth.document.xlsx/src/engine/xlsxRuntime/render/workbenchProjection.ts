@@ -389,6 +389,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     }),
     protection: model?.protection, protectedRanges: model?.protectedRanges, printSettings: preview?.printSettings, view, autoFilter, sortState:model?.sortState,
     paneOrigins: view?.pane?.state === 'split' ? sheetSplitPanes(view, axes).panes : undefined,
+    ...(filterVisibility?.excluded.size ? {filteredHiddenRows:[...filterVisibility.excluded]} : {}),
     manualHiddenRows, unattributedHiddenRows: filterVisibility ? [...filterVisibility.unattributed] : undefined,
     outlineGroups: projectXlsxWorksheetOutline(pages ? undefined : model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
     ignoredErrors: preview?.ignoredErrors,

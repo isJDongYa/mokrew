@@ -68,3 +68,14 @@
   .sheet-query-editor .sheet-query-add-menu .text-button { width:auto }
   .sheet-query-editor .sheet-query-list .sheet-query-add { margin:0 }
 }
+.sheet-query-editor .sheet-query-load { display:flex; gap:3px; align-items:stretch }
+.sheet-query-editor .sheet-query-load-menu button[hidden] { display:none }
+.sheet-query-confirm {
+  inline-size:min(480px,94vw);
+  font-size:13px;
+  overflow-wrap:anywhere;
+  line-height:1.5;
+}
+.sheet-query-confirm .sheet-query-title { padding:0; margin-block-end:10px }
+.sheet-query-confirm .sheet-query-origin { color:var(--muted); margin-block-start:6px }
+.sheet-query-confirm .sheet-settings-actions { margin-block-start:16px }

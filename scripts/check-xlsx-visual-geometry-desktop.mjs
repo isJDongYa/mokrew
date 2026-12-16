@@ -321,6 +321,13 @@ export async function checkXlsxAccessibleSelection({activeDocument,call,evaluate
   const before=await status();
   await mouseClick(name);
   await focus(name);
+  const formulaStops=await evaluate('Array.from(document.querySelectorAll(".worksheet-formula-editing .worksheet-formula-actions button"))'+
+    '.filter(el=>el.tabIndex>=0&&!el.disabled&&el.getClientRects().length).map(el=>el.getAttribute("aria-label"))');
+  assert.ok(formulaStops.includes('插入函数'));
+  for(const caption of formulaStops){
+    await key('Tab','Tab',9);
+    await focus('.worksheet-formula-editing .worksheet-formula-actions button[aria-label='+JSON.stringify(caption)+']');
+  }
   await key('Tab','Tab',9);
   await focus(formula);
   assert.match(await evaluate(ui(formula)+'?.getAttribute("aria-description")'),/Readings.*D4/u);
@@ -377,11 +384,12 @@ export async function checkXlsxAccessibleSelection({activeDocument,call,evaluate
   const inspector = propertyPane+' .office-side-content';
   const section = inspector+' [data-sheet-property-group="selection"]';
   const currentTab = '.worksheet-tab[aria-selected="true"]';
-  await hit('show view controls for the actual worksheet','.document-ribbon [role=tab][aria-label="视图"]');
+  await hit('show tools for the actual worksheet','.document-ribbon [role=tab][aria-label="工具"]');
   await hit('show the worksheet property pane',propertyToggle);
   await until(()=>evaluate('Boolean('+ui(inspector)+')'),'the sheet property pane is visible');
   await select('D4');
   await focus(input);
+  await until(()=>evaluate(ui(section)+'?.textContent.includes("D4")'),'the property pane reflects D4 before keyboard traversal');
   await key('F6','F6',117);
   await focus(name);
   await key('F6','F6',117);
@@ -391,7 +399,7 @@ export async function checkXlsxAccessibleSelection({activeDocument,call,evaluate
   await focus(currentTab);
   await key('F6','F6',117);
   await focus(inspector);
-  assert.ok(await evaluate(ui(section)+'?.textContent.includes("D4")'));
+  assert.match(await evaluate(ui(section)+'?.textContent'),/D4/u);
   await key('F6','F6',117,8);
   await focus(currentTab);
   await key('F6','F6',117);

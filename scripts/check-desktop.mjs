@@ -228,6 +228,7 @@ try {
       localNavigationTools: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalTools'],
       localPaper: ['./check-xlsx-local-navigation-desktop.mjs', 'localPaperFixtures', 'checkLocalPaper'],
       localLocate: ['./check-xlsx-local-navigation-desktop.mjs', 'localLocateFixtures', 'checkLocalLocate'],
+      viewControls: ['./check-xlsx-view-controls-desktop.mjs','viewControlFixtures','checkViewControls'],
       localViews: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalViews'],
       localFormatting: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalFormatting'],
       localRibbon: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalRibbon'],
@@ -286,7 +287,13 @@ try {
       pasteSpecial: ['./check-xlsx-paste-special-desktop.mjs', 'xlsxPasteSpecialFixtures', 'checkXlsxPasteSpecial'],
       dispatchFill: ['./check-xlsx-fill-series-desktop.mjs', 'dispatchFillFixtures', 'checkDispatchFill'],
       reviewRanges: ['./check-xlsx-review-ranges-desktop.mjs','reviewRangesFixtures','checkReviewRanges'],
+      querySampleConnection: ['./check-xlsx-query-sample-desktop.mjs','querySampleFixtures','checkQuerySampleConnection'],
       querySample: ['./check-xlsx-query-sample-desktop.mjs','querySampleFixtures','checkQuerySample'],
+      queryRebind: ['./check-xlsx-query-rebind-desktop.mjs','queryRebindFixtures','checkQueryRebind'],
+      zoom: ['./check-xlsx-zoom-desktop.mjs','zoomFixtures','checkZoom'],
+      taskPane: ['./check-xlsx-task-pane-desktop.mjs','taskPaneFixtures','checkTaskPane'],
+      zoomSelection: ['./check-xlsx-zoom-selection-desktop.mjs','selectionZoomFixtures','checkSelectionZoom'],
+      queryRetarget: ['./check-xlsx-query-retarget-desktop.mjs','queryRetargetFixtures','checkQueryRetarget'],
       queryOutputs: ['./check-xlsx-query-outputs-desktop.mjs','queryOutputsFixtures','checkQueryOutputs'],
       localQueries: ['./check-xlsx-local-queries-desktop.mjs','localQueryFixtures','checkLocalQueries'],
       subtotalUI: ['./check-xlsx-subtotal-desktop.mjs','subtotalFixtures','checkSubtotal'],
@@ -3776,7 +3783,7 @@ try {
       assert.equal(pane(), undefined);
       passed('XLSX-E143');
       await view();
-      await hit('toggle the current sheet headings', 'button[aria-label="行列标题"]');
+      await hit('toggle the current sheet headings', 'button[aria-label="行号列标"]');
       await until(() => evaluate(`${ui(grid)}.dataset.headings === 'false'
         && getComputedStyle(${ui('.worksheet-column-heads')}).visibility === 'hidden'
         && getComputedStyle(${ui('.worksheet-row-heads')}).visibility === 'hidden'`), 'both row and column headings are hidden');

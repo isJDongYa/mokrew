@@ -140,3 +140,139 @@ test('A worksheet-backed pivot still reads its cells and retains native captions
     }finally{after.close()}
   }finally{doc.close()}
 });
+
+function originalQuery(doc){
+  const source=connect();
+  source.localQuery.onlyConnection=false;
+  source.values=values.map((row,i)=>i===2?['Cedar',20,'Afternoon']:row);
+  doc.apply(source);
+  return currentQuery(doc);
+}
+function currentQuery(doc){
+  const row=doc.inspectPackage({view:'workbook-package',section:'data-sources'}).rows.find(item=>item.kind==='query');
+  const sheetId=doc.ast().workbook.sheets.find(s=>s.name===row.sheet).id;
+  const queryRelease={confirmed:true,spec:row.localSpec,part:row.part,range:row.reference,connectionId:Number(row.connection)};
+  return {kind:'sheet.deleteTable',sheetId,queryRelease,commandVersion:1,requires:['argumentProfiles'],
+    argumentProfile:'queryRelease=object,sheetId=string'};
+}
+const newName='Station values (2)';
+const convert=(release,changes={})=>batch(release,{...added,name:newName},pivot({
+  sheetId:'@new:'+newName,querySource:{spec:release.queryRelease.spec,values,connectionId:release.queryRelease.connectionId},
+  ...changes,
+}));
+const columns=(doc,id)=>doc.ast().worksheets.get(id).columnRanges.map(c=>c.width);
+const cell=(doc,id,ref)=>doc.ast().worksheets.get(id).cells.find(c=>c.reference===ref);
+test('U-G44 output conversion shares the approved connection, clears only the old query, and keeps a single undo step',async()=>{
+  const doc=blank(file,{preview:false});
+  try{
+    const release=originalQuery(doc),source=release.sheetId;
+    const connectionId=release.queryRelease.connectionId;
+    doc.apply(batch({kind:'sheet.setCell',sheet:source,cell:'D2',value:'unrelated'},
+      {kind:'sheet.setCell',sheet:first,cell:'A1',value:'unchanged'}));
+    const initial=doc.serialize();
+    const verify=copy=>{
+      assert.deepEqual(names(copy),[newName,'Station values','Sheet1']);
+      const {workbook,worksheets}=copy.ast(),target=workbook.sheets[0].id;
+      assert.equal(workbook.connections.length,1);
+      assert.equal(workbook.connections[0].connectionId,connectionId);
+      assert.equal(workbook.connections[0].localSpec,spec);
+      assert.equal(workbook.advancedData.queryTables.length,0);
+      assert.equal(worksheets.get(source).tables.length,0);
+      assert.equal(workbook.definedNames.find(n=>n.scope.sheetId===source)?.name,'ExternalData_1');
+      for(const col of 'ABC')for(let row=1;row<=6;row++)assert.ok(!cell(copy,source,col+row)?.content);
+      assert.equal(read(copy,source,'D2'),'unrelated');assert.equal(read(copy,first,'A1'),'unchanged');
+      assert.deepEqual(columns(copy,target),[10.7692307692308,13.3076923076923]);
+      assert.deepEqual(summary(copy,target),[['Stage','求和项:Flow'],['Afternoon',385],['Evening',40],['Morning',40],['总计',465]]);
+      assert.deepEqual(workbook.advancedData.pivotCacheDefinitions[0].source,{kind:'external',connectionId});
+      assert.equal(workbook.advancedData.pivotCacheDefinitions[0].recordCount,5);
+    };
+    doc.apply(convert(release));verify(doc);
+    assert.ok(doc.undo());
+    // Undo deliberately reserves the newly allocated worksheet ID. All
+    // other parts, including the query, dependencies and cells, are restored.
+    const prior=unzipSync(initial),restored=unzipSync(doc.serialize());
+    assert.match(strFromU8(restored['xl/workbook.xml']),/sheetIdentity[^>]*maximumId="3"/u);
+    delete prior['xl/workbook.xml'];delete restored['xl/workbook.xml'];
+    assert.deepEqual(restored,prior);
+    assert.equal(read(doc,source,'B3'),20);
+    assert.deepEqual(currentQuery(doc),release);
+    assert.ok(doc.redo());verify(doc);
+    for(const mode of ['incremental','full']){
+      const bytes=doc.compile({mode}).bytes,copy=open(file,bytes,{preview:false});
+      try{
+        verify(copy);
+        const parts=unzipSync(bytes),xml=part=>strFromU8(parts[part]);
+        assert.ok(!Object.keys(parts).some(p=>/\/(?:tables|queryTables)\//u.test(p)));
+        assert.doesNotMatch(xml('[Content_Types].xml'),/\.queryTable\+xml|\.table\+xml/u);
+        assert.match(xml('xl/styles.xml'),/name="PivotStylePreset2_Accent1" table="0" count="10"/u);
+        const definition=copy.ast().workbook.advancedData.pivotTables[0];
+        assert.match(xml(definition.partPath),/pivotTableStyleInfo name="PivotStylePreset2_Accent1" showRowHeaders="1" showColHeaders="1"\/>/u);
+        const schema=await copy.validateSchema({});
+        assert.equal(schema.invalidParts,0,JSON.stringify(schema.issues));
+      }finally{copy.close()}
+    }
+  }finally{doc.close()}
+});
+
+test('U-G44 refuses missing confirmation, stale bindings, occupied pivot output, dependent queries and structured references',()=>{
+  const doc=blank(file,{preview:false});
+  try{
+    const release=originalQuery(doc);
+    const changed=fields=>({...release,queryRelease:{...release.queryRelease,...fields}});
+    for(const change of [{confirmed:false},{confirmed:'true'},{range:'A1:C5'},{part:'xl/unrelated.xml'},
+      {connectionId:2},{spec:spec.replace('bxgrp16out','other')}]){
+      refused(doc,convert(changed(change)),/确认|查询|来源/u);
+    }
+    refused(doc,convert(release,{querySource:{spec,values,connectionId:9}}),/查询连接/u);
+    doc.apply({kind:'sheet.setCell',sheet:first,cell:'B3',value:13});
+    refused(doc,batch(release,pivot({querySource:{spec,values,connectionId:1}})),/occupied/u);
+    doc.apply({kind:'sheet.setCell',sheet:first,cell:'C4',value:null,formula:{kind:'normal',text:'SUM(Station_values[Flow])'}});
+    refused(doc,convert(release),/公式/u);
+    assert.ok(doc.undo());
+    const range=JSON.stringify({...JSON.parse(spec),kind:'range',name:'Station_values',range:'A1:C6'});
+    doc.apply(connect('Another query',range));
+    refused(doc,convert(release),/其他本地查询/u);
+    assert.ok(doc.undo());
+    doc.apply({kind:'sheet.setProtection',sheetId:release.sheetId,protection:{sheet:true}});
+    refused(doc,convert(release),/保护|protect/iu);
+  }finally{doc.close()}
+});
+
+test('U-G44 switching to connection-only and relocating a table preserve its identity, updated steps and the unrelated cells',()=>{
+  const doc=blank(file,{preview:false});
+  try{
+    const request=originalQuery(doc),connectionId=request.queryRelease.connectionId;
+    const next=JSON.stringify({...JSON.parse(spec),steps:[{kind:'sort',column:'Flow',descending:false}]});
+    const release={...request,queryRelease:{...request.queryRelease,spec:next}};
+    const localQuery={name:'Station values',spec:next,connectionId};
+    doc.apply(release);
+    const empty=open(file,doc.compile({mode:'full'}).bytes,{preview:false});
+    try{
+      const records=empty.inspectPackage({view:'workbook-package',section:'data-sources'}).rows;
+      assert.equal(records.length,1);assert.equal(records[0].kind,'connection');
+      assert.equal(records[0].localSpec,next);assert.equal(Number(records[0].connection),connectionId);
+      assert.ok(!cell(empty,request.sheetId,'A1')?.content);
+    }finally{empty.close()}
+    assert.ok(doc.undo());
+    const sorted=[values[0],...values.slice(1).sort((a,b)=>a[1]-b[1])];
+    doc.apply(batch(release,{kind:'workbook.importDelimitedSheet',name:newName,values:sorted,localQuery}));
+    assert.equal(currentQuery(doc).queryRelease.connectionId,connectionId);
+    assert.equal(doc.ast().workbook.connections.length,1);
+    assert.equal(read(doc,currentQuery(doc).sheetId,'B3'),30);
+    assert.ok(doc.undo());
+    const set={kind:'sheet.setRange',sheet:first,startCell:'F2',values:sorted};
+    const add={kind:'sheet.addTable',sheetId:first,range:'F2:H7',columns:values[0],localQuery};
+    refused(doc,batch(release,set,{...add,localQuery:{...localQuery,connectionId:22}}),/连接/u);
+    doc.apply(batch(release,set,add));
+    const copy=open(file,doc.compile({mode:'incremental'}).bytes,{preview:false});
+    try{
+      assert.equal(currentQuery(copy).sheetId,first);
+      assert.equal(currentQuery(copy).queryRelease.range,'F2:H7');
+      assert.equal(currentQuery(copy).queryRelease.connectionId,connectionId);
+      assert.equal(currentQuery(copy).queryRelease.spec,next);
+      assert.equal(copy.ast().workbook.connections.length,1);
+      assert.equal(read(copy,first,'G4'),30);
+      assert.ok(!cell(copy,request.sheetId,'A1')?.content);
+    }finally{copy.close()}
+  }finally{doc.close()}
+});

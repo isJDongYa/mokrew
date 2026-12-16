@@ -3,10 +3,12 @@ import {button,element,field,icon,input,textButton} from './dom.js';
 import type {OfficeTools} from './office-ribbon.js';
 import {queryPivot,transformQuery,type QueryMatrix,type QueryPivot,type QueryStep,type QueryType} from './sheet-query-plan.js';
 
-export type QueryItem={name:string;matrix:QueryMatrix;steps?:QueryStep[];reload:()=>Promise<QueryMatrix>;unavailable?:string};
+type QueryOrigin={sheetId:string;range:string};
+export type QueryItem={name:string;matrix:QueryMatrix;steps?:QueryStep[];reload:()=>Promise<QueryMatrix>;unavailable?:string;
+  origin?:QueryOrigin;connectionOnly?:boolean};
 export type QueryResult={index:number;name:string;matrix:QueryMatrix;steps:QueryStep[];
-  onlyConnection?:boolean;pivot?:QueryPivot;destination?:{sheetId:string;startCell:string}};
-type Placement=Pick<QueryResult,'destination'|'onlyConnection'|'pivot'>;
+  onlyConnection?:boolean;pivot?:QueryPivot;destination?:{sheetId:string;startCell:string};replacementConfirmed?:true};
+type Placement=Pick<QueryResult,'destination'|'onlyConnection'|'pivot'|'replacementConfirmed'>;
 type Config={
   items:QueryItem[];selectedItem?:number;existing?:QueryItem[];selectedExisting?:number;
   sheets:{id:string;name:string}[];
@@ -37,7 +39,30 @@ function infer(matrix:QueryMatrix,col:number):QueryType|'mixed'{
   return kind??'text';
 }
 
-function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],submit:(locations:Placement[])=>Promise<void>){
+function confirmReplacement(t:Label,address:string):Promise<boolean>{
+  const dialog=element('dialog','sheet-settings sheet-query-confirm');
+  dialog.setAttribute('role','alertdialog');
+  const name=t('将删除已输出表格','Remove the previous output table');
+  dialog.ariaLabel=name;
+  const title=element('header','sheet-query-title');
+  const warning=element('div','',t('切换输出方式或输出位置，会删除已输出的表格，是否继续？',
+    'Changing the output type or location removes the previous table. Continue?'));
+  const note=element('div','sheet-query-origin',t('点击“输出”后才会清除 ','Only cleared when you select Load: ')+address);
+  dialog.setAttribute('aria-description',warning.textContent+' '+note.textContent);
+  const actions=element('div','sheet-settings-actions');
+  return new Promise(resolve=>{
+    const done=(confirmed:boolean)=>{dialog.close();dialog.remove();resolve(confirmed)};
+    const cancel=button(t('取消','Cancel'),()=>done(false));
+    title.append(element('strong','',name),button(t('关闭','Close'),()=>done(false),'x'));
+    actions.append(cancel,button(t('继续切换','Continue'),()=>done(true),undefined,'primary-button'));
+    dialog.oncancel=e=>{e.preventDefault();done(false)};
+    dialog.append(title,warning,note,actions);
+    document.body.append(dialog);dialog.showModal();cancel.focus();
+  });
+}
+
+function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],submit:(locations:Placement[])=>Promise<void>,
+    origin?:QueryOrigin){
   const dialog=element('dialog','sheet-settings sheet-query-output');
   dialog.ariaLabel=t('选择输出方式','Choose output');
   const cancel=t('取消','Cancel'),close=t('关闭','Close');
@@ -51,7 +76,18 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
     const row=element('div','sheet-query-destination');
     const type=select(format+' · '+name,[['table',t('表格','Table')],['pivot',t('透视表','PivotTable')],
       ['connection',t('仅创建连接','Only create connection')]]);
-    const choice=select(heading+' · '+name,[['',t('新工作表','New worksheet')],...sheets.map(({id,name}):Choice=>[id,name])]);
+    const destinations:Choice[]=[['',t('新工作表','New worksheet')],...sheets.map(({id,name}):Choice=>[id,name])];
+    let previous='';
+    if(origin){
+      const sheet=sheets.find(s=>s.id===origin.sheetId);
+      const range=sheetRange(origin.range);
+      if(!sheet||!range)throw Error(t('原输出区域不可用。','The original output range is unavailable.'));
+      const point=(v:typeof range.start)=>'$'+sheetColumn(v.column)+'$'+v.row;
+      previous="'"+sheet.name.replaceAll("'","''")+"'!"+point(range.start)+':'+point(range.end);
+    }
+    const choice=select(heading+' · '+name,destinations);
+    const original=previous?new Option(previous,previous,true,true):undefined;
+    if(original){choice.add(original,0);choice.selectedIndex=0}
     const start=input(t('起始单元格','Start cell')+' · '+name,'A1');
     start.hidden=true;
     const pivot=element('div','sheet-query-pivot-options');
@@ -74,22 +110,51 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       selectedPivot=()=>queryPivot(matrix,{row:rows.value,column:columns.value||undefined,
         value:values.value,op:op.value as QueryPivot['op']});
     }
-    type.onchange=choice.onchange=()=>{
+    let confirmed=false;
+    const sync=()=>{
       message.textContent='';
+      const keep=!!original&&type.value==='table'&&choice.selectedIndex===0;
+      if(original){original.disabled=type.value!=='table';if(keep)confirmed=false}
       choice.disabled=type.value==='connection';
-      start.hidden=choice.disabled||!choice.value;
+      start.hidden=keep||choice.disabled||!choice.value;
       pivot.hidden=type.value!=='pivot';
       if(!pivot.hidden&&!selectedPivot){
         try{configurePivot()}
         catch(e){message.textContent=name+' · '+explain(e)}
       }
     };
+    if(original){
+      const reset=()=>{
+        type.value='table';choice.selectedIndex=0;sync();
+      };
+      const change=async()=>{
+        const nextType=type.value,nextTarget=choice.selectedIndex;
+        if(nextType==='table'&&nextTarget===0){reset();return}
+        if(!confirmed){
+          reset();
+          if(!await confirmReplacement(t,previous))return;
+          confirmed=true;
+          type.value=nextType;
+        }
+        // Changing the type initially proposes a new sheet. No table is
+        // released until the final Load action and its atomic transaction.
+        choice.selectedIndex=nextTarget||1;
+        sync();
+      };
+      type.onchange=()=>type.value==='table'?reset():void change();
+      choice.onchange=()=>void change();
+    }else type.onchange=choice.onchange=sync;
     const column=element('div');
     column.append(choice,start);
     row.append(element('span','',name),type,column,pivot);list.append(row);
     return ():Placement=>{
-      if(type.value==='connection')return {onlyConnection:true};
       const result:Placement={};
+      if(original){
+        if(type.value==='table'&&choice.selectedIndex===0)return result;
+        if(!confirmed)throw Error(t('请先确认切换输出方式。','Confirm the output change first.'));
+        result.replacementConfirmed=true;
+      }
+      if(type.value==='connection')return {...result,onlyConnection:true};
       if(type.value==='pivot'){
         if(!selectedPivot)configurePivot();
         result.pivot=selectedPivot!();
@@ -99,6 +164,14 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       if(!ref||ref.sheet||ref.start.row!==ref.end.row||ref.start.column!==ref.end.column||
         ref.start.column>sheetLimits.columns||ref.start.row>sheetLimits.rows){
         start.focus();throw Error(t('请输入有效的起始单元格。','Enter a valid starting cell.'));
+      }
+      if(origin&&choice.value===origin.sheetId){
+        const prior=sheetRange(origin.range)!;
+        const rows=result.pivot?1:matrix.length,cols=result.pivot?1:matrix[0]!.length;
+        if(ref.start.row<=prior.end.row&&ref.start.column<=prior.end.column&&
+          ref.start.row+rows>prior.start.row&&ref.start.column+cols>prior.start.column){
+          start.focus();throw Error(t('请选取与原表不重叠的空白区域。','Choose empty cells outside the previous output table.'));
+        }
       }
       return {...result,destination:{sheetId:choice.value,startCell:sheetColumn(ref.start.column)+ref.start.row}};
     };
@@ -226,24 +299,31 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
       editor.close();editor.remove();
     }finally{editor.inert=false;busy=false}
   }
-  outputMenu.append(
-    button(t('输出到新工作表','Load to new worksheet'),()=>{
-      hideOutput();void output([]).catch(error=>{status.textContent=explain(error)});
-    }),
-    button(t('其他输出方式','Other output options'),()=>{
-      hideOutput();
-      try{outputOptions(t,additions.map(result),config.sheets,output)}
-      catch(e){status.textContent=explain(e)}
-    })
-  );
-  const update=control(t('更新原表','Update original table'),'save',async()=>{
+  async function updateExisting(query:QueryResult){
     if(busy||!config.update||!current().existing)return;
     busy=true;editor.inert=true;
     try{
-      await config.update(result(current()));
+      await config.update(query);
       editor.close();editor.remove();
+    }finally{busy=false;editor.inert=false}
+  }
+  const newSheet=button(t('输出到新工作表','Load to new worksheet'),()=>{
+    hideOutput();void output([]).catch(error=>{status.textContent=explain(error)});
+  });
+  outputMenu.append(newSheet,button(t('其他输出方式','Other output options'),()=>{
+    hideOutput();
+    try{
+      const item=current();
+      if(item.existing){
+        if(!item.origin||!config.update)return;
+        const query=result(item);
+        outputOptions(t,[query],config.sheets,([placement])=>updateExisting({...query,...placement}),item.origin);
+      }else outputOptions(t,additions.map(result),config.sheets,output);
     }catch(e){status.textContent=explain(e)}
-    finally{busy=false;editor.inert=false}
+  }));
+  const update=control(t('更新原表','Update original table'),'save',async()=>{
+    try{await updateExisting(result(current()))}
+    catch(e){status.textContent=explain(e)}
   });
   outputGroup.append(load,update,outputMenu);
   async function refresh(manual=true){
@@ -493,11 +573,13 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
   function render(matrix?:QueryMatrix){
     const item=current();
     showList();
-    load.hidden=!!item?.existing;update.hidden=!item?.existing;
+    load.hidden=!!item?.existing&&(!item.origin||!config.update);
+    newSheet.hidden=!!item?.existing;update.hidden=!item?.existing||!!item.connectionOnly;
     reload.disabled=!item||!!item.unavailable;
     steps.disabled=!item;
-    status.textContent=item?.unavailable??'';
-    valid=!!item&&!item.unavailable&&!!item.matrix.length;
+    status.textContent=item?.unavailable??(item?.connectionOnly?
+      t('仅创建连接，可更新预览。此查询没有输出表。','Connection only. Refresh the preview without loading a table.'):'');
+    valid=!!item&&!item.unavailable&&!item.connectionOnly&&!!item.matrix.length;
     preview=[];
     if(item?.matrix.length){
       try{
@@ -554,7 +636,8 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
       const remove=button(t('删除步骤 · ','Remove step · ')+(i+1),()=>{
         item.steps.splice(i,1);item.view=undefined;item.page=0;render();
       },'x');
-      detail.disabled=remove.disabled=source.disabled;
+      detail.disabled=source.disabled;
+      remove.disabled=source.disabled||!!item.connectionOnly;
       entry.append(detail,remove);applied.append(entry);
     }
     right.replaceChildren(stepsTitle,element('strong','',t('最近更新','Last refreshed')),updated,

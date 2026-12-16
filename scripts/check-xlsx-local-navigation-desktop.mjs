@@ -326,19 +326,19 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     await hit('show workbook view tools',tab('view'));
     await mouseClick(top('分页预览'));
     await pressed(top('分页预览'));
-    await pressed(bottom('分页线'));
+    await pressed(bottom('分页预览'));
     await wait(grid+'[data-page-preview]');
-    await mouseClick(top('打印预览'));
+    await mouseClick('.office-quick-actions button[aria-label="打印预览"]');
     await wait('.worksheet-print:not([hidden]) .sheet-paper');
-    await pressed(bottom('打印预览'));
+    await pressed(bottom('分页预览'),false);
     await pressed(top('分页预览'),false);
     await mouseClick(top('分页预览'));
     await wait(grid+'[data-page-preview]');
     await pressed(top('分页预览'));
-    await pressed(bottom('分页线'));
+    await pressed(bottom('分页预览'));
     await shot('L121-pages');
-    await mouseClick(top('工作表网格'));
-    await pressed(bottom('工作表网格'));
+    await mouseClick(top('普通'));
+    await pressed(bottom('普通'));
     await wait(cell('C5')+'.worksheet-active-cell');
     assert.equal(await read(names),'C5');
     assert.equal((await status()).revision,before.revision);
@@ -360,14 +360,21 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     assert.equal(await read(bar),'17.6');
     assert.equal((await status()).revision,before.revision);
     passed('XLSX-L-122');
-    for (const [label,attr] of [['护眼配色','eye-comfort'],['突出当前列','highlight-column'],['突出当前行','highlight-row']]){
-      await mouseClick(top(label));
-      await wait(grid+'[data-'+attr+']');
-      await pressed(top(label));
+    await mouseClick(top('护眼模式'));
+    await wait(grid+'[data-eye-comfort]');
+    await pressed(top('护眼模式'));
+    await mouseClick('.sheet-status-tools .worksheet-display');
+    await hit('disable eye comfort from the status bar',option('护眼配色'));
+    await pressed(top('护眼模式'),false);
+    await wait(grid+':not([data-eye-comfort])');
+    await mouseClick(top('高亮行列'));
+    await wait(grid+'[data-highlight-column][data-highlight-row]');
+    await pressed(top('高亮行列'));
+    for(const [label,attr] of [['突出当前列','highlight-column'],['突出当前行','highlight-row']]){
       await mouseClick('.sheet-status-tools .worksheet-display');
-      await hit('disable from the status bar',option(label));
-      await pressed(top(label),false);
+      await hit('disable axis from the status bar',option(label));
       await wait(grid+':not([data-'+attr+'])');
+      await pressed(top('高亮行列'),attr==='highlight-column');
     }
     passed('XLSX-L-123');
     const zoom='.sheet-status-tools .zoom-controls:not([hidden]) ';
@@ -375,15 +382,22 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     const level=zoom+'input[data-zoom]';
     await fill(slider,'118');
     assert.equal(await read(level),'118%');
-    for (const percent of ['125%','100%']){
-      await mouseClick(top('显示比例'));
-      await hit('set scale to '+percent,option(percent));
-      await until(async()=>await read(level)===percent,'the new scale appears on the status bar');
-      assert.equal(await read(slider),percent.slice(0,-1));
-    }
+    const zoomDialog='.sheet-zoom-dialog[open]:not(.sheet-zoom-warning) ';
+    const confirmZoom=()=>hit('confirm worksheet zoom',zoomDialog+'button[aria-label="确定"]');
+    await mouseClick(top('显示比例'));
+    await wait(zoomDialog+'input[type=text]');
+    await fill(zoomDialog+'input[type=text]','125');
+    await confirmZoom();
+    await until(async()=>await read(level)==='125%','the custom scale appears on the status bar');
+    assert.equal(await read(slider),'125');
+    await mouseClick(top('100%'));
+    await until(async()=>await read(level)==='100%','the scale resets to 100%');
+    assert.equal(await read(slider),'100');
     passed('XLSX-L-124');
     await select('A3:F21');
-    await mouseClick(top('恰好容纳选定区域'));
+    await mouseClick(top('显示比例'));
+    await hit('fit selection',zoomDialog+'input[value="fit"]');
+    await confirmZoom();
     await frames();
     await wait(cell('A3'));
     await wait(cell('F21')+'.worksheet-active-cell');

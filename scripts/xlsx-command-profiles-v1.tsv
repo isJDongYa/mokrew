@@ -37,7 +37,7 @@ sheet.deleteFormControl	checkpoint	source	controlId=string,sheetId=string
 sheet.deleteHyperlink	checkpoint	domain	range=cell,sheetId=string
 sheet.deleteRows	checkpoint	source	count=many,sheetId=string,startRow=number|count=one,sheetId=string,startRow=number
 sheet.deleteSparklineGroup	checkpoint	source	groupId=string,sheetId=string
-sheet.deleteTable	checkpoint	source	sheetId=string,tableId=string
+sheet.deleteTable	checkpoint	source	queryRelease=object,sheetId=string|sheetId=string,tableId=string
 sheet.deleteThreadedComment	checkpoint	source	commentId=string,sheetId=string
 sheet.editFormulaGroup	checkpoint	source	expression=string,groupKind=string,master=string,range=area,sheetId=string
 sheet.editSlicer	checkpoint	source	buttonWidth=number,cachePart=string,caption=string,columns=number,descending=false,height=number,missingMode=string,name=string,sheetId=string,showCaption=false,style=string|buttonWidth=number,cachePart=string,caption=string,columns=number,descending=false,height=number,missingMode=string,name=string,sheetId=string,showCaption=true,style=string|buttonWidth=number,cachePart=string,caption=string,columns=number,descending=true,height=number,missingMode=string,name=string,sheetId=string,showCaption=false,style=string|buttonWidth=number,cachePart=string,caption=string,columns=number,descending=true,height=number,missingMode=string,name=string,sheetId=string,showCaption=true,style=string|cachePart=string,caption=string,columns=number,height=number,missingMode=string,name=string,sheetId=string

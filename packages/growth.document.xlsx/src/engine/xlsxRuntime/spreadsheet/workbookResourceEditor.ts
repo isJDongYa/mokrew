@@ -7,6 +7,7 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { localQueryNode,localSourceKind,localTextProperties,validateLocalConnectionDescription,
     validateLocalQuery,validateLocalQueryUpdate } from './localQuery.js';
+import { ensureLocalQueryTableStyle } from './styleEditor.js';
 import { setTextEncoding } from './textConnection.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { requireUnusedConnection } from './dataSourceBindings.js';
@@ -29,7 +30,7 @@ export function applyXlsxWorkbookResourceEdit(entries, edit) {
 }
 // Update the two recipe copies together. The table/query association and
 // destination are checked against the source AST before the grid write.
-export function updateLocalQuerySteps(entries, {part,connectionId,nextSpec}) {
+export function updateLocalQuerySteps(entries, {part,connectionId,nextSpec},tablePart) {
     const inspection=inspectXlsxPackage(entries), ns=inspection.profile.spreadsheetml;
     const link=singleWorkbookRelationship(readXlsxPackageGraph(entries),inspection.parts.workbook,
         inspection.profile.documentRelationships+'/connections','connections');
@@ -46,6 +47,16 @@ export function updateLocalQuerySteps(entries, {part,connectionId,nextSpec}) {
     if (!previous||previous!==getOoxmlAttribute(second,'','spec'))throw new Error('本地查询参数已变更。');
     validateLocalQueryUpdate(previous,nextSpec);
     if(previous===nextSpec)return;
+    // A query-editor sort updates the preset, never a user-selected style.
+    if(tablePart&&JSON.parse(nextSpec).steps.some(step=>step.kind==='sort')){
+        const tree=readXlsxPartTree(entries,tablePart);
+        const host=requiredRoot(tree,ns,'table',tablePart);
+        const style=firstOoxmlElement(host,ns,'tableStyleInfo');
+        if(getOoxmlAttribute(style,'','name')==='TableStylePreset3_Accent1'){
+            setOoxmlAttribute(style,ooxmlName('','name',''),ensureLocalQueryTableStyle(entries,'sorted'));
+            writeXlsxPartTree(entries,tablePart,tree);
+        }
+    }
     for(const node of [first,second])setOoxmlAttribute(node,ooxmlName('','spec',''),nextSpec);
     writeXlsxPartTree(entries,link.resolvedTarget,connections);
     writeXlsxPartTree(entries,part,table);

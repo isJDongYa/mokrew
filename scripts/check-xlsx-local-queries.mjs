@@ -407,3 +407,48 @@ test('U-G42/43 connection properties cannot redirect or rename text data already
     }
   }finally{doc.close()}
 });
+
+test('U-G44 output to an unused part of an existing worksheet fits columns and switches the preset only for a query sort',async()=>{
+  const book=blank(file,{preview:false}),name='west';
+  const values=[['Key','Name','Qty'],['A1','Bay, West',10],['A2','Reef',0]];
+  const details={version:1,kind:'text',name:'west.csv',header:1,columns:[0,1,2],encoding:'utf-8',delimiter:',',steps:[],sheet:name};
+  try{
+    book.apply({kind:'document.batch',commands:[
+      {kind:'sheet.setCell',sheet:original,cell:'A1',value:'old'},
+      {kind:'sheet.setRange',sheet:original,startCell:'M4',values},
+      {kind:'sheet.addTable',sheetId:original,range:'M4:O6',columns:values[0],localQuery:{name,spec:JSON.stringify(details)}},
+    ]});
+    const sheet=doc=>doc.ast().worksheets.get(original);
+    const preset=doc=>sheet(doc).tables[0].style.name;
+    assert.equal(preset(book),'TableStylePreset3_Accent1');
+    const query=sources(book).find(r=>r.kind==='query');
+    const spec=JSON.stringify({...details,steps:[{kind:'sort',column:'Qty',descending:false}]});
+    book.apply({kind:'sheet.setRange',sheet:original,startCell:'M5',values:[values[2],values[1]],queryRefresh:{
+      path:'/nocontact/west.csv',sourceKind:'text',range:'M4:O6',part:query.part,connectionId:Number(query.connection),
+      fields:values[0],nextSpec:spec,
+    }});
+    const check=doc=>{
+      assert.equal(preset(doc),'TableStylePreset4_Accent1');
+      assert.deepEqual(sheet(doc).columnRanges.map(c=>[c.min,c.max,c.width]),
+        [[13,13,5.15384615384615],[14,14,10.3076923076923],[15,15,5]]);
+      assert.equal(read(doc,original,'A1').value,'old');
+      assert.equal(read(doc,original,'M5').value,'A2');
+      assert.equal(read(doc,original,'O6').value,10);
+      assert.deepEqual(sources(doc).map(row=>row.localSpec),[spec,spec]);
+    };
+    check(book);
+    assert.ok(book.undo());assert.equal(preset(book),'TableStylePreset3_Accent1');
+    assert.ok(book.redo());check(book);
+    for(const mode of ['full','incremental']){
+      const copy=reopen(book,mode);
+      try{
+        check(copy);
+        const styles=strFromU8(unzipSync(copy.serialize())['xl/styles.xml']);
+        assert.match(styles,/name="TableStylePreset4_Accent1" pivot="0" count="7"/u);
+        assert.match(styles,/tint="0.599993896298105"/u);
+        const schema=await copy.validateSchema({});
+        assert.equal(schema.invalidParts,0,JSON.stringify(schema.issues));
+      }finally{copy.close()}
+    }
+  }finally{book.close()}
+});

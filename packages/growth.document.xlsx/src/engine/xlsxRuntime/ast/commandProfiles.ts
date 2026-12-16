@@ -44,7 +44,7 @@ const declarations:Readonly<Record<string,readonly [string,...string[]]>>={
   'sheet.deleteHyperlink': ['domain','range=cell,sheetId=string'],
   'sheet.deleteRows': ['source','count=many,sheetId=string,startRow=number','count=one,sheetId=string,startRow=number'],
   'sheet.deleteSparklineGroup': ['source','groupId=string,sheetId=string'],
-  'sheet.deleteTable': ['source','sheetId=string,tableId=string'],
+  'sheet.deleteTable': ['source','queryRelease=object,sheetId=string','sheetId=string,tableId=string'],
   'sheet.deleteThreadedComment': ['source','commentId=string,sheetId=string'],
   'sheet.editFormulaGroup': ['source','expression=string,groupKind=string,master=string,range=area,sheetId=string'],
   'sheet.filterPivotField': ['source','filters=array1,pivotId=string,sheetId=string'],

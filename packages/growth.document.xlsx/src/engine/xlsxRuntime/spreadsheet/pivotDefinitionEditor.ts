@@ -163,7 +163,7 @@ function pivotDefinition(edit,ns) {
     (edit.presentation?.filter!=null?'<pageFields count="1"><pageField fld="'+edit.presentation.filter+'" hier="-1"'+
       (edit.presentation.selected!=null?' item="'+edit.presentation.selected+'"':'')+'/></pageFields>':'')+
     '<dataFields count="1"><dataField name="'+xml(edit.fieldCaption)+'" fld="'+edit.valueField+'" subtotal="'+edit.subtotal+'" numFmtId="0"/></dataFields>'+
-    '<pivotTableStyleInfo name="'+style+'" showRowHeaders="1" showColHeaders="1" showLastColumn="1"/></pivotTableDefinition>';
+    '<pivotTableStyleInfo name="'+style+'" showRowHeaders="1" showColHeaders="1"'+(edit.queryConnectionId!==undefined?'':' showLastColumn="1"')+'/></pivotTableDefinition>';
 }
 
 function sourceTree(entries,part) {

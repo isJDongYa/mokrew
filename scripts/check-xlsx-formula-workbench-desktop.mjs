@@ -172,8 +172,14 @@ async function checkFormulaEntry({openOffice,reopenSavedOffice,saveDocument,acti
   };
   await call('Input.insertText',{text:'=ROU'});
   await wait(chosen('ROUND'),'typing a native function prefix opens completions at the in-cell caret');
+  assert.deepEqual(await evaluate(`Array.from(${ui(list)}.querySelectorAll('[role=option]'),o=>o.getAttribute('aria-label'))`),
+    ['ROUND','ROUNDBANK','ROUNDDOWN','ROUNDUP']);
   await press('ArrowDown',40);
-  await wait(chosen('ROUNDDOWN'),'Down highlights the next function candidate');
+  await wait(chosen('ROUNDBANK'),'Down highlights the bank rounding candidate');
+  await press('ArrowDown',40);
+  await wait(chosen('ROUNDDOWN'),'a second Down highlights the next function candidate');
+  await press('ArrowUp',38);
+  await wait(chosen('ROUNDBANK'),'Up returns to bank rounding');
   await press('ArrowUp',38);
   await wait(chosen('ROUND'),'Up returns to the first candidate');
   await press('Escape',27);
@@ -309,7 +315,16 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   const summary = async (expected,metric='sum') => {
     await pressEnter(names,'C4,C6');
     await until(()=>evaluate(ui('.worksheet-summary:not([hidden]) [data-summary="'+metric+'"]')+'?.dataset.value === '+JSON.stringify(String(expected))),
-      'the status total uses the visible calculated revision '+expected);
+      'the status total uses the visible calculated revision '+expected).catch(async error=>{
+        await shot('xlsx-05-summary-'+metric+'-'+expected);
+        const state=await evaluate(`({
+          selection:${ui(names)}?.value,
+          mode:${ui(calculationStatus)}?.dataset.state,
+          cells:[${ui(cell('C4'))}?.textContent,${ui(cell('C6'))}?.textContent],
+          totals:Array.from(document.querySelectorAll('.worksheet-summary [data-summary]'),n=>[n.dataset.summary,n.dataset.value])
+        })`);
+        throw new Error(error.message+' '+JSON.stringify(state),{cause:error});
+      });
   };
   const history = label => hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:not(:disabled)');
   const pick = async (address) => {
@@ -358,7 +373,10 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   await calcState('pending');
   await hit('recalculate only the visible worksheet',control('重算当前工作表'));
   await result('77');
-  await summary(101,'cached');
+  // The active sheet is fresh after an explicit pass even while other sheets remain pending.
+  await summary(101);
+  await until(()=>evaluate('!'+ui('.worksheet-summary:not([hidden]) :is([data-summary="unavailable"],[data-summary="cached"])')),
+    'the recalculated worksheet no longer labels its own formulas as stale');
   await calcState('pending');
   await edited('B5','50');
   await pick('B5');
@@ -367,6 +385,7 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   await pick('E4');
   await pressEnter(input,'=1/(B5-25)');
   await result('77');
+  await summary(101,'cached');
   await hit('recalculate all worksheets',control('重新计算'));
   await result('88');
   await summary(112);
@@ -399,7 +418,7 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   const visibleFormulaRevision=await status();
   await valueOf('.sheet-status-tools input[data-zoom]','145%');
   await until(()=>evaluate('getComputedStyle('+ui(grid)+').zoom === "1.45"'),'changing zoom keeps the formula worksheet mounted');
-  const pageLines='button[aria-label="分页线"]';
+  const pageLines='.worksheet-view-switches button[aria-label="分页预览"]';
   await hit('show pagination around the displayed formulas',pageLines);
   await until(()=>evaluate(ui(pageLines)+'?.getAttribute("aria-pressed") === "true" && '+ui(cell('C4'))+'?.textContent.includes("SUM(Inputs!B4:B6)")'),
     'formula source remains visible with the page boundary layer');
@@ -414,7 +433,7 @@ async function checkCalculation({openOffice,reopenSavedOffice,saveDocument,activ
   await key('Escape',27);
   assert.equal((await status()).revision,visibleFormulaRevision.revision);
   await shot('xlsx-05-show-formulas-numeric-cache');
-  await hit('hide the page boundary layer',pageLines);
+  await hit('hide the page boundary layer','.worksheet-view-switches button[aria-label="普通"]');
   await hit('switch back to grid values',control('显示公式'));
   await result('52');
   await saveDocument();

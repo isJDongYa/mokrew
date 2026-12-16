@@ -38,7 +38,7 @@ export type WorkbookDataSourceRecord = {
     | 'local-cube' | 'subtotal' | 'consolidation' | 'scenario' | 'power-query' | 'data-model' | 'xml-map' | 'xml-schema' | 'xml-binding';
   part: string; title: string; sheet?: string; reference?: string; dataType?: string; value?: string; target?: string;
   externalReferenceId?: string; pathMissing?: boolean;
-  localSpec?: string; description?: string; connection?: string; credentials?: string; signOn?: string; cacheState?: 'saved' | 'unavailable'; refresh?: { onLoad: boolean; background: boolean; disabled: boolean };
+  localSpec?: string; textSourceName?: string; description?: string; connection?: string; credentials?: string; signOn?: string; cacheState?: 'saved' | 'unavailable'; refresh?: { onLoad: boolean; background: boolean; disabled: boolean };
   detail?: string[]; rows?: number; columns?: number; bytes?: number; xml?: string;
   valueType?: 'b' | 'n' | 'e' | 's'; dependencies?: { sheetId:string; reference:string }[];
 };

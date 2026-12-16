@@ -35,16 +35,17 @@ const STYLE_ORDER = new Map([
 ]);
 const MAX_RANGE_STYLE_CELLS = 1_000_000;
 
-// Create the seven theme-relative regions once per workbook. Existing style
+// Create each theme-relative query preset once per workbook. Existing style
 // definitions belong to the document and are never replaced by an import.
-export function ensureLocalQueryTableStyle(entries) {
+export function ensureLocalQueryTableStyle(entries, variant='basic') {
     const inspection=inspectXlsxPackage(entries), ns=inspection.profile.spreadsheetml;
     const part=inspection.parts.styles ?? createStylesPart(entries,inspection);
     if (!inspection.parts.styles) ensureBaseline(entries,part,ns);
     const document=readXlsxPartTree(entries,part);
     const root=firstOoxmlElement(document,ns,'styleSheet');
     const collection=ensureContainer(root,ns,'tableStyles');
-    const name='TableStylePreset3_Accent1';
+    const pivot=variant==='pivot';
+    const name=pivot?'PivotStylePreset2_Accent1':variant==='sorted'?'TableStylePreset4_Accent1':'TableStylePreset3_Accent1';
     const existing=childOoxmlElements(collection,ns,'tableStyle').find(node=>
         getOoxmlAttribute(node,'','name')?.toLowerCase()===name.toLowerCase());
     if(existing)return getOoxmlAttribute(existing,'','name');
@@ -57,7 +58,26 @@ export function ensureLocalQueryTableStyle(entries) {
         key=>el(key,{theme:4,...(tint?{tint}:{})})))]);
     const edge=(key,style='thin',tint)=>el(key,{style},[el('color',{theme:4,...(tint?{tint}:{})})]);
     const strict=ns===OOXML_NAMESPACE.strictSpreadsheetml;
-    const regions=[
+    const light=0.799981688894314,medium=0.599993896298105,line=0.399975585192419;
+    const white=(key,style='thin')=>el(key,{style},[el('color',{theme:0})]);
+    const border=(...edges)=>el('border',{},edges);
+    const regions=pivot?[
+        ['headerRow',font(1,true),fill(light),border(edge('bottom','thin',line))],
+        ['totalRow',font(1,true),fill(light),border(edge('top','thin',line),edge('bottom','thin',line))],
+        ['firstRowStripe',fill(light)],['firstColumnStripe',fill(light)],
+        ['firstSubtotalRow',font(1,true),border(edge('top'),edge('bottom'))],
+        ['secondSubtotalRow',font(1,true)],
+        ['firstRowSubheading',font(1),border(edge('bottom','thin',line))],
+        ['secondRowSubheading',font(1)],
+        ['pageFieldLabels',el('font',{},[el('b',{val:1})]),fill(light),border(edge('bottom','thin',line))],
+        ['pageFieldValues',fill(light),border(edge('bottom','thin',line))],
+    ]:variant==='sorted'?[
+        ['wholeTable',font(1),fill(light),border(white('vertical'),white('horizontal'))],
+        ['headerRow',font(0,true),fill(),border(white('bottom','thick'))],
+        ['totalRow',font(1,true),fill(light),border(white('top','thick'),el('vertical'),el('horizontal'))],
+        ['firstColumn',font(0,true),fill()],['lastColumn',font(0,true),fill()],
+        ['firstRowStripe',fill(medium)],['firstColumnStripe',fill(medium)],
+    ]:[
         ['wholeTable',font(1),el('border',{},[edge(strict?'start':'left'),edge(strict?'end':'right'),
             edge('top'),edge('bottom'),edge('horizontal','thin',0.399975585192419)])],
         ['headerRow',font(0,true),fill()],
@@ -65,7 +85,7 @@ export function ensureLocalQueryTableStyle(entries) {
         ['firstColumn',font(1,true)],['lastColumn',font(1,true)],
         ['firstRowStripe',fill(0.799981688894314)],['firstColumnStripe',fill(0.799981688894314)],
     ];
-    const style=el('tableStyle',{name,pivot:0,count:regions.length});
+    const style=el('tableStyle',{name,...(pivot?{table:0}:{pivot:0}),count:regions.length});
     for(const [index,[type,...properties]] of regions.entries()){
         dxfs.children.push(el('dxf',{},properties));
         style.children.push(el('tableStyleElement',{type,dxfId:start+index}));

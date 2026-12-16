@@ -243,8 +243,14 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
       for (const source of kids(contents,'connection')) {
         const connection = attr(source,'id');
         const provider = attr(child(source,'dbPr'),'connection');
+        // A foreign workbook may contain an absolute file name. Expose the
+        // last component for identification only, never an authorized path.
+        const textFile=attr(source,'type')==='6'?attr(child(source,'textPr'),'sourceFile'):undefined;
+        const file=textFile?.split(/[?#]/u)[0]?.split(/[/\\]/u).pop();
+        const textSourceName=file&&/^[^\u0000-\u001f:]{1,251}\.(csv|txt|tsv)$/iu.test(file)?file:undefined;
         if (connection && /(?:^|;)\s*Provider\s*=\s*Microsoft\.Mashup\.OleDb\.1(?=;|$)/iu.test(provider ?? '')) powerQueryConnections.add(connection);
         rows.push({ kind:'connection',part,...readLocalQuery(source),title:localQueryTitle(source) ?? attr(source,'name') ?? link.id,connection:attr(source,'id'),dataType:attr(source,'type'),
+          ...(textSourceName?{textSourceName}:{}),
           ...(attr(source,'description')!==undefined?{description:attr(source,'description')}:{}),
           credentials:attr(source,'credentials'),signOn:attr(source,'singleSignOnId'),
           refresh:{ onLoad:flag(source,'refreshOnLoad'),background:flag(source,'background'),disabled:flag(source,'deleted') },

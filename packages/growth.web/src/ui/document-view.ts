@@ -913,6 +913,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (pdfEdit && !data.direction && update.revision === document.revision) return;
       const movedWordCursor = document.format === 'docx' && update.cursor !== previousCursor;
       const movedSheetCursor = document.format === 'xlsx' && update.cursor !== previousCursor;
+      const outlineChange = movedSheetCursor && !data.direction &&
+        (mutation.kind==='sheet.setOutline'||mutation.kind==='document.batch') ? sheetView?.outlineChange(mutation) : undefined;
       if (document.format==='xlsx' && (movedSheetCursor || update.revision!==document.revision) && sheetTraces.length) {
         clearSheetTracing();
       }
@@ -977,6 +979,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       await load();
       if(information&&movedSheetCursor)sheetView?.showValidationInfo(information);
+      if(outlineChange&&document?.revision===update.revision)sheetView?.showOutlineResult(outlineChange);
       if (movedPdfCursor && beforePdf) {
         for (const cursor of pdfSelectionHistory.keys()) if (cursor >= update.cursor) pdfSelectionHistory.delete(cursor);
         pdfSelectionHistory.set(update.cursor, { before:beforePdf, after:pdfHistoryAnchor() });

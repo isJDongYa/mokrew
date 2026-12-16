@@ -53,7 +53,9 @@ function queryPivotSource(workbook,command) {
     ...(workbook.advancedData?.queryTables??[]).map(q=>q.connectionId),
     ...(workbook.advancedData?.pivotCacheDefinitions??[]).map(c=>c.source.connectionId),
   ]);
-  const matches=(workbook.connections??[]).filter(c=>c.localSpec===spec&&!c.deleted&&!used.has(c.connectionId));
+  const requested=command.querySource.connectionId;
+  const matches=(workbook.connections??[]).filter(c=>c.localSpec===spec&&!c.deleted&&!used.has(c.connectionId)
+    &&(requested===undefined||requested===c.connectionId));
   if(matches.length!==1)throw Error(matches.length?'查询来源匹配多个连接，请先消除歧义。':'找不到可用的本地查询连接。');
   const {connectionId}=matches[0];
   const range=parseXlsxCellRangeReference(command.range);

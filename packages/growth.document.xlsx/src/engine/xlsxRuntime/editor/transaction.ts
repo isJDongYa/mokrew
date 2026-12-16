@@ -13,6 +13,7 @@ import { referenceChanges } from '../ast/referenceOwners.js';
 import { assertXlsxPasteValues } from '../ast/foreignClipboard.js';
 import { planInPlaceSubtotal } from '../ast/inPlaceSubtotal.js';
 import { updateLocalQuerySteps } from '../spreadsheet/workbookResourceEditor.js';
+import { layoutQueryOutput, queryOutputClear } from '../ast/queryOutput.js';
 import { projectQueryRefresh } from '../ast/queryRefresh.js';
 import { delimitedTarget,checkDelimitedTarget } from '../ast/delimitedTarget.js';
 import { assertXlsxOwnership } from './ownership.js';
@@ -292,9 +293,20 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   const native = applyXlsxWorkbookAstCommand(working.ast, command, { ...options, allocateObjectIdentity });
   if (native) {
     const changedParts = native.changed ? planWorkbookParts(working.ast, native.ast, command.kind) : Object.freeze([]);
+    if(command.kind==='sheet.createPivotTable'&&command.querySource){
+      const definition=native.ast.gridEdits.at(-1);
+      if(definition?.kind!=='sheet.addPivotDefinition')throw Error('未能定位新的查询透视表。');
+      const update=stageSourceEdit({...working,ast:native.ast},filePath,options,
+        entries=>layoutQueryOutput(entries,native.ast,command.sheetId,definition.location,true),allocateObjectIdentity);
+      if(update.changedParts.length){
+        const result=Object.freeze({...native,changedParts:Object.freeze([...new Set([...changedParts,...update.changedParts])])});
+        return {...working,ast:update.ast,sourceEntries:update.sourceEntries,result};
+      }
+    }
     if (command.kind==='sheet.setRange' && command.queryRefresh?.nextSpec!==undefined) {
       const update=stageSourceEdit({...working,ast:native.ast},filePath,options,
-        entries=>updateLocalQuerySteps(entries,command.queryRefresh),allocateObjectIdentity);
+        entries=>updateLocalQuerySteps(entries,command.queryRefresh,
+          native.ast.workbook.advancedData.queryTables.find(q=>q.partPath===command.queryRefresh.part)?.sourcePart),allocateObjectIdentity);
       if (update.changedParts.length) {
         const nodeId='xlsx:query-table:'+encodeURIComponent(command.queryRefresh.part);
         const result=Object.freeze({...native,changed:true,
@@ -321,6 +333,9 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   let linkedSource;
   const apply = command.kind==='workbook.refreshLinkedWorkbook' ? entries => {
     linkedSource=sourceEdit.apply(entries);
+  } : command.kind==='sheet.addTable'&&command.localQuery ? entries=>{
+    sourceEdit.apply(entries);
+    layoutQueryOutput(entries,working.ast,command.sheetId,command.range);
   } : grid && working.ast.sharedStrings.length ? entries => {
     sourceEdit.apply(entries);
     synchronizeSharedStringCounts(entries);
@@ -474,6 +489,13 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       // Plan only after previous edits have flushed. The generated edits go
       // through the same authorization, protection, reference and handle
       // machinery as ordinary axis operations, with one history entry.
+      if(nested.kind==='sheet.deleteTable'&&nested.queryRelease!==undefined){
+        if(nested.tableId!==undefined)throw Error('不能同时指定普通表和查询输出。');
+        const clear=queryOutputClear(working.ast,nested.sheetId,nested.queryRelease);
+        // The grid clear is a normal AST command. A failed validation, denied
+        // write or occupied later output rolls the complete transaction back.
+        commands.splice(commandIndex+1,0,clear);
+      }
       if (nested.kind==='sheet.categorizedSubtotal' && nested.inPlace===true) {
         assertXlsxOwnership(working.ast,nested);
         const plan=planInPlaceSubtotal(working.ast,nested,options.formulaEnvironment);
