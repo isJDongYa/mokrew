@@ -250,6 +250,25 @@ function parseWebPublishing(element) {
         ...(characterSet ? { characterSet } : {}),
     });
 }
+// Enumerations shared between the current workbook and saved windows (§18.2).
+export function workbookViewOption(element, name) {
+    const values = {
+        showComments: ['commIndicator', 'commNone', 'commIndAndComment'],
+        showObjects: ['all', 'placeholders', 'none'],
+        updateLinks: ['userSet', 'never', 'always'],
+    }[name];
+    const value = getOoxmlAttribute(element, undefined, name) ?? values[0];
+    if (!values.includes(value)) throw new Error(`Invalid XLSX ${element.name.localName} ${name}: ${value}`);
+    return value;
+}
+
+function windowPosition(element, name) {
+    const raw = getOoxmlAttribute(element, undefined, name)?.trim() ?? '0';
+    if (!/^[+-]?\d+$/u.test(raw) || Number(raw) < -2147483648 || Number(raw) > 2147483647)
+        throw new Error(`Invalid XLSX customWorkbookView ${name}: ${raw}`);
+    return Number(raw);
+}
+
 function parseCustomWorkbookView(element, sheets) {
     const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
     const guid = getOoxmlAttribute(element, undefined, 'guid') ?? '';
@@ -268,7 +287,17 @@ function parseCustomWorkbookView(element, sheets) {
         activeSheet: target.position,
         width: optionalUnsignedInteger(element, 'windowWidth'),
         height: optionalUnsignedInteger(element, 'windowHeight'),
-        includePrintSettings: parseBoolean(element, 'includePrintSettings', true),
+        x: windowPosition(element, 'xWindow'),
+        y: windowPosition(element, 'yWindow'),
+        tabRatio: optionalUnsignedInteger(element, 'tabRatio') ?? 600,
+        mergeInterval: optionalUnsignedInteger(element, 'mergeInterval'),
+        showObjects: workbookViewOption(element, 'showObjects'),
+        showComments: workbookViewOption(element, 'showComments'),
+        ...Object.fromEntries(['autoUpdate', 'changesSavedWin', 'onlySync', 'personalView', 'maximized', 'minimized']
+            .map(key => [key, parseBoolean(element, key, false)])),
+        ...Object.fromEntries(['includePrintSettings', 'includeHiddenRowCol', 'showHorizontalScroll',
+            'showVerticalScroll', 'showSheetTabs', 'showFormulaBar', 'showStatusbar']
+            .map(key => [key, parseBoolean(element, key, true)])),
     });
 }
 function semanticPartRoot(entries, partPath, inspection, localName) {

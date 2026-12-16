@@ -55,7 +55,7 @@ import type { SheetAxis } from './sheet-dimensions.js';
 import type { SheetReviewRequest } from './sheet-review.js';
 import { openSheetCsvImport } from './sheet-csv-import.js';
 import { numericFilterCriteria } from './sheet-filter-tools.js';
-import { openSheetSort } from './sheet-sorting.js';
+import { openSheetSort, warnSortScope } from './sheet-sorting.js';
 import { openSheetNames, createNamesFromLabels } from './sheet-names.js';
 import { attachmentThumbnail } from './word-embedded-object.js';
 import { clearSheetSelection, editSheetHyperlink, sheetFontControls, sheetPasteControl, sheetSelectionStyle, sheetStyleButton, sheetStyleSelect } from './sheet-edit-controls.js';
@@ -120,7 +120,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   transformSelection: (edit: SheetSelectionEdit) => Promise<void>,
   clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>,
   painter: { mode?: 'once'|'persistent'; toggle(selection: SheetSelection,persistent?: boolean): void },
-  cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{insert:(category?:string,name?:string)=>void;names:(anchor:HTMLElement)=>void;sum:(fn?:string)=>void;pick:RangePicker;symbol:(value:string)=>void;locate:(id:string,ref:string)=>void;
+  cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{previewSort:(range:string)=>(()=>void)|undefined;sort:(fields:Fields,undoRange?:string)=>Promise<void>;insert:(category?:string,name?:string)=>void;names:(anchor:HTMLElement)=>void;sum:(fn?:string)=>void;pick:RangePicker;symbol:(value:string)=>void;locate:(id:string,ref:string)=>void;
     special:(mode:string)=>void;reviewVisibility:(toggle?:boolean)=>boolean; groupedSheets:()=>string[]; openSheetMenu:(a:HTMLElement)=>void;
     viewMode:(mode:'breaks'|'lines'|'print')=>void;showLines:()=>boolean;
     drawingGrid:()=>HTMLElement|undefined;read:(fields:Fields)=>Promise<Fields>;pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>}, bindFilter:(toggle:()=>void)=>void): OfficeTab[] {
@@ -175,35 +175,63 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const dispatch = (fields: Fields | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
   const field = (id: string, label: Caption, value = '', type = 'text', options?: readonly OfficeOption[]) => ({ id, label, value, type, options });
   const rangeField = field('range', ['区域', 'Range'], range);
-  function sort(anchor: HTMLElement, multiple: boolean, direct=false,order="ascending"): void {
-    const selection = selected();
-    if (!selection || (selection.ranges?.length ?? 1) !== 1) return;
-    const position = anchor.getBoundingClientRect();
-    tools.app.act(async () => {
-      const proposal = await view.sheetData('selection-sort', {
-        sheet: selection.sheet, ranges: [selection.range], cell: selection.cell,
-      });
-      const latest = selected();
-      if (latest?.sheet !== selection.sheet || latest.range !== selection.range || latest.cell !== selection.cell) return;
-      const saved = object(sheet.sortState ?? object(sheet.autoFilter).sortState);
-      const open = (sortingRange: string) => {
-        const bounds = sheetRange(sortingRange);
-        const active = sheetAddress(selection.cell);
-        const column = bounds && active && active.column >= bounds.start.column && active.column <= bounds.end.column ? active.column : undefined;
-        if(direct && bounds && column && bounds.end.row>bounds.start.row) {
-          dispatch(command('sortRange',{range:sortingRange,hasHeader:proposal.hasHeader===true&&sortingRange===proposal.headerRange,keys:[{column:column-bounds.start.column+1,order}]}));
+  function sort(anchor:HTMLElement,mode:'quick'|'dialog'|'range'|'levels',order='ascending'):void {
+    const selection=selected();
+    if(!selection||(selection.ranges?.length??1)!==1||!canSort)return;
+    const position=anchor.getBoundingClientRect();
+    const ribbon=mode==='quick'||mode==='dialog';
+    const valid=()=>{
+      const latest=selected();
+      return latest?.sheet===selection.sheet&&latest.range===selection.range&&latest.cell===selection.cell;
+    };
+    tools.app.act(async()=>{
+      const proposal=await view.sheetData('selection-sort',{sheet:selection.sheet,ranges:[selection.range],
+        cell:selection.cell,sortDialog:ribbon});
+      if(!valid())return;
+      if(proposal.blocked==='table-boundary')throw new Error(tools.label(['选区超出表格边界。','The selection crosses a table boundary.']));
+      const saved=object(proposal.saved??sheet.sortState??object(sheet.autoFilter).sortState);
+      const open=(targetRange:string)=>{
+        if(!valid())return;
+        const structured=!!table&&(targetRange===tableArea||targetRange===table.range);
+        const sortingRange=structured&&tableBounds?sheetColumn(tableBounds.start.column)+tableBounds.start.row+':'+
+          sheetColumn(tableBounds.end.column)+(tableBounds.end.row-Number(table?.totalsRowCount??0)):targetRange;
+        const bounds=sheetRange(sortingRange);
+        if(!bounds||overlapsPivot(sortingRange)){
+          tools.app.act(async()=>{throw new Error(tools.label(['请使用透视表内的排序。','Sort using the PivotTable controls.']))});
           return;
         }
-        if (multiple) {
-          openSheetSort(tools.app, position, selection.sheet, sortingRange,
-            saved.reference === sortingRange ? saved : {}, fields => tools.dispatch(fields), column, table && tableBounds && tableArea===sortingRange
-              ? records(table.columns).map(c=>stringValue(c.name)) : sortingRange===proposal.headerRange ? records(proposal.headers).map(c=>stringValue(c.value)) : []);
+        const column=selection.column>=bounds.start.column&&selection.column<=bounds.end.column?selection.column:bounds.start.column;
+        const number=column-bounds.start.column+1;
+        const tableId=structured?stringValue(table?.id):undefined;
+        const matches=sortingRange===proposal.headerRange;
+        const headers=structured?records(table?.columns).map(c=>stringValue(c.name))
+          :matches?records(proposal.headers).map(c=>stringValue(c.value)):[];
+        const hasHeader=structured?table?.headerRowCount!==0:matches&&proposal.hasHeader===true;
+        const commit=(fields:Fields)=>{
+          if(!valid())throw new Error(tools.label(['选区已变化，请重新打开排序。','The selection changed. Reopen Sort.']));
+          return formulaTools.sort(fields,ribbon?sortingRange:undefined);
+        };
+        if(mode==='quick'){
+          tools.app.act(async()=>{
+            if(bounds.end.row<=bounds.start.row)throw new Error(tools.label(['请至少选择两行。','Select at least two rows.']));
+            await commit(command('sortRange',{range:sortingRange,hasHeader,keys:[{column:number,order}],...(tableId&&{tableId})}));
+          });
           return;
         }
-        const columnInRange = bounds && column !== undefined ? column - bounds.start.column + 1 : 1;
+        if(mode!=='range'){
+          const body=sheetColumn(bounds.start.column)+(bounds.start.row+1)+':'+sheetColumn(bounds.end.column)+bounds.end.row;
+          const restore=Boolean(saved.reference===sortingRange||saved.reference===body)&&!saved.columnSort;
+          const firstCondition=records(saved.conditions)[0];
+          const remembered=restore&&firstCondition&&sheetRange(stringValue(firstCondition.reference));
+          openSheetSort(tools.app,{sheetId:selection.sheet,range:sortingRange,tableId,headers,saved:restore?saved:{},preview:formulaTools.previewSort,
+            hasHeader:structured?hasHeader:remembered?remembered.start.row>bounds.start.row:mode==='levels'||hasHeader,
+            palette:(column,hasHeader)=>view.sheetData('selection-sort',{sheet:selection.sheet,palette:true,range:sortingRange,column,hasHeader}),
+            dispatch:commit});
+          return;
+        }
         const fields = [
           field('range', ['区域', 'Range'], sortingRange),
-          field('column', ['区域内列号', 'Column in range'], String(columnInRange), 'number'),
+          field('column', ['区域内列号', 'Column in range'], String(number), 'number'),
           field('order', ['顺序', 'Order'], 'ascending', 'text', [['ascending', ['升序', 'Ascending']], ['descending', ['降序', 'Descending']]]),
           field('header', ['首行为标题', 'Header row'], bounds && bounds.end.row > bounds.start.row ? 'yes' : 'no', 'text', yesNo),
         ];
@@ -212,13 +240,17 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         })), values => tools.dispatch({ kind: 'sheet.sortRange', sheetId: selection.sheet, range: values.range,
           keys: [{ column: Number(values.column), order: values.order }], hasHeader: values.header === 'yes' }));
       };
-      const expanded = stringValue(proposal.expanded);
-      const sortingRange = stringValue(proposal.range) || selection.range;
-      if (!expanded || sortingRange===expanded || (direct && !selection.range.includes(":"))) { open(expanded || sortingRange); return }
-      tools.app.popups.menu(position, [
-        { label: tools.label(['扩展到 ' + expanded, 'Expand to ' + expanded]), icon: 'table-2', run: () => open(expanded) },
-        { label: tools.label(['仅排序 ' + sortingRange, 'Sort only ' + sortingRange]), icon: 'square-dashed', run: () => open(sortingRange) },
-      ], { caption: tools.label(['排序范围', 'Sort scope']) });
+
+      const expanded=stringValue(proposal.expanded);
+      const current=stringValue(proposal.range);
+      if(!current&&ribbon)throw new Error(tools.label(['请选择要排序的数据。','Select data to sort.']));
+      const range=current||selection.range;
+      if(!expanded||expanded===range||(ribbon&&!selection.range.includes(':'))){open(expanded||range);return}
+      if(ribbon){warnSortScope(tools.app,range,expanded,open);return}
+      tools.app.popups.menu(position,[
+        {label:tools.label(['扩展到 '+expanded,'Expand to '+expanded]),icon:'table-2',run:()=>open(expanded)},
+        {label:tools.label(['仅排序 '+range,'Sort only '+range]),icon:'square-dashed',run:()=>open(range)},
+      ],{caption:tools.label(['排序范围','Sort scope'])});
     });
   }
   const sparklineTypes: readonly OfficeOption[] = [
@@ -752,10 +784,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     [tools.action(['全部显示','Show all records'],'filter-x',anchor=>runClear(anchor),
       {disabled:!filterAllowed||!filterActions(true).length})],
     [tools.command(['重新应用','Reapply filter'],'refresh-cw',filterAllowed?runFilters(filterActions(false)):undefined)]);
-  const sortCurrent=(order:string)=>singleSortTarget&&filterTarget.includes(':')?command('sortRange',{
-    range:filterTarget,hasHeader:true,keys:[{column:table?tableColumn+1:Math.max(1,(target?.column??1)-(sheetRange(filterTarget)?.start.column??1)+1),order}],
-    ...(table && filterRef===tableArea?{tableId:table.id}:{}),
-  }):undefined;
+  const crossesTable=tables.some(entry=>{
+    const bounds=sheetRange(stringValue(entry.range));
+    if(!bounds||first.row>bounds.end.row||last.row<bounds.start.row||
+      first.column>bounds.end.column||last.column<bounds.start.column)return false;
+    return first.row<bounds.start.row||last.row>bounds.end.row||
+      first.column<bounds.start.column||last.column>bounds.end.column;
+  });
+  const canSort=singleSortTarget&&!inPivot&&!crossesTable&&(!sheetProtected||sheetProtection.sort===false);
   const layout=object(sheet.layout) as SheetLayout;
   const axes=sheetAxes(layout);
   const currentSize=(axis:SheetAxis)=>axis==='column' ? sheetColumnFieldWidth(layout,first.column)
@@ -811,20 +847,17 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     }})));
   },{disabled:!target});
   const sortOptions=()=>{
-    const direct=(order:string)=>{if((tableArea||filterRef)&&(!range.includes(':')||range===filterTarget))dispatch(sortCurrent(order));else sort(menu,false,true,order)};
+    const direct=(order:string)=>sort(menu,'quick',order);
     const menu=tools.menu(['排序选项','Sort options'],'chevron-down',[
       {label:tools.label(['升序','Ascending']),run:()=>direct('ascending')},
       {label:tools.label(['降序','Descending']),run:()=>direct('descending')},
-      {label:tools.label(['自定义排序','Custom sort']),run:()=>sort(menu,true)},
+      {label:tools.label(['自定义排序','Custom sort']),run:()=>sort(menu,'dialog')},
     ],true,'position');
-    menu.disabled=!singleSortTarget;
+    menu.disabled=!canSort;
     return menu;
   };
   const sortSplit=(data=false)=>(data?dataSplit:splitTool)(
-        tools.action(['排序', 'Sort'],'arrow-down-up',anchor=>{
-          if((tableArea||filterRef)&&(!range.includes(':')||range===filterTarget))dispatch(sortCurrent('ascending'));
-          else sort(anchor,false,true);
-        },{disabled:!singleSortTarget}),
+        tools.action(['排序', 'Sort'],'arrow-down-up',anchor=>sort(anchor,'quick'),{disabled:!canSort}),
         sortOptions());
   const books=workbookTools(tools,view.localData,sheets,selected,structureLocked);
   const localPanels=localSheetPanels(view,sheets,sheet,selected,!sheetId||sheetProtected);
@@ -1482,8 +1515,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         launchTool('whatIfTable',['模拟数据表','Data table'],'table-2'),
         launchTool('whatIfSeek',['单变量求解','Goal Seek'],'target'),launchTool('solver',['规划求解','Solver'],'sliders-horizontal')),
       tools.group(['其他筛选方式','Other filter options'],
-      tools.action(['按所选区域排序','Sort selected range'],'arrow-down-up',anchor=>sort(anchor,false),{disabled:!singleSortTarget}),
-      tools.action(['多列排序','Multilevel sort'],'list-ordered', anchor => sort(anchor, true), { disabled: !singleSortTarget }),
+      tools.action(['按所选区域排序','Sort selected range'],'arrow-down-up',anchor=>sort(anchor,'range'),{disabled:!canSort}),
+      tools.action(['多列排序','Multilevel sort'],'list-ordered', anchor => sort(anchor,'levels'), { disabled: !canSort }),
       tools.form(['按颜色排序','Sort by color'],'palette',[filterScope,filterColumn,
         field('color',['颜色','Color'],'#ffff00','color'),
         field('source',['颜色类型','Color type'],'cellColor','text',[['cellColor',['填充色','Cell fill']],['fontColor',['字体色','Font color']]]),

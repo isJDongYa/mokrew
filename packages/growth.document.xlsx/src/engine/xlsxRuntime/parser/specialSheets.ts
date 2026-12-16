@@ -2,6 +2,8 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { parseXlsxCustomSheetViews } from '../spreadsheet/customSheetView.js';
+import { parseWorksheetFormat, parseWorksheetProperties, parseWorksheetView } from '../spreadsheet/worksheetModel.js';
 import { parseXlsxWorksheetDrawings } from '../spreadsheet/spreadsheetDrawing.js';
 import { freezeXlsxTree } from '../ast/workbookAst.js';
 import type { XlsxXmlTree } from '../ast/xmlPart.js';
@@ -11,7 +13,8 @@ import { parseXlsxWorksheetProtection } from '../spreadsheet/worksheetReview.js'
 
 type Element = ReturnType<typeof firstOoxmlElement>;
 type Sheet = { id: string; kind: string; partPath: string };
-type Book = { sheets: readonly Sheet[]; views: readonly unknown[]; conformance: string };
+type Book = { sheets: readonly Sheet[]; views: readonly unknown[]; conformance: string;
+  customWorkbookViews: readonly { guid: string }[] };
 type Link = { id: string; targetMode: string; type: string; resolvedTarget: string };
 type Binding = { role: string; id?: string; target?: string; mode?: string; shapeId?: number; name?: string };
 const attr = (node: Element, name: string): string | undefined => getOoxmlAttribute(node, '', name);
@@ -65,12 +68,21 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
       viewIds.add(workbookViewId);
       const zoomScale = integer(view, 'zoomScale', 100);
       if (zoomScale < 10 || zoomScale > 400) throw new Error('Invalid ' + kind + ' zoomScale: ' + zoomScale);
-      if (chart && (children(view, ns, 'pane').length || children(view, ns, 'selection').length))
+      if (!chart) return { ...parseWorksheetView(view, sheet.id, Math.max(1, book.views.length), ns), zoomScale };
+      if (children(view, ns, 'pane').length || children(view, ns, 'selection').length)
         throw new Error('Unexpected grid selection in ' + path);
       return { workbookViewId, zoomScale, tabSelected: flag(view, 'tabSelected'),
-        ...(chart ? { zoomToFit: flag(view, 'zoomToFit') } : {}) };
+        zoomToFit: flag(view, 'zoomToFit') };
     });
     if ((chart || group) && !views.length) throw new Error('Missing sheetView in ' + path);
+    const sheetPr = single('sheetPr');
+    const properties = parseWorksheetProperties(sheetPr);
+    const format = !chart && parseWorksheetFormat(single('sheetFormatPr'));
+    const customViews = parseXlsxCustomSheetViews(entries, single('customSheetViews'), {
+      namespaceUri: ns, stableSheetId: sheet.id, worksheetPart: path, chartSheet: chart,
+      relationshipAttributeNamespace: rel, documentRelationshipNamespace: rel,
+      workbookViewGuids: new Set(book.customWorkbookViews.map(view => view.guid.toUpperCase())),
+    });
     const protect = single('sheetProtection');
     // Reuse validation of verifier encodings. A chart protects content, not a grid of cells.
     if (chart && protect && attr(protect, 'sheet') !== undefined)
@@ -136,7 +148,8 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
         bindings.push({ role: 'printerSettings', id: link.id, target: link.resolvedTarget, mode: link.targetMode });
       }
     }
-    const specialSheet = freezeXlsxTree({ views, bindings, printSettings,
+    const specialSheet = freezeXlsxTree({ views, bindings, printSettings, customViews,
+      ...(sheetPr && { properties }), ...(format && { format }),
       ...(protection && { protection: { objects: protection.objects, verifier: protection.verifier?.kind,
         ...(chart ? { content: flag(protect, 'content') } : { sheet: protection.sheet }) } }) });
     // A chart sheet owns a drawing but has no worksheet grid. Keep the

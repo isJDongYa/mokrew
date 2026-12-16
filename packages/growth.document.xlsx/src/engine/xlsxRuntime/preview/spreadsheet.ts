@@ -277,7 +277,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
     const tables = (options.worksheetModel?.tables ?? []).map(table => ({
         id: table.id, name: table.name, displayName: table.displayName, range: table.range,
         headerRowCount: table.headerRowCount, totalsRowCount: table.totalsRowCount, totalsRowShown: table.totalsRowShown,
-        autoFilter: table.autoFilter, filter: table.filter, columns: table.columns.map(column => ({ ...column })),
+        autoFilter: table.autoFilter, filter: table.filter, sortState: table.sortState, columns: table.columns.map(column => ({ ...column })),
         ...(table.style ? { style: { ...table.style }, styleRegions: resolveXlsxTableStyle(options.textResources.styles,
             options.textResources.theme, table.style.name, false) } : {}),
     }));

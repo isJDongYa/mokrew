@@ -189,10 +189,11 @@ function editCustomView(entries, edit) {
 function removeCustomSheetViewReferences(entries, context, guid) {
     const changed = [];
     for (const sheet of context.model.sheets) {
-        if (sheet.kind !== 'worksheet')
+        // All three sheet kinds can have a view linked by the workbook GUID.
+        if (!['worksheet', 'chartSheet', 'dialogSheet'].includes(sheet.kind))
             continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
-        const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'worksheet', sheet.partPath);
+        const root = requiredRoot(document, context.inspection.profile.spreadsheetml, sheet.kind.toLowerCase(), sheet.partPath);
         const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'customSheetViews');
         if (!container)
             continue;

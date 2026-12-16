@@ -391,6 +391,32 @@ export function xlsxCellFilterRgb(sheet,cell,fill,ast) {
   return xlsxFilterRgb(sheet.cellPresentations?.get(cell?.reference)?.resolvedStyle,fill)??(fill?'FFFFFF':'000000');
 }
 
+// Choices in the sort dialog come from the same conditional formats as
+// the sheet and the filter picker, even when no AutoFilter is installed.
+export function xlsxSortPalette(worksheet, ast, reference, column, hasHeader) {
+  const {start,end}=parseXlsxCellRangeReference(reference);
+  if(!Number.isSafeInteger(column)||column<start.column||column>end.column)throw new RangeError('排序列超出所选区域。');
+  const colors={fill:new Set(),font:new Set()},icons=new Set();
+  const icon=filterIconReader(worksheet,ast.workbook.properties.dateSystem,ast);
+  const first=start.row+Number(hasHeader);
+  let count=0;
+  for(const cell of worksheet.cells) {
+    if(cell.column!==column||cell.row<first||cell.row>end.row)continue;
+    count++;
+    for(const key of ['fill','font']){
+      const rgb=xlsxCellFilterRgb(worksheet,cell,key==='fill',ast);
+      if(rgb)colors[key].add('#'+rgb);
+    }
+    const mark=icon(cell);
+    if(mark)icons.add(mark);
+  }
+  if(count<end.row-first+1){
+    colors.fill.add('#FFFFFF');
+    colors.font.add('#000000');
+  }
+  return {fill:[...colors.fill],font:[...colors.font],icons:[...icons]};
+}
+
 export function xlsxFilterRgb(style, cellColor) {
   const fill = style?.fill;
   const color = cellColor

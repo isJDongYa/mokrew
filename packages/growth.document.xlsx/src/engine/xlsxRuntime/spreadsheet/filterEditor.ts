@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/filterEditor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { formatXlsxCellReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
@@ -95,25 +96,62 @@ function editFilterColumn(root,filter,namespaceUri,edit,sheetId) {
     parseXlsxAutoFilter(selectedFilterChild(root,filter),namespaceUri,`${sheetId}:auto-filter`);
 }
 
+// A table's filter covers the header and records. A direct table sort
+// describes the records alone. Neither range includes a totals row.
+export function tableSortBounds(table) {
+    const {start,end}=parseXlsxFilterRange(table.range);
+    const first=start.row+table.headerRowCount;
+    const last=end.row-table.totalsRowCount;
+    if(first>last)throw new RangeError('请至少选择一行数据用于排序');
+    const rows=row=>parseXlsxFilterRange(formatXlsxCellReference({...start,row})+':'+formatXlsxCellReference({...end,row:last}));
+    return {first,records:rows(start.row),data:rows(first)};
+}
+
+function replaceSortState(parent,namespaceUri,existing,state) {
+    if (existing && childOoxmlElements(existing).some(node=>node.name.namespaceUri!==namespaceUri ||
+        !['sortCondition','extLst'].includes(node.name.localName)))
+        throw new Error('XLSX cannot overwrite alternative sort conditions with ordinary keys');
+    const replacement=buildXlsxSortStateElement(parent.name.prefix,namespaceUri,state,
+        existing && directChild(existing,namespaceUri,'extLst'));
+    // Extension prefixes can be declared on the sortState itself.
+    if(existing)replacement.attributes.push(...existing.attributes.filter(a=>a.name.namespaceUri));
+    if(existing)parent.children.splice(parent.children.indexOf(existing),1,replacement);
+    else if(parent.name.localName==='worksheet')insertWorksheetElement(parent,namespaceUri,replacement);
+    else {
+        const before=directChild(parent,namespaceUri,parent.name.localName==='table'?'tableColumns':'extLst');
+        parent.children.splice(before?parent.children.indexOf(before):parent.children.length,0,replacement);
+    }
+    return replacement;
+}
+
 export function applyXlsxTableSortState(entries,sheetId,tableId,sortState) {
     const {namespaceUri,model} = openWorksheet(entries,sheetId);
     const table = model.tables.find(item=>item.id===tableId);
-    if (!table?.filter || table.filter.reference!==sortState.reference) throw new Error('The table sort range changed');
-    if (table.sortState?.richConditions?.length || table.filter.sortState?.richConditions?.length)
+    if(!table)throw new Error('The table sort range changed');
+    const {records,data}=tableSortBounds(table);
+    if(records.reference!==sortState.reference || table.filter && table.filter.reference!==records.reference)
+        throw new Error('The table sort range changed');
+    if (table.sortState?.richConditions?.length || table.filter?.sortState?.richConditions?.length)
         throw new Error('XLSX cannot overwrite a rich table sort with ordinary keys');
     const document = readXlsxPartTree(entries,table.partPath);
     const root = document.children.find(node=>node.kind==='element');
     const filter = directChild(root,namespaceUri,'autoFilter');
-    const existing = directChild(filter,namespaceUri,'sortState');
-    const replacement = buildXlsxSortStateElement(filter.name.prefix,namespaceUri,sortState,
-        existing && directChild(existing,namespaceUri,'extLst'));
-    const extension = directChild(filter,namespaceUri,'extLst');
-    const index = existing ? filter.children.indexOf(existing) : extension ? filter.children.indexOf(extension) : filter.children.length;
-    filter.children.splice(index,Number(Boolean(existing)),replacement);
-    parseXlsxAutoFilter(selectedFilterChild(root,filter),namespaceUri,`${tableId}:auto-filter`);
+    const nested = filter && directChild(filter,namespaceUri,'sortState');
+    const direct = directChild(root,namespaceUri,'sortState');
+    // Keep existing storage and extensions, including files containing both
+    // forms. Creating a sort must never enable a previously absent filter.
+    if (direct || !filter) {
+        const replacement=replaceSortState(root,namespaceUri,direct,{...sortState,reference:data.reference});
+        parseXlsxSortState(replacement,namespaceUri,tableId+':sort');
+    }
+    if (filter && (nested || !direct)) {
+        replaceSortState(filter,namespaceUri,nested,sortState);
+        parseXlsxAutoFilter(selectedFilterChild(root,filter),namespaceUri,tableId+':auto-filter');
+    }
     writeXlsxPartTree(entries,table.partPath,document);
     return [table.partPath];
 }
+
 export function applyXlsxSetAutoFilterEdit(entries, edit) {
     if (!edit.sheetId)
         throw new TypeError('XLSX worksheet sheetId must not be empty');
@@ -146,15 +184,13 @@ export function applyXlsxSetSortStateEdit(entries, edit) {
     if (context.model.sortState?.richConditions?.length || context.model.autoFilter?.sortState?.richConditions?.length)
         throw new Error('XLSX cannot overwrite a rich sort with ordinary keys');
     const existing = firstOoxmlElement(context.root, context.namespaceUri, 'sortState');
-    if (existing)
-        context.root.children.splice(context.root.children.indexOf(existing), 1);
-    if (edit.sortState !== null) {
+    if (edit.sortState === null) {
+        if (existing) context.root.children.splice(context.root.children.indexOf(existing), 1);
+    } else {
         if (!edit.sortState || typeof edit.sortState !== 'object')
             throw new TypeError('XLSX sortState edit must be an object or null');
-        const extension = existing ? directChild(existing, context.namespaceUri, 'extLst') : undefined;
-        const element = buildXlsxSortStateElement(context.root.name.prefix, context.namespaceUri, edit.sortState, extension);
+        const element = replaceSortState(context.root,context.namespaceUri,existing,edit.sortState);
         parseXlsxSortState(element, context.namespaceUri, `${edit.sheetId}:sort-state`);
-        insertWorksheetElement(context.root, context.namespaceUri, element);
     }
     return finishWorksheet(entries, context);
 }

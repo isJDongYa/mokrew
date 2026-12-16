@@ -7,7 +7,8 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { resolveXlsxCells, resolveXlsxRows } from './worksheetGridXml.js';
 import { inspectXlsxPackage } from './package.js';
-import { parseXlsxWorkbookResourceCatalog, } from './workbookResources.js';
+import { parseXlsxWorkbookResourceCatalog, workbookViewOption } from './workbookResources.js';
+import { viewRange } from './worksheetSelection.js';
 import { inspectXlsxExtensions } from './extensions.js';
 import { parseXlsxAdvancedDataCatalog } from './advancedData.js';
 import { parseXlsxWorkbookRevisionHistory } from './revisionHistory.js';
@@ -60,6 +61,13 @@ export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectX
         ...(fileVersionElement ? { fileVersion: parseFileVersion(fileVersionElement) } : {}),
         properties: Object.freeze({
             dateSystem: date1904 ? '1904' : '1900',
+            showObjects: workbookViewOption(workbookProperties, 'showObjects'),
+            updateLinks: workbookViewOption(workbookProperties, 'updateLinks'),
+            ...Object.fromEntries(['showBorderUnselectedTables', 'showInkAnnotation', 'saveExternalLinkValues', 'autoCompressPictures']
+                .map(key => [key, parseBooleanAttribute(workbookProperties, key, true)])),
+            ...Object.fromEntries(['filterPrivacy', 'promptedSolutions', 'backupFile', 'hidePivotFieldList',
+                'showPivotChartFilter', 'allowRefreshQuery', 'publishItems', 'checkCompatibility', 'refreshAllConnections']
+                .map(key => [key, parseBooleanAttribute(workbookProperties, key, false)])),
             ...(codeName ? { codeName } : {}),
             ...(defaultThemeVersion !== undefined ? { defaultThemeVersion } : {}),
         }),
@@ -121,6 +129,7 @@ function parsePasswordVerifier(element, prefix, legacyAttribute) {
     if (!element)
         return undefined;
     const attributeName = (suffix) => prefix ? `${prefix}${suffix[0].toUpperCase()}${suffix.slice(1)}` : suffix;
+    // P4 §15.8.2 inherits the hexBinary whitespace rules.
     const legacyHash = getOoxmlAttribute(element, undefined, legacyAttribute);
     const algorithm = getOoxmlAttribute(element, undefined, attributeName('algorithmName'));
     const hash = getOoxmlAttribute(element, undefined, attributeName('hashValue'));
@@ -130,10 +139,10 @@ function parsePasswordVerifier(element, prefix, legacyAttribute) {
     if (legacyHash !== undefined && hasModern)
         throw new Error(`XLSX ${prefix || 'sharing'} password verifier is ambiguous`);
     if (legacyHash !== undefined) {
-        if (!/^[0-9A-F]{4}$/iu.test(legacyHash))
+        if (!/^[\t\n\r ]*[0-9A-F]{4}[\t\n\r ]*$/iu.test(legacyHash))
             throw new Error(`XLSX ${prefix || 'sharing'} legacy password hash is invalid`);
         const characterSet = prefix ? getOoxmlAttribute(element, '', legacyAttribute + 'CharacterSet') : undefined;
-        return Object.freeze({ kind: 'legacy', hash: legacyHash.toUpperCase(), ...(characterSet !== undefined ? { characterSet } : {}) });
+        return Object.freeze({ kind: 'legacy', hash: legacyHash.trim().toUpperCase(), ...(characterSet !== undefined ? { characterSet } : {}) });
     }
     if (!hasModern)
         return undefined;
@@ -698,7 +707,8 @@ function workbookViewIndex(viewId) {
         throw new TypeError(`Invalid XLSX workbook view id: ${viewId}`);
     return index;
 }
-const workbookStateSingletons = ['fileVersion','fileSharing','workbookProtection',
+const workbookStateSingletons = ['fileVersion','fileSharing','workbookPr','workbookProtection','bookViews',
+    'sheets','oleSize','customWorkbookViews',
     'functionGroups','smartTagPr','smartTagTypes','webPublishing','webPublishObjects'];
 const recoveryFields = ['autoRecover','crashSave','dataExtractLoad','repairLoad'];
 const fileVersionGuid = /^\{[A-F\d]{8}-(?:[A-F\d]{4}-){3}[A-F\d]{12}\}$/iu;
@@ -724,6 +734,7 @@ function workbookState(root, namespace) {
         return Object.freeze({ ...flags, explicit:Object.freeze(explicit) });
     });
     const groups = firstOoxmlElement(root, namespace, 'functionGroups');
+    const oleSize = firstOoxmlElement(root, namespace, 'oleSize');
     const functionGroups = groups && Object.freeze({
         builtInGroupCount:optionalUnsignedInteger(groups, 'builtInGroupCount') ?? 16,
         names:Object.freeze(childOoxmlElements(groups, namespace, 'functionGroup')
@@ -731,6 +742,7 @@ function workbookState(root, namespace) {
     });
     return {
         fileRecoveryProperties:Object.freeze(fileRecoveryProperties),
+        ...(oleSize ? { oleSize: viewRange(getOoxmlAttribute(oleSize, '', 'ref') ?? '').reference } : {}),
         ...(functionGroups ? { functionGroups } : {}),
     };
 }

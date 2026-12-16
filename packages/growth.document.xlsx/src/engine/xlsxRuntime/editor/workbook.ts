@@ -51,6 +51,10 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     const sheet=ast.worksheets.get(command.sheetId);
     if (!sheet) throw new Error('Missing XLSX worksheet');
     const sort=command.kind==='sheet.sortRange';
+    if(sort && (sheet.tables?.length || command.tableId!==undefined || command.caseSensitive!==undefined || command.sortMethod!==undefined ||
+        command.keys?.some(key=>key.sortBy!==undefined&&key.sortBy!=='value'||key.customList!==undefined||
+            key.color!==undefined||key.iconSet!==undefined||key.iconId!==undefined||key.differentialFormatId!==undefined)))
+      throw Object.assign(new Error('请完整加载工作表后再使用这些排序选项。'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
     const reapply=!sort&&command.criteria?.kind==='reapply';
     if(reapply&&(!sheet.autoFilter?.reference||sheet.autoFilter.reference!==command.reference||
         sheet.autoFilter.columns.length!==1||sheet.autoFilter.columns[0].columnId!==command.columnId))

@@ -34,7 +34,7 @@ import { readForeignClipboardSource } from '../ast/foreignClipboard.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
 import { selectionRanges, copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
   summarizeXlsxSelectionStyles, xlsxSelectionTransferConflicts } from '../ast/selectionView.js';
-import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility } from '../ast/worksheetFilters.js';
+import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility, xlsxSortPalette } from '../ast/worksheetFilters.js';
 import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
 import { calculateXlsxModel, formulaText } from '../spreadsheet/formulaCalculation.js';
 import { formulaXlsxHyperlink } from '../spreadsheet/hyperlink.js';
@@ -796,15 +796,49 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   if (request.view === 'selection-sort' || request.view === 'selection-region') {
     const model = ast.worksheets.get(view.outline.id);
     const authored: unknown[] = [...view.outline.tables.map(table => (table as { range?: string }).range), model?.autoFilter?.reference];
-    if (request.view === 'selection-sort') authored.push(model?.sortState?.reference);
-    const proposal=suggestXlsxSelectionRange(view.rows,request,authored);
+    if (request.view === 'selection-sort') {
+      if(model && request.palette===true && typeof request.range==='string')
+        return xlsxSortPalette(model,ast,request.range,request.column,request.hasHeader===true);
+      if(!request.sortDialog)authored.push(model?.sortState?.reference);
+    }
+    // A partial selection inside a structured table sorts all its records.
+    // A selection crossing its edge must not be expanded as ordinary data.
+    const ribbonSort=request.view==='selection-sort' && request.sortDialog===true;
+    const selected=ribbonSort ? selectionRanges(request.ranges) : [];
+    let tableRange:string|undefined;
+    if(selected.length===1) {
+      const {start,end}=selected[0]!;
+      for(const entry of view.outline.tables) {
+        const reference=(entry as {range?:string}).range;
+        const bounds=reference&&sheetRange(reference);
+        if(!bounds||start.row>bounds.end.row||end.row<bounds.start.row||
+          start.column>bounds.end.column||end.column<bounds.start.column)continue;
+        if(tableRange||start.row<bounds.start.row||end.row>bounds.end.row||
+          start.column<bounds.start.column||end.column>bounds.end.column)return {blocked:'table-boundary'};
+        tableRange=reference;
+      }
+    }
+    const proposal=tableRange?{range:tableRange,expanded:undefined}:suggestXlsxSelectionRange(view.rows,request,authored);
     if(request.view!=='selection-sort')return proposal;
     const area=sheetRange(proposal.expanded || proposal.range || '');
     const headers=area && view.byIndex.get(area.start.row);
     const firstValues=area&&headers?headers.cells.filter(c=>c.column>=area.start.column&&c.column<=area.end.column&&c.occupied):[];
-    const hasHeader=authored.includes(proposal.expanded||proposal.range)||firstValues.length>0&&firstValues.every(c=>
+    const hasHeader=authored.includes(proposal.expanded||proposal.range)||firstValues.length>0&&
+      (!request.sortDialog||!!area&&firstValues.length===area.end.column-area.start.column+1)&&firstValues.every(c=>
       !c.formula&&c.textKind!=='number'&&c.textKind!=='date'&&c.textKind!=='boolean');
-    return {...proposal,hasHeader,headerRange:proposal.expanded || proposal.range,headers:area && headers ?
+    const owner=tableRange ? model?.tables?.find(table=>(table as DocumentFields).range===tableRange) as DocumentFields|undefined : undefined;
+    const state=request.sortDialog ? (owner
+      ? owner.sortState??(owner.filter as DocumentFields|undefined)?.sortState
+      : model?.sortState??model?.autoFilter?.sortState) as DocumentFields|undefined : undefined;
+    const saved=state&&Array.isArray(state.conditions)?{
+      ...state,conditions:state.conditions.map((key:DocumentFields)=>{
+        const fill=key.sortBy==='cellColor';
+        const rgb=(fill||key.sortBy==='fontColor')&&typeof key.differentialFormatId==='number'
+          && xlsxFilterRgb(ast.conditionalStyles[key.differentialFormatId],fill);
+        return rgb ? {...key,color:'#'+rgb} : key;
+      }),
+    }:undefined;
+    return {...proposal,...(saved&&{saved}),hasHeader:owner?owner.headerRowCount!==0:hasHeader,headerRange:proposal.expanded || proposal.range,headers:area && headers ?
       Array.from({length:area.end.column-area.start.column+1},(_,index)=>({
         value:String(headers.cells.find(cell=>cell.column===area.start.column+index)?.value??''),
       })):[]};

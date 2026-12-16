@@ -52,6 +52,26 @@ export function suggestXlsxSelectionRange(rows: readonly Row[], request: Documen
     const expanded = serialize(start, end);
     return { range, expanded: expanded === range ? undefined : expanded };
   };
+  // Sorting an entire column from the Data menu includes blank leading
+  // rows. The explicit range tool still offers the authored filter block.
+  if (wholeColumn && request.sortDialog === true) {
+    const occupiedColumns = new Map<number,number>();
+    for (const row of rows) for (const value of row.cells) {
+      if (occupied(value)) occupiedColumns.set(value.column,Math.max(row.index,occupiedColumns.get(value.column)??0));
+    }
+    let left=selected.start.column, right=selected.end.column, bottom=0;
+    for (const [column,last] of occupiedColumns) {
+      if(column>=left&&column<=right)bottom=Math.max(bottom,last);
+    }
+    if(!bottom)return {};
+    while(left>1&&occupiedColumns.has(left-1))left--;
+    while(right<sheetLimits.columns&&occupiedColumns.has(right+1))right++;
+    let end=bottom;
+    for(const [column,last] of occupiedColumns)if(column>=left&&column<=right)end=Math.max(end,last);
+    const range=serialize(selected.start,{column:selected.end.column,row:bottom});
+    const expanded=serialize({row:1,column:left},{row:end,column:right});
+    return {range,expanded:expanded===range?undefined:expanded};
+  }
   const authored = authoredRanges.flatMap(reference => {
     const candidate = typeof reference === 'string' ? sheetRange(reference) : undefined;
     return candidate && candidate.start.column <= selected.start.column && candidate.end.column >= selected.end.column ? [candidate] : [];

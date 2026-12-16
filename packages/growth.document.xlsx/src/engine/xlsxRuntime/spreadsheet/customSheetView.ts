@@ -10,7 +10,7 @@ export function parseXlsxCustomSheetViews(entries, container, context) {
     if (!container)
         return Object.freeze([]);
     const views = childOoxmlElements(container);
-    if (views.length === 0)
+    if (!context.chartSheet && views.length === 0)
         throw new Error('XLSX customSheetViews must contain at least one customSheetView');
     if (views.some((view) => view.name.namespaceUri !== context.namespaceUri || view.name.localName !== 'customSheetView')) {
         throw new Error('XLSX customSheetViews contains an unsupported child');
@@ -31,7 +31,11 @@ function parseCustomSheetView(entries, element, index, context, seenGuids) {
     }
     seenGuids.add(normalizedGuid);
     const children = new Map();
-    const order = ['pane', 'selection', 'rowBreaks', 'colBreaks', 'pageMargins', 'printOptions', 'pageSetup', 'headerFooter', 'autoFilter', 'extLst'];
+    // §18.3.1.24 and §18.3.1.25 share an element name, but the chart
+    // variant has neither grid state nor the worksheet page setup type.
+    const order = context.chartSheet
+        ? ['pageMargins', 'pageSetup', 'headerFooter']
+        : ['pane', 'selection', 'rowBreaks', 'colBreaks', 'pageMargins', 'printOptions', 'pageSetup', 'headerFooter', 'autoFilter', 'extLst'];
     let previous = -1;
     for (const child of childOoxmlElements(element)) {
         if (child.name.namespaceUri !== context.namespaceUri)
@@ -46,30 +50,36 @@ function parseCustomSheetView(entries, element, index, context, seenGuids) {
         previous = position;
         children.set(child.name.localName, child);
     }
+    const scale = unsigned(element, 'scale', 100);
+    if (scale < 10 || scale > 400)
+        throw new Error(`XLSX custom sheet view scale must be 10 through 400: ${scale}`);
+    const state = enumValue(element, 'state', ['visible', 'hidden', 'veryHidden'], 'visible');
+    const pageMargins = parseXlsxPageMargins(children.get('pageMargins'));
+    const pageSetup = parseXlsxPageSetup(entries, children.get('pageSetup'), {
+        worksheetPart: context.worksheetPart,
+        relationshipAttributeNamespace: context.relationshipAttributeNamespace,
+        documentRelationshipNamespace: context.documentRelationshipNamespace,
+        chartSheet: context.chartSheet,
+    });
+    const headerFooter = parseXlsxHeaderFooter(children.get('headerFooter'), context.namespaceUri);
+    if (context.chartSheet) return Object.freeze({
+        id: `${context.stableSheetId}:custom-view:${encodeURIComponent(normalizedGuid)}`,
+        index, guid, scale, state, zoomToFit: bool(element, 'zoomToFit', false),
+        ...(pageMargins && { pageMargins }), ...(pageSetup && { pageSetup }), ...(headerFooter && { headerFooter }),
+    });
     const paneElement = children.get('pane');
     const selectionElement = children.get('selection');
     if (paneElement && childOoxmlElements(paneElement).length)
         throw new Error('XLSX customSheetView pane must be empty');
     if (selectionElement && childOoxmlElements(selectionElement).length)
         throw new Error('XLSX customSheetView selection must be empty');
-    const scale = unsigned(element, 'scale', 100);
-    if (scale < 10 || scale > 400)
-        throw new Error(`XLSX custom sheet view scale must be 10 through 400: ${scale}`);
     const colorId = unsigned(element, 'colorId', 64);
     const topLeftRaw = getOoxmlAttribute(element, undefined, 'topLeftCell');
     const topLeftCell = topLeftRaw ? formatCell(topLeftRaw) : undefined;
-    const state = enumValue(element, 'state', ['visible', 'hidden', 'veryHidden'], 'visible');
     const viewKind = enumValue(element, 'view', ['normal', 'pageBreakPreview', 'pageLayout'], 'normal');
     const rowBreaks = parseXlsxPageBreaks(children.get('rowBreaks'), context.namespaceUri, `${context.stableSheetId}:custom-view:${index}`, 'row');
     const columnBreaks = parseXlsxPageBreaks(children.get('colBreaks'), context.namespaceUri, `${context.stableSheetId}:custom-view:${index}`, 'column');
-    const pageMargins = parseXlsxPageMargins(children.get('pageMargins'));
     const printOptions = parseXlsxPrintOptions(children.get('printOptions'));
-    const pageSetup = parseXlsxPageSetup(entries, children.get('pageSetup'), {
-        worksheetPart: context.worksheetPart,
-        relationshipAttributeNamespace: context.relationshipAttributeNamespace,
-        documentRelationshipNamespace: context.documentRelationshipNamespace,
-    });
-    const headerFooter = parseXlsxHeaderFooter(children.get('headerFooter'), context.namespaceUri);
     const autoFilter = parseXlsxAutoFilter(children.get('autoFilter'), context.namespaceUri, `${context.stableSheetId}:custom-view:${index}:auto-filter`);
     return Object.freeze({
         id: `${context.stableSheetId}:custom-view:${encodeURIComponent(normalizedGuid)}`,

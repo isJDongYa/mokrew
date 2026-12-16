@@ -3337,10 +3337,51 @@ p[data-word-vertical-flow] { margin-inline: 0; margin-inline-start: auto; white-
 .worksheet-outline-toggle { position: absolute }
 
 .worksheet-filter-details { display: grid; gap: 6px; padding: 10px 12px; max-inline-size: 280px; overflow-wrap: anywhere; }
-.sheet-multilevel-sort form { display: grid; gap: 8px; }
-.sheet-sort-priority { margin: 0; padding-inline-start: 24px; max-block-size: min(40vh, 280px); overflow: auto; }
-.sheet-sort-level { padding-block: 3px; }
-.sheet-sort-level :is(select, button) { margin-inline-end: 6px; }
+.sheet-sort-dialog {
+  box-sizing:border-box; padding:0; color:var(--text); background:var(--panel, var(--canvas));
+  border:1px solid var(--line); border-radius:12px; box-shadow:0 15px 48px #0004; font-size:13px;
+  max-inline-size:calc(100vw - 16px); max-block-size:calc(100vh - 16px); margin:auto; overflow:auto
+}
+.sheet-sort-dialog::backdrop { background:transparent }
+.sheet-sort-heading { display:grid; grid-template-columns:24px 1fr 24px; font-weight:600; line-height:24px;
+  padding:3px 8px; text-align:center; background:var(--canvas); border-bottom:1px solid var(--line) }
+.sheet-sort-dialog .sheet-sort-close { padding:0; align-self:center; min-width:0; min-height:0;
+  width:13px; height:13px; border-radius:50%; color:transparent; background:#fc635d; border:0; line-height:13px }
+.sheet-sort-dialog .sheet-sort-close:hover { color:#651a10 }
+.sheet-sort-dialog form { display:grid; min-inline-size:0; gap:8px; margin:0 }
+.sheet-sort-dialog .actions { display:flex; align-items:center; gap:8px; justify-content:flex-end; margin-block-start:6px }
+.sheet-sort-dialog .actions button { min-inline-size:70px; border-radius:6px; padding:4px 10px }
+.sheet-sort-dialog .actions .muted { margin-inline-end:auto; overflow-wrap:anywhere }
+.sheet-sort-dialog .sheet-sort-choice { display:flex; gap:6px; align-items:center; white-space:nowrap; cursor:pointer }
+.sheet-sort-choice input:is([type=radio],[type=checkbox]) { margin:0; inline-size:14px; block-size:14px; accent-color:var(--focus) }
+.sheet-sort-choice .muted { margin-inline-start:auto }
+.sheet-sort-warning form, .sheet-sort-preferences form { padding:18px }
+.sheet-sort-warning { inline-size:388px }
+.sheet-sort-warning p { margin:0 0 5px; line-height:1.45 }
+.sheet-sort-preferences { inline-size:286px }
+.sheet-sort-main { inline-size:782px }
+.sheet-sort-main .form-popover { inline-size:100%; box-sizing:border-box; padding:10px 15px 13px }
+.sheet-sort-toolbar { display:flex; flex-wrap:wrap; gap:6px; align-items:center }
+.sheet-sort-toolbar button { padding:4px 9px; font-size:12px; min-height:26px; border:1px solid var(--line); border-radius:5px }
+.sheet-sort-toolbar .sheet-sort-choice { margin-inline-start:auto }
+.sheet-sort-labels, .sheet-sort-level { display:grid; align-items:center; grid-template-columns:minmax(0,30fr) minmax(0,32fr) minmax(0,38fr); gap:6px }
+.sheet-sort-labels { color:var(--secondary); padding:5px 6px; margin-bottom:-8px; background:var(--canvas); border:1px solid var(--line);
+  border-radius:6px 6px 0 0; font-size:12px }
+.sheet-sort-priority { list-style:none; padding:0; margin:0; border:1px solid var(--line); border-top:0;
+  min-block-size:min(170px,30vh); max-block-size:min(300px,42vh); overflow:auto; border-radius:0 0 6px 6px }
+.sheet-sort-level { grid-template-columns:max-content minmax(0,23fr) minmax(0,31fr) minmax(0,38fr); padding:2px 5px }
+.sheet-sort-level[data-current] { background:var(--accent-fill) }
+.sheet-sort-order { display:flex; gap:4px; min-width:0 }
+.sheet-sort-order > * { flex:1 1 0; min-width:0 }
+.sheet-sort-level :is(input,select) { inline-size:100%; min-inline-size:0; box-sizing:border-box; height:26px; font-size:12px; padding:2px 6px }
+.sheet-sort-error { color:var(--danger,#ce524a); overflow-wrap:anywhere; max-width:52% }
+@media(max-width:600px){
+  .sheet-sort-labels { display:none }
+  .sheet-sort-level { grid-template-columns:5em minmax(0,1fr) minmax(0,1fr) }
+  .sheet-sort-order { grid-column:2 / -1 }
+  .sheet-sort-dialog .actions { flex-wrap:wrap }
+  .sheet-sort-main .sheet-sort-priority { border-top:1px solid var(--line) }
+}
 
 .worksheet-style-diagnostic {
   position: absolute;

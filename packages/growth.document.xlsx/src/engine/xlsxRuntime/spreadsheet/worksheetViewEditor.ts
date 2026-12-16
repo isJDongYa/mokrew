@@ -285,6 +285,7 @@ function validateNullableUnsignedInteger(name, value) {
         validateUnsignedInteger(name, value);
 }
 function validateZoom(name, value) {
+    if (value === 0 && name !== 'zoomScale') return;
     if (value !== undefined && value !== null
         && (!Number.isSafeInteger(value) || value < 10 || value > 400)) {
         throw new TypeError(`XLSX ${name} zoom scale must be an integer between 10 and 400`);

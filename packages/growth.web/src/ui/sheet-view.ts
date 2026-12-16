@@ -65,7 +65,7 @@ type Fields = Record<string, unknown>;
 type SavedWorkbookView = { name: string; guid: string; activeSheet: number };
 type SavedSheetView = SheetView & { guid: string; scale?:number; selection?: NonNullable<SheetView['selections']>[number] & {ranges?:string[]} };
 type SheetTable = FormulaTable & { id:string; headerRowCount?:number; totalsRowCount?:number; totalsRowShown?:boolean;
-  filter?:WorksheetAutoFilter; columns:{name:string;totalsRowFunction?:string}[] };
+  filter?:WorksheetAutoFilter; sortState?:WorksheetSortState; columns:{name:string;totalsRowFunction?:string}[] };
 type IgnoredSheetError = Fields & {ranges:string[];evalError?:boolean};
 type Sheet = { id: string; name: string; kind?: string; maxRow: number; maxColumn: number; layout?: SheetLayout; state?: string;
   spills?: { anchor: string; range: string; blocked: boolean }[];
@@ -483,6 +483,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   let extent = active;
   let supplemental: SelectionRange[] = [];
   let selectedRanges: string[] = [];
+  let sortPreview: SelectionRange|undefined;
   let visibleSelection: {sheet:string; source:string; result:string} | undefined;
   let latestSelection: SheetSelection | undefined;
   let spillBlock: { sheet: string; source: string; cells: Set<string> } | undefined;
@@ -1527,6 +1528,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     reviewBubbles.render();
     const table = activeStructuredTable();
     if (activeHeaderTable!==table?.table.id) { activeHeaderTable=table?.table.id; schedule() }
+    // A modal sort preview highlights the proposed record block. Keep
+    // the actual anchor, focus and selection unchanged until it closes.
+    const highlighted=sortPreview?[sortPreview]:rectangles;
     const tableBounds = tableResize?.target ?? table?.bounds;
     for (const pane of panes) {
       pane.frame.toggleAttribute('data-active-pane', pane === activePane);
@@ -1534,13 +1538,13 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       for (const heading of pane.rowHeads.children) {
         const row = Number((heading as HTMLElement).dataset.index);
         heading.toggleAttribute('data-active-heading', row === active.row);
-        heading.toggleAttribute('data-selected-heading', rectangles.some(({ start, end }) =>
+        heading.toggleAttribute('data-selected-heading', highlighted.some(({ start, end }) =>
           row >= start.row && row <= end.row && start.column === 1 && end.column === sheetLimits.columns));
       }
       for (const heading of pane.columnHeads.children) {
         const column = Number((heading as HTMLElement).dataset.index);
         heading.toggleAttribute('data-active-heading', column === active.column);
-        heading.toggleAttribute('data-selected-heading', rectangles.some(({ start, end }) =>
+        heading.toggleAttribute('data-selected-heading', highlighted.some(({ start, end }) =>
           column >= start.column && column <= end.column && start.row === 1 && end.row === sheetLimits.rows));
       }
     }
@@ -1549,7 +1553,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const column = Number(node.dataset.column);
       paintTableBoundary(node,row,column,tableBounds);
       const merge = anchoredMerges.get(node.dataset.cell ?? '');
-      const bounds = rectangles.find(({ start, end }) => merge ? intersectsSheetMerge(merge, start.row, start.column, end.row, end.column)
+      const bounds = highlighted.find(({ start, end }) => merge ? intersectsSheetMerge(merge, start.row, start.column, end.row, end.column)
         : row >= start.row && row <= end.row && column >= start.column && column <= end.column);
       node.toggleAttribute('data-spill-blocker', Boolean(spillBlock?.cells.has(node.dataset.cell ?? '')));
       if (spillRange && row >= spillRange.start.row && row <= spillRange.end.row
@@ -1566,7 +1570,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       node.toggleAttribute('data-active-column', column === active.column);
       if (bounds) {
         node.setAttribute('aria-selected', 'true');
-        const occupied = (r: number,c: number) => rectangles.some(area => selectionContains(area,r,c));
+        const occupied = (r: number,c: number) => highlighted.some(area => selectionContains(area,r,c));
         const edges = [row <= bounds.start.row && !occupied(row-1,column) && 'top',
           (merge?.endRow ?? row) >= bounds.end.row && !occupied((merge?.endRow ?? row)+1,column) && 'bottom',
           column <= bounds.start.column && !occupied(row,column-1) && 'first',
@@ -3088,7 +3092,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const filter = table ? table.filter : sheet.autoFilter;
     const range = filter?.reference && sheetRange(filter.reference);
     if (!filter || !range || column<range.start.column || column>range.end.column) return;
-    const sort = filter.sortState ?? (table ? undefined : sheet.sortState);
+    const sort = table?.sortState ?? filter.sortState ?? (table ? undefined : sheet.sortState);
     const scope = sort && !sort.columnSort && sheetRange(sort.reference);
     const ordered = sort && scope && scope.start.column===range.start.column && scope.end.column===range.end.column
       && scope.start.row>=range.start.row && scope.start.row<=range.start.row+1 && scope.end.row===range.end.row
@@ -5468,6 +5472,16 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       }
     },
     autoSum,insertFunction,pickName,
+    previewSort:(range:string)=>{
+      const preview=sheetRange(range);
+      sortPreview=preview;
+      updateFormula();
+      return ()=>{
+        if(sortPreview!==preview)return;
+        sortPreview=undefined;
+        if(!options.signal.aborted)updateFormula();
+      };
+    },
     drawingGrid:()=>grid,
     tabSize,setTabSize,openSheetMenu:(anchor:HTMLElement)=>options.sheetTools?.(anchor,current?.sheet),
     reviewVisibility,groupedSheets:()=>[...group],

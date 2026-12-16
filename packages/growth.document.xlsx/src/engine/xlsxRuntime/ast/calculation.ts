@@ -86,7 +86,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     })});
   }
   const calculation = calculateXlsxModel(ast.workbook, inputWorksheets, ast.sharedStrings, {
-    ...options, ...selection, preserveUnavailable: true,
+    ...options, ...selection, preserveUnavailable: true, numberFormatRanges: ast.numberFormatRanges,
     bindingPlan: plan, captureBindings: next => { plan = next; },
     skipDataTables: (selection.automatic || selection.references !== undefined) && ast.workbook.calculation?.mode === 'autoNoTable',
   });

@@ -374,7 +374,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(),
         retiredDefinedNames: options.retiredDefinedNames,
-        formulaTrace: options.formulaTrace,
+        formulaTrace: options.formulaTrace, numberFormatRanges: options.numberFormatRanges,
         signal, random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
         recentCell: options.recentCell ?? options.references?.at(-1), hyperlinkTargets,
     };
@@ -913,7 +913,7 @@ function readFormulaProperty({name,arguments:args},current,context) {
         return index<0 ? error('#N/A') : number(index+1);
     }
     if(typeof areas==='string')return error(areas);
-    if(!areas?.length)return error('#VALUE!');
+    if(!areas?.length)return error(name==='SHEETS'?'#REF!':'#VALUE!');
     if(name==='SHEETS')return number(new Set(areas.map(a=>a.sheetId)).size);
     const {sheetId,top,left}=areas[0];
     if(name==='SHEET')return number(sheets.findIndex(s=>s.id===sheetId)+1);
@@ -1060,6 +1060,7 @@ function evaluateCall(ast, current, context) {
         const elements=output.map(v=>/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?$/u.test(v)&&Number.isFinite(Number(v))?number(+v):text(v));
         return elements.length===1?elements[0]:array(elements.map(v=>[v]));
     }
+    if ((ast.name === 'NOW' || ast.name === 'TODAY') && ast.arguments.length) return error('#VALUE!');
     if (context.previewing && ['NOW','TODAY','RAND','RANDBETWEEN','RANDARRAY','RTD'].includes(ast.name)) {
         context.pending.reason ??= {code:'#BLOCKED!', name:ast.name, volatile:true};
         return error('#BLOCKED!');
@@ -1447,9 +1448,14 @@ function evaluateMetadataFormula({ name, arguments: args }, current, context) {
     const sourceKey = cellKey(sheet.sheet.id, address);
     const columnWidth = sheet.model.columnRanges.findLast(range => column >= range.min && column <= range.max)?.width
         ?? sheet.model.format?.defaultColumnWidth ?? sheet.model.format?.baseColumnWidth ?? 8.43;
+    // Range formats in the AST take precedence until compilation assigns a style ID.
+    const inherited = sheet.model.cellPresentations.get(address)?.resolvedStyle;
+    const pending = context.numberFormatRanges?.findLast(({ sheetId, range }) => sheetId === sheet.sheet.id
+        && row >= range.start.row && row <= range.end.row && column >= range.start.column && column <= range.end.column);
+    const style = pending ? { ...inherited, numberFormat: { code: pending.format.source } } : inherited;
     return xlsxCellInformation(key.value, {
         row, column, worksheet: sheet.sheet.name, path: context.formulaEnvironment?.documentPath, columnWidth,
-        style: sheet.model.cellPresentations.get(address)?.resolvedStyle, hasFormula: context.formulas.has(sourceKey),
+        style, hasFormula: context.formulas.has(sourceKey),
         value: () => evaluateCell(sourceKey, context),
     });
 }
@@ -2085,6 +2091,7 @@ function evaluateInformationFunction(name, value, operand, current, context) {
     if (name === 'ISLOGICAL') return boolean(candidate.kind === 'boolean');
     if (name === 'N') return candidate.kind === 'error' ? candidate : number(candidate.kind === 'text' ? 0 : toNumber(candidate) ?? 0);
     if (name === 'ERROR.TYPE') {
+        if (candidate.kind === 'error' && candidate.code === '#GETTING_DATA') return number(8);
         if (candidate.kind === 'error' && candidate.code === '#FIELD!') return number(13);
         const index = ['#NULL!', '#DIV/0!', '#VALUE!', '#REF!', '#NAME?', '#NUM!', '#N/A'].indexOf(candidate.code);
         return index < 0 ? error('#N/A') : number(index + 1);
@@ -2244,7 +2251,14 @@ function evaluateDatabaseFunction({ name, arguments: args }, current, context) {
     const criteria = formulaGrid(args[2], current, context);
     if (database.kind === 'error') return database;
     if (criteria.kind === 'error') return criteria;
-    if (criteria.rows < 2) return error('#VALUE!');
+    // §18.17.7.77 requires two ranges. Keep the published DAVERAGE
+    // example using the whole source as criteria, but reject partial overlap.
+    const source = database.area, filter = criteria.area;
+    if (!source || !filter || criteria.rows < 2) return error('#VALUE!');
+    if (source.sheetId === filter.sheetId && source.left <= filter.right && source.right >= filter.left
+        && source.top <= filter.bottom && source.bottom >= filter.top
+        && (source.left !== filter.left || source.right !== filter.right
+            || source.top !== filter.top || source.bottom !== filter.bottom)) return error('#VALUE!');
     const field = scalar(evaluateAst(args[1], current, context));
     if (field.kind === 'error') return field;
     const labels = databaseFieldLabels(database);
@@ -2642,10 +2656,14 @@ function dateFunction(values, dateSystem) {
     if (values.length !== 3 || values.includes(undefined)) return error('#VALUE!');
     const [year, month, day] = values.map(Math.trunc);
     if (year < 0 || year >= 10_000) return error('#NUM!');
-    const actualYear = year < 1900 ? year + 1900 : year;
+    // P1 §18.17.7.74 maps only 0..99 in the Strict 1900 calendar.
+    // The compatibility calendar and 1904 preserve Office's 0..1899 rule.
+    const actualYear = year < (dateSystem === 'strict1900' ? 100 : 1900) ? year + 1900 : year;
     const first = new Date(Date.UTC(actualYear, month - 1, 1));
     try {
-        if (first.getUTCFullYear() >= (dateSystem === '1900' ? 1900 : 1)) {
+        // A month outside the supported years can still normalize to an in-range
+        // date, for example DATE(9999,13,0). Validate the final date in that case.
+        if (first.getUTCFullYear() <= 9999 && first.getUTCFullYear() >= (dateSystem === '1900' ? 1900 : 1)) {
             const serial = xlsxDateTimeToSerial({ year: first.getUTCFullYear(), month: first.getUTCMonth() + 1, day: 1 }, dateSystem) + day - 1;
             xlsxSerialToDateTime(serial, dateSystem);
             return number(serial);
@@ -2657,8 +2675,9 @@ function dateFunction(values, dateSystem) {
 }
 function timeFunction(values) {
     if (values.length !== 3 || values.includes(undefined)) return error('#VALUE!');
+    if (values.some(value => value < 0 || value > 32767)) return error('#NUM!');
     const seconds = Math.trunc(values[0]) * 3600 + Math.trunc(values[1]) * 60 + Math.trunc(values[2]);
-    return seconds < 0 ? error('#NUM!') : number((seconds % 86400) / 86400);
+    return number((seconds % 86400) / 86400);
 }
 function volatileDate(kind, context) {
     if (typeof context.clock?.now !== 'function') return error('#BLOCKED!');

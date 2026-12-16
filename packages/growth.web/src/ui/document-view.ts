@@ -820,10 +820,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return { start: { paragraphId, offset: start }, end: { paragraphId, offset: end } };
   }
   function applyCommand(data: Fields, selectedPdfPage?: number, wordSelection?: WordSelectionChange, sheetSelection?: SheetViewAnchor,
-    sheetInput?: SheetInputChange & { result?: SheetInputResult }): Promise<void> {
+    sheetInput?: SheetInputChange & { result?: SheetInputResult }, sortOrigin?:SheetViewAnchor): Promise<void> {
     const expected = document?.revision;
     const beforeSelection = document?.format === 'docx' && !data.direction ? wordSelection?.before ?? currentWordRange() : undefined;
-    const beforeSheet = document?.format === 'xlsx' && !data.direction ? sheetInput?.before ?? sheetView?.selectionAnchor() : undefined;
+    const beforeSheet = document?.format === 'xlsx' && !data.direction ? sortOrigin ?? sheetInput?.before ?? sheetView?.selectionAnchor() : undefined;
     const sheetNavigation = sheetNavigationVersion;
     const beforeSlide = document?.format === 'pptx' && !data.direction ? slideNativeSelection() : undefined;
     const beforePdf = document?.format === 'pdf' && !data.direction ? pdfHistoryAnchor() : undefined;
@@ -2965,7 +2965,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           { mode:sheetPainter ? sheetPainter.persistent ? 'persistent' : 'once' : undefined,
             toggle:(selection,persistent=false)=>setSheetPainter(sheetPainter?.persistent===persistent ? undefined
               : {sheetId:selection.sheet,cell:selection.cell,range:selection.range,persistent}) },
-          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(sheetTarget),{insert:(category,name)=>sheetView?.insertFunction(category,name),sum:fn=>sheetView?.autoSum(fn),names:anchor=>sheetView?.pickName(anchor),symbol:s=>sheetView?.insertSymbol(s),locate:(id,ref)=>sheetView?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>sheetView?.pickLocalRange(change),
+          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(sheetTarget),{
+            previewSort:range=>sheetView?.previewSort(range),
+            sort:(command,undoRange)=>{
+              const at=sheetView?.selectionAnchor();
+              const area=undoRange&&sheetRange(undoRange);
+              // The ribbon expands a single cell while planning. Undo focuses
+              // that full block, while a filter-header sort retains the cell.
+              const before=area&&at&&at.sheet===command.sheetId&&at.origin.row===at.extent.row&&at.origin.column===at.extent.column
+                ? {...at,origin:area.start,extent:area.end,additional:[],visibleRange:undefined}:undefined;
+              return applyCommand({command},undefined,undefined,at,undefined,before);
+            },
+            insert:(category,name)=>sheetView?.insertFunction(category,name),sum:fn=>sheetView?.autoSum(fn),names:anchor=>sheetView?.pickName(anchor),symbol:s=>sheetView?.insertSymbol(s),locate:(id,ref)=>sheetView?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>sheetView?.pickLocalRange(change),
             drawingGrid:()=>sheetView?.drawingGrid(),
             special:mode=>sheetView?.selectCellsByCondition(mode),
             reviewVisibility:toggle=>sheetView?.reviewVisibility(toggle)??false,

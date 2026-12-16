@@ -504,12 +504,18 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     if (working.result.changed && (['sheet.setAutoFilterColumn','sheet.setAutoFilter','sheet.filterRange'].includes(nested.kind)
       || nested.kind==='sheet.setRowProperties' && 'hidden' in nested
       || working.result.structuralChanges?.some(c=>c.property==='hidden'))) recalculateAll=true;
-    if (working.result.changed && ['workbook.addSheet','workbook.moveSheet','workbook.renameSheet',
-        'workbook.copySheet','workbook.importWorksheet'].includes(nested.kind)) {
+    // CELL metadata and INFO("numfile") can change without any scalar edit.
+    const structureChanged = ['workbook.addSheet','workbook.moveSheet','workbook.renameSheet',
+      'workbook.copySheet','workbook.importWorksheet'].includes(nested.kind);
+    const cellMetadataChanged = nested.kind === 'sheet.setColumnProperties' && 'width' in nested ||
+      nested.kind === 'sheet.setRangeStyle' && (nested.replace || nested.style?.numberFormat !== undefined
+        || nested.style?.alignment || nested.style?.protection);
+    if (working.result.changed && (structureChanged || cellMetadataChanged)) {
+      const affected = structureChanged ? /\b(?:SHEETS?|SHEETSNAME|FORMULATEXT|INFO|CELL)\s*\(/iu : /\bCELL\s*\(/iu;
       for(const sheet of working.ast.worksheets.values()) {
         if (sheet.pages) continue;
         for (const cell of sheet.cells) {
-          if (/\b(?:SHEETS?|SHEETSNAME|FORMULATEXT)\s*\(/iu.test(cell.formula?.text ?? '')) references.push([sheet.id,cell.reference]);
+          if (cell.formula?.text && affected.test(cell.formula.text)) references.push([sheet.id,cell.reference]);
         }
       }
     }

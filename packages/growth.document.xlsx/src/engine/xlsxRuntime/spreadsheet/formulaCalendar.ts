@@ -26,9 +26,17 @@ export function monthLength(year: number, month: number, system: DateSystem): nu
 }
 
 export function parseDateText(value: string, system: DateSystem, currentYear: () => number, requireDate = false): number | undefined {
+  const parsed = parseDateParts(value, system, currentYear);
+  if (!parsed || (requireDate && parsed.date === undefined)) return undefined;
+  return (parsed.date ?? 0) + (parsed.time ?? 0);
+}
+
+// Keep time separate until a full serial is requested. Adding and subtracting
+// the day loses fractional seconds near the upper limit of the calendar.
+function parseDateParts(value: string, system: DateSystem, currentYear: () => number): {date?: number;time?: number} | undefined {
   const input = value.trim();
   const time = /(?:^|[ T])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:\s*([ap]m))?$/iu.exec(input);
-  let fraction = 0;
+  let fraction: number | undefined;
   if (time) {
     let hours = Number(time[1]);
     const minutes = Number(time[2]);
@@ -41,7 +49,7 @@ export function parseDateText(value: string, system: DateSystem, currentYear: ()
     fraction = (hours * 3600 + minutes * 60 + seconds + Number('0.' + (time[4] ?? '0'))) / secondsPerDay;
   }
   const date = (time ? input.slice(0, time.index) : input).trim();
-  if (!date) return time && !requireDate ? fraction : undefined;
+  if (!date) return time ? { time: fraction } : undefined;
   const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/u.exec(date);
   const numeric = /^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2}|\d{4}))?$/u.exec(date);
   const dayFirst = /^(\d{1,2})[-\s]+([A-Za-z]+)(?:[-,\s]+(\d{2}|\d{4}))?$/u.exec(date);
@@ -53,7 +61,7 @@ export function parseDateText(value: string, system: DateSystem, currentYear: ()
   if (rawYear?.length === 2) year += year < 30 ? 2000 : 1900;
   const month = name ? months.findIndex(full => name === full || name === full.slice(0, 3)) + 1 : Number(iso?.[2] ?? numeric?.[1]);
   const day = Number(iso?.[3] ?? numeric?.[2] ?? dayFirst?.[1] ?? monthFirst?.[2]);
-  try { return xlsxDateTimeToSerial({ year, month, day }, system) + fraction; }
+  try { return { date: xlsxDateTimeToSerial({ year, month, day }, system), time: fraction }; }
   catch { return undefined; }
 }
 
@@ -123,7 +131,8 @@ export function days360(left: CivilDate, right: CivilDate, european: boolean, ye
 }
 
 function dateDifference(start: number, end: number, unit: string, system: DateSystem): CalendarResult {
-  if (end < start) return '#NUM!';
+  // P1 §18.17.7.75 requires a non-empty interval.
+  if (end <= start) return '#NUM!';
   const a = civil(start, system);
   const b = civil(end, system);
   const completeMonths = (b.year - a.year) * 12 + b.month - a.month - Number(b.day < a.day);
@@ -228,10 +237,10 @@ export function evaluateXlsxCalendar(name: string, args: readonly Value[], syste
   if (workdayFunctions.has(name)) return workdays(name, args, system, currentYear);
   if (name === 'DATEVALUE' || name === 'TIMEVALUE') {
     const input = scalar(args[0]);
-    if (args.length !== 1 || input.kind !== 'text' || name === 'TIMEVALUE' && !input.value.includes(':')) return '#VALUE!';
-    const dateOnly = name === 'DATEVALUE';
-    const parsed = parseDateText(input.value, system, currentYear, dateOnly);
-    return parsed === undefined ? '#VALUE!' : dateOnly ? Math.floor(parsed) : parsed - Math.floor(parsed);
+    if (args.length !== 1 || input.kind !== 'text') return '#VALUE!';
+    const parsed = parseDateParts(input.value, system, currentYear);
+    if (!parsed) return '#VALUE!';
+    return name === 'DATEVALUE' ? parsed.date ?? 0 : parsed.time ?? '#VALUE!';
   }
   if (!(Object.hasOwn(parts, name) || pairedDates.has(name))) return undefined;
   if (!args.length) return '#VALUE!';
@@ -268,7 +277,11 @@ export function evaluateXlsxCalendar(name: string, args: readonly Value[], syste
   if (typeof dateEnd !== 'number') return dateEnd;
   const end = Math.floor(dateEnd);
   const option = scalar(args[2]);
-  if (name === 'DAYS') return start - end;
+  if (name === 'DAYS') {
+    // DAYS subtracts numeric arguments directly. Text dates are interpreted
+    // as DATEVALUE, discarding their time component.
+    return (scalar(args[0]).kind === 'text' ? start : date) - (scalar(args[1]).kind === 'text' ? end : dateEnd);
+  }
   if (name === 'DATEDIF') return option.kind === 'text' ? dateDifference(start, end, option.value.toUpperCase(), system) : '#NUM!';
   const flag = option.kind === 'text' && /^(true|false)$/iu.test(option.value) ? Number(option.value.toLowerCase() === 'true') : numericValue(option);
   if (flag === undefined) return '#VALUE!';

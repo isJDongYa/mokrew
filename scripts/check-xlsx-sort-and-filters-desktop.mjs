@@ -221,8 +221,8 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await hit('expand to the established record range',action('扩展到 A3:D8'));
   const levels=multilevel+' .sheet-sort-level';
   await wait(levels+' select','saved native single-key priority preloads into dialog');
-  await hit('add second sort key',selector(multilevel+' button','添加排序层级'));
-  await hit('add third sort key',selector(multilevel+' button','添加排序层级'));
+  await hit('add second sort key',selector(multilevel+' button','添加条件'));
+  await hit('add third sort key',selector(multilevel+' button','添加条件'));
   for (const [i,column,order] of [[1,'1','ascending'],[2,'2','descending'],[3,'3','descending']]) {
     const row=levels+':nth-child('+i+')';
     await valueOf(selector(row+' select','排序列'),column);
@@ -292,7 +292,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await pressEnter(nameBox,'A3:D8');
   await hit('open persisted sort levels without editing',button('多列排序'));
   await until(()=>evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(levels)}),row=>
-    Array.from(row.querySelectorAll('select'),entry=>entry.value)).map(pair=>pair.join(':')).join(',') === "1:ascending,2:descending,3:descending"`),
+    Array.from(row.querySelectorAll('select'),entry=>entry.value)).map(pair=>pair.join(':')).join(',') === "1:value:ascending,2:value:descending,3:value:descending"`),
   'native sort order survives desktop close and reopen');
   await hit('close saved sort levels',selector(multilevel+' button','取消'));
 

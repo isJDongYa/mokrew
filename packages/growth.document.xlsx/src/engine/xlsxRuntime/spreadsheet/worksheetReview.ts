@@ -213,12 +213,13 @@ export const XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS = Object.freeze([
     'selectLockedCells', 'sort', 'autoFilter', 'pivotTables', 'selectUnlockedCells',
 ]);
 function protectionVerifier(element, label) {
+    // External XML whitespace is collapsed before checking the two bytes.
     const legacy = getOoxmlAttribute(element, undefined, 'password');
     const modern = parseXlsxModernPasswordVerifier(element, label);
     if (legacy === undefined) return modern;
     if (modern) throw new Error(`XLSX ${label} password verifier is ambiguous`);
-    if (!/^[0-9A-F]{4}$/iu.test(legacy)) throw new Error(`XLSX ${label} legacy password verifier is invalid`);
-    return Object.freeze({ kind: 'legacy', hash: legacy.toUpperCase() });
+    if (!/^[\t\n\r ]*[0-9A-F]{4}[\t\n\r ]*$/iu.test(legacy)) throw new Error(`XLSX ${label} legacy password verifier is invalid`);
+    return Object.freeze({ kind: 'legacy', hash: legacy.trim().toUpperCase() });
 }
 export function parseXlsxModernPasswordVerifier(element, label) {
     const algorithm = getOoxmlAttribute(element, undefined, 'algorithmName');

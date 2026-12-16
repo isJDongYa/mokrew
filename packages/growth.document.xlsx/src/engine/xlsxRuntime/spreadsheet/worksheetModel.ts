@@ -11,7 +11,7 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokr
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
-import { viewCell, worksheetSelection } from './worksheetSelection.js';
+import { viewCell, viewRange, worksheetSelection } from './worksheetSelection.js';
 import { xlsxWorksheetChildOrder, } from './worksheetSchema.js';
 import { resolveXlsxCells, resolveXlsxRows } from './worksheetGridXml.js';
 import { parseXlsxCellContent, } from './cellContent.js';
@@ -100,6 +100,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
     }
     if (!occurrences.has('sheetData'))
         throw new Error(`XLSX worksheet sheetData is missing: ${sheet.name}`);
+    const sheetCalc = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetCalcPr');
     const properties = parseWorksheetProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetPr'));
     const dimension = parseWorksheetDimension(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'dimension'));
     const sheetViews = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetViews');
@@ -242,6 +243,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
         name: sheet.name,
         partPath: sheet.partPath,
         properties,
+        ...(sheetCalc && { fullCalcOnLoad: booleanAttribute(sheetCalc, 'fullCalcOnLoad', false) }),
         ...(dimension ? { dimension } : {}),
         views: Object.freeze(views),
         ...(format ? { format } : {}),
@@ -368,7 +370,7 @@ function isMceIgnorableDirectChild(worksheet, child) {
     }
     return false;
 }
-function parseWorksheetProperties(element) {
+export function parseWorksheetProperties(element) {
     if (!element)
         return Object.freeze({});
     const syncReference = getOoxmlAttribute(element, undefined, 'syncRef');
@@ -382,12 +384,14 @@ function parseWorksheetProperties(element) {
     const outline = firstOoxmlElement(element, element.name.namespaceUri, 'outlinePr');
     return Object.freeze({
         ...(tabColor ? { tabColor: parseXlsxStyleColor(tabColor, 'worksheet tab color') } : {}),
-        ...(outline ? { summaryBelow: booleanAttribute(outline, 'summaryBelow', true),
+        ...(outline ? { applyStyles: booleanAttribute(outline, 'applyStyles', false),
+            showOutlineSymbols: booleanAttribute(outline, 'showOutlineSymbols', true),
+            summaryBelow: booleanAttribute(outline, 'summaryBelow', true),
             summaryRight: booleanAttribute(outline, 'summaryRight', true) } : {}),
         ...optionalProperty('syncHorizontal', optionalBooleanAttribute(element, 'syncHorizontal')),
         ...optionalProperty('syncVertical', optionalBooleanAttribute(element, 'syncVertical')),
         ...(syncReference === undefined ? {} : {
-            syncReference: parseXlsxCellRangeReference(syncReference).reference,
+            syncReference: viewRange(syncReference).reference,
         }),
         ...optionalProperty('transitionEvaluation', optionalBooleanAttribute(element, 'transitionEvaluation')),
         ...optionalProperty('transitionEntry', optionalBooleanAttribute(element, 'transitionEntry')),
@@ -412,7 +416,7 @@ function parseWorksheetDimension(element) {
         endCell: range.endCell,
     });
 }
-function parseWorksheetView(element, stableSheetId, workbookViewCount, namespaceUri) {
+export function parseWorksheetView(element, stableSheetId, workbookViewCount, namespaceUri) {
     const workbookViewId = requiredUnsignedInteger(element, 'workbookViewId');
     if (workbookViewId >= workbookViewCount) {
         throw new Error(`XLSX sheetView workbookViewId does not identify a workbook view: ${workbookViewId}`);
@@ -495,7 +499,7 @@ export function parseXlsxWorksheetSelection(element) {
     if (!sqref?.includes('$') && !activeCell?.includes('$')) return normalized;
     return Object.freeze({ ...normalized, rawSqref: sqref ?? 'A1', rawActiveCell: activeCell });
 }
-function parseWorksheetFormat(element) {
+export function parseWorksheetFormat(element) {
     if (!element)
         return undefined;
     const defaultRowHeight = constrainedFiniteNumber(element, 'defaultRowHeight', 0, 409.5, true);
@@ -811,6 +815,8 @@ function optionalFiniteNonNegativeNumber(element, name) {
 }
 function optionalZoomScale(element, name) {
     const value = optionalUnsignedInteger(element, name);
+    // §18.3.1.87 permits automatic (0) only for the three saved modes.
+    if (value === 0 && name !== 'zoomScale') return value;
     if (value !== undefined && (value < 10 || value > 400)) {
         throw new Error(`XLSX ${name} zoom scale must be between 10 and 400: ${value}`);
     }

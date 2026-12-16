@@ -319,6 +319,7 @@ try {
       dataTypeIcons: ['./check-xlsx-data-icons-desktop.mjs', 'xlsxDataIconFixtures', 'checkXlsxDataIcons'],
       advancedFilter: ['./check-xlsx-advanced-filter-desktop.mjs','xlsxAdvancedFilterFixtures','checkXlsxAdvancedFilter'],
       filterPanel: ['./check-xlsx-filter-panel-desktop.mjs', 'xlsxFilterPanelFixtures', 'checkXlsxFilterPanel'],
+      sortControls: ['./check-xlsx-sort-controls-desktop.mjs','xlsxSortControlsFixtures','checkXlsxSortControls'],
       dataRibbon: ['./check-xlsx-data-ribbon-desktop.mjs','xlsxDataRibbonFixtures','checkXlsxDataRibbon'],
       filterRefresh: ['./check-xlsx-filter-refresh-desktop.mjs', 'xlsxFilterRefreshFixtures', 'checkXlsxFilterRefresh'],
       dynamicArrays: ['./check-xlsx-dynamic-arrays-desktop.mjs', 'xlsxDynamicArraysFixtures', 'checkXlsxDynamicArrays'],
