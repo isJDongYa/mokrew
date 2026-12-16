@@ -58,35 +58,26 @@ export async function checkSessionDesktop(ctx, options) {
   // and all production validation. The observer never applies a second edit.
   const format=start.format;
   const provider=host.runtime.tree.startById('mokrew.document.'+format);
-  const trace=[];
+  const owner=host.runtime.tree.startById('mokrew.documents');
   const observe=async (actor,invoke)=>{
-    const apply=provider.apply;
-    const own=Object.hasOwn(provider,'apply');
-    const begin=trace.length;
-    provider.apply=function(target,command,...args) {
-      if (target!==id) return apply.call(this,target,command,...args);
-      const native=this.get(id).native;
-      const before=native.ast();
-      const disk=digest();
-      const result=apply.call(this,target,command,...args);
-      const after=native.ast();
-      trace.push({actor,command,changedRoot:before!==after,prior:before.revision,next:after.revision,
-        disk,unchangedFile:disk===digest(),changed:result?.changed,impact:result?.affected});
-      return result;
-    };
-    try {
-      const output=await invoke();
-      await until(async()=> (await status()).dirty && trace.length>begin,'one native '+actor+' transaction');
-      const events=trace.slice(begin);
-      record(actor+'-transaction',{events});
-      assert.equal(events.length,1);
-      assert.equal(events[0].changedRoot,true);
-      assert.equal(events[0].unchangedFile,true);
-      return output;
-    } finally {
-      if (own) provider.apply=apply;
-      else delete provider.apply;
-    }
+    const prior=await status();
+    const before=provider.get(id).native.ast();
+    const disk=digest();
+    const output=await invoke();
+    await until(async()=> (await status()).dirty,'one native '+actor+' transaction');
+    const current=await status();
+    const after=provider.get(id).native.ast();
+    const entry=owner.store.read().documents.find(item=>item.id===id);
+    const command=entry.history[current.cursor-1];
+    const event={actor,command,changedRoot:before!==after,prior:prior.revision,next:current.revision,
+      cursor:current.cursor,node:current.historyNode,disk,unchangedFile:disk===digest()};
+    record(actor+'-transaction',{events:[event]});
+    assert.ok(command);
+    assert.equal(current.cursor,prior.cursor+1);
+    assert.equal(current.revision,prior.revision+1);
+    assert.equal(event.changedRoot,true);
+    assert.equal(event.unchangedFile,true);
+    return output;
   };
   await observe('ui',()=>manual(prior));
   await until(async()=> (await status()).dirty,'manual change has reached the live AST');
