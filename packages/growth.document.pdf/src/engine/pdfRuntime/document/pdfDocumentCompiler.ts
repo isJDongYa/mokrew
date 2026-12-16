@@ -25,21 +25,43 @@ export function pdfAstCompilationChanges(ast) {
   });
 }
 
-export function planPdfCompilation(ast, mode?:'incremental'|'full') {
+type WriteMode = 'incremental' | 'full';
+type OutputPurpose = 'save' | 'copy' | 'remove-content' | 'sign';
+
+/** Resolve before materializing any content streams. The writer and read-only
+ * preflight use the same revision, protection and removal decisions. */
+export function pdfWritePolicy(ast, options: { mode?: WriteMode; purpose?: OutputPurpose } = {}) {
   assertPdfDocumentAst(ast);
-  const fresh=ast.baseModel.originalBytes.length===0;
-  const strategy=mode ?? (fresh?'full':'incremental');
-  if (fresh && strategy==='incremental') throw new Error('首次生成 PDF 需要完整编译');
+  const fresh = ast.baseModel.originalBytes.length === 0;
+  const purpose = options.purpose ?? 'save';
+  const mode = options.mode ?? (fresh || purpose === 'remove-content' ? 'full' : 'incremental');
+  if (mode !== 'incremental' && mode !== 'full') throw new TypeError('Unknown PDF compile mode');
+  const rewrite = mode === 'full';
+  const unchanged = !ast.pendingObjects.size && !ast.contentStreams.size && !Object.keys(ast.trailerEntries).length;
+  const signing = countPdfSignatures(ast.baseModel) > 0;
+  const blockers: {code:string; message:string}[] = [];
+  if (ast.source.ending?.incompleteAt !== undefined && (rewrite || !unchanged))
+    blockers.push({code:'incomplete-revision',message:'未完成的 PDF 修订不能写回。'});
+  if (!rewrite && purpose === 'remove-content') blockers.push({code:'prefix-retained',message:'PDF 内容移除需要完整重写。'});
+  if (!rewrite && fresh) blockers.push({code:'missing-prefix',message:'首次生成 PDF 需要完整编译'});
+  if (rewrite && (signing || purpose === 'sign'))
+    blockers.push({code:'signature',message:'A full rewrite cannot preserve existing PDF signatures'});
+  if (rewrite && ast.model.security.encrypted)
+    blockers.push({code:'encryption',message:'A protected PDF rewrite requires an explicit encryption policy'});
+  return {mode, purpose, fresh, rewrite, unchanged, signing, blockers,
+    strategy: !rewrite && unchanged ? 'original' : mode, preservePrefix: !rewrite};
+}
+
+function requireWriter(ast, mode: WriteMode | undefined, removing: boolean) {
+  const policy = pdfWritePolicy(ast, {mode, purpose: removing ? 'remove-content' : 'save'});
+  const first = policy.blockers[0];
+  if (first) throw Object.assign(new Error(first.message), {code: first.code});
+  return policy;
+}
+
+export function planPdfCompilation(ast, mode?: WriteMode, purpose: OutputPurpose = 'save') {
+  const {fresh, rewrite, signing, blockers, strategy, unchanged} = pdfWritePolicy(ast, {mode, purpose});
   const edits=pdfAstCompilationChanges(ast);
-  const unchanged=!edits.objects.length && !edits.trailerEntries.length;
-  const rewrite=strategy==='full';
-  const signing=countPdfSignatures(ast.baseModel)>0;
-  const blockers=[];
-  if (ast.source.ending?.incompleteAt!==undefined && (rewrite || !unchanged)) {
-    blockers.push({code:'incomplete-revision',message:'文件末尾有未确认的修订，禁止写回。'});
-  }
-  if (rewrite && signing) blockers.push({code:'signature',message:'完整重写不能保留原签名，请选择兼容的增量操作。'});
-  if (rewrite && ast.model.security.encrypted) blockers.push({code:'encryption',message:'完整重写需要明确的加密输出策略。'});
   const updates=new Set(edits.objects);
   const included=new Set<string>();
   if (rewrite) {
@@ -58,7 +80,7 @@ export function planPdfCompilation(ast, mode?:'incremental'|'full') {
       dependencies:(ast.model.objectReferences.incoming.get(key) ?? []).map(edge=>({from:edge.fromKey,path:[...edge.path]}))};
   }).filter(Boolean);
   return {documentId:ast.documentId,revision:ast.revision,digest:ast.source.digest,
-    strategy:!rewrite && unchanged?'original':strategy,objects,contentStreams:edits.contentStreams,
+    strategy, purpose, objects,contentStreams:edits.contentStreams,
     trailerEntries:edits.trailerEntries,sourceBytes:ast.baseModel.originalBytes.length,
     preservePrefix:!rewrite, requiresXref:rewrite || !unchanged,
     previousXref:rewrite || unchanged ? undefined : ast.baseModel.xref.revisions[0]?.startOffset,
@@ -91,10 +113,7 @@ export function materializePdfDocumentAst(ast) {
 export function compilePdfFullCopy(ast, prepare: (model:typeof ast.model) => {
   filter?: PdfCompileOptions['filter']; report?: Record<string,unknown>;
 }, preservePageTree = false) {
-  assertPdfDocumentAst(ast);
-  if (ast.source.ending?.incompleteAt!==undefined) throw new Error('未完成的 PDF 修订不能写回。');
-  if (ast.model.security.encrypted) throw new Error('A protected PDF rewrite requires an explicit encryption policy');
-  if (countPdfSignatures(ast.baseModel)) throw new Error('A full rewrite cannot preserve existing PDF signatures');
+  requireWriter(ast, 'full', false);
   const model = materializePdfDocumentAst(ast);
   const {filter,report} = prepare(model);
   if (!filter && ast.model.objectReferences.unresolved.length) {
@@ -105,21 +124,16 @@ export function compilePdfFullCopy(ast, prepare: (model:typeof ast.model) => {
 }
 
 export function compilePdfDocumentAst(ast, { mode, protection, filter, preservePageTree = true }: PdfCompileOptions = {}) {
-  assertPdfDocumentAst(ast);
-  const first = ast.baseModel.originalBytes.length === 0;
-  mode ??= first ? 'full' : 'incremental';
-  if (ast.source.ending?.incompleteAt!==undefined && (mode==='full' || ast.pendingObjects.size ||
-      ast.contentStreams.size || Object.keys(ast.trailerEntries).length)) throw new Error('未完成的 PDF 修订不能写回。');
-  if (filter && mode !== 'full') throw new Error('PDF 内容移除需要完整重写。');
-  if (first && mode !== 'full') throw new Error('首次生成 PDF 需要完整编译');
-  if (mode !== 'incremental' && mode !== 'full') throw new TypeError('Unknown PDF compile mode');
+  // An unspecified v1 mode with a removal filter must still fail closed.
+  const requested = mode ?? (ast.baseModel.originalBytes.length === 0 ? 'full' : 'incremental');
+  const policy = requireWriter(ast, requested, !!filter);
+  mode = policy.mode;
   if (mode === 'full') {
     if (protection) throw new Error('A protected PDF rewrite requires an explicit encryption policy');
     return compilePdfFullCopy(ast, () => ({filter}), preservePageTree).bytes;
   }
   const trailerEntries = ast.trailerEntries;
-  if (mode === 'incremental' && ast.pendingObjects.size === 0 && ast.contentStreams.size === 0
-      && Object.keys(trailerEntries).length === 0) return Buffer.from(ast.baseModel.originalBytes);
+  if (policy.strategy === 'original') return Buffer.from(ast.baseModel.originalBytes);
   const encoded = encodedContentObjects(ast);
   const model = encoded.length ? applyPdfMutationToDocumentModel(ast.model, { objects: encoded }, { retainContentLineage: false }) : ast.model;
   const objects = new Map(ast.pendingObjects);

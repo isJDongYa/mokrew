@@ -134,6 +134,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     return { canvas, page, createCanvas, width: page.width, height: page.height };
   }
   return Object.assign(new PdfFormat({
+    policy: target => [
+      {rule:'coordinates',behavior:'page-user-space',basis:'document'},
+      {rule:'appearance',behavior:target.purpose === 'print' ? 'print-flags' : 'view-flags',basis:'standard'},
+      {rule:'writer',behavior:'revision-and-permission-preflight',basis:'standard'},
+    ],
     originalIfUnchanged: true,
     async open(source) {
       const { name, bytes, password, pdfRecipient, pdfExternalXrefFiles } = source;

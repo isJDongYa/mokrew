@@ -464,6 +464,9 @@ try {
   const pdfScenarios = [];
   if (process.env.MOKREW_PDF_SCENARIO) {
     const modules = {
+      ...(process.env.MOKREW_PDF_SCENARIO==='session417' ? {
+        session417: ['./check-pdf-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
+      } : {}),
       pdfAst: ['./check-pdf-ast-desktop.mjs', 'pdfAstFixtures', 'checkPdfAstDesktop'],
       pdfKeepText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfKeepTextDesktop'],
       pdfFlowText: ['./check-pdf-core-text-desktop.mjs', 'pdfCoreTextFixtures', 'checkPdfFlowTextDesktop'],

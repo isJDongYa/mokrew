@@ -1353,7 +1353,7 @@ export class Documents {
   private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false): Promise<unknown> {
     const execute = () => this.applyChange(id, args, fromAgent, pdfEditor);
     // This adapter can confirm a frozen prefix while later appends are live.
-    if (this.get(id).format === 'pdf') return this.sessions.run('edit/' + id, execute);
+    if (this.get(id).format === 'pdf') return this.sessions.run(id, execute);
     return this.sessions.edit(id, args, fromAgent, execute);
   }
 
@@ -1592,7 +1592,8 @@ export class Documents {
   }
 
   async save(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
-    return this.sessions.run(id, () => this.saveInSession(id, target, context));
+    const execute = () => this.saveInSession(id, target, context);
+    return this.get(id).format === 'pdf' ? this.sessions.snapshot(id, execute) : this.sessions.run(id, execute);
   }
   private async saveInSession(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
@@ -1625,7 +1626,7 @@ export class Documents {
     // A later append leaves the serialized prefix valid. Replacing the source,
     // switching engines, undoing the prefix or publishing another save does not.
     if (snapshotHistory && latest.revision!==entry.revision) {
-      if (latest.cursor<=entry.cursor || latest.version!==entry.version || latest.path!==entry.path
+      if (latest.cursor<=entry.cursor || historyNode(latest,entry.cursor)!==historyNode(entry) || latest.version!==entry.version || latest.path!==entry.path
         || latest.mode!==entry.mode || !latest.recoveryBase || this.formatEngine(entry.format)!==engine
         || !isDeepStrictEqual(snapshotHistory,this.history(latest).slice(0,entry.cursor))) {
         throw new Error('当前文档已变更，请重新保存');
@@ -1881,7 +1882,7 @@ export class Documents {
     return this.resources.describe(asset.id);
   }
   async discard(id: string, revision?: unknown): Promise<{ closed: boolean }> {
-    return this.sessions.run(id, () => this.discardInSession(id, revision));
+    return this.sessions.closeDocument(id, () => this.discardInSession(id, revision));
   }
   private async discardInSession(id: string, revision?: unknown): Promise<{ closed: boolean }> {
     const entry = this.get(id);
@@ -1927,7 +1928,9 @@ export class Documents {
       if (value.shared) {
         // Match the desktop's explicit selection. An Agent must have the document
         // attached to its own session, not just know a path or another tab's ID.
-        if (!value.path || ((context.callId !== undefined || sessionOwner(context)) && !this.referenced(value.id, context))) {
+        const localEditor = context.callId === undefined && (value.format === 'pdf'
+          ? value.pdfEditorOwner === this.pdfEditorOwner(context) : !sessionOwner(context) && context.session.workspaceId);
+        if (!value.path || (!localEditor && !this.referenced(value.id, context))) {
           throw new Error('请在当前 Agent 会话中打开或引用此文件');
         }
         if (value.format === 'pdf') this.checkPdfEditorOwner(value,context);
