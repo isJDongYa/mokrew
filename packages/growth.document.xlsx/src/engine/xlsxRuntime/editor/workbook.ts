@@ -526,7 +526,7 @@ function applyNumberFormatMutation(ast, command) {
 
 const WORKSHEET_PROPERTY_FIELDS = Object.freeze([
   'syncHorizontal', 'syncVertical', 'syncReference', 'transitionEvaluation', 'transitionEntry',
-  'published', 'codeName', 'filterMode', 'enableFormatConditionsCalculation', 'fitToPage', 'autoPageBreaks',
+  'published', 'codeName', 'filterMode', 'enableFormatConditionsCalculation', 'fitToPage', 'autoPageBreaks', 'summaryBelow',
 ]);
 
 function applyWorksheetPropertiesMutation(ast, command) {

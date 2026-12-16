@@ -45,6 +45,27 @@ if (process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1]))
   const {createXlsxDocumentSession:open}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
   const path=join(fixtures,whatIfFixture);
   const bytes=readFileSync(path);
+  test('automatic Goal Seek projects only requested formula cells, then commits the bounded solution',()=>{
+    const doc=open(path,bytes);
+    const preview=extra=>doc.readWorkbookView({view:'what-if',sheetId:modelSheet,action:'seek',target:'D3',input:'B3',goal:122,...extra});
+    const read=ref=>doc.ast().worksheets.get(modelSheet).cells.find(c=>c.reference===ref).content.value;
+    try{
+      const result=preview({visible:['D3','F5','B10']});
+      assert.equal(result.proposed,40);
+      assert.deepEqual(result.preview,[{ref:'D3',value:122},{ref:'F5',value:122}]);
+      assert.equal(preview({goal:-58}).proposed,-20);
+      assert.equal(preview({goal:62}).proposed,20);
+      assert.equal(preview({goal:30000002}).proposed,10000000);
+      assert.equal(preview({minimum:0,maximum:35}).found,false);
+      assert.throws(()=>preview({minimum:0}),/上界/u);
+      assert.equal(preview({input:'B10'}).found,false);
+      assert.equal(read('B3'),20);assert.equal(read('D3'),62);
+      const {proposed,minimum,maximum}=result;
+      doc.apply({kind:'sheet.applyGoalSeek',sheetId:modelSheet,target:'D3',input:'B3',goal:122,proposed,minimum,maximum});
+      assert.equal(read('B3'),40);assert.equal(read('D3'),122);
+      assert.ok(doc.undo());assert.equal(read('B3'),20);assert.equal(read('D3'),62);
+    }finally{doc.close()}
+  });
   test('reopen native scenarios and single/dual variable tables after applying a real goal-seek result',()=>{
     const source=open(path,bytes);
     const invoke=(kind,fields={})=>source.apply({kind,sheetId:modelSheet,...fields});

@@ -200,6 +200,50 @@ for (const axis of ['row','column']) test('C-043 '+axis+' outline levels preserv
   book.close();
 });
 
+test('U-G39 clears all row and column levels atomically, keeping data and manual hiding',()=>{
+  const s=blank(file,{preview:false});
+  set(s,'C4',40);
+  set(s,'F6',null,'C4+2');
+  edit(s,'setRowProperties',{row:4,hidden:true,height:22});
+  edit(s,'setColumnProperties',{min:3,max:3,width:20,hidden:true});
+  const clear=[];
+  for (const axis of ['row','column']) {
+    for (let n=0;n<2;n++) edit(s,'setOutline',{axis,action:'group',first:3,last:5});
+    edit(s,'setOutline',{axis,action:'showLevel',level:1});
+    clear.push(action('setOutline',{axis,action:'clear'}));
+  }
+  assert.equal(row(s,3).outlineLevel,2);
+  assert.equal(column(s,4).outlineLevel,2);
+  assert.equal(row(s,5).hidden,true);
+  assert.equal(column(s,4).hidden,true);
+  for (const axis of ['row','column']) {
+    edit(s,'setOutline',{axis,action:'expand',first:3,last:5,level:1});
+    assert.ok(!(axis==='row'?row(s,5):column(s,4)).hidden);
+    edit(s,'setOutline',{axis,action:'collapse',first:3,last:5,level:2});
+  }
+  s.apply({kind:'document.batch',commands:clear});
+  const cleared=(v,parts)=>{
+    for (const getter of [row,column]) for (const index of [3,4,5,6]) {
+      const entry=getter(v,index);
+      assert.equal(entry?.outlineLevel??0,0);
+      assert.ok(!entry?.collapsed);
+      assert.equal(!!entry?.hidden,index===(getter===row?4:3));
+    }
+    assert.equal(row(v,4).height,22);
+    assert.equal(column(v,3).width,20);
+    assert.equal(read(v,'C4').value,40);
+    assert.equal(read(v,'F6').value,42);
+    if (parts) assert.doesNotMatch(strFromU8(parts[part]),/\b(?:outlineLevel(?:Row|Col)?|collapsed|manualHidden)=/u);
+  };
+  verifyBoth(s,cleared);
+  assert.ok(s.undo());
+  assert.equal(row(s,3).outlineLevel,2);
+  assert.equal(column(s,4).outlineLevel,2);
+  assert.ok(s.redo());
+  cleared(s);
+  s.close();
+});
+
 const merge = action('mergeCells',{range:'A1:D3'}), split = action('unmergeCells',{range:'A1:D3'});
 function source() {
   const s = blank(file,{preview:false});

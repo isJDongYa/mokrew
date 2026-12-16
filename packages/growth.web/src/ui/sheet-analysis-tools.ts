@@ -1,5 +1,6 @@
 import { button, element, field, input } from './dom.js';
 import { openConsolidation, type ConsolidationContext } from './sheet-consolidate.js';
+import { openInPlaceSubtotal } from './sheet-subtotal.js';
 import type { Workbench } from './web.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 
@@ -14,9 +15,16 @@ type Result={
 };
 
 export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:SheetAnalysisTool, sheetId:string, range:string,
-  sheets: Source[], read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string)=>void,
+  sheets: Source[], read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string,end?:string)=>void,
   context?:ConsolidationContext):void {
   if (mode==='consolidate') return openConsolidation(app,sheetId,range,sheets,read,apply,locate,context);
+  const report=()=>openReport(app,anchor,mode,sheetId,range,read,apply,locate);
+  if (mode==='subtotal') return openInPlaceSubtotal(app,sheetId,range,read,apply,locate,report,context);
+  report();
+}
+
+function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup', sheetId:string, range:string,
+  read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string)=>void):void {
   const local=(zh:string,en:string)=>app.language.startsWith('zh') ? zh : en;
   const label=mode==='subtotal' ? local('分类汇总','Subtotals') : local('清理预览','Cleanup preview');
   const view=mode==='subtotal' ? 'categorizedSubtotal' : 'cleanupPreview';

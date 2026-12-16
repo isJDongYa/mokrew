@@ -7,7 +7,7 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 
 type Axis = 'row' | 'column';
 type Dimension = { outlineLevel?: number; collapsed?: boolean; hidden?: boolean };
-type DimensionEdit = Dimension & { outlineManualHidden?: boolean };
+type DimensionEdit = { outlineLevel?: number|null; collapsed?: boolean|null; hidden?: boolean; outlineManualHidden?: boolean };
 type Segment = Dimension & { first: number; last: number };
 type Worksheet = {
   rows: readonly (Dimension & { index: number })[];
@@ -108,7 +108,7 @@ function outlineVisibilityChanges(segments: Segment[], groups: Group[], next: Gr
     const segment = segments[segmentIndex];
     const before = segment && contains(segment,index) && Boolean(segment.collapsed);
     const flag = nextMarkers.has(index);
-    if (Boolean(before)!==flag) edits.set(index,{...edits.get(index),collapsed:flag});
+    if (Boolean(before)!==flag) edits.set(index,{...edits.get(index),collapsed:flag || null});
   }
   return edits;
 }
@@ -117,7 +117,7 @@ export function applyXlsxWorksheetOutline(entries: Map<string,Uint8Array>, comma
   const { sheetId, axis, action } = command;
   const first = Number(command.first), last = Number(command.last), level = Number(command.level);
   if (typeof sheetId!=='string' || (axis!=='row' && axis!=='column')) throw new Error('请选择行或列的大纲。');
-  if (action!=='showLevel' && (!['group','ungroup','expand','collapse'].includes(String(action)) || !Number.isSafeInteger(first)
+  if (action!=='showLevel' && action!=='clear' && (!['group','ungroup','expand','collapse'].includes(String(action)) || !Number.isSafeInteger(first)
     || !Number.isSafeInteger(last) || first<1 || last<first || last>lastIndex(axis) || last-first>=1_000)) {
     throw new Error('请输入 1000 项以内的连续行或列。');
   }
@@ -125,7 +125,16 @@ export function applyXlsxWorksheetOutline(entries: Map<string,Uint8Array>, comma
   const segments = axisSegments(sheet,axis);
   const groups = axisGroups(sheet,axis);
   let dimensions = new Map<number,DimensionEdit>();
-  if (action==='showLevel') {
+  if (action==='clear') {
+    // Remove all levels in one transaction, retaining manually hidden details.
+    dimensions = outlineVisibilityChanges(segments,groups,[],markedDimensions(entries,sheet.partPath,axis));
+    for (const item of segments) {
+      if (!item.outlineLevel && !item.collapsed) continue;
+      for (let index=item.first;index<=item.last;index++) {
+        dimensions.set(index,{...dimensions.get(index),outlineLevel:null,collapsed:null});
+      }
+    }
+  } else if (action==='showLevel') {
     const maximum = groups.reduce((highest,group)=>Math.max(highest,group.level),0);
     if (!maximum || !Number.isSafeInteger(level) || level<1 || level>maximum+1) throw new Error('该大纲级别不可用。');
     dimensions = outlineVisibilityChanges(segments,groups,groups.filter(group=>group.level>=level),markedDimensions(entries,sheet.partPath,axis));
@@ -137,14 +146,16 @@ export function applyXlsxWorksheetOutline(entries: Map<string,Uint8Array>, comma
       const before = segments.find(item=>contains(item,index))?.outlineLevel ?? 0;
       if (action==='group' && before>=7) throw new Error('已达到工作表分组层级上限。');
       const outlineLevel = action==='group' ? before+1 : Math.max(0,before-1);
-      if (outlineLevel!==before) dimensions.set(index,{outlineLevel});
+      if (outlineLevel!==before) dimensions.set(index,{outlineLevel:outlineLevel || null});
     }
   } else {
     const group = groups.find(item=>item.first===first && item.last===last && item.level===level);
     if (!group) throw new Error('该分组已经更改。');
     const hide = action==='collapse';
     if (group.collapsed===hide) return [];
-    const next = groups.filter(item=>item===group ? hide : item.collapsed);
+    // Coincident levels share a single OOXML summary marker. Releasing only
+    // one leaves the same details covered by its twin on the next projection.
+    const next = groups.filter(item=>item.first===first && item.last===last ? hide : item.collapsed);
     dimensions = outlineVisibilityChanges(segments,groups,next,markedDimensions(entries,sheet.partPath,axis));
   }
   if (!dimensions.size) return [];

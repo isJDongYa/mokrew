@@ -7,7 +7,8 @@ import {button,element,field,input} from './dom.js';
 import {object,records,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
 import type {OfficeFile,SheetSelection} from './office-workbench.js';
 import {gridValue,localPanel,selectField} from './sheet-local-panels.js';
-import {readDelimited} from './sheet-csv-import.js';
+import {localQueries} from './sheet-local-queries.js';
+import type {MenuAction} from './dom.js';
 import {openPathPicker} from './path-picker.js';
 import {invoke,output} from './panels.js';
 
@@ -20,7 +21,6 @@ export type DataContext={counts:()=>Fields;scope:{workspace?:string;id:string};f
 type State={id:string;revision:number;name:string};
 const pathName=(path:string)=>path.split(/[\\/]/u).at(-1)??path;
 const tableExt=['xlsx','xlsm','xltx','xltm'];
-const textExt=['csv','tsv','txt'];
 const title=(s:Fields)=>stringValue(s.name);
 const used=(s:Fields)=>{
   const end=object(s.usedCell);
@@ -110,14 +110,6 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     }
     return {matrix,ref:''};
   }
-  async function csv(path:string,keepHeader=false){
-    const data=await file(path,textExt);
-    const value=new TextDecoder('utf-8',{fatal:true}).decode(Uint8Array.from(atob(data.base64),c=>c.charCodeAt(0)));
-    const rows=readDelimited(value,/\.csv$/iu.test(path)?',':'\t','"');
-    const width=rows[0]?.length;
-    if(!width||rows.some(r=>r.length!==width))throw Error('请确认文本数据各行列数一致。');
-    return rows.map((row,index)=>keepHeader&&index===0?row:row.map(v=>/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u.test(v)&&v.length<=15?Number(v):v));
-  }
   function showData(anchor:HTMLElement,caption:string,items:{name:string;range:string;load:(range:string)=>Promise<Matrix>}[]){
     if(!items.length)throw Error(t('没有可用的本地数据。','No available local data.'));
     const source=current();
@@ -151,31 +143,6 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     p.body.append(field(which.ariaLabel!,which),field(area.placeholder,area),field(name.placeholder,name),sample);
     p.open();void render();
   }
-  const importBook=(a:HTMLElement,b:Source)=>{
-    const items=b.sheets.map(s=>({name:title(s),range:b.id===scope.id&&s.id===selected()?.sheet?selected()!.range:used(s),
-      load:async(ref:string)=>(await grid(b,s,ref)).matrix}));
-    for(const s of b.sheets)for(const table of records(s.tables))items.unshift({name:stringValue(table.displayName??table.name),range:stringValue(table.range),
-      load:async(ref:string)=>(await grid(b,s,ref)).matrix});
-    showData(a,b.name,items);
-  };
-  const getData=()=>{
-    let menu:HTMLButtonElement;
-    menu=tools.menu(['获取数据','Get data'],'database',[
-      {label:t('从表格或区域','From table or range'),disabled:locked,run:()=>importBook(menu,current())},
-      {label:t('从工作簿','From workbook'),disabled:locked,run:()=>pick(t('选择工作簿','Select workbook'),tableExt,false,async paths=>importBook(menu,await book(paths[0]!)))},
-      {label:t('从文本文件','From text file'),disabled:locked,run:()=>pick(t('选择文本文件','Select text'),textExt,false,async paths=>
-        showData(menu,pathName(paths[0]!),[{name:pathName(paths[0]!),range:'',load:()=>csv(paths[0]!)}]))},
-      {label:t('从文件夹','From folder'),disabled:locked,run:()=>folder(t('选择数据文件夹','Select data folder'),async d=>{
-        const files=d.entries.filter(e=>e.kind==='file'&&/\.(csv|txt|tsv)$/iu.test(e.name));
-        if(!files.length||files.length>32)throw Error('请选择含 1 至 32 个文本或 CSV 文件的文件夹。');
-        const items=files.map(f=>({name:f.name,range:'',load:()=>csv(f.path)}));
-        showData(menu,t('文件夹中的文本和 CSV','Text and CSV from folder'),[
-          {name:t('合并所有文件','Combine files'),range:'',load:async()=>joinRows(await Promise.all(items.map(f=>f.load())),false)},...items]);
-      })},
-      {label:t('现有连接','Existing connections'),run:()=>app.act(()=>sources(menu,'connection'))},
-    ]);return menu;
-  };
-
   async function sourceRecords(){
     const found:WorkbookDataSourceRecord[]=[];
     for(let offset=0;;){
@@ -199,67 +166,30 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     guard(state);
     openEditLinks(tools,context,initial,rows,tableExt,async query=>(await read(scope.id,{view:'search',queryMode:'formula',query})).content);
   }),{disabled:!context.counts().links});
-  async function sources(anchor:HTMLElement,mode:'all'|'connection'|'query'|'refresh'){
+  const queries=localQueries({tools,context,selected,locked,current,book,grid,read,records:sourceRecords});
+  async function sources(anchor:HTMLElement,mode:'connection'|'query'){
     const found=await sourceRecords();
-    const links=found.filter(x=>x.kind==='external-book'),queries=found.filter(x=>x.kind==='query');
-    async function refresh(){
-      const report:string[]=[];
-      for(const row of [...links,...queries]){
-        const path=context.authorized.get(row.part);
-        if(!path||row.refresh?.disabled){report.push(row.title+' · '+t('缺少授权或已禁用，保留缓存','Not authorized or disabled. Cache retained.'));continue}
-        try{
-          if(row.kind==='external-book'){
-            const data=await file(path,tableExt);
-            await tools.dispatch({kind:'workbook.refreshLinkedWorkbook',path,part:row.part,base64:data.base64});
-          }else{
-            const target=sheets.find(s=>s.name===row.sheet),b=sheetRange(row.reference??'');
-            if(!target||!b||object(target.protection).sheet)throw Error(t('目标不可编辑','Target is read-only'));
-            const [fields,...values]=await csv(path,true);
-            if(!fields||!values.length)throw Error(t('来源缺少字段或数据','Missing source fields or data'));
-            await tools.dispatch({kind:'sheet.setRange',sheet:target.id,startCell:sheetColumn(b.start.column)+(b.start.row+1),values,
-              queryRefresh:{part:row.part,range:row.reference,connectionId:Number(row.connection),path,fields}});
-          }
-          report.push(row.title+' · '+t('已刷新','Refreshed'));
-        }catch(e){report.push(row.title+' · '+String(e))}
-      }
-      for(const r of found.filter(c=>c.kind==='connection'&&!queries.some(q=>q.connection===c.connection)))
-        report.push(r.title+' · '+t('仅保留连接，没有本地结果范围','Connection retained, no local output range'));
-      return report;
-    }
-    const label=mode==='query'?t('数据区域属性','Data range properties'):
-      mode==='refresh'?t('全部刷新','Refresh all'):t('工作簿连接','Workbook connections');
+    const links=found.filter(x=>x.kind==='external-book'),results=found.filter(x=>x.kind==='query');
+    const label=mode==='query'?t('数据区域属性','Data range properties'):t('工作簿连接','Workbook connections');
     const p=localPanel(tools,anchor,label,t('关闭','Close'),async()=>p.close());
     const info=(s:string)=>element('div','muted',s);
     p.panel.classList.add('sheet-data-sources');
     p.actions.firstElementChild?.remove();
-    if(mode==='refresh'){
-      p.body.append(info(t('只刷新本次会话已选取的本地文件，不访问网络。','Only selected local files are refreshed.')));
-      const dialog=element('dialog','sheet-refresh-report');
-      dialog.append(p.panel);
-      p.panel.classList.remove('menu','form-popover');
-      p.action.addEventListener('click',()=>dialog.close());
-      dialog.onclose=()=>dialog.remove();
-      document.body.append(dialog);dialog.showModal();p.action.disabled=true;
-      try{const result=await refresh();p.body.append(...result.map(info));p.status.textContent=result.length?t('刷新完成','Complete'):t('没有可刷新来源','No refreshable sources')}
-      finally{p.action.disabled=false}
-      return;
-    }
     const change=(row:WorkbookDataSourceRecord,replace:boolean)=>{
       p.close();
-      const link=row.kind==='external-book';
-      pick(t('选择本地来源','Choose local source'),link?tableExt:textExt,false,async paths=>{
-        const path=paths[0]!,data=await file(path,link?tableExt:textExt);
-        if(link&&replace)await tools.dispatch({kind:'workbook.replaceLinkedWorkbook',part:row.part,path,base64:data.base64});
+      pick(t('选择本地来源','Choose local source'),tableExt,false,async paths=>{
+        const path=paths[0]!,data=await file(path,tableExt);
+        if(replace)await tools.dispatch({kind:'workbook.replaceLinkedWorkbook',part:row.part,path,base64:data.base64});
         context.authorized.set(row.part,path);
         if(anchor.isConnected)await sources(anchor,mode);
       });
     };
-    const include=mode==='query'?queries:found;
+    const include=mode==='query'?results:found;
     for(const row of include){
       const block=element('section','sheet-local-source');
       block.dataset.sourceType=row.kind;
       block.append(element('strong','',row.title),info([row.sheet,row.reference,row.target,row.connection,...(row.detail??[]).slice(0,3)].filter(Boolean).join(' · ')));
-      const path=context.authorized.get(row.part);
+      const path=row.kind==='query'?queries.pathOf(row):context.authorized.get(row.part);
       if(path)block.append(info(t('已选来源','Authorized source')+' · '+pathName(path)));
       const save=(command:Fields)=>app.act(async()=>{await tools.dispatch(command);p.close()});
       if(row.kind==='connection'&&row.refresh){
@@ -279,8 +209,14 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
           if(!target)return;
           p.close();showData(anchor,row.title,[{name:row.title,range:row.reference!,load:async range=>(await grid(current(),target,range)).matrix}]);
         });
-        const bind=button(t('选择本地文本源','Select local text source'),()=>change(row,false));
-        bind.disabled=!target||!!row.refresh?.disabled||set.disabled;
+        const bind=button(row.localSpec?t('更改源','Change source'):t('选择本地文本源','Select local text source'),()=>{
+          p.close();
+          app.act(async()=>{
+            await queries.changeSource(row);
+            if(anchor.isConnected)await sources(anchor,mode);
+          });
+        });
+        bind.disabled=locked||!target||!!row.refresh?.disabled||set.disabled||!!row.localSpec&&JSON.parse(row.localSpec).kind==='range';
         block.append(field(address.placeholder,address),set,open,bind);
       }else if(row.kind==='external-book'){
         const locate=button(t('定位引用','Find references'),()=>app.act(async()=>{
@@ -299,14 +235,33 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
     if(!include.length)p.status.textContent=t('当前工作簿没有相应连接或查询区域。','No matching connections or query ranges.');
     p.open();
   }
-  const sourceTools=()=>[
-    getData(),
-    ...([['connection','连接属性','Connection properties','database'],['query','数据区域属性','Data range properties','table-properties'],
-      ['refresh','全部刷新','Refresh all','refresh-cw']] as const).map(([mode,zh,en,glyph])=>
-        tools.action([zh,en],glyph,anchor=>app.act(()=>sources(anchor,mode)),{
-          disabled:mode==='query'?!context.counts().queries:mode==='connection'?!(context.counts().connections||context.counts().links):
-            !Object.values(context.counts()).some(Boolean)})),
-  ];
+  const sourceTools=(csv:(anchor:HTMLElement)=>void,pictures:MenuAction[])=>{
+    const counts=context.counts();
+    const selection=selected();
+    const active=!!counts.queries&&!!selection&&records(sheets.find(s=>s.id===selection.sheet)?.tables).some(row=>{
+      const b=sheetRange(stringValue(row.range));
+      return b&&selection.row>=b.start.row&&selection.row<=b.end.row&&selection.column>=b.start.column&&selection.column<=b.end.column;
+    });
+    const menu=tools.menu(['获取数据','Get data'],'database',[
+      {label:t('从文件获取(F)…','From file…'),icon:'file',disabled:locked,run:()=>app.act(()=>queries.fromFiles())},
+      {label:t('从表格/区域获取(T)…','From table/range…'),icon:'table',disabled:locked||!selection,run:queries.fromRange},
+      {label:t('从文件夹获取(J)…','From folder…'),icon:'folder',disabled:locked,run:()=>app.act(()=>queries.fromFiles(true))},
+      {label:t('从其他数据源获取(M)','From other sources'),icon:'archive',children:[
+        {label:t('导入数据(D)…','Import data…'),icon:'file-input',disabled:!selection,run:()=>csv(menu)},
+        {label:t('从图片导入','From pictures'),icon:'scan-text',children:pictures,run:()=>{}},
+      ],run:()=>{}},
+      {label:t('查询编辑器(Y)…','Query editor…'),icon:'table-properties',separated:true,run:()=>app.act(()=>queries.manager('editor'))},
+      {label:t('跨工作簿连接(O)…','Workbook connections…'),icon:'link',separated:true,run:()=>app.act(()=>queries.manager('connections'))},
+      {label:t('编辑连接属性(E)…','Connection properties…'),icon:'settings',separated:true,disabled:!counts.connections,run:()=>app.act(()=>sources(menu,'connection'))},
+      {label:t('数据区域属性(A)…','Data range properties…'),icon:'table-properties',disabled:!active,run:()=>app.act(()=>sources(menu,'query'))},
+    ]);
+    const manage=tools.action(['数据管理','Data management'],'table-properties',()=>app.act(()=>queries.manager('manage')));
+    const refresh=tools.menu(['全部刷新','Refresh all'],'refresh-cw',[
+      {label:t('刷新数据(R)','Refresh data'),icon:'refresh-cw',disabled:!active,run:()=>app.act(()=>queries.refresh(false))},
+      {label:t('全部刷新(A)','Refresh all'),icon:'refresh-cw',run:()=>app.act(()=>queries.refresh(true))},
+    ]);
+    return [tools.primary(menu),tools.rows([manage],[refresh])];
+  };
 
   const split=()=>tools.action(['按工作表拆分','Split by worksheet'],'files',anchor=>{
     outputs(anchor)[0]!.run();

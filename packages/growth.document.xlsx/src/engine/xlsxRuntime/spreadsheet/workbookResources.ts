@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResources.mjs
+import { readLocalQuery } from './localQuery.js';
 import { readTextSettings } from './textConnection.js';
 import { parseVolatileDependencies } from './volatileDependencies.js';
 import { sheetAddress, sheetLimits } from '@mokrew/document/sheet-layout';
@@ -176,6 +177,7 @@ function parseConnections(entries, inspection, relationships) {
             id: `workbook:connection:${connectionId}`,
             connectionId,
             name,
+            ...readLocalQuery(element),
             deleted: parseBoolean(element, 'deleted', false),
             ...(type !== undefined ? { type } : {}),
             ...(refreshedVersion !== undefined ? { refreshedVersion } : {}),

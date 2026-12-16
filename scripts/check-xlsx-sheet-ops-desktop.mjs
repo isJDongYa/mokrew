@@ -89,9 +89,19 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
     await clickReady(command(caption),caption+' tool');
     await clickReady(item(option),option+' menu item');
   }
+  async function startGroup() {
+    const group='.office-tool-group[aria-label="分组"]';
+    const mode=await evaluate(ui(group)+'.closest(".office-group-slot").dataset.officeGroup');
+    if (mode==='hidden') {
+      await clickReady('.office-group-overflow','显示更多分组');
+      await clickReady(item('分组'),'分组');
+    }
+    if (mode==='compact') await clickReady('.office-group-trigger[aria-label="分组"]','分组');
+    await clickReady(group+' button[aria-label="创建组"]','创建组');
+  }
   async function groupToggle(caption,axis,collapsed) {
-    await wait(outline(caption),caption+' is shown on the actual worksheet headers');
-    await mouseClick(outline(caption));
+    // Reopening a saved file briefly renders read-only headers before edit mode.
+    await clickReady(outline(caption)+':not(:disabled)',caption+' on the editable worksheet headers');
     await until(async()=> (await sourceView()).outlineGroups.some(group=>group.axis===axis && group.collapsed===collapsed),
       axis+' native outline state '+collapsed);
   }
@@ -183,11 +193,14 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
 
   await mouseClick('.document-ribbon [role=tab][aria-label="数据"]');
   await select('A3:A4');
-  await menu('行列分组','分组所选行');
+  await startGroup();
+  await clickReady('.sheet-outline-dialog [aria-label="确定"]','创建行组');
   await groupToggle('折叠行组 3:4','row',true);
   await until(()=>evaluate('!'+ui(cell('A4'))),'collapsing rows hides their cells from the grid');
   await select('C2:D2');
-  await menu('行列分组','分组所选列');
+  await startGroup();
+  await clickReady('.sheet-outline-dialog [aria-label="列"]','按列分组');
+  await clickReady('.sheet-outline-dialog [aria-label="确定"]','创建列组');
   await groupToggle('折叠列组 C:D','column',true);
   await until(()=>evaluate('!'+ui(cell('D2'))),'collapsing columns hides their cells from the grid');
   await shot('xlsx-85-native-collapsed-row-column-controls');

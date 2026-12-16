@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/advancedData.mjs
+import { readLocalQuery } from './localQuery.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -431,6 +432,7 @@ function parseQueryTable(entries, inspection, sourcePart, relationship) {
         relationshipId: relationship.id,
         partPath: relationship.resolvedTarget,
         name: requiredText(root, 'name'),
+        ...readLocalQuery(root),
         connectionId: requiredUnsigned(root, 'connectionId'),
         refreshOnLoad: booleanAttribute(root, 'refreshOnLoad', false),
         backgroundRefresh: booleanAttribute(root, 'backgroundRefresh', true),

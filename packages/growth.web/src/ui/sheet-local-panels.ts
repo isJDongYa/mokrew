@@ -9,7 +9,7 @@ export function gridValue(cell:Fields):string|number|boolean|null{
   const value=cell.rawValue??cell.value;
   if(cell.textKind==='number'&&value!==''&&value!=null&&Number.isFinite(Number(value)))return Number(value);
   if(cell.textKind==='boolean')return value===true||value===1||/^(1|TRUE)$/iu.test(String(value));
-  if(cell.textKind==='date')return stringValue(cell.value);
+  if(cell.textKind==='date'||cell.textKind==='text')return stringValue(cell.value);
   return typeof value==='string'||typeof value==='number'||typeof value==='boolean'?value:null;
 }
 

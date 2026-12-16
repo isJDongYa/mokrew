@@ -1,12 +1,13 @@
+import { localSourceKind, type LocalSourceKind } from '../spreadsheet/localQuery.js';
 import { isAbsolute } from 'node:path';
 import { delimitedTarget } from './delimitedTarget.js';
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from '../spreadsheet/cellReference.js';
 
 type Field = { id:number; name?:string; tableColumnId?:number; dataBound:boolean; rowNumbers:boolean;
   fillFormulas:boolean; clipped:boolean };
-type Query = {partPath:string; sourcePart:string; name:string; connectionId:number; disableRefresh:boolean;
+type Query = {localSpec?:string;partPath:string; sourcePart:string; name:string; connectionId:number; disableRefresh:boolean;
   backgroundRefresh:boolean; refreshOnLoad:boolean; fields:readonly Field[]};
-type Connection = {connectionId:number; name:string; deleted:boolean; background:boolean; refreshOnLoad:boolean;
+type Connection = {localSpec?:string;connectionId:number; name:string; deleted:boolean; background:boolean; refreshOnLoad:boolean;
   saveData:boolean; keepAlive:boolean};
 type External = {id:string;pathMissing?:boolean;partPath:string;kind:string;relationshipId:string;sheetNames:readonly string[];
   extensions?: readonly import('../spreadsheet/sourceExtensionHost.js').SourceFeature[];
@@ -19,15 +20,15 @@ type Grid = Parameters<typeof delimitedTarget>[0];
 type GridSheet = NonNullable<ReturnType<Grid['worksheets']['get']>>;
 type Source = Omit<Grid,'worksheets'> & {workbook:DataSources; worksheets:ReadonlyMap<string,GridSheet & {tables?:readonly Table[]}>};
 type Input = {sheet:string; startCell:string; values:readonly (readonly unknown[])[];
-  queryRefresh:{part:string;connectionId:number;path:string;range:string;fields:string[];sourceSha256?:string}};
+  queryRefresh:{sourceKind?:LocalSourceKind;part:string;connectionId:number;path:string;range:string;fields:string[];sourceSha256?:string}};
 
 // Do not project database strings, credentials, file paths or cached cell contents.
 export function *dataSourceMetadata(workbook:DataSources) {
-  for(const c of workbook.connections??[])yield {kind:'connection',connectionId:c.connectionId,name:c.name,
+  for(const c of workbook.connections??[])yield {kind:'connection',...(c.localSpec && {localSpec:c.localSpec}),connectionId:c.connectionId,name:c.name,
     deleted:c.deleted,background:c.background,refreshOnLoad:c.refreshOnLoad,saveData:c.saveData,keepAlive:c.keepAlive,
     execution:'blocked',readOnly:true};
   for(const q of workbook.advancedData?.queryTables??[]) {
-    yield {kind:'query-table',partPath:q.partPath,tablePart:q.sourcePart,connectionId:q.connectionId,name:q.name,
+    yield {kind:'query-table',...(q.localSpec && {localSpec:q.localSpec}),partPath:q.partPath,tablePart:q.sourcePart,connectionId:q.connectionId,name:q.name,
       disableRefresh:q.disableRefresh,background:q.backgroundRefresh,refreshOnLoad:q.refreshOnLoad,
       fields:q.fields.length,readOnly:true};
     for(const field of q.fields)yield {kind:'query-field',partPath:q.partPath,...field,readOnly:true};
@@ -49,8 +50,14 @@ export function *dataSourceMetadata(workbook:DataSources) {
 // executing the stored provider, changing connection details or editing headers.
 export function projectQueryRefresh(ast:Source,input:Input) {
   const src=input.queryRefresh;
-  if(!src||typeof src.path!=='string'||!isAbsolute(src.path)||!/\.(?:csv|tsv|txt)$/iu.test(src.path)||src.path.includes('\0'))
-    throw new Error('请选择已授权的本地文本文件。');
+  const kind=src?.sourceKind===undefined?'text':src.sourceKind;
+  const path=src?.path;
+  const local=typeof path==='string' && isAbsolute(path) && !/[\u0000\r\n]|^[/\\]{2}/u.test(path);
+  if(kind==='text' ? !local||!/\.(?:csv|tsv|txt)$/iu.test(path)
+      :kind==='workbook' ? !local||!/\.(?:xlsx|xlsm|xltx|xltm)$/iu.test(path)
+      :kind==='folder' ? !local
+      :kind==='range' ? path!=='' : true)
+    throw new Error('请选择已授权的本地文本文件、工作簿、文件夹或同簿区域。');
   const query=ast.workbook.advancedData?.queryTables?.find(item=>item.partPath===src.part);
   const sheet=ast.worksheets.get(input.sheet);
   const table=sheet?.tables?.find(t=>t.partPath===query?.sourcePart);
@@ -58,6 +65,8 @@ export function projectQueryRefresh(ast:Source,input:Input) {
   if(!sheet||!query||!table||!connection||connection.deleted||query.connectionId!==src.connectionId||
       table.connectionId&&table.connectionId!==query.connectionId)
     throw new Error('查询、表或连接已变更，请重新选择来源。');
+  if (query.localSpec!==connection.localSpec || query.localSpec && localSourceKind(query.localSpec)!==kind)
+    throw new Error('本地查询类型或连接已变更，请重新选择来源。');
   if(query.disableRefresh)throw new Error('此查询已禁用刷新。');
   const box=parseXlsxCellRangeReference(table.range);
   const body=box.start.row+table.headerRowCount;

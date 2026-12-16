@@ -14,7 +14,7 @@ export function applyXlsxWorksheetPropertiesEdit(entries, edit) {
     const target = worksheetEditTarget(entries, edit.sheetId);
     parseXlsxWorksheetModel(entries, edit.sheetId);
     const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
-    const hasMutation = edit.autoPageBreaks !== undefined || edit.fitToPage !== undefined || PROPERTY_ATTRIBUTE_NAMES.some(([field]) => edit[field] !== undefined);
+    const hasMutation = edit.summaryBelow !== undefined || edit.autoPageBreaks !== undefined || edit.fitToPage !== undefined || PROPERTY_ATTRIBUTE_NAMES.some(([field]) => edit[field] !== undefined);
     if (!hasMutation)
         return Object.freeze([]);
     const properties = ensureWorksheetChild(root, target.namespaceUri, 'sheetPr');
@@ -26,6 +26,18 @@ export function applyXlsxWorksheetPropertiesEdit(entries, edit) {
             setBooleanAttribute(properties, attribute, value);
         else
             setOoxmlAttribute(properties, ooxmlName('', attribute, ''), value === null ? undefined : String(value));
+    }
+    if (edit.summaryBelow !== undefined) {
+        const value = edit.summaryBelow;
+        if (value !== null && typeof value !== 'boolean') throw new TypeError('XLSX summaryBelow must be a boolean or null');
+        let outline = firstOoxmlElement(properties, target.namespaceUri, 'outlinePr');
+        if (!outline && value !== null) {
+            outline = ooxmlElement(ooxmlName(properties.name.prefix, 'outlinePr', target.namespaceUri));
+            const pageOptions = firstOoxmlElement(properties, target.namespaceUri, 'pageSetUpPr');
+            if (pageOptions) properties.children.splice(properties.children.indexOf(pageOptions), 0, outline);
+            else properties.children.push(outline);
+        }
+        if (outline) setBooleanAttribute(outline, 'summaryBelow', value);
     }
     for (const field of ['fitToPage', 'autoPageBreaks']) {
         const value = edit[field];

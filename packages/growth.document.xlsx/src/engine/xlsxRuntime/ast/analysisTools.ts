@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { containsSubtotal, dataToolContext } from './dataToolsView.js';
+import { inPlaceSubtotalSettings, planInPlaceSubtotal } from './inPlaceSubtotal.js';
 import { assertXlsxPasteValues } from './foreignClipboard.js';
 import { XLSX_CELL_ERROR_CODES } from '../spreadsheet/cellContent.js';
 import { consolidationNames } from '../spreadsheet/consolidation.js';
@@ -329,6 +330,11 @@ export function planCleanupPreview(ast,query) {
 }
 
 export function readXlsxAnalysisTool(ast,query,formulaEnvironment) {
+  if (query.view==='categorizedSubtotal' && query.inPlace===true) {
+    if (query.settingsOnly===true) return inPlaceSubtotalSettings(ast,query,formulaEnvironment);
+    const plan=planInPlaceSubtotal(ast,query,formulaEnvironment);
+    return {...plan.settings,destination:plan.range,groups:plan.groups,changed:plan.commands.length>0};
+  }
   if (query.view==='consolidateRanges' && query.captureRange!==undefined) {
     const {sheet,range,width,height,value}=sourceFor(ast,{sheetId:query.sheetId,range:query.captureRange},formulaEnvironment);
     if (width*height>maximumCells) throw new RangeError('Source range contains too many cells');

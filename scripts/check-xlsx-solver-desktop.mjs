@@ -1,3 +1,4 @@
+import {whatIfButton} from './check-xlsx-what-if-actions.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -45,7 +46,7 @@ export async function checkXlsxSolver({openOffice,reopenSavedOffice,saveDocument
   async function open() {
     await hit('activate editable worksheet','.document-mode[aria-label="编辑"]');
     await clickReady('.document-ribbon [role=tab][aria-label="数据"]','open the Data ribbon');
-    await clickReady('.document-ribbon button[aria-label="规划求解"]','open Solver');
+    await whatIfButton({evaluate,ui,until,mouseClick},'规划求解');
     await wait(dialog,'editable Solver model');
     await set(field('目标公式单元格'),'D8');
     await set(field('可变单元格'),'B4:C4');

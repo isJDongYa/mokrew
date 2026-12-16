@@ -26,12 +26,12 @@ export function openSheetSolver(app:Workbench,anchor:HTMLElement,selection:Sheet
   const panel=element('div','menu form-popover sheet-solver');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',title);
-  const header=element('header','sheet-find-title',title);
+  const header=element('header','sheet-find-title',label(['规划求解参数','Solver parameters']));
   header.append(element('small','muted',label(['线性规划','Linear programming'])));
   const form=element('form','sheet-solver-form');
   const definition=element('div','sheet-solver-fields');
   const objectiveLabel=label(['目标公式单元格','Objective formula cell']);
-  const objective=input(objectiveLabel,selection.cell);
+  const objective=input(objectiveLabel,selection.cell.replace(/^([A-Z]+)(\d+)$/u,'$$$1$$$2'));
   const modeLabel=label(['目标','Goal']);
   const mode=select(modeLabel,[['max',['最大值','Maximize']],['min',['最小值','Minimize']],['value',['指定值','Value of']]]);
   const valueLabel=label(['目标数值','Target value']);
@@ -131,7 +131,7 @@ export function openSheetSolver(app:Workbench,anchor:HTMLElement,selection:Sheet
     solve.disabled=true;
     panel.setAttribute('aria-busy','true');
     try {
-      const next=await read({objective:objective.value,mode:mode.value,value:target.value,variables:variables.value,
+      const next=await read({objective:objective.value.replaceAll('$',''),mode:mode.value,value:target.value,variables:variables.value,
         nonnegative:nonnegative.checked,constraints:[...rows.values()].filter(({left,right})=>left.value.trim()||right.value.trim())
           .map(({left,op,right})=>({left:left.value,op:op.value,right:right.disabled?'':right.value}))},request.signal);
       if (request.signal.aborted || !panel.isConnected) return;

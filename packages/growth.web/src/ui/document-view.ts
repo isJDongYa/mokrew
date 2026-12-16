@@ -2874,7 +2874,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             return (await get(fields, signal)).content;
           };
           const apply = (command: Fields) => tools.dispatch(command);
-          const locate = (cell: string) => { sheetView?.locate(selection.sheet, cell); };
+          const locate = (cell: string, end?:string) => { sheetView?.locate(selection.sheet, cell, end, end!==undefined); };
           if (tool==='appendSheets'||tool==='compareRanges') {
             const book=document?.id;
             const stale=()=>new Error(local(['工作簿已更改，请重新预览。','The workbook changed. Preview it again.']));
@@ -2897,7 +2897,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             },async commands=>applyCommand({command:{kind:'document.batch',commands}}));
           }
           else if (tool === 'whatIfScenario' || tool === 'whatIfTable' || tool === 'whatIfSeek') {
-            openSheetWhatIf(app,anchor,tool,selection,read,apply);
+            const revision=()=>document?.id===scope.id&&document.mode==='edit'?document.revision:undefined;
+            const guard=(version:number|undefined)=>{
+              if(version===undefined||revision()!==version)
+                throw new Error(local(['工作簿已更改，请重新预览。','Workbook changed. Preview again.']));
+            };
+            openSheetWhatIf(app,anchor,tool,selection,read,apply,{
+              pick:change=>sheetView?.pickLocalRange(change),
+              preview:async(fields,signal)=>{
+                await pendingMutation;
+                const version=revision();
+                const result=await read(fields,signal);
+                guard(version);
+                return {version:version!,result:obj(result)};
+              },
+              submit:async(command,version)=>{
+                await pendingMutation;
+                guard(version);
+                await apply(command);
+              }
+            });
           }
           else if (tool === 'solver') openSheetSolver(app,anchor,selection,async (criteria,signal)=>{
             commitInput();

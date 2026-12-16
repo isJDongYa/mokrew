@@ -300,8 +300,8 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
   const mode = await evaluate(ui(outline)+'.closest(".office-group-slot").dataset.officeGroup');
   if (mode==='hidden') { await invoke('.office-group-overflow');await invoke(item('分组')) }
   if (mode==='compact') await invoke('.office-group-trigger[aria-label="分组"]');
-  await invoke(outline+button('行列分组'));
-  await wait(item('分组所选行'));await inspect();await escape();
+  await invoke(outline+button('取消组合选项'));
+  await wait(item('清除分级显示'));await inspect();await escape();
   await invoke('[data-office-tab=home]');
   passed('U-A28');
 }

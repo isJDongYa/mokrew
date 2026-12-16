@@ -9,7 +9,7 @@ sheet.addFormCheckbox	checkpoint	source	cell=string,name=string,sheetId=string
 sheet.addFormControl	checkpoint	source	cell=string,controlType=string,name=string,sheetId=string
 sheet.addImage	checkpoint	source	anchor=oneCell,dataBase64=string,mimeType=string,name=string,sheetId=string
 sheet.addShape	checkpoint	source	anchor=oneCell,fill=string,geometry=string,name=string,sheetId=string|anchor=oneCell,geometry=string,name=string,sheetId=string,text=string
-sheet.addTable	checkpoint	source	columns=arrayN,name=string,range=area,sheetId=string
+sheet.addTable	checkpoint	source	columns=arrayN,localQuery=object,name=string,range=area,sheetId=string|columns=arrayN,localQuery=object,range=area,sheetId=string|columns=arrayN,name=string,range=area,sheetId=string
 sheet.addTextBox	checkpoint	source	anchor=oneCell,name=string,sheetId=string,text=string
 sheet.addThreadedComment	checkpoint	source	author=object,cell=string,createdAt=string,parentId=string,sheetId=string,text=string|author=object,cell=string,createdAt=string,parentId=undefined,sheetId=string,text=string|author=object,cell=string,createdAt=string,sheetId=string,text=string
 sheet.addWordArt	checkpoint	source	anchor=oneCell,color=string,name=string,preset=string,sheetId=string,text=string
@@ -108,7 +108,7 @@ sheet.setFormControlValue	checkpoint	source	controlId=string,sheetId=string,valu
 sheet.setFormatProperties	checkpoint	domain	customHeight=true,defaultRowHeight=number,sheetId=string
 sheet.setHyperlink	checkpoint	domain	location=string,range=cell,sheetId=string,target=string|location=string,range=cell,sheetId=string,tooltip=string|range=cell,sheetId=string,target=string|range=cell,sheetId=string,target=string,tooltip=string
 sheet.setIgnoredErrors	checkpoint	source	errors=array1,sheetId=string
-sheet.setOutline	checkpoint	source	action=collapse,axis=string,first=number,last=number,level=number,sheetId=string|action=expand,axis=string,first=number,last=number,level=number,sheetId=string|action=group,axis=string,first=number,last=number,sheetId=string
+sheet.setOutline	checkpoint	source	action=clear,axis=string,sheetId=string|action=collapse,axis=string,first=number,last=number,level=number,sheetId=string|action=expand,axis=string,first=number,last=number,level=number,sheetId=string|action=group,axis=string,first=number,last=number,sheetId=string|action=showLevel,axis=string,level=number,sheetId=string|action=ungroup,axis=string,first=number,last=number,sheetId=string
 sheet.setPhoneticProperties	checkpoint	source	properties=object,sheetId=string
 sheet.setPivotCalculation	current	source	formula=string,mode=field,name=string,pivotId=string,sheetId=string|formula=string,mode=item,name=string,pivotId=string,sheetId=string|mode=order,order=array1,pivotId=string,sheetId=string|mode=order,order=arrayN,pivotId=string,sheetId=string
 sheet.setPivotConnections	checkpoint	source	connections=array1,pivotId=string,sheetId=string
@@ -152,7 +152,7 @@ workbook.deleteCustomView	checkpoint	source	guid=string
 workbook.deleteDefinedName	checkpoint	source	name=string|name=string,scopeSheetId=string
 workbook.deleteSheet	checkpoint	source	sheetId=string
 workbook.disableExternalRefresh	checkpoint	source	default
-workbook.importDelimitedSheet	checkpoint	source	expectedColumns=number,name=string,sourceSha256=string,values=arrayN|expectedColumns=number,name=string,values=arrayN|name=string,values=arrayN
+workbook.importDelimitedSheet	checkpoint	source	expectedColumns=number,localQuery=object,name=string,sourceSha256=string,values=arrayN|expectedColumns=number,localQuery=object,name=string,values=arrayN|expectedColumns=number,name=string,sourceSha256=string,values=arrayN|expectedColumns=number,name=string,values=arrayN|localQuery=object,name=string,values=arrayN|name=string,values=arrayN
 workbook.importWorksheet	checkpoint	source	transfer=object
 workbook.moveDefinedNameScope	checkpoint	source	destinationScopeSheetId=string,name=string|destinationScopeSheetId=string,name=string,scopeSheetId=string|name=string,scopeSheetId=string
 workbook.moveSheet	checkpoint	domain,source	position=number,sheetId=string

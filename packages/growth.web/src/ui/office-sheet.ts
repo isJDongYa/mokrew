@@ -1,3 +1,5 @@
+import {sheetOutlineActions} from './sheet-outline-tools.js';
+import type {SheetOutlineGroup} from './sheet-outline.js';
 import {seriesTools} from './sheet-series.js';
 import {sheetDuplicates} from './sheet-duplicates.js';
 import {sheetPictureOcr} from './sheet-picture-ocr.js';
@@ -799,32 +801,24 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const currentSize=(axis:SheetAxis)=>axis==='column' ? sheetColumnFieldWidth(layout,first.column)
     : Number(sheetRowPoints(axes.rows.size(first.row)).toFixed(2));
   const dimensions=(axis:SheetAxis,n:number)=>sheetAxisSizes(sheetId!,axis,[{min:first[axis],max:last[axis]}],n);
-  const outlineItems=(['row','column'] as const).flatMap(axis=>{
-          const from = first[axis], to = last[axis];
-          const group=records(sheet.outlineGroups).filter(item=>item.axis===axis &&
-            (numeric(item.first)<=from && numeric(item.last)>=to || numeric(item.summary)===from && from===to))
-            .sort((a,b)=>numeric(b.level)-numeric(a.level))[0];
-          const toggle=(collapsed:boolean)=>sheetId && !sheetProtected && group && Boolean(group.collapsed)!==collapsed
-            ? command('setOutline',{axis,action:collapsed?'collapse':'expand',first:group.first,last:group.last,level:group.level}):undefined;
-          const outline = (action: string) => sheetId && !object(sheet.protection).sheet && (target?.ranges?.length ?? 1)===1 && to-from<1_000
-            ? command('setOutline',{axis,action,first:from,last:to}) : undefined;
-          return axis==='row' ? [
-            tools.item(['分组所选行','Group selected rows'],outline('group')),
-            tools.item(['展开行明细','Expand row details'],toggle(false)),
-            tools.item(['折叠行明细','Collapse row details'],toggle(true)),
-            tools.item(['取消所选行分组','Ungroup selected rows'],outline('ungroup')),
-          ] : [
-            tools.item(['分组所选列','Group selected columns'],outline('group')),
-            tools.item(['展开列明细','Expand column details'],toggle(false)),
-            tools.item(['折叠列明细','Collapse column details'],toggle(true)),
-            tools.item(['取消所选列分组','Ungroup selected columns'],outline('ungroup')),
-          ];
-        });
-  const outlineButtons=outlineItems.map((item,i)=>{
-    const label:Caption=[item.label,item.label];
-    const button=tools.action(label,['group','plus-square','minus-square','ungroup'][i%4]!,()=>item.run(),{disabled:item.disabled,compact:true});
-    return button;
-  });
+  const outline=sheetOutlineActions(tools.app,target,records(sheet.outlineGroups) as SheetOutlineGroup[],
+    sheetProtection,cmd=>tools.dispatch(cmd));
+  const groupSelection=tools.action(['创建组','Group'],'group',()=>outline.edit('group'),{disabled:!outline.canEdit});
+  const ungroupSelection=tools.action(['取消组合','Ungroup'],'ungroup',()=>outline.edit('ungroup'),{disabled:!outline.canEdit});
+  const outlineMenu=tools.menu(['取消组合选项','Ungroup options'],'chevron-down',[
+    {label:tools.label(['取消组合','Ungroup']),icon:'ungroup',shortcut:'⌥⇧←',disabled:!outline.canEdit,run:()=>outline.edit('ungroup')},
+    {label:tools.label(['清除分级显示','Clear outline']),icon:'list-x',disabled:!outline.canClear,run:outline.clear},
+  ],true,'position');
+  outlineMenu.disabled=!outline.canEdit&&!outline.canClear;
+  const outlineDetail=(hide:boolean)=>{
+    const run=hide?outline.collapse:outline.expand;
+    const control=tools.action(hide?['折叠','Collapse']:['展开','Expand'],hide?'panel-top-close':'panel-top-open',
+      ()=>run?.(),{disabled:!run});
+    control.dataset.hint=tools.label(hide?['隐藏明细数据','Hide detail']:['显示明细数据','Show detail']);
+    return control;
+  };
+  groupSelection.dataset.hint=tools.label(['创建组','Group'])+' (Shift+Option+→)';
+  ungroupSelection.dataset.hint=tools.label(['取消组合','Ungroup'])+' (Shift+Option+←)';
   const sizeAction=(axis:SheetAxis)=>{
     const column=axis==='column';
     const label=tools.label(column?['列宽','Column width']:['行高','Row height']);
@@ -835,6 +829,10 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     }};
   };
   const subtotal=launchTool('subtotal',['分类汇总','Subtotals'],'list-tree');
+  if((target?.ranges?.length??1)>1){
+    subtotal.disabled=true;
+    subtotal.title=subtotal.dataset.hint=tools.label(['请选择一个连续区域。','Select a single contiguous area.']);
+  }
   if(blockedTable){
     subtotal.disabled=true;
     subtotal.title=subtotal.dataset.hint=tools.label(['不能在表格内分类汇总，请先转换为区域。','Convert the table to a range before adding subtotals.']);
@@ -842,12 +840,17 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const whatIf=tools.action(['模拟分析','What-if analysis'],'chart-no-axes-combined',anchor=>{
     const entries=[
       ['whatIfSeek',['单变量求解','Goal Seek']],['solver',['规划求解','Solver']],
-      ['whatIfTable',['模拟数据表','Data table']],['whatIfScenario',['方案管理器','Scenario manager']],
+      ['whatIfTable',['模拟运算表','Data table']],['whatIfScenario',['方案管理器','Scenario manager']],
     ] as const;
-    tools.app.popups.menu(anchor,entries.map(([mode,caption])=>({label:tools.label(caption),run:()=>{
+    tools.app.popups.menu(anchor,entries.map(([mode,caption])=>({label:tools.label(caption),disabled:mode==='whatIfTable'&&!!blockedTable,run:()=>{
       const item=selected();if(item)dataTool(mode,anchor,item);
     }})));
   },{disabled:!target});
+  const tableWhatIf=launchTool('whatIfTable',['模拟运算表','Data table'],'table-2');
+  if(blockedTable){
+    tableWhatIf.disabled=true;
+    tableWhatIf.title=tableWhatIf.dataset.hint=tools.label(['请在表格外选择模拟运算表区域。','Select a range outside a table.']);
+  }
   const sortOptions=()=>{
     const direct=(order:string)=>sort(menu,'quick',order);
     const menu=tools.menu(['排序选项','Sort options'],'chevron-down',[
@@ -1498,12 +1501,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         const selection=selected();
         if(selection)editDataValidation(anchor,selection,true);
       },{disabled:!sheetId || sheetProtected}),),
-      tools.group(['链接','Links'],books.editLinks()),
+      tools.group(['获取数据','Get Data'],...books.sourceTools(anchor=>{
+        const selection=selected();
+        if(selection)openSheetCsvImport(view,anchor,selection,sheets.map(item=>stringValue(item.name)),structureLocked,dateSystem);
+      },pictureOcr),books.editLinks()),
       tools.group(['整理记录','Organize records'],
       launchTool('remove', ['删除重复项', 'Remove duplicates'], 'list-filter'),
       launchTool('inspect', ['检查重复值', 'Inspect duplicate values'], 'scan-search'),
       taskPanes.data,launchTool('records', ['录入记录单', 'Data form'], 'clipboard'),
-      subtotal,
       launchTool('consolidate', ['合并计算', 'Consolidate'], 'table-2'),
       rangeTools.compare({label:tools.label(['跨区域对比…','Compare ranges…']),run:()=>{if(target)dataTool('compareRanges',formulaTools.drawingGrid()??view.pageTools,target)}}),
       launchTool('appendSheets',['按行追加工作表','Append worksheet rows'],'rows-3'),
@@ -1517,14 +1522,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         const selection=selected();
         if (selection) dataTool('splitWorksheet',anchor,selection);
       },{disabled:!target || structureLocked || (target.ranges?.length ?? 1)>1})),
-      tools.group(['分组','Outline'],tools.rows(outlineButtons.slice(0,4),outlineButtons.slice(4)),
-        tools.menu(['行列分组','Group rows or columns'],'list-tree',outlineItems,true)),
-      tools.group(['导入', 'Import'], ...books.sourceTools(),tools.action(['导入文本或 CSV','Import text or CSV'],'file-input',anchor => {
+      tools.group(['分组','Outline'],tools.primary(subtotal),tools.primary(groupSelection),
+        dataSplit(ungroupSelection,outlineMenu),tools.rows([outlineDetail(false)],[outlineDetail(true)])),
+      tools.group(['导入', 'Import'], tools.action(['导入文本或 CSV','Import text or CSV'],'file-input',anchor => {
         const selection = selected();
         if (selection) openSheetCsvImport(view,anchor,selection,sheets.map(item => stringValue(item.name)),structureLocked,dateSystem);
       },{ disabled:!target })),
       tools.group(['模拟分析','What-if analysis'],whatIf,launchTool('whatIfScenario',['方案管理器','Scenario manager'],'list-checks'),
-        launchTool('whatIfTable',['模拟数据表','Data table'],'table-2'),
+        tableWhatIf,
         launchTool('whatIfSeek',['单变量求解','Goal Seek'],'target'),launchTool('solver',['规划求解','Solver'],'sliders-horizontal')),
       tools.group(['其他筛选方式','Other filter options'],
       tools.action(['按所选区域排序','Sort selected range'],'arrow-down-up',anchor=>sort(anchor,'range'),{disabled:!canSort}),

@@ -436,6 +436,8 @@ if(process.env.XLSX_TEST_CHROME)test('C-085, C-086 browser previews, hidden rows
       }};
       const read=async input=>{
         last=input;
+        if(input.inPlace)return {schema:['Group','Amount','Status'],range:'A1:C6',summaryBelow:true,
+          destination:'A1:C9',changed:true,hasSubtotals:false};
         return {schema:['Group','Amount','Status'],rows:[{kind:'subtotal',fields:[{cell:'G13',value:6,formula:'SUBTOTAL(9,B2:B3)'}]}],
           collisionCount:1,collisions:['G13'],blockers:input.destination==='A1'?['The output overlaps a source range']:[],rowCount:9,
           destination:input.destination+':H18'};
@@ -452,6 +454,22 @@ if(process.env.XLSX_TEST_CHROME)test('C-085, C-086 browser previews, hidden rows
       const submit=()=>dialog.querySelector('button[type="submit"]');
       const confirm=()=>field('覆盖已有目标单元格');
       open('subtotal');await tick();
+      check(last.inPlace&&last.settingsOnly&&field('Status').checked&&!field('Amount').checked,'default last column');
+      check(!field('目标首格')&&!field('源范围')&&dialog.scrollWidth<=dialog.clientWidth+1,'native dialog');
+      field('Status').click();check(submit().disabled,'no totals');
+      field('Amount').click();field('每组数据分页').click();field('汇总结果显示在数据下方').click();
+      field('替换当前分类汇总').click();
+      check(!field('汇总结果显示在数据下方').disabled,'first summary direction remains editable');
+      field('替换当前分类汇总').click();
+      await change('汇总方式','MAX');
+      submit().click();await tick();
+      check(command.inPlace&&command.columns.join(',')==='2'&&command.operation==='MAX'&&command.pageBreaks&&
+        command.replace&&!command.summaryBelow&&location==='A1','native submit');
+      command=undefined;
+      open('subtotal');await tick();field('全部删除').click();await tick();
+      check(command.inPlace&&command.remove,'remove in place');
+      command=undefined;
+      open('subtotal');await tick();field('生成独立汇总报表').click();await tick();
       check(last.view==='categorizedSubtotal'&&last.destination==='A8'&&submit().disabled,'subtotal preview');
       check(dialog.querySelector('[data-analysis-cell="G13"]').title==='=SUBTOTAL(9,B2:B3)','formula tooltip');
       field('忽略手动隐藏的行').click();await tick();
@@ -523,6 +541,10 @@ if(process.env.MOKREW_XLSX_AGENT_TEST)test('C-085, C-086 Agent edits and reads r
     };
     const read=async cell=>tool('document_read',{xlsx:cell?{scope:'cell',sheetId,cell}:{scope:'sheet',sheetId}});
     const edit=async command=>tool('document_edit',{revision:(await read('B2')).document.revision,command});
+    await edit({kind:'sheet.categorizedSubtotal',inPlace:true,sheetId,range:'A1:C6',groupColumn:1,columns:[2],pageBreaks:true});
+    assert.equal((await read('B9')).content.xlsx.cell.value,62);
+    await edit({kind:'sheet.categorizedSubtotal',inPlace:true,sheetId,range:'A1:C9',remove:true});
+    assert.equal((await read('B6')).content.xlsx.cell.value,32);
     await edit(subtotal);
     assert.equal((await read('G18')).content.xlsx.cell.value,62);
     const before=await read();
@@ -554,5 +576,100 @@ if(process.env.MOKREW_XLSX_AGENT_TEST)test('C-085, C-086 Agent edits and reads r
     if(old===undefined)delete process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
     else process.env.MOKREW_DEFAULT_WORKSPACE_DIR=old;
     rmSync(temp,{recursive:true,force:true,maxRetries:3});
+  }
+});
+
+const inPlace={kind:'sheet.categorizedSubtotal',inPlace:true,sheetId,range:'A1:C6',groupColumn:1,columns:[2]};
+for (const p of [true,false]) test('U-G38 in-place runs, native breaks, replace above, reopen, remove and undo, preview='+p,()=>{
+  const s=blank(file,{preview:p});
+  try{
+    s.apply(batch(details,set('D4','beside'),formula('E20','B5*2'),
+      {kind:'sheet.setRowProperties',sheetId,row:5,hidden:true},
+      {kind:'sheet.setProperties',sheetId,fitToPage:true}));
+    const observed=s.observeCell(sheetId,'D4');
+    const first={...inPlace,pageBreaks:true};
+    unchanged(s,()=>{
+      const plan=preview(s,first);
+      assert.deepEqual([plan.schema,plan.groups,plan.destination],[['Group','Amount','Status'],2,'A1:C9']);
+    });
+    s.apply(first);
+    assert.equal(s.resolveCell(observed).cell,'D5');
+    inspect(s,p,doc=>{
+      assert.deepEqual(list(doc,'A4','B4','A8','B8','A9','B9','D5','E23'),['A 汇总',6,'B 汇总',56,'总计',62,'beside',32]);
+      assert.equal(cell(doc,'B9').formula.text,'SUBTOTAL(9,B2:B7)');
+      assert.equal(cell(doc,'E23').formula.text,'B6*2');
+      assert.deepEqual(model(doc).rowBreaks.breaks.map(b=>b.position),[4,9]);
+      assert.deepEqual(model(doc).views[0].selections[0].ranges,['A1:C9']);
+      assert.deepEqual(outline(doc),[[1,2,8,9,false],[2,2,3,4,false],[2,5,7,8,false]]);
+    });
+    assert.ok(s.undo());
+    assert.equal(s.resolveCell(observed).cell,'D4');
+    assert.ok(s.redo());
+    s.apply({...inPlace,range:'A1:C9',summaryBelow:false,operation:'AVERAGE'});
+    inspect(s,p,(doc,xml)=>{
+      assert.equal(model(doc).properties.summaryBelow,false);
+      assert.equal(model(doc).properties.fitToPage,true);
+      assert.equal(model(doc).rowBreaks,undefined);
+      assert.deepEqual(list(doc,'A2','B2','A3','B3','A6','B6','D7'),['总平均值',62/5,'A 平均值',3,'B 平均值',56/3,'beside']);
+      assert.equal(cell(doc,'B2').formula.text,'SUBTOTAL(1,B4:B9)');
+      if (xml)assert.match(xml,/outlinePr[^>]*summaryBelow="0".*pageSetUpPr/su);
+    });
+    const disk=open(file,s.serialize(),{preview:p});
+    try{
+      disk.apply({...inPlace,remove:true,range:'A1:C9'});
+      inspect(disk,p,doc=>{
+        assert.deepEqual(outline(doc),[]);
+        assert.equal(model(doc).properties.summaryBelow,false);
+        assert.equal(model(doc).rows.find(r=>r.index===5).hidden,true);
+        assert.deepEqual(list(doc,'A2','B3','A4','D4','E20'),['A',4,'B','beside',32]);
+        assert.equal(cell(doc,'E20').formula.text,'B5*2');
+      });
+      assert.equal(disk.apply({...inPlace,remove:true}).changed,false);
+    }finally{disk.close()}
+  }finally{s.close()}
+});
+
+test('U-G38 adjacent categories, repeated operation, same-column count, stale and non-owned summary rows',()=>{
+  const s=blank(file,{preview:false});
+  try{
+    s.apply(matrix('A1',[['Group','N','M'],['A',2,3],['B',4,7],['A',8,9]]));
+    const cmd={...inPlace,range:'A1:C4',summaryBelow:false};
+    assert.equal(preview(s,{...cmd,range:'B3'}).range,'A1:C4');
+    for (const invalid of [{columns:[]},{columns:[2,2]},{pageBreaks:1},{operation:'BAD'},{destination:'D1'}])
+      unchanged(s,()=>assert.throws(()=>s.apply({...cmd,...invalid})));
+    s.apply(cmd);
+    assert.deepEqual(list(s,'A3','A5','A7','B2'),['A 汇总','B 汇总','A 汇总',14]);
+    s.apply({...cmd,range:'A1:C8',replace:false,columns:[3]});
+    inspect(s,false,doc=>{
+      assert.deepEqual(list(doc,'B2','C3','B4','C5'),[14,19,2,3]);
+      assert.equal(model(doc).rows.find(r=>r.index===6).outlineLevel,3);
+    });
+    const clear={...cmd,range:'A1:C12',remove:true};
+    s.apply(set('F4','preserve'));
+    unchanged(s,()=>assert.throws(()=>s.apply(clear),/汇总/u));
+    assert.ok(s.undo());
+    s.apply(set('B4',999));
+    unchanged(s,()=>assert.throws(()=>s.apply(clear),/汇总/u));
+    assert.ok(s.undo());
+    s.apply(clear);
+    s.apply({...cmd,operation:'COUNTA',columns:[1]});
+    inspect(s,false,doc=>{
+      assert.deepEqual(list(doc,'B1','A2','B2','A3','B3','B4'),['Group','总计数',3,'A 计数',1,'A']);
+      assert.equal(cell(doc,'B2').formula.text,'SUBTOTAL(3,B4:B8)');
+    });
+  }finally{s.close()}
+});
+
+test('U-G38 native subtotal formula codes for all eleven functions, batch atomicity',()=>{
+  const ops=['AVERAGE','COUNT','COUNTA','MAX','MIN','PRODUCT','STDEV','STDEVP','SUM','VAR','VARP'];
+  for(const [i,operation] of ops.entries()){
+    const s=blank(file,{preview:false});
+    try{
+      s.apply(batch(details,{...inPlace,operation}));
+      assert.equal(cell(s,'B4').formula.text,'SUBTOTAL('+(i+1)+',B2:B3)');
+      assert.equal(cell(s,'B9').formula.text,'SUBTOTAL('+(i+1)+',B2:B7)');
+      assert.ok(s.undo());
+      assert.equal(value(s,'A1'),null);
+    }finally{s.close()}
   }
 });

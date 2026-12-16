@@ -70,13 +70,13 @@ export function readDelimited(source: string, delimiter: string, quote: string):
   return rows.map(row => Array.from({length:width},(_,index) => row[index] ?? ''));
 }
 
-function decode(bytes: Uint8Array, encoding: string) {
+export function decodeDelimited(bytes: Uint8Array, encoding: string) {
   const actual = encoding !== 'auto' ? encoding : bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
     : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
   return new TextDecoder(actual,{fatal:true}).decode(bytes);
 }
 
-function coerce(source: string, type: ColumnType, dateSystem: DateSystem): Cell {
+export function coerceDelimited(source: string, type: ColumnType, dateSystem: DateSystem): Cell {
   if (source === '') return null;
   if (type === 'text') return source;
   if (type === 'date') {
@@ -237,7 +237,7 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
     showExtent();
     preview.replaceChildren();
     accept.disabled = true;
-    try { rawRows = readDelimited(decode(bytes,encoding.value),delimiter.value,quote.value) }
+    try { rawRows = readDelimited(decodeDelimited(bytes,encoding.value),delimiter.value,quote.value) }
     catch (error) {
       status.textContent = local(['无法读取选定规则下的文件','The file could not be read with the selected options'])
         + ' · ' + (error instanceof Error ? error.message : String(error));
@@ -271,7 +271,7 @@ function showImport(view: OfficeView, bytes: Uint8Array, filename: string, selec
     try {
       matrix = rawRows.map((row,rowIndex) => row.map((value,columnIndex) => {
         location = sheetColumn(columnIndex+1)+(rowIndex+1);
-        return coerce(value, headerRow.checked && rowIndex===0 ? 'text' : types[columnIndex]!,dateSystem);
+        return coerceDelimited(value, headerRow.checked && rowIndex===0 ? 'text' : types[columnIndex]!,dateSystem);
       }));
       const rows = matrix.slice(headerRow.checked?1:0,headerRow.checked?13:12);
       tableBody.replaceChildren(...rows.map(values => {

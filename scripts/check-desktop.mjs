@@ -285,6 +285,9 @@ try {
       axisClipboard: ['./check-xlsx-selection-clipboard-desktop.mjs', 'xlsxAxisClipboardFixtures', 'checkXlsxAxisClipboard'],
       pasteSpecial: ['./check-xlsx-paste-special-desktop.mjs', 'xlsxPasteSpecialFixtures', 'checkXlsxPasteSpecial'],
       dispatchFill: ['./check-xlsx-fill-series-desktop.mjs', 'dispatchFillFixtures', 'checkDispatchFill'],
+      localQueries: ['./check-xlsx-local-queries-desktop.mjs','localQueryFixtures','checkLocalQueries'],
+      subtotalUI: ['./check-xlsx-subtotal-desktop.mjs','subtotalFixtures','checkSubtotal'],
+      outline: ['./check-xlsx-outline-desktop.mjs','outlineFixtures','checkOutline'],
       splitWizard: ['./check-xlsx-split-wizard-desktop.mjs','splitWizardFixtures','checkSplitWizard'],
       editLinks: ['./check-xlsx-edit-links-desktop.mjs','editLinksFixtures','checkEditLinks'],
       lookupEntry: ['./check-xlsx-lookup-entry-desktop.mjs','lookupEntryFixtures','checkLookupEntry'],
@@ -4661,6 +4664,7 @@ try {
       await edit();
       await gridValue('Route board','B5','Cedar');
       await openTool('分类汇总');
+      await click(control('生成独立汇总报表'));
       await set('源范围','B4:F10');
       await set('目标首格','K5');
       await until(()=>evaluate('Boolean('+ui(fieldChecked(3))+')'),'available summary columns');

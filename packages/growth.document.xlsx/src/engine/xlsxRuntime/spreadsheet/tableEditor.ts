@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/tableEditor.mjs
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
+import { localQueryNamespace, validateLocalQuery } from './localQuery.js';
 import { editTableAlternative } from './cacheTableExtensions.js';
 import { identifyXlsxTable } from './objectIdentity.js';
 import * as path from 'node:path';
@@ -22,9 +23,115 @@ const TOTALS_ROW_FUNCTIONS = new Set([
     'none', 'sum', 'min', 'max', 'average', 'count', 'countNums', 'stdDev', 'var', 'custom',
 ]);
 
+// Local queries have a native relationship graph and cached data. No provider
+// string, external relationship, automatic refresh or source path is emitted.
+export function addLocalQuery(entries, input, binding) {
+    validateLocalQuery(input);
+    const before = snapshotXlsxPartState(entries);
+    const {parts:{workbook},profile} = inspectXlsxPackage(entries);
+    const ns = profile.spreadsheetml;
+    const directory = path.posix.dirname(workbook);
+    const graph = readXlsxPackageGraph(entries);
+    const drafts = xlsxPartDrafts(entries);
+    const relationships = source => graph.relationshipSets.find(set=>set.sourcePart===source)?.relationships ?? [];
+    const role = name => profile.documentRelationships+'/'+name;
+    const connect = (source, part, kind) => updateOoxmlRelationships(entries, source, {upsert:[{
+        id:allocateRelationshipId(relationships(source)), type:role(kind), targetMode:'Internal',
+        target:path.posix.relative(path.posix.dirname(source),part),
+    }]}, drafts);
+    const links = relationships(workbook).filter(rel=>rel.type===role('connections'));
+    const link = links[0];
+    if (links.length>1 || link && (link.targetMode!=='Internal' || !entries.has(link.resolvedTarget)))
+        throw new Error('工作簿连接关系无效。');
+    const connectionPart = link?.resolvedTarget ?? path.posix.join(directory,'connections.xml');
+    if (!link && entries.has(connectionPart)) throw new Error('已有未绑定的连接部件，不能覆盖。');
+    const document = (name, attributes={}) => {
+        const root=ooxmlElement(ooxmlName('',name,ns),[
+            {name:ooxmlName('','xmlns',OOXML_NAMESPACE.xmlns),value:ns},
+        ]);
+        for (const [key,value] of Object.entries(attributes))
+            setOoxmlAttribute(root,ooxmlName('',key,''),String(value));
+        return {kind:'document',children:[root]};
+    };
+    const child = (parent,key,attrs={}) => {
+        const node=ooxmlElement(ooxmlName(parent.name.prefix,key,ns),Object.entries(attrs).map(
+            ([name,value])=>({name:ooxmlName('',name,''),value:String(value)})));
+        parent.children.push(node);
+        return node;
+    };
+    const recipe = node => {
+        const ext=child(child(node,'extLst'),'ext',{uri:localQueryNamespace});
+        ext.children.push(ooxmlElement(ooxmlName('mq','source',localQueryNamespace),[
+            {name:ooxmlName('xmlns','mq',OOXML_NAMESPACE.xmlns),value:localQueryNamespace},
+            {name:ooxmlName('','spec',''),value:input.spec},
+        ]));
+    };
+    const tree=link?readXlsxPartTree(entries,connectionPart):document('connections');
+    const root=childOoxmlElements(tree,ns,'connections')[0];
+    if (!root) throw new Error('找不到工作簿连接。');
+    const existing=childOoxmlElements(root,ns,'connection');
+    const ids=new Set(existing.map(node=>Number(getOoxmlAttribute(node,'','id'))));
+    const names=new Set(existing.map(node=>getOoxmlAttribute(node,'','name')?.toLowerCase()));
+    let id=1, name=input.name, suffix=1;
+    while (ids.has(id)) id++;
+    while (names.has(name.toLowerCase())) name=input.name.slice(0,240)+' ('+(++suffix)+')';
+    const connection=child(root,'connection',{id,name,refreshedVersion:0,background:0,refreshOnLoad:0,
+        saveData:1,keepAlive:0,savePassword:0});
+    recipe(connection);
+    writeXlsxPartTree(entries,connectionPart,tree);
+    const overrides={[connectionPart]:'application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml'};
+    if (!link)connect(workbook,connectionPart,'connections');
+    if (binding) {
+        const {tablePart,tableTree,columns}=binding;
+        const table=tableTree.children[0];
+        setOoxmlAttribute(table,ooxmlName('','tableType',''),'queryTable');
+        setOoxmlAttribute(table,ooxmlName('','connectionId',''),String(id));
+        const queryPart=n=>path.posix.join(directory,'queryTables','queryTable'+n+'.xml');
+        let k=1;
+        while (entries.has(queryPart(k))) k++;
+        const part=queryPart(k);
+        const query=document('queryTable',{name,connectionId:id,backgroundRefresh:0,refreshOnLoad:0,disableRefresh:0});
+        const host=query.children[0];
+        const fields=child(child(host,'queryTableRefresh',{nextId:columns.length+1}),'queryTableFields',{count:columns.length});
+        const nodes=childOoxmlElements(firstOoxmlElement(table,ns,'tableColumns'),ns,'tableColumn');
+        columns.forEach(({name},i)=>{
+            setOoxmlAttribute(nodes[i],ooxmlName('','queryTableFieldId',''),String(i+1));
+            child(fields,'queryTableField',{id:i+1,tableColumnId:i+1,name});
+        });
+        recipe(host);
+        writeXlsxPartTree(entries,tablePart,tableTree);
+        writeXlsxPartTree(entries,part,query);
+        connect(tablePart,part,'queryTable');
+        overrides[part]='application/vnd.openxmlformats-officedocument.spreadsheetml.queryTable+xml';
+    }
+    updateOoxmlContentTypes(entries,{overrides},drafts);
+    return diffXlsxPartState(before,entries);
+}
+
 export function applyXlsxAddTableEdit(entries, edit) {
     const before = snapshotXlsxPartState(entries);
     const context = tableContext(entries, edit.sheetId);
+    const allTables = workbookTables(entries, context.workbook);
+    if (edit.localQuery!==undefined) {
+        validateLocalQuery(edit.localQuery);
+        if (edit.localQuery.onlyConnection) throw new Error('单独保存连接不能同时创建查询表。');
+        if (edit.name===undefined) {
+            const used = new Set([...context.workbook.definedNames.map(item=>item.name),
+                ...allTables.flatMap(t=>[t.name,t.displayName])].map(name=>name.toLowerCase()));
+            let stem=edit.localQuery.name.trim().replace(/[^\p{L}\p{N}_.]+/gu,'_');
+            if (!/[\p{L}\p{N}]/u.test(stem)) stem='LocalQuery';
+            // A1/R1C1 references, numeric prefixes and bare R or C are not legal names.
+            try { validateXlsxDefinedName(stem); }
+            catch { stem='_'+stem; }
+            const characters=Array.from(stem);
+            let n=1,name=characters.slice(0,255).join('');
+            while (used.has(name.toLowerCase())) {
+                const suffix='_'+(++n);
+                name=characters.slice(0,255-suffix.length).join('')+suffix;
+            }
+            edit={...edit,name};
+        }
+    }
     validateTableName(edit.name, context.workbook);
     const range = parseXlsxCellRangeReference(edit.range);
     const width = range.end.column - range.start.column + 1;
@@ -37,8 +144,9 @@ export function applyXlsxAddTableEdit(entries, edit) {
         headerRowCount: 1, totalsRowCount: 0, totalsRowShown: false,
     });
     validateTableFilterRows(edit.autoFilter !== false, rowSettings);
-    const allTables = context.workbook.sheets.flatMap((sheet) => sheet.kind === 'worksheet'
-        ? parseXlsxWorksheetModel(entries, sheet.id).tables : []);
+    if (edit.localQuery!==undefined && (rowSettings.headerRowCount!==1 || rowSettings.totalsRowCount ||
+            range.start.row===range.end.row || columns.some(column=>column.calculatedColumnFormula||!column.name.trim())))
+        throw new Error('查询表需要一行有效标题和至少一行明细。');
     if (allTables.some(({ name, displayName }) => name.toLocaleLowerCase('und') === edit.name.toLocaleLowerCase('und')
         || displayName.toLocaleLowerCase('und') === edit.name.toLocaleLowerCase('und')))
         throw new Error(`Duplicate XLSX table name: ${edit.name}`);
@@ -50,7 +158,8 @@ export function applyXlsxAddTableEdit(entries, edit) {
     const tableTree = tableDocument(context, { ...edit, columns, ...rowSettings }, range, numericId);
     editTableAlternative(tableTree.children[0],edit);
     identifyXlsxTable(entries, tableTree.children[0]);
-    writeXlsxPartTree(entries, tablePart, tableTree);
+    if (edit.localQuery!==undefined) addLocalQuery(entries,edit.localQuery,{tablePart,tableTree,columns});
+    else writeXlsxPartTree(entries, tablePart, tableTree);
     updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, context.sheet.partPath, { upsert: [{
         id: relationshipId,

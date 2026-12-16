@@ -37,7 +37,7 @@ import { applyXlsxRangeStyleEdit } from './styleEditor.js';
 import { recalculateXlsxWorkbook } from './calculationEditor.js';
 import { applyXlsxFilterRangeEdit, applyXlsxRemoveDuplicatesEdit, applyXlsxSortRangeEdit, applyXlsxTextToColumnsEdit, dataToolAst } from './dataToolsEditor.js';
 import { checkDelimitedTarget, delimitedTarget } from '../ast/delimitedTarget.js';
-import { applyXlsxAddTableEdit, applyXlsxDeleteTableEdit, applyXlsxUpdateTableEdit } from './tableEditor.js';
+import { addLocalQuery, applyXlsxAddTableEdit, applyXlsxDeleteTableEdit, applyXlsxUpdateTableEdit } from './tableEditor.js';
 import { applyXlsxAddAttachmentEdit, applyXlsxAddCameraEdit, applyXlsxAddChartEdit, applyXlsxAddCheckboxEdit, applyXlsxAddImageEdit, applyXlsxChartPresentationEdit, applyXlsxCopyChartEdit, applyXlsxCreatePivotChartEdit, applyXlsxDeleteDrawingEdit, applyXlsxMoveChartToSheetEdit,
     applyXlsxSetChartCategoryAxisEdit, applyXlsxSetChartTrendlineEdit, applyXlsxSetChartTypeEdit, applyXlsxSetDrawingAnchorEdit,
     applyXlsxUpdateChartSeriesEdit, applyXlsxInsertDrawingShapeEdit, applyXlsxRefreshChartCachesEdit, applyXlsxRefreshWorksheetChartsEdit,
@@ -48,7 +48,7 @@ import { applyXlsxAutoFitColumnsEdit, applyXlsxAutoFitRowsEdit } from './layoutM
 import { applyXlsxWorksheetOutline } from './worksheetOutline.js';
 import { setXlsxCellCheckbox } from './cellControls.js';
 import { deleteXlsxFormControl,editXlsxCheckbox } from './worksheetFormControls.js';
-import { parseXlsxCellRangeReference } from './cellReference.js';
+import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 
 const handlers = new Map();
 const descriptors = [];
@@ -125,13 +125,25 @@ register('workbook.importDelimitedSheet', (entries, command) => {
             if (bounds.end.column > width || bounds.end.row > values.length) throw new RangeError('XLSX import date format exceeds the imported area');
         }
     }
-    const structure = applyXlsxWorkbookStructureEdit(entries, { kind: 'addSheet', name: command.name });
+    const localQuery=command.localQuery;
+    if (localQuery?.onlyConnection===true) return addLocalQuery(entries,localQuery);
+    const structure = applyXlsxWorkbookStructureEdit(entries, { kind: 'addSheet', name: command.name,
+        ...(localQuery!==undefined ? {position:0} : {}) });
     const cells = applyXlsxWorksheetEdit(entries, { kind: 'setRange', sheet: command.name, startCell: 'A1', values });
-    if (!format) return [...structure, ...cells];
+    if (!format && localQuery===undefined) return [...structure, ...cells];
     const sheet = parseXlsxWorkbookModel(entries).sheets.find(sheet => sheet.name === command.name);
-    const [range, ...additionalRanges] = format.ranges;
-    const styles = applyXlsxRangeStyleEdit(entries,{ sheetId:sheet.id,range,additionalRanges,style:{numberFormat:format.numberFormat} });
-    return [...structure, ...cells, ...styles];
+    const changed=[...structure,...cells];
+    if (format) {
+        const [range, ...additionalRanges] = format.ranges;
+        changed.push(...applyXlsxRangeStyleEdit(entries,{ sheetId:sheet.id,range,additionalRanges,style:{numberFormat:format.numberFormat} }));
+    }
+    if (localQuery!==undefined) {
+        if (values[0].some(v=>typeof v!=='string'||!v.trim())) throw new Error('查询表需要有效的文本列名。');
+        const range='A1:'+formatXlsxCellReference({row:values.length,column:width});
+        changed.push(...applyXlsxAddTableEdit(entries,{sheetId:sheet.id,range,columns:values[0],localQuery,
+            style:{name:'TableStyleMedium2',showRowStripes:true}}));
+    }
+    return [...new Set(changed)];
 }, { invalidatesCalculation: true });
 register('workbook.renameSheet', (entries, command, options) => applyXlsxWorkbookStructureEdit(entries, {
     kind: 'renameSheet', sheetId: command.sheetId, name: command.name, workbookName: options.workbookName,

@@ -11,6 +11,7 @@ import { sheetRange } from '@mokrew/document/sheet-layout';
 import { diagnoseXlsxFormula } from '../spreadsheet/formulaLanguage.js';
 import { referenceChanges } from '../ast/referenceOwners.js';
 import { assertXlsxPasteValues } from '../ast/foreignClipboard.js';
+import { planInPlaceSubtotal } from '../ast/inPlaceSubtotal.js';
 import { projectQueryRefresh } from '../ast/queryRefresh.js';
 import { delimitedTarget,checkDelimitedTarget } from '../ast/delimitedTarget.js';
 import { assertXlsxOwnership } from './ownership.js';
@@ -351,7 +352,7 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
   options={...options,replaying,mergeReview:planValidation ? mergeReview : undefined};
   options.signal?.throwIfAborted();
   if (!replaying && command.kind === 'document.batch') checkCellConditions(initial.ast,command,initial.handles ?? new Map(),options.cellLocator);
-  const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
+  const commands = command.kind === 'document.batch' ? [...validateDocumentBatch(command)] : [command];
   const approval = command.validationApproval;
   if (approval !== undefined && (!approval || approval.generation !== validationGeneration
       || approval.command !== validationFingerprint(command))) {
@@ -410,7 +411,8 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     references.length = 0;
     retiredDefinedNames.clear();
   }
-  for (const [commandIndex, nested] of commands.entries()) {
+  for (let commandIndex=0; commandIndex<commands.length; commandIndex++) {
+    const nested=commands[commandIndex];
     const wasManual = working.ast.workbook.calculation?.mode === 'manual';
     let precedingReferences = references.length;
     let recalculateAll = false;
@@ -443,6 +445,17 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       const source = describeLocalInput(nested);
       if (source) imports.push(source);
       working = prepareGrid(working,nested,filePath,options);
+      // Plan only after previous edits have flushed. The generated edits go
+      // through the same authorization, protection, reference and handle
+      // machinery as ordinary axis operations, with one history entry.
+      if (nested.kind==='sheet.categorizedSubtotal' && nested.inPlace===true) {
+        assertXlsxOwnership(working.ast,nested);
+        const plan=planInPlaceSubtotal(working.ast,nested,options.formulaEnvironment);
+        if (plan.commands.length+commands.length-1>1_000) throw RangeError('分类汇总操作过多，请缩小选区。');
+        commands.splice(commandIndex,1,...plan.commands);
+        commandIndex--;
+        continue;
+      }
       const handles = working.handles;
       const sheetSpanChange = ['workbook.moveSheet','workbook.copySheet','workbook.importWorksheet','workbook.addSheet'].includes(nested.kind)
         && hasXlsxSheetSpans(working.ast);

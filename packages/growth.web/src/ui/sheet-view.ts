@@ -53,6 +53,7 @@ import type { PivotPresentation } from './sheet-pivot-cell.js';
 import { sheetDateOrders, type SheetDateOrder } from './sheet-date-entry.js';
 import type { SheetClipboardSource, SheetPasteChoice } from './sheet-clipboard.js';
 import { combineSheetSelections, selectionBox, selectionContains, subtractSheetSelection } from './sheet-selection.js';
+import {sheetOutlineActions} from './sheet-outline-tools.js';
 import { mountSheetOutline, sheetOutlineDepth, sheetOutlineLane } from './sheet-outline.js';
 import type { SheetOutline, SheetOutlineGroup } from './sheet-outline.js';
 import { mountSheetSplitters } from './sheet-split.js';
@@ -5074,6 +5075,13 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   grid.addEventListener('keydown', event => {
     const pane = event.target === cellInput && !entry ? activePane : panes.find(item => item.scroller === event.target);
     if (!pane || writing || isComposing(event)) return;
+    if (event.shiftKey && event.altKey && !event.metaKey && !event.ctrlKey && !entry && changeAxis
+        && current && latestSelection?.sheet===current.sheet.id && (event.key==='ArrowRight' || event.key==='ArrowLeft')) {
+      event.preventDefault();
+      if (!event.repeat) sheetOutlineActions(app,latestSelection,current.sheet.outlineGroups??[],
+        current.sheet.protection,changeAxis).edit(event.key==='ArrowRight'?'group':'ungroup');
+      return;
+    }
     if (event.key === 'Escape' && tableResize) {
       event.preventDefault();
       clearTableResize();

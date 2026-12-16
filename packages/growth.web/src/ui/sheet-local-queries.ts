@@ -1,0 +1,432 @@
+import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout';
+import type {WorkbookDataSourceRecord as RecordRow} from '@mokrew/contracts/spreadsheet-package';
+import type {PathListing} from '@mokrew/contracts/paths';
+import {element,button,field,input} from './dom.js';
+import type {DataContext} from './sheet-local-data.js';
+import type {SheetSelection} from './office-workbench.js';
+import {records,object,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
+import {openPathPicker} from './path-picker.js';
+import {openQueryEditor,type QueryResult} from './sheet-query-editor.js';
+import {openQueryImport,type ImportItem,type ImportSelection} from './sheet-query-import.js';
+import type {QueryMatrix} from './sheet-query-plan.js';
+import {parseQuerySource,checkedQuery,folderRows,sourceRows,textMatrix,type QuerySource} from './sheet-query-source.js';
+
+type Book={id:string;revision:number;sheets:Fields[];name:string;version?:string};
+type Host={
+  tools:OfficeTools;context:DataContext;locked:boolean;current:()=>Book;
+  selected:()=>SheetSelection|undefined;book:(path:string)=>Promise<Book>;
+  records:()=>Promise<RecordRow[]>;grid:(b:Book,s:Fields,r:string)=>Promise<{matrix:QueryMatrix}>;
+  read:(id:string,fields:Fields)=>Promise<{document:{revision:number};content:Fields}>;
+};
+type SourceItem=ImportItem & {path:string;sheet:string};
+type Input={name:string;spec:QuerySource;path:string};
+const books=['xlsx','xlsm','xltx','xltm'],texts=['csv','tsv','txt'];
+const leaf=(path:string)=>path.split(/[\\/]/u).at(-1)!;
+const title=(s:Fields)=>stringValue(s.name);
+const equals=(a:QueryMatrix,b:QueryMatrix)=>JSON.stringify(a)===JSON.stringify(b);
+const activeTab=(b:Book,name:string)=>b.sheets.find(s=>s.name===name);
+const contains=(range:string,selection:SheetSelection)=>{
+  const b=sheetRange(range),p=sheetAddress(selection.cell);
+  return b&&p&&p.row>=b.start.row&&p.row<=b.end.row&&p.column>=b.start.column&&p.column<=b.end.column;
+};
+function freshName(name:string,names:Set<string>){
+  const base=name.replace(/[\\/*?:\[\]]/gu,'_').trim().replace(/^'+|'+$/gu,'')||'Query';
+  let candidate=base.slice(0,31);
+  for(let i=2;names.has(candidate.toLowerCase());i++)candidate=base.slice(0,30-String(i).length)+'_'+i;
+  names.add(candidate.toLowerCase());return candidate;
+}
+const used=(s:Fields)=>{
+  const end=object(s.usedCell);
+  return 'A1:'+sheetColumn(Number(end.column)||1)+(Number(end.row)||1);
+};
+const strip=(value:string)=>value.replace(/\.(?:xlsx|xlsm|xltx|xltm|csv|txt|tsv)$/iu,'');
+function dialog(title:string){
+  const panel=element('dialog','sheet-source-manager');
+  panel.setAttribute('aria-label',title);
+  const header=element('header');
+  header.append(element('strong','',title),button('关闭窗口',()=>panel.close(),'x'));
+  const body=element('div','sheet-source-body'),actions=element('footer');
+  const status=element('div','muted');status.setAttribute('role','status');
+  panel.append(header,body,status,actions);
+  panel.onclose=()=>panel.remove();
+  return {panel,body,actions,status,show(){document.body.append(panel);panel.showModal()}};
+}
+
+export function localQueries(host:Host){
+  const {tools,context,selected,current,book,grid,locked}=host;
+  const {app}=tools,{scope}=context;
+  const t=(zh:string,en:string)=>tools.label([zh,en]);
+  const sheets=current().sheets;
+  const guard=(source:Book)=>{
+    const state=context.current();
+    if(!state||state.id!==source.id||state.revision!==source.revision)
+      throw Error(t('目标工作簿已更改，请重新预览。','Destination changed. Preview again.'));
+  };
+  const browse=async(path:string)=>app.api<PathListing>('workspace.browse',{workspace:scope.workspace,path,skipSymbolicLinks:true});
+  const choose=(caption:string,extensions?:string[],multiple=false)=>new Promise<string[]>(resolve=>{
+    let values:string[]=[];
+    const shared={title:caption,workspace:scope.workspace,accept:app.tr('confirm'),
+      confirm:async(paths:string[])=>{values=paths},accepted:()=>resolve(values),cancelled:()=>resolve([])};
+    openPathPicker(app,extensions?{kind:'file',extensions,multiple,...shared}:{kind:'directory',...shared});
+  });
+  // An open document can still serve a cached grid after its file disappears.
+  // Require the current disk version both when listing and after reading a grid.
+  async function verifySource(b:Book){
+    const state=await app.api<Book & {sourceState?:string;dirty:boolean}>('document.status',{
+      ...scope,id:b.id,checkSource:true,keepDraft:true});
+    if(state.sourceState==='missing')throw Error(t('找不到来源文件，请重新选择来源。','Source file not found. Choose the source again.'));
+    if(state.dirty||state.sourceState||b.version!==state.version||b.revision!==state.revision)
+      throw Error(t('来源存在未保存的编辑或已更改，请先保存并重新预览。','Save changes to the source and preview again.'));
+  }
+  async function items(paths:string[]){
+    const result:SourceItem[]=[];
+    for(const path of paths){
+      const file=leaf(path);
+      if(/\.(csv|tsv|txt)$/iu.test(file)){
+        result.push({name:strip(file),file,sheet:strip(file),text:true,path,
+          load:async(e,d)=>textMatrix((await context.file(path,texts)).base64,file,e,d)});
+      }else{
+        const b=await book(path);
+        if(b.id===scope.id)throw Error(t('当前工作簿请使用“从表格/区域获取”。','Use From Table/Range in this workbook.'));
+        await verifySource(b);
+        for(const sheet of b.sheets){
+          if(sheet.kind&&sheet.kind!=='worksheet')continue;
+          result.push({name:title(sheet),sheet:title(sheet),file,text:false,path,
+            load:async()=>{
+              const {matrix}=await grid(b,sheet,used(sheet));
+              await verifySource(b);
+              return matrix;
+            }});
+        }
+      }
+    }
+    return result;
+  }
+  async function folderItems(directory:string){
+    const listing=await browse(directory);
+    const paths=listing.entries.filter(x=>x.kind==='file'&&!x.name.startsWith('~$')&&/\.(?:xlsx|xlsm|xltx|xltm|csv|tsv|txt)$/iu.test(x.name))
+      .sort((a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true})).map(f=>f.path);
+    if(!paths.length||paths.length>32)throw Error(t('请选择包含 1 至 32 份工作簿或文本文件的目录。','Select a folder with 1–32 workbook or text files.'));
+    return items(paths);
+  }
+
+  async function acquire(spec:QuerySource,path:string):Promise<QueryMatrix>{
+    if(spec.kind==='range'){
+      const own=current(),sheet=activeTab(own,spec.sheet!);
+      if(!sheet)throw Error(t('来源工作表已更名或移除。','Source sheet was renamed or removed.'));
+      return sourceRows((await grid(own,sheet,spec.range!)).matrix,spec);
+    }
+    if(!path)throw Error(t('请先选择本地来源，原数据未变。','Choose a local source. Existing data retained.'));
+    if(spec.kind==='folder'){
+      const files=await folderItems(path);
+      return folderRows(spec,async(file,sheet)=>{
+        const item=files.find(i=>i.file===file&&i.sheet===sheet);
+        if(!item)throw Error(t('目录中缺少所选文件或工作表。','A selected file or sheet is missing.'));
+        return item.load(spec.encoding,spec.delimiter);
+      });
+    }
+    const list=await items([path]);
+    const selected=list.find(x=>spec.kind==='text'?x.text:!x.text&&x.sheet===spec.sheet);
+    if(!selected)throw Error(t('找不到原工作表或来源类型不符。','The worksheet or source type changed.'));
+    return sourceRows(await selected.load(spec.encoding,spec.delimiter),spec);
+  }
+
+  // Only this session's explicit selections confer local access. The workbook
+  // carries a projection, never an authority to open its own source paths.
+  const key=(r:RecordRow)=>'query:'+r.connection+':'+(r.localSpec??r.part);
+  const pathOf=(r:RecordRow)=>context.authorized.get(key(r))??(!r.localSpec&&context.authorized.get(r.part)||'');
+  async function editor(inputs:Input[],initial:Book){
+    const selections=await Promise.all(inputs.map(async input=>{
+      const reload=()=>acquire(input.spec,input.path);
+      return {name:input.name,matrix:await reload(),reload,steps:input.spec.steps};
+    }));
+    guard(initial);
+    async function output(results:QueryResult[]){
+      guard(initial);
+      const names=new Set(initial.sheets.map(s=>title(s).toLowerCase()));
+      const existing=new Set((await host.records()).map(row=>row.connection));
+      const commands:Fields[]=[],paths=new Map<string,string[]>();
+      let destination:{sheet:string;ref:string}|undefined;
+      for(const result of results){
+        const input=inputs[result.index]!;
+        const spec={...input.spec,steps:result.steps};
+        const serialized=JSON.stringify(spec);
+        parseQuerySource(serialized);
+        const matrix=checkedQuery(await acquire(spec,input.path),result.steps);
+        if(!equals(matrix,result.matrix))throw Error(t('来源内容已变化，请在编辑器中立即更新。','Source changed. Refresh the preview.'));
+        const name=freshName(result.name,names);
+        const localQuery={name,spec:serialized,...(result.onlyConnection?{onlyConnection:true}:{})};
+        if(input.path)paths.set(serialized,[...paths.get(serialized)??[],input.path]);
+        if(result.destination&&!localQuery.onlyConnection){
+          const {sheetId,startCell}=result.destination,point=sheetAddress(startCell);
+          const target=sheets.find(s=>s.id===sheetId);
+          if(!point||!target||object(target.protection).sheet)throw Error('目标区域不可用。');
+          const review=(await host.read(scope.id,{view:'delimitedTarget',sheetId,startCell,rowCount:matrix.length,columnCount:matrix[0]!.length})).content;
+          if(review.collisionCount||!review.targetDigest)throw Error('目标区域含有数据或不可写，请选取空白区域。');
+          const end=sheetColumn(point.column+matrix[0]!.length-1)+(point.row+matrix.length-1);
+          commands.push({kind:'sheet.setRange',sheet:sheetId,startCell,values:matrix,delimitedTarget:{targetDigest:review.targetDigest,allowOverwrite:false}},
+            {kind:'sheet.addTable',sheetId,range:startCell+':'+end,columns:matrix[0],localQuery});
+          destination={sheet:title(target),ref:startCell};
+        }else{
+          commands.push({kind:'workbook.importDelimitedSheet',name,values:matrix,localQuery});
+          if(!localQuery.onlyConnection)destination={sheet:name,ref:'A1'};
+        }
+      }
+      guard(initial);
+      if(!commands.length)throw Error('请先选择要输出的查询。');
+      await tools.dispatch(commands.length===1?commands[0]!:{kind:'document.batch',commands});
+      const rows=await host.records();
+      for(const r of rows){
+        if(r.kind!=='connection'||existing.has(r.connection))continue;
+        const path=paths.get(r.localSpec??'')?.shift();
+        if(path)context.authorized.set(key(r),path);
+      }
+      if(destination){
+        const view=await host.read(scope.id,{view:'workbench'});
+        const id=activeTab({...initial,sheets:records(object(view.content.workbook).sheets)},destination.sheet)?.id;
+        if(id)context.locate(String(id),destination.ref);
+      }
+    }
+    openQueryEditor(tools,{items:selections,sheets:sheets.filter(s=>s.hidden!==true).map(s=>({id:stringValue(s.id),name:title(s)})),output});
+  }
+
+
+  async function fromFiles(folder=false){
+    const state=current();
+    const pickFiles=()=>choose(t('选择来源文件','Choose source files'),[...books,...texts],true);
+    const paths=folder?await choose(t('选择数据文件夹','Choose data folder')):await pickFiles();
+    if(!paths.length)return;
+    const inputs=folder?await folderItems(paths[0]!):await items(paths);
+    if(!inputs.length)throw Error('没有可读取的工作表或本地文件。');
+    guard(state);
+    const selection=(s:ImportSelection,listing=false):Input=>{
+      const selected=s.indexes.map(i=>inputs[i]!);
+      const item=selected[0]!;
+      const name=folder?leaf(paths[0]!):item.file;
+      const spec:QuerySource={version:1,kind:folder?'folder':item.text?'text':'workbook',name,
+        header:s.header,columns:s.columns,encoding:s.encoding,delimiter:s.delimiter,steps:[],
+        ...(folder?{files:selected.map(i=>({file:i.file,sheet:i.sheet})),skipErrors:s.skipErrors,listFiles:listing}:{sheet:item.sheet})};
+      return {spec,name:folder?(listing?'目录-':'合并结果-')+name:item.name,path:folder?paths[0]!:item.path};
+    };
+    openQueryImport(tools,{folder,items:inputs.slice(),
+      add:folder?undefined:async()=>{
+        const newItems=await items(await pickFiles());
+        if(newItems.some(n=>inputs.some(i=>i.file===n.file)))throw Error('已添加同名文件。');
+        inputs.push(...newItems);return newItems;
+      },
+      submit:async rows=>editor(rows.map(s=>selection(s)),state),
+      custom:async files=>{
+        const indexes=files.map(name=>inputs.findIndex(i=>i.file===name)).filter(i=>i>=0);
+        if(!indexes.length)throw Error('请选择文件。');
+        await editor([selection({header:1,columns:[0,1],indexes,encoding:'auto',delimiter:'auto',skipErrors:false},true)],state);
+      }});
+  }
+  function fromRange(){
+    const state=current(),selection=selected();
+    const sheet=sheets.find(s=>s.id===selection?.sheet);
+    if(!selection||!sheet)return;
+    const table=records(sheet.tables).find(item=>contains(stringValue(item.range),selection));
+    const start=async(range:string)=>{
+      const b=sheetRange(range);
+      if(!b||b.sheet||b.end.row<=b.start.row)throw Error(t('请选择包含标题及数据的区域。','Include headers and at least one data row.'));
+      const spec:QuerySource={version:1,kind:'range',name:stringValue(table?.displayName??table?.name)||title(sheet),
+        sheet:title(sheet),range,header:1,columns:Array.from({length:b.end.column-b.start.column+1},(_,i)=>i),
+        encoding:'auto',delimiter:'auto',steps:[]};
+      await editor([{name:spec.name,spec,path:''}],state);
+    };
+    if(table){app.act(()=>start(stringValue(table.range)));return}
+    const p=dialog(t('从表格/区域获取','From Table/Range'));
+    const area=input(t('数据区域','Range'),selection.range);
+    p.body.append(element('strong','',title(sheet)),field(area.placeholder,area));
+    p.actions.append(button(app.tr('cancel'),()=>p.panel.close()),button(app.tr('confirm'),async()=>{
+      try{await start(area.value.trim().replaceAll('$','').toUpperCase());p.panel.close()}
+      catch(e){p.status.textContent=(e as Error).message}
+    },undefined,'primary-button'));
+    p.show();area.select();
+  }
+
+  const inSelection=(row:RecordRow)=>{
+    const s=selected();
+    return row.kind==='query'&&s&&sheets.find(i=>i.id===s.sheet)?.name===row.sheet&&row.reference&&contains(row.reference,s);
+  };
+  async function changeSource(row:RecordRow){
+    const state=current();
+    const spec=row.localSpec?parseQuerySource(row.localSpec):undefined;
+    const isLink=row.kind==='external-book';
+    if(spec?.kind==='range')throw Error('此查询来自当前工作簿。');
+    const [path]=await choose(t('选择本地来源','Choose local source'),
+      isLink||spec?.kind==='workbook'?books:spec?.kind==='folder'?undefined:texts);
+    if(!path)return false;
+    if(isLink){
+      const data=await context.file(path,books);
+      guard(state);
+      await tools.dispatch({kind:'workbook.replaceLinkedWorkbook',part:row.part,path,base64:data.base64});
+      context.authorized.set(row.part,path);
+    }else{
+      if(spec){
+        const preview=checkedQuery(await acquire(spec,path),spec.steps);
+        assertLayout(row,preview);
+      }
+      guard(state);
+      context.authorized.set(key(row),path);
+    }
+    return true;
+  }
+  function assertLayout(row:RecordRow,matrix:QueryMatrix){
+    const range=row.reference&&sheetRange(row.reference);
+    if(range&&(matrix.length!==range.end.row-range.start.row+1||matrix[0]?.length!==range.end.column-range.start.column+1))
+      throw Error(t('来源大小与查询结果范围不一致，已保留原数据。','Source size changed. Existing data retained.'));
+  }
+  async function update(row:RecordRow,version:Book){
+    if(row.refresh?.disabled)throw Error('此查询已禁用刷新。');
+    if(row.kind==='external-book'){
+      const path=context.authorized.get(row.part);
+      if(!path)throw Error('请先选择本地来源。');
+      const data=await context.file(path,books);
+      guard(version);
+      await tools.dispatch({kind:'workbook.refreshLinkedWorkbook',path,part:row.part,base64:data.base64});
+      return;
+    }
+    const spec=row.localSpec?parseQuerySource(row.localSpec):undefined;
+    const path=spec?.kind==='range'?'':pathOf(row);
+    if(!path&&spec?.kind!=='range')throw Error('请先在数据管理中选择本地来源。');
+    const matrix=spec?checkedQuery(await acquire(spec,path),spec.steps):textMatrix((await context.file(path,texts)).base64,path,'auto','auto');
+    const [fields,...values]=matrix;
+    if(!fields||!values.length)throw Error('来源缺少字段或数据。');
+    const target=sheets.find(s=>s.name===row.sheet),b=sheetRange(row.reference??'');
+    if(!target||!b||object(target.protection).sheet)throw Error('目标不可编辑。');
+    guard(version);
+    await tools.dispatch({kind:'sheet.setRange',sheet:target.id,startCell:sheetColumn(b.start.column)+(b.start.row+1),values,
+      queryRefresh:{part:row.part,range:row.reference,connectionId:Number(row.connection),path,fields,
+        ...(spec?{sourceKind:spec.kind}:{})}});
+  }
+
+  async function refresh(all:boolean,one?:RecordRow){
+    const initial=current(),found=await host.records();
+    guard(initial);
+    const list=one?[one]:found.filter(row=>all?(row.kind==='query'||row.kind==='external-book'):inSelection(row));
+    const p=dialog(all?t('全部刷新','Refresh All'):t('刷新数据','Refresh Data'));
+    p.panel.classList.add('sheet-refresh-report');
+    p.body.append(element('p','',t('只读取已选取的本地来源，刷新会更新下列区域。','Only selected local sources will update these ranges.')));
+    const line=(row:RecordRow)=>[row.title,row.sheet,row.reference].filter(Boolean).join(' · ');
+    for(const row of list)p.body.append(element('div','',line(row)));
+    const close=button(list.length?app.tr('cancel'):t('关闭','Close'),()=>p.panel.close());
+    p.actions.append(close);
+    if(list.length){
+      const submit=button(t('刷新','Refresh'),async()=>{
+        submit.disabled=close.disabled=true;
+        p.panel.oncancel=e=>e.preventDefault();
+        const exit=p.panel.querySelector('header button') as HTMLButtonElement;
+        exit.disabled=true;
+        let successes=0,version=initial;
+        p.body.replaceChildren();
+        for(const row of list){
+          try{
+            await update(row,version);successes++;version=current();
+            p.body.append(element('div','',line(row)+' · '+t('已刷新','Refreshed')));
+          }catch(e){
+            p.body.append(element('div','',line(row)+' · '+String((e as Error).message)+' · '+t('保留原数据','Original retained')));
+          }
+        }
+        p.status.textContent=t('刷新完成','Refresh complete')+' '+successes+' / '+list.length;
+        p.panel.oncancel=null;submit.remove();exit.disabled=false;
+        close.replaceWith(button(t('关闭','Close'),()=>p.panel.close()));
+      },undefined,'primary-button');
+      p.actions.append(submit);
+    }else p.status.textContent=t('没有可刷新来源','No refreshable sources');
+    p.show();
+  }
+
+
+  // Present one row per connection and result, with unbound connections
+  // retained. A refresh never executes the provider saved by another app.
+  async function manager(mode:'manage'|'connections'|'editor',focus?:string){
+    const state=current(),rows=await host.records();
+    guard(state);
+    const queries=rows.filter(r=>r.kind==='query');
+    const visible=rows.filter(r=>mode==='connections'?r.kind==='connection'&&!queries.some(q=>q.connection===r.connection&&(q.dataType==='Power Query'||q.localSpec)):
+      r.kind!=='connection'||!queries.some(q=>q.connection===r.connection));
+    const p=dialog(mode==='connections'?t('工作簿连接','Workbook Connections'):mode==='editor'?t('查询编辑器','Query Editor'):t('数据管理','Data Management'));
+    const list=element('select'),detail=element('section'),actions=element('div','sheet-source-buttons');
+    list.setAttribute('aria-label',t('连接与查询','Connections and queries'));list.size=7;
+    const rowKey=(r:RecordRow)=>r.part+'|'+r.connection;
+    for(const row of visible)list.add(new Option([row.title,row.sheet,row.reference].filter(Boolean).join(' · '),rowKey(row)));
+    const index=visible.findIndex(r=>focus?rowKey(r)===focus:inSelection(r));
+    list.selectedIndex=index>=0?index:visible.length?0:-1;
+    const selected=()=>visible[list.selectedIndex];
+    function run(name:string,fn:()=>Promise<unknown>,disabled=false){
+      const b=button(name,async()=>{
+        if(b.disabled)return;
+        b.disabled=true;p.status.textContent='';
+        try{guard(state);await fn()}catch(error){p.status.textContent=(error as Error).message}
+        finally{b.disabled=disabled}
+      });
+      b.disabled=disabled;actions.append(b);
+    }
+    const render=()=>{
+      const row=selected();
+      actions.replaceChildren();detail.replaceChildren();
+      const add=async(folder=false)=>{
+        await fromFiles(folder);
+        if(document.querySelector('.sheet-query-import[open]'))p.panel.close();
+      };
+      run(mode==='connections'?t('添加(A)…','Add…'):t('从文件获取(F)…','From File…'),()=>add(),locked);
+      if(mode!=='connections')run(t('从文件夹获取(J)…','From Folder…'),()=>add(true),locked);
+      if(!row){
+        detail.append(element('div','muted',t('暂无数据','No data yet')));
+        p.status.textContent=t('连接(0)','Connections (0)');
+        return;
+      }
+      const link=row.kind==='external-book';
+      let spec:QuerySource|undefined;
+      if(row.localSpec){
+        try{spec=parseQuerySource(row.localSpec)}
+        catch{detail.append(element('div','muted',t('查询设置无效，已保留现有结果。','Invalid query settings. Existing results retained.')))}
+      }
+      const path=link?context.authorized.get(row.part):pathOf(row);
+      detail.append(element('strong','',row.title),
+        element('div','',[row.sheet,row.reference,spec?.name,spec?.sheet,spec?.range].filter(Boolean).join(' · ')),
+        element('div','',path?t('已选来源','Selected source')+' · '+path:spec?.kind==='range'?t('当前工作簿','This workbook'):t('未选择本地源','No local source selected')));
+      if(row.detail)detail.append(element('div','muted',row.detail.slice(0,12).join(' · ')));
+      if(spec||link||row.kind==='query'){
+        run(t('更改源','Change source'),async()=>{
+          if(await changeSource(row)){
+            p.panel.close();await manager(mode,rowKey(row));
+          }
+        },locked||spec?.kind==='range');
+        if(spec)run(t('预览','Preview'),async()=>{
+          await editor([{name:row.sheet||row.title,spec,path:path??''}],state);
+          p.panel.close();
+        });
+        if(row.kind!=='connection')run(t('刷新数据','Refresh data'),async()=>{
+          p.panel.close();await refresh(false,row);
+        },locked||!!row.refresh?.disabled);
+      }
+      if(row.kind==='connection'&&!queries.some(q=>q.connection===row.connection)){
+        run(t('删除(D)','Remove'),async()=>{
+          if(!await confirmRemoval(row.title))return;
+          guard(state);
+          await tools.dispatch({kind:'workbook.removeConnection',connectionId:Number(row.connection)});
+          context.authorized.delete(key(row));
+          p.panel.close();await manager(mode);
+        },locked);
+      }
+      p.status.textContent=t('连接','Connections')+' ('+visible.length+')';
+    };
+    function confirmRemoval(name:string){
+      return new Promise<boolean>(resolve=>{
+        const confirm=dialog(t('删除连接','Remove connection'));
+        confirm.body.append(element('p','',t('确认删除连接 ','Remove connection ')+name+'?'));
+        confirm.actions.append(button(app.tr('cancel'),()=>confirm.panel.close()),
+          button(app.tr('confirm'),()=>confirm.panel.close('remove'),undefined,'primary-button'));
+        confirm.panel.addEventListener('close',()=>resolve(confirm.panel.returnValue==='remove'),{once:true});
+        confirm.show();
+      });
+    }
+    list.onchange=render;render();
+    p.body.classList.add('sheet-source-list');p.body.append(list,actions,detail);
+    p.actions.append(button(t('关闭','Close'),()=>p.panel.close()));
+    p.show();
+  }
+  return {fromFiles,fromRange,manager,refresh,changeSource,pathOf};
+}
