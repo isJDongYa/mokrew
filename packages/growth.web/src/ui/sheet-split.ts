@@ -1,7 +1,7 @@
 import { element } from './dom.js';
 import type { SheetAxis } from './sheet-dimensions.js';
 
-type Geometry = { width: number; height: number; headingWidth: number; headingHeight: number; rtl: boolean; horizontal: boolean; vertical: boolean };
+type Geometry = { editable: boolean; width: number; height: number; headingWidth: number; headingHeight: number; rtl: boolean; horizontal: boolean; vertical: boolean };
 type Drag = { axis: SheetAxis; pointer: number; start: number; boundary: number; current: number; scale: number; moved: boolean };
 
 export function mountSheetSplitters(grid: HTMLElement, signal: AbortSignal, label: (zh: string,en: string)=>string,
@@ -118,6 +118,8 @@ export function mountSheetSplitters(grid: HTMLElement, signal: AbortSignal, labe
         const visible = axis==='column' ? next?.vertical : next?.horizontal;
         const extent = bounds(axis);
         handle.hidden = !visible;
+        handle.tabIndex=next?.editable?0:-1;
+        handle.setAttribute('aria-disabled',String(!next?.editable));
         if (!visible || !extent) continue;
         showAt(handle,axis,extent.boundary);
         handle.setAttribute('aria-valuenow',String(Math.round((extent.boundary-extent.heading)/extent.total*100)));

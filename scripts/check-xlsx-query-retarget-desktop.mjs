@@ -27,7 +27,7 @@ export async function checkQueryRetarget(context){
 
 async function exercise(context){
   const {openOffice,saveDocument,reopenSavedOffice,ui,until,evaluate,valueOf,shot,savedChecklistSamples,resize}=context;
-  const {status,bytes,get,wait,gone,frames,tap,click,value,edit,obtain,next,choose,change,gridRows,output,menuOpen,
+  const {status,bytes,get,wait,gone,frames,tap,click,value,edit,action:ribbon,obtain,next,choose,change,gridRows,output,menuOpen,
     grid,importer,editor,btn,input,sel}=queryDesktopControls(context);
   const trace={inputs:{'frdel.xlsx':sha(bytes(book)),'refresh330.xlsx':sha(bytes(source))},saves:{},history:{},unchanged:{},screens:[]};
   const pic=async name=>{
@@ -69,7 +69,7 @@ async function exercise(context){
     assert.ok(connections.includes(source));
     assert.equal(Object.keys(zip).filter(n=>/^xl\/queryTables\/queryTable\d+\.xml$/u.test(n)).length,queries);
     const saved=await state();
-    assert.equal(saved.dirty,false);assert.equal(saved.cursor,stage==='existing'?1:2);
+    assert.equal(saved.dirty,false);assert.equal(saved.cursor,({existing:1,stageonly:3,flowonly:3,retarget:4})[stage]??2);
     trace.saves[stage]={...saved,sheets:actual,queries};
     if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,stage+'.xlsx'),data);
     await pic(stage);
@@ -100,19 +100,36 @@ async function exercise(context){
     const before=await status();
     await click(options,'输出');await gone(options);await gone(editor);await next(before,reason);
   };
-  const pivotFields=async()=>{
-    await change(sel(options,'行字段 · '+station),'Stage');
-    await change(sel(options,'值字段 · '+station),'Flow');
-    await change(sel(options,'值汇总方式 · '+station),'sum');
-    assert.equal(await get(sel(options,'列字段 · '+station),'value'),'');
+  const names='.worksheet-formula-editing > input:first-child';
+  const dock='.sheet-query-fields.sheet-pivot-dock',place='.sheet-query-placeholder';
+  const point=async cell=>{await context.pressEnter(names,cell);await wait(grid+' td[data-cell="'+cell+'"].worksheet-active-cell')};
+  const pivotPending=async()=>{
+    assert.equal(await get(position,'value'),'');
+    await gone(sel(options,'行字段 · '+station));
+    await gone(dock);
+  };
+  const toggle=async(field,checked)=>{
+    const before=await status();
+    await tap(input(dock,field));await next(before,'toggle '+field);
+    await until(async()=>await get(input(dock,field),'checked')===checked,'check state '+field);
+  };
+  const manage=async(name,expected)=>{
+    const before=await state(),dialog='.sheet-source-manager[open]',list=sel(dialog,'连接与查询');
+    await ribbon('数据管理');await wait(list);assert.equal(await get(list,'length'),expected);
+    if(expected)assert.match(await get(list),/Station values/u);
+    await preserve('manage-'+name,before);
+    await click(dialog,'关闭');await gone(dialog);assert.deepEqual(await state(),before);
   };
 
   await resize(1920,1050);await openOffice(book,grid);await edit();
+  await point('I19');await manage('empty',0);
   await obtain('从文件获取(F)…');await choose(source);await wait(input(importer,'第 3 列'));
   await change(input(importer,'标题行'),'2');await tap(input(importer,'全选列'));
   for(let i=1;i<=3;i++)await tap(input(importer,'第 '+i+' 列'));
   await pic('projection');await click(importer,'导入');await gone(importer);await wait(btn(editor,'选择列 · Stage'));
   assert.deepEqual(await gridRows(),preview);await output();await originalAt();await save('existing',sheets,1);
+  await value('Readings','F23','Shift 4');await point('F23');await manage('book',1);
+  await originalAt();await point('B3');await manage('selected',1);
   const baseline=await state();
 
   // Keep a nontrivial draft while cancelling both the warning and the output dialog.
@@ -125,7 +142,7 @@ async function exercise(context){
   await click(warning,'取消');await gone(warning);
   assert.equal(await get(type,'value'),'table');assert.equal(await get(position,'value'),original);
   await preserve('cancel-warning',baseline);
-  await confirm(type,'pivot');await pivotFields();await click(options,'取消');await gone(options);
+  await confirm(type,'pivot');await pivotPending();await click(options,'取消');await gone(options);
   assert.deepEqual(await gridRows(),filtered);await preserve('cancel-output',baseline);
   await openOptions();await propose(type,'connection');await click(warning,'关闭');await gone(warning);
   assert.equal(await get(type,'value'),'table');await click(options,'关闭');await gone(options);
@@ -152,8 +169,22 @@ async function exercise(context){
   await history('undo-connection');await originalAt();await pic('undo-connection');
 
   await openEditor();await openOptions();await confirm(type,'pivot');
-  assert.equal(await get(position,'value'),'');await pivotFields();await pic('fields');
-  await apply('convert to pivot');await emptyAt();await resultAt();
+  await pivotPending();await pic('fields');
+  await apply('convert to pivot');await wait(place);await wait(input(dock,'Stage'));
+  assert.deepEqual(await evaluate('Array.from('+ui(dock)+'.querySelectorAll("input[type=checkbox]"),e=>[e.ariaLabel,e.checked])'),
+    [['Flow',false],['Stage',false],['Valve',false]]);
+  await save('blank',[pivot,...sheets],0);
+  const blank=await state();
+  await click(dock,'关闭字段列表');await gone(dock);await wait(place);await preserve('close-dock',blank);
+  await point('H4');await point('A1');await wait(input(dock,'Stage'));await preserve('reopened-dock',blank);
+  await toggle('Flow',true);await gone(place);
+  await region(pivot,'A',1,[['求和项:Flow'],[465]]);await save('flowonly',[pivot,...sheets],0);
+  await history('undo-flow');await wait(place);await wait(input(dock,'Stage'));await pic('undo-flow');
+  await toggle('Stage',true);await gone(place);await region(pivot,'A',1,totals.map(r=>[r[0]]));
+  await save('stageonly',[pivot,...sheets],0);
+  await toggle('Flow',true);await resultAt();
+  assert.equal(await get(sel(dock,'行字段'),'value'),'2');assert.equal(await get(sel(dock,'值字段'),'value'),'1');
+  assert.equal(await get(sel(dock,'列字段'),'value'),'');assert.equal(await get(sel(dock,'值汇总方式'),'value'),'sum');
   const zip=await save('retarget',[pivot,...sheets],0);
   const linked=(parts,role)=>{
     const targets=parts.flatMap(path=>[...strFromU8(zip[path]).matchAll(/<Relationship\s[^>]+>/gu)]
@@ -166,7 +197,11 @@ async function exercise(context){
   assert.match(strFromU8(zip[part]),/<pivotTableDefinition\b[\s\S]*PivotStylePreset2_Accent1/u);
   const cache=linked([posix.join(posix.dirname(part),'_rels',posix.basename(part)+'.rels')],'pivotCacheDefinition');
   assert.match(strFromU8(zip[cache]),/<cacheSource type="external" connectionId="1"/u);
-  await history('undo-pivot');await originalAt();await pic('undo-pivot');
+  await history('undo-values');await region(pivot,'A',1,totals.map(r=>[r[0]]));await value(pivot,'B5','');await pic('undo-values');
+  await history('undo-rows');await wait(place);await pic('undo-rows');
+  await history('undo-pivot');await originalAt();await gone(dock);await pic('undo-pivot');
+  await history('redo-empty',false);await emptyAt();await value(pivot,'A1','');await wait(place);await pic('redo-empty');
+  await history('redo-stage',false);await value(pivot,'A5','总计');await pic('redo-stage');
   await history('redo-pivot',false);await emptyAt();await resultAt();await pic('redo-pivot');
   assert.equal((await status()).dirty,false);
   await reopenSavedOffice(book,grid);await emptyAt();await resultAt();await pic('reopen');

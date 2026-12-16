@@ -1,3 +1,4 @@
+import {bindSheetViewport} from './sheet-window-state.js';
 import {defaultHighlight,sheetHighlight} from './sheet-highlight.js';
 import {openSheetPivotFieldFilter} from './sheet-pivot-field-filter.js';
 import {calculationDescription} from './sheet-function-catalog.js';
@@ -9,7 +10,8 @@ import type { FormulaSpan } from '@mokrew/document/xlsx/formula-entry';
 import { diagnoseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { button, cursor, element, icon, input } from './dom.js';
 import { textReplacement } from './document-inline.js';
-import { openSheetZoom, worksheetZoomBounds } from './sheet-zoom.js';
+import { automaticZoomLimit, openSheetZoom, worksheetZoomBounds } from './sheet-zoom.js';
+import type { worksheetZoomEdits } from './sheet-zoom-state.js';
 import { mountZoomControls } from './document-pages.js';
 import { mountSheetPrint } from './sheet-print-view.js';
 import { applySheetCell, paintConditionalVisual, scalar, sheetBorderWidth } from './sheet-cell.js';
@@ -78,7 +80,8 @@ type Sheet = { id: string; name: string; kind?: string; maxRow: number; maxColum
   view?: SheetView & { workbookViewId?: number }; review?: Fields; drawings?: Fields[]; merges?: SheetMerge[]; autoFilter?: WorksheetAutoFilter;
   sortState?: WorksheetSortState;
   ignoredErrors?: IgnoredSheetError[];
-  pivotReports?: {name:string;reference?:string;showHeaders?:boolean;location?:Fields;rowField?:number;columnField?:number|null}[];
+  pivotReports?: {name:string;reference?:string;showHeaders?:boolean;location?:Fields;rowField?:number;columnField?:number|null;
+    localQuery?:boolean;valueField?:number}[];
   manualHiddenRows?: number[]; filteredHiddenRows?: number[]; unattributedHiddenRows?: number[]; tables?: SheetTable[];
   protection?: { sheet?: boolean; objects?: boolean; selectLockedCells?:boolean; selectUnlockedCells?:boolean; formatColumns?: boolean; formatRows?: boolean; sort?: boolean; autoFilter?: boolean }; protectedRanges?: SheetProtectionRanges };
 type Address = { row: number; column: number };
@@ -141,6 +144,7 @@ export type SheetTrace = {
   source: { sheetId:string; cell:string };
 };
 type SheetOptions = {
+  zoomEdits?:ReturnType<typeof worksheetZoomEdits>;
   circledValidationSheets?:Set<string>;
   finalized?: boolean;
   resumeEditing?: () => Promise<void>;
@@ -322,30 +326,6 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   const special = element('div', 'worksheet-special');
   special.hidden = true;
   const wrapper = element('div', 'worksheet');
-  if(window.mokrew?.onSheetScroll&&app.localRuntime){
-    let linked=false,queued=false;
-    const expected=new WeakMap<HTMLElement,{x:number;y:number}>();
-    const release=window.mokrew.onSheetScroll(({x,y})=>{
-      const scroller=wrapper.querySelector<HTMLElement>('.worksheet-scroll');
-      if(!scroller||!linked)return;
-      scroller.scrollTo(x,y);
-      expected.set(scroller,{x:scroller.scrollLeft,y:scroller.scrollTop});
-    },state=>{linked=state});
-    void window.mokrew.sheetWindow?.('list').then(list=>{linked=!!list[0]?.linked});
-    options.signal.addEventListener('abort',release,{once:true});
-    wrapper.addEventListener('scroll',event=>{
-      const scroller=event.target;
-      if(!linked||queued||!(scroller instanceof HTMLElement)||!scroller.classList.contains('worksheet-scroll'))return;
-      const target=expected.get(scroller);
-      expected.delete(scroller);
-      if(target&&target.x===scroller.scrollLeft&&target.y===scroller.scrollTop)return;
-      queued=true;
-      requestAnimationFrame(()=>{
-        queued=false;
-        if(linked&&scroller.isConnected)void window.mokrew?.sheetWindow?.('scroll',{x:scroller.scrollLeft,y:scroller.scrollTop});
-      });
-    },true);
-  }
   const cancel = button(label('取消输入', 'Cancel entry'), () => submitEntry(false), 'x');
   const confirm = button(label('确认输入', 'Commit entry'), () => submitEntry(true), 'check');
   const formulaActions = element('div', 'worksheet-formula-actions');
@@ -854,16 +834,20 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     gridZoomKey = key;
     gridZoom?.remove();
     const previous = current?.sheet.id===initialZoomSheet && Number(localStorage.getItem(options.storage+':grid-zoom'));
+    const zoomSheet=!customViewGuid?current?.sheet:undefined;
+    if(zoomSheet)options.zoomEdits?.restore(zoomSheet,key);
     let mounted = false;
     gridZoom = mountZoomControls(app,zoomHost,key,scale=>{
       const pane = mounted && panes.length===1 ? panes[0] : undefined;
       const anchor = pane ? {x:scrollX(pane),y:scrollY(pane)} : undefined;
       singleScale = scale;
+      if(mounted&&zoomSheet===current?.sheet&&zoomSheet&&options.editable&&panes.length<2)
+        options.zoomEdits?.record(zoomSheet,Math.round(scale*100),key);
       if (panes.length < 2) grid.style.zoom = String(scale);
       grid.style.setProperty('--sheet-axis-zoom',String(scale));
       if (pane && anchor) movePane(pane,anchor.x,anchor.y);
       schedule();
-    },(!customViewGuid&&previous) || effectiveView()?.zoomScale || 100,true,worksheetZoomBounds);
+    },effectiveView()?.zoomScale || (!customViewGuid&&previous) || 100,true,worksheetZoomBounds);
     mounted = true;
   }
   const descriptions = {
@@ -929,15 +913,43 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     ]);
   }, 'sliders-horizontal', 'worksheet-display');
   display.setAttribute('aria-haspopup', 'menu');
+  function zoomSelectionBounds(){
+    const {start,end}=selectionBox(origin,extent);
+    // A selection can intersect only part of a merged cell (e.g. when
+    // entered in the name box). Fit its complete painted bounds without
+    // expanding the user's editable selection to unrelated cells.
+    const bounds=selectionBox(start,end);
+    for(const merge of current?.sheet.merges??[]){
+      if(!intersectsSheetMerge(merge,start.row,start.column,end.row,end.column))continue;
+      bounds.start.row=Math.min(bounds.start.row,merge.startRow);
+      bounds.start.column=Math.min(bounds.start.column,merge.startColumn);
+      bounds.end.row=Math.max(bounds.end.row,merge.endRow);
+      bounds.end.column=Math.max(bounds.end.column,merge.endColumn);
+    }
+    return bounds;
+  }
   function selectionMagnification(){
     if(!activePane)return 100;
-    const {start:first,end:last}=selectionBox(origin,extent);
+    const {start:first,end:last}=zoomSelectionBounds();
     const frozen=frozenPanes();
-    const box=activePane.frame.getBoundingClientRect();
+    const {frame,scroller,headingWidth,headingHeight}=activePane;
+    const box=frame.getBoundingClientRect();
     const width=axes.columns.offset(last.column+1)-Math.max(0,axes.columns.offset(first.column)-axes.columns.offset(frozen.column+1));
     const height=axes.rows.offset(last.row+1)-Math.max(0,axes.rows.offset(first.row)-axes.rows.offset(frozen.row+1));
-    const ratio=Math.min((box.width-18)/(width+activePane.headingWidth),(box.height-18)/(height+activePane.headingHeight));
-    return Math.max(worksheetZoomBounds.min,Math.min(worksheetZoomBounds.max,Math.floor(100*ratio)));
+    // All terms in the denominator use unscaled grid pixels. The scrollbars
+    // scale with the worksheet. Overlay scrollbars consume no layout space.
+    const widthAt100=width+headingWidth+scroller.offsetWidth-scroller.clientWidth;
+    const heightAt100=height+headingHeight+scroller.offsetHeight-scroller.clientHeight;
+    const ratio=Math.min(box.width/Math.max(1,widthAt100),box.height/Math.max(1,heightAt100));
+    return Math.max(worksheetZoomBounds.min,Math.min(automaticZoomLimit,Math.floor(100*ratio)));
+  }
+  function fitOffset(axis:Axis,first:number,last:number,frozen:number,available:number):number {
+    const pin=axis.offset(frozen+1);
+    const required=axis.offset(last+1)-available;
+    if(required<=0||first<=frozen)return 0;
+    const edge=axis.at(Math.min(axis.total,pin+required));
+    const start=axis.offset(edge)<pin+required?edge+1:edge;
+    return Math.max(0,axis.offset(Math.min(first,start))-pin);
   }
   function setMagnification(value:number, fit=false) {
     const pane=activePane;
@@ -945,17 +957,23 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!pane || !control || print) return;
     control.value=String(fit?selectionMagnification():value);
     control.dispatchEvent(new Event('change'));
-    // Standard zoom keeps the viewport origin captured by the status bar, even when
-    // the active end of a multi-cell selection is outside the new viewport.
+    // Standard zoom keeps the viewport origin captured by the status bar.
     if (!fit) return;
-    const first=selectionBox(origin,extent).start;
+    const selectedOrigin=origin,selectedExtent=extent;
     requestAnimationFrame(()=>{
-      if (!options.signal.aborted && pane===activePane) {
-        const frozen=frozenPanes();
-        movePane(pane, Math.max(0,axes.columns.offset(first.column)-axes.columns.offset(frozen.column+1)),
-          Math.max(0,axes.rows.offset(first.row)-axes.rows.offset(frozen.row+1)));
-        schedule();
-      }
+      if (options.signal.aborted||pane!==activePane||origin!==selectedOrigin||extent!==selectedExtent)return;
+      const {start:first,end:last}=zoomSelectionBounds();
+      const frozen=frozenPanes();
+      // Keep the entire selection, with the first cell as its focus. Bring
+      // the far edge into view by scrolling the fewest whole rows/columns.
+      active=anchorOf(selectionBox(origin,extent).start);
+      navigatedWithin=active;
+      movePane(pane,
+        fitOffset(axes.columns,first.column,last.column,frozen.column,pane.scroller.clientWidth-pane.headingWidth),
+        fitOffset(axes.rows,first.row,last.row,frozen.row,pane.scroller.clientHeight-pane.headingHeight));
+      updateFormula();
+      rememberGrid();
+      schedule();
     });
   }
   const magnify=button(label('显示比例','Zoom'),()=> {
@@ -1399,6 +1417,30 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     assistance?.position();
   }
   let peers: SheetParticipant[] = [];
+  function paintEmptyPivots(){
+    for(const old of grid.querySelectorAll('.sheet-query-placeholder'))old.remove();
+    if(print||!current)return;
+    for(const report of current.sheet.pivotReports??[]){
+      if(!report.localQuery||report.rowField!=null||report.columnField!=null||report.valueField!=null)continue;
+      const bounds=report.reference&&sheetRange(report.reference);
+      if(!bounds)continue;
+      for(const pane of panes){
+        const origin=pane.surface.querySelector<HTMLElement>('td[data-cell="'+address(bounds.start)+'"]');
+        if(!origin)continue;
+        const frame=element('div','sheet-query-placeholder');
+        const box=origin.getBoundingClientRect(),base=pane.surface.getBoundingClientRect();
+        const scale=base.width/Math.max(pane.surface.offsetWidth,1);
+        if(!scale)continue;
+        frame.style.left=(box.left-base.left)/scale+'px';
+        frame.style.top=(box.top-base.top)/scale+'px';
+        frame.style.width=(axes.columns.offset(bounds.end.column+1)-axes.columns.offset(bounds.start.column))+'px';
+        frame.style.height=(axes.rows.offset(bounds.end.row+1)-axes.rows.offset(bounds.start.row))+'px';
+        frame.append(element('strong','',report.name),element('span','',label('若要生成报表，请从“数据透视表字段列表”中选择字段。',
+          'Select fields in the PivotTable field list to build a report.')),icon('table-properties'));
+        pane.surface.append(frame);
+      }
+    }
+  }
   function paintPeers(): void {
     for (const frame of grid.querySelectorAll('.worksheet-peer-selection,.worksheet-peer-name')) frame.remove();
     if (print || !current) return;
@@ -1612,6 +1654,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       if (spokenSelection.textContent !== report) spokenSelection.textContent = report;
     }
     if (peers.length) paintPeers();
+    paintEmptyPivots();
     updateValidation(id);
     positionFillHandle(to);
     positionTableResize(table?.bounds);
@@ -2167,6 +2210,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const offsets = Object.fromEntries(panes.map(pane => [pane.name, { x: pane.lastX, y: pane.lastY }]));
     const snapshot = JSON.stringify({
       active: address(active), origin: address(origin), extent: address(extent),
+      focusedWithin: navigatedWithin===active||undefined,
       additional: supplemental.map(range => formatRange(range.start, range.end)),
       visibleRange: activeVisibleRange(),
       layout: paneLayout(), ...offsets[activePane.name], activePane: activePane.name, offsets,
@@ -2176,7 +2220,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   function restoreGrid(view: ReturnType<typeof sheetSplitPanes>): void {
     const raw = localStorage.getItem(sheetStorage() + ':grid') ?? localStorage.getItem(gridModeKey());
-    let saved: { active?: string; origin?: string; extent?: string; additional?: string[]; visibleRange?: string; x?: number; y?: number; layout?: string;
+    let saved: { active?: string; origin?: string; extent?: string; focusedWithin?: boolean; additional?: string[]; visibleRange?: string; x?: number; y?: number; layout?: string;
       activePane?: SheetPaneName; offsets?: Partial<Record<SheetPaneName, { x: number; y: number }>> } = {};
     if (raw) { try { saved = JSON.parse(raw) ?? {} } catch { /* Start at A1. */ } }
     const restoreOffsets = saved.layout === undefined ? panes.length === 1 || Object.keys(saved.offsets ?? {}).length === panes.length
@@ -2193,6 +2237,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
     revealOutlineSummary = address(active)!==address(restored);
     active = anchorOf(active);
+    navigatedWithin=saved.focusedWithin ? active : undefined;
     const ranged = saved.origin !== (saved.extent ?? saved.active);
     origin = ranged ? anchorOf(sheetAddress(saved.origin ?? '') ?? active) : active;
     extent = ranged ? sheetAddress(saved.extent ?? saved.active ?? '') ?? active : active;
@@ -2259,7 +2304,14 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const y = scrollY(pane);
     const revealX = target.column > frozen.column && (left < x + pinnedX || right + pane.headingWidth > x + pane.scroller.clientWidth);
     const revealY = target.row > frozen.row && (top < y + pinnedY || bottom + pane.headingHeight > y + pane.scroller.clientHeight);
-    movePane(pane, revealX ? Math.max(0, left - pinnedX) : x, revealY ? Math.max(0, top - pinnedY) : y);
+    const jump = (frozen.row || frozen.column) && document.activeElement === nameBox;
+    const nextX = jump && left >= x + pinnedX
+      ? fitOffset(axes.columns,target.column,target.column,frozen.column,pane.scroller.clientWidth - pane.headingWidth)
+      : Math.max(0, left - pinnedX);
+    const nextY = jump && top >= y + pinnedY
+      ? fitOffset(axes.rows,target.row,target.row,frozen.row,pane.scroller.clientHeight - pane.headingHeight)
+      : Math.max(0, top - pinnedY);
+    movePane(pane, revealX ? nextX : x, revealY ? nextY : y);
   }
   function selectionAnchor(): SheetViewAnchor | undefined {
     if (!current || print) return;
@@ -3410,9 +3462,24 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         const mergedColumns = merge && columns.filter(item => item.index >= merge.startColumn && item.index <= merge.endColumn);
         if (merge && (mergedRows?.[0]?.index !== row.index || mergedColumns?.[0]?.index !== column.index)) continue;
         const begin = merge ? { row: merge.startRow, column: merge.startColumn } : { row: row.index, column: column.index };
-        const size = { width: mergedColumns?.reduce((width, item) => width + item.size, 0) ?? column.size,
-          height: mergedRows?.reduce((height, item) => height + item.size, 0) ?? row.size };
+        const size = merge ? {
+          width: axes.columns.offset(merge.endColumn + 1) - axes.columns.offset(begin.column),
+          height: axes.rows.offset(merge.endRow + 1) - axes.rows.offset(begin.row),
+        } : { width: column.size, height: row.size };
         const cell = merge && overlays.has(merge) ? element('td') : makeCell(begin, size, Boolean(merge));
+        // A virtual window can start inside a merge. Lay out its contents once
+        // in sheet coordinates and let the visible part of the cell clip them.
+        if (merge && !overlays.has(merge)) {
+          const content = cell.querySelector<HTMLElement>(':scope > .worksheet-cell-content');
+          if (content) {
+            if (column.index !== begin.column) content.style.insetInlineStart =
+              axes.columns.offset(begin.column) - axes.columns.offset(column.index) + 'px';
+            if (row.index !== begin.row) content.style.top =
+              axes.rows.offset(begin.row) - axes.rows.offset(row.index) + 'px';
+            if (mergedColumns?.at(-1)?.index !== merge.endColumn) content.style.inlineSize = Math.max(0, size.width - 1) + 'px';
+            if (mergedRows?.at(-1)?.index !== merge.endRow) content.style.height = Math.max(0, size.height - 1) + 'px';
+          }
+        }
         cell.headers = rowTitle.id + ' ' + prefix + '-column-' + column.index;
         cell.setAttribute('aria-colindex', String(column.index));
         cell.setAttribute('aria-rowindex', String(row.index + 1));
@@ -3541,6 +3608,12 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const frozen = frozenPanes();
     const freezeBottom = axes.rows.offset(frozen.row + 1);
     const freezeWidth = axes.columns.offset(frozen.column + 1);
+    // Cover the full pane, including headers and merged cells spanning a frozen edge.
+    // Each edge belongs to the viewport and never scrolls with an individual table.
+    pane.scaled.toggleAttribute('data-frozen-columns',freezeWidth>0);
+    pane.scaled.toggleAttribute('data-frozen-rows',freezeBottom>0);
+    if (freezeWidth) pane.scaled.style.setProperty('--freeze-inline',pane.headingWidth+freezeWidth+'px');
+    if (freezeBottom) pane.scaled.style.setProperty('--freeze-block',pane.headingHeight+freezeBottom+'px');
     const rows = axisItems(axes.rows, Math.max(freezeBottom, y - 50), y + scroller.clientHeight + 64);
     const columns = axisItems(axes.columns, Math.max(freezeWidth, x - 64), x + scroller.clientWidth + 100);
     const pinnedRows = freezeBottom ? axisItems(axes.rows, 0, Math.min(freezeBottom, scroller.clientHeight)) : [];
@@ -3603,7 +3676,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!current || print) return;
     fitRowHeadings();
     const first = panes[0], split = effectiveView()?.pane;
-    splitters.paint(first && options.editable && !customViewGuid && split?.state==='split' ? {
+    splitters.paint(first && split?.state==='split' ? {
+      editable:!!options.editable&&!customViewGuid,
       width:first.frame.offsetWidth,height:first.frame.offsetHeight,headingWidth:first.headingWidth,headingHeight:first.headingHeight,rtl:rtl(),
       vertical:(split.xSplit ?? 0)>0,horizontal:(split.ySplit ?? 0)>0,
     } : undefined);
@@ -4337,6 +4411,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       };
       panes = view.panes.map(start => {
         const pane = createGridPane(app,start,leftInset,topInset);
+        pane.frame.toggleAttribute('data-next-column',view.x>0 && !start.columnBand);
+        pane.frame.toggleAttribute('data-next-row',view.y>0 && !start.rowBand);
         if (rowOutlineWidth && !pane.columnBand) pane.rowOutline = outline(pane,'row');
         if (columnOutlineHeight && !pane.rowBand) pane.columnOutline = outline(pane,'column');
         return pane;
@@ -5462,6 +5538,38 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
   }, { once: true });
   refresh();
+  if(options.companion&&window.mokrew?.onSheetScroll&&app.localRuntime){
+    // Synchronous scrolling is relative. Each side may be inspecting a different
+    // row/column when linking is enabled. Use logical positions, including beyond
+    // Chromium's native scroll cap, and never echo a received movement.
+    let linked=false;
+    const origins=new WeakMap<GridPane,{x:number;y:number}>();
+    const remember=()=>{for(const pane of panes)origins.set(pane,{x:scrollX(pane),y:scrollY(pane)})};
+    bindSheetViewport({
+      zoom:()=>{
+        const input=(activePane?.zoomTools??gridZoom)?.querySelector<HTMLInputElement>('input[data-zoom]');
+        return input?parseFloat(input.value):undefined;
+      },
+      setZoom:value=>{setMagnification(value);remember()},
+      link:value=>{linked=value;remember()},
+      move:(x,y)=>{
+        if(!linked||!activePane||grid.hidden)return;
+        movePane(activePane,scrollX(activePane)+x,scrollY(activePane)+y);
+        remember();
+        schedule();
+      },
+    },options.signal);
+    wrapper.addEventListener('scroll',event=>{
+      const pane=activePane;
+      if(!linked||!pane||pane.scroller!==event.target||grid.hidden)return;
+      const last=origins.get(pane);
+      remember();
+      if(!last)return;
+      const x=scrollX(pane)-last.x,y=scrollY(pane)-last.y;
+      if(x||y)void window.mokrew?.sheetWindow?.('scroll',{x,y});
+    },true);
+  }
+
   return {
     restoreDrawing() {
       const target=options.retainDrawing;

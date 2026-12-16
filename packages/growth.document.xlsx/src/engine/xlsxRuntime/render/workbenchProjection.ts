@@ -393,7 +393,12 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
     manualHiddenRows, unattributedHiddenRows: filterVisibility ? [...filterVisibility.unattributed] : undefined,
     outlineGroups: projectXlsxWorksheetOutline(pages ? undefined : model), dataValidations: model?.dataValidations, dataValidationCollections: model?.dataValidationCollections,
     ignoredErrors: preview?.ignoredErrors,
-    conditionalFormattingRules: model?.conditionalFormattingRules, pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath),
+    conditionalFormattingRules: model?.conditionalFormattingRules,
+    pivotReports: xlsxPivotOutline(ast.workbook.advancedData, sheet.partPath).map(report=>
+      report.source?.kind==='external'&&ast.workbook.connections?.some(entry=>{
+        const row=entry as DocumentFields;
+        return row.connectionId===report.source?.connectionId&&!!row.localSpec&&!row.deleted;
+      })?{...report,localQuery:true}:report),
     pivotPresentation: xlsxPivotPresentation(ast.workbook.advancedData, sheet.partPath) };
   const names = ast.workbook.definedNames?.filter(value => value.scope.sheetId === sheet.id) ?? [];
   const area = names.find(value => value.type === 'printArea')?.formula;

@@ -117,7 +117,9 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       if(original){original.disabled=type.value!=='table';if(keep)confirmed=false}
       choice.disabled=type.value==='connection';
       start.hidden=keep||choice.disabled||!choice.value;
-      pivot.hidden=type.value!=='pivot';
+      // Converting an existing table creates an empty native report. Choose
+      // its fields on the destination sheet after the user commits Load.
+      pivot.hidden=type.value!=='pivot'||!!original;
       if(!pivot.hidden&&!selectedPivot){
         try{configurePivot()}
         catch(e){message.textContent=name+' · '+explain(e)}
@@ -156,8 +158,8 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       }
       if(type.value==='connection')return {...result,onlyConnection:true};
       if(type.value==='pivot'){
-        if(!selectedPivot)configurePivot();
-        result.pivot=selectedPivot!();
+        if(!original&&!selectedPivot)configurePivot();
+        result.pivot=original?queryPivot(matrix):selectedPivot!();
       }
       if(!choice.value)return result;
       const ref=sheetRange(start.value.trim());
@@ -167,7 +169,7 @@ function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],sub
       }
       if(origin&&choice.value===origin.sheetId){
         const prior=sheetRange(origin.range)!;
-        const rows=result.pivot?1:matrix.length,cols=result.pivot?1:matrix[0]!.length;
+        const rows=result.pivot?18:matrix.length,cols=result.pivot?3:matrix[0]!.length;
         if(ref.start.row<=prior.end.row&&ref.start.column<=prior.end.column&&
           ref.start.row+rows>prior.start.row&&ref.start.column+cols>prior.start.column){
           start.focus();throw Error(t('请选取与原表不重叠的空白区域。','Choose empty cells outside the previous output table.'));

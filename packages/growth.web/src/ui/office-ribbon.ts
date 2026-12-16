@@ -88,12 +88,13 @@ export class OfficeTools {
     }, { disabled: !run });
   }
 
-  menu(caption: Caption, glyph: string, items: MenuAction[], compact = false,
+  menu(caption: Caption, glyph: string, source: MenuAction[] | (()=>MenuAction[]), compact = false,
     anchorMode: 'element' | 'position' = 'element', search?: SearchMenu): HTMLButtonElement {
+    const items=()=>typeof source==='function'?source():source;
     const control = this.action(caption, glyph,
-      anchor => this.app.popups.menu(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, items),
-      { disabled: !items.length, compact });
-    if (search) commandMenus.set(control, { ...search, items });
+      anchor => this.app.popups.menu(anchorMode === 'position' ? anchor.getBoundingClientRect() : anchor, items()),
+      { disabled: typeof source!=='function' && !source.length, compact });
+    if (search) commandMenus.set(control, { ...search, get items(){return items()} });
     control.setAttribute('aria-haspopup', 'menu');
     const arrow = icon('chevron-down');
     arrow.classList.add('office-menu-arrow');

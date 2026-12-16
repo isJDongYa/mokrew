@@ -79,3 +79,29 @@
 .sheet-query-confirm .sheet-query-title { padding:0; margin-block-end:10px }
 .sheet-query-confirm .sheet-query-origin { color:var(--muted); margin-block-start:6px }
 .sheet-query-confirm .sheet-settings-actions { margin-block-start:16px }
+
+.sheet-query-fields {display:flex;flex-direction:column;gap:8px;font-size:13px;color:var(--text)}
+.sheet-query-fields.sheet-pivot-dock {width:304px;max-width:40%;padding:12px 14px;overflow:auto}
+.worksheet:has(> .sheet-query-fields.sheet-pivot-dock) {padding-inline-end:min(304px,40%)}
+.sheet-query-fields header,.sheet-query-fields footer {display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sheet-query-fields header {font-size:14px;border-bottom:1px solid var(--line);padding-bottom:7px}
+.sheet-query-fields :is(input[type=search],select) {min-width:0;max-width:100%;font-size:13px}
+.sheet-query-fields header button {margin-inline-start:auto}
+.sheet-query-fields .sheet-query-choices {border:1px solid var(--line);background:var(--panel);border-radius:5px;overflow:auto;flex:1 1 180px;min-height:108px}
+.sheet-query-choices label:not([hidden]) {display:flex;align-items:center;gap:6px;min-height:29px;cursor:grab;padding:3px 7px}
+.sheet-query-choices label:hover {background:var(--hover)}
+.sheet-query-choices label span:last-child {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheet-query-choices .icon {opacity:.55;width:13px;flex:none}
+.sheet-query-zones {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.sheet-query-zones label {display:grid;grid-template-rows:auto 1fr;gap:5px;min-width:0;padding:5px 3px}
+.sheet-query-zones label:first-child {grid-column:1/-1}
+.sheet-query-zones label[data-drop-target] {outline:2px solid var(--accent)}
+.sheet-query-zones select {width:100%;min-height:44px}
+.sheet-query-fields footer select {flex:1}
+.sheet-query-fields .sheet-query-warning:empty {display:none}
+.sheet-query-placeholder {position:absolute;box-sizing:border-box;border:1px solid #b2b7be;color:#40464d;background:#fff;
+  display:flex;flex-direction:column;align-items:center;gap:10px;padding:28px 8px 10px;pointer-events:none;
+  overflow:hidden;text-align:center;line-height:1.55;font-size:13px;z-index:1}
+.sheet-query-placeholder strong {width:92%;border:1px solid #c6cbd0;color:#737a82;font-weight:400}
+.sheet-query-placeholder .icon {display:block;margin:auto;width:62%;height:auto;aspect-ratio:1;color:#5689ba}
+.sheet-query-placeholder svg {width:100%;height:100%;stroke-width:1.2}

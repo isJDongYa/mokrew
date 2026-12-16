@@ -1,6 +1,6 @@
 import type { DocumentFields, SheetParticipant, SheetPosition, SheetPresence, SheetRelocation } from '@mokrew/contracts/document-engine';
 
-type Participant = { seen: number; revision: number; selection: SheetParticipant };
+type Participant = { windowGroup?:string; seen: number; revision: number; selection: SheetParticipant };
 type Room = { participants: Map<string, Participant>; changes: { revision: number; edits: SheetRelocation[] }[] };
 const lifetime = 12_000;
 
@@ -64,6 +64,9 @@ export class WorkbookPresence {
       if (!room.participants.size) this.close(id);
       return { revision, peers: [], changes: [] };
     }
+    // Views in one native workbench still register for revision remapping. They
+    // share an editor and must not draw one another as extra collaborators.
+    const windowGroup=typeof args.windowGroup==='string'&&/^[0-9a-f-]{36}$/iu.test(args.windowGroup)?args.windowGroup:undefined;
     if (args.selection && args.revision === revision) {
       const { sheet, origin, extent } = args.selection as DocumentFields;
       if (typeof sheet !== 'string' || !sheet || sheet.length > 512) throw new Error('无效的工作表');
@@ -75,10 +78,11 @@ export class WorkbookPresence {
       if (!room.participants.has(key)) while (used.has(color)) color++;
       if (color >= 64) throw new Error('工作簿协同视图过多');
       const name = typeof args.name === 'string' ? args.name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 48) : '';
-      room.participants.set(key, { revision, seen: now, selection: { name: name || 'Mokrew ' + (color + 1), color, sheet, start, end } });
+      room.participants.set(key, { revision, seen: now, ...(windowGroup?{windowGroup}:{}), selection: { name: name || 'Mokrew ' + (color + 1), color, sheet, start, end } });
       this.rooms.set(id, room);
     }
-    const peers = Array.from(room.participants, ([client, peer]) => client !== key && peer.revision === revision ? peer.selection : undefined)
+    const peers = Array.from(room.participants, ([client, peer]) => client !== key && peer.revision === revision
+      && (!windowGroup||peer.windowGroup!==windowGroup) ? peer.selection : undefined)
       .filter((selection): selection is SheetParticipant => !!selection);
     const changes = room.changes.filter(step => step.revision > Number(args.since) && step.revision <= Number(args.until))
       .flatMap(step => step.edits);

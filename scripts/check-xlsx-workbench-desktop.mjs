@@ -536,7 +536,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
 
   await select('C4');
   await hit('select worksheet view commands',tab('view'));
-  await hit('apply native worksheet split view',tool('拆分视图'));
+  await hit('apply native worksheet split view',tool('拆分窗口'));
   const splits = grid + ' .worksheet-pane';
   await until(() => evaluate(`document.querySelectorAll(${JSON.stringify(splits)}).length === 4`),'native worksheet split presents four independent scroll frames');
   await shot('xlsx-46-full-workbench-native-split');

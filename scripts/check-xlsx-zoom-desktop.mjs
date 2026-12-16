@@ -96,7 +96,8 @@ async function exercise({openOffice,evaluate,ui,until,mouseClick,hit,activeDocum
   await open();await tap(option('fit'));await current(100);await pic('fitpick');
   const ratio=Number(await read(custom));
   await tap(control('确定'));await closed(dialog);await current(ratio);
-  await wait(cell('A3'));await wait(cell('F21')+'.worksheet-active-cell');
+  await wait(cell('A3')+'.worksheet-active-cell');await wait(cell('F21'));
+  assert.equal(await read(names),'A3');
   trace.fit=await evaluate('(()=>{const a='+ui(cell('A3'))+'.getBoundingClientRect(), b='+ui(cell('F21'))+
     '.getBoundingClientRect(),g='+ui(grid)+'.getBoundingClientRect();return {left:a.left-g.left,top:a.top-g.top,right:g.right-b.right,bottom:g.bottom-b.bottom}})()');
   assert.ok(Object.values(trace.fit).every(n=>n>=-1),JSON.stringify(trace.fit));

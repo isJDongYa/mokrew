@@ -221,8 +221,8 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
   await type('冻结');
   await key('ArrowDown',40);
   await key('ArrowRight',39);
-  await wait(item('冻结至第 3 行'));
-  await wait(item('冻结至 G 列'));
+  await wait(item('冻结至第3行'));
+  await wait(item('冻结至G列'));
   await inspect();
   await shot('xlsx-fit-freeze-menu');
   await key('Enter',13);
@@ -238,9 +238,9 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
   const scroller = grid+' .worksheet-scroll';
   const unfreeze = async () => {
     await invoke(tool('冻结窗格'));
-    await wait(item('取消冻结'));
-    assert.equal(await evaluate(ui('[role=menu] button')+'.getAttribute("aria-label")'),'取消冻结');
-    await invoke(item('取消冻结'));
+    await wait(item('取消冻结窗格'));
+    assert.equal(await evaluate(ui('[role=menu] button')+'.getAttribute("aria-label")'),'取消冻结窗格');
+    await invoke(item('取消冻结窗格'));
     await gone(grid+' .worksheet-window[data-fixed-rows]');
     await gone(grid+' .worksheet-window[data-fixed-columns]');
   };
@@ -252,8 +252,8 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
   await freezeAt(1,2);
   await unfreeze();
   for (const [command,row,column] of [
-    ['冻结活动格上方和左侧',5,3],['冻结至第 4 行',5,1],['冻结至 B 列',1,3],
-    ['冻结表头（第 3 行）',4,1],['冻结首行',2,1],['冻结首列',1,2],
+    ['冻结至第4行B列',5,3],['冻结至第4行',5,1],['冻结至B列',1,3],
+    ['冻结表头',4,1],['冻结首行',2,1],['冻结首列',1,2],
   ]) {
     await select('C5');
     await invoke(tool('冻结窗格'));
@@ -269,7 +269,7 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
     await evaluate(ui(scroller)+'.scrollTo('+(top?'0,440':'360,0')+')');
     await until(()=>evaluate(ui(scroller)+(top?'.scrollTop':'.scrollLeft')+'>200'),'scroll past '+edge);
     await until(async()=>Math.abs((await mousePoint(cell))[axis]-before)<1,command+' keeps '+edge+' fixed');
-    if (command==='冻结至第 4 行' || command==='冻结至 B 列') {
+    if (command==='冻结至第4行' || command==='冻结至B列') {
       await shot('xlsx-fit-fixed-'+axis);
       await mouseClick(cell);
       await wait(cell+'.worksheet-active-cell');

@@ -78,7 +78,8 @@ export function queryOutputClear(ast:Source,sheetId:string,release:Release){
 
 // Fit only otherwise unused columns. A query must not shrink a user's existing
 // column widths or change row heights on a populated destination sheet.
-export function layoutQueryOutput(entries:Map<string,Uint8Array>,ast:Source,sheetId:string,range:string,pivot=false) {
+export function layoutQueryOutput(entries:Map<string,Uint8Array>,ast:Source,sheetId:string,range:string,pivot=false,
+    report?:unknown[][]) {
   const sheet=ast.worksheets.get(sheetId)!;
   const box=parseXlsxCellRangeReference(range),{rows,columns}=dimensions(box);
   const values=Array.from({length:rows},()=>Array<unknown>(columns).fill(null));
@@ -88,7 +89,8 @@ export function layoutQueryOutput(entries:Map<string,Uint8Array>,ast:Source,shee
     if(contains(box,c))values[c.row-box.start.row]![c.column-box.start.column]=scalar(ast,c);
     else if(c.content||c.formula||c.metadata){blank=false;used.add(c.column)}
   }
-  const edits=queryColumnWidths(values,pivot?28:26).flatMap((width,index)=>{
+  const contents=report??values;
+  const edits=(pivot&&contents.every(row=>row.every(value=>value==null))?[]:queryColumnWidths(contents,pivot?28:26)).flatMap((width,index)=>{
     const column=box.start.column+index;
     if(used.has(column)||sheet.columnRanges?.some(r=>column>=r.min&&column<=r.max))return [];
     return [{sheetId,min:column,max:column,width}];

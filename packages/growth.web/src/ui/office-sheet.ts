@@ -1,3 +1,4 @@
+import {cancelHeaderFreeze,queueHeaderFreeze} from './sheet-freeze.js';
 import {sheetOutlineActions} from './sheet-outline-tools.js';
 import type {SheetOutlineGroup} from './sheet-outline.js';
 import {seriesTools} from './sheet-series.js';
@@ -321,6 +322,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     run: () => {
       const selection = selected();
       if (!selection) return;
+      cancelHeaderFreeze(formulaTools.drawingGrid());
       const [row, column] = anchor ?? [selection.row, selection.column];
       const activeView = object(sheets.find(entry => entry.id === selection.sheet)?.view);
       dispatch(command('setViewState', { sheetId: selection.sheet, workbookViewId: numeric(activeView.workbookViewId),
@@ -331,34 +333,49 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     },
   });
   const pane = object(viewState.pane);
-  const freeze = (home = false) => {
-    const row=target?.row??1,column=target?.column??1;
+  // The ribbon can still describe the previous cell until the next frame.
+  // Resolve both captions and commands from the same selection on open.
+  const freezeOptions = () => {
+    const activeCell=selected();
+    const row=activeCell?.row??1,column=activeCell?.column??1;
     const tableHeader=records(sheet.tables).map(item=>sheetRange(stringValue(item.range)))
       .find(b=>b&&b.start.row<=row&&b.end.row>=row&&b.start.column<=column&&b.end.column>=column);
-    const header=tableHeader?.start.row??1;
+    const filter=sheetRange(stringValue(object(sheet.autoFilter).reference));
+    const inFilter=filter && filter.start.row<=row && filter.end.row>=row &&
+      filter.start.column<=column && filter.end.column>=column;
+    const header=tableHeader?.start.row??(inFilter?filter.start.row:1);
     const frozen = pane.state === 'frozen' || pane.state === 'frozenSplit';
     const previousColumn = column > 1 ? sheetColumn(column - 1) : '';
-    const throughRow = tools.label(['第 ' + (row - 1) + ' 行', 'row ' + (row - 1)]);
-    const throughColumn = tools.label([previousColumn + ' 列', 'column ' + previousColumn]);
-    const boundary = [row > 1 && throughRow, column > 1 && throughColumn].filter(Boolean).join(' · ');
     const option = (caption: Caption, r: number, c: number) => {
       const selected = frozen && (numeric(pane.xSplit) || 0) === c - 1 && (numeric(pane.ySplit) || 0) === r - 1;
       return { ...paneOption(caption, [r, c]), checked: selected || undefined };
     };
     const firstColumn = option(['冻结首列','Freeze first column'], 1, 2);
-    const tableHead = option(['冻结表头（第 '+header+' 行）','Freeze header (row '+header+')'], header+1, 1);
-    return tools.menu(['冻结窗格','Freeze panes'],'panels-top-left',[
-      ...(frozen ? [paneOption(['取消冻结','Unfreeze panes'], [1, 1])] : []),
-      ...(boundary ? [{ ...paneOption(['冻结活动格上方和左侧','Freeze above and left of active cell']), shortcut: boundary }] : []),
-      ...(row > 1 ? [option(['冻结至第 ' + (row - 1) + ' 行', 'Freeze through row ' + (row - 1)], row, 1)] : []),
-      ...(column > 1 ? [option(['冻结至 ' + previousColumn + ' 列', 'Freeze through column ' + previousColumn], 1, column)] : []),
+    const headerCommand = option(['冻结表头','Freeze header'], header+1, 1);
+    const tableHead={...headerCommand,run:()=>{
+      const grid=formulaTools.drawingGrid(),active=selected();
+      if(!grid||!active||active.sheet!==sheetId)return;
+      queueHeaderFreeze(grid,tools.app.language.startsWith('zh'),()=>{
+        const current=selected();
+        return current?.sheet===active.sheet && current.cell===active.cell && current.range===active.range &&
+          grid===formulaTools.drawingGrid() && !grid.classList.contains('worksheet-editing');
+      },headerCommand.run);
+    }};
+    return {firstColumn,tableHead,items:[
+      ...(frozen ? [paneOption(['取消冻结窗格','Unfreeze panes'], [1, 1])] : []),
+      ...(row>1&&column>1 ? [paneOption(['冻结至第'+(row-1)+'行'+previousColumn+'列','Freeze through row '+(row-1)+' and column '+previousColumn])] : []),
+      ...(row > 1 ? [option(['冻结至第' + (row - 1) + '行', 'Freeze through row ' + (row - 1)], row, 1)] : []),
+      ...(column > 1 ? [option(['冻结至' + previousColumn + '列', 'Freeze through column ' + previousColumn], 1, column)] : []),
       tableHead, option(['冻结首行','Freeze top row'],2,1), firstColumn,
-    ], false, 'position', home ? {
-      alias: ['冻结', 'Freeze'],
-      shortcuts: [firstColumn, { ...tableHead, label: tools.label(['冻结表头','Freeze header']) }],
-    } : {});
+    ]};
   };
-  const split = tools.action(['拆分视图', 'Split view'], 'panels-top-left', () => {
+  const freeze = (home=false) => tools.menu(['冻结窗格','Freeze panes'],'panels-top-left',
+    ()=>freezeOptions().items, false, 'position', home ? {
+      alias:['冻结','Freeze'],
+      shortcuts:[freezeOptions().firstColumn,{label:tools.label(['冻结表头','Freeze header']),run:()=>freezeOptions().tableHead.run()}],
+    } : {});
+  const split = tools.action(pane.state==='split'?['取消拆分','Remove split']:['拆分窗口', 'Split window'], 'panels-top-left', () => {
+    cancelHeaderFreeze(formulaTools.drawingGrid());
     const selection = selected();
     if (!selection) return;
     const source = sheets.find(entry => entry.id === selection.sheet);

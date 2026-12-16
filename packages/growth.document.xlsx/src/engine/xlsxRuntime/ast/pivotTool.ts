@@ -110,10 +110,14 @@ export function captureXlsxPivotSource(ast,command) {
 export function planNativeXlsxPivot(ast,command,editing) {
   const {source,range,headers,records}=editing?.data ?? captureXlsxPivotSource(ast,command);
   const width=headers.length;
-  const {rowField=0,columnField=null,valueField=1,subtotal='sum'}=command;
+  const query=source.kind==='external'&&source.connectionId!==undefined;
+  const empty=query&&command.querySource?.blank===true;
+  const {rowField=0,columnField=null,valueField=1,subtotal='sum'}=empty?
+    {rowField:null,columnField:null,valueField:null}:command;
   const extended=isPivotAggregation(subtotal)&&editing?.table?.dataFields[0]?.aggregationType===subtotal;
   if(!extended&&!functions.has(subtotal)) throw new Error('Unknown pivot value calculation');
-  const indices=[rowField,valueField,...(columnField===null ? [] : [columnField])];
+  const indices=[rowField,valueField,...(columnField===null ? [] : [columnField])]
+    .filter(index=>index!==null||!query);
   // A 2023 data field may summarize the same sourceField used on an
   // axis. The native fallback field is still preserved independently.
   if((extended?rowField===columnField:new Set(indices).size!==indices.length) ||
@@ -148,10 +152,9 @@ export function planNativeXlsxPivot(ast,command,editing) {
       if (!visible || visible.has(editing.scope.cacheIndex(rowField,value))) indexSets[rowField].set(key(value),value);
     }
   }
-  const rowValues=axis(rowField);
+  const rowValues=rowField===null?[]:axis(rowField);
   const colValues=columnField===null ? [] : axis(columnField);
   const [functionName,operation]=extended?[subtotal,subtotal]:functions.get(subtotal);
-  const query=source.kind==='external'&&source.connectionId!==undefined;
   const summary={sum:'求和项',average:'平均值项',count:'计数项',countNums:'数值计数项',max:'最大值项',min:'最小值项'};
   const fieldCaption=query?summary[subtotal]+':'+headers[valueField]:
     extended&&editing.table.dataFields[0].name||functionName+' of '+headers[valueField];
@@ -161,13 +164,15 @@ export function planNativeXlsxPivot(ast,command,editing) {
   const add=(map,k,v)=>{ const bucket=map.get(k) ?? []; bucket.push(v); map.set(k,bucket); };
   for(const record of records) {
     const slot=index=>grouping?.field===index?grouping.label(record[index]):record[index];
-    const r=key(slot(rowField)), c=columnField===null ? '' : key(slot(columnField)), value=record[valueField];
+    if(valueField===null)break;
+    const r=rowField===null?'':key(slot(rowField)), c=columnField===null ? '' : key(slot(columnField)), value=record[valueField];
     add(byRow,r,value);add(byColumn,c,value);add(byBoth,r+' '+c,value);
   }
   // A leaf item has no child group to separate. Explicit per-item print breaks retain their spacer.
   const spacing=editing?.presentation?.insertBlankRow && (editing.table.rowAxis.fields.length>1||editing.presentation.insertPageBreak) ? Math.max(0,rowValues.length-1) : 0;
-  const rowCount=rowValues.length+spacing+2+Number(columnField!==null);
-  const columnCount=colValues.length+2;
+  const placeholder=indices.length===0;
+  const rowCount=placeholder?18:rowValues.length+spacing+2+Number(columnField!==null&&rowField!==null);
+  const columnCount=placeholder?3:colValues.length+Number(rowField!==null)+Number(valueField!==null||columnField!==null);
   if(at.row+rowCount-1>MAX_XLSX_ROW || at.column+columnCount-1>MAX_XLSX_COLUMN || rowCount*columnCount>50_000) {
     throw new RangeError('The pivot output is too large for the destination');
   }
@@ -204,6 +209,23 @@ export function planNativeXlsxPivot(ast,command,editing) {
   }
   const presentation=editing?.presentation;
   const axisHeading=presentation?.caption || headers[rowField];
+  // An empty query output is a real report with its own reserved rectangle.
+  // Axes and measures can subsequently be added one at a time in either order.
+  if(query&&(rowField===null||valueField===null)){
+    let layout;
+    if(placeholder)layout=Array.from({length:18},()=>Array(3).fill(blank));
+    else if(rowField===null&&columnField===null)
+      layout=[[label(fieldCaption)],[aggregate(records.map(record=>record[valueField]),operation)]];
+    else if(rowField===null){
+      layout=[[...colValues.map(axisLabel),label(totalCaption)],valueField===null?
+        Array(columnCount).fill(blank):[...colValues.map(c=>aggregate(byColumn.get(key(c)),operation)),
+          aggregate(records.map(record=>record[valueField]),operation)]];
+    }else{
+      layout=[[label(axisHeading),...colValues.map(axisLabel),...(columnField===null?[]:[label(totalCaption)])],
+        ...[...rowValues.map(axisLabel),label(totalCaption)].map(v=>[v,...Array(columnCount-1).fill(blank)])];
+    }
+    return placePivot(ast,source,sheet,range,at,layout,returned,editing);
+  }
   const report=columnField===null ? [[label(axisHeading),label(fieldCaption)]]
     : [[label(fieldCaption),label(headers[columnField]),...colValues.map(()=>blank)],
       [label(axisHeading),...colValues.map(axisLabel),label(totalCaption)]];
@@ -259,6 +281,10 @@ export function planNativeXlsxPivot(ast,command,editing) {
   }
   if(presentation?.columnGrandTotals===false)report.pop();
   if(columnField!==null && presentation?.rowGrandTotals===false)for(const row of report)row.pop();
+  return placePivot(ast,source,sheet,range,at,report,returned,editing);
+}
+
+function placePivot(ast,source,sheet,range,at,report,returned,editing){
   const location=ref(at.row,at.column)+':'+ref(at.row+report.length-1,at.column+report[0].length-1);
   const target=parseXlsxCellRangeReference(location);
   const blockers=[];
@@ -347,11 +373,11 @@ export function stageXlsxPivotDefinition(ast,plan) {
       ?{mode:'outline',compact:false,outline:true,compactData:false,outlineData:true,indent:0}
       :{mode:'tabular',compact:false,outline:false,compactData:false,outlineData:false,indent:1}),
     location:Object.freeze({reference:edit.location,firstHeaderRow:Number(edit.queryConnectionId!==undefined||edit.columnField!==null),
-      firstDataRow:edit.columnField===null?1:2,firstDataColumn:1}),
+      firstDataRow:edit.columnField===null||edit.rowField===null?1:2,firstDataColumn:Number(edit.rowField!==null)}),
     fields:Object.freeze(edit.headers.map((_,index)=>Object.freeze({index,axis:index===edit.rowField?'axisRow':index===edit.columnField?'axisCol':undefined,
       dataField:index===edit.valueField,showAll:false, compact:false, outline:true, defaultSubtotal:false, subtotals:Object.freeze([]),
       items:Object.freeze(edit.shared[index].map((_,at)=>Object.freeze({cacheIndex:at,kind:'data',hidden:false})))}))),
-    dataFields:Object.freeze([Object.freeze({name:edit.fieldCaption,field:edit.valueField,subtotal:edit.subtotal,
+    dataFields:Object.freeze(edit.valueField===null?[]:[Object.freeze({name:edit.fieldCaption,field:edit.valueField,subtotal:edit.subtotal,
       showDataAs:'normal',baseField:-1,baseItem:1048832,numberFormatId:0})]),
     dataOnRows:false, rowAxis:axes(edit.rowField), columnAxis:axes(edit.columnField), pageFields:Object.freeze([]),
     rowGrandTotals:true,columnGrandTotals:true,showDrill:true,showHeaders:true,

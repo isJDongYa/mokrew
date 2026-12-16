@@ -1,3 +1,5 @@
+import {bindSheetWindow,nativeSheetGroup,notifySheetRevision} from './sheet-window-state.js';
+import {worksheetZoomEdits} from './sheet-zoom-state.js';
 import {calculationDescription} from './sheet-function-catalog.js';
 import { connectSheetPresence } from './sheet-presence.js';
 import { openSheetFormulaSteps } from './sheet-formula-steps.js';
@@ -427,7 +429,6 @@ export function newWorksheetSelection(mutation: Fields, sheets: Fields[]): Sheet
 
 export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement): Panel {
   const id = tab.resource!;
-  if(window.mokrew&&tab.name.toLowerCase().endsWith('.xlsx')) window.document.title=tab.name+' · '+(app.sheetWindow?.slot??1)+' — Mokrew';
   host.classList.add('document-pane');
   const bar = element('div', 'actions panel-toolbar editor-toolbar document-toolbar');
   const status = element('div', 'editor-status');
@@ -597,6 +598,36 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const wordGraphics = new Map<string, Fields>();
   const wordCarets = new WeakMap<HTMLElement, number>();
   let sheetTarget: SheetSelection | undefined;
+  let activeQueryReport: {key:string;wrapper:HTMLElement}|undefined;
+  function queryReportSelection(point:SheetSelection|undefined){
+    const sheet=point&&sheets().find(s=>s.id===point.sheet);
+    const report=point&&list(sheet?.pivotReports).find(item=>{
+      const area=item.localQuery===true&&sheetRange(text(item.reference));
+      return area&&point.row>=area.start.row&&point.row<=area.end.row&&
+        point.column>=area.start.column&&point.column<=area.end.column;
+    });
+    if(!point||!report){activeQueryReport=undefined;return}
+    const revision=document?.revision;
+    requestAnimationFrame(()=>{
+      if(disposed||document?.mode!=='edit'||document.revision!==revision||sheetTarget!==point)return;
+      const wrapper=documentRoot.querySelector<HTMLElement>('.worksheet');
+      if(!wrapper)return;
+      const key=text(report.id)+'/'+revision;
+      if(activeQueryReport?.wrapper===wrapper&&activeQueryReport.key===key)return;
+      activeQueryReport={key,wrapper};
+      const mount=()=>{
+        if(!wrapper.isConnected||document?.revision!==revision||activeQueryReport?.key!==key)return;
+        openSheetPivotFields(app,wrapper,point,async(fields,signal)=>{
+          await pendingMutation;return (await get(fields,signal)).content;
+        },command=>{
+          if(document?.revision!==revision||sheetTarget?.sheet!==point.sheet)
+            throw Error(local(['工作簿已更改，请重新选择透视表。','Workbook changed. Select the PivotTable again.']));
+          return tools.dispatch(command);
+        },{wrapper,design:false,current:()=>sheetTarget,again:mount});
+      };
+      mount();
+    });
+  }
   const sheetHistory = new Map<number, { before?: SheetViewAnchor; after?: SheetViewAnchor }>();
   let sheetNavigationVersion = 0;
   let sheetHistoryAnchor: { selection: SheetViewAnchor; navigation: number } | undefined;
@@ -909,6 +940,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       const previousCursor = document.cursor;
       const update = await app.api<View>(pdfEdit ? 'document.pdfEdit' : 'document.command', { ...scope, ...commandData, revision });
+      if (document.format==='xlsx'&&!disposed&&update.revision!==document.revision) notifySheetRevision(update.revision);
       if (sheetInput) sheetInput.result = 'applied';
       if (pdfEdit && !data.direction && update.revision === document.revision) return;
       const movedWordCursor = document.format === 'docx' && update.cursor !== previousCursor;
@@ -1168,6 +1200,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     commitInput();
     await Promise.resolve().then(() => pendingMutation);
   }
+  const zoomEdits=worksheetZoomEdits();
+  let savingZoom:Promise<void>|undefined;
+  function flushWorkbookZoom():Promise<void>{
+    if(savingZoom)return savingZoom;
+    const pending=async()=>{
+      await pendingMutation;
+      if(disposed||document?.format!=='xlsx'||document.mode!=='edit')return;
+      if(list(obj(obj(snapshot.workbook).documentProperties).custom).some(c=>c.name==='_MarkAsFinal'&&c.value===true))return;
+      await zoomEdits.flush(sheets().map(sheet=>({id:text(sheet.id),view:obj(sheet.view)})),command=>applyCommand({command}));
+    };
+    savingZoom=pending().finally(()=>{savingZoom=undefined});
+    return savingZoom;
+  }
   const save = async () => {
     await commitInput(true);
     if (document?.format === 'pdf') await pdfReader?.commitTextEdit();
@@ -1176,6 +1221,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     await pendingMutation;
     if (sheetView?.hasDraft()) return;
+    if(document?.format==='xlsx')await flushWorkbookZoom();
     try { await app.api('document.save', scope) }
     catch (error) {
       if (error instanceof Error && 'code' in error) {
@@ -1349,19 +1395,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   },{signal:viewEvents.signal});
   let remoteRevision = -1;
+  const remoteSheetChange=(revision:number)=>{
+    if(!document||disposed||revision<=document.revision)return;
+    remoteRevision = Math.max(remoteRevision,revision);
+    if (sheetView?.hasDraft()) paintSheetPeerStatus(document);
+    else app.act(watch);
+  };
+  if(app.localRuntime)bindSheetWindow(tab,viewEvents.signal,remoteSheetChange);
   const sheetPresence = connectSheetPresence({
     signal: viewEvents.signal,
-    request: (fields, leave) => app.api('document.sheetPresence', { ...scope, ...fields }, undefined, leave),
+    request: (fields, leave) => app.api('document.sheetPresence', { ...scope, ...fields, windowGroup:nativeSheetGroup() }, undefined, leave),
     view: () => document?.format === 'xlsx' && sheetView && !disposed ? {
       revision: document.revision, selection: sheetView.selectionAnchor(),
       name: app.state?.account?.profile?.name ?? readWordFieldProfile().name,
     } : undefined,
     paint: peers => sheetView?.setParticipants(peers),
-    changed: revision => {
-      remoteRevision = revision;
-      if (sheetView?.hasDraft() && document) paintSheetPeerStatus(document);
-      else app.act(watch);
-    },
+    changed: remoteSheetChange,
   });
   window.document.addEventListener('copy', event => {
     if (document?.format !== 'docx' || event.target instanceof Element && event.target.closest('input,textarea,[contenteditable]')) return;
@@ -8493,8 +8542,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         sheetHistoryAnchor = undefined;
         const pictureMenu = sheetPictureContext(view,()=>sheetTarget,fields=>source.read(fields,controller.signal),
           change=>sheetView?.pickLocalRange(change),pictureUrl);
+        app.worksheetBeforeSave.set(id,flushWorkbookZoom);
         sheetView = mountSheetView(app, documentRoot, pageTools, {
-          circledValidationSheets,
+          circledValidationSheets,zoomEdits,
           spell:window.mokrew?.checkSpelling?(anchor,selection)=>checkSheetSpelling(anchor,selection):undefined,
           ...source, retainDrawing:sheetDrawingRestore, companion: mode => companion?.open(mode), companionControls:()=>companion, compareTo: own => companion?.compareTo(own),
           calculation: obj(obj(snapshot.workbook).calculation),
@@ -8537,7 +8587,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             fill:gestureSheetFill,
           } : {}),
           commitValue: (sheetId, cell, value) => applyCommand({ command: { kind: 'sheet.setCell', sheet: sheetId, cell, value } }),
-          selected: value => { sheetTarget = value; sheetPresence.notify(); scheduleRibbon() },
+          selected: value => {
+            sheetTarget = value; sheetPresence.notify(); scheduleRibbon();
+            if(editable&&!finalized)queryReportSelection(value);
+          },
           traces: editable ? sheetTraces : [], ...(editable ? {clearTrace:clearSheetTracing} : {}),
           openLocalLink: path => app.openPath(path, tab.workspaceId, undefined, tab),
           openAnnotation: (anchor, sheetId, cell) => showSheetAnnotations(anchor, 'view', { sheet: sheetId, cell }),
@@ -9159,6 +9212,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         documents.set(id,pending);
         void pending.then(() => { if (documents.get(id) === pending) documents.delete(id) });
       }
+      if(app.worksheetBeforeSave.get(id)===flushWorkbookZoom)app.worksheetBeforeSave.delete(id);
       disposed = true;
       app.observeFiles(host, []);
       cancelSlidePreviewRetry();

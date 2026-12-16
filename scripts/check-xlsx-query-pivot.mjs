@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {strFromU8,unzipSync} from 'fflate';
+import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 
 const engine=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
 const {createEmptyXlsxDocumentSession:blank,createXlsxDocumentSession:open}=await import(pathToFileURL(resolve(engine,'session.js')));
@@ -274,5 +274,68 @@ test('U-G44 switching to connection-only and relocating a table preserve its ide
       assert.equal(read(copy,first,'G4'),30);
       assert.ok(!cell(copy,request.sheetId,'A1')?.content);
     }finally{copy.close()}
+  }finally{doc.close()}
+});
+
+test('U-G44 a query PivotTable may be saved empty and configured from its native cache after reopen',async()=>{
+  let doc=blank(file,{preview:false});
+  try{
+    doc.apply(batch(connect(),added,pivot({sheetId:'@new:Report',querySource:{spec,values,blank:true}})));
+    const sheetId=doc.ast().workbook.sheets[0].id;
+    const report=()=>doc.ast().workbook.advancedData.pivotTables[0];
+    const revise=(row,value,column=null,subtotal='sum')=>({kind:'sheet.revisePivotFields',sheetId,pivotId:report().id,
+      queryFields:{row,column,value,subtotal,digest:readPivot().digest}});
+    const checkpoint=async(range,axes,measures)=>{
+      const before=report().id;
+      const bytes=doc.compile({mode:'incremental'}).bytes;
+      const next=open(file,bytes,{preview:false});
+      doc.close();doc=next;
+      assert.equal(report().id,before);
+      assert.equal(report().location.reference,range);
+      assert.deepEqual(report().rowAxis.fields,axes);
+      assert.deepEqual(report().dataFields.map(f=>f.field),measures);
+      assert.equal(doc.ast().workbook.advancedData.pivotCacheDefinitions.length,1);
+      const validation=await doc.validateSchema({});
+      assert.equal(validation.invalidParts,0,JSON.stringify(validation.issues));
+    };
+    await checkpoint('A1:C18',[],[]);
+    const readPivot=()=>doc.readWorkbookView({view:'pivotRevision',sheetId,cell:'A1'});
+    assert.deepEqual(readPivot().fields.map(f=>[f.name,f.numeric]),[['Valve',false],['Flow',true],['Stage',false]]);
+    refused(doc,revise(2,2),/different fields/u);
+    refused(doc,revise(2,8),/字段/u);
+    const old=revise(2,1);
+    const missing=structuredClone(old);delete missing.queryFields.digest;
+    refused(doc,missing,/缓存或布局/u);
+    const cachePart=doc.ast().workbook.advancedData.pivotCacheDefinitions[0].partPath;
+    for(const [path,what,replacement,reason] of [
+      [cachePart,'saveData="1"','saveData="1" invalid="1"',/重新选择本地/u],
+      [cachePart,'saveData="1"','saveData="1" refreshOnLoad="1"',/重新选择本地/u],
+      [cachePart,'name="Stage"','name="Other"',/缓存或布局/u],
+      ['xl/connections.xml',/<extLst>[\s\S]*<\/extLst>/u,'<dbPr connection="external-only" command="sample"/>',/重新选择本地/u],
+    ]){
+      const zip=unzipSync(doc.serialize()),xml=strFromU8(zip[path]);
+      const updated=xml.replace(what,replacement);assert.notEqual(updated,xml);
+      zip[path]=strToU8(updated);
+      const other=open(file,zipSync(zip),{preview:false});
+      try{
+        const view=other.readWorkbookView({view:'pivotRevision',sheetId,cell:'A1'});
+        if(path==='xl/connections.xml'||replacement.includes('="1"'))assert.ok(view.error);
+        refused(other,old,reason);
+      }finally{other.close()}
+    }
+    doc.apply(revise(null,1));assert.equal(read(doc,sheetId,'A2'),465);
+    refused(doc,old,/缓存或布局/u);
+    await checkpoint('A1:A2',[],[1]);
+    doc.apply(revise(2,null));assert.equal(read(doc,sheetId,'A5'),'总计');
+    await checkpoint('A1:A5',[2],[]);
+    doc.apply(revise(2,1));check(doc);
+    assert.ok(doc.undo());assert.equal(report().location.reference,'A1:A5');
+    assert.ok(doc.redo());check(doc);
+    await checkpoint('A1:B5',[2],[1]);check(doc);
+    doc.apply(revise(2,1,0,'count'));assert.equal(read(doc,sheetId,'G6'),5);
+    doc.apply(revise(null,null));await checkpoint('A1:C18',[],[]);
+    doc.apply(revise(2,null));doc.apply({kind:'sheet.setCell',sheet:sheetId,cell:'B5',value:'retain'});
+    refused(doc,revise(2,1),/已有数据/u);
+    assert.equal(read(doc,sheetId,'B5'),'retain');
   }finally{doc.close()}
 });

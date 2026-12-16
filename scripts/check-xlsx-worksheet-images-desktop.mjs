@@ -273,7 +273,7 @@ export async function checkXlsxWorksheetImages({openOffice,reopenSavedOffice,sav
   await selectCell('E10');
   await hit('show the native worksheet view controls',tab('视图'));
   await hit('open the freeze controls',button('冻结窗格'));
-  await hit('freeze at the boundaries crossing the photo','[role=menuitem][aria-label="冻结活动格上方和左侧"]');
+  await hit('freeze at the boundaries crossing the photo','[role=menuitem][aria-label="冻结至第9行D列"]');
   await until(async()=> (await projection()).sheet.view.pane?.state==='frozen','the rendered sheet has the authored frozen boundaries');
   await currentGrid();
   await valueOf('.sheet-status-tools input[data-zoom]','125%');

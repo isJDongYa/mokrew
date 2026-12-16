@@ -399,8 +399,8 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     await hit('fit selection',zoomDialog+'input[value="fit"]');
     await confirmZoom();
     await frames();
-    await wait(cell('A3'));
-    await wait(cell('F21')+'.worksheet-active-cell');
+    await wait(cell('A3')+'.worksheet-active-cell');
+    await wait(cell('F21'));
     const fits=await evaluate('(()=>{const a='+ui(cell('A3'))+'.getBoundingClientRect(), b='+ui(cell('F21'))+'.getBoundingClientRect(), box='+ui(grid)+'.getBoundingClientRect();return a.left>=box.left && b.right<=box.right+1 && a.top>=box.top && b.bottom<=box.bottom+1})()');
     assert.ok(fits);
     await shot('L125-fit');

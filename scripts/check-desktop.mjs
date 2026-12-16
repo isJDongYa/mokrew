@@ -278,7 +278,9 @@ try {
       metadataFormulas: ['./check-xlsx-metadata-formulas-desktop.mjs', 'metadataFormulaFixtures', 'checkXlsxMetadataFormulas'],
       revisionHistory: ['./check-xlsx-revision-history-desktop.mjs', 'xlsxRevisionHistoryFixtures', 'checkXlsxRevisionHistory'],
       protection: ['./check-xlsx-protection-desktop.mjs', 'xlsxProtectionFixtures', 'checkXlsxProtection'],
+      workbookWindows: ['./check-xlsx-workbook-windows-desktop.mjs', 'workbookWindowFixtures', 'checkWorkbookWindows'],
       pairedViews: ['./check-xlsx-paired-desktop.mjs', 'xlsxPairedFixtures', 'checkXlsxPaired'],
+      paneControls: ['./check-xlsx-pane-controls-desktop.mjs','paneControlFixtures','checkPaneControls'],
       visualSplit: ['./check-xlsx-paired-desktop.mjs', 'xlsxPairedFixtures', 'checkXlsxSplit'],
       selectionInput: ['./check-xlsx-selection-input-desktop.mjs', 'xlsxSelectionInputFixtures', 'checkXlsxSelectionInput'],
       selectionConditions: ['./check-xlsx-selection-conditions-desktop.mjs', 'xlsxSelectionConditionFixtures', 'checkXlsxSelectionConditions'],
@@ -291,6 +293,8 @@ try {
       querySample: ['./check-xlsx-query-sample-desktop.mjs','querySampleFixtures','checkQuerySample'],
       queryRebind: ['./check-xlsx-query-rebind-desktop.mjs','queryRebindFixtures','checkQueryRebind'],
       zoom: ['./check-xlsx-zoom-desktop.mjs','zoomFixtures','checkZoom'],
+      zoomGeometry: ['./check-xlsx-zoom-geometry-desktop.mjs','zoomGeometryFixtures','checkZoomGeometry'],
+      zoomPersistence: ['./check-xlsx-zoom-persistence-desktop.mjs','zoomSaveFixtures','checkZoomSave'],
       taskPane: ['./check-xlsx-task-pane-desktop.mjs','taskPaneFixtures','checkTaskPane'],
       zoomSelection: ['./check-xlsx-zoom-selection-desktop.mjs','selectionZoomFixtures','checkSelectionZoom'],
       queryRetarget: ['./check-xlsx-query-retarget-desktop.mjs','queryRetargetFixtures','checkQueryRetarget'],
@@ -996,6 +1000,7 @@ try {
   const nativeXlsxIme = process.env.MOKREW_XLSX_MACOS_IME_HELPER && process.env.MOKREW_XLSX_SCENARIO?.split(',').includes('visualInput');
   const nativeXlsxWindow = focusedXlsx && process.env.MOKREW_XLSX_NATIVE_WINDOW === '1';
   const args = [...(nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme || nativeXlsxIme || nativeXlsxWindow ? [] : ['--headless']),
+    ...(process.env.MOKREW_XLSX_SCENARIO?.split(',').includes('workbookWindows')&&!nativeXlsxWindow?['--screen-info={1728x1080}']:[]),
     '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   if (!bundled) args.push(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
@@ -1892,7 +1897,7 @@ try {
   for (const checkXlsx of xlsxScenarios) {
     await checkXlsx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
       hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, mousePoint, ui, mediaFixture,
-      waitForForm, readable, gridValue, tree, desktopPid, referenceDraft });
+      waitForForm, readable, gridValue, tree, desktopPid, referenceDraft, debugHttp: http });
     if (await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
       await toggleMax(false);
     }
@@ -3757,7 +3762,7 @@ try {
       const viewXml = () => savedPart('xl/worksheets/sheet1.xml');
       const pane = () => viewXml().match(/<(?:\w+:)?pane\b[^>]*>/u)?.[0];
       await go('A5');
-      await freeze('冻结活动格上方和左侧');
+      await freeze('冻结至第4行');
       await until(() => evaluate(`Boolean(${ui(fixedRows)}) && !${ui(fixedColumns)}`), 'four rows are pinned without freezing columns');
       await saveDocument();
       assert.match(pane(), /ySplit="4"/u);
@@ -3769,15 +3774,15 @@ try {
         nameBox.focus();
         nameBox.value = 'G1';
         nameBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        ${ui('button[aria-label="冻结窗格"]')}.click();
-        ${ui('[role=menuitem][aria-label="冻结活动格上方和左侧"]')}.click();
       })()`);
+      await until(()=>evaluate(ui(field)+".value==='G1'"),'active cell for freezing columns');
+      await freeze('冻结至F列');
       await until(() => evaluate(`!${ui(fixedRows)} && Boolean(${ui(fixedColumns)})`), 'six columns are pinned without freezing rows');
       await saveDocument();
       assert.match(pane(), /xSplit="6"/u);
       assert.match(pane(), /topLeftCell="G1"/u);
       passed('XLSX-E142');
-      await freeze('取消冻结');
+      await freeze('取消冻结窗格');
       await until(() => evaluate(`!${ui(fixedRows)} && !${ui(fixedColumns)}`), 'all frozen regions disappear');
       await saveDocument();
       assert.equal(pane(), undefined);

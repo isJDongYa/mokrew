@@ -1,3 +1,4 @@
+import type {SheetWindowInfo,SheetWindowMessage} from './sheet-window-state.js';
 import { defaultAppearance, readAppearance, readEditorModes, readTypography } from '@mokrew/contracts/appearance';
 import type { EditorFormat, EditorMode, TypographyPreferences } from '@mokrew/contracts/appearance';
 import type { FileKind } from '@mokrew/contracts/file-format';
@@ -47,9 +48,9 @@ import type { RuntimeConnection } from '@mokrew/contracts/server';
 declare global {
   interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
     connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string;sheetWindow?:{slot:number;tab:Tab} }>;
-    sheetWindow?(action:string,arg?:unknown):Promise<{id:number;title:string;bounds:DOMRect;focused:boolean;linked:boolean}[]>;
+    sheetWindow?(action:string,arg?:unknown):Promise<SheetWindowInfo[]>;
     sheetCapture?(hide:boolean,settings:boolean):Promise<{status:string;image?:string}>;
-    onSheetScroll?(move:(p:{x:number;y:number})=>void,link:(state:boolean)=>void):()=>void;
+    onSheetScroll?(move:(p:SheetWindowMessage)=>void,link:(state:SheetWindowInfo[])=>void):()=>void;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
     prepareFileWindow?(local: boolean): Promise<void>;
@@ -202,6 +203,7 @@ export class Workbench {
   editors = new Map<string, EditorState>();
   private readonly editorLocations = new Map<string, EditorLocation>();
   private readonly dirtyDocuments = new Set<string>();
+  readonly worksheetBeforeSave=new Map<string,()=>Promise<void>>();
   private readonly drafts = new Map<string, ComposerDraft>();
   private readonly locations = new Map<string, { terminal?: string; browser?: string }>();
   private readonly storedEditors: Record<string, EditorTabs> = {};
@@ -704,8 +706,11 @@ export class Workbench {
     connection.replaceChildren();
     slab.hidden = false;
     this.render();
-    if(this.sheetWindow)await this.openEditorTab(this.sheetWindow.tab);
-    else this.showExternalTerminalRequest();
+    if(this.sheetWindow){
+      await this.openEditorTab(this.sheetWindow.tab);
+      const editor=occupiedDocks(this.layout).find(dock=>dock.window==='editor');
+      if(editor&&editor.id!==this.layout.maximized)this.mutate({type:'maximize',dock:editor.id});
+    }else this.showExternalTerminalRequest();
     this.events();
     await window.mokrew?.fileWindowReady?.(this.localRuntime);
   }
@@ -1299,6 +1304,8 @@ export class Workbench {
     accepted: () => void | Promise<void>): void {
     openPathPicker(this, { kind: 'save', title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
       name: document.name, path: document.path, confirm: async ([path]) => {
+        const prepare=scope.id&&this.worksheetBeforeSave.get(scope.id);
+        if(prepare)await prepare();
         const saved = await this.api<{ name: string; path: string }>('document.save', { ...scope, path });
         let moved = false;
         for (const editor of Object.values(this.content.editors)) {
@@ -1606,6 +1613,8 @@ export class Workbench {
         }
         if (item.document?.dirty) {
           const save = async (path?: string) => {
+            const prepare=item.scope.id&&this.worksheetBeforeSave.get(item.scope.id);
+            if(prepare)await prepare();
             await this.api('document.save', { ...item.scope, path });
             await saveNext(index + 1);
           };

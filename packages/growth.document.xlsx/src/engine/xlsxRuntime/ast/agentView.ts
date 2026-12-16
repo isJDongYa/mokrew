@@ -1073,7 +1073,8 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     protection:sheetProtectionFlags(worksheet?.protection),protectedRanges,
     sheet: summary, pane: worksheet?.views?.[0]?.pane
       && pick(worksheet.views[0].pane, ['state', 'xSplit', 'ySplit', 'topLeftCell']),
-    views:pageArray(worksheet?.views ?? [],offset,limit,v=>pick(v,['id','showDataTypeIcons'])),
+    views:pageArray(worksheet?.views ?? [],offset,limit,v=>pick(v,['id','workbookViewId','showDataTypeIcons',
+      'view','zoomScale','zoomScaleNormal','zoomScalePageLayoutView','zoomScaleSheetLayoutView'])),
     customViews:pageArray(worksheet?.customViews ?? [],offset,limit,v=>pick(v,['id','guid','showDataTypeIcons'])),
     autoFilterRange: worksheet?.autoFilter?.reference,
     ...(worksheet?.dataConsolidate && {dataConsolidate:{

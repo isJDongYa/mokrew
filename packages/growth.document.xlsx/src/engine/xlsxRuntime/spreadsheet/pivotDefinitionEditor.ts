@@ -154,15 +154,15 @@ function pivotDefinition(edit,ns) {
   const query=edit.queryConnectionId!==undefined;
   const layout=query?'outline="1" outlineData="1" indent="0"':'outline="0" outlineData="0"';
   const style=query?'PivotStylePreset2_Accent1':'PivotStyleLight16';
-  const defaultColumns=twoAxes ? '' : '<colItems count="1"><i t="data"><x/></i></colItems>';
+  const defaultColumns=twoAxes || edit.rowField===null ? '' : '<colItems count="1"><i t="data"><x/></i></colItems>';
   return decl+'<pivotTableDefinition xmlns="'+ns+'" name="'+xml(edit.name)+'" cacheId="'+edit.cacheId+'" dataCaption="'+xml(edit.dataCaption)+
     '" grandTotalCaption="'+(query?'总计':'Grand Total')+'" showDrill="1" compact="0" compactData="0" '+layout+' rowGrandTotals="1" colGrandTotals="1" createdVersion="3" updatedVersion="3">'+
-    '<location ref="'+xml(edit.location)+'" firstHeaderRow="'+Number(query||twoAxes)+'" firstDataRow="'+(twoAxes?2:1)+'" firstDataCol="1"/>'+
+    '<location ref="'+xml(edit.location)+'" firstHeaderRow="'+Number(query||twoAxes)+'" firstDataRow="'+(twoAxes&&edit.rowField!==null?2:1)+'" firstDataCol="'+Number(edit.rowField!==null)+'"/>'+
     '<pivotFields count="'+edit.headers.length+'">'+fields+'</pivotFields>'+
     axisItems(edit,edit.rowField,'row')+axisItems(edit,edit.columnField,'col')+defaultColumns+
     (edit.presentation?.filter!=null?'<pageFields count="1"><pageField fld="'+edit.presentation.filter+'" hier="-1"'+
       (edit.presentation.selected!=null?' item="'+edit.presentation.selected+'"':'')+'/></pageFields>':'')+
-    '<dataFields count="1"><dataField name="'+xml(edit.fieldCaption)+'" fld="'+edit.valueField+'" subtotal="'+edit.subtotal+'" numFmtId="0"/></dataFields>'+
+    (edit.valueField===null?'':'<dataFields count="1"><dataField name="'+xml(edit.fieldCaption)+'" fld="'+edit.valueField+'" subtotal="'+edit.subtotal+'" numFmtId="0"/></dataFields>')+
     '<pivotTableStyleInfo name="'+style+'" showRowHeaders="1" showColHeaders="1"'+(edit.queryConnectionId!==undefined?'':' showLastColumn="1"')+'/></pivotTableDefinition>';
 }
 
@@ -276,20 +276,25 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
         ...field.attributes.filter(attribute=>updates.has(attribute.name.localName))];
       field.children.push(...original.children.filter(child=>child.kind!=='element'||child.name.localName!=='items'));
     }
-    const plannedMeasure=firstOoxmlElement(firstOoxmlElement(replacement,ns,'dataFields'),ns,'dataField');
-    const originalMeasure=firstOoxmlElement(firstOoxmlElement(root,ns,'dataFields'),ns,'dataField');
-    plannedMeasure.attributes.push(...originalMeasure.attributes.filter(attribute=>
-      !['name','fld','subtotal','numFmtId'].includes(attribute.name.localName)));
-    // A presentation-only edit must retain x14/x15 and opaque extLst payloads.
-    plannedMeasure.children.push(...originalMeasure.children);
-    if(plan.table.dataFields[0]?.aggregationType){
-      // Preserve the legacy fallback. Extended functions are not valid
-      // members of the base SpreadsheetML subtotal enumeration.
-      for(const key of ['name','fld','subtotal'])
-        setOoxmlAttribute(plannedMeasure,attr(key),getOoxmlAttribute(originalMeasure,'',key));
+    const firstMeasure=node=>{
+      const fields=firstOoxmlElement(node,ns,'dataFields');
+      return fields&&firstOoxmlElement(fields,ns,'dataField');
+    };
+    const plannedMeasure=firstMeasure(replacement),originalMeasure=firstMeasure(root);
+    if(plannedMeasure&&originalMeasure){
+      plannedMeasure.attributes.push(...originalMeasure.attributes.filter(attribute=>
+        !['name','fld','subtotal','numFmtId'].includes(attribute.name.localName)));
+      // A presentation-only edit must retain x14/x15 and opaque extLst payloads.
+      plannedMeasure.children.push(...originalMeasure.children);
+      if(plan.table.dataFields[0]?.aggregationType){
+        // Preserve the legacy fallback. Extended functions are not valid
+        // members of the base SpreadsheetML subtotal enumeration.
+        for(const key of ['name','fld','subtotal'])
+          setOoxmlAttribute(plannedMeasure,attr(key),getOoxmlAttribute(originalMeasure,'',key));
+      }
+      const numberFormat=getOoxmlAttribute(originalMeasure,'','numFmtId');
+      if(numberFormat!==undefined) setOoxmlAttribute(plannedMeasure,attr('numFmtId'),numberFormat);
     }
-    const numberFormat=getOoxmlAttribute(originalMeasure,'','numFmtId');
-    if(numberFormat!==undefined) setOoxmlAttribute(plannedMeasure,attr('numFmtId'),numberFormat);
     const originalLocation=firstOoxmlElement(root,ns,'location');
     const plannedLocation=firstOoxmlElement(replacement,ns,'location');
     plannedLocation.attributes.push(...originalLocation.attributes.filter(attribute=>

@@ -3,6 +3,7 @@ import { button,element,field,input,textButton } from './dom.js';
 import { officeLabel,type Caption } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 import type { Workbench } from './web.js';
+import {mountQueryPivot,type QueryReport} from './sheet-query-pivot.js';
 
 type Fields=Record<string,unknown>;
 type Axis='row'|'column'|'value'|'filter';
@@ -75,6 +76,17 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
     if(controller.signal.aborted)return;
     value=result as unknown as Pivot;
     if(value.error){status.textContent=value.error;return}
+    if(result.query===true){
+      const report=result as unknown as QueryReport;
+      mountQueryPivot(app,panel,report,close,async queryFields=>{
+        await apply({kind:'sheet.revisePivotFields',sheetId:selection.sheet,pivotId:report.id,
+          queryFields:{...queryFields,digest:report.digest}});
+        const remount=panel.isConnected;
+        close();
+        if(dock&&remount)requestAnimationFrame(dock.again);
+      },controller.signal);
+      return;
+    }
     mount(value);
   }).catch(report);
   status.textContent=local(['正在读取原生透视字段…','Reading native pivot fields…']);

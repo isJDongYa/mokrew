@@ -215,7 +215,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
       if(edit?.changed){next=edit.ast;numberFormats.push(edit)}
     }
   }
-  if (results.length === 0 && !structure && !numberFormats.length) return noChange(ast);
+  if (results.length === 0 && !structure && !numberFormats.length && !report?.definition) return noChange(ast);
   if (!report?.dateRanges && next.workbook.conformance !== 'strict') for (const plan of results) {
     if (plan.content.kind !== 'date') continue;
     const {sheetId,address,reference} = plan;

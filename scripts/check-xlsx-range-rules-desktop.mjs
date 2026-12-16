@@ -319,7 +319,7 @@ export async function checkXlsxValidationOverlay({activeDocument,call,evaluate,h
   await active('B4');
   await hit('open the View ribbon','.document-ribbon [role=tab][aria-label="视图"]');
   await hit('open freeze options','.document-ribbon button[aria-label="冻结窗格"]');
-  await hit('freeze above and left of the selected cell',option('冻结活动格上方和左侧'));
+  await hit('freeze above and left of the selected cell',option('冻结至第3行A列'));
   await until(async()=> (await view()).pane?.topLeftCell==='B4','the first column and first three rows are frozen');
   await active('B4');
   const initial=await state(), original=await read();

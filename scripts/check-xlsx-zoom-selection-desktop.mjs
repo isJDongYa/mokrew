@@ -70,7 +70,10 @@ export async function checkSelectionZoom({openOffice,evaluate,ui,until,mouseClic
     await apply(75);await pic('review75','Review',75);
     await pressEnter(names,'C4:C7');await wait(cell('C7')+'.worksheet-active-cell');
     const fitted=await apply('fit');
-    await current('Review',fitted);await wait(cell('C4'));await wait(cell('C7'));
+    await current('Review',fitted);await wait(cell('C4')+'.worksheet-active-cell');await wait(cell('C7'));
+    assert.equal(await read(names),'C4');assert.equal(fitted,333);
+    assert.equal(await read(grid+' .worksheet-scroll','scrollTop'),0);
+    assert.equal(await read(grid+' .worksheet-scroll','scrollLeft'),0);
     trace.fit=await evaluate('(()=>{const a='+ui(cell('C4'))+'.getBoundingClientRect(),b='+ui(cell('C7'))+
       '.getBoundingClientRect(),g='+ui(grid)+'.getBoundingClientRect();return {left:a.left-g.left,top:a.top-g.top,right:g.right-b.right,bottom:g.bottom-b.bottom}})()');
     assert.ok(Object.values(trace.fit).every(n=>n>=-1),JSON.stringify(trace.fit));

@@ -1,6 +1,9 @@
 import {button,element,input} from './dom.js';
 
 export const worksheetZoomBounds={min:10,max:400};
+// The automatic command stops below the manual limit. Confirmed with single
+// cells, short ranges and a distant selection in two WPS window heights.
+export const automaticZoomLimit=333;
 const presets=[200,100,75,50,25];
 type Label=(zh:string,en:string)=>string;
 

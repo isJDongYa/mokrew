@@ -2260,7 +2260,7 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
   --sheet-fill-preview: rgb(153 79 25 / 10%);
   --sheet-copy-stroke: #50463b;
   --sheet-contrast-halo: #f6eee2;
-  --sheet-freeze-line: #766d61;
+  --sheet-freeze-line: #bcbcbc;
   --sheet-split-line: #5e6875;
   --sheet-page-break: #245a8e;
   --sheet-note-mark: #8a571a;
@@ -2285,7 +2285,7 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
   --sheet-fill-preview: rgb(164 86 8 / 9%);
   --sheet-copy-stroke: #475263;
   --sheet-contrast-halo: #fff9f0;
-  --sheet-freeze-line: #716d66;
+  --sheet-freeze-line: #929292;
   --sheet-split-line: #565f6b;
   --sheet-page-break: #255684;
   --sheet-note-mark: #82490c;
@@ -2456,26 +2456,48 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
   content:"✓"; color:white; background:#1876ef; border-color:#1876ef; text-align:center; font:bold 10px/10px system-ui;
 }
 .office-page-tools .worksheet-view-check.icon-button[aria-pressed=true] { color:inherit; background:transparent }
-.worksheet-panes { position: absolute; inset: 0; display: grid; gap: 1px; background: var(--sheet-split-line) }
+.worksheet-panes { position: absolute; inset: 0; display: grid; gap: 0; background: var(--sheet-split-line) }
 .worksheet-pane { min-inline-size: 0; min-block-size: 0; position: relative; overflow: clip; background: var(--sheet-surface) }
 .worksheet-scaled-pane { position: absolute; inset: 0; zoom: var(--worksheet-pane-zoom, 1) }
 .worksheet-splitters { position: absolute; inset: 0; z-index: 8; pointer-events: none }
 .worksheet-splitter, .worksheet-split-guide { position: absolute }
 .worksheet-splitter { pointer-events: auto; touch-action: none }
 .worksheet-splitter[data-axis="column"] {
-  inset-block: calc(22px + var(--worksheet-outline-column-height, 0px)) 0;
-  inline-size: 8px; margin-inline-start: -3px; cursor: col-resize;
+  inset-block:0; inline-size:5px; margin-inline-start:-2px; cursor:col-resize;
 }
 .worksheet-splitter[data-axis="row"] {
-  inset-inline: calc(var(--worksheet-row-heading-width) + var(--worksheet-outline-row-width, 0px)) 0;
-  block-size: 8px; margin-block-start: -3px; cursor: row-resize;
+  inset-inline:0; block-size:5px; margin-block-start:-2px; cursor:row-resize;
 }
-.worksheet-splitter:is(:hover,:focus-visible) { background: var(--sheet-fill-preview); outline: 1px solid var(--sheet-split-line) }
-.worksheet-split-guide[data-axis="column"] { inset-block: 0; border-inline-start: 2px dashed var(--sheet-active-outline) }
-.worksheet-split-guide[data-axis="row"] { inset-inline: 0; border-block-start: 2px dashed var(--sheet-active-outline) }
-[data-worksheet-pane-zoom][hidden] { display: none }
+.worksheet-splitter::before {
+  content:''; position:absolute; inset:0; background:#009e6a; pointer-events:none;
+}
+.worksheet-splitter[data-axis="column"]::before { inset-inline:1px }
+.worksheet-splitter[data-axis="row"]::before { inset-block:1px }
+.worksheet-splitter:is(:hover,:focus-visible) { background:var(--sheet-fill-preview); outline:1px solid var(--sheet-split-line) }
+.worksheet-splitter[aria-disabled=true] { pointer-events:none }
+.worksheet-split-guide { z-index:1; background:repeating-conic-gradient(#555 0 25%,#eee 25% 50%) 0/2px 2px }
+.worksheet-split-guide[data-axis="column"] { inset-block:0; width:3px; margin-inline-start:-1px }
+.worksheet-split-guide[data-axis="row"] { inset-inline:0; height:3px; margin-block-start:-1px }
+.worksheet-freeze-progress {
+  position:absolute; inset-block-start:28px; left:50%; transform:translateX(-50%); z-index:14; display:flex;
+  align-items:center; gap:12px; padding:4px 12px; border:1px solid #4c86e7; border-radius:5px;
+  background:light-dark(#edf4ff,#233651); color:light-dark(#101723,#f7f8fc); box-shadow:0 2px 7px #0003;
+  font-size:12px; pointer-events:auto;
+}
+.worksheet-freeze-spinner { width:13px; height:13px; border:2px solid #aacafa; border-inline-start-color:#3079df; border-radius:50% }
+.worksheet-freeze-progress button.flat-button { color:light-dark(#1556ac,#80bbff); padding:0; min-width:32px }
+.worksheet-freeze-progress button.icon-button { width:20px; padding:0 }
+.worksheet-freeze-progress[data-cancelled] { padding:8px 16px }
+@media (prefers-reduced-motion:no-preference) {
+  .worksheet-freeze-spinner { animation:worksheet-freeze-spin 900ms linear infinite }
+}
+@keyframes worksheet-freeze-spin { to { transform:rotate(1turn) } }
 .worksheet-scroll { position: absolute; inset: 0; overflow: auto; outline-offset: -2px; overscroll-behavior: contain; overflow-anchor: none }
 .worksheet-scroll::-webkit-scrollbar { width: 12px; height: 12px }
+/* One scrollbar per band, on the outside of the sheet. The inside panes
+   share their horizontal/vertical positions with those outer controls. */
+.worksheet-pane[data-next-column] .worksheet-scroll::-webkit-scrollbar { width:0 }
+.worksheet-pane[data-next-row] .worksheet-scroll::-webkit-scrollbar { height:0 }
 .worksheet-scroll::-webkit-scrollbar-track, .worksheet-scroll::-webkit-scrollbar-corner { background: var(--sheet-heading) }
 .worksheet-scroll::-webkit-scrollbar-thumb {
   background: var(--muted); border: 2px solid var(--sheet-heading); border-radius: 7px; min-width: 24px; min-height: 24px;
@@ -2566,9 +2588,19 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .worksheet-slicer-item[data-no-data="true"] { color: #738194; }
 .worksheet-slicer-more { align-self: flex-end; padding-inline: 5px; color: #5c6e83; }
 .worksheet-window[data-fixed-rows], .worksheet-window[data-fixed-columns] { z-index: 2 }
-.worksheet-window[data-fixed-rows] { box-shadow: 0 1px var(--sheet-freeze-line) }
-.worksheet-window[data-fixed-columns] { box-shadow: 1px 0 var(--sheet-freeze-line) }
-.worksheet-grid[dir="rtl"] .worksheet-window[data-fixed-columns] { box-shadow: -1px 0 var(--sheet-freeze-line) }
+/* The viewport draws one uninterrupted edge above the frozen bands. */
+.worksheet-scaled-pane[data-frozen-columns]::after,
+.worksheet-scaled-pane[data-frozen-rows]::before {
+  content:''; position:absolute; pointer-events:none; z-index:6; background:var(--sheet-freeze-line);
+}
+.worksheet-scaled-pane[data-frozen-columns]::after {
+  inset-inline-start:calc(var(--freeze-inline) - 1px); inline-size:1px;
+  inset-block:0 var(--worksheet-horizontal-scrollbar,0px);
+}
+.worksheet-scaled-pane[data-frozen-rows]::before {
+  inset-block-start:calc(var(--freeze-block) - 1px); block-size:1px;
+  inset-inline:0 var(--worksheet-vertical-scrollbar,0px);
+}
 .worksheet-window[data-fixed-rows][data-fixed-columns] { z-index: 3 }
 .worksheet-window.worksheet-cross-merge { z-index: 3 }
 .worksheet-window td, .sheet-paper-grid td {

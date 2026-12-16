@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { prepareXlsxFormControl } from '../ast/formControlLinks.js';
 import { planXlsxPivotRevision } from '../ast/pivotRevision.js';
+import { layoutQueryOutput } from '../ast/queryOutput.js';
 import { applyXlsxWhatIf } from '../ast/whatIfAnalysis.js';
 import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
 import { formatXlsxCellReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
@@ -94,7 +95,11 @@ export function xlsxSourceEdit(command, filePath, workbook, formulaEnvironment, 
     apply:entries=>insertXlsxPivotSlicer(entries,workbook,command)};
   if (command.kind==='sheet.revisePivotFields'||command.kind==='sheet.refreshPivotCache') return {
     nodeId:String(command.pivotId),property:command.kind==='sheet.refreshPivotCache'?'pivotCache':'pivotFields',
-    apply:entries=>applyXlsxPivotRevisionParts(entries,planXlsxPivotRevision(workbook,command)),
+    apply:entries=>{
+      const revision=planXlsxPivotRevision(workbook,command);
+      applyXlsxPivotRevisionParts(entries,revision);
+      if(revision.queryRows)layoutQueryOutput(entries,workbook,command.sheetId,revision.plans[0].location,true,revision.queryRows);
+    },
   };
   if (command.kind==='sheet.editFormulaGroup') return {
     nodeId:`xlsx:worksheet:${command.sheetId}:formula-group:${command.master}`,property:'groupedFormula',

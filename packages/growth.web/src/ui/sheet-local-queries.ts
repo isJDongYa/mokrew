@@ -237,7 +237,7 @@ export function localQueries(host:Host){
           const names=matrix[0]!;
           const cell=target?.startCell??'A1';
           commands.push({kind:'sheet.createPivotTable',name:'',range:'A1:'+sheetColumn(names.length)+matrix.length,
-            querySource:{spec:serialized,values:matrix,...reuse},sourceSheetId:'',sheetId:target?.sheetId??'@new:'+name,
+            querySource:{spec:serialized,values:matrix,...reuse,...(replace?{blank:true}:{})},sourceSheetId:'',sheetId:target?.sheetId??'@new:'+name,
             destination:cell,rowField:names.indexOf(row),columnField:column?names.indexOf(column):null,
             valueField:names.indexOf(value),subtotal:op});
           destination={sheet:present?title(present):name,ref:cell};

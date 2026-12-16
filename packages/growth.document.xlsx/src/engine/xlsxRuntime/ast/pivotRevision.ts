@@ -1,5 +1,7 @@
 // @ts-nocheck
 import { effectivePivotSource } from './pivotSourceRange.js';
+import { localSourceKind } from '../spreadsheet/localQuery.js';
+import { createHash } from 'node:crypto';
 import { cacheBlocked, unsupportedRefresh } from '../spreadsheet/pivotVersionSettings.js';
 import { isPivotAggregation } from '../spreadsheet/pivotCalculationSettings.js';
 import { timelineSourceKey, timelineInstant, timelineDay } from '../spreadsheet/timelineDate.js';
@@ -127,7 +129,81 @@ function locate(ast,request,scope) {
   return {table,cache,source,reports,dateFields,grouping};
 }
 
+// Locally imported query reports have no worksheet source. Only rearrange
+// their native cached values. Never use a connection path to fetch new data.
+function queryReport(ast,request){
+  const {table,cache,catalog}=findReport(ast,request);
+  if(cache?.source.kind!=='external'||!cache.records||cache.source.connectionId===undefined)return;
+  const sources=ast.workbook.connections?.filter(c=>c.connectionId===cache.source.connectionId&&!c.deleted);
+  if(sources?.length!==1||!localSourceKind(sources[0].localSpec)||sources[0].refreshOnLoad||
+    cache.invalid||!cache.saveData||cache.refreshOnLoad||cacheBlocked(cache))return;
+  const fields=cache.fields,rows=cache.records.rows;
+  if(!table.location||table.fields.length!==fields.length||fields.length<2||!rows.length||
+     rows.length!==cache.records.count||rows.length!==cache.recordCount||
+     (rows.length+1)*fields.length>50000||rows.some(row=>row.length!==fields.length)||
+     fields.some(f=>f.group||f.formula||!f.databaseField)||cache.calculatedItems.length||
+     catalog.pivotTables.filter(t=>t.cacheId===cache.cacheId).length!==1||
+     table.rowAxis.fields.length>1||table.columnAxis.fields.length>1||table.pageFields.length||
+     table.dataFields.length>1||table.dataFields[0]?.aggregationType||cache.extensionCacheId!==undefined||
+     table.fields.some(f=>f.items.some(i=>i.hidden||i.detailsHidden)))return;
+  // Bind the picker to this exact report and the cache the user inspected.
+  // A stale field index must not target a replacement source or layout.
+  const digest=createHash('sha256').update(JSON.stringify([table.id,table.location.reference,table.cacheId,
+    table.rowAxis.fields,table.columnAxis.fields,table.dataFields,cache.source.connectionId,
+    sources[0].localSpec,fields.map(f=>[f.name,f.sharedItems,f.sharedItemTypes]),rows])).digest('hex');
+  return {table,cache,fields,rows,digest};
+}
+
+function reviseQueryReport(ast,command){
+  const info=queryReport(ast,command);
+  if(!info||command.kind!=='sheet.revisePivotFields'||command.pivotId!==info.table.id)
+    throw Error('请重新选择本地查询透视表。');
+  const {table,cache,fields,rows}=info;
+  if(command.queryFields?.digest!==info.digest)throw Error('查询缓存或布局已变化，请重新选择透视表。');
+  const {row,column,value,subtotal}=command.queryFields??{};
+  if([row,column,value].some(i=>i!==null&&(!Number.isInteger(i)||!fields[i]))||!totals.has(subtotal))
+    throw Error('请选择有效的本地透视表字段。');
+  const previous=bounds(table.location.reference);
+  const data={source:cache.source,headers:fields.map(f=>f.name),records:rows.map(r=>r.map(scalar))};
+  const target={sheetId:command.sheetId,destination:formatXlsxCellReference(previous.start),
+    rowField:row,columnField:column,valueField:value,subtotal};
+  const shared=fields.map(f=>f.sharedItems.map(scalar));
+  const keys=shared.map(items=>new Map(items.map((v,i)=>[pivotKey(v),i])));
+  const scope={axisSelections:new Map(),cacheIndex:(field,v)=>{
+    const index=keys[field].get(pivotKey(v));
+    if(index===undefined)throw Error('透视缓存与字段不一致。');
+    return index;
+  }};
+  const report=planNativeXlsxPivot(ast,target,{table,data,shared,scope});
+  if(report.blockers.length)throw Error(report.blockers.join(' · '));
+  if(report.collisions.length)throw Error('目标区域已有数据，请先腾出 '+report.collisions[0]);
+  const writes=report.rows.flatMap(r=>r.fields.map(({cell,content})=>({cell,content})));
+  const occupied=new Set(writes.map(w=>w.cell));
+  for(let r=previous.start.row;r<=previous.end.row;r++)for(let c=previous.start.column;c<=previous.end.column;c++){
+    const cell=formatXlsxCellReference({row:r,column:c});
+    if(!occupied.has(cell))writes.push({cell,content:{kind:'blank'}});
+    if(writes.length>100000)throw Error('原透视表区域过大。');
+  }
+  const empty=!table.rowAxis.fields.length&&!table.columnAxis.fields.length&&!table.dataFields.length;
+  for(const cell of report.sheet.cells){
+    if(cell.row<previous.start.row||cell.row>previous.end.row||cell.column<previous.start.column||cell.column>previous.end.column)continue;
+    if(cell.formula||cell.formulaMembership||cell.metadata||empty&&cell.content&&cell.content.kind!=='blank')
+      throw Error('原透视表区域含有其他数据，请先检查。');
+  }
+  assertPivotWrites(ast,report.sheet,writes);
+  return {cache,preserveCache:true,queryRows:report.rows.map(r=>r.fields.map(f=>f.value)),
+    plans:[{...report.definition,table,writes,writePresentation:true}]};
+}
+
 export function readXlsxPivotRevision(ast,request) {
+  const query=queryReport(ast,request);
+  if(query){
+    const {table,cache,fields,rows}=query;
+    return {query:true,id:table.id,name:table.name,range:table.location.reference,cacheId:cache.cacheId,digest:query.digest,
+      fields:fields.map(({index,name})=>({index,name,numeric:rows.some(r=>typeof r[index]==='number')})),
+      rows:table.rowAxis.fields[0]??null,columns:table.columnAxis.fields[0]??null,
+      values:table.dataFields[0]?.field??null,subtotal:table.dataFields[0]?.subtotal??'sum',records:rows.length};
+  }
   const info=locate(ast,request);
   if(info.error) return {error:info.error};
   const {table,cache,reports,dateFields,grouping}=info;
@@ -241,6 +317,7 @@ export function planXlsxPivotFieldFilter(ast,command) {
 }
 
 export function planXlsxPivotRevision(ast,command,scope) {
+  if(command.queryFields!==undefined)return reviseQueryReport(ast,command);
   if(!scope&&command.kind==='sheet.refreshPivotCache'){
     const source=findReport(ast,command);
     if(!source.error)scope=linkedRefresh(source.cache,source.catalog,ast.workbook.sheets);

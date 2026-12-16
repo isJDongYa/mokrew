@@ -221,7 +221,7 @@ export async function checkXlsxPaired({openOffice,reopenSavedOffice,saveDocument
   await read(primary,'B2','11');
   await select(primary,'D15');
   await hit('activate worksheet view controls',viewTab);
-  await hit('apply native four pane split',action('拆分视图'));
+  await hit('apply native four pane split',action('拆分窗口'));
   await wait(pane('bottomRight'),'split produces the bottom-right pane');
   const bottomRight = pane('bottomRight') + ' .worksheet-scroll';
   const liveOrigin = () => evaluate(`[Math.abs(${ui(bottomRight)}.scrollLeft),${ui(bottomRight)}.scrollTop]`);
@@ -332,7 +332,7 @@ export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit
   await pressEnter(field,'D15');
   await selected('D15');
   await hit('open worksheet view commands',viewTab);
-  await hit('create a native four-pane split',action('拆分视图'));
+  await hit('create a native four-pane split',action('拆分窗口'));
   await wait(handle('column'),'vertical splitter is visible');
   await wait(handle('row'),'horizontal splitter is visible');
   const first = await nativePane(), seed = await status(), original = await read();
@@ -392,7 +392,7 @@ export async function checkXlsxSplit({activeDocument,call,evaluate,gridValue,hit
   const beforeMenu = await status();
   await until(()=>evaluate(ui(root)+'?.dataset.documentRevision === '+JSON.stringify(String(beforeMenu.revision))),
     'the displayed pane and view ribbon use the restored revision');
-  await mouseClick(action('拆分视图')+'[aria-pressed="true"]:not(:disabled)');
+  await mouseClick(action('取消拆分')+'[aria-pressed="true"]:not(:disabled)');
   await until(async()=>!(await nativePane())?.state,'the ribbon removes the remaining pane');
   await history('撤销');
   await expectPane(0,moved.ySplit);
