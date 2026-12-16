@@ -1,3 +1,5 @@
+import { rewritePivotInput, type PivotDynamicSource } from './pivotDynamicSource.js';
+import { rewriteXlsxFormulaGridReferences } from './formulaReferences.js';
 import { firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { MAX_XLSX_ROW, MAX_XLSX_COLUMN, parseXlsxCellRangeReference } from './cellReference.js';
@@ -6,7 +8,7 @@ import { transformXlsxGridCoordinate, transformXlsxCellRange } from './reference
 type AxisEdit = {axis:'row'|'column'; mutation:'insert'|'delete'|'move'; start:number; count:number; before?:number; overwrite?:boolean;
   orthogonal?:{first:number;last:number}};
 type Binding = {id:string;partPath:string;cacheId?:number};
-type Cache = Binding & {source?:{sheetName?:string;reference?:string;definedName?:string;relationshipId?:string}};
+type Cache = Binding & {dynamicSource?:PivotDynamicSource;source?:{sheetName?:string;reference?:string;definedName?:string;relationshipId?:string}};
 type Report = Binding & {sourcePart:string;cachePartPath?:string;location?:{reference?:string}};
 type Catalog = {pivotTables:readonly Report[];pivotCacheDefinitions:readonly Cache[];
   pivotLinks?:{charts?:readonly unknown[];slicers?:readonly unknown[];timelines?:readonly unknown[]}};
@@ -74,6 +76,9 @@ export function rewriteXlsxAxisPivots(entries:Map<string,Uint8Array>,data:Catalo
   for (const cache of data.pivotCacheDefinitions) {
     const src=cache.source;
     if(src?.relationshipId)continue;
+    if(cache.dynamicSource)rewritePivotInput(entries,cache.partPath,cache.dynamicSource,formula=>
+      rewriteXlsxFormulaGridReferences(formula,edit,{targetSheetName:model.name,
+        transformUnqualified:src?.sheetName?.toLowerCase()===model.name.toLowerCase()}));
     const table=src?.definedName && model.tables.find(t=>t.name.toLowerCase()===src.definedName!.toLowerCase());
     if (table) relocate(cache,cache,table.range,true,true);
     else if (src?.sheetName?.toLowerCase()===model.name.toLowerCase()) relocate(cache,cache,src.reference,true);

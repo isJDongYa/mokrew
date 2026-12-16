@@ -6,7 +6,7 @@ import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import type { XlsxPivotChartLink, XlsxSlicerLink, XlsxTimelineLink } from '../spreadsheet/pivotLinkedParts.js';
 
 type PivotField = { index: number; databaseField?: boolean; name?: string; formula?: string; caption?: string; group?: DocumentFields; sharedItems?: unknown[]; sharedItemTypes?:string[] };
-type Cache = { cacheId?: number; partPath: string; recordCount?: number; records?:{rows?:readonly (readonly unknown[])[]}; source: DocumentFields;
+type Cache = { dynamicSource?:import('../spreadsheet/pivotDynamicSource.js').PivotDynamicSource;cacheId?: number; partPath: string; recordCount?: number; records?:{rows?:readonly (readonly unknown[])[]}; source: DocumentFields;
   fields: PivotField[]; calculatedItems: DocumentFields[]; extensionCacheId?: number; timelineData?: boolean;
   relationshipId?:string; slicerData?:boolean; supportSubqueryNonVisual?:boolean; supportSubqueryCalcMem?:boolean;
   supportAddCalcMems?:boolean };

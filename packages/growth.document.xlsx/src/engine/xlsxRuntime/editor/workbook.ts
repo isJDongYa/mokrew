@@ -33,6 +33,7 @@ import { planXlsxConditionalFormattingEdit } from '../spreadsheet/conditionalFor
 import { planTextToColumns } from '../ast/dataToolsView.js';
 import { planCategorizedSubtotal, planMultiRangeConsolidation } from '../ast/analysisTools.js';
 import { planNativeXlsxPivot, stageXlsxPivotDefinition } from '../ast/pivotTool.js';
+import { refreshedFilter } from '../ast/filterRefresh.js';
 import { deduplicateXlsxRows } from '../ast/deduplicateRows.js';
 import { planXlsxRecordForm, prepareXlsxRecordAppend, xlsxRecordInputs } from '../ast/recordForm.js';
 import { planXlsxDataValidationEdit } from '../spreadsheet/dataValidationEditor.js';
@@ -50,9 +51,14 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     const sheet=ast.worksheets.get(command.sheetId);
     if (!sheet) throw new Error('Missing XLSX worksheet');
     const sort=command.kind==='sheet.sortRange';
-    const edit=sort ? command : normalizeXlsxFilterColumn(command,sheet);
+    const reapply=!sort&&command.criteria?.kind==='reapply';
+    if(reapply&&(!sheet.autoFilter?.reference||sheet.autoFilter.reference!==command.reference||
+        sheet.autoFilter.columns.length!==1||sheet.autoFilter.columns[0].columnId!==command.columnId))
+      throw new Error('需要完整加载筛选区域后重新应用。');
+    const edit=sort ? command : normalizeXlsxFilterColumn(reapply?
+      {...command,criteria:sheet.autoFilter.columns[0].criteria}:command,sheet);
     const autoFilter=sort ? sheet.autoFilter : !edit.criteria ? undefined : updateXlsxFilterColumn(sheet.autoFilter,edit,sheet.id);
-    if(!sort && sheet.autoFilter===autoFilter) return {ast,changed:false,changedNodeIds:[],structuralChanges:[]};
+    if(!sort && !reapply && sheet.autoFilter===autoFilter) return {ast,changed:false,changedNodeIds:[],structuralChanges:[]};
     const pages=sort ? sortPagedRecords(sheet.pages,edit,options.signal) : filterPagedRecords(sheet.pages,edit,options.signal);
     if(pages===sheet.pages) return {ast,changed:false,changedNodeIds:[],structuralChanges:[]};
     const nodeId=sheet.meta.nodeId;
@@ -216,7 +222,32 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   // Refresh authored value-list filters on scalar edits, using the same
   // visibility rules as the filter command. Preserve manual row hiding.
   const sheetId=results[0]?.sheetId ?? report.sheet.id;
-  const sheet=next.worksheets.get(sheetId);
+  let sheet=next.worksheets.get(sheetId);
+  const source=ast.worksheets.get(sheetId);
+  // Classify imported hidden rows against their original values, before the
+  // first write can turn a failed criterion into a match or vice versa.
+  if(source&&!source.pages&&sheet&&(source.autoFilter||source.tables.some(t=>t.filter))){
+    let prior=xlsxFilterVisibility(source);
+    const pending=prior.unattributed.size;
+    if(pending){
+      for(const table of [undefined,...source.tables]){
+        const filter=table?table.filter:source.autoFilter;
+        if(!filter?.reference)continue;
+        const range=parseXlsxCellRangeReference(filter.reference);
+        const keys=new Set(filter.columns.filter(c=>c.criteria).map(c=>range.start.column+c.columnId));
+        const touched=new Set(results.filter(({reference:r})=>prior.unattributed.has(r.row)&&
+          r.row>range.start.row&&r.row<=range.end.row&&keys.has(r.column)).map(p=>p.reference.row));
+        if(touched.size)prior=previousTableFilterVisibility({...source,filterVisibility:prior},table,
+          ast.sharedStrings,ast.conditionalStyles,xlsxCalendarSystem(ast.workbook),true,touched,ast);
+      }
+      if(prior.unattributed.size!==pending){
+        const worksheets=new Map(next.worksheets);
+        sheet=Object.freeze({...sheet,filterVisibility:prior,filterVisibilityDirty:true});
+        worksheets.set(sheetId,sheet);
+        next=Object.freeze({...next,worksheets});
+      }
+    }
+  }
   let visibility;
   if (!sheet?.pages && sheet?.autoFilter?.reference && sheet.autoFilter.columns.some(c=>c.criteria?.kind==='values')) {
     const area=parseXlsxCellRangeReference(sheet.autoFilter.reference);
@@ -1183,26 +1214,39 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
     throw new Error('表格筛选范围已改变，请重新打开筛选。');
   }
   const replacing = command.kind==='sheet.setAutoFilter';
-  const edit = refreshVisibility ? {reference:sheet.autoFilter.reference} :
+  const reapply=command.kind==='sheet.setAutoFilterColumn' && command.criteria?.kind==='reapply';
+  const previousFilter = table ? table.filter : sheet.autoFilter;
+  if(reapply && (!previousFilter?.reference || command.reference!==previousFilter.reference ||
+      !previousFilter.columns.some(c=>c.columnId===command.columnId && c.criteria)))
+    throw new Error('筛选区域或条件已更改，请重新选择。');
+  const dateSystem=xlsxCalendarSystem(ast.workbook);
+  const refreshed=reapply?refreshedFilter(sheet,previousFilter,command.criteria.asOf,dateSystem):undefined;
+  const edit = reapply ? {reference:previousFilter.reference,thresholds:refreshed.changes} :
+    refreshVisibility ? {reference:sheet.autoFilter.reference} :
     replacing ? normalizeXlsxAutoFilter(command.filter,sheetId) : normalizeXlsxFilterColumn(command,sheet);
   if (edit.criteria?.kind === 'color' && !styles[edit.criteria.differentialFormatId])
     throw new Error('筛选引用的颜色样式不存在');
-  const previousFilter = table ? table.filter : sheet.autoFilter;
-  if (!refreshVisibility && previousFilter) {
+  if (!refreshVisibility && !reapply && previousFilter) {
     const replacingRange = replacing || previousFilter.reference !== edit.reference;
     if ((replacingRange && previousFilter.sortState?.richConditions?.length) || previousFilter.columns.some(
       column=>column.criteria?.kind==='rich' && (replacingRange || column.columnId===edit.columnId)))
       throw new Error('XLSX cannot replace rich filter or sort settings with ordinary criteria');
   }
-  const nextFilter = refreshVisibility ? previousFilter : replacing ? edit.replacement ?? undefined :
+  const nextFilter = reapply ? refreshed.filter : refreshVisibility ? previousFilter : replacing ? edit.replacement ?? undefined :
     updateXlsxFilterColumn(previousFilter,edit,table?.id ?? sheetId);
-  if (!refreshVisibility && nextFilter===previousFilter) return Object.freeze({...noChange(ast),validateMaterialization:true});
+  if (!refreshVisibility && !reapply && nextFilter===previousFilter) return Object.freeze({...noChange(ast),validateMaterialization:true});
   const autoFilter = table ? sheet.autoFilter : nextFilter;
   const tables = table ? Object.freeze(sheet.tables.map(item=>item===table ? Object.freeze({...item,filter:nextFilter}) : item)) : sheet.tables;
-  const dateSystem=xlsxCalendarSystem(ast.workbook);
-  const previousVisibility=previousTableFilterVisibility(sheet,table,ast.sharedStrings,ast.conditionalStyles,dateSystem);
+  const clearKnown=command.kind==='sheet.setAutoFilterColumn' && command.criteria===null && command.clearFilteredRows===true;
+  const previousVisibility=previousTableFilterVisibility(sheet,table,ast.sharedStrings,ast.conditionalStyles,dateSystem,reapply||clearKnown,undefined,ast);
+  if(reapply && !refreshed.changes.length){
+    // A first explicit reapply may establish ownership of imported hidden
+    // rows even if the list of visible cells is unchanged.
+    const before=xlsxFilterVisibility(sheet);
+    refreshVisibility=sheet.properties?.filterMode===true&&before.unattributed.size===previousVisibility.unattributed.size;
+  }
   const filterVisibility = nextXlsxFilterVisibility({...sheet,tables,filterVisibility:previousVisibility},
-    autoFilter,ast.sharedStrings,styles,dateSystem,ast.metadataCatalog?.richValues?.values);
+    autoFilter,ast.sharedStrings,styles,dateSystem,ast.metadataCatalog?.richValues?.values,ast);
   const sourceRows = new Map(sheet.rows.map(row => [row.index, row]));
   const materialized = new Set(sheet.cells.map(cell => cell.row));
   const editedRows = new Map(ast.rowEdits.map(row => [`${row.sheetId}\0${row.row}`, row]));

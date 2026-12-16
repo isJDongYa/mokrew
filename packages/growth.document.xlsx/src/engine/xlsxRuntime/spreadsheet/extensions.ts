@@ -1,13 +1,16 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/extensions.mjs
+import { inspectFilterAlternates, isExtendedFilterNode } from './filterAlternates.js';
 import { revisionIdentifier, xr9 } from './revisionIdentifiers.js';
 import { inspectPivotRichInfo, pivotRichNamespace } from './pivotRichInfo.js';
 import { inspectRichRefresh, richRefreshNamespace } from './richRefresh.js';
 import { XLSX_RICH_VALUE_TYPES_CONTENT_TYPE } from './metadata.js';
 import { inspectFeaturePropertyBags } from './featurePropertyBags.js';
+import { pivotDataSource } from './pivotDynamicSource.js';
 import { pivot2023Calculation } from './pivotCalculationSettings.js';
 import { pivotAutoRefresh, pivotDataSourceClean } from './pivotRefreshSettings.js';
 import { codeService, codeServiceImages, compatibilityVersion } from './workbookSettings.js';
+import { timeGroupingNamespace } from './workbookDataModel.js';
 import { inspectSourceExtensions } from './sourceExtensions.js';
 import { alternateNs,externalPr,revision10,x15ac } from './sourceExtensionHost.js';
 import { inspectNamedSheetViews } from './namedSheetViews.js';
@@ -29,6 +32,7 @@ export const XLSX_EXTENSION_NAMESPACE_REGISTRY = Object.freeze([
     extension('http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac', 2009, 'additional-characteristics'),
     extension(contentDrawingNamespace,2010,'drawing-content'),
     extension('http://schemas.microsoft.com/office/spreadsheetml/2010/11/main', 2010, 'excel-2013'),
+    extension(timeGroupingNamespace,2014,'model-time-groupings'),
     extension('http://schemas.microsoft.com/office/spreadsheetml/2014/revision', 2014, 'revision'),
     extension('http://schemas.microsoft.com/office/spreadsheetml/2015/revision2', 2015, 'revision-2'),
     extension('http://schemas.microsoft.com/office/spreadsheetml/2016/revision3', 2016, 'revision-3'),
@@ -43,6 +47,7 @@ export const XLSX_EXTENSION_NAMESPACE_REGISTRY = Object.freeze([
     extension('http://schemas.microsoft.com/office/spreadsheetml/2018/calcfeatures',2018,'calculation-features'),
     extension('http://schemas.microsoft.com/office/spreadsheetml/2023/showDataTypeIcons',2023,'data-type-icons'),
     extension(richRefreshNamespace, 2020, 'rich-value-refresh'),
+    extension(pivotDataSource, 2025, 'pivot-cache-data-source'),
     extension(pivot2023Calculation, 2023, 'pivot-calculation'),
     extension(pivotAutoRefresh, 2024, 'pivot-auto-refresh'),
     extension(pivotDataSourceClean, 2026, 'pivot-data-source-clean'),
@@ -72,7 +77,12 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
     const xmlBindings = inspectXmlMapBindings(entries,packageModel,inspection,sheets);
     const namespaces = new Set();
     const revisionIdentifiers = [];
-    const collect = (partPath, {names, ids}) => {
+    const branches = {items:[],issues:[]};
+    const collect = (partPath, {names, ids,filterBranches}) => {
+        if(filterBranches){
+            for(const kind of ['items','issues'])for(const item of filterBranches[kind])
+                branches[kind].push(Object.freeze({...item,partPath}));
+        }
         for (const namespace of names) namespaces.add(namespace);
         for (const item of ids) revisionIdentifiers.push(Object.freeze({...item, partPath}));
     };
@@ -95,6 +105,7 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
         const local = {names:new Set(),ids:[]};
         const document = tree ?? parseOoxmlXml(decodeOoxmlXmlSource(source), partPath);
         visitOoxmlElements(document, (element) => {
+            if(isExtendedFilterNode(element)) local.hasFilters=true;
             if (element.name.localName==='f' && pythonCandidate(element)) {
                 candidates.add(partPath);
                 pythonSources.add(source);
@@ -111,6 +122,8 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
                 }
             }
         });
+        if(local.hasFilters) local.filterBranches=inspectFilterAlternates(partPath,
+            document.children.find(node=>node.kind==='element'),inspection.profile.spreadsheetml);
         if (tree || entries[xlsxXmlPartReader]) usedNamespaces.set(source, local);
         collect(partPath, local);
     }
@@ -159,6 +172,9 @@ export function inspectXlsxExtensions(entries, inspection, sheets, advancedData,
     return Object.freeze({
         ...(media ? {media} : {}),
         ...(featureBags ? {featureBags} : {}),
+        ...(branches.items.length||branches.issues.length ? {filterBranches:Object.freeze({
+            items:Object.freeze(branches.items),issues:Object.freeze(branches.issues)
+        })}:{}),
         ...(richRefresh ? {richRefresh} : {}),
         ...(pivotRich ? {pivotRich} : {}),
         ...(customData ? {customData} : {}),

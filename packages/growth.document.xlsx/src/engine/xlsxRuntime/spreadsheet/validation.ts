@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/validation.mjs
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
+import { validatePivotDynamicAnchors } from './pivotDynamicSource.js';
 import { validateXlsxPivotBindings } from './pivotBindings.js';
 import { validateXlsxLegacyDrawingParts } from './legacyDrawingValidation.js';
 import { validateFeaturePropertyBags } from './featurePropertyBags.js';
@@ -58,6 +59,7 @@ export function validateXlsxPackageForSave(entries) {
                 const worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadata, {workbook,validateLayout:true,...(grid && {
                     readXmlPart: path => path===sheet.partPath ? grid.header() : inspectXlsxPartTree(entries,path),
                 })});
+                validatePivotDynamicAnchors(workbook.advancedData,sheet.name,worksheet.cells);
                 validateXlsxDrawingOwners(drawingOwners, sheet.partPath, worksheet.drawingReferences ?? []);
                 for (const table of worksheet.tables) {
                     if (boundTables.has(table.partPath))
@@ -73,6 +75,7 @@ export function validateXlsxPackageForSave(entries) {
         validateXlsxCustomData(workbook.extensions.customData);
         validateSurveyBindings(workbook.extensions.surveys);
         validateLinkedParts(workbook.extensions.sources,'source extension');
+        validateLinkedParts(workbook.extensions.filterBranches,'filter branches');
         validateLinkedParts(workbook.extensions.richRefresh,'rich value refresh');
         validateLinkedParts(workbook.extensions.pivotRich,'pivot rich data');
         validateLinkedParts(workbook.extensions.namedViews,'namedSheetViews');

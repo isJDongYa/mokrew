@@ -679,8 +679,13 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const tableArea=tableBounds?sheetColumn(tableBounds.start.column)+tableBounds.start.row+':'+sheetColumn(tableBounds.end.column)+
     (tableBounds.end.row-(table?.totalsRowShown?1:0)):'';
   const filterTarget=tableArea||filterRef||range;
-  const filterActions=(clear:boolean)=>records(currentFilter.columns).filter(col=>col.criteria).map(col=>command('setAutoFilterColumn',{
-    ...(table?{tableId:table.id}:{}),reference:filterRef,columnId:col.columnId,criteria:clear?null:col.criteria}));
+  const filterActions=(clear:boolean)=>{
+    const columns=records(currentFilter.columns).filter(col=>col.criteria);
+    const now=new Date();
+    const asOf=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+    return (clear?columns:columns.slice(0,1)).map(col=>command('setAutoFilterColumn',{
+      ...(table?{tableId:table.id}:{}),reference:filterRef,columnId:col.columnId,...(clear?{criteria:null,clearFilteredRows:true}:{criteria:{kind:'reapply',asOf}})}));
+  };
   const runFilters=(commands:Fields[])=>commands.length===1?commands[0]:commands.length?{kind:'document.batch',commands}:undefined;
   const overlapsPivot=(ref:string)=>{
     const area=sheetRange(ref);

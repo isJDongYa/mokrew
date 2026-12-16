@@ -1,4 +1,5 @@
 import {pivotRefreshSettings,pivotAutoRefresh,pivotDataSourceClean} from './pivotRefreshSettings.js';
+import {cachedUniqueNames,workbookDataModel} from './workbookDataModel.js';
 import {workbookSettings} from './workbookSettings.js';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {attr,children,flag,structure,xmlRoot,type Archive,type Element,type Graph,type Issue,type Profile} from './linkedExtension.js';
@@ -12,7 +13,7 @@ type Advanced={pivotCacheDefinitions:readonly Cache[];queryTables:readonly Query
   pivotLinks:{slicers:readonly {kind:string;extensionCacheId?:number}[]}};
 type Record=SourceFeature&{partPath:string;relationshipId:string};
 export type SourceExtensions={items:Record[];issues:Issue[]};
-type Connection={id:number;name:string;olap:boolean};
+type Connection={id:number;name:string;olap:boolean;model?:boolean};
 const allowedTextTypes=new Set(['general','text','MDY','DMY','YMD','MYD','DYM','YDM','skip','EMD']);
 
 function calculatedMembers(element:Element){
@@ -149,7 +150,7 @@ export function inspectSourceExtensions(entries:Archive,graph:Graph,profile:Prof
     inspect(workbook,'',()=>workbookProperties(workbookRoot(entries,workbook,sml),reason=>{
       issues.push({partPath:workbook,relationshipId:'',reason,severity:'ignored'});
     }));
-  if(namespaces.has(x14)||namespaces.has(x15)||[...entries.keys()].some(p=>!p.endsWith('.xml')&&!p.endsWith('.rels'))){
+  if(namespaces.has(x14)||namespaces.has(x15)||advanced.pivotCacheDefinitions.length||[...entries.keys()].some(p=>!p.endsWith('.xml')&&!p.endsWith('.rels'))){
     const links=graph.relationshipSets.find(set=>set.sourcePart===workbook)?.relationships??[];
     for(const rel of links){
       if(rel.type!==profile.documentRelationships+'/connections'||rel.targetMode!=='Internal')continue;
@@ -157,16 +158,21 @@ export function inspectSourceExtensions(entries:Archive,graph:Graph,profile:Prof
         const root=xmlRoot(entries,rel.resolvedTarget,sml,'connections');
         return children(root,sml,'connection').flatMap(node=>{
           const id=uint(node,'id'),type=uint(node,'type','',0);
-          const current={id,name:string(node,'name'),olap:!!child(node,'olapPr')};
+          const extension=readConnection15(node,type,id);
+          const current={id,name:string(node,'name'),olap:!!child(node,'olapPr'),model:extension?.model};
           if(!flag(node,'deleted'))connections.set(id,current);
-          return [readConnection14(node,type,current,advanced.pivotCacheDefinitions),readConnection15(node,type,id)];
+          return [readConnection14(node,type,current,advanced.pivotCacheDefinitions),extension];
         });
       });
     }
     for(const query of advanced.queryTables)inspect(query.partPath,query.relationshipId,()=>[
       queryExtension(xmlRoot(entries,query.partPath,sml,'queryTable'),query,connections)]);
-    for(const cache of advanced.pivotCacheDefinitions)inspect(cache.partPath,cache.relationshipId,()=>[
-      sourceConnection(xmlRoot(entries,cache.partPath,sml,'pivotCacheDefinition'),cache,advanced,connections,workbook)]);
+    for(const cache of advanced.pivotCacheDefinitions)inspect(cache.partPath,cache.relationshipId,()=>{
+      const definition=xmlRoot(entries,cache.partPath,sml,'pivotCacheDefinition');
+      return [sourceConnection(definition,cache,advanced,connections,workbook),
+        ...cachedUniqueNames(definition,cache.cacheId,connections)];
+    });
   }
+  inspect(workbook,'',()=>workbookDataModel(root,connections));
   return items.length||issues.length?{items,issues}:undefined;
 }

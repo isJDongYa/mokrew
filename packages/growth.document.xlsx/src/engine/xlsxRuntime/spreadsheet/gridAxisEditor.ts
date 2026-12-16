@@ -10,6 +10,7 @@ import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElemen
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
 import { parseXlsxFilterRange } from './filter.js';
 import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
+import { rebaseSortAlternates } from './filterAlternates.js';
 import { rebaseRichSort } from './richFilterSort.js';
 import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { compactXlsxCellMetadata } from './metadataEditor.js';
@@ -460,6 +461,7 @@ function rewriteSortStateAnchors(sortState, spreadsheetNamespace, edit) {
         else if (transformed.reference!==key)
             setOoxmlAttribute(condition, ooxmlName('', 'ref', ''), transformed.reference);
     }
+    rebaseSortAlternates(sortState,spreadsheetNamespace,ref=>transformAnchorReference(ref,edit)?.reference);
     rebaseRichSort(sortState,spreadsheetNamespace,ref=>transformAnchorReference(ref,edit)?.reference);
     return true;
 }

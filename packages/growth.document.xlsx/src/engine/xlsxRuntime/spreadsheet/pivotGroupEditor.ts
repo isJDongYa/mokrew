@@ -5,8 +5,10 @@ import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
 import { assertPivotWrites, pivotLocked } from '../ast/protectionView.js';
 import { formatXlsxCellReference,MAX_XLSX_ROW,parseXlsxCellRangeReference } from './cellReference.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
+import { isPivotAggregation, pivotDuplicateCount } from './pivotCalculationSettings.js';
 import { evaluateNumericAggregate } from './formulaCalculation.js';
 
+import { unsupportedRefresh } from './pivotVersionSettings.js';
 import { refreshChartCaches } from './spreadsheetDrawingEditor.js';
 
 const totals = new Map([['sum','SUM'],['average','AVERAGE'],['count','COUNTA'],['countNums','COUNT'],['max','MAX'],['min','MIN']]);
@@ -31,12 +33,16 @@ function valueSource(cache, measure) {
 }
 
 export function canRebuildPivotRows(table,cache) {
+    if(unsupportedRefresh(table))return false;
     const axes=table.rowAxis?.fields;
+    // A change in member count moves line ordinals. Do not guess a
+    // correspondence for line records with unspecified axis or host.
+    if(table.subtotalExtensions?.some(item=>item.binding.startsWith('unresolved')))return false;
     if (!cache?.records?.rows?.length || !table.location || !axes?.length || axes.length>16
         || table.columnAxis?.fields.some(index=>index!==-2) || !table.dataFields.length
         || !['compact','outline','tabular'].includes(table.layout?.mode)) return false;
     if (table.dataFields.some(measure=>!['normal','percentOfTotal'].includes(measure.showDataAs)
-        || !totals.has(measure.subtotal) || !valueSource(cache,measure))) return false;
+        || (!totals.has(measure.subtotal)&&!isPivotAggregation(measure.aggregationType)) || !valueSource(cache,measure))) return false;
     return axes.every(index=>{
         const field=cache.fields[index],group=field?.group;
         return table.fields[index]?.items.length && field && !field.formula && (group
@@ -45,9 +51,23 @@ export function canRebuildPivotRows(table,cache) {
     });
 }
 
+function isSubtotal(table,slot,kind) {
+    return kind==='default'||table.subtotalExtensions?.some(item=>item.binding==='field'&&
+        item.field===table.rowAxis.fields[slot]&&item.subtotals.some(entry=>entry.itemKind===kind));
+}
+
+// A group can have several adjacent subtotal rows before its first detail.
+function groupCollapsed(table,index) {
+    const items=table.rowAxis.items,row=items[index];
+    let next;
+    do {next=items[++index]} while(next&&next.repeat===row.repeat&&next.indexes[0]===row.indexes[0]&&
+        isSubtotal(table,row.repeat,next.kind));
+    return !next||next.kind==='grand'||next.repeat<=row.repeat;
+}
+
 export function canEditPivotGroup(table,cache,axis,slot,entryKind) {
     return axis==='row' && slot<table.rowAxis.fields.length-1 && canRebuildPivotRows(table,cache)
-        && (entryKind==='default' || entryKind==='data');
+        && (entryKind==='data'||isSubtotal(table,slot,entryKind));
 }
 
 function cacheMember(cache,field,record) {
@@ -65,8 +85,13 @@ function cacheMember(cache,field,record) {
     return -1;
 }
 
-function aggregate(measure,values) {
-    const operation=totals.get(measure.subtotal);
+function aggregate(measure,values,custom) {
+    const type=custom??measure.subtotal;
+    if(isPivotAggregation(type)&&type!=='median'){
+        const keys=values.filter(value=>value!=null).map(value=>JSON.stringify(value));
+        return {kind:'number',value:pivotDuplicateCount(type,keys)};
+    }
+    const operation=type==='median'?'MEDIAN':totals.get(type);
     if (operation==='COUNTA') return {kind:'number',value:values.filter(value=>value!=null).length};
     if (operation==='COUNT') return {kind:'number',value:values.filter(value=>typeof value==='number').length};
     return values.find(value=>value?.kind==='error') ?? evaluateNumericAggregate(operation,values.filter(value=>typeof value==='number'));
@@ -79,11 +104,10 @@ function reportRows(table,cache,selected,toggle) {
     const items=table.rowAxis.items;
     const collapsed=new Map();
     for (const [index,item] of items.entries()) {
-        if (item.kind!=='default' || !table.fields[axes[item.repeat]]?.subtotalTop) continue;
+        if (!isSubtotal(table,item.repeat,item.kind)||!table.fields[axes[item.repeat]]?.subtotalTop) continue;
         const level=item.repeat;
-        const next=items[index+1];
         const key=axes[level]+':'+item.indexes[0];
-        if (!collapsed.has(key)) collapsed.set(key,!next || next.kind==='grand' || next.repeat<=level);
+        if (!collapsed.has(key)) collapsed.set(key,groupCollapsed(table,index));
     }
     const available=axes.map(index=>new Map(table.fields[index].items.map((item,id)=>[item.cacheIndex,id])));
     const root={rows:[],children:new Map()};
@@ -113,12 +137,19 @@ function reportRows(table,cache,selected,toggle) {
     }
     if (!root.rows.length) throw new Error('筛选组合没有匹配的透视表记录。');
     const values=table.dataFields.map(measure=>valueSource(cache,measure));
-    const totalsOf=rows=>table.dataFields.map((measure,i)=>aggregate(measure,rows.map(values[i])));
+    const overrides=new Map((table.subtotalExtensions??[]).filter(item=>item.binding==='field'&&item.subtotals.length)
+        .map(item=>[item.field,[...item.subtotals].sort((a,b)=>a.itemLocation-b.itemLocation)]));
+    const totalsOf=(rows,custom)=>table.dataFields.map((measure,i)=>aggregate(measure,rows.map(values[i]),custom));
     const grand=totalsOf(root.rows);
     const output=[];
-    function emit(branch,path,kind,repeat,heading=false) {
+    function emit(branch,path,kind,repeat,heading=false,custom) {
+        const entries=kind==='default'&&!custom&&overrides.get(axes[path.length-1]);
+        if(entries){
+            for(const entry of entries)emit(branch,path,entry.itemKind,repeat,false,entry.subtotalType);
+            return;
+        }
         if (output.length>=10000) throw new Error('The expanded pivot report is too large.');
-        const data=totalsOf(branch.rows).map((content,index)=>{
+        const data=totalsOf(branch.rows,custom).map((content,index)=>{
             if (table.dataFields[index].showDataAs!=='percentOfTotal') return content;
             if (content.kind!=='number'||grand[index].kind!=='number') return content;
             return grand[index].value ? {kind:'number',value:content.value/grand[index].value} : {kind:'error',code:'#DIV/0!'};
@@ -140,7 +171,7 @@ function reportRows(table,cache,selected,toggle) {
             if (level===axes.length-1) emit(child,next,'data',shared);
             else if(folded)emit(child,next,'default',shared);
             else {
-                const mode=toggle?.summary??(table.fields[field].defaultSubtotal===false?'none':table.fields[field].subtotalTop===false?'bottom':'top');
+                const mode=toggle?.summary??(!overrides.has(field)&&table.fields[field].defaultSubtotal===false?'none':table.fields[field].subtotalTop===false?'bottom':'top');
                 const header=!tabular||mode==='top';
                 if(header)emit(child,next,mode==='top'?'default':'data',shared,mode!=='top');
                 walk(child,next,header?level+1:shared);
@@ -301,7 +332,6 @@ export function applyXlsxPivotGroup(entries,ast,edit) {
     const field=table.rowAxis.fields[row.repeat],item=row.indexes[0];
     const member=table.fields[field].items[item];
     if (!member || member.hidden || member.cacheIndex===undefined) throw new Error('The selected pivot group was not found.');
-    const next=table.rowAxis.items[edit.rowIndex+1];
-    const collapsed=member.detailsHidden ?? (row.kind==='default' && (!next || next.kind==='grand' || next.repeat<=row.repeat));
+    const collapsed=member.detailsHidden ?? (isSubtotal(table,row.repeat,row.kind)&&groupCollapsed(table,edit.rowIndex));
     if (collapsed!==edit.collapsed) writePivotRows(entries,ast,table,undefined,{field,item,collapsed:edit.collapsed});
 }

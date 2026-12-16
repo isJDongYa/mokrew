@@ -94,6 +94,7 @@ function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
     applyXlsxWorksheetRowPropertiesEdits(entries, edits);
   }
   const visibilityEdits = new Set([
+    ...[...ast.worksheets.values()].filter(sheet=>sheet.filterVisibilityDirty).map(sheet=>sheet.id),
     ...ast.filterEdits.map(edit => edit.sheetId),
     ...ast.rowEdits.filter(edit => 'hidden' in edit).map(edit => edit.sheetId),
   ]);

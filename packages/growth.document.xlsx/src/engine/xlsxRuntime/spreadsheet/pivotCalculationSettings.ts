@@ -7,6 +7,17 @@ type Aggregation = typeof names[number];
 export function isPivotAggregation(name: string): name is Aggregation {
   return names.some(value=>value===name);
 }
+// §2.7.39. Values are already grouped and typed by the caller.
+export function pivotDuplicateCount(operation:string,keys:Iterable<string>){
+  const counts=new Map<string,number>();
+  for(const id of keys)counts.set(id,(counts.get(id)??0)+1);
+  if(operation==='distinctCount')return counts.size;
+  let value=0;
+  for(const n of counts.values())if(n>1)
+    value+=operation==='distinctDuplicates'?1:operation==='countValuesDuplicated'?n-1:n;
+  return value;
+}
+
 type Setting = {role:'dataField';index:number;aggregationType:Aggregation;sourceField:number}
   | {role:'pivotField';index:number;featureName:string;ignored:true};
 const keys = new Set(['aggregationInfo','featureSupportInfo']);

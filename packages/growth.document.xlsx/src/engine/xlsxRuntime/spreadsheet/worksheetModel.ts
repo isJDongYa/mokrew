@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetModel.mjs
+import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
 import { xlsxCalendarSystem } from './dateSerial.js';
 import { wpsPictureBinding } from './wpsCellImages.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
@@ -452,6 +453,7 @@ function parseWorksheetView(element, stableSheetId, workbookViewCount, namespace
         defaultGridColor: booleanAttribute(element, 'defaultGridColor', true),
         showWhiteSpace: booleanAttribute(element, 'showWhiteSpace', true),
         showDataTypeIcons: readDataTypeIcons(element),
+        ...pivotSubtotalSettings(element),
         view,
         ...(topLeftCell ? { topLeftCell } : {}),
         ...(colorId !== undefined ? { colorId } : {}),

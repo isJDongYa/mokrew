@@ -317,6 +317,7 @@ try {
       cutRange: ['./check-xlsx-cut-range-desktop.mjs', 'xlsxCutRangeFixtures', 'checkXlsxCutRange'],
       worksheetBranches: ['./check-xlsx-worksheet-branches-desktop.mjs', 'branchFixtures', 'checkWorksheetBranches'],
       dataTypeIcons: ['./check-xlsx-data-icons-desktop.mjs', 'xlsxDataIconFixtures', 'checkXlsxDataIcons'],
+      filterRefresh: ['./check-xlsx-filter-refresh-desktop.mjs', 'xlsxFilterRefreshFixtures', 'checkXlsxFilterRefresh'],
       dynamicArrays: ['./check-xlsx-dynamic-arrays-desktop.mjs', 'xlsxDynamicArraysFixtures', 'checkXlsxDynamicArrays'],
       spillInterop: ['./check-xlsx-spill-interop-desktop.mjs', 'xlsxSpillInteropFixtures', 'checkXlsxSpillInterop'],
       externalData: ['./check-xlsx-external-data-desktop.mjs', 'xlsxExternalDataFixtures', 'checkXlsxExternalData'],

@@ -11,6 +11,7 @@ import { invalidateXlsxCalculationChain } from './calculationChain.js';
 import { compilePivotExpression } from '../ast/pivotExpression.js';
 import { pivotCalculations } from '../ast/pivotMetadataView.js';
 import { assertPivotWrites, pivotLocked } from '../ast/protectionView.js';
+import { cacheBlocked, reportBlocked, setPivotViewOptions, unsupportedRefresh } from './pivotVersionSettings.js';
 import { inspectXlsxPackage } from './package.js';
 
 const content='application/vnd.openxmlformats-officedocument.spreadsheetml.';
@@ -302,7 +303,14 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
       if(settings.repeatLabels!==undefined)updatePivotLabels(row,ns,settings.repeatLabels);
       if(plan.columnField!==null&&!plan.table.fields[plan.columnField].axis){
         const view=plan.table.fieldExtensions?.find(item=>item.role==='pivotTableDefinition');
-        updatePivotLabels(plannedFields[plan.columnField],ns,view?.fillDownLabelsDefault??false);
+        const target=plannedFields[plan.columnField];
+        updatePivotLabels(target,ns,view?.fillDownLabelsDefault??false);
+        const defaults=plan.table.fieldExtensions?.find(item=>item.role==='pivotTableDefinition16');
+        if(defaults){
+          set(target,'defaultSubtotal',defaults.EnabledSubtotalsDefault);
+          set(target,'subtotalTop',defaults.SubtotalsOnTopDefault);
+          set(target,'insertBlankRow',defaults.InsertBlankRowDefault);
+        }
       }
       const compact=settings.layout==='compact', outline=settings.layout!=='tabular';
       for (const node of [root,row]) {set(node,'compact',compact);set(node,'outline',outline)}
@@ -361,6 +369,7 @@ export function applyXlsxPivotOptions(entries,ast,edit){
   const catalog=ast.workbook.advancedData;
   const table=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
   if(!table||pivotLocked(sheet.protection))throw new Error('无法编辑当前透视表');
+  if(reportBlocked(table))throw new Error('透视表要求未支持的更新功能。');
   const {document,root}=sourceTree(entries,table.partPath);
   const ns=root.name.namespaceUri;
   const set=(node,k,v)=>setOoxmlAttribute(node,ooxmlName('',k,''),typeof v==='boolean'?String(Number(v)):v);
@@ -369,6 +378,8 @@ export function applyXlsxPivotOptions(entries,ast,edit){
   const linked=[...links?.slicers??[],...links?.timelines??[]].some(link=>link.references.some(r=>equal(r.name)))||
     links?.charts?.some(c=>equal(c.name));
   if(edit.remove||edit.clear){
+    if(!edit.remove&&table.subtotalExtensions?.some(item=>item.binding==='unresolved-line'))
+      throw new Error('无法确认扩展小计的行列位置，不能清空透视表。');
     if(linked)throw new Error('请先取消与此报表连接的图表、切片器或时间线。');
     const {start,end}=parseXlsxCellRangeReference(table.location.reference);
     if((end.row-start.row+1)*(end.column-start.column+1)>100000)throw new RangeError('报表过大');
@@ -397,6 +408,7 @@ export function applyXlsxPivotOptions(entries,ast,edit){
     for(const k of ['firstHeaderRow','firstDataRow','firstDataCol'])set(location,k,'0');
     for(const k of ['rowPageCount','colPageCount'])set(location,k,undefined);
   }
+  setPivotViewOptions(root,edit);
   if(edit.name!==undefined){
     const name=String(edit.name).trim();
     if(!name||name.length>255||/[\x00-\x1f]/u.test(name)||catalog.pivotTables.some(t=>t.id!==table.id&&t.name.toLowerCase()===name.toLowerCase()))
@@ -417,6 +429,9 @@ export function applyXlsxPivotCalculation(entries,ast,edit){
   const table=catalog?.pivotTables.find(t=>t.id===edit.pivotId&&t.sourcePart===sheet?.partPath);
   if(!table||pivotLocked(sheet.protection)||sheet.opaqueSource)throw new Error('无法编辑当前透视表。');
   const cache=catalog.pivotCacheDefinitions.find(c=>c.cacheId===table.cacheId&&(!table.cachePartPath||table.cachePartPath===c.partPath));
+  if(unsupportedRefresh(table)||cache&&cacheBlocked(cache))throw new Error('无法重建带有版本或筛选设置的透视表。');
+  if(table.subtotalExtensions?.some(item=>item.binding!=='reference'&&item.subtotals.length))
+    throw new Error('请保留扩展小计的成员位置，不能重建字段。');
   const state=pivotCalculations(catalog,table,cache);
   if(!state.available)throw new Error(state.reason);
   const {mode,order}=edit;

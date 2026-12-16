@@ -1,3 +1,5 @@
+import {rewritePivotInput} from './pivotDynamicSource.js';
+import {rewriteXlsxFormulaSheetReference} from './formulaReferences.js';
 import {OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/namespaces';
 import {firstOoxmlElement, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import {readXlsxPartTree, writeXlsxPartTree} from '../opc/partTrees.js';
@@ -15,6 +17,8 @@ export function renamePivotSheetLinks(entries:Entries,catalog:XlsxPivotMetadata|
   sheet:{partPath:string;name:string},next:string,workbookName?:string) {
   for(const cache of catalog?.pivotCacheDefinitions??[]){
     const {source}=cache;
+    if(cache.dynamicSource?.kind==='formula')rewritePivotInput(entries,cache.partPath,cache.dynamicSource,
+      formula=>rewriteXlsxFormulaSheetReference(formula,sheet.name,next));
     if(source.kind!=='worksheet'||source.relationshipId!==undefined||!same(source.sheetName,sheet.name))continue;
     const doc=readXlsxPartTree(entries,cache.partPath);
     const root=doc.children.find((node:{kind:string})=>node.kind==='element');

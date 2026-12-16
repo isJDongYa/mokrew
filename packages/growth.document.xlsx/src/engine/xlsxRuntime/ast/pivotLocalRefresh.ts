@@ -3,6 +3,7 @@ import type { XlsxReadAst, Worksheet } from './agentView.js';
 import { scalarValue } from './cellDisplay.js';
 import { cellOffset } from './gridIndex.js';
 import { chartSourceRange } from '../spreadsheet/chartSourceRange.js';
+import { effectivePivotSource } from './pivotSourceRange.js';
 import { planXlsxPivotRevision } from './pivotRevision.js';
 import { applyXlsxPivotRevisionParts } from '../spreadsheet/pivotDefinitionEditor.js';
 import { removeCleanAssertion } from '../spreadsheet/pivotRefreshSettings.js';
@@ -72,9 +73,14 @@ export function changedLocalPivots(before:XlsxReadAst,after:XlsxReadAst) {
     const {partPath}=item;
     const cache=data.pivotCacheDefinitions.find(c=>c.partPath===partPath);
     const old=before.workbook.advancedData?.pivotCacheDefinitions?.find(c=>c.partPath===partPath);
-    const source=cache?.source;
+    const source=cache&&effectivePivotSource(after,cache);
+    if(!source&&cache?.dynamicSource&&item.dataSourceClean===true&&(
+       [...after.worksheets].some(([id,sheet])=>before.worksheets.get(id)?.cells!==sheet.cells)||
+       before.workbook.definedNames!==after.workbook.definedNames))
+      updates.push({partPath,clean:true});
     if(!old||!cache||!source||source.kind!=='worksheet'||source.relationshipId!==undefined||source.connectionId!==undefined)continue;
-    const a=localRange(before,old.source),b=localRange(after,source);
+    const prior=effectivePivotSource(before,old);
+    const a=prior&&localRange(before,prior),b=localRange(after,source);
     if(!changed(before,after,a,b))continue;
     const update:Update={partPath,clean:item.dataSourceClean===true};
     if(item.autoRefresh&&b&&!b.sheet.opaqueSource&&!b.sheet.pages&&source.reference&&!source.definedName){

@@ -1,4 +1,7 @@
 import {parseXlsxFormula,visitXlsxFormula} from '@mokrew/document/xlsx/formula-language';
+import { pivotSubtotalRows } from '../spreadsheet/pivotSubtotalSettings.js';
+import { pivotSourceRows } from '../spreadsheet/pivotDynamicSource.js';
+import { effectivePivotSource } from './pivotSourceRange.js';
 import { pivotCalculationRows } from '../spreadsheet/pivotCalculationSettings.js';
 import { pivotFieldRows } from '../spreadsheet/pivotFieldExtensions.js';
 import { controlStyleRows } from '../spreadsheet/controlStyles.js';
@@ -134,6 +137,7 @@ type Workbook = WorkbookAccess & import('./queryRefresh.js').DataSources & {
     surveys?: import('../spreadsheet/surveyBindings.js').SurveyBindings;
     revisionIdentifiers?: readonly (import('../spreadsheet/revisionIdentifiers.js').RevisionIdentifier & {partPath:string})[];
     sources?: import('../spreadsheet/sourceExtensions.js').SourceExtensions;
+    filterBranches?: import('../spreadsheet/filterAlternates.js').FilterBranches;
     richRefresh?: import('../spreadsheet/richRefresh.js').RichRefresh;
     pivotRich?: import('../spreadsheet/pivotRichInfo.js').PivotRichInfo;
     namedViews?: import('../spreadsheet/namedSheetViews.js').NamedSheetViews;
@@ -507,6 +511,7 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
   if(!selected)for(const issue of ast.workbook.extensions?.xmlStorage?.issues??[])yield {kind:'package',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.customData?.issues??[])yield {kind:'package',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.pivotRich?.issues??[])yield {kind:'package',code:'XLSX_PIVOT_RICH_INFO',...issue};
+  if(!selected)for(const issue of ast.workbook.extensions?.filterBranches?.issues??[])yield {kind:'package',code:'XLSX_FILTER_BRANCH',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.richRefresh?.issues??[])yield {kind:'package',code:'XLSX_RICH_REFRESH',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.sources?.issues??[])yield {kind:'package',code:'XLSX_SOURCE_EXTENSION',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.namedViews?.issues??[])yield {kind:'package',code:'XLSX_NAMED_SHEET_VIEW',...issue};
@@ -583,10 +588,12 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
   }
 }
 
-function *workbookExtensions(workbook: Workbook, styles:unknown) {
+function *workbookExtensions(workbook: Workbook, styles:unknown,sheets:Iterable<Worksheet>) {
   yield* controlStyleRows(styles);
   yield* pivotFieldRows(workbook.advancedData);
   yield* pivotCalculationRows(workbook.advancedData);
+  yield* pivotSourceRows(workbook.advancedData);
+  yield* pivotSubtotalRows(workbook.advancedData,sheets);
   yield* dataSourceMetadata(workbook);
   for(const cache of workbook.advancedData?.pivotCacheDefinitions??[]){
     if(cache.slicerData===undefined)continue;
@@ -613,6 +620,7 @@ function *workbookExtensions(workbook: Workbook, styles:unknown) {
     yield {...item,readOnly:true,owner:clipped(item.owner,128),ownerNamespace:clipped(item.ownerNamespace,1024)};
   for(const item of extensions.pivotRich?.items??[])
     yield {kind:'pivot-rich-info',...item,readOnly:true,policy:'preserve-payload',network:false};
+  for(const item of extensions.filterBranches?.items??[])yield {kind:'filter-branch',...item,readOnly:true};
   for(const item of extensions.richRefresh?.items??[])
     yield {kind:'rich-value-refresh',...item,readOnly:true,execution:'blocked',network:false};
   for(const item of extensions.sources?.items??[])yield {...item,readOnly:true,execution:'blocked',network:false};
@@ -701,7 +709,7 @@ function pivotDetails(ast:XlsxReadAst,sheet:Worksheet,id:string,offset:number,li
   const info=readXlsxPivotMetadata(catalog,workbook.sheets,{sheet:sheet.id,cell:pivot.reference?.split(':')[0]});
   if(!info || info.id!==pivot.id)return {kind:'pivot',...pivot,freshness:'unavailable'};
   const cache=catalog?.pivotCacheDefinitions?.find(c=>c.partPath===info.cache?.partPath);
-  const source=cache?.source;
+  const source=cache&&effectivePivotSource(ast,cache);
   const model=workbook.sheets.find(s=>s.name===source?.sheetName);
   const grid=model&&ast.worksheets.get(model.id);
   const area=typeof source?.reference==='string'&&sheetRange(source.reference);
@@ -1039,7 +1047,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     }))) };
   }
   if (scope === 'extensions' && !sheet) {
-    return scanPage(workbookExtensions(workbook,ast.textResources?.styles), offset, limit, descriptor);
+    return scanPage(workbookExtensions(workbook,ast.textResources?.styles,ast.worksheets.values()), offset, limit, descriptor);
   }
   const summary = summarizeSheet(sheet!, worksheet);
   if (scope === 'sheet' && sheet?.specialSheet) {

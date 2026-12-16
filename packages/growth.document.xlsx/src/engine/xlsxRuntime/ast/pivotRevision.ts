@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { effectivePivotSource } from './pivotSourceRange.js';
+import { cacheBlocked, unsupportedRefresh } from '../spreadsheet/pivotVersionSettings.js';
 import { isPivotAggregation } from '../spreadsheet/pivotCalculationSettings.js';
 import { timelineSourceKey, timelineInstant, timelineDay } from '../spreadsheet/timelineDate.js';
 import { planMemberGroup } from './pivotMemberGroups.js';
@@ -68,7 +70,14 @@ function findReport(ast,request) {
 function locate(ast,request,scope) {
   const report=findReport(ast,request);
   if(report.error) return report;
-  const {table,cache,catalog}=report;
+  const {table,catalog}=report;
+  let {cache}=report;
+  if(cache?.dynamicSource){
+    const binding=effectivePivotSource(ast,cache);
+    if(!binding)return {error:'无法将透视缓存扩展来源解析为本地工作表区域。'};
+    cache={...cache,source:binding};
+  }
+  if(cache&&cacheBlocked(cache)&&(!scope||scope.refresh))return {error:'透视缓存要求未支持的刷新功能。'};
   const source=cache&&[...ast.worksheets.values()].find(item=>item.name===cache.source.sheetName&&!item.opaqueSource);
   if(!cache||!source||cache.source.kind!=='worksheet'||!cache.source.reference||!cache.records
       ||cache.calculatedItems.length||(!scope&&cache.extensionCacheId!==undefined)
@@ -100,6 +109,9 @@ function locate(ast,request,scope) {
     const chart=authorship?.charts.some(link=>link.worksheetPivot&&link.name?.toLowerCase()===view.name.toLowerCase());
     const interactive=[...(authorship?.slicers??[]),...(authorship?.timelines??[])]
       .some(link=>link.partPath!==scope?.controlPart&&!scope?.controls?.some(c=>c.partPath===link.partPath)&&link.references.some(reference=>reference.name.toLowerCase()===view.name.toLowerCase()));
+    if(view.subtotalExtensions?.some(e=>e.element!=='pivotAreaReferenceSubtotals'&&e.subtotals.length))
+      return {error:'当前透视表需要保留扩展小计的位置，不能重建字段。'};
+    if(unsupportedRefresh(view))return {error:'当前透视表包含需要保留的版本或筛选设置，无法重建。'};
     if(pivotLocked(destination?.protection))return {error:'工作表受保护，无法修改关联数据透视表。',code:'XLSX_PROTECTED'};
     if(!destination||!view.location||view.rowAxis.fields.length!==1||view.columnAxis.fields.length>1
         ||view.pageFields.length>1||view.dataFields.length!==1||(!totals.has(measure?.subtotal)&&!isPivotAggregation(measure?.aggregationType))||!displays.has(measure.showDataAs)
@@ -253,6 +265,7 @@ export function planXlsxPivotRevision(ast,command,scope) {
   });
   let reference=cache.source.reference;
   if(command.sourceRange!==undefined){
+    if(cache.dynamicSource&&cache.dynamicSource.kind!=='empty')throw new Error('透视缓存的来源由动态数组或公式控制。');
     if(!refresh||scope&&!scope.refresh||typeof command.sourceRange!=='string'||cache.source.definedName)
       throw new Error('只能在工作表区域型缓存的完整刷新中调整源行数');
     const prior=bounds(reference),next=bounds(command.sourceRange);
@@ -322,6 +335,12 @@ export function planXlsxPivotRevision(ast,command,scope) {
     const presentation={...original,...(changed?command.presentation:undefined)};
     if (changed && selectors.rowField!==pivot.rowAxis.fields[0]) {
       if(presentation.caption===original.caption)presentation.caption='';
+      const defaults=pivot.fieldExtensions?.find(item=>item.role==='pivotTableDefinition16');
+      if(defaults&&!pivot.fields[selectors.rowField]?.axis){
+        if(command.presentation?.summary===undefined)presentation.summary=defaults.EnabledSubtotalsDefault?'auto':'none';
+        if(command.presentation?.summaryTop===undefined)presentation.summaryTop=defaults.SubtotalsOnTopDefault;
+        if(command.presentation?.insertBlankRow===undefined)presentation.insertBlankRow=defaults.InsertBlankRowDefault;
+      }
       if(command.presentation?.repeatLabels===undefined){
         const view=pivot.fieldExtensions?.find(item=>item.role==='pivotTableDefinition');
         const field=pivot.fields[selectors.rowField];

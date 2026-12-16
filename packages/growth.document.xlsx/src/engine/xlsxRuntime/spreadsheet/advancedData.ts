@@ -3,6 +3,8 @@
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
+import { pivotDynamicSource } from './pivotDynamicSource.js';
 import { pivotCalculationSettings } from './pivotCalculationSettings.js';
 import { cacheFieldProperties,reportFieldProperties } from './pivotFieldExtensions.js';
 import { workbookPivotGroups, workbookReportValues, pivotCacheFeatures } from './pivotWorkbookExtensions.js';
@@ -28,8 +30,9 @@ export function parseXlsxAdvancedDataCatalog(entries, inspection) {
     const pivotCacheDefinitions = workbookRelationships.filter((relationship) => relationship.type === inspection.profile.documentRelationships + '/pivotCacheDefinition')
         .map((relationship) => parsePivotCacheDefinition(entries, packageModel, inspection, relationship,
         cacheIdByRelationship.get(relationship.id), cacheGroups.get(relationship.id)));
+    const versions=new Map(pivotCacheDefinitions.map(cache=>[cache.cacheId,cache.cacheIdVersion]));
     const pivotTables = internalRelationships(packageModel, 'pivotTable', inspection.profile.documentRelationships)
-        .map(({ sourcePart, relationship }) => parsePivotTable(entries, packageModel, inspection, sourcePart, relationship));
+        .map(({ sourcePart, relationship }) => parsePivotTable(entries, packageModel, inspection, sourcePart, relationship, versions));
     const pivotLinks = parseXlsxPivotLinkedParts(entries, inspection, packageModel, workbookRoot);
     const queryTables = internalRelationships(packageModel, 'queryTable')
         .filter(({ relationship }) => relationship.type === inspection.profile.documentRelationships + '/queryTable')
@@ -87,12 +90,16 @@ function parsePivotCacheDefinition(entries, packageModel, inspection, relationsh
     const source = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'cacheSource');
     const worksheetSource = firstOoxmlElement(source ?? root, inspection.profile.spreadsheetml, 'worksheetSource');
     const sourceId = getOoxmlAttribute(worksheetSource, inspection.profile.relationshipAttributes, 'id');
+    const features=pivotCacheFeatures(root);
+    const dynamicSource=pivotDynamicSource(root,inspection.profile.relationshipAttributes);
     return Object.freeze({
         id: `workbook:pivot-cache-definition:${declaredCacheId ?? relationship.id}`,
         cacheId: declaredCacheId,
+        ...(dynamicSource&&{dynamicSource}),
+        ...pivotSubtotalSettings(root),
         ...readXlsxPivotCacheExtensions(root, ns),
-        ...pivotCacheFeatures(root),
-        ...cacheFieldProperties(root),
+        ...features,
+        ...cacheFieldProperties(root,features.cacheIdVersion),
         ...(cacheGroup && {cacheGroup}),
         relationshipId: relationship.id,
         partPath: relationship.resolvedTarget,
@@ -238,13 +245,13 @@ function parsePivotCacheRecords(entries, inspection, relationship, fields) {
     return Object.freeze({ partPath: relationship.resolvedTarget, count: rows.length, rows: Object.freeze(rows.map(Object.freeze)) });
 }
 
-function parsePivotTable(entries, packageModel, inspection, sourcePart, relationship) {
+function parsePivotTable(entries, packageModel, inspection, sourcePart, relationship, versions) {
     assertInternal(entries, relationship, 'pivot table');
     const root = spreadsheetRoot(entries, relationship.resolvedTarget, inspection, 'pivotTableDefinition');
     const locations = childOoxmlElements(root, inspection.profile.spreadsheetml, 'location');
     if (locations.length !== 1) throw new Error(`XLSX pivot table requires one location: ${relationship.resolvedTarget}`);
     const location = locations[0];
-    const properties=reportFieldProperties(root,sourcePart===inspection.parts.workbook);
+    const properties=reportFieldProperties(root,sourcePart===inspection.parts.workbook,versions.get(requiredUnsigned(root,'cacheId')));
     const calculations=pivotCalculationSettings(root);
     const fieldsElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'pivotFields');
     const ns = inspection.profile.spreadsheetml;
@@ -253,7 +260,7 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
     const fields = childOoxmlElements(fieldsElement ?? root, ns, 'pivotField').map((field, index) => {
         // Keep the physical slot for sourceField indices but ignore its
         // fallback role, labels and items (§2.4.105).
-        if (calculations.ignored.has(index)) return Object.freeze({index,ignored:true,
+        if (calculations.ignored.has(index)||properties.ignoredFields.has(index)) return Object.freeze({index,ignored:true,
             items:Object.freeze([]),subtotals:Object.freeze([])});
         const itemsElement = firstOoxmlElement(field, ns, 'items');
         const items = childOoxmlElements(itemsElement ?? field, ns, 'item').map(item => Object.freeze({
@@ -287,6 +294,9 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
         subtotal: properties.counts.get(index)?.isCountDistinct ? 'countDistinct' : getOoxmlAttribute(field, '', 'subtotal') ?? 'sum',
         showDataAs: properties.data.get(index)?.pivotShowAs ?? getOoxmlAttribute(field, '', 'showDataAs') ?? 'normal',
         ...(properties.data.get(index)?.sourceField!==undefined&&{sourceField:properties.data.get(index).sourceField}),
+        ...(properties.futureFields.has(index)&&{
+            legacyField:requiredUnsigned(field,'fld'),field:properties.futureFields.get(index),sourceField:properties.futureFields.get(index),
+        }),
         ...(calculations.aggregates.has(index)&&{
             legacyField:requiredUnsigned(field,'fld'),legacySubtotal:getOoxmlAttribute(field,'','subtotal')??'sum',
             field:calculations.aggregates.get(index).sourceField,subtotal:calculations.aggregates.get(index).aggregationType,
@@ -327,6 +337,7 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
         dataFields: Object.freeze(dataFields),
         ...(properties.fieldExtensions&&{fieldExtensions:properties.fieldExtensions}),
         ...(calculations.settings.length&&{calculationExtensions:calculations.settings}),
+        ...pivotSubtotalSettings(root),
         chartFormats: Object.freeze(childOoxmlElements(chartFormats ?? root, ns, 'chartFormat').map(item => Object.freeze({
             chart: optionalUnsigned(item, 'chart'), format: optionalUnsigned(item, 'format'),
             series: booleanAttribute(item, 'series', false),

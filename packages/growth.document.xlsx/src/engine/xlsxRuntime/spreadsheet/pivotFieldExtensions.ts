@@ -1,5 +1,6 @@
 import { attr,children,flag,structure,text,type Element } from './linkedExtension.js';
 import { child,string,uint,x14,x15 } from './sourceExtensionHost.js';
+import { versionSettings } from './pivotVersionSettings.js';
 import { parsePivotView } from './pivotViewProperties.js';
 
 // [MS-XLSX] §§2.2.4.5–6. A field's extLst may contain both generations.
@@ -14,7 +15,7 @@ const guids={
   pivotTableDefinition:['962EF5D1-5CA2-4C93-8EF4-DBF5C05439D2'],
 };
 type Role=keyof typeof guids;
-type Feature={role:Role; ns:string; index:number; [k:string]:unknown};
+type Feature={role:string; ns:string; index:number; [k:string]:unknown};
 const known=(e:Element)=>Object.hasOwn(guids,e.name.localName)&&
   (e.name.namespaceUri===x14 || e.name.namespaceUri===x15 && guids[e.name.localName as Role][1]!==undefined);
 function fail(why:string):never{throw new Error('XLSX PivotTable extension: '+why)}
@@ -135,7 +136,7 @@ function hierarchy(owner:Element,e:Element,total:number) {
   return {uniqueName,ignore,flattenHierarchies,hierarchizeDistinct,measuresSet,setLevels};
 }
 
-export function cacheFieldProperties(root:Element) {
+export function cacheFieldProperties(root:Element,cacheVersion?:Parameters<typeof versionSettings>[1]) {
   const hierarchies=members(root,'cacheHierarchy');
   const rows=parseFields(root,['cacheHierarchy','calculatedMember','cacheField'],(row,owner,node)=>{
     if(row.role==='calculatedMember')return calculated(owner,node);
@@ -146,6 +147,7 @@ export function cacheFieldProperties(root:Element) {
          .some(key=>attr(owner,key)!==undefined)||children(owner).some(n=>n.name.localName!=='extLst'))fail('invalid discarded cacheField');
     return {ignore:true,hierarchy:uint(owner,'hierarchy')};
   });
+  for(const row of versionSettings(root,cacheVersion).records)rows.push(row);
   if(!rows.length)return {};
   const sets=new Map(rows.filter(r=>r.role==='calculatedMember'&&r.set).map(r=>[r.name,r]));
   const hidden=rows.filter(r=>r.role==='cacheHierarchy'&&r.ignore);
@@ -178,7 +180,7 @@ function assertDiscarded(owner:Element,role:Role) {
       fail('invalid discarded pivotField');
   }
 }
-export function reportFieldProperties(root:Element,nonWorksheet=false) {
+export function reportFieldProperties(root:Element,nonWorksheet=false,cacheVersion?:Parameters<typeof versionSettings>[1]) {
   const names=new Set<string>();
   const fieldCount=members(root,'pivotField').length;
   const rows=parseFields(root,['pivotTableDefinition','pivotField','dataField','pivotHierarchy'],(row,owner,node)=>{
@@ -220,8 +222,10 @@ export function reportFieldProperties(root:Element,nonWorksheet=false) {
     if(sourceField!==undefined&&(sourceField>=fieldCount||sourceField===field))fail('dataField sourceField out of bounds');
     return {field,pivotShowAs,sourceField,uniqueName};
   });
+  const {records,ignoredFields,futureFields}=versionSettings(root,cacheVersion);
+  for(const record of records)rows.push(record);
   const byIndex=(role:Role,ns:string)=>new Map(rows.filter(r=>r.role===role&&r.ns===ns).map(r=>[r.index,r]));
-  return {fields:byIndex('pivotField',x14),data:byIndex('dataField',x14),counts:byIndex('dataField',x15),
+  return {ignoredFields,futureFields,fields:byIndex('pivotField',x14),data:byIndex('dataField',x14),counts:byIndex('dataField',x15),
     ...(rows.length&&{fieldExtensions:Object.freeze(rows)})};
 }
 
@@ -303,6 +307,16 @@ export function* pivotFieldRows(data:unknown) {
         else properties[k]=v;
       }
       yield {kind:'pivot-field-extension',partPath:part.partPath,cacheId:part.cacheId,readOnly:true,...properties};
+      for(const key of ['requiredFeature','lastRefreshFeature','lastUpdateFeature','entities']){
+        const list=r[key];
+        if(!Array.isArray(list))continue;
+        for(const [index,item] of list.entries()){
+          const name=typeof item==='string'?item:item.name;
+          yield {kind:'pivot-version-item',partPath:part.partPath,cacheId:part.cacheId,readOnly:true,role:r.role,key,index,
+            name:name.length>256?name.slice(0,256).replace(/[\uD800-\uDBFF]$/u,'')+'…':name,nameLength:name.length,
+            ...(key==='entities'&&{type:item.type})};
+        }
+      }
     }
   }
 }

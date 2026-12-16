@@ -3,6 +3,7 @@ import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetRange } from '@mokrew/document/sheet-layout';
+import { validateVersionLinks } from './pivotVersionSettings.js';
 import { validateFieldLinks } from './pivotFieldExtensions.js';
 import { validateXlsxTimelineBindings } from './timelineBindings.js';
 import { validateXlsxSlicerBindings } from './slicerBindings.js';
@@ -17,6 +18,7 @@ type Inspection = {
     parts:{workbook:string; sheets:readonly {partPath:string; kind:string; name:string; relationshipId:string}[]};
 };
 type Cache = {
+    dynamicSource?:import('./pivotDynamicSource.js').PivotDynamicSource;
     partPath:string; cacheId?:number; extensionCacheId?:number; timelineData?:boolean; relationshipId:string; recordCount?:number; saveData:boolean;
     fields:readonly {databaseField:boolean; sharedItems:readonly unknown[];
         group?:{parent?:number; base?:number; members:readonly number[]; items:readonly unknown[]}}[];
@@ -31,7 +33,8 @@ type Table = {
 };
 type Workbook = {
     definedNames:readonly {name:string}[];
-    advancedData:{pivotCacheDefinitions:readonly Cache[]; pivotTables:readonly Table[]};
+    advancedData:{pivotCacheDefinitions:readonly Cache[]; pivotTables:readonly Table[];
+      pivotLinks?:{timelines:readonly {references:readonly {name:string}[]}[]}};
 };
 type Entries = ReadonlyMap<string,Uint8Array>;
 const officeRole = /^(?:http:\/\/purl\.oclc\.org\/ooxml\/officeDocument|http:\/\/schemas\.openxmlformats\.org\/officeDocument\/2006)\/relationships\/(.+)$/u;
@@ -157,14 +160,17 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
         const source=cache.source;
         if (source.kind==='worksheet') {
             const input=kids(sources[0]!,'worksheetSource');
-            if (input.length!==1) invalid(path,'expected one worksheetSource');
+            const extended=cache.dynamicSource;
+            const ownFormula=extended?.host==='cacheSource'&&extended.kind==='formula';
+            if (input.length!==(ownFormula?0:1)) invalid(path,'expected one worksheetSource');
             const rid=source.relationshipId;
             const sheet=sheets.find(item=>rid ? item.relationshipId===rid : item.name.toUpperCase()===source.sheetName?.toUpperCase());
             if ((rid || source.sheetName) && (!sheet || (source.sheetName && source.sheetName.toUpperCase()!==sheet.name.toUpperCase())))
                 invalid(path,'unknown source worksheet '+(source.sheetName??rid));
             if (source.definedName && !names.has(source.definedName.toUpperCase())) invalid(path,'unknown source name '+source.definedName);
             if (source.reference) range(path,source.reference);
-            if (!source.definedName && (!sheet || !source.reference)) invalid(path,'missing worksheet range or name');
+            if(extended?.kind==='anchor'&&sheet?.kind!=='worksheet') invalid(path,'anchor requires a worksheet');
+            if ((!extended||extended.kind==='empty')&&!source.definedName&&(!sheet||!source.reference)) invalid(path,'missing worksheet range or name');
         } else if (!['external','consolidation','scenario'].includes(source.kind)) invalid(path,'unknown cache source '+source.kind);
         const id=attr(definition,'id',profile.relationshipAttributes), targets=links.get(path)??[];
         if (targets.length>1 || id!==targets[0]?.id || cache.records?.partPath!==targets[0]?.resolvedTarget)
@@ -176,6 +182,24 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     }
     for (const path of byPath.keys()) if (!claimed.has(path)) invalid(path,'unreferenced pivot part');
     validateFieldLinks(caches,tables,path=>root(entries,path),features.olapConnections);
+    validateVersionLinks(tables,caches,{
+        timelines:workbook.advancedData.pivotLinks?.timelines??[],
+        connections:()=>{
+            const link=workbookLinks.find(r=>r.type===profile.documentRelationships+'/connections'&&r.targetMode==='Internal');
+            return link&&root(entries,link.resolvedTarget);
+        },
+        tableNames:()=>{
+            const names=new Set<string>();
+            for(const path of boundTables.keys()){
+                const node=root(entries,path);
+                for(const k of ['displayName','name']){
+                    const value=attr(node,k);
+                    if(value)names.add(value.toUpperCase());
+                }
+            }
+            return names;
+        },
+    });
     validateXlsxSlicerBindings(entries, graph, inspection, workbook.advancedData, boundTables,features);
     validateXlsxTimelineBindings(entries, graph, inspection, workbook.advancedData, timelineOnly);
 }

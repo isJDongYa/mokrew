@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { isPivotAggregation } from '../spreadsheet/pivotCalculationSettings.js';
+import { isPivotAggregation, pivotDuplicateCount } from '../spreadsheet/pivotCalculationSettings.js';
 import { pivotDateValue } from './pivotDates.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { dataToolContext } from './dataToolsView.js';
@@ -33,17 +33,7 @@ function aggregate(values,operation) {
   // every group and total from its own records, never add partial counts.
   if(isPivotAggregation(operation)){
     if(operation==='median')return aggregate(values,'MEDIAN');
-    const counts=new Map();
-    for(const item of values){
-      if(item.kind==='blank')continue;
-      const id=key(item);
-      counts.set(id,(counts.get(id)??0)+1);
-    }
-    if(operation==='distinctCount')return {kind:'number',value:counts.size};
-    let value=0;
-    for(const n of counts.values())if(n>1)
-      value+=operation==='distinctDuplicates'?1:operation==='countValuesDuplicated'?n-1:n;
-    return {kind:'number',value};
+    return {kind:'number',value:pivotDuplicateCount(operation,values.filter(item=>item.kind!=='blank').map(key))};
   }
   if(operation==='COUNTA') return {kind:'number',value:values.filter(item=>item.kind!=='blank').length};
   if(operation!=='COUNT'){

@@ -7,6 +7,7 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokre
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { tableAlternative } from './cacheTableExtensions.js';
 import { readXlsxTableIdentity } from './objectIdentity.js';
+import { selectedFilterChild } from './filterAlternates.js';
 import { parseXlsxAutoFilter, parseXlsxSortState } from './filter.js';
 
 export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
@@ -104,8 +105,8 @@ function parseTablePart(entries, partPath, context) {
     if (autoFilter && headerRowCount === 0)
         throw new Error(`XLSX table autoFilter requires a header row: ${name}`);
     const id = `${context.stableSheetId}:table:${readXlsxTableIdentity(root) ?? partPath}`;
-    const filter = autoFilter && parseXlsxAutoFilter(autoFilter, context.namespaceUri, `${id}:auto-filter`);
-    const sortState = parseXlsxSortState(firstOoxmlElement(root,context.namespaceUri,'sortState'),context.namespaceUri,id+':sort');
+    const filter = autoFilter && parseXlsxAutoFilter(selectedFilterChild(root,autoFilter), context.namespaceUri, `${id}:auto-filter`);
+    const sortState = parseXlsxSortState(selectedFilterChild(root,firstOoxmlElement(root,context.namespaceUri,'sortState')),context.namespaceUri,id+':sort');
     const filterReference = autoFilter && range.startCell + ':' + formatXlsxCellReference({
         row: range.end.row - totalsRowCount, column: range.end.column,
     });

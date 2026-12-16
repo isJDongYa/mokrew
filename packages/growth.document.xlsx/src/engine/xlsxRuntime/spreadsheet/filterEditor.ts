@@ -6,6 +6,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+import { selectedFilterChild } from './filterAlternates.js';
 import { parseXlsxAutoFilter, parseXlsxSortState, parseXlsxFilterRange } from './filter.js';
 
 export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
@@ -27,11 +28,11 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
                 const source = document.children.find(node=>node.kind==='element');
                 const filter = directChild(source,namespaceUri,'autoFilter');
                 if (!filter) throw new Error('The table filter is unavailable');
-                target = {document,filter,table};
+                target = {document,source,filter,table};
                 tableFilters.set(table.id,target);
             }
             setOptional(target.filter,'ref',edit.reference);
-            editFilterColumn(target.filter,namespaceUri,edit,sheetId);
+            editFilterColumn(target.source,target.filter,namespaceUri,edit,sheetId);
             continue;
         }
         let filter = directChild(root, namespaceUri, 'autoFilter');
@@ -41,13 +42,13 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
             filter = buildXlsxAutoFilterElement(root.name.prefix, namespaceUri, { reference: edit.reference });
             insertWorksheetElement(root, namespaceUri, filter);
         }
-        editFilterColumn(filter,namespaceUri,edit,sheetId);
+        editFilterColumn(root,filter,namespaceUri,edit,sheetId);
     }
     for (const {table,document} of tableFilters.values()) writeXlsxPartTree(entries,table.partPath,document);
-    const final = parseXlsxAutoFilter(directChild(root, namespaceUri, 'autoFilter'), namespaceUri, `${sheetId}:auto-filter`);
+    const final = parseXlsxAutoFilter(selectedFilterChild(root,directChild(root, namespaceUri, 'autoFilter')), namespaceUri, `${sheetId}:auto-filter`);
     const active = final?.columns.some(column=>column.criteria) || tables.some(table=>{
         const updated = tableFilters.get(table.id);
-        const filter = updated ? parseXlsxAutoFilter(updated.filter,namespaceUri,`${table.id}:auto-filter`) : table.filter;
+        const filter = updated ? parseXlsxAutoFilter(selectedFilterChild(updated.source,updated.filter),namespaceUri,`${table.id}:auto-filter`) : table.filter;
         return filter?.columns.some(column=>column.criteria);
     });
     let properties = directChild(root, namespaceUri, 'sheetPr');
@@ -59,12 +60,28 @@ export function applyXlsxAutoFilterColumnEdits(entries, sheetId, edits) {
     return finishWorksheet(entries, context);
 }
 
-function editFilterColumn(filter,namespaceUri,edit,sheetId) {
+function editFilterColumn(root,filter,namespaceUri,edit,sheetId) {
     const columns = childOoxmlElements(filter, namespaceUri, 'filterColumn');
+    if(edit.thresholds){
+        for(const change of edit.thresholds){
+            const column=columns.find(c=>Number(getOoxmlAttribute(c,'','colId'))===change.columnId);
+            const target=column&&directChild(column,namespaceUri,change.kind==='top10'?'top10':'dynamicFilter');
+            if(!target)throw new Error('筛选基准已变化，无法重新应用。');
+            const fields=change.kind==='top10'?{filterVal:'filterValue'}:
+                {val:'value',maxVal:'maximumValue',valIso:'valueIso',maxValIso:'maximumValueIso'};
+            for(const [name,key] of Object.entries(fields)){
+                const value=change.criteria[key];
+                setOoxmlAttribute(target,ooxmlName('',name,''),value===undefined?undefined:String(value));
+            }
+        }
+        return;
+    }
     const previous = columns.find(column => Number(getOoxmlAttribute(column, '', 'colId')) === edit.columnId);
     if (previous) {
         previous.children = edit.criteria ? [buildCriteriaElement(filter.name.prefix, namespaceUri, edit.criteria)] : [];
-        if (!edit.criteria && previous.attributes.every(({ name }) => name.localName === 'colId')) {
+        if (!edit.criteria && previous.attributes.every(({name,value}) => name.namespaceUri===''&&
+            (name.localName==='colId'||name.localName==='hiddenButton'&&['0','false'].includes(value)
+             ||name.localName==='showButton'&&['1','true'].includes(value)))) {
             filter.children.splice(filter.children.indexOf(previous), 1);
         }
     } else if (edit.criteria) {
@@ -75,7 +92,7 @@ function editFilterColumn(filter,namespaceUri,edit,sheetId) {
             || Number(getOoxmlAttribute(child, '', 'colId')) > edit.columnId);
         filter.children.splice(following ? filter.children.indexOf(following) : filter.children.length, 0, inserted);
     }
-    parseXlsxAutoFilter(filter,namespaceUri,`${sheetId}:auto-filter`);
+    parseXlsxAutoFilter(selectedFilterChild(root,filter),namespaceUri,`${sheetId}:auto-filter`);
 }
 
 export function applyXlsxTableSortState(entries,sheetId,tableId,sortState) {
@@ -93,7 +110,7 @@ export function applyXlsxTableSortState(entries,sheetId,tableId,sortState) {
     const extension = directChild(filter,namespaceUri,'extLst');
     const index = existing ? filter.children.indexOf(existing) : extension ? filter.children.indexOf(extension) : filter.children.length;
     filter.children.splice(index,Number(Boolean(existing)),replacement);
-    parseXlsxAutoFilter(filter,namespaceUri,`${tableId}:auto-filter`);
+    parseXlsxAutoFilter(selectedFilterChild(root,filter),namespaceUri,`${tableId}:auto-filter`);
     writeXlsxPartTree(entries,table.partPath,document);
     return [table.partPath];
 }

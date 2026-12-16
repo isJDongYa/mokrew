@@ -7,7 +7,8 @@ import { buildXlsxAutoFilterElement } from '../spreadsheet/filterEditor.js';
 import { wildcardExpression } from '../spreadsheet/formulaCalculation.js';
 import { xlsxWorksheetFilterKey } from '../spreadsheet/rowVisibilitySource.js';
 import { xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
-import { xlsxSerialToDateTime } from '../spreadsheet/dateSerial.js';
+import { filterIconReader } from './filterRefresh.js';
+import { xlsxIsoDateSerial, xlsxSerialToDateTime } from '../spreadsheet/dateSerial.js';
 
 const namespace = OOXML_NAMESPACE.spreadsheetml;
 const MAX_FILTER_ROWS = 1_000_000;
@@ -112,17 +113,18 @@ export function xlsxFilterEffectRows(worksheet, sharedStrings, styles, dateSyste
 // effective row flags but no rowVisibility extension or sheetPr.filterMode.
 // Attribute only rows the old table criteria demonstrably excluded. Evaluate
 // the old table before replacing its column, never the incoming selection.
-export function previousTableFilterVisibility(sheet,table,sharedStrings,styles,dateSystem) {
+export function previousTableFilterVisibility(sheet,table,sharedStrings,styles,dateSystem,reapply=false,touched,ast) {
   const previous=xlsxFilterVisibility(sheet);
-  if(!previous.unattributed.size||!table?.filter?.reference)return previous;
-  const active=prepareFilter(sheet,table.filter,sharedStrings,styles,dateSystem);
+  const previousFilter=table?.filter??(reapply?sheet.autoFilter:undefined);
+  if(!previous.unattributed.size||!previousFilter?.reference)return previous;
+  const active=prepareFilter(sheet,previousFilter,sharedStrings,styles,dateSystem,ast?.metadataCatalog?.richValues?.values,ast);
   if(!active)return previous;
   const manual=new Set(previous.manual),excluded=new Set(previous.excluded),unattributed=new Set(previous.unattributed);
-  const others=[sheet.autoFilter,...sheet.tables.filter(t=>t.id!==table.id).map(t=>t.filter)]
+  const others=[sheet.autoFilter,...sheet.tables.map(t=>t.filter)].filter(filter=>filter!==previousFilter)
     .filter(filter=>filter?.columns.some(column=>column.criteria));
-  const otherTests=others.map(filter=>prepareFilter(sheet,filter,sharedStrings,styles,dateSystem));
+  const otherTests=others.map(filter=>prepareFilter(sheet,filter,sharedStrings,styles,dateSystem,ast?.metadataCatalog?.richValues?.values,ast));
   for(const row of sheet.rows){
-    if(!unattributed.has(row.index)||row.index<active.start||row.index>active.end||
+    if((touched&&!touched.has(row.index))||!unattributed.has(row.index)||row.index<active.start||row.index>active.end||
       row.height===0||row.collapsed||row.outlineLevel>0)continue;
     const matches=active.matches(row.index);
     if(matches===false)excluded.add(row.index);
@@ -135,9 +137,9 @@ export function previousTableFilterVisibility(sheet,table,sharedStrings,styles,d
   return Object.freeze({manual,excluded,unattributed});
 }
 
-export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, styles, dateSystem, richValues) {
+export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, styles, dateSystem, richValues, ast) {
   const previous = xlsxFilterVisibility(worksheet);
-  const filters = prepareWorksheetFilters(worksheet,autoFilter,sharedStrings,styles,dateSystem,richValues);
+  const filters = prepareWorksheetFilters(worksheet,autoFilter,sharedStrings,styles,dateSystem,richValues,ast);
   const excluded = new Set();
   for (const filter of filters) {
     for (let row = filter.start; row <= filter.end; row++) {
@@ -148,9 +150,9 @@ export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, s
   return Object.freeze({ manual: previous.manual, excluded, unattributed: previous.unattributed });
 }
 
-function prepareWorksheetFilters(worksheet,autoFilter,sharedStrings,styles,dateSystem,richValues) {
+function prepareWorksheetFilters(worksheet,autoFilter,sharedStrings,styles,dateSystem,richValues,ast) {
   return [autoFilter,...(worksheet.tables ?? []).map(table=>table.filter)]
-    .flatMap(filter=>prepareFilter(worksheet,filter,sharedStrings,styles,dateSystem,richValues) ?? []);
+    .flatMap(filter=>prepareFilter(worksheet,filter,sharedStrings,styles,dateSystem,richValues,ast) ?? []);
 }
 
 export function editXlsxManualRowVisibility(worksheet, command, visibility, sharedStrings, styles, dateSystem) {
@@ -184,11 +186,12 @@ export function retainXlsxFilterVisibility(previous, parsed) {
   return worksheets ? Object.freeze({ ...parsed, worksheets }) : parsed;
 }
 
-function prepareFilter(worksheet, autoFilter, sharedStrings, styles, dateSystem, richValues) {
+function prepareFilter(worksheet, autoFilter, sharedStrings, styles, dateSystem, richValues, ast) {
   if (!autoFilter?.reference) return;
   const range = parseXlsxCellRangeReference(autoFilter.reference);
   const start = range.start.row + 1;
   const end = range.end.row;
+  const icon=autoFilter.columns.some(c=>c.criteria?.kind==='icon')?filterIconReader(worksheet,dateSystem,ast):undefined;
   const columns = new Map(autoFilter.columns.filter(column => column.criteria).map(column => {
     const index = range.start.column + column.columnId;
     const criteria = column.criteria;
@@ -201,16 +204,19 @@ function prepareFilter(worksheet, autoFilter, sharedStrings, styles, dateSystem,
           try{return compare('',xlsxSerialToDateTime(serial,dateSystem??'1900'))}
           catch{return}
         };
-      }) : compileCriteria(criteria,styles);
+      }) : compileCriteria(criteria,styles,dateSystem);
     return [index, { criteria, matches, cells: new Map() }];
   }));
   if (!columns.size) return;
   for (const cell of worksheet.cells) {
     if (cell.row >= start && cell.row <= end && columns.has(cell.column)) {
       const column = columns.get(cell.column);
-      const value = column.criteria.kind === 'rich' ? cell.metadata?.richValue : column.criteria.kind === 'color'
+      const value = column.criteria.kind === 'rich' ? cell.metadata?.richValue :
+        column.criteria.kind==='icon'?iconValue(icon(cell)):
+        (column.criteria.kind==='dynamic'||column.criteria.kind==='top10')&&cell.content?.kind==='date'?xlsxIsoDateSerial(cell.content.iso,dateSystem):
+        column.criteria.kind === 'color'
         ? xlsxFilterRgb(worksheet.cellPresentations.get(cell.reference)?.resolvedStyle,column.criteria.cellColor) : filterValue(cell, sharedStrings);
-      const date = column.criteria.dateGroups?.length ? filterCalendar(worksheet,cell,dateSystem,true) : undefined;
+      const date = column.criteria.dateGroups?.length || column.criteria.kind==='dynamic' ? filterCalendar(worksheet,cell,dateSystem,true) : undefined;
       column.cells.set(cell.row,{value,date});
     }
   }
@@ -228,6 +234,10 @@ function prepareFilter(worksheet, autoFilter, sharedStrings, styles, dateSystem,
       return uncertain ? undefined : true;
     },
   };
+}
+
+function iconValue(value) {
+  return value===undefined?missingCache:value??'';
 }
 
 function filterValue(cell, sharedStrings) {
@@ -334,7 +344,32 @@ export function xlsxFilterRgb(style, cellColor) {
   return (color?.rgb ?? color?.sourceRgb)?.slice(-6).toUpperCase();
 }
 
-function compileCriteria(criteria,styles) {
+function compileCriteria(criteria,styles,dateSystem) {
+  if(criteria.kind==='icon'){
+    if(criteria.iconSet==='NoIcons')return ()=>true;
+    if(criteria.iconId===undefined)return value=>value==='';
+    const key=criteria.iconSet+':'+criteria.iconId;
+    return value=>value===key;
+  }
+  if(criteria.kind==='top10'){
+    return value=>typeof value!=='number'?false:criteria.filterValue===undefined?undefined:
+      criteria.top?value>=criteria.filterValue:value<=criteria.filterValue;
+  }
+  if(criteria.kind==='dynamic'){
+    const {type}=criteria;
+    if(type==='null')return ()=>true;
+    if(/^M\d+$/u.test(type))return (_,date)=>date?.month===Number(type.slice(1));
+    if(/^Q\d$/u.test(type))return (_,date)=>!!date&&Math.ceil(date.month/3)===Number(type.slice(1));
+    const from=criteria.value??(criteria.valueIso?xlsxIsoDateSerial(criteria.valueIso,dateSystem):undefined);
+    const until=criteria.maximumValue??(criteria.maximumValueIso?xlsxIsoDateSerial(criteria.maximumValueIso,dateSystem):undefined);
+    return value=>{
+      if(typeof value!=='number')return false;
+      if(from===undefined)return;
+      if(type==='aboveAverage')return value>from;
+      if(type==='belowAverage')return value<from;
+      if(until!==undefined)return value>=from&&value<until;
+    };
+  }
   // P1 permits an absent val. Never silently turn it into the empty string
   // or unhide rows whose previous filter result cannot be inferred.
   if (criteria.missingValues) return () => undefined;
