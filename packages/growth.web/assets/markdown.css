@@ -63,20 +63,21 @@
 
 /* Replies keep the same heading scale whether they start with a title or a paragraph. */
 .markdown-content.response {
-  font-size: calc(var(--reading-font-size) + 1px);
+  --reading-code-size: calc(var(--reading-font-size) + 1px);
+  font-size: calc(var(--reading-font-size) + 3px);
   line-height: 1.7;
 }
-.response :is(.markdown-table, .markdown-math-surface) { font-size: var(--reading-font-size) }
+.response :is(.markdown-table, .markdown-math-surface) { font-size: calc(var(--reading-font-size) + 1px) }
 .response .markdown-renderer > * + .markdown-heading { margin-block-start: var(--heading-gap) }
 .response h1.markdown-heading {
   --heading-gap: 1.35em;
-  font-size: calc(20em / 14);
+  font-size: calc(21em / 16);
   letter-spacing: 0;
   padding-block-end: .3em;
   border-block-end: 1px solid var(--markdown-border);
 }
-.response h2.markdown-heading { --heading-gap: 1.3em; font-size: calc(17em / 14) }
-.response h3.markdown-heading { --heading-gap: 1.2em; font-size: calc(15em / 14); font-weight: 650 }
+.response h2.markdown-heading { --heading-gap: 1.3em; font-size: calc(18em / 16) }
+.response h3.markdown-heading { --heading-gap: 1.2em; font-size: calc(17em / 16); font-weight: 650 }
 .response h4.markdown-heading { --heading-gap: 1.05em; font-size: 1em; font-weight: 600 }
 .response h5.markdown-heading { --heading-gap: .95em; font-size: 1em; font-weight: 500 }
 .response h6.markdown-heading { --heading-gap: .85em; font-size: 1em; font-weight: 500; color: var(--markdown-muted) }

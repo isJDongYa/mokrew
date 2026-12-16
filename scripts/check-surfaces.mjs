@@ -76,8 +76,9 @@ try {
     'while [ ! -f .release-fixture-command ]; do sleep 0.1; done', 'printf "diagnostic\\n" >&2',
   ].join('\n');
   mkdirSync(join(home, 'tool-fixtures'));
+  const hitPrefix = '09:15:07 POST /upload ';
   writeFileSync(join(home, 'tool-fixtures', 'matches.txt'),
-    Array.from({ length: 160 }, () => '0123 Preview hit ' + 'abcdefghijklmnopqrstuvwxyz '.repeat(6)).join('\n'));
+    Array.from({ length: 160 }, () => hitPrefix + 'Preview hit ' + 'abcdefghijklmnopqrstuvwxyz '.repeat(6)).join('\n'));
   const changedToolFile = join(home, 'tool-fixtures', 'zz-tool-changes.txt');
   writeFileSync(changedToolFile, 'Change this line.\n');
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="48"><rect width="120" height="48" fill="tomato"/></svg>';
@@ -1797,7 +1798,10 @@ try {
         ['session_read_turns', { session: nested.id }],
         ['file_replace', { path: 'tool-fixtures/zz-tool-changes.txt', search: 'Change this line.', replacement: 'Changed by the fixture.' }],
       ] : [];
-      if (userText === missingFileInput) input.push(['file_read', { path: 'missing-conversation-fixture.txt' }], ['file_list', { path: '.' }]);
+      if (userText === missingFileInput) {
+        input.push(['file_read', { path: 'missing-conversation-fixture.txt' }]);
+        for (const path of ['.', 'src', 'tool-fixtures', '.']) input.push(['file_list', { path }]);
+      }
       // Each tool belongs to a separate model request. Only the third one starts a new group.
       const part = userText === groupedToolInput ? 1 : latest.tool_call_id === 'group-1' ? 2 : latest.tool_call_id === 'group-2' ? 3 : 0;
       if (part) input.push(['file_list', { path: part === 2 ? 'src' : '.' }]);
@@ -1974,16 +1978,16 @@ try {
     const create = list.querySelector('[data-call="surface-call-1"]');
     const read = list.querySelector('[data-call="surface-call-3"]');
     const paper = getComputedStyle(read);
-    return list.querySelector('.tool-group-toggle').getAttribute('aria-expanded') === 'true'
-      && list.querySelector('.tool-group-count').textContent === '10 operations'
+    return list.querySelector('.tool-history-toggle').hidden
+      && list.querySelectorAll(':scope > .toolrow:not([hidden])').length === 10
       && !list.closest('.turn').querySelector('.assistant-author')
       && create.querySelector('.tool-name').textContent === 'Create file'
       && read.querySelector('.tool-name').textContent === 'Read file'
-      && getComputedStyle(create.querySelector('.tool-name')).color !== getComputedStyle(read.querySelector('.tool-name')).color
+      && getComputedStyle(create.querySelector('.tool-operation-icon')).color !== getComputedStyle(read.querySelector('.tool-operation-icon')).color
       && paper.backgroundColor === 'rgba(0, 0, 0, 0)' && paper.borderRadius === '0px'
-      && paper.borderInlineStartWidth === '0px' && paper.borderBlockStartWidth === '1px'
+      && paper.borderInlineStartWidth === '0px' && paper.borderBlockStartWidth === '0px'
       && [...list.querySelectorAll('.tool-body')].every(body => body.hidden);
-  })()`), 'localized tool actions are folded rows on the conversation surface');
+  })()`), 'running and pending actions appear in order with no group heading or card');
   const runningTurn = (await runtime.dispatch('session.show', { id: initial.sessionId })).turns.at(-1);
   const inputBudget = runningTurn.inputBudget;
   assert.ok(Number.isInteger(inputBudget) && inputBudget > 0 && inputBudget < modelContextWindow);
@@ -2012,14 +2016,17 @@ try {
     const reading = reply.getBoundingClientRect();
     return messages.width <= 1000 && Math.abs((messages.left + messages.right) - (composer.left + composer.right)) < 2
       && Math.abs(reading.left - messages.left) < 1 && Math.abs(reading.right - messages.right) < 1
-      && getComputedStyle(reply).fontSize === '14px'
+      && getComputedStyle(reply).fontSize === '16px'
+      && getComputedStyle(reply).backgroundColor === 'rgba(0, 0, 0, 0)'
+      && getComputedStyle(reply).paddingInlineStart === '0px'
+      && getComputedStyle(document.querySelector('.messages .user-bubble')).fontSize === '15px'
       && Boolean(reply.querySelector('table'));
   })()`), 'Markdown spans the conversation column');
   const reply = `document.querySelector('.messages .chat-markdown-body.response')`;
   assert.deepEqual(await evaluate(`[...${reply}.querySelectorAll('.markdown-renderer > .markdown-heading')].map(heading => [
     heading.tagName, getComputedStyle(heading).fontSize, getComputedStyle(heading, '::before').content !== 'none',
   ])`), [
-    ['H3', '15px', false], ['H2', '17px', true], ['H3', '15px', false], ['H4', '14px', false],
+    ['H3', '17px', false], ['H2', '18px', true], ['H3', '17px', false], ['H4', '16px', false],
   ], 'reply headings keep their size at the start and only level two has a marker');
   assert.ok(await rendersInlineExtensions(reply), 'the Agent reply renders HTML, superscripts, and subscripts');
   await until(() => evaluate(`(() => {
@@ -2212,11 +2219,30 @@ try {
     const card = ${commandCard};
     const output = card?.querySelector('.terminal-execution-viewport');
     return card?.dataset.state === 'completed' && card.querySelector('.tool-state').textContent === 'Exit 0'
-      && card.hasAttribute('data-expanded') && !card.closest('.tool-group-items').hidden
+      && card.hasAttribute('data-expanded') && !card.hidden
       && output?.textContent.includes('line 18')
       && output.querySelector('.terminal-execution-stderr').textContent.trim() === 'diagnostic'
       && output.querySelector('strong') === null && !card.querySelector('.tool-body').hidden;
   })()`), 'the terminal keeps expansion and displays stdout, stderr and exit status');
+  const eventList = `${commandCard}.closest('.tool-event-list')`;
+  const visibleCalls = `[...${eventList}.querySelectorAll(':scope > .toolrow:not([hidden])')].map(row => row.dataset.call)`;
+  const earlier = `${eventList}.querySelector('.tool-history-toggle')`;
+  assert.deepEqual(await evaluate(visibleCalls), [0, 7, 8, 9].map(index => 'surface-call-' + index),
+    'earlier successes fold without hiding the inspected terminal or the last three actions');
+  assert.equal(await evaluate(`${earlier}.textContent`), 'Show earlier actions (6)');
+  await evaluate(`${earlier}.click()`);
+  assert.equal(await evaluate(`${earlier}.getAttribute('aria-expanded')`), 'true');
+  assert.deepEqual(await evaluate(visibleCalls), Array.from({ length: 10 }, (_, i) => 'surface-call-' + i));
+  await evaluate(`${earlier}.click()`);
+  assert.equal(await evaluate(`${commandCard}.hidden || ${commandCard}.querySelector('.tool-body').hidden`), false);
+  await evaluate(`(() => {
+    const disclosure = ${commandCard}.querySelector('.tool-disclosure');
+    disclosure.focus();
+    disclosure.click();
+  })()`);
+  assert.ok(await evaluate(`${commandCard}.hidden && document.activeElement === ${earlier}
+    && ${earlier}.textContent === 'Show earlier actions (7)'`), 'closing a retained row updates history and preserves keyboard focus');
+  await evaluate(`${earlier}.click()`);
   const readTool = `document.querySelector('.toolrow[data-call="surface-call-3"]')`;
   await until(() => evaluate(`${readTool}?.querySelector('.tool-file-link')?.title.endsWith('/reading-preview.md')`), 'file read links to the resolved editor file');
   assert.ok(await evaluate(`(() => {
@@ -2267,10 +2293,12 @@ try {
     const summary = ${callRow(4)}.querySelector('.tool-summary-label');
     return !body.querySelector('.tool-raw') && output.scrollHeight > output.clientHeight
       && body.scrollHeight === body.clientHeight && hit.querySelector('mark').textContent === 'Preview hit'
-      && getComputedStyle(body).backgroundColor !== 'rgba(0, 0, 0, 0)'
-      && getComputedStyle(body).borderInlineStartWidth === '2px'
+      && hit.querySelector('.search-excerpt').textContent.startsWith('09:15:07 POST /upload Preview hit')
+      && hit.scrollWidth === hit.clientWidth
+      && getComputedStyle(body).backgroundColor === 'rgba(0, 0, 0, 0)'
+      && getComputedStyle(body).borderInlineStartWidth === '0px'
       && Math.abs(summary.getBoundingClientRect().left - output.getBoundingClientRect().left) < 1;
-  })()`), 'tool output uses an inset surface and aligns with the summary text');
+  })()`), 'unframed tool output aligns with the summary text');
   await evaluate(`${callRow(4)}.querySelector('.tool-body').scrollIntoView({block:'center'})`);
   await shot('conversation-search-tool');
   const resultViewport = `${callRow(4)}.querySelector('.tool-result')`;
@@ -2301,7 +2329,7 @@ try {
   assert.match(await evaluate(`${callRow(7)}.querySelector('.tool-result .tool-fields').textContent`), /sample1\.docx.*DOCX/u);
   assert.equal(await evaluate(`${callRow(8)}.querySelector('.tool-file-link').textContent`), 'Fixture child');
   await evaluate(`${callRow(4)}.querySelectorAll('.search-hit')[1].click()`);
-  await until(() => evaluate('document.querySelector(".editor-position")?.textContent === "Ln 2, Col 6"'),
+  await until(() => evaluate(`document.querySelector(".editor-position")?.textContent === "Ln 2, Col ${hitPrefix.length + 1}"`),
     'an expanded conversation search result opens its file at the actual match');
   await openChat();
   await evaluate(`${callRow(9)}.querySelector('.tool-disclosure').click()`);
@@ -2449,7 +2477,7 @@ try {
   assert.equal(finalStep.reasoning, liveReasoning + lastReasoning);
   assert.ok(Number.isFinite(finalStep.reasoningDurationMs) && finalStep.reasoningDurationMs >= 0);
   assert.ok(await evaluate(`window.streamedThought.querySelector('.assistant-thought-label').textContent.startsWith('Thought for ')
-    && getComputedStyle(window.streamedReply).backgroundColor !== 'rgba(0, 0, 0, 0)'`));
+    && getComputedStyle(window.streamedReply).backgroundColor === 'rgba(0, 0, 0, 0)'`));
   assert.equal(finalStep.continuation, undefined);
   await shot('conversation-reasoning');
   runtime.store.write(next => {
@@ -2692,13 +2720,11 @@ try {
     const turn = document.querySelector('.turn:last-child');
     const groups = turn.querySelectorAll('.tool-event-list');
     return groups.length === 2 && groups[0].querySelectorAll('.toolrow').length === 2
-      && groups[0].querySelector('.tool-group-items').hidden
+      && groups[1].querySelectorAll('.toolrow').length === 1
       && groups[0].nextElementSibling.matches('.assistant-thought')
-      && groups[1].querySelector('.tool-group-toggle').hidden && !groups[1].querySelector('.tool-group-items').hidden
+      && [...groups].every(group => group.querySelector('.tool-history-toggle').hidden && !group.querySelector('.toolrow[hidden]'))
       && turn.querySelector('.response')?.textContent === 'Fixture complete';
-  })()`), 'consecutive successful calls fold together without crossing reasoning');
-  await evaluate("document.querySelector('.turn:last-child .tool-group-toggle').click()");
-  assert.equal(await evaluate("document.querySelector('.turn:last-child .tool-group-items').hidden"), false);
+  })()`), 'short lists stay visible without a heading on either side of reasoning');
   await sendFromComposer(missingFileInput);
   await until(async () => {
     const chat = await runtime.dispatch('session.show', { id: errorChat.id });
@@ -2712,8 +2738,12 @@ try {
   await openChat(errorChat.id);
   const failedTool = `.turn[data-turn="${fileTurn.id}"] .toolrow[data-call="${fileTool.id}"][data-state="failed"]`;
   await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool)}))`), 'the saved tool error is still rendered after reopening');
-  assert.equal(await evaluate(`document.querySelector(${JSON.stringify(failedTool)}).closest('.tool-group-items').hidden`), false,
-    'a failed operation keeps the group open');
+  assert.ok(await evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(failedTool)});
+    const list = row.closest('.tool-event-list');
+    return !row.hidden && list.querySelectorAll('.toolrow[hidden]').length === 1
+      && list.querySelector('.toolrow[hidden]').dataset.state === 'completed';
+  })()`), 'a failed operation stays visible when older successes are folded after reopening');
   await evaluate(`document.querySelector(${JSON.stringify(failedTool + ' .tool-disclosure')}).click()`);
   assert.ok(await evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool + ' .tool-error')})?.textContent.trim())`));
   assert.equal(await diagnostic(fileTurn.id), '', 'the failed tool does not mark the completed turn as failed');

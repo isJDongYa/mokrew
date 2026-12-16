@@ -392,7 +392,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   messages.addEventListener('click', event => {
     if (!pinned) return;
     const header = event.composedPath().find(node => node instanceof HTMLElement
-      && node.matches('.assistant-thought-expand, .tool-group-toggle, .tool-summary'));
+      && node.matches('.assistant-thought-expand, .tool-history-toggle, .tool-summary'));
     if (!(header instanceof HTMLElement)) return;
     // Following the bottom after a large expansion can scroll the clicked row out of view.
     const growth = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop;

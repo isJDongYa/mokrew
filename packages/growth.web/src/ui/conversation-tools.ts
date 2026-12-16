@@ -21,47 +21,51 @@ export interface ToolGroup {
   update: (tools: readonly ToolExecution[]) => void;
 }
 
+const recentToolCount = 3;
+
 export function createToolGroup(app: Workbench): ToolGroup {
   const group = element('section', 'tool-event-list');
-  const toggle = element('button', 'tool-group-toggle');
-  const count = element('span', 'tool-group-count');
-  const result = element('span', 'tool-group-result');
-  const list = element('div', 'tool-group-items');
-  list.id = 'mokrew-tools-' + crypto.randomUUID();
+  const toggle = element('button', 'tool-history-toggle');
+  const label = element('span');
   toggle.type = 'button';
-  toggle.setAttribute('aria-controls', list.id);
-  toggle.append(icon('layers'), count, result, icon('chevron-right'));
-  group.append(toggle, list);
+  toggle.append(icon('chevron-right'), label);
+  let expanded = false;
+  let rows: HTMLElement[] = [];
 
-  let manual: boolean | undefined;
-  function show(open: boolean): void {
-    toggle.setAttribute('aria-expanded', String(open));
-    if (list.hidden === !open) return;
-    list.hidden = !open;
-    if (!open) for (const media of list.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
+  function showHistory(changed?: EventTarget | null): void {
+    // Keep the original order even when a running or inspected row sits
+    // between two older successes. Only the successes can disappear.
+    const earlier: string[] = [];
+    for (const [index, row] of rows.entries()) {
+      const focused = row.contains(document.activeElement);
+      const foldable = index < rows.length - recentToolCount && row.dataset.state === 'completed'
+        && !row.hasAttribute('data-expanded') && (expanded || !focused || changed === row);
+      if (foldable) earlier.push(row.id);
+      const hidden = !expanded && foldable;
+      // Closing a retained detail can move that row back into history.
+      if (hidden && focused) {
+        toggle.hidden = false;
+        toggle.focus({ preventScroll: true });
+      }
+      if (row.hidden !== hidden) row.hidden = hidden;
+    }
+    toggle.hidden = !earlier.length;
+    toggle.setAttribute('aria-expanded', String(expanded));
+    if (toggle.hidden) { toggle.removeAttribute('aria-controls'); return }
+    toggle.setAttribute('aria-controls', earlier.join(' '));
+    label.textContent = app.tr(expanded ? 'hideEarlierTools' : 'showEarlierTools', { count: earlier.length });
   }
   toggle.addEventListener('click', () => {
-    manual = list.hidden;
-    show(manual);
+    expanded = !expanded;
+    showHistory();
   });
+  group.addEventListener('tool-details-change', event => showHistory(event.target));
   return {
     element: group,
     update(tools) {
-      const rows = tools.map(tool => tool.element);
-      const total = rows.length;
-      const done = rows.filter(row => row.dataset.state === 'completed').length;
-      const issues = rows.filter(row => row.hasAttribute('data-attention')).length;
-      const reveal = issues > 0 && rows.some(row => row.hasAttribute('data-attention') && row.parentNode !== list);
-      syncChildren(list, rows);
-      toggle.hidden = total === 1;
-      count.textContent = app.tr('toolGroupCount', { count: total });
-      result.textContent = issues ? app.tr('toolGroupIssues', { count: issues })
-        : done === total ? app.tr('toolGroupDone') : app.tr('toolGroupProgress', { done, total });
-      group.toggleAttribute('data-attention', issues > 0);
-      // Never fold a result the user is inspecting, or bury a new failure or approval.
-      if (reveal) manual = undefined;
-      const inspecting = list.contains(document.activeElement) || rows.some(row => row.hasAttribute('data-expanded'));
-      show(toggle.hidden || (manual ?? (done !== total || inspecting)));
+      rows = tools.map(tool => tool.element);
+      syncChildren(group, [toggle, ...rows]);
+      showHistory();
     },
   };
 }
@@ -115,9 +119,9 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   const operation = toolOperation(tool);
   const terminal = isTerminalRun(tool.name);
   const card = element('section', terminal ? 'toolrow terminal-execution' : 'toolrow');
+  card.id = 'mokrew-tool-' + crypto.randomUUID();
   card.dataset.call = tool.id;
   card.dataset.state = status;
-  card.toggleAttribute('data-attention', status === 'failed' || status === 'uncertain' || status === 'permission');
   card.dataset.operation = operation.color;
   const header = element('div', 'tool-summary');
   const summary = element('div', 'tool-summary-label');
@@ -146,7 +150,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   if (stateText.hidden) state.setAttribute('aria-label', statusText);
 
   const body = element('div', 'tool-body');
-  body.id = 'mokrew-tool-details-' + crypto.randomUUID();
+  body.id = card.id + '-details';
   const output = element('div', 'tool-result');
   output.tabIndex = 0;
   output.setAttribute('aria-label', app.tr(terminal ? 'terminalOutput' : 'toolOutput'));
@@ -294,15 +298,16 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     }
   }
 
-  const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), 'chevron-down', 'tool-disclosure');
+  const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), 'chevron-right', 'tool-disclosure');
   disclosure.setAttribute('aria-controls', body.id);
   function setDetails(open: boolean): void {
     body.hidden = !open;
     card.toggleAttribute('data-expanded', open);
     disclosure.setAttribute('aria-expanded', String(open));
-    updateIconButton(disclosure, app.tr(open ? 'fold' : 'toolDetails'), open ? 'chevron-up' : 'chevron-down');
+    updateIconButton(disclosure, app.tr(open ? 'fold' : 'toolDetails'), open ? 'chevron-down' : 'chevron-right');
     if (open) fillBody();
     else for (const media of body.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
+    if (card.isConnected) card.dispatchEvent(new Event('tool-details-change', { bubbles: true }));
   }
   header.addEventListener('click', event => {
     // Updating the disclosure replaces its icon before the click bubbles here.

@@ -225,7 +225,7 @@ export function goalFooter(app: Workbench, session: Session, check: GoalCheck, p
   summary.append(icon('target'), element('span', '', app.tr('goalCheck')),
     element('strong', 'conversation-goal-status', app.tr(goalCheckLabel(check))));
   if (brief) summary.append(element('span', 'conversation-goal-brief', brief));
-  summary.append(icon('chevron-down'));
+  summary.append(icon('chevron-right'));
 
   const detail = element('div', 'conversation-goal-detail');
   const facts = element('div', 'conversation-goal-facts');

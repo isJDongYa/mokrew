@@ -124,7 +124,7 @@ function fileOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult, ma
     const files = Array.isArray(value.paths) ? value.paths.length : new Set(hits.map(hit => hit.path)).size;
     return itemsView(display, hits, hit => searchHitRow(hit, workspacePathLabel(hit.path, root) + ':' + hit.line,
       app.tr('editorPosition', { line: hit.line, column: hit.column }), matcher,
-      () => app.act(() => app.openPath(hit.path, session.workspaceId, hit, { sessionId: session.id }))),
+      () => app.act(() => app.openPath(hit.path, session.workspaceId, hit, { sessionId: session.id })), { contextBefore: 120 }),
     total, count ? app.tr('searchCount', { count, files }) : app.tr('noMatch'));
   }
   if (name === 'file_replace' || name === 'file_replace_all') {

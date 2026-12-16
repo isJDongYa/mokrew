@@ -9583,6 +9583,14 @@ try {
   await until(() => evaluate(`document.querySelector('.user-row > .user-bubble')?.textContent === 'Test live desktop reasoning'
     && document.querySelector('.response + .turn-actions')?.querySelectorAll('button').length === 2`),
     'the packaged app shows separated user controls and whole-turn copy actions');
+  assert.ok(await evaluate(`(() => {
+    const user = document.querySelector('.user-row > .user-bubble');
+    const reply = document.querySelector('.response');
+    const style = getComputedStyle(reply);
+    return style.fontSize === '16px' && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.paddingInlineStart === '0px'
+      && getComputedStyle(user).fontSize === '15px'
+      && Math.abs(reply.getBoundingClientRect().right - user.getBoundingClientRect().right) < 1;
+  })()`), 'the packaged app aligns the right-hand user bubble with the full-width reply');
   await toggleThought();
   assert.equal(await evaluate(`${thought}.querySelector('.assistant-thought-viewport').textContent`), thoughtText);
   await selectChat(secondChat.id);
