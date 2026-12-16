@@ -33,7 +33,14 @@ export async function checkXlsxPasteSpecial({activeDocument,call,evaluate,gridVa
     const revision = String((await status()).revision);
     await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision === '+JSON.stringify(revision)),'the native grid reflects revision '+revision);
     await pressEnter(name,ref);
-    await until(()=>evaluate(ui(name)+'?.value === '+JSON.stringify(ref)),'select '+ref);
+    await until(()=>evaluate(ui(name)+'?.value === '+JSON.stringify(ref.split(':')[0])),'select '+ref);
+    if(ref.includes(':')){
+      const last=ref.split(':')[1];
+      await wait(grid+' td[data-cell="'+last+'"][aria-selected="true"]','the range includes '+last);
+    }
+    // The copy outline paints synchronously. The ribbon refreshes from the
+    // new selection and cut state on the following animation frame.
+    await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   };
   const copy = async ref=>{
     await choose(ref);
@@ -59,6 +66,11 @@ export async function checkXlsxPasteSpecial({activeDocument,call,evaluate,gridVa
   await choose('F5');
   await pressEnter(formula,'=A2+B3');
   await gridValue(sheet,'F5','19');
+  // Make the difference between the one-off formula action and Paste all
+  // observable even when both would insert the same translated formula.
+  await choose('F5');
+  await mouseClick(ribbon('加粗')+':not(:disabled)');
+  await until(async()=>Number((await read()).F5?.style?.fontWeight)===700,'the formula source has an authored format');
   const initial = await read();
 
   await copy('B2:B4');
@@ -139,8 +151,12 @@ export async function checkXlsxPasteSpecial({activeDocument,call,evaluate,gridVa
   await gridValue(sheet,'M2','#DIV/0!');
 
   await choose('D5:F5');
-  await until(()=>evaluate(ui(name)+'?.value === "D5:F5" && '+ui(formula)+'?.value === "=A2+B3"'),
-    'the named range selects F5 as its active point and displays the formula');
+  await until(()=>evaluate(ui(name)+'?.value === "D5" && '+ui(formula)+'?.value === "9"'),
+    'the named range starts with D5 as its active point');
+  await key('Tab',9);
+  await key('Tab',9);
+  await until(()=>evaluate(ui(name)+'?.value === "F5" && '+ui(formula)+'?.value === "=A2+B3"'),
+    'two tabs reach F5 and display its formula inside the range');
   await key('Tab',9);
   await until(()=>evaluate(ui(name)+'?.value === "D5" && '+ui(formula)+'?.value === "9"'),
     'Tab wraps to D5 and updates the active value without changing the range');
@@ -184,12 +200,15 @@ export async function checkXlsxPasteSpecial({activeDocument,call,evaluate,gridVa
   await mouseClick(arrow);
   await mouseClick(formulas);
   await until(async()=>(await read()).J7?.formula==='E4+F5','the option writes the translated formula once');
-  await wait(primary+'[aria-label="仅公式"]','the primary action now names the last executed paste option');
+  assert.notEqual((await read()).J7.style?.fontWeight,700,'formulas only leaves the destination unformatted');
+  assert.equal((await status()).cursor,disabledState.cursor+1);
+  await wait(primary+'[aria-label="粘贴"]:not(:disabled)','the main button still offers a complete paste after a one-off formula paste');
   await copy('F5');
   await choose('L7');
   const beforeRepeat = await status();
   await mouseClick(primary);
-  await until(async()=>(await read()).L7?.formula==='G4+H5','the primary button repeats the formula paste without opening a menu');
+  await until(async()=>(await read()).L7?.formula==='G4+H5','the primary button pastes the translated formula without opening a menu');
+  assert.equal((await read()).L7.style.fontWeight,700,'the main button also transfers the source format');
   assert.equal((await status()).cursor,beforeRepeat.cursor+1);
   assert.ok(await evaluate('!'+ui(formulas)));
   const repeated = await read();
@@ -203,11 +222,18 @@ export async function checkXlsxPasteSpecial({activeDocument,call,evaluate,gridVa
   await mouseClick(ribbon('剪切选区'));
   await wait(outline('cut'),'the cut source remains in place');
   await choose('J6');
-  await open();
-  assert.ok(await evaluate(ui(mode('all'))+'.checked && '+ui(mode('values'))+'.disabled && '+ui(flag('transpose'))+'.disabled'));
+  const cutState=await status();
+  await mouseClick(arrow);
+  await wait('[role=menuitem][aria-label="全部"]:not(:disabled)','a cut allows a complete move');
+  await shot('xlsx-visual-066-cut-options');
+  for(const caption of ['仅数值','仅公式','仅格式','转置','选择性粘贴设置…']){
+    await wait('[role=menuitem][aria-label='+JSON.stringify(caption)+']:disabled','cut disables '+caption);
+  }
+  assert.equal(await evaluate('Boolean('+ui(dialog)+')'),false);
   await key('Escape',27);
-  await closed();
-  await wait(outline('cut'),'closing the settings preserves the cut state');
+  await until(()=>evaluate('!'+ui(formulas)+' && document.activeElement === '+ui(arrow)),'closing the cut menu restores the arrow focus');
+  await wait(outline('cut'),'closing the options preserves the cut state');
+  assert.equal((await status()).revision,cutState.revision);
   assert.deepEqual(await read(),repeated);
   await saveDocument();
   await reopenSavedOffice(fixture,grid);
@@ -220,6 +246,6 @@ export async function checkXlsxPasteSpecial({activeDocument,call,evaluate,gridVa
   if (savedChecklistSamples) copyFileSync(join(project,fixture),join(savedChecklistSamples,'xlsx-visual-066-paste-special-reopened.xlsx'));
   await shot('xlsx-visual-066-paste-special-reopened');
   await toggleMax(false);
-  console.log('XLSX-026 XLSX-UI-015: in-range active point, independent split hover/press and disablement, options focus, repeating the last paste, one-step history and native reopen checked.');
-  console.log('XLSX-066: modal focus, preview, four operations, transpose, skipped blank, copy/cut cancellation, undo/redo and reopening verified.');
+  console.log('XLSX-026 XLSX-UI-015: in-range active point, independent split hover/press and disablement, options focus, one-off formula and default full pastes, one-step history and native reopen checked.');
+  console.log('XLSX-066: modal focus, preview, four operations, transpose, skipped blank, copy cancellation and cut menu restrictions, undo/redo and reopening verified.');
 }

@@ -255,6 +255,33 @@ function releaseLocalQuery(entries,context,graph,table,release) {
         writeXlsxPartTree(entries,path,tree);
     }
 }
+// Named, local worksheet caches follow their source table through a rename.
+// On conversion the grid is retained, so freeze the binding to the data
+// and its headers. Neither operation should rewrite external cache sources.
+function updateTablePivotSources(entries, context, table, name, release = false) {
+    const { workbook, sheet, inspection:{profile} } = context;
+    const ns = profile.spreadsheetml;
+    for (const cache of workbook.pivotCaches) {
+        const source = cache.source;
+        if (source?.definedName?.toLowerCase() !== table.name.toLowerCase() ||
+            source.reference || source.sheetName && source.sheetName !== sheet.name) continue;
+        const document = readXlsxPartTree(entries,cache.partPath);
+        const root = firstOoxmlElement(document,ns,'pivotCacheDefinition');
+        const owner = firstOoxmlElement(root,ns,'cacheSource');
+        const node = owner && firstOoxmlElement(owner,ns,'worksheetSource');
+        if (!node || getOoxmlAttribute(node,profile.documentRelationships,'id') !== undefined ||
+            getOoxmlAttribute(owner,'','connectionId') !== undefined) continue;
+        if (release || name === undefined && table.headerRowCount !== 1)
+            throw new Error('此表仍是数据透视表的数据源，无法安全移除。');
+        setOoxmlAttribute(node,ooxmlName('','name',''),name);
+        if (name === undefined) {
+            const range = parseXlsxCellRangeReference(table.range);
+            setOoxmlAttribute(node,ooxmlName('','sheet',''),sheet.name);
+            setOoxmlAttribute(node,ooxmlName('','ref',''),tableFilterReference(range,table));
+        }
+        writeXlsxPartTree(entries,cache.partPath,document);
+    }
+}
 export function applyXlsxDeleteTableEdit(entries, edit) {
     const before = snapshotXlsxPartState(entries);
     const context = tableContext(entries, edit.sheetId);
@@ -267,6 +294,7 @@ export function applyXlsxDeleteTableEdit(entries, edit) {
         throw new Error(`XLSX table was not found: ${edit.tableId}`);
     const graph=readXlsxPackageGraph(entries);
     const outgoing = graph.relationshipSets.find(item=>item.sourcePart===table.partPath);
+    updateTablePivotSources(entries,context,table,undefined,release!==undefined);
     if(release!==undefined)releaseLocalQuery(entries,context,graph,table,release);
     else if (outgoing?.relationships.length || table.columns.some(column=>column.xmlColumn))
         throw new Error('Cannot delete a table with XML bindings or dependent relationships');
@@ -293,7 +321,7 @@ export function applyXlsxDeleteTableEdit(entries, edit) {
     return Object.freeze(diffXlsxPartState(before, entries));
 }
 
-export function applyXlsxUpdateTableEdit(entries, edit) {
+export function applyXlsxUpdateTableEdit(entries, edit, alignToGrid = false) {
     const before = snapshotXlsxPartState(entries);
     const context = tableContext(entries, edit.sheetId);
     const tables = workbookTables(entries, context.workbook);
@@ -315,9 +343,13 @@ export function applyXlsxUpdateTableEdit(entries, edit) {
     if (edit.name!==undefined) validateTableName(name,context.workbook);
     const range = parseXlsxCellRangeReference(edit.range ?? table.range);
     const width = range.end.column - range.start.column + 1;
+    // Structured resize keeps a retained column at its original grid coordinate.
+    // Direct table updates can still relocate a logical table as a whole.
+    const shift = alignToGrid ? range.start.column - parseXlsxCellRangeReference(table.range).start.column : 0;
+    const retained = shift ? Array.from({length:width}, (_,i)=>table.columns[i+shift]) : table.columns;
     const columns = edit.columns === undefined
         ? table.columns.map((column) => ({ ...column }))
-        : normalizeTableColumns(edit.columns, table.columns);
+        : normalizeTableColumns(edit.columns, retained);
     if (!Array.isArray(columns) || columns.length !== width)
         throw new Error(`XLSX table columns must contain exactly ${width} names`);
     if (new Set(columns.map(({ name: column }) => column.toLocaleLowerCase('und'))).size !== columns.length)
@@ -335,11 +367,15 @@ export function applyXlsxUpdateTableEdit(entries, edit) {
     if (edit.autoFilter !== undefined && typeof edit.autoFilter !== 'boolean')
         throw new TypeError('XLSX table autoFilter must be boolean');
 
-    if (table.columns.slice(width).some(column=>column.xmlColumn || column.queryTableFieldId!==undefined))
+    const removed=index=>index<shift || index>=shift+width;
+    if (table.columns.some((column,i)=>removed(i) && (column.xmlColumn || column.queryTableFieldId!==undefined)))
         throw new Error('Cannot remove a bound XML or query table column by resizing the table');
-    if (edit.autoFilter!==false && table.filter?.columns.some(item=>item.columnId>=width))
+    if (edit.autoFilter!==false && table.filter?.columns.some(item=>removed(item.columnId)))
         throw new Error('Cannot remove an active filter column by resizing the table');
-    const renamed = rewriteTableNames(entries,context.workbook,context.sheet,table,name,columns);
+    if (shift && retained.some((old,i)=>old && old.name!==columns[i].name))
+        throw new Error('调整表格范围时不能同时更改保留列的名称。');
+    if (name !== table.name) updateTablePivotSources(entries,context,table,name);
+    const renamed = !shift && rewriteTableNames(entries,context.workbook,context.sheet,table,name,columns);
     const document = readXlsxPartTree(entries, table.partPath);
     const root = requiredTableRoot(document, context, table.partPath);
     if (edit.name!==undefined) {
@@ -349,7 +385,7 @@ export function applyXlsxUpdateTableEdit(entries, edit) {
     setOoxmlAttribute(root, ooxmlName('', 'ref', ''), range.reference);
     updateTableRows(root, rowSettings);
     if (edit.columns !== undefined || renamed)
-        updateTableColumns(root, context.inspection.profile.spreadsheetml, columns);
+        updateTableColumns(root, context.inspection.profile.spreadsheetml, columns, shift);
     updateTableAutoFilter(root, context.inspection.profile.spreadsheetml, edit.autoFilter, tableFilterReference(range, rowSettings));
     updateTableStyle(root, context.inspection.profile.spreadsheetml, edit.style);
     editTableAlternative(root,edit);
@@ -427,13 +463,37 @@ function requiredTableRoot(document, context, partPath) {
         throw new Error(`XLSX table root is invalid: ${partPath}`);
     return root;
 }
-function updateTableColumns(root, namespaceUri, columns) {
+function updateTableColumns(root, namespaceUri, columns, shift) {
     const container = firstOoxmlElement(root, namespaceUri, 'tableColumns');
     if (!container)
         throw new Error('XLSX tableColumns is missing');
     const existing = childOoxmlElements(container, namespaceUri, 'tableColumn');
     const usedIds = new Set(existing.map((element) => Number(getOoxmlAttribute(element, undefined, 'id')))
         .filter((value) => Number.isSafeInteger(value) && value > 0));
+    if (shift) {
+        const filter=firstOoxmlElement(root, namespaceUri, 'autoFilter');
+        if (filter) for (const field of childOoxmlElements(filter, namespaceUri, 'filterColumn')) {
+            const index=Number(getOoxmlAttribute(field,undefined,'colId'))-shift;
+            if (!Number.isInteger(index)||index<0||index>=columns.length)throw new Error('无法保留列筛选条件。');
+            setOoxmlAttribute(field,ooxmlName('','colId',''),String(index));
+        }
+        // Reuse entire source XML nodes, including extension data. An added
+        // column gets an unused id even if another column was just removed.
+        let nextId=Math.max(0,...usedIds)+1;
+        const result=columns.map((column,i)=>{
+            const prior=existing[i+shift];
+            if(prior)return prior;
+            const node=serializeTableColumn(namespaceUri,column,nextId++);
+            node.name=ooxmlName(root.name.prefix,'tableColumn',namespaceUri);
+            return node;
+        });
+        const insertion=container.children.indexOf(existing[0]);
+        const prior=new Set(existing);
+        container.children=container.children.filter(child=>!prior.has(child));
+        container.children.splice(insertion,0,...result);
+        setOoxmlAttribute(container,ooxmlName('','count',''),String(columns.length));
+        return;
+    }
     for (let index = 0; index < Math.min(existing.length, columns.length); index += 1)
         updateTableColumn(existing[index], namespaceUri, columns[index]);
     for (let index = existing.length - 1; index >= columns.length; index -= 1)

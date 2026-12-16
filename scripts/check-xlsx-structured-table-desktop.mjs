@@ -10,7 +10,7 @@ const grid = '.worksheet-grid';
 const nameBox = '.worksheet-formula > input:first-child';
 const formulaBox = '.worksheet-formula-input';
 const ribbon = '.document-ribbon:not([hidden])';
-const tableTab = ribbon + ' [role=tab][aria-label="表格设计"]';
+const tableTab = ribbon + ' [role=tab][aria-label="表格工具"]';
 const cell = address => grid + ' td[data-cell=' + JSON.stringify(address) + ']';
 export const xlsxStructuredTableFixtures = [file];
 
@@ -28,7 +28,9 @@ export async function checkXlsxTableResize({openOffice,reopenSavedOffice,saveDoc
     await until(()=>evaluate(ui(grid+'[data-document-revision='+JSON.stringify(revision)+']')+' && '+ui('.worksheet-formula-editing')),
       'the native worksheet is ready to select '+ref);
     await pressEnter(nameBox,ref);
-    await until(()=>evaluate(ui(nameBox)+'?.value === '+JSON.stringify(ref)),'the table selection is '+ref);
+    const [first,last]=ref.split(':');
+    await until(()=>evaluate(ui(nameBox)+'?.value === '+JSON.stringify(first)),'the table selection starts at '+first);
+    if(last)await until(()=>evaluate('Boolean('+ui(cell(last)+'[aria-selected="true"]')+')'),'the table selection contains '+last);
   };
   const current = async range=>until(async()=> (await sheetModel()).tables.find(table=>table.displayName==='CoatingIntake')?.range===range,
     'the native table range is '+range);
@@ -36,6 +38,7 @@ export async function checkXlsxTableResize({openOffice,reopenSavedOffice,saveDoc
     await hit('open Insert tab',tab('插入'));
     await hit('create a structured table',command('表格'));
     const form = label=>'.form-popover [aria-label='+JSON.stringify(label)+']';
+    await until(()=>evaluate('Boolean('+ui(form('区域'))+')'),'the current-region request has populated the table dialog');
     for (const [label,value] of [['区域',range],['表名',name],['首行是表头','no']]) await valueOf(form(label),value);
     await hit('commit '+name,'.form-popover button[type=submit]');
     await waitForForm();
@@ -63,8 +66,8 @@ export async function checkXlsxTableResize({openOffice,reopenSavedOffice,saveDoc
   await create('G4:H6','ResizeConflict');
   await select('C10:C11');
   await hit('open Home ribbon',tab('开始'));
-  await hit('show merge options',command('合并单元格'));
-  await hit('merge two empty cells','[role=menuitem][aria-label="其他单元格为空时合并"]:not(:disabled)');
+  await hit('show merge options',command('合并选项'));
+  await hit('merge two empty cells','[role=menuitem][aria-label="合并单元格"]:not(:disabled)');
   await until(async()=> (await sheetModel()).merges.some(merge=>merge.endRow===11 && merge.endColumn===3),'the native workbook contains the merged obstacle');
   await select('C7');
   await until(()=>evaluate('Boolean('+ui(handle)+' && '+ui(edge('A4'))+' && '+ui('.worksheet-fill-handle:not([hidden])')+')'),
@@ -88,11 +91,12 @@ export async function checkXlsxTableResize({openOffice,reopenSavedOffice,saveDoc
   await until(()=>evaluate(ui('.worksheet-entry-status')+'?.textContent.includes("A4:C8") && Boolean('+ui(edge('C8')+'[data-preview]')+')'),
     'the lower table edge and exact new range follow the pointer');
   await shot('xlsx-visual-087-table-resize-preview');
-  await key('Escape',27);
+  await evaluate('window.dispatchEvent(new Event("blur"))');
   await release();
   assert.equal((await status()).revision,original.revision);
   await current('A4:C7');
   release = await move('C8');
+  await key('Escape',27);
   await release();
   await current('A4:C8');
   assert.equal((await status()).cursor,original.cursor+1);
@@ -140,6 +144,7 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   };
   const form = async (label, inputs) => {
     await hit('open ' + label, command(label));
+    await until(()=>evaluate('Boolean('+ui(fields(Object.keys(inputs)[0]))+')'),'display fields for '+label);
     for (const [field,value] of Object.entries(inputs)) await valueOf(fields(field),value);
     await change(label, () => hit('submit ' + label,'.form-popover button[type=submit]'));
     await waitForForm();
@@ -164,8 +169,8 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   await form('表格',{ '区域':'A4:C7','表名':'InventoryIntake','首行是表头':'no','自定义列名（逗号分隔）':'Station,Reading,Doubled' });
   await tabState(true);
   await tableTools();
-  await form('调整表格范围',{ '表格范围':'A4:C8' });
-  await toggle('表头行');
+  await form('调整表格大小',{ '表格范围':'A4:C8' });
+  await toggle('标题行');
   await show('A3','Station');
   await show('B3','Reading');
   await show('C3','Doubled');
@@ -203,6 +208,13 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   await show('C8','12');
   await toggle('汇总行');
   await show('A9','汇总');
+  await select('B9');
+  const totals = cell('B9')+' .worksheet-table-total-button';
+  const totalFunction = async (label)=>{
+    await mouseClick(totals);
+    await hit('choose '+label+' in the native total row','[role=menuitemradio][aria-label='+JSON.stringify(label)+']');
+  };
+  await totalFunction('求和');
   await show('B9','61');
   await show('C9','122');
   await show('E11','61');
@@ -258,12 +270,7 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   await hit('redo the table-specific filter','button[aria-label="重做"]:not(:disabled)');
   await show('C9','12');
   await select('B9');
-  const totals = cell('B9')+' .worksheet-table-total-button';
-  const totalFunction = async (label)=>{
-    await mouseClick(totals);
-    await hit('choose '+label+' in the native total row','[role=menuitemradio][aria-label='+JSON.stringify(label)+']');
-  };
-  await totalFunction('非空计数');
+  await totalFunction('计数');
   await show('B9','1');
   await hit('undo the chosen total function','button[aria-label="撤销"]:not(:disabled)');
   await show('B9','6');
@@ -285,7 +292,7 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   await editMode();
   await select('B3');
   await mouseClick(cell('B3')+' button[data-table-filter]');
-  await hit('clear the retained native table filter',filter+' button[aria-label="清除本列筛选"]:not(:disabled)');
+  await hit('clear the retained native table filter',filter+' button[aria-label="清除筛选"]:not(:disabled)');
   await show('C9','122');
   await select('B9');
   await totalFunction('求和');
@@ -293,9 +300,9 @@ export async function checkXlsxStructuredTable({ openOffice, activeDocument, reo
   console.log('XLSX-088: sticky table names and filters route only to their native table, total commands remain separate, history and reopening retain filter and calculation.');
   await select('A5');
   await tableTools();
-  await hit('open conversion confirmation',command('转换为普通范围'));
+  await hit('open conversion confirmation',command('转换为区域'));
   await change('remove the table and rewrite its references',() =>
-    hit('keep cells and convert','[role=menuitem][aria-label="保留单元格并转换"]'));
+    hit('keep cells and convert','.sheet-table-message .primary-button'));
   await tabState(false);
   await show('B9','61');
   await show('C9','122');

@@ -43,7 +43,7 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
         && entry===document.querySelector(selector) && entry.getBoundingClientRect().width>0)));
     })`),'the editable name box is attached and laid out');
     await pressEnter(names,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','selected worksheet range '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','selected worksheet range '+ref);
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   }
   async function openContext(name) {

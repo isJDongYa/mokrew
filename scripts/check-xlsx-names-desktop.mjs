@@ -23,7 +23,7 @@ export async function checkXlsxNames({openOffice,reopenSavedOffice,saveDocument,
   const names=()=>hit('open accessible name manager',uiField(ribbon+' button','名称管理器'));
   const select=async ref=>{
     await pressEnter('.worksheet-formula > input:first-child',ref);
-    await until(()=>evaluate(ui('.worksheet-formula > input:first-child')+'?.value==='+JSON.stringify(ref)),'actual spreadsheet range '+ref);
+    await until(()=>evaluate(ui('.worksheet-formula > input:first-child')+'?.value==='+JSON.stringify(ref.split(':')[0])),'actual spreadsheet range '+ref);
     await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
   };
   const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
@@ -35,8 +35,18 @@ export async function checkXlsxNames({openOffice,reopenSavedOffice,saveDocument,
   const present=(target,caption)=>until(()=>evaluate('Boolean('+ui(target)+')'),caption);
   const absent=(target,caption)=>until(()=>evaluate('!'+ui(target)),caption);
   const closeNames=()=>hit('close the manager',uiField(manager+' button','关闭'));
-  const shownSelection = ref=>until(()=>evaluate(ui('.worksheet-formula > input:first-child')+'?.value === '+JSON.stringify(ref)),
-    'name navigation selects '+ref);
+  const shownSelection = ref=>{
+    const expected=ref==='C3:C5'?'MoveScope':ref;
+    const [start,last]=ref.split(':');
+    return until(()=>evaluate(`(()=>{
+      const grid=${ui(grid)};
+      const selected=[...grid.querySelectorAll('td[aria-selected=true]')].map(cell=>cell.dataset.cell);
+      return ${ui('.worksheet-formula > input:first-child')}?.value===${JSON.stringify(expected)} &&
+        grid.querySelector('td.worksheet-active-cell')?.dataset.cell===${JSON.stringify(start)} &&
+        selected[0]===${JSON.stringify(start)} && selected.at(-1)===${JSON.stringify(last)} &&
+        selected.length===${Number(last.slice(1))-Number(start.slice(1))+1};
+    })()`),'name navigation selects '+ref+' with '+expected+' displayed');
+  };
   const chooseDefinition = async (caption,ref) => {
     await hit('open the names next to the address field','.worksheet-name-list:not([hidden])');
     await hit('choose '+caption,'[role=menuitem][aria-label='+JSON.stringify(caption)+']');

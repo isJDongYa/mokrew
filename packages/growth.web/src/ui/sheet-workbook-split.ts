@@ -237,7 +237,12 @@ export function openSheetWorkbookSplit(app:Workbench,anchor:HTMLElement,selectio
   }
   source.oninput=()=>{clear();column.replaceChildren()};
   source.onchange=header.onchange=()=>void prepare();
-  for(const control of [prefix,includeTitle,destination,column])control.oninput=clear;
+  for(const control of [prefix,includeTitle,destination,column])control.oninput=()=>{
+    // The header request only depends on the source and header checkbox.
+    // Cancelling it here would strand the preview button in its disabled state.
+    if(preview.disabled&&!applying){sync();return}
+    clear();
+  };
   form.onsubmit=event=>{event.preventDefault();app.act(refresh)};
   show();
   const initial=sheetRange(selection.range);

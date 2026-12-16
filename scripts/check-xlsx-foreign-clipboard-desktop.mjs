@@ -31,7 +31,7 @@ export async function checkXlsxForeignClipboard({openOffice,reopenSavedOffice,sa
     await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision === '+JSON.stringify(revision)),
       'the native worksheet revision is displayed before changing the target');
     await pressEnter(name,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','active native range '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','active native range '+ref);
     await frame();
   };
   const native=async()=> {

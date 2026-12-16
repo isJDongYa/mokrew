@@ -41,7 +41,7 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
   };
   const select = async ref=>{
     await pressEnter(name,ref);
-    await wait(grid+' td[data-cell="'+ref.split(':').at(-1)+'"].worksheet-active-cell');
+    await wait(grid+' td[data-cell="'+ref.split(':')[0]+'"].worksheet-active-cell');
     await delay(120);
   };
   const setWidth = async width=>{ await resize(width+48,880); await delay(250) };

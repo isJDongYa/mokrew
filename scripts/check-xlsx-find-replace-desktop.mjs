@@ -139,7 +139,7 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
         && entry===document.querySelector(selector) && entry.getBoundingClientRect().width>0)));
     })`),'the editable name box is attached and laid out');
     await pressEnter(names,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','selected worksheet range '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','selected worksheet range '+ref);
   }
   async function open(replace) {
     const key=replace?'h':'f';

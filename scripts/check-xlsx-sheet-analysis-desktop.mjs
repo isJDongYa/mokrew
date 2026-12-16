@@ -13,7 +13,7 @@ const tab=name=>'.worksheet-tab[aria-label='+JSON.stringify(name)+']';
 const ribbon=caption=>'.document-ribbon button[aria-label='+JSON.stringify(caption)+']';
 const page=caption=>'.document-ribbon [role=tab][aria-label='+JSON.stringify(caption)+']';
 const split='.sheet-workbook-split';
-const analysis='.sheet-analysis-tool';
+const analysis='.sheet-analysis-tool.sheet-consolidate';
 const field=(panel,caption)=>panel+' :is(input,select)[aria-label='+JSON.stringify(caption)+']';
 const action=(panel,caption)=>panel+' button[aria-label='+JSON.stringify(caption)+']';
 
@@ -38,7 +38,7 @@ export async function checkXlsxSheetAnalysis({openOffice,reopenSavedOffice,saveD
         && entry===document.querySelector(selector) && entry.getBoundingClientRect().width>0)));
     })`),'the editable name box is attached and laid out');
     await pressEnter(names,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','selected worksheet range '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','selected worksheet range '+ref);
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   }
   const fieldValue=(panel,name,value)=>evaluate(`(() => {
@@ -57,7 +57,7 @@ export async function checkXlsxSheetAnalysis({openOffice,reopenSavedOffice,saveD
       && Number(getComputedStyle(panel).opacity)===1
       && panel.getAnimations().every(animation=>animation.playState==='finished'))));
   })`),caption+' is fully painted');
-  async function layout() { await hit('open the page layout ribbon',page('页面布局')) }
+  async function layout() { await hit('open the page layout ribbon',page('页面')) }
   async function enterData() { await hit('open the data ribbon',page('数据')) }
 
   await resize(1740,1000);
@@ -85,7 +85,21 @@ export async function checkXlsxSheetAnalysis({openOffice,reopenSavedOffice,saveD
   await enterData();
   await hit('open worksheet split preview',ribbon('分拆工作表'));
   await wait(field(split,'源范围'),'split worksheet form is visible');
-  await fieldValue(split,'结果工作表名前缀','Run');
+  // Exercise a fast prefix edit in the same task as re-reading the headings.
+  await evaluate(`(()=>{
+    const source=${ui(field(split,'源范围'))};
+    source.dispatchEvent(new Event('change',{bubbles:true}));
+    const prefix=${ui(field(split,'结果工作表名前缀'))};
+    prefix.value='Run';
+    prefix.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  // Updating the prefix must neither abort header discovery nor discard the edit.
+  assert.equal(await evaluate(ui(field(split,'结果工作表名前缀'))+'.value'),'Run');
+  const key=field(split,'拆分的依据');
+  await wait(key+' option[value="3"]','the three key columns are ready');
+  assert.deepEqual(await evaluate('Array.from('+ui(key)+'.options,o=>o.text)'),['Zone (A)','Valve (B)','Volume (C)']);
+  assert.equal(await evaluate(ui(key)+'.value'),'1');
+  assert.equal(await evaluate(ui(field(split,'源范围'))+'.value'),'A1:C5');
   await mouseClick(action(split,'预览分拆'));
   await wait(split+' [data-split-sheet="Run North"]','first split output is previewed');
   await wait(split+' [data-split-sheet="Run East (2)"]','colliding output name is resolved in the preview');
@@ -108,13 +122,29 @@ export async function checkXlsxSheetAnalysis({openOffice,reopenSavedOffice,saveD
   await select('B3');
   await enterData();
   await hit('open worksheet consolidation',ribbon('合并计算'));
-  await wait(field(analysis,'来源工作表 1'),'consolidation source selector is visible');
-  await fieldValue(analysis,'来源工作表 1',north);
-  await fieldValue(analysis,'来源范围 1','C2:C3');
-  await fieldValue(analysis,'来源工作表 2',east);
-  await fieldValue(analysis,'来源范围 2','C2:C3');
+  const ref=field(analysis,'引用位置'),sources=field(analysis,'所有引用位置');
+  await wait(ref,'the consolidation reference input is visible');
+  assert.notEqual(north,east);
+  assert.equal(await evaluate(ui(field(analysis,'函数'))+'.value'),'SUM');
+  const locations=[`'Run North'!$C$2:$C$3`,`'Run East (2)'!$C$2:$C$3`];
+  for(const [i,address] of locations.entries()){
+    await fieldValue(analysis,'引用位置',address);
+    await mouseClick(action(analysis,'添加(A)')+':not(:disabled)');
+    await wait(sources+' option:nth-child('+(i+1)+')','source '+address+' was added');
+    assert.deepEqual(await evaluate('Array.from('+ui(sources)+'.options,o=>o.value)'),locations.slice(0,i+1));
+  }
+  await mouseClick(analysis+' summary');
+  assert.equal(await evaluate(ui(field(analysis,'目标首格'))+'.value'),'B3');
+  const linked=field(analysis,'创建到源数据的链接');
+  assert.equal(await evaluate(ui(linked)+'.checked'),false);
+  await mouseClick(linked);
   await mouseClick(action(analysis,'刷新预览'));
-  await until(()=>evaluate(ui(analysis+' [data-analysis-cell=B3]')+'?.textContent === "10"'),'consolidation previews the selected worksheets');
+  for(const [cell,value,row] of [['B3','10','2'],['B4','13','3']]){
+    const projected=ui(analysis+' [data-analysis-cell='+cell+']');
+    const formula=`=SUM('Run North'!C${row},'Run East (2)'!C${row})`;
+    await until(()=>evaluate(projected+'?.title === '+JSON.stringify(formula)),'consolidation preview links '+cell+' to both sources');
+    assert.equal(await evaluate(projected+'.textContent'),value);
+  }
   await panelPainted(analysis,'consolidation preview');
   await shot('xlsx-92-multi-sheet-consolidation-preview');
   await hit('write consolidation output',analysis+' button[type=submit]:not(:disabled)');

@@ -15,9 +15,15 @@ export async function checkXlsxVisualGestures({ activeDocument, call, evaluate, 
   const preview = grid+' td[data-fill-preview]';
   const wait = (selector,detail) => until(()=>evaluate('Boolean('+ui(selector)+')'),detail);
   const selected = range => until(()=>evaluate(ui(field)+'?.value === '+JSON.stringify(range)),range+' remains the logical selection');
+  const typedSelection = async range => {
+    const [first,last] = range.split(':');
+    await selected(first);
+    await wait(cell(first)+'.worksheet-active-cell',first+' is the active cell of '+range);
+    if (last) await wait(cell(last)+'[aria-selected="true"]',last+' remains in the selection');
+  };
   const select = async range => {
     await pressEnter(field,range);
-    await selected(range);
+    await typedSelection(range);
   };
   const scroll = () => evaluate(ui(scroller)+'.scrollTop');
   const fixed = () => evaluate(ui(cell('B2'))+'.getBoundingClientRect().top');
@@ -88,10 +94,11 @@ export async function checkXlsxVisualGestures({ activeDocument, call, evaluate, 
   await escape();
   await up(moveTarget);
   await until(()=>evaluate('!'+ui(preview)),'cancelling the move clears the visible destination');
-  await selected('D4:E5');
+  await selected('D4');
   await settled();
 
   await baseline();
+  await typedSelection('D4:E5');
   await select('D4');
   await call('Input.insertText',{text:'=SUM('});
   await until(()=>evaluate(ui(editor)+'?.value === "=SUM("'),'the source formula remains in D4');

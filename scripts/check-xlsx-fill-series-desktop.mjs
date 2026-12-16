@@ -25,7 +25,7 @@ export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocu
   const frame = () => evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   async function select(ref) {
     await pressEnter(name,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','active selection '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','active selection '+ref);
     await frame();
   }
   const point = selector => evaluate(`(() => {

@@ -8,6 +8,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxAddTableEdit, applyXlsxUpdateTableEdit, applyXlsxDeleteTableEdit } from './tableEditor.js';
 import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
+import { preserveTableAppearance } from './tableStyleConversion.js';
 import { invalidateXlsxCalculationChain } from './calculationChain.js';
 
 const maximumTableCells = 50_000;
@@ -53,8 +54,35 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
             const range = parseXlsxCellRangeReference(edit.range);
             validateGeometry(range);
             assertUnmergedTable(model,range);
-            if (range.startCell !== original.startCell) throw new Error('调整表格范围时，请保留原左上角单元格。');
-            const names = tableNames(model,range,table.headerRowCount !== 0,undefined,table.columns);
+            if (range.start.row!==original.start.row || range.start.column>original.end.column
+              || range.end.column<original.start.column || range.end.row-range.start.row<table.headerRowCount+table.totalsRowCount)
+                throw new Error('调整表格范围时，请保留标题行、至少一行数据以及和原表重叠的区域。');
+            const shift=range.start.column-original.start.column;
+            const width=range.end.column-range.start.column+1;
+            const aligned=Array.from({length:width},(_,i)=>table.columns[i+shift]);
+            if (shift) {
+                if (table.connectionId!=null || table.columns.some(c=>c.xmlColumn || c.queryTableFieldId!=null))
+                    throw new Error('不能移动已绑定数据源的表格左边界。');
+                const lost=table.columns.filter((_,i)=>i<shift||i>=shift+width);
+                if(lost.some(c=>c.calculatedColumnFormula||c.totalsRowFormula)||table.totalsRowCount)
+                    throw new Error('请先保留计算列并关闭汇总行，再移动左边界。');
+                if(lost.length) {
+                    const keys=new Set(lost.map(c=>c.name.toLocaleLowerCase('und')));
+                    rewriteWorkbookTables(entries,workbook,sheet,table,original,()=>({selector})=>{
+                        if([selector.firstColumn,selector.lastColumn].some(n=>n&&keys.has(n.toLocaleLowerCase('und'))))
+                            throw new Error('删除的列仍由结构化公式引用。');
+                    });
+                }
+                if (table.headerRowCount) for (const [i,column] of table.columns.entries()) {
+                    if(i>=shift && i<shift+width)continue;
+                    const cell=address(original.start.row,original.start.column+i);
+                    const prior=byCell.get(cell);
+                    if (prior?.formula || prior?.metadata || model.cellPresentations.get(cell)?.displayValue!==column.name)
+                        throw new Error('表头内容已更改，请先核对列名。');
+                    writes.push({cell,content:blank});
+                }
+            }
+            const names = tableNames(model,range,table.headerRowCount !== 0,undefined,aligned);
             if (table.totalsRowCount && range.end.row !== original.end.row) {
                 assertFreeRow(byCell,range.end.row,range.start.column,range.end.column);
                 for (let column=original.start.column;column<=original.end.column;column++) {
@@ -66,8 +94,8 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
             // are explicit overrides and must survive an expansion.
             const first=original.start.row+table.headerRowCount;
             const last=original.end.row-table.totalsRowCount;
-            for (const [index,column] of table.columns.slice(0,names.length).entries()) {
-                const template=column.calculatedColumnFormula;
+            for (const [index,column] of aligned.entries()) {
+                const template=column?.calculatedColumnFormula;
                 if (!template || range.end.row<=original.end.row) continue;
                 if (template.array) throw new Error('不能自动延伸数组计算列。');
                 for (let row=last+1;row<=range.end.row-table.totalsRowCount;row++) {
@@ -76,13 +104,24 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
                     writes.push({cell,content:blank,formula:formula(translateXlsxFormulaA1References(template.text,row-first,0))});
                 }
             }
-            update({range:range.reference,columns:names});
-            if (table.headerRowCount) writeHeaders(range,names);
+            applyXlsxUpdateTableEdit(entries,{sheetId:sheet.id,tableId:table.id,range:range.reference,columns:names},true);
+            if (table.headerRowCount) for(const [i,name] of names.entries()) {
+                if (aligned[i])continue;
+                const cell=address(range.start.row,range.start.column+i);
+                const prior=byCell.get(cell);
+                if(prior?.formula||prior?.metadata)throw new Error('请先确认新增列的表头内容。');
+                if(prior?.content && prior.content.kind!=='blank') {
+                    if(model.cellPresentations.get(cell)?.displayValue!==name)
+                        throw new Error('新增列的表头与已有列重名或包含多余空格，请先修改。');
+                    continue;
+                }
+                writes.push({cell,content:inline(name)});
+            }
         } else if (edit.action === 'header') {
             const shown = table.headerRowCount !== 0;
             if (shown === edit.show) return;
             const row = original.start.row + (shown ? table.headerRowCount : -1);
-            // Hiding the header leaves the original cells above the table. Reuse only
+            // Legacy callers can retain original cells above the table. Reuse only
             // matching labels. An edited row or a formula still blocks expansion.
             const reuse=!shown&&row>0&&table.columns.every((column,index)=>{
                 const ref=address(row,original.start.column+index);
@@ -93,6 +132,16 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
             validateGeometry(range);
             update({range:range.reference,headerRowCount:shown ? 0 : 1,autoFilter:!shown});
             if (!shown&&!reuse) writeHeaders(range,table.columns.map(column => column.name));
+            if(shown&&edit.clearLabels===true) {
+                // Keep title text in tableColumns. Never erase unrelated header data.
+                for (const [index,column] of table.columns.entries()) {
+                    const cell=address(original.start.row,original.start.column+index);
+                    const prior=byCell.get(cell);
+                    if (prior?.formula||prior?.metadata||model.cellPresentations.get(cell)?.displayValue!==column.name)
+                        throw Error('表头内容已更改，请先核对列名。');
+                    writes.push({cell,content:blank});
+                }
+            }
         } else if (edit.action === 'totals') {
             if (Boolean(table.totalsRowCount) === edit.show) return;
             const row = original.end.row + (edit.show ? 1 : -table.totalsRowCount);
@@ -101,7 +150,10 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
             if (edit.show) {
                 assertFreeRow(byCell,row,original.start.column,original.end.column);
                 const columns = table.columns.map((item,index) => ({...item,
-                    ...(index===0 ? {totalsRowLabel:item.totalsRowLabel || edit.label || 'Total'} : selectedNumericColumn(model,original,index,table) ? {
+                    ...(edit.lastColumn===true&&(item.totalsRowLabel||item.totalsRowFormula||item.totalsRowFunction&&item.totalsRowFunction!=='none') ? {}
+                       :index===0 ? {totalsRowLabel:item.totalsRowLabel || edit.label || 'Total'}
+                       :edit.lastColumn===true&&index!==table.columns.length-1 ? {}
+                       :selectedNumericColumn(model,original,index,table) ? {
                         totalsRowFunction:item.totalsRowFunction && item.totalsRowFunction !== 'none' ? item.totalsRowFunction : 'sum',
                     } : index===table.columns.length-1 && !item.totalsRowLabel && !item.totalsRowFormula ?
                         {totalsRowFunction:item.totalsRowFunction && item.totalsRowFunction !== 'none' ? item.totalsRowFunction : 'count'} : {}),
@@ -149,6 +201,7 @@ export function applyXlsxStructuredTableCommand(entries, edit) {
                 return "'"+sheet.name.replaceAll("'","''")+"'!"+a+(a===b ? '' : ':'+b);
             });
             applyXlsxDeleteTableEdit(entries,{sheetId:sheet.id,tableId:table.id});
+            preserveTableAppearance(entries,sheet,model,table,original);
         } else if (edit.action === 'column-formula') {
             const column = Number(edit.column);
             assertColumn(table,column);

@@ -1615,7 +1615,9 @@ function evaluateMetadataFormula({ name, arguments: args }, current, context) {
     } else {
         const [sheetId, reference] = context.recentCell ?? [];
         sheet = context.sheetById.get(sheetId) ?? current;
-        const selection = sheet.model.views?.[0]?.selections?.[0];
+        const view = sheet.model.views?.[0];
+        const selection = view?.selections?.find(item =>
+            (item.pane ?? 'topLeft') === (view.pane?.activePane ?? 'topLeft')) ?? view?.selections?.[0];
         coordinate = parseXlsxCellReference(reference ?? selection?.activeCell ?? context.cell.reference);
     }
     if (!sheet) return error('#REF!');

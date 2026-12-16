@@ -23,6 +23,13 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     await call('Input.dispatchKeyEvent',{type:'keyDown', key, code:key, windowsVirtualKeyCode:code});
     await call('Input.dispatchKeyEvent',{type:'keyUp', key, code:key, windowsVirtualKeyCode:code});
   };
+  const verifyRange = async (field, range, visibleEnd = range.split(':')[1]) => {
+    const [first] = range.split(':');
+    const active = '.worksheet-active-cell[data-cell="' + first + '"]';
+    const selected = 'td[data-cell="' + visibleEnd + '"][aria-selected="true"]';
+    await until(() => evaluate(`${ui(field)}?.value === ${JSON.stringify(first)} && Boolean(${ui(active)} && ${ui(selected)})`),
+      `${first} is active and ${visibleEnd} belongs to the typed range ${range}`);
+  };
   // XLSX-MERGES-BEGIN
   {
     const name = layout;
@@ -30,8 +37,9 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     const formula = '.worksheet-formula-input';
     const cell = ref => 'td[data-cell="' + ref + '"]';
     const active = ref => '.worksheet-active-cell[data-cell="' + ref + '"]';
-    const go = async (range, ref, shown = range) => {
+    const go = async (range, ref, shown = ref) => {
       await pressEnter(field, range);
+      if (range.includes(':')) return verifyRange(field, range);
       await until(() => evaluate(`${ui(field)}?.value === ${JSON.stringify(shown)} && Boolean(${ui(active(ref))})`),
         `the selection ${range} identifies the edit cell ${ref}`).catch(async error=>{
           await shot('merge-unexpected-selection');
@@ -137,7 +145,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     }
     await hit('show the home commands for merged selections', '[role=tab][aria-label="开始"]');
     if (checkRestrictions) {
-      await go('E5:F5','F5');
+      await go('E5:F5');
       await mouseClick(ribbon('复制选区'));
       await until(()=>evaluate('Boolean('+ui('.worksheet-copy-outline')+')'),'copy the cells adjacent to the merged target');
       await go('D7','B5','B5');
@@ -162,7 +170,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
       name.focus();
       name.value = 'B7:B10';
       name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      if (name.value !== 'B5:B10') throw new Error('The latest selection did not resolve to the expected range');
+      if (name.value !== 'B5') throw new Error('The typed range must focus the B5 merge anchor');
       control.click();
     })()`);
     await until(async () => {
@@ -191,7 +199,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     await until(() => evaluate(`!${ui(cell('A6'))}`),'the sixth row is hidden');
     const original = await readArea();
     await pressEnter(field,'B5:D6');
-    await until(() => evaluate(`${ui(field)}?.value === 'B5:D6'`),'the logical merge area keeps its hidden last row');
+    await verifyRange(field,'B5:D6','D5');
     const beforeMerge = await status();
     const mergeButton = ribbon('合并单元格');
     const safe = option('其他单元格为空时合并');
@@ -226,7 +234,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     assert.deepEqual(await readArea(),original,'undo restores the independent cells, their formulas, borders, and neighbors');
     await hit('redo the merge with the same rule', 'button[aria-label="重做"]:not(:disabled)');
     await span('B5', '74', 1, 3);
-    await go('B8:C8', 'C8');
+    await go('B8:C8');
     const beforeEmpty = await status();
     await hit('merge an empty covered cell without a destructive confirmation',mergeButton);
     await span('B8', 'Ready for release', 1, 2);
@@ -308,6 +316,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     const ribbon = label => `.office-ribbon-body button[aria-label="${label}"]:not(:disabled)`;
     const go = async (range, ref) => {
       await pressEnter(field, range);
+      if (range.includes(':')) return verifyRange(field, range);
       await until(() => evaluate(`Boolean(${ui(active(ref))})`), `metadata worksheet selects ${range}`);
     };
     const span = (ref, text, rows, columns) => until(() => evaluate(`(() => {
@@ -329,7 +338,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     await edit();
     await until(() => evaluate(`Boolean(${ui('.worksheet-formula-editing')})`), 'metadata formula bar is editable');
     await hit('show merged cell commands for metadata', '[role=tab][aria-label="开始"]');
-    await go('B5:D6', 'D6');
+    await go('B5:D6');
     await hit('show the metadata merge policy', ribbon('合并单元格'));
     await hit('keep the rich upper-left cell', '[role=menuitem][aria-label="保留左上格并清空其他内容"]');
     await span('B5', 'Anchor clearance', 2, 3);
@@ -378,7 +387,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
       await hit('show the Home ribbon','[role=tab][aria-label="开始"]');
       const field = '.worksheet-formula-editing > input:first-child';
       await pressEnter(field,range);
-      await until(() => evaluate(ui(field)+'?.value === '+JSON.stringify(range)),range+' is selected');
+      await verifyRange(field,range);
       const id = await activeDocument();
       const read = async () => (await host.runtime.dispatch('document.preview',{id,view:'workbench'})).content.workbook.sheets[0].merges;
       const before = await host.runtime.dispatch('document.status',{id});

@@ -76,7 +76,7 @@ function locate(ast,request,scope) {
   if(report.error) return report;
   const {table,catalog}=report;
   let {cache}=report;
-  if(cache?.dynamicSource){
+  if(cache?.dynamicSource||cache?.source.definedName){
     const binding=effectivePivotSource(ast,cache);
     if(!binding)return {error:'无法将透视缓存扩展来源解析为本地工作表区域。'};
     cache={...cache,source:binding};
@@ -508,7 +508,8 @@ export function planXlsxPivotRevision(ast,command,scope) {
     if(!records.length&&page!==null)throw new Error('该筛选组合没有匹配记录。');
     const config={table:pivot,data:{...data,records},shared,allRows:data.records,grouping,presentation,
       scope:{field:scope?.field,cacheIndex,axisSelections,cacheSize:field=>shared[field].length}};
-    const reportView=planNativeXlsxPivot(ast,request,config);
+    const reportView=planNativeXlsxPivot(ast,request,cache.source.definedName&&pivot.dataFields[0]?.name?.includes('项:')
+      ? {...config,localized:true}:config);
     reportView.definition.records=data.records;
     if(reportView.blockers.length||reportView.collisions.length) throw new Error([
       ...reportView.blockers, ...reportView.collisions.slice(0,20).map(cell=>'Occupied pivot destination '+cell),

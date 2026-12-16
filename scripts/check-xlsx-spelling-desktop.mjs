@@ -39,7 +39,7 @@ export async function checkXlsxSpelling({openOffice,reopenSavedOffice,saveDocume
     await until(()=>evaluate(`new Promise(resolve=>{const node=${ui(nameBox)}; requestAnimationFrame(()=>resolve(node?.isConnected&&node===${ui(nameBox)}));})`),
       'worksheet reference field is stable');
     await pressEnter(nameBox,range);
-    await until(()=>evaluate(`${ui(nameBox)}?.value === ${JSON.stringify(range)}`),'selected range is located');
+    await until(()=>evaluate(`${ui(nameBox)}?.value === ${JSON.stringify(range.split(`:`)[0])}`),'selected range is located');
   }
   const closed=selector=>until(()=>evaluate('!'+ui(selector)),'close '+selector);
   const state=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});

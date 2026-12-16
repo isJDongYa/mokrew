@@ -42,7 +42,9 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
   };
   const select=async ref=>{
     await pressEnter(names,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell');
+    const [first,last]=ref.split(':');
+    await wait(cell(first)+'.worksheet-active-cell');
+    if(last)await wait(cell(last)+'[aria-selected="true"]');
     await frames();
   };
   const fill=async(selector,value)=>{
@@ -94,11 +96,12 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     passed('XLSX-L-141');
     await select('D5');
     await hit('contextual table properties',tab('table'));
-    const gallery='.sheet-table-gallery';
+    const gallery='.sheet-table-catalog';
     await hit('open table gallery',tool('表格样式'));
     for(const style of ['TableStyleDark5','TableStyleLight3']){
       const sample=gallery+' [aria-label="'+style+'"]';
       await wait(sample);
+      await evaluate(ui(sample)+'.scrollIntoView({block:"center"})');
       await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(sample)});
       await until(()=>evaluate(ui(gallery+' caption')+'?.textContent.includes('+JSON.stringify(style)+')'),'the selected style is displayed above the current table sample');
       assert.match(await evaluate(ui(gallery+' tbody')+'.textContent'),/Station.*North Pier.*Outer Bay/);
@@ -109,10 +112,10 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     passed('XLSX-L-085');
     for(const label of ['第一列','最后一列','镶边行','镶边列']){
       await hit('show table option',tab('table'));
-      const prior=await evaluate(ui(tool(label))+'.getAttribute("aria-pressed")');
+      const prior=await evaluate(ui(tool(label))+'.getAttribute("aria-checked")');
       await changed(()=>hit('toggle '+label,tool(label)));
       await hit('read the toggled setting',tab('table'));
-      await wait(tool(label)+'[aria-pressed="'+(prior!=='true')+'"]');
+      await wait(tool(label)+'[aria-checked="'+(prior!=='true')+'"]');
       await undo();
     }
     passed('XLSX-L-084');
@@ -544,13 +547,16 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     await select('D5');
     await hit('table context',tab('table'));
     await current('table');
-    await hit('resize table',tool('调整表格范围'));
+    await hit('resize table',tool('调整表格大小'));
     const dialog='.form-popover';
     const field=dialog+' input[placeholder="表格范围"]';
     await wait(field);
-    assert.equal(await read(field),'A3:F21');
+    assert.equal(await read(field),'=$A$3:$F$21');
     await fill(field,'A4:F22');
-    await wait(dialog+' button[type=submit]:disabled');
+    await hit('submit invalid table range',dialog+' button[type=submit]');
+    await wait('.sheet-table-message[role=alertdialog]');
+    await hit('close table warning','.sheet-table-message .primary-button');
+    await wait(field);
     await fill(field,'A3:F22');
     await wait(dialog+' button[type=submit]:not(:disabled)');
     await shot('L086-resize');
@@ -647,12 +653,12 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     await wait(grid+'[data-format-painter=persistent]');
     await wait(tool('格式刷')+'[aria-pressed=true]');
     await shot('L096-double');
-    if (scenario==='brush') {
-      await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:12,y:12});
-      await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(tool('格式刷'))});
-      await wait('[role=tooltip]');
-      await shot('L096-hint');
-    }
+    // Wait for the actual hover hint before Escape. The ribbon path may
+    // still have a pending hover timer from the prior toolbar movement.
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:12,y:12});
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...await mousePoint(tool('格式刷'))});
+    await wait('[role=tooltip]');
+    if (scenario==='brush')await shot('L096-hint');
     await key('Escape',27);
     assert.equal(await exists('[role=tooltip]'),false);
     assert.equal(await exists(grid+'[data-format-painter]'),false);

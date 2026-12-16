@@ -70,7 +70,7 @@ export async function checkZoomSave({openOffice,evaluate,ui,until,mouseClick,hit
   };
   const fit=async(label,ref)=>{
     const [first,last]=ref.split(':');
-    await pressEnter(names,ref);await wait(cell(last)+'.worksheet-active-cell');
+    await pressEnter(names,ref);await wait(cell(first)+'.worksheet-active-cell');
     await tap(top('显示比例'));await tap(dialog+' input[value="fit"]');
     const prefill=Number(await read(dialog+' input[type=text]'));
     assert.equal(prefill,400);

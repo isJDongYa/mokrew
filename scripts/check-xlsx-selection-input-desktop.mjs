@@ -23,7 +23,7 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   const active = ref => cell(ref)+'.worksheet-active-cell';
   const select = async (ref) => {
     await pressEnter(nameBox,ref);
-    await wait(active(ref.split(':').at(-1)),'selection reaches '+ref);
+    await wait(active(ref.split(':')[0]),'selection reaches '+ref);
     await frame();
   };
   const shown = (ref,text) => until(() => evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(text)),ref+' shows '+text);

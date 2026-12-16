@@ -153,13 +153,27 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
     return item ? (await item.getType(${JSON.stringify(marker)})).text() : '';
   })`);
   const shown = (ref,value) => until(()=>evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(String(value))),ref+' renders '+value);
+  const selectAddress = async (field, ref) => {
+    const [first,last] = ref.split(':');
+    await pressEnter(field,ref);
+    if (ref==='F8:F9') {
+      // Row 8 is filtered out. The formula bar still exposes the active address.
+      const formula = '.worksheet-formula-editing > .worksheet-formula-input';
+      await until(()=>evaluate(ui(formula)+'?.getAttribute("aria-description")?.split(" · ")[1] === "F8"'),
+        'the hidden source cell F8 is active');
+      assert.equal(await evaluate('Boolean('+ui(cell(first))+')'),false);
+    } else await ready(cell(first)+'.worksheet-active-cell','focus '+first+' when selecting '+ref);
+    if (last) {
+      await until(()=>evaluate(ui(field)+'?.value === '+JSON.stringify(first)),'the name box shows '+first);
+      await ready(cell(last)+'[aria-selected="true"]','the selection extends through '+last);
+    }
+  };
   const select = async ref => {
     await ready(name,'the native editor name box has mounted');
     const expected = String((await status()).revision);
     await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision === '+JSON.stringify(expected)),
       'the grid is current before clipboard selection');
-    await pressEnter(name,ref);
-    await ready(cell(ref.split(':').at(-1))+'.worksheet-active-cell','select native cells '+ref);
+    await selectAddress(name,ref);
     await frame();
   };
   const readGrid = async () => {
@@ -341,8 +355,7 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   assert.equal(current.layout.rows.find(row=>row.row===8).hidden,true);
   assert.equal(current.manualHiddenRows.includes(8),false);
   const readerName = '.worksheet-formula:not([hidden]) > input:first-child';
-  await pressEnter(readerName,'B7:B9');
-  await ready(cell('B9')+'.worksheet-active-cell','selected range spans the actual filtered-out row');
+  await selectAddress(readerName,'B7:B9');
   assert.equal(await evaluate('!'+ui(cell('B8'))),true);
   await frame();
   await hit('show the filtered view selection actions','.worksheet-display');
@@ -353,8 +366,7 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   await mouseClick(menu('复制可见单元格'));
   await until(()=>evaluate('navigator.clipboard.readText().then(text=>text === "WU-041\\nWU-070")'),
     'visible clipboard excludes the row hidden by the native pressure filter');
-  await pressEnter(readerName,'B7:B9');
-  await until(()=>evaluate(ui(readerName)+'?.value === "B7:B9"'),'the original logical range can still be selected');
+  await selectAddress(readerName,'B7:B9');
   await mouseClick('.worksheet-display');
   await mouseClick(menu('复制并包含隐藏行列'));
   await until(()=>evaluate('navigator.clipboard.readText().then(text=>text === "WU-041\\nWU-055\\nWU-070")'),
@@ -367,9 +379,9 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   const filteredValues = async () => (await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'grid',sheet:current.id,
     rowStart:7,columnStart:2,rowCount:3,columnCount:1})).content.rows.map(row=>String(row.cells[0].value));
   const before = await filteredValues();
-  await evaluate('navigator.clipboard.writeText("VISIBLE-A\\nFILTERED-B\\nVISIBLE-C")');
   const prompt = '.sheet-paste-extent[aria-label="粘贴到 B7:B9"]';
   const initialPaste = async () => {
+    await evaluate('navigator.clipboard.writeText("VISIBLE-A\\nFILTERED-B\\nVISIBLE-C")');
     await hit('open special paste',ribbon('选择性粘贴'));
     await hit('paste the three rows into the selected logical range','[role=menuitem][aria-label="仅数值"]');
     await until(()=>evaluate(ui(prompt)+'?.textContent.includes("目标包含 1 个隐藏行")'),'paste discloses the filtered-out row');

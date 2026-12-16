@@ -179,7 +179,7 @@ export function availableXlsxCellStyles(styles, theme) {
     return [...authored, ...presets];
 }
 
-export function resolveXlsxTableStyle(styles, theme, name, pivot) {
+export function resolveXlsxTableStyle(styles, theme, name, pivot, native = false) {
     const fallback = pivot ? styles.tableStyles.defaultPivotStyle : styles.tableStyles.defaultTableStyle;
     for (const candidate of new Set([name, fallback].filter(Boolean))) {
         const key = candidate.toLocaleLowerCase('und');
@@ -190,9 +190,80 @@ export function resolveXlsxTableStyle(styles, theme, name, pivot) {
         const source = preset ? { ...styles, differentialFormats: preset.differentialFormats } : styles;
         return { name: definition.name, regions: Object.fromEntries(definition.elements.map(item => [item.type, {
             size: Math.max(1, item.size ?? 1),
-            format: item.dxfId === undefined ? Object.freeze({}) : resolveXlsxDifferentialFormat(source, theme, item.dxfId),
+            format: item.dxfId === undefined ? Object.freeze({}) : native
+                ? source.differentialFormats[item.dxfId] : resolveXlsxDifferentialFormat(source, theme, item.dxfId),
         }])) };
     }
+}
+
+// Work with DXF components until the final projection. Table borders are the
+// perimeter of a region; horizontal/vertical describe its internal edges.
+// Native conversion needs theme references and tints, not computed CSS colors.
+export function tableStyleCascade(styles, area, range, regions) {
+    const {startRow, endRow, startColumn, endColumn} = range;
+    const bodyStart = startRow + area.headerRowCount;
+    const bodyEnd = endRow - (area.totalsRowShown ? area.totalsRowCount : 0);
+    const flags = area.style;
+    const normal = resolveXlsxCellFormat(styles, 0);
+    const directFormats = new Map([[0,normal]]);
+    const band = (axis, offset, remaining) => {
+        const first = regions['first'+axis+'Stripe'];
+        const second = regions['second'+axis+'Stripe'];
+        const n = first?.size ?? 1, m = second?.size ?? 1;
+        const position = offset % (n + m);
+        return [position < n ? first : second, position === 0 || position === n,
+            remaining === 0 || position === n-1 || position === n+m-1];
+    };
+    return (row, column, styleIndex) => {
+        const header = row < bodyStart, total = row > bodyEnd;
+        const first = column === startColumn, last = column === endColumn;
+        const top = row === startRow, bottom = row === endRow;
+        if (!directFormats.has(styleIndex)) directFormats.set(styleIndex,resolveXlsxCellFormat(styles,styleIndex));
+        const direct = directFormats.get(styleIndex);
+        const patch = {};
+        function layer(region, leftEdge, rightEdge, topEdge, bottomEdge) {
+            const dxf = region?.format;
+            if (!dxf) return;
+            if (direct.fontId === normal.fontId && dxf.font) patch.font = {...patch.font,...dxf.font};
+            if (direct.fillId === normal.fillId && dxf.fill) {
+                const fill = dxf.fill;
+                const foreground = fill.foreground ?? fill.background;
+                if (foreground && fill.kind === 'pattern' && ['solid','none'].includes(fill.pattern))
+                    patch.fill = {...fill,pattern:'solid',foreground};
+                else if (fill.pattern !== 'none') patch.fill = fill;
+            }
+            if (!direct.alignment && dxf.alignment) patch.alignment = {...patch.alignment,...dxf.alignment};
+            const b = dxf.border;
+            if (!b || direct.borderId !== normal.borderId) return;
+            const edge = (side, entry) => {
+                if (entry?.style) (patch.border ??= {})[side] = entry;
+            };
+            edge('left', leftEdge || area.pivot ? b.start ?? b.left : b.vertical);
+            edge('right', rightEdge || area.pivot ? b.end ?? b.right : b.vertical);
+            edge('top', topEdge || area.pivot ? b.top : b.horizontal);
+            edge('bottom', bottomEdge || area.pivot ? b.bottom : b.horizontal);
+        }
+        layer(regions.wholeTable, first,last,top,bottom);
+        if (!header && !total) {
+            if (flags.showColumnStripes) {
+                const [style,left,right] = band('Column',column-startColumn,endColumn-column);
+                layer(style,left,right,row===bodyStart,row===bodyEnd);
+            }
+            if (flags.showRowStripes) {
+                const [style,upper,lower] = band('Row',row-bodyStart,bodyEnd-row);
+                layer(style,first,last,upper,lower);
+            }
+        }
+        if (first && (flags.showFirstColumn || flags.showRowHeaders)) layer(regions.firstColumn,true,true,top,bottom);
+        if (last && flags.showLastColumn) layer(regions.lastColumn,true,true,top,bottom);
+        if (header && (!area.pivot || flags.showColumnHeaders)) layer(regions.headerRow,first,last,top,row===bodyStart-1);
+        if (total) layer(regions.totalRow,first,last,row===bodyEnd+1,bottom);
+        if (header && first) layer(regions.firstHeaderCell,true,true,true,true);
+        if (header && last) layer(regions.lastHeaderCell,true,true,true,true);
+        if (total && first) layer(regions.firstTotalCell,true,true,true,true);
+        if (total && last) layer(regions.lastTotalCell,true,true,true,true);
+        return patch;
+    };
 }
 
 export function defaultXlsxStylesModel() {

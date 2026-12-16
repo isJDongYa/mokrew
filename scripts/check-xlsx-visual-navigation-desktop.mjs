@@ -208,7 +208,9 @@ export async function checkXlsxVisualNavigation({ activeDocument, call, evaluate
   })).content.rows.flatMap(row => row.cells.map(item=>[item.ref,item])));
   const beforeClear = await native();
   await pressEnter(name,'A2:B3');
-  await range('A2:B3');
+  await range('A2');
+  await address('A2');
+  for (const ref of ['A2','A3','B2','B3']) await wait(cell(ref)+'[aria-selected="true"]',ref+' is selected by the name box');
   const overlapFrom = await mousePoint(cell('B3'));
   const overlapTo = await mousePoint(cell('C5'));
   const mouse = (type,point,buttons) => call('Input.dispatchMouseEvent',{

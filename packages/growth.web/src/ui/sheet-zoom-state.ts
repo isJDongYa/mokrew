@@ -1,4 +1,4 @@
-import type {SheetView,SheetPaneName} from '@mokrew/document/sheet-layout';
+import {sheetAddress,type SheetView,type SheetPaneName} from '@mokrew/document/sheet-layout';
 
 // Coalesce explicit view changes. Keep ordinary navigation local and submit
 // one AST transaction only when the user elects to save the workbook.
@@ -13,16 +13,37 @@ const zoomField=(view?:NativeView)=>view?.view==='pageBreakPreview'?'zoomScaleSh
 const signature=(view?:NativeView)=>JSON.stringify([view?.workbookViewId??0,zoomField(view),
   view?.zoomScale??100,view?.[zoomField(view)]??null]);
 
-type SplitPosition={
-  topLeftCell:string; second:string; pane:SheetPaneName; visible:SheetPaneName[];
-  active:string; ranges:string[]; activeCellId:number;
-};
+type FrozenPosition={second:string;active:string;ranges:string[];activeCellId:number};
+type SplitPosition=FrozenPosition & {topLeftCell:string;pane:SheetPaneName;visible:SheetPaneName[]};
+
+function frozenPane(view:NativeView,position:FrozenPosition){
+  const split=view.pane,cell=sheetAddress(position.active);
+  if(!split?.state?.startsWith('frozen')||!cell)return;
+  const x=split.xSplit??0,y=split.ySplit??0;
+  const right=x>0&&cell.column>x,below=y>0&&cell.row>y;
+  const pane:SheetPaneName=below?(right?'bottomRight':'bottomLeft'):(right?'topRight':'topLeft');
+  // A single scroller draws all frozen regions. Only the native quadrant
+  // containing the active cell is replaced. Keep the other selections intact.
+  const old=view.selections??[];
+  const selections=old.filter(s=>(s.pane??'topLeft')!==pane);
+  const target={pane,activeCell:position.active,activeCellId:position.activeCellId,ranges:position.ranges};
+  const index=old.findIndex(s=>(s.pane??'topLeft')===pane);
+  const prior=old[index];
+  if(split.activePane===pane&&split.topLeftCell===position.second&&prior?.activeCell===target.activeCell
+      &&(prior.activeCellId??0)===target.activeCellId&&JSON.stringify(prior.ranges)===JSON.stringify(target.ranges))return;
+  selections.splice(index<0?selections.length:index,0,target);
+  return {pane:{...split,topLeftCell:position.second,activePane:pane},selections};
+}
 const splitKey=(view?:NativeView)=>JSON.stringify([view?.workbookViewId??0,view?.topLeftCell,
   view?.pane?.state,view?.pane?.xSplit,view?.pane?.ySplit,view?.pane?.activePane,
   view?.pane?.topLeftCell,view?.selections]);
 
 export function worksheetZoomEdits(){
-  const splits=new Map<string,{key:string;position:SplitPosition}>();
+  const splits=new Map<string,{key:string;position:SplitPosition|FrozenPosition}>();
+  function recordFrozen(sheet:Target,position:FrozenPosition){
+    if(!sheet.view?.pane?.state?.startsWith('frozen')||position.activeCellId<0)return;
+    splits.set(sheet.id,{key:splitKey(sheet.view),position});
+  }
   function recordSplit(sheet:Target,position:SplitPosition){
     if(sheet.view?.pane?.state!=='split'||position.activeCellId<0)return;
     splits.set(sheet.id,{key:splitKey(sheet.view),position});
@@ -30,7 +51,7 @@ export function worksheetZoomEdits(){
   function trackingSplit(sheet:Target){
     const saved=splits.get(sheet.id);
     if(!saved)return false;
-    if(saved.key===splitKey(sheet.view))return true;
+    if(saved.key===splitKey(sheet.view))return 'visible' in saved.position;
     splits.delete(sheet.id);
     return false;
   }
@@ -65,8 +86,14 @@ export function worksheetZoomEdits(){
     const positions=[...splits];
     for(const [id,edit] of positions){
       const view=live.get(id)?.view;
-      if(view?.pane?.state!=='split'||edit.key!==splitKey(view))continue;
+      if(!view?.pane||edit.key!==splitKey(view))continue;
       const p=edit.position;
+      if(!('visible' in p)){
+        const change=frozenPane(view,p);
+        if(change)commands.push({kind:'sheet.setViewState',sheetId:id,workbookViewId:view.workbookViewId??0,...change});
+        continue;
+      }
+      if(view.pane.state!=='split')continue;
       const selections=p.visible.map(pane=>pane===p.pane
         ? {pane,activeCell:p.active,activeCellId:p.activeCellId,ranges:p.ranges}
         : view.selections?.find(s=>(s.pane??'topLeft')===pane)??{pane});
@@ -89,5 +116,5 @@ export function worksheetZoomEdits(){
       }
     }
   }
-  return {restore,record,recordSplit,trackingSplit,flush};
+  return {restore,record,recordSplit,recordFrozen,trackingSplit,flush};
 }

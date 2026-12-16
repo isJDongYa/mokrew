@@ -19,16 +19,34 @@ const cell = ref => grid + ' td[data-cell=' + JSON.stringify(ref) + ']';
 const action = label => '[role=menuitem][aria-label=' + JSON.stringify(label) + ']';
 const history = label => '.office-quick-actions button:not(:disabled)[aria-label=' + JSON.stringify(label) + ']';
 
+function selectionChecks({evaluate,ui,until}) {
+  const range = ref => until(() => evaluate(ui(name)+'?.value === '+JSON.stringify(ref)), 'the selection is '+ref);
+  const typed = async ref => {
+    const [first,last] = ref.split(':');
+    await range(first);
+    await until(() => evaluate('Boolean('+ui(cell(first)+'.worksheet-active-cell')+')'),first+' is active within '+ref);
+    if (!last) return;
+    // Full axes extend beyond the painted cells. The selected heading records the entire axis.
+    const heading = (axis,index) => grid+' [data-axis="'+axis+'"][data-index="'+index+'"][data-selected-heading]';
+    const [,column,row] = /^([A-Z]+)([0-9]+)$/.exec(last);
+    const end = column==='XFD' ? heading('row',row)
+      : row==='1048576' ? heading('column',[...column].reduce((value,letter)=>value*26+letter.charCodeAt(0)-64,0))
+      : cell(last)+'[aria-selected="true"]';
+    await until(() => evaluate('Boolean('+ui(end)+')'),ref+' extends through '+last);
+  };
+  return {range,typed};
+}
+
 export async function checkXlsxVisualTransfer({ activeDocument, call, evaluate, hit, host, mouseClick, mousePoint, openOffice,
   pressEnter, project, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, ui, until }) {
   const wait = (selector, caption) => until(() => evaluate('Boolean(' + ui(selector) + ')'), caption);
-  const range = ref => until(() => evaluate(ui(name) + '?.value === ' + JSON.stringify(ref)), 'the selection is ' + ref);
+  const {range,typed} = selectionChecks({evaluate,ui,until});
   const status = async () => host.runtime.dispatch('document.status',{ id:await activeDocument() });
   const visible = (ref, expected) => until(() => evaluate(ui(cell(ref)) + '?.textContent.trim() === ' + JSON.stringify(expected)), ref + ' displays ' + expected);
   const native = async () => Object.fromEntries((await host.runtime.dispatch('document.preview',{ id:await activeDocument(),
     view:'grid',sheet:'workbook:sheet:1',rowStart:1,rowCount:10,columnStart:1,columnCount:6,
   })).content.rows.flatMap(row => row.cells.map(item => [item.ref,item])));
-  const select = async ref => { await pressEnter(name, ref); await range(ref) };
+  const select = async ref => { await pressEnter(name, ref); await typed(ref) };
   const modifier = process.platform === 'darwin' ? { key:'Meta', code:'MetaLeft', windowsVirtualKeyCode:91, modifiers:4 }
     : { key:'Control', code:'ControlLeft', windowsVirtualKeyCode:17, modifiers:2 };
   const pressModifier = type => call('Input.dispatchKeyEvent', { ...modifier, type, ...(type === 'keyUp' ? {modifiers:0} : {}) });
@@ -73,7 +91,7 @@ export async function checkXlsxVisualTransfer({ activeDocument, call, evaluate, 
   assert.equal((await status()).revision,before.revision);
   await shot('xlsx-visual-062-destination-confirmation');
   await mouseClick(action('取消'));
-  await range('A2:B3');
+  await typed('A2:B3');
   assert.deepEqual(await native(),original);
 
   const dropMoved = await startDrag();
@@ -134,12 +152,12 @@ export async function checkXlsxFrozenTransfer({activeDocument,call,evaluate,grid
   const read = async()=>Object.fromEntries((await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'grid',
     sheet:'workbook:sheet:1',rowStart:1,rowCount:16,columnStart:1,columnCount:7,
   })).content.rows.flatMap(row=>row.cells).map(cell=>[cell.ref,cell]));
-  const range = value=>until(()=>evaluate(ui(name)+'?.value === '+JSON.stringify(value)),'the selection is '+value);
+  const {range,typed} = selectionChecks({evaluate,ui,until});
   const choose = async value=>{
     const revision = String((await status()).revision);
     await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision === '+JSON.stringify(revision)),'the sheet has rendered revision '+revision);
     await pressEnter(name,value);
-    await range(value);
+    await typed(value);
   };
   const compare = async(expected,description)=>until(async()=>JSON.stringify(await read())===JSON.stringify(expected),description);
   async function drag(destination,expected) {
@@ -174,7 +192,7 @@ export async function checkXlsxFrozenTransfer({activeDocument,call,evaluate,grid
   assert.equal((await status()).revision,before.revision);
   await shot('xlsx-visual-059-hidden-frozen-destination');
   await mouseClick(action('取消'));
-  await range('D2:E3');
+  await typed('D2:E3');
   assert.deepEqual(await read(),original);
   await drag('E12',target);
   await mouseClick(action('覆盖目标内容'));
@@ -226,7 +244,7 @@ export async function checkXlsxInsertTransfer({activeDocument,call,evaluate,hit,
   const read = async()=>Object.fromEntries((await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'grid',
     sheet:'workbook:sheet:1',rowStart:1,rowCount:18,columnStart:1,columnCount:8,
   })).content.rows.flatMap(row=>row.cells).map(item=>[item.ref,item]));
-  const range = value=>until(()=>evaluate(ui(name)+'?.value === '+JSON.stringify(value)),'the selection is '+value);
+  const {range,typed} = selectionChecks({evaluate,ui,until});
   const payload=item=>[item?.rawValue,item?.textKind,item?.formula,item?.styleId ?? '0',item?.occupied ?? false];
   const signature=snapshot=>Object.entries(snapshot).map(([ref,item])=>[ref,payload(item)]);
   const compare = (expected,description)=>until(async()=>JSON.stringify(signature(await read()))===JSON.stringify(signature(expected)),description);
@@ -239,7 +257,7 @@ export async function checkXlsxInsertTransfer({activeDocument,call,evaluate,hit,
     const revision=String((await status()).revision);
     await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision === '+JSON.stringify(revision)),'the sheet displays revision '+revision);
     await pressEnter(name,value);
-    await range(value);
+    await typed(value);
   };
   const key = (type,key,code,windowsVirtualKeyCode,modifiers=0)=>
     call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode,modifiers});
@@ -285,7 +303,7 @@ export async function checkXlsxInsertTransfer({activeDocument,call,evaluate,hit,
   assert.equal((await status()).revision,before.revision);
   await shot('xlsx-visual-061-insert-shift-right-preview');
   await cancelled(true);
-  await range('A2:B3');
+  await typed('A2:B3');
   await compare(original,'cancelling retains the source and the destination');
 
   await (await drag('A2:B3','D5','right','D5:E6'))(false);
@@ -335,7 +353,7 @@ export async function checkXlsxInsertTransfer({activeDocument,call,evaluate,hit,
   await until(()=>evaluate('document.body.textContent.includes("移位区域包含合并单元格或结构化表格")'),'a merged cell blocks the insertion');
   assert.equal((await status()).revision,protectedBefore.revision);
   assert.deepEqual(await read(),unchanged);
-  await range('E4:F4');
+  await typed('E4:F4');
   await shot('xlsx-visual-061-insert-merge-blocked');
   for (const [file,sheet,selected,target,preview,message] of [
     [tableFixture,'Review','H6:I6','F6','F6:G6','移位区域包含合并单元格或结构化表格'],
@@ -349,7 +367,7 @@ export async function checkXlsxInsertTransfer({activeDocument,call,evaluate,hit,
     await (await drag(selected,target,'right',preview))(false);
     await until(()=>evaluate('document.body.textContent.includes('+JSON.stringify(message)+')'),'the workbook prevents the constrained insertion');
     assert.equal((await status()).revision,before.revision);
-    await range(selected);
+    await typed(selected);
     assert.deepEqual(await read(),original);
   }
   console.log('XLSX-061: right and down insertion, preview, cancel, merged, table and protected rejection, one history entry and native reopen verified.');
@@ -366,7 +384,7 @@ export async function checkXlsxCellAxes({activeDocument,call,evaluate,hit,host,m
   const revision=async()=>String((await status()).revision);
   const compare=async expected=>until(async()=>JSON.stringify(await read())===JSON.stringify(expected),
     'the workbook revision restores the native cells, formats and formulas');
-  const range=value=>until(()=>evaluate(ui(name)+'?.value === '+JSON.stringify(value)),'the selected range is '+value);
+  const {range,typed} = selectionChecks({evaluate,ui,until});
   const caption=scope=>until(()=>evaluate(ui('.menu-label')+'?.textContent.includes('+JSON.stringify(scope)+')'),'the context menu labels '+scope);
   const waitPaint=async()=>{
     const current=await revision();
@@ -375,7 +393,7 @@ export async function checkXlsxCellAxes({activeDocument,call,evaluate,hit,host,m
   const select=async ref=>{
     await waitPaint();
     await pressEnter(name,ref);
-    await range(ref);
+    await typed(ref);
   };
   async function context(selector) {
     const point=await mousePoint(selector);
@@ -416,12 +434,15 @@ export async function checkXlsxCellAxes({activeDocument,call,evaluate,hit,host,m
   await select('A2:B3');
   await context(cell('B2'));
   await caption('A2:B3');
-  await range('A2:B3');
+  await typed('A2:B3');
   assert.equal(await evaluate(ui(action('复制')+' .shortcut')+'?.textContent'),process.platform==='darwin'?'⌘C':'Ctrl+C');
   assert.ok(await evaluate('Boolean('+ui('.menu-separator')+')'));
   const escape={key:'Escape',code:'Escape',windowsVirtualKeyCode:27};
-  await call('Input.dispatchKeyEvent',{type:'keyDown',...escape});
-  await call('Input.dispatchKeyEvent',{type:'keyUp',...escape});
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,...escape});
+  await context(row(2));
+  await caption('行 2:3');
+  await typed('A2:B3');
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,...escape});
   await select('D5');
   await mutate(cell('A2'),'A2','插入单元格，右移',(before,after)=>{
     assert.equal(after.A2?.occupied ?? false,false);
@@ -517,12 +538,12 @@ export async function checkXlsxAxisReorder({activeDocument,call,evaluate,hit,hos
   const read=async(sheet=id)=>Object.fromEntries((await view({view:'grid',sheet,rowStart:1,rowCount:12,columnStart:1,columnCount:8}))
     .rows.flatMap(row=>row.cells).map(item=>[item.ref,item]));
   const comparison=expected=>until(async()=>JSON.stringify(await read())===JSON.stringify(expected),'the complete cell projection matches history');
-  const range=address=>until(()=>evaluate(ui(name)+'?.value === '+JSON.stringify(address)),address+' is selected');
+  const {range,typed} = selectionChecks({evaluate,ui,until});
   const select=async address=>{
     const revision=String((await status()).revision);
     await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision === '+JSON.stringify(revision)),'the target grid renders revision '+revision);
     await pressEnter(name,address);
-    await range(address);
+    await typed(address);
   };
   const edit=async()=>{
     if (!await evaluate('Boolean('+ui(name)+')')) await hit('switch the workbook copy to editing','.document-mode[aria-label="编辑"]');
@@ -567,13 +588,13 @@ export async function checkXlsxAxisReorder({activeDocument,call,evaluate,hit,hos
   await refused();
   await until(()=>evaluate('document.body.textContent.includes("行列重排会将已有引用拆成多个区域")'),'an existing contiguous reference prevents a destructive split');
   assert.equal((await status()).revision,initial.revision);
-  await range('A2:XFD2');
+  await typed('A2:XFD2');
   await comparison(original);
   const stopped=await drag('A2:XFD3','B2','B7','row','放在 7 之前');
   await shot('xlsx-visual-076-row-insertion-line');
   assert.equal((await status()).revision,initial.revision);
   await stopped(true);
-  await range('A2:XFD3');
+  await typed('A2:XFD3');
   await comparison(original);
   await (await drag('A2:XFD3','B2','B7','row','放在 7 之前'))();
   await range('A5:XFD6');
@@ -625,7 +646,7 @@ export async function checkXlsxAxisReorder({activeDocument,call,evaluate,hit,hos
     const before=await status();
     await (await drag(source,grab,drop,'row',message,true))();
     assert.equal((await status()).revision,before.revision);
-    await range(source);
+    await typed(source);
   }
   console.log('XLSX-076: whole rows and columns reordered with native formulas, styles, report links and history retained. Frozen, filtered, table and split-reference moves rejected.');
 }

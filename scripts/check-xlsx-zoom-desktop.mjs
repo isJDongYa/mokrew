@@ -92,7 +92,7 @@ async function exercise({openOffice,evaluate,ui,until,mouseClick,hit,activeDocum
   assert.deepEqual(await evaluate('(()=>{const n='+ui(custom)+';return [document.activeElement===n,n.selectionStart,n.selectionEnd]})()'),[true,0,3]);
   await pic('return');await fill(125);await key('Enter',13);await closed(dialog);await current(125);await pic('enter125');
   await tap(top('100%'));await current(100);
-  await pressEnter(names,'A3:F21');await wait(cell('F21')+'.worksheet-active-cell');
+  await pressEnter(names,'A3:F21');await wait(cell('A3')+'.worksheet-active-cell');await wait(cell('F21')+'[aria-selected=true]');
   await open();await tap(option('fit'));await current(100);await pic('fitpick');
   assert.equal(await read(custom),'400');
   await tap(control('确定'));await closed(dialog);await frames();

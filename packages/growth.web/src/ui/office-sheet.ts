@@ -1,3 +1,4 @@
+import {tableStyleTools} from './sheet-table-styles.js';
 import {cancelHeaderFreeze,queueHeaderFreeze} from './sheet-freeze.js';
 import {sheetOutlineActions} from './sheet-outline-tools.js';
 import type {SheetOutlineGroup} from './sheet-outline.js';
@@ -42,14 +43,15 @@ import { protectionAction } from './sheet-protection.js';
 import { sheetChartOptions, openQuickChart, dashboardSnapshot } from './sheet-chart-options.js';
 import { openSheetRangeSharing, openSheetSurveyIntake } from './sheet-distribution.js';
 import { openSheetPageSetup,previousMargins,saveMargins,worksheetPaperSizes, type RangePicker } from './sheet-page-setup.js';
-import { gridPickButton,sheetSymbols,editAllowedRanges } from './sheet-tool-controls.js';
+import { tableEditControls } from './sheet-table-edit.js';
+import { sheetSymbols,editAllowedRanges } from './sheet-tool-controls.js';
 import { openSheetXmlMaps } from './sheet-xml-maps.js';
 import type { createSheetClipboard } from './sheet-clipboard.js';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetLimits, sheetRange, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
 import { openSpellingLanguage, openProofTools } from './sheet-proof-tools.js';
 import { splitTool, numberActions, stepSize } from './sheet-style-actions.js';
-import { icon, input, element, button, field as formField } from './dom.js';
+import { icon, input, element, button } from './dom.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
 import { alignments } from './office-workbench.js';
@@ -738,7 +740,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const currentFilter=object(table?table.filter:sheet.autoFilter);
   const filterRef=stringValue(currentFilter.reference);
   const tableArea=tableBounds?sheetColumn(tableBounds.start.column)+tableBounds.start.row+':'+sheetColumn(tableBounds.end.column)+
-    (tableBounds.end.row-(table?.totalsRowShown?1:0)):'';
+    (tableBounds.end.row-numeric(table?.totalsRowCount)):'';
   const filterTarget=tableArea||filterRef||range;
   const filterActions=(clear:boolean)=>{
     const columns=records(currentFilter.columns).filter(col=>col.criteria);
@@ -1744,124 +1746,54 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   }
   if (table && !sheetProtected) {
     const headerShown = numeric(table.headerRowCount) > 0;
-    const tableName=input(tools.label(['当前表名','Current table name']),stringValue(table.name));
-    tableName.classList.add('office-select');
-    tableName.onfocus=()=>tableName.select();
-    tableName.oninput=()=>tableName.setCustomValidity('');
-    tableName.onkeydown=event=>{
-      if (event.isComposing) return;
-      if (event.key==='Escape') { tableName.value=stringValue(table.name);tableName.setCustomValidity('');tableName.blur() }
-      if (event.key!=='Enter') return;
-      event.preventDefault();
-      const name=tableName.value.trim();
-      if (!name||sheetAddress(name)||/[\s\[\]]/u.test(name)||sheets.flatMap(item=>records(item.tables)).some(item=>
-        item.id!==table.id&&stringValue(item.name).toLowerCase()===name.toLowerCase())) {
-        tableName.setCustomValidity(tools.label(['请输入有效且唯一的表名','Choose a valid and unique table name']));
-        tableName.reportValidity();
-      } else if (name!==table.name) dispatch(command('updateTable',{tableId:table.id,name}));
-    };
+    const totalsShown = numeric(table.totalsRowCount)>0;
+    const {tableProperties,tableConvert}=tableEditControls({tools,sheet,sheets,table,definedNames,tableCommand,
+      currentSheet:()=>selected()?.sheet,pick:formulaTools.pick,preview:formulaTools.previewSort});
     const tableStyle=object(table.style);
     const patchTable=(patch:Fields)=>command('updateTable',{tableId:table.id,style:{...tableStyle,...patch}});
-    const option=(key:string,label:Caption)=>tools.command(label,'table-2',patchTable({[key]:!tableStyle[key]}),{pressed:tableStyle[key]===true});
-    const gallery=tools.action(['表格样式','Table styles'],'palette',anchor=>{
-      const panel=element('div','menu sheet-table-gallery');
-      const preview=element('table','sheet-table-style-preview');
-      const caption=element('caption');
-      const body=element('tbody');
-      preview.append(caption,body);
-      let turn=0;
-      const show=async(name:string)=>{
-        const ticket=++turn;
-        const response=await view.sheetData('table-style-preview',{sheet:sheetId,tableId:table.id,style:name});
-        if(!panel.isConnected||turn!==ticket||selected()?.sheet!==sheetId)return;
-        caption.textContent=stringValue(table.displayName)+' · '+name;
-        body.replaceChildren(...records(response.rows).map(row=>{
-          const line=element('tr');
-          for (const cell of records(row.cells)){
-            const td=element('td','',stringValue(cell.value));
-            const paint=object(cell.style);
-            for (const prop of ['backgroundColor','color','fontWeight','fontStyle','borderBottom','borderTop'] as const)
-              if (paint[prop]) td.style[prop]=String(paint[prop]);
-            line.append(td);
-          }
-          return line;
-        }));
-      };
-      for (const group of ['Light','Medium','Dark']) for (const index of [1,2,3,4,5,6,7]) {
-        const name='TableStyle'+group+index;
-        const sample=tableSwatch(group,index,name=>{tools.app.popups.closeAll();dispatch(patchTable({name}))});
-        sample.onpointerenter=sample.onfocus=()=>tools.app.act(()=>show(name));
-        panel.append(sample);
-      }
-      panel.append(preview);
-      tools.app.popups.open(anchor,panel);
-      tools.app.act(()=>show(stringValue(tableStyle.name)||'TableStyleMedium2'));
+    const checked=(caption:Caption,active:boolean,run:(anchor:HTMLElement)=>void)=>{
+      const control=tools.action(caption,'check',run);
+      control.setAttribute('role','checkbox');
+      control.setAttribute('aria-checked',String(active));
+      control.classList.add('sheet-table-check');
+      return control;
+    };
+    const option=(key:string,label:Caption)=>checked(label,tableStyle[key]===true,()=>dispatch(patchTable({[key]:!tableStyle[key]})));
+    const header=checked(['标题行','Header row'],headerShown,anchor=>{
+      const edit=tableCommand('header',headerShown?{show:false,clearLabels:true}:{show:true});
+      if(headerShown&&filterRef)runClear(anchor,[edit]);else dispatch(edit);
     });
+    const total=checked(['汇总行','Total row'],totalsShown,()=>dispatch(tableCommand('totals',totalsShown?
+      {show:false}:{show:true,lastColumn:true,label:tools.label(['汇总','Total'])})));
+    const styleOptions=tools.rows([header,total,option('showRowStripes',['镶边行','Banded rows'])],
+      [option('showFirstColumn',['第一列','First column']),option('showLastColumn',['最后一列','Last column']),
+        option('showColumnStripes',['镶边列','Banded columns'])]);
+    styleOptions.classList.add('sheet-table-options');
+    const thumbnails=tableStyleTools(tools,tableStyle,['#156082','#e97132','#196b24','#0f9ed5','#a02b93','#4ea72e']
+      .map((fallback,i)=>solidColor(object(theme.colors)['accent'+(i+1)])||fallback),
+      name=>view.sheetData('table-style-preview',{sheet:sheetId,tableId:table.id,style:name}),
+      name=>dispatch(patchTable({name})),localPanels.beautify());
     const slicer=tools.action(['插入表格切片器','Insert table slicer'],'list-filter',anchor=>{
       openTableSlicerInsertion(tools,anchor,sheetId!,table,
         sheetColumn(Math.min(16384,(tableBounds?.end.column??1)+2))+(tableBounds?.start.row??1));
     },{disabled:!headerShown||!tableBounds||!records(table.columns).length});
-    const analyze=tools.action(['用透视表汇总','Summarize with PivotTable'],'table-properties',anchor=>{
-      if (target) dataTool('pivot',anchor,{...target,range:tableArea,ranges:[tableArea]});
-    });
-    const totalsShown = table.totalsRowShown === true;
-    const thumbnails=element('div','sheet-table-gallery sheet-table-strip');
-    for(const index of [1,2,3,4,5,6,7])thumbnails.append(tableSwatch('Medium',index,name=>dispatch(patchTable({name}))));
+    const analyze=tools.action(['一键生成透视表','Recommended PivotTables'],'table-properties',anchor=>{
+      if(target)dataTool('tablePivot',anchor,{...target,range:tableArea,ranges:[tableArea]});
+    },{disabled:!headerShown||!tableBounds||!target||structureLocked||records(table.columns).length<2});
+    const remove=tools.action(['删除重复项','Remove duplicates'],'list-filter',duplicateTools.remove,{disabled:!target||target.writable===false});
+    for(const control of [slicer,analyze])tools.primary(control).classList.add('sheet-table-main');
+    slicer.querySelector('.office-action-label')!.textContent=tools.label(['插入切片器','Insert slicer']);
     tabs.push({ ...tools.tab('table', ['表格工具', 'Table tools'],
-      tools.group(['属性', 'Properties'],tableName,
-        tools.action(['调整表格范围','Resize table'],'scan',anchor=>{
-          const panel=element('div','menu form-popover');
-          const form=element('form');
-          const entry=input(tools.label(['表格范围','Table range']),stringValue(table.range));
-          const submit=element('button','primary-button',tools.label(['确定','Apply']));
-          submit.type='submit';
-          const status=element('small');
-          status.setAttribute('role','status');
-          const explain=()=>{
-            const area=sheetRange(entry.value.trim());
-            const valid=area && tableBounds && area.start.row===tableBounds.start.row &&
-              area.end.column>=tableBounds.start.column && area.start.column<=tableBounds.end.column &&
-              area.end.row>=area.start.row+Number(headerShown)+Number(totalsShown);
-            submit.disabled=!valid;
-            status.textContent=(valid?'':tools.label(['范围无效。','Invalid range. ']))+
-              tools.label(['起始行需保持在第 '+tableBounds?.start.row+' 行，与原表重叠并保留数据行。',
-                'Keep the first row at '+tableBounds?.start.row+', overlap the original table and retain a data row.']);
-          };
-          entry.oninput=explain;
-          form.append(formField(tools.label(['表格范围','Table range']),entry),gridPickButton(tools.app,panel,entry,formulaTools.pick),status,submit);
-          form.onsubmit=event=>{
-            event.preventDefault();
-            if(submit.disabled || selected()?.sheet!==sheetId)return;
-            tools.app.act(async()=>{
-              await tools.dispatch(tableCommand('resize',{range:entry.value.trim()}));
-              if(panel.isConnected)tools.app.popups.close();
-            });
-          };
-          panel.append(form);
-          explain();
-          tools.app.popups.open(anchor,panel);
-          entry.select();
-        })),
-      tools.group(['表格样式选项','Table style options'],tools.rows([
-        tools.command(['表头行','Header row'],'panel-top',tableCommand('header',{show:!headerShown}),{pressed:headerShown,compact:true}),
-        option('showFirstColumn',['第一列','First column']),option('showRowStripes',['镶边行','Banded rows']),
-      ],[
-        tools.command(['汇总行','Total row'],'panel-bottom',tableCommand('totals',{show:!totalsShown,label:tools.label(['汇总','Total'])}),{pressed:totalsShown,compact:true}),
-        option('showLastColumn',['最后一列','Last column']),option('showColumnStripes',['镶边列','Banded columns']),
-      ]),toggleFilter()),
-      tools.group(['表格样式','Table styles'],thumbnails,gallery),
-      tools.group(['分析','Analyze'],analyze,slicer,
-        tools.action(['删除重复项','Remove duplicates'],'list-filter',duplicateTools.remove,{disabled:!target||target.writable===false}),
-        tools.command(['表格列筛选全部显示','Clear table filter'],'filter-x',filterAllowed ? runFilters(filterActions(true)) : undefined)),
+      tableProperties,
+      tools.group(['表格操作','Table actions'],tools.rows([remove],[tableConvert]),slicer,analyze),
+      tools.group(['表格样式选项','Table style options'],styleOptions),
+      tools.group(['表格样式','Table styles'],thumbnails),
       tools.group(['表格列', 'Table columns'],
         tools.form(['重命名当前列', 'Rename current column'], 'pencil', [field('name', ['列名', 'Column name'], stringValue(tableColumnInfo?.name))],
           values => tableCommand('rename-column', { column: tableColumn, name: values.name })),
         tools.form(['计算列公式', 'Calculated column formula'], 'function-square', [field('formula', ['公式', 'Formula'],
           stringValue(object(tableColumnInfo?.calculatedColumnFormula).text))], values => tableCommand('column-formula',
-          { column: tableColumn, formula: values.formula })),
-        tools.menu(['转换为普通范围', 'Convert to range'], 'table-2', [
-          tools.item(['保留单元格并转换', 'Keep cells and convert'], tableCommand('convert')),
-        ], false, 'position'))), contextual: true });
+          { column: tableColumn, formula: values.formula })))), contextual: true });
   }
   if (currentSparkline?.id) {
     tabs.push({ ...tools.tab('sparkline', ['迷你图','Sparkline'],

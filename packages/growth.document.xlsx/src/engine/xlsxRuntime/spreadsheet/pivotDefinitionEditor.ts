@@ -103,6 +103,7 @@ function sharedItems(values) {
 function cacheDefinition(edit,ns,relations) {
   const source=edit.queryConnectionId!==undefined
     ?'<cacheSource type="external" connectionId="'+xml(edit.queryConnectionId)+'"/>'
+    :edit.sourceTableName?'<cacheSource type="worksheet"><worksheetSource name="'+xml(edit.sourceTableName)+'"/></cacheSource>'
     :'<cacheSource type="worksheet"><worksheetSource sheet="'+xml(edit.sourceSheet)+'" ref="'+xml(edit.sourceRange)+'"/></cacheSource>';
   return decl+'<pivotCacheDefinition xmlns="'+ns+'" xmlns:r="'+relations+'" r:id="rId1" recordCount="'+edit.records.length+
     '" createdVersion="3" refreshedVersion="3" minRefreshableVersion="3" saveData="1">'+

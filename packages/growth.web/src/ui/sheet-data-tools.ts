@@ -7,13 +7,13 @@ import type { SheetAnalysisTool } from './sheet-analysis-tools.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 
 type Fields = Record<string, unknown>;
-export type SheetDataTool = 'split' | 'smartSplit' | 'remove' | 'inspect' | 'records' | 'pivot' | 'pivotChart' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool;
+export type SheetDataTool = 'split' | 'smartSplit' | 'remove' | 'inspect' | 'records' | 'pivot' | 'tablePivot' | 'pivotChart' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool;
 type ToolOutput = {
   columns?: number[]; headers?: unknown[]; retained?: number; removed?: number; total?: number;
   groups?: {value?:unknown;values?:unknown[];cells?:string[];rows?:number[];count?:number;kind?:string}[];
 };
 
-export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exclude<SheetDataTool,'records' | 'pivot' | 'pivotChart' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool>, sheetId: string, range: string,
+export function openSheetDataTool(app: Workbench, anchor: HTMLElement, mode: Exclude<SheetDataTool,'records' | 'pivot' | 'tablePivot' | 'pivotChart' | 'pivotDetails' | 'pivotFields' | 'compareRanges' | 'appendSheets' | 'pivotDock' | 'pivotDesign' | 'pivotFieldFilter' | 'pivotSlicer' | 'smartFill' | 'splitWorksheet' | 'formulaSteps' | 'formulaGroup' | 'freezeFormula' | 'solver' | 'spelling' | SheetAnalysisTool | SheetWhatIfTool>, sheetId: string, range: string,
   read: (query: Fields, signal: AbortSignal) => Promise<Fields>, apply: (command: Fields) => Promise<void>,
   locate: (cell:string) => void, pick:RangePicker): void {
   const local = (zh:string,en:string) => app.language.startsWith('zh') ? zh : en;

@@ -83,6 +83,7 @@ function queryPivotSource(workbook,command) {
 }
 
 export function captureXlsxPivotSource(ast,command) {
+  if(command.querySource!==undefined&&command.sourceTableId!==undefined)throw Error('不能同时指定表格和外部查询。');
   if(command.querySource!==undefined)return queryPivotSource(ast.workbook,command);
   const input=dataToolContext(ast,{sheetId:command.sourceSheetId,range:command.range});
   const {sheet:source,range,width,height,value}=input;
@@ -104,11 +105,20 @@ export function captureXlsxPivotSource(ast,command) {
         ? pivotDateValue(raw,xlsxCalendarSystem(ast.workbook)):raw;
     }));
   }
-  return {source,range,headers,records};
+  let tableName;
+  if(command.sourceTableId!==undefined){
+    const table=source.tables?.find(t=>t.id===command.sourceTableId);
+    const area=table&&parseXlsxCellRangeReference(table.range);
+    if(!table||!table.name||table.headerRowCount!==1||area.startCell!==range.startCell||
+       area.end.row-table.totalsRowCount!==range.end.row||area.end.column!==range.end.column||
+       headers.some((label,i)=>label!==table.columns[i]?.name))throw Error('表格来源已更改，请重新选择带标题的表格。');
+    tableName=table.name;
+  }
+  return {source,range,headers,records,tableName};
 }
 
-export function planNativeXlsxPivot(ast,command,editing) {
-  const {source,range,headers,records}=editing?.data ?? captureXlsxPivotSource(ast,command);
+export function planNativeXlsxPivot(ast,command,editing,preview) {
+  const {source,range,headers,records,tableName}=preview??editing?.data ?? captureXlsxPivotSource(ast,command);
   const width=headers.length;
   const query=source.kind==='external'&&source.connectionId!==undefined;
   const empty=query&&command.querySource?.blank===true;
@@ -124,7 +134,7 @@ export function planNativeXlsxPivot(ast,command,editing) {
       indices.some(index=>!Number.isInteger(index)||index<0||index>=width)) {
     throw new Error('Select different fields for pivot rows, columns, and values');
   }
-  const sheet=ast.worksheets.get(command.sheetId);
+  const sheet=preview?{cells:[]}:ast.worksheets.get(command.sheetId);
   if(!sheet || sheet.opaqueSource || pivotLocked(sheet.protection)) throw new Error('Pivot destination worksheet cannot be edited');
   const at=parseXlsxCellReference(command.destination);
   const grouping=editing?.grouping;
@@ -156,10 +166,11 @@ export function planNativeXlsxPivot(ast,command,editing) {
   const colValues=columnField===null ? [] : axis(columnField);
   const [functionName,operation]=extended?[subtotal,subtotal]:functions.get(subtotal);
   const summary={sum:'求和项',average:'平均值项',count:'计数项',countNums:'数值计数项',max:'最大值项',min:'最小值项'};
-  const fieldCaption=query?summary[subtotal]+':'+headers[valueField]:
+  const localized=query||tableName||editing?.localized;
+  const fieldCaption=localized?summary[subtotal]+':'+headers[valueField]:
     extended&&editing.table.dataFields[0].name||functionName+' of '+headers[valueField];
-  const dataCaption=query?(headers.includes('值')?'透视值':'值'):(headers.includes('Values') ? 'Pivot values' : 'Values');
-  const totalCaption=query?'总计':'Grand Total';
+  const dataCaption=localized?(headers.includes('值')?'透视值':'值'):(headers.includes('Values') ? 'Pivot values' : 'Values');
+  const totalCaption=localized?'总计':'Grand Total';
   const byRow=new Map(),byColumn=new Map(),byBoth=new Map();
   const add=(map,k,v)=>{ const bucket=map.get(k) ?? []; bucket.push(v); map.set(k,bucket); };
   for(const record of records) {
@@ -178,8 +189,9 @@ export function planNativeXlsxPivot(ast,command,editing) {
   }
   const blank={kind:'blank'};
   const returned={
-    name:editing?.table.name ?? nextPivotName(ast,command.name,query),cacheId:editing?.table.cacheId ?? nextCacheId(ast),
+    name:editing?.table.name ?? nextPivotName(ast,command.name,localized),cacheId:editing?.table.cacheId ?? nextCacheId(ast),
     ...(query?{queryConnectionId:source.connectionId}:{sourceSheetId:source.id,sourceSheet:source.name,sourceRange:range.reference}),
+    ...(tableName?{sourceTableName:tableName}:{}),
     headers,records,shared:editing?.shared??indexSets.map((items,index)=>query || editing || index===rowField || index===columnField ||
       [...items.values()].some(v=>v.kind==='date') ? sortedValues(items) : []),
     rowField,columnField,valueField,subtotal,fieldCaption,dataCaption,sheetId:sheet.id,
@@ -326,7 +338,60 @@ function nextCacheId(ast) {
   return Math.max(0,...(ast.workbook.pivotCaches ?? []).map(item=>item.cacheId),...(ast.workbook.advancedData?.pivotCacheDefinitions ?? []).map(item=>item.cacheId ?? 0))+1;
 }
 
+// Recommendations are derived from the active table's typed AST values. Limit
+// both card count and preview size, and never materialize a sheet on read.
+function tableRecommendations(ast,request) {
+  const source=captureXlsxPivotSource(ast,request);
+  const {headers,records}=source;
+  const fields=headers.map((title,index)=>{
+    const body=records.map(row=>row[index]).filter(value=>value.kind!=='blank');
+    return {title,index,numeric:body.length>0&&body.every(value=>value.kind==='number'),
+      distinct:new Set(body.map(key)).size,populated:body.length};
+  }).filter(f=>f.populated);
+  if(fields.length<2)throw Error('需要至少两列带有数据的字段。');
+  const axisRank=f=>(f.distinct>1&&f.distinct<records.length?0:f.distinct===1?2:4)+Number(f.numeric);
+  const axes=[...fields].sort((a,b)=>axisRank(a)-axisRank(b)||a.index-b.index);
+  const firstValue=fields.find(f=>f.numeric&&f.index!==axes[0].index)??fields.find(f=>f.index!==axes[0].index);
+  const candidates=[];
+  function add(row,measure,column,subtotal='count') {
+    if(!row||!measure||row.index===measure.index||column&&[row.index,measure.index].includes(column.index))return;
+    const rowCount=row.distinct+Number(row.populated<records.length)+2+Number(!!column);
+    const columnCount=column?column.distinct+Number(column.populated<records.length)+2:2;
+    if(rowCount*columnCount>50_000||columnCount>MAX_XLSX_COLUMN)return;
+    const spec={rowField:row.index,valueField:measure.index,columnField:column?.index??null,subtotal};
+    if(candidates.some(v=>JSON.stringify(v)===JSON.stringify(spec)))return;
+    candidates.push(spec);
+  }
+  add(axes[0],firstValue);
+  for(const row of axes.slice(1,3)){
+    // Pair ordinal groups with a measured quantity when available, text
+    // groups with the first populated record identifier.
+    const measure=row.numeric&&fields.find(f=>f.numeric&&f!==row);
+    add(row,measure||fields.find(f=>f!==row));
+  }
+  const cross=fields.find(f=>!axes.slice(0,2).includes(f));
+  if(axes.length>=3)add(axes[0],cross,axes[1]);
+  for(const row of axes.slice(0,4)){
+    const measure=fields.find(f=>f.numeric&&f!==row);
+    add(row,measure,null,'sum');
+    add(row,measure,null,'average');
+    add(row,fields.find(f=>!f.numeric&&f!==row));
+  }
+  const cards=[];
+  for(const spec of candidates){
+    if(cards.length>=8)break;
+    const plan=planNativeXlsxPivot(ast,{...request,...spec,name:'',destination:'A3'},undefined,source);
+    const rows=plan.rows.length>7?[...plan.rows.slice(0,6),plan.rows.at(-1)]:plan.rows;
+    const values=rows.map(({fields})=>(fields.length>6?[...fields.slice(0,5),fields.at(-1)]:fields).map(f=>f.value));
+    cards.push({...spec,values,destination:plan.destination,columns:plan.rows[0].fields.length,
+      rowCount:plan.rows.length});
+  }
+  if(!cards.length)throw Error('汇总结果超出预览范围，请自定义汇总字段。');
+  return {headers,cards,table:source.tableName};
+}
+
 export function readXlsxPivotTool(ast,request) {
+  if(request.view==='pivotSource'&&request.sourceTableId!==undefined)return tableRecommendations(ast,request);
   if(request.view==='pivotSource') {
     const input=dataToolContext(ast,{sheetId:request.sourceSheetId,range:request.range});
     const {range,value,width,height}=input;
@@ -351,6 +416,7 @@ export function stageXlsxPivotDefinition(ast,plan) {
   const definition=Object.freeze({
     id:'workbook:pivot-cache-definition:'+edit.cacheId,cacheId:edit.cacheId,partPath:cachePart,
     source:Object.freeze(edit.queryConnectionId!==undefined?{kind:'external',connectionId:edit.queryConnectionId}:
+      edit.sourceTableName?{kind:'worksheet',definedName:edit.sourceTableName}:
       {kind:'worksheet',sheetName:edit.sourceSheet,reference:edit.sourceRange}),
     recordCount:edit.records.length,saveData:true,refreshOnLoad:false,calculatedItems:Object.freeze([]),
     fields:Object.freeze(edit.headers.map((name,index)=>Object.freeze({index,name,databaseField:true,

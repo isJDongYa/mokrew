@@ -13,6 +13,20 @@ type Cache = {source:Base;dynamicSource?:PivotDynamicSource};
 // when the declared source cannot be evaluated locally.
 export function effectivePivotSource(ast:XlsxReadAst,cache:Cache) {
   const {source,dynamicSource:input}=cache;
+  if((!input||input.kind==='empty')&&source.kind==='worksheet'&&typeof source.definedName==='string'
+      &&!source.reference&&!source.relationshipId&&!source.connectionId) {
+    const name=source.definedName.toLowerCase();
+    const matches=[...ast.worksheets.values()].flatMap(sheet=>
+      (sheet.tables??[]).filter(t=>typeof t.name==='string'&&t.name.toLowerCase()===name).map(table=>({sheet,table})));
+    if(matches.length!==1)return source;
+    const {sheet,table}=matches[0]!;
+    if(sheet.opaqueSource||sheet.pages||table.headerRowCount!==1||source.sheetName&&source.sheetName!==sheet.name)return source;
+    const range=typeof table.range==='string'&&sheetRange(table.range);
+    const totals=Number(table.totalsRowCount??0);
+    if(!range||!Number.isSafeInteger(totals)||totals<0||range.end.row-totals<=range.start.row)return source;
+    const end={...range.end,row:range.end.row-totals};
+    return {...source,sheetName:sheet.name,reference:formatXlsxCellReference(range.start)+':'+formatXlsxCellReference(end)};
+  }
   if(!input||input.kind==='empty')return source;
   const sheets=[...ast.worksheets.values()];
   const named=(name:unknown)=>typeof name==='string'&&sheets.find(s=>s.name.toLowerCase()===name.toLowerCase());

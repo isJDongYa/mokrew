@@ -77,6 +77,23 @@ test('CELL format changes refresh before saving, with a separate manual calculat
   }finally{s.close()}
 });
 
+test('CELL without a recent edit reads the active frozen quadrant after reopen',()=>{
+  const s=blank(file,settings);
+  try{
+    s.apply(formula('H1','CELL("address")'));
+    s.apply({kind:'sheet.setViewState',sheetId:sheet,workbookViewId:0,
+      pane:{state:'frozen',xSplit:2,ySplit:3,activePane:'bottomRight',topLeftCell:'C4'},
+      selections:[{pane:'topLeft',activeCell:'A1',ranges:['A1']},{pane:'bottomRight',activeCell:'D7',ranges:['D7']}]});
+    for(const mode of ['incremental','full']){
+      const reopened=open(file,s.compile({mode}).bytes,settings);
+      try{
+        recalc(reopened);
+        assert.equal(read(reopened,'H1').value,'$D$7');
+      }finally{reopened.close()}
+    }
+  }finally{s.close()}
+});
+
 test('omitting CELL reference uses the most recent scalar edit',()=>{
   const s=blank(file,settings);
   try{

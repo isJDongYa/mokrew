@@ -34,7 +34,7 @@ export async function checkLocalExperience({activeDocument,project,host,evaluate
   };
   const select=async ref=>{
     await pressEnter(names,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell');
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell');
     await frames();
   };
   const fill=async(selector,value)=>{
@@ -186,6 +186,12 @@ export async function checkLocalExperience({activeDocument,project,host,evaluate
   assert.equal((await status()).revision,beforeChart.revision);
   await mouseClick(tool('柱形图'));
   await wait(quick+' canvas');
+  await until(()=>evaluate(`(()=>{
+    const button=${ui(quick+' .primary-button')};
+    if(!button||button.disabled)return false;
+    const {x,y,width,height}=button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x+width/2,y+height/2));
+  })()`),'chart confirmation is ready for a pointer click');
   await changed(()=>mouseClick(quick+' .primary-button'));
   await wait(grid+' .worksheet-drawing canvas');
   await undo();
@@ -206,6 +212,7 @@ export async function checkLocalExperience({activeDocument,project,host,evaluate
   await hit('Table tools',tab('table'));
   await shot('L083-table');
   if (!await exists(cell('D3')+' [data-table-filter]')) {
+    await hit('Data',tab('data'));
     await changed(()=>hit('enable the native table filter',tool('自动筛选')));
     await hit('Table tools',tab('table'));
   }

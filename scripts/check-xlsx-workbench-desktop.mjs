@@ -46,7 +46,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
     }
     await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1, modifiers });
   };
-  async function select(ref, active = ref.split(':').at(-1)) {
+  async function select(ref, active = ref.split(':')[0]) {
     await until(() => evaluate(`new Promise(resolve => {
       const field = ${ui(nameBox)};
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(field?.isConnected
@@ -211,10 +211,12 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await key('ArrowRight',8);
   await key('ArrowDown',8);
   await wait(activeCell('B2'),'extend while retaining B2');
+  await frame();
+  assert.equal(await value(nameBox),'B2:C4');
   for (const [action,modifiers,ref] of [['Tab',0,'C2'],['Tab',0,'B4'],['Enter',0,'C2'],['Tab',8,'B2']]) {
     await key(action,modifiers);
     await frame();
-    assert.equal(await value(nameBox),ref);
+    assert.equal(await value(nameBox),ref,action+' in B2:C4 expected '+ref+' after '+modifiers);
     await wait(activeCell(ref),'active in B2:C4 '+ref);
     await until(async()=>await number('count')==='4' && await number('sum')==='110','range still spans both visible rows');
   }

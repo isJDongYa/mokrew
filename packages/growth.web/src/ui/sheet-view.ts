@@ -155,6 +155,7 @@ type SheetOptions = {
   auditFormula?: (direction:'errors'|'precedents',anchor:HTMLElement)=>void;
   sheets: Sheet[];
   definedNames: readonly DefinedRange[];
+  reservedNames?:readonly string[];
   customViews: readonly SavedWorkbookView[];
   initial: number;
   statusTools: HTMLElement;
@@ -271,19 +272,30 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   const nameBox = input(app.tr('cellAddress'), useR1C1 ? 'R1C1' : 'A1');
   const tableNames:DefinedRange[]=options.sheets.flatMap(sheet=>(sheet.tables??[]).flatMap(table=>{
     const area=sheetRange(table.range);
-    return area && table.displayName ? [{name:table.displayName,sheet:sheet.id,
-      start:address(area.start),end:address(area.end)}] : [];
+    if(!area||!table.displayName)return [];
+    const first=area.start.row+(table.headerRowCount??1);
+    const last=area.end.row-(table.totalsRowShown?table.totalsRowCount??1:0);
+    return [{name:table.displayName,sheet:sheet.id,
+      start:address(first<=last?{...area.start,row:first}:area.start),
+      end:address(first<=last?{...area.end,row:last}:area.end)}];
   }));
   const namedRanges = [...options.definedNames.filter(row=>row.sheet && row.start),...tableNames];
+  const nameOccurrences=new Map<string,number>();
+  for(const named of namedRanges){
+    const key=named.name.toLowerCase();
+    nameOccurrences.set(key,(nameOccurrences.get(key)??0)+1);
+  }
+  const uniqueName=(named:DefinedRange)=>nameOccurrences.get(named.name.toLowerCase())===1;
   function pickName(anchor:HTMLElement, paste=true) {
     if (!namedRanges.length) {
       app.alert(label('工作簿中没有可用的区域名称','There are no named ranges in this workbook'));
       return;
     }
-    app.popups.menu(anchor,namedRanges.map(named=>{
+    const items=paste?namedRanges:[...namedRanges].sort((a,b)=>a.name.localeCompare(b.name));
+    app.popups.menu(anchor,items.map(named=>{
       const scope = options.sheets.find(sheet=>sheet.id===named.scope);
       const caption = tableNames.includes(named) ? label('表格','Table') : scope ? label('工作表 '+scope.name,'Worksheet '+scope.name) : label('工作簿','Workbook');
-      return {label:named.name+' · '+caption,icon:scope?'sheet':'tag',run:()=>{
+      return {label:!paste && uniqueName(named) ? named.name : named.name+' · '+caption,icon:scope?'sheet':'tag',run:()=>{
         if (entry && !composing && !writing && entry.input.value.startsWith('=')) {
           const control=entry.input;
           const name=scope && scope.id!==entry.sheetId ? "'"+scope.name.replaceAll("'","''")+"'!"+named.name : named.name;
@@ -1554,6 +1566,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     }
     if (visibleSelection && !activeVisibleRange()) visibleSelection = undefined;
     const matchingTable=rectangles.length===1 && !useR1C1 && current?.sheet.tables?.find(table=>table.range===range);
+    const matchingName=rectangles.length===1&&!useR1C1&&namedRanges.find(named=>uniqueName(named)&&
+      named.sheet===current?.sheet.id&&named.start===address(from)&&(named.end??named.start)===address(to));
     const editingFunction=entry?.input.value.startsWith('=') && !entry.textOnly;
     nameBox.readOnly=Boolean(editingFunction);
     if (document.activeElement !== nameBox) nameBox.value = editingFunction && entry && entry.sheetId===current?.sheet.id
@@ -1562,7 +1576,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       ? showSourceAddress(entry) : navigatedWithin === active ? (useR1C1 ? r1c1Address(active) : id) : useR1C1 ? rectangles.map(({start,end})=>{
       const first = r1c1Address(start), last = r1c1Address(end);
       return first===last ? first : first+':'+last;
-    }).join(',') : matchingTable?matchingTable.displayName:selectedRanges.join(',');
+    }).join(',') : matchingName?matchingName.name:matchingTable?matchingTable.displayName:selectedRanges.join(',');
     if(noteObjectName&&!entry&&document.activeElement!==nameBox)nameBox.value=noteObjectName;
     const cell = cells.get(id);
     if(resultTarget!==current?.sheet.id+'!'+id||entry||!cell?.formula)resultTarget='';
@@ -1802,7 +1816,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const viewScale = viewport.width/Math.max(1,activePane.scroller.offsetWidth);
     const scale = root.width/Math.max(1,grid.clientWidth);
     const corner = rtl() ? cell.left : cell.right;
-    const x = corner+(rtl()?15:-15), y = cell.bottom-12, margin = activePane.headingWidth*viewScale;
+    // Keep the resize target at the corner unless the selection's fill handle owns that spot.
+    const fill = fillHandle.hidden ? undefined : fillHandle.getBoundingClientRect();
+    const shared = fill && Math.abs(fill.x+fill.width/2-corner)<14 && Math.abs(fill.y+fill.height/2-cell.bottom)<14;
+    const x = corner+(rtl()?1:-1)*(shared?15:7), y=cell.bottom-(shared?12:7), margin=activePane.headingWidth*viewScale;
     if (x-7<viewport.left+(rtl()?0:margin) || x+7>viewport.right-(rtl()?margin:0)
       || y-7<viewport.top+activePane.headingHeight*viewScale || y+7>viewport.bottom) return;
     tableHandle.style.setProperty('--sheet-table-resize-hit',14/scale+'px');
@@ -1875,6 +1892,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   window.addEventListener('pointerup',event=>finishTableResize(event,true),{signal:options.signal});
   window.addEventListener('pointercancel',event=>finishTableResize(event,false),{signal:options.signal});
   grid.addEventListener('lostpointercapture',event=>finishTableResize(event,false),{signal:options.signal});
+  window.addEventListener('blur',clearTableResize,{signal:options.signal});
   function paintFillArea(target?: { from: Address; to: Address }, overwrite?: (row: number, column: number, ref: string) => boolean,
     shrink = false, insert?: SheetRangeTransfer['insert']): void {
     for (const node of grid.querySelectorAll<HTMLElement>('td[data-cell]')) {
@@ -2233,6 +2251,24 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const pane = effectiveView()?.pane;
     return pane ? JSON.stringify([pane.state,pane.xSplit,pane.ySplit,pane.topLeftCell]) : '';
   }
+  function frozenSelectionKey():string|undefined {
+    const view=effectiveView();
+    return view?.pane?.state?.startsWith('frozen')
+      ? JSON.stringify([view.pane.activePane,view.pane.topLeftCell,view.selections]) : undefined;
+  }
+  // Frozen bands are painted within one DOM pane. Persist the address of
+  // the independently scrolling content, not the fixed top-left cell.
+  let lastFrozenPosition:string|undefined;
+  function frozenPosition(){
+    if(!current||!options.editable||customViewGuid||!activePane||!options.zoomEdits||
+      print||entry||!current.sheet.view?.pane?.state?.startsWith('frozen'))return;
+    const frozen=frozenPanes();
+    const column=axes.columns.at(axes.columns.offset(frozen.column+1)+scrollX(activePane)+.5);
+    const row=axes.rows.at(axes.rows.offset(frozen.row+1)+scrollY(activePane)+.5);
+    const areas=selectionAreas();
+    return {second:address({column,row}),active:address(active),ranges:areas.map(area=>formatRange(area.start,area.end)),
+      activeCellId:areas.findIndex(area=>selectionContains(area,active.row,active.column))};
+  }
   function rememberGrid(): void {
     if (!activePane || panes.some(({scroller})=>!scroller.clientWidth || !scroller.clientHeight)) return;
     initializePanePositions();
@@ -2243,10 +2279,16 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       focusedWithin: navigatedWithin===active||undefined,
       additional: supplemental.map(range => formatRange(range.start, range.end)),
       visibleRange: activeVisibleRange(),
-      layout: paneLayout(), ...offsets[activePane.name], activePane: activePane.name, offsets,
+      layout: paneLayout(), frozenSelection:frozenSelectionKey(), ...offsets[activePane.name], activePane: activePane.name, offsets,
     });
     localStorage.setItem(gridModeKey(), snapshot);
     if (current && options.zoomEdits?.trackingSplit(current.sheet)) recordSplitSelection();
+    const position=frozenPosition();
+    if(position&&current){
+      const key=JSON.stringify(position);
+      if(lastFrozenPosition!==key)options.zoomEdits?.recordFrozen(current.sheet,position);
+      lastFrozenPosition=key;
+    }
     localStorage.setItem(sheetStorage() + ':grid', snapshot);
   }
   function recordSplitSelection() {
@@ -2267,14 +2309,21 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   function restoreGrid(view: ReturnType<typeof sheetSplitPanes>): void {
     const raw = localStorage.getItem(sheetStorage() + ':grid') ?? localStorage.getItem(gridModeKey());
-    let saved: { active?: string; origin?: string; extent?: string; focusedWithin?: boolean; additional?: string[]; visibleRange?: string; x?: number; y?: number; layout?: string;
+    let saved: { frozenSelection?:string; active?: string; origin?: string; extent?: string; focusedWithin?: boolean; additional?: string[]; visibleRange?: string; x?: number; y?: number; layout?: string;
       activePane?: SheetPaneName; offsets?: Partial<Record<SheetPaneName, { x: number; y: number }>> } = {};
     if (raw) { try { saved = JSON.parse(raw) ?? {} } catch { /* Start at A1. */ } }
+    // An undo or a second writer can switch quadrants without changing the
+    // freeze line. In that case the native selection supersedes the old cache.
+    const selectionKey=frozenSelectionKey();
+    if(selectionKey && saved.frozenSelection && saved.frozenSelection!==selectionKey)saved={};
     const restoreOffsets = saved.layout === undefined ? panes.length === 1 || Object.keys(saved.offsets ?? {}).length === panes.length
       : saved.layout === paneLayout();
     const initialPane = (restoreOffsets ? saved.activePane : undefined) ?? view.activePane.name;
     activePane = panes.find(pane => pane.name === initialPane) ?? panes[0];
-    const nativeSelection = effectiveView()?.selections?.find(selection => selection.pane === activePane?.name);
+    const nativeView=effectiveView();
+    const frozenView=nativeView?.pane?.state?.startsWith('frozen');
+    const nativePane=frozenView ? nativeView?.pane?.activePane??'topLeft' : activePane?.name;
+    const nativeSelection = nativeView?.selections?.find(selection => (selection.pane??'topLeft') === nativePane);
     const restored = anchorOf(sheetAddress(saved.active ?? nativeSelection?.activeCell ?? 'A1') ?? { row: 1, column: 1 });
     active = { ...restored };
     for (const group of current?.sheet.outlineGroups ?? []) {
@@ -2289,7 +2338,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     origin = ranged ? anchorOf(sheetAddress(saved.origin ?? '') ?? active) : active;
     extent = ranged ? sheetAddress(saved.extent ?? saved.active ?? '') ?? active : active;
     supplemental = (saved.additional ?? []).map(sheetRange).filter(range => range !== undefined);
-    if (!saved.active && effectiveView()?.pane?.state==='split' && nativeSelection?.ranges?.length) {
+    if (!saved.active && (frozenView || nativeView?.pane?.state==='split') && nativeSelection?.ranges?.length) {
       const index=nativeSelection.activeCellId??0;
       const range=sheetRange(nativeSelection.ranges[index]??'');
       if (range && selectionContains(range,active.row,active.column)) {
@@ -2306,9 +2355,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     for (const [index, pane] of panes.entries()) {
       const offset = restoreOffsets ? saved.offsets?.[pane.name] ?? (panes.length === 1 ? saved : undefined) : undefined;
       const start = view.panes[index]!;
-      const x = frozen.column ? axes.columns.offset(frozenStart?.column ?? frozen.column + 1) - axes.columns.offset(frozen.column + 1)
+      const x = frozenView ? axes.columns.offset(frozenStart?.column ?? frozen.column + 1) - axes.columns.offset(frozen.column + 1)
         : axes.columns.offset(start.column);
-      const y = frozen.row ? axes.rows.offset(frozenStart?.row ?? frozen.row + 1) - axes.rows.offset(frozen.row + 1)
+      const y = frozenView ? axes.rows.offset(frozenStart?.row ?? frozen.row + 1) - axes.rows.offset(frozen.row + 1)
         : axes.rows.offset(start.row);
       positions.set(pane, { x: offset?.x ?? x, y: offset?.y ?? y });
     }
@@ -2324,6 +2373,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       pane.lastX = scrollX(pane);
       pane.lastY = scrollY(pane);
     }
+    lastFrozenPosition=JSON.stringify(frozenPosition());
     if (revealOutlineSummary) {
       revealOutlineSummary = false;
       revealActiveCell();
@@ -2917,7 +2967,12 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         event.preventDefault();
         if (entry || writing || composing || cellDrag || rangeDrag || fillDrag) return;
         activePane = pane;
-        if (!selectedDimensions(kind,true).some(({min,max})=>item.index>=min && item.index<=max)) selectGridAxis(kind,item.index);
+        // A single active cell is not an explicit axis selection. Keep existing
+        // multi-cell and disjoint selections when the heading belongs to them.
+        const singleCell = selectedRanges.length === 1 && !selectedRanges[0]!.includes(':');
+        if (singleCell || !selectedDimensions(kind,true).some(({min,max})=>item.index>=min && item.index<=max)) {
+          selectGridAxis(kind,item.index);
+        }
         focusGrid();
         return dimensionSpans(kind,item.index,true);
       };
@@ -3320,8 +3375,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!item) return;
     const caption = label('汇总方式 ','Total function ')+item.name;
     const actions = [
-      ['none','无','None'],['sum','求和','Sum'],['average','平均值','Average'],['count','非空计数','Count'],
-      ['countNums','数值计数','Count numbers'],['max','最大值','Maximum'],['min','最小值','Minimum'],
+      ['none','无','None'],['average','平均值','Average'],['count','计数','Count'],
+      ['countNums','数值计数','Count numbers'],['max','最大值','Maximum'],['min','最小值','Minimum'],['sum','求和','Sum'],
       ['stdDev','标准差','Standard deviation'],['var','方差','Variance'],
     ] as const;
     const control = button(caption,()=>app.popups.menu(control,actions.map(([value,zh,en])=>({
@@ -4602,7 +4657,17 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const target = parse(location);
     const sheet = target?.sheet === undefined ? current?.sheet
       : available.find(({sheet}) => sheet.name.toLowerCase() === target.sheet?.toLowerCase())?.sheet;
-    if (sheet && target) return locate(sheet.id,address(target.start),address(target.end));
+    if (sheet && target) {
+      // A reference entered in the name box selects the full rectangle but
+      // leaves the input and formula bar anchored at its first cell.
+      const first=fromNameBox&&location.includes(':');
+      if(!locate(sheet.id,address(target.start),address(target.end),first))return false;
+      if(first){
+        navigatedWithin=active;
+        rememberGrid();
+      }
+      return true;
+    }
     if (fromNameBox && location.includes(',')) {
       const parts: string[] = [];
       let first = 0, quoted = false;
@@ -5323,8 +5388,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       return;
     }
     if (event.key === 'Escape' && tableResize) {
+      // A held resize gesture still commits at the release point.
       event.preventDefault();
-      clearTableResize();
       return;
     }
     if (event.key === 'Escape' && cellDrag) {
@@ -5474,8 +5539,45 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (entry) { entry.input.focus(); return }
     if (drawnSelection) clearDrawingSelection();
     const value = nameBox.value.trim();
-    if (event.key==='Enter' && !followSheetLocation(value,true)) app.alert(label(
-      '找不到该单元格地址或名称','The cell address or defined name was not found'));
+    if(event.key==='Enter'&&!followSheetLocation(value,true)){
+      const name=value.toLowerCase();
+      const allowed=options.editable&&changeAxis&&current&&!options.finalized&&!customViewGuid&&
+        !current.sheet.protection?.sheet&&selectionAreas().length===1&&[...value].length<=255&&
+        /^[\p{L}_\\][\p{L}\p{N}_.\\]*$/u.test(value)&&
+        !/^(?:[RC]|[A-Z]{1,3}\d+|R\d+C\d+|_xlnm\..*|_xlfn\..*)$/iu.test(value)&&
+        !options.reservedNames?.some(item=>item.toLowerCase()===name)&&
+        !options.definedNames.some(item=>item.name.toLowerCase()===name)&&!nameOccurrences.has(name);
+      if(allowed&&current&&changeAxis){
+        const absolute=({row,column}:Address)=>'$'+sheetColumn(column)+'$'+row;
+        const {start,end}=selectionBox(origin,extent);
+        const ref=absolute(start)+(address(start)===address(end)?'':':'+absolute(end));
+        const formula="'"+current.sheet.name.replaceAll("'","''")+"'!"+ref;
+        // The selection now has a name. Do not restore the previous
+        // address-only display when the AST change remounts this sheet.
+        navigatedWithin=undefined;
+        rememberGrid();
+        app.act(()=>changeAxis({kind:'workbook.upsertDefinedName',name:value,formula}));
+      }else{
+        const message=label('请输入正确的引用位置或有效的名称。','Enter a valid reference or name.');
+        const box=element('div','menu sheet-table-message worksheet-name-error');
+        box.setAttribute('role','alertdialog');
+        box.setAttribute('aria-modal','true');
+        box.setAttribute('aria-label',message);
+        const warning=element('span','sheet-table-symbol','!');
+        warning.dataset.kind='warning';
+        warning.setAttribute('aria-hidden','true');
+        const actions=element('div','sheet-table-actions');
+        const accept=button(label('确定','OK'),()=>app.popups.close(true));
+        accept.classList.add('primary-button');
+        actions.append(accept);
+        box.append(warning,element('span','',message),actions);
+        focusGrid();
+        updateFormula();
+        app.popups.open(new DOMRect((innerWidth-340)/2,(innerHeight-146)/2,0,0),box,false,true,'bottom',focusGrid);
+        accept.focus();
+        return;
+      }
+    }
     focusGrid();
     updateFormula();
   });

@@ -9,7 +9,7 @@ import { parseXlsxPageSetup, parseXlsxPageMargins, parseXlsxHeaderFooter } from 
 import { parseXlsxWorksheetModel,xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
 import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 import { defaultXlsxStylesModel, parseXlsxStyleColor, parseXlsxStylesModel, resolveDifferentialFont, resolveFont,
-    resolveXlsxCellFormat, resolveXlsxStyle, resolveXlsxStyleColor, resolveXlsxTableStyle } from '../spreadsheet/styles.js';
+    tableStyleCascade, resolveXlsxStyle, resolveXlsxStyleColor, resolveXlsxTableStyle } from '../spreadsheet/styles.js';
 import { parseXlsxThemeModel } from '../spreadsheet/theme.js';
 import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { XLSX_FORMULA_FUNCTION_CATALOG, diagnoseXlsxFormula } from '../spreadsheet/formulaLanguage.js';
@@ -523,55 +523,16 @@ function applyStructuredTableStyles(rows, tables, pivots, styles) {
         totalsRowCount: Number(pivot.rowGrandTotals), totalsRowShown: pivot.rowGrandTotals,
     }))].filter(area => area.styleRegions);
     if (!areas.length) return;
-    const normal = resolveXlsxCellFormat(styles, 0);
     for (const area of areas) {
         const range = parseSpreadsheetRange(area.range);
         if (!range) continue;
-        const { startRow, endRow, startColumn, endColumn } = range;
-        const bodyStarts = startRow + area.headerRowCount;
-        const bodyEnds = endRow - (area.totalsRowShown ? area.totalsRowCount : 0);
-        const flags = area.style;
-        const regions = Object.fromEntries(Object.entries(area.styleRegions.regions).map(([type, region]) => [type, {
-            size: region.size, paint: previewDifferentialStyle(region.format),
-        }]));
-        const pickBand = (axis, offset) => {
-            const first = regions['first' + axis + 'Stripe'];
-            const second = regions['second' + axis + 'Stripe'];
-            const firstSize = first?.size ?? 1;
-            const secondSize = second?.size ?? 1;
-            return offset % (firstSize + secondSize) < firstSize ? first?.paint : second?.paint;
-        };
+        const overlay = tableStyleCascade(styles, area, range, area.styleRegions.regions);
         for (const row of rows) {
-            if (row.index < startRow || row.index > endRow) continue;
+            if (row.index < range.startRow || row.index > range.endRow) continue;
             for (const cell of row.cells) {
-                if (cell.column < startColumn || cell.column > endColumn) continue;
-                const header = row.index < bodyStarts;
-                const total = row.index > bodyEnds;
-                const first = cell.column === startColumn;
-                const last = cell.column === endColumn;
-                const overlay = {
-                    ...regions.wholeTable?.paint,
-                    ...(flags.showColumnStripes && !header && !total ? pickBand('Column', cell.column - startColumn) : {}),
-                    ...(flags.showRowStripes && !header && !total ? pickBand('Row', row.index - bodyStarts) : {}),
-                    ...(first && (flags.showFirstColumn || flags.showRowHeaders) ? regions.firstColumn?.paint : {}),
-                    ...(last && flags.showLastColumn ? regions.lastColumn?.paint : {}),
-                    ...(header && (!area.pivot || flags.showColumnHeaders) ? regions.headerRow?.paint : {}),
-                    ...(total ? regions.totalRow?.paint : {}),
-                    ...(header && first ? regions.firstHeaderCell?.paint : {}),
-                    ...(header && last ? regions.lastHeaderCell?.paint : {}),
-                    ...(total && first ? regions.firstTotalCell?.paint : {}),
-                    ...(total && last ? regions.lastTotalCell?.paint : {}),
-                };
-                const direct = resolveXlsxCellFormat(styles, Number(cell.styleId ?? 0));
-                if (direct.fontId !== normal.fontId) {
-                    for (const name of ['fontFamily','fontSize','fontWeight','fontStyle','color','conditionalUnderline','conditionalStrike']) delete overlay[name];
-                }
-                if (direct.fillId !== normal.fillId) { delete overlay.backgroundColor; delete overlay.backgroundImage; }
-                if (direct.borderId !== normal.borderId) {
-                    for (const edge of ['borderTop','borderRight','borderBottom','borderLeft']) delete overlay[edge];
-                }
-                if (direct.alignment) { delete overlay.textAlign; delete overlay.verticalAlign; }
-                cell.style = { ...cell.style, ...overlay };
+                if (cell.column < range.startColumn || cell.column > range.endColumn) continue;
+                const format = overlay(row.index,cell.column,Number(cell.styleId ?? 0));
+                cell.style = { ...cell.style, ...previewDifferentialStyle(format) };
             }
         }
     }

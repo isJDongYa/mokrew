@@ -29,7 +29,7 @@ export async function checkXlsxCutRange({openOffice,reopenSavedOffice,saveDocume
   };
   async function select(ref) {
     await pressEnter(name,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','active named range '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','active named range '+ref);
     await frame();
   }
   async function shortcut(key) {

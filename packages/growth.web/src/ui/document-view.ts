@@ -167,6 +167,7 @@ import { openSheetDataTool } from './sheet-data-tools.js';
 import { openSheetWorkbookSplit } from './sheet-workbook-split.js';
 import { openSheetRecordForm } from './sheet-record-form.js';
 import { openSheetAnalysisTool } from './sheet-analysis-tools.js';
+import {openTableRecommendations} from './sheet-table-recommendations.js';
 import { openSheetPivot } from './sheet-pivot-tool.js';
 import { openSheetPivotFields } from './sheet-pivot-fields.js';
 import { openSheetPivotFieldFilter } from './sheet-pivot-field-filter.js';
@@ -602,7 +603,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function queryReportSelection(point:SheetSelection|undefined){
     const sheet=point&&sheets().find(s=>s.id===point.sheet);
     const report=point&&list(sheet?.pivotReports).find(item=>{
-      const area=item.localQuery===true&&sheetRange(text(item.reference));
+      const table=text(obj(item.source).definedName);
+      const structured=table&&sheets().some(s=>list(s.tables).some(t=>text(t.name)===table));
+      const area=(item.localQuery===true||structured)&&sheetRange(text(item.reference));
       if(area&&item.pageField!=null&&point.row===area.start.row-2&&
         point.column>=area.start.column&&point.column<=area.start.column+1)return true;
       return area&&point.row>=area.start.row&&point.row<=area.end.row&&
@@ -3056,6 +3059,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           else if (tool === 'pivotDetails') openSheetPivotDetails(app, anchor, selection, read, (sheet, cell) => {
             sheetView?.locate(sheet, cell);
           });
+          else if(tool==='tablePivot'){
+            const table=list(sheets().find(s=>s.id===selection.sheet)?.tables).find(item=>{
+              const bounds=sheetRange(text(item.range));
+              return bounds&&selection.row>=bounds.start.row&&selection.row<=bounds.end.row
+                &&selection.column>=bounds.start.column&&selection.column<=bounds.end.column;
+            });
+            if(!table)return;
+            const sources=sheets().map(s=>({id:text(s.id),name:text(s.name)}));
+            const book=document?.id,revision=document?.revision;
+            openTableRecommendations(app,documentRoot,{sourceTableId:text(table.id),sourceSheetId:selection.sheet,range:selection.range},
+              sources.map(s=>s.name),read,async(command,name)=>{
+                await pendingMutation;
+                if(disposed||document?.id!==book||document?.revision!==revision||document?.mode!=='edit')
+                  throw Error(local(['工作簿已更改，请重新生成推荐。','Workbook changed. Reopen recommendations.']));
+                await apply(command);
+                const added=sheets().find(s=>s.name===name);
+                if(added)sheetView?.locate(text(added.id),'A1');
+              },()=>openSheetPivot(app,anchor,selection.sheet,selection.range,sources,read,apply,
+                (sheet,cell)=>sheetView?.locate(sheet,cell)));
+          }
           else if (tool === 'pivot' || tool === 'pivotChart') {
             const sources = sheets().map(item => ({ id: text(item.id), name: text(item.name) }));
             openSheetPivot(app, anchor, selection.sheet, selection.range, sources, read, apply,
@@ -8548,7 +8571,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         sheetView = mountSheetView(app, documentRoot, pageTools, {
           circledValidationSheets,zoomEdits,
           spell:window.mokrew?.checkSpelling?(anchor,selection)=>checkSheetSpelling(anchor,selection):undefined,
-          ...source, retainDrawing:sheetDrawingRestore, companion: mode => companion?.open(mode), companionControls:()=>companion, compareTo: own => companion?.compareTo(own),
+          ...source, reservedNames:list(obj(snapshot.workbook).definedNameEntries).map(row=>text(obj(row).name)),
+          retainDrawing:sheetDrawingRestore, companion: mode => companion?.open(mode), companionControls:()=>companion, compareTo: own => companion?.compareTo(own),
           calculation: obj(obj(snapshot.workbook).calculation),
           auditFormula,
           initial: savedIndex === null ? number(list(obj(snapshot.workbook).views)[0]?.activeTab) || 0 : Number(savedIndex),

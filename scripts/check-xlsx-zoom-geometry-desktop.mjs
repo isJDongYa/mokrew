@@ -50,7 +50,7 @@ export async function checkZoomGeometry({openOffice,evaluate,ui,until,mouseClick
     await until(async()=>await read(zoom)==='100%','reset scale');await frames();
     await pressEnter(names,ref);await frames();
     // Before fitting, a large range can extend beyond the virtual rows.
-    await until(async()=>await visible(cell(last)+'.worksheet-active-cell')||await read(names)===ref,'selected '+ref);
+    await until(async()=>await visible(cell(first)+'.worksheet-active-cell')&&await read(names)===first,'selected '+ref);
 
     await tap(top('显示比例'));
     if(manual){

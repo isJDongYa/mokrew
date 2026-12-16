@@ -56,7 +56,10 @@ function stageSourceEdit(working, filePath, options, apply, allocateObjectIdenti
     changedParts = diffXlsxPartState(previous, entries);
   }, allocateObjectIdentity);
   if (!changedParts.length) return { ...working, changedParts };
-  const ast = retainXlsxFilterVisibility(working.ast, bindXlsxSourceChanges(working.ast, draft, filePath, options));
+  // The command may undo a pending domain edit and reproduce the original
+  // XML. Rebind changes since both the source snapshot and the projected AST.
+  const affected = [...new Set([...draft.changedParts, ...changedParts])];
+  const ast = retainXlsxFilterVisibility(working.ast, bindXlsxSourceChanges(working.ast, { ...draft, changedParts: affected }, filePath, options));
   return { ...working, ast, sourceEntries: draft.entries, changedParts };
 }
 function visibleFormulaCell(ast, command) {
@@ -448,9 +451,10 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     try {
       options.signal?.throwIfAborted();
       checkXlsxProtocol(nested,command.commandVersion);
-      // Only bind a query output to a sheet added earlier in this same transaction.
+      // Bind only to a sheet added earlier in this same transaction.
       // The workbook allocates sheet IDs while it applies the preceding commands.
-      if(nested.kind==='sheet.createPivotTable' && nested.querySource && typeof nested.sheetId==='string'
+      if(((nested.kind==='sheet.createPivotTable' && (nested.querySource||nested.sourceTableId)) || nested.kind==='sheet.createPivotChart')
+          && typeof nested.sheetId==='string'
           && nested.sheetId.startsWith('@new:')){
         const name=nested.sheetId.slice(5);
         const target=[...working.ast.worksheets.values()].find(s=>s.name===name);

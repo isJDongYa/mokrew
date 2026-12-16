@@ -45,7 +45,7 @@ export async function checkXlsxSheetFinancial(context) {
   async function select(ref) {
     await until(()=>evaluate('Boolean('+ui(input+':not([readonly]):not(:disabled)')+')'),'enable the formula entry');
     await pressEnter(address,ref);
-    await until(()=>evaluate(ui(primary+' td.worksheet-active-cell')+'?.dataset.cell === '+JSON.stringify(ref.split(':').at(-1))),'select '+ref);
+    await until(()=>evaluate(ui(primary+' td.worksheet-active-cell')+'?.dataset.cell === '+JSON.stringify(ref.split(':')[0])),'select '+ref);
   }
   async function readFormula(ref, value) {
     await select(ref);

@@ -136,7 +136,7 @@ export async function checkXlsxRangeRules({openOffice,reopenSavedOffice,saveDocu
           && entry===document.querySelector(selector) && entry.getBoundingClientRect().width>0)));
     })`),'worksheet name box is mounted and stable');
     await pressEnter(nameBox,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','worksheet selected '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','worksheet selected '+ref);
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   }
   async function clickReady(selector,caption) {
