@@ -191,24 +191,24 @@ function insertTextBox(context, command) {
     if (art && command.effect !== undefined && command.effect !== 'outlineShadow')
         throw new TypeError('Choose a supported WordArt effect');
     const effects = art && command.effect === 'outlineShadow';
-    const { node, declarations } = wordNodes({w:context.wordNamespace, wp, a, wps:shapeNamespace, mc:OOXML_NAMESPACE.markupCompatibility});
+    const { node, declarations } = wordNodes({w:context.wordNamespace, wp, a, wsh:shapeNamespace, mc:OOXML_NAMESPACE.markupCompatibility});
     const fill = (color, shade = false) => node('a:solidFill', {}, [
         node(shape ? 'a:schemeClr' : 'a:srgbClr', { val:color }, shade ? [node('a:shade', { val:65000 })] : []),
     ]);
     const surface = art ? [node('a:noFill'),node('a:ln',{},[node('a:noFill')])]
         : [fill(shape ? 'accent1' : 'FFFFFF'), node('a:ln',{w:12700},[fill(shape ? 'accent1' : '646C73', shape)])];
     const body = art ? {wrap:'none',anchor:'ctr',lIns:0,tIns:0,rIns:0,bIns:0,fromWordArt:1} : {wrap:'square',anchor:'t'};
-    const wsp = node('wps:wsp',{},[
-        node('wps:cNvSpPr',shape ? {} : {txBox:1}),
-        node('wps:spPr',{},[...drawingGeometry(node, cx, cy, geometry), ...surface]),
-        ...(shape ? [] : [node('wps:txbx',{},[node('w:txbxContent')])]),
-        node('wps:bodyPr',{vert:!art && command.direction === 'eaVert' ? 'eaVert' : 'horz', ...body},
+    const wsp = node('wsh:wsp',{},[
+        node('wsh:cNvSpPr',shape ? {} : {txBox:1}),
+        node('wsh:spPr',{},[...drawingGeometry(node, cx, cy, geometry), ...surface]),
+        ...(shape ? [] : [node('wsh:txbx',{},[node('w:txbxContent')])]),
+        node('wsh:bodyPr',{vert:!art && command.direction === 'eaVert' ? 'eaVert' : 'horz', ...body},
             [...(art ? [node('a:prstTxWarp',{prst:command.preset},[node('a:avLst')])] : []), node('a:noAutofit')]),
     ]);
     const frame = wordDrawingFrame(node, command, cx, cy, [
         node('wp:docPr',{id,name:title}),node('a:graphic',{},[node('a:graphicData',{uri:shapeNamespace},[wsp])]),
     ]);
-    const paragraph = node('w:p',{...declarations,'mc:Ignorable':'wps'},[node('w:r',{},[node('w:drawing',{},[frame])])]);
+    const paragraph = node('w:p',{...declarations,'mc:Ignorable':'wsh'},[node('w:r',{},[node('w:drawing',{},[frame])])]);
     if (!shape) findOoxmlElements(paragraph, context.wordNamespace, 'txbxContent')[0].children = art
         ? [createParagraph(context, [{ text: validatedWordArtText(command.text), bold: true, fontSize: 28, fontFamily: 'Arial', color }], { alignment: 'center' })]
         : storyParagraphs(context, command.text ?? '');

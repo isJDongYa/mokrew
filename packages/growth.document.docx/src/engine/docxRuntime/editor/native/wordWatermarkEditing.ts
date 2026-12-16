@@ -49,7 +49,7 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
   const strict=context.wordNamespace===OOXML_NAMESPACE.strictWordprocessingml;
   const drawing = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   const placement = strict ? OOXML_NAMESPACE.strictWordprocessingDrawing : OOXML_NAMESPACE.wordprocessingDrawing;
-  const wps = OOXML_NAMESPACE.wordprocessingShape;
+  const wsh = OOXML_NAMESPACE.wordprocessingShape;
   const wp14=OOXML_NAMESPACE.word2010;
   const mc=OOXML_NAMESPACE.markupCompatibility;
   const width=380, height=100;
@@ -62,7 +62,7 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
   const occupied = new Set(within(context.root,'docPr').map(node=>getOoxmlAttribute(node,'','id')));
   let id=1;
   while (occupied.has(String(id))) id++;
-  const {node, declarations}=wordNodes({w:context.wordNamespace,wp:placement,a:drawing,wps,w14:wp14,mc});
+  const {node, declarations}=wordNodes({w:context.wordNamespace,wp:placement,a:drawing,wsh,w14:wp14,mc});
   const text = (value:string) => ({kind:'text' as const,value});
   const align = (axis:string) => node('wp:position'+axis,{relativeFrom:'page'},[node('wp:align',{},[text('center')])]);
   const font = node('w:rPr',{},[
@@ -76,22 +76,22 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
     node('w:pPr',{},[node('w:spacing',{'w:before':0,'w:after':0}),node('w:jc',{'w:val':'center'})]),
     node('w:r',{},[font,node('w:t',{'xml:space':'preserve'},[text(option.text)])]),
   ])]);
-  const shape = node('wps:wsp',{},[
-    node('wps:cNvSpPr',{txBox:1}),
-    node('wps:spPr',{},[
+  const shape = node('wsh:wsp',{},[
+    node('wsh:cNvSpPr',{txBox:1}),
+    node('wsh:spPr',{},[
       node('a:xfrm',{rot:angle},[node('a:off',{x:0,y:0}),node('a:ext',{cx,cy})]),
       node('a:prstGeom',{prst:'rect'},[node('a:avLst')]),node('a:noFill'),node('a:ln',{},[node('a:noFill')]),
     ]),
-    node('wps:txbx',{},[contents]),
-    node('wps:bodyPr',{anchor:'ctr',wrap:'none',lIns:0,tIns:0,rIns:0,bIns:0}),
+    node('wsh:txbx',{},[contents]),
+    node('wsh:bodyPr',{anchor:'ctr',wrap:'none',lIns:0,tIns:0,rIns:0,bIns:0}),
   ]);
   const anchor = node('wp:anchor',{distT:0,distB:0,distL:0,distR:0,simplePos:0,relativeHeight:0,
     behindDoc:1,locked:0,layoutInCell:0,allowOverlap:1},[
     node('wp:simplePos',{x:0,y:0}),align('H'),align('V'),node('wp:extent',{cx,cy}),node('wp:wrapNone'),
     node('wp:docPr',{id,name:'EchoInkWatermarkText'}),node('wp:cNvGraphicFramePr'),
-    node('a:graphic',{},[node('a:graphicData',{uri:wps},[shape])]),
+    node('a:graphic',{},[node('a:graphicData',{uri:wsh},[shape])]),
   ]);
-  return node('w:p',{...declarations,'mc:Ignorable':'wps w14'},[node('w:r',{},[node('w:drawing',{},[anchor])])]);
+  return node('w:p',{...declarations,'mc:Ignorable':'wsh w14'},[node('w:r',{},[node('w:drawing',{},[anchor])])]);
 }
 
 function pictureShape(entries: Map<string,Uint8Array>,path: string,context: StoryContext,

@@ -5,11 +5,11 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-const fixture = 'docx-98-wps-vendor-text-box.docx';
+const fixture = 'docx-98-alternate-content-text-box.docx';
 export const vendorExtensionFixtures = [fixture];
 
 const title = 'Vendor Extension Compatibility';
-const boxText = 'WPS TEXT BOX EXTENSION WITNESS';
+const boxText = 'XML TEXT BOX EXTENSION WITNESS';
 const update = 'Mokrew native body edit verified.';
 const paper = '.document-body .office-page[data-document-page="1"]';
 const box = paper + ' .word-text-box[aria-label="文本框 1"] .word-text-box-story';
@@ -32,13 +32,13 @@ export async function checkDocxVendorExtension({ openOffice, activeDocument, reo
   const path = join(project, fixture);
   const original = readFileSync(path);
   const source = unzipSync(original);
-  assert.match(xml(source, 'docProps/app.xml'), /<Application>WPS Office_12\.1\.29182\./u);
-  const declaration = 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
+  assert.match(xml(source, 'docProps/app.xml'), /<Application>OOXML fixture<\/Application>/u);
+  const declaration = 'xmlns:wsh="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
   assert.ok(xml(source, wordPart).includes(declaration));
   const extension = vendorBlock(xml(source, wordPart));
   assert.ok(extension);
-  assert.match(extension, /<mc:Choice Requires="wps">[\s\S]*?<wps:wsp>[\s\S]*?<wps:txbx>[\s\S]*?WPS TEXT BOX EXTENSION WITNESS/u);
-  assert.match(extension, /<mc:Fallback>[\s\S]*?<v:textbox>[\s\S]*?WPS TEXT BOX EXTENSION WITNESS/u);
+  assert.match(extension, /<mc:Choice Requires="wsh">[\s\S]*?<wsh:wsp>[\s\S]*?<wsh:txbx>[\s\S]*?XML TEXT BOX EXTENSION WITNESS/u);
+  assert.match(extension, /<mc:Fallback>[\s\S]*?<v:textbox>[\s\S]*?XML TEXT BOX EXTENSION WITNESS/u);
   assert.match(xml(source, 'word/_rels/document.xml.rels'), /Target="\.\.\/customXml\/item1\.xml"/u);
   const extensionTree = archive => {
     const choices = findOoxmlElements(parseOoxmlXml(xml(archive, wordPart)), compatibility, 'AlternateContent');
@@ -59,7 +59,7 @@ export async function checkDocxVendorExtension({ openOffice, activeDocument, reo
       const frame = getComputedStyle(story.closest('.word-text-box'));
       return frame.backgroundColor === 'rgb(255, 255, 255)' && frame.borderTopColor === 'rgb(0, 0, 0)'
         && parseFloat(frame.borderTopWidth) > 0;
-    })()`), 'the WPS-generated modern text-box story is painted on the real Word page');
+    })()`), 'the alternate-content modern text-box story is painted on the real Word page');
     const id = await activeDocument();
     const { content: { word } } = await host.runtime.dispatch('document.preview', { id });
     const drawings = word.blocks.filter(block => block.type === 'drawing' && block.drawingKind === 'text-box');
@@ -76,8 +76,8 @@ export async function checkDocxVendorExtension({ openOffice, activeDocument, reo
   const opened = await verifyChoice();
   const first = opened.word.blocks.find(block => block.type === 'paragraph' && block.text === title);
   assert.ok(first);
-  await shot('docx-98-wps-modern-text-box');
-  await hit('enter edit mode for the WPS-generated file', 'button.document-mode[aria-label="编辑"]');
+  await shot('docx-98-modern-text-box');
+  await hit('enter edit mode for the alternate-content file', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui(paper + ' .word-text-box[data-word-text-box]') + ')'),
     'the vendor-created modern text box is exposed as a native editor target');
   await host.runtime.dispatch('document.command', { id: opened.id, command: {
@@ -102,9 +102,9 @@ export async function checkDocxVendorExtension({ openOffice, activeDocument, reo
   const reopened = await verifyChoice();
   assert.notEqual(reopened.id, opened.id);
   assert.ok(reopened.word.blocks.some(block => block.type === 'paragraph' && block.text === update));
-  await shot('docx-98-wps-vendor-extension-reopened');
-  if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'docx-98-wps-vendor-extension-reopened.docx'));
-  console.log(JSON.stringify({ authoringApplication: 'WPS Office 12.1.29182', sourceSha256: digest(original),
+  await shot('docx-98-vendor-extension-reopened');
+  if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'docx-98-vendor-extension-reopened.docx'));
+  console.log(JSON.stringify({ fixture: 'AlternateContent', sourceSha256: digest(original),
     savedSha256: digest(savedBytes), modernChoiceSha256: digest(modernChoice(savedExtension)), fallbackPayloadSha256: digest(fallback),
     legacyFallbackLexicalNormalization: extension !== savedExtension, identicalParts:vendorParts }));
   passed('DOCX-V516');

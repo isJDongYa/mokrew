@@ -17,8 +17,8 @@ const grouped = 'word.groupShapes';
 const ungrouped = 'word.ungroupShapes';
 const transformMembers = 'word.transformGroupMembers';
 const wpg = ns.wordprocessingGroup;
-const wps = ns.wordprocessingShape;
-const foreground = new Set<string>([wps, ns.picture, ns.strictPicture, wpg]);
+const wsh = ns.wordprocessingShape;
+const foreground = new Set<string>([wsh, ns.picture, ns.strictPicture, wpg]);
 const placement = new Set<string>([ns.wordprocessingDrawing, ns.strictWordprocessingDrawing]);
 
 export const isWordShapeGroupCommand = (command: Command) => command.kind === grouped || command.kind === ungrouped || command.kind===transformMembers;
@@ -73,7 +73,7 @@ function pictureIdentity(node: Xml) {
 }
 
 function leafIdentity(node: Xml, fallback?: Xml): Xml | undefined {
-  const shapes = node.name.namespaceUri === wps || node.name.namespaceUri === wpg;
+  const shapes = node.name.namespaceUri === wsh || node.name.namespaceUri === wpg;
   if (!shapes) return pictureIdentity(node);
   const current = child(node,'cNvPr');
   if (current || !fallback) return current;
@@ -160,7 +160,7 @@ function allocateId(live: Set<string>, requested?: string): string {
 function eligible(context: Context, frame: FloatingShape): boolean {
   const shape = frame.shape;
   if (!drawingTransform(shape) || findAncestor(context.root,frame.drawing,(node:Xml)=>isWord(node,'txbxContent'))) return false;
-  if (shape.name.namespaceUri === wps) return !child(shape,'txbx') && !child(shape,'linkedTxbx');
+  if (shape.name.namespaceUri === wsh) return !child(shape,'txbx') && !child(shape,'linkedTxbx');
   return foreground.has(shape.name.namespaceUri);
 }
 
@@ -314,7 +314,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
     if (child.name.namespaceUri===wpg) child.name=ooxmlName(child.name.prefix,'wgp',wpg);
     const identity=leafIdentity(child);
     // Word stores non-visual properties on the anchor for stand-alone shapes and groups.
-    if (identity && (child.name.namespaceUri === wps || child.name.namespaceUri === wpg)) {
+    if (identity && (child.name.namespaceUri === wsh || child.name.namespaceUri === wpg)) {
       child.children.splice(child.children.indexOf(identity),1);
     }
     const id=allocateId(used,nativeId(attr(identity,'id')));
