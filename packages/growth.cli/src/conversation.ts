@@ -3,7 +3,7 @@ import type { ApprovalTarget, Receipt, Session, SessionGoal, ToolAuthorization, 
 import type { LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { checkingGoal, sessionPermissionMode } from '@mokrew/contracts/schema';
-import { turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { sessionInputs, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import { say, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted, type Client } from '@mokrew/tree/transport';
@@ -61,13 +61,16 @@ export function sessionStatus(session?: Session, snapshot?: Snapshot) {
   };
 }
 
-export function pendingApprovals(session?: Session) {
+export function pendingApprovals(session?: Session, snapshot?: Snapshot) {
+  const connection = approvalForSession(snapshot, session)?.connection;
+  if (connection) return [{ id: connection.id, once: true, tool: 'external_terminal_connect',
+    application: connection.application.name, targets: [], connection: true as const }];
   const turn = activeTurn(session);
   if (turn?.status !== 'waiting' || session?.replacement) return [];
   return turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools.flatMap(call => {
     const request = call.authorization;
     return call.state === 'permission' && request && !request.decision ? [{
-      ...request, turnId: turn.id, callId: call.id, tool: call.name,
+      ...request, connection: false as const, turnId: turn.id, callId: call.id, tool: call.name,
     }] : [];
   }) : []);
 }
@@ -236,6 +239,17 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         if (state === 'failed') return { data: detail, notice: diagnostic?.message ?? outcome ?? '轮次失败', exit: 1 };
         if (state === 'cancelled') return { data: detail, notice: outcome ?? '轮次已停止' };
         return { data: detail, text: reply };
+      }
+      if (!display.keyboard && reviewKey || progress.toolName?.startsWith('mcp_') || progress.toolName === 'subtask_wait') {
+        const snapshot = await read<Snapshot>('runtime.snapshot', {});
+        const session = snapshot.sessions.find(item => item.id === receipt.sessionId);
+        if (!display.keyboard && approvalForSession(snapshot, session)?.connection) {
+          return { data: { ...progress.receipt, state: 'waiting' },
+            notice: '等待外部终端授权。用 mk ap pend 查看，用 mk ap allow 或 mk ap deny 处理。' };
+        }
+        const [input] = sessionInputs(snapshot, session);
+        if (input) return { data: { ...progress.receipt, state: 'waiting-input', input },
+          notice: [input.server + ' · ' + input.message, input.url, '用 mk ss in ls 查看，用 mk ss in accept 或 mk ss in decline 处理，然后运行 mk ss wait。'].filter(Boolean).join('\n') };
       }
       if (display.keyboard && reviewKey) {
         if (!display.prompt) {

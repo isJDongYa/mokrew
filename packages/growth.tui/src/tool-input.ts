@@ -1,0 +1,43 @@
+import { obj, type Obj } from '@mokrew/contracts/json-values';
+import type { Snapshot } from '@mokrew/workbench/workbench-ui';
+import type { Field, SettingsHost } from './settings.js';
+
+type Interaction = Snapshot['mcpInputs'][number];
+
+export function showToolInput(host: SettingsHost & { showText(title: string, lines: string[]): void }, request: Interaction) {
+  const zh = host.language() === 'zh-CN';
+  const resolve = (action: string, content?: Obj) => host.call('mcp.input.resolve', { id: request.id, action, content });
+  const title = request.server + ' · ' + (zh ? '需要输入' : 'Input required');
+  const accept = () => {
+    if (request.kind === 'url') return resolve('accept');
+    const schema = obj(request.schema);
+    const fields: Field[] = [];
+    const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+    const properties = Object.entries(obj(schema.properties));
+    if (!properties.length) return resolve('accept', {});
+    for (const [id, value] of properties) {
+      const field = obj(value);
+      const choices = Array.isArray(field.enum) ? field.enum : field.type === 'boolean' ? [true, false] : undefined;
+      fields.push({ id, label: String(field.title ?? id) + (required.has(id) ? ' *' : '') + (field.type === 'array' ? ' (JSON)' : ''),
+        value: field.default === undefined ? '' : Array.isArray(field.default) ? JSON.stringify(field.default) : String(field.default),
+        options: choices?.map(option => ({ value: String(option), label: String(option) })) });
+    }
+    host.form({ title, fields, save: values => {
+      const content = Object.fromEntries(properties.flatMap(([key, value]) => {
+        const raw = values[key] ?? '';
+        if (!raw && !required.has(key)) return [];
+        const type = obj(value).type;
+        if (!raw && type !== 'string') throw new Error((zh ? '请填写 ' : 'Required field ') + key);
+        return [[key, type === 'integer' || type === 'number' || type === 'array' || type === 'boolean' ? JSON.parse(raw) : raw]];
+      }));
+      return resolve('accept', content);
+    } });
+  };
+  host.menu(title, [
+    ...[request.message, request.url].filter(Boolean).map((label, index) => ({ id: 'description:' + index, label: label!, disabled: true, use() {} })),
+    { id: 'accept', label: host.tr('confirm'), use: accept },
+    { id: 'details', label: zh ? '查看请求详情' : 'Request details', use: () =>
+      host.showText(title, [request.message, request.url ?? JSON.stringify(request.schema, null, 2)].join('\n').split('\n')) },
+    { id: 'decline', label: zh ? '拒绝' : 'Decline', use: () => resolve('decline') },
+  ]);
+}

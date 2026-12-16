@@ -6,6 +6,19 @@ import type { ConversationReference } from '@mokrew/contracts/references';
 import type { SessionHome } from './workbench.js';
 import type { Label, Snapshot } from './workbench-ui.js';
 
+/** Include child tasks, but never prompt for a different conversation's form. */
+export function sessionInputs(state: Snapshot, session?: Session) {
+  if (!session) return [];
+  return (state.mcpInputs ?? []).filter(request => {
+    const seen = new Set<string>();
+    for (let id: string | undefined = request.sessionId; id && !seen.has(id); id = state.sessions.find(item => item.id === id)?.parentId) {
+      if (id === session.id) return true;
+      seen.add(id);
+    }
+    return false;
+  });
+}
+
 export type SendMode = 'send' | 'replace' | 'steer';
 export interface Submission {
   requestId: string;

@@ -17,7 +17,7 @@ import { readProgress, waitForReply } from '../dist/tree/node_modules/@mokrew/gr
 import { commands } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/commands.js';
 import { findCommand, help, usage } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/command-line.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
-import { Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+import { connectLocal, Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
 const run = promisify(execFile);
 const wait = () => AbortSignal.timeout(8000);
@@ -2097,7 +2097,11 @@ test('CLI help pairs full commands with working shortcuts and leaves literal arg
   assert.deepEqual(commands.filter(({ path }) => path[0] === 'sysprompt').map(({ path }) => path[1]).sort(),
     ['list', 'reset', 'show', 'use']);
   assert.equal(findCommand(['template']), undefined);
-  assert.equal(help(['mcp', 'res']), help(['mcp', 'resource']));
+  for (const name of ['mcp', 'terminal', 'term', 'browser', 'br', '--terminal-attach']) {
+    assert.equal(findCommand([name, 'list']), undefined);
+    assert.ok(!overview.includes('mokrew ' + name + ' '));
+  }
+  assert.equal(help(['ss', 'in']), help(['session', 'input']));
   assert.equal(findCommand(['msg', 'ls']).path.join(' '), 'message');
   assert.equal(findCommand(['ref', '--', 'ls']).path.join(' '), 'reference');
   assert.equal(findCommand(['ss', 'ans']), undefined);
@@ -2231,6 +2235,35 @@ test('interactive CLI reviews approvals in place, resumes replies and preserves 
   assert.deepEqual(await command('message'), draft);
   assert.equal((await command('session', 'status')).turnId, sessionA.turnId);
   assert.equal((await command('session', 'status')).queued, 0);
+});
+
+test('CLI handles an agent terminal connection as an approval in its owning conversation', { timeout: 45_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-terminal-approval-'));
+  const host = await Host.open(join(folder, 'data'));
+  const { runtime } = host;
+  t.after(async () => { await host.close(); rmSync(folder, { recursive: true, force: true }); });
+  const { external } = runtime.tree.startById('mokrew.terminals');
+  external.bridge = { terminalApplications: () => [{ id: 'fixture', name: 'Local terminal', path: '/fixture', placements: ['window'] }] };
+  await choose(runtime, await fakeProvider(t, body => body.messages.at(-1)?.role === 'tool'
+    ? text('Terminal confirmation handled') : called('external_terminal_connect', {})));
+  const { command } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'),
+    MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'terminal-approval' });
+  await command('msg', 'Connect a terminal');
+  const pending = await command('msg', 'send');
+  assert.equal(pending.state, 'waiting');
+  const [item] = await command('ap', 'pend');
+  assert.equal(item.application, 'Local terminal');
+  assert.equal((await command('st')).approvals.pending, 1);
+  const other = await runtime.dispatch('session.new', { workspace: runtime.snapshot().defaultWorkspaceId, name: 'Other' });
+  await command('ss', 'use', other.id);
+  assert.deepEqual(await command('ap', 'pend'), []);
+  await assert.rejects(command('ap', 'allow', item.id), /没有该待授权请求/u);
+  await command('ss', 'use', pending.sessionId);
+  await command('ap', 'pend');
+  await command('ap', 'allow', '1');
+  assert.equal(external.connection.application.id, 'fixture');
+  await runtime.sessions.waitRequest(pending.requestId, wait());
+  assert.deepEqual(await command('ap', 'pend'), []);
 });
 
 test('standalone CLI saves input, detaches from a live reply and waits again', { timeout: 45_000 }, async t => {
@@ -3227,10 +3260,12 @@ test('MCP uses a local OAuth callback and sends an explicit form response throug
   const { command, fromStdin } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
     MOKREW_RUNTIME_TOKEN: host.token });
   await command('workspace', 'use', 'OAuth test1');
-  await fromStdin(JSON.stringify({ url: base + '/mcp' }), 'mcp', 'set', 'auth', '--from', '-');
+  await runtime.dispatch('mcp.configure', { ...args, url: base + '/mcp' });
   await assert.rejects(runtime.dispatch('mcp.test', args));
-  assert.equal((await command('mcp', 'list')).find(item => item.id === 'auth').status, 'needs-authentication');
-  const authorization = new URL((await command('mcp', 'login', 'auth')).url);
+  assert.equal((await runtime.dispatch('mcp.list')).find(item => item.id === 'auth').status, 'needs-authentication');
+  const local = await connectLocal(join(folder, 'data'), 'web');
+  const authorization = new URL((await local.call('mcp.oauth.start', args)).url);
+  await local.close();
   assert.equal(authorization.pathname, '/authorize');
   assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
   state.challenge = authorization.searchParams.get('code_challenge');
@@ -3244,7 +3279,7 @@ test('MCP uses a local OAuth callback and sends an explicit form response throug
   expectedAccess = 'fixture-renewed-access';
   assert.equal((await runtime.dispatch('mcp.test', { ...args, reconnect: true })).status, 'ready');
   assert.equal(state.refreshes, 1);
-  assert.equal((await command('mcp', 'tools', 'auth'))[0].tool, 'mcp__auth__confirm_colour');
+  assert.equal((await runtime.dispatch('mcp.tools', args))[0].tool, 'mcp__auth__confirm_colour');
 
   const model = await fakeProvider(t, body => body.messages.at(-1)?.role === 'tool'
     ? text(body.messages.at(-1).content) : called('mcp__auth__confirm_colour', {}));
@@ -3260,7 +3295,14 @@ test('MCP uses a local OAuth callback and sends an explicit form response throug
   assert.equal(prompt.message, 'Choose one colour');
   assert.equal(state.calls, 1);
   await assert.rejects(runtime.dispatch('mcp.input.resolve', { id: prompt.id, action: 'accept', content: { colour: 'yellow' } }), /MCP 参数/u);
-  await fromStdin(JSON.stringify({ colour: 'green' }), 'mcp', 'input', 'accept', prompt.id, '--from', '-');
+  const other = await runtime.dispatch('session.new', { name: 'Other chat', workspace: work.id });
+  await command('ss', 'use', other.id);
+  assert.deepEqual(await command('ss', 'in', 'ls'), []);
+  await assert.rejects(command('ss', 'in', 'decline', prompt.id), /当前会话没有该输入请求/u);
+  await command('ss', 'use', sent.sessionId);
+  assert.equal((await command('ss', 'wait')).state, 'waiting-input');
+  assert.equal((await command('ss', 'in', 'ls'))[0].id, prompt.id);
+  await fromStdin(JSON.stringify({ colour: 'green' }), 'session', 'input', 'accept', '1', '--from', '-');
   const done = await runtime.sessions.waitRequest(sent.requestId, wait()).catch(error => { throw new Error(progress(), { cause: error }) });
   assert.match(done.turn.steps.at(-1).text, /accepted green/u);
   assert.equal(state.calls, 2);

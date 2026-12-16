@@ -1,13 +1,9 @@
-import { browserSearchEngine, browserSearchEngines } from '@mokrew/contracts/browser-search';
 import { contextWindowLimits, readContextWindowLimit } from '@mokrew/contracts/context-window';
-import { obj } from '@mokrew/contracts/json-values';
 import { providerModels, selectedProviderId } from '@mokrew/contracts/schema';
 import type { ProviderCatalog, ProviderPreset } from '@mokrew/contracts/model-providers';
 import { languages } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import type { Choice } from './view.js';
-import type { ConversationReference } from '@mokrew/contracts/references';
-import { McpPage } from './mcp.js';
 
 export interface Field {
   id: string;
@@ -29,9 +25,6 @@ export type MenuSearch = 'field' | 'typing';
 export interface SettingsHost {
   tr(key: Label, values?: Record<string, string | number>): string;
   snapshot(): Snapshot;
-  workspaceId(): string | undefined;
-  showText(title: string, lines: string[]): void;
-  addMcpReferences(references: ConversationReference[]): Promise<void>;
   language(): string;
   setLanguage(language: string): Promise<void>;
   call<T>(action: string, args?: Record<string, unknown>): Promise<T>;
@@ -41,15 +34,14 @@ export interface SettingsHost {
 }
 
 export class SettingsPage {
-  section: 'general' | 'browser' | 'providers' | 'mcp' = 'general';
+  section: 'general' | 'providers' = 'general';
   providerId?: string;
   private catalog?: ProviderCatalog;
-  readonly mcp: McpPage;
-  constructor(private readonly host: SettingsHost) { this.mcp = new McpPage(host) }
+  constructor(private readonly host: SettingsHost) {}
 
   sections(): Choice[] {
     return ([
-      ['general', 'general'], ['browser', 'browser'], ['providers', 'modelProviders'], ['mcp', 'mcpServer'],
+      ['general', 'general'], ['providers', 'modelProviders'],
     ] as const).map(([id, label]) => ({ id: 'settings:' + id, label: this.host.tr(label), use: () => {
       this.section = id;
       this.providerId = undefined;
@@ -57,9 +49,7 @@ export class SettingsPage {
   }
 
   rows(): Choice[] {
-    if (this.section === 'browser') return this.browser();
     if (this.section === 'providers') return this.providers();
-    if (this.section === 'mcp') return this.mcp.rows();
     return this.general();
   }
 
@@ -71,14 +61,6 @@ export class SettingsPage {
     const id = 'settings:language';
     return [{ id, label: title + ' · ' + current + ' ▾', use: () => this.host.menu(title,
       options.map(({ code, name }) => ({ id: code, label: name, use: () => this.host.setLanguage(code) })), language, id) }];
-  }
-
-  private browser(): Choice[] {
-    const engine = browserSearchEngine(obj(obj(this.host.snapshot().settings).runtime).browserSearchEngine);
-    return [{ id: 'browser:search', label: this.host.tr('browserSearchEngine') + ' · ' + browserSearchEngines[engine].name + ' ▾',
-      use: () => this.host.menu(this.host.tr('browserSearchEngine'), Object.entries(browserSearchEngines)
-        .map(([value, option]) => ({ id: value, label: option.name, use: () => this.host.call('settings.set', { values: { browserSearchEngine: value } }) })),
-        engine, 'browser:search') }];
   }
 
   private providers(): Choice[] {

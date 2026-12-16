@@ -49,7 +49,7 @@ export class ApprovalPrompt {
       const tone = row.kind === 'reason' ? '33' : row.kind === 'command' ? '1' : row.kind === 'target' ? '36' : '2';
       line(row.text, tone);
     }
-    if (review.note) line(review.kind === 'connection' ? tr('approvalTerminalDisconnect') : review.note, '2');
+    if (review.note && review.kind !== 'connection') line(review.note, '2');
     prompt.actions();
     return prompt;
   }

@@ -33,7 +33,7 @@ export class ApprovalPanel {
     };
     add(title, 'normal');
     for (const row of lines) add(row.text, row.kind === 'reason' ? 'warning' : row.kind === 'command' ? 'info' : 'secondary');
-    if (note) add(kind === 'connection' ? this.tr('approvalTerminalDisconnect') : note, 'muted');
+    if (note && kind !== 'connection') add(note, 'muted');
 
     const groups: { name: string; values: Choice[] }[] = [];
     const editable = range && (range.targets.length > 1 || range.scopes.length > 1);

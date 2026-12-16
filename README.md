@@ -108,11 +108,7 @@ mk msg send
 | 列出待授权请求 | `mokrew approval pending` | `mk ap pend` |
 | 回答提问 | `mokrew question answer` | `mk que ans` |
 | 列出归档会话 | `mokrew archive list` | `mk arc ls` |
-| 查看外部终端连接 | `mokrew terminal status` | `mk term st` |
-| 准备浏览器扩展 | `mokrew browser setup` | `mk br setup` |
-| 列出 MCP 资源 | `mokrew mcp resource list <ID>` | `mk mcp res ls <ID>` |
-| 列出 MCP 提示词 | `mokrew mcp prompt list <ID>` | `mk mcp pr ls <ID>` |
-| 列出 MCP 输入请求 | `mokrew mcp input list` | `mk mcp in ls` |
+| 查看会话工具输入 | `mokrew session input list` | `mk ss in ls` |
 
 **`mk ss ct` 默认查看最后一轮**，包括请求、工具步骤和回复。用 `mk ss ct 1 3` 查看第一轮和第三轮，添加 `--tools` 查看工具输出预览。等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端继续执行。用 `mk ss wait` 恢复等待，用 `mk ss stop` 停止当前轮次。
 
@@ -149,7 +145,11 @@ mk msg send
 
 交互式 CLI 遇到授权时，按 `Y` 允许或 `N` 拒绝，随后自动继续等待回复。有多个选项时，按 `T` 切换授权对象，按 `S` 切换会话或工作区范围。按 Esc 退出等待后可以切换会话。用 `mk ss use <序号或ID>` 切回，或用 `mk ss wait` 恢复授权提示。当前会话需要先处理授权，才能修改草稿、目标、权限模式或模型。原草稿会保留，处理后需重新执行之前的命令。
 
-使用 `--json` 或管道时，CLI 不会询问按键。用 `mk ap pend` 列出请求，再用 `mk ap allow 1` 或 `mk ap deny 1` 处理第一项。可记住的授权默认仅适用于当前会话。要在工作区内共享，可在 `mk ap allow`、`mk ap ls` 和 `mk ap revoke` 后添加 `--scope workspace`。外部终端连接请求用 `mk term st` 查看，`mk term approve <id>` 或 `mk term deny <id>` 处理。
+使用 `--json` 或管道时，CLI 不会询问按键。用 `mk ap pend` 列出请求，再用 `mk ap allow 1` 或 `mk ap deny 1` 处理第一项。可记住的授权默认仅适用于当前会话。要在工作区内共享，可在 `mk ap allow`、`mk ap ls` 和 `mk ap revoke` 后添加 `--scope workspace`。Agent 发起的外部终端连接也在当前会话通过 `mk ap pend` 查看，用 `mk ap allow 1` 或 `mk ap deny 1` 处理。连接确认不保存为会话授权规则。
+
+CLI 和 TUI 专注会话。Agent 能使用哪些终端和浏览器由实际执行任务的主机决定。SSH 会话使用远端环境。仅有 Shell 时可以执行一次性命令，有可用 PTY 时还支持后台持久终端。网页搜索和正文抓取无需图形浏览器。外部 Chrome 需要可连接的本机调试端点。
+
+会话工具请求必填信息时，用 `mk ss in ls` 查看本会话及其子任务的请求，使用 `mk ss in accept 1 --from form.json` 提交表单，或在网页操作完成后使用 `mk ss in accept 1` 确认。拒绝使用 `mk ss in decline 1`，之后用 `mk ss wait` 查看进度。Agent 主动提出的可选问题仍使用 `mk que ls` 和 `mk que ans`。
 
 #### 回答 AI 提问
 

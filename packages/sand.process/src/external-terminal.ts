@@ -67,7 +67,7 @@ export async function launchExternalTerminal(application: TerminalApplication, i
   if (!existsSync(cli)) throw new Error('找不到当前 Mokrew 的命令行入口');
   const directory = mkdtempSync(join(tmpdir(), 'mokrew-attach-'));
   const release = () => rmSync(directory, { force: true, recursive: true });
-  const args = [process.execPath, cli, 'terminal', 'attach', input.ticket];
+  const args = [process.execPath, cli, '--terminal-attach', input.ticket];
   const file = join(directory, process.platform === 'win32' ? 'Mokrew.cmd' : 'Mokrew.command');
   try {
     if (process.platform === 'win32') {

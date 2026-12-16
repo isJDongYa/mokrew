@@ -6,10 +6,10 @@ type Command = typeof commands[number];
 const shortNames = new Map([
   ['workspace', 'ws'], ['session', 'ss'], ['message', 'msg'], ['reference', 'ref'], ['skill', 'sk'],
   ['sysprompt', 'sp'], ['question', 'que'], ['approval', 'ap'], ['provider', 'prov'], ['archive', 'arc'],
-  ['terminal', 'term'], ['browser', 'br'], ['connect', 'conn'], ['disconnect', 'disc'],
+  ['connect', 'conn'], ['disconnect', 'disc'],
   ['status', 'st'], ['version', 'ver'], ['list', 'ls'], ['remove', 'rm'],
   ['content', 'ct'], ['permission', 'perm'], ['model', 'mdl'], ['thinking', 'th'],
-  ['answer', 'ans'], ['pending', 'pend'], ['resource', 'res'], ['prompt', 'pr'], ['input', 'in'],
+  ['answer', 'ans'], ['pending', 'pend'], ['input', 'in'],
 ]);
 
 const shortName = (word: string) => shortNames.get(word) ?? word;
@@ -40,12 +40,9 @@ const sections = [
     ['approval', '处理授权请求或管理已保存的授权'],
     ['archive', '查看、还原或永久删除归档会话'],
   ]],
-  ['模型与工具', [
+  ['模型与技能', [
     ['provider', '连接或切换模型提供商'],
     ['skill', '列出可用技能'],
-    ['mcp', '管理服务连接、工具、资源、提示词和输入请求'],
-    ['terminal', '接入或管理外部终端'],
-    ['browser', '准备本地 Chrome 扩展'],
   ]],
   ['运行端与账号', [
     ['start', '在后台启动本机运行端'],
@@ -103,6 +100,6 @@ export function help(args: string[]) {
   }
   if (args.length === 1 && matches('message', args[0])) lines.push('', '正文与子命令同名时，加 -- 分隔，例如 mk msg -- send。');
   if (args.length === 1 && matches('reference', args[0])) lines.push('', '文件名与子命令同名时，加 -- 分隔，例如 mk ref -- ls。');
-  if (entries.some(command => !['tui', 'terminal attach'].includes(command.path.join(' ')))) lines.push('', '通用选项  --json  输出结构化结果');
+  if (entries.some(command => command.path[0] !== 'tui')) lines.push('', '通用选项  --json  输出结构化结果');
   return lines.join('\n');
 }

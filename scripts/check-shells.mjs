@@ -35,7 +35,7 @@ try {
     assert.ok(JSON.parse((await call('mk sp ls --json')).stdout).some(item => item.current && item.isDefault));
     assert.match((await call('mk que ans --help')).stdout, /mokrew question answer/u);
     assert.match((await call('mk ss ct ls --help')).stdout, /mokrew session content list\s+或\s+mk ss ct ls/u);
-    assert.match((await call('mk mcp res ls --help')).stdout, /mokrew mcp resource list/u);
+    assert.match((await call('mk ss in ls --help')).stdout, /mokrew session input list/u);
     assert.deepEqual(JSON.parse((await call('mk prov ls --json')).stdout), []);
     await call('mk msg ans ls st');
     assert.equal(JSON.parse((await call('mk msg --json')).stdout).body, 'ans ls st');

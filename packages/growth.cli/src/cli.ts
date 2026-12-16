@@ -2,7 +2,7 @@
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import type { AccountStatus } from '@mokrew/contracts/account';
-import { approvalForSession } from '@mokrew/workbench/approval-ui';
+import { sessionInputs } from '@mokrew/workbench/session-ui';
 import { selectedSystemPrompt } from '@mokrew/workbench/session-ui';
 import { errorText } from '@mokrew/contracts/schema';
 import { installation } from '@mokrew/tree/installation';
@@ -87,13 +87,12 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
     const identity = await client.call<RuntimeIdentity>('runtime.status', {}, signal);
     const context = await Context.open(client, profile, signal, remote);
     const current = context.modelContext();
-    const activity = { ...sessionStatus(context.session, context.snapshot), permission: context.permission() };
+    const activity = { inputs: sessionInputs(context.snapshot, context.session).length, ...sessionStatus(context.session, context.snapshot), permission: context.permission() };
     const draftAvailable = context.workspace && (context.session || context.snapshot.available.homeDraftSlots);
     const draft = draftAvailable ? await context.draft() : undefined;
     const composer = draft ? { directive: draft.directive, characters: Array.from(draft.body).length,
       references: draft.references.length, version: draft.version } : null;
-    const connectionPending = approvalForSession(context.snapshot, context.session)?.connection;
-    const approvals = { pending: pendingApprovals(context.session).length + Number(Boolean(connectionPending)), saved: savedApprovals(context).length };
+    const approvals = { pending: pendingApprovals(context.session, context.snapshot).length, saved: savedApprovals(context).length };
     const effort = (selected?: typeof current.selection | null) => {
       const thinking = selected?.thinking;
       return thinking?.level ?? thinking?.mode ?? (thinking?.budget === undefined ? 'default' : String(thinking.budget));
@@ -127,6 +126,7 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
       '思考  ' + (current.model ? effort(current.selection) : '未选择'),
       '权限  ' + activity.permission,
       '授权  待处理 ' + approvals.pending + ' · 已保存 ' + approvals.saved,
+      ...(activity.inputs ? ['工具输入  ' + activity.inputs + ' 项待处理 · mk ss in ls'] : []),
       ...(activity.questions ? ['提问  ' + activity.questions + ' 组可回答 · mk que ls'] : []),
       '草稿  ' + (composer ? (composer.directive ? '^goal · ' : '') + composer.characters + ' 字符 · ' + composer.references + ' 项引用'
         : workspace ? '运行端需更新' : '未选择工作区'),
@@ -160,6 +160,10 @@ async function runService(): Promise<number> {
 }
 
 async function main(args: string[]): Promise<number> {
+  if (args[0] === '--terminal-attach' && args.length === 2) {
+    await (await import('./terminal-attach.js')).attachTerminal(args[1]!);
+    return 0;
+  }
   const separator = args.indexOf('--');
   const options = separator < 0 ? args : args.slice(0, separator);
   if (!args.length || options.includes('--help') || options.includes('-h')) {
@@ -171,10 +175,6 @@ async function main(args: string[]): Promise<number> {
   const input = parse(selected, args.slice(selected.path.length));
   const group = selected.path[0];
   if (group === 'version') return emit({ data: appVersion, text: appVersion }, input.json);
-  if (group === 'terminal' && selected.path[1] === 'attach') {
-    await (await import('./terminal-attach.js')).attachTerminal(input.positional[0]!);
-    return 0;
-  }
   if (group === 'tui') {
     if (input.json || !process.stdin.isTTY || !process.stdout.isTTY) throw new Error('请在交互式终端运行 mokrew tui');
     const path = installation().launcher('tui');

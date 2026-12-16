@@ -5,11 +5,11 @@ import type { ProviderCatalog } from '@mokrew/contracts/model-providers';
 import type { PathListing } from '@mokrew/contracts/paths';
 import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
-import { approvalTargetLabel, checkingGoal, named, record, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
-import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Template, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
+import { approvalTargetLabel, checkingGoal, named, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
+import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Template, Thinking, Turn, Workspace } from '@mokrew/contracts/schema';
 import { say, thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted } from '@mokrew/tree/transport';
-import { confirmSubmission, readSystemPrompt, selectedSystemPrompt, systemPromptOption, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { confirmSubmission, readSystemPrompt, sessionInputs, selectedSystemPrompt, systemPromptOption, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import { describeTool } from '@mokrew/workbench/tool-ui';
 import { diagnosticMessage } from '@mokrew/contracts/diagnostics';
@@ -353,10 +353,15 @@ export function savedApprovals(context: Context, scope: 'session' | 'workspace' 
 
 async function decide(context: Context, input: Input, decision: 'allow' | 'deny') {
   const session = context.needSession();
-  const pending = pendingApprovals(session);
+  const pending = pendingApprovals(session, context.snapshot);
   const { id } = context.selector('pending:' + requirePage(context), input.positional[0]!, 'approval pending');
   const request = pending.find(item => item.id === id);
   if (!request) throw new Error('当前会话没有该待授权请求，请重新运行 mk ap pend');
+  if (request.connection) {
+    if (value(input, 'target') || value(input, 'scope')) throw new Error('外部终端连接不支持保存授权范围');
+    const state = await context.call('terminal.external.resolve', { id, allow: decision === 'allow' });
+    return show(state, (decision === 'allow' ? '已连接' : '已拒绝') + ' · ' + request.application);
+  }
   const target = decision === 'allow' && !request.once ? approvalTarget(request, value(input, 'target')) : undefined;
   if (request.once && (value(input, 'target') || value(input, 'scope'))) throw new Error('此请求只适用于本次工具调用');
   const scope = target && approvalScope(input);
@@ -369,25 +374,20 @@ async function decide(context: Context, input: Input, decision: 'allow' | 'deny'
   return show(result, text + ' · ' + request.tool);
 }
 
-const mcpFile = option('from', '读取本机 JSON 文件，使用 - 从标准输入读取', '文件');
-const mcpCursor = option('cursor', '获取下一页内容', '游标');
 const readJsonInput = async (input: Input) => {
   const path = value(input, 'from');
   if (!path) throw new Error('需要 --from <JSON 文件> 或 --from -');
   return JSON.parse(path === '-' ? await readStdin() : await readFile(path, 'utf8')) as unknown;
 };
-const mcpReport = (data: unknown) => show(data, JSON.stringify(data, null, 2));
-async function mcpMaterial(context: Context, input: Input, name: string, args: Record<string, unknown>) {
-  const { workspace, session } = context;
-  const attach = input.flags.has('attach');
-  const review = attach && reviewPending(context, input);
-  if (review) return review;
-  const report = await context.call<ToolResult>('tool.invoke', { name, session: session?.id, workspace: workspace?.id,
-    input: { server: input.positional[0], ...args, asReference: attach } });
-  if (!report.ok) throw new Error(report.text);
-  if (attach) await context.call('draft.attach', { ...context.draftTarget(),
-    references: (report.resources ?? []).map(id => ({ kind: 'resource', id })) });
-  return show(report, [report.text, ...(report.resources ?? []).map(id => '资源 ' + id)].filter(Boolean).join('\n'));
+async function resolveSessionInput(context: Context, input: Input, action: 'accept' | 'decline') {
+  const requests = sessionInputs(context.snapshot, context.needSession());
+  const { id } = context.selector('inputs:' + requirePage(context), input.positional[0]!, 'session input list');
+  const request = requests.find(item => item.id === id);
+  if (!request) throw new Error('当前会话没有该输入请求，请重新运行 mk ss in ls');
+  const content = value(input, 'from') ? await readJsonInput(input) : undefined;
+  if (request.kind === 'url' && content !== undefined) throw new Error('网页确认无需表单内容');
+  const result = await context.call('mcp.input.resolve', { id, action, content });
+  return show(result, (action === 'accept' ? '已提交' : '已拒绝') + ' · ' + request.server + '，用 mk ss wait 继续查看进度');
 }
 
 async function currentPrompt(context: Context) {
@@ -457,72 +457,15 @@ export const commands = [
   ...([['pause', '暂停目标'], ['resume', '继续目标'], ['clear', '清除当前会话已提交的目标']] as const).map(([action, label]) =>
     composerCommand('goal ' + action, '', label, noArgs, async context =>
       showGoal((await context.call<Session>('goal.' + action, { session: context.needSession().id })).goal))),
-  command('terminal attach', '<ticket>', '将当前系统终端接入 Mokrew 终端会话，Ctrl+] 断开显示', one),
-  command('terminal status', '', '查看外部终端的连接与待确认请求', noArgs, async c => {
-    const state = await c.call('terminal.external.status');
-    return show(state, JSON.stringify(state, null, 2));
-  }),
-  command('terminal approve', '<id>', '确认当前运行端的外部终端请求', one, async (c, input) => {
-    const state = await c.call('terminal.external.resolve', { id: input.positional[0], allow: true });
-    return show(state, '已连接外部终端');
-  }),
-  command('terminal deny', '<id>', '拒绝当前运行端的外部终端请求', one, async (c, input) => {
-    const state = await c.call('terminal.external.resolve', { id: input.positional[0], allow: false });
-    return show(state, '已取消外部终端连接请求');
-  }),
-  command('terminal disconnect', '', '断开外部终端连接', noArgs, async c => {
-    const state = await c.call('terminal.external.disconnect');
-    return show(state, '已断开外部终端');
-  }),
   command('version', '', '显示 Mokrew 版本'),
-  command('browser setup', '', '准备随包提供的本地 Chrome 扩展', noArgs, async context => {
-    const result = await context.call<{ path: string }>('browser.extension.install');
-    return show(result, '在 Chrome 扩展程序页加载这个本地目录\n' + result.path);
+  command('session input list', '', '查看本会话和子任务等待处理的工具输入', noArgs, context => {
+    const requests = sessionInputs(context.snapshot, context.needSession());
+    return list(context.numbered('inputs:' + requirePage(context), requests),
+      item => [item.server, item.message, item.url ?? JSON.stringify(item.schema)].join('  '), '当前会话没有等待输入的工具');
   }),
-  command('mcp list', '', '列出 MCP 连接', noArgs, async context => {
-    const data = await context.call<Snapshot['mcpServers']>('mcp.list');
-    return show(data, data.map(entry => [entry.id, entry.transport, entry.status, entry.protocol, entry.error]
-      .filter(Boolean).join(' · ')).join('\n') || '没有 MCP 连接');
-  }),
-  command('mcp set', '<ID> --from <文件>', '新增或修改 MCP 连接，按 JSON 填写连接字段', one, async (context, input) =>
-    mcpReport(await context.call('mcp.configure', { ...record(await readJsonInput(input)), id: input.positional[0], confirmStart: false })), [mcpFile]),
-  command('mcp allow-start', '<ID>', '确认运行已配置的本机程序和参数', one, async (context, input) => {
-    const id = input.positional[0];
-    const items = await context.call<Snapshot['mcpServers']>('mcp.list');
-    const entry = items.find(item => item.id === id);
-    if (entry?.transport !== 'stdio') throw new Error('找不到该本机 MCP 服务');
-    return mcpReport(await context.call('mcp.configure', { id, revision: entry.revision, confirmStart: true }));
-  }),
-  command('mcp remove', '<ID>', '删除 MCP 连接', one, async (context, input) =>
-    mcpReport(await context.call('mcp.configure', { id: input.positional[0], remove: true }))),
-  command('mcp import', '--from <文件>', '预览常见 MCP JSON，添加 --apply 保存', noArgs, async (context, input) =>
-    mcpReport(await context.call('mcp.import', { config: await readJsonInput(input),
-      apply: input.flags.has('apply'), replace: input.flags.has('replace') })), [mcpFile, option('apply', '保存导入项'), option('replace', '允许替换同名项')]),
-  command('mcp test', '<ID>', '测试连接并刷新目录', one, async (context, input) =>
-    mcpReport(await context.call('mcp.test', { id: input.positional[0], reconnect: input.flags.has('reconnect') })),
-  [option('reconnect', '断开现有连接后重连')]),
-  command('mcp tools', '<ID>', '列出服务提供的工具和参数', one, async (context, input) =>
-    mcpReport(await context.call('mcp.tools', { id: input.positional[0] }))),
-  command('mcp login', '<ID>', '生成在浏览器打开的 OAuth 授权链接', one, async (context, input) => {
-    const result = await context.call<{ url: string }>('mcp.oauth.start', { id: input.positional[0] });
-    return show(result, result.url);
-  }),
-  command('mcp resource list', '<ID>', '列出资源或资源模板', one, (context, input) =>
-    mcpMaterial(context, input, 'mcp_resource_list', { cursor: value(input, 'cursor'), templates: input.flags.has('templates') }),
-  [mcpCursor, option('templates', '列出资源模板')]),
-  command('mcp resource read', '<ID> <URI>', '读取 MCP 资源', [2, 2], (context, input) =>
-    mcpMaterial(context, input, 'mcp_resource_read', { uri: input.positional[1] }), [option('attach', '加入当前草稿引用')]),
-  command('mcp prompt list', '<ID>', '列出服务提示词', one, (context, input) =>
-    mcpMaterial(context, input, 'mcp_prompts_list', { cursor: value(input, 'cursor') }), [mcpCursor]),
-  command('mcp prompt use', '<ID> <名称>', '渲染服务提示词', [2, 2], (context, input) =>
-    mcpMaterial(context, input, 'mcp_prompt_render', { name: input.positional[1],
-      arguments: JSON.parse(value(input, 'args') ?? '{}') }), [option('args', '提示词参数 JSON', '参数'), option('attach', '加入当前草稿引用')]),
-  command('mcp input list', '', '列出等待用户处理的 MCP 输入', noArgs, context => mcpReport(context.snapshot.mcpInputs)),
-  command('mcp input accept', '<ID>', '提交 MCP 请求的表单或确认已完成外部操作', one, async (context, input) =>
-    mcpReport(await context.call('mcp.input.resolve', { id: input.positional[0], action: 'accept',
-      content: value(input, 'from') ? await readJsonInput(input) : {} })), [mcpFile]),
-  command('mcp input decline', '<ID>', '拒绝 MCP 输入请求', one, async (context, input) =>
-    mcpReport(await context.call('mcp.input.resolve', { id: input.positional[0], action: 'decline' }))),
+  command('session input accept', '<ID|序号>', '提交工具表单或确认已完成网页操作', one,
+    (context, input) => resolveSessionInput(context, input, 'accept'), [option('from', '读取本机 JSON 文件，使用 - 从标准输入读取', '文件')]),
+  command('session input decline', '<ID|序号>', '拒绝工具输入请求', one, (context, input) => resolveSessionInput(context, input, 'decline')),
   command('workspace list', '', '列出工作区', noArgs, context =>
     list(context.numbered('workspaces', context.snapshot.workspaces), workspaceLabel, '没有工作区')),
   command('workspace add', '<目录>', '添加目录为工作区', one, async (context, input) => {
@@ -556,7 +499,9 @@ export const commands = [
       input.positional[0]!, 'session list', '会话');
     context.focus(workspace, session);
     const count = pendingQuestions(session).length;
-    const label = '当前会话  ' + identified(session) + (count ? ' · ' + count + ' 组可回答 · mk que ls' : '');
+    const inputs = sessionInputs(context.snapshot, session).length;
+    const label = '当前会话  ' + identified(session) + (count ? ' · ' + count + ' 组可回答 · mk que ls' : '')
+      + (inputs ? ' · ' + inputs + ' 个工具等待输入 · mk ss in ls' : '');
     return reviewPending(context, input, session, label) ?? show({ id: session.id, name: session.name, workspaceId: workspace.id }, label);
   }),
   command('session shelve', '[名称|ID|序号]', '归档当前会话或当前工作区的指定会话', [0, 1], async (context, input) => {
@@ -755,8 +700,8 @@ export const commands = [
     [option('from', '按题目顺序提供 JSON 回答数组，null 表示跳过该题', 'JSON 文件或 -')]),
   command('approval pending', '', '列出当前会话待处理的授权', noArgs, context => {
     context.needSession();
-    const entries = context.numbered('pending:' + requirePage(context), pendingApprovals(context.session));
-    return list(entries, item => item.tool + '  ' + item.targets.map(target => approvalTargetLabel(target)).join(' · '), '当前会话没有待授权请求');
+    const entries = context.numbered('pending:' + requirePage(context), [...pendingApprovals(context.session, context.snapshot)]);
+    return list(entries, item => item.connection ? '连接外部终端 · ' + item.application : item.tool + '  ' + item.targets.map(target => approvalTargetLabel(target)).join(' · '), '当前会话没有待授权请求');
   }),
   command('approval allow', '<ID|序号>', '批准当前会话的授权请求', one, (context, input) => decide(context, input, 'allow'),
     [option('target', '授权目标', 'file|directory|operation'), approvalScopeOption]),

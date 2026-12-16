@@ -19,7 +19,7 @@ import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, resolveSessionHome,
-  selectedSystemPrompt, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
+  selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
 import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
@@ -36,6 +36,7 @@ import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
 import { ConversationBody, clean, goalTone } from './conversation.js';
 import type { OutputSource } from './conversation.js';
+import { showToolInput } from './tool-input.js';
 import { SettingsPage } from './settings.js';
 import type { Form, MenuSearch } from './settings.js';
 import { PanelSelection, pageKey, withInsertion } from './panel-selection.js';
@@ -140,9 +141,7 @@ class Tui {
 
   tr = (key: Label, values?: Record<string, string | number>): string => say(this.language(), key, values);
   snapshot = (): Snapshot => this.data;
-  workspaceId = (): string | undefined => this.currentSession()?.workspaceId ?? this.home().workspace;
   showText = (title: string, lines: string[]): void => this.textDialog(title, lines);
-  addMcpReferences = (references: ConversationReference[]): Promise<void> => this.addReferences(references);
   private appearance() {
     return readAppearance(this.data.settings, { ...defaultAppearance,
       language: this.preference.lang ?? defaultAppearance.language, theme: this.preference.theme ?? defaultAppearance.theme });
@@ -452,6 +451,7 @@ class Tui {
     })), 'page:' + this.preference.page, 'page-menu');
   }
   private openPage(page: Page): void {
+    this.mcpInputShown = undefined;
     this.closeLayers();
     this.completion.close();
     this.editing = undefined;
@@ -1280,7 +1280,8 @@ class Tui {
     const queued = session?.queue.filter(input => input.requestId !== goal?.pendingRequestId) ?? [];
     const showQueue = queued.length > 0 && area.height >= 7;
     const questions = !waiting && area.height >= 7 ? this.questions(session) : undefined;
-    const questionRows = Number(Boolean(questions));
+    const [toolInput] = !waiting && area.height >= 7 ? sessionInputs(this.data, session) : [];
+    const questionRows = Number(Boolean(questions)) + Number(Boolean(toolInput));
     const chips = references || directive;
     const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible) + Number(showQueue) + questionRows;
     const preferred = expanded ? Math.floor(area.height * .68) : area.height >= 15 ? 6 : 4;
@@ -1323,6 +1324,11 @@ class Tui {
       const label = 'F7 ' + this.tr('askUser') + ' (' + questions.items.length + ')  ▸  ' + clean(questions.current.current.question);
       view.control(area.x, bodyY + bodyHeight + Number(showQueue), area.width,
         { id: 'questions', label, tone: 'info', use: () => this.openQuestions() });
+    }
+    if (toolInput) {
+      const label = (this.language() === 'zh-CN' ? '工具等待输入' : 'Input required') + ' · ' + toolInput.server;
+      view.control(area.x, bodyY + bodyHeight + Number(showQueue) + Number(Boolean(questions)), area.width,
+        { id: 'tool-input', label, tone: 'accent', use: () => showToolInput(this, toolInput) }, label + ' ▸ ' + clean(toolInput.message));
     }
     if (goalVisible && session && goal) {
       const state = goalStateLabel(session);
@@ -1535,15 +1541,10 @@ class Tui {
       }
     }
 
-    const mcpInput = current && this.data.mcpInputs.find(request => {
-      for (let id: string | undefined = request.sessionId; id; id = this.data.sessions.find(item => item.id === id)?.parentId) {
-        if (id === current.id) return true;
-      }
-      return false;
-    });
+    const [mcpInput] = sessionInputs(this.data, current);
     if (this.preference.page === 'conversation' && mcpInput && this.mcpInputShown !== mcpInput.id && !this.activeLayer()) {
       this.mcpInputShown = mcpInput.id;
-      this.settings.mcp.input(mcpInput);
+      showToolInput(this, mcpInput);
     }
 
     const limit = Math.min(columns, 108);

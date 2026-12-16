@@ -82,7 +82,6 @@ export const words = {
   questionPrevBatch: ['上一组', 'Previous group'], questionNextBatch: ['下一组', 'Next group'],
   questionOptional: ['可选回答，任务会继续执行', 'Optional. Work continues independently.'],
   tuiQuestionKeys: ['Tab 选择 · Enter 确认 · Esc 收起', 'Tab select · Enter confirm · Esc close'],
-  approvalTerminalDisconnect: ['可用 mokrew terminal disconnect 断开连接', 'Disconnect with mokrew terminal disconnect'],
   tuiUnknownCommand: ['找不到这条命令，按 Tab 补全', 'Unknown command. Press Tab to complete.'],
   tuiExitImpact: ['退出会中断运行中的任务，并断开其他客户端', 'Quitting interrupts running tasks and disconnects other clients'],
   stopRuntimeAndQuit: ['停止运行端并退出', 'Stop runtime and quit'],

@@ -92,7 +92,7 @@ test('external terminal clients exit cleanly while reconnect preserves the owner
     external.bridge = {
       terminalApplications: () => [app],
       async launchExternalTerminal(_app, launch) {
-        const pty = spawn(process.execPath, [cli, 'terminal', 'attach', launch.ticket], {
+        const pty = spawn(process.execPath, [cli, '--terminal-attach', launch.ticket], {
           name: 'xterm-256color', cols: 98, rows: 32, cwd: project,
           env: { ...process.env, MOKREW_DATA_DIR: launch.directory, TERM: 'xterm-256color' },
         });
