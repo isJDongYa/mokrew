@@ -54,7 +54,41 @@ export async function checkSessionDesktop(ctx, options) {
   await until(async()=> (await status()).mode==='edit','enter edit mode');
   const start=await status();
   const prior=await inspect('original',initial);
-  await manual(prior);
+  // Observe the real binding's native transaction, retaining provider identity
+  // and all production validation. The observer never applies a second edit.
+  const format=start.format;
+  const provider=host.runtime.tree.startById('mokrew.document.'+format);
+  const trace=[];
+  const observe=async (actor,invoke)=>{
+    const apply=provider.apply;
+    const own=Object.hasOwn(provider,'apply');
+    const begin=trace.length;
+    provider.apply=function(target,command,...args) {
+      if (target!==id) return apply.call(this,target,command,...args);
+      const native=this.get(id).native;
+      const before=native.ast();
+      const disk=digest();
+      const result=apply.call(this,target,command,...args);
+      const after=native.ast();
+      trace.push({actor,command,changedRoot:before!==after,prior:before.revision,next:after.revision,
+        disk,unchangedFile:disk===digest(),changed:result?.changed,impact:result?.affected});
+      return result;
+    };
+    try {
+      const output=await invoke();
+      await until(async()=> (await status()).dirty && trace.length>begin,'one native '+actor+' transaction');
+      const events=trace.slice(begin);
+      record(actor+'-transaction',{events});
+      assert.equal(events.length,1);
+      assert.equal(events[0].changedRoot,true);
+      assert.equal(events[0].unchangedFile,true);
+      return output;
+    } finally {
+      if (own) provider.apply=apply;
+      else delete provider.apply;
+    }
+  };
+  await observe('ui',()=>manual(prior));
   await until(async()=> (await status()).dirty,'manual change has reached the live AST');
   const edited=await inspect('ui-live',changed);
   assert.equal((await status()).cursor,start.cursor+1);
@@ -71,7 +105,7 @@ export async function checkSessionDesktop(ctx, options) {
   await history(false,'ui-redo');
   const target=await history(true,'undo-before-agent');
   const input={id,revision:target.reply.document.revision,requestId:'session-417',command:agent(target)};
-  const receipt=await invoke('document_edit',input);
+  const receipt=await observe('agent',()=>invoke('document_edit',input));
   record('agent-commit',{input,receipt});
   const live=await inspect('agent-live',changed);
   assert.equal((await status()).cursor,start.cursor+1);
