@@ -209,3 +209,201 @@ if(fixtures)for(const fixture of ['xlsx-87-harbor-linked-workbooks.xlsx','xlsx-3
     doc.close();
   });
 }
+
+test('U-G43 editing local query steps writes cells and both metadata copies atomically',()=>{
+  const book=blank(file,{preview:false}),request=cmd('range');
+  const source=JSON.parse(request.localQuery.spec);
+  book.apply(request);
+  const query=sources(book).find(r=>r.kind==='query'),sheet=book.ast().workbook.sheets[0].id;
+  const spec=JSON.stringify({...source,steps:[{kind:'sort',column:'读数',descending:true}]});
+  const update=(nextSpec,extra={})=>({kind:'sheet.setRange',sheet,startCell:'A2',values:[input[2],input[1]],queryRefresh:{
+    sourceKind:'range',range:query.reference,fields:input[0],part:query.part,connectionId:Number(query.connection),
+    path:'',nextSpec,...extra,
+  }});
+  for(const invalid of [{name:'Other'},{kind:'folder'},{header:7},{steps:[{kind:'sort'}]},
+      {steps:[{kind:'unknown'}]},{steps:[{kind:'type',column:'站点',type:'unknown'}]},
+      {steps:[{kind:'nonempty',path:'/tmp/hidden'}]}]){
+    refused(book,update(JSON.stringify({...source,steps:[],...invalid})),/查询|来源/u);
+  }
+  refused(book,update(spec,{fields:['missing','读数']}),/字段/u);
+  refused(book,update(spec,{range:'A1:B2'}),/范围/u);
+  const check=(doc,next,first)=>{
+    assert.equal(read(doc,sheet,'A2').value,first);
+    assert.deepEqual(sources(doc).map(r=>r.localSpec),[next,next]);
+    assert.deepEqual(agent(doc,'extensions',{limit:100}).items.filter(r=>['query-table','connection'].includes(r.kind))
+      .map(r=>r.localSpec),[next,next]);
+  };
+  book.apply(update(spec));check(book,spec,'South');
+  assert.ok(book.undo());check(book,request.localQuery.spec,'North');
+  assert.ok(book.redo());check(book,spec,'South');
+  for(const mode of ['full','incremental']){
+    const after=reopen(book,mode);
+    check(after,spec,'South');
+    const onlySteps=JSON.stringify({...source,steps:[{kind:'nonempty'}]});
+    after.apply(update(onlySteps));check(after,onlySteps,'South');
+    const again=reopen(after,mode);check(again,onlySteps,'South');again.close();
+    assert.ok(after.undo());check(after,spec,'South');
+    after.close();
+  }
+  book.close();
+});
+
+
+test('U-G42/43 six local saves preserve result widths, hidden bindings, query table styles and text connection metadata',async()=>{
+  let book=blank(file,{preview:false});
+  const deliver=(kind,name,values,options={})=>{
+    const request=cmd(kind,name,values);
+    request.expectedColumns=values[0].length;
+    request.localQuery={name,spec:JSON.stringify({
+      version:1,kind,name:kind==='text'?'west.csv':name,header:1,columns:values[0].map((_,i)=>i),steps:[],
+      ...(kind==='text'?{delimiter:','}:{}),
+    }),...options};
+    return request;
+  };
+  const station='Station values',same='Station_values',sample='转换示例文件-bxgrp16dir',merged='合并结果-bxgrp16dir';
+  const stationData=flow=>[['Valve','Flow','Stage'],['Oak',10,'Morning'],['Cedar',flow,'Afternoon'],
+    ['Pine',30,'Morning'],['Maple',40,'Evening'],['Spare',55,'Afternoon']];
+  const expected=new Map([[station,[same,[95,79,140]]]]);
+  const stage=async(flow,only=false)=>{
+    for(const mode of ['full','incremental']){
+      const bytes=book.compile({mode}).bytes;
+      const copy=open(file,bytes,{preview:false});
+      const {workbook,worksheets}=copy.ast(),rows=sources(copy);
+      const parts=unzipSync(bytes),xml=key=>strFromU8(parts[key]);
+      const styles=xml('xl/styles.xml'),connections=xml('xl/connections.xml');
+      assert.equal(styles.match(/name="TableStylePreset3_Accent1"/gu)?.length,1);
+      assert.equal(styles.match(/<(?:\w+:)?tableStyleElement\b/gu)?.length,7);
+      assert.match(styles,/type="firstRowStripe"/u);
+      assert.match(styles,/tint="0.799981688894314"/u);
+      assert.equal(xml('xl/workbook.xml').match(/name="ExternalData_1"/gu)?.length,expected.size);
+      assert.equal(rows.filter(r=>r.kind==='connection').length,expected.size+Number(only));
+      assert.equal(rows.filter(r=>r.kind==='query').length,expected.size);
+      assert.doesNotMatch(connections,/DataMashup|dbPr|\/nocontact\//iu);
+      for(const [name,[table,widths]] of expected){
+        const sheet=workbook.sheets.find(s=>s.name===name);
+        const query=rows.find(r=>r.kind==='query'&&r.sheet===name);
+        assert.equal(query.title,name);
+        assert.equal(query.localSpec,rows.find(r=>r.kind==='connection'&&r.connection===query.connection).localSpec);
+        assert.match(xml(query.part),/name="ExternalData_1"/u);
+        assert.ok(connections.includes('name="查询 - '+name+'"'));
+        assert.equal(worksheets.get(sheet.id).tables[0].name,table);
+        const columns=[...xml(sheet.partPath).matchAll(/<(?:\w+:)?col\b[^>]*\bwidth="([^"]+)"/gu)];
+        assert.deepEqual(columns.map(c=>Math.round(Number(c[1])*13)),widths);
+        if(name===station)assert.equal(read(copy,sheet.id,'B3').value,flow);
+      }
+      if(only){
+        assert.match(connections,/name="west" type="6"/u);
+        assert.match(connections,/textPr\b[^>]*sourceFile=""[^>]*prompt="0"[^>]*tab="0"[^>]*comma="1"/u);
+      }
+      const schema=await copy.validateSchema({});
+      assert.equal(schema.invalidParts,0,JSON.stringify(schema.issues));
+      copy.close();
+    }
+    const next=reopen(book);
+    book.close();book=next;
+  };
+  try{
+    book.apply(deliver('workbook',station,stationData(20)));
+    await stage(20);
+    for(const flow of [215,330]){
+      const query=sources(book).find(r=>r.kind==='query'),data=stationData(flow);
+      book.apply({kind:'sheet.setRange',sheet:book.ast().workbook.sheets[0].id,startCell:'A2',values:data.slice(1),
+        queryRefresh:{sourceKind:'workbook',path:'/nocontact/bxgrp16out.xlsx',fields:data[0],
+          range:query.reference,part:query.part,connectionId:Number(query.connection)}});
+      await stage(flow);
+    }
+    book.apply(deliver('range',same,stationData(330)));
+    expected.set(same,['Station_values3',[95,79,140]]);
+    await stage(330);
+    book.apply({kind:'document.batch',commands:[
+      deliver('folder',sample,[['Key','Name','Qty'],['B1','East','3'],['B2','Pier','4']]),
+      deliver('folder',merged,[['源名称','Key','Name','Qty'],['east.csv','B1','East',3],['east.csv','B2','Pier',4],
+        ['west.csv','A1','Bay, West',10],['west.csv','A2','Reef',0]]),
+    ]});
+    expected.set(sample,['转换示例文件_bxgrp16dir',[67,92,65]]);
+    expected.set(merged,['合并结果_bxgrp16dir',[113,67,134,65]]);
+    await stage(330);
+    book.apply(deliver('text','west',[['Key','Name','Qty'],['A1','Bay, West',10],['A2','Reef',0]],{onlyConnection:true}));
+    await stage(330,true);
+  }finally{book.close()}
+});
+
+test('U-G42/43 connection properties rebind only a detached local text source and retain its native wizard settings',async()=>{
+  const book=blank(file,{preview:false});
+  const request=cmd('text','west');
+  const settings={quote:'"',collapse:false,delimiters:[','],breaks:[],fixed:false,trailingMinus:true,types:['auto','auto','auto']};
+  const spec=(name,textOptions=settings,extra={})=>JSON.stringify({
+    version:1,kind:'text',name,header:1,columns:[0,1,2],steps:[],encoding:'utf-8',delimiter:',',textOptions,...extra,
+  });
+  request.localQuery={name:'west',onlyConnection:true,spec:spec('west.csv')};
+  book.apply(request);
+  book.apply(cmd('workbook'));
+  const conn=doc=>sources(doc).find(r=>r.kind==='connection'&&r.dataType==='6');
+  const id=Number(conn(book).connection);
+  const update=patch=>({kind:'workbook.setConnection',connectionId:id,...patch});
+  const nextSpec=spec('east.csv');
+  const check=(doc,title,description,localSpec)=>{
+    const item=conn(doc);
+    assert.equal(item.title,title);assert.equal(item.description,description);
+    assert.equal(item.localSpec,localSpec);
+    assert.equal(item.connection,String(id));
+    assert.ok(!item.refresh.onLoad&&!item.refresh.background);
+    const entry=agent(doc,'extensions',{limit:100}).items.find(row=>row.kind==='connection'&&row.localSpec===localSpec);
+    assert.ok(entry);
+    return strFromU8(unzipSync(doc.serialize())[item.part]);
+  };
+  const bound=sources(book).find(r=>r.kind==='query');
+  refused(book,update({connectionId:Number(bound.connection),localSpec:nextSpec}),/referenced/u);
+  for(const patch of [{name:' '},{name:'../east'},{name:'查询 - '+bound.title},{description:'/tmp/east.csv'},
+      {description:'token = test'},{localSpec:spec('east.csv',settings,{path:'/tmp/east.csv'})},
+      {localSpec:spec('east.csv',settings,{kind:'workbook'})},{localSpec:spec('east.xlsx')},{localSpec:null},
+      {localSpec:spec('east.csv',{...settings,breaks:[4,1],fixed:true})},
+      {localSpec:spec('east.csv',{...settings,types:['unexpected']})},
+      {localSpec:spec('east.csv',{...settings,delimiters:[]})},{background:true},{refreshOnLoad:true}]){
+    refused(book,update(patch),/查询|名称|文本|连接/u);
+  }
+  book.apply(update({localSpec:nextSpec}));
+  assert.match(check(book,'west',undefined,nextSpec),/<textFields><textField\s*\/><\/textFields>/u);
+  assert.ok(book.undo());check(book,'west',undefined,request.localQuery.spec);
+  assert.ok(book.redo());check(book,'west',undefined,nextSpec);
+  const fixed=spec('east.csv',{...settings,fixed:true,breaks:[4,10],types:['text','day-month-year','skip']},{header:2});
+  book.apply(update({name:'东站',description:'East <A> & B',localSpec:fixed,commandVersion:1,requires:['argumentProfiles'],
+    argumentProfile:'connectionId=number,description=string,localSpec=string,name=string'}));
+  for(const mode of ['full','incremental']){
+    const copy=reopen(book,mode);
+    const xml=check(copy,'东站','East <A> & B',fixed);
+    assert.match(xml,/textPr\b[^>]*sourceFile=""[^>]*delimited="0"[^>]*firstRow="2"/u);
+    assert.match(xml,/type="DMY" position="4"/u);assert.match(xml,/type="skip" position="10"/u);
+    assert.doesNotMatch(xml,/west\.csv|file:\/\/|dbPr/iu);
+    copy.apply(update({description:''}));
+    check(copy,'东站',undefined,fixed);
+    const csv=spec('east.csv',{...settings,collapse:true,quote:"'",delimiters:[';','\t'],types:['auto','text','auto']},{delimiter:';'});
+    copy.apply(update({localSpec:csv}));
+    const final=reopen(copy,mode);
+    const props=check(final,'东站',undefined,csv);
+    assert.match(props,/<textFields><textField\s*\/><textField type="text"\s*\/><\/textFields>/u);
+    assert.match(props,/textPr\b[^>]*tab="1"[^>]*semicolon="1"[^>]*consecutive="1"[^>]*qualifier="singleQuote"/u);
+    const validation=await final.validateSchema({});
+    assert.equal(validation.invalidParts,0,JSON.stringify(validation.issues));
+    assert.equal(final.ast().workbook.sheets.length,2);
+    assert.equal(sources(final).find(r=>r.kind==='query').localSpec,bound.localSpec);
+    final.close();copy.close();
+  }
+  book.close();
+});
+
+test('U-G42/43 connection properties cannot redirect or rename text data already bound to a pivot cache',()=>{
+  const doc=blank(file,{preview:false}),request=cmd('text','West');
+  request.localQuery.onlyConnection=true;
+  const spec=request.localQuery.spec;
+  try{
+    doc.apply({kind:'document.batch',commands:[request,{
+      kind:'sheet.createPivotTable',sheetId:original,sourceSheetId:'',range:'A1:B3',name:'',rowField:0,columnField:null,
+      valueField:1,subtotal:'sum',destination:'A1',querySource:{spec,values:input},
+    }]});
+    const id=Number(sources(doc).find(r=>r.kind==='connection').connection);
+    for(const patch of [{name:'East'},{description:'Rebound'},{localSpec:spec.replace('readings.csv','east.csv')}]){
+      refused(doc,{kind:'workbook.setConnection',connectionId:id,...patch},/referenced/u);
+    }
+  }finally{doc.close()}
+});

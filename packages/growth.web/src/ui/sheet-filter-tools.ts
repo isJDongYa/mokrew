@@ -436,6 +436,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
       if (!lifetime.signal.aborted) status.textContent = error instanceof Error ? error.message : String(error);
     });
   }, glyph, 'worksheet-filter-button');
+  control.disabled=!!edit&&!edit.filterAllowed;
   control.setAttribute('aria-haspopup', 'dialog');
   control.setAttribute('aria-expanded','false');
   control.dataset.filtered = String(Boolean(criteria));

@@ -52,11 +52,13 @@ export async function checkXlsxProtection(context) {
   await close();
   await review();
   await command('允许编辑区域');
-  const form='.form-popover';
+  const form='.sheet-allowed-ranges';
+  await hit('create an editable range',form+' button[aria-label=新建]');
   await until(()=>evaluate('Boolean('+ui(form+' input[aria-label="区域名称"]')+')'),'show allowed range title and cell coordinates');
   await valueOf(form+' input[aria-label="区域名称"]','Gauge recording range');
   await valueOf(form+' input[aria-label="范围"]','B5:B6 C7');
-  await click(form+' button[aria-label=更新列表]');
+  await click(form+' button[type=submit]');
+  await until(()=>evaluate('Boolean('+ui(form+' [role=option]')+')'),'new range in draft list');
   await click(form+' button[aria-label=确定]');
   await waitForForm();
   await until(async()=> {

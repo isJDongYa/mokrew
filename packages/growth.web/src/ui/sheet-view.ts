@@ -159,6 +159,7 @@ type SheetOptions = {
   clipboardSource?: () => SheetClipboardSource | undefined;
   clearClipboardSource?: (force?: boolean) => boolean;
   toggleFilter?: () => void;
+  spell?: (anchor:HTMLElement,selection:SheetSelection)=>void;
   cellMenu?: (anchor: Anchor, cell: HTMLElement, selection: SheetSelection) => void;
   pictureMenu?: (sheet:string,ranges:readonly string[])=>MenuAction;
   quickFormat?: (selection: SheetSelection) => HTMLElement | undefined;
@@ -2611,6 +2612,14 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     });
   }
   root.addEventListener('keydown',event=>{
+    if (event.key==='F7' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !entry && !wizardSheet
+        && options.editable && options.spell && latestSelection && !event.isComposing
+        && (event.target===cellInput||!(event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]')))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if(!event.repeat)options.spell(formulaBar,latestSelection);
+      return;
+    }
     if (event.shiftKey && event.key==='F3' && !event.ctrlKey && !event.metaKey && !event.altKey && !entry && options.editable) {
       event.preventDefault();
       event.stopPropagation();
@@ -5568,6 +5577,20 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       }
     },
     autoSum,insertFunction,pickName,
+    spellingCell(sheetId:string,reference:string){
+      const next=sheetAddress(reference);
+      if(!next||!selectable(next)||current?.sheet.id!==sheetId||entry||wizardSheet)return;
+      if(selectedRanges.some(ref=>{
+        const bounds=sheetRange(ref);
+        return bounds&&next.row>=bounds.start.row&&next.row<=bounds.end.row&&next.column>=bounds.start.column&&next.column<=bounds.end.column;
+      })){
+        active=anchorOf(next);
+        revealActiveCell();
+        updateFormula();
+        rememberGrid();
+      }else choose(next,true);
+      schedule();
+    },
     previewSort:(range:string)=>{
       const preview=sheetRange(range);
       sortPreview=preview;

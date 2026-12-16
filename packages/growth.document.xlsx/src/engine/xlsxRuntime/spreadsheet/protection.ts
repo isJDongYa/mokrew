@@ -1,6 +1,6 @@
 import { sheetCellWritable } from '@mokrew/document/sheet-layout';
 import type { SheetProtectionRanges } from '@mokrew/document/sheet-layout';
-import { parseXlsxCellReference, formatXlsxCellReference } from '@mokrew/document/xlsx/cell-reference';
+import { parseXlsxCellReference, parseXlsxCellRangeReference, formatXlsxCellReference } from '@mokrew/document/xlsx/cell-reference';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
 import { parseXlsxStylesModel, resolveXlsxCellFormat } from './styles.js';
 
@@ -22,8 +22,7 @@ const objectEdits = [
   'setFormControlValue','setFormCheckboxState',
 ];
 const permissionFields = new Map([
-  ['sheet.setRangeStyle', 'formatCells'], ['sheet.setAutoFilterColumn', 'autoFilter'], ['sheet.setAutoFilter', 'autoFilter'],
-  ['sheet.filterRange', 'autoFilter'], ['sheet.setSortState', 'sort'], ['sheet.sortRange', 'sort'],
+  ['sheet.setRangeStyle', 'formatCells'], ['sheet.setAutoFilterColumn', 'autoFilter'], ['sheet.setSortState', 'sort'], ['sheet.sortRange', 'sort'],
   ['sheet.setColumnProperties', 'formatColumns'], ['sheet.setRowProperties', 'formatRows'],
   ['sheet.autoFitColumns','formatColumns'], ['sheet.autoFitRows','formatRows'],
   ['sheet.insertRows','insertRows'], ['sheet.deleteRows','deleteRows'],
@@ -50,6 +49,8 @@ export function protectedSheetCommand(protection:Record<string,unknown>|undefine
 }
 
 type Worksheet = { name: string; protection?: Record<string, unknown>; protectedRanges?: SheetProtectionRanges;
+  autoFilter?: {reference?:string};
+  tables?: readonly {id:string;filter?:{reference?:string}}[];
   cellPresentations?: ReadonlyMap<string, { resolvedStyle: { protection: { locked: boolean } } }>;
   rows: readonly { index: number; customFormat?: boolean; styleIndex?: number }[];
   columnRanges?: readonly { min: number; max: number; styleIndex?: number }[] };
@@ -115,18 +116,32 @@ export function assertWorkbookProtection(ast: ProtectionAst, entries: ReadonlyMa
     if ((!protection.verifier || unlock) && command.protection === null) return;
     throw new Error('请先解除现有工作表保护，再改变保护设置。');
   }
-  if (kind === 'sheet.setCell' || kind === 'sheet.setTypedCell' || kind === 'sheet.setRange') {
+  if (kind === 'sheet.setAutoFilterColumn' && protection.autoFilter === false) {
+    const filter = command.tableId ? sheet.tables?.find(item=>item.id===command.tableId)?.filter : sheet.autoFilter;
+    if (!filter?.reference || filter.reference!==command.reference)
+      throw new Error('工作表受保护，只能使用现有筛选区域的列筛选。');
+    return;
+  }
+  // Permission to sort does not grant write access to the locked records.
+  // Walk the data rows only, using exactly the same checks as ordinary writes.
+  const sorting=kind==='sheet.sortRange' && protection.sort===false;
+  if (sorting || kind === 'sheet.setCell' || kind === 'sheet.setTypedCell' || kind === 'sheet.setRange') {
     const range = kind === 'sheet.setRange';
-    const cell = range ? command.startCell : command.cell;
+    const cell = sorting ? command.range : range ? command.startCell : command.cell;
     const values = range ? command.values : [[null]];
     if (typeof cell !== 'string' || !Array.isArray(values) || values.some(row => !Array.isArray(row))) {
       throw new Error('请输入有效的工作表单元格或区域。');
     }
-    const { row, column } = parseXlsxCellReference(cell);
+    const bounds=sorting ? parseXlsxCellRangeReference(String(command.range)) : undefined;
+    const { row, column } = bounds?.start ?? parseXlsxCellReference(cell);
+    const height=bounds ? bounds.end.row-row+1 : values.length;
+    const width=bounds ? bounds.end.column-column+1 : undefined;
+    if (width && width*height>1_000_000) throw new Error('排序区域过大。');
     let styles;
-    for (const [rowOffset, columns] of values.entries()) {
-      for (const columnOffset of columns.keys()) {
-        const targetRow = row + rowOffset, targetColumn = column + columnOffset;
+    for (let r=sorting&&command.hasHeader===true?1:0;r<height;r++) {
+      const count=width ?? values[r].length;
+      for (let c=0;c<count;c++) {
+        const targetRow = row + r, targetColumn = column + c;
         const ref = formatXlsxCellReference({ row: targetRow, column: targetColumn });
         let locked = sheet.cellPresentations?.get(ref)?.resolvedStyle.protection.locked;
         if (locked === undefined) {

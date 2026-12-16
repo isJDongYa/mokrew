@@ -1,4 +1,4 @@
-import { localSourceKind, type LocalSourceKind } from '../spreadsheet/localQuery.js';
+import { localSourceKind, validateLocalQueryUpdate, type LocalSourceKind } from '../spreadsheet/localQuery.js';
 import { isAbsolute } from 'node:path';
 import { delimitedTarget } from './delimitedTarget.js';
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from '../spreadsheet/cellReference.js';
@@ -20,7 +20,7 @@ type Grid = Parameters<typeof delimitedTarget>[0];
 type GridSheet = NonNullable<ReturnType<Grid['worksheets']['get']>>;
 type Source = Omit<Grid,'worksheets'> & {workbook:DataSources; worksheets:ReadonlyMap<string,GridSheet & {tables?:readonly Table[]}>};
 type Input = {sheet:string; startCell:string; values:readonly (readonly unknown[])[];
-  queryRefresh:{sourceKind?:LocalSourceKind;part:string;connectionId:number;path:string;range:string;fields:string[];sourceSha256?:string}};
+  queryRefresh:{nextSpec?:string;sourceKind?:LocalSourceKind;part:string;connectionId:number;path:string;range:string;fields:string[];sourceSha256?:string}};
 
 // Do not project database strings, credentials, file paths or cached cell contents.
 export function *dataSourceMetadata(workbook:DataSources) {
@@ -67,6 +67,7 @@ export function projectQueryRefresh(ast:Source,input:Input) {
     throw new Error('查询、表或连接已变更，请重新选择来源。');
   if (query.localSpec!==connection.localSpec || query.localSpec && localSourceKind(query.localSpec)!==kind)
     throw new Error('本地查询类型或连接已变更，请重新选择来源。');
+  if(src.nextSpec!==undefined)validateLocalQueryUpdate(query.localSpec,src.nextSpec);
   if(query.disableRefresh)throw new Error('此查询已禁用刷新。');
   const box=parseXlsxCellRangeReference(table.range);
   const body=box.start.row+table.headerRowCount;

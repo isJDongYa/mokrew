@@ -10,7 +10,8 @@ import { deleteXlsxCalculationChain, invalidateXlsxCalculationChain, rebuildXlsx
 import { applyXlsxWorkbookResourceEdit } from './workbookResourceEditor.js';
 import { applyXlsxWorksheetBackground } from './worksheetBackground.js';
 import { applyXlsxWorksheetPropertiesEdit, applyXlsxWorksheetTabColorEdit, applyXlsxWorksheetViewStateEdit } from './worksheetViewEditor.js';
-import { applyXlsxWorksheetColumnPropertiesEdit, applyXlsxWorksheetFormatPropertiesEdit, applyXlsxWorksheetRowPropertiesEdit } from './worksheetDimensionEditor.js';
+import { queryColumnWidths } from './localQuery.js';
+import { applyXlsxWorksheetColumnPropertiesEdits, applyXlsxWorksheetColumnPropertiesEdit, applyXlsxWorksheetFormatPropertiesEdit, applyXlsxWorksheetRowPropertiesEdit } from './worksheetDimensionEditor.js';
 import { applyXlsxWorksheetCellPropertiesEdit, applyXlsxWorksheetTypedCellEdit } from './worksheetGridEditor.js';
 import { applyXlsxSharedStringCellEdit, compactXlsxSharedStrings } from './sharedStrings.js';
 import { applyXlsxInsertCellImageEdit, applyXlsxWorksheetRichValueEdit } from './richValueEditor.js';
@@ -140,8 +141,13 @@ register('workbook.importDelimitedSheet', (entries, command) => {
     if (localQuery!==undefined) {
         if (values[0].some(v=>typeof v!=='string'||!v.trim())) throw new Error('查询表需要有效的文本列名。');
         const range='A1:'+formatXlsxCellReference({row:values.length,column:width});
-        changed.push(...applyXlsxAddTableEdit(entries,{sheetId:sheet.id,range,columns:values[0],localQuery,
-            style:{name:'TableStyleMedium2',showRowStripes:true}}));
+        // Resize only a newly created data sheet. Keep user-configured
+        // dimensions when placing an imported table on an existing worksheet.
+        changed.push(...applyXlsxWorksheetFormatPropertiesEdit(entries,{sheetId:sheet.id,
+            defaultColumnWidth:11.0769230769231,defaultRowHeight:16.8}));
+        const edits=queryColumnWidths(values).map((columnWidth,i)=>({sheetId:sheet.id,min:i+1,max:i+1,width:columnWidth}));
+        changed.push(...applyXlsxWorksheetColumnPropertiesEdits(entries,edits));
+        changed.push(...applyXlsxAddTableEdit(entries,{sheetId:sheet.id,range,columns:values[0],localQuery}));
     }
     return [...new Set(changed)];
 }, { invalidatesCalculation: true });

@@ -7,6 +7,7 @@ import { assertPivotWrites, pivotLocked } from './protectionView.js';
 import { xlsxPivotPartPaths } from '../spreadsheet/pivotDefinitionEditor.js';
 import { formatXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { evaluateNumericAggregate } from '../spreadsheet/formulaCalculation.js';
+import { localSourceKind } from '../spreadsheet/localQuery.js';
 
 const ref=(row,column)=>formatXlsxCellReference({row,column});
 const overlap=(a,b)=>a.start.row<=b.end.row && b.start.row<=a.end.row && a.start.column<=b.end.column && b.start.column<=a.end.column;
@@ -43,7 +44,44 @@ function aggregate(values,operation) {
   return evaluateNumericAggregate(operation,values.filter(item=>item.kind==='number').map(item=>item.value));
 }
 
+// Query pivots consume the approved in-memory projection, never a path stored
+// in the workbook. Only one unbound local connection may own this snapshot.
+function queryPivotSource(workbook,command) {
+  const {spec,values}=command.querySource??{};
+  if(command.sourceSheetId!==''||!localSourceKind(spec))throw Error('本地查询透视表的来源无效。');
+  const used=new Set([
+    ...(workbook.advancedData?.queryTables??[]).map(q=>q.connectionId),
+    ...(workbook.advancedData?.pivotCacheDefinitions??[]).map(c=>c.source.connectionId),
+  ]);
+  const matches=(workbook.connections??[]).filter(c=>c.localSpec===spec&&!c.deleted&&!used.has(c.connectionId));
+  if(matches.length!==1)throw Error(matches.length?'查询来源匹配多个连接，请先消除歧义。':'找不到可用的本地查询连接。');
+  const {connectionId}=matches[0];
+  const range=parseXlsxCellRangeReference(command.range);
+  const width=range.end.column,height=range.end.row;
+  if(range.start.column!==1||range.start.row!==1||width<2||height<2||width*height>50_000||
+      !Array.isArray(values)||values.length!==height)
+    throw Error('查询范围必须与实际透视表来源大小一致。');
+  function value(v){
+    if(v===null)return {kind:'blank'};
+    if(typeof v==='boolean')return {kind:'boolean',value:v};
+    if(Number.isFinite(v))return {kind:'number',value:v};
+    if(typeof v==='string'&&v.length<=32767&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ud800-\udfff\ufffe\uffff]/u.test(v))return label(v);
+    throw Error('查询透视表中含有无效单元格。');
+  }
+  const records=Array.from(values,row=>{
+    if(!Array.isArray(row)||row.length!==width)throw Error('查询透视表字段数不一致。');
+    return Array.from(row,value);
+  });
+  const headers=records.shift().map(cell=>{
+    if(cell.kind!=='text'||!cell.value.trim()||cell.value.length>255)throw Error('透视表需要有效的文本列名。');
+    return cell.value;
+  });
+  if(new Set(headers.map(s=>s.trim().toLocaleLowerCase('und'))).size!==width)throw Error('查询透视表的字段名不能重复。');
+  return {source:{kind:'external',connectionId},range,headers,records};
+}
+
 export function captureXlsxPivotSource(ast,command) {
+  if(command.querySource!==undefined)return queryPivotSource(ast.workbook,command);
   const input=dataToolContext(ast,{sheetId:command.sourceSheetId,range:command.range});
   const {sheet:source,range,width,height,value}=input;
   if(height<=1 || width<=1 || width*height>50_000) throw new Error('Choose a pivot source with unique header cells and at least one data row');
@@ -111,8 +149,12 @@ export function planNativeXlsxPivot(ast,command,editing) {
   const rowValues=axis(rowField);
   const colValues=columnField===null ? [] : axis(columnField);
   const [functionName,operation]=extended?[subtotal,subtotal]:functions.get(subtotal);
-  const fieldCaption=extended&&editing.table.dataFields[0].name||functionName+' of '+headers[valueField];
-  const dataCaption=headers.includes('Values') ? 'Pivot values' : 'Values';
+  const query=source.kind==='external'&&source.connectionId!==undefined;
+  const summary={sum:'求和项',average:'平均值项',count:'计数项',countNums:'数值计数项',max:'最大值项',min:'最小值项'};
+  const fieldCaption=query?summary[subtotal]+':'+headers[valueField]:
+    extended&&editing.table.dataFields[0].name||functionName+' of '+headers[valueField];
+  const dataCaption=query?(headers.includes('值')?'透视值':'值'):(headers.includes('Values') ? 'Pivot values' : 'Values');
+  const totalCaption=query?'总计':'Grand Total';
   const byRow=new Map(),byColumn=new Map(),byBoth=new Map();
   const add=(map,k,v)=>{ const bucket=map.get(k) ?? []; bucket.push(v); map.set(k,bucket); };
   for(const record of records) {
@@ -129,8 +171,9 @@ export function planNativeXlsxPivot(ast,command,editing) {
   }
   const blank={kind:'blank'};
   const returned={
-    name:editing?.table.name ?? nextPivotName(ast,command.name),cacheId:editing?.table.cacheId ?? nextCacheId(ast),sourceSheetId:source.id,sourceSheet:source.name,sourceRange:range.reference,
-    headers,records,shared:editing?.shared??indexSets.map((items,index)=>editing || index===rowField || index===columnField ||
+    name:editing?.table.name ?? nextPivotName(ast,command.name,query),cacheId:editing?.table.cacheId ?? nextCacheId(ast),
+    ...(query?{queryConnectionId:source.connectionId}:{sourceSheetId:source.id,sourceSheet:source.name,sourceRange:range.reference}),
+    headers,records,shared:editing?.shared??indexSets.map((items,index)=>query || editing || index===rowField || index===columnField ||
       [...items.values()].some(v=>v.kind==='date') ? sortedValues(items) : []),
     rowField,columnField,valueField,subtotal,fieldCaption,dataCaption,sheetId:sheet.id,
     ...(grouping?{grouping,axisCacheIndexes:{
@@ -161,14 +204,14 @@ export function planNativeXlsxPivot(ast,command,editing) {
   const axisHeading=presentation?.caption || headers[rowField];
   const report=columnField===null ? [[label(axisHeading),label(fieldCaption)]]
     : [[label(fieldCaption),label(headers[columnField]),...colValues.map(()=>blank)],
-      [label(axisHeading),...colValues.map(axisLabel),label('Grand Total')]];
+      [label(axisHeading),...colValues.map(axisLabel),label(totalCaption)]];
   for(const row of rowValues) {
     report.push([axisLabel(row),...colValues.map(column=>{
       const values=byBoth.get(key(row)+' '+key(column));
       return values ? aggregate(values,operation) : blank;
     }),byRow.has(key(row))?aggregate(byRow.get(key(row)),operation):blank]);
   }
-  report.push([label('Grand Total'),...colValues.map(column=>aggregate(byColumn.get(key(column)),operation)),
+  report.push([label(totalCaption),...colValues.map(column=>aggregate(byColumn.get(key(column)),operation)),
     aggregate(records.map(record=>record[valueField]),operation)]);
   if (presentation && presentation.showDataAs!=='normal') {
     const first=columnField===null?1:2, last=report.length-1, end=columnCount-1;
@@ -238,7 +281,7 @@ export function planNativeXlsxPivot(ast,command,editing) {
   return {sheet,rows,collisions,blockers,definition:{...returned,location},destination:location};
 }
 
-function nextPivotName(ast,requested) {
+function nextPivotName(ast,requested,query=false) {
   const existing=new Set((ast.workbook.advancedData?.pivotTables ?? []).map(item=>item.name.toLocaleLowerCase('und')));
   if(requested!==undefined && requested!=='') {
     if(typeof requested!=='string' || !/^[\p{L}_][\p{L}\p{N}_.]{0,127}$/u.test(requested)
@@ -246,8 +289,9 @@ function nextPivotName(ast,requested) {
     return requested;
   }
   let part=1;
-  while(existing.has('pivottable'+part)) part+=1;
-  return 'PivotTable'+part;
+  const prefix=query?'数据透视表':'PivotTable';
+  while(existing.has(prefix.toLocaleLowerCase('und')+part)) part+=1;
+  return prefix+part;
 }
 
 function nextCacheId(ast) {
@@ -278,7 +322,8 @@ export function stageXlsxPivotDefinition(ast,plan) {
   const primitive=value=>value.kind==='error' ? value : addressValue(value);
   const definition=Object.freeze({
     id:'workbook:pivot-cache-definition:'+edit.cacheId,cacheId:edit.cacheId,partPath:cachePart,
-    source:Object.freeze({kind:'worksheet',sheetName:edit.sourceSheet,reference:edit.sourceRange}),
+    source:Object.freeze(edit.queryConnectionId!==undefined?{kind:'external',connectionId:edit.queryConnectionId}:
+      {kind:'worksheet',sheetName:edit.sourceSheet,reference:edit.sourceRange}),
     recordCount:edit.records.length,saveData:true,refreshOnLoad:false,calculatedItems:Object.freeze([]),
     fields:Object.freeze(edit.headers.map((name,index)=>Object.freeze({index,name,databaseField:true,
       sharedItems:Object.freeze(edit.shared[index].map(primitive)),
@@ -296,8 +341,11 @@ export function stageXlsxPivotDefinition(ast,plan) {
   const table=Object.freeze({
     id:'worksheet:pivot-table:'+encodeURIComponent(tablePart),sourcePart:edit.destinationPart,partPath:tablePart,name:edit.name,
     cacheId:edit.cacheId,cachePartPath:cachePart,dataCaption:edit.dataCaption,refreshDataOnOpen:false,
-    layout:Object.freeze({mode:'tabular',compact:false,outline:false,compactData:false,outlineData:false,indent:1}),
-    location:Object.freeze({reference:edit.location,firstHeaderRow:Number(edit.columnField!==null),firstDataRow:edit.columnField===null?1:2,firstDataColumn:1}),
+    layout:Object.freeze(edit.queryConnectionId!==undefined
+      ?{mode:'outline',compact:false,outline:true,compactData:false,outlineData:true,indent:0}
+      :{mode:'tabular',compact:false,outline:false,compactData:false,outlineData:false,indent:1}),
+    location:Object.freeze({reference:edit.location,firstHeaderRow:Number(edit.queryConnectionId!==undefined||edit.columnField!==null),
+      firstDataRow:edit.columnField===null?1:2,firstDataColumn:1}),
     fields:Object.freeze(edit.headers.map((_,index)=>Object.freeze({index,axis:index===edit.rowField?'axisRow':index===edit.columnField?'axisCol':undefined,
       dataField:index===edit.valueField,showAll:false, compact:false, outline:true, defaultSubtotal:false, subtotals:Object.freeze([]),
       items:Object.freeze(edit.shared[index].map((_,at)=>Object.freeze({cacheIndex:at,kind:'data',hidden:false})))}))),

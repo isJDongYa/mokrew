@@ -12,6 +12,7 @@ import { diagnoseXlsxFormula } from '../spreadsheet/formulaLanguage.js';
 import { referenceChanges } from '../ast/referenceOwners.js';
 import { assertXlsxPasteValues } from '../ast/foreignClipboard.js';
 import { planInPlaceSubtotal } from '../ast/inPlaceSubtotal.js';
+import { updateLocalQuerySteps } from '../spreadsheet/workbookResourceEditor.js';
 import { projectQueryRefresh } from '../ast/queryRefresh.js';
 import { delimitedTarget,checkDelimitedTarget } from '../ast/delimitedTarget.js';
 import { assertXlsxOwnership } from './ownership.js';
@@ -291,6 +292,19 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
   const native = applyXlsxWorkbookAstCommand(working.ast, command, { ...options, allocateObjectIdentity });
   if (native) {
     const changedParts = native.changed ? planWorkbookParts(working.ast, native.ast, command.kind) : Object.freeze([]);
+    if (command.kind==='sheet.setRange' && command.queryRefresh?.nextSpec!==undefined) {
+      const update=stageSourceEdit({...working,ast:native.ast},filePath,options,
+        entries=>updateLocalQuerySteps(entries,command.queryRefresh),allocateObjectIdentity);
+      if (update.changedParts.length) {
+        const nodeId='xlsx:query-table:'+encodeURIComponent(command.queryRefresh.part);
+        const result=Object.freeze({...native,changed:true,
+          changedParts:Object.freeze([...new Set([...changedParts,...update.changedParts])]),
+          changedNodeIds:Object.freeze([...(native.changedNodeIds??[]),nodeId]),
+          structuralChanges:Object.freeze([...(native.structuralChanges??[]),{kind:'property',nodeId,property:'localSpec'}]),
+          inverse:native.inverse??Object.freeze({kind:'xlsx.internal.restore',commandKind:command.kind})});
+        return {...working,ast:update.ast,sourceEntries:update.sourceEntries,result};
+      }
+    }
     return { ...working, ast: native.ast, result: Object.freeze({ ...native, changedParts }) };
   }
   const sourceEdit = command.kind === 'document.removeDigitalSignatures' ? {
@@ -412,13 +426,24 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
     retiredDefinedNames.clear();
   }
   for (let commandIndex=0; commandIndex<commands.length; commandIndex++) {
-    const nested=commands[commandIndex];
+    let nested=commands[commandIndex];
     const wasManual = working.ast.workbook.calculation?.mode === 'manual';
     let precedingReferences = references.length;
     let recalculateAll = false;
     try {
       options.signal?.throwIfAborted();
       checkXlsxProtocol(nested,command.commandVersion);
+      // Only bind a query output to a sheet added earlier in this same transaction.
+      // The workbook allocates sheet IDs while it applies the preceding commands.
+      if(nested.kind==='sheet.createPivotTable' && nested.querySource && typeof nested.sheetId==='string'
+          && nested.sheetId.startsWith('@new:')){
+        const name=nested.sheetId.slice(5);
+        const target=[...working.ast.worksheets.values()].find(s=>s.name===name);
+        if(!target || initial.ast.worksheets.has(target.id) ||
+            !commands.slice(0,commandIndex).some(c=>c.kind==='workbook.addSheet'&&c.name===name))
+          throw Error('找不到本次新建的透视表工作表。');
+        nested={...nested,sheetId:target.id};
+      }
       if(nested.kind!=='workbook.setFinal'&&workbookIsFinal(working.ast.workbook))
         throw Object.assign(new Error('此工作簿已定稿。请先在审阅页选择“仍然编辑”。'),{code:'XLSX_FINAL'});
       const readPolicy=commandReadPolicy(nested.kind);
@@ -432,7 +457,8 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       if (readPolicy==='current') {
         // A filter can inherit a range from an earlier command. Pivot and
         // consolidation sources can belong to sheets other than the target.
-        const areas=nested.kind==='sheet.consolidateRanges' ? nested.sources?.filter(source=>source?.snapshot===undefined) :
+        const areas=nested.kind==='sheet.createPivotTable' && nested.querySource ? [] :
+          nested.kind==='sheet.consolidateRanges' ? nested.sources?.filter(source=>source?.snapshot===undefined) :
           [{ sheetId:nested.kind==='sheet.createPivotTable' ? nested.sourceSheetId : nested.sheetId,
             range:nested.range ?? nested.reference ?? (nested.kind==='sheet.setAutoFilterColumn'
               ? working.ast.worksheets.get(nested.sheetId)?.autoFilter?.reference : undefined) }];

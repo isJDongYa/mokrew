@@ -2745,6 +2745,37 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     content();
   }
 
+  function checkSheetSpelling(anchor:HTMLElement,selection:SheetSelection):void {
+    const single=(!selection.ranges||selection.ranges.length<=1)&&[selection.cell,selection.cell+':'+selection.cell].includes(selection.range);
+    const ranges=single?['A1:XFD1048576']:selection.ranges ?? [selection.range];
+    const stale=()=>new Error(local(['工作簿已更改，请重新检查选区。','The workbook changed. Check the selection again.']));
+    const book=document?.id;
+    openSheetSpelling(app,anchor,ranges,async (after,signal,all)=>{
+      commitInput();
+      await pendingMutation;
+      signal.throwIfAborted();
+      const current=document;
+      if(!current||current.id!==book) throw stale();
+      const projection=await get({view:'selection-spelling',sheet:selection.sheet,ranges:all?['A1:XFD1048576']:ranges,
+        after,annotations:true,richText:true},signal);
+      if (document?.id!==current.id || document.revision!==current.revision || projection.document.revision!==current.revision) throw stale();
+      return {...projection.content,id:current.id,revision:current.revision} as SpellingPage;
+    },async (version,corrections)=>{
+      commitInput();
+      await pendingMutation;
+      if (document?.id!==version.id || document.revision!==version.revision || document.mode!=='edit' || remoteRevision>version.revision) throw stale();
+      const commands=corrections.map(correction=>{
+        const base={sheetId:selection.sheet,cell:correction.cell};
+        return correction.commentId
+          ?{kind:'sheet.setThreadedCommentText',sheetId:selection.sheet,commentId:correction.commentId,text:correction.text}
+          :correction.noteId?{...base,kind:'sheet.setComment',noteId:correction.noteId,author:correction.author,text:{kind:'plain',text:correction.text}}
+          :{...base,kind:'sheet.setTypedCell',content:{kind:'inlineString',value:correction.value??{kind:'plain',text:correction.text}}};
+      });
+      await applyCommand({command:commands.length===1?commands[0]:{kind:'document.batch',commands}});
+      return document.revision!==version.revision;
+    },cell=>sheetView?.spellingCell(selection.sheet,cell));
+  }
+
   function hasSheetAnnotations(): boolean {
     return sheets().some(sheet => sheet.state !== 'hidden' && sheet.state !== 'veryHidden'
       && (list(obj(sheet.review).classicComments).length > 0 || list(obj(sheet.review).conversations).length > 0));
@@ -2935,31 +2966,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             await applyCommand({command:{kind:'document.batch',commands:plan.commands}});
             return document.revision!==plan.revision;
           });
-          else if (tool === 'spelling') {
-            const single=(!selection.ranges||selection.ranges.length<=1)&&[selection.cell,selection.cell+':'+selection.cell].includes(selection.range);
-            const ranges=single?['A1:XFD1048576']:selection.ranges ?? [selection.range];
-            const stale=()=>new Error(local(['工作簿已更改，请重新检查选区。','The workbook changed. Check the selection again.']));
-            openSheetSpelling(app,anchor,ranges,async (after,signal)=>{
-              commitInput();
-              await pendingMutation;
-              signal.throwIfAborted();
-              const current=document;
-              const projection=await get({view:'selection-spelling',sheet:selection.sheet,ranges,after,annotations:true},signal);
-              if (!current || document?.id!==current.id || document.revision!==current.revision || projection.document.revision!==current.revision) throw stale();
-              return {...projection.content,id:current.id,revision:current.revision} as SpellingPage;
-            },async correction=>{
-              commitInput();
-              await pendingMutation;
-              if (document?.id!==correction.id || document.revision!==correction.revision || document.mode!=='edit') throw stale();
-              const base={sheetId:selection.sheet,cell:correction.cell};
-              await applyCommand({command:correction.commentId
-                ?{kind:'sheet.setThreadedCommentText',sheetId:selection.sheet,commentId:correction.commentId,text:correction.text}
-                :correction.noteId?{...base,kind:'sheet.setComment',noteId:correction.noteId,author:correction.author,text:{kind:'plain',text:correction.text}}
-                :{...base,kind:'sheet.setTypedCell',
-                content:{kind:'inlineString',value:{kind:'plain',text:correction.text}}}});
-              return document.revision!==correction.revision;
-            },locate);
-          }
+          else if (tool === 'spelling') checkSheetSpelling(anchor,selection);
           else if (tool === 'formulaSteps') openSheetFormulaSteps(app,anchor,selection,read);
           else if (tool === 'freezeFormula') openSheetFormulaFreeze(app,anchor,selection.ranges ?? [selection.range],async signal=>{
             commitInput();
@@ -8485,6 +8492,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           change=>sheetView?.pickLocalRange(change),pictureUrl);
         sheetView = mountSheetView(app, documentRoot, pageTools, {
           circledValidationSheets,
+          spell:window.mokrew?.checkSpelling?(anchor,selection)=>checkSheetSpelling(anchor,selection):undefined,
           ...source, retainDrawing:sheetDrawingRestore, companion: mode => companion?.open(mode), companionControls:()=>companion, compareTo: own => companion?.compareTo(own),
           calculation: obj(obj(snapshot.workbook).calculation),
           auditFormula,

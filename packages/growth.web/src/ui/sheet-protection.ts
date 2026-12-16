@@ -13,6 +13,10 @@ const permissions: [string, Caption][] = [
   ['pivotTables',['使用数据透视表','Use PivotTables']], ['objects',['编辑对象','Edit objects']],
 ];
 
+// Reopening protection for the same sheet keeps the last confirmed options.
+// Neither credentials nor settings from a different document are retained.
+const recentPermissions=new WeakMap<OfficeView['tools']['app'],{document:string;pages:Map<string,Set<string>>}>();
+
 function encoded(bytes:Uint8Array):string {
   return btoa(String.fromCharCode(...bytes));
 }
@@ -27,10 +31,17 @@ async function passwordDigest(password:string, salt:Uint8Array) {
   } finally { bytes.fill(0) }
 }
 
+// Passwords stay local to the dialog. Only the OOXML verifier enters a range command.
+export async function rangePasswordVerifier(view:OfficeView,sheetId:string,password:string) {
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const digest=await passwordDigest(password,salt);
+  const {verifier}=await view.sheetData('protection-verifier',{sheetId,unlock:false,salt:encoded(salt),digest});
+  if(!verifier)throw Error(view.tools.label(['无法设置区域密码。','Could not set the range password.']));
+  return verifier;
+}
+
 export function protectionAction(view:OfficeView,sheetId:string|undefined,protection:Fields,book:boolean,unlock:boolean) {
   const {tools}=view;
-  const {app}=tools;
-  const local=(zh:string,en:string)=>tools.label([zh,en]);
   const caption:Caption=book ? unlock?['取消工作簿结构保护','Unprotect workbook structure']:['保护工作簿结构','Protect workbook structure']
     : unlock?['取消工作表保护','Unprotect sheet']:['保护工作表','Protect sheet'];
   const prior=(book ? protection.workbookVerifier : protection.verifier) as Fields|undefined;
@@ -42,9 +53,15 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
     : {kind:'sheet.setProtection',sheetId,protection:null};
   const glyph=book ? unlock?'shield-off':'shield' : unlock?'lock-open':'lock';
   if(unlock && !prior) return tools.command(caption,glyph,protectedNow ? remove : undefined);
-  return tools.action(caption,glyph,anchor=>{
-    // The ribbon can replace the clicked button as the selection is refreshed.
-    const position=anchor.getBoundingClientRect();
+  return tools.action(caption,glyph,anchor=>openProtectionDialog(view,sheetId,anchor.getBoundingClientRect(),
+    {book,unlock,prior,remove,caption}),{disabled:(!book && !sheetId) || unlock!==protectedNow || !supported || Boolean(!unlock && prior)});
+}
+
+export function openProtectionDialog(view:OfficeView,sheetId:string|undefined,position:DOMRect,
+  {book=false,unlock=false,prior,remove={},caption=['保护工作表','Protect sheet']}:
+  {book?:boolean;unlock?:boolean;prior?:Fields;remove?:Fields;caption?:Caption}={}) {
+    const {tools}=view,{app}=tools;
+    const local=(zh:string,en:string)=>tools.label([zh,en]);
     const panel=element('div','menu form-popover sheet-protection');
     panel.setAttribute('role','dialog');
     const form=element('form');
@@ -64,6 +81,10 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
     const password=secret(unlock ? local('密码','Password') : local('密码（可选）','Password (optional)'));
     password.required=unlock;
     const choices=new Map<string,HTMLInputElement>();
+    const activeId=view.localData.scope.id;
+    const recent=recentPermissions.get(app);
+    const pages=recent?.document===activeId?recent.pages:new Map<string,Set<string>>();
+    const previous=sheetId?pages.get(sheetId):undefined;
     if(!book && !unlock) {
       const list=element('fieldset');
       list.append(element('legend','',local('允许用户执行以下操作','Allow users to')));
@@ -71,7 +92,7 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
         const box=element('input');
         box.type='checkbox';
         box.name=key;
-        box.checked=key==='selectLockedCells'||key==='selectUnlockedCells';
+        box.checked=previous?previous.has(key):key==='selectLockedCells'||key==='selectUnlockedCells';
         choices.set(key,box);
         const item=element('label');
         item.append(box,document.createTextNode(tools.label(label)));
@@ -106,6 +127,10 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
         await tools.dispatch(unlock ? {...remove,...credentials}
           : book ? {kind:'workbook.setSecurity',lockStructure:true,...(credentials.verifier ? {workbookVerifier:credentials.verifier}:{})}
           : {kind:'sheet.setProtection',sheetId,protection:{sheet:true,objects:true,scenarios:true,...flags,...credentials}});
+        if(sheetId&&!book&&!unlock){
+          pages.set(sheetId,new Set([...choices].filter(([,box])=>box.checked).map(([key])=>key)));
+          recentPermissions.set(app,{document:activeId,pages});
+        }
         if(panel.isConnected) app.popups.close(true);
       })().catch(reason=>{
         apply.disabled=false;
@@ -154,5 +179,4 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
     };
     app.popups.open(position,panel,true,true,'bottom',()=>{ password.value='' });
     password.focus();
-  },{disabled:(!book && !sheetId) || unlock!==protectedNow || !supported || Boolean(!unlock && prior)});
 }

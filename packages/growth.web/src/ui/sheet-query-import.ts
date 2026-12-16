@@ -7,7 +7,7 @@ export type ImportItem={
   load:(encoding:string,delimiter:string)=>Promise<Rows>;
 };
 export type ImportSelection={
-  indexes:number[];header:number;columns:number[];encoding:string;delimiter:string;skipErrors:boolean;
+  indexes:number[];header:number;columns:number[];encoding:string;delimiter:string;skipErrors:boolean;sampleIndex?:number;
 };
 type Options={
   folder:boolean;items:ImportItem[];
@@ -173,7 +173,11 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
   const title=element('strong');
   const close=()=>{if(!busy){generation++;dialog.close();dialog.remove()}};
   const exit=button(t('关闭','Close'),close,'x');
-  const cancel=button(t('取消','Cancel'),close);
+  const cancel=button(t('取消','Cancel'),()=>{
+    if(busy)return;
+    if(step==='merge')render('filter');
+    else close();
+  });
   head.append(title,exit);dialog.append(head,main,error,foot);
   dialog.oncancel=event=>{event.preventDefault();close()};
   const primary=button('',()=>void submit(),undefined,'primary-button');
@@ -413,6 +417,7 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
       }
     }
   }
+  let outputSample=true;
   function render(next:Step){
     generation++;step=next;
     error.textContent='';
@@ -428,7 +433,9 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
     foot.replaceChildren();
     if(step==='merge'){
       const skip=t('跳过出错文件','Skip files with errors');
+      const example=t('输出转换示例文件','Load sample transform');
       foot.append(label(skip,checkbox(skip,skipErrors,v=>{skipErrors=v}),false),
+        label(example,checkbox(example,outputSample,v=>{outputSample=v}),false),
         button(t('上一步','Back'),()=>render('filter')));
     }else if(options.add){
       const add=button(t('添加文件','Add files'),()=>void addFiles());
@@ -470,7 +477,8 @@ export function openQueryImport(tools:OfficeTools,options:Options):void{
           const rows=await items[index]!.load(encoding,delimiter);
           const columns=Array.from({length:width(rows)},(_,i)=>i).filter(i=>!omitted.has(i));
           if(!columns.length||header>rows.length)throw Error(t('请检查标题行并选择至少一列。','Check the header and select at least one column.'));
-          selections.push({indexes:step==='merge'?matchingIndexes():[index],header,columns,encoding,delimiter,skipErrors});
+          selections.push({indexes:step==='merge'?matchingIndexes():[index],header,columns,encoding,delimiter,skipErrors,
+            ...(step==='merge'&&outputSample?{sampleIndex:index}:{})});
         }
         await options.submit(selections);
       }

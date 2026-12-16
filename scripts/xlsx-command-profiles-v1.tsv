@@ -25,7 +25,7 @@ sheet.copyCell	by-paste-mode	source	destinationCell=string,destinationSheetId=st
 sheet.copyChart	checkpoint	source	anchor=twoCell,drawingId=string,sheetId=string,sourceSheetId=string
 sheet.copyRange	by-paste-mode	source	destinationCell=string,destinationSheetId=string,paste=values,range=area,sourceSheetId=string|destinationCell=string,destinationSheetId=string,range=area,sourceSheetId=string
 sheet.createPivotChart	checkpoint	source	anchor=oneCell,cell=string,chartType=bar,name=string,sheetId=string,title=string
-sheet.createPivotTable	current	domain	columnField=number,destination=string,name=string,range=area,rowField=number,sheetId=string,sourceSheetId=string,subtotal=string,valueField=number
+sheet.createPivotTable	current	domain	columnField=null,destination=string,name=string,querySource=object,range=area,rowField=number,sheetId=string,sourceSheetId=string,subtotal=string,valueField=number|columnField=number,destination=string,name=string,querySource=object,range=area,rowField=number,sheetId=string,sourceSheetId=string,subtotal=string,valueField=number|columnField=number,destination=string,name=string,range=area,rowField=number,sheetId=string,sourceSheetId=string,subtotal=string,valueField=number
 sheet.createWhatIfTable	checkpoint	source	input1=string,input2=string,orientation=string,range=area,sheetId=string|input1=string,orientation=string,range=area,sheetId=string
 sheet.deleteCells	checkpoint	source	direction=left,range=cell,sheetId=string|direction=up,range=area,sheetId=string
 sheet.deleteColumns	checkpoint	source	count=one,sheetId=string,startColumn=number
@@ -166,7 +166,7 @@ workbook.renameDefinedName	checkpoint	source	name=string,newName=string|name=str
 workbook.renameSheet	checkpoint	domain,source	name=string,sheetId=string
 workbook.replaceLinkedWorkbook	checkpoint	source	base64=string,part=string,path=string
 workbook.setCalculation	checkpoint	domain	iterate=true,iterationCount=number,iterationDelta=number|mode=auto|mode=autoNoTable|mode=manual|referenceMode=string
-workbook.setConnection	checkpoint	source	background=false,connectionId=number
+workbook.setConnection	checkpoint	source	background=false,connectionId=number|connectionId=number,description=string|connectionId=number,description=string,localSpec=string|connectionId=number,description=string,localSpec=string,name=string|connectionId=number,description=string,name=string|connectionId=number,localSpec=string|connectionId=number,localSpec=string,name=string|connectionId=number,name=string
 workbook.setFinal	checkpoint	source	final=false|final=true
 workbook.setPivotCache	checkpoint	source	cacheId=number,refreshOnLoad=true
 workbook.setProperties	checkpoint	domain,source	codeName=string|dateSystem=1900|dateSystem=1904

@@ -2,14 +2,16 @@ import {sheetAddress,sheetColumn,sheetRange} from '@mokrew/document/sheet-layout
 import type {WorkbookDataSourceRecord as RecordRow} from '@mokrew/contracts/spreadsheet-package';
 import type {PathListing} from '@mokrew/contracts/paths';
 import {element,button,field,input} from './dom.js';
+import {invoke} from './panels.js';
 import type {DataContext} from './sheet-local-data.js';
 import type {SheetSelection} from './office-workbench.js';
 import {records,object,stringValue,type Fields,type OfficeTools} from './office-ribbon.js';
 import {openPathPicker} from './path-picker.js';
-import {openQueryEditor,type QueryResult} from './sheet-query-editor.js';
+import {openQueryEditor,type QueryItem,type QueryResult} from './sheet-query-editor.js';
+import {openTextConnection} from './sheet-text-connection.js';
 import {openQueryImport,type ImportItem,type ImportSelection} from './sheet-query-import.js';
 import type {QueryMatrix} from './sheet-query-plan.js';
-import {parseQuerySource,checkedQuery,folderRows,sourceRows,textMatrix,type QuerySource} from './sheet-query-source.js';
+import {parseQuerySource,checkedQuery,connectionRows,connectionMatrix,decodeQueryText,folderRows,sourceRows,textMatrix,type QuerySource} from './sheet-query-source.js';
 
 type Book={id:string;revision:number;sheets:Fields[];name:string;version?:string};
 type Host={
@@ -102,12 +104,21 @@ export function localQueries(host:Host){
     }
     return result;
   }
-  async function folderItems(directory:string){
+  async function folderItems(directory:string,metadata=false){
     const listing=await browse(directory);
     const paths=listing.entries.filter(x=>x.kind==='file'&&!x.name.startsWith('~$')&&/\.(?:xlsx|xlsm|xltx|xltm|csv|tsv|txt)$/iu.test(x.name))
       .sort((a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true})).map(f=>f.path);
     if(!paths.length||paths.length>32)throw Error(t('请选择包含 1 至 32 份工作簿或文本文件的目录。','Select a folder with 1–32 workbook or text files.'));
-    return items(paths);
+    const entries=await items(paths);
+    if(metadata)for(const path of paths){
+      const info=object((await invoke(app,'file_inspect',{path},scope.workspace)).value);
+      const modified=Date.parse(stringValue(info.modifiedAt));
+      for(const entry of entries.filter(item=>item.path===path)){
+        if(Number.isFinite(modified))entry.modified=modified;
+        if(typeof info.size==='number')entry.size=info.size;
+      }
+    }
+    return entries;
   }
 
   async function acquire(spec:QuerySource,path:string):Promise<QueryMatrix>{
@@ -122,8 +133,17 @@ export function localQueries(host:Host){
       return folderRows(spec,async(file,sheet)=>{
         const item=files.find(i=>i.file===file&&i.sheet===sheet);
         if(!item)throw Error(t('目录中缺少所选文件或工作表。','A selected file or sheet is missing.'));
+        if(spec.sample&&item.text){
+          const data=await context.file(item.path,texts);
+          return textMatrix(data.base64,file,spec.encoding,spec.delimiter,true);
+        }
         return item.load(spec.encoding,spec.delimiter);
       });
+    }
+    if(spec.textOptions){
+      const raw=decodeQueryText((await context.file(path,texts)).base64,spec.encoding);
+      const data=connectionMatrix(connectionRows(raw,spec.textOptions,spec.header),spec.textOptions);
+      return sourceRows(data,{...spec,header:1,columns:data[0]!.map((_,i)=>i)});
     }
     const list=await items([path]);
     const selected=list.find(x=>spec.kind==='text'?x.text:!x.text&&x.sheet===spec.sheet);
@@ -135,7 +155,28 @@ export function localQueries(host:Host){
   // carries a projection, never an authority to open its own source paths.
   const key=(r:RecordRow)=>'query:'+r.connection+':'+(r.localSpec??r.part);
   const pathOf=(r:RecordRow)=>context.authorized.get(key(r))??(!r.localSpec&&context.authorized.get(r.part)||'');
-  async function editor(inputs:Input[],initial:Book){
+  async function editor(inputs:Input[],initial:Book,focus?:RecordRow){
+    const rows=(await host.records()).filter(row=>row.kind==='query');
+    const existing:QueryItem[]=[];
+    for(const row of rows){
+      const name=row.title||row.sheet||'Query';
+      let spec:QuerySource|undefined;
+      try{if(row.localSpec)spec=parseQuerySource(row.localSpec)}catch{ /* cached results only */ }
+      const path=pathOf(row);
+      if(spec&&(path||spec.kind==='range')&&!row.refresh?.disabled&&!locked){
+        const source=spec;
+        existing.push({name,steps:source.steps,matrix:[],reload:()=>acquire(source,path)});
+        continue;
+      }
+      const sheet=activeTab(initial,row.sheet??'');
+      let matrix:QueryMatrix=[];
+      try{if(sheet&&row.reference)matrix=(await grid(initial,sheet,row.reference)).matrix}
+      catch{ /* A single unavailable table must not hide the other queries. */ }
+      const unavailable=locked||row.refresh?.disabled||!spec
+        ?t('只读预览，保留已保存的结果。','Read-only preview of the saved result.')
+        :t('正在预览保存的结果。请在数据管理中重新选择本地来源。','Showing saved results. Choose the local source in Data Management.');
+      existing.push({name,matrix,unavailable,reload:async()=>matrix});
+    }
     const selections=await Promise.all(inputs.map(async input=>{
       const reload=()=>acquire(input.spec,input.path);
       return {name:input.name,matrix:await reload(),reload,steps:input.spec.steps};
@@ -157,7 +198,22 @@ export function localQueries(host:Host){
         const name=freshName(result.name,names);
         const localQuery={name,spec:serialized,...(result.onlyConnection?{onlyConnection:true}:{})};
         if(input.path)paths.set(serialized,[...paths.get(serialized)??[],input.path]);
-        if(result.destination&&!localQuery.onlyConnection){
+        if(result.pivot){
+          if(result.onlyConnection)throw Error('透视表不能同时仅创建连接。');
+          const target=result.destination;
+          const present=target&&sheets.find(s=>s.id===target.sheetId);
+          if(target&&(!present||object(present.protection).sheet))throw Error('目标区域不可用。');
+          commands.push({kind:'workbook.importDelimitedSheet',name,values:matrix,localQuery:{...localQuery,onlyConnection:true}});
+          if(!target)commands.push({kind:'workbook.addSheet',name,position:0});
+          const {row,column,value,op}=result.pivot;
+          const names=matrix[0]!;
+          const cell=target?.startCell??'A1';
+          commands.push({kind:'sheet.createPivotTable',name:'',range:'A1:'+sheetColumn(names.length)+matrix.length,
+            querySource:{spec:serialized,values:matrix},sourceSheetId:'',sheetId:target?.sheetId??'@new:'+name,
+            destination:cell,rowField:names.indexOf(row),columnField:column?names.indexOf(column):null,
+            valueField:names.indexOf(value),subtotal:op});
+          destination={sheet:present?title(present):name,ref:cell};
+        }else if(result.destination&&!localQuery.onlyConnection){
           const {sheetId,startCell}=result.destination,point=sheetAddress(startCell);
           const target=sheets.find(s=>s.id===sheetId);
           if(!point||!target||object(target.protection).sheet)throw Error('目标区域不可用。');
@@ -187,16 +243,36 @@ export function localQueries(host:Host){
         if(id)context.locate(String(id),destination.ref);
       }
     }
-    openQueryEditor(tools,{items:selections,sheets:sheets.filter(s=>s.hidden!==true).map(s=>({id:stringValue(s.id),name:title(s)})),output});
+    const changeExisting=async(result:QueryResult)=>{
+      guard(initial);
+      const row=rows[result.index];
+      if(!row?.localSpec||existing[result.index]?.unavailable)throw Error('此查询只允许预览。');
+      const spec=parseQuerySource(row.localSpec);
+      const nextSpec=JSON.stringify({...spec,steps:result.steps});
+      parseQuerySource(nextSpec);
+      const path=pathOf(row);
+      const matrix=checkedQuery(await acquire(spec,path),result.steps);
+      if(!equals(matrix,result.matrix))throw Error('来源内容已变化，请先更新预览。');
+      assertLayout(row,matrix);
+      await writeResult(row,initial,matrix,path,spec,nextSpec);
+      if(path)context.authorized.set(key({...row,localSpec:nextSpec}),path);
+    };
+    const selectedIndex=rows.findIndex(row=>focus?row.part===focus.part:inSelection(row));
+    guard(initial);
+    openQueryEditor(tools,{items:selections,existing,selectedItem:Math.max(0,selections.length-1),
+      selectedExisting:!selections.length&&selectedIndex>=0?selectedIndex:undefined,
+      sheets:sheets.filter(s=>s.hidden!==true).map(s=>({id:stringValue(s.id),name:title(s)})),output,
+      add:locked?undefined:async kind=>{guard(initial);return fromFiles(kind==='folder')},
+      update:locked?undefined:changeExisting});
   }
 
 
-  async function fromFiles(folder=false){
+  async function fromFiles(folder=false,supplied?:string[]):Promise<boolean>{
     const state=current();
     const pickFiles=()=>choose(t('选择来源文件','Choose source files'),[...books,...texts],true);
-    const paths=folder?await choose(t('选择数据文件夹','Choose data folder')):await pickFiles();
-    if(!paths.length)return;
-    const inputs=folder?await folderItems(paths[0]!):await items(paths);
+    const paths=supplied??(folder?await choose(t('选择数据文件夹','Choose data folder')):await pickFiles());
+    if(!paths.length)return false;
+    const inputs=folder?await folderItems(paths[0]!,true):await items(paths);
     if(!inputs.length)throw Error('没有可读取的工作表或本地文件。');
     guard(state);
     const selection=(s:ImportSelection,listing=false):Input=>{
@@ -214,12 +290,26 @@ export function localQueries(host:Host){
         if(newItems.some(n=>inputs.some(i=>i.file===n.file)))throw Error('已添加同名文件。');
         inputs.push(...newItems);return newItems;
       },
-      submit:async rows=>editor(rows.map(s=>selection(s)),state),
+      submit:async rows=>{
+        const selected:Input[]=[];
+        for(const s of rows){
+          const merged=selection(s);
+          if(folder&&s.sampleIndex!==undefined){
+            const sample=selection({...s,indexes:[s.sampleIndex]});
+            sample.name='转换示例文件-'+sample.spec.name;
+            sample.spec.sample=true;
+            selected.push(sample);
+          }
+          selected.push(merged);
+        }
+        return editor(selected,state);
+      },
       custom:async files=>{
         const indexes=files.map(name=>inputs.findIndex(i=>i.file===name)).filter(i=>i>=0);
         if(!indexes.length)throw Error('请选择文件。');
         await editor([selection({header:1,columns:[0,1],indexes,encoding:'auto',delimiter:'auto',skipErrors:false},true)],state);
       }});
+    return true;
   }
   function fromRange(){
     const state=current(),selection=selected();
@@ -291,6 +381,10 @@ export function localQueries(host:Host){
     const path=spec?.kind==='range'?'':pathOf(row);
     if(!path&&spec?.kind!=='range')throw Error('请先在数据管理中选择本地来源。');
     const matrix=spec?checkedQuery(await acquire(spec,path),spec.steps):textMatrix((await context.file(path,texts)).base64,path,'auto','auto');
+    await writeResult(row,version,matrix,path,spec);
+  }
+  async function writeResult(row:RecordRow,version:Book,matrix:QueryMatrix,path:string,spec?:QuerySource,nextSpec?:string){
+    if(locked)throw Error('请先启用编辑。');
     const [fields,...values]=matrix;
     if(!fields||!values.length)throw Error('来源缺少字段或数据。');
     const target=sheets.find(s=>s.name===row.sheet),b=sheetRange(row.reference??'');
@@ -298,7 +392,7 @@ export function localQueries(host:Host){
     guard(version);
     await tools.dispatch({kind:'sheet.setRange',sheet:target.id,startCell:sheetColumn(b.start.column)+(b.start.row+1),values,
       queryRefresh:{part:row.part,range:row.reference,connectionId:Number(row.connection),path,fields,
-        ...(spec?{sourceKind:spec.kind}:{})}});
+        ...(spec?{sourceKind:spec.kind}:{}),...(nextSpec?{nextSpec}:{})}});
   }
 
   async function refresh(all:boolean,one?:RecordRow){
@@ -338,15 +432,77 @@ export function localQueries(host:Host){
   }
 
 
+  async function textSetup(path:string,previous?:QuerySource){
+    return openTextConnection(tools,leaf(path),(await context.file(path,texts)).base64,previous);
+  }
+  async function standalone(path:string,version:Book,rows:RecordRow[]){
+    const spec=await textSetup(path);
+    if(!spec)return;
+    const values=checkedQuery(await acquire(spec,path),[]);
+    const name=strip(leaf(path));
+    const recipe=JSON.stringify(spec);
+    guard(version);
+    await tools.dispatch({kind:'workbook.importDelimitedSheet',name,values,
+      localQuery:{name,onlyConnection:true,spec:recipe}});
+    const saved=(await host.records()).find(r=>r.kind==='connection'&&r.localSpec===recipe&&!rows.some(old=>old.connection===r.connection));
+    if(saved)context.authorized.set(key(saved),path);
+    return saved;
+  }
+  function properties(row:RecordRow,original:QuerySource,state:Book,done:()=>Promise<void>){
+    const form=dialog(t('连接属性','Connection properties'));
+    form.panel.classList.add('sheet-connection-properties');
+    const title=input(t('连接名称','Connection name'),row.title);
+    const description=input(t('说明','Description'),row.description??'');
+    const fileName=element('span'),note=element('p','muted');
+    const currentPath=pathOf(row);
+    let path=currentPath,spec=original;
+    const preview=()=>{
+      fileName.textContent=path||spec.name;
+      note.textContent=path!==currentPath?t('已选择新的数据源，确认后生效。','The new source will be used after confirmation.'):
+        !path?t('打开后请重新选择本地源。','Select a local source for this session.'):'';
+    };
+    const browse=button(t('浏览(B)…','Browse…'),async()=>{
+      try{
+        const [next]=await choose(t('选择本地来源','Choose local source'),texts);
+        if(!next)return;
+        const selected=await textSetup(next,spec);
+        if(!selected)return;
+        guard(state);
+        spec=selected;path=next;preview();
+      }catch(error){form.status.textContent=(error as Error).message}
+    });
+    form.body.append(field(title.placeholder,title),field(description.placeholder,description),
+      element('div','',t('连接类型　文本文件','Connection type    Text file')),fileName,browse,note);
+    const save=button(app.tr('confirm'),async()=>{
+      if(save.disabled)return;
+      save.disabled=true;
+      try{
+        guard(state);
+        const next=JSON.stringify(spec);
+        const changes={...(title.value.trim()!==row.title?{name:title.value.trim()}:{}),
+          ...(description.value!==(row.description??'')?{description:description.value}:{}),
+          ...(spec!==original&&next!==row.localSpec?{localSpec:next}:{})};
+        if(Object.keys(changes).length)await tools.dispatch({kind:'workbook.setConnection',connectionId:Number(row.connection),...changes});
+        if(path)context.authorized.set(key({...row,localSpec:changes.localSpec??row.localSpec}),path);
+        form.panel.close();
+        await done();
+      }catch(error){form.status.textContent=(error as Error).message}
+      finally{save.disabled=false}
+    },undefined,'primary-button');
+    form.actions.append(button(app.tr('cancel'),()=>form.panel.close()),save);
+    preview();form.show();
+  }
+
   // Present one row per connection and result, with unbound connections
   // retained. A refresh never executes the provider saved by another app.
   async function manager(mode:'manage'|'connections'|'editor',focus?:string){
+    if(mode==='editor')return editor([],current());
     const state=current(),rows=await host.records();
     guard(state);
     const queries=rows.filter(r=>r.kind==='query');
     const visible=rows.filter(r=>mode==='connections'?r.kind==='connection'&&!queries.some(q=>q.connection===r.connection&&(q.dataType==='Power Query'||q.localSpec)):
       r.kind!=='connection'||!queries.some(q=>q.connection===r.connection));
-    const p=dialog(mode==='connections'?t('工作簿连接','Workbook Connections'):mode==='editor'?t('查询编辑器','Query Editor'):t('数据管理','Data Management'));
+    const p=dialog(mode==='connections'?t('工作簿连接','Workbook Connections'):t('数据管理','Data Management'));
     const list=element('select'),detail=element('section'),actions=element('div','sheet-source-buttons');
     list.setAttribute('aria-label',t('连接与查询','Connections and queries'));list.size=7;
     const rowKey=(r:RecordRow)=>r.part+'|'+r.connection;
@@ -367,8 +523,16 @@ export function localQueries(host:Host){
       const row=selected();
       actions.replaceChildren();detail.replaceChildren();
       const add=async(folder=false)=>{
-        await fromFiles(folder);
-        if(document.querySelector('.sheet-query-import[open]'))p.panel.close();
+        if(mode==='connections'){
+          const [path]=await choose(t('选择连接文件','Choose connection file'),[...books,...texts]);
+          if(!path)return;
+          if(/\.(csv|tsv|txt)$/iu.test(path)){
+            const saved=await standalone(path,state,rows);
+            if(saved){p.panel.close();await manager(mode,rowKey(saved))}
+            return;
+          }
+          if(await fromFiles(false,[path]))p.panel.close();
+        }else if(await fromFiles(folder))p.panel.close();
       };
       run(mode==='connections'?t('添加(A)…','Add…'):t('从文件获取(F)…','From File…'),()=>add(),locked);
       if(mode!=='connections')run(t('从文件夹获取(J)…','From Folder…'),()=>add(true),locked);
@@ -388,14 +552,21 @@ export function localQueries(host:Host){
         element('div','',[row.sheet,row.reference,spec?.name,spec?.sheet,spec?.range].filter(Boolean).join(' · ')),
         element('div','',path?t('已选来源','Selected source')+' · '+path:spec?.kind==='range'?t('当前工作簿','This workbook'):t('未选择本地源','No local source selected')));
       if(row.detail)detail.append(element('div','muted',row.detail.slice(0,12).join(' · ')));
-      if(spec||link||row.kind==='query'){
+      const standaloneText=row.kind==='connection'&&row.dataType==='6'&&spec?.kind==='text'&&!queries.some(q=>q.connection===row.connection);
+      if(standaloneText){
+        run(t('属性(P)…','Properties…'),async()=>properties(row,spec!,state,async()=>{
+          p.panel.close();await manager(mode,rowKey(row));
+        }),locked);
+      }
+      if((spec||link||row.kind==='query')&&!standaloneText){
         run(t('更改源','Change source'),async()=>{
           if(await changeSource(row)){
             p.panel.close();await manager(mode,rowKey(row));
           }
         },locked||spec?.kind==='range');
         if(spec)run(t('预览','Preview'),async()=>{
-          await editor([{name:row.sheet||row.title,spec,path:path??''}],state);
+          if(row.kind==='query')await editor([],state,row);
+          else await editor([{name:row.title,spec,path:path??''}],state);
           p.panel.close();
         });
         if(row.kind!=='connection')run(t('刷新数据','Refresh data'),async()=>{

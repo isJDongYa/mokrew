@@ -1,0 +1,70 @@
+.sheet-query-editor .sheet-query-load > [hidden],
+.sheet-query-editor .sheet-query-add-menu[hidden],
+.sheet-query-output .sheet-query-pivot-options[hidden] {
+  display:none;
+}
+.sheet-query-editor .sheet-query-list { position:relative }
+.sheet-query-editor .sheet-query-list .sheet-query-title { padding:0; margin-block-end:8px }
+.sheet-query-editor .sheet-query-list.collapsed { width:38px; padding:6px; overflow:hidden }
+.sheet-query-editor .sheet-query-list .sheet-query-add {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:2px 3px 2px 7px;
+  min-height:29px;
+  border:1px solid var(--line);
+  border-radius:6px;
+  background:var(--raised);
+  color:var(--text);
+  margin-block-end:9px;
+}
+.sheet-query-list .sheet-query-add .icon { margin:0; color:inherit }
+.sheet-query-list .sheet-query-add .icon:last-child {
+  padding-inline:4px;
+  margin-inline-start:auto;
+  border-inline-start:1px solid var(--line);
+}
+.sheet-query-list .sheet-query-add[aria-expanded=true] .icon:last-child { transform:rotate(180deg) }
+.sheet-query-editor .sheet-query-add-menu {
+  position:absolute;
+  inset-inline:10px;
+  background:var(--raised);
+  border:1px solid var(--line);
+  border-radius:7px;
+  padding:4px;
+  margin-block-start:-6px;
+  box-shadow:0 5px 18px #0002;
+  z-index:3;
+}
+.sheet-query-editor .sheet-query-add-menu .text-button {
+  width:100%; padding:2px 3px; line-height:24px; white-space:normal; margin:0;
+}
+.sheet-query-editor .sheet-query-list .changed::after { content:" *"; color:var(--accent) }
+.sheet-query-empty {
+  display:grid;
+  height:100%;
+  align-content:center;
+  justify-items:center;
+  gap:12px;
+  color:var(--muted);
+  font-size:13px;
+}
+.sheet-query-empty .icon { width:54px; height:54px; opacity:.45 }
+.sheet-query-pivot-options {
+  grid-column:1 / -1;
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));
+  gap:8px;
+  padding:9px;
+  border-radius:6px;
+  background:var(--canvas);
+}
+.sheet-query-pivot-options .field { display:grid; min-width:0; gap:5px }
+.sheet-query-output .sheet-query-destinations { max-height:55vh; overflow:auto; box-sizing:border-box }
+@media(max-width:850px) {
+  .sheet-query-editor .sheet-query-list { align-items:baseline; gap:6px }
+  .sheet-query-editor .sheet-query-list .sheet-query-title { margin:0 }
+  .sheet-query-editor .sheet-query-add-menu { position:static; margin:0; display:flex }
+  .sheet-query-editor .sheet-query-add-menu .text-button { width:auto }
+  .sheet-query-editor .sheet-query-list .sheet-query-add { margin:0 }
+}

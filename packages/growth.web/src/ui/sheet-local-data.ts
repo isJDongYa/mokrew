@@ -243,9 +243,9 @@ export function workbookTools(tools:OfficeTools,context:DataContext,sheets:Field
       return b&&selection.row>=b.start.row&&selection.row<=b.end.row&&selection.column>=b.start.column&&selection.column<=b.end.column;
     });
     const menu=tools.menu(['获取数据','Get data'],'database',[
-      {label:t('从文件获取(F)…','From file…'),icon:'file',disabled:locked,run:()=>app.act(()=>queries.fromFiles())},
+      {label:t('从文件获取(F)…','From file…'),icon:'file',disabled:locked,run:()=>app.act(async()=>{await queries.fromFiles()})},
       {label:t('从表格/区域获取(T)…','From table/range…'),icon:'table',disabled:locked||!selection,run:queries.fromRange},
-      {label:t('从文件夹获取(J)…','From folder…'),icon:'folder',disabled:locked,run:()=>app.act(()=>queries.fromFiles(true))},
+      {label:t('从文件夹获取(J)…','From folder…'),icon:'folder',disabled:locked,run:()=>app.act(async()=>{await queries.fromFiles(true)})},
       {label:t('从其他数据源获取(M)','From other sources'),icon:'archive',children:[
         {label:t('导入数据(D)…','Import data…'),icon:'file-input',disabled:!selection,run:()=>csv(menu)},
         {label:t('从图片导入','From pictures'),icon:'scan-text',children:pictures,run:()=>{}},

@@ -1,17 +1,39 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { intersectsSheetMerge, sheetCellWritable, sheetRange, sheetAddress, type SheetProtectionRanges } from '@mokrew/document/sheet-layout';
+import { validateXlsxRichStringEdit } from '../spreadsheet/richText.js';
 import { selectionRanges } from './selectionView.js';
 
-type PlainText = { kind?: string; text?: string; phoneticRuns?: readonly unknown[]; phoneticProperties?: unknown };
+type SpellingRun={text:string;preserveSpace?:boolean;properties?:Record<string,unknown>};
+type CellText = { kind?: string; text?: string; runs?:readonly SpellingRun[]; phoneticRuns?: readonly unknown[]; phoneticProperties?: unknown };
 type Cell = { reference:string; row:number; column:number; content?: { kind:string; index?:number; value?:unknown };
   formula?: unknown; formulaMembership?:unknown; metadata?:unknown };
-type Annotation={cell:string;text:string;writable:boolean;noteId?:string;author?:string;commentId?:string};
+type Annotation={cell:string;text:string;writable:boolean;runs?:SpellingRun[];noteId?:string;author?:string;commentId?:string};
 type Model = {
   comments?: readonly {reference:string;id:string;author:{name:string};text:{kind:string;text:string}}[];
   reviewConversations?: readonly {reference:string;done?:boolean;messages:readonly {id:string;text:string}[]}[]; cells:readonly Cell[]; protection?:DocumentFields; protectedRanges?:SheetProtectionRanges;
   mergedRanges?: {reference:string;topLeftCell:string}[]; opaqueSource?:boolean;
   cellPresentations?: ReadonlyMap<string,{resolvedStyle?:{protection?:{locked?:boolean}}}> };
-type Workbook = { worksheets:ReadonlyMap<string,Model>; sharedStrings?:readonly PlainText[] };
+type Workbook = { worksheets:ReadonlyMap<string,Model>; sharedStrings?:readonly CellText[] };
+
+const supportedProperties=new Set(['bold','italic','strike','condense','extend','outline','shadow','underline',
+  'verticalAlignment','fontSize','color','font','family','charset','scheme']);
+
+// Project only fields the inline-string writer can round-trip. Never expose
+// the shared-string index or let a UI edit mutate its other references.
+function spellingRuns(value:CellText):SpellingRun[]|undefined {
+  if(!value.runs?.length)return;
+  try{
+    const runs=value.runs.map(({text,preserveSpace,properties})=>({
+      text,...(preserveSpace?{preserveSpace:true}:{}),...(properties?{properties:structuredClone(properties)}:{}),
+    }));
+    if(runs.map(run=>run.text).join('')!==value.text||
+      runs.some(run=>Object.keys(run.properties??{}).some(key=>!supportedProperties.has(key))))return;
+    validateXlsxRichStringEdit({kind:'rich',runs});
+    return runs;
+  }catch{
+    return;
+  }
+}
 
 export function readXlsxSpelling(ast: Workbook, request: DocumentFields) {
   const id=request.sheet;
@@ -48,14 +70,17 @@ export function readXlsxSpelling(ast: Workbook, request: DocumentFields) {
     if (cursor<=after || cell.formula || cell.formulaMembership || cell.metadata || !covers(cell)) continue;
     const content=cell.content;
     const source=content?.kind==='sharedString' && content.index!==undefined ? ast.sharedStrings?.[content.index]
-      : content?.kind==='inlineString' ? content.value as PlainText : undefined;
-    if (source?.kind!=='plain' || !source.text || source.phoneticRuns?.length || source.phoneticProperties) continue;
+      : content?.kind==='inlineString' ? content.value as CellText : undefined;
+    if (!source?.text || source.phoneticRuns?.length || source.phoneticProperties) continue;
+    const runs=request.richText===true&&source.kind==='rich'?spellingRuns(source):undefined;
+    if (source.kind!=='plain'&&!runs) continue;
     if (mergeBounds.some(range=>range.topLeftCell!==cell.reference && intersectsSheetMerge(range,cell.row,cell.column,cell.row,cell.column))) continue;
-    if (cells.length>=180 || textLength+source.text.length>120_000) return {cells,next:position};
+    const weight=source.text.length+(runs?JSON.stringify(runs).length:0);
+    if (cells.length && (cells.length>=180 || textLength+weight>120_000)) return {cells,next:position};
     const writable=sheetCellWritable(sheet.protection?.sheet===true,sheet.protectedRanges??[],cell.row,cell.column,
       sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.locked!==false);
-    cells.push({cell:cell.reference,text:source.text,writable});
-    textLength+=source.text.length;
+    cells.push({cell:cell.reference,text:source.text,writable,...(runs?{runs}:{})});
+    textLength+=weight;
     position=cursor;
   }
   for(const [index,item] of annotations.entries()){

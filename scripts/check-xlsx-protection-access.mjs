@@ -370,3 +370,38 @@ test('C-055 Agent reads live access and paged ranges, edits, undoes, redoes, sav
     rmSync(temp,{recursive:true,force:true,maxRetries:3});
   }
 });
+
+test('U-H13 existing AutoFilter criteria remain usable without granting new filter ranges or sorting locked records',()=>{
+  const doc=seeded();
+  const filter={kind:'sheet.setAutoFilter',sheetId:first,filter:{reference:'A1:C3',columns:[]}};
+  const choose={kind:'sheet.setAutoFilterColumn',sheetId:first,reference:'A1:C3',columnId:0,
+    criteria:{kind:'values',values:['Blue']}};
+  const sort={kind:'sheet.sortRange',sheetId:first,range:'A1:C3',hasHeader:true,keys:[{column:2,order:'descending'}]};
+  try{
+    doc.apply(batch(set('B1','Qty'),set('C1','Item'),set('A2','Blue'),set('A3','Red'),set('B3',8)));
+    doc.apply(filter);
+    doc.apply(sheet({sheet:true,sort:true,autoFilter:true}));
+    for(const command of [filter,choose,sort])deny(doc,command);
+    doc.apply(sheet(null));
+    doc.apply({kind:'sheet.setProtectedRanges',sheetId:first,ranges:[{name:'Allowed',ranges:['A2:B3']}]});
+    doc.apply(sheet({sheet:true,sort:false,autoFilter:false}));
+    for(const command of [sort,{...filter,filter:null},{...choose,reference:'A1:B3'}])deny(doc,command);
+    doc.apply(choose);
+    saved(doc,reopened=>{
+      const tab=reopened.ast().worksheets.get(first);
+      assert.equal(tab.autoFilter.reference,'A1:C3');
+      assert.deepEqual(tab.autoFilter.columns[0].criteria.values,['Blue']);
+      assert.equal(cell(reopened,'B2').value,2);
+      deny(reopened,sort);
+    });
+    doc.apply({...choose,criteria:null,clearFilteredRows:true});
+    doc.apply(sheet(null));
+    doc.apply({kind:'sheet.setProtectedRanges',sheetId:first,ranges:[{name:'Allowed',ranges:['A2:C3']}]});
+    doc.apply(sheet({sheet:true,sort:false,autoFilter:true}));
+    deny(doc,choose);
+    doc.apply(sort);
+    assert.equal(cell(doc,'B1').value,'Qty');
+    assert.equal(cell(doc,'B2').value,8);
+    assert.equal(cell(doc,'B3').value,2);
+  }finally{doc.close()}
+});

@@ -164,10 +164,11 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     const ranges='.sheet-allowed-ranges';
     await hit('editable exceptions',tool('管理允许编辑区域'));
     await wait(ranges);
+    await hit('new exception',ranges+' button[aria-label="新建"]');
     await fill(ranges+' [aria-label="区域名称"]','TestInput');
     await fill(ranges+' [aria-label="范围"]','K4:K6');
-    await hit('add exception',ranges+' button[aria-label="更新列表"]');
-    await wait(ranges+' option');
+    await hit('add exception',ranges+' button[type=submit]');
+    await wait(ranges+' [role=option]');
     await shot('L145-allowed');
     await key('Escape',27);
     assert.equal((await status()).revision,start.revision);

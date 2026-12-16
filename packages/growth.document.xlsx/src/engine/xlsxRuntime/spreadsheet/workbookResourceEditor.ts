@@ -5,6 +5,8 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { localQueryNode,localSourceKind,localTextProperties,validateLocalConnectionDescription,
+    validateLocalQuery,validateLocalQueryUpdate } from './localQuery.js';
 import { setTextEncoding } from './textConnection.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { requireUnusedConnection } from './dataSourceBindings.js';
@@ -25,6 +27,62 @@ export function applyXlsxWorkbookResourceEdit(entries, edit) {
         return setWebPublishing(entries, edit);
     return editCustomView(entries, edit);
 }
+// Update the two recipe copies together. The table/query association and
+// destination are checked against the source AST before the grid write.
+export function updateLocalQuerySteps(entries, {part,connectionId,nextSpec}) {
+    const inspection=inspectXlsxPackage(entries), ns=inspection.profile.spreadsheetml;
+    const link=singleWorkbookRelationship(readXlsxPackageGraph(entries),inspection.parts.workbook,
+        inspection.profile.documentRelationships+'/connections','connections');
+    if (!link || link.targetMode!=='Internal') throw new Error('本地查询的连接已失效。');
+    const connections=readXlsxPartTree(entries,link.resolvedTarget);
+    const list=requiredRoot(connections,ns,'connections',link.resolvedTarget);
+    const connection=childOoxmlElements(list,ns,'connection').find(c=>Number(getOoxmlAttribute(c,'','id'))===connectionId);
+    const table=readXlsxPartTree(entries,part);
+    const query=requiredRoot(table,ns,'queryTable',part);
+    if (!connection||Number(getOoxmlAttribute(query,'','connectionId'))!==connectionId)
+        throw new Error('本地查询的连接已变更。');
+    const first=localQueryNode(connection), second=localQueryNode(query);
+    const previous=getOoxmlAttribute(first,'','spec');
+    if (!previous||previous!==getOoxmlAttribute(second,'','spec'))throw new Error('本地查询参数已变更。');
+    validateLocalQueryUpdate(previous,nextSpec);
+    if(previous===nextSpec)return;
+    for(const node of [first,second])setOoxmlAttribute(node,ooxmlName('','spec',''),nextSpec);
+    writeXlsxPartTree(entries,link.resolvedTarget,connections);
+    writeXlsxPartTree(entries,part,table);
+}
+
+function updateLocalTextConnection(root,connection,edit) {
+    const ns=connection.name.namespaceUri;
+    const attr=(key)=>getOoxmlAttribute(connection,'',key);
+    const recipe=localQueryNode(connection), text=childOoxmlElements(connection,ns,'textPr');
+    if(attr('type')!=='6'||!recipe||localSourceKind(getOoxmlAttribute(recipe,'','spec'))!=='text'
+        ||text.length!==1||getOoxmlAttribute(text[0],'','sourceFile')!==''||
+        ['dbPr','olapPr','webPr','parameters'].some(key=>firstOoxmlElement(connection,ns,key))||
+        ['sourceFile','odcFile','credentials','singleSignOnId'].some(key=>attr(key)!==undefined)||
+        ['deleted','savePassword','refreshOnLoad','background','keepAlive'].some(key=>['1','true'].includes(attr(key))))
+        throw new Error('只能编辑未绑定的本地文本连接。');
+    const name=edit.name===undefined?attr('name'):edit.name;
+    const spec=edit.localSpec===undefined?getOoxmlAttribute(recipe,'','spec'):edit.localSpec;
+    validateLocalQuery({name,spec});
+    if(localSourceKind(spec)!=='text')throw new Error('本地文本连接只能更换为本地文本来源。');
+    if(childOoxmlElements(root,ns,'connection').some(item=>item!==connection&&
+        getOoxmlAttribute(item,'','name')?.toLowerCase()===name.toLowerCase()))
+        throw new Error('此连接名称已存在。');
+    if(edit.description!==undefined){
+        validateLocalConnectionDescription(edit.description);
+        setOoxmlAttribute(connection,ooxmlName('','description',''),edit.description||undefined);
+    }
+    if(edit.name!==undefined){
+        setOoxmlAttribute(connection,ooxmlName('','name',''),name);
+        setOoxmlAttribute(recipe,ooxmlName('','title',''),name);
+    }
+    if(edit.localSpec!==undefined){
+        const properties=localTextProperties(text[0].name.prefix,ns,spec);
+        connection.children[connection.children.indexOf(text[0])]=properties;
+        setOoxmlAttribute(recipe,ooxmlName('','spec',''),spec);
+    }
+}
+
 function editConnection(entries, edit) {
     validatePositiveId(edit.connectionId, 'connection id');
     const inspection = inspectXlsxPackage(entries);
@@ -50,6 +108,13 @@ function editConnection(entries, edit) {
         }
     }
     else {
+        const recipe=localQueryNode(connection);
+        if(recipe&&(edit.background||edit.refreshOnLoad||edit.keepAlive||edit.textEncoding!==undefined))
+            throw new Error('本地查询不支持后台访问或独立更改连接编码。');
+        if(edit.localSpec!==undefined||edit.name!==undefined||edit.description!==undefined){
+            requireUnusedConnection(entries,packageModel,inspection,edit.connectionId);
+            updateLocalTextConnection(root,connection,edit);
+        }
         if (edit.textEncoding !== undefined) {
             const ns = inspection.profile.spreadsheetml;
             setTextEncoding(firstOoxmlElement(connection, ns, 'textPr'), edit.textEncoding, ns === OOXML_NAMESPACE.strictSpreadsheetml);

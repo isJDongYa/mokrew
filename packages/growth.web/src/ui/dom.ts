@@ -246,12 +246,13 @@ export class Popups {
     return () => this.remove(entry);
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
-    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement;
+    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement; minWidth?: number;
     onClose?: () => void; restoreFocus?: HTMLElement; hoverMenu?: boolean;
   } = {}): void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
     panel.setAttribute('role', 'menu');
     let timer: number | undefined;
+    if (options.minWidth) panel.style.minInlineSize=`min(${options.minWidth}px, calc(100vw - 12px))`;
     if (options.hoverMenu) panel.classList.add('menu--quick');
     const closeChildren = () => {
       const index = this.layers.findIndex(layer => layer.element.contains(panel));

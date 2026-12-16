@@ -35,6 +35,48 @@ const STYLE_ORDER = new Map([
 ]);
 const MAX_RANGE_STYLE_CELLS = 1_000_000;
 
+// Create the seven theme-relative regions once per workbook. Existing style
+// definitions belong to the document and are never replaced by an import.
+export function ensureLocalQueryTableStyle(entries) {
+    const inspection=inspectXlsxPackage(entries), ns=inspection.profile.spreadsheetml;
+    const part=inspection.parts.styles ?? createStylesPart(entries,inspection);
+    if (!inspection.parts.styles) ensureBaseline(entries,part,ns);
+    const document=readXlsxPartTree(entries,part);
+    const root=firstOoxmlElement(document,ns,'styleSheet');
+    const collection=ensureContainer(root,ns,'tableStyles');
+    const name='TableStylePreset3_Accent1';
+    const existing=childOoxmlElements(collection,ns,'tableStyle').find(node=>
+        getOoxmlAttribute(node,'','name')?.toLowerCase()===name.toLowerCase());
+    if(existing)return getOoxmlAttribute(existing,'','name');
+    const dxfs=ensureContainer(root,ns,'dxfs');
+    const start=childOoxmlElements(dxfs,ns,'dxf').length;
+    const el=(key,attrs={},children=[])=>ooxmlElement(ooxmlName(root.name.prefix,key,ns),
+        Object.entries(attrs).map(([k,value])=>({name:ooxmlName('',k,''),value:String(value)})),children);
+    const font=(theme,bold=false)=>el('font',{},[...(bold?[el('b',{val:1})]:[]),el('color',{theme})]);
+    const fill=(tint)=>el('fill',{},[el('patternFill',{patternType:'solid'},['fgColor','bgColor'].map(
+        key=>el(key,{theme:4,...(tint?{tint}:{})})))]);
+    const edge=(key,style='thin',tint)=>el(key,{style},[el('color',{theme:4,...(tint?{tint}:{})})]);
+    const strict=ns===OOXML_NAMESPACE.strictSpreadsheetml;
+    const regions=[
+        ['wholeTable',font(1),el('border',{},[edge(strict?'start':'left'),edge(strict?'end':'right'),
+            edge('top'),edge('bottom'),edge('horizontal','thin',0.399975585192419)])],
+        ['headerRow',font(0,true),fill()],
+        ['totalRow',font(1,true),el('border',{},[edge('top','double')])],
+        ['firstColumn',font(1,true)],['lastColumn',font(1,true)],
+        ['firstRowStripe',fill(0.799981688894314)],['firstColumnStripe',fill(0.799981688894314)],
+    ];
+    const style=el('tableStyle',{name,pivot:0,count:regions.length});
+    for(const [index,[type,...properties]] of regions.entries()){
+        dxfs.children.push(el('dxf',{},properties));
+        style.children.push(el('tableStyleElement',{type,dxfId:start+index}));
+    }
+    collection.children.push(style);
+    synchronizeCount(dxfs,ns,'dxf');
+    synchronizeCount(collection,ns,'tableStyle');
+    writeXlsxPartTree(entries,part,document);
+    return name;
+}
+
 export function appendXlsxConditionalStyle(entries, index, style) {
     let inspection = inspectXlsxPackage(entries);
     const namespaceUri = inspection.profile.spreadsheetml;

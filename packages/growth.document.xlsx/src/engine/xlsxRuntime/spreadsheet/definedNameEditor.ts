@@ -101,6 +101,11 @@ function parsedLocalSheetId(element) {
 function ensureDefinedNames(root, namespaceUri) {
     const element = ooxmlElement(ooxmlName(root.name.prefix, 'definedNames', namespaceUri));
     const order = new Map([
+        ['fileVersion', -5],
+        ['fileSharing', -4],
+        ['workbookPr', -3],
+        ['workbookProtection', -2],
+        ['bookViews', -1],
         ['sheets', 0],
         ['functionGroups', 1],
         ['externalReferences', 2],

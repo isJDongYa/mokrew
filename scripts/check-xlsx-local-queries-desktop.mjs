@@ -37,12 +37,9 @@ export async function checkLocalQueries(context){
   }
 }
 
-async function exercise({openOffice,saveDocument,reopenSavedOffice,project,activeDocument,host,ui,until,evaluate,
-    gridValue,mouseClick,hit,valueOf,shot,savedChecklistSamples,resize}){
+export function queryDesktopControls({project,activeDocument,host,ui,until,evaluate,gridValue,mouseClick,hit,valueOf}){
   const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   const bytes=name=>readFileSync(join(project,name));
-  const trace={inputs:Object.fromEntries(fixtures.map(([sample,name])=>[sample,sha(bytes(name))])),saves:{},screens:[]};
-  const archive=()=>{if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'queries.json'),JSON.stringify(trace,null,2)+'\n')};
   const get=(selector,p='textContent')=>evaluate(ui(selector)+'?.'+p);
   const present=selector=>evaluate('!!'+ui(selector)+'?.getClientRects().length');
   const wait=selector=>until(()=>present(selector),'visible '+selector);
@@ -51,10 +48,6 @@ async function exercise({openOffice,saveDocument,reopenSavedOffice,project,activ
   const reachable=s=>evaluate('(()=>{const el='+ui(s)+';if(!el)return false;const b=el.getBoundingClientRect();return el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))})()');
   const tap=async s=>{await wait(s);await frames();await until(()=>reachable(s),'reachable '+s);await mouseClick(s)};
   const click=(root,name)=>tap(btn(root,name)+':not(:disabled)');
-  const pic=async name=>{
-    await frames();await shot('q-'+name);
-    trace.screens.push(name);archive();console.log('query '+name);
-  };
   const value=(tab,ref,expected)=>gridValue(tab,ref,String(expected));
   const edit=async()=>{
     if(!await present('.worksheet-formula-editing'))await tap('.document-mode'+label('编辑'));
@@ -77,17 +70,6 @@ async function exercise({openOffice,saveDocument,reopenSavedOffice,project,activ
     await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision==='+JSON.stringify(String(after.revision))),'paint '+reason);
     await frames();
   };
-  const save=async name=>{
-    await saveDocument();
-    const data=bytes(workbook),parts=unzipSync(data),book=strFromU8(parts['xl/workbook.xml']);
-    const state=await status();
-    const sheets=[...book.matchAll(/<(?:\w+:)?sheet\b[^>]*\bname="([^"]+)"/gu)].map(m=>m[1]);
-    trace.saves[name]={sha256:sha(data),cursor:state.cursor,revision:state.revision,sheets};
-    assert.ok(sheets.includes(sheet));
-    assert.ok(sheets.includes('Readings')&&sheets.includes('Archive'));
-    if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,name+'.xlsx'),data);
-    await pic(name);
-  };
   const choose=async(name,directory=false)=>{
     const address=picker+' .path-picker-toolbar input';await wait(address);
     const path=join(project,name),dir=directory?path:dirname(path);
@@ -106,6 +88,31 @@ async function exercise({openOffice,saveDocument,reopenSavedOffice,project,activ
     const before=await status();
     await menuOpen();await click(editor,'输出到新工作表');await gone(editor);
     await next(before,'query output');
+  };
+  return {status,bytes,get,present,wait,gone,frames,tap,click,value,edit,action,obtain,next,choose,change,gridRows,
+    menuOpen,output,grid,importer,editor,btn,input,sel};
+}
+
+async function exercise(context){
+  const {openOffice,saveDocument,reopenSavedOffice,project,ui,until,evaluate,shot,savedChecklistSamples,resize}=context;
+  const {status,bytes,get,present,wait,gone,frames,tap,click,value,edit,action,obtain,next,choose,change,gridRows,
+    menuOpen,output}=queryDesktopControls(context);
+  const trace={inputs:Object.fromEntries(fixtures.map(([sample,name])=>[sample,sha(bytes(name))])),saves:{},screens:[]};
+  const archive=()=>{if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'queries.json'),JSON.stringify(trace,null,2)+'\n')};
+  const pic=async name=>{
+    await frames();await shot('q-'+name);
+    trace.screens.push(name);archive();console.log('query '+name);
+  };
+  const save=async name=>{
+    await saveDocument();
+    const data=bytes(workbook),parts=unzipSync(data),book=strFromU8(parts['xl/workbook.xml']);
+    const state=await status();
+    const sheets=[...book.matchAll(/<(?:\w+:)?sheet\b[^>]*\bname="([^"]+)"/gu)].map(m=>m[1]);
+    trace.saves[name]={sha256:sha(data),cursor:state.cursor,revision:state.revision,sheets};
+    assert.ok(sheets.includes(sheet));
+    assert.ok(sheets.includes('Readings')&&sheets.includes('Archive'));
+    if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,name+'.xlsx'),data);
+    await pic(name);
   };
   const managerClose=async()=>{await click(manager,'关闭');await gone(manager)};
   const selectSource=async path=>{
@@ -176,15 +183,34 @@ async function exercise({openOffice,saveDocument,reopenSavedOffice,project,activ
   await output();await value(combined,'C4','Bay, West');await value(combined,'D5',0);await save('getfolderout');
 
   await obtain('跨工作簿连接(O)…');await wait(manager);await pic('connections');
-  await click(manager,'添加(A)…');await choose(folder+'/west.csv');await wait(importer);
-  await wait(sel(importer,'编码'));await change(sel(importer,'编码'),'utf-8');
-  await change(sel(importer,'分隔符'),',');await wait(importer+' .query-import-grid');
-  await pic('csv');await click(importer,'导入');await wait(editor);await gone(importer);
-  await menuOpen();await click(editor,'其他输出方式');await wait(options);
-  const format=options+' select[aria-label^="输出为"]';
-  await change(format,'connection');await pic('only');
-  const previous=await status();await click(options,'输出');await gone(options);await gone(editor);
-  await next(previous,'connection only');await save('getconn');
+  const wizard='.sheet-connection-wizard[open]';
+  const properties='.sheet-connection-properties[open]';
+  const completeText=async prefix=>{
+    await wait(sel(wizard,'编码'));await change(sel(wizard,'编码'),'utf-8');
+    await pic(prefix+'csv');
+    for(let n=1;n<=3;n++){
+      await click(wizard,'下一步(N)');
+      await wait(wizard+'[data-step="'+n+'"]');
+      await pic(prefix+'wizard'+n);
+    }
+    assert.match(await get(wizard),/Bay, West|East/u);
+    await click(wizard,'完成(F)');await gone(wizard);
+  };
+  const prev=await status();
+  await click(manager,'添加(A)…');await choose(source);await wait(importer+' .query-import-grid');
+  await pic('cross-book');await click(importer,'取消');await gone(importer);
+  assert.equal((await status()).revision,prev.revision);
+  await obtain('跨工作簿连接(O)…');await wait(manager);
+  await click(manager,'添加(A)…');await choose(folder+'/west.csv');await wait(wizard);
+  await click(wizard,'取消');await gone(wizard);assert.equal((await status()).revision,prev.revision);
+  await click(manager,'添加(A)…');await choose(folder+'/west.csv');
+  await completeText('');
+  await next(prev,'connection only');await wait(btn(manager,'属性(P)…'));await pic('only');
+  await click(manager,'属性(P)…');await wait(properties);
+  await pic('properties');await click(properties,'浏览(B)…');await wait(picker);
+  await click(picker,'取消');await gone(picker);
+  assert.ok((await get(properties)).includes('west.csv'));
+  await click(properties,'取消');await gone(properties);await managerClose();await save('getconn');
   assert.deepEqual(trace.saves.getconn.sheets,trace.saves.getfolderout.sheets);
   await reopenSavedOffice(workbook,grid);
   await value(combined,'C4','Bay, West');await value(combined,'D5',0);
@@ -233,6 +259,23 @@ async function exercise({openOffice,saveDocument,reopenSavedOffice,project,activ
   }
   await overwriteAndRead(330);
   trace.samePath={values:[330,215,330],sha256:original};archive();
+  await obtain('跨工作簿连接(O)…');await wait(btn(manager,'属性(P)…'));
+  const previous=await status();
+  await click(manager,'属性(P)…');await wait(properties);
+  await click(properties,'浏览(B)…');await choose(folder+'/east.csv');await completeText('east-');
+  await until(async()=>String(await get(properties)).includes('east.csv'),'east.csv selected in connection properties');
+  assert.equal((await status()).revision,previous.revision);
+  await pic('rebind');await click(properties,'确认');await gone(properties);
+  await next(previous,'apply source change');
+  await until(async()=>String(await get(manager)).includes('east.csv'),'confirmed east.csv');
+  await pic('rebound');await managerClose();
+  await saveDocument();
+  const updated=bytes(workbook);
+  const xml=strFromU8(unzipSync(updated)['xl/connections.xml']);
+  assert.ok(xml.includes('east.csv')&&!xml.includes(project));
+  trace.rebound={sha256:sha(updated),revision:(await status()).revision};
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'rebound.xlsx'),updated);
+  archive();
   for(const [sample,path] of fixtures.slice(1))assert.equal(sha(bytes(path)),trace.inputs[sample]);
   console.log('Local queries passed');
 }

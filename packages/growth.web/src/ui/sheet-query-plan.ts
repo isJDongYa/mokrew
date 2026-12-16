@@ -3,6 +3,7 @@
 export type QueryValue=string|number|boolean|null;
 export type QueryMatrix=QueryValue[][];
 export type QueryType='text'|'number'|'integer'|'boolean'|'date';
+export type QueryPivot={row:string;column?:string;value:string;op:'sum'|'count'|'countNums'|'average'|'min'|'max'};
 export type QueryStep=
   | {kind:'type';column:string;type:QueryType}
   | {kind:'rename';column:string;name:string}
@@ -83,6 +84,26 @@ function verify(matrix:QueryMatrix){
   }
   return fields;
 }
+
+// Use transformed field names here. The workbook's native PivotTable planner
+// owns the aggregation, destination checks and cache construction.
+export function queryPivot(matrix:QueryMatrix,selection?:QueryPivot):QueryPivot{
+  const fields=verify(matrix);
+  if(fields.length<2||matrix.length<2)throw Error('透视表需要至少两列和一行数据。');
+  if(fields.length*matrix.length>50000)throw Error('透视表来源不能超过 50,000 个单元格。');
+  if(fields.some(field=>field.length>255))throw Error('透视表字段名不能超过 255 个字符。');
+  if(!selection){
+    const numeric=fields.findIndex((_,col)=>matrix.some(row=>typeof row[col]==='number'));
+    return {row:fields[numeric===0?1:0]!,value:fields[numeric<0?1:numeric]!,op:numeric<0?'count':'sum'};
+  }
+  const {row,value,column,op}=selection;
+  const names=column===undefined?[row,value]:[row,column,value];
+  if(names.some(name=>!fields.includes(name)))throw Error('找不到透视表来源字段，请重新选择。');
+  if(new Set(names).size!==names.length)throw Error('行字段、列字段和值字段不能重复。');
+  if(!['sum','count','countNums','average','min','max'].includes(op))throw Error('不支持此透视表汇总方式。');
+  return {row,...(column===undefined?{}:{column}),value,op};
+}
+
 function execute(matrix:QueryMatrix,step:QueryStep):QueryMatrix{
   const names=matrix[0] as string[],body=matrix.slice(1);
   // Enforce the local query result capacity before a sparse pivot or split

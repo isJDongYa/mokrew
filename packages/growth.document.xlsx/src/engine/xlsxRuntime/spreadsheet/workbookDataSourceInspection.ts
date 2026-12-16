@@ -1,4 +1,4 @@
-import { readLocalQuery } from './localQuery.js';
+import { localQueryTitle, readLocalQuery } from './localQuery.js';
 import type { WorkbookDataSourceRecord, WorkbookPackagePart, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -244,7 +244,8 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         const connection = attr(source,'id');
         const provider = attr(child(source,'dbPr'),'connection');
         if (connection && /(?:^|;)\s*Provider\s*=\s*Microsoft\.Mashup\.OleDb\.1(?=;|$)/iu.test(provider ?? '')) powerQueryConnections.add(connection);
-        rows.push({ kind:'connection',part,...readLocalQuery(source),title:attr(source,'name') ?? link.id,connection:attr(source,'id'),dataType:attr(source,'type'),
+        rows.push({ kind:'connection',part,...readLocalQuery(source),title:localQueryTitle(source) ?? attr(source,'name') ?? link.id,connection:attr(source,'id'),dataType:attr(source,'type'),
+          ...(attr(source,'description')!==undefined?{description:attr(source,'description')}:{}),
           credentials:attr(source,'credentials'),signOn:attr(source,'singleSignOnId'),
           refresh:{ onLoad:flag(source,'refreshOnLoad'),background:flag(source,'background'),disabled:flag(source,'deleted') },
           detail:[attr(source,'description'),attr(source,'sourceFile'),attr(source,'odcFile')].filter((value): value is string => value !== undefined) });
@@ -262,7 +263,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     if (!table || table.name.localName !== 'queryTable' || parent?.name.localName !== 'table') continue;
     const tableFields = kids(child(child(table,'queryTableRefresh'),'queryTableFields'),'queryTableField');
     const connection = attr(table,'connectionId');
-    rows.push({ kind:'query',part:link.resolved,...readLocalQuery(table),title:attr(table,'name') ?? link.id,sheet,reference:attr(parent,'ref'),
+    rows.push({ kind:'query',part:link.resolved,...readLocalQuery(table),title:localQueryTitle(table) ?? attr(table,'name') ?? link.id,sheet,reference:attr(parent,'ref'),
       dataType:connection && powerQueryConnections.has(connection) ? 'Power Query' : undefined,
       connection,refresh:{ onLoad:flag(table,'refreshOnLoad'),background:flag(table,'backgroundRefresh',true),
         disabled:flag(table,'disableRefresh') },

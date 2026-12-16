@@ -1,12 +1,19 @@
 import {sheetColumn,sheetLimits,sheetRange} from '@mokrew/document/sheet-layout';
 import {button,element,field,icon,input,textButton} from './dom.js';
 import type {OfficeTools} from './office-ribbon.js';
-import {transformQuery,type QueryMatrix,type QueryStep,type QueryType} from './sheet-query-plan.js';
+import {queryPivot,transformQuery,type QueryMatrix,type QueryPivot,type QueryStep,type QueryType} from './sheet-query-plan.js';
 
-export type QueryItem={name:string;matrix:QueryMatrix;steps?:QueryStep[];reload:()=>Promise<QueryMatrix>};
-export type QueryResult={index:number;name:string;matrix:QueryMatrix;steps:QueryStep[];onlyConnection?:boolean;destination?:{sheetId:string;startCell:string}};
-type Placement=QueryResult['destination']|'connection';
-type Config={items:QueryItem[];sheets:{id:string;name:string}[];output:(results:QueryResult[])=>Promise<void>};
+export type QueryItem={name:string;matrix:QueryMatrix;steps?:QueryStep[];reload:()=>Promise<QueryMatrix>;unavailable?:string};
+export type QueryResult={index:number;name:string;matrix:QueryMatrix;steps:QueryStep[];
+  onlyConnection?:boolean;pivot?:QueryPivot;destination?:{sheetId:string;startCell:string}};
+type Placement=Pick<QueryResult,'destination'|'onlyConnection'|'pivot'>;
+type Config={
+  items:QueryItem[];selectedItem?:number;existing?:QueryItem[];selectedExisting?:number;
+  sheets:{id:string;name:string}[];
+  output:(results:QueryResult[])=>Promise<void>;
+  update?:(result:QueryResult)=>Promise<void>;
+  add?:(kind:'file'|'folder'|'range')=>Promise<boolean>;
+};
 type Choice=[string,string];
 type Label=(zh:string,en:string)=>string;
 const explain=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -30,7 +37,7 @@ function infer(matrix:QueryMatrix,col:number):QueryType|'mixed'{
   return kind??'text';
 }
 
-function outputOptions(t:Label,names:string[],sheets:Config['sheets'],submit:(locations:Placement[])=>Promise<void>){
+function outputOptions(t:Label,queries:QueryResult[],sheets:Config['sheets'],submit:(locations:Placement[])=>Promise<void>){
   const dialog=element('dialog','sheet-settings sheet-query-output');
   dialog.ariaLabel=t('选择输出方式','Choose output');
   const cancel=t('取消','Cancel'),close=t('关闭','Close');
@@ -40,28 +47,60 @@ function outputOptions(t:Label,names:string[],sheets:Config['sheets'],submit:(lo
   const format=t('输出为','Output as');
   for(const name of [t('连接名称','Connection name'),format,heading])head.append(element('strong','',name));
   list.append(head);
-  const read=names.map(name=>{
+  const read=queries.map(({name,matrix})=>{
     const row=element('div','sheet-query-destination');
-    const type=select(format+' · '+name,[['table',t('表格','Table')],['connection',t('仅创建连接','Only create connection')]]);
+    const type=select(format+' · '+name,[['table',t('表格','Table')],['pivot',t('透视表','PivotTable')],
+      ['connection',t('仅创建连接','Only create connection')]]);
     const choice=select(heading+' · '+name,[['',t('新工作表','New worksheet')],...sheets.map(({id,name}):Choice=>[id,name])]);
     const start=input(t('起始单元格','Start cell')+' · '+name,'A1');
     start.hidden=true;
+    const pivot=element('div','sheet-query-pivot-options');
+    pivot.hidden=true;
+    let selectedPivot:(()=>QueryPivot)|undefined;
+    function configurePivot(){
+      const defaults=queryPivot(matrix);
+      const names:Choice[]=(matrix[0] as string[]).map(name=>[name,name]);
+      const fieldChoice=(label:string,choices:Choice[],initial:string)=>{
+        const selector=select(label+' · '+name,choices,initial);
+        pivot.append(field(label,selector));
+        return selector;
+      };
+      const rows=fieldChoice(t('行字段','Rows'),names,defaults.row);
+      const columns=fieldChoice(t('列字段','Columns'),[['',t('无','None')],...names],'');
+      const values=fieldChoice(t('值字段','Values'),names,defaults.value);
+      const op=fieldChoice(t('值汇总方式','Summarize values by'),[
+        ['sum',t('求和','Sum')],['average',t('平均值','Average')],['count',t('非空计数','Count')],
+        ['countNums',t('数值计数','Count numbers')],['max',t('最大值','Maximum')],['min',t('最小值','Minimum')]],defaults.op);
+      selectedPivot=()=>queryPivot(matrix,{row:rows.value,column:columns.value||undefined,
+        value:values.value,op:op.value as QueryPivot['op']});
+    }
     type.onchange=choice.onchange=()=>{
+      message.textContent='';
       choice.disabled=type.value==='connection';
       start.hidden=choice.disabled||!choice.value;
+      pivot.hidden=type.value!=='pivot';
+      if(!pivot.hidden&&!selectedPivot){
+        try{configurePivot()}
+        catch(e){message.textContent=name+' · '+explain(e)}
+      }
     };
     const column=element('div');
     column.append(choice,start);
-    row.append(element('span','',name),type,column);list.append(row);
+    row.append(element('span','',name),type,column,pivot);list.append(row);
     return ():Placement=>{
-      if(type.value==='connection')return 'connection';
-      if(!choice.value)return;
+      if(type.value==='connection')return {onlyConnection:true};
+      const result:Placement={};
+      if(type.value==='pivot'){
+        if(!selectedPivot)configurePivot();
+        result.pivot=selectedPivot!();
+      }
+      if(!choice.value)return result;
       const ref=sheetRange(start.value.trim());
       if(!ref||ref.sheet||ref.start.row!==ref.end.row||ref.start.column!==ref.end.column||
         ref.start.column>sheetLimits.columns||ref.start.row>sheetLimits.rows){
         start.focus();throw Error(t('请输入有效的起始单元格。','Enter a valid starting cell.'));
       }
-      return {sheetId:choice.value,startCell:sheetColumn(ref.start.column)+ref.start.row};
+      return {...result,destination:{sheetId:choice.value,startCell:sheetColumn(ref.start.column)+ref.start.row}};
     };
   });
   let busy=false;
@@ -89,11 +128,15 @@ function outputOptions(t:Label,names:string[],sheets:Config['sheets'],submit:(lo
 
 export function openQueryEditor(tools:OfficeTools,config:Config):void{
   const t:Label=(zh,en)=>tools.label([zh,en]);
-  if(!config.items.length)throw Error(t('没有可编辑的查询。','No queries to edit.'));
-  const items=config.items.map(item=>({
-    name:item.name,matrix:item.matrix,steps:structuredClone(item.steps??[]),reload:item.reload,
+  const prepare=(query:QueryItem,index:number,existing:boolean)=>({
+    ...query,index,existing,steps:structuredClone(query.steps??[]),initial:JSON.stringify(query.steps??[]),
     when:new Date(),manual:false,selected:0,page:0,view:undefined as number|undefined
-  }));
+  });
+  const original=(config.existing??[]).map((q,index)=>prepare(q,index,true));
+  const additions=config.items.map((q,index)=>prepare(q,index,false));
+  const items=[...original,...additions];
+  type Item=typeof items[number];
+  const changed=(item:Item)=>item.initial!==JSON.stringify(item.steps);
   const editor=element('dialog','sheet-settings sheet-query-editor');
   editor.ariaLabel=t('查询编辑器','Query editor');
   const title=element('header','sheet-query-title');
@@ -105,7 +148,9 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
   const pager=element('div','sheet-query-pager');
   const right=element('aside','sheet-query-steps');
   const status=element('div','sheet-query-warning');status.setAttribute('role','status');
-  let active=0,busy=false,valid=true;
+  let active=config.selectedExisting!==undefined&&original[config.selectedExisting]?config.selectedExisting:
+    additions.length?original.length+(additions[config.selectedItem??0]?.index??0):0;
+  let busy=false,valid=true,collapsed=false;
   let preview:QueryMatrix=[];
   const current=()=>items[active]!;
   const columns=()=>preview[0] as string[];
@@ -124,33 +169,58 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
   });
   const outputGroup=element('div','sheet-query-load');
   const hideOutput=()=>{outputMenu.hidden=true;load.setAttribute('aria-expanded','false')};
+  const addMenu=element('div','sheet-query-add-menu');
+  addMenu.hidden=true;
+  const addSource=control(t('获取数据','Get data'),'plus',()=>{
+    addMenu.hidden=!addMenu.hidden;
+    addSource.setAttribute('aria-expanded',String(!addMenu.hidden));
+  });
+  addSource.classList.add('sheet-query-add');
+  addSource.append(icon('chevron-down'));
+  const hideAdd=()=>{addMenu.hidden=true;addSource.setAttribute('aria-expanded','false')};
+  async function add(kind:'file'|'folder'){
+    if(!config.add||busy)return;
+    hideAdd();busy=true;
+    try{
+      if(await config.add(kind)){editor.close();editor.remove()}
+    }catch(e){status.textContent=explain(e)}
+    finally{busy=false}
+  }
+  addMenu.append(control(t('从文件获取(F)…','From File…'),'file',()=>void add('file')),
+    control(t('从文件夹获取(J)…','From Folder…'),'folder',()=>void add('folder')));
   const check=()=>{
     if(busy)return;
     hideOutput();closeEditor();
   };
   editor.oncancel=event=>{
     event.preventDefault();
-    if(!outputMenu.hidden)hideOutput();else check();
+    if(!outputMenu.hidden)hideOutput();else if(!addMenu.hidden)hideAdd();else check();
   };
-  editor.addEventListener('pointerdown',e=>{if(!outputGroup.contains(e.target as Node))hideOutput()});
+  editor.addEventListener('pointerdown',e=>{
+    if(!outputGroup.contains(e.target as Node))hideOutput();
+    if(!addMenu.contains(e.target as Node)&&!addSource.contains(e.target as Node))hideAdd();
+  });
   title.append(element('strong','',editor.ariaLabel),button(t('切换窗口大小','Toggle size'),()=>editor.classList.toggle('expanded'),'square'),
     button(close,check,'x'));
+  function result(item:Item):QueryResult{
+    const steps=structuredClone(item.steps);
+    return {index:item.index,name:item.name,matrix:transformQuery(item.matrix,steps),steps};
+  }
   async function output(locations:Placement[]){
     if(busy)throw Error(t('请等待当前操作完成。','Wait for the current operation.'));
     busy=true;editor.inert=true;
     try{
-      const results=items.map((item,index)=>{
-        const steps=structuredClone(item.steps);
-        const matrix=transformQuery(item.matrix,steps);
-        const base={index,name:item.name,matrix,steps};
-        const destination=locations[index];
-        if(destination==='connection')return {...base,onlyConnection:true};
-        if(destination){
+      const results=additions.map((item,index)=>{
+        const base=result(item);
+        const {matrix}=base;
+        const placement=locations[index];
+        const destination=placement?.destination;
+        if(destination&&!placement.pivot){
           const range=sheetRange(destination.startCell)!;
           if(range.start.row+matrix.length-1>sheetLimits.rows||range.start.column+matrix[0]!.length-1>sheetLimits.columns)
             throw Error(item.name+t(' 的结果超出工作表范围。',' exceeds the worksheet bounds.'));
         }
-        return destination?{...base,destination}:base;
+        return {...base,...placement};
       });
       await config.output(results);
       editor.close();editor.remove();
@@ -161,20 +231,31 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
       hideOutput();void output([]).catch(error=>{status.textContent=explain(error)});
     }),
     button(t('其他输出方式','Other output options'),()=>{
-      hideOutput();outputOptions(t,items.map(i=>i.name),config.sheets,output);
+      hideOutput();
+      try{outputOptions(t,additions.map(result),config.sheets,output)}
+      catch(e){status.textContent=explain(e)}
     })
   );
-  outputGroup.append(load,outputMenu);
-  async function refresh(){
+  const update=control(t('更新原表','Update original table'),'save',async()=>{
+    if(busy||!config.update||!current().existing)return;
+    busy=true;editor.inert=true;
+    try{
+      await config.update(result(current()));
+      editor.close();editor.remove();
+    }catch(e){status.textContent=explain(e)}
+    finally{busy=false;editor.inert=false}
+  });
+  outputGroup.append(load,update,outputMenu);
+  async function refresh(manual=true){
     if(busy)return;
     const item=current();
     busy=true;editor.inert=true;status.textContent=t('正在更新预览…','Refreshing preview…');
     try{
       const raw=await item.reload();
-      transformQuery(raw,item.steps);
-      item.matrix=raw;item.manual=true;item.when=new Date();item.page=0;item.view=undefined;
+      transformQuery(raw,[]);
+      item.matrix=raw;item.manual=manual;item.when=new Date();item.page=0;item.view=undefined;
       render();
-    }catch(e){status.textContent=t('未更新，保留原预览。','Previous preview retained. ')+explain(e)}
+    }catch(e){status.textContent=(item.matrix.length?t('未更新，保留原预览。','Previous preview retained. '):'')+explain(e)}
     finally{busy=false;editor.inert=false}
   }
   const captions:Record<QueryStep['kind'],string>={
@@ -189,6 +270,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
   };
   function change(step:QueryStep){
     const item=current();
+    if(!valid||item.view!==undefined||item.unavailable)return;
     const next=[...item.steps,step];
     const matrix=transformQuery(item.matrix,next);
     item.steps=next;item.view=undefined;item.page=0;
@@ -347,9 +429,11 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
       const kind=infer(matrix,i);
       const glyph=kind==='text'?'A':kind==='boolean'?'T/F':kind==='mixed'?'A¹':'123';
       key.replaceChildren(element('small','muted',glyph),element('span','',name));
-      key.title=name;key.ondblclick=()=>rename();
+      key.title=name;
       const context=button(t('筛选 · ','Filter · ')+name,()=>{selectColumn(i);filter()},'chevron-down');
       th.append(key,context);head.append(th);
+      key.ondblclick=()=>{if(valid&&item.view===undefined)rename()};
+      context.disabled=!valid||item.view!==undefined;
     }
     const rows=table.createTBody();
     for(let i=first;i<first+size&&i<=count;i++){
@@ -376,31 +460,80 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
     selectColumn(Math.min(item.selected,columns().length-1));
     table.querySelector('tbody td')?.setAttribute('aria-selected','true');
   }
-  function render(matrix?:QueryMatrix){
+  function activate(index:number){
+    if(busy)return;
+    active=index;
+    render();
     const item=current();
-    status.textContent='';valid=true;
-    try{
-      preview=matrix??transformQuery(item.matrix,item.steps.slice(0,item.view));
-    }catch(e){
-      valid=false;
-      status.textContent=explain(e);
-      preview=transformQuery(item.matrix,[]);
-    }
-    const original=item.view!==undefined;
-    if(original&&valid)status.textContent=t('正在预览所选步骤。单击最后一步返回最终结果。','Previewing this step. Select the last step to return.');
-    for(const node of [...actions,type])node.disabled=!valid||original;
-    load.disabled=!valid||original;
-    const left=element('strong','',t('连接','Connections')+' ('+items.length+')');
-    sources.replaceChildren(left);
+    if(item&&!item.matrix.length&&!item.unavailable)void refresh(false);
+  }
+  function showList(){
+    hideOutput();hideAdd();
+    const header=element('header','sheet-query-title');
+    const left=element('strong','',t('连接','Connections')+'('+items.length+')');
+    const toggle=button(collapsed?t('展开连接','Show connections'):t('收起连接','Collapse connections'),()=>{
+      collapsed=!collapsed;showList();
+    },collapsed?'chevron-right':'chevron-left');
+    sources.classList.toggle('collapsed',collapsed);
+    if(collapsed){sources.replaceChildren(toggle);return}
+    header.append(left,toggle);
+    sources.replaceChildren(header);
+    if(config.add)sources.append(addSource,addMenu);
     for(const [i,source] of items.entries()){
-      const tab=control(source.name,'table-2',()=>{active=i;render()});
+      const tab=control(source.name,'table-2',()=>activate(i));
+      tab.dataset.kind=source.existing?'existing':'new';
+      tab.classList.toggle('changed',changed(source));
       tab.setAttribute('aria-pressed',String(i===active));tab.title=source.name;
       sources.append(tab);
     }
+    const selected=sources.querySelector<HTMLElement>('[aria-pressed=true]');
+    if(selected&&selected.offsetTop+selected.offsetHeight>sources.clientHeight+sources.scrollTop)
+      sources.scrollTop=selected.offsetTop+selected.offsetHeight-sources.clientHeight;
+  }
+  function render(matrix?:QueryMatrix){
+    const item=current();
+    showList();
+    load.hidden=!!item?.existing;update.hidden=!item?.existing;
+    reload.disabled=!item||!!item.unavailable;
+    steps.disabled=!item;
+    status.textContent=item?.unavailable??'';
+    valid=!!item&&!item.unavailable&&!!item.matrix.length;
+    preview=[];
+    if(item?.matrix.length){
+      try{
+        // An unavailable source has only the last saved output, which already
+        // includes the transformations. Never replay those steps over it.
+        preview=matrix??transformQuery(item.matrix,item.unavailable?[]:item.steps.slice(0,item.view));
+      }catch(e){
+        valid=false;status.textContent=explain(e);
+        try{preview=transformQuery(item.matrix,[])}catch{preview=[]}
+      }
+    }
+    const historical=item?.view!==undefined;
+    if(historical&&valid)status.textContent=t('正在预览所选步骤。单击最后一步返回最终结果。','Previewing this step. Select the last step to return.');
+    for(const node of [...actions,type])node.disabled=!valid||historical;
+    load.disabled=!valid||historical;
+    update.disabled=!valid||historical||!config.update;
+    if(preview.length)showGrid();
+    else{
+      type.value='text';
+      const empty=element('div','sheet-query-empty');
+      empty.append(icon('file-text'),element('span','',t('暂无数据','No data')));
+      viewport.replaceChildren(empty);
+      pager.replaceChildren(element('span','',t('0 列　0 行','0 columns, 0 rows')));
+    }
+    if(!item){right.hidden=true;return}
+    right.hidden=steps.getAttribute('aria-pressed')!=='true';
     const updated=element('div','sheet-query-updated');
     const stamp=element('time','',item.when.toLocaleString()+'　'+(item.manual?t('手动更新','Manual refresh'):t('最新','Current')));
     stamp.dateTime=item.when.toISOString();
-    updated.append(stamp,control(t('更新当前预览','Refresh current preview'),'refresh-cw',()=>void refresh()));
+    if(item.unavailable||!item.matrix.length){
+      stamp.removeAttribute('datetime');
+      stamp.textContent=item.unavailable?t('已保存的结果','Saved result'):t('尚未更新','Not refreshed');
+    }
+    const refreshButton=control(t('更新当前预览','Refresh current preview'),'refresh-cw',()=>void refresh());
+    refreshButton.disabled=reload.disabled;
+    updated.append(stamp,refreshButton);
     const stepsTitle=element('header','sheet-query-title');
     stepsTitle.append(element('strong','',t('步骤窗格','Steps pane')),button(t('隐藏步骤窗格','Hide steps pane'),()=>steps.click(),'x'));
     const applied=element('div','sheet-query-history');
@@ -409,6 +542,7 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
       item.page=0;render();
     }
     const source=button(t('源','Source'),()=>inspect(0));
+    source.disabled=!!item.unavailable||!item.matrix.length;
     source.setAttribute('aria-pressed',String((item.view??item.steps.length)===0));
     applied.append(source);
     for(const [i,step] of item.steps.entries()){
@@ -420,16 +554,16 @@ export function openQueryEditor(tools:OfficeTools,config:Config):void{
       const remove=button(t('删除步骤 · ','Remove step · ')+(i+1),()=>{
         item.steps.splice(i,1);item.view=undefined;item.page=0;render();
       },'x');
+      detail.disabled=remove.disabled=source.disabled;
       entry.append(detail,remove);applied.append(entry);
     }
     right.replaceChildren(stepsTitle,element('strong','',t('最近更新','Last refreshed')),updated,
       element('strong','',t('已执行步骤','Applied steps')),applied);
-    showGrid();
   }
   middle.append(viewport,pager);
   body.append(sources,middle,right);
   editor.append(title,toolbar,body,status);
-  render();
   tools.app.popups.closeAll();
   document.body.append(editor);editor.showModal();
+  activate(active);
 }

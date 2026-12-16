@@ -47,6 +47,7 @@ import { openSheetXmlMaps } from './sheet-xml-maps.js';
 import type { createSheetClipboard } from './sheet-clipboard.js';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetLimits, sheetRange, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
+import { openSpellingLanguage, openProofTools } from './sheet-proof-tools.js';
 import { splitTool, numberActions, stepSize } from './sheet-style-actions.js';
 import { icon, input, element, button, field as formField } from './dom.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
@@ -161,8 +162,11 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const library=Object.entries(categories);
   const insertCategory=(id:string)=>()=>formulaTools.insert(id);
   const templates=()=>tools.action(['函数模板','Function templates'],'book-open',()=>formulaTools.insert('templates','SUMIF'),{disabled:!sheetId});
-  const allowedRanges = records(sheet.protectedRanges).map(entry => ({ name: entry.name, ranges: entry.ranges,
-    verifier: entry.verifier, securityDescriptors: entry.securityDescriptors }));
+  const editRanges=(anchor:HTMLElement,manage=false)=>{
+    if(!sheetId)return;
+    editAllowedRanges(view,anchor,sheetId,records(sheet.protectedRanges),range,sheetProtected,
+      ref=>formulaTools.locate(sheetId,ref),formulaTools.pick,manage);
+  };
   const viewState = object(sheet.view);
   const range = target?.range ?? 'A1';
   const cell = target?.cell ?? 'A1';
@@ -732,8 +736,9 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         && area.start.column<=p.end.column && area.end.column>=p.start.column;
     });
   };
-  const filterAllowed=Boolean(singleSortTarget && !inPivot && !overlapsPivot(range)
-    && (!sheetProtected||sheetProtection.autoFilter===false));
+  // Protection can allow the existing header drop-down, never the ribbon's
+  // filter toggle, Show All or Reapply. Keep those commands unavailable.
+  const filterAllowed=Boolean(singleSortTarget && !inPivot && !overlapsPivot(range) && !sheetProtected);
   const runClear=(anchor:HTMLElement,after:Fields[]=[])=>{
     const actions=filterActions(true);
     const area=sheetRange(filterRef);
@@ -770,6 +775,18 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     const control=splitTool(tools.primary(main),arrow);
     control.classList.add('sheet-data-split');
     return control;
+  };
+  const spelling=()=>{
+    const check=launchTool('spelling',['拼写检查','Spelling'],'spell-check');
+    check.setAttribute('aria-keyshortcuts','F7');
+    check.dataset.hint+=' · F7';
+    const arrow=tools.action(['拼写检查菜单','Spelling menu'],'chevron-down',anchor=>tools.app.popups.menu(anchor.getBoundingClientRect(),[
+      {label:tools.label(['拼写检查(S)…','Spelling…']),shortcut:'F7',icon:'spell-check',run:()=>check.click()},
+      {label:tools.label(['设置拼写检查语言(C)…','Set proofing language…']),icon:'languages',
+        run:()=>openSpellingLanguage(tools.app,anchor)},
+    ],{minWidth:244}),{compact:true,disabled:check.disabled});
+    arrow.setAttribute('aria-haspopup','menu');
+    return splitTool(check,arrow);
   };
   const toggleFilter=(data=false)=>{
     const toggleCommand=tools.action(['自动筛选','AutoFilter'],'filter',applyFilter,{disabled:!filterAllowed,pressed:Boolean(filterRef)});
@@ -1555,7 +1572,11 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         criteria: numericFilterCriteria(values.minimum, values.maximum) }) : undefined)),
       tools.group(['XML', 'XML'],tools.action(['XML 映射','XML mappings'],'file-code',anchor => openSheetXmlMaps(view,anchor)))),
     tools.tab('review', ['审阅', 'Review'],
-      tools.group(['校对','Proofing'],launchTool('spelling',['拼写检查','Spelling'],'spell-check')),
+      tools.group(['校对','Proofing'],
+        tools.action(['校对','Proofing'],'book-check',anchor=>openProofTools(tools.app,anchor,all=>{
+          const selection=selected();
+          if(selection)dataTool('spelling',anchor,all?{...selection,ranges:undefined,range:'A1:XFD1048576'}:selection);
+        }),{disabled:!sheetId||!window.mokrew?.checkSpelling}),spelling()),
       tools.group(['共享','Share'],tools.action(['分享单元格范围','Share cell range'],'share-2',anchor=>{
         const selection=selected();
         if (selection) openSheetRangeSharing(view,anchor,selection,sheets);
@@ -1591,18 +1612,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           ()=>tools.dispatch({kind:'workbook.setFinal',final}),tools.label(final?['确认定稿','Mark as final']:['仍然编辑','Edit anyway']));
         },{pressed:workbookProtection.final===true}),
         lockCell(),
-        tools.action(['管理允许编辑区域','Manage editable ranges'],'list-checks',anchor=>{
-          if(sheetId)editAllowedRanges(tools.app,anchor,allowedRanges,range,sheetProtected,
-            ref=>formulaTools.locate(sheetId,ref),ranges=>tools.dispatch(command('setProtectedRanges',{ranges})));
-        },{disabled:!sheetId}),
+        tools.action(['管理允许编辑区域','Manage editable ranges'],'list-checks',anchor=>editRanges(anchor,true),
+          {disabled:!sheetId}),
         protectionAction(view,sheetId,workbookProtection,true,false),
         protectionAction(view,sheetId,workbookProtection,true,true),
         protectionAction(view,sheetId,sheetProtection,false,false),
         protectionAction(view,sheetId,sheetProtection,false,true),
-        tools.action(['允许编辑区域','Allow edit ranges'],'square-dashed',anchor=>{
-          if(sheetId)editAllowedRanges(tools.app,anchor,allowedRanges,range,sheetProtected,
-            ref=>formulaTools.locate(sheetId,ref),ranges=>tools.dispatch(command('setProtectedRanges',{ranges})),true);
-        },{disabled:!sheetId||sheetProtected})),
+        tools.action(['允许编辑区域','Allow edit ranges'],'square-dashed',anchor=>editRanges(anchor),
+          {disabled:!sheetId||sheetProtected})),
       tools.group(['简繁转换','Chinese conversion'],rangeTools.convertChinese(false),rangeTools.convertChinese(true))),
     tools.tab('view', ['视图', 'View'], tools.group(['工作表视图', 'Worksheet view'], view.pageTools,pageDialog()),
       tools.group(['显示', 'Show'], tools.command(['网格线', 'Gridlines'], 'grid-2x2', changeView({ showGridLines: viewState.showGridLines === false }), { pressed: viewState.showGridLines !== false }),

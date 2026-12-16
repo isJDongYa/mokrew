@@ -101,9 +101,12 @@ function sharedItems(values) {
   return '<sharedItems count="'+values.length+'"'+attrs+'>'+values.map(pivotValue).join('')+'</sharedItems>';
 }
 function cacheDefinition(edit,ns,relations) {
+  const source=edit.queryConnectionId!==undefined
+    ?'<cacheSource type="external" connectionId="'+xml(edit.queryConnectionId)+'"/>'
+    :'<cacheSource type="worksheet"><worksheetSource sheet="'+xml(edit.sourceSheet)+'" ref="'+xml(edit.sourceRange)+'"/></cacheSource>';
   return decl+'<pivotCacheDefinition xmlns="'+ns+'" xmlns:r="'+relations+'" r:id="rId1" recordCount="'+edit.records.length+
     '" createdVersion="3" refreshedVersion="3" minRefreshableVersion="3" saveData="1">'+
-    '<cacheSource type="worksheet"><worksheetSource sheet="'+xml(edit.sourceSheet)+'" ref="'+xml(edit.sourceRange)+'"/></cacheSource>'+
+    source+
     '<cacheFields count="'+edit.headers.length+'">'+edit.headers.map((name,index)=>'<cacheField name="'+xml(name)+'" numFmtId="0">'+
       sharedItems(edit.shared[index])+dateGroup(edit.grouping,index,edit.shared[index])+'</cacheField>').join('')+'</cacheFields></pivotCacheDefinition>';
 }
@@ -148,16 +151,19 @@ function pivotDefinition(edit,ns) {
     return '<pivotField compact="0" showAll="0"'+atoms+'>'+items+'</pivotField>';
   }).join('');
   const twoAxes=edit.columnField!==null;
+  const query=edit.queryConnectionId!==undefined;
+  const layout=query?'outline="1" outlineData="1" indent="0"':'outline="0" outlineData="0"';
+  const style=query?'PivotStylePreset2_Accent1':'PivotStyleLight16';
   const defaultColumns=twoAxes ? '' : '<colItems count="1"><i t="data"><x/></i></colItems>';
   return decl+'<pivotTableDefinition xmlns="'+ns+'" name="'+xml(edit.name)+'" cacheId="'+edit.cacheId+'" dataCaption="'+xml(edit.dataCaption)+
-    '" grandTotalCaption="Grand Total" showDrill="1" compact="0" compactData="0" outline="0" outlineData="0" rowGrandTotals="1" colGrandTotals="1" createdVersion="3" updatedVersion="3">'+
-    '<location ref="'+xml(edit.location)+'" firstHeaderRow="'+Number(twoAxes)+'" firstDataRow="'+(twoAxes?2:1)+'" firstDataCol="1"/>'+
+    '" grandTotalCaption="'+(query?'总计':'Grand Total')+'" showDrill="1" compact="0" compactData="0" '+layout+' rowGrandTotals="1" colGrandTotals="1" createdVersion="3" updatedVersion="3">'+
+    '<location ref="'+xml(edit.location)+'" firstHeaderRow="'+Number(query||twoAxes)+'" firstDataRow="'+(twoAxes?2:1)+'" firstDataCol="1"/>'+
     '<pivotFields count="'+edit.headers.length+'">'+fields+'</pivotFields>'+
     axisItems(edit,edit.rowField,'row')+axisItems(edit,edit.columnField,'col')+defaultColumns+
     (edit.presentation?.filter!=null?'<pageFields count="1"><pageField fld="'+edit.presentation.filter+'" hier="-1"'+
       (edit.presentation.selected!=null?' item="'+edit.presentation.selected+'"':'')+'/></pageFields>':'')+
     '<dataFields count="1"><dataField name="'+xml(edit.fieldCaption)+'" fld="'+edit.valueField+'" subtotal="'+edit.subtotal+'" numFmtId="0"/></dataFields>'+
-    '<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showLastColumn="1"/></pivotTableDefinition>';
+    '<pivotTableStyleInfo name="'+style+'" showRowHeaders="1" showColHeaders="1" showLastColumn="1"/></pivotTableDefinition>';
 }
 
 function sourceTree(entries,part) {

@@ -1,10 +1,27 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {transformQuery} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-query-plan.js';
+import {queryPivot,transformQuery} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-query-plan.js';
 
 const stations=[['Valve','Flow','Stage'],['Oak',10,'Morning'],['Cedar',20,'Afternoon'],
   ['Pine',30,'Morning'],['Maple',40,'Evening'],['Spare',55,'Afternoon']];
 const replay=(steps,matrix=stations)=>transformQuery(matrix,JSON.parse(JSON.stringify(steps)));
+
+test('Query PivotTable output uses the transformed schema and native field constraints',()=>{
+  const renamed=replay([{kind:'rename',column:'Flow',name:'Volume'}]);
+  assert.deepEqual(queryPivot(renamed),{row:'Valve',value:'Volume',op:'sum'});
+  assert.deepEqual(queryPivot([['Qty','Name'],[0,'North']]),{row:'Name',value:'Qty',op:'sum'});
+  assert.deepEqual(queryPivot([['Id','Name'],['003','North']]),{row:'Id',value:'Name',op:'count'});
+  const selected={row:'Stage',column:'Valve',value:'Volume',op:'sum'};
+  for(const op of ['sum','count','countNums','average','min','max']){
+    const fields={...selected,op};
+    assert.deepEqual(queryPivot(renamed,fields),fields);
+  }
+  for(const bad of [{row:'Valve'},{column:'Volume'},{value:'Stage'},{value:'Flow'},{op:'median'}])
+    assert.throws(()=>queryPivot(renamed,{...selected,...bad}));
+  for(const matrix of [[['A','B']],[['A'],[1]],[['X'.repeat(256),'B'],['a',0]],
+    [['A','B'],...Array(25000).fill(['North',1])]])assert.throws(()=>queryPivot(matrix));
+  assert.equal(renamed[1][1],10);
+});
 
 test('A query preview is detached and serializable. Replay matches names even after the source columns move',()=>{
   const steps=[
@@ -135,4 +152,36 @@ test('Folder import handles quoted delimiters and reordered fields while retaini
   await assert.rejects(()=>folderRows(parse({...options,skipErrors:true}),async()=>{throw new RangeError('too large')}),/too large/);
   assert.deepEqual(await folderRows(parse({...options,listFiles:true}),read),
     [['名称','扩展名'],['east.csv','csv'],['west.csv','csv'],['bad.csv','csv']]);
+});
+
+import {connectionRows,connectionMatrix} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-query-source.js';
+const textSetup={quote:'"',collapse:false,delimiters:[','],fixed:false,breaks:[],trailingMinus:true,types:[]};
+test('A text connection replays its start row, fixed-width positions and typed columns',()=>{
+  const lines='Ignore\nID   Datestamp  Qty   Skip\n001  2026-01-01 34-   x\n002  2026-01-02 0     y';
+  const fixed={...textSetup,fixed:true,breaks:[5,16,22],types:['text','year-month-day','auto','skip']};
+  const cells=connectionMatrix(connectionRows(lines,fixed,2),fixed);
+  assert.deepEqual(cells,[['ID','Datestamp','Qty'],['001',46023,-34],['002',46024,0]]);
+  const spec=parse({name:'fixed.txt',kind:'text',textOptions:fixed});
+  assert.deepEqual(spec.textOptions,fixed);
+  assert.throws(()=>connectionRows(lines,{...fixed,breaks:[2,1]},1));
+  assert.throws(()=>connectionRows(lines,{...fixed,breaks:[9999999]},1));
+  assert.throws(()=>connectionRows(lines,{...fixed,fixed:false,delimiters:['"']},1));
+  assert.throws(()=>connectionRows(lines,fixed,0));
+  assert.throws(()=>parse({kind:'range',range:'A1:C8',textOptions:fixed}));
+});
+test('Multiple separators, consecutive delimiters and quotes preserve the logical fields',()=>{
+  const setup={...textSetup,delimiters:[',',';','\t'],collapse:true};
+  const raw='ID,Name,Notes\n001,;"Bay, West"\t"one; two"\n002,;"Line\nTwo"\t"He said ""yes"""';
+  const rows=connectionRows(raw,setup,1);
+  assert.deepEqual(rows,[['ID','Name','Notes'],['001','Bay, West','one; two'],['002','Line\nTwo','He said "yes"']]);
+  assert.throws(()=>connectionMatrix(rows,{...setup,types:['skip','skip','skip']}));
+  assert.throws(()=>connectionRows('Name,Value\n"test',setup,1));
+});
+test('Directory sample output uses the selected file with text quantities without changing the numeric merged query',async()=>{
+  const single={...source,kind:'folder',header:1,name:'Readings',files:[{file:'west.csv',sheet:'west'}],sample:true};
+  const load=async plain=>textMatrix(btoa('Key,Name,Qty\n001,"Bay, West",10'),'west.csv','auto','auto',plain);
+  assert.deepEqual(await folderRows(parse(single),()=>load(true)),[['Key','Name','Qty'],['001','Bay, West','10']]);
+  assert.deepEqual(await folderRows(parse({...single,sample:undefined}),()=>load(false)),
+    [['源名称','Key','Name','Qty'],['west.csv','001','Bay, West',10]]);
+  assert.throws(()=>parse({...single,files:[...single.files,...single.files]}));
 });

@@ -1,7 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/tableEditor.mjs
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
-import { localQueryNamespace, validateLocalQuery } from './localQuery.js';
+import { applyXlsxDefinedNameEdit } from './definedNameEditor.js';
+import { ensureLocalQueryTableStyle } from './styleEditor.js';
+import { localQueryNamespace, localSourceKind, localTextProperties, validateLocalQuery } from './localQuery.js';
 import { editTableAlternative } from './cacheTableExtensions.js';
 import { identifyXlsxTable } from './objectIdentity.js';
 import * as path from 'node:path';
@@ -63,6 +65,7 @@ export function addLocalQuery(entries, input, binding) {
         const ext=child(child(node,'extLst'),'ext',{uri:localQueryNamespace});
         ext.children.push(ooxmlElement(ooxmlName('mq','source',localQueryNamespace),[
             {name:ooxmlName('xmlns','mq',OOXML_NAMESPACE.xmlns),value:localQueryNamespace},
+            {name:ooxmlName('','title',''),value:title},
             {name:ooxmlName('','spec',''),value:input.spec},
         ]));
     };
@@ -72,11 +75,14 @@ export function addLocalQuery(entries, input, binding) {
     const existing=childOoxmlElements(root,ns,'connection');
     const ids=new Set(existing.map(node=>Number(getOoxmlAttribute(node,'','id'))));
     const names=new Set(existing.map(node=>getOoxmlAttribute(node,'','name')?.toLowerCase()));
-    let id=1, name=input.name, suffix=1;
+    let id=1, title=input.name, suffix=1;
+    const prefix=binding?'查询 - ':'';
     while (ids.has(id)) id++;
-    while (names.has(name.toLowerCase())) name=input.name.slice(0,240)+' ('+(++suffix)+')';
-    const connection=child(root,'connection',{id,name,refreshedVersion:0,background:0,refreshOnLoad:0,
-        saveData:1,keepAlive:0,savePassword:0});
+    while (names.has((prefix+title).toLowerCase())) title=input.name.slice(0,240)+' ('+(++suffix)+')';
+    const text=!binding&&localSourceKind(input.spec)==='text';
+    const connection=child(root,'connection',{id,name:prefix+title,...(text?{type:6}:{}),
+        refreshedVersion:2,background:0,refreshOnLoad:0,saveData:1,keepAlive:0,savePassword:0});
+    if(text)connection.children.push(localTextProperties(connection.name.prefix,ns,input.spec));
     recipe(connection);
     writeXlsxPartTree(entries,connectionPart,tree);
     const overrides={[connectionPart]:'application/vnd.openxmlformats-officedocument.spreadsheetml.connections+xml'};
@@ -90,11 +96,14 @@ export function addLocalQuery(entries, input, binding) {
         let k=1;
         while (entries.has(queryPart(k))) k++;
         const part=queryPart(k);
-        const query=document('queryTable',{name,connectionId:id,backgroundRefresh:0,refreshOnLoad:0,disableRefresh:0});
+        const query=document('queryTable',{name:binding.queryName,connectionId:id,backgroundRefresh:0,refreshOnLoad:0,
+            disableRefresh:0,autoFormatId:16,applyNumberFormats:0,applyBorderFormats:0,applyFontFormats:1,
+            applyPatternFormats:1,applyAlignmentFormats:0,applyWidthHeightFormats:0});
         const host=query.children[0];
-        const fields=child(child(host,'queryTableRefresh',{nextId:columns.length+1}),'queryTableFields',{count:columns.length});
+        const fields=child(child(host,'queryTableRefresh',{preserveSortFilterLayout:0,nextId:columns.length+1}),'queryTableFields',{count:columns.length});
         const nodes=childOoxmlElements(firstOoxmlElement(table,ns,'tableColumns'),ns,'tableColumn');
         columns.forEach(({name},i)=>{
+            setOoxmlAttribute(nodes[i],ooxmlName('','uniqueName',''),String(i+1));
             setOoxmlAttribute(nodes[i],ooxmlName('','queryTableFieldId',''),String(i+1));
             child(fields,'queryTableField',{id:i+1,tableColumnId:i+1,name});
         });
@@ -124,9 +133,11 @@ export function applyXlsxAddTableEdit(entries, edit) {
             try { validateXlsxDefinedName(stem); }
             catch { stem='_'+stem; }
             const characters=Array.from(stem);
-            let n=1,name=characters.slice(0,255).join('');
+            const fromTable=localSourceKind(edit.localQuery.spec)==='range' &&
+                allTables.some(table=>table.name.toLowerCase()===stem.toLowerCase());
+            let n=fromTable?2:1,name=characters.slice(0,255).join('');
             while (used.has(name.toLowerCase())) {
-                const suffix='_'+(++n);
+                const suffix=(fromTable?'':'_')+(++n);
                 name=characters.slice(0,255-suffix.length).join('')+suffix;
             }
             edit={...edit,name};
@@ -155,10 +166,18 @@ export function applyXlsxAddTableEdit(entries, edit) {
     const numericId = Math.max(0, ...allTables.map(({ numericId }) => numericId)) + 1;
     const tablePart = allocateTablePart(entries, context.inspection.parts.workbook);
     const relationshipId = allocateRelationshipId(context.relationships);
+    let queryName;
+    if(edit.localQuery!==undefined){
+        const taken=new Set(context.workbook.definedNames.filter(n=>!n.scope.sheetId||n.scope.sheetId===edit.sheetId)
+            .map(n=>n.name.toLowerCase()));
+        let index=1;
+        do queryName='ExternalData_'+(index++); while(taken.has(queryName.toLowerCase()));
+        if(!edit.style)edit={...edit,style:{name:ensureLocalQueryTableStyle(entries),showRowStripes:true}};
+    }
     const tableTree = tableDocument(context, { ...edit, columns, ...rowSettings }, range, numericId);
     editTableAlternative(tableTree.children[0],edit);
     identifyXlsxTable(entries, tableTree.children[0]);
-    if (edit.localQuery!==undefined) addLocalQuery(entries,edit.localQuery,{tablePart,tableTree,columns});
+    if (edit.localQuery!==undefined) addLocalQuery(entries,edit.localQuery,{tablePart,tableTree,columns,queryName});
     else writeXlsxPartTree(entries, tablePart, tableTree);
     updateOoxmlContentTypes(entries, { overrides: { [tablePart]: TABLE_CONTENT_TYPE } }, xlsxPartDrafts(entries));
     updateOoxmlRelationships(entries, context.sheet.partPath, { upsert: [{
@@ -176,6 +195,14 @@ export function applyXlsxAddTableEdit(entries, edit) {
     ]));
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, context.inspection.profile.spreadsheetml, 'tablePart').length));
     writeXlsxPartTree(entries, context.sheet.partPath, document);
+    if(queryName){
+        const name=context.sheet.name;
+        const sheet=/^[\p{L}_][\p{L}\p{N}_.]*$/u.test(name)&&!/^[a-z]{1,3}\d+$/iu.test(name)
+            ?name:"'"+name.replaceAll("'","''")+"'";
+        const absolute=ref=>formatXlsxCellReference(ref).replace(/^([A-Z]+)(\d+)$/u,'$$$1$$$2');
+        applyXlsxDefinedNameEdit(entries,{kind:'upsertDefinedName',name:queryName,scopeSheetId:edit.sheetId,hidden:true,
+            formula:sheet+'!'+absolute(range.start)+':'+absolute(range.end)});
+    }
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }

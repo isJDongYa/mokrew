@@ -1,0 +1,142 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {strFromU8,unzipSync} from 'fflate';
+
+const engine=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
+const {createEmptyXlsxDocumentSession:blank,createXlsxDocumentSession:open}=await import(pathToFileURL(resolve(engine,'session.js')));
+const file='query-pivot.xlsx',first='workbook:sheet:1';
+const values=[['Valve','Flow','Stage'],['Oak',10,'Morning'],['Cedar',330,'Afternoon'],
+  ['Pine',30,'Morning'],['Maple',40,'Evening'],['Spare',55,'Afternoon']];
+const spec=JSON.stringify({version:1,kind:'workbook',name:'bxgrp16out.xlsx',sheet:'Station values',
+  columns:[0,1,2],header:2,encoding:'auto',delimiter:'auto',steps:[]});
+const connect=(name='Station values',recipe=spec)=>({kind:'workbook.importDelimitedSheet',name,values,
+  localQuery:{name,spec:recipe,onlyConnection:true}});
+const pivot=(fields={})=>({kind:'sheet.createPivotTable',sheetId:first,sourceSheetId:'',range:'A1:C6',
+  name:'',rowField:2,columnField:null,valueField:1,subtotal:'sum',destination:'A1',querySource:{spec,values},...fields});
+const batch=(...commands)=>({kind:'document.batch',commands});
+const added={kind:'workbook.addSheet',name:'Report',position:0};
+const names=doc=>doc.ast().workbook.sheets.map(s=>s.name);
+const read=(doc,sheetId,cell)=>doc.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell}}).xlsx.cell.value;
+const summary=(doc,sheetId)=>[1,2,3,4,5].map(row=>['A','B'].map(column=>read(doc,sheetId,column+row)));
+function refused(doc,command,message){
+  const before=doc.ast(),bytes=doc.serialize();
+  assert.throws(()=>doc.apply(command),message);
+  assert.equal(doc.ast(),before);
+  assert.deepEqual(doc.serialize(),bytes);
+}
+function check(doc){
+  const book=doc.ast().workbook;
+  assert.deepEqual(names(doc),['Report','Sheet1']);
+  assert.equal(book.connections.length,1);
+  const connection=book.connections[0];
+  assert.equal(connection.localSpec,spec);
+  const {pivotTables,pivotCacheDefinitions}=book.advancedData;
+  assert.equal(pivotTables.length,1);assert.equal(pivotCacheDefinitions.length,1);
+  const [report]=pivotTables,[cache]=pivotCacheDefinitions;
+  assert.equal(report.cacheId,cache.cacheId);
+  assert.equal(report.cachePartPath,cache.partPath);
+  assert.equal(report.location.reference,'A1:B5');
+  assert.equal(report.layout.mode,'outline');
+  assert.equal(report.name,'数据透视表1');
+  assert.equal(report.dataCaption,'值');
+  assert.equal(report.dataFields[0].name,'求和项:Flow');
+  assert.deepEqual(cache.source,{kind:'external',connectionId:connection.connectionId});
+  assert.deepEqual(cache.fields.map(f=>f.name),values[0]);
+  assert.equal(cache.recordCount,5);assert.equal(cache.records.count,5);
+  assert.deepEqual(summary(doc,book.sheets[0].id),[['Stage','求和项:Flow'],['Afternoon',385],['Evening',40],['Morning',40],['总计',465]]);
+}
+
+test('U-G42 a native query PivotTable keeps an external cache and no worksheet copy of the input',async()=>{
+  const doc=blank(file,{preview:false});
+  try{
+    doc.apply(batch(connect(),added,pivot({sheetId:'@new:Report'})));
+    check(doc);
+    assert.ok(doc.undo());assert.deepEqual(names(doc),['Sheet1']);
+    assert.equal(doc.ast().workbook.connections?.length??0,0);
+    assert.ok(doc.redo());check(doc);
+    for(const mode of ['full','incremental']){
+      const bytes=doc.compile({mode}).bytes;
+      const zip=unzipSync(bytes);
+      assert.ok(!Object.keys(zip).some(p=>/\/(?:tables|queryTables)\//u.test(p)));
+      const {pivotTables:[report],pivotCacheDefinitions:[cache]}=doc.ast().workbook.advancedData;
+      const xml=part=>strFromU8(zip[part]);
+      assert.match(xml(cache.partPath),/<cacheSource type="external" connectionId="1"\/>/u);
+      assert.doesNotMatch(xml(cache.partPath),/worksheetSource/u);
+      assert.equal((xml(cache.records.partPath).match(/<x v="/gu)??[]).length,15);
+      assert.match(xml(report.partPath),/grandTotalCaption="总计"/u);
+      assert.match(xml(report.partPath),/PivotStylePreset2_Accent1/u);
+      const after=open(file,bytes,{preview:false});
+      try{
+        check(after);
+        const validation=await after.validateSchema({});
+        assert.equal(validation.invalidParts,0,JSON.stringify(validation.issues));
+        refused(after,{kind:'workbook.removeConnection',connectionId:1},/still referenced/u);
+      }finally{after.close()}
+    }
+  }finally{doc.close()}
+});
+
+test('U-G42 rejects invalid query projections, collisions and ambiguous ownership atomically',()=>{
+  const doc=blank(file,{preview:false});
+  try{
+    refused(doc,pivot(),/本地查询连接/u);
+    refused(doc,batch(connect(),connect('Another copy'),pivot()),/多个连接/u);
+    refused(doc,batch(connect(),pivot({sheetId:'@new:Sheet1'})),/新建/u);
+    refused(doc,batch(connect(),added,pivot({sheetId:'@new:Report',valueField:2})),/different fields/u);
+    refused(doc,batch(connect(),pivot({range:'A1:B6'})),/字段数/u);
+    refused(doc,batch(connect(),pivot({range:'A2:C7'})),/范围/u);
+    refused(doc,batch(connect(),pivot({sourceSheetId:first})),/来源无效/u);
+    for(const [at,invalid] of [[0,['Flow','flow','Stage']],[1,[true,1]],[1,['text','\u0000',false]]]){
+      const broken=structuredClone(values);broken[at]=invalid;
+      refused(doc,batch(connect(),pivot({querySource:{spec,values:broken}})),/字段|单元格/u);
+    }
+    doc.apply({kind:'sheet.setCell',sheet:first,cell:'B3',value:'keep'});
+    refused(doc,batch(connect(),pivot()),/occupied/u);
+    assert.equal(read(doc,first,'B3'),'keep');
+    assert.equal(doc.ast().workbook.connections?.length??0,0);
+  }finally{doc.close()}
+});
+
+test('U-G42 a matching table already owns its connection and a second pivot gets its own cache',()=>{
+  const doc=blank(file,{preview:false});
+  try{
+    const source=connect('Data');
+    source.localQuery.onlyConnection=false;
+    doc.apply(source);
+    refused(doc,pivot(),/本地查询连接/u);
+    doc.apply(batch(connect('Pivot 1'),pivot()));
+    doc.apply(batch(connect('Pivot 2'),pivot({destination:'E1',columnField:0,subtotal:'count'})));
+    const {advancedData}=doc.ast().workbook;
+    assert.deepEqual(advancedData.pivotCacheDefinitions.map(c=>c.source.connectionId),[2,3]);
+    assert.equal(new Set(advancedData.pivotTables.map(t=>t.cacheId)).size,2);
+    assert.equal(read(doc,first,'E1'),'计数项:Flow');
+    assert.equal(read(doc,first,'K6'),5);
+    const after=open(file,doc.serialize(),{preview:false});
+    try{
+      assert.deepEqual(after.ast().workbook.advancedData.pivotCacheDefinitions.map(c=>c.source.connectionId),[2,3]);
+      assert.equal(read(after,first,'K6'),5);
+    }finally{after.close()}
+  }finally{doc.close()}
+});
+
+test('A worksheet-backed pivot still reads its cells and retains native captions and overlap protection',()=>{
+  const doc=blank(file,{preview:false});
+  try{
+    doc.apply({kind:'sheet.setRange',sheet:first,startCell:'A1',values});
+    const command=pivot({sourceSheetId:first});
+    delete command.querySource;
+    refused(doc,command,/overlaps its source range/u);
+    doc.apply({...command,destination:'E1'});
+    const after=open(file,doc.serialize(),{preview:false});
+    try{
+      const {pivotCacheDefinitions:[cache],pivotTables:[report]}=after.ast().workbook.advancedData;
+      assert.equal(cache.source.kind,'worksheet');assert.equal(cache.source.reference,'A1:C6');
+      assert.equal(report.layout.mode,'tabular');
+      assert.equal(read(after,first,'F1'),'Sum of Flow');
+      assert.equal(read(after,first,'E5'),'Grand Total');
+      assert.equal(read(after,first,'F5'),465);
+    }finally{after.close()}
+  }finally{doc.close()}
+});
