@@ -26,6 +26,7 @@ export interface SettingsHost {
   tr(key: Label, values?: Record<string, string | number>): string;
   snapshot(): Snapshot;
   language(): string;
+  runtimeChoices(): Choice[];
   setLanguage(language: string): Promise<void>;
   call<T>(action: string, args?: Record<string, unknown>): Promise<T>;
   menu(title: string, choices: Choice[], preferred?: string, anchor?: string, search?: MenuSearch): void;
@@ -60,7 +61,7 @@ export class SettingsPage {
     const current = options.find(item => item.code === language)?.name ?? language;
     const id = 'settings:language';
     return [{ id, label: title + ' · ' + current + ' ▾', use: () => this.host.menu(title,
-      options.map(({ code, name }) => ({ id: code, label: name, use: () => this.host.setLanguage(code) })), language, id) }];
+      options.map(({ code, name }) => ({ id: code, label: name, use: () => this.host.setLanguage(code) })), language, id) }, ...this.host.runtimeChoices()];
   }
 
   private providers(): Choice[] {

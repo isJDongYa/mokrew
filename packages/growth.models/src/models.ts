@@ -312,7 +312,8 @@ export class Models {
   use(args: Record<string, unknown>): ModelSelection {
     const target = optionalString(args.session, '会话');
     const current = target ? this.sessions().modelForSession(target) : undefined;
-    const active = target || args.currentProvider === true ? selectedProviderId(this.store.read()) : undefined;
+    const active = args.currentProvider === true || (target && args.scope !== 'session')
+      ? selectedProviderId(this.store.read()) : undefined;
     const requested = optionalString(args.provider, '提供商');
     if (args.currentProvider === true && !active) throw new Error('请先选择当前提供商');
     if (active && requested && this.provider(requested).id !== active) throw new Error('请从当前提供商选择模型');

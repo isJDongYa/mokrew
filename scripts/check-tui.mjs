@@ -121,12 +121,45 @@ try {
   await top('会话树');
   const sessionsBefore = runtime.snapshot().sessions.length;
 
+  terminal.write(':search\r');
+  await wait('切换会话');
+  terminal.write('Paged history\r');
+  await top('Paged history');
+  terminal.write(':copy\r');
+  await wait('模型回复');
+  terminal.write('\r');
+  await screen.wait(() => raw.includes('\x1b]52;c;' + Buffer.from('Historic reply 39').toString('base64').slice(0, 16)), 'Explicit copy uses OSC 52');
+  await runtime.dispatch('provider.set', { id: 'alternate', name: 'Alternate', protocol: 'openai-chat',
+    url: 'http://127.0.0.1:' + provider.address().port + '/v1', key: 'test-only', customModels: [{ id: 'second-chat-model', levels: [] }] });
+  await screen.wait(frame => /fixture ▾.*fixture ▾/u.test(frame), 'New provider arrived in the TUI snapshot');
+  terminal.write(':provider\r');
+  await wait('Alternate');
+  terminal.write('alternate\r');
+  await wait('second-chat-model ▾');
+  assert.equal(runtime.snapshot().sessions.find(item => item.id === history.id).model.providerId, 'alternate');
+  assert.equal(runtime.snapshot().defaultModel.providerId, 'fixture');
+  terminal.write(':edit\r');
+  await wait('Archived prompt 39');
+  await wait('替换');
+  terminal.write('\x1b');
+  await delay(100);
+  terminal.write(':edit\r');
+  await screen.wait(frame => !frame.includes('替换'), 'Cancel editing without changing history');
+  terminal.write('\x1b');
+  await delay(100);
+  terminal.write('\x1b');
+  await top('会话树');
   terminal.write('\x1bOQ');
   await wait('✓ 会话树');
   terminal.write('\x1b');
   await screen.wait(frame => !frame.includes('✓ 会话树'), 'Page switcher closed');
+  click('选择工作区');
+  await wait('✓ ' + project.name);
+  terminal.write('default\r');
+  await screen.wait(frame => !frame.includes('✓ ' + project.name), 'Select default workspace in the tree');
   terminal.write('n');
   await top('会话首页');
+  await wait('default ▾', 'New chat follows the workspace selected in the tree');
   click('default ▾');
   await wait('选择工作区');
   await wait(project.name);
@@ -190,7 +223,7 @@ try {
   await wait('✓ fixture', 'Reopening starts on the current value');
   terminal.write('lab/model-18\r');
   await wait('lab/model-18 ▾', 'Enter applies the filtered model');
-  assert.equal(runtime.snapshot().defaultModel.modelId, 'lab/model-18');
+  assert.equal(runtime.snapshot().defaultModel.modelId, 'fixture', 'Choosing a model for the home draft preserves the default');
   click('focused ▾');
   await wait('✓ focused', 'The thinking dropdown marks the active effort');
   terminal.write('\x1b[B');
@@ -520,8 +553,13 @@ try {
   await wait(candidate.name);
   await focusRow(candidate.name);
   terminal.write('\r');
-  await screen.wait(frame => frame.includes('› 进入') && frame.split('\n').some(line => /归档\s*│/u.test(line)), 'Enter on a session offers Enter and Archive');
-  terminal.write('\x1b[B\r');
+  await top(candidate.name);
+  terminal.write('\x1b');
+  await top('会话树');
+  await focusRow(candidate.name);
+  terminal.write('\x1b[21~');
+  await wait('重命名', 'F10 exposes session actions');
+  terminal.write('\x1b[A\r');
   await screen.wait(frame => !frame.includes(candidate.name), 'Archiving removes the session from the active tree');
   const archivedCandidate = runtime.snapshot().sessions.find(session => session.id === candidate.id);
   assert.equal(archivedCandidate.archive.workspaceId, project.id);
@@ -541,6 +579,7 @@ try {
   terminal.write('\r');
   await wait('› 还原');
   await wait('永久删除');
+  await wait('查看记录');
   terminal.write('\r');
   await screen.wait(frame => !frame.includes(candidate.name), 'Restoring removes the session from the archive page');
   assert.equal(runtime.snapshot().sessions.find(session => session.id === candidate.id).workspaceId, project.id);
@@ -611,7 +650,7 @@ try {
   click('保存');
   await screen.wait(() => runtime.snapshot().providers.some(entry => entry.name === 'PTY provider' && entry.url === url), 'Provider saved by TUI');
   await stop();
-  console.log('TUI verified system prompt selection, reset, model requests and read-only previews, grouped archives, language settings, paging, anchored controls, message bubbles, tool status and output rails, goal details and check logs, streamed replies, tool disclosure, approval, and provider editing.');
+  console.log('TUI verified session search, scoped provider selection, edit and cancel, copy, keyboard navigation, system prompt selection, reset, model requests and read-only previews, grouped archives, language settings, paging, anchored controls, message bubbles, tool status and output rails, goal details and check logs, streamed replies, tool disclosure, approval, and provider editing.');
 } finally {
   requestApproval.resolve();
   release.resolve();

@@ -3783,7 +3783,7 @@ test('CLI follows a full conversation across provider test, edit, steer, search,
     if (input === 'revised') return [text('Checking')[0], ...called('terminal_run', { command: 'echo cli-host' })];
     return text(input === 'Reply with OK.' ? 'OK' : 'Reply to ' + input);
   }));
-  const { command } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+  const { command, start } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
     MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'full-cli' });
   const all = await command('prov', 'ls', '--all');
   assert.ok(all.some(item => item.id === 'deepseek' && !item.connected));
@@ -3808,6 +3808,9 @@ test('CLI follows a full conversation across provider test, edit, steer, search,
   assert.equal(detail.steps[0].text, 'Checking');
   assert.equal(detail.steps.at(-1).text, 'Verified terminal output');
   assert.match(detail.tools[0].output, /cli-host/u);
+  const content = await start('ss', 'ct').done;
+  assert.match(content, /退出 0/u);
+  assert.doesNotMatch(content, /退出 0 · 退出码 0/u);
   const pending = await runtime.dispatch('message.send', { session: empty.id, text: 'hold' });
   await started.promise;
   const next = await runtime.dispatch('message.send', { session: empty.id, text: 'queued' });

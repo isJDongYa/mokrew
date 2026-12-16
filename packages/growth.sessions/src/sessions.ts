@@ -617,6 +617,7 @@ export class Sessions {
     const submissionId = optionalString(data.submissionId, '草稿提交标识');
     const existing = receipt(this.store.read(), requestId);
     if (existing) return existing;
+    if (!model && source.kind === 'user' && data.model !== undefined) model = this.models.validateSelection(data.model);
     if (data.text !== undefined && typeof data.text !== 'string') throw new Error('消息正文必须是文本');
     const text = typeof data.text === 'string' ? data.text : '';
     const reference = optionalString(data.session, '会话');

@@ -1,3 +1,4 @@
+import { Buffer as Bytes } from 'node:buffer';
 import { StringDecoder } from 'node:string_decoder';
 import type { Tty, TuiFrame, TuiInput, TuiMarkdownRow, TuiSurface } from '@mokrew/contracts/tui';
 import { Buffer } from './buffer.js';
@@ -39,6 +40,14 @@ export class Surface implements TuiSurface {
   streamingText(width: number) { return new StreamingText(width) }
 
   size() { return this.tty.size() }
+
+  copy(text: string): boolean {
+    // OSC 52 requests the clipboard of the terminal the user is looking at (also over SSH).
+    // A terminal can decline it without acknowledging, so callers should not claim success.
+    if (!text || this.closed || Bytes.byteLength(text) > 70_000) return false;
+    this.tty.write('\x1b]52;c;' + Bytes.from(text).toString('base64') + '\x07');
+    return true;
+  }
 
   repaint(priority: 'input' | 'normal' = 'normal'): void {
     this.scheduler?.requestFrame({ priority });

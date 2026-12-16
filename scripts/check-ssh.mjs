@@ -60,6 +60,8 @@ function child(executable, args, env) {
       process.kill('SIGKILL');
       await exited;
     }
+    // Chrome helpers can keep the inherited pipe open after the browser exits.
+    process.stderr.destroy();
   });
   return { process, error: () => error };
 }

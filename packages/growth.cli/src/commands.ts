@@ -219,7 +219,8 @@ async function sessionContent(context: Context, input: Input, archive?: Session)
     const toolDetails = (index: number) => {
       const tool = entry.tools[index]!;
       details.push([String(index + 1) + '. ' + tool.title, tool.target, tool.statusText,
-        tool.exitCode === undefined ? '' : '退出码 ' + tool.exitCode].filter(Boolean).join(' · '));
+        tool.exitCode === undefined || tool.statusText === say('zh-CN', 'terminalExitStatus', { code: tool.exitCode })
+          ? '' : '退出码 ' + tool.exitCode].filter(Boolean).join(' · '));
       if (tool.output) details.push(tool.output);
       if (tool.detailResource) details.push('详细结果  ' + tool.detailResource);
       for (const file of tool.outputFiles ?? []) details.push('输出文件  ' + file.name + ' · ' + file.resource);
