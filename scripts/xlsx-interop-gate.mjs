@@ -24,10 +24,10 @@ export function compareXlsxEvidence(baseline,actual) {
     for(const key of ['name','expression','initial','variant','formulaState','comparison']){
       assert.equal(row[key],item[key],at+' '+key);
     }
-    for(const key of ['f','attrs','type'])assert.deepEqual(row.wps[key],item.wps[key],at+' '+key);
-    for(const key of ['mokrew','wps']){
-      const a=key==='wps'?row.wps.value:row.mokrew;
-      const b=key==='wps'?item.wps.value:item.mokrew;
+    for(const key of ['f','attrs','type'])assert.deepEqual(row.external[key],item.external[key],at+' '+key);
+    for(const key of ['mokrew','external']){
+      const a=key==='external'?row.external.value:row.mokrew;
+      const b=key==='external'?item.external.value:item.mokrew;
       if(typeof b!=='number')assert.deepEqual(a,b,at+' '+key);
       else {
         const allowed=['RATE','ZTEST','Z.TEST'].includes(item.name)?1e-13:Math.max(1e-12,Math.abs(b)*1e-12);
@@ -54,9 +54,9 @@ export function validateXlsxCapture(baselineFile,candidateFile,review) {
 
 export function negativeControls(reference) {
   const mutations=[
-    data=>{data.rows.find(r=>r.wps.type==='e'&&r.wps.value==='#NAME?').wps.value='#REF!'},
-    data=>{data.rows.find(r=>r.wps.f).wps.f=null},
-    data=>{data.rows.find(r=>typeof r.wps.value==='number').wps.value+=100},
+    data=>{data.rows.find(r=>r.external.type==='e'&&r.external.value==='#NAME?').external.value='#REF!'},
+    data=>{data.rows.find(r=>r.external.f).external.f=null},
+    data=>{data.rows.find(r=>typeof r.external.value==='number').external.value+=100},
     data=>{data.rows.find(r=>r.comparison==='相符').comparison='数值差异'},
     data=>{data.rows.pop()},
     data=>{data.rows.push({...data.rows[0],address:'XFD1'})},

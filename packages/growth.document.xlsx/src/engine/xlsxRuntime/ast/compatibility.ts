@@ -1,7 +1,7 @@
 import {worksheetBranchRisk} from './worksheetBranches.js';
 import type {XlsxPackageSource} from './packageSource.js';
 import {pivotRisks,type PivotWorkbook} from './pivotCompatibility.js';
-import {analyzeWpsFormula,wpsProfile} from '../spreadsheet/wpsCompatibility.js';
+import {analyzeFormulaCompatibility,formulaProfile} from '../spreadsheet/formulaCompatibility.js';
 import {cellAt} from './gridIndex.js';
 import {parseXlsxCellReference} from '../spreadsheet/cellReference.js';
 import {calculateXlsxModel,formulaText} from '../spreadsheet/formulaCalculation.js';
@@ -30,7 +30,7 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
     for(let i=Math.max(0,offset-start);i<sheet.cells.length;i++){
       if((scanned&255)===0)signal?.throwIfAborted();
       if(scanned>=scanLimit||items.length>=limit)
-        return {scope,profile:wpsProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
+        return {scope,profile:formulaProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
       const cell=sheet.cells[i]!;
       scanned++;
       const f=cell.formula;
@@ -54,7 +54,7 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
       const hidden=(ref:string)=>sheet.protection?.sheet && sheet.cellPresentations?.get(ref)?.resolvedStyle?.protection?.hidden;
       if(hidden(cell.reference)){incomplete=true;continue;}
       const source=formulaText(cell)??f.text;
-      const info=analyzeWpsFormula(source,locale,names,ref=>{
+      const info=analyzeFormulaCompatibility(source,locale,names,ref=>{
         const target=cellAt(sheet.cells,parseXlsxCellReference(ref));
         if(hidden(ref) || !target?.formula || target.formula.role==='follower')return;
         return target.formula.text;
@@ -74,18 +74,18 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
     for(let i=Math.max(0,offset-start);i<threads.length;i++){
       signal?.throwIfAborted();
       if(scanned>=scanLimit||items.length>=limit)
-        return {scope,profile:wpsProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
+        return {scope,profile:formulaProfile,offset,items,scanned,incomplete,nextOffset:start+i,truncated:true,continuation:'cell-index'};
       const thread=threads[i]!;
       scanned++;
       items.push({sheetId:id,cell:thread.reference??'',kind:'threadedComment',messages:thread.messages.length,
-        issues:[{risk:'thread-loss',reason:'wps-threaded-comments'}]});
+        issues:[{risk:'thread-loss',reason:'threaded-comments'}]});
     }
     start+=threads.length;
     const grid=worksheetBranchRisk(sheet.partPath?ast.source?.xmlParts.get(sheet.partPath):undefined,id,sheet.cells.length);
     if(grid){
       if(start>=offset){
         if(scanned>=scanLimit||items.length>=limit)
-          return {scope,profile:wpsProfile,offset,items,scanned,incomplete,nextOffset:start,truncated:true,continuation:'cell-index'};
+          return {scope,profile:formulaProfile,offset,items,scanned,incomplete,nextOffset:start,truncated:true,continuation:'cell-index'};
         items.push(grid);
         scanned++;
       }
@@ -95,15 +95,15 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
   for(const issue of pivotRisks(ast.workbook,sheetId,signal)){
     if(start<offset){start++;continue;}
     if(scanned>=scanLimit||items.length>=limit)
-      return {scope,profile:wpsProfile,offset,items,scanned,incomplete,nextOffset:start,truncated:true,continuation:'cell-index'};
+      return {scope,profile:formulaProfile,offset,items,scanned,incomplete,nextOffset:start,truncated:true,continuation:'cell-index'};
     items.push(issue);
     scanned++;
     start++;
   }
-  return {scope,profile:wpsProfile,offset,items,scanned,incomplete,truncated:false};
+  return {scope,profile:formulaProfile,offset,items,scanned,incomplete,truncated:false};
 }
 
-// Called only for explicit report or WPS-copy export. Ordinary incremental
+// Called only for explicit report or compatible-copy export. Ordinary incremental
 // saves and single-cell reads must not scan every row in a paged workbook.
 export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSignal){
   const commands:{kind:'sheet.setCell';sheet:string;cell:string;value:null;formula:{kind:'normal';text:string}}[]=[];
@@ -160,7 +160,7 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
     signal?.throwIfAborted();
     for(const message of thread.messages)authors.add(message.personId.toUpperCase());
   }
-  return {commands,images,branches,worksheetBranches,report:{profile:wpsProfile,total,scanned,blocked,incomplete,readsFormula,examples,
+  return {commands,images,branches,worksheetBranches,report:{profile:formulaProfile,total,scanned,blocked,incomplete,readsFormula,examples,
     ...(timelineCount>0 && {pivotLoss:{timelineCaches:timelineCount,reports:affected.size,
       slicers:slicers.size,charts:charts.size,examples:pivotExamples}}),
     ...(threadCount>0 && {threadLoss:{threads:threadCount,messages:messageCount,authors:authors.size,examples:threadExamples}}),
@@ -186,7 +186,7 @@ export function sameCopyResult(a?:Scalar,b?:Scalar) {
 // IF deliberately skips inactive branches during normal calculation. Compare each
 // rewritten subexpression in its original cell context, including nested IFs and
 // predicates. A preview must not force a branch by editing a user's precedents.
-export function checkWpsBranches(ast:Workbook,branches:BranchCheck[],options:{signal?:AbortSignal}){
+export function checkPortableBranches(ast:Workbook,branches:BranchCheck[],options:{signal?:AbortSignal}){
   if(!branches.length)return;
   const calculation=calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings,{
     ...options,references:[],preserveUnavailable:true,skipDataTables:true,
@@ -205,14 +205,14 @@ export function checkWpsBranches(ast:Workbook,branches:BranchCheck[],options:{si
       options.signal?.throwIfAborted();
     }
     throw Object.assign(new Error('兼容副本的 '+sheetId+'!'+cell+' 条件分支无法确认等价，已保留原式。'),{
-      code:'XLSX_WPS_UNSAFE_COPY',sheetId,cell,reason,scope:'conditional-branch',
+      code:'XLSX_UNSAFE_COMPATIBLE_COPY',sheetId,cell,reason,scope:'conditional-branch',
     });
   }
 }
 
 // The fallback of a native rich value can be an error whereas DISPIMG is
 // text in expressions. Decline a copy that changes a dependent formula.
-export function checkWpsImageDependencies(original:Workbook, variant:Workbook,
+export function checkDisplayImageDependencies(original:Workbook, variant:Workbook,
     images:readonly {sheetId:string;cell:string}[],options:{signal?:AbortSignal}) {
   const references=images.map(({sheetId,cell})=>[sheetId,cell]);
   const changed=new Set(references.map(([id,cell])=>id+'!'+cell));
@@ -223,7 +223,7 @@ export function checkWpsImageDependencies(original:Workbook, variant:Workbook,
     if (changed.has(key))continue;
     if (before.unavailableDetails.has(key) || after.unavailableDetails.has(key) ||
         !sameCopyResult(before.results.get(key),after.results.get(key))) {
-      throw Object.assign(new Error('图片转换会影响引用该单元格的公式'),{code:'XLSX_WPS_UNSAFE_COPY',dependency:key});
+      throw Object.assign(new Error('图片转换会影响引用该单元格的公式'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',dependency:key});
     }
   }
 }

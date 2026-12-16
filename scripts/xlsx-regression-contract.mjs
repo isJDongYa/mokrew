@@ -1,4 +1,4 @@
-// Round two has a fixed set of independent WPS examples. Local coverage grows
+// Round two has a fixed set of independent External examples. Local coverage grows
 // separately. A new local name needs a real call and a reviewed expected value.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';

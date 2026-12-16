@@ -5,7 +5,7 @@ export type PivotWorkbook={
   advancedData?:XlsxPivotMetadata;
 };
 
-// WPS 12.1.29182 for macOS dropped timeline parts in both round trips.
+// Some spreadsheet applications dropped timeline parts in both round trips.
 // Reports reached only via x15:timelineCachePivotCaches may also disappear.
 // An ordinary slicer by itself survived the same edit sequence.
 export function* pivotRisks(workbook:PivotWorkbook,onlySheet?:string,signal?:AbortSignal){
@@ -40,6 +40,6 @@ export function* pivotRisks(workbook:PivotWorkbook,onlySheet?:string,signal?:Abo
       field:control.field,cacheIds:owners.map(c=>c.cacheId),
       reports:targets.map(t=>({id:t.id,name:t.name,connected:references(t,control.references)})),
       slicers:slicers.map(s=>s.partPath),charts:charts.map(c=>c.chartPart),
-      issues:[{risk:'pivot-loss',reason:'wps-timeline-cache',severity:'critical'}]};
+      issues:[{risk:'pivot-loss',reason:'timeline-cache',severity:'critical'}]};
   }
 }

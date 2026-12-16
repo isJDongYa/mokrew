@@ -58,7 +58,7 @@ export function tableEditControls({tools,sheets,sheet,table,definedNames,current
   name.classList.add('office-select');
   nameField.append(document.createTextNode(caption+local('：',':')),name);
   name.onfocus=()=>name.select();
-  // WPS commits the name field on focus loss, including Escape. Both paths
+  // The editor commits the name field on focus loss, including Escape. Both paths
   // share the same guards. The resize and conversion dialogs cancel on Escape.
   const finishName=()=>{
     if(!name.isConnected||name.readOnly||!current())return;

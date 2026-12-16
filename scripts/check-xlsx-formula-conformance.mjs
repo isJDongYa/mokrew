@@ -244,9 +244,9 @@ test('TRANSPOSE explicit array modes preserve the whole rectangle through predec
   }
 });
 
-// A local WPS save may remove XLDAPR, but leave both an array anchor and
+// A local External save may remove XLDAPR, but leave both an array anchor and
 // ANCHORARRAY calls. Build a minimal, metadata-free equivalent for CI.
-test('B13 a WPS-style anchor retains #SPILL! after compilation without promoting a fixed array',()=>{
+test('B13 a External-style anchor retains #SPILL! after compilation without promoting a fixed array',()=>{
   const s=blank(name,options);
   try {
     batch(s,set('E11',91),formula('E10','SEQUENCE(3,1,50,10)',{kind:'array',range:'E10'}),
@@ -265,7 +265,7 @@ test('B13 a WPS-style anchor retains #SPILL! after compilation without promoting
 });
 
 for(const [i,path] of process.argv.slice(2).entries()) {
-  test('B13 WPS L139 sample '+(i+1)+' recalculation, both save modes and blocker release',()=>{
+  test('B13 External L139 sample '+(i+1)+' recalculation, both save modes and blocker release',()=>{
     const input=readFileSync(path);
     const s=open(name,input,options);
     try {
@@ -607,14 +607,14 @@ test('B14 grouped ranges, entire axes and shared formulas use the scalar result 
   } finally {s.close();}
 });
 
-// Limit the producer-specific repair to real evidence from the WPS file.
+// Limit the producer-specific repair to real evidence from the External file.
 // The name of this fixture is immaterial. Other CLI inputs may be older
 // versions where the workbook has already been through another editor.
 for (const file of process.argv.slice(2)) {
   const data=unzipSync(readFileSync(file)),path='xl/worksheets/sheet2.xml';
   const xml=Buffer.from(data[path]).toString();
   const match='<c r="E10"><f t="array" ref="E10">_xlfn.SEQUENCE(3,1,50,10)</f><v>50</v></c>';
-  if (!xml.includes(match) || !Buffer.from(data['docProps/app.xml']??[]).toString().includes('WPS')) continue;
+  if (!xml.includes(match) || !Buffer.from(data['docProps/app.xml']??[]).toString().includes('External')) continue;
   test('B13 an actual blocker with unchanged cached error restores cm, forwarded errors and fixed arrays do not',()=>{
     const direct=match.replace('r="E10"','r="E10" t="e"').replace('>50</v>','>#SPILL!</v>');
     for (const [label,cell,source,expected] of [

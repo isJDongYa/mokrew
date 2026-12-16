@@ -2,7 +2,7 @@ import {button,element,input} from './dom.js';
 
 export const worksheetZoomBounds={min:10,max:400};
 // The automatic command stops below the manual limit. Confirmed with single
-// cells, short ranges and a distant selection in two WPS window heights.
+// cells, short ranges and a distant selection in two workbench window heights.
 export const automaticZoomLimit=333;
 const presets=[200,100,75,50,25];
 type Label=(zh:string,en:string)=>string;
@@ -47,7 +47,7 @@ export function openSheetZoom(label:Label,value:number,apply:(value:number,fit:b
   const initial=buttons.find(option=>Number(option.value)===value)??custom;
   initial.checked=true;
   for(const option of [...buttons,toSelection]){
-    // Fit keeps the custom field at its manual upper bound in the WPS
+    // Fit keeps the custom field at its manual upper bound in the External
     // dialog. Its value is never the result of fitting the viewport.
     option.onchange=()=>{
       if(option.checked)textbox.value=option===toSelection?String(worksheetZoomBounds.max):option.value;

@@ -125,7 +125,7 @@ test('V046 V047 walk multiple object pages, detect stale snapshots and leave unr
   s.close();
 });
 
-if(process.argv[2])test('V029 V046 V047 compare original local WPS results and saved package parts',async()=>{
+if(process.argv[2])test('V029 V046 V047 compare original local External results and saved package parts',async()=>{
   const get=name=>open(name+'.xlsx',readFileSync(join(process.argv[2],name+'.xlsx')),options);
   const base=get('b46'),expected=get('comment'),after=get('b46'),beforeLinks=get('r27'),afterLinks=get('r47');
   const add=await insertNotes(read(base),await snapshot(base),sheet,'A2:A5','H2:H5',false,'Local',zh);

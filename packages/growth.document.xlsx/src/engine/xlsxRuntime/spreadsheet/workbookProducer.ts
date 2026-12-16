@@ -6,9 +6,9 @@ type Graph = {relationshipSets: readonly {sourcePart:string;
 const ns = 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties';
 const relationship = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties';
 
-// Limit compatibility projections to known WPS Spreadsheet saves. Never follow
+// Limit compatibility projections to workbooks with matching extended properties. Never follow
 // an external reference to infer the producer of a workbook.
-export function isWpsSpreadsheet(entries: ReadonlyMap<string,Uint8Array>, graph: Graph): boolean {
+export function usesLegacyWorkbookConventions(entries: ReadonlyMap<string,Uint8Array>, graph: Graph): boolean {
   const part = graph.relationshipSets.find(set => !set.sourcePart)?.relationships
     .find(link => link.type === relationship && link.targetMode === 'Internal')?.resolvedTarget;
   if (!part || !entries.has(part)) return false;

@@ -380,7 +380,7 @@ export function openConsolidation(app:Workbench,sheetId:string,range:string,shee
   form.onsubmit=event=>{event.preventDefault();void commit()};
   referenceButtons();
   show();
-  // WPS starts with an empty list even when a file already has native
+  // The dialog starts with an empty list even when a file already has native
   // dataConsolidate refs. Reuse only actions accepted in this document session.
   function restore(){
     const settings=memory.get(key);

@@ -7,9 +7,9 @@ import {zipSync,unzipSync,strToU8,strFromU8} from 'fflate';
 import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 import {RunningTree} from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 
-// The originals are private, read-only handoffs from a WPS instance.
+// The originals are private, read-only handoffs from a External instance.
 // See C-107 for their provenance and the exact input hashes.
-const folder=process.argv[2]??process.env.MOKREW_WPS_CAMERA_FIXTURES;
+const folder=process.argv[2]??process.env.MOKREW_EXTERNAL_CAMERA_FIXTURES;
 assert.ok(folder,'Supply the folder with came.xlsx, mcamera.xlsx and camnative3.xlsx');
 const input=name=>readFileSync(join(folder,name+'.xlsx'));
 const first='workbook:sheet:1',second='workbook:sheet:2',name='camera.xlsx';
@@ -66,7 +66,7 @@ function variant(changes){
   }
   return Buffer.from(zipSync(parts));
 }
-test('C-107 source handoff from Mokrew to WPS changes the linked readings, without changing the range',()=>{
+test('C-107 source handoff from Mokrew to External changes the linked readings, without changing the range',()=>{
   const file=open(name,input('mcamera'),{preview:false});
   try{
     assert.equal(object(file).camera.source,"'Intake readings'!$B$2:$D$5");
@@ -80,7 +80,7 @@ for(const [index,source] of books.entries()){
   const sourceSheet=index?second:first;
   const id=index?'_x0000_s1025':'_x0000_s2049';
   const ref=index?'C4':'C5',before=index?26:77,after=index?30:88;
-  const label=index?'WPS re-save of Mokrew picture':'WPS local camera';
+  const label=index?'External re-save of Mokrew picture':'External local camera';
   test('C-107 '+label+' shows live native values to Agent and picture and preserves source bytes',()=>{
     for(const preview of [true,false]){
       const s=open(name,source,{preview});
@@ -215,7 +215,7 @@ test('C-107 conflicting MCE branch, legacy source, shape or image ownership reje
   }
 });
 
-test('C-107 document_read follows the same WPS camera via AST before editing, before save and on disk',async()=>{
+test('C-107 document_read follows the same External camera via AST before editing, before save and on disk',async()=>{
   const temp=realpathSync(mkdtempSync(join(tmpdir(),'mokrew-linked-camera-')));
   const old=process.env.MOKREW_DEFAULT_WORKSPACE_DIR;
   let runtime;

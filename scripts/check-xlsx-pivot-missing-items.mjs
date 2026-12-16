@@ -36,7 +36,7 @@ function checkCopies(book,values,before){
   }
 }
 
-for(const [kind,file] of [['source',input],['WPS edit',returned],['WPS save after full compile',recompiled]])
+for(const [kind,file] of [['source',input],['External edit',returned],['External save after full compile',recompiled]])
   test('B12 GETPIVOTDATA '+kind+' activates, undoes and redoes D5:D11 without rewriting pivot parts',t=>{
     const bytes=readFileSync(file);
     const b=open(original,bytes);

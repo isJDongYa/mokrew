@@ -18,7 +18,7 @@ export function readWorksheetCamera(picture:Element) {
         const uri=getOoxmlAttribute(item,'','uri')?.replaceAll(/[{}]/gu,'').toUpperCase();
         if(uri!==cameraExtensionUri.slice(1,-1).toUpperCase()) continue;
         const camera=firstOoxmlElement(item,OOXML_NAMESPACE.drawing2010,'cameraTool');
-        // WPS stores the formula marker in DrawingML but omits it from the
+        // External stores the formula marker in DrawingML but omits it from the
         // matching VML FmlaPict. Keep both original spellings in source XML.
         const source=getOoxmlAttribute(camera,'','cellRange')?.replace(/^=/u,'');
         if (source && (sheetRange(source) || source==='#REF!')) {
@@ -27,7 +27,7 @@ export function readWorksheetCamera(picture:Element) {
     }
 }
 
-// WPS wraps the entire anchor, unlike the AlternateContent inside an
+// External wraps the entire anchor, unlike the AlternateContent inside an
 // ordinary anchor. Select only the supported first branch. For structural
 // writes, never discard a competing choice or a populated fallback.
 export function cameraChoice(root:Element,owner:Element,editing=false) {

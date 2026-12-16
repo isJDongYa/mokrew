@@ -217,23 +217,23 @@ export async function checkXlsxReview({ openOffice, reopenSavedOffice, readable,
 
   await hit('switch the workbook to native edit mode', 'button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'editable workbook surface');
-  const wpsTitle='另存为 WPS 兼容副本';
-  const wpsDialog='dialog[open][aria-label="'+wpsTitle+'"]';
+  const copyTitle='另存为兼容副本';
+  const copyDialog='dialog[open][aria-label="'+copyTitle+'"]';
   await hit('open File for the current review workbook','.document-ribbon .office-file-menu');
-  await hit('check losing threaded comments','.sheet-file-panel button[aria-label="'+wpsTitle+'"]');
+  await hit('check losing threaded comments','.sheet-file-panel button[aria-label="'+copyTitle+'"]');
   const checkLoss=async()=>{
-    await until(()=>evaluate(ui(wpsDialog)+'?.textContent.includes("1 组批注对话，共 3 条消息，涉及 3 位作者")'),'review-loss summary');
-    const text=await evaluate(ui(wpsDialog)+'.textContent');
+    await until(()=>evaluate(ui(copyDialog)+'?.textContent.includes("1 组批注对话，共 3 条消息，涉及 3 位作者")'),'review-loss summary');
+    const text=await evaluate(ui(copyDialog)+'.textContent');
     assert.match(text,/Inventory!B8/);
     assert.doesNotMatch(text,/opening order|Mira Lee|userId|providerId/);
-    assert.equal(await evaluate(ui(wpsDialog+' button[aria-label="保存副本"]')+'.disabled'),true);
-    assert.equal(await evaluate(ui(wpsDialog+' input[type=checkbox]')+'.getClientRects().length'),0);
+    assert.equal(await evaluate(ui(copyDialog+' button[aria-label="保存副本"]')+'.disabled'),true);
+    assert.equal(await evaluate(ui(copyDialog+' input[type=checkbox]')+'.getClientRects().length'),0);
   };
   await checkLoss();
-  await hit('check again without changing approval',wpsDialog+' button[aria-label="重新检查"]');
+  await hit('check again without changing approval',copyDialog+' button[aria-label="重新检查"]');
   await checkLoss();
   await shot('xlsx-56-prevent-thread-loss');
-  await hit('keep the original workbook',wpsDialog+' button[aria-label="取消"]');
+  await hit('keep the original workbook',copyDialog+' button[aria-label="取消"]');
   await hit('open the same legacy note in edit mode', marker('B4'));
   await hit('edit the classic note', within('编辑备注'));
   assert.equal(await evaluate(ui(body + ' textarea') + '.value'), 'Original supplier note');

@@ -8,7 +8,7 @@ import { xlsxFunctionSignature } from './functionSignatures.js';
 import { forecastSeries } from './formulaForecast.js';
 import { localXmlValues } from './formulaXml.js';
 import { integerFunctions, integerFunction } from './formulaInteger.js';
-import { wpsImageValue } from './wpsCellImages.js';
+import { displayImageValue } from './displayImages.js';
 import { NumericSum, sumNumbers } from '../ast/accumulator.js';
 import { cellAt } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaCalculation.mjs
@@ -267,7 +267,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
         results.set(key,value);
         return value;
     };
-    // Some local WPS saves remove XLDAPR metadata but retain an array
+    // Some local External saves remove XLDAPR metadata but retain an array
     // ref and explicit ANCHORARRAY consumers. Match both pieces of evidence
     // without changing the source formula kind or promoting ordinary CSE.
     const requestedSpills = new Set();
@@ -564,9 +564,9 @@ function readCalculatedCell(key, context) {
     let result;
     const pending = {};
     const local = { ...context, ownerKey:key, callDepth:(context.callDepth ?? 0)+1, pending, cell:formula.cell, arrayMode:context.dynamicArrays.has(key) };
-    const wps=formula.cell.wpsImage;
-    if (wps?.picture && !wps.derived) result = text(wpsImageValue(wps));
-    else if (wps?.issue==='mode' && formula.ast?.arguments?.length===2 && formula.ast.arguments[1]?.kind==='number') result = error('#VALUE!');
+    const displayBinding=formula.cell.displayImage;
+    if (displayBinding?.picture && !displayBinding.derived) result = text(displayImageValue(displayBinding));
+    else if (displayBinding?.issue==='mode' && formula.ast?.arguments?.length===2 && formula.ast.arguments[1]?.kind==='number') result = error('#VALUE!');
     else if (formula.error) result = formula.error;
     else result = evaluateCellExpression(formula.ast, formula.item, local,
         formula.cell.formula.kind === 'normal' || formula.cell.formula.kind === 'shared');
@@ -739,7 +739,7 @@ function spillReference(operand, current, context, names) {
 }
 
 // A standalone range in a scalar cell denotes its row/column intersection.
-// WPS saves @A1:A4 as A1:A4. Argument previews, validation lists and
+// External saves @A1:A4 as A1:A4. Argument previews, validation lists and
 // array formulas must keep the whole range. Do not rewrite source text.
 function evaluateCellExpression(ast, current, context, asCell) {
     if (asCell) {
@@ -907,7 +907,7 @@ function readFormulaProperty({name,arguments:args},current,context) {
     if(!cell?.formula || sheet.protection?.sheet &&
         sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.protection?.hidden)return error('#N/A');
     const source=formulaText(cell);
-    if (cell.wpsImage?.picture && !cell.wpsImage.derived && source) return text('='+source.replace(/^_xlfn\./iu,''));
+    if (cell.displayImage?.picture && !cell.displayImage.derived && source) return text('='+source.replace(/^_xlfn\./iu,''));
     return source && source.length<=8192 ? text('='+source) : error('#N/A');
 }
 
@@ -1888,7 +1888,7 @@ function evaluateSubtotal([selection, ...operands], current, context, aggregate)
             const model = context.sheetById.get(area.sheetId)?.model;
             if (!model) return error('#REF!');
             if (!visibility.has(area.sheetId)) {
-                // WPS AGGREGATE uses bit 0 for both filtered and manually hidden rows.
+                // External AGGREGATE uses bit 0 for both filtered and manually hidden rows.
                 // SUBTOTAL excludes filtered rows. Hidden rows that pass the
                 // filter still participate for the 1..11 function numbers.
                 const filtered = aggregate ? [] : xlsxFilterEffectRows(model, context.sharedStrings,undefined,xlsxCalendarSystem(context.workbook));
@@ -2978,7 +2978,7 @@ function toText(value) {
     if (value.kind === 'error') return value.code;
     return '';
 }
-// WPS treats 1+2E-15 as 1 and distinguishes 1+5E-15. No absolute floor:
+// External treats 1+2E-15 as 1 and distinguishes 1+5E-15. No absolute floor:
 // a small nonzero value still differs from zero, regardless of its display format.
 function compareNumbers(a, b) {
     const difference = a - b;

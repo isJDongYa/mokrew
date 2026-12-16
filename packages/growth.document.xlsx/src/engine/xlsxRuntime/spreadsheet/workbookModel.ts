@@ -54,7 +54,7 @@ export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectX
     return Object.freeze({
         partPath: inspection.parts.workbook,
         conformance: inspection.profile.conformance,
-        ...(inspection.wpsCellImages ? {wpsCellImages:inspection.wpsCellImages} : {}),
+        ...(inspection.displayImages ? {displayImages:inspection.displayImages} : {}),
         identity: inspection.identity,
         documentProperties: inspection.documentProperties,
         ...workbookState(root, inspection.profile.spreadsheetml),

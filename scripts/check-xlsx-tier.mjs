@@ -48,12 +48,12 @@ if(tier==='release'){
   console.log(run(['scripts/validate-xlsx-round-two.mjs',out,'--release']));
   if(!existsSync(join(out,'release-review.json')))throw Error('Missing independent approval file release-review.json');
   const review=JSON.parse(readFileSync(join(out,'release-review.json'),'utf8'));
-  if(!process.env.XLSX_REVIEWED_BASELINE)throw Error('An independently reviewed WPS baseline is required');
+  if(!process.env.XLSX_REVIEWED_BASELINE)throw Error('An independently reviewed External baseline is required');
   console.log(validateXlsxCapture(process.env.XLSX_REVIEWED_BASELINE,join(out,'本轮对照.json'),review));
   if (process.env.GITHUB_REF_TYPE==='tag') assert.equal(review.release,process.env.GITHUB_REF_NAME);
   if(!process.env.XLSX_K3_CAPTURE||!process.env.XLSX_K3_REVIEWED_BASELINE||!process.env.XLSX_K3_REVIEW)
-    throw Error('Missing independent review for the third round WPS capture');
-  const third=spawnSync('python3',['scripts/audit-xlsx-wps.py',process.env.XLSX_K3_CAPTURE,'--release'],{encoding:'utf8'});
+    throw Error('Missing independent review for the third round External capture');
+  const third=spawnSync('python3',['scripts/audit-xlsx-external.py',process.env.XLSX_K3_CAPTURE,'--release'],{encoding:'utf8'});
   if(third.status!==0)throw third.error??new Error(third.stderr);
   console.log(third.stdout);
   console.log('Release review:',review.release,review.productVersion);

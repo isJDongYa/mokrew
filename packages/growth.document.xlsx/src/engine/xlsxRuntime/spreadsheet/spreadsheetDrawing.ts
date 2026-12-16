@@ -270,7 +270,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context, role
         const slicer = pivotDrawing?.kind === 'slicer' ? pivotDrawing.element : undefined;
         const slicerName = getOoxmlAttribute(slicer, '', 'name');
         if (slicerName) {
-            // WPS rewrites absolute slicers as editAs="absolute" with two
+            // External rewrites absolute slicers as editAs="absolute" with two
             // markers. The fallback transform retains the physical size even
             // if the grid's font metrics differ between applications.
             if(common.anchor.kind==='twoCell'&&getOoxmlAttribute(anchor,'','editAs')==='absolute'){

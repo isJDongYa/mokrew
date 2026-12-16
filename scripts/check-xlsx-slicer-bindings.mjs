@@ -15,7 +15,7 @@ const {createXlsxDocumentSession:open}=await load('session');
 const {validateXlsxPackageForSave:validate}=await load('spreadsheet/validation');
 const {readXlsxPackageGraph}=await load('opc/partTrees');
 const fx=process.argv[2]??process.env.MOKREW_XLSX_FIXTURES;
-const wps=process.argv[3]??process.env.MOKREW_WPS_SLICER_DIR;
+const external=process.argv[3]??process.env.MOKREW_EXTERNAL_SLICER_DIR;
 const root=process.env.MOKREW_XLSX_SCHEMA_ROOT;
 const schemaInput=[];
 const results={version:'MS-XLSX v20261118',corpus:[],exchange:[],rejected:[]};
@@ -114,10 +114,10 @@ test('S-M04/S-M05 all original slicer parts, anchors and two connected reports s
   assert.deepEqual(results.corpus.map(c=>c.file.split('-')[1]),['63','71','80']);
 });
 
-if (wps) test('S-M04/S-M05 WPS exchange files with two views per part, table and pivot sources',()=>{
+if (external) test('S-M04/S-M05 External exchange files with two views per part, table and pivot sources',()=>{
   for(const id of ['M07','K11']) {
     const file=id+'-W-source.xlsx';
-    const item=roundTrip(file,readFileSync(resolve(wps,file)),(s,links)=>{
+    const item=roundTrip(file,readFileSync(resolve(external,file)),(s,links)=>{
       assert.equal(links.length,2);
       assert.equal(new Set(links.flatMap(l=>l.views.map(v=>v.part))).size,1);
       if (id==='M07') {
@@ -214,8 +214,8 @@ test('S-M04/S-M05 reject broken part ownership, link semantics, source fields, l
   alter('OLAP level end',cache,'count="1002"','count="1001"',/invalid OLAP page/u,levelFixture);
   alter('OLAP wrong selection count',cache,'selections count="1"','selections count="2"',/invalid selection count/u,levelFixture);
   alter('OLAP member name',cache,'n="[Area].[North]"','',/missing i@n/u,levelFixture);
-  if (wps) {
-    const parts=unzipSync(readFileSync(resolve(wps,'K11-W-source.xlsx')));
+  if (external) {
+    const parts=unzipSync(readFileSync(resolve(external,'K11-W-source.xlsx')));
     const path=bindings(parts).find(record=>record.kind==='slicerCache').target;
     for (const key of ['tableId','column']) {
       alter('table '+key,path,new RegExp(key+'="[0-9]+"','u'),key+'="407"',/invalid source table or column/u,parts);
@@ -286,7 +286,7 @@ for name,payload,expected in json.load(sys.stdin):
  doc=et.fromstring(payload.encode(),parser)
  raw=validator.validate(doc)
  if raw:summary['rawPassed']+=1
- # WPS writes an MC directive on the root. Verify that this alone caused
+ # External writes an MC directive on the root. Verify that this alone caused
  # raw validation to fail and that the declared x namespace is understood.
  # No application content, including x:ext and x15:tableSlicerCache, is removed.
  mc='{http://schemas.openxmlformats.org/markup-compatibility/2006}Ignorable'
@@ -304,9 +304,9 @@ print(json.dumps(summary))
     {input:JSON.stringify(schemaInput),encoding:'utf8'});
   assert.equal(res.status,0,res.stderr);
   results.xsd=JSON.parse(res.stdout);
-  assert.equal(results.xsd.passed,wps?28:16);
+  assert.equal(results.xsd.passed,external?28:16);
   assert.equal(results.xsd.rawPassed,16);
-  assert.equal(results.xsd.mcIgnorable.length,wps?12:0);
+  assert.equal(results.xsd.mcIgnorable.length,external?12:0);
   assert.equal(results.xsd.rejected,9);
 });
 

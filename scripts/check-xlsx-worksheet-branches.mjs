@@ -9,10 +9,10 @@ const root=process.argv[2]??process.env.MOKREW_XLSX_FIXTURES;
 const engine=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
 const {createXlsxDocumentSession:open}=await import(pathToFileURL(join(engine,'session.js')));
 const id='workbook:sheet:1',ledger='workbook:sheet:2';
-const opts={preview:false},path='xl/worksheets/locked.xml',view='sheet-wps-copy';
+const opts={preview:false},path='xl/worksheets/locked.xml',view='sheet-compatible-copy';
 const read=(s,selector)=>s.readWorkbookView({view:'xlsx-agent-ast',selector}).xlsx;
 const inspect=s=>s.readWorkbookView({view,inspect:true});
-const copy={target:'wps',acceptSheetDataProjection:true};
+const copy={target:'compatible-copy',acceptSheetDataProjection:true};
 const source=family=>readFileSync(join(root,'xlsx-39-'+family+'-calibration-schema.xlsx'));
 const document=bytes=>open('branch.xlsx',bytes,opts);
 const xml=(bytes,name=path)=>strFromU8(unzipSync(bytes)[name]);
@@ -70,8 +70,8 @@ for(const family of ['strict','transitional']){
          assert.match(xml(normal.bytes),/mc:AlternateContent/);
          assert.equal(normal.report.compatibility.worksheetData.cells,5);
          assert.equal(normal.report.compatibility.projectedSheetData,undefined);
-         assert.throws(()=>s.compile({mode,target:'wps',acceptFormulaTextChange:true,acceptCellImageConversion:true}),
-           {code:'XLSX_WPS_UNSAFE_COPY'});
+         assert.throws(()=>s.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true,acceptCellImageConversion:true}),
+           {code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
          const out=s.compile({...copy,mode});
          assert.equal(out.copy,true);
          assert.ok(out.report.changed.includes(path));
@@ -96,7 +96,7 @@ for(const family of ['strict','transitional']){
          assert.deepEqual(s.compile({mode}).bytes,normal.bytes);
        }
        const x=s.readWorkbookView({view,expected:p.expected,export:true,acceptSheetDataProjection:true});
-       assert.equal(x.filename,'branch（WPS 兼容副本）.xlsx');
+       assert.equal(x.filename,'branch（兼容副本）.xlsx');
        assert.doesNotMatch(xml(Buffer.from(x.base64,'base64')),/mc:AlternateContent/);
        assert.deepEqual(s.state(),before);
      }
@@ -128,11 +128,11 @@ for(const family of ['strict','transitional']){
        assert.equal(p.worksheetData.unsafe,1);
        assert.equal(p.blocked,1);
        for(const mode of ['incremental','full']){
-         assert.throws(()=>s.compile({...copy,mode}),{code:'XLSX_WPS_UNSAFE_COPY'});
+         assert.throws(()=>s.compile({...copy,mode}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
          assert.match(xml(s.compile({mode}).bytes),/mc:Fallback/);
        }
        assert.throws(()=>s.readWorkbookView({view,expected:p.expected,export:true,acceptSheetDataProjection:true}),
-         {code:'XLSX_WPS_UNSAFE_COPY'});
+         {code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
        assert.deepEqual(s.compile().bytes,bytes);
      }finally{s.close();}
    }
@@ -225,7 +225,7 @@ for (const family of ['strict','transitional']) {
         s.apply(scope==='value'?set('B5',22):set('B4',9));
         check(s,family,27);
         for(const mode of ['incremental','full']){
-          assert.throws(()=>s.compile({...copy,mode}),{code:'XLSX_WPS_UNSAFE_COPY'});
+          assert.throws(()=>s.compile({...copy,mode}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
           const out=s.compile({mode}).bytes;
           assert.match(xml(out,part),scope==='process'?/<u:box>/:/<x:v>91<\/x:v>/);
           const saved=document(out);

@@ -303,7 +303,7 @@ for(const conformance of ['strict','transitional']){
   });
 }
 
-test('C-086 WPS static output, one reference, label corner, captured local book and undo',()=>{
+test('C-086 External static output, one reference, label corner, captured local book and undo',()=>{
   const s=blank(file),other=blank('other.xlsx');
   try{
     s.apply(matrix('A1',[['Station','A'],['Tide',14],['Meter',9]]));

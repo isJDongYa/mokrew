@@ -1,16 +1,16 @@
-// Replay the file handoffs, not the GUI. The checklist also requires the WPS
+// Replay the file handoffs, not the GUI. The checklist also requires the External
 // action record, screenshots and a review of each individual test's scope.
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync} from 'fflate';
-import {cases} from './xlsx-wps-operand-cases.mjs';
-import {inspect,reopen} from './check-xlsx-wps-operands.mjs';
-import {verifyPackage} from './xlsx-wps-operand-handoff.mjs';
+import {cases} from './xlsx-external-operand-cases.mjs';
+import {inspect,reopen} from './check-xlsx-external-operands.mjs';
+import {verifyPackage} from './xlsx-external-operand-handoff.mjs';
 
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const modes=['incremental-ordinary','incremental-wps','full-ordinary','full-wps'];
+const modes=['incremental-ordinary','incremental-external','full-ordinary','full-external'];
 const operations=[
   ['open','recalculate','activate','edit1','undo','redo'],
   ['open','recalculate','edit2','undo','redo'],

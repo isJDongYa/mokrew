@@ -140,7 +140,7 @@ export function planRowCompaction(ast, command, options = {}) {
   return {sheet,range,first,selected,retained,active,targetOf,edit,table};
 }
 
-// WPS contracts rules attached to a table body with the data. Rules
+// External contracts rules attached to a table body with the data. Rules
 // covering a larger area (e.g. the entire column) are not table-owned.
 export function compactTableRules(ast,edit) {
   if(!edit?.tablePart)return [];

@@ -128,7 +128,7 @@ test('rounding, separator, hidden labels, zero slices and no legend',()=>{
     assert.ok(!paint(c).texts.some(t=>t.text.endsWith('%')));
   }finally{s.close()}
 });
-if(reference)test('WPS duplicate counts, series percent overrides plot default after unrelated edit',()=>{
+if(reference)test('External duplicate counts, series percent overrides plot default after unrelated edit',()=>{
   const bytes=readFileSync(reference),s=open(file,bytes);
   try{
     const id='workbook:sheet:2';

@@ -1,4 +1,4 @@
-// In-memory fixtures. Optional second argument is the independent WPS output.
+// In-memory fixtures. Optional second argument is the independent External output.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -11,7 +11,7 @@ const root=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@
 const {applyXlsxRemoveDuplicatesEdit}=await import(pathToFileURL(resolve(root,'spreadsheet/dataToolsEditor.js')));
 const name='xlsx-04-tables-validation-review.xlsx',dir=process.argv[2]??process.env.MOKREW_XLSX_FIXTURES;
 const input=resolve(dir,name),source=readFileSync(input),initialHash=sha(source);
-const wps=process.argv[3]??process.env.MOKREW_XLSX_DUPLICATE_REFERENCE;
+const external=process.argv[3]??process.env.MOKREW_XLSX_DUPLICATE_REFERENCE;
 const pagePart='xl/worksheets/sheet1.xml',tablePart='xl/tables/table1.xml';
 const page=s=>s.ast().worksheets.get(sheetId),table=s=>page(s).tables[0];
 const cell=(s,address)=>read(s,address).value;
@@ -70,13 +70,13 @@ run(s=>{
   expected={...r,ref:'A3:F6',conditions:r.conditions.map(([, ...v])=>[['C4:C6'],...v]),
     validations:r.validations.map(([, ...v])=>[['D4:D6'],...v])};
 });
-if(wps)test('VM WPS saved comparison on 04 retains legacy F4 but drops the conversation parts',()=>{
-  const bytes=readFileSync(wps);
+if(external)test('VM External saved comparison on 04 retains legacy F4 but drops the conversation parts',()=>{
+  const bytes=readFileSync(external);
   const related=bytes=>Object.keys(unzipSync(bytes)).filter(p=>/^xl\/(?:threadedcomments|persons)\//iu.test(p));
   assert.equal(related(source).length,2);
   assert.deepEqual(related(bytes),[]);
   run(t=>assert.deepEqual(review(t),{...expected,threads:[]}),bytes);
-  assert.equal(sha(bytes),sha(readFileSync(wps)));
+  assert.equal(sha(bytes),sha(readFileSync(external)));
 });
 
 for(const [columns,area,props] of [[[2],'A3:F21',{hasHeader:true}],[[2,4],'A3:F21',{}],

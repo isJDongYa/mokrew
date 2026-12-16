@@ -108,7 +108,7 @@ test('V099 unsupported cell resources and missing dependencies leave the destina
   const {project,out,api,read,saveCopy}=await session(t);
   const cases=[
     ['Control',[{kind:'sheet.setCellCheckbox',sheetId:first,cell:'E1',checked:true}],/单元格复选框/u],
-    ['WPS',[{kind:'sheet.insertCellImage',storage:'wps',sheetId:first,cell:'E1',mimeType:'image/png',dataBase64:png,alt:'Marker'}],/单元格图片/u],
+    ['External',[{kind:'sheet.insertCellImage',storage:'displayImage',sheetId:first,cell:'E1',mimeType:'image/png',dataBase64:png,alt:'Marker'}],/单元格图片/u],
     ['Rich',[{kind:'sheet.insertCellImage',storage:'richValue',sheetId:first,cell:'E1',mimeType:'image/png',dataBase64:png,alt:'Marker'}],/单元格元数据/u],
     ['Peer',[{kind:'workbook.addSheet',name:'Totals'},
       {kind:'sheet.setCell',sheet:first,cell:'E1',value:null,formula:{kind:'normal',text:'Totals!A1'}}],/跨表依赖/u],

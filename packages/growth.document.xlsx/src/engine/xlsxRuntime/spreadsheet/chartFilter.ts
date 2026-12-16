@@ -90,7 +90,7 @@ function excludedIndices(full,selected){
   return [...excluded];
 }
 
-// WPS keeps the full source in c15:fullRef and, for an excluded series,
+// The editor keeps the full source in c15:fullRef and, for an excluded series,
 // can omit c:f entirely in favour of c15:formulaRef. Normalize into the same
 // logical series the editor uses, on a private parsed view or a writable draft.
 export function importNativeChartFilter(area){
@@ -125,7 +125,7 @@ export function importNativeChartFilter(area){
           const f=child(ref,'f'),full=data('fullRef'),selection=text(f)??data('formulaRef');
           const excluded=full&&excludedIndices(full,selection);
           if(excluded?.length&&!hiddenCategories)hiddenCategories=excluded;
-          // WPS sometimes rewrites the displayed areas as the union of
+          // External sometimes rewrites the displayed areas as the union of
           // non-hidden rows, dropping a category exclusion. Only flag its
           // specific layout (extension before formula and compact cache).
           if(excluded?.length&&selection?.startsWith('(')&&f&&ref.children.indexOf(child(ref,'extLst'))<ref.children.indexOf(f)){

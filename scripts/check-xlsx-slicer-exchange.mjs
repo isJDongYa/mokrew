@@ -8,7 +8,7 @@ import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const {createXlsxDocumentSession:open}=await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
-const dir=resolve(process.argv[2]??process.env.MOKREW_WPS_SLICER_DIR);
+const dir=resolve(process.argv[2]??process.env.MOKREW_EXTERNAL_SLICER_DIR);
 const bytes=readFileSync(join(dir,'K11-W-source.xlsx'));
 const part='xl/worksheets/sheet1.xml';
 const sheetId='workbook:sheet:1';
@@ -42,7 +42,7 @@ async function viaDisk(s,check){
     }finally{next.close()}
   }
 }
-for(const force of [false,true])test('U-K11 WPS Reviewed → Pending → clear, sheetPr.filterMode '+(force?'true':'absent'),async t=>{
+for(const force of [false,true])test('U-K11 External Reviewed → Pending → clear, sheetPr.filterMode '+(force?'true':'absent'),async t=>{
   const s=openFixture(t,force?xml=>xml.replace(/<sheetPr\b/u,'<sheetPr filterMode="1"'):undefined);
   assert.equal(worksheet(s).properties?.filterMode,force||undefined);
   assert.deepEqual(hidden(s),pending);
@@ -101,7 +101,7 @@ test('U-K11 two independent table slicers may legitimately have no matching row'
   });
 });
 
-test('U-M07 WPS Gate 2 to Gate 1 recomputes both connected reports and keeps the other field local',async t=>{
+test('U-M07 External Gate 2 to Gate 1 recomputes both connected reports and keeps the other field local',async t=>{
   const doc=open('pivot.xlsx',readFileSync(join(dir,'M07-W-source.xlsx')));
   t.after(()=>doc.close());
   const slicers=s=>s.ast().workbook.advancedData.pivotLinks.slicers;

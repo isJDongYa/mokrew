@@ -111,7 +111,7 @@ export async function checkSlicerChoices(ctx){
   await gridValue(port,'B6','90');await edit();await wait('.worksheet-formula-editing > input:first-child');await change(()=>click(figure('Gate 1')+' .worksheet-slicer-clear'));
   await gridValue(port,'B6','210');await gridValue(shift,'B6','210');
   // Finish the clear-filter check in a clean, read-only document. The
-  // linked 90/90 snapshot above was already saved for the WPS handoff.
+  // linked 90/90 snapshot above was already saved for the External handoff.
   await saveDocument();
   await reopenSavedOffice(harbor,grid);
   await gridValue(port,'B6','210');await gridValue(shift,'B6','210');

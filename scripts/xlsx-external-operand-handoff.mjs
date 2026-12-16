@@ -1,5 +1,5 @@
 // Each command consumes one real, closed workbook or creates the two originals.
-// node scripts/xlsx-wps-operand-handoff.mjs DIR init
+// node scripts/xlsx-external-operand-handoff.mjs DIR init
 // ... DIR read FILE STAGE ON        observe before/after a forced calculation
 // ... DIR edit FILE STEP [OUTPUT]   steps 0..2 save, 3 tests edit + undo
 // Use stems, not extensions. Existing files are never replaced.
@@ -9,8 +9,8 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {SaxesParser} from 'saxes';
 import {strFromU8,unzipSync} from 'fflate';
-import {cases} from './xlsx-wps-operand-cases.mjs';
-import {edit,inspect,prepare,publish,reopen} from './check-xlsx-wps-operands.mjs';
+import {cases} from './xlsx-external-operand-cases.mjs';
+import {edit,inspect,prepare,publish,reopen} from './check-xlsx-external-operands.mjs';
 
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const ledger=(dir,name,data)=>writeFileSync(join(dir,name+'.json'),JSON.stringify(data),{flag:'wx'});
@@ -66,7 +66,7 @@ export function verifyPackage(bytes,result){
     if(i>0)assert.ok(c.f,col);
   }
 }
-// These text-only changes were observed on the WPS side. Record every one
+// These text-only changes were observed on the External side. Record every one
 // as a difference. Stop before overwriting unrecognised or missing formulas.
 function observe(s,stage,on=1){
   const r=inspect(s,stage,on);

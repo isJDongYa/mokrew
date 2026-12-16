@@ -1,5 +1,5 @@
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
-import { isWpsSpreadsheet } from './wpsSpreadsheet.js';
+import { usesLegacyWorkbookConventions } from './workbookProducer.js';
 import { serializeXlsxXmlTree } from '../opc/xmlPartBytes.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -211,13 +211,13 @@ function tableFormulas(table: Element): Element[] {
 
 // The legacy XSD lacks the 2026 CT_TableFormula xml:space attribute. Validate
 // it separately and omit only that attribute from a disposable schema copy.
-// WPS also sometimes omits mc:Ignorable on its boolean autoFilter flag.
-// Some WPS saves use an empty, connection-only FileBinding. The normal
+// An external editor sometimes omits mc:Ignorable on its boolean autoFilter flag.
+// Some files use an empty, connection-only FileBinding. The normal
 // binding checks above still require an active connection and a known map.
 // Supply that map's own schema to the legacy XSD validator on a copy only.
 // Never invent a payload for an unbound map or change the authored part.
 function connectionOnlyMap(entries: Entries, path:string, graph: Graph) {
-  if(!isWpsSpreadsheet(entries,graph))return entries.get(path)!;
+  if(!usesLegacyWorkbookConventions(entries,graph))return entries.get(path)!;
   const tree=structuredClone(inspectXlsxPartTree(entries,path));
   const info=tree.children.find((item:{kind:string})=>item.kind==='element') as Element|undefined;
   if(!info || info.name.namespaceUri!==OOXML_NAMESPACE.spreadsheetml)return entries.get(path)!;

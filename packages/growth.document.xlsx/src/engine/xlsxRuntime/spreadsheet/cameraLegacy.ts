@@ -106,7 +106,7 @@ export function moveCameraPair(entries:Entries,pair:Pair,model:Model,anchor:Para
         return {column,row,columnOffset:x-axes.columns.offset(column),rowOffset:y-axes.rows.offset(row)};
     };
     const from=anchor.from??point(start.x,start.y),to=anchor.to??point(start.x+width,start.y+height);
-    // WPS writes these VML offsets as whole points, while the DrawingML
+    // External writes these VML offsets as whole points, while the DrawingML
     // offsets and the picture transform are expressed in EMUs.
     const coords=(p:Marker)=>{
         if(p.column===undefined||p.row===undefined)invalid();

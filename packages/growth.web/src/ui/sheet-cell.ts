@@ -23,7 +23,7 @@ export type Cell = { ref: string; row: number; column: number; value?: unknown; 
   calculationIssue?: {state:'cached'|'pending'; name:string; code:string; source:string; dependency?:string};
   offlineFormula?: {state:'cached'|'pending'; sources: string[] };
   hyperlink?: { ref?:string; kind: string; target?: string; location?: string; tooltip?: string; display?: string; activation?: string; localPath?: string };
-  cellImage?: { resourceId: string; alt?: string; wpsMode?: number };
+  cellImage?: { resourceId: string; alt?: string; displayMode?: number };
   conditionalFormatting?: { ruleIds: string[]; matchedRuleIds: string[]; style?: CellStyle; visuals?: ConditionalVisual[] } };
 export type SheetRows = { index: number; cells: Cell[] }[];
 export type SheetCellSize = { width: number; height: number };

@@ -13,7 +13,7 @@ const {parseXlsxWorksheetModel}=await import(pathToFileURL(
 const fixtures=resolve(process.argv[2]??'../../test_echo_code/test1/__echoink_document_fixtures__/xlsx');
 const id='workbook:sheet:1';
 const read=(s,scope,extra={})=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope,sheetId:id,...extra}}).xlsx;
-const inspect=s=>s.readWorkbookView({view:'sheet-wps-copy',inspect:true});
+const inspect=s=>s.readWorkbookView({view:'sheet-compatible-copy',inspect:true});
 const ws=s=>s.ast().worksheets.get(id);
 const review=s=>s.ast().preview.workbook.sheets[0].review;
 const input=f=>readFileSync(join(fixtures,'xlsx-'+f+'.xlsx'));
@@ -73,9 +73,9 @@ for(const [name,cell,count,authors] of cases)test('S-M17/S-M18 '+name,()=>{
     assert.doesNotMatch(JSON.stringify(risk),/personId|userId|providerId|text/);
     const before=s.state();
     const approved={acceptFormulaTextChange:true,acceptCellImageConversion:true};
-    for(const attempt of [()=>s.compile({target:'wps',...approved}),
-        ()=>s.readWorkbookView({view:'sheet-wps-copy',export:true,expected:preview.expected,...approved})]){
-      assert.throws(attempt,e=>e.code==='XLSX_WPS_UNSAFE_COPY'&&e.report.threadLoss.messages===count);
+    for(const attempt of [()=>s.compile({target:'compatible-copy',...approved}),
+        ()=>s.readWorkbookView({view:'sheet-compatible-copy',export:true,expected:preview.expected,...approved})]){
+      assert.throws(attempt,e=>e.code==='XLSX_UNSAFE_COMPATIBLE_COPY'&&e.report.threadLoss.messages===count);
       assert.deepEqual(s.state(),before);
     }
     if(t.done){
@@ -107,7 +107,7 @@ test('Empty cells, multiple pages, two conversations with one author and a class
   try {
     s.apply({kind:'sheet.setComment',sheetId:id,cell:'D9',text:{kind:'plain',text:'Legacy'},author:'Test'});
     assert.equal(inspect(s).blocked,0);
-    assert.ok(s.compile({target:'wps'}).bytes.length);
+    assert.ok(s.compile({target:'compatible-copy'}).bytes.length);
     for(const ref of ['A5','D2'])add(s,ref);
     const first=read(s,'compatibility',{limit:1});
     const second=read(s,'compatibility',{limit:1,offset:first.nextOffset});
@@ -152,7 +152,7 @@ for(const [scenario,part,mutate,message] of [
     assert.equal(ws(s).opaqueSource,true);
     assert.equal(inspect(s).incomplete,true);
     assert.throws(()=>read(s,'objects'));
-    assert.throws(()=>s.compile({target:'wps'}),{code:'XLSX_WPS_UNSAFE_COPY'});
+    assert.throws(()=>s.compile({target:'compatible-copy'}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
   }finally{s.close()}
 });
 test('The matching legacy placeholder sets the visible reference, not a second note',()=>{

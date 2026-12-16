@@ -1,4 +1,4 @@
-"""Validate the real WPS round trip independently from the XLSX engine.
+"""Validate the real External round trip independently from the XLSX engine.
 Generate evidence with --write. Release mode never updates any baseline.
 """
 from collections import Counter
@@ -116,7 +116,7 @@ def evaluate(folder,write=False):
     for tag in ['original','copy','native']:
         check(info[tag]==hashes[tag],'document hash mismatch '+tag)
     profile=info['report']['profile']
-    check(profile=='macOS-12.1.29182-zh-CN','wrong WPS profile')
+    check(profile=='spreadsheet-compatibility-v1','wrong External profile')
     old,source,native,untouched,entry=[extract(path) for path in paths.values()]
     check(source['A1']['value']==untouched['A1']['value']==0 and native['A1']['value']==entry['A1']['value']==1,'sentinel')
     check(len(info['meta'])==len({x['name'] for x in info['meta']})==len(local['test'])==72,'missing function')
@@ -176,7 +176,7 @@ def evaluate(folder,write=False):
     return summary
 
 def field_bindings(path):
-    # This audit is specific to WPS's workbook relationships and 1-based vm.
+    # This audit is specific to External's workbook relationships and 1-based vm.
     # Follow both indirections. Never infer an error based on a cell's name,
     # the formula source or an unbound record in a rich value part.
     import posixpath
@@ -311,7 +311,7 @@ if __name__=='__main__':
     try:review(result,result,{})
     except ValueError:pass
     else:raise ValueError('gate accepted missing approval')
-    print('WPS',len(result['typed']),'positions',len(result['cells']),'changes',result['replacements'],result['counts'])
+    print('External',len(result['typed']),'positions',len(result['cells']),'changes',result['replacements'],result['counts'])
     print('negative controls OK')
     identity_path=folder/'构建身份.json'
     if '--candidate' in sys.argv:

@@ -12,7 +12,7 @@ const tests=new Map(load('回归索引.tsv').toString().trim().split(/\r?\n/u).s
   assert.equal(status,'通过');
   return [source.replace('scripts/check-xlsx-','').replace('.mjs',''),Number(count)];
 }));
-const start='WPS-本机回归原件.xlsx',middle='Mokrew-本机回归补录.xlsx',end='WPS-本机回归复核.xlsx';
+const start='External-本机回归原件.xlsx',middle='Mokrew-本机回归补录.xlsx',end='External-本机回归复核.xlsx';
 const sheetId='workbook:sheet:1';
 const open=path=>createXlsxDocumentSession(path,load(path));
 function observe(book,last,reviewed=false){
@@ -30,7 +30,7 @@ function observe(book,last,reviewed=false){
   assert.equal(read('C11'),0);
   const formulas=book.ast().worksheets.get(sheetId).cells.filter(c=>c.formula).map(c=>c.formula.text);
   assert.deepEqual(formulas,['SUM(B2:B10)','SUM(C2:C10)']);
-  if(reviewed)assert.equal(read('A13'),'WPS 本机重开');
+  if(reviewed)assert.equal(read('A13'),'External 本机重开');
   return {rows,total,formulas,parts:[...book.entries().keys()].sort()};
 }
 const book=open(start),original=observe(book,9);
@@ -53,5 +53,5 @@ if(mode==='prepare'){
   assert.deepEqual(saved.rows,appended.rows);
   const report={original,appended,saved,sha256:Object.fromEntries([start,middle,end].map(n=>[n,digest(load(n))]))};
   writeFileSync(join(folder,'反向往返.json'),JSON.stringify(report,null,2)+'\n');
-  console.log('WPS, edited, returned',original.total,appended.total,saved.total);
+  console.log('External, edited, returned',original.total,appended.total,saved.total);
 }

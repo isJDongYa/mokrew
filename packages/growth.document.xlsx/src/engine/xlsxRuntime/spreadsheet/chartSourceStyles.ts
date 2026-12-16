@@ -4,7 +4,7 @@ import { ooxmlContentTypeForPart, type parseOoxmlPackageModel } from '@mokrew/do
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 
 const styleNamespace = 'http://schemas.microsoft.com/office/drawing/2012/chartStyle';
-// MS-ODRAWXML 2.1.1–2 defines the 2012 URI. WPS also writes a 2011
+// MS-ODRAWXML 2.1.1–2 defines the 2012 URI. External also writes a 2011
 // relationship paired with the same 2012 vocabulary and content type.
 const relationPrefixes = ['2012','2011'].map(year=>'http://schemas.microsoft.com/office/'+year+'/relationships/');
 const artNamespaces = new Set(['http://schemas.openxmlformats.org/drawingml/2006/main', 'http://purl.oclc.org/ooxml/drawingml/main']);

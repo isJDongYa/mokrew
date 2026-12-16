@@ -1,6 +1,6 @@
 import {parseXlsxCellRangeReference,parseXlsxCellReference} from '../spreadsheet/cellReference.js';
 
-// The WPS long-identifier rule appends a non-numeric suffix before
+// The long-identifier rule appends a non-numeric suffix before
 // comparing values. Match its complete shape, never an arbitrary SUMPRODUCT.
 const pattern=/^=?AND\(SUMPRODUCT\(IFERROR\(1\*\(\((\$[A-Z]{1,3}\$\d+(?::\$[A-Z]{1,3}\$\d+)?)&"x"\)=\(([A-Z]{1,3}\d+)&"x"\)\),0\)\)>1,NOT\(ISBLANK\(\2\)\)\)$/iu;
 

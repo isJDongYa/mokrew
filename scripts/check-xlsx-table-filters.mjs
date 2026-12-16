@@ -573,8 +573,8 @@ test('S-35 C-081 · table connection, absence, formula cross-references and snap
   } finally {local.close()}
 });
 
-test('S-P21 · WPS autoFilter flags survive both compilers without relaxing standard table validation',()=>{
-  const seed=blank('wps-table.xlsx');
+test('S-P21 · External autoFilter flags survive both compilers without relaxing standard table validation',()=>{
+  const seed=blank('external-table.xlsx');
   fill(seed,'A1',[['Item','Num'],['first',5],['last',10]]);
   edit(seed,'create',{range:'A1:B3',name:'Samples'});
   const path=table(seed).partPath;
@@ -612,7 +612,7 @@ test('S-P21 · WPS autoFilter flags survive both compilers without relaxing stan
 });
 
 // Optional original W093/W094 workbooks, each opened as an in-memory copy.
-for(const filename of process.argv.slice(3)) test('S-P21 WPS table filter byte preservation '+filename,()=>{
+for(const filename of process.argv.slice(3)) test('S-P21 External table filter byte preservation '+filename,()=>{
   const bytes=readFileSync(filename), original=unzipSync(bytes);
   const book=open(bytes);
   const part='xl/tables/table1.xml';

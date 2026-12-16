@@ -42,12 +42,12 @@ function seed(){
 }
 
 const engine=await import(pathToFileURL(join(toolsPath,'growth.documents/dist/xlsx-read.js')));
-const {wpsPolicy,analyzeWpsFormula}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/wpsCompatibility.js')));
+const {formulaPolicy,analyzeFormulaCompatibility}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaCompatibility.js')));
 const {xlsxFunctionInventory}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js')));
 const ids=cases.map(x=>x[0]);
 assert.equal(new Set(ids).size,72);
-assert.deepEqual(xlsxFunctionInventory.filter(v=>wpsPolicy(v.name)).map(v=>v.name).sort(),[...ids].sort());
-assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
+assert.deepEqual(xlsxFunctionInventory.filter(v=>formulaPolicy(v.name)).map(v=>v.name).sort(),[...ids].sort());
+assert.equal(ids.filter(n=>formulaPolicy(n).risk==='unrecognized-name').length,60);
 {
  const s=seed(),results=[];
  for(let i=0;i<vectors.length;i++)vectors[i].address='O'+(12+4*i);
@@ -152,7 +152,7 @@ assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
  run(s,formula('A11','IF(A1=1,RANK.AVG(2,{1;2;2;3},0),0)'),formula('A12','RANK.EQ(2,{1;2;2;3},0)'),
    formula('A13','RMB(-1234.565,2)'),formula('A14','CHISQ.DIST.RT(B3,2)'),formula('A15','1+1'));
  const a=s.ast(),state=s.state(),original=s.compile().bytes,receipt=s.outputReceipt();
- const copy=s.compile({target:'wps'});
+ const copy=s.compile({target:'compatible-copy'});
  assert.equal(copy.copy,true);assert.equal(copy.report.compatibility.rewritten.length,4);
  assert.deepEqual(s.outputReceipt(),receipt);assert.deepEqual(s.state(),state);assert.equal(s.ast(),a);
  assert.deepEqual(s.compile().bytes,original);
@@ -164,15 +164,15 @@ assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
  t.apply(set('A1',0));assert.equal(val(t,'A11'),0);
  t.apply(set('B3',6));assert.ok(consistent(val(t,'A14'),Math.exp(-3)));
  t.close();
- assert.equal(analyzeWpsFormula('"RANK.AVG(2,{1;2;2;3})"').issues.length,0);
- assert.equal(analyzeWpsFormula('RANK.EQ(A1,{1;2;2;3})').proposal,undefined);
- assert.equal(analyzeWpsFormula('LET(x,1,RANK.EQ(2,{1;2;2;3}))').proposal,undefined);
- assert.equal(analyzeWpsFormula('RMB(2,2)','en-US').proposal,undefined);
- assert.equal(analyzeWpsFormula('F.DIST(1,2,3,TRUE)').proposal,'1-FDIST(1,2,3)');
- assert.equal(analyzeWpsFormula('F.DIST(1,2,3,FALSE)').proposal,undefined);
- assert.equal(analyzeWpsFormula('F.DIST(A1,2,3,TRUE)').proposal,undefined);
+ assert.equal(analyzeFormulaCompatibility('"RANK.AVG(2,{1;2;2;3})"').issues.length,0);
+ assert.equal(analyzeFormulaCompatibility('RANK.EQ(A1,{1;2;2;3})').proposal,undefined);
+ assert.equal(analyzeFormulaCompatibility('LET(x,1,RANK.EQ(2,{1;2;2;3}))').proposal,undefined);
+ assert.equal(analyzeFormulaCompatibility('RMB(2,2)','en-US').proposal,undefined);
+ assert.equal(analyzeFormulaCompatibility('F.DIST(1,2,3,TRUE)').proposal,'1-FDIST(1,2,3)');
+ assert.equal(analyzeFormulaCompatibility('F.DIST(1,2,3,FALSE)').proposal,undefined);
+ assert.equal(analyzeFormulaCompatibility('F.DIST(A1,2,3,TRUE)').proposal,undefined);
  s.apply(formula('A16','RANK.AVG(B3,{1;2;2;3})'));
- assert.throws(()=>s.compile({target:'wps'}),{code:'XLSX_WPS_UNSAFE_COPY'});
+ assert.throws(()=>s.compile({target:'compatible-copy'}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
  s.close();
  console.log('compatible copy, source isolation, name and loss controls OK');
 }
@@ -319,7 +319,7 @@ assert.equal(ids.filter(n=>wpsPolicy(n).risk==='unrecognized-name').length,60);
  assert.equal(results[2][1].solver.status,'invalid-domain');
  assert.equal(results[3][1].solver.model,'additive-ETS-v2');
  assert.equal(results[4][0],'');assert.equal(results[5][0],2.5);
- const w=open('copy.xlsx',s.compile({target:'wps'}).bytes,options);
+ const w=open('copy.xlsx',s.compile({target:'compatible-copy'}).bytes,options);
  assert.equal(val(w,'T6'),2.5);assert.ok(!cell(w,'T6').formula.text.includes('RANK'));
  w.close();s.close();
  write('solver.json',results);

@@ -203,7 +203,7 @@ const comparisons=[
   ['COVAR({1,2},{1,2})',.25,'COVARIANCE.S({1,2},{1,2})',.5],
   ['CONFIDENCE(.05,1,1)',1.9599639845400542,'CONFIDENCE.T(.05,1,1)',div],
 ];
-for(const legacy of [false,true])test('paired names, original ZIP and disposable WPS copy, plain='+legacy,()=>{
+for(const legacy of [false,true])test('paired names, original ZIP and disposable External copy, plain='+legacy,()=>{
   const s=blank(file,options);
   let source;
   const checks=changed=>comparisons.flatMap(([a,v,b,w,v2=v,w2=w],i)=>[
@@ -226,7 +226,7 @@ for(const legacy of [false,true])test('paired names, original ZIP and disposable
       const result=round(doc,file,options,data);
       const copies=[];
       for(const mode of ['incremental','full']){
-        const exported=doc.compile({mode,target:'wps',acceptFormulaTextChange:true});
+        const exported=doc.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
         const copy=open(file,exported.bytes,options);
         try{
           recalc(copy);

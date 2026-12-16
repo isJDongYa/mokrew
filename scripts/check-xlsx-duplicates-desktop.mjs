@@ -199,7 +199,7 @@ const main=async()=>{
     await choose('B4:B10','count');
     assert.deepEqual(await run('preview()'),sites.map((s,i)=>[s,i===0?'3':'2']));
     await run('cancel()');
-    console.log('V-016–019 pass: four menus, WPS defaults, full rows, key columns, case, headers, counts, scope, A1 selection, undo/redo, ID reservation, reopen.');
+    console.log('V-016–019 pass: four menus, External defaults, full rows, key columns, case, headers, counts, scope, A1 selection, undo/redo, ID reservation, reopen.');
   }finally{
     doc.close();window.destroy();
   }

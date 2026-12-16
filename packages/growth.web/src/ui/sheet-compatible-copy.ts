@@ -3,11 +3,11 @@ import type { Fields, OfficeTools } from './office-ribbon.js';
 import { downloadSheetCopy } from './sheet-copy-download.js';
 
 type Read = (request:Fields) => Promise<Fields>;
-const view = 'sheet-wps-copy';
+const view = 'sheet-compatible-copy';
 
-export function sheetWpsCopy(tools:OfficeTools, read:Read):MenuAction {
+export function sheetCompatibleCopy(tools:OfficeTools, read:Read):MenuAction {
   const t=(zh:string,en:string)=>tools.label([zh,en]);
-  const label=t('另存为 WPS 兼容副本','Save a WPS-compatible copy');
+  const label=t('另存为兼容副本','Save a compatible copy');
   return {label,run:()=>{
     const dialog=element('dialog','sheet-settings sheet-local-dialog');
     dialog.setAttribute('aria-label',label);
@@ -63,18 +63,18 @@ export function sheetWpsCopy(tools:OfficeTools, read:Read):MenuAction {
         const changes=images+formulas+(grid?.sheets??0);
         const summary=[];
         if(grid)summary.push(grid.unsafe?t('存在无法安全展开的工作表数据分支。','Worksheet data cannot be expanded safely.'):
-          t('WPS 可能忽略 '+grid.sheets+' 张工作表中的 '+grid.cells+' 个单元格。副本将直接写入当前有效数据，原件保留所有分支。',
-            'WPS may skip '+grid.cells+' cells in '+grid.sheets+' worksheets. The copy will use the active data. The original retains all branches.'));
-        if(grid?.protectedSheets)summary.push(t('WPS 再次保存时可能改写保护区域名称并移除访问权限信息。请保留原件并复核权限。',
-          'Saving again in WPS may rename protected ranges and remove access information. Keep the original and check permissions.'));
+          t('目标软件可能忽略 '+grid.sheets+' 张工作表中的 '+grid.cells+' 个单元格。副本将直接写入当前有效数据，原件保留所有分支。',
+            'The target application may skip '+grid.cells+' cells in '+grid.sheets+' worksheets. The copy will use the active data. The original retains all branches.'));
+        if(grid?.protectedSheets)summary.push(t('目标软件再次保存时可能改写保护区域名称并移除访问权限信息。请保留原件并复核权限。',
+          'Saving again in the target application may rename protected ranges and remove access information. Keep the original and check permissions.'));
         if(pivots){
-          summary.push(t(`WPS 保存时可能丢失时间线和透视缓存。关联 ${pivots.reports} 张透视表。`,
-            `Saving in WPS may lose timelines and pivot caches. Linked PivotTables: ${pivots.reports}.`));
+          summary.push(t(`目标软件保存时可能丢失时间线和透视缓存。关联 ${pivots.reports} 张透视表。`,
+            `Saving in the target application may lose timelines and pivot caches. Linked PivotTables: ${pivots.reports}.`));
           if(pivots.slicers||pivots.charts)summary.push(t(`请同时核对 ${pivots.slicers} 个切片器和 ${pivots.charts} 张透视图。`,
             `Also check ${pivots.slicers} slicers and ${pivots.charts} PivotCharts.`));
         }
-        if(loss)summary.push(t(`WPS 保存时可能丢失 ${loss.threads} 组批注对话，共 ${loss.messages} 条消息，涉及 ${loss.authors} 位作者。`,
-          `Saving in WPS may lose ${loss.threads} comment threads with ${loss.messages} messages from ${loss.authors} authors.`));
+        if(loss)summary.push(t(`目标软件保存时可能丢失 ${loss.threads} 组批注对话，共 ${loss.messages} 条消息，涉及 ${loss.authors} 位作者。`,
+          `Saving in the target application may lose ${loss.threads} comment threads with ${loss.messages} messages from ${loss.authors} authors.`));
         if(images)summary.push(t(`${images} 张单元格图片将转为 DISPIMG 公式。`,`${images} in-cell images will use DISPIMG formulas.`));
         if(formulas)summary.push(t(`将改写 ${formulas} 个公式。`,`${formulas} formulas will be rewritten.`));
         info.textContent=summary.join(' ') || t('无需改写公式或图片。','No formula or image changes are proposed.');
@@ -83,7 +83,7 @@ export function sheetWpsCopy(tools:OfficeTools, read:Read):MenuAction {
         status.textContent=pivots?t('无法安全生成兼容副本。请正常保存并保留原件。',
           'A compatible copy would be unsafe. Save normally and keep the original workbook.'):loss?t('普通备注无法保留回复关系。已停用兼容副本，请正常保存并保留原件。',
           'Notes cannot preserve replies. Export is disabled. Save normally and keep the original workbook.'):blocked?t('检查不完整或有无法安全转换的内容。请保留原件。','Incomplete checks or unsafe changes. Keep the original workbook.'):
-          Number(result.total)>changes?t('还有无法自动处理的兼容性提示。请用 WPS 复核生成的副本。','Some compatibility warnings remain. Review the copy in WPS.'):'';
+          Number(result.total)>changes?t('还有无法自动处理的兼容性提示。请在目标软件中复核生成的副本。','Some compatibility warnings remain. Review the copy in the target application.'):'';
         if(!blocked){
           plan=result;
           confirm.hidden=changes===0;

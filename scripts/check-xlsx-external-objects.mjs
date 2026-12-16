@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 const [library,out,mode='check']=process.argv.slice(2);
 const name='xlsx-91-drawing-sources.xlsx';
-const path=join(out,'WPS-对象往返.xlsx'),base=join(out,'Mokrew-对象输入.xlsx');
+const path=join(out,'External-对象往返.xlsx'),base=join(out,'Mokrew-对象输入.xlsx');
 const set=value=>({kind:'sheet.setCell',sheet:'workbook:sheet:1',cell:'M1',value});
 const digest=buf=>createHash('sha256').update(buf).digest('hex');
 function describe(s){
@@ -27,11 +27,11 @@ if(mode==='prepare'){
   console.log('M1',describe(s).marker);
 } else {
   const original=describe(open(name,readFileSync(base)));
-  const wps=open(name,readFileSync(path)),returned=describe(wps);
+  const external=open(name,readFileSync(path)),returned=describe(external);
   assert.equal(original.marker,9);
   assert.equal(returned.marker,17);
-  wps.apply(set(19));
-  const reopened=describe(open(name,wps.serialize()));
+  external.apply(set(19));
+  const reopened=describe(open(name,external.serialize()));
   assert.equal(reopened.marker,19);
   assert.deepEqual(reopened.sheets,returned.sheets);
   const removed=original.parts.filter(k=>!returned.parts.includes(k));

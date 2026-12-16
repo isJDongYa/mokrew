@@ -113,7 +113,7 @@ function qualifies(values: Map<number, PivotValue[]>, constraints: Map<number, P
     return query !== undefined && variants.some(value => matches(value, query));
   });
 }
-// Some WPS round trips omit rowItems on an otherwise intact compact
+// Some External round trips omit rowItems on an otherwise intact compact
 // PivotTable. Without its coordinate map we cannot infer individual items.
 // Only a single, unfiltered sum can be cross-checked independently against
 // the bound native cache, the declared layout and the literal report labels.

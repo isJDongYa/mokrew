@@ -30,7 +30,7 @@ const manual={
 const sheet='workbook:sheet:1';
 const set=(cell,value,text)=>({kind:'sheet.setCell',sheet,cell,value,...(text && {formula:{kind:'normal',text}})});
 const options={clock:{now:()=>new Date(2026,11,13,12)},random:()=>.5,formulaEnvironment:{locale:'zh-CN',documentPath:'check.xlsx'}};
-const path=file('WPS-函数复算.xlsx'),input=file('Mokrew-函数输入.xlsx');
+const path=file('External-函数复算.xlsx'),input=file('Mokrew-函数输入.xlsx');
 // Freeze the historical 477-row fixture. New names have separate round-three vectors.
 const local=localFunctions(xlsxFunctionInventory).filter(item=>legacyNames.includes(item.name));
 const grid=book=>new Map(book.ast().worksheets.get(sheet).cells.map(c=>[c.reference,c]));
@@ -67,7 +67,7 @@ if(mode==='prepare'){
   const bytes=s.serialize();
   const before=gridOf(s);
   assert.ok(rows.every(([,ref])=>value(before,ref)===0));
-  assert.ok(!existsSync(path),'Never overwrite a WPS result');
+  assert.ok(!existsSync(path),'Never overwrite a External result');
   writeFileSync(input,bytes);
   writeFileSync(path,bytes,{flag:'wx'});
   writeFileSync(file('函数输入.json'),JSON.stringify(rows,null,2)+'\n');
@@ -88,11 +88,11 @@ if(mode==='prepare'){
   const bad=rows.filter(([,cell])=>!actual.get(cell)?.content || actual.get(cell)?.content?.kind==='error');
   console.log('local',rows.length,'errors',bad.map(([name,ref])=>[name,value(actual,ref)]));
 } else {
-  const wps=open('WPS.xlsx',readFileSync(path),options);
-  const w=grid(wps);
-  assert.equal(value(w,'A1'),1,'WPS must change the driver cell before this check');
+  const external=open('External.xlsx',readFileSync(path),options);
+  const w=grid(external);
+  assert.equal(value(w,'A1'),1,'External must change the driver cell before this check');
   const before=grid(open('check.xlsx',readFileSync(input),options));
-  const lines=[['函数','位置','表达式','初始值','本机计算','WPS 重开','类型和值一致','差值']];
+  const lines=[['函数','位置','表达式','初始值','本机计算','External 重开','类型和值一致','差值']];
   const delta=[];
   for(const [name,cell,formula] of rows){
     const a=value(actual,cell),b=value(w,cell);

@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
-import { wpsImageLink, wpsCalculatedImage } from '../spreadsheet/wpsCellImages.js';
+import { cellImageRelationship, calculatedDisplayImage } from '../spreadsheet/displayImages.js';
 import { indexedGrid } from '../spreadsheet/gridSource.js';
 import { XlsxRowPages } from '../ast/rowPages.js';
 import { xlsxArchiveView } from '../opc/archiveView.js';
@@ -39,7 +39,7 @@ function affectedParts(previous, next, changedParts) {
   for (const source of [previous, next]) {
     for (const link of source.relationships) {
       const target = link.mode === 'Internal' && link.resolved?.split('#')[0].replace(/^\//u, '');
-      if (target && (link.type === wpsImageLink || /\/(?:styles|theme|sheetMetadata|sharedStrings|person|persons|connections|pivotCacheDefinition|pivotCacheRecords)$/u.test(link.type)))
+      if (target && (link.type === cellImageRelationship || /\/(?:styles|theme|sheetMetadata|sharedStrings|person|persons|connections|pivotCacheDefinition|pivotCacheRecords)$/u.test(link.type)))
         shared.add(target);
       if (!link.source) continue;
       for (const part of [target, link.part]) {
@@ -176,10 +176,10 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
   if (!grids.size) bindXlsxPreferredFormats(workbook, worksheets, sharedStrings, reuse);
   // Only derive indirect pictures when the actual formula evaluates to
   // the same display token. Never turn a stale cached string into a picture.
-  if (workbook.wpsCellImages?.partPath && !grids.size) {
+  if (workbook.displayImages?.partPath && !grids.size) {
     const references=[];
     for (const [id,model] of worksheets) for (const cell of model.cells??[]) {
-      if (cell.formula && !cell.wpsImage && cell.content?.kind==='formulaString' &&
+      if (cell.formula && !cell.displayImage && cell.content?.kind==='formulaString' &&
         cell.content.value.startsWith('=DISPIMG(')) references.push([id,cell.reference]);
     }
     if (references.length) {
@@ -189,14 +189,14 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
       for (const [id,model] of worksheets) {
         let changed=false;
         const cells=model.cells?.map(cell=>{
-          if (!cell.formula || cell.wpsImage || cell.content?.kind!=='formulaString') return cell;
+          if (!cell.formula || cell.displayImage || cell.content?.kind!=='formulaString') return cell;
           const key=id+'!'+cell.reference;
           const value=result.results.get(key);
           if (result.unavailableDetails.has(key) || cell.content.value!==value?.value) return cell;
-          const binding=wpsCalculatedImage(workbook.wpsCellImages,value);
+          const binding=calculatedDisplayImage(workbook.displayImages,value);
           if (!binding) return cell;
           changed=true;
-          return Object.freeze({...cell,wpsImage:binding});
+          return Object.freeze({...cell,displayImage:binding});
         });
         if (changed) {
           worksheets.set(id,Object.freeze({...model,cells:Object.freeze(cells)}));

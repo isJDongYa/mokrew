@@ -35,7 +35,7 @@ const verifyModes=(s,verify)=>{
   recalc(b);verify(b);b.close();
  }
 };
-const {analyzeWpsFormula:analyze}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/wpsCompatibility.js')));
+const {analyzeFormulaCompatibility:analyze}=await import(pathToFileURL(join(toolsPath,'growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaCompatibility.js')));
 {
  const b=blank('fields.xlsx',options);
  run(b,set('A1',7),formula('B1','FIELDVALUE(A1,"Height")'),formula('B2','FIELDVALUE("sample","Height")'),
@@ -46,7 +46,7 @@ const {analyzeWpsFormula:analyze}=await import(pathToFileURL(join(toolsPath,'gro
  assert.equal(trace(b,'B1').diagnostic.reason,'not-rich');
  assert.equal(trace(b,'B2').diagnostic.reason,'not-one-reference');
  b.apply(formula('C1','IFERROR(#FIELD!,7)'));
- assert.throws(()=>b.compile({target:'wps'}),{code:'XLSX_WPS_UNSAFE_COPY'});
+ assert.throws(()=>b.compile({target:'compatible-copy'}),{code:'XLSX_UNSAFE_COMPATIBLE_COPY'});
  assert.ok(!analyze('"#FIELD!"').issues.length);
  b.close();
  if(process.argv[3]){
@@ -214,7 +214,7 @@ const {analyzeWpsFormula:analyze}=await import(pathToFileURL(join(toolsPath,'gro
   const k=cell(s,'K2'),a=cell(s,'E2');
   check(s,{L1:'=1+2',L2:'=_xlfn.SEQUENCE(2,1,1)',L3:'#N/A',L4:'=TRANSPOSE({1,2})',L5:'#N/A',L6:'#N/A'});
   assert.equal(k.formulaForms.readable,'=1+2');
-  assert.equal(a.formulaForms.wpsDisplay,'{=SEQUENCE(2,1,1)}');
+  assert.equal(a.formulaForms.arrayDisplay,'{=SEQUENCE(2,1,1)}');
   assert.equal(a.formulaForms.stored,'_xlfn.SEQUENCE(2,1,1)');
   assert.equal(cell(s,'E3').formulaForms,undefined);
  };
@@ -285,7 +285,7 @@ for(const f of ['PROPER(A1)','PROPER("中ß")','IMSQRT("-4+1e-12i")','FILTERXML(
 }
 assert.equal(analyze('PROPER("ß")',undefined,new Set(['REPLACE'])).proposal,undefined);
 // An offline witness for native recalc. The cached inputs all contain zero.
-// Only the reader of a separately saved WPS file can attest the native values.
+// Only the reader of a separately saved External file can attest the native values.
 {
  const s=blank('witness.xlsx',options);
  const rich=height=>({kind:'sheet.setRichValue',sheetId:sid,cell:'D2',richValue:{type:'Dimension',
@@ -319,7 +319,7 @@ assert.equal(analyze('PROPER("ß")',undefined,new Set(['REPLACE'])).proposal,und
  b.close();console.log('Rich witness creation, edit and removal OK');
 }
 {
- // Simulate the on-disk rich errors without relying on a WPS installation.
+ // Simulate the on-disk rich errors without relying on a External installation.
  // Verify direct and propagated records, unrelated fallback and stale vm.
  const input=blank('encoding.xlsx',options);
  run(input,set('A1',1),set('E1','sample'),formula('B1','IF(A1=1,FIELDVALUE(E1,"Height"),VALUE("x"))'),

@@ -5,9 +5,9 @@ import { join, resolve, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
 
-// Usage: node scripts/check-xlsx-wps-roundtrip.mjs <original WPS fixture folder>
+// Usage: node scripts/check-xlsx-external-roundtrip.mjs <original External fixture folder>
 //   <design2/xlsx_list/assets/04/文件观测.json> <output.json>
-// Match original bytes, not folder order. No file is sent to WPS or modified.
+// Match original bytes, not folder order. No file is sent to External or modified.
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createXlsxDocumentSession: open } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
@@ -47,7 +47,7 @@ function summary(book, facts) {
 }
 function check(id, entry, result) {
   const file = files.get(entry.sha256);
-  assert.ok(file, 'Expected WPS input missing: ' + id);
+  assert.ok(file, 'Expected External input missing: ' + id);
   const original = readFileSync(file);
   const opts = { preview: false, formulaEnvironment: { locale: 'zh-CN', documentPath: entry.file } };
   const book = open(entry.file, original, opts);

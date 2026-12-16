@@ -278,7 +278,7 @@ const imported=[
 ];
 export const splitImportFixtures=imported.map(([key])=>({name:'split-'+key+'.xlsx',create(path){
   const source=process.env.MOKREW_XLSX_SPLIT_SAMPLES;
-  assert.ok(source,'Set MOKREW_XLSX_SPLIT_SAMPLES to split-edges-20261216/wps');
+  assert.ok(source,'Set MOKREW_XLSX_SPLIT_SAMPLES to split-edges-20261216/external');
   copyFileSync(join(source,key+'.xlsx'),path);
 }}));
 export async function checkSplitImport({activeDocument,host,openOffice,resize,until,evaluate,ui,shot,toggleMax,savedChecklistSamples}){

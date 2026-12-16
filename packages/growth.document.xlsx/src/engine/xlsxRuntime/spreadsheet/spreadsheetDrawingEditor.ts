@@ -531,7 +531,7 @@ function chartEditingContext(entries, edit, context = drawingContext(entries, ed
         }
         if(hiddenSeries.length||hiddenCategories.length){
             const descriptor={root,area,ns,prefix:root.name.prefix,context};
-            // Some WPS versions emit grouping="none" for unstacked columns.
+            // Some External versions emit grouping="none" for unstacked columns.
             // Normalize this non-schema token only when editing that plot.
             for(const plot of childOoxmlElements(area,ns)){
                 if(!['barChart','bar3DChart'].includes(plot.name.localName))continue;
@@ -1993,7 +1993,7 @@ function editChartSource(entries,chart,edit) {
     editChartSelection(chart,{series:[],categories:[]});
 }
 
-// WPS uses the ordinal among plotted records for c:dPt. Keep the logical
+// External uses the ordinal among plotted records for c:dPt. Keep the logical
 // reference in the point extension whenever that ordinal differs. A hidden
 // record goes after the visible ones, so no two records share a native index.
 const sourcePointUri='urn:mokrew:xlsx:source-point:1';

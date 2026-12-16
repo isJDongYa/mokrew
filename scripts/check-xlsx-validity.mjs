@@ -85,7 +85,7 @@ test('reference choices preserve source positions on request, without changing t
   }finally{s.close()}
 });
 const reference=process.argv[2]??process.env.MOKREW_XLSX_VALIDATION_REFERENCE;
-if(reference)test('read all seven local WPS saves, retain scopes and verify source updates',()=>{
+if(reference)test('read all seven local External saves, retain scopes and verify source updates',()=>{
   const common=['Pending','Reviewed','Follow-up'];
   for(const name of ['vaboundout','vafixed','vaallout','vqout','vqrefout','vqpurpleout','vaclearout']){
     const s=open(filename,readFileSync(join(reference,name+'.xlsx')),opts);

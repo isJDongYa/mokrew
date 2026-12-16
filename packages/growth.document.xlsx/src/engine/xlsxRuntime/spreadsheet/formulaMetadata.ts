@@ -12,7 +12,7 @@ import { ensureXlsxMetadataPart } from './metadataPackage.js';
 export const XLSX_DYNAMIC_ARRAY_NAMESPACE = 'http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray';
 export const XLSX_DYNAMIC_ARRAY_METADATA_NAME = 'XLDAPR';
 export const XLSX_DYNAMIC_ARRAY_EXTENSION_URI = '{BDBB8CDC-FA1E-496E-A857-3C3F30C029C3}';
-// WPS 12.1.29182 compares the XLDAPR GUID case-sensitively. Accept
+// Some spreadsheet applications compares the XLDAPR GUID case-sensitively. Accept
 // either spelling on input. Emit its lower-case spelling on authored records.
 const dynamicArrayUri = XLSX_DYNAMIC_ARRAY_EXTENSION_URI.toLowerCase();
 

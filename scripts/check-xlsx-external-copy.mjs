@@ -76,7 +76,7 @@ const standard=s.compile({inspectCompatibility:true});
 const digest=b=>createHash('sha256').update(b).digest('hex');
 const record={original:digest(standard.bytes),before:expected,extra,meta:m.meta};
 write('K3-普通导出.xlsx',standard.bytes);
-const created=s.compile({target:'wps',acceptFormulaTextChange:true});
+const created=s.compile({target:'compatible-copy',acceptFormulaTextChange:true});
 assert.deepEqual(s.state(),state);
 assert.deepEqual(saveJson(s,address),expected);
 assert.equal(created.copy,true);
@@ -119,5 +119,5 @@ if(existsSync(native)&&digest(readFileSync(native))!==record.copy){
  t.close();
 }
 write('交互复算.json',record);
-console.log('WPS export',record.copy,record.report.rewritten.length,'conversions, no local drift',address.length);
+console.log('External export',record.copy,record.report.rewritten.length,'conversions, no local drift',address.length);
 s.close();

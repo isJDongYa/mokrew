@@ -103,7 +103,7 @@ export async function checkZoomGeometry({openOffice,evaluate,ui,until,mouseClick
     ]){
       if(key==='sm4'||key==='h8'){await resize(1728,key==='sm4'?862:1000);await frames()}
       if(key==='sm4'){
-        // The short-window WPS run starts from A1 at 100%, not the
+        // The short-window External run starts from A1 at 100%, not the
         // preceding full-height capture's distant scroll position.
         await tap(top('100%'));await frames();
         await pressEnter(names,'A1');await wait(cell('A1')+'.worksheet-active-cell');await frames();

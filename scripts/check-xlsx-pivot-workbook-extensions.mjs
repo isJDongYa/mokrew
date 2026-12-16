@@ -12,7 +12,7 @@ const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@
 const load=path=>import(pathToFileURL(resolve(tree,path+'.js')));
 const {createXlsxDocumentSession:open}=await load('session');
 const {validateXlsxPackageForSave:validate}=await load('spreadsheet/validation');
-const [fx=process.env.MOKREW_XLSX_FIXTURES,wps=process.env.MOKREW_WPS_SLICER_DIR,output]=process.argv.slice(2);
+const [fx=process.env.MOKREW_XLSX_FIXTURES,external=process.env.MOKREW_EXTERNAL_SLICER_DIR,output]=process.argv.slice(2);
 const root=process.env.MOKREW_XLSX_SCHEMA_ROOT;
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const pack=z=>zipSync(z,{mtime:new Date(2026,11,16)});
@@ -122,11 +122,11 @@ function verifyTable(s,hidden,sortOrder,crossFilter){
   assert.equal(profile(s,l.views[0].name).hideEmpty,hidden);
   return {id:l.declaration.relationshipId,cache:l.partPath,column:l.tableColumn,options:l.tableOptions,hidden};
 }
-const prior=wps&&unzipSync(readFileSync(resolve(wps,'K11-W-source.xlsx')));
-test('x15 table memberships, defaults, sort order and no-data visibility from both exchange directions',{skip:!wps},()=>{
+const prior=external&&unzipSync(readFileSync(resolve(external,'K11-W-source.xlsx')));
+test('x15 table memberships, defaults, sort order and no-data visibility from both exchange directions',{skip:!external},()=>{
   result.exchanges=[];
   for(const name of ['K11-table.xlsx','K11-W-source.xlsx']){
-    const raw=readFileSync(resolve(wps,name)),z=unzipSync(raw),s=open(name,raw);
+    const raw=readFileSync(resolve(external,name)),z=unzipSync(raw),s=open(name,raw);
     const sid='workbook:sheet:1';
     try{
       check(z);addSchema(name,z);
@@ -364,7 +364,7 @@ print(json.dumps(report))
     {input:JSON.stringify(toSchema),encoding:'utf8',maxBuffer:16*1024*1024});
   assert.equal(checked.status,0,checked.stderr);
   result.xsd=JSON.parse(checked.stdout);
-  if(wps){
+  if(external){
     assert.equal(result.xsd.negative.length,11);
     assert.equal(result.xsd.compiledParts,28);
   }

@@ -108,7 +108,7 @@ export function sheetOutlineActions(app:Workbench, selection:SheetSelection|unde
         .sort((a,b)=>collapse?b.level-a.level:a.level-b.level);
       return match.slice(0,1).map(({first,last,level})=>command(axis,collapse?'collapse':'expand',{first,last,level}));
     });
-    // WPS keeps both detail buttons available whenever this sheet has groups.
+    // The editor keeps both detail buttons available whenever this sheet has groups.
     // Outside the selected groups they leave the sheet and undo stack unchanged.
     return single && activeAxes.some(allowed)?()=>submit(targets):undefined;
   }

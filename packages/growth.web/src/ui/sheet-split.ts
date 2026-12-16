@@ -107,7 +107,7 @@ export function mountSheetSplitters(grid: HTMLElement, signal: AbortSignal, labe
     if (event.key!=='Escape' || !drag) return;
     event.preventDefault();
     event.stopPropagation();
-    // WPS keeps the preview under the held mouse after Escape. Only a
+    // The editor keeps the preview under the held mouse after Escape. Only a
     // pointer release commits. Pointer cancellation or loss still aborts.
     if (!drag.moved) cancel();
   },{capture:true,signal});

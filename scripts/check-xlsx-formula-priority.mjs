@@ -32,7 +32,7 @@ const changed=base.filter(([, , , before,after])=>before!==after);
 const stale='H5 N5 O5 H6 H10 N10 O10 H28 H29 H30 H59 H60 H62 H64 H65 H66 H67 H68 H69 H70 H75 H76'.split(' ');
 const formulas=data=>strFromU8(unzipSync(data)[path]).match(/<x:f(?: .*?)?(?:\/>|>.*?<\/x:f>)/gu);
 const source=withFormulas(bytes,base);
-test('F001 F003 F004 F006 F009 F010 F011 F017 F026 F033 F065 — WPS 04, all 51 changes and 141 formula nodes',()=>{
+test('F001 F003 F004 F006 F009 F010 F011 F017 F026 F033 F065 — External 04, all 51 changes and 141 formula nodes',()=>{
   assert.equal(changed.length,51);
   assert.equal(stale.length,22);
   assert.equal(formulas(source).length,141);
@@ -58,7 +58,7 @@ test('F001 F003 F004 F006 F009 F010 F011 F017 F026 F033 F065 — WPS 04, all 51 
         for(let i=0;i<2;i++)assert.ok(Math.abs(got[i]-want[i])<2e-15,k);
         continue;
       }
-      // Keep the WPS #NAME? observation intact. These four now have a
+      // Keep the External #NAME? observation intact. These four now have a
       // local additive ETS model, tested against synthetic data separately.
       if(['H117','H118','H119','H120'].includes(k)){
         assert.equal(after,'#NAME?');

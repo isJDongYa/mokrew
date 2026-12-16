@@ -15,7 +15,7 @@ const query=(session,scope,cell)=>session.readWorkbookView({view:'xlsx-agent-ast
 const values=(s,cells)=>cells.split(' ').map(c=>query(s,'cell',c).cell.value);
 
 function specimen(hasTwo) {
-  // Reproduce the paired external files without requiring a WPS installation.
+  // Reproduce the paired external files without requiring a External installation.
   const s=blank(name,options);
   s.apply({kind:'document.batch',commands:[set('A18',3),set('B19',7),set('B20',9),formula('C18','A18*2'),set('C2',90),
     formula('D18','A18+C2'),set('D19',4),set('D20',7),set('E18',2),set('F18',5)]});
@@ -40,7 +40,7 @@ function verify(s,hasTwo,changed) {
 }
 for(const external of process.argv[2]?[false,true]:[false])for(const hasTwo of [false,true]){
   const file=hasTwo?'after154b.xlsx':'after154a.xlsx';
-  test((external?'WPS ':'generated ')+file+' recalculates after input and header edits, preserving table metadata',()=>{
+  test((external?'External ':'generated ')+file+' recalculates after input and header edits, preserving table metadata',()=>{
     const data=external?readFileSync(join(process.argv[2],file)):specimen(hasTwo);
     const s=open(name,data,options);
     verify(s,hasTwo,false);

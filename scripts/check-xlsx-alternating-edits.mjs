@@ -4,11 +4,11 @@ import {readFileSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-// B02: never simulate a WPS save. The caller supplies each returned workbook.
+// B02: never simulate a External save. The caller supplies each returned workbook.
 //   prepare W001.xlsx DIR
-//   resume DIR      after editing wa, bi and bf in WPS (save as NAME-wps.xlsx)
-//   verify DIR      after editing ai and af in WPS (same convention)
-// A final edit/undo in WPS of bii/bif/bfi/bff is observed separately.
+//   resume DIR      after editing wa, bi and bf in the target application (save as NAME-external.xlsx)
+//   verify DIR      after editing ai and af in the target application (same convention)
+// A final edit/undo in the target application of bii/bif/bfi/bff is observed separately.
 const [action,input,output]=process.argv.slice(2);
 const dir=action==='prepare'?output:input;
 const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
@@ -92,10 +92,10 @@ assert.ok(['prepare','resume','verify'].includes(action));
 if(action==='prepare')write('wa',source);
 handoff('wa',0,{incremental:'bi',full:'bf'},action==='prepare');
 if(action!=='prepare'){
-  handoff('wa-wps',1,{incremental:'ai',full:'af'},action==='resume');
+  handoff('wa-external',1,{incremental:'ai',full:'af'},action==='resume');
   for(const route of ['i','f']){
-    handoff('b'+route+'-wps',2,{incremental:'b'+route+'i',full:'b'+route+'f'},action==='resume');
-    if(action==='verify')handoff('a'+route+'-wps',3);
+    handoff('b'+route+'-external',2,{incremental:'b'+route+'i',full:'b'+route+'f'},action==='resume');
+    if(action==='verify')handoff('a'+route+'-external',3);
   }
 }
 console.log(JSON.stringify(report,null,2));

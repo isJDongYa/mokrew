@@ -82,7 +82,7 @@ export function projectWorksheetBranches<T extends {source:XlsxPackageSource}>(
   for(const path of paths){
     const part=parts.get(path);
     const match=part && locate(part);
-    if(!part||!match?.safe)throw Object.assign(new Error('不能安全展开工作表数据分支'),{code:'XLSX_WPS_UNSAFE_COPY',path});
+    if(!part||!match?.safe)throw Object.assign(new Error('不能安全展开工作表数据分支'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',path});
     const draft=createXlsxXmlPartDraft(part);
     const root:Element=draft.tree.children.find((n:Element)=>n.kind==='element')!;
     const wrapper=elements(root)[match.container]!;

@@ -76,7 +76,7 @@ function parseStyleSheet(root, namespaceUri, partPath,lookupControl) {
     const borders = parseCounted(containers.get('borders'), namespaceUri, 'border', 'borders', parseBorder);
     const cellStyleFormats = parseCounted(containers.get('cellStyleXfs'), namespaceUri, 'xf', 'cellStyleXfs', parseFormat);
     // §18.8.10 indexes the actual xf records, not the count attribute.
-    // Some WPS files append valid records without updating that attribute.
+    // Some External files append valid records without updating that attribute.
     // Never pad or truncate the table, or rewrite the source during a read.
     const diagnostics = [];
     const cellFormats = parseCounted(containers.get('cellXfs'), namespaceUri, 'xf', 'cellXfs', (element,ns)=>{

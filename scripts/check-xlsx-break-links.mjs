@@ -146,7 +146,7 @@ test('U-G46 refresh updates a quoted remote cell, dependents and cached results 
   }finally{doc.close();source.close()}
 });
 if(process.argv[3])for(const name of ['single','pair','labels']){
-  test('U-G25 WPS missing source marker survives local edit and both compilers · '+name,()=>{
+  test('U-G25 External missing source marker survives local edit and both compilers · '+name,()=>{
     const path=join(process.argv[3],name+'.xlsx');
     const bytes=readFileSync(path),doc=open(path,bytes,{preview:false});
     try{
@@ -155,10 +155,10 @@ if(process.argv[3])for(const name of ['single','pair','labels']){
       assert.equal(book.cacheState,'unavailable');
       const j5=name==='single'?14:25;
       assert.equal(read(doc,'J5').value,j5);
-      doc.apply(set('N21','After WPS'));
+      doc.apply(set('N21','After External'));
       both(doc,(copy,pkg)=>{
         assert.equal(read(copy,'J5').value,j5);
-        assert.equal(read(copy,'N21').value,'After WPS');
+        assert.equal(read(copy,'N21').value,'After External');
         if(name==='labels')assert.equal(read(copy,'K13').value,28);
         assert.deepEqual(rows(copy),[book]);
         const before=unzipSync(bytes);
@@ -173,7 +173,7 @@ if(process.argv[3])for(const name of ['single','pair','labels']){
   });
 }
 
-if(process.argv[3])test('U-G25 WPS compatibility is limited to known bindings and GUID spelling',()=>{
+if(process.argv[3])test('U-G25 External compatibility is limited to known bindings and GUID spelling',()=>{
   const path=join(process.argv[3],'pair.xlsx'),bytes=readFileSync(path);
   const props='customXml/itemProps2.xml',app='docProps/app.xml',maps='xl/xmlMaps.xml';
   function reject(part,find,replacement,reason){
@@ -191,5 +191,5 @@ if(process.argv[3])test('U-G25 WPS compatibility is limited to known bindings an
   reject(props,/\{[a-f0-9-]+\}/u,'{c2cc5861-836b-404b-b41f-7f1f190eb855}',/Duplicate custom XML itemID/u);
   reject(maps,'DataBindingLoadMode="1"','DataBindingLoadMode="2"',/xmlMaps\.xml/u);
   reject(maps,'ConnectionID="1"','ConnectionID="88"',/connection/iu);
-  reject(app,'WPS 表格','Other writer',/xmlMaps\.xml|invalid custom XML itemID/u);
+  reject(app,'External 表格','Other writer',/xmlMaps\.xml|invalid custom XML itemID/u);
 });

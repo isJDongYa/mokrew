@@ -248,7 +248,7 @@ export function parseXlsxPivotLinkedParts(entries: PartMap, inspect: Inspect, mo
       ...(tableCaches.includes(item)?{declaration:{namespace:x15,relationshipId:lookup(item)}}:{}),
       ...(hide?{hiddenLevels}:{}),...(consumers?{workbookReports}:{}),...(tableOptions?{tableOptions}:{}),
       // Keep the declared display override separate from the schema default.
-      // WPS omits crossFilter on table slicers and retains the sorted row order.
+      // External omits crossFilter on table slicers and retains the sorted row order.
       missingMode:attr(table??tabular,'crossFilter'),extensionCacheId: uint(attr(tabular ?? olap, 'pivotCacheId')),
       ...(olapData?{olap:olapData}:{}),
       references: reports(part, x14), kind: tabular ? 'tabular' : olap ? 'olap' : table ? 'table' : 'unknown', items,

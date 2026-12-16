@@ -96,7 +96,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   const worksheet=parseXlsxWorksheetModel(entries,sheet.id,undefined);
   // DISPIMG refers to a workbook-wide catalogue outside the worksheet's
   // relationships. Copying only the formula would orphan its image ID.
-  for(const cell of worksheet.cells)if(cell.wpsImage)
+  for(const cell of worksheet.cells)if(cell.displayImage)
     throw new Error('工作表 '+sheet.name+'!'+cell.reference+' 含工作簿级单元格图片，无法完整复制。');
   const styleRoot=inspection.parts.styles ? root(readXlsxPartTree(entries, inspection.parts.styles)) : undefined;
   const sourceDxfs=children(children(styleRoot,ns,'dxfs')[0],ns,'dxf');

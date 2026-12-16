@@ -20,7 +20,7 @@ import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.j
 import { allocateXlsxPartPath, allocateXlsxRelationshipId, ensureXlsxMetadataPart, } from './metadataPackage.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, } from './worksheetGridXml.js';
-import { clearWpsCellImage, writeWpsCellImage } from './wpsCellImageEditor.js';
+import { clearDisplayImage, writeDisplayImage } from './displayImageEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 export function applyXlsxInsertCellImageEdit(entries, edit) {
     const inspection = inspectXlsxPackage(entries);
@@ -33,15 +33,15 @@ export function applyXlsxInsertCellImageEdit(entries, edit) {
     if (typeof alt !== 'string' || alt.length > 1_024 || /[\x00-\x08\x0B\x0C\x0E-\x1F]/u.test(alt))
         throw new TypeError('XLSX cell picture alternative text is invalid');
 
-    if (edit.storage!==undefined && !['richValue','wps'].includes(edit.storage)) throw new TypeError('Invalid XLSX cell image storage');
-    if (edit.storage==='wps' || inspection.wpsCellImages) {
+    if (edit.storage!==undefined && !['richValue','displayImage'].includes(edit.storage)) throw new TypeError('Invalid XLSX cell image storage');
+    if (edit.storage==='displayImage' || inspection.displayImages) {
         const prior = parseXlsxWorksheetModel(entries,edit.sheetId,undefined,{workbook}).cells.find(item=>item.reference===cell);
-        if (edit.storage==='wps' || (edit.storage===undefined && !prior?.metadata?.richValue)) {
+        if (edit.storage==='displayImage' || (edit.storage===undefined && !prior?.metadata?.richValue)) {
             if (prior?.metadata?.richValue) applyXlsxWorksheetRichValueEdit(entries,{sheetId:edit.sheetId,cell,richValue:null});
-            return writeWpsCellImage(entries,edit,inspection,workbook.sheets,prior?.wpsImage);
+            return writeDisplayImage(entries,edit,inspection,workbook.sheets,prior?.displayImage);
         }
-        if (edit.storage==='richValue' && prior?.wpsImage?.picture && !prior.wpsImage.derived)
-            clearWpsCellImage(entries,edit.sheetId,cell,inspection,workbook.sheets,prior.wpsImage);
+        if (edit.storage==='richValue' && prior?.displayImage?.picture && !prior.displayImage.derived)
+            clearDisplayImage(entries,edit.sheetId,cell,inspection,workbook.sheets,prior.displayImage);
     }
     // The cell is an ordinary rich value with a standard error fallback on older readers.
     applyXlsxWorksheetTypedCellEdit(entries, { sheetId:edit.sheetId, cell,
@@ -99,9 +99,9 @@ export function applyXlsxWorksheetRichValueEdit(entries, edit) {
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
     if (sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose rich-value cells`);
-    if (edit.richValue===null && inspection.wpsCellImages?.partPath) {
+    if (edit.richValue===null && inspection.displayImages?.partPath) {
         const prior = parseXlsxWorksheetModel(entries,edit.sheetId,undefined,{workbook}).cells.find(item=>item.reference===edit.cell);
-        if (!prior?.metadata?.richValue && clearWpsCellImage(entries,edit.sheetId,edit.cell,inspection,workbook.sheets,prior?.wpsImage))
+        if (!prior?.metadata?.richValue && clearDisplayImage(entries,edit.sheetId,edit.cell,inspection,workbook.sheets,prior?.displayImage))
             return Object.freeze(diffXlsxPartState(before,entries));
     }
     let metadata = parseXlsxMetadataModel(entries);

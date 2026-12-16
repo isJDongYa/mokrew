@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
-import { wpsCalculatedImage, wpsImagePreview } from '../spreadsheet/wpsCellImages.js';
+import { calculatedDisplayImage, displayImagePreview } from '../spreadsheet/displayImages.js';
 import { independentPages, recalculatePages } from './pagedWorkbook.js';
 import { cellOffset, rowOffset, inheritGroups } from './gridIndex.js';
 import { createMetadataBindingPlanner } from './metadataBindings.js';
@@ -26,7 +26,7 @@ export function deriveUncachedXlsxSpillErrors(ast) {
         cells.add(cell.reference);
         uncached.set(sheetId, cells);
       }
-      // WPS may drop XLDAPR while retaining a t="array" anchor with
+      // The target application may drop XLDAPR while retaining a t="array" anchor with
       // ANCHORARRAY dependents. The evaluator verifies both before spilling.
       if ((cell.formula.kind === 'dynamicArray' || cell.formula.kind === 'array')
           && (missing || cell.content.code === '#SPILL!')) {
@@ -106,7 +106,7 @@ export function recalculateXlsxAst(ast, selection, options) {
   const changedParts = [];
   let omittedSpill = false;
   let dynamicMetadataPart;
-  // WPS can drop the whole XLDAPR section on import. Only repair this
+  // An external editor can drop the whole XLDAPR section on import. Only repair this
   // producer's file when a catalog survived, the original cell has no cm
   // binding and a verified spill actually resized or hit a blocker.
   const missingDynamicSection = metadataCatalog && !metadataCatalog.types.some(type => type.name === 'XLDAPR')
@@ -211,10 +211,10 @@ export function recalculateXlsxAst(ast, selection, options) {
         const storageType = { text: 'str', error: 'e', boolean: 'b' }[value.kind];
         const member=calculation.arrayFollowers.get(sheetId+'!'+cell.reference);
         const next={...cell,content,storageType,formulaResultSource:'calculated',...(formula?{formula}:{})};
-        if (cell.formula && (!cell.wpsImage || cell.wpsImage.derived)) {
-          const image = wpsCalculatedImage(ast.workbook.wpsCellImages,value);
-          if (image) next.wpsImage = image;
-          else if (cell.wpsImage?.derived) delete next.wpsImage;
+        if (cell.formula && (!cell.displayImage || cell.displayImage.derived)) {
+          const image = calculatedDisplayImage(ast.workbook.displayImages,value);
+          if (image) next.displayImage = image;
+          else if (cell.displayImage?.derived) delete next.displayImage;
         }
         if(member?.membership)next.formulaMembership=member.membership;
         else if(member)delete next.formulaMembership;
@@ -245,11 +245,11 @@ export function recalculateXlsxAst(ast, selection, options) {
     }
     const next = { ...cell, value, rawValue, occupied: result.kind !== 'blank', textKind: result.kind,
       ...(calculation.arrayFollowers.has(model.id + '!' + cell.ref) ? { formulaBarValue: String(value), richText: undefined, ...(result.kind === 'blank' ? { hyperlink: undefined, cellImage: undefined } : {}) } : {}) };
-    if (ast.workbook.wpsCellImages && (cell.cellImage?.wpsMode!==undefined || result.kind==='text')) {
+    if (ast.workbook.displayImages && (cell.cellImage?.displayMode!==undefined || result.kind==='text')) {
       const slot=cellOffset(model.cells,parseXlsxCellReference(cell.ref));
-      const binding=model.cells[slot]?.wpsImage;
-      if (binding?.picture) next.cellImage=wpsImagePreview(binding);
-      else if (cell.cellImage?.wpsMode!==undefined) delete next.cellImage;
+      const binding=model.cells[slot]?.displayImage;
+      if (binding?.picture) next.cellImage=displayImagePreview(binding);
+      else if (cell.cellImage?.displayMode!==undefined) delete next.cellImage;
     }
     if (result.kind !== 'number' && result.kind !== 'text') return Object.freeze(next);
     const source = model.cellPresentations.get(cell.ref)?.resolvedStyle;

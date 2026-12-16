@@ -161,7 +161,7 @@ export function validateLocalQueryUpdate(previous:string|undefined,next:string) 
 }
 
 // Estimate widths for a detached import before a window or a font provider
-// exists. WPS stores these columns in thirteenths of a digit for the default
+// exists. External stores these columns in thirteenths of a digit for the default
 // 11 pt font. Retain the longest line and allow space for the filter control.
 function characterUnits(ch:string) {
   if (/\p{Mark}/u.test(ch))return 0;

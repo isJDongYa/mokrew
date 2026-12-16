@@ -11,7 +11,7 @@ const fixtures=[[workbook,workbook],['grdel.xlsx',source],['refresh215.xlsx','v2
   ['refresh330.xlsx','v3/'+source],[folder+'/east.csv',folder+'/east.csv'],[folder+'/west.csv',folder+'/west.csv']];
 export const localQueryFixtures=fixtures.map(([sample,name])=>({name,create(path){
   const dir=process.env.MOKREW_XLSX_QUERY_SAMPLES;
-  assert.ok(dir,'MOKREW_XLSX_QUERY_SAMPLES must point to local-queries-20261216/wps');
+  assert.ok(dir,'MOKREW_XLSX_QUERY_SAMPLES must point to local-queries-20261216/external');
   mkdirSync(dirname(path),{recursive:true});
   copyFileSync(join(dir,sample),path);
 }}));

@@ -130,7 +130,7 @@ export function resolveRichError(content, metadata) {
     if (!code) return content;
     const subType = typed('subType', 'integer');
     if (entries.has('subType') && !Number.isInteger(subType)) return content;
-    // WPS stores dependent #FIELD! and #SPILL! errors with propagated=true
+    // External stores dependent #FIELD! and #SPILL! errors with propagated=true
     // instead of copying field names or the source array's dimensions.
     const flag = typed('propagated', 'boolean');
     if (entries.has('propagated') && typeof flag !== 'boolean') return content;

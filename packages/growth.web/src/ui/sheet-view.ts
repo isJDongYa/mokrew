@@ -3236,7 +3236,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const image = options.picture(model.cellImage.resourceId);
       image.classList.add('worksheet-cell-image');
       image.setAttribute('alt',model.cellImage.alt ?? '');
-      if (model.cellImage.wpsMode!==undefined) image.style.objectFit = model.cellImage.wpsMode===0 ? 'none' : 'scale-down';
+      if (model.cellImage.displayMode!==undefined) image.style.objectFit = model.cellImage.displayMode===0 ? 'none' : 'scale-down';
       td.querySelector('.worksheet-cell-content')?.replaceChildren(image);
     }
     if (model?.hyperlink) {

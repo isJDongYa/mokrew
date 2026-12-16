@@ -9,7 +9,7 @@ const direct='direct.xlsx',previous='firstsave.xlsx',candidate='renew.xlsx',csv=
 const sha=data=>createHash('sha256').update(data).digest('hex');
 export const queryRebindFixtures=[direct,previous,candidate,csv].map(name=>({name,create(path){
   const dir=process.env[name===csv?'MOKREW_XLSX_QUERY_SAMPLES':'MOKREW_XLSX_REBIND_SAMPLES'];
-  assert.ok(dir,'Provide the local-query and rebind WPS fixtures');
+  assert.ok(dir,'Provide the local-query and rebind External fixtures');
   mkdirSync(dirname(path),{recursive:true});
   copyFileSync(join(dir,name),path);
 }}));

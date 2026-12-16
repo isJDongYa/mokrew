@@ -4,7 +4,7 @@ import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
 import { parseXlsxFormula } from './formulaLanguage.js';
 import { parseXlsxNumberFormat } from './numberFormat.js';
 import { xlsxCalendarSystem } from './dateSerial.js';
-import { wpsPictureBinding } from './wpsCellImages.js';
+import { displayImageBinding } from './displayImages.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { heightAttributes, onLayoutAttribute } from './layoutAttributes.js';
 import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
@@ -158,7 +158,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
     const dynamicArrayMetadata = parseXlsxDynamicArrayMetadata(entries, inspection.parts.metadata, inspection.profile.spreadsheetml, metadata?.indexBase);
     const theme = parseXlsxThemeModel(entries);
     const grid = parseRows(sheetData, stableSheetId, inspection.profile.spreadsheetml, sharedStringCount, dynamicArrayMetadata, metadata, {
-        styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), wpsCellImages:workbook.wpsCellImages,
+        styles, theme, columnRanges, dateSystem: xlsxCalendarSystem(workbook), displayImages:workbook.displayImages,
     });
     const layout = createWorksheetLayout(format, columnRanges, grid.rows, resolveXlsxNormalFont(styles, theme));
     const mergedRanges = parseMergedCellRanges(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'mergeCells'), stableSheetId, inspection.profile.spreadsheetml);
@@ -570,7 +570,7 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
                 ? Object.freeze({ code:'invalid-style-index', value:rawStyleIndex, styleCount, fallback:effectiveStyleIndex })
                 : styleContext.styles.invalidReferences?.get(effectiveStyleIndex);
             const content = resolveRichError(parsedContent.content, resolvedMetadata);
-            const wpsImage = wpsPictureBinding(styleContext.wpsCellImages, parsedContent.formula);
+            const displayImage = displayImageBinding(styleContext.displayImages, parsedContent.formula);
             const display = xlsxCellDisplayPresentation(content, resolvedStyle.numberFormat.code, styleContext.dateSystem);
             presentations.set(cell.address, Object.freeze({
                 effectiveStyleIndex,
@@ -593,7 +593,7 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
                 ...(cellMetadataIndex !== undefined ? { cellMetadataIndex } : {}),
                 ...(valueMetadataIndex !== undefined ? { valueMetadataIndex } : {}),
                 ...(resolvedMetadata ? { metadata: resolvedMetadata } : {}),
-                ...(wpsImage ? { wpsImage } : {}),
+                ...(displayImage ? { displayImage } : {}),
                 phonetic: booleanAttribute(cell.element, 'ph', false),
                 storageType: parsedContent.storageType,
                 ...(content ? { content } : {}),

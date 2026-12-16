@@ -214,7 +214,7 @@ test('B11/B12 compatibility report identifies timeline cache peers, not unrelate
   for(const [sample,location,connected,side] of [[native,'Port summary!A3',[true,false],0],
     [shipment,'Outline report!B4',[true,true],1]]){
     const s=fixture(t,sample);
-    const view='sheet-wps-copy',request=s.readWorkbookView({view,inspect:true});
+    const view='sheet-compatible-copy',request=s.readWorkbookView({view,inspect:true});
     assert.deepEqual(request.examples,[location]);
     assert.equal(request.blocked,1);
     assert.equal(request.pivotLoss.timelineCaches,1);
@@ -236,16 +236,16 @@ test('B11/B12 compatibility report identifies timeline cache peers, not unrelate
     assert.deepEqual(pages[0].reports.map(p=>p.connected),connected);
     assert.equal(lookup(s,{scope:'compatibility',sheetId:s.ast().workbook.sheets[0].id}).items.length,0);
     assert.equal(lookup(s,{scope:'compatibility',sheetId:pages[0].sheetId}).items[0].field,pages[0].field);
-    for(const operation of [()=>s.compile({target:'wps'}),
+    for(const operation of [()=>s.compile({target:'compatible-copy'}),
       ()=>s.readWorkbookView({view,expected:request.expected,export:true})]){
-      verifyRollback(s,operation,e=>e.code==='XLSX_WPS_UNSAFE_COPY'&&e.report.pivotLoss.reports===2);
+      verifyRollback(s,operation,e=>e.code==='XLSX_UNSAFE_COMPATIBLE_COPY'&&e.report.pivotLoss.reports===2);
     }
     await reopen(s,d=>assert.deepEqual(signature(d),signature(s)));
   }
   const s=fixture(t,harbor);
   addSlicer(s);
-  assert.equal(s.readWorkbookView({view:'sheet-wps-copy',inspect:true}).blocked,0);
-  const copy=open('single-slicer.xlsx',s.compile({target:'wps'}).bytes);
+  assert.equal(s.readWorkbookView({view:'sheet-compatible-copy',inspect:true}).blocked,0);
+  const copy=open('single-slicer.xlsx',s.compile({target:'compatible-copy'}).bytes);
   t.after(()=>copy.close());
   choose(copy,'South');
   totals(copy,130,210);

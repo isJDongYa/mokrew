@@ -121,12 +121,12 @@ export function removableObjects(ast:Node,request:{sheetId:string;ranges:string[
       const cell=sheet.cells[index];
       if(cell.row>end.row)break;
       if(cell.column<start.column||cell.column>end.column||visited.has(cell.reference))continue;
-      const image=cell.metadata?.richValue?.localImage??cell.wpsImage?.picture;
+      const image=cell.metadata?.richValue?.localImage??cell.displayImage?.picture;
       if(!image)continue;
       visited.add(cell.reference);
-      const reason=cell.formula&&(!cell.wpsImage?.picture||cell.wpsImage.derived)?'unsupported':sheet.protection?.sheet?'locked':undefined;
+      const reason=cell.formula&&(!cell.displayImage?.picture||cell.displayImage.derived)?'unsupported':sheet.protection?.sheet?'locked':undefined;
       items.push({id:cell.id,category:'cellImage',cell:cell.reference,name:image.alt||cell.reference,media:image.partPath,mime:image.contentType,
-        ...(cell.wpsImage?.picture&&{storage:'wps'}),clearFallback:cell.content?.kind==='error'&&cell.content.code==='#VALUE!',...(reason&&{protected:reason})});
+        ...(cell.displayImage?.picture&&{storage:'displayImage'}),clearFallback:cell.content?.kind==='error'&&cell.content.code==='#VALUE!',...(reason&&{protected:reason})});
     }
   }
   return items;

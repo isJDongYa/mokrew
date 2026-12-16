@@ -29,7 +29,7 @@ const edits=[
 ];
 s.apply({kind:'document.batch',commands:edits});
 const input=s.serialize();
-const path=join(output,'Mokrew-WPS-往返.xlsx');
+const path=join(output,'Mokrew-External-往返.xlsx');
 if(mode==='prepare'){
   const zip=unzipSync(input);
   for(const i of [2,3]){
@@ -49,10 +49,10 @@ const scalar=(doc,i,address)=>{
   const c=doc.ast().worksheets.get(id(i)).cells.find(item=>item.reference===address);
   return c?.content?.value?.text??c?.content?.value??c?.content?.code;
 };
-let wps,roundtrip;
+let external,roundtrip;
 if (mode==='check'){
-  wps=open(file,readFileSync(path));
-  assert.equal(scalar(wps,1,'C5'),20);
+  external=open(file,readFileSync(path));
+  assert.equal(scalar(external,1,'C5'),20);
   const back=open(file,readFileSync(path));
   back.apply({kind:'workbook.recalculate'});
   roundtrip=open(file,back.serialize());
@@ -62,12 +62,12 @@ const expected=[
   ...values.map(([group,cell,formula,value])=>[group.startsWith('04')?2:3,cell,formula,value]),
 ];
 const equal=(x,y)=>x!==undefined&&y!==undefined&&(String(x)===String(y)||typeof x==='number'&&Math.abs(x-Number(y))<1e-9);
-const lines=[['工作表','地址','公式','原验收值','本次引擎','引擎重开','WPS 保存','WPS 文件经引擎重算再重开','本次一致','与旧值相符']];
+const lines=[['工作表','地址','公式','原验收值','本次引擎','引擎重开','目标软件保存','External 文件经引擎重算再重开','本次一致','与旧值相符']];
 for (const [i,cell,formula,prior] of expected){
   const got=[scalar(s,i,cell),scalar(reopen,i,cell)];
-  if (wps) got.push(scalar(wps,i,cell),scalar(roundtrip,i,cell));
+  if (external) got.push(scalar(external,i,cell),scalar(roundtrip,i,cell));
   else got.push('待验','待验');
-  const sameInput=got.slice(0,wps?4:2);
+  const sameInput=got.slice(0,external?4:2);
   const pass=sameInput.every(value=>equal(value,got[0])) && (equal(got[0],prior) ||
     i===2 && cell==='H4' && got[0]===8);
   lines.push([i,cell,formula,prior,...got,pass?'是':'否',equal(got[0],prior)?'是':'否']);

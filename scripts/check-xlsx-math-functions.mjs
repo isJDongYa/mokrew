@@ -240,7 +240,7 @@ test('MUNIT oversize result requests recalculation and avoids a nonstandard cach
 });
 
 
-for(const legacy of [false,true])test((legacy?'legacy':'authored')+' formula spelling survives neighboring edits and separate WPS export',()=>{
+for(const legacy of [false,true])test((legacy?'legacy':'authored')+' formula spelling survives neighboring edits and separate External export',()=>{
   const formulas=['AGGREGATE(13,0,{2;2;9})','COMBINA(3,2)','INDEX(MUNIT(3),2,2)','CEILING.PRECISE(-2.5,1)','ISO.CEILING(4.3)'];
   const names=['AGGREGATE','COMBINA','MUNIT','CEILING.PRECISE','ISO.CEILING'];
   const expected=[2,6,1,-2,5],addresses=formulas.map((_,i)=>'D'+(i+1));
@@ -274,7 +274,7 @@ for(const legacy of [false,true])test((legacy?'legacy':'authored')+' formula spe
       const c=read(t,cell);
       if(i<3)assert.notEqual(c.formula.text,texts[i][1]);
       return {formula:c.formula.text,value:same(c,expected[i],cell)};
-    }),{target:'wps',acceptFormulaTextChange:true});
+    }),{target:'compatible-copy',acceptFormulaTextChange:true});
     verify(s);
     for(const mode of ['incremental','full'])xmlChecks(s.compile({mode}).bytes,texts);
     report.copies.push({legacy,input:sha(input),texts,ordinary,copies});

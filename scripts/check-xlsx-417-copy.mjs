@@ -60,15 +60,15 @@ const check=()=>{
   assert.equal(file(original),ui.original);
 };
 for (const permissions of [{},{acceptCellImageConversion:true},{acceptFormulaTextChange:true}]) {
-  assert.throws(()=>session.compile({target:'wps',...permissions}),e=>{
-    assert.equal(e.code,'XLSX_WPS_UNSAFE_COPY');
+  assert.throws(()=>session.compile({target:'compatible-copy',...permissions}),e=>{
+    assert.equal(e.code,'XLSX_UNSAFE_COMPATIBLE_COPY');
     log.refusals.push({permissions,code:e.code,message:e.message,report:e.report});
     return true;
   });
   check();
 }
 for (const mode of ['incremental','full']) {
-  const exported=session.compile({mode,target:'wps',acceptCellImageConversion:true,acceptFormulaTextChange:true});
+  const exported=session.compile({mode,target:'compatible-copy',acceptCellImageConversion:true,acceptFormulaTextChange:true});
   assert.equal(exported.copy,true);
   assert.deepEqual(exported.report.compatibility.rewritten,[{sheetId:sheet,cell:'D1'}]);
   assert.deepEqual(exported.report.compatibility.convertedCellImages,[{sheetId:sheet,cell:'F1'}]);
@@ -77,7 +77,7 @@ for (const mode of ['incremental','full']) {
   const copy=open(fileName,readFileSync(fileName),{preview:false});
   const details=inspect(copy);
   assert.equal(details.formula,'ERF(1)');
-  assert.equal(details.storage,'wps');
+  assert.equal(details.storage,'displayImage');
   assert.notEqual(details.display,initial.display);
   log.copies.push({mode,sha:file(fileName),details,report:exported.report.compatibility});
   copy.close();

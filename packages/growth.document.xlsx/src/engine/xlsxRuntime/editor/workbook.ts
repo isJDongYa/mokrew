@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { hasXlsxSheetSpans } from '../spreadsheet/formulaReferences.js';
-import { wpsPictureBinding } from '../spreadsheet/wpsCellImages.js';
+import { displayImageBinding } from '../spreadsheet/displayImages.js';
 import { checkDelimitedTarget } from '../ast/delimitedTarget.js';
 import { validateCalculationPropertiesEdit } from '../spreadsheet/workbookModel.js';
 import { validateXlsxWorksheetViewEdit } from '../spreadsheet/worksheetViewEditor.js';
@@ -1585,10 +1585,10 @@ function typedContent(value, formula) {
 }
 
 function semanticCell(workbook, sheetId, address, reference, content, formula, previous) {
-  const {conformance,wpsCellImages}=workbook;
-  const wpsImage=wpsPictureBinding(wpsCellImages,formula);
+  const {conformance,displayImages}=workbook;
+  const displayImage=displayImageBinding(displayImages,formula);
   if (content.kind === 'blank' && formula === undefined && !previous?.metadata && previous?.styleIndex === undefined && !previous?.phonetic) return undefined;
-  const { content: _content, formula: _formula, formulaResultSource: _formulaResultSource, wpsImage:_previousWpsImage, ...unchanged } = previous ?? {};
+  const { content: _content, formula: _formula, formulaResultSource: _formulaResultSource, displayImage:_previousDisplayImage, ...unchanged } = previous ?? {};
   return Object.freeze({
     ...unchanged,
     id: `${sheetId}:cell:${address}`,
@@ -1598,7 +1598,7 @@ function semanticCell(workbook, sheetId, address, reference, content, formula, p
     storageType: content.kind === 'date' && conformance !== 'strict' ? 'n' : storageType(content),
     ...(content.kind === 'blank' ? {} : { content }),
     ...(formula === undefined ? {} : { formula }),
-    ...(wpsImage ? {wpsImage} : {}),
+    ...(displayImage ? {displayImage} : {}),
     ...(formula !== undefined && content.kind !== 'blank' ? { formulaResultSource: 'edited-cache' } : {}),
   });
 }
@@ -1621,10 +1621,10 @@ function updatePreviewCells(ast, worksheet, sheetId, plans, shape) {
         const previous = items.get(address);
         if (!nextSemantic) { items.delete(address); continue; }
         const rich = nextSemantic.metadata?.richValue;
-        const picture = rich?.localImage ?? nextSemantic.wpsImage?.picture;
+        const picture = rich?.localImage ?? nextSemantic.displayImage?.picture;
         const raw = xlsxNumberFormatSource({ content }, ast.sharedStrings);
         const baseValue = raw ?? previewValue(content);
-        const value = nextSemantic.wpsImage?.issue==='missing-id' ? '#REF!' :
+        const value = nextSemantic.displayImage?.issue==='missing-id' ? '#REF!' :
           rich ? rich.displayText ?? fallbackText(rich) ?? baseValue : baseValue;
         const { cellImage:_oldImage, dataType: _previousType, richText: _previousRich, textKind: _previousKind, temporal: _previousTemporal, ...old } = previous ?? {};
         const style = worksheet.cellPresentations.get(address)?.resolvedStyle
@@ -1635,7 +1635,7 @@ function updatePreviewCells(ast, worksheet, sheetId, plans, shape) {
           ...(style?.cellControl?{cellControl:{...style.cellControl,checked:content.kind==='boolean'?content.value:null}}:{}),
           ...(picture ? {cellImage:{resourceId:picture.partPath,partPath:picture.partPath,
             relationshipId:picture.relationshipId,alt:picture.alt??'',
-            ...(nextSemantic.wpsImage?.picture && {wpsMode:nextSemantic.wpsImage.mode})}} : {}),
+            ...(nextSemantic.displayImage?.picture && {displayMode:nextSemantic.displayImage.mode})}} : {}),
           ...previewTextDetails(nextSemantic, ast.sharedStrings, worksheet.phoneticProperties, ast.textResources),
           style: old.style ?? (style === defaultStyle ? defaultPaint ??= Object.freeze(previewCellStyle(style)) : previewCellStyle(style)),
           ...(rich ? { dataType: previewDataType(rich, sheet.showDataTypeIcons ?? true) } : {}),

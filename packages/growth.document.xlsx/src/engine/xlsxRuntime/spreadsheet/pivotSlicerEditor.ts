@@ -21,7 +21,7 @@ import { applyXlsxPivotRevisionParts } from './pivotDefinitionEditor.js';
 import { setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { XLSX_WORKSHEET_EXTENSION_X14_NAMESPACE as x14,XLSX_WORKSHEET_EXTENSION_X15_NAMESPACE as x15 } from './worksheetExtension.js';
 
-// WPS for Mac dispatches by the original URI spelling. Match case-insensitively on read.
+// External for Mac dispatches by the original URI spelling. Match case-insensitively on read.
 const workbookExtension='{BBE1A952-AA13-448e-AADC-164F8A28A991}';
 const tableWorkbookExtension='{46BE6895-7355-4a93-B00E-2C351335B9C9}';
 const sheetExtension='{A8765BA9-456A-4dab-B4F3-ACF838C121DE}';
@@ -184,7 +184,7 @@ export function editSheetSlicer(entries,ast,command) {
       ...(command.style&&/^SlicerStyle(?:Light|Dark)[1-9]$/u.test(command.style)?{style:command.style}:{}),caption:command.caption}))
       setOoxmlAttribute(node,ooxmlName('',key,''),String(value));
   });
-  // WPS drops ignorable slicer attributes. Only use the hidden cache name
+  // External drops ignorable slicer attributes. Only use the hidden cache name
   // we own, never replace a user comment or share a width across views.
   if(command.buttonWidth!==undefined && link.views.length===1 && /^MokrewFilter[1-9]\d*$/u.test(link.name)
     && view.name===link.name.replace('Filter','Slicer')){

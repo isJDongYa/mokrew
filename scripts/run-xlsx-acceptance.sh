@@ -26,7 +26,7 @@ node scripts/validate-xlsx-engine.mjs "$P" > "$C/历史首轮复核.log"
 node scripts/validate-xlsx-round-two.mjs "$V" --check-docs > "$C/历史归档复核.log"
 python3 scripts/verify-xlsx-acceptance.py "$C" --archives
 # Only copy controls whose digests have been checked. Native saves are immutable inputs.
-for file in 复验.mjs 复算.mjs 图表操作.mjs 图表核查.py 在新目录复核.py 大文件复跑.py 并发和长会话.mjs 单格汇总.mjs 混合工作簿.mjs 场景.mjs 独立数值.py 数值复验.mjs 独立样本.mjs 独立读包.py 核对数组与文本.py 数组与文本.mjs 图表-WPS.xlsx Mokrew-Core2.xlsx WPS-Core2.xlsx 数组与文本-输入.xlsx WPS-数组与文本.xlsx 输入矩阵.json 手工录入.txt; do
+for file in 复验.mjs 复算.mjs 图表操作.mjs 图表核查.py 在新目录复核.py 大文件复跑.py 并发和长会话.mjs 单格汇总.mjs 混合工作簿.mjs 场景.mjs 独立数值.py 数值复验.mjs 独立样本.mjs 独立读包.py 核对数组与文本.py 数组与文本.mjs 图表-External.xlsx Mokrew-Core2.xlsx External-Core2.xlsx 数组与文本-输入.xlsx External-数组与文本.xlsx 输入矩阵.json 手工录入.txt; do
   cp "$V/$file" "$C/"
 done
 cp "$V/477函数/"*.xlsx "$C/477函数/"
@@ -67,10 +67,10 @@ python3 "$C/图表核查.py" > "$C/图表核查.log"
 python3 scripts/check-xlsx-witnesses.py "$C" > "$C/补充差异核验.log"
 F="$C/首轮"
 mkdir "$F"
-for name in 回归索引.tsv Mokrew-对照输入.xlsx Mokrew-WPS-往返.xlsx Mokrew-函数输入.xlsx WPS-函数复算.xlsx 函数输入.json Mokrew-对象输入.xlsx WPS-对象往返.xlsx WPS-本机回归原件.xlsx Mokrew-本机回归补录.xlsx WPS-本机回归复核.xlsx;do cp "$P/$name" "$F/"; done
+for name in 回归索引.tsv Mokrew-对照输入.xlsx Mokrew-External-往返.xlsx Mokrew-函数输入.xlsx External-函数复算.xlsx 函数输入.json Mokrew-对象输入.xlsx External-对象往返.xlsx External-本机回归原件.xlsx Mokrew-本机回归补录.xlsx External-本机回归复核.xlsx;do cp "$P/$name" "$F/"; done
 node scripts/check-xlsx-core-interop.mjs "$Q" "$D/ui list2/XLSX_公式与函数P0验收" "$F" check > "$F/interop.log"
 node scripts/check-xlsx-function-interop.mjs "$F" k1 > "$F/函数复算.json"
-node scripts/check-xlsx-wps-objects.mjs "$Q" "$F" check > "$F/对象复算.log"
+node scripts/check-xlsx-external-objects.mjs "$Q" "$F" check > "$F/对象复算.log"
 node scripts/check-xlsx-native-interop.mjs "$F" check > "$F/反向往返.log"
 for code in S1 S2 S3a S4a S8;do
   for n in 1 2 3 4 5;do
@@ -95,12 +95,12 @@ for file in 本机重算.mjs 核心复现.mjs; do
   sed -e 's#\.\./\.\./\.\./core list2/验收/2026-12-13-第二轮#../../2026-12-13-第二轮#g' \
       -e 's#\.\./\.\./基线#../../../../core list3/基线#g' "$B/$file" > "$E/$file"
 done
-node scripts/check-xlsx-wps-copy.mjs "$E/最终兼容" "$K"
+node scripts/check-xlsx-external-copy.mjs "$E/最终兼容" "$K"
 cmp "$B/最终兼容/K3-兼容导出.xlsx" "$E/最终兼容/K3-兼容导出.xlsx"
 cp "$B/最终兼容/K3-native-recalc.xlsx" "$E/最终兼容/"
-node scripts/check-xlsx-wps-copy.mjs "$E/最终兼容" "$K"
-python3 scripts/audit-xlsx-wps.py "$E" --write
-python3 scripts/audit-xlsx-wps.py "$E"
+node scripts/check-xlsx-external-copy.mjs "$E/最终兼容" "$K"
+python3 scripts/audit-xlsx-external.py "$E" --write
+python3 scripts/audit-xlsx-external.py "$E"
 node "$E/本机重算.mjs" > "$E/本机重算.log"
 node "$E/核心复现.mjs" > "$E/核心复现.log"
 node scripts/check-xlsx-third-round-fixtures.mjs "$E" "$Q" > "$E/三轮专项.log"

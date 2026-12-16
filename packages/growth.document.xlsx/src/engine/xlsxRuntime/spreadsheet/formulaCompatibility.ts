@@ -3,7 +3,7 @@ import { parseXlsxFormula, serializeXlsxFormula, visitXlsxFormula } from './form
 
 // This is an observed input profile. Absence from it does not certify a function.
 // No provider lookup, lexical search and replace, or stored result substitution.
-export const wpsProfile='macOS-12.1.29182-zh-CN';
+export const formulaProfile='spreadsheet-compatibility-v1';
 const unresolved=new Set((
   'BETA.DIST BETA.INV CEILING.PRECISE CHISQ.DIST.RT CHISQ.INV.RT CHISQ.TEST COMBINA CONFIDENCE.NORM CONFIDENCE.T '+
   'ECMA.CEILING EFFECT ERF.PRECISE ERFC.PRECISE EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST '+
@@ -26,11 +26,11 @@ const alias=new Map<string,[string,number]>([
   ['GAMMA.INV',['GAMMAINV',3]],['LOGNORM.INV',['LOGINV',3]],['POISSON.DIST',['POISSON',3]],
   ['QUARTILE.INC',['QUARTILE',2]],['T.INV.2T',['TINV',2]],['WEIBULL.DIST',['WEIBULL',4]]
 ]);
-export function wpsPolicy(name:string){
+export function formulaPolicy(name:string){
   const risk=unresolved.has(name)?'unrecognized-name':distinctions.get(name);
   if(!risk)return;
   const mapping=alias.get(name);
-  return {profile:wpsProfile,risk,defaultAction:'preserve',...(mapping&&{copyAlias:mapping[0],arity:mapping[1]})};
+  return {profile:formulaProfile,risk,defaultAction:'preserve',...(mapping&&{copyAlias:mapping[0],arity:mapping[1]})};
 }
 
 type Node={kind:string;start?:Node;end?:Node;name?:string;operand?:Node;operator?:string;value?:number|boolean|string;reference?:string;code?:string;namespace?:string;arguments?:Node[];rows?:Node[][]};
@@ -107,7 +107,7 @@ function legacy(node:Node):Node|undefined{
   if(name==='MODE.SNGL'&&arity===1&&simple(args[0]!))return rename('MODE');
   if((name==='Z.TEST'||name==='ZTEST')&&(arity===2||arity===3)&&b!==undefined&&
      (arity===2||c!==undefined&&c>0)&&(args[0]?.kind==='range'||constantList(args[0]))){
-    // WPS ZTEST approximates 1-Phi with a large loss in the right tail.
+    // An alternate ZTEST implementation approximates 1-Phi with a large loss in the right tail.
     // ERFC avoids the subtraction and retains both the data and sigma.
     const data=serializeXlsxFormula(args[0]!);
     const sigma=arity===2?'STDEV('+data+')':literal(2);
@@ -189,7 +189,7 @@ function legacy(node:Node):Node|undefined{
   if(name==='PHI'&&arity===1)return expr('EXP(-('+literal(0)+'^2)/2)/SQRT(2*PI())');
 }
 
-// These expressions are used only by the explicit WPS-copy target.
+// These expressions are used only by the explicit compatible-copy target.
 // Preserve the original calls outside the exact, bounded domains below.
 type FormulaLookup=(reference:string)=>string|undefined;
 const quote=(text:string)=>'"'+text.replaceAll('"','""')+'"';
@@ -264,7 +264,7 @@ function exactForecast(name:string,args:Node[]){
 function literalProper(args:Node[]){
   if(args.length!==1||args[0]?.kind!=='text')return;
   const s=String(args[0].value);
-  // A bounded set of Latin letters left untouched by this WPS build.
+  // A bounded set of Latin letters left untouched by this External build.
   // Process from right to left so expanding ß does not shift later edits.
   if(s.length>128||!/[À-ÖØ-öø-ÿ]/u.test(s)||/[^ -~À-ÖØ-öø-ÿ]/u.test(s))return;
   // Replace only inside the PROPER argument first. This keeps its input
@@ -285,15 +285,15 @@ function literalProper(args:Node[]){
 
 // This profile is evidenced for SEQUENCE literal anchors only. Do not
 // generalize it to arbitrary dynamic arrays, locale or namespace spelling.
-export function wpsSequenceDisplay(source:string){
+export function arrayFormulaDisplay(source:string){
   if(/^_xlfn\.SEQUENCE\([0-9]+(?:,[0-9]+){0,3}\)$/u.test(source))return '{='+source.slice(6)+'}';
 }
 function formulaSpelling(node:Node,lookup?:FormulaLookup){
   const args=node.arguments!,ref=args[0];
   if(!lookup || args.length!==1 || ref?.kind!=='reference'||!ref.reference || callText(ref)!==ref.reference)return;
   const source=lookup(ref.reference.replaceAll('$',''));
-  if(!source||!wpsSequenceDisplay(source))return;
-  // WPS displays the array spelling, while Mokrew reads stored text.
+  if(!source||!arrayFormulaDisplay(source))return;
+  // External displays the array spelling, while Mokrew reads stored text.
   // Guard against stripping braces from unrelated formulas after editing.
   const f=callText(node);
   return expression('IF(AND(LEFT('+f+',11)="{=SEQUENCE(",RIGHT('+f+',1)="}"),'+
@@ -326,7 +326,7 @@ function replaceCall(node:Node,locale?:string,lookup?:FormulaLookup):Node|undefi
   return {...node,name:mapping[0],namespace:undefined};
 }
 
-// WPS can show @ in the formula bar but save only the range. Only a
+// An external editor can show @ in the formula bar but save only the range. Only a
 // standalone, ordered local A1 range has an unambiguous INDEX equivalent.
 // Preserve the row/column context and all absolute markers for later edits.
 function explicitIntersection(node:Node,shadowed?:ReadonlySet<string>){
@@ -355,7 +355,7 @@ function explicitIntersection(node:Node,shadowed?:ReadonlySet<string>){
   }catch{return info;}
 }
 
-export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlySet<string>,lookup?:FormulaLookup):Analysis {
+export function analyzeFormulaCompatibility(text:string,locale?:string,shadowed?:ReadonlySet<string>,lookup?:FormulaLookup):Analysis {
   const issues:Finding[]=[];
   let ast:Node;
   try { ast=parseXlsxFormula(text) as Node; }
@@ -375,7 +375,7 @@ export function analyzeWpsFormula(text:string,locale?:string,shadowed?:ReadonlyS
     const name=node.name;
     if(['LET','LAMBDA','INDIRECT'].includes(name))sensitive=true;
     if(name==='FORMULATEXT' && !formulaSpelling(node,lookup))sensitive=true;
-    const policy=wpsPolicy(name);
+    const policy=formulaPolicy(name);
     if(!policy)return true;
     const risk=policy.risk==='rank'?(node.arguments?.[1]?.kind==='array'?'formula-loss':'rank-reference'):policy.risk;
     issues.push({name,risk,severity:risk==='formula-loss'?'critical':risk==='rank-reference'?'info':'warning',

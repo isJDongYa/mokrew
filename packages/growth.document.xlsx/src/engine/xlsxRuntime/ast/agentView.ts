@@ -18,7 +18,7 @@ import { resolveXlsxStyle } from '../spreadsheet/styles.js';
 import { formattedXlsxValue, scalarValue } from './cellDisplay.js';
 export { formattedXlsxValue, scalarValue } from './cellDisplay.js';
 import { readXlsxCellFormulaSyntax } from './formulaSyntax.js';
-import { analyzeWpsFormula,wpsPolicy,wpsSequenceDisplay } from '../spreadsheet/wpsCompatibility.js';
+import { analyzeFormulaCompatibility,formulaPolicy,arrayFormulaDisplay } from '../spreadsheet/formulaCompatibility.js';
 import { xlsxFunctionInventory } from '../spreadsheet/functionInventory.js';
 import type { XlsxRowPages } from './rowPages.js';
 import { xlsxCommands, xlsxProtocol } from './contract.js';
@@ -53,9 +53,9 @@ type CellFormula = {
   inactiveAttributes?: {rowInput?:boolean};
 };
 export type Cell = CellAddress & {
-  wpsImage?: import('../spreadsheet/wpsCellImages.js').WpsPictureBinding;
+  displayImage?: import('../spreadsheet/displayImages.js').DisplayImageBinding;
   metadata?: {richValue?:{
-    localImage?:import('../spreadsheet/wpsCellImages.js').EmbeddedPicture;
+    localImage?:import('../spreadsheet/displayImages.js').EmbeddedPicture;
     webImage?:import('../spreadsheet/richImageData.js').RichWebImage;
     index:number; structureIndex:number; type:string; displayText?:string; unknownType:boolean;
     fallback?:Fields; entries:readonly (Fields & {visibility:{excludeFromFile:boolean}})[];
@@ -279,18 +279,18 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
   const status=calculationStatus(ast,sheet,cell,environment);
   const visible=cell.formula && !hiddenFormula(sheet,cell);
   const lexical=visible ? status.effectiveFormula??cell.formula?.text : undefined;
-  const display=detail && lexical ? wpsSequenceDisplay(lexical) : undefined;
+  const display=detail && lexical ? arrayFormulaDisplay(lexical) : undefined;
   const richResult=detail && !('pages' in sheet) && !status.calculationIssue && (visible ||
       cell.formulaMembership && !sheet.protection?.sheet)
     ? formulaSnapshot(ast,environment).entityResults.get(sheet.id+'!'+cell.reference) : undefined;
-  const compatibility=lexical ? analyzeWpsFormula(lexical).issues : [];
+  const compatibility=lexical ? analyzeFormulaCompatibility(lexical).issues : [];
   const sources=formulaProviders(lexical,status.calculationIssue);
   const value = typeof scalar === 'string' ? clipped(scalar, maxValue) : scalar;
   const nativeImage=cell.metadata?.richValue?.localImage;
-  const wpsImage=visible ? cell.wpsImage : undefined;
+  const displayImage=visible ? cell.displayImage : undefined;
   const cellControl=sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.cellControl;
   const web=cell.metadata?.richValue?.webImage;
-  const picture=nativeImage ?? (web?.cache && {...web.cache,alt:web.alt}) ?? wpsImage?.picture;
+  const picture=nativeImage ?? (web?.cache && {...web.cache,alt:web.alt}) ?? displayImage?.picture;
   return {
     id: cell.id, reference: cell.reference, row: cell.row, column: cell.column, present: true,
     storageType: cell.storageType, valueKind: cell.content?.kind ?? 'blank', value,
@@ -298,21 +298,21 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
       names:Array.from(richResult.fieldNames.values() as Iterable<string>).slice(0,256)}} : {}),
     ...(richResult?.iconIndex!==undefined ? {iconIndex:richResult.iconIndex} : {}),
     ...(cell.content?.kind==='number' && cell.content.preferredFormat!==undefined ? {preferredFormat:cell.content.preferredFormat} : {}),
-    formattedValue:wpsImage?.issue==='missing-id' ? '#REF!' : clipped(formattedXlsxValue(ast,sheet,cell,scalar),maxValue),
+    formattedValue:displayImage?.issue==='missing-id' ? '#REF!' : clipped(formattedXlsxValue(ast,sheet,cell,scalar),maxValue),
     ...(picture ? {cellImage:{...picture,alt:clipped(picture.alt??'',maxValue),
-      storage:nativeImage?'richValue':web?.cache?'webImageCache':'wps',...(!nativeImage&&!web?.cache&&{mode:wpsImage?.mode,...(wpsImage?.derived && {derived:true})})}} : {}),
+      storage:nativeImage?'richValue':web?.cache?'webImageCache':'displayImage',...(!nativeImage&&!web?.cache&&{mode:displayImage?.mode,...(displayImage?.derived && {derived:true})})}} : {}),
     ...(web && detail && {webImage:{index:web.index,alt:clipped(web.alt??'',maxValue),hasCache:!!web.cache,
       addressId:web.address.relationshipId,moreImagesId:web.moreImagesAddress?.relationshipId,
       sizing:web.sizing,height:web.height,width:web.width,computed:web.computed,origin:web.origin}}),
     ...(cellControl?{cellControl:{...cellControl,checked:typeof scalar==='boolean'?scalar:null}}:{}),
-    ...(wpsImage?.issue?{cellImageIssue:wpsImage.issue}:{}),
+    ...(displayImage?.issue?{cellImageIssue:displayImage.issue}:{}),
     ...(detail && cell.content?.kind === 'sharedString' ? {sharedString:{
       index:cell.content.index, referenceCount:ast.sharedStrings[cell.content.index]?.referenceCount,
     }} : {}),
     ...(typeof scalar === 'string' && scalar.length > maxValue ? { valueLength: scalar.length } : {}),
     ...(visible ? { formula: formulaView(cell.formula!, detail ? 8192 : 360) } : {}),
     ...(detail && lexical ? {formulaForms:{stored:clipped(cell.formula!.text,8192),effective:clipped(lexical,8192),
-      readable:'='+clipped(lexical,8192),...(display?{wpsDisplay:display}:{})}} : {}),
+      readable:'='+clipped(lexical,8192),...(display?{arrayDisplay:display}:{})}} : {}),
     ...(detail && cell.content?.kind==='error' && cell.content.fallbackCode ? {errorEncoding:{
       legacy:cell.content.fallbackCode,type:cell.content.errorType,propagated:cell.content.propagated,
       propagatedPresent:cell.content.propagatedPresent,
@@ -1010,7 +1010,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     const detail=pivotDetails(ast,worksheet,query,offset,limit,environment) ?? objectDetails(ast,worksheet,query,offset,limit,environment);
     return {sheet:summarizeSheet(sheet!,worksheet),...detail};
   }
-  if (scope === 'functions') return pageArray(xlsxFunctionInventory,offset,limit,item=>({...item,...(wpsPolicy(item.name)&&{wps:wpsPolicy(item.name)})}));
+  if (scope === 'functions') return pageArray(xlsxFunctionInventory,offset,limit,item=>({...item,...(formulaPolicy(item.name)&&{external:formulaPolicy(item.name)})}));
   if (scope === 'capabilities') return { ...xlsxProtocol, ...pageArray(xlsxCommands, offset, limit, item => item) };
   if (scope === 'diagnostics') return scanPage(diagnostics(ast,sheet,environment),offset,limit,descriptor);
   if (scope === 'package') return readPackage(ast.source && ast.linkIndex ? {...ast.source,...ast.linkIndex} : ast.source,

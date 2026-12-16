@@ -248,10 +248,10 @@ for(const strict of [false,true])test('S-52 original chart style and colors '+(s
 });
 
 
-const replay=process.env.MOKREW_WPS_CHART_REPLAYS;
+const replay=process.env.MOKREW_EXTERNAL_CHART_REPLAYS;
 const report={sources:[join(root,xlsx),join(ppt,diagram),join(ppt,modern)].map(path=>({
-  fixture:path.split('/').at(-1),sha256:hash(readFileSync(path))})),wps:[],schemas:[]};
-if(replay)test('S-52 replays actual WPS 2011 relationships without normalizing them',()=>{
+  fixture:path.split('/').at(-1),sha256:hash(readFileSync(path))})),external:[],schemas:[]};
+if(replay)test('S-52 replays actual External 2011 relationships without normalizing them',()=>{
   for(const file of readdirSync(replay).sort().filter(name=>name.endsWith('.xlsx'))){
     const source=readFileSync(join(replay,file)),parts=unzipSync(source);
     if(!parts[styleLinks]||!text(parts[styleLinks]).includes(stylePrefix(2011)+'chartStyle'))continue;
@@ -288,10 +288,10 @@ if(replay)test('S-52 replays actual WPS 2011 relationships without normalizing t
         const reopened=open(file,result);
         try{verify(reopened)}finally{reopened.close()}
       }
-      report.wps.push({file,sha256:hash(source),paths:links.map(path=>({path,sha256:hash(parts[path])}))});
+      report.external.push({file,sha256:hash(source),paths:links.map(path=>({path,sha256:hash(parts[path])}))});
     }finally{b.close()}
   }
-  assert.ok(report.wps.length>0);
+  assert.ok(report.external.length>0);
 });
 
 const schemas=[['ECMA-376',process.env.MOKREW_XLSX_SCHEMA_ROOT],['2026-XSD',process.env.MOKREW_XLSX_2026_SCHEMA_ROOT]];

@@ -272,7 +272,7 @@ test('XLSX-L-108/109/147 quick chart keeps multiple series, title, point outline
   } finally{doc.close()}
 });
 test('XLSX-L-101–110 chart visibility, source row, point style, orientation and save',async()=>{
-  // WPS can replace the category range with a union of visible worksheet
+  // An external editor can replace the category range with a union of visible worksheet
   // cells. Never override intentional disjoint selections or stale caches.
   const {resolveChartExclusions}=await import(pathToFileURL(join(tree,
     'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/chartFilter.js')).href);

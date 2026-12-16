@@ -13,7 +13,7 @@ const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@
 const load=path=>import(pathToFileURL(resolve(tree,path+'.js')));
 const {createXlsxDocumentSession:open}=await load('session');
 const {validateXlsxPackageForSave:validate}=await load('spreadsheet/validation');
-const [fixtures=process.env.MOKREW_XLSX_FIXTURES,wps=process.env.MOKREW_WPS_SLICER_DIR,output]=process.argv.slice(2);
+const [fixtures=process.env.MOKREW_XLSX_FIXTURES,external=process.env.MOKREW_EXTERNAL_SLICER_DIR,output]=process.argv.slice(2);
 const schemaRoot=process.env.MOKREW_XLSX_SCHEMA_ROOT;
 const files=['xlsx-63-pivot-chart-slicers-and-timeline.xlsx','xlsx-71-pivot-display-state.xlsx',
   'xlsx-80-viewport-chart-rendering.xlsx','xlsx-121-harbor-native-timeline.xlsx'];
@@ -78,8 +78,8 @@ function replay(file,input,source){
 test('four original documents retain control hosts on the actual edited worksheet',()=>{
   for(const file of files)replay(file,readFileSync(resolve(fixtures,file)),'fixture');
 });
-test('WPS graphicFrame alternatives and x15 table caches remain supported',{skip:!wps},()=>{
-  for(const file of ['M07-W-source.xlsx','K11-W-source.xlsx'])replay(file,readFileSync(resolve(wps,file)),'WPS');
+test('External graphicFrame alternatives and x15 table caches remain supported',{skip:!external},()=>{
+  for(const file of ['M07-W-source.xlsx','K11-W-source.xlsx'])replay(file,readFileSync(resolve(external,file)),'External');
 });
 test('MCE ignores the unsupported first Choice and binds the selected one',()=>{
   const source=change(original,dr,'<mc:Choice Requires="control"><control:slicer',
@@ -131,8 +131,8 @@ test('reject wrong URI, element shape, drawing path and relationship owner',()=>
     invalid(id,dr,'<mc:Choice Requires="control">'+tag,'<mc:Choice xmlns:new="urn:foreign" Requires="new">'+tag,
       /matching drawing|timeline shape/u);
   }
-  if(wps) {
-    const z=unzipSync(readFileSync(resolve(wps,'M07-W-source.xlsx')));
+  if(external) {
+    const z=unzipSync(readFileSync(resolve(external,'M07-W-source.xlsx')));
     invalid('037',dr,'uri="http://schemas.microsoft.com/office/drawing/2010/slicer"','uri="urn:wrong"',/invalid control drawing host/u,z);
   }
 });

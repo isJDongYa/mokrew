@@ -9,7 +9,7 @@ const fixtures=[['frdel.xlsx',west],['frdel.xlsx',pivot],['bxgrp16dir/west.csv',
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 export const queryOutputsFixtures=fixtures.map(([sample,name])=>({name,create(path){
   const base=process.env.MOKREW_XLSX_QUERY_SAMPLES;
-  assert.ok(base,'Set MOKREW_XLSX_QUERY_SAMPLES to local-queries-20261216/wps');
+  assert.ok(base,'Set MOKREW_XLSX_QUERY_SAMPLES to local-queries-20261216/external');
   copyFileSync(join(base,sample),path);
 }}));
 const ribbon='.document-ribbon:not([hidden]) ',grid='.worksheet-grid:not([hidden])';

@@ -68,7 +68,7 @@ test('I06 overdeclared count does not authorize dangling column, row or cell ind
   }
 });
 
-// Pass the archived WPS output directory to exercise the 18 originals from 04.
+// Pass the archived External output directory to exercise the 18 originals from 04.
 const cases=[
   ['W050','RMT/UI-run-RMT.xlsx','2d31835b9844'],
   ['W051','RMT/pg127.xlsx','ea821289144a'],

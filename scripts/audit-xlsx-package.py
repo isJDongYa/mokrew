@@ -78,13 +78,13 @@ def verify(parts,expected=None):
 
 def audit(V,P):
     stages={}
-    for stem in ('Mokrew-对象输入','WPS-对象往返'):
+    for stem in ('Mokrew-对象输入','External-对象往返'):
         stages[stem]=inspect(read(P/(stem+'.xlsx')))
         for mode in ('incremental','full'):
             file=stem+'-'+mode
             stages[file]=verify(read(V/(file+'.xlsx')),stages[stem])
     require(stages['Mokrew-对象输入']['cells']['M1'][2]=='9','initial M1')
-    require(stages['WPS-对象往返']['cells']['M1'][2]=='17','native M1')
+    require(stages['External-对象往返']['cells']['M1'][2]=='17','native M1')
     for mode in ('incremental','full'):
         cells=read(V/('单元格-'+mode+'.xlsx'))
         verify(cells)
@@ -109,5 +109,5 @@ def audit(V,P):
             except ValueError as e: print(mode,key,'rejected',str(e))
             else: raise AssertionError('Missed fault '+key)
     (V/'图表与锚点.json').write_text(json.dumps(stages,ensure_ascii=False,indent=2))
-    print('WPS changes',[k for k in stages['WPS-对象往返'] if stages['Mokrew-对象输入'][k]!=stages['WPS-对象往返'][k]])
+    print('External changes',[k for k in stages['External-对象往返'] if stages['Mokrew-对象输入'][k]!=stages['External-对象往返'][k]])
 if __name__=='__main__':audit(*map(Path,sys.argv[1:]))

@@ -6,7 +6,7 @@ import {unzipSync,strFromU8} from 'fflate';
 
 export const branchFixtures=['xlsx-39-strict-calibration-schema.xlsx','xlsx-39-transitional-calibration-schema.xlsx'];
 export async function checkWorksheetBranches({openOffice,resize,gridValue,until,hit,ui,evaluate,call,project,shot,toggleMax}) {
-  const panel='另存为 WPS 兼容副本',dialog='dialog[open][aria-label="'+panel+'"]';
+  const panel='另存为兼容副本',dialog='dialog[open][aria-label="'+panel+'"]';
   const button=label=>' button[aria-label="'+label+'"]';
   const checkbox=dialog+' input[type=checkbox]',save=dialog+button('保存副本');
   const output=join(project,'grid-copies');
@@ -22,7 +22,7 @@ export async function checkWorksheetBranches({openOffice,resize,gridValue,until,
       await hit('edit workbook','button.document-mode[aria-label="编辑"]');
     await until(()=>evaluate('Boolean('+ui('.worksheet-formula-editing')+')'),'editable grid');
     await hit('open file menu','.document-ribbon .office-file-menu');
-    await hit('preview the WPS copy','.sheet-file-panel'+button(panel));
+    await hit('preview the External copy','.sheet-file-panel'+button(panel));
     await until(()=>evaluate(ui(dialog)+'?.textContent.includes("5 个单元格")'),'number of affected cells');
     assert.match(await evaluate(ui(dialog)+'.textContent'),/Calibration/);
     assert.match(await evaluate(ui(dialog)+'.textContent'),/移除访问权限信息/);
@@ -35,8 +35,8 @@ export async function checkWorksheetBranches({openOffice,resize,gridValue,until,
     assert.equal(await evaluate(ui(save)+'.disabled'),true);
     await shot('xlsx-branch-preview-'+family);
     await hit('accept active data only in copy',checkbox);
-    await hit('save independent WPS copy',save);
-    const path=join(output,file.replace('.xlsx','（WPS 兼容副本）.xlsx'));
+    await hit('save independent External copy',save);
+    const path=join(output,file.replace('.xlsx','（兼容副本）.xlsx'));
     await until(()=>existsSync(path),'downloaded copy');
     const bytes=readFileSync(path);
     assert.doesNotMatch(strFromU8(unzipSync(bytes)['xl/worksheets/locked.xml']),/AlternateContent/);

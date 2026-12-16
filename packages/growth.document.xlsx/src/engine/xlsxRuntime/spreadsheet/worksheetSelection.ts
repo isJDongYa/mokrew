@@ -7,7 +7,7 @@ type Selection = {
   ranges?: readonly string[];
 };
 
-// WPS writes mixed absolute A1 references for a whole-row or whole-column
+// External writes mixed absolute A1 references for a whole-row or whole-column
 // selection. Only view positions are coordinates independent of copy semantics.
 export function viewCell(value: string): string {
   const match = typeof value === 'string' && /^\$?([A-Za-z]{1,3})\$?([1-9][0-9]*)$/u.exec(value.trim());

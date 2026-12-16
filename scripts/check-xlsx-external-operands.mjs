@@ -1,11 +1,11 @@
 // Run locally with node --test. The same inputs and checks are used for
-// saved files handed off by a real WPS instance, one revision at a time.
+// saved files handed off by a real External instance, one revision at a time.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createXlsxDocumentSession as open,createEmptyXlsxDocumentSession as blank}
   from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
-import {cases} from './xlsx-wps-operand-cases.mjs';
+import {cases} from './xlsx-external-operand-cases.mjs';
 
 const sheet='workbook:sheet:1',name='operands.xlsx',options={preview:false,formulaEnvironment:{locale:'zh-CN'}};
 const set=(cell,value)=>({kind:'sheet.setCell',sheet,cell,value});
@@ -100,12 +100,12 @@ export function edit(s,stage,observe=check){
 export function publish(s,stage,on=1,observe=check){
   const outputs=new Map(),hashes={};
   for(const mode of ['incremental','full']){
-    for(const wps of [false,true]){
-      const settings=wps?{mode,target:'wps',acceptFormulaTextChange:true}:{mode};
+    for(const external of [false,true]){
+      const settings=external?{mode,target:'compatible-copy',acceptFormulaTextChange:true}:{mode};
       const {bytes,report}=s.compile(settings);
-      if(wps)assert.equal(report.compatibility.rewritten.length,0);
+      if(external)assert.equal(report.compatibility.rewritten.length,0);
       const hash=signature(bytes);
-      hashes[mode+(wps?'-wps':'-ordinary')]=hash;
+      hashes[mode+(external?'-external':'-ordinary')]=hash;
       const t=reopen(bytes);
       try{
         const result=observe(t,stage,on);
@@ -117,7 +117,7 @@ export function publish(s,stage,on=1,observe=check){
   return {hashes,outputs};
 }
 if(import.meta.main){
-  test('F-series operands survive recalculation, undo and ordinary / explicit WPS export',()=>{
+  test('F-series operands survive recalculation, undo and ordinary / explicit External export',()=>{
     assert.equal(new Set(cases.map(c=>c.cell)).size,cases.length);
     let s=prepare();
     try{

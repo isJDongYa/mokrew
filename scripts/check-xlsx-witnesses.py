@@ -1,4 +1,4 @@
-"""Check the two independent K2 WPS round trips, without trusting a cached comparison."""
+"""Check the two independent K2 External round trips, without trusting a cached comparison."""
 import hashlib
 import json
 from fractions import Fraction
@@ -8,12 +8,12 @@ import sys
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-# Source and native save must be the exact pair captured on the local WPS machine.
+# Source and native save must be the exact pair captured on the local External machine.
 PAIRS = {
     'Mokrew-Core2.xlsx': 'a89354ec387fdccfe3c1f4e0552105b6c58b194b5c6bec4ad2c81fcff3dd30b4',
-    'WPS-Core2.xlsx': '8f6690e6fb4455c9e881a98837e453d37ce2fcb7784806497f5ff257956bfd7d',
+    'External-Core2.xlsx': '8f6690e6fb4455c9e881a98837e453d37ce2fcb7784806497f5ff257956bfd7d',
     '图表-隐藏列.xlsx': 'ad730fded8d227a536a7f60277689007807aaf93236b9036f8222a86c1f61083',
-    '图表-WPS.xlsx': 'fc478511465255e48432f64c9036d6d4d67caf91cbd3665c1cca8de37924b7bb',
+    '图表-External.xlsx': 'fc478511465255e48432f64c9036d6d4d67caf91cbd3665c1cca8de37924b7bb',
 }
 package = runpy.run_path(str(Path(__file__).with_name('audit-xlsx-package.py')))
 
@@ -80,13 +80,13 @@ def check_drawings(sent, saved, again):
 
 def verify(folder):
     for name, digest in PAIRS.items():
-        require(hashlib.sha256((folder/name).read_bytes()).hexdigest() == digest, 'uncertified WPS pair ' + name)
+        require(hashlib.sha256((folder/name).read_bytes()).hexdigest() == digest, 'uncertified External pair ' + name)
     numeric(folder/'Mokrew-Core2.xlsx', False, 0)
-    numeric(folder/'WPS-Core2.xlsx', False, 1)
-    for stem in ['Mokrew', 'WPS']:
+    numeric(folder/'External-Core2.xlsx', False, 1)
+    for stem in ['Mokrew', 'External']:
         numeric(folder/(stem+'-复算.xlsx'), True, 1)
     print('X14 J29:J31 mathematical sum and mean verified against native and both recalculations')
-    sent, saved = [chart(folder/f) for f in ('图表-隐藏列.xlsx', '图表-WPS.xlsx')]
+    sent, saved = [chart(folder/f) for f in ('图表-隐藏列.xlsx', '图表-External.xlsx')]
     for suffix in ('', '-full'):
         check_drawings(sent, saved, chart(folder/('图表-重开'+suffix+'.xlsx')))
     print('X15 chart, axes, cache, anchor, theme and relations verified after both compile modes')

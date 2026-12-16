@@ -576,18 +576,18 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
     }
     const richValue = semanticCell?.metadata?.richValue;
     const cached = richValue?.webImage?.cache;
-    const localImage = richValue?.localImage ?? (cached && {...cached,alt:richValue.webImage.alt}) ?? semanticCell?.wpsImage?.picture;
+    const localImage = richValue?.localImage ?? (cached && {...cached,alt:richValue.webImage.alt}) ?? semanticCell?.displayImage?.picture;
     const imageResource = localImage ? options.addResource(localImage.partPath) : undefined;
     if (richValue)
         value = richValue.displayText ?? fallbackText(richValue) ?? value;
     const formulaBarValue = formula ? `=${formula}` : value;
-    const formulaDiagnostic = formula && !semanticCell?.wpsImage?.picture ? diagnoseXlsxFormula(formula) : undefined;
+    const formulaDiagnostic = formula && !semanticCell?.displayImage?.picture ? diagnoseXlsxFormula(formula) : undefined;
     let format = cellPresentation?.numberFormatEvaluation;
     if (!richValue && ['s', 'inlineStr', 'str'].includes(type) && style) {
         format = evaluateXlsxNumberFormat(value, style.numberFormat.code);
         value = format.text;
     } else if (!richValue && cellPresentation?.displayValue !== undefined) value = cellPresentation.displayValue;
-    if (semanticCell?.wpsImage?.issue==='missing-id') value='#REF!';
+    if (semanticCell?.displayImage?.issue==='missing-id') value='#REF!';
     return {
         ref,
         row: address.row || fallbackRow,
@@ -604,7 +604,7 @@ function parseSpreadsheetCell(cellNode, options, fallbackRow, semanticCell, cell
         ...(formulaBarValue ? { formulaBarValue } : {}),
         ...(imageResource ? { cellImage:{ resourceId:imageResource, alt:localImage.alt ?? '',
             partPath:localImage.partPath, relationshipId:localImage.relationshipId,
-            ...(semanticCell?.wpsImage?.picture && {wpsMode:semanticCell.wpsImage.mode}) } }
+            ...(semanticCell?.displayImage?.picture && {displayMode:semanticCell.displayImage.mode}) } }
             : richValue ? { dataType: previewDataType(richValue, showDataTypeIcons) } : {}),
         ...(cellPresentation?.resolvedStyle ? {
             style: previewCellStyle(cellPresentation.resolvedStyle, format),

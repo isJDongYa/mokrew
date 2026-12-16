@@ -66,11 +66,11 @@ test('V048 picture-only removal, shared image resources, original scalar fallbac
   });
   if(process.argv[3]){
     const result=readFileSync(join(process.argv[3],'r48.xlsx'));
-    const wps=open('r48.xlsx',result,options);
-    assert.deepEqual(layout(s).map(({name,kind,text})=>[name,kind,text]),layout(wps).map(({name,kind,text})=>[name,kind,text]));
+    const external=open('r48.xlsx',result,options);
+    assert.deepEqual(layout(s).map(({name,kind,text})=>[name,kind,text]),layout(external).map(({name,kind,text})=>[name,kind,text]));
     assert.deepEqual(images(unzipSync(result)),[]);
-    assert.equal(current(wps).cells.find(c=>c.reference==='B2').content.code,'#VALUE!');
-    wps.close();
+    assert.equal(current(external).cells.find(c=>c.reference==='B2').content.code,'#VALUE!');
+    external.close();
   }
   s.undo();assert.deepEqual(layout(s),original);assert.equal(read(s).items.length,4);s.close();
 });

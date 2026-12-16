@@ -3,7 +3,7 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { validateOoxmlSchema } from '@mokrew/document/opc/ooxml/schemaValidation';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
-import { isWpsSpreadsheet } from './wpsSpreadsheet.js';
+import { usesLegacyWorkbookConventions } from './workbookProducer.js';
 import { serializeXlsxXmlTree } from '../opc/xmlPartBytes.js';
 import { contentDrawingNamespace, drawingContentDetails } from './drawingContent.js';
 import type { XmlElement } from './xmlMappedFields.js';
@@ -174,11 +174,11 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
       issue(path,link,'Expected datastoreItem in the workbook customXml namespace');continue;
     }
     const id=getOoxmlAttribute(props,ns,'itemID')?.trim();
-    // WPS writes lowercase GUIDs in transitional custom XML properties.
+    // External writes lowercase GUIDs in transitional custom XML properties.
     // Preserve their spelling, but compare identities case-insensitively.
     const key=id?.toUpperCase();
     if(!id||!key||!/^\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$/u.test(id)
-      ||(id!==key && (profile.conformance!=='transitional'||!isWpsSpreadsheet(entries,model))))
+      ||(id!==key && (profile.conformance!=='transitional'||!usesLegacyWorkbookConventions(entries,model))))
       issue(path,link,'Missing or invalid custom XML itemID');
     else if(ids.has(key))issue(path,link,'Duplicate custom XML itemID');
     else {data.itemID=id;ids.add(key)}

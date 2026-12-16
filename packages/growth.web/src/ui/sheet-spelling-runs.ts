@@ -30,7 +30,7 @@ export function spellingRichValue(runs:readonly SpellingRun[],edits:readonly Rep
     const current=changes[index];
     let end=original+shift;
     if(current&&original>current.start){
-      // WPS keeps formatting at the same character within a corrected
+      // The editor keeps formatting at the same character within a corrected
       // word. A longer ending belongs to its last run. Never split a glyph.
       const segmenter=new Intl.Segmenter(undefined,{granularity:'grapheme'});
       const count=Array.from(segmenter.segment(source.slice(current.start,original))).length;

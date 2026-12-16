@@ -185,15 +185,15 @@ test('S-M07 a noncontiguous state must not fabricate a contiguous selection or a
   },[[cache,hash(pkg[cache])]]);
 });
 
-if(process.argv[3])test('B11 and B12 saved WPS output loses the two original Timeline relationships',()=>{
+if(process.argv[3])test('B11 and B12 saved External output loses the two original Timeline relationships',()=>{
   for(const [id,files]of [['54',['a','bi','bf','a1','bi2','bf2','c','c1']],['132',['a','bi','bf','a1','id','fd']]]){
     for(const branch of files){
       const file='p'+id+branch+'.xlsx',raw=readFileSync(join(process.argv[3],file)),pkg=unzipSync(raw);
       const xml=Object.entries(pkg).filter(([key])=>key.endsWith('.rels')).map(([,data])=>text(data)).join('');
-      const savedByWps=['a1','bi2','bf2','id','fd','c1'].includes(branch);
+      const savedByExternal=['a1','bi2','bf2','id','fd','c1'].includes(branch);
       const counts=['TimelineCache','Timeline'].map(type=>xml.split(prefix+type+'"').length-1);
-      assert.deepEqual(counts,savedByWps?[0,0]:[1,1],file);
-      reportData.differences.push({file,sha256:hash(raw),savedByWps,cacheLinks:counts[0],viewLinks:counts[1]});
+      assert.deepEqual(counts,savedByExternal?[0,0]:[1,1],file);
+      reportData.differences.push({file,sha256:hash(raw),savedByExternal,cacheLinks:counts[0],viewLinks:counts[1]});
     }
   }
 });

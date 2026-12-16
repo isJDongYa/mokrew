@@ -232,8 +232,8 @@ for(const strict of [false,true])for(const {name,expr,start,first,change,second,
 }
 
 // The parser must not force an old source into the spelling used by new
-// formulas. A target:'wps' export is disposable and may use local aliases.
-for(const legacy of [false,true])test('extension source spellings and opt-in WPS copy, legacy='+legacy,()=>{
+// formulas. A target:'compatible-copy' export is disposable and may use local aliases.
+for(const legacy of [false,true])test('extension source spellings and opt-in the target application copy, legacy='+legacy,()=>{
   const sample=rows.filter(r=>extension.has(r.name));
   const initial=sample.map((r,i)=>['D'+(i+1),r.expr.replace('A1','A'+(i+1))]);
   const s=blank(file,options);
@@ -260,7 +260,7 @@ for(const legacy of [false,true])test('extension source spellings and opt-in WPS
     const edited=round(t,file,options,checks(true));
     const compatibility=[];
     for(const mode of ['incremental','full']){
-      const exported=t.compile({mode,target:'wps',acceptFormulaTextChange:true});
+      const exported=t.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
       const copy=open(file,exported.bytes,options);
       try{
         recalc(copy);

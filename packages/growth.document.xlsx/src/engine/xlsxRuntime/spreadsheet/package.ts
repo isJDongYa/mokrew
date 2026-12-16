@@ -1,6 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/package.mjs
-import { readWpsImages } from './wpsCellImages.js';
+import { readDisplayImages } from './displayImages.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -111,7 +111,7 @@ export function inspectXlsxPackage(entries, packageModel?: ReturnType<typeof par
     const metadata = optionalRelatedPart(entries, readPart, relationships, profile, 'sheetMetadata', 'metadata', profile.spreadsheetml);
     return Object.freeze({
         profile, identity, contentType, documentProperties: packageModel.properties,
-        wpsCellImages: readWpsImages(entries,packageModel,relationships,profile,readPart),
+        displayImages: readDisplayImages(entries,packageModel,relationships,profile,readPart),
         parts: Object.freeze({
             workbook: workbookPart,
             sheets: Object.freeze(sheetParts),

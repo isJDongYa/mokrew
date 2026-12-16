@@ -37,6 +37,6 @@ node scripts/check-xlsx-regression.mjs "$OUTPUT/matrix" "$OUTPUT/transactions.ts
 
 - 首轮 424 个实机样例和第二轮 477 个实机样例各有固定的输入、名称和保存件。新增函数在 xlsx-regression-contract.mjs 的 additions 登记引入轮次、公式和独立预期，保留原先两个样本集。变更参数范围时同时核对清单、求值器和各个边界。
 - 测试向量文件 xlsx-k2-expressions.json 保存第二轮已经实际调用的主表达式。原始、省略、错误、空白、引用、数组和易变上下文都要进入受测函数。能重开不能单独证明数学结果正确，数值参考和实机差异分别检查。
-- WPS 使用封存的真实输入及保存件。输入、应用版本、字段绑定或输出语义变化时会阻止沿用旧结论。用新副本执行实机操作，保留旧件，独立核对后再更新对应版本的预期。X14 用分数运算复核大数抵消。X15 独立解包核对图表、绘图、关系和主题。
+- External 使用封存的真实输入及保存件。输入、应用版本、字段绑定或输出语义变化时会阻止沿用旧结论。用新副本执行实机操作，保留旧件，独立核对后再更新对应版本的预期。X14 用分数运算复核大数抵消。X15 独立解包核对图表、绘图、关系和主题。
 - 工作流对相关 PR、分支推送执行核心层，每周及手动运行扩展层。可信离线运行器使用 xlsx-offline 标签。配置 XLSX_LIBRARY 和 XLSX_DESIGN 后运行完整本机检查。仅配置库时，另设 XLSX_REPORTS 存放四组检查的输出。私有文件留在本机。外部 PR 不触发离线任务。
 - 发布只读。XLSX_RELEASE_EVIDENCE 指向本机 core list2/验收，子目录名与标签一致。独立评审提供 release-review.json，包含 reviewedBy、reason、release、productVersion、baselineSha256 及绑定验收摘要文件的 acceptanceSha256。另需 XLSX_REVIEWED_BASELINE、XLSX_K3_CAPTURE、XLSX_K3_REVIEWED_BASELINE、XLSX_K3_REVIEW。使用 node scripts/check-xlsx-tier.mjs release "$out" 核验。未签署、工作树不干净、证据丢失或版本错配均阻止放行。工具不会代签或上传工作簿。

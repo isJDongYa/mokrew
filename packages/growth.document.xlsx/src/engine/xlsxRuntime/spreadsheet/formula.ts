@@ -107,7 +107,7 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
     assertRangeContains(reference, cellReference, 'data-table formula');
     const isTwoDimensional = twoDimensional ?? false;
     // P1 §18.3.1.40 gives dtr meaning only for a one-variable table.
-    // WPS sometimes emits dt2D=1 and dtr=1 together. Keep the authored
+    // External sometimes emits dt2D=1 and dtr=1 together. Keep the authored
     // direction as inactive metadata without changing the two input axes.
     const isRowInput = !isTwoDimensional && (rowInput ?? false);
     const isInput1Deleted = input1Deleted ?? false;

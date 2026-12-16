@@ -256,7 +256,7 @@ for(const legacy of [false,true])test('calendar extension spellings legacy='+leg
     const edited=round(t,file,options,check(45299,2));
     const compatibility=[];
     for(const mode of ['incremental','full']){
-      const exported=t.compile({mode,target:'wps',acceptFormulaTextChange:true});
+      const exported=t.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
       const copy=open(file,exported.bytes,options);
       try{
         recalc(copy);

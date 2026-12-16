@@ -4,11 +4,11 @@ import {ooxmlContentTypeForPart} from '@mokrew/document/opc/ooxml/packageModel';
 import {childOoxmlElements, getOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
 import type {XmlElement} from './xmlMappedFields.js';
 
-// Observed WPS 12.1.29182 package grammar. The name, not picture order,
+// The name, not picture order,
 // numeric shape id, cached text or a guessed path, identifies a picture.
-export const wpsImageLink='http://www.wps.cn/officeDocument/2020/cellImage';
-export const wpsImagesNamespace='http://www.wps.cn/officeDocument/2017/etCustomData';
-export const wpsImagesMime='application/vnd.wps-officedocument.cellimage+xml';
+export const cellImageRelationship='http://www.wps.cn/officeDocument/2020/cellImage';
+export const cellImageNamespace='http://www.wps.cn/officeDocument/2017/etCustomData';
+export const cellImageMime='application/vnd.wps-officedocument.cellimage+xml';
 type Link={id:string;type:string;targetMode:string;resolvedTarget?:string};
 type Graph={contentTypes:unknown;relationshipSets:readonly {sourcePart:string;relationships:readonly Link[]}[]};
 type Tree={children:unknown[]};
@@ -17,7 +17,7 @@ export type EmbeddedPicture={partPath:string;relationshipId:string;contentType:s
 type Problem='catalog'|'ambiguous-id'|'missing-id'|'media'|'mode'|'expression';
 type Picture=EmbeddedPicture & {imageId:string;catalogPart:string};
 type Catalog={partPath?:string;byName:ReadonlyMap<string,Picture|Problem>};
-export type WpsPictureBinding={imageId?:string;mode?:number;derived?:boolean;picture?:Picture;issue?:Problem};
+export type DisplayImageBinding={imageId?:string;mode?:number;derived?:boolean;picture?:Picture;issue?:Problem};
 
 const nodes=(parent:Tree|undefined,uri:string,name:string):XmlElement[]=>
   parent ? childOoxmlElements(parent,uri,name) : [];
@@ -25,7 +25,7 @@ function one(parent:Tree|undefined,uri:string,name:string){
   const children=nodes(parent,uri,name);
   return children.length===1 ? children[0] : undefined;
 }
-export function wpsPictureNodes(record:XmlElement,profile:Profile){
+export function displayImageNodes(record:XmlElement,profile:Profile){
   const xdr=profile.drawingml===ns.strictDrawingml ? ns.strictSpreadsheetDrawing : ns.spreadsheetDrawing;
   const pic=one(record,xdr,'pic');
   const info=one(one(pic,xdr,'nvPicPr'),xdr,'cNvPr');
@@ -33,21 +33,21 @@ export function wpsPictureNodes(record:XmlElement,profile:Profile){
   return {info,blip,name:getOoxmlAttribute(info,'','name') as string|undefined};
 }
 
-export function readWpsImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'has'>, graph:Graph,
+export function readDisplayImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'has'>, graph:Graph,
     relationships:readonly Link[],profile:Profile,read:(part:string)=>Tree):Catalog|undefined{
-  const owners=relationships.filter(r=>r.type===wpsImageLink);
+  const owners=relationships.filter(r=>r.type===cellImageRelationship);
   if(!owners.length)return;
   const byName=new Map<string,Picture|Problem>();
   const owner=owners[0]!;
   const path=owner.resolvedTarget;
   if(owners.length!==1||owner.targetMode!=='Internal'||!path||!entries.has(path)
-    ||ooxmlContentTypeForPart(graph.contentTypes,path)!==wpsImagesMime)return {byName};
-  const root=one(read(path),wpsImagesNamespace,'cellImages');
+    ||ooxmlContentTypeForPart(graph.contentTypes,path)!==cellImageMime)return {byName};
+  const root=one(read(path),cellImageNamespace,'cellImages');
   if(!root)return {byName};
   const links=graph.relationshipSets.find(group=>group.sourcePart===path)?.relationships??[];
   const images=new Map(links.map(link=>[link.id,link]));
-  for(const record of nodes(root,wpsImagesNamespace,'cellImage')){
-    const {info,blip,name}=wpsPictureNodes(record,profile);
+  for(const record of nodes(root,cellImageNamespace,'cellImage')){
+    const {info,blip,name}=displayImageNodes(record,profile);
     if(!name)continue;
     if(byName.has(name)){byName.set(name,'ambiguous-id');continue;}
     const relationshipId=getOoxmlAttribute(blip,profile.relationshipAttributes,'embed');
@@ -65,7 +65,7 @@ export function readWpsImages(entries:Pick<ReadonlyMap<string,Uint8Array>,'has'>
   return Object.freeze({partPath:path,byName});
 }
 
-export function wpsPictureBinding(catalog:Catalog|undefined,formula?:{kind:string;text?:string}):WpsPictureBinding|undefined{
+export function displayImageBinding(catalog:Catalog|undefined,formula?:{kind:string;text?:string}):DisplayImageBinding|undefined{
   if(formula?.kind!=='normal'||!formula.text||!/\bDISPIMG\s*\(/iu.test(formula.text))return;
   let call;
   try{call=parseXlsxFormula(formula.text);}catch{return;}
@@ -79,19 +79,19 @@ export function wpsPictureBinding(catalog:Catalog|undefined,formula?:{kind:strin
 }
 
 
-// WPS treats a bound image as text in formula expressions and only draws
+// External treats a bound image as text in formula expressions and only draws
 // a thumbnail for a resolved formula result. Plain string cells stay text.
-export function wpsImageValue(binding:WpsPictureBinding) {
+export function displayImageValue(binding:DisplayImageBinding) {
   return `=DISPIMG("${binding.imageId!.replaceAll('"','""')}",${binding.mode})`;
 }
 
-export function wpsCalculatedImage(catalog:Catalog|undefined, result?:{kind:string;value?:unknown}):WpsPictureBinding|undefined {
+export function calculatedDisplayImage(catalog:Catalog|undefined, result?:{kind:string;value?:unknown}):DisplayImageBinding|undefined {
   if(!catalog?.partPath || result?.kind!=='text' || typeof result.value!=='string' || !result.value.startsWith('=DISPIMG('))return;
-  const binding=wpsPictureBinding(catalog,{kind:'normal',text:result.value.slice(1)});
-  if(binding?.picture && result.value===wpsImageValue(binding))return Object.freeze({...binding,derived:true});
+  const binding=displayImageBinding(catalog,{kind:'normal',text:result.value.slice(1)});
+  if(binding?.picture && result.value===displayImageValue(binding))return Object.freeze({...binding,derived:true});
 }
 
-export function wpsImagePreview(binding:WpsPictureBinding) {
+export function displayImagePreview(binding:DisplayImageBinding) {
   const p=binding.picture!;
-  return {resourceId:p.partPath,partPath:p.partPath,relationshipId:p.relationshipId,alt:p.alt??'',wpsMode:binding.mode};
+  return {resourceId:p.partPath,partPath:p.partPath,relationshipId:p.relationshipId,alt:p.alt??'',displayMode:binding.mode};
 }

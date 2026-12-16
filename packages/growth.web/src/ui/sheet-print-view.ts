@@ -99,7 +99,7 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
         const picture = element('img', 'worksheet-cell-image');
         picture.src = asset;
         picture.alt = model.cellImage.alt ?? '';
-        if (model.cellImage.wpsMode!==undefined) picture.style.objectFit = model.cellImage.wpsMode===0 ? 'none' : 'scale-down';
+        if (model.cellImage.displayMode!==undefined) picture.style.objectFit = model.cellImage.displayMode===0 ? 'none' : 'scale-down';
         cell.querySelector('.worksheet-cell-content')?.replaceChildren(picture);
       }
       row.append(cell);

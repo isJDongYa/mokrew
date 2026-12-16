@@ -61,24 +61,24 @@ def verify_runs(folder):
     return results
 
 
-def check_wps(folder, history):
+def check_external(folder, history):
     capture = data(folder/'本轮对照.json')
     old = data(history/'本轮对照.json')
     for key in ('product', 'locale', 'input', 'native', 'matrix', 'exhaustiveNative', 'exhaustiveInput'):
-        require(capture[key] == old[key], 'unverified WPS input '+key)
-    api = runpy.run_path(str(Path(__file__).with_name('audit-xlsx-wps.py')))
-    field = api['field_bindings'](folder/'477函数/WPS-函数复算.xlsx')['C164']
+        require(capture[key] == old[key], 'unverified External input '+key)
+    api = runpy.run_path(str(Path(__file__).with_name('audit-xlsx-external.py')))
+    field = api['field_bindings'](folder/'477函数/External-函数复算.xlsx')['C164']
     require(field['cache']=='#VALUE!' and field['errorType']==12 and field['decoded']=='#FIELD!', 'field binding')
     for group, corrections in [('rows', {'J37': 'PHONETIC'}), ('fullCatalog', {'477!C164': 'FIELDVALUE'})]:
-        # Freeze independently observed WPS values. The two resolved comparisons must stay resolved.
+        # Freeze independently observed External values. The two resolved comparisons must stay resolved.
         base = {r['address']:r for r in old[group]}
         for row in capture[group]:
             addr = row['address']
             prior = base.pop(addr)
-            for key in ('name','expression','initial','variant','wps','formulaState'):
-                require(prior[key] == row[key], 'WPS '+addr+' '+key)
+            for key in ('name','expression','initial','variant','external','formulaState'):
+                require(prior[key] == row[key], 'External '+addr+' '+key)
             if addr in corrections:
-                expected = field['decoded'] if addr=='477!C164' else row['wps']['value']
+                expected = field['decoded'] if addr=='477!C164' else row['external']['value']
                 require(row['name'] == corrections[addr] and row['comparison'] == '相符'
                         and row['mokrew'] == expected, 'lost fix '+addr)
             else:
@@ -88,15 +88,15 @@ def check_wps(folder, history):
                 if type(a) in (int, float) and type(b) in (int, float):
                     ok = abs(a-b) <= max(abs(a)*1e-12, 1e-13)
                 require(ok, 'changed calculation '+addr)
-        require(not base, 'missing WPS cells')
+        require(not base, 'missing External cells')
     witness = folder/'兼容'
     actual = api['evaluate'](witness, False)
     require(digest(witness/'WPS证据.json') == '4f948989ede8586a621868205e010f9af7571791912bedf08f008375a5ab46e2',
             'changed compatibility capture needs independent review')
     semantics = api['semantic_results'](witness, actual)
-    require(semantics['main'] == {'exact':54,'precision':17,'same-extended-error':1}, 'WPS copy drift')
+    require(semantics['main'] == {'exact':54,'precision':17,'same-extended-error':1}, 'External copy drift')
     require(semantics['counts'] == {'exact':338,'precision':236,'same-extended-error':6,'type':31,'value':5},
-            'WPS expansion drift')
+            'External expansion drift')
     require(data(witness/'核心复现.json')['cache'] ==
             {'injected':477,'before':477,'sourceCounts':{'calculated':477},'differences':[]}, 'poisoned cache')
     return semantics['counts']
@@ -175,7 +175,7 @@ def checklist(folder, first, second):
                 mapped.append('补充差异核验.log')
             if ident in ('XLSX-K-061','XLSX-K2-030'):
                 mapped.extend(['矩阵负控.log','参数矩阵.json'])
-            note = '封存 WPS 保存件对照，未重做外部应用操作' if 'WPS' in title+links or ident in (
+            note = '封存 目标软件保存件对照，未重做外部应用操作' if 'External' in title+links or ident in (
                 'XLSX-K-146','XLSX-K2-013','XLSX-K2-045') else '本机样本与原判据'
             if ident in ('XLSX-K-149','XLSX-K-150','XLSX-K2-063','XLSX-K2-064'):
                 note = '验证核验流程与拒绝分支，正式批准另行核对'
@@ -211,7 +211,7 @@ def negative(folder):
         subprocess.run(args,check=True)
         cases = [
             ('回归版本.json',None), ('参数矩阵.json',b'[]'), ('命令路径与覆盖.tsv',b'wrong'),
-            ('三入口对照.jsonl',None), ('编译对照.jsonl',b'{}\n'), ('WPS-Core2.xlsx',b'wrong'),
+            ('三入口对照.jsonl',None), ('编译对照.jsonl',b'{}\n'), ('External-Core2.xlsx',b'wrong'),
             ('回归/agent-read.log',b'no pass'), ('图表-重开-full.xlsx',b'corrupt'),
             ('专项轨迹.tsv',b'bad\tedit\tvisit\tforbidden\t1\t1\n'),
             ('新目录/样本.log',b'not run'), ('性能/S7grid-2.json',None),
@@ -274,7 +274,7 @@ def run(folder, mode):
     if repeat.exists():
         require(verify_runs(repeat)==results, 'independent corpus replay failed')
         require(data(repeat/'run.json')['samples']==expected, 'independent replay inputs changed')
-    semantics = check_wps(folder,second)
+    semantics = check_external(folder,second)
     index = checklist(folder, first, second)
     manifest = folder/'验收摘要.json'
     ledger = folder/'逐项验收.tsv'

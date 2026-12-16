@@ -92,7 +92,7 @@ test('S-30 I08 index recovery and rejection of malformed selections and merge co
   }
 });
 
-if(sample)for(const fileName of ['UI-run-RST.xlsx','stgo.xlsx'])test('I08 WPS '+fileName+' stays editable with a full-row selection',()=>{
+if(sample)for(const fileName of ['UI-run-RST.xlsx','stgo.xlsx'])test('I08 External '+fileName+' stays editable with a full-row selection',()=>{
   const original=readFileSync(join(sample,'RST',fileName));
   const book=open(fileName,original,options);
   assert.deepEqual(book.serialize(),original);

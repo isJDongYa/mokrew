@@ -8,7 +8,7 @@ const book='pivot-filter.xlsx',sheet='Station values (2)';
 const sha=data=>createHash('sha256').update(data).digest('hex');
 export const queryFilterFixtures=[{name:book,create(path){
   const samples=process.env.MOKREW_XLSX_QUERY_SAMPLES;
-  assert.ok(samples,'MOKREW_XLSX_QUERY_SAMPLES must point to local-queries-20261216/wps');
+  assert.ok(samples,'MOKREW_XLSX_QUERY_SAMPLES must point to local-queries-20261216/external');
   copyFileSync(join(samples,'../../query-fields-20261216/mokrew/retarget.xlsx'),path);
 }}];
 

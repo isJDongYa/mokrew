@@ -21,8 +21,8 @@ const read=(s,cell)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'
 function reject(s,cell){
   const before=s.state(),previous=read(s,cell);
   for(const mode of ['incremental','full']){
-    assert.throws(()=>s.compile({mode,target:'wps',acceptFormulaTextChange:true}),{
-      code:'XLSX_WPS_UNSAFE_COPY',scope:'conditional-branch',sheetId:sheet,cell,reason:'different',
+    assert.throws(()=>s.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true}),{
+      code:'XLSX_UNSAFE_COMPATIBLE_COPY',scope:'conditional-branch',sheetId:sheet,cell,reason:'different',
     });
     assert.deepEqual(s.state(),before);
     assert.deepEqual(read(s,cell),previous);
@@ -66,7 +66,7 @@ test('safe conditional copy stays editable and does not replace the ordinary sav
     s.apply({kind:'document.batch',commands:[set('A1',0),set('B2',1),formula('C2','IF(A1=1,ERF.PRECISE(B2),-1)')]});
     const before=s.state();
     for(const mode of ['incremental','full']){
-      const result=s.compile({mode,target:'wps'});
+      const result=s.compile({mode,target:'compatible-copy'});
       assert.deepEqual(result.report.compatibility.rewritten,[{sheetId:sheet,cell:'C2'}]);
       const t=open('copy.xlsx',result.bytes,options);
       try{
@@ -85,8 +85,8 @@ test('unknown and volatile dormant expressions cannot be approved from matching 
   try{
     for(const expr of ['RAND()','UNKNOWN_FN(1)']){
       s.apply(formula('C2','IF(FALSE,ERF.PRECISE('+expr+'),7)'));
-      assert.throws(()=>s.compile({target:'wps'}),{
-        code:'XLSX_WPS_UNSAFE_COPY',sheetId:sheet,cell:'C2',reason:'unavailable',
+      assert.throws(()=>s.compile({target:'compatible-copy'}),{
+        code:'XLSX_UNSAFE_COMPATIBLE_COPY',sheetId:sheet,cell:'C2',reason:'unavailable',
       });
       assert.equal(read(s,'C2').value,7);
     }
@@ -108,7 +108,7 @@ test('implicit intersection keeps its row, column, absolute markers, edits and b
       const ordinary=open('ordinary.xlsx',s.compile({mode}).bytes,options);
       try{assert.deepEqual(cells.map(c=>read(ordinary,c).formula.text),source);}
       finally{ordinary.close();}
-      const copy=s.compile({mode,target:'wps'});
+      const copy=s.compile({mode,target:'compatible-copy'});
       assert.deepEqual(copy.report.compatibility.rewritten.map(r=>r.cell),cells);
       assert.deepEqual(cells.map(c=>read(s,c).formula.text),source);
       const t=open('copy.xlsx',copy.bytes,options);
@@ -125,14 +125,14 @@ test('implicit intersection keeps its row, column, absolute markers, edits and b
   }finally{s.close();}
 });
 test('do not infer lost syntax, cross-sheet ranges or shadowed names',async()=>{
-  const {analyzeWpsFormula:analyze}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/wpsCompatibility.js');
+  const {analyzeFormulaCompatibility:analyze}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/formulaCompatibility.js');
   assert.equal(analyze('B3:B6').issues[0].risk,'bare-range');
   for(const expr of ['B3:B6','@B6:B3','@Other!B3:B6','@A1','@E2#'])assert.equal(analyze(expr).proposal,undefined);
   for(const name of ['IF','INDEX','ROW','COLUMN','SINGLE'])assert.equal(analyze('@B3:B6',undefined,new Set([name])).proposal,undefined);
 });
 
-// C03/C04 use this same positive control in the VM. Save the four WPS
-// returns named csi-wps, cbi-wps, cai-wps and caf-wps (xlsx) and pass their
+// C03/C04 use this same positive control in the VM. Save the four External
+// returns named csi-external, cbi-external, cai-external and caf-external (xlsx) and pass their
 // directory as the first argument to replay the corresponding handoffs.
 test('QUARTILE.INC: the plain and conditional control edit through both compile modes',async()=>{
   const {readFileSync}=await import('node:fs');
@@ -178,7 +178,7 @@ test('QUARTILE.INC: the plain and conditional control edit through both compile 
       {kind:'sheet.setRange',sheet,startCell:'B1',values:[[2],[1],[3],[0],[5]]},
       formula('C1',source(plain)),formula('D1',source(guard))]});
     const original=s.compile().bytes;
-    const [copy,full]=modes.map(mode=>s.compile({mode,target:'wps'}).bytes);
+    const [copy,full]=modes.map(mode=>s.compile({mode,target:'compatible-copy'}).bytes);
     assert.equal(sha(copy),sha(full));
     assert.equal(sha(original),sha(s.compile().bytes));
     s.apply({kind:'document.batch',commands:[formula('C1',plain),formula('D1',guard)]});
@@ -190,11 +190,11 @@ test('QUARTILE.INC: the plain and conditional control edit through both compile 
       const saved=key=>readFileSync(join(dir,key+'.xlsx'));
       const match=(name,bytes)=>assert.equal(sha(saved(name)),sha(bytes),name);
       match('csi',copy);match('cbi',first[0]);
-      for(const [i,b] of edit(saved('csi-wps'),1).entries()){
+      for(const [i,b] of edit(saved('csi-external'),1).entries()){
         const name=i===0?'cai':'caf';
-        match(name,b);edit(saved(name+'-wps'),3);
+        match(name,b);edit(saved(name+'-external'),3);
       }
-      for(const [i,b] of edit(saved('cbi-wps'),2).entries())match(i===0?'cri':'crf',b);
+      for(const [i,b] of edit(saved('cbi-external'),2).entries())match(i===0?'cri':'crf',b);
     }
   }finally{s.close();}
 });

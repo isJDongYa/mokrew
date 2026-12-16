@@ -3,7 +3,7 @@ import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {sha} from './xlsx-function-roundtrip.mjs';
 
-// Use independent copies of actual WPS saves. The scenario never edits the originals.
+// Use independent copies of actual External saves. The scenario never edits the originals.
 const id=process.env.MOKREW_XLSX_DATE_CASE??'da3i';
 const name=id+'.xlsx';
 export const dateExchangeFixtures=[{name,create:target=>{

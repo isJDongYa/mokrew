@@ -10,8 +10,8 @@ export const slicerExchangeFixtures=[
 export async function checkSlicerExchange(ctx){
   const {openOffice,reopenSavedOffice,hit,until,gridValue,ui,evaluate,shot,saveDocument,project,
     passed,resize,toggleMax,mouseClick}=ctx;
-  const dir=process.env.MOKREW_WPS_SLICER_DIR;
-  assert.ok(dir,'Set MOKREW_WPS_SLICER_DIR to design2/xlsx_list/assets/03/U-K11-U-M07');
+  const dir=process.env.MOKREW_EXTERNAL_SLICER_DIR;
+  assert.ok(dir,'Set MOKREW_EXTERNAL_SLICER_DIR to design2/xlsx_list/assets/03/U-K11-U-M07');
   // Only overwrite the temporary scenario copies, never the original fixtures.
   for(const file of [table,pivot])copyFileSync(join(dir,file),join(project,file));
   const grid='.worksheet-grid:not([hidden])';
@@ -28,27 +28,27 @@ export async function checkSlicerExchange(ctx){
   await resize(1536,960);
   await openOffice(table,grid);
   await wait('.worksheet-slicer-item[title="Reviewed"][aria-selected=true]');
-  await shot('K11-WPS-before');
+  await shot('K11-External-before');
   await choose('Pending');
   await rowCount(12);
   await wait('.worksheet-slicer-item[title="North Pier"][data-no-data=true]');
   await wait('.worksheet-slicer-item[title="Outer Bay"][data-no-data=false]');
-  await shot('K11-WPS-pending');
+  await shot('K11-External-pending');
   await save(table);
   await wait('.worksheet-slicer-item[title="Pending"][aria-selected=true]');
-  await shot('K11-WPS-reopen');
-  passed('U-K11-WPS');await toggleMax(false);
+  await shot('K11-External-reopen');
+  passed('U-K11-External');await toggleMax(false);
   await openOffice(pivot,grid);
   await gridValue('Shift summary','B6','120');
   await gridValue('Port summary','B6','120');
   await choose('Gate 1');
   await gridValue('Port summary','B6','90');
   await wait('.worksheet-slicer-item[title="Gate 1"][aria-selected=true]');
-  await shot('M07-WPS-gate1');
+  await shot('M07-External-gate1');
   await save(pivot);
   await gridValue('Shift summary','B4','10');
   await gridValue('Shift summary','B5','80');
   await gridValue('Shift summary','B6','90');
-  await shot('M07-WPS-reopen');
-  passed('U-M07-WPS');await toggleMax(false);
+  await shot('M07-External-reopen');
+  passed('U-M07-External');await toggleMax(false);
 }

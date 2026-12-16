@@ -150,7 +150,7 @@ test('copy all, contents or formats across selected worksheets in one transactio
   s.undo();assert.equal(at(s,'B18',2).formattedValue,'71');s.redo();
   roundtrip(s,verifyGroup);
 }));
-if(source)test('independent WPS session: the complete series and grouped cells reopened in Mokrew',()=>{
+if(source)test('independent External session: the complete series and grouped cells reopened in Mokrew',()=>{
   assert.equal(sha(original),sha(readFileSync(join(source,'ftest.xlsx'))));
   for(const file of ['fser','ftallout'])run(s=>{
     verifySeries(s);

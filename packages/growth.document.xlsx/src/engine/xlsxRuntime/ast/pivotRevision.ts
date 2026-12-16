@@ -182,7 +182,7 @@ function reviseQueryReport(ast,command){
     throw Error('请选择有效的报表筛选项。');
   const previous=bounds(table.location.reference);
   // A page field occupies two cells above the report, with a one-row gap.
-  // WPS shifts the body only when it starts too high; removing a page field
+  // External shifts the body only when it starts too high; removing a page field
   // clears its cells but does not pull other cells back up through the gap.
   const origin={...previous.start,row:Math.max(1,previous.start.row-2)};
   const pageCells=filter===null&&info.filter===null?[]:

@@ -19,7 +19,7 @@ import { button, cursor, element, icon, input, updateIconButton, type MenuAction
 import { invoke } from './panels.js';
 import { openPathPicker } from './path-picker.js';
 import { workbookTools } from './sheet-local-data.js';
-import { sheetWpsCopy } from './sheet-wps-copy.js';
+import { sheetCompatibleCopy } from './sheet-compatible-copy.js';
 import { sheetCompressCopy } from './sheet-compress-copy.js';
 import { openSheetPreferences } from './sheet-preferences.js';
 import { chooseWorkbook, newWorkbook, showSheetFiles, type SheetTabAction } from './sheet-file-menu.js';
@@ -1744,7 +1744,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           { label: local(['本机备份', 'Local backups']), icon: 'archive-restore', run: () => sheetFileAction('versions') },
         ]),
       }, {
-        ...sheetWpsCopy(tools, async fields => (await get(fields, request?.signal)).content),
+        ...sheetCompatibleCopy(tools, async fields => (await get(fields, request?.signal)).content),
         icon: 'copy',
       }, {
         ...sheetCompressCopy(tools, async fields => (await get(fields, request?.signal)).content),

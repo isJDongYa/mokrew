@@ -24,8 +24,8 @@ import { checkXlsxProtocol, summarizeXlsxChange, xlsxCommands, xlsxProtocol } fr
 import { lookupCell, advanceHandles } from './editor/handles.js';
 import { scalarFailure, validateScalarInput } from './editor/workbook.js';
 import { projectWorksheetBranches } from './ast/worksheetBranches.js';
-import { checkWpsImageDependencies,checkWpsBranches,compatibilityPage,planCompatibility,sameCopyResult } from './ast/compatibility.js';
-import { analyzeWpsFormula } from './spreadsheet/wpsCompatibility.js';
+import { checkDisplayImageDependencies,checkPortableBranches,compatibilityPage,planCompatibility,sameCopyResult } from './ast/compatibility.js';
+import { analyzeFormulaCompatibility } from './spreadsheet/formulaCompatibility.js';
 import { historyBudget, historyCharge } from './ast/historyBudget.js';
 import { createCalculationRecord, changeLog } from './ast/sessionRecords.js';
 import { openXlsxPackage } from './parser/package.js';
@@ -446,7 +446,7 @@ function openSession(filePath,originalBytes,options) {
   // mark the editable workbook saved or replace an existing save receipt.
   function compileSnapshot({mode='incremental',strict=true,target,inspectCompatibility=false,
       acceptFormulaTextChange=false,acceptCellImageConversion=false,acceptSheetDataProjection=false}={},detached=false) {
-      const copy=target==='wps';
+      const copy=target==='compatible-copy';
       if(target!==undefined && !copy)throw new TypeError('Unknown XLSX compilation target');
       checkRevision();
       if (!['incremental','full'].includes(mode)) throw new TypeError('Invalid XLSX compilation mode');
@@ -460,24 +460,24 @@ function openSession(filePath,originalBytes,options) {
         const {commands,images,report}=compatibility;
         if (ast.source.signatureParts.length)throw Object.assign(new Error('Signed XLSX'),{code:'XLSX_SIGNED'});
         if (report.pivotLoss)
-          throw Object.assign(new Error('WPS 保存时可能丢失时间线和关联的透视数据。请正常保存并保留原工作簿。'),
-            {code:'XLSX_WPS_UNSAFE_COPY',report});
+          throw Object.assign(new Error('目标软件保存时可能丢失时间线和关联的透视数据。请正常保存并保留原工作簿。'),
+            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
         if (report.threadLoss)
-          throw Object.assign(new Error('WPS 保存时可能丢失批注对话、回复和人员信息。请保留原工作簿。'),
-            {code:'XLSX_WPS_UNSAFE_COPY',report});
+          throw Object.assign(new Error('目标软件保存时可能丢失批注对话、回复和人员信息。请保留原工作簿。'),
+            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
         if (report.worksheetData && (report.worksheetData.unsafe || acceptSheetDataProjection!==true))
           throw Object.assign(new Error(report.worksheetData.unsafe
             ?'工作表有多个数据分支，生成副本会丢失内容。请保留原工作簿。'
-            :'WPS 可能忽略工作表数据。请确认仅在兼容副本中展开有效数据分支。'),
-            {code:'XLSX_WPS_UNSAFE_COPY',report});
+            :'目标软件可能忽略工作表数据。请确认仅在兼容副本中展开有效数据分支。'),
+            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
         if (images.length && acceptCellImageConversion!==true)
-          throw Object.assign(new Error('WPS 可能丢失富值图片。仅在确认后将副本中的单元格图片转换为 DISPIMG。'),
-            {code:'XLSX_WPS_UNSAFE_COPY',report});
+          throw Object.assign(new Error('目标软件可能丢失富值图片。仅在确认后将副本中的单元格图片转换为 DISPIMG。'),
+            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
         if (report.blocked || report.incomplete || commands.length && report.readsFormula && !acceptFormulaTextChange)
           throw Object.assign(new Error('兼容副本可能丢失公式或改变公式文本。请检查兼容性报告。'),
-            {code:'XLSX_WPS_UNSAFE_COPY',report});
+            {code:'XLSX_UNSAFE_COMPATIBLE_COPY',report});
         if(commands.length){
-          checkWpsBranches(ast,compatibility.branches,options);
+          checkPortableBranches(ast,compatibility.branches,options);
           const plan=applyXlsxTransaction({...snapshot(),ast},{kind:'document.batch',commands},{
             filePath,options:{...options,cellLocator},validationGeneration,calculateFeed,
             allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
@@ -490,7 +490,7 @@ function openSession(filePath,originalBytes,options) {
             const key={sheetId:command.sheet,cell:command.cell};
             const a=lookupCell(base,key),b=lookupCell(variant,key);
             if(!a?.formula||!b?.formula||!sameCopyResult(a.content,b.content))
-              throw Object.assign(new Error('兼容转换后的公式与原式结果不同'),{code:'XLSX_WPS_UNSAFE_COPY',...key});
+              throw Object.assign(new Error('兼容转换后的公式与原式结果不同'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',...key});
           }
           ast=plan.working.ast;
           inputs=plan.working.sourceEntries;
@@ -502,10 +502,10 @@ function openSession(filePath,originalBytes,options) {
           const source=images.map(key=>{
             const native=lookupCell(ast,key)?.metadata?.richValue?.localImage;
             const data=native && inputs.get(native.partPath);
-            if (!data) throw Object.assign(new Error('缺少单元格图片资源'),{code:'XLSX_WPS_UNSAFE_COPY',...key});
+            if (!data) throw Object.assign(new Error('缺少单元格图片资源'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',...key});
             return {native,data};
           });
-          const imageCommands=images.map((key,i)=>({kind:'sheet.insertCellImage',...key,storage:'wps',
+          const imageCommands=images.map((key,i)=>({kind:'sheet.insertCellImage',...key,storage:'displayImage',
             mimeType:source[i].native.contentType,alt:source[i].native.alt??'',
             dataBase64:Buffer.from(source[i].data).toString('base64')}));
           const plan=applyXlsxTransaction({...snapshot(),ast,sourceEntries:inputs},{kind:'document.batch',commands:imageCommands},{
@@ -513,13 +513,13 @@ function openSession(filePath,originalBytes,options) {
             allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
           if (plan.validationIssues.length) throw Object.assign(new Error('图片转换需要重新验证输入'),{code:'XLSX_VALIDATION'});
           for (const [i,key] of images.entries()) {
-            const pic=lookupCell(plan.working.ast,key)?.wpsImage?.picture;
+            const pic=lookupCell(plan.working.ast,key)?.displayImage?.picture;
             const data=pic && plan.working.sourceEntries.get(pic.partPath);
             if (!data || pic.contentType!==source[i].native.contentType || pic.alt!==(source[i].native.alt??'') ||
                 !Buffer.from(data).equals(source[i].data))
-              throw Object.assign(new Error('兼容副本的图片内容或绑定已改变'),{code:'XLSX_WPS_UNSAFE_COPY',...key});
+              throw Object.assign(new Error('兼容副本的图片内容或绑定已改变'),{code:'XLSX_UNSAFE_COMPATIBLE_COPY',...key});
           }
-          checkWpsImageDependencies(ast,plan.working.ast,images,options);
+          checkDisplayImageDependencies(ast,plan.working.ast,images,options);
           ast=plan.working.ast;
           inputs=plan.working.sourceEntries;
           for (const path of plan.result.changedParts) planned.add(path);
@@ -562,7 +562,7 @@ function openSession(filePath,originalBytes,options) {
     }
 
   // A copy must never publish a normal save receipt or advance the clean cursor.
-  function wpsCopy(request) {
+  function compatibleCopy(request) {
     if (encryptedSource || documentAst.source.signatureParts.length)
       throw new Error('加密或签名的文件不能直接生成兼容副本');
     if (!/\.xlsx$/iu.test(filePath)) throw new Error('请先另存为 XLSX 文件');
@@ -578,10 +578,10 @@ function openSession(filePath,originalBytes,options) {
     }
     if (request.export!==true || !request.expected || request.expected.environmentRevision===undefined)
       throw new Error('请先预览兼容副本');
-    const {bytes,report}=compileSnapshot({target:'wps',acceptCellImageConversion:request.acceptCellImageConversion===true,
+    const {bytes,report}=compileSnapshot({target:'compatible-copy',acceptCellImageConversion:request.acceptCellImageConversion===true,
         acceptSheetDataProjection:request.acceptSheetDataProjection===true,
         acceptFormulaTextChange:request.acceptFormulaTextChange===true},true);
-    return {filename:filePath.split(/[\\/]/u).pop().replace(/\.xlsx$/iu,'（WPS 兼容副本）.xlsx'),
+    return {filename:filePath.split(/[\\/]/u).pop().replace(/\.xlsx$/iu,'（兼容副本）.xlsx'),
       base64:Buffer.from(bytes).toString('base64'),compatibility:report.compatibility};
   }
 
@@ -883,7 +883,7 @@ function openSession(filePath,originalBytes,options) {
     },
     readWorkbookView(request) {
       checkRevision(request.expected);
-      if (request.view === 'sheet-wps-copy') return wpsCopy(request);
+      if (request.view === 'sheet-compatible-copy') return compatibleCopy(request);
       if (request.view === 'sheet-compressed-copy') return compressedCopy(request);
       if (request.view === 'blank-rows') {
         return {spans:blankRowPlan(documentAst.worksheets.get(request.sheet),request.range),
@@ -1125,7 +1125,7 @@ function openSession(filePath,originalBytes,options) {
             const source=summaryCell(sheet.cells,c);
             if(!source)return c;
             const manual=live.workbook.calculation?.mode==='manual' && live.workbook.calculation.calculationCompleted===false;
-            const issues=source.formula?.text && analyzeWpsFormula(source.formula.text).issues;
+            const issues=source.formula?.text && analyzeFormulaCompatibility(source.formula.text).issues;
             return {...c,...(manual&&!c.calculationIssue&&calculationStatus(live,sheet,source,options.formulaEnvironment)),
               ...(issues?.length&&{compatibility:issues})};
           })}))};

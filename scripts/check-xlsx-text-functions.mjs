@@ -275,7 +275,7 @@ test('localized display, strict escaping, typed error text and 32767 boundary',(
   report.supplement.push({name:'locales',runs});
 });
 
-test('source spellings survive both compilers, independent WPS copy and predecessor restoration',()=>{
+test('source spellings survive both compilers, independent External copy and predecessor restoration',()=>{
   const s=blank(file,options);
   const rows=cases.filter(c=>extension.has(c.name)).map(c=>c.name==='ARRAYTOTEXT'?
     {...c,expr:'ARRAYTOTEXT(A1,1)',first:'{"甲"}',second:'{"é"}'}:c);
@@ -302,7 +302,7 @@ test('source spellings survive both compilers, independent WPS copy and predeces
       const result=roundMatrices(t,file,options,checks,matrices);
       const copies=[];
       for(const mode of ['incremental','full']){
-        const exported=t.compile({mode,target:'wps',acceptFormulaTextChange:true});
+        const exported=t.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
         const copy=open(file,exported.bytes,options);
         try{
           recalc(copy);

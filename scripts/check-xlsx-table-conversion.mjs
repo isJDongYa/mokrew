@@ -1,4 +1,4 @@
-// node scripts/check-xlsx-table-conversion.mjs "$MOKREW_XLSX_FIXTURES" [WPS pair folder]
+// node scripts/check-xlsx-table-conversion.mjs "$MOKREW_XLSX_FIXTURES" [External pair folder]
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
@@ -148,7 +148,7 @@ test('U-K13 · sparse rows and absent cells use shared styles without shifting a
   }finally{s.close();}
 });
 
-if(paired)test('U-K13 · match WPS appearance for all 114 converted cells and all six cells of the second table',()=>{
+if(paired)test('U-K13 · match External appearance for all 114 converted cells and all six cells of the second table',()=>{
   const reference=withFile('pairconverted.xlsx',s=>appearance(s,pairCell),paired);
   assert.equal(Object.keys(reference).length,120);
   withFile('pairrenamed.xlsx',s=>assert.deepEqual(appearance(s,pairCell),reference),paired);

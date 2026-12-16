@@ -366,14 +366,14 @@ for(const strict of [false,true])for(const {name,expr,start,first,change,second,
 }
 
 // Preserve the original formula text and domains for all four previously
-// blocked WPS exports, including when a cell supplies the degrees of freedom.
+// blocked External exports, including when a cell supplies the degrees of freedom.
 const edges=[
   ['PERMUTATIONA(0,3)',num],['PERMUTATIONA(0,0)',1],
   ['CHISQ.DIST.RT(10000000000,10000000000)',chi],['CHISQ.DIST(10000000000,10000000000,TRUE)',1-chi],
   ['T.DIST(1,10000000000,TRUE)',1-t1],['T.DIST(1,10000000000,FALSE)',.24197072450704482],
   ['T.DIST.RT(1,10000000000)',t1],['T.DIST.2T(1,10000000000)',2*t1],['HYPGEOM.DIST(0,1,0,2,FALSE)',num],
 ];
-test('separate WPS export keeps modern degrees, tails and edge domains',()=>{
+test('separate External export keeps modern degrees, tails and edge domains',()=>{
   const s=blank(file,options);
   try{
     const calls=[...edges,['CHISQ.INV.RT(.5,1E10)',9999999999.333334],
@@ -385,7 +385,7 @@ test('separate WPS export keeps modern degrees, tails and edge domains',()=>{
     round(s,file,options,mapped);
     for(const mode of ['incremental','full']){
       const source=s.state();
-      const out=s.compile({mode,target:'wps',acceptFormulaTextChange:true});
+      const out=s.compile({mode,target:'compatible-copy',acceptFormulaTextChange:true});
       assert.deepEqual(s.state(),source);
       const copy=open(file,out.bytes,options);
       try{
@@ -418,9 +418,9 @@ test('MODE.MULT retains its fixed owner and can also resize an explicit dynamic 
     report.modeMult=states;
   }finally{s.close()}
 });
-if(process.argv[3])test('VM B direct-entry WPS caches are evidence, local recalc keeps imported spellings',()=>{
+if(process.argv[3])test('VM B direct-entry External caches are evidence, local recalc keeps imported spellings',()=>{
   const bytes=readFileSync(process.argv[3]),before=sha(bytes);
-  const s=open('wps.xlsx',bytes,options);
+  const s=open('external.xlsx',bytes,options);
   try{
     const checks=edges.map(([name,v],i)=>['H'+(i+4),(i===3?'_xlfn.':'')+name,v]);
     const imported=checks.map(([ref,text],i)=>{
@@ -431,7 +431,7 @@ if(process.argv[3])test('VM B direct-entry WPS caches are evidence, local recalc
       assert.equal(cell.value,i===3?.500001880631945:'#NAME?');
       return {ref,text,value:cell.value,kind:cell.valueKind,source:cell.resultSource};
     });
-    const result=round(s,'wps.xlsx',options,checks,t=>{
+    const result=round(s,'external.xlsx',options,checks,t=>{
       for(const [i,[ref,text,value]] of checks.entries()){
         assert.equal(read(t,ref).formula.kind,i===3?'normal':'dynamicArray');
         verify(t,ref,value,text);
@@ -439,13 +439,13 @@ if(process.argv[3])test('VM B direct-entry WPS caches are evidence, local recalc
     });
     assert.equal(sha(bytes),before);
     assert.equal(sha(readFileSync(process.argv[3])),before);
-    report.wps={before,imported,local:result};
+    report.external={before,imported,local:result};
   }finally{s.close()}
 });
 after(()=>{
   assert.equal(report.cases.length,208);
   assert.equal(report.edges.length,2);
   assert.equal(report.modeMult.length,3);
-  if(process.argv[3])assert.ok(report.wps);
+  if(process.argv[3])assert.ok(report.external);
   if(process.argv[2])writeFileSync(process.argv[2],JSON.stringify(report,null,2)+'\n');
 });

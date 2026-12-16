@@ -1,6 +1,6 @@
 import {strFromU8,strToU8,unzipSync,zipSync} from 'fflate';
 
-// Local WPS observations on fixture 04. H131:H155 were added only after the C5 edit.
+// Local External observations on fixture 04. H131:H155 were added only after the C5 edit.
 // [cell, OOXML formula, cache type, original cache, result with C5=20, formula attributes]
 export const samples=[
   ["H4","SUMIF(D4:D7,\"Pending\",C4:C7)","n","35.8","38.2"],

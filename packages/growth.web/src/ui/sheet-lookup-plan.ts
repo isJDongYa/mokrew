@@ -55,7 +55,7 @@ export function defaultFields(left:LookupTable,right:LookupTable) {
     const name=key(c.value),to=names.get(name);
     if(to!==undefined){matches.push({from,to});names.delete(name)}
   });
-  // WPS assigns common leading headings to the compound key and the final one to the output.
+  // The editor assigns common leading headings to the compound key and the final one to the output.
   if(matches.length>1)return {outputs:[matches.pop()!],keys:matches};
   const first=matches[0]??{from:0,to:0};
   const last=(table:LookupTable,k:number)=>table.rows[0]!.length-1===k?k-1:table.rows[0]!.length-1;

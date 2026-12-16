@@ -57,7 +57,7 @@ assert.ok(records.length>=87 && tests>=754);
 const interop=native('WPS实机往返.tsv').trimEnd().split(/\r?\n/u).slice(1);
 assert.equal(interop.length,106);
 for(const line of interop)assert.equal(line.split('\t').at(-2),'是');
-console.log(JSON.stringify({tests,scripts:records.length,commands:changed.size,service:service.size,functions:fn.size,wps:interop.length}));
+console.log(JSON.stringify({tests,scripts:records.length,commands:changed.size,service:service.size,functions:fn.size,external:interop.length}));
 const load=(code,i=1)=>JSON.parse(read((current?'性能/':'')+code+'-'+i+'.json'));
 function validateHot(sample){
   assert.equal(sample.ok,true);
@@ -128,7 +128,7 @@ const functions=native('WPS函数逐格.tsv').trimEnd().split(/\r?\n/u).slice(1)
 assert.deepEqual(functions.map(row=>row[0]),names);
 const differences=functions.filter(row=>row[6]==='否');
 assert.deepEqual(differences.map(row=>row[0]),JSON.parse(native('函数复算.json')).delta.map(row=>row[0]));
-console.log('WPS independent recalculations',functions.length,'different',differences.length);
+console.log('External independent recalculations',functions.length,'different',differences.length);
 const outputs=lines('编译对照.jsonl').map(JSON.parse);
 const audited=new Set();
 for(const record of outputs){
@@ -144,7 +144,7 @@ console.log('Compiled and reopened',outputs.length,'examples covering',audited.s
 // results. Do not treat an untouched copy as an interoperability round trip.
 const reverse=JSON.parse(native('反向往返.json'));
 for(const [name,hash] of Object.entries(reverse.sha256)){
-  assert.ok(['WPS-本机回归原件.xlsx','Mokrew-本机回归补录.xlsx','WPS-本机回归复核.xlsx'].includes(name));
+  assert.ok(['External-本机回归原件.xlsx','Mokrew-本机回归补录.xlsx','External-本机回归复核.xlsx'].includes(name));
   assert.equal(createHash('sha256').update(readFileSync(join(reference,name))).digest('hex'),hash,name);
 }
 assert.equal(new Set(Object.values(reverse.sha256)).size,3);
@@ -162,4 +162,4 @@ const inventory=JSON.parse(read('本机样本读取.json'));
 assert.ok(inventory.filter(f=>f.status==='opened').length>=155);
 assert.deepEqual(inventory.filter(f=>f.status==='rejected').map(f=>f.name).sort(),
   ['xlsx-37-agile-intake-vault.xlsx','xlsx-37-standard-intake-vault.xlsx']);
-console.log('Local fixture files',inventory.length,'WPS native return',reverse.saved.total,'WPS drawing sheets',drawings.reopened.sheets.length);
+console.log('Local fixture files',inventory.length,'External native return',reverse.saved.total,'External drawing sheets',drawings.reopened.sheets.length);
