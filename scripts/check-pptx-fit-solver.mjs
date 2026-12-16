@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {test} from 'node:test';
+import {strFromU8,unzipSync} from 'fflate';
 import {createCanvas} from '@napi-rs/canvas';
 import {solvePptxTextFit} from '../dist/tree/node_modules/@mokrew/document/dist/drawing/pptx-text-fit.js';
 import {createPptxDocumentSession} from '../dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js';
@@ -38,9 +39,22 @@ test('P third-round box, non-painting measurements and actual drawing agree acro
   const shape=(session,name='Shrink')=>session.ast().presentation.slides[0].elements.find(s=>s.name===name);
   const witness=[];
   const pixels=()=>sha(ctx.getImageData(0,0,360,100).data);
+  const savedProperties=bytes=>{
+    const slide=strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml']);
+    const start=slide.indexOf('name="Shrink"');
+    assert.ok(start>0);
+    const body=slide.slice(start,slide.indexOf('</p:sp>',start));
+    const sizes=[...body.matchAll(/<a:rPr [^>]*sz="(\d+)"/gu)].map(item=>Number(item[1]));
+    assert.ok(sizes.length && sizes.every(value=>value===2400));
+    return {sizes,fit:body.match(/<a:normAutofit[^>]*>/u)?.[0]};
+  };
+  const geometry=layout=>({lineEnds:layout.lines.map(line=>line.end),
+    boxes:layout.lines.map(line=>line.bounds),glyphs:layout.glyphs.length,
+    sampleGlyph:layout.glyphs[0]?.polygon,fullyHidden:layout.glyphs.filter(item=>item.visible.length===0).length});
   const change=(length,count=1)=>{
     const paragraphs=Array.from({length:count},()=>({runs:[{text:'1234567890'.repeat(length).slice(0,length/count),fontSize:24,fontFamily:'Courier New'}]}));
     doc.apply({kind:'presentation.setShapeText',slideId:doc.ast().presentation.slides[0].id,shapeId:shape(doc).id,paragraphs});
+    const state=doc.state(),ast=doc.ast();
     const before=JSON.stringify(shape(doc).textBody);
     const body=shape(doc).textBody;
     const visible=pixels(),budget=layout.remaining;
@@ -48,6 +62,9 @@ test('P third-round box, non-painting measurements and actual drawing agree acro
     assert.deepEqual(measurePptxText(ctx,layout,frame,body),measured);
     assert.equal(visible,pixels());
     assert.equal(layout.remaining,budget);
+    assert.equal(doc.ast(),ast);
+    assert.deepEqual(doc.state(),state);
+    assert.equal(JSON.stringify(shape(doc).textBody),before);
     const drawn=paintText(ctx,layout,frame,body);
     assert.deepEqual(drawn,measured);
     assert.equal(JSON.stringify(shape(doc).textBody),before);
@@ -56,9 +73,13 @@ test('P third-round box, non-painting measurements and actual drawing agree acro
     assert.equal(fixed.scale,1);
     const regrown=measurePptxText(ctx,layout,frame,{...body,properties:{...body.properties,fontScale:50}});
     if (length===8) assert.equal(regrown.scale,1);
-    witness.push({length,count,scale:drawn.scale,lines:drawn.lineCount,probes:drawn.fitProbes,overflow:drawn.overflow,
+    const compiled=doc.serialize();
+    const properties=savedProperties(compiled);
+    writeFileSync(join(output,'length-'+length+'.pptx'),compiled);
+    witness.push({length,count,inputHash:sha(before),revision:state.revision,dirty:state.dirty,
+      properties,geometry:geometry(measured),pixelsBefore:visible,sha256:sha(compiled),scale:drawn.scale,lines:drawn.lineCount,probes:drawn.fitProbes,overflow:drawn.overflow,
       exhausted:drawn.fitExhausted,original:drawn.fonts[0].originalSize,font:drawn.fonts[0].family,clipped:drawn.clippedRanges,
-      fixed:{scale:fixed.scale,overflow:fixed.overflow},baseline:drawn.lastBaseline});
+      fixed:{scale:fixed.scale,overflow:fixed.overflow,geometry:geometry(fixed)},baseline:drawn.lastBaseline});
   };
   try {
     const blank=pixels();
@@ -80,7 +101,8 @@ test('P third-round box, non-painting measurements and actual drawing agree acro
         for(const p of box.textBody.paragraphs) assert.equal(p.runs[0].fontSize,24);
         const next=measurePptxText(ctx,layout,frame,box.textBody);
         assert.equal(next.scale,witness.at(-1).scale);
-        files.push({sha256:sha(bytes),scale:next.scale,lines:next.lineCount});
+        assert.deepEqual(geometry(next),witness.at(-1).geometry);
+        files.push({sha256:sha(bytes),scale:next.scale,lines:next.lineCount,geometry:geometry(next),properties:savedProperties(bytes)});
         bytes=reopened.serialize();
       } finally {reopened.close()}
     }
