@@ -28,6 +28,7 @@ export class DocumentSessions<TBinding extends Binding = Binding> {
   private readonly generations = new WeakMap<Binding, string>();
   private readonly tails = new Map<string, Promise<void>>();
   private readonly requests = new Map<string, Map<string, Replay>>();
+  private readonly snapshots = new Map<string, Set<Promise<void>>>();
   private closing = false;
 
   constructor(private readonly resolve: (format: Format) => DocumentEngine | undefined) {}
@@ -65,6 +66,27 @@ export class DocumentSessions<TBinding extends Binding = Binding> {
     return result;
   }
 
+  /** A snapshot-capable adapter can keep editing while an older, frozen
+   * publication is outstanding. The adapter must check the publication epoch. */
+  snapshot<T>(id: string, execute: () => Promise<T>): Promise<T> {
+    if (this.closing) return Promise.reject(new Error('文档服务正在关闭'));
+    const set = this.snapshots.get(id) ?? new Set<Promise<void>>();
+    this.snapshots.set(id, set);
+    const finish = () => {
+      set.delete(task);
+      if (!set.size) this.snapshots.delete(id);
+    };
+    const result = (this.tails.get(id) ?? Promise.resolve()).then(execute);
+    const task = result.then(finish, finish);
+    set.add(task);
+    return result;
+  }
+
+  closeDocument<T>(id: string, execute: () => Promise<T>) {
+    const accepted = [...(this.snapshots.get(id) ?? [])];
+    return this.run(id, async () => { await Promise.all(accepted); return execute() });
+  }
+
   // v1 providers may already have stronger durable receipts. Keep those in
   // their adapters. Requests without an ID only participate in serialization.
   edit(id: string, args: DocumentFields, agent: boolean, execute: () => Promise<unknown>): Promise<unknown> {
@@ -94,7 +116,7 @@ export class DocumentSessions<TBinding extends Binding = Binding> {
   forget(id: string) { this.requests.delete(id) }
   async drain() {
     this.closing = true;
-    await Promise.all(this.tails.values());
+    await Promise.all([...this.tails.values(), ...[...this.snapshots.values()].flatMap(set => [...set])]);
     this.requests.clear();
   }
 }
