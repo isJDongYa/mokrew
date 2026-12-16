@@ -49,7 +49,7 @@ test('DOCX-E182 inserts three native warp presets and keeps editable WordArt tex
   assert.equal(after[0].box.paragraphs[0].runs[0].color.toUpperCase(), '#166080');
   const parts = unzipSync(readFileSync(file));
   const xml = Buffer.from(parts['word/document.xml']).toString();
-  assert.equal((xml.match(/<wps:bodyPr [^>]*fromWordArt="1"/gu) ?? []).length, 3);
+  assert.equal((xml.match(/<[\w.-]+:bodyPr [^>]*fromWordArt="1"/gu) ?? []).length, 3);
   assert.match(xml, /<w:t xml:space="preserve">Intake round verified<\/w:t>/u);
   assert.match(xml, /<a:prstTxWarp prst="textArchUp"><a:avLst\/><\/a:prstTxWarp>/u);
   assert.equal(Object.keys(parts).filter(part => part.startsWith('word/media/')).length, 0);
