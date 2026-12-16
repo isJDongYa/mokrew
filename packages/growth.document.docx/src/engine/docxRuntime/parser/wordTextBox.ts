@@ -3,13 +3,13 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, findOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { paint } from './wordDiagramDrawing.js';
 
-const wps = OOXML_NAMESPACE.wordprocessingShape;
+const wsh = OOXML_NAMESPACE.wordprocessingShape;
 const word = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml]);
 const drawing = new Set([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]);
 const namespace = (node, families) => node && families.has(node.name.namespaceUri);
 const children = (node, name) => node ? childOoxmlElements(node, undefined, name) : [];
 const pick = (node, families, name) => children(node, name).find(item => namespace(item, families));
-const wsp = (node, name) => childOoxmlElements(node, wps, name)[0];
+const wsp = (node, name) => childOoxmlElements(node, wsh, name)[0];
 const prop = (node, key) => getOoxmlAttribute(node, undefined, key);
 const point = (value, fallback) => Number.isFinite(Number(value)) && value !== undefined ? Number(value) / 12_700 : fallback;
 const unsignedShort = value => /^\d{1,5}$/u.test(value ?? '') && Number(value) <= 65_535 ? Number(value) : undefined;
@@ -68,7 +68,7 @@ export function wordArtTextNode(shape) {
 
 export function readWordTextBox(drawingElement, theme) {
     if (!drawingElement) return;
-    const shapes = findOoxmlElements(drawingElement, wps, 'wsp');
+    const shapes = findOoxmlElements(drawingElement, wsh, 'wsp');
     if (shapes.length !== 1) return;
     const shape = shapes[0];
     const initial = wsp(shape, 'txbx');

@@ -54,7 +54,7 @@ export async function checkXlsxReferenceApps({ openOffice, reopenSavedOffice, hi
   if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'Mokrew-reference-135.xlsx'));
   const reference = process.env.MOKREW_XLSX_REFERENCE_WITNESS;
   if (reference) {
-    assert.deepEqual(readFileSync(path), readFileSync(reference), 'Excel, WPS and Mokrew must open the same bytes');
+    assert.deepEqual(readFileSync(path), readFileSync(reference), 'Both external readers and Mokrew must open the same bytes');
     passed('XLSX-V013', 'XLSX-V014', 'XLSX-V025', 'XLSX-V027', 'XLSX-V415');
   }
   await toggleMax(false);
