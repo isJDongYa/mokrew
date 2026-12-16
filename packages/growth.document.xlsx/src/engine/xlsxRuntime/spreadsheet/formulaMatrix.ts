@@ -1,3 +1,5 @@
+import { NumericSum } from '../ast/accumulator.js';
+
 type Matrix = ReadonlyArray<ReadonlyArray<number>>;
 type MatrixError = '#NUM!' | '#VALUE!' | '#N/A' | '#DIV/0!';
 type MatrixValue = number | MatrixError;
@@ -10,19 +12,54 @@ export function multiplyMatrices(left: Matrix, right: Matrix): number[][] | Matr
   const width = right[0]!.length;
   if (left.length * right.length * width > maxDenseOperations) return '#NUM!';
   const columns = transpose(right);
-  const result = left.map(row => columns.map(column => dot(row, column)));
+  const result = left.map(row => columns.map(column => {
+    const sum = new NumericSum();
+    for (let i = 0; i < row.length; i++) sum.add(row[i]! * column[i]!);
+    return sum.total();
+  }));
   return result.every(row => row.every(Number.isFinite)) ? result : '#NUM!';
+}
+
+// Fraction-free elimination gives an exact singularity test for small
+// integral matrices. Ordinary elimination can manufacture a tiny nonzero
+// final pivot, and a huge, spurious inverse for a dependent row.
+function integerDeterminant(source: Matrix) {
+  const data = source.map(row => row.map(BigInt));
+  const size = data.length;
+  let divisor = 1n, sign = 1n;
+  for (let col = 0; col < size - 1; col++) {
+    if (!data[col]![col]) {
+      const next = data.findIndex((row,i) => i > col && row[col] !== 0n);
+      if (next < 0) return 0n;
+      [data[col],data[next]] = [data[next]!,data[col]!];
+      sign = -sign;
+    }
+    const row = data[col]!, pivot = row[col]!;
+    for (let i = col + 1; i < size; i++) {
+      const target = data[i]!;
+      for (let j = col + 1; j < size; j++) {
+        target[j] = (target[j]! * pivot - target[col]! * row[j]!) / divisor;
+      }
+    }
+    divisor = pivot;
+  }
+  return sign * data[size-1]![size-1]!;
 }
 
 export function solveSquareMatrix(source: Matrix, invert: boolean): number | number[][] | MatrixError {
   const size = source.length;
   if (source[0]!.length !== size) return '#VALUE!';
   if (size ** 3 > maxDenseOperations) return '#NUM!';
+  if (size <= 16 && source.every(row => row.every(Number.isSafeInteger))) {
+    const exact = integerDeterminant(source);
+    if (!invert) return Number(exact);
+    if (!exact) return '#NUM!';
+  }
   const rowWidth = invert ? size * 2 : size;
   const data = source.map((row, index) => invert
     ? [...row, ...Array.from({ length: size }, (_, column) => Number(index === column))]
     : [...row]);
-  let determinant = 1;
+  let determinant = 1, exponent = 0;
   for (let index = 0; index < size; index++) {
     let pivot = index;
     for (let row = index + 1; row < size; row++) {
@@ -34,8 +71,16 @@ export function solveSquareMatrix(source: Matrix, invert: boolean): number | num
     }
     const row = data[index]!;
     const value = row[index]!;
+    if (!Number.isFinite(value)) return '#NUM!';
     if (!value) return invert ? '#NUM!' : 0;
-    determinant *= value;
+    if (!invert) {
+      // Keep the product in range even if very large pivots precede
+      // reciprocal ones. Apply the combined scale only at the end.
+      const power = Math.min(1023, Math.floor(Math.log2(Math.abs(value))));
+      determinant *= value / 2 ** power;
+      exponent += power;
+      if (Math.abs(determinant) >= 2) { determinant /= 2; exponent++; }
+    }
     if (invert) for (let column = index; column < rowWidth; column++) row[column] = row[column]! / value;
     for (let index2 = invert ? 0 : index + 1; index2 < size; index2++) {
       if (index2 === index) continue;
@@ -46,9 +91,10 @@ export function solveSquareMatrix(source: Matrix, invert: boolean): number | num
     }
   }
   if (invert) {
-    const inverse = data.map(row => row.slice(size).map(value => value || 0));
+    const inverse = data.map(row => row.slice(size).map(value => value === 0 ? 0 : value));
     return inverse.every(row => row.every(Number.isFinite)) ? inverse : '#NUM!';
   }
+  determinant *= 2 ** exponent;
   return Number.isFinite(determinant) ? determinant || 0 : '#NUM!';
 }
 

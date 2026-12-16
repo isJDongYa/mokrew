@@ -361,7 +361,8 @@ export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocu
   await wait(choice('Excluded'),'filter search finds matching values');
   assert.equal(await evaluate('!'+ui(choice('Ready'))),true);
   assert.ok(await evaluate(ui(filterDialog+' .worksheet-filter-all')+'?.textContent.includes("全选匹配项")'));
-  await mouseClick(choice('Excluded'));
+  assert.equal(await evaluate(ui(choice('Excluded'))+'.checked'),true);
+  await mouseClick(filterDialog+' .worksheet-filter-add input');
   await hit('apply the checked values in the filter',filterDialog+' button[aria-label="确定"]');
   await until(()=>evaluate(ui(filter)+'?.dataset.filtered === "false"'),'selecting every value clears the active criterion');
   assert.equal(await evaluate(ui(filter)+'?.getAttribute("aria-expanded")'),'false');

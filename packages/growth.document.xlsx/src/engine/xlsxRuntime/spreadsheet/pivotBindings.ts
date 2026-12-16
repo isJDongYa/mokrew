@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import {validatePivotContent} from './pivotContentModel.js';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -119,6 +120,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     const workbookLinks=graph.relationshipSets.find(item=>item.sourcePart===parts.workbook)?.relationships??[];
     const features=validateWorkbookPivotGroups(entries,profile,parts.workbook,workbookLinks,extended,caches,tables,timelineOnly);
     const used=new Set<string>();
+    const fieldCounts=new Map<string,number>();
     for (const table of tables) {
         const path=table.partPath;
         if (claimed.has(path)) invalid(path,'multiple worksheet relationships');
@@ -128,6 +130,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
             invalid(path,'cacheId '+table.cacheId+' and pivotCacheDefinition relationship disagree');
         used.add(cache.partPath);
         validateTable(table,cache);
+        fieldCounts.set(path,cache.fields.length);
     }
     const names=new Set(workbook.definedNames.map(item=>item.name.toUpperCase()));
     if (caches.some(cache=>cache.source.definedName)) {
@@ -147,6 +150,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     for (const cache of caches) {
         const path=cache.partPath, definition=root(entries,path);
         if (!used.has(path) && !timelineOnly.has(path) && !features.olapCaches.has(cache.extensionCacheId!)) invalid(path,'cache has no pivot table');
+        fieldCounts.set(path,cache.fields.length);
         const sources=kids(definition,'cacheSource');
         if (sources.length!==1 || kids(definition,'cacheFields').length!==1)
             invalid(path,'expected one cacheSource and one cacheFields group');
@@ -176,6 +180,8 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
         if (targets.length>1 || id!==targets[0]?.id || cache.records?.partPath!==targets[0]?.resolvedTarget)
             invalid(path,'records relationship does not match r:id '+id);
         if (cache.records) {
+            if(!timelineOnly.has(path)||!fieldCounts.has(cache.records.partPath))
+                fieldCounts.set(cache.records.partPath,cache.fields.length);
             claimed.add(cache.records.partPath);
             validateRecords(cache,cache.records,timelineOnly.has(path) ? reportOwners.get(cache.records.partPath) : undefined);
         } else if (cache.saveData && cache.recordCount) invalid(path,'missing saved pivot records');
@@ -202,6 +208,8 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
     });
     validateXlsxSlicerBindings(entries, graph, inspection, workbook.advancedData, boundTables,features);
     validateXlsxTimelineBindings(entries, graph, inspection, workbook.advancedData, timelineOnly);
+    // Preserve the more specific binding diagnostics for shared cache records.
+    for(const [path,count] of fieldCounts)validatePivotContent(root(entries,path),path,count);
 }
 
 function validateTable(table:Table,cache:Cache) {

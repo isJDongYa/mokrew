@@ -4,6 +4,7 @@ import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
+import { cacheProperties, cacheFieldProperties as standardCacheField, pivotAttributes, reportProperties, pivotSelections } from './pivotContentModel.js';
 import { pivotDynamicSource } from './pivotDynamicSource.js';
 import { pivotCalculationSettings } from './pivotCalculationSettings.js';
 import { cacheFieldProperties,reportFieldProperties } from './pivotFieldExtensions.js';
@@ -53,6 +54,7 @@ export function parseXlsxAdvancedDataCatalog(entries, inspection) {
     return Object.freeze({
         pivotCacheDefinitions: Object.freeze(pivotCacheDefinitions),
         pivotTables: Object.freeze(pivotTables),
+        ...pivotSelections(entries, inspection, pivotTables),
         pivotLinks: Object.freeze(pivotLinks),
         queryTables: Object.freeze(queryTables),
         artifacts: Object.freeze(artifacts),
@@ -99,6 +101,7 @@ function parsePivotCacheDefinition(entries, packageModel, inspection, relationsh
         ...pivotSubtotalSettings(root),
         ...readXlsxPivotCacheExtensions(root, ns),
         ...features,
+        ...cacheProperties(root),
         ...cacheFieldProperties(root,features.cacheIdVersion),
         ...(cacheGroup && {cacheGroup}),
         relationshipId: relationship.id,
@@ -164,6 +167,7 @@ function parseCacheField(element, index, namespaceUri) {
     return Object.freeze({
         index,
         name: requiredText(element, 'name'),
+        ...standardCacheField(element),
         ...(optionalUnsigned(element, 'numFmtId') !== undefined ? { numberFormatId: optionalUnsigned(element, 'numFmtId') } : {}),
         databaseField: booleanAttribute(element, 'databaseField', true),
         caption: getOoxmlAttribute(element, undefined, 'caption'),
@@ -272,6 +276,7 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
         const subtotals = ['sum', 'countA', 'avg', 'max', 'min', 'product', 'count', 'stdDev', 'stdDevP', 'var', 'varP'];
         return Object.freeze({
             ...(optionalUnsigned(field, 'numFmtId') !== undefined ? { numberFormatId: optionalUnsigned(field, 'numFmtId') } : {}),
+            properties: pivotAttributes(field),
             index, axis: getOoxmlAttribute(field, undefined, 'axis'), name: getOoxmlAttribute(field, undefined, 'name'),
             compact: booleanAttribute(field, 'compact', true), outline: booleanAttribute(field, 'outline', true),
             ...(getOoxmlAttribute(field, '', 'sortType')!==undefined?{sortType:getOoxmlAttribute(field, '', 'sortType')}:{}),
@@ -324,6 +329,7 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
             compactData: booleanAttribute(root, 'compactData', true), outlineData: booleanAttribute(root, 'outlineData', false),
             indent: optionalUnsigned(root, 'indent') ?? 1 }),
         dataCaption: requiredText(root, 'dataCaption'),
+        ...reportProperties(root),
         ...(getOoxmlAttribute(root,'','grandTotalCaption')!==undefined &&
             {grandTotalCaption:getOoxmlAttribute(root,'','grandTotalCaption')}),
         ...(firstOoxmlElement(root,ns,'filters') && {hasFilters:true}),
@@ -363,12 +369,12 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
 
 function optionalSigned(element, name) {
     const raw = getOoxmlAttribute(element, undefined, name);
-    if (!/^[+-]?\d+$/u.test(raw ?? '')) return undefined;
+    if (!/^[+-]?\d+$/u.test(raw?.trim() ?? '')) return undefined;
     const value = Number(raw);
     return value >= -0x80000000 && value <= 0x7FFFFFFF ? value : undefined;
 }
 function signedPivotField(raw) {
-    if (!/^-?\d+$/u.test(raw ?? '')) return undefined;
+    if (!/^[+-]?\d+$/u.test(raw?.trim() ?? '')) return undefined;
     const value = Number(raw);
     return Number.isSafeInteger(value) && value >= -2 && value <= 0x7FFFFFFF ? value : undefined;
 }
@@ -382,7 +388,7 @@ function parsePivotFormulaAxis(root, prefix, ns) {
     const displayed = childOoxmlElements(items ?? root, ns, 'i').map(item => Object.freeze({
         kind: getOoxmlAttribute(item, undefined, 't') ?? 'data',
         dataField: optionalUnsigned(item, 'i'), repeat: optionalUnsigned(item, 'r') ?? 0,
-        indexes: Object.freeze(childOoxmlElements(item, ns, 'x').map(index => optionalUnsigned(index, 'v') ?? 0)),
+        indexes: Object.freeze(childOoxmlElements(item, ns, 'x').map(index => optionalSigned(index, 'v') ?? 0)),
     }));
     if (fields && !assignments.length) throw new Error('XLSX '+prefix+'Fields cannot be empty');
     assertCount(fields, assignments.length, 'pivot axis fields');
@@ -475,7 +481,7 @@ function assertInternal(entries, relationship, label) { if (relationship.targetM
 function requiredText(element, name) { const value = getOoxmlAttribute(element, undefined, name); if (!value) throw new Error(`XLSX ${name} is required`); return value; }
 function requiredUnsigned(element, name) { const value = optionalUnsigned(element, name); if (value === undefined) throw new Error(`XLSX ${name} is required`); return value; }
 function optionalUnsigned(element, name) { if (!element) return undefined; const raw = getOoxmlAttribute(element, undefined, name); return raw === undefined ? undefined : unsignedValue(raw, name); }
-function unsignedValue(raw, name) { if (!/^\d+$/u.test(raw ?? '')) throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`); const value = Number(raw); if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF) throw new Error(`XLSX ${name} is out of range: ${raw}`); return value; }
+function unsignedValue(raw, name) { if (!/^(?:\+?\d+|-0+)$/u.test(raw?.trim() ?? '')) throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`); const value = Number(raw); if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF) throw new Error(`XLSX ${name} is out of range: ${raw}`); return value; }
 function numberValue(raw) { const value = Number(raw); if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(raw.trim()) || !Number.isFinite(value)) throw new Error(`XLSX pivot numeric value is invalid: ${raw}`); return value; }
-function booleanAttribute(element, name, fallback) { const raw = getOoxmlAttribute(element, undefined, name); if (raw === undefined) return fallback; if (['1', 'true', 'on'].includes(raw)) return true; if (['0', 'false', 'off'].includes(raw)) return false; throw new Error(`XLSX ${name} boolean is invalid: ${raw}`); }
+function booleanAttribute(element, name, fallback) { const raw = getOoxmlAttribute(element, undefined, name)?.trim(); if (raw === undefined) return fallback; if (['1', 'true', 'on'].includes(raw)) return true; if (['0', 'false', 'off'].includes(raw)) return false; throw new Error(`XLSX ${name} boolean is invalid: ${raw}`); }
 function assertCount(element, actual, label) { const expected = optionalUnsigned(element, 'count'); if (expected !== undefined && expected !== actual) throw new Error(`XLSX ${label} count ${expected} does not match ${actual}`); }

@@ -17,8 +17,8 @@ const hidden=s=>sheet(s).rows.filter(row=>row.hidden).map(row=>row.index);
 const filter=s=>sheet(s).autoFilter;
 const criterion=s=>filter(s).columns[0].criteria;
 const edit=(s,cell,value)=>s.apply({kind:'sheet.setCell',sheet:sheetId,cell,value});
-const apply=(s,clear=false)=>s.apply({kind:'sheet.setAutoFilterColumn',sheetId,columnId:2,
-  reference:filter(s).reference,...(clear?{criteria:null,clearFilteredRows:true}:{criteria:{kind:'reapply',asOf:'2026-12-16'}})});
+const apply=(s,clear=false,filtered)=>s.apply({kind:'sheet.setAutoFilterColumn',sheetId,columnId:2,
+  reference:filter(s).reference,...(clear?{criteria:null,clearFilteredRows:true,...(filtered?{importedRowVisibility:{manual:[],filtered}}:{})}:{criteria:{kind:'reapply',asOf:'2026-12-16'}})});
 
 function imported(rule,{values=[10,20,30,40],flags=[],button='',format=''}={},run) {
   let xml=strFromU8(source[page]);
@@ -95,12 +95,16 @@ test('reapplying an unchanged criterion persists filterMode and clearing removes
   });
 });
 for(const [kind,rule] of [['comparison',custom],['list',list]]){
-  test(kind+' remembers the old exclusion before the first edit and releases it on reapply',()=>{
+  test(kind+' preserves an ambiguous hide through reapply until an explicit release',()=>{
     imported(rule,{flags:[7,8]},s=>{
       edit(s,'C7',10);
       apply(s);
-      round(s,t=>active(t,[8]));
+      round(s,t=>active(t,[7,8]));
       apply(s,true);
+      round(s,t=>cleared(t,[7,8]));
+      assert.ok(s.undo());
+      s.apply({kind:'sheet.setRowProperties',sheetId,row:7,hidden:false});
+      apply(s,true,[8]);
       round(s,t=>cleared(t,[]));
     });
   });
@@ -111,7 +115,7 @@ for(const [kind,rule] of [['comparison',custom],['list',list]]){
         assert.ok(sheet(t).filterVisibility.manual.has(5));
         assert.deepEqual(hidden(t),[5,7,8]);
       });
-      apply(s,true);
+      apply(s,true,[7,8]);
       round(s,t=>cleared(t,[5]));
     });
   });
@@ -129,5 +133,22 @@ for(const [label,id,stop,expected] of [
   imported('<iconFilter iconSet="3Arrows"'+(id===null?'':' iconId="'+id+'"')+'/>',{format},s=>{
     apply(s);
     round(s,t=>active(t,expected));
+  });
+});
+
+test('native date comparison and relative date commands use the workbook date system and reject ambiguous dates',()=>{
+  const values=['15','16','17','18'].map(day=>'2026-12-'+day+'T00:00:00');
+  imported(custom,{values},s=>{
+    const filterBy=criteria=>s.apply({kind:'sheet.setAutoFilterColumn',sheetId,columnId:2,reference:'A4:D8',criteria});
+    filterBy({kind:'custom',and:true,conditions:[
+      {operator:'greaterThanOrEqual',value:'46372'},{operator:'lessThan',value:'46374'}]});
+    round(s,t=>active(t,[5,8]));
+    for(const asOf of [undefined,'2026-02-29','16/12/2026'])assert.throws(()=>filterBy({kind:'dynamic',type:'today',asOf}));
+    assert.deepEqual(hidden(s),[5,8]);
+    filterBy({kind:'dynamic',type:'today',asOf:'2026-12-16'});
+    round(s,t=>{
+      active(t,[5,7,8]);
+      assert.deepEqual([criterion(t).value,criterion(t).maximumValue],[46372,46373]);
+    });
   });
 });

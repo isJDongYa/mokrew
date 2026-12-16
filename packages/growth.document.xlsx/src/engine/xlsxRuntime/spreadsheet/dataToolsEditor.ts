@@ -8,7 +8,7 @@ import { appendXlsxConditionalStyle, applyXlsxRangeStyleEdit } from './styleEdit
 import { planTextToColumns } from '../ast/dataToolsView.js';
 import { checkDelimitedTarget } from '../ast/delimitedTarget.js';
 import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
-import { xlsxFilterRgb } from '../ast/worksheetFilters.js';
+import { xlsxCellFilterRgb, xlsxFilterRgb } from '../ast/worksheetFilters.js';
 import { parseXlsxSharedStringTable, synchronizeSharedStringCounts } from './sharedStrings.js';
 import { planRowCompaction } from '../ast/deduplicateRows.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
@@ -68,11 +68,14 @@ export function applyXlsxSortRangeEdit(entries, edit) {
         .map(cell => [cell.reference,cell]));
     const hidden = new Set(model.rows.filter(row => row.hidden).map(row => row.index));
     const rows = Array.from({ length: range.end.row - first + 1 }, (_,offset) => first + offset);
+    const conditional=keys.some(k=>k.sortBy==='cellColor'||k.sortBy==='fontColor')&&model.conditionalFormattingRules.length;
+    const colorContext=conditional?{workbook:context.workbook,sharedStrings,worksheets:new Map(
+        context.workbook.sheets.filter(s=>s.kind==='worksheet').map(s=>[s.id,s.id===sheet.id?model:parseXlsxWorksheetModel(entries,s.id)]))}:undefined;
     const order = rows.filter(row => !hidden.has(row)).map(row => ({
         row, values: keys.map(key => {
             const reference = formatXlsxCellReference({ row, column: range.start.column + key.column - 1 });
             if(key.sortBy==='cellColor'||key.sortBy==='fontColor') {
-                const rgb=xlsxFilterRgb(model.cellPresentations.get(reference)?.resolvedStyle,key.sortBy==='cellColor');
+                const rgb=xlsxCellFilterRgb(model,index.get(reference),key.sortBy==='cellColor',colorContext);
                 return rgb===key.color.slice(1).toUpperCase()?0:1;
             }
             const content = index.get(reference)?.content;

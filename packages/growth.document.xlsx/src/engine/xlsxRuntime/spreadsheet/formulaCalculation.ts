@@ -6,7 +6,7 @@ import { forecastSeries } from './formulaForecast.js';
 import { localXmlValues } from './formulaXml.js';
 import { integerFunctions, integerFunction } from './formulaInteger.js';
 import { wpsImageValue } from './wpsCellImages.js';
-import { sumNumbers } from '../ast/accumulator.js';
+import { NumericSum, sumNumbers } from '../ast/accumulator.js';
 import { cellAt } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaCalculation.mjs
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
@@ -67,7 +67,7 @@ const cashFlowFunctions = new Set(['NPV', 'IRR', 'MIRR', 'XIRR', 'XNPV', 'FVSCHE
 function fixedMatrixExpression(node,depth=0){
     if(node?.kind!=='call'||depth>32)return false;
     if(node.name==='IF')return node.arguments.slice(1).some(arg=>fixedMatrixExpression(arg,depth+1));
-    return node.name==='MUNIT'||node.name==='IFERROR'||node.name==='IFNA'||matrixFunctions.has(node.name);
+    return node.name==='MUNIT'||node.name==='RANDARRAY'||node.name==='IFERROR'||node.name==='IFNA'||matrixFunctions.has(node.name);
 }
 const matrixFunctions = new Set(['TRANSPOSE', 'FREQUENCY', 'MDETERM', 'MINVERSE', 'MMULT', 'PROB', 'LINEST', 'LOGEST', 'TREND', 'GROWTH']);
 const databaseAggregates = new Map([
@@ -953,7 +953,8 @@ function createFormulaArray({name,arguments:args},current,context) {
                 else if(whole)row.push(randomBetween(min,max,context));
                 else {
                     const sample=randomNumber(context);
-                    row.push(sample.kind==='error'?sample:finiteNumber(min+sample.value*(max-min)));
+                    row.push(sample.kind==='error'?sample:finiteNumber(Number.isFinite(max-min)
+                        ? min+sample.value*(max-min) : (1-sample.value)*min+sample.value*max));
                 }
             }else{
                 const value=invokeLambda(closure,[number(r+1),number(c+1)],context);
@@ -1289,6 +1290,14 @@ function evaluateCall(ast, current, context) {
         return array([...counts].filter(([,n])=>n===high).map(([n])=>[number(n)]));
     }
     const numbers = args.map(value => toNumber(scalar(value)));
+    if (ast.name === 'GCD' || ast.name === 'LCM') {
+        // Count arguments, not the cells supplied by a single reference.
+        if (args.length > 255) return error('#VALUE!');
+        const factors = values.filter(v => v.kind !== 'blank').map(toNumber);
+        return numericStatistic(evaluateXlsxMath(ast.name, factors));
+    }
+    if (['CEILING.MATH','FLOOR.MATH','CEILING.PRECISE','FLOOR.PRECISE','ISO.CEILING'].includes(ast.name)
+        && ast.arguments[1]?.kind === 'missing') numbers[1] = 1;
     if(integerFunctions.has(ast.name)){
         const result=integerFunction(ast.name,numbers,args.length?toText(scalar(args[0])):'');
         return typeof result==='number'?finiteNumber(result):result.startsWith('#')?error(result):text(result);
@@ -1299,10 +1308,11 @@ function evaluateCall(ast, current, context) {
         return boolean((Math.abs(Math.trunc(numbers[0])) % 2 === 0) === (ast.name === 'ISEVEN'));
     }
     if (ast.name === 'MULTINOMIAL') {
+        if (args.length > 255) return error('#VALUE!');
         const list = [];
         for (const [index, argument] of args.entries()) {
             if (argument.kind === 'array' || argument.kind === 'sparse' || ast.arguments[index].kind === 'reference') {
-                list.push(...flatten([argument]).filter(value => value.kind === 'number').map(value => value.value));
+                for (const item of flatten([argument])) if (item.kind === 'number') list.push(item.value);
             } else if (numbers[index] === undefined) return error('#VALUE!');
             else list.push(numbers[index]);
         }
@@ -1313,7 +1323,7 @@ function evaluateCall(ast, current, context) {
         const [value, start, step] = numbers;
         const coefficients = flatten([args[3]]).map(toNumber);
         if (!coefficients.length || coefficients.includes(undefined)) return error('#VALUE!');
-        return finiteNumber(coefficients.reduce((sum, coefficient, index) => sum + coefficient * value ** (start + step * index), 0));
+        return finiteNumber(sumNumbers(coefficients.map((coefficient, index) => coefficient * value ** (start + step * index))));
     }
     if (isAdditionalXlsxTextFunction(ast.name) || eastAsianTextFunctions.has(ast.name)) {
         const scalars = args.map((value, index) => {
@@ -1355,7 +1365,7 @@ function evaluateCall(ast, current, context) {
         () => (context.clock?.now?.() ?? new Date()).getFullYear());
     if (calendar !== undefined) return typeof calendar === 'number' ? number(calendar) : error(calendar);
     if (ast.name === 'TODAY' || ast.name === 'NOW') return volatileDate(ast.name, context);
-    if (ast.name === 'RAND') return randomNumber(context);
+    if (ast.name === 'RAND') return args.length ? error('#VALUE!') : randomNumber(context);
     if (ast.name === 'RANDBETWEEN') return numbers.length !== 2 || numbers.includes(undefined) ? error('#VALUE!') : randomBetween(numbers[0], numbers[1], context);
     if (!ast.namespace) {
         const named = evaluateName({ name: ast.name }, current, context);
@@ -2310,22 +2320,25 @@ function evaluateCriteriaFunction({ name, arguments: args }, current, context) {
         return number(count);
     }
     const output = resultFirst ? args[0] : args[2];
-    const result = output && output.kind !== 'missing' ? formulaGrid(output, current, context, multiple ? undefined : size) : size;
+    const result = output && output.kind !== 'missing' ? formulaGrid(output, current, context, multiple && name !== 'SUMIFS' ? undefined : size) : size;
     if (result.kind === 'error') return result;
     if (!sameGrid(size, result)) return error('#VALUE!');
     const extremum = name === 'MAXIFS' ? Math.max : name === 'MINIFS' ? Math.min : undefined;
+    const total = name === 'SUMIF' || name === 'SUMIFS' ? new NumericSum() : undefined;
     let sum = 0;
     let count = 0;
     for (const [index, value] of result.values) {
         if (!matches(index)) continue;
         if (value.kind === 'error') return value;
         if (value.kind === 'number') {
-            sum = extremum ? (count ? extremum(sum, value.value) : value.value) : sum + value.value;
+            if (total) total.add(value.value);
+            else sum = extremum ? (count ? extremum(sum, value.value) : value.value) : sum + value.value;
             count++;
         }
-        else if (value.kind === 'boolean' && name === 'SUMIFS') sum += Number(value.value);
+        else if (value.kind === 'boolean' && name === 'SUMIFS') total.add(Number(value.value));
     }
-    if (extremum || name.startsWith('SUM')) return finiteNumber(sum);
+    if (total) return finiteNumber(total.total());
+    if (extremum) return finiteNumber(sum);
     return count ? finiteNumber(sum / count) : error('#DIV/0!');
 }
 
@@ -2360,7 +2373,9 @@ function evaluateSumProduct(args, current, context) {
     const invalid = grids.find(grid => grid.kind === 'error');
     if (invalid) return invalid;
     const first = grids[0];
-    if (!grids.every(grid => sameGrid(grid, first))) return error('#VALUE!');
+    // P1 §18.17.7.309. Office's #VALUE! deviation is documented in
+    // MS-OI29500 §2.1.1049.
+    if (!grids.every(grid => sameGrid(grid, first))) return error('#NUM!');
     const keys = gridKeys(grids);
     const product = index => {
         let result = 1;
@@ -2374,13 +2389,14 @@ function evaluateSumProduct(args, current, context) {
     const remaining = first.rows * first.columns - keys.size;
     const defaultProduct = remaining ? product(-1) : 0;
     if (typeof defaultProduct !== 'number') return defaultProduct;
-    let sum = remaining * defaultProduct;
+    const sum = new NumericSum();
+    sum.add(remaining * defaultProduct);
     for (const index of keys) {
         const value = product(index);
         if (typeof value !== 'number') return value;
-        sum += value;
+        sum.add(value);
     }
-    return finiteNumber(sum);
+    return finiteNumber(sum.total());
 }
 
 function evaluatePairedSquares(operation, args, current, context) {
@@ -2401,13 +2417,14 @@ function evaluatePairedSquares(operation, args, current, context) {
     const remaining = size - keys.size;
     const empty = remaining ? paired(-1) : 0;
     if (typeof empty !== 'number') return empty;
-    let result = empty * remaining;
+    const result = new NumericSum();
+    result.add(empty * remaining);
     for (const index of keys) {
         const value = paired(index);
         if (typeof value !== 'number') return value;
-        result += value;
+        result.add(value);
     }
-    return finiteNumber(result);
+    return finiteNumber(result.total());
 }
 
 function escapeRegularExpression(value) {
@@ -2663,7 +2680,10 @@ function randomBetween(minimum, maximum, context) {
     if (maximum < minimum) return error('#NUM!');
     const random = randomNumber(context);
     if (random.kind === 'error') return random;
-    return number(Math.floor(random.value * (maximum - minimum + 1)) + minimum);
+    const width=maximum-minimum+1;
+    const value=Number.isFinite(width)?Math.floor(random.value*width)+minimum:
+        Math.floor((1-random.value)*minimum+random.value*maximum);
+    return finiteNumber(Math.min(maximum,Math.max(minimum,value)));
 }
 function finiteNumber(value) {
     return Number.isFinite(value) ? number(value === 0 ? 0 : value) : error('#NUM!');

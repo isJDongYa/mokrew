@@ -1,3 +1,5 @@
+import { openAdvancedFilter } from './sheet-advanced-filter.js';
+import type { RangePicker } from './sheet-page-setup.js';
 import { sheetTextTools } from './sheet-text-tools.js';
 import { sheetFillTools } from './sheet-fill-tools.js';
 import { sheetAddress,sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
@@ -418,66 +420,11 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       await batch(commands);
     }),{disabled:!service||!selected()});
   }
-  function advanced(anchor:HTMLElement,reference:string,tableId:unknown,prior:Fields[]){
+  function advanced(anchor:HTMLElement,reference:string,tableId:unknown,prior:Fields[],pick:RangePicker){
     const selection=active(),sheetId=selection.sheet;
-    tools.app.form(anchor,[
-      {id:'list',label:label('列表区域','List range'),value:reference},
-      {id:'condition',label:label('条件区域','Criteria range')},
-      {id:'out',label:label('复制到（留空就地筛选）','Copy to (blank for in-place)')},
-      {id:'unique',label:label('仅唯一记录','Unique records only'),value:'no',options:[{value:'no',label:label('否','No')},{value:'yes',label:label('是','Yes')}]},
-    ],async values=>{
-      const matrix=async(ref:string)=>{
-        const area=sheetRange(ref);
-        if(!area||area.end.row===area.start.row)throw new Error(label('区域应包含标题和数据','Include headers and data'));
-        const entries=await source(sheetId,ref);
-        const byRef=new Map(entries.map(v=>[v.ref,v.value]));
-        return Array.from({length:area.end.row-area.start.row+1},(_,r)=>
-          Array.from({length:area.end.column-area.start.column+1},(_,c)=>byRef.get(sheetColumn(area.start.column+c)+(area.start.row+r))??null));
-      };
-      const list=values.list!.trim(),bounds=sheetRange(list)!;
-      const [header,...rows]=await matrix(list);
-      const [tests,...criteria]=values.condition?.trim()?await matrix(values.condition.trim()):[[]];
-      const indexes=tests!.map(h=>header!.indexOf(h));
-      if(indexes.includes(-1))throw new Error(label('条件标题与列表列名不匹配','A criteria header does not match the list'));
-      const match=(v:Scalar,condition:Scalar)=>{
-        if(condition===null||condition==='')return true;
-        const [,op='',term='']=/^(<>|>=|<=|=|>|<)?(.*)$/su.exec(String(condition))!;
-        const a=String(v??'').toLocaleLowerCase(),b=term.toLocaleLowerCase();
-        const d=b!==''&&a!==''&&Number.isFinite(Number(b))&&Number.isFinite(Number(a))?Number(a)-Number(b):a.localeCompare(b);
-        if(!op&&typeof condition==='string')return a.startsWith(b);
-        return op==='<'?d<0:op==='>'?d>0:op==='<='?d<=0:op==='>='?d>=0:op==='<>'?d!==0:d===0;
-      };
-      const seen=new Set<string>();
-      const selected=rows.map(row=>{
-        if(criteria.length&&!criteria.some(line=>line.every((v,i)=>match(row[indexes[i]!]??null,v))))return false;
-        const id=JSON.stringify(row);
-        if(values.unique==='yes'&&seen.has(id))return false;
-        seen.add(id);return true;
-      });
-      const keep=rows.filter((_,i)=>selected[i]);
-      verify(selection);
-      if(values.out?.trim()){
-        const to=sheetAddress(values.out.trim().toUpperCase());
-        if(!to||to.column<=bounds.end.column&&to.row<=bounds.end.row&&to.column+header!.length>bounds.start.column&&to.row+keep.length>=bounds.start.row)
-          throw new Error(label('请在列表外选择目标','Choose a destination outside the list'));
-        const area=sheetColumn(to.column)+to.row+':'+sheetColumn(to.column+header!.length-1)+(to.row+keep.length);
-        const occupied=records(object((await read({view:'foreign-clipboard',sheet:sheetId,range:area})).content).cells);
-        if(occupied.some(c=>scalar(c)!==null&&scalar(c)!==''||c.formula))throw new Error(label('目标区域已有数据','The destination is occupied'));
-        verify(selection);
-        await batch([{kind:'sheet.setRange',sheet:sheetId,startCell:values.out.trim().toUpperCase(),values:[header,...keep]}]);
-        return;
-      }
-      // Express an in-place result as an ordinary native filter only if a column separates the selected rows exactly.
-      const columnId=[...new Set([...indexes,...header!.map((_,i)=>i)])].find(i=>{
-        const kept=new Set(keep.map(r=>String(r[i]??'')));
-        return rows.every((r,n)=>kept.has(String(r[i]??''))===selected[n]);
-      });
-      if(columnId===undefined||!keep.length)throw new Error(label('此筛选结果无法用单列筛选表示，请指定复制位置。','Choose a copy destination for this result.'));
-      const accepted=[...new Set(keep.map(r=>String(r[columnId]??'')))];
-      if(tableId&&list!==reference)throw new Error(label('请保留表格完整范围','Use the entire table range'));
-      await batch([...prior,{kind:'sheet.setAutoFilterColumn',sheetId,reference:list,columnId,...(tableId?{tableId}:{}),
-        criteria:{kind:'values',values:accepted.filter(Boolean),blank:accepted.includes('')}}]);
-    });
+    const sheetName=stringValue(sheets.find(s=>s.id===sheetId)?.name);
+    openAdvancedFilter({tools,anchor,sheetId,sheetName,reference,tableId,prior,pick,read,scalar,
+      verify:()=>verify(selection),batch});
   }
   return {clear,remove,compute,compare,toLinks,convertChinese,advanced,textMenus,fillTools,active,batch};
 }

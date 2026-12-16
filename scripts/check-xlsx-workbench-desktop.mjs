@@ -177,9 +177,16 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   passed('XLSX-R026');
 
   await mouseClick('.worksheet-fullscreen');
-  await until(() => evaluate('document.fullscreenElement === ' + ui(grid)), 'grid is the actual fullscreen surface');
-  await mouseClick('.worksheet-exit-fullscreen');
-  await until(() => evaluate('document.fullscreenElement === null'), 'fullscreen grid exits to the workbench');
+  await until(() => evaluate(`document.fullscreenElement === document.documentElement
+    && document.fullscreenElement.contains(${ui(grid)}) && ${ui(grid)}?.getClientRects().length > 0
+    && ${ui('.worksheet-fullscreen')}.getAttribute('aria-pressed') === 'true'
+    && ${ui(grid+' .worksheet-exit-fullscreen')}.getClientRects().length > 0`),
+    'the document enters native fullscreen with the worksheet and its exit button visible');
+  await shot('xlsx-46-workbench-fullscreen');
+  await mouseClick(grid+' .worksheet-exit-fullscreen');
+  await until(() => evaluate(`document.fullscreenElement === null
+    && ${ui('.worksheet-fullscreen')}.getAttribute('aria-pressed') === 'false'
+    && !${ui(grid+' .worksheet-exit-fullscreen')}.getClientRects().length`), 'fullscreen grid exits to the workbench');
   passed('XLSX-E034');
 
   await select('D62');
@@ -287,12 +294,15 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await hit('select native Data ribbon tab',tab('data'));
   await wait(tool('排序'),'Data tab exposes native sorting actions');
   assert.equal(await evaluate(ui(tab('data')) + '.getAttribute("aria-selected")'),'true');
-  await mouseClick(tool('排序选项'));
+  await frame();
+  await mouseClick(await ribbonControl('其他筛选方式','按所选区域排序'));
   const scope = menu('仅排序 B4');
-  await until(() => evaluate('Boolean('+ui(scope)+' || '+ui('.form-popover input[aria-label="区域"]')+')'),
-    'the wide Dock presents the applicable sort scope');
-  if (await evaluate('Boolean('+ui(scope)+')')) await mouseClick(scope);
-  await wait('.form-popover input[aria-label="区域"]','wide Dock can invoke the native sort control directly');
+  await reachable(scope,'a single-cell selection offers the original B4 scope');
+  await shot('xlsx-46-wide-sort-scope');
+  await mouseClick(scope);
+  const sortRange = '.form-popover input[aria-label="区域"]';
+  await wait(sortRange,'wide Dock can invoke the native sort control directly');
+  assert.equal(await value(sortRange),'B4');
   await key('Escape');
   await until(() => evaluate('!' + ui('.form-popover')), 'dismiss the sort form on the wide Dock');
   await mouseClick(cell('C4'));
@@ -440,13 +450,15 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
   await select('B4');
   await until(async()=>await text(cell('B4'))==='34.00' && await value(formula)==='34','the narrow editor has rendered the selected value');
   await frame();
-  const reachable = (selector,caption) => until(()=>evaluate(`(() => {
+  function reachable(selector,caption) {
+    return until(()=>evaluate(`(() => {
     const node = ${ui(selector)};
     if (!node) return false;
     const rect=node.getBoundingClientRect();
     return node.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
   })()`),caption+' has a reachable pointer target');
-  async function narrowControl(group,caption,node='button') {
+  }
+  async function ribbonControl(group,caption,node='button') {
     const frame = '[role=group][aria-label='+JSON.stringify(group)+']';
     const control = frame+' '+node+'[aria-label='+JSON.stringify(caption)+']:not(:disabled)';
     const mode = await evaluate(ui('.document-ribbon '+frame)+'?.closest(".office-group-slot")?.dataset.officeGroup');
@@ -464,28 +476,31 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
       }
       await mouseClick(menu(group));
     } else if (mode==='compact') {
-      await mouseClick('.office-group-slot[data-office-group="compact"] button.office-group-trigger[aria-label='+JSON.stringify(group==='数字与样式'?'数字格式':group)+']');
+      // The compact title can differ from the full group's accessible name.
+      const trigger = '.document-ribbon .office-group-slot[data-office-group="compact"]:has(> '+frame+') > button.office-group-trigger';
+      await reachable(trigger,'collapsed group '+group);
+      await mouseClick(trigger);
     }
-    await reachable(control,'narrow Dock '+caption);
+    await reachable(control,'ribbon command '+caption);
     return control;
   }
-  await mouseClick(await narrowControl('剪贴板','复制活动格'));
+  await mouseClick(await ribbonControl('剪贴板','复制活动格'));
   try { await clipboardMatch('34') }
   catch (error) { throw new Error(error.message+' · '+JSON.stringify({
     narrowClipboard:await evaluate('navigator.clipboard.readText().catch(String)'),
     address:await value(nameBox), value:await value(formula), notice:await text('#notice'),
   }),{cause:error}) }
   await key('Escape');
-  await mouseClick(await narrowControl('数字与样式','自定义格式'));
+  await mouseClick(await ribbonControl('数字与样式','自定义格式'));
   await wait(format,'custom format opens from the narrow Dock');
   assert.equal(await value(format),'0.00');
   await key('Escape');
-  await mouseClick(await narrowControl('字体','字体','button.sheet-format-picker'));
+  await mouseClick(await ribbonControl('字体','字体','button.sheet-format-picker'));
   await wait('.sheet-format-list input[role="combobox"]','font search opens from the narrow Dock');
   await key('Escape');
   await until(()=>evaluate('!document.querySelector(".sheet-format-list")'),'Escape cancels the font search');
   if (await evaluate('Boolean(document.querySelector(".office-group-popup"))')) await key('Escape');
-  await narrowControl('对齐','居中');
+  await ribbonControl('对齐','居中');
   await key('Escape');
   assert.equal(await value(nameBox),'B4');
   await shot('xlsx-visual-ui-014-editor-dock-416');

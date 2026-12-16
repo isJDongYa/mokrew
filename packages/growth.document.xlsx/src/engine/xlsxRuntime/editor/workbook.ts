@@ -40,7 +40,7 @@ import { planXlsxDataValidationEdit } from '../spreadsheet/dataValidationEditor.
 import { planXlsxAutoFit } from '../spreadsheet/layoutMetrics.js';
 import { applyXlsxNumberFormatToPreviewCell, xlsxNumberFormatSource } from '../ast/numberFormatView.js';
 import {
-  editXlsxManualRowVisibility, nextXlsxFilterVisibility, previousTableFilterVisibility, normalizeXlsxAutoFilter, normalizeXlsxFilterColumn, updateXlsxFilterColumn, xlsxFilterRgb, xlsxFilterVisibility,
+  editXlsxManualRowVisibility, nextXlsxFilterVisibility, previousTableFilterVisibility, resolveImportedFilterRows, normalizeXlsxAutoFilter, normalizeXlsxFilterColumn, updateXlsxFilterColumn, xlsxFilterRgb, xlsxFilterVisibility,
 } from '../ast/worksheetFilters.js';
 
 export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
@@ -55,6 +55,8 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     if(reapply&&(!sheet.autoFilter?.reference||sheet.autoFilter.reference!==command.reference||
         sheet.autoFilter.columns.length!==1||sheet.autoFilter.columns[0].columnId!==command.columnId))
       throw new Error('需要完整加载筛选区域后重新应用。');
+    if(!sort&&['dynamic','top10'].includes(command.criteria?.kind))
+      throw Object.assign(new Error('需要完整加载区域后应用排名或动态筛选。'),{code:'XLSX_GRID_NEEDS_FULL_LOAD'});
     const edit=sort ? command : normalizeXlsxFilterColumn(reapply?
       {...command,criteria:sheet.autoFilter.columns[0].criteria}:command,sheet);
     const autoFilter=sort ? sheet.autoFilter : !edit.criteria ? undefined : updateXlsxFilterColumn(sheet.autoFilter,edit,sheet.id);
@@ -228,7 +230,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
   // first write can turn a failed criterion into a match or vice versa.
   if(source&&!source.pages&&sheet&&(source.autoFilter||source.tables.some(t=>t.filter))){
     let prior=xlsxFilterVisibility(source);
-    const pending=prior.unattributed.size;
+    const pending=prior.unattributed.size,excluded=prior.excluded.size;
     if(pending){
       for(const table of [undefined,...source.tables]){
         const filter=table?table.filter:source.autoFilter;
@@ -240,7 +242,7 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
         if(touched.size)prior=previousTableFilterVisibility({...source,filterVisibility:prior},table,
           ast.sharedStrings,ast.conditionalStyles,xlsxCalendarSystem(ast.workbook),true,touched,ast);
       }
-      if(prior.unattributed.size!==pending){
+      if(prior.unattributed.size!==pending||prior.excluded.size!==excluded){
         const worksheets=new Map(next.worksheets);
         sheet=Object.freeze({...sheet,filterVisibility:prior,filterVisibilityDirty:true});
         worksheets.set(sheetId,sheet);
@@ -1224,6 +1226,12 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
   const edit = reapply ? {reference:previousFilter.reference,thresholds:refreshed.changes} :
     refreshVisibility ? {reference:sheet.autoFilter.reference} :
     replacing ? normalizeXlsxAutoFilter(command.filter,sheetId) : normalizeXlsxFilterColumn(command,sheet);
+  if(edit.criteria?.kind==='top10'||edit.criteria?.kind==='dynamic'){
+    // Calculate against all data rows, including rows hidden by another
+    // column. Cached thresholds supplied by a client are never authoritative.
+    const single={reference:edit.reference,columns:[{columnId:edit.columnId,criteria:edit.criteria}]};
+    edit.criteria=refreshedFilter(sheet,single,command.criteria.asOf,dateSystem).filter.columns[0].criteria;
+  }
   if (edit.criteria?.kind === 'color' && !styles[edit.criteria.differentialFormatId])
     throw new Error('筛选引用的颜色样式不存在');
   if (!refreshVisibility && !reapply && previousFilter) {
@@ -1238,12 +1246,18 @@ function applyFilterColumnMutation(ast, command, refreshVisibility = false) {
   const autoFilter = table ? sheet.autoFilter : nextFilter;
   const tables = table ? Object.freeze(sheet.tables.map(item=>item===table ? Object.freeze({...item,filter:nextFilter}) : item)) : sheet.tables;
   const clearKnown=command.kind==='sheet.setAutoFilterColumn' && command.criteria===null && command.clearFilteredRows===true;
-  const previousVisibility=previousTableFilterVisibility(sheet,table,ast.sharedStrings,ast.conditionalStyles,dateSystem,reapply||clearKnown,undefined,ast);
+  let previousVisibility=previousTableFilterVisibility(sheet,table,ast.sharedStrings,ast.conditionalStyles,dateSystem,reapply||clearKnown,undefined,ast);
+  if(command.importedRowVisibility!==undefined){
+    if(!clearKnown||!previousFilter||previousFilter.reference!==command.reference||sheet.protection?.sheet)
+      throw new Error('只能在未保护的筛选范围内确认隐藏行。');
+    previousVisibility=resolveImportedFilterRows(sheet,previousFilter,previousVisibility,command.importedRowVisibility);
+  }
   if(reapply && !refreshed.changes.length){
     // A first explicit reapply may establish ownership of imported hidden
     // rows even if the list of visible cells is unchanged.
     const before=xlsxFilterVisibility(sheet);
-    refreshVisibility=sheet.properties?.filterMode===true&&before.unattributed.size===previousVisibility.unattributed.size;
+    refreshVisibility=sheet.properties?.filterMode===true&&before.unattributed.size===previousVisibility.unattributed.size
+      &&before.excluded.size===previousVisibility.excluded.size;
   }
   const filterVisibility = nextXlsxFilterVisibility({...sheet,tables,filterVisibility:previousVisibility},
     autoFilter,ast.sharedStrings,styles,dateSystem,ast.metadataCatalog?.richValues?.values,ast);

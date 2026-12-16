@@ -29,6 +29,7 @@ import { sheetAnnotationTools } from './sheet-annotation-tools.js';
 import { sheetBlankRows } from './sheet-blank-rows.js';
 import { sheetOrganizeTools } from './sheet-organize-tools.js';
 import { sheetFormulaTools } from './sheet-formula-tools.js';
+import { reviewHiddenRows } from './sheet-filter-visibility.js';
 import { rangeOperations } from './sheet-range-tools.js';
 import { openSelectionPane,worksheetDrawingTools,sheetTaskPanes } from './sheet-object-tools.js';
 import { shapeTools } from './sheet-shape-gallery.js';
@@ -213,7 +214,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       };
       const expanded = stringValue(proposal.expanded);
       const sortingRange = stringValue(proposal.range) || selection.range;
-      if (!expanded || sortingRange===expanded || !selection.range.includes(":")) { open(expanded || sortingRange); return }
+      if (!expanded || sortingRange===expanded || (direct && !selection.range.includes(":"))) { open(expanded || sortingRange); return }
       tools.app.popups.menu(position, [
         { label: tools.label(['扩展到 ' + expanded, 'Expand to ' + expanded]), icon: 'table-2', run: () => open(expanded) },
         { label: tools.label(['仅排序 ' + sortingRange, 'Sort only ' + sortingRange]), icon: 'square-dashed', run: () => open(sortingRange) },
@@ -697,13 +698,27 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   };
   const filterAllowed=Boolean(singleSortTarget && !inPivot && !overlapsPivot(range)
     && (!sheetProtected||sheetProtection.autoFilter===false));
-  const applyFilter=()=>{
+  const runClear=(anchor:HTMLElement,after:Fields[]=[])=>{
+    const actions=filterActions(true);
+    const area=sheetRange(filterRef);
+    const unknown=area&&!sheetProtected&&actions.length&&Array.isArray(sheet.unattributedHiddenRows)?
+      sheet.unattributedHiddenRows.filter((n:number)=>n>area.start.row&&n<=area.end.row):[];
+    if(!unknown.length){dispatch(runFilters([...actions,...after]));return}
+    reviewHiddenRows(tools,anchor,unknown,async importedRowVisibility=>{
+      const current=selected();
+      if(!target||current?.sheet!==target.sheet||current.cell!==target.cell||current.range!==target.range)
+        throw new Error(tools.label(['选区已变化，请重新打开筛选。','Selection changed. Reopen the filter.']));
+      const [first,...rest]=actions;
+      await tools.dispatch(runFilters([{...first,importedRowVisibility},...rest,...after])!);
+    });
+  };
+  const applyFilter=(anchor:HTMLElement=view.pageTools)=>{
     if(!filterAllowed || !target) return;
     const live=selected();
     if(live?.sheet!==target.sheet || live.cell!==target.cell || live.range!==target.range) return;
     const toggle=table?command('updateTable',{tableId:table.id,autoFilter:!filterRef}):
       command('setAutoFilter',{filter:filterRef?null:{reference:filterTarget,columns:[]}});
-    if(filterTarget.includes(':')) {dispatch(runFilters([...filterActions(true),toggle]));return}
+    if(filterTarget.includes(':')) {runClear(anchor,[toggle]);return}
     tools.app.act(async()=>{
       const proposal=await view.sheetData('selection-sort',{sheet:target.sheet,ranges:[target.range],cell:target.cell});
       const current=selected();
@@ -715,20 +730,28 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     });
   };
   bindFilter(applyFilter);
-  const toggleFilter=()=>{
+  const dataSplit=(main:HTMLButtonElement,arrow:HTMLButtonElement)=>{
+    const control=splitTool(tools.primary(main),arrow);
+    control.classList.add('sheet-data-split');
+    return control;
+  };
+  const toggleFilter=(data=false)=>{
     const toggleCommand=tools.action(['自动筛选','AutoFilter'],'filter',applyFilter,{disabled:!filterAllowed,pressed:Boolean(filterRef)});
     toggleCommand.dataset.hint=tools.label(table?['表格列筛选','Table column filter']:['工作表筛选','Worksheet filter'])+' · '+filterTarget;
-    const clear=runFilters(filterActions(true));
+    const label=tools.label(['筛选','Filter']);
+    if(data)toggleCommand.querySelector('.office-action-label')!.textContent=label;
     const menu=tools.menu(['筛选选项','Filter options'],'chevron-down',[
-      {label:tools.label(filterRef?['关闭筛选','Turn off filter']:['开启筛选','Turn on filter']),run:applyFilter},
-      tools.item(['重新应用','Reapply filter'],runFilters(filterActions(false))),
-      tools.item(['全部显示','Show all records'],clear),
-      tools.item(['清除筛选条件','Clear filter criteria'],clear),
-      {label:tools.label(['高级筛选','Advanced filter']),run:()=>rangeTools.advanced(toggleCommand,filterTarget,table?.id,filterActions(true))},
+      {label,icon:'filter',checked:Boolean(filterRef),toggle:true,shortcut:'⇧⌘L',run:()=>applyFilter(toggleCommand)},
+      {label:tools.label(['高级筛选','Advanced filter']),icon:'list-filter',
+        run:()=>rangeTools.advanced(toggleCommand,filterTarget,table?.id,filterActions(true),formulaTools.pick)},
     ],true,'position');
     menu.disabled=!filterAllowed;
-    return splitTool(toggleCommand,menu);
+    return data?dataSplit(toggleCommand,menu):splitTool(toggleCommand,menu);
   };
+  const filterState=()=>tools.rows(
+    [tools.action(['全部显示','Show all records'],'filter-x',anchor=>runClear(anchor),
+      {disabled:!filterAllowed||!filterActions(true).length})],
+    [tools.command(['重新应用','Reapply filter'],'refresh-cw',filterAllowed?runFilters(filterActions(false)):undefined)]);
   const sortCurrent=(order:string)=>singleSortTarget&&filterTarget.includes(':')?command('sortRange',{
     range:filterTarget,hasHeader:true,keys:[{column:table?tableColumn+1:Math.max(1,(target?.column??1)-(sheetRange(filterTarget)?.start.column??1)+1),order}],
     ...(table && filterRef===tableArea?{tableId:table.id}:{}),
@@ -788,19 +811,18 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     }})));
   },{disabled:!target});
   const sortOptions=()=>{
-    const direct=(order:string)=>{if(tableArea||filterRef)dispatch(sortCurrent(order));else sort(menu,false,true,order)};
+    const direct=(order:string)=>{if((tableArea||filterRef)&&(!range.includes(':')||range===filterTarget))dispatch(sortCurrent(order));else sort(menu,false,true,order)};
     const menu=tools.menu(['排序选项','Sort options'],'chevron-down',[
       {label:tools.label(['升序','Ascending']),run:()=>direct('ascending')},
       {label:tools.label(['降序','Descending']),run:()=>direct('descending')},
       {label:tools.label(['自定义排序','Custom sort']),run:()=>sort(menu,true)},
-      {label:tools.label(['单列排序','Single column sort']),run:()=>sort(menu,false)},
     ],true,'position');
     menu.disabled=!singleSortTarget;
     return menu;
   };
-  const sortSplit=()=>splitTool(
+  const sortSplit=(data=false)=>(data?dataSplit:splitTool)(
         tools.action(['排序', 'Sort'],'arrow-down-up',anchor=>{
-          if(tableArea||filterRef)dispatch(sortCurrent('ascending'));
+          if((tableArea||filterRef)&&(!range.includes(':')||range===filterTarget))dispatch(sortCurrent('ascending'));
           else sort(anchor,false,true);
         },{disabled:!singleSortTarget}),
         sortOptions());
@@ -1405,41 +1427,9 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
             {label:tools.label(['移去所有箭头','Remove all arrows']),run:()=>audit('clear',view.pageTools)}
           ],true,'position')))),
     tools.tab('data', ['数据', 'Data'],
-      tools.group(['排序与筛选', 'Sort and filter'],
-      toggleFilter(),
-      tools.command(['全部显示','Show all records'],'filter-x',filterAllowed ? runFilters(filterActions(true)) : undefined),
-      tools.command(['重新应用','Reapply filter'],'refresh-cw',filterAllowed ? runFilters(filterActions(false)) : undefined),
-      tools.command(['升序','Ascending'],'arrow-up',sortCurrent('ascending'),{compact:true}),
-      tools.command(['降序','Descending'],'arrow-down',sortCurrent('descending'),{compact:true}),
-      sortSplit(),
-      tools.action(['多列排序','Multilevel sort'],'list-ordered', anchor => sort(anchor, true), { disabled: !singleSortTarget }),
-      tools.form(['按颜色排序','Sort by color'],'palette',[filterScope,filterColumn,
-        field('color',['颜色','Color'],'#ffff00','color'),
-        field('source',['颜色类型','Color type'],'cellColor','text',[['cellColor',['填充色','Cell fill']],['fontColor',['字体色','Font color']]]),
-        field('order',['位置','Position'],'ascending','text',[['ascending',['置顶','On top']],['descending',['置底','On bottom']]])],
-        singleSortTarget?values=>command('sortRange',{range:values.range,hasHeader:true,
-          ...(table && values.range===filterRef?{tableId:table.id}:{}),
-          keys:[{column:Number(values.column),order:values.order,sortBy:values.source,color:values.color}]}):undefined),
-      tools.form(['按颜色筛选','Filter by color'],'paint-bucket',[filterScope,filterColumn,
-        field('color',['颜色','Color'],'#FFFF00','color'),
-        field('source',['颜色类型','Color type'],'fill','text', [['fill',['填充色','Cell fill']],['font',['字体色','Font color']]])],
-        filterAllowed ? values => command('setAutoFilterColumn',{ reference:values.range,columnId:Number(values.column)-1,
-          color:values.color,criteria:{kind:'color',cellColor:values.source==='fill'} }) : undefined),
-      tools.form(['筛选', 'Filter'], 'filter', [filterScope, filterColumn, field('values', ['保留值（逗号分隔）', 'Keep values (comma-separated)'])],
-        filterAllowed ? values => rangeCommand('filterRange', { range: values.range, column: Number(values.column), acceptedValues: values.values?.split(',').map(value => value.trim()), hasHeader: true }) : undefined),
-      tools.form(['按数值区间筛选', 'Filter numeric range'], 'sliders-horizontal', [filterScope, filterColumn,
-        field('minimum', ['最小值（含）', 'Minimum, inclusive'], '', 'number'),
-        field('maximum', ['最大值（含）', 'Maximum, inclusive'], '', 'number')],
-      filterAllowed ? values => command('setAutoFilterColumn', { reference: values.range, columnId: Number(values.column) - 1,
-        criteria: numericFilterCriteria(values.minimum, values.maximum) }) : undefined)),
-      tools.group(['分析','Analyze'],launchTool('pivot',['数据透视表','PivotTable'],'table-properties')),
-      tools.group(['数据工具', 'Data tools'],localPanels.lookup(),directionFill(),launchTool('split', ['分列', 'Text to columns'], 'columns-2'),
-        tools.action(['高级分列','Advanced text to columns'],'columns-2',()=>advancedSplit.run(),{disabled:!target||sheetProtected}),
-        launchTool('smartFill',['智能填充','Smart fill'],'sparkles'),
-      tools.action(['下拉列表','Drop-down list'],'list',anchor=>{
-        const selection=selected();
-        if(selection)editDataValidation(anchor,selection,true);
-      },{disabled:!sheetId || sheetProtected}),
+      tools.group(['分析','Analyze'],tools.primary(launchTool('pivot',['数据透视表','PivotTable'],'table-properties'))),
+      tools.group(['排序与筛选', 'Sort and filter'],toggleFilter(true),filterState(),sortSplit(true)),
+      tools.group(['数据工具', 'Data tools'],
       tools.menu(['重复项','Duplicates'],'copy',[
         {label:tools.label(['检查重复值','Inspect duplicates']),run:()=>{if(target)dataTool('inspect',formulaTools.drawingGrid()??view.pageTools,target)}},
         {label:tools.label(['标记重复值','Highlight duplicates']),run:()=>dispatch(command('setConditionalFormattingRule',{
@@ -1453,10 +1443,17 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         {label:tools.label(['解除重复录入限制','Allow duplicates']),run:()=>rangeTools.remove('duplicatesAllowed')},
         {label:tools.label(['删除重复项…','Remove duplicates…']),run:()=>{if(target)dataTool('remove',formulaTools.drawingGrid()??view.pageTools,target)}},
       ]),
+      localPanels.lookup(),launchTool('split', ['分列', 'Text to columns'], 'columns-2'),
       tools.action(['数据验证', 'Data validation'], 'list-checks', anchor => {
         const selection = selected();
         if (selection) editDataValidation(anchor, selection);
-      }, { disabled: !sheetId })),
+      }, { disabled: !sheetId }),directionFill(),
+        tools.action(['高级分列','Advanced text to columns'],'columns-2',()=>advancedSplit.run(),{disabled:!target||sheetProtected}),
+        launchTool('smartFill',['智能填充','Smart fill'],'sparkles'),
+      tools.action(['下拉列表','Drop-down list'],'list',anchor=>{
+        const selection=selected();
+        if(selection)editDataValidation(anchor,selection,true);
+      },{disabled:!sheetId || sheetProtected}),),
       tools.group(['整理记录','Organize records'],
       launchTool('remove', ['删除重复项', 'Remove duplicates'], 'list-filter'),
       launchTool('inspect', ['检查重复值', 'Inspect duplicate values'], 'scan-search'),
@@ -1484,6 +1481,28 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       tools.group(['模拟分析','What-if analysis'],whatIf,launchTool('whatIfScenario',['方案管理器','Scenario manager'],'list-checks'),
         launchTool('whatIfTable',['模拟数据表','Data table'],'table-2'),
         launchTool('whatIfSeek',['单变量求解','Goal Seek'],'target'),launchTool('solver',['规划求解','Solver'],'sliders-horizontal')),
+      tools.group(['其他筛选方式','Other filter options'],
+      tools.action(['按所选区域排序','Sort selected range'],'arrow-down-up',anchor=>sort(anchor,false),{disabled:!singleSortTarget}),
+      tools.action(['多列排序','Multilevel sort'],'list-ordered', anchor => sort(anchor, true), { disabled: !singleSortTarget }),
+      tools.form(['按颜色排序','Sort by color'],'palette',[filterScope,filterColumn,
+        field('color',['颜色','Color'],'#ffff00','color'),
+        field('source',['颜色类型','Color type'],'cellColor','text',[['cellColor',['填充色','Cell fill']],['fontColor',['字体色','Font color']]]),
+        field('order',['位置','Position'],'ascending','text',[['ascending',['置顶','On top']],['descending',['置底','On bottom']]])],
+        singleSortTarget?values=>command('sortRange',{range:values.range,hasHeader:true,
+          ...(table && values.range===filterRef?{tableId:table.id}:{}),
+          keys:[{column:Number(values.column),order:values.order,sortBy:values.source,color:values.color}]}):undefined),
+      tools.form(['按颜色筛选','Filter by color'],'paint-bucket',[filterScope,filterColumn,
+        field('color',['颜色','Color'],'#FFFF00','color'),
+        field('source',['颜色类型','Color type'],'fill','text', [['fill',['填充色','Cell fill']],['font',['字体色','Font color']]])],
+        filterAllowed ? values => command('setAutoFilterColumn',{ reference:values.range,columnId:Number(values.column)-1,
+          color:values.color,criteria:{kind:'color',cellColor:values.source==='fill'} }) : undefined),
+      tools.form(['按值筛选', 'Filter by values'], 'filter', [filterScope, filterColumn, field('values', ['保留值（逗号分隔）', 'Keep values (comma-separated)'])],
+        filterAllowed ? values => rangeCommand('filterRange', { range: values.range, column: Number(values.column), acceptedValues: values.values?.split(',').map(value => value.trim()), hasHeader: true }) : undefined),
+      tools.form(['按数值区间筛选', 'Filter numeric range'], 'sliders-horizontal', [filterScope, filterColumn,
+        field('minimum', ['最小值（含）', 'Minimum, inclusive'], '', 'number'),
+        field('maximum', ['最大值（含）', 'Maximum, inclusive'], '', 'number')],
+      filterAllowed ? values => command('setAutoFilterColumn', { reference: values.range, columnId: Number(values.column) - 1,
+        criteria: numericFilterCriteria(values.minimum, values.maximum) }) : undefined)),
       tools.group(['XML', 'XML'],tools.action(['XML 映射','XML mappings'],'file-code',anchor => openSheetXmlMaps(view,anchor)))),
     tools.tab('review', ['审阅', 'Review'],
       tools.group(['校对','Proofing'],launchTool('spelling',['拼写检查','Spelling'],'spell-check')),

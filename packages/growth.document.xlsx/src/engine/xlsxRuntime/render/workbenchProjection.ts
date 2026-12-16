@@ -171,7 +171,7 @@ function sheetDrawings(ast: WorkbookAst, sheet: Sheet, drawings: Drawing[], visi
       const columnId=table?.columns.findIndex(item=>item.id===link?.tableColumn)??-1;
       if (link && view && table?.filter && source && columnId>=0) {
         const choices=(worksheet:unknown)=>xlsxFilterChoices(worksheet,columnId,ast.sharedStrings??[],ast.conditionalStyles,
-          ()=>undefined,ast.workbook.properties.dateSystem,table.id).choices as {key:string;label:string;selected:boolean;count:number}[];
+          ()=>undefined,ast.workbook.properties.dateSystem,table.id,ast).choices as {key:string;label:string;selected:boolean;count:number}[];
         const visible=new Set(choices(source).filter(item=>item.count>0).map(item=>item.key.toLocaleLowerCase('und')));
         const all=choices({...source,tables:[{...table,filter:{...table.filter,columns:table.filter.columns.filter(col=>col.columnId===columnId)}}]});
         const items=all.map((item,index)=>({...item,index,value:item.label||null,noData:!visible.has(item.key.toLocaleLowerCase('und'))}));
@@ -707,7 +707,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
   }
   if (request.view === 'filter-values') return xlsxFilterChoices(ast.worksheets.get(String(request.sheet)),request.columnId,
     ast.sharedStrings ?? [],ast.conditionalStyles,(row: number,column: number) => view.byIndex.get(row)?.cells.find(cell=>cell.column===column),
-    ast.workbook.properties.dateSystem, request.tableId);
+    ast.workbook.properties.dateSystem, request.tableId,ast);
   if (request.view === 'selection-summary') {
     const manual=manualCalculationPending(ast,ast.workbook.calculation,view.outline.id);
     const model = ast.worksheets.get(view.outline.id);

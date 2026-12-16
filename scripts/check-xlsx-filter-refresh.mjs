@@ -19,8 +19,8 @@ function book(file,index){
   const filter=sheet().autoFilter;
   const rule={kind:'sheet.setAutoFilterColumn',reference:filter.reference,sheetId:id,columnId:filter.columns[0].columnId};
   const apply={...rule,criteria:{kind:'reapply',asOf:'2026-12-16'}};
-  const clear=()=>b.apply({kind:'document.batch',commands:filter.columns.filter(c=>c.criteria).map(
-    c=>({...rule,columnId:c.columnId,criteria:null,clearFilteredRows:true}))});
+  const clear=(importedRowVisibility)=>b.apply({kind:'document.batch',commands:filter.columns.filter(c=>c.criteria).map(
+    (c,i)=>({...rule,columnId:c.columnId,criteria:null,clearFilteredRows:true,...(!i&&importedRowVisibility?{importedRowVisibility}:{})}))});
   const set=(cell,value,formula)=>b.apply({kind:'sheet.setCell',sheet:id,cell,value,...(formula?{formula:{kind:'normal',text:formula}}:{})});
   const state=(s=b)=>({hidden:sheet(s).rows.filter(r=>r.hidden).map(r=>r.index),filter:sheet(s).autoFilter});
   const compare=()=>{
@@ -48,8 +48,15 @@ test('L090 • imported flags, both closed endpoints and one literal space',()=>
     compare();
     const before=state();
     clear();
-    // Row 14 fails the filter too. No source extension exists on this input.
-    assert.deepEqual(state().hidden,[2,6,21]);
+    // Unknown-origin rows stay hidden unless explicitly identified as filtered.
+    assert.deepEqual(state().hidden,[2,6,7,8,11,12,14,16,18,21]);
+    compare();assert.ok(b.undo());assert.deepEqual(state(),before);
+    for(const filtered of [[2],[5],[8,8],[100]]){
+      assert.throws(()=>clear({manual:[14],filtered}));
+      assert.deepEqual(state(),before);
+    }
+    clear({manual:[14],filtered:[7,8,11,12,16,18]});
+    assert.deepEqual(state().hidden,[2,6,14,21]);
     assert.equal(state().filter.columns.length,0);
     assert.ok(b.undo());assert.deepEqual(state(),before);assert.ok(b.redo());
     compare();
@@ -63,7 +70,8 @@ test('L126 • value list excludes a blank, a formula returning empty text and a
     assert.deepEqual(state().hidden,[2,4]);
     set('C3',null);set('C5','','""');set('C6',' ');
     assert.equal(refresh(),false);assert.deepEqual(state().hidden,[2,3,4,5,6]);
-    compare();clear();set('C2','Ready');assert.deepEqual(state().hidden,[]);compare();
+    compare();clear();assert.deepEqual(state().hidden,[4]);assert.ok(b.undo());
+    clear({manual:[],filtered:[4]});set('C2','Ready');assert.deepEqual(state().hidden,[]);compare();
   }finally{b.close();}
 });
 

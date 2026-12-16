@@ -1,4 +1,5 @@
 import {parseXlsxFormula,visitXlsxFormula} from '@mokrew/document/xlsx/formula-language';
+import { xlsxFilterVisibility } from './worksheetFilters.js';
 import { pivotSubtotalRows } from '../spreadsheet/pivotSubtotalSettings.js';
 import { pivotSourceRows } from '../spreadsheet/pivotDynamicSource.js';
 import { effectivePivotSource } from './pivotSourceRange.js';
@@ -1058,6 +1059,7 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
   if (scope === 'sheet' && (!worksheet || worksheet.opaqueSource)) {
     return { sheet:summary, incomplete:true, offset, items:[] };
   }
+  const visibility=scope==='sheet'&&worksheet&&!worksheet.pages?xlsxFilterVisibility(worksheet):undefined;
   const protectedRanges=scope==='sheet'
     ? scanPage(protectedRangeRows(worksheet?.protectedRanges??[]),offset,limit,item=>item) : undefined;
   if (protectedRanges) return {
@@ -1087,6 +1089,10 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
     } } : {}),
     ...pageArray(worksheet?.rows ?? [], offset, limit, row => ({
       id: row.id, row: row.index, hidden: row.hidden, height: row.height, customHeight:row.customHeight,
+      ...(row.hidden&&visibility&&{hiddenSources:{
+        manual:visibility.manual.has(row.index),filtered:visibility.excluded.has(row.index),
+        unknown:visibility.unattributed.has(row.index),outline:!!(row.outlineLevel||row.collapsed),
+      }}),
       ...(row.dyDescent !== undefined && {dyDescent:row.dyDescent,declaredCustomHeight:row.declaredCustomHeight}),
       outlineLevel: row.outlineLevel, collapsed:row.collapsed,
     })),

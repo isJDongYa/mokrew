@@ -1,11 +1,12 @@
 import { sheetColumn } from '@mokrew/document/sheet-layout';
-import { button, element, icon, input } from './dom.js';
+import { button, element, icon, input, textButton } from './dom.js';
+import { filterConditions } from './sheet-filter-conditions.js';
 import type { Workbench } from './web.js';
 import type { Fields } from './office-ribbon.js';
 
-export type WorksheetFilterValue = { key: string; label: string; count: number; selected: boolean };
+export type WorksheetFilterValue = { date?:{year:number;month:number;day:number}; key: string; label: string; count: number; selected: boolean };
 type WorksheetFilterMonth = { key:string; year:number; month:number; count:number; selected:boolean };
-export type WorksheetFilterChoices = { colors?:{fill:string[];font:string[]};columnType?:'text'|'number'|'date'; choices:readonly WorksheetFilterValue[]; months?: readonly WorksheetFilterMonth[] };
+export type WorksheetFilterChoices = { header?:string; dateSystem?:'1900'|'1904'; colors?:{fill:string[];font:string[]};columnType?:'text'|'number'|'date'; choices:readonly WorksheetFilterValue[]; months?: readonly WorksheetFilterMonth[] };
 type FilterEditing = {
   values(signal: AbortSignal): Promise<WorksheetFilterChoices>;
   dispatch(command: Fields): Promise<void>;
@@ -14,8 +15,8 @@ type FilterEditing = {
   tableId?: string;
 };
 
-type FilterCriteria = {
-  kind: string; values?: string[]; blank?: boolean; conditions?: { operator: string; value?: string }[];
+export type FilterCriteria = {
+  kind: string; and?: boolean; values?: string[]; blank?: boolean; conditions?: { operator: string; value?: string }[];
   dateGroups?: ({ year: number; grouping: string } & Partial<Record<'month' | 'day' | 'hour' | 'minute' | 'second',number>>)[];
   type?: string; value?: number; maximumValue?: number; valueIso?: string; maximumValueIso?: string; top?: boolean; percent?: boolean; filterValue?: number;
   iconSet?: string; iconId?: number; displayColor?: string; differentialFormatId?: number; cellColor?: boolean;
@@ -59,6 +60,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
     kind: 'sheet.setAutoFilterColumn', sheetId, reference: filter.reference, columnId, criteria: next,
     ...(edit.tableId ? {tableId:edit.tableId} : {}),
     ...(color ? { color } : {}),
+    ...(next===null ? {clearFilteredRows:true} : {}),
   });
   function inspect() {
     if (!description) return;
@@ -73,6 +75,7 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
   const control = button(caption, () => {
     if (!edit) { inspect(); return }
     const anchor = control.getBoundingClientRect();
+    let model:WorksheetFilterChoices={choices:[]};
     let months:readonly WorksheetFilterMonth[] = [];
     const byMonth = {
       icon:'calendar',label:label('按月份分组筛选','Filter by month'),disabled:true,
@@ -96,35 +99,34 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
         options:[{value:'fill',label:label('填充色','Cell fill')},{value:'font',label:label('字体色','Font color')}],
       }],values => commit({kind:'color',cellColor:values.source==='fill'},values.color)),
     },byMonth];
-    const panel = element('div','menu worksheet-filter-picker');
+    const panel = element('div','menu worksheet-filter-picker worksheet-filter-values');
     panel.setAttribute('role','dialog');
     panel.setAttribute('aria-label',caption);
     panel.dataset.filterRange = filter.reference;
     const actions = element('div','worksheet-filter-actions');
-    const sort = (order: 'ascending'|'descending') => app.act(async () => {
+    const sort = (order: 'ascending'|'descending',paint?:{sortBy:'cellColor'|'fontColor';color:string}) => app.act(async () => {
       app.popups.close();
-      await edit.dispatch({ kind:'sheet.sortRange',sheetId,range:filter.reference,hasHeader:true,keys:[{ column:columnId+1,order }],
+      await edit.dispatch({ kind:'sheet.sortRange',sheetId,range:filter.reference,hasHeader:true,keys:[{ column:columnId+1,order,...paint }],
         ...(edit.tableId ? {tableId:edit.tableId} : {}) });
     });
-    const ascending = button(label('升序','Ascending'),() => sort('ascending'),'arrow-up');
-    const descending = button(label('降序','Descending'),() => sort('descending'),'arrow-down');
+    const ascending = textButton(label('升序','Ascending'),() => sort('ascending'),'arrow-up');
+    const descending = textButton(label('降序','Descending'),() => sort('descending'),'arrow-down');
+    const colorOrder=textButton(label('颜色排序','Sort by color'),()=>switchPalette('sort'),'paint-bucket');
+    colorOrder.disabled=true;
     ascending.disabled = descending.disabled = !edit.sortAllowed;
     const more = button(label('筛选条件','Filter conditions'),() => app.popups.menu(more,additional,{nested:true}),'sliders-horizontal');
-    const clear = button(label('清除本列筛选','Clear this column filter'),() => app.act(async () => {
+    const clear = textButton(label('清除筛选','Clear filter'),() => app.act(async () => {
       app.popups.close();
       await commit(null);
     }),'filter-x');
     clear.disabled = !criteria || !edit.filterAllowed;
     more.disabled = !edit.filterAllowed;
-    actions.append(ascending,descending,more,clear);
-    if (description) {
-      const current = element('p','worksheet-filter-current',description[1]);
-      current.dataset.criteria = description[0];
-      panel.append(actions,current);
-    } else panel.append(actions);
+    actions.append(ascending,descending,colorOrder);
+    panel.append(actions);
+    if(description)clear.title=description[1];
 
     const search = input(label('搜索筛选值','Search filter values'),'','search');
-    search.placeholder = label('搜索筛选值','Search filter values');
+    search.placeholder = label('搜索包含任一关键词，空格分隔','Search for any word');
     const all = element('input');
     all.type = 'checkbox';
     const allRow = element('label','worksheet-filter-choice worksheet-filter-all');
@@ -133,23 +135,47 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
     const list = element('div','worksheet-filter-choices');
     list.setAttribute('role','group');
     list.setAttribute('aria-label',label('按值筛选','Filter values'));
+    const addRow=element('label','worksheet-filter-choice worksheet-filter-add');
+    const add=element('input');
+    add.type='checkbox';
+    addRow.append(add,label('将当前所选内容添加到筛选器','Add current selection to filter'));
+    addRow.hidden=true;
     const status = element('div','worksheet-filter-status',label('正在读取列值…','Loading column values…'));
     status.setAttribute('role','status');
+    let pendingColor=criteria?.kind==='color'&&criteria.displayColor?
+      {fill:criteria.cellColor!==false,rgb:criteria.displayColor}:undefined;
     const apply = button(label('确定','Apply'),() => app.act(async () => {
-      const state = [...selected];
+      if(values.hidden){
+        if(!pendingColor||!edit.filterAllowed)return;
+        app.popups.close();
+        await commit({kind:'color',cellColor:pendingColor.fill},pendingColor.rgb);
+        return;
+      }
+      const state = selectedValues();
       if (panel.isConnected) app.popups.close();
-      if (!changed) return;
+      if (!changed&&!search.value.trim()) return;
       await commit(state.length === choices.length ? null : {
-        kind:'values',values:state.filter(Boolean),blank:selected.has(''),
+        kind:'values',values:state.filter(Boolean),blank:state.includes(''),
       });
     }),undefined,'primary-button');
     const footer = element('div','actions');
-    footer.append(button(label('取消','Cancel'),() => app.popups.close(),undefined,'flat-button'),apply);
+    const download=textButton(label('导出','Export'),()=>app.popups.menu(download,[
+      {label:label('导出已选值和计数','Export selected values and counts'),run:()=>exportChoices(
+        choices.filter(choice=>selected.has(choice.key)),display,label),disabled:!selected.size},
+      {label:label('导出全部值和计数','Export all values and counts'),run:()=>exportChoices(choices,display,label)},
+    ],{nested:true}),'file-output');
+    download.append(icon('chevron-down'));
+    download.disabled=true;
+    footer.append(download,button(label('取消','Cancel'),() => app.popups.close(true),undefined,'flat-button'),apply);
     const operations=element('div','worksheet-filter-tools');
     const order=element('select');
     order.setAttribute('aria-label',label('候选排序','Sort choices'));
-    order.append(new Option(label('原顺序','Source order'),''),new Option(label('名称升序','Name A to Z'),'name'),
-      new Option(label('计数降序','Largest count first'),'count'),new Option(label('计数升序','Smallest count first'),'least'));
+    order.append(new Option(label('名称 ↑','Name ↑'),'name'),new Option(label('名称 ↓','Name ↓'),'reverse'),
+      new Option(label('计数 ↓','Count ↓'),'count'),new Option(label('计数 ↑','Count ↑'),'least'));
+    const byCount=button(label('计数 ↓','Count ↓'),()=>{
+      order.value=order.value==='count'?'least':'count';
+      order.dispatchEvent(new Event('change'));
+    });
     const method=element('select');
     method.setAttribute('aria-label',label('多词查找','Multi-word search'));
     method.append(new Option(label('包含整句','Phrase'),'phrase'),new Option(label('包含任一词','Any word'),'any'),new Option(label('包含所有词','Every word'),'every'));
@@ -161,7 +187,13 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
       }
       render();
     };
-    operations.append(order,method);
+    method.value='any';
+    const lookup=element('div','worksheet-filter-search');
+    const selector=element('label','worksheet-filter-method');
+    selector.append(icon('search'),icon('chevron-down'),method);
+    lookup.append(selector,search,order,byCount,more);
+    const bulk=element('div','worksheet-filter-bulk');
+    bulk.append(allRow,operations);
     for (const [caption,fn] of [
       [label('反选','Invert'),(item:WorksheetFilterValue)=>!selected.has(item.key)],
       [label('重复项','Duplicates'),(item:WorksheetFilterValue)=>item.count>1],
@@ -172,48 +204,87 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
       operations.append(option);
     }
     const tabs=element('div','worksheet-filter-tabs');
+    const values=element('div','worksheet-filter-values-body');
     const palette=element('div','worksheet-filter-palette');
-    const content=button(label('内容','Values'),()=>switchPalette(false));
-    const color=button(label('颜色','Colors'),()=>switchPalette(true));
-    const advanced=button(label('条件','Condition'),()=>{
-      if(months.length)byMonth.run();
-      else if(advanced.dataset.type==='number')additional[0]!.run();
-      else app.form(anchor,[{
-        id:'test',label:label('文本条件','Text condition'),options:[
-          {value:'contains',label:label('包含','Contains')},{value:'begins',label:label('开头是','Begins with')},
-          {value:'ends',label:label('结尾是','Ends with')},{value:'equals',label:label('等于','Equals')},
-          {value:'excludes',label:label('不包含','Does not contain')}]
-      },{id:'text',label:label('文本','Text')}],values=>{
-        if(!values.text)throw new Error(label('请输入筛选文字。','Enter filter text.'));
-        const term=values.text.replace(/[~*?]/gu,c=>'~'+c);
-        const value=(values.test==='begins'||values.test==='equals'?'':'*')+term+
-          (values.test==='ends'||values.test==='equals'?'':'*');
-        return commit({kind:'custom',and:true,conditions:[{operator:values.test==='excludes'?'notEqual':'equal',value}]});
-      });
-    });
+    const content=button(label('按内容','Values'),()=>switchPalette('values'));
+    const color=button(label('按颜色','Colors'),()=>switchPalette('color'));
+    const advanced=textButton(label('条件','Condition'),()=>{
+      app.popups.menu(advanced,filterConditions({
+        app,anchor:control,label,model,criteria,column:model.header||letter,commit,
+      }),{nested:true,restoreFocus:advanced});
+    },'filter');
+    advanced.setAttribute('aria-haspopup','menu');
+    more.setAttribute('aria-haspopup','menu');
     color.disabled=advanced.disabled=true;
-    function switchPalette(show:boolean){
-      for(const node of [search,operations,allRow,list,status,apply])node.hidden=show;
-      palette.hidden=!show;
-      content.setAttribute('aria-pressed',String(!show));
-      color.setAttribute('aria-pressed',String(show));
+    function switchPalette(mode:'values'|'color'|'sort'){
+      const sorting=mode==='sort';
+      apply.hidden=sorting;
+      apply.disabled=!edit?.filterAllowed || (mode==='values'?!selected.size:!pendingColor);
+      values.hidden=mode!=='values';
+      palette.hidden=!values.hidden;
+      for(const [tab,key] of [[content,'values'],[color,'color'],[colorOrder,'sort']] as const)
+        tab.setAttribute('aria-pressed',String(key===mode));
+      if(mode==='values')return;
+      palette.replaceChildren();
+      const direction=element('select');
+      if(sorting){
+        direction.setAttribute('aria-label',label('颜色位置','Color position'));
+        direction.append(new Option(label('将所选颜色置于顶端','On top'),'ascending'),
+          new Option(label('将所选颜色置于底端','On bottom'),'descending'));
+        palette.append(direction);
+      }
+      for(const source of ['fill','font'] as const){
+        const fill=source==='fill';
+        const title=sorting?fill?label('按单元格背景颜色排序','Sort by cell color'):label('按文字颜色排序','Sort by font color'):
+          fill?label('按单元格背景颜色筛选','Filter by cell color'):label('按文字颜色筛选','Filter by font color');
+        const colors=model.colors?.[source]??[];
+        const row=element('div','worksheet-filter-swatches');
+        palette.append(element('strong','',title),row);
+        for(const rgb of colors){
+          const caption=(fill?label('填充色','Cell fill'):label('字体色','Text color'))+' '+rgb;
+          const swatch=button(caption,()=>{
+            if(sorting)sort(direction.value==='descending'?'descending':'ascending',{sortBy:fill?'cellColor':'fontColor',color:rgb});
+            else {
+              pendingColor={fill,rgb};
+              apply.disabled=false;
+              for(const node of palette.querySelectorAll('button'))node.setAttribute('aria-pressed',String(node===swatch));
+            }
+          });
+          swatch.disabled=sorting?!edit?.sortAllowed:!edit?.filterAllowed;
+          swatch.title=caption;
+          swatch.textContent=fill?'':'A';
+          swatch.dataset.source=source;
+          swatch.setAttribute('aria-pressed',String(!sorting&&pendingColor?.fill===fill&&pendingColor.rgb===rgb));
+          if(fill)swatch.style.backgroundColor=rgb;
+          else swatch.style.color=rgb;
+          row.append(swatch);
+        }
+        if(!colors.length)row.append(element('small','muted',label('本列无可用颜色','No colors in this column')));
+      }
     }
-    switchPalette(false);
-    tabs.append(content,color,advanced);
-    panel.append(tabs,search,operations,allRow,list,status,palette,footer);
+    tabs.append(content,color,advanced,clear);
+    values.append(lookup,bulk,addRow,list,status);
+    panel.append(tabs,values,palette,footer);
     const lifetime = new AbortController();
     let choices: readonly WorksheetFilterValue[] = [];
     let matching: readonly WorksheetFilterValue[] = [];
     const selected = new Set<string>();
+    const expanded = new Set<string>();
+    function selectedValues(){
+      if(!search.value.trim())return [...selected];
+      const keys=new Set(matching.filter(c=>selected.has(c.key)).map(c=>c.key));
+      if(add.checked&&criteria)for(const c of choices)if(c.selected)keys.add(c.key);
+      return [...keys];
+    }
     let changed = false;
     let shown = 100;
+    switchPalette('values');
     apply.disabled = all.disabled = search.disabled = true;
     const moreChoices = button(label('显示更多值','Show more values'),() => { shown += 100; render() },undefined,'flat-button');
     const display = (choice: WorksheetFilterValue) => choice.label || label('空白','Blanks');
     function updateAll(): void {
       const checked = matching.reduce((count,choice) => count+Number(selected.has(choice.key)),0);
-      apply.disabled=!edit?.filterAllowed || !selected.size;
-      apply.disabled=!selected.size || !edit?.filterAllowed;
+      apply.disabled=!checked || !edit?.filterAllowed;
       all.disabled = !matching.length || !edit?.filterAllowed;
       all.checked = matching.length > 0 && checked === matching.length;
       all.indeterminate = checked > 0 && checked !== matching.length;
@@ -221,34 +292,67 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
     function render(): void {
       updateAll();
       const total=choices.reduce((count,choice)=>count+choice.count,0);
-      list.replaceChildren(...matching.slice(0,shown).map(choice => {
-        const control = element('input');
-        control.type = 'checkbox';
-        control.checked = selected.has(choice.key);
-        control.disabled = !edit?.filterAllowed;
-        const row = element('label','worksheet-filter-choice');
-        const caption = display(choice);
-        const ratio=(100*choice.count/Math.max(1,total)).toFixed(1)+'%';
-        row.title = caption;
-        row.append(control,element('span','',caption),element('span','worksheet-filter-count',String(choice.count)));
-        const only=button(label('仅选','Only')+' '+caption,()=>{
+      const searching=Boolean(search.value.trim());
+      allCaption.textContent=(searching?label('全选匹配项','All matches'):label('全选','Select all'))+' ('+total+')';
+      const grouped=months.length&&!searching;
+      const rows=grouped?dateRows(matching,expanded,label,order.value):
+        matching.slice(0,shown+1).map((item):FilterRow=>({items:[item]}));
+      list.replaceChildren(...rows.slice(0,shown).map(({items,group,caption:heading}) => {
+        const first=items[0]!;
+        const count=items.reduce((n,item)=>n+item.count,0);
+        const checked=items.reduce((n,item)=>n+Number(selected.has(item.key)),0);
+        const box=element('input');
+        box.type='checkbox';
+        box.checked=checked===items.length;
+        box.indeterminate=checked>0&&checked<items.length;
+        box.disabled=!edit?.filterAllowed;
+        const row=element('label','worksheet-filter-choice');
+        const caption=heading??display(first);
+        const ratio=(100*count/Math.max(1,total)).toFixed(1)+'%';
+        const key=group?group.key:caption;
+        row.title=key;
+        if(group){
+          row.dataset.group=key;
+          row.style.paddingInlineStart=5+group.depth*16+'px';
+          if(group.depth<2){
+            const opened=expanded.has(key);
+            const toggle=button(label(opened?'收起 ':'展开 ',opened?'Collapse ':'Expand ')+key,()=>{
+              if(opened)expanded.delete(key);else expanded.add(key);
+              render();
+              list.querySelector<HTMLButtonElement>('[data-group="'+key+'"] button')?.focus({preventScroll:true});
+            },opened?'chevron-down':'chevron-right','worksheet-filter-expand');
+            toggle.setAttribute('aria-expanded',String(opened));
+            row.append(toggle);
+          }else row.style.paddingInlineStart='55px';
+        }
+        row.append(box,element('span','',caption),element('span','worksheet-filter-count',String(count)));
+        const only=button(label('仅选','Only')+' '+key,()=>{
           changed=true;
           selected.clear();
-          selected.add(choice.key);
+          for(const item of items)selected.add(item.key);
           render();
         },undefined,'worksheet-filter-only');
-        only.disabled=!edit?.filterAllowed;
         only.textContent=label('仅选','Only');
-        row.append(element('small','muted',ratio),only);
-        control.addEventListener('change',() => {
-          changed = true;
-          if (control.checked) selected.add(choice.key);
-          else selected.delete(choice.key);
-          updateAll();
+        const quick=button(label('仅筛选此项','Filter only')+' '+key,()=>app.act(async()=>{
+          app.popups.close();
+          const dateGroups=group?[group.criterion]:undefined;
+          await commit({kind:'values',blank:!group&&!first.key,values:group||!first.key?[]:[first.key],
+            ...(dateGroups?{dateGroups,calendarType:'gregorian'}:{})});
+        }),undefined,'worksheet-filter-only');
+        quick.textContent=label('仅筛选此项','Filter only');
+        quick.disabled=only.disabled=!edit?.filterAllowed;
+        row.append(element('small','muted',ratio),only,quick);
+        box.addEventListener('change',() => {
+          changed=true;
+          for(const item of items) {
+            if(box.checked)selected.add(item.key);
+            else selected.delete(item.key);
+          }
+          if(group)render();else updateAll();
         });
         return row;
       }));
-      if (matching.length > shown) list.append(moreChoices);
+      if(rows.length>shown)list.append(moreChoices);
       status.textContent = matching.length ? '' : label('没有匹配值','No matching values');
     }
     all.addEventListener('change', () => {
@@ -267,13 +371,37 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
         const text=(display(choice)+' '+choice.key).toLocaleLowerCase('und');
         return method.value==='any'?words.some(word=>text.includes(word)):words.every(word=>text.includes(word));
       });
-      if (order.value) filtered.sort((a,b)=>order.value==='name'?display(a).localeCompare(display(b)):
-        order.value==='least'?a.count-b.count:b.count-a.count);
+      const collator=new Intl.Collator(app.language,{numeric:true,sensitivity:'base'});
+      filtered.sort((a,b)=>{
+        if(order.value==='count'||order.value==='least')return order.value==='count'?b.count-a.count:a.count-b.count;
+        if(!a.key||!b.key)return Number(!a.key)-Number(!b.key);
+        const diff=model.columnType==='number'&&Number.isFinite(Number(a.key))&&Number.isFinite(Number(b.key))?
+          Number(a.key)-Number(b.key):collator.compare(display(a),display(b));
+        return order.value==='reverse'?-diff:diff;
+      });
       matching=filtered;
-      allCaption.textContent = query ? label('全选匹配项','Select all matching values') : label('全选','Select all');
+      addRow.hidden=!query;
+      add.disabled=!edit.filterAllowed;
+      if(!query)add.checked=false;
+      if(!changed){
+        selected.clear();
+        for(const choice of choices)if(choice.selected)selected.add(choice.key);
+        if(query)for(const choice of filtered)selected.add(choice.key);
+      }
+      byCount.setAttribute('aria-pressed',String(order.value==='count'||order.value==='least'));
+      byCount.textContent=order.value==='least'?label('计数 ↑','Count ↑'):label('计数 ↓','Count ↓');
+      selector.title=method.selectedOptions[0]?.textContent??'';
+      search.placeholder=method.value==='any'?label('搜任一关键词，空格分隔','Any word'):
+        method.value==='every'?label('搜包含所有关键词，空格分隔','All words'):label('搜包含完整短语','Search for a phrase');
       shown = 100;
       list.scrollTop = 0;
       render();
+    });
+    search.addEventListener('keydown',event=>{
+      if(event.key!=='Enter'||event.isComposing||!edit.filterAllowed||!matching.length)return;
+      event.preventDefault();
+      event.stopPropagation();
+      apply.click();
     });
     app.popups.open(control,panel,true,false,'bottom',() => {
       lifetime.abort();
@@ -282,40 +410,27 @@ export function worksheetFilterControl(app: Workbench, sheetId: string, filter: 
     control.setAttribute('aria-expanded','true');
     void edit.values(lifetime.signal).then(result => {
       if (lifetime.signal.aborted) return;
-      choices = matching = result.choices;
-      months = result.months ?? [];
-      byMonth.disabled = !months.length || !edit.filterAllowed;
+      model=result;
+      choices=result.choices;
+      months=result.months??[];
+      byMonth.disabled=!months.length||!edit.filterAllowed;
       advanced.disabled=!edit.filterAllowed;
       color.disabled=false;
+      colorOrder.disabled=!edit.sortAllowed;
+      download.disabled=!choices.length;
       advanced.dataset.type=result.columnType;
-      const name=months.length?label('日期筛选','Date filter'):result.columnType==='number'?
+      const name=result.columnType==='date'?label('日期筛选','Date filter'):result.columnType==='number'?
         label('数字筛选','Number filter'):label('文本筛选','Text filter');
-      advanced.textContent=name;
+      advanced.replaceChildren(icon('filter'),name);
       advanced.setAttribute('aria-label',name);
-      for(const source of ['fill','font'] as const){
-        const caption=source==='fill'?label('填充色','Cell fill'):label('字体色','Text color');
-        const choices=result.colors?.[source]??[];
-        const row=element('div','worksheet-filter-swatches');
-        for(const rgb of choices) {
-          const swatch=button(caption+' '+rgb,()=>app.act(async()=>{
-            app.popups.close();
-            await commit({kind:'color',cellColor:source==='fill'},rgb);
-          }));
-          swatch.disabled=!edit.filterAllowed;
-          swatch.style.backgroundColor=rgb;
-          swatch.title=rgb;
-          swatch.textContent='';
-          row.append(swatch);
-        }
-        palette.append(element('strong','',caption),row);
-        if(choices.length<2)palette.append(element('small','muted',choices.length?
-          label('本列仅有一种直接设置的颜色。','Only one direct color in this column.'):
-          label('本列未直接设置颜色。','No direct colors in this column.')));
+      if(result.columnType==='number'){
+        const integer=button(label('筛选整数','Integers'),()=>setMatches(item=>Boolean(item.key)&&Number.isInteger(Number(item.key))));
+        integer.disabled=!edit.filterAllowed;
+        operations.append(integer);
       }
       for (const choice of choices) if (choice.selected) selected.add(choice.key);
       search.disabled = false;
-      apply.disabled = !edit.filterAllowed;
-      render();
+      search.dispatchEvent(new Event('input'));
       if (panel.contains(document.activeElement)) search.focus({preventScroll:true});
     }).catch(error => {
       if (!lifetime.signal.aborted) status.textContent = error instanceof Error ? error.message : String(error);
@@ -385,4 +500,62 @@ function filterDescription(criteria: FilterCriteria | undefined, local: (zh:stri
     + (criteria.percent ? '%' : local(' 项',' items')) + (criteria.filterValue === undefined ? '' : ' · '+ local('界值 ','Cutoff ')+criteria.filterValue)];
   if (criteria.kind === 'dynamic') return ['dynamic',local('动态时段 ','Dynamic period ') + criteria.type
     + ([criteria.valueIso ?? criteria.value,criteria.maximumValueIso ?? criteria.maximumValue].filter(value => value !== undefined).map(value => ' · ' + value).join(''))];
+}
+
+// Export only the locally projected labels and counts. Never promote a cell
+// label to a formula when the CSV is opened in a spreadsheet application.
+function exportChoices(choices:readonly WorksheetFilterValue[],display:(item:WorksheetFilterValue)=>string,
+  t:(zh:string,en:string)=>string){
+  const quote=(value:string)=>{
+    const safe=/^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/u.test(value)?"'"+value:value;
+    return '"'+safe.replaceAll('"','""')+'"';
+  };
+  const csv=[t('名称,计数','Value,Count'),...choices.map(choice=>quote(display(choice))+','+choice.count)];
+  const url=URL.createObjectURL(new Blob(['\uFEFF'+csv.join('\r\n')+'\r\n'],{type:'text/csv;charset=utf-8'}));
+  const link=element('a');
+  link.href=url;
+  link.download=t('筛选值与计数.csv','filter-values.csv');
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
+type FilterRow={items:WorksheetFilterValue[];caption?:string;group?:{
+  key:string;depth:number;criterion:{year:number;month?:number;day?:number;grouping:'year'|'month'|'day'}
+}};
+
+// A row can store a serial date or an ISO date. The AST supplies the
+// calendar parts, including the workbook's date system and 1900 leap day.
+function dateRows(items:readonly WorksheetFilterValue[],expanded:Set<string>,t:(zh:string,en:string)=>string,
+  order:string):FilterRow[] {
+  const rows:FilterRow[]=[];
+  const dated:WorksheetFilterValue[]=[],other:WorksheetFilterValue[]=[];
+  for(const item of items){
+    if(item.date)dated.push(item);
+    else if(!item.key)rows.push({items:[item]});
+    else other.push(item);
+  }
+  function collect(items:WorksheetFilterValue[],depth:number,prefix:string){
+    const grouping=(['year','month','day'] as const)[depth]!;
+    const groups=new Map<number,{values:WorksheetFilterValue[];count:number}>();
+    for(const item of items){
+      const key=item.date![grouping];
+      const part=groups.get(key)??{values:[],count:0};
+      part.values.push(item);
+      part.count+=item.count;
+      groups.set(key,part);
+    }
+    const sorted=[...groups.entries()].sort(([a,x],[b,y])=>order==='count'?y.count-x.count:
+      order==='least'?x.count-y.count:((order==='reverse')!==(depth===0)?-1:1)*(a-b));
+    for(const [part,{values}] of sorted){
+      const {year,month,day}=values[0]!.date!;
+      const key=prefix+String(part).padStart(depth?2:4,'0');
+      const caption=String(part)+t(['年','月','日'][depth]!,'');
+      const criterion={grouping,year,...(depth?{month}:{}),...(depth===2?{day}:{})};
+      rows.push({items:values,caption,group:{key,depth,criterion}});
+      if(depth<2&&expanded.has(key))collect(values,depth+1,key+'-');
+    }
+  }
+  collect(dated,0,'');
+  for(const item of other)rows.push({items:[item]});
+  return rows;
 }

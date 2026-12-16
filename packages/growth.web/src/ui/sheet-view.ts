@@ -474,7 +474,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   let anchoredMerges = new Map<string, SheetMerge>();
   let traces = options.traces ?? [];
   let axes = sheetAxes(current?.sheet.layout);
-  let filterRange = sheetRange(current?.sheet.autoFilter?.reference ?? '');
+  // The status bar follows the selected table. The worksheet's own
+  // header remains on its original row even while that table is active.
+  let worksheetFilterRange = sheetRange(current?.sheet.autoFilter?.reference ?? '');
   let active: Address = { row: 1, column: 1 };
   let navigatedWithin: Address | undefined;
   let origin = active;
@@ -758,7 +760,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const sheet = current?.sheet;
     const table=activeStructuredTable()?.table;
     const filter = table?.filter??sheet?.autoFilter;
-    if (!sheet || !filterRange || !filter?.reference || !changeAxis) return;
+    const range=sheetRange(filter?.reference??'');
+    if (!sheet || !range || !filter?.reference || !changeAxis) return;
     const filtered = filter.columns.filter(column=>column.criteria);
     const permitted = !sheet.protection?.sheet || sheet.protection.autoFilter===false;
     const commands = filtered.map(column=>({kind:'sheet.setAutoFilterColumn',sheetId:sheet.id,reference:filter.reference,
@@ -766,7 +769,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       columnId:column.columnId,criteria:null}));
     app.popups.menu(filterStatus,[
       ...commands.map(command=>{
-        const column = columnCaption(filterRange!.start.column+command.columnId);
+        const column = columnCaption(range.start.column+command.columnId);
         return {label:label('清除 '+column+' 列筛选','Clear filter in column '+column),icon:'filter-x',disabled:!permitted,
           run:()=>app.act(()=>changeAxis(command))};
       }),
@@ -776,8 +779,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   function paintFilterStatus(): void {
     const table=activeStructuredTable()?.table;
-    filterRange=sheetRange((table?.filter??current?.sheet.autoFilter)?.reference??'');
-    const range = filterRange;
+    const range=table?.filter ? sheetRange(table.filter.reference ?? '') : worksheetFilterRange;
     filterStatus.hidden = !range || !options.editable || print;
     if (!range || filterStatus.hidden) return;
     const total = range.end.row-range.start.row;
@@ -2907,7 +2909,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const show=field!=null&&pivot?.showHeaders!==false;
     td.toggleAttribute('data-pivot-hidden-caption',field!=null&&!show);
     const control = sheet && (show?pivotFilter(sheet,position,field!):header ? gridFilter(sheet,position.column,header)
-      : position.row===filterRange?.start.row ? gridFilter(sheet,position.column)
+      : position.row===worksheetFilterRange?.start.row && position.column>=worksheetFilterRange.start.column
+        && position.column<=worksheetFilterRange.end.column ? gridFilter(sheet,position.column)
         : totals ? tableTotalControl(sheet,totals.table,position.column-totals.bounds.start.column) : undefined);
     td.toggleAttribute('data-filter-header',Boolean(control));
     td.toggleAttribute('data-table-total',Boolean(totals));
@@ -4142,7 +4145,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     reviewMarks = new Map<string,SheetReviewHint>([...notes,...threads]);
     paintReviews();
     if (!current) return;
-    filterRange = sheetRange(current.sheet.autoFilter?.reference ?? '');
+    worksheetFilterRange = sheetRange(current.sheet.autoFilter?.reference ?? '');
     pivotPresentation = indexSheetPivotPresentation(current.sheet.pivotPresentation);
     sparklines = new Map((current.sheet.sparklines ?? []).map(item => [stringValue(item.targetCell), item]));
     anchoredMerges = new Map((current.sheet.merges ?? []).map(merge => [

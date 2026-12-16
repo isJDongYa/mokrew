@@ -85,7 +85,7 @@ export async function checkXlsxFilterMonths({activeDocument,evaluate,hit,host,mo
   assert.equal(Number(serial.rawValue),44472);
   await pressEnter(nameBox,'A3:B8');
   await hit('open data filters',tab('数据'));
-  await hit('create an autofilter using the existing rows',button('筛选'));
+  await hit('create an autofilter using the existing rows',button('按值筛选'));
   await valueOf(field('区域'),'A3:B8');
   await valueOf(field('区域内列号'),'1');
   await valueOf(field('保留值（逗号分隔）'),'Date,Text,Boolean,Zero,Empty');
@@ -177,7 +177,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   const initialRevision=(await status()).revision;
   await mouseClick(gridCell('C4'));
   await mouseClick('.worksheet-column-heads [data-axis="column"][data-index="3"]');
-  await hit('plan a sort from the whole C column',button('排序选项'));
+  await hit('plan a sort from the whole C column',button('按所选区域排序'));
   await wait(action('仅排序 C3:C5'),'the whole-column choice shows its actual used rows');
   await hit('choose the authored filter range',action('扩展到 A3:E5'));
   await until(()=>evaluate(ui(field('区域'))+'?.value === "A3:E5" && '+ui(field('区域内列号'))+'?.value === "3"'),
@@ -189,7 +189,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await show('Priority ledger','A1','Outbound priority ledger');
   await data();
   await mouseClick(gridCell('B4'));
-  await hit('plan a single-cell sort',button('排序选项'));
+  await hit('plan a single-cell sort',button('按所选区域排序'));
   await wait(action('扩展到 A3:E8'),'an occupied neighbor is included in the proposed expansion');
   await shot('xlsx-visual-115-single-cell-sort-scope');
   await hit('keep the original single-cell scope',action('仅排序 B4'));
@@ -208,7 +208,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await waitForForm();
 
   await pressEnter(nameBox,'A3:D8');
-  await hit('open numeric single-column sort',button('排序选项'));
+  await hit('open numeric single-column sort',button('按所选区域排序'));
   await hit('keep the record range and leave adjacent notes in place',action('仅排序 A3:D8'));
   await until(()=>evaluate(ui(field('区域'))+'?.value === "A3:D8" && '+ui(field('首行为标题'))+'?.value === "yes"'),
     'the original record scope and header row are visible');
@@ -307,7 +307,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await change('undo clearing all visible filters',()=>hit('restore the color criterion',history('撤销')));
   await filterCount(2,4);
   await hit('open saved color column actions',filterButton('B'));
-  await change('clear only the color filter',()=>hit('clear the saved color filter',selector('.worksheet-filter-picker button','清除本列筛选')));
+  await change('clear only the color filter',()=>hit('clear the saved color filter',selector('.worksheet-filter-picker button','清除筛选')));
   await show('Color gates','A6','Amber review');
   await gone(gridCell('A5'),'clearing filter leaves the manually hidden row untouched');
   await filterCount(3,4);
@@ -330,7 +330,7 @@ export async function checkXlsxSortFilter({openOffice,activeDocument,reopenSaved
   await mouseClick(gridCell('C5'));
   const tableRevision = (await status()).revision;
   const tableBytes = readFileSync(join(project,tableFixture));
-  await hit('start sorting from the declared ReviewRecords table',button('排序选项'));
+  await hit('start sorting from the declared ReviewRecords table',button('按所选区域排序'));
   await hit('choose the table without extending past its boundaries',action('扩展到 A3:F21'));
   await until(()=>evaluate(ui(field('区域'))+'?.value === "A3:F21" && '+ui(field('区域内列号'))+'?.value === "3" && '
     +ui(field('首行为标题'))+'?.value === "yes"'),'the structured table has its declared boundaries, selected key and header');

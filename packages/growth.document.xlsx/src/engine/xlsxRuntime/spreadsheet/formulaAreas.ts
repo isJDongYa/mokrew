@@ -168,14 +168,18 @@ export function collectXlsxReferenceAreas(ast, current, cell, context, onVolatil
             }
             if (node.kind === 'call' && (['OFFSET', 'INDIRECT', 'INFO', 'GETPIVOTDATA'].includes(node.name)
                 || node.name === 'CELL' && (!node.arguments[1] || node.arguments[1].kind === 'missing'))) onVolatile?.();
-            if (node.kind === 'call' && ['SUMIF', 'AVERAGEIF'].includes(node.name) && node.arguments.length === 3) {
-                const filters = resolveXlsxReference(node.arguments[0], sheet, cell, context);
-                const results = resolveXlsxReference(node.arguments[2], sheet, cell, context);
+            // P1 §18.17.7.308 aligns the first cell of SUMIFS sum-range
+            // with the criteria rectangle, just as SUMIF does.
+            const sumifs = node.kind === 'call' && node.name === 'SUMIFS' && node.arguments.length >= 3;
+            if (sumifs || node.kind === 'call' && ['SUMIF', 'AVERAGEIF'].includes(node.name) && node.arguments.length === 3) {
+                const filters = resolveXlsxReference(node.arguments[sumifs ? 1 : 0], sheet, cell, context);
+                const results = resolveXlsxReference(node.arguments[sumifs ? 0 : 2], sheet, cell, context);
                 if (Array.isArray(filters) && filters.length === 1 && Array.isArray(results) && results.length === 1) {
                     const aligned = alignXlsxCriteriaArea(results[0], filters[0]);
                     if (aligned) {
                         areas.push(filters[0], aligned);
-                        collect(node.arguments[1], sheet, locals);
+                        if (sumifs) for (const arg of node.arguments.slice(2)) collect(arg, sheet, locals);
+                        else collect(node.arguments[1], sheet, locals);
                         return false;
                     }
                 }

@@ -7,6 +7,7 @@ import { buildXlsxAutoFilterElement } from '../spreadsheet/filterEditor.js';
 import { wildcardExpression } from '../spreadsheet/formulaCalculation.js';
 import { xlsxWorksheetFilterKey } from '../spreadsheet/rowVisibilitySource.js';
 import { xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
+import { conditionalMatches } from './conditionalView.js';
 import { filterIconReader } from './filterRefresh.js';
 import { xlsxIsoDateSerial, xlsxSerialToDateTime } from '../spreadsheet/dateSerial.js';
 
@@ -37,8 +38,13 @@ export function normalizeXlsxFilterColumn(command, worksheet) {
     throw new RangeError(`XLSX filter range exceeds ${MAX_FILTER_ROWS} data rows`);
   }
   if (command.criteria === null) return { reference: range.reference, columnId: command.columnId, criteria: null };
-  if (!['values', 'custom', 'color'].includes(command.criteria?.kind)) {
-    throw new TypeError('XLSX filter column requires a value list, custom comparison, or color');
+  if (!['values', 'custom', 'color', 'dynamic', 'top10'].includes(command.criteria?.kind)) {
+    throw new TypeError('XLSX filter column requires values, a custom comparison, color, rank or dynamic criteria');
+  }
+  if(command.criteria.kind==='top10'){
+    const {value,percent}=command.criteria;
+    if(!Number.isSafeInteger(value)||value<1||value>(percent?100:500))
+      throw new RangeError('请指定 1 到 500 项或 1 到 100 的百分比。');
   }
   const criteria = command.criteria.kind === 'values'
     ? { ...command.criteria, dateGroups: command.criteria.dateGroups ?? [], values: command.criteria.values ?? [] } : command.criteria;
@@ -122,19 +128,50 @@ export function previousTableFilterVisibility(sheet,table,sharedStrings,styles,d
   const manual=new Set(previous.manual),excluded=new Set(previous.excluded),unattributed=new Set(previous.unattributed);
   const others=[sheet.autoFilter,...sheet.tables.map(t=>t.filter)].filter(filter=>filter!==previousFilter)
     .filter(filter=>filter?.columns.some(column=>column.criteria));
+  const slicerOwned=table&&previousFilter.columns.filter(c=>c.criteria).every(c=>
+    ast?.workbook.advancedData?.pivotLinks?.slicers?.some(link=>link.kind==='table'&&link.tableId===table.numericId&&
+      link.tableColumn===table.columns[c.columnId]?.id&&link.views.some(view=>view.sheetPart===sheet.partPath)));
   const otherTests=others.map(filter=>prepareFilter(sheet,filter,sharedStrings,styles,dateSystem,ast?.metadataCatalog?.richValues?.values,ast));
   for(const row of sheet.rows){
     if((touched&&!touched.has(row.index))||!unattributed.has(row.index)||row.index<active.start||row.index>active.end||
       row.height===0||row.collapsed||row.outlineLevel>0)continue;
     const matches=active.matches(row.index);
-    if(matches===false)excluded.add(row.index);
-    // A row that was already hidden despite passing every criterion must stay
-    // hidden even after switching to a filter that also happens to exclude it.
-    else if(matches===true&&otherTests.every(test=>test?.matches(row.index)===true))manual.add(row.index);
-    else continue;
-    unattributed.delete(row.index);
+    if(matches===false){
+      excluded.add(row.index);
+      // A failed predicate proves exclusion, but the same imported hidden
+      // bit may also represent a manual hide. Keep that uncertainty until
+      // the editor resolves it. A linked table slicer owns its own mask.
+      if(slicerOwned)unattributed.delete(row.index);
+    }else if(matches===true&&!previous.excluded.has(row.index)&&
+      otherTests.every(test=>test?.matches(row.index)===true)){
+      manual.add(row.index);
+      unattributed.delete(row.index);
+    }
   }
   return Object.freeze({manual,excluded,unattributed});
+}
+
+// Clearing criteria is not permission to unhide an imported row. Record
+// a user's explicit decision only for the rows covered by this filter.
+export function resolveImportedFilterRows(sheet,filter,previous,resolution){
+  if(!resolution||!filter?.reference||!Array.isArray(resolution.manual)||!Array.isArray(resolution.filtered))
+    throw new TypeError('请选择要保留隐藏的行。');
+  const {start,end}=parseXlsxCellRangeReference(filter.reference);
+  const seen=new Set(),manual=new Set(previous.manual),unattributed=new Set(previous.unattributed);
+  const rows=new Map(sheet.rows.filter(r=>r.hidden).map(r=>[r.index,r]));
+  for(const group of ['manual','filtered'])for(const index of resolution[group]){
+    const row=rows.get(index);
+    if(!Number.isSafeInteger(index)||seen.has(index)||!row||index<=start.row||index>end.row||
+        (!unattributed.has(index)&&!manual.has(index)))throw new Error('隐藏行已变化，请重新检查。');
+    seen.add(index);
+    // A row also covered by an outline, zero height or a proven manual
+    // hide stays hidden. Resolve only the ambiguous filter contribution.
+    if(row.height===0||row.collapsed||row.outlineLevel>0||manual.has(index))continue;
+    if(group==='manual')manual.add(index);
+    else if(!previous.excluded.has(index))throw new Error('无法确认该行由筛选隐藏，请单独取消隐藏。');
+    unattributed.delete(index);
+  }
+  return Object.freeze({manual,excluded:previous.excluded,unattributed});
 }
 
 export function nextXlsxFilterVisibility(worksheet, autoFilter, sharedStrings, styles, dateSystem, richValues, ast) {
@@ -213,9 +250,9 @@ function prepareFilter(worksheet, autoFilter, sharedStrings, styles, dateSystem,
       const column = columns.get(cell.column);
       const value = column.criteria.kind === 'rich' ? cell.metadata?.richValue :
         column.criteria.kind==='icon'?iconValue(icon(cell)):
-        (column.criteria.kind==='dynamic'||column.criteria.kind==='top10')&&cell.content?.kind==='date'?xlsxIsoDateSerial(cell.content.iso,dateSystem):
+        ['dynamic','top10','custom'].includes(column.criteria.kind)&&cell.content?.kind==='date'?xlsxIsoDateSerial(cell.content.iso,dateSystem):
         column.criteria.kind === 'color'
-        ? xlsxFilterRgb(worksheet.cellPresentations.get(cell.reference)?.resolvedStyle,column.criteria.cellColor) : filterValue(cell, sharedStrings);
+        ? xlsxCellFilterRgb(worksheet,cell,column.criteria.cellColor,ast) : filterValue(cell, sharedStrings);
       const date = column.criteria.dateGroups?.length || column.criteria.kind==='dynamic' ? filterCalendar(worksheet,cell,dateSystem,true) : undefined;
       column.cells.set(cell.row,{value,date});
     }
@@ -269,7 +306,7 @@ function filterCalendar(worksheet,cell,dateSystem,explicit=false,format) {
   }
 }
 
-export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, display, dateSystem, tableId) {
+export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, display, dateSystem, tableId, ast) {
   const filter = tableId ? worksheet?.tables.find(table=>table.id===tableId)?.filter : worksheet?.autoFilter;
   if (!filter?.reference) return { choices: [] };
   const range = parseXlsxCellRangeReference(filter.reference);
@@ -279,8 +316,8 @@ export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, di
   const column = range.start.column + columnId;
   const active = filter.columns.find(item => item.columnId === columnId);
   const otherColumns = filter.columns.filter(item => item.columnId !== columnId);
-  const other = prepareFilter(worksheet,{ ...filter,columns:otherColumns },sharedStrings,styles,dateSystem);
-  const selected = active?.criteria && prepareFilter(worksheet,{ ...filter,columns:[active] },sharedStrings,styles,dateSystem);
+  const other = prepareFilter(worksheet,{ ...filter,columns:otherColumns },sharedStrings,styles,dateSystem,ast?.metadataCatalog?.richValues?.values,ast);
+  const selected = active?.criteria && prepareFilter(worksheet,{ ...filter,columns:[active] },sharedStrings,styles,dateSystem,ast?.metadataCatalog?.richValues?.values,ast);
   let blanks = range.end.row-range.start.row;
   if (other) {
     blanks = 0;
@@ -293,9 +330,8 @@ export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, di
   const monthKey = date => String(date.year).padStart(4,'0')+'-'+String(date.month).padStart(2,'0');
   for (const cell of worksheet.cells) {
     if (cell.column !== column || cell.row <= range.start.row || cell.row > range.end.row || other?.matches(cell.row) === false) continue;
-    const style=worksheet.cellPresentations?.get(cell.reference)?.resolvedStyle;
     for (const source of ['fill','font']) {
-      const rgb=xlsxFilterRgb(style,source==='fill');
+      const rgb=xlsxCellFilterRgb(worksheet,cell,source==='fill',ast);
       if(rgb&&/^[0-9A-F]{6}$/u.test(rgb))colors[source].add('#'+rgb);
     }
     const value = filterValue(cell,sharedStrings);
@@ -316,7 +352,8 @@ export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, di
       else monthGroups.set(key,{key,year:date.year,month:date.month,count:1,selected:checked});
     }
     if (entry) { entry.count++; entry.selected ||= checked }
-    else choices.set(folded,{ key,label:String(projected?.value ?? '') || key,count:1,selected:checked });
+    else choices.set(folded,{ key,label:String(projected?.value ?? '') || key,count:1,selected:checked,
+      ...(date?{date:{year:date.year,month:date.month,day:date.day}}:{}) });
   }
   if (active?.criteria?.kind === 'values') for (const key of active.criteria.values) {
     if (key===undefined) continue;
@@ -332,8 +369,26 @@ export function xlsxFilterChoices(worksheet, columnId, sharedStrings, styles, di
   if (blanks > 0 || active?.criteria?.blank === true) result.push({
     key:'',label:'',count:blanks,selected:!selected || active.criteria.kind === 'values' && active.criteria.blank === true,
   });
-  return {choices:result,colors:{fill:[...colors.fill],font:[...colors.font]},
+  const title=worksheet.cells.find(c=>c.row===range.start.row&&c.column===column);
+  const rawTitle=title&&filterValue(title,sharedStrings);
+  const header=String(display(range.start.row,column)?.value??(rawTitle===missingCache?'':rawTitle??''));
+  return {choices:result,header,dateSystem,colors:{fill:[...colors.fill],font:[...colors.font]},
     columnType:monthGroups.size?'date':numbers>texts?'number':'text',months:[...monthGroups.values()].sort((left,right)=>left.key.localeCompare(right.key)) };
+}
+
+// Resolve each property separately. A higher-priority font rule does
+// not suppress a fill from a lower-priority rule unless it stops evaluation.
+export function xlsxCellFilterRgb(sheet,cell,fill,ast) {
+  if(cell&&ast&&sheet.conditionalFormattingRules?.length){
+    const value=filterValue(cell,ast.sharedStrings);
+    if(value!==missingCache){
+      for(const rule of conditionalMatches(ast,sheet,cell,value)){
+        const rgb=xlsxFilterRgb(rule.differentialStyle,fill);
+        if(rgb)return rgb;
+      }
+    }
+  }
+  return xlsxFilterRgb(sheet.cellPresentations?.get(cell?.reference)?.resolvedStyle,fill)??(fill?'FFFFFF':'000000');
 }
 
 export function xlsxFilterRgb(style, cellColor) {

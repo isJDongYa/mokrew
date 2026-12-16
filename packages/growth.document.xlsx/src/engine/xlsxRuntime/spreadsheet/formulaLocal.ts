@@ -229,7 +229,9 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
   if (name==='PERCENTOF') {
     const sum=(i:number)=>sumNumbers(grid(i).flatMap(row=>row.flatMap(v=>v.kind==='number'?[v.value]:[])));
     const denominator=sum(1);
-    return denominator===0 ? error('#DIV/0!') : number(sum(0)/denominator);
+    if(denominator===0)return error('#DIV/0!');
+    const result=sum(0)/denominator;
+    return Number.isFinite(denominator)&&Number.isFinite(result)?number(result):error('#NUM!');
   }
   if (name==='REGEXTEST' || name==='REGEXEXTRACT' || name==='REGEXREPLACE') {
     if (!args[0] || !args[1] || name==='REGEXREPLACE' && !args[2]) return invalid();

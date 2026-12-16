@@ -8,7 +8,7 @@ export function integerFunction(name:string,args:(number|undefined)[],input:stri
   if(name==='ARABIC'){
     if(args.length!==1)return bad;
     const word=input.trim().toUpperCase();
-    if(!/^-?[IVXLCDM]*$/u.test(word)||word.length>255)return bad;
+    if(!/^(?:-?[IVXLCDM]+)?$/u.test(word)||input.length>255)return bad;
     const roman:Record<string,number>={I:1,V:5,X:10,L:50,C:100,D:500,M:1000};
     let total=0, previous=0;
     for(const ch of [...word].reverse()){
@@ -25,7 +25,7 @@ export function integerFunction(name:string,args:(number|undefined)[],input:stri
     if(radix<2||radix>36)return range;
     if(name==='DECIMAL'){
       const word=input.trim().toUpperCase();
-      if(!word||word.length>255||![...word].every(ch=>parseInt(ch,36)<radix))return range;
+      if(!word||input.length>255||!/^[A-Z0-9]+$/u.test(word)||![...word].every(ch=>parseInt(ch,36)<radix))return range;
       const n=parseInt(word,radix);
       return Number.isFinite(n)?n:range;
     }
@@ -53,7 +53,15 @@ export function integerFunction(name:string,args:(number|undefined)[],input:stri
   const step=Math.abs(b??1);
   if(!step)return 0;
   const ceil=name.startsWith('CEILING')!==(a<0 && !!c);
+  return multipleOfStep(a,step,ceil);
+}
+
+// A decimal integer quotient can be one ulp above or below its exact value
+// (0.14 / 0.01 for example). Do not round a second time at that boundary.
+export function multipleOfStep(a:number,step:number,ceil:boolean) {
+  if(!a||!step)return 0;
   const quotient=a/step;
+  if(!Number.isFinite(quotient))return a;
   const near=Math.round(quotient);
   const units=Math.abs(quotient-near)<=Math.abs(quotient)*Number.EPSILON*2 ? near :
     (ceil?Math.ceil:Math.floor)(quotient);
