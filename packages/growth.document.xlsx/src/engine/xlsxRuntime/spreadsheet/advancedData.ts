@@ -3,6 +3,8 @@
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { pivotCalculationSettings } from './pivotCalculationSettings.js';
+import { cacheFieldProperties,reportFieldProperties } from './pivotFieldExtensions.js';
 import { workbookPivotGroups, workbookReportValues, pivotCacheFeatures } from './pivotWorkbookExtensions.js';
 import { parseXlsxPivotLinkedParts, readXlsxPivotCacheExtensions, xlsxTimelineCacheDeclarations } from './pivotLinkedParts.js';
 
@@ -90,6 +92,7 @@ function parsePivotCacheDefinition(entries, packageModel, inspection, relationsh
         cacheId: declaredCacheId,
         ...readXlsxPivotCacheExtensions(root, ns),
         ...pivotCacheFeatures(root),
+        ...cacheFieldProperties(root),
         ...(cacheGroup && {cacheGroup}),
         relationshipId: relationship.id,
         partPath: relationship.resolvedTarget,
@@ -241,11 +244,17 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
     const locations = childOoxmlElements(root, inspection.profile.spreadsheetml, 'location');
     if (locations.length !== 1) throw new Error(`XLSX pivot table requires one location: ${relationship.resolvedTarget}`);
     const location = locations[0];
+    const properties=reportFieldProperties(root,sourcePart===inspection.parts.workbook);
+    const calculations=pivotCalculationSettings(root);
     const fieldsElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'pivotFields');
     const ns = inspection.profile.spreadsheetml;
     if (fieldsElement && childOoxmlElements(fieldsElement, ns).some(child => child.name.localName !== 'pivotField'))
         throw new Error('Invalid XLSX pivotFields member');
     const fields = childOoxmlElements(fieldsElement ?? root, ns, 'pivotField').map((field, index) => {
+        // Keep the physical slot for sourceField indices but ignore its
+        // fallback role, labels and items (§2.4.105).
+        if (calculations.ignored.has(index)) return Object.freeze({index,ignored:true,
+            items:Object.freeze([]),subtotals:Object.freeze([])});
         const itemsElement = firstOoxmlElement(field, ns, 'items');
         const items = childOoxmlElements(itemsElement ?? field, ns, 'item').map(item => Object.freeze({
             cacheIndex: optionalUnsigned(item, 'x'), kind: getOoxmlAttribute(item, undefined, 't') ?? 'data',
@@ -262,8 +271,7 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
             ...(getOoxmlAttribute(field, '', 'includeNewItemsInFilter')!==undefined?
                 {includeNewItemsInFilter:booleanAttribute(field,'includeNewItemsInFilter',false)}:{}),
             defaultSubtotal: booleanAttribute(field, 'defaultSubtotal', true),
-            subtotalTop: booleanAttribute(field,'subtotalTop',true), repeatLabels:childOoxmlElements(field,ns,'extLst').some(exts=>childOoxmlElements(exts,ns,'ext').some(ext=>
-                ext.children.some(x=>x.kind==='element' && x.name.localName==='pivotField' && booleanAttribute(x,'fillDownLabels',false)))),
+            subtotalTop: booleanAttribute(field,'subtotalTop',true), repeatLabels:properties.fields.get(index)?.repeatLabels??false,
             insertBlankRow:booleanAttribute(field,'insertBlankRow',false),
             insertPageBreak:booleanAttribute(field,'insertPageBreak',false),
             subtotals: Object.freeze(subtotals.filter(name => booleanAttribute(field, name + 'Subtotal', false))),
@@ -274,10 +282,16 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
     if (fieldsElement && !fields.length) throw new Error('XLSX pivotFields cannot be empty');
     assertCount(fieldsElement, fields.length, 'pivot table fields');
     const dataFieldsElement = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'dataFields');
-    const dataFields = childOoxmlElements(dataFieldsElement ?? root, inspection.profile.spreadsheetml, 'dataField').map((field) => Object.freeze({
+    const dataFields = childOoxmlElements(dataFieldsElement ?? root, inspection.profile.spreadsheetml, 'dataField').map((field,index) => Object.freeze({
         name: getOoxmlAttribute(field, undefined, 'name') ?? '', field: requiredUnsigned(field, 'fld'),
-        subtotal: getOoxmlAttribute(field, undefined, 'subtotal') ?? 'sum',
-        showDataAs: getOoxmlAttribute(field, undefined, 'showDataAs') ?? 'normal',
+        subtotal: properties.counts.get(index)?.isCountDistinct ? 'countDistinct' : getOoxmlAttribute(field, '', 'subtotal') ?? 'sum',
+        showDataAs: properties.data.get(index)?.pivotShowAs ?? getOoxmlAttribute(field, '', 'showDataAs') ?? 'normal',
+        ...(properties.data.get(index)?.sourceField!==undefined&&{sourceField:properties.data.get(index).sourceField}),
+        ...(calculations.aggregates.has(index)&&{
+            legacyField:requiredUnsigned(field,'fld'),legacySubtotal:getOoxmlAttribute(field,'','subtotal')??'sum',
+            field:calculations.aggregates.get(index).sourceField,subtotal:calculations.aggregates.get(index).aggregationType,
+            ...calculations.aggregates.get(index),
+        }),
         baseField: optionalSigned(field, 'baseField') ?? -1, baseItem: optionalUnsigned(field, 'baseItem') ?? 1048832,
         numberFormatId: optionalUnsigned(field, 'numFmtId'),
     }));
@@ -311,6 +325,8 @@ function parsePivotTable(entries, packageModel, inspection, sourcePart, relation
             columnPageCount: optionalUnsigned(location, 'colPageCount') ?? 0 }) } : {}),
         fields: Object.freeze(fields),
         dataFields: Object.freeze(dataFields),
+        ...(properties.fieldExtensions&&{fieldExtensions:properties.fieldExtensions}),
+        ...(calculations.settings.length&&{calculationExtensions:calculations.settings}),
         chartFormats: Object.freeze(childOoxmlElements(chartFormats ?? root, ns, 'chartFormat').map(item => Object.freeze({
             chart: optionalUnsigned(item, 'chart'), format: optionalUnsigned(item, 'format'),
             series: booleanAttribute(item, 'series', false),

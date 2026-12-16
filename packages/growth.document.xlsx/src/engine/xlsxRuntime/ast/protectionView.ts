@@ -9,7 +9,10 @@ export type WorkbookAccess={
   documentProperties?:{custom?:readonly {name:string;value:unknown}[]};
   security?:{protection?:{lockStructure?:boolean;lockWindows?:boolean;lockRevision?:boolean}};
 };
-export type ProtectedRanges=readonly (SheetProtectionRanges[number]&{id?:string;name?:string})[];
+export type ProtectedRanges=readonly (SheetProtectionRanges[number]&{
+  id?:string;name?:string;source?:string;deletedReference?:boolean;
+  referenceFlags?:Readonly<Record<'adjust'|'adjusted'|'edited'|'split',boolean>>;
+})[];
 
 export const workbookIsFinal=(book:WorkbookAccess)=>
   !!book.documentProperties?.custom?.some(p=>p.name==='_MarkAsFinal'&&p.value===true);
@@ -34,12 +37,22 @@ export function sheetProtectionFlags(value:unknown){
   return flags;
 }
 
+export function protectedRangeSummary(entry:ProtectedRanges[number]){
+  return {id:entry.id,name:entry.name,rangeCount:entry.ranges.length,
+    requiresAuthorization:!!entry.verifier||!!entry.securityDescriptors?.length,
+    ...(entry.source==='x14'&&{source:'x14',referenceFlags:entry.referenceFlags}),
+    ...(entry.deletedReference&&{deletedReference:true})};
+}
+
 // Each sqref can contain many rectangles. Count references, not just
 // records, against the caller's page limit and avoid expanding coordinates.
 export function* protectedRangeRows(ranges:ProtectedRanges){
   for(const entry of ranges){
-    const requiresAuthorization=!!entry.verifier||!!entry.securityDescriptors?.length;
-    for(const reference of entry.ranges)yield {id:entry.id,name:entry.name,reference,requiresAuthorization};
+    const summary=protectedRangeSummary(entry);
+    // Both an empty list and #REF! are legal in x14. Keep their record IDs
+    // discoverable without inventing a writable cell for either case.
+    if(!entry.ranges.length)yield {...summary,reference:null};
+    for(const reference of entry.ranges)yield {...summary,reference};
   }
 }
 

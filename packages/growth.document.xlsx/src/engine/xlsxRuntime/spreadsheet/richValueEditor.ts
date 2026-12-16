@@ -19,7 +19,7 @@ import { invalidateXlsxCalculationChain } from './calculationChain.js';
 import { linkWorksheetImage, storeWorksheetImage } from './worksheetImageMedia.js';
 import { allocateXlsxPartPath, allocateXlsxRelationshipId, ensureXlsxMetadataPart, } from './metadataPackage.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, } from './worksheetGridXml.js';
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, } from './worksheetGridXml.js';
 import { clearWpsCellImage, writeWpsCellImage } from './wpsCellImageEditor.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 export function applyXlsxInsertCellImageEdit(entries, edit) {
@@ -806,7 +806,7 @@ function lexicalFallback(fallback) {
 function worksheetCell(entries, partPath, namespaceUri, rowIndex, cellReference) {
     const document = readXlsxPartTree(entries, partPath);
     const root = rootElement(document, namespaceUri, 'worksheet', partPath);
-    const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
+    const sheetData = selectedSheetData(root, namespaceUri);
     if (!sheetData)
         throw new Error(`XLSX worksheet sheetData is missing: ${partPath}`);
     const row = ensureXlsxRow(sheetData, namespaceUri, rowIndex);

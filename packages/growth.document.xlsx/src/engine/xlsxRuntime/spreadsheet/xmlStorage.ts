@@ -4,6 +4,7 @@ import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxm
 import { validateOoxmlSchema } from '@mokrew/document/opc/ooxml/schemaValidation';
 import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { serializeXlsxXmlTree } from '../opc/xmlPartBytes.js';
+import { contentDrawingNamespace, drawingContentDetails } from './drawingContent.js';
 import type { XmlElement } from './xmlMappedFields.js';
 
 type Entries = ReadonlyMap<string,Uint8Array>;
@@ -13,6 +14,7 @@ type Profile = {conformance:'strict'|'transitional';documentRelationships:string
 type Store = {
   kind:'customXml'|'additionalCharacteristics'|'bibliography'|'contentPart';sourcePart?:string;
   partPath:string; relationshipId:string; rootName:string; rootNamespace:string;
+  declarations?:ReturnType<typeof drawingContentDetails>[];
   propertiesPart?:string; propertiesRelationshipId?:string; itemID?:string; schemaRefs?:string[];
 };
 type Issue = {code:'XLSX_XML_STORAGE';partPath:string;relationshipId:string;reason:string;outsideWorkbook?:true};
@@ -34,20 +36,33 @@ export function sharedXmlSchema(uri:string) {
 // §15.2.4 uses the same URI for a *different*, explicit Drawings
 // relationship. Inspect both retained MC branches: the active presentation
 // can be a fallback image while the original ink still owns the XML part.
-function drawingContentIds(entries:Entries,part:string,profile:Profile) {
+function drawingContentIds(entries:Entries,part:string,profile:Profile,links:readonly Relation[],issues:Issue[]) {
   const ns=profile.conformance==='strict'?OOXML_NAMESPACE.strictSpreadsheetDrawing:OOXML_NAMESPACE.spreadsheetDrawing;
   const root=childOoxmlElements(inspectXlsxPartTree(entries,part),ns,'wsDr')[0];
-  const result=new Set<string>();
+  const result=new Map<string,ReturnType<typeof drawingContentDetails>[]>();
+  const valid=new Set(links.filter(link=>link.type===profile.documentRelationships+'/customXml').map(link=>link.id));
   const visit=(parent:XmlElement,anchor=false)=>{
     for(const node of childOoxmlElements(parent,undefined,undefined) as XmlElement[]) {
       const {namespaceUri,localName}=node.name;
       if(namespaceUri===OOXML_NAMESPACE.markupCompatibility&&['AlternateContent','Choice','Fallback'].includes(localName))
         visit(node,anchor);
+      if(namespaceUri===contentDrawingNamespace&&localName==='contentPart'){
+        const id=getOoxmlAttribute(node,OOXML_NAMESPACE.relationshipAttributes,'id');
+        if(!anchor||!id||!valid.has(id)){
+          issues.push({code:'XLSX_XML_STORAGE',partPath:part,relationshipId:id??'',reason:
+            'xdr14:contentPart requires an anchor and an explicit drawing customXml relationship'});
+          continue;
+        }
+        const records=result.get(id)??[];
+        result.set(id,records);
+        try{records.push(drawingContentDetails(node))}
+        catch(error){issues.push({code:'XLSX_XML_STORAGE',partPath:part,relationshipId:id,reason:String(error)})}
+      }
       if(namespaceUri!==ns)continue;
       if(['absoluteAnchor','oneCellAnchor','twoCellAnchor'].includes(localName))visit(node,true);
       if(anchor&&localName==='contentPart'){
         const id=getOoxmlAttribute(node,profile.documentRelationships,'id');
-        if(id)result.add(id);
+        if(id&&!result.has(id))result.set(id,[]);
       }
     }
   };
@@ -55,14 +70,14 @@ function drawingContentIds(entries:Entries,part:string,profile:Profile) {
   return result;
 }
 
-export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string,profile:Profile):XmlStores|undefined {
+export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string,profile:Profile,hasDrawingContent=false):XmlStores|undefined {
   const role=profile.documentRelationships;
   const base=profile.conformance==='strict'?strict:trans;
   const isStore=(r:Relation)=>office(r.type)&&r.type.endsWith('/customXml');
   const isProps=(r:Relation)=>office(r.type)&&r.type.endsWith('/customXmlProps');
   // A declared properties part can still be reachable through a wrong
   // relationship type, even when the proper roles are missing altogether.
-  if(!model.relationshipSets.some(set=>set.relationships.some((r:Relation)=>isStore(r)||isProps(r)))&&
+  if(!hasDrawingContent&&!model.relationshipSets.some(set=>set.relationships.some((r:Relation)=>isStore(r)||isProps(r)))&&
       !Object.values(model.contentTypes.overrides).includes(propertyType)&&
       !Object.values(model.contentTypes.defaults).includes(propertyType))return;
   const links=new Map(model.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
@@ -71,7 +86,11 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
     if(r.targetMode==='Internal')reachable.add(r.resolvedTarget.split(/[?#]/u)[0]!);
   }
   const items:Store[]=[],issues:Issue[]=[];
-  const drawings=new Map<string,Set<string>>(),contents=new Set<string>();
+  const drawings=new Map<string,ReturnType<typeof drawingContentIds>>(),contents=new Set<string>();
+  if(hasDrawingContent)for(const path of reachable){
+    if(ooxmlContentTypeForPart(model.contentTypes,path)?.toLowerCase()===drawingType&&entries.has(path))
+      drawings.set(path,drawingContentIds(entries,path,profile,links.get(path)??[],issues));
+  }
   const stores=new Map<string,Store>(),properties=new Set<string>(),ids=new Set<string>(),uniqueKinds=new Set<string>();
   const issue=(partPath:string,r:Relation,reason:string,outsideWorkbook=false)=>{
     issues.push({code:'XLSX_XML_STORAGE',partPath,relationshipId:r.id,reason,...(outsideWorkbook?{outsideWorkbook:true as const}:{})});
@@ -93,7 +112,7 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
     if(!isStore(link))continue;
     if(sourcePart!==workbook){
       if(reachable.has(sourcePart)&&ooxmlContentTypeForPart(model.contentTypes,sourcePart)?.toLowerCase()===drawingType){
-        const ids=drawings.get(sourcePart)??drawingContentIds(entries,sourcePart,profile);
+        const ids=drawings.get(sourcePart)??drawingContentIds(entries,sourcePart,profile,relationships,issues);
         drawings.set(sourcePart,ids);
         const path=link.resolvedTarget;
         const type=ooxmlContentTypeForPart(model.contentTypes,path);
@@ -104,7 +123,9 @@ export function inspectXlsxXmlStores(entries:Entries,model:Model,workbook:string
         const element=root(sourcePart,link,'customXml',type);
         if(element){
           contents.add(path);
+          const declarations=ids.get(link.id);
           items.push({kind:'contentPart',sourcePart,partPath:path,relationshipId:link.id,
+            ...(declarations?.length?{declarations}:{}),
             rootName:element.name.localName,rootNamespace:element.name.namespaceUri??''});
         }
         continue;

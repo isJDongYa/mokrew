@@ -6,7 +6,7 @@ import { validateXlsxTypedCellContent, writeXlsxTypedCellContent } from './cellC
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { writeConsolidation } from './consolidation.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxRows, updateXlsxWorksheetDimension,
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
 export function applyXlsxNativeReportCellWrites(entries,edit) {
@@ -16,7 +16,7 @@ export function applyXlsxNativeReportCellWrites(entries,edit) {
   if(!sheet) throw new Error('XLSX report worksheet is unavailable');
   const document=readXlsxPartTree(entries, sheet.partPath);
   const root=document.children.find(node=>node.kind==='element');
-  const sheetData=firstOoxmlElement(root,ns,'sheetData');
+  const sheetData=selectedSheetData(root, ns);
   const rows=new Map(resolveXlsxRows(sheetData,ns).map(({element,index})=>[index,element]));
   const touched=new Set();
   for(const {cell:address,content,formula,styleIndex} of edit.writes) {

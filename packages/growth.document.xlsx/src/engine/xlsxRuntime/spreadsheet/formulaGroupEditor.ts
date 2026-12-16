@@ -7,7 +7,7 @@ import {formatXlsxCellReference,parseXlsxCellRangeReference,parseXlsxCellReferen
 import {parseXlsxFormula} from './formulaLanguage.js';
 import {inspectXlsxPackage} from './package.js';
 import {invalidateXlsxCalculationChain} from './calculationChain.js';
-import {resolveXlsxCells,resolveXlsxRows,updateXlsxWorksheetDimension,ensureXlsxCell,ensureXlsxRow,
+import { selectedSheetData,resolveXlsxCells,resolveXlsxRows,updateXlsxWorksheetDimension,ensureXlsxCell,ensureXlsxRow,
   pruneEmptyCell} from './worksheetGridXml.js';
 
 const overlaps=(left,right)=>left.start.row<=right.end.row&&left.end.row>=right.start.row
@@ -201,7 +201,7 @@ export function editXlsxFormulaGroup(entries,ast,command) {
   const ns=inspectXlsxPackage(entries).profile.spreadsheetml;
   const rootDocument=readXlsxPartTree(entries, sheet.partPath);
   const root=rootDocument.children.find(node=>node.kind==='element');
-  const grid=firstOoxmlElement(root,ns,'sheetData');
+  const grid=selectedSheetData(root, ns);
   const originalCells=new Map(sheet.cells.filter(belongs).map(item=>[item.reference,item]));
   for (const {index,element:row} of resolveXlsxRows(grid,ns)) {
     for(const {address,element,reference} of resolveXlsxCells(row,index,ns)) {

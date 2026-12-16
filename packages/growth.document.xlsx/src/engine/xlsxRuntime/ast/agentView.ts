@@ -1,4 +1,6 @@
 import {parseXlsxFormula,visitXlsxFormula} from '@mokrew/document/xlsx/formula-language';
+import { pivotCalculationRows } from '../spreadsheet/pivotCalculationSettings.js';
+import { pivotFieldRows } from '../spreadsheet/pivotFieldExtensions.js';
 import { controlStyleRows } from '../spreadsheet/controlStyles.js';
 import { dataSourceMetadata } from './queryRefresh.js';
 import { currentValidationVerdicts } from './validationView.js';
@@ -18,7 +20,7 @@ import type { XlsxRowPages } from './rowPages.js';
 import { xlsxCommands, xlsxProtocol } from './contract.js';
 import { cellAt, cellOffset, groupedFormulas, rowOffset } from './gridIndex.js';
 import { sheetRange, sheetLimits } from '@mokrew/document/sheet-layout';
-import { cellAccess,protectedRangeRows,sheetProtectionFlags,workbookAccess,type ProtectedRanges,type WorkbookAccess } from './protectionView.js';
+import { cellAccess,protectedRangeRows,protectedRangeSummary,sheetProtectionFlags,workbookAccess,type ProtectedRanges,type WorkbookAccess } from './protectionView.js';
 import type { XlsxFormulaEnvironment } from '../spreadsheet/formulaInformation.js';
 import { manualCalculationPending, formulaIssue, formulaSnapshot, type FormulaIssue } from '../spreadsheet/formulaSnapshot.js';
 import { formulaText } from '../spreadsheet/formulaCalculation.js';
@@ -132,6 +134,8 @@ type Workbook = WorkbookAccess & import('./queryRefresh.js').DataSources & {
     surveys?: import('../spreadsheet/surveyBindings.js').SurveyBindings;
     revisionIdentifiers?: readonly (import('../spreadsheet/revisionIdentifiers.js').RevisionIdentifier & {partPath:string})[];
     sources?: import('../spreadsheet/sourceExtensions.js').SourceExtensions;
+    richRefresh?: import('../spreadsheet/richRefresh.js').RichRefresh;
+    pivotRich?: import('../spreadsheet/pivotRichInfo.js').PivotRichInfo;
     namedViews?: import('../spreadsheet/namedSheetViews.js').NamedSheetViews;
     python?: import('../spreadsheet/pythonBindings.js').PythonBindings;
     featureBags?: import('../spreadsheet/featurePropertyBags.js').FeatureBags;
@@ -502,6 +506,8 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
   }
   if(!selected)for(const issue of ast.workbook.extensions?.xmlStorage?.issues??[])yield {kind:'package',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.customData?.issues??[])yield {kind:'package',...issue};
+  if(!selected)for(const issue of ast.workbook.extensions?.pivotRich?.issues??[])yield {kind:'package',code:'XLSX_PIVOT_RICH_INFO',...issue};
+  if(!selected)for(const issue of ast.workbook.extensions?.richRefresh?.issues??[])yield {kind:'package',code:'XLSX_RICH_REFRESH',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.sources?.issues??[])yield {kind:'package',code:'XLSX_SOURCE_EXTENSION',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.namedViews?.issues??[])yield {kind:'package',code:'XLSX_NAMED_SHEET_VIEW',...issue};
   if(!selected)for(const issue of ast.workbook.extensions?.python?.issues??[])yield {kind:'package',code:'XLSX_PYTHON',...issue};
@@ -579,6 +585,8 @@ function *diagnostics(ast:XlsxReadAst, selected:Sheet|undefined, environment?:Xl
 
 function *workbookExtensions(workbook: Workbook, styles:unknown) {
   yield* controlStyleRows(styles);
+  yield* pivotFieldRows(workbook.advancedData);
+  yield* pivotCalculationRows(workbook.advancedData);
   yield* dataSourceMetadata(workbook);
   for(const cache of workbook.advancedData?.pivotCacheDefinitions??[]){
     if(cache.slicerData===undefined)continue;
@@ -603,6 +611,10 @@ function *workbookExtensions(workbook: Workbook, styles:unknown) {
   }
   for(const item of extensions.revisionIdentifiers??[])
     yield {...item,readOnly:true,owner:clipped(item.owner,128),ownerNamespace:clipped(item.ownerNamespace,1024)};
+  for(const item of extensions.pivotRich?.items??[])
+    yield {kind:'pivot-rich-info',...item,readOnly:true,policy:'preserve-payload',network:false};
+  for(const item of extensions.richRefresh?.items??[])
+    yield {kind:'rich-value-refresh',...item,readOnly:true,execution:'blocked',network:false};
   for(const item of extensions.sources?.items??[])yield {...item,readOnly:true,execution:'blocked',network:false};
   for (const {filters,...view} of extensions.namedViews?.items??[]){
     yield {kind:'named-sheet-view',...view,filterCount:filters.length,readOnly:true};
@@ -767,6 +779,16 @@ function readDrawing(drawing:Structure,offset:number,limit:number) {
 }
 
 function objectDetails(ast:XlsxReadAst,worksheet:Worksheet,id:string,offset:number,limit:number,environment?:XlsxFormulaEnvironment) {
+  // The sheet descriptor deliberately caps arrays. Supply a stable route to
+  // the remaining sqref entries, including lists with 8192 or more ranges.
+  const ignored=worksheet.ignoredErrors?.find(record=>record.id===id);
+  if(ignored){
+    const {ranges,...flags}=ignored;
+    return {kind:'ignoredError',...descriptor(flags),...pageArray(ranges,offset,limit,ref=>ref)};
+  }
+  const protectedArea=worksheet.protectedRanges?.find(record=>record.id===id);
+  if(protectedArea)return {kind:'protectedRange',...protectedRangeSummary(protectedArea),
+    ...pageArray(protectedArea.ranges,offset,limit,ref=>ref)};
   const table=worksheet.tables?.find(t=>t.id===id);
   if(table)return {id,kind:'table',...pick(table,['name','displayName','range','partPath','headerRowCount','totalsRowCount']),
     ...pageArray(table.columns??[],offset,limit,column=>descriptor(pick(column as Fields,
@@ -1042,7 +1064,8 @@ function readSelection(ast: XlsxReadAst, request: Fields, scope: Scope, environm
       topLabels:worksheet.dataConsolidate.topLabels, link:worksheet.dataConsolidate.link,
       ...pageArray(worksheet.dataConsolidate.refs,offset,limit,source=>({...source})),
     }}),
-    ...(worksheet?.ignoredErrors?.length && {ignoredErrors:pageArray(worksheet.ignoredErrors,offset,limit,descriptor)}),
+    ...(worksheet?.ignoredErrors?.length && {ignoredErrors:pageArray(worksheet.ignoredErrors,offset,limit,
+      rule=>({...descriptor(rule),rangeCount:rule.ranges.length}))}),
     format: pick(worksheet?.format,['baseColumnWidth','defaultColumnWidth','defaultRowHeight','zeroHeight',
       'dyDescent','customHeight','declaredCustomHeight',
       'outlineLevelRow','outlineLevelColumn']),

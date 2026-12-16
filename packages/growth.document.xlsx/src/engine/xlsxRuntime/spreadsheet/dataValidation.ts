@@ -23,7 +23,17 @@ const OPERATORS = [
 ];
 const MAX_VALIDATIONS = 65_534;
 const MAX_SQREF_REFERENCES = 32_767;
-export function parseXlsxWorksheetDataValidations(root, stableSheetId, spreadsheetNamespace) {
+export function parseXlsxWorksheetDataValidations(root, stableSheetId, spreadsheetNamespace, sourceRoot) {
+    // The legacy schema has no list child. A producer such as Excel places
+    // the quoted list in a selected MCE branch and formula1 in the fallback.
+    if (sourceRoot) {
+        for (const container of childOoxmlElements(sourceRoot, spreadsheetNamespace, 'dataValidations')) {
+            for (const rule of childOoxmlElements(container, spreadsheetNamespace, 'dataValidation')) {
+                if (childOoxmlElements(rule, XLSX_DATA_VALIDATION_LIST_NAMESPACE, 'list').length)
+                    throw new Error('XLSX base data validation requires AlternateContent for x12ac:list');
+            }
+        }
+    }
     const baseContainers = childOoxmlElements(root, spreadsheetNamespace, 'dataValidations');
     if (baseContainers.length > 1)
         throw new Error('Duplicate XLSX dataValidations element');
@@ -82,8 +92,8 @@ export function validateXlsxDataValidationRule(rule) {
     const formula1 = normalizedFormula(rule.formula1, 'formula1');
     const formula2 = normalizedFormula(rule.formula2, 'formula2');
     const listText = normalizedFormula(rule.listText, 'list');
-    if (rule.source === 'base' && listText !== undefined) {
-        throw new Error('XLSX base data validation does not support x12ac:list');
+    if (rule.source === 'base' && listText !== undefined && (rule.type !== 'list' || !listText.includes('"'))) {
+        throw new Error('XLSX base x12ac:list requires quoted list items');
     }
     if (rule.type==='list' && listText?.includes('"') && !xlsxQuotedItems(listText))
         throw new Error('Invalid quoted XLSX validation list');
@@ -224,6 +234,8 @@ function optionalSingleChildText(element, namespaceUri, localName) {
     const children = childOoxmlElements(element, namespaceUri, localName);
     if (children.length > 1)
         throw new Error(`Duplicate XLSX data validation ${localName}`);
+    if (children[0] && namespaceUri === XLSX_DATA_VALIDATION_LIST_NAMESPACE && childOoxmlElements(children[0]).length)
+        throw new Error('XLSX x12ac:list must contain only text');
     return children[0] ? elementText(children[0]) : undefined;
 }
 function parseSqref(raw) {

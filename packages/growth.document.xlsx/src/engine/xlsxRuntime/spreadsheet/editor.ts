@@ -2,13 +2,12 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/editor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { formatXlsxCellReference, parseXlsxCellReference, } from './cellReference.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { requireDirectGridContents } from './gridBranchMarkup.js';
+import { activeGrid, usesAlternateGrid, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
 import { validateXlsxTypedCellContent, writeXlsxTypedCellContent, } from './cellContent.js';
 import { countXlsxSharedStrings } from './sharedStrings.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
@@ -91,12 +90,6 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
     }
     return Object.freeze([...changed].sort());
 }
-function usesAlternateGrid(node) {
-    const namespace = OOXML_NAMESPACE.markupCompatibility;
-    return node.name.namespaceUri === namespace && node.name.localName === 'AlternateContent'
-        || node.attributes.some(({ name }) => name.namespaceUri === namespace && name.localName === 'ProcessContent')
-        || node.children.some(child => child.kind === 'element' && usesAlternateGrid(child));
-}
 function worksheetMutations(edit) {
     if (edit.kind === 'scalarWrites') return edit.writes.flatMap(write => worksheetMutations({...write,kind:'setCell'}));
     if (edit.kind === 'setCell') {
@@ -149,36 +142,6 @@ function mutationValue(content) {
         return content.value.text;
     return content.value;
 }
-function activeGrid(root, namespace, indexCells = true) {
-    const originals = new WeakMap();
-    const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_XLSX_NAMESPACES, {
-        onElement(original, element) { originals.set(element, original); },
-    }).children.find(node => node.kind === 'element');
-    const data = firstOoxmlElement(projected, namespace, 'sheetData');
-    if (!data) return undefined;
-    const originalData = originals.get(data);
-    if (!indexCells) return { root: projected, data, original: element => originals.get(element) };
-    const parents = new WeakMap();
-    function indexParents(parent) {
-        for (const element of childOoxmlElements(parent)) {
-            parents.set(element, parent);
-            indexParents(element);
-        }
-    }
-    indexParents(root);
-    const rows = new Map();
-    const columns = new Map();
-    for (const { element, index } of resolveXlsxRows(data, namespace)) {
-        const cells = new Map();
-        columns.set(index, cells);
-        rows.set(index, originals.get(element));
-        for (const { element: projectedCell, reference } of resolveXlsxCells(element, index, namespace)) {
-            cells.set(reference.column, originals.get(projectedCell));
-        }
-    }
-    return { originalData, rows, columns, parents };
-}
-
 // The lexical children may be Choice/Fallback or ProcessContent wrappers.
 // Insert at the shallowest boundary between the active neighbours. Only
 // descend into a wrapper if both neighbours are inside that same wrapper.
@@ -290,6 +253,7 @@ function applyCellMutation(sheetData, namespace, mutation, dateSystem, active) {
         if (!active.columns.has(index)) active.columns.set(index, new Map());
         const cells = active.columns.get(index);
         existing = cells.get(column);
+        if (existing) requireDirectGridContents(existing, namespace);
         cell = existing ?? insertActive(row, active.parents, cells, column, namespace, 'c', reference);
     } else {
         row = ensureXlsxRow(sheetData, namespace, index);

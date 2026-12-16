@@ -1,4 +1,4 @@
-import { rewriteX14Review } from './worksheetReviewExtensions.js';
+import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
 import { shiftVolatileDependencies } from './volatileDependencies.js';
 import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';
 import { rewriteDrawingAnchors, rewriteTableAxisParts } from './gridAxisEditor.js';
@@ -16,7 +16,7 @@ import { transformXlsxGridCoordinate } from './referenceTransform.js';
 import { compactXlsxValueMetadata } from './richValueEditor.js';
 import { compactXlsxSharedStrings } from './sharedStrings.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxDeleteHyperlinkEdit } from './hyperlinkEditor.js';
@@ -112,7 +112,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   const remaining = modelChanged ? parseXlsxWorksheetModel(entries,sheet.id,undefined) : model;
   const xml = readXlsxPartTree(entries, rootPart);
   const root = firstOoxmlElement(xml,ns,'worksheet');
-  const grid = root && firstOoxmlElement(root,ns,'sheetData');
+  const grid = root && selectedSheetData(root, ns);
   if (!grid) throw new Error('工作表缺少单元格网格。');
   retainXlsxRuleIdentities(root, remaining);
   rebaseDeletedRuleOrigins(root,shift);
@@ -143,7 +143,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   }
   updateXlsxWorksheetDimension(root,grid,ns,undefined);
   shiftXlsxRuleScopes(root,shift);
-  rewriteX14Review(root,refs=>refs.flatMap(ref=>shiftXlsxScopeRectangles(parseXlsxCellRangeReference(ref),shift).map(address)));
+  rebaseReviewScopes(root,refs=>refs.flatMap(ref=>shiftXlsxScopeRectangles(parseXlsxCellRangeReference(ref),shift).map(address)));
   for (const group of childOoxmlElements(root,ns,'hyperlinks')) for (const link of childOoxmlElements(group,ns,'hyperlink')) {
     const raw=getOoxmlAttribute(link,undefined,'ref');
     const shifted=shiftXlsxScopeRectangles(parseXlsxCellRangeReference(raw),shift);

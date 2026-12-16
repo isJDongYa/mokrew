@@ -80,7 +80,7 @@ function extensions(root,uri) {
   // have the main SpreadsheetML namespace. Also accept our older x14:ext.
   const extNs=ns===x14?OOXML_NAMESPACE.spreadsheetml:ns;
   let extension=childOoxmlElements(list).find(item=>item.name.localName==='ext'&&
-    [extNs,ns].includes(item.name.namespaceUri)&&attrValue(item,'uri')?.toUpperCase()===uri.toUpperCase());
+    [extNs,ns].includes(item.name.namespaceUri)&&attrValue(item,'uri')?.trim().toUpperCase()===uri.toUpperCase());
   if(!extension)list.children.push(extension=make(prefix,'ext',ns,[attr('uri',uri)]));
   else setOoxmlAttribute(extension,ooxmlName('','uri',''),uri);
   if(extension.name.namespaceUri!==extNs){

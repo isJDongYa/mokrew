@@ -11,7 +11,7 @@ import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { parseXlsxCellReference } from './cellReference.js';
 import { writeXlsxTypedCellContent, } from './cellContent.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
 const METADATA_PASTE_BEHAVIOR = Object.freeze({
     all: 'pasteAll',
     formulas: 'pasteFormulas',
@@ -35,7 +35,7 @@ export function preserveXlsxMetadataIndexDialect(entries, originalBase) {
         if (!entries[xlsxXmlPartReader]?.(sheet.partPath) && !/\b[cv]m\s*=/u.test(readArchiveText(entries, sheet.partPath))) continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, profile.spreadsheetml, 'worksheet', sheet.partPath);
-        const data = firstOoxmlElement(root, profile.spreadsheetml, 'sheetData');
+        const data = selectedSheetData(root, profile.spreadsheetml);
         if (!data) continue;
         let changed = false;
         for (const row of childOoxmlElements(data, profile.spreadsheetml, 'row')) {
@@ -92,7 +92,7 @@ export function applyXlsxFormulaMetadataAssignment(entries, edit) {
     const metadataRoot = requiredRoot(metadataDocument, inspection.profile.spreadsheetml, 'metadata', metadata.partPath);
     const worksheetDocument = readXlsxPartTree(entries, destinationSheet.partPath);
     const worksheetRoot = requiredRoot(worksheetDocument, inspection.profile.spreadsheetml, 'worksheet', destinationSheet.partPath);
-    const sheetData = firstOoxmlElement(worksheetRoot, inspection.profile.spreadsheetml, 'sheetData');
+    const sheetData = selectedSheetData(worksheetRoot, inspection.profile.spreadsheetml);
     if (!sheetData)
         throw new Error(`XLSX worksheet sheetData is missing: ${destinationSheet.partPath}`);
     const destinationReference = parseXlsxCellReference(edit.cell);
@@ -156,7 +156,7 @@ export function applyXlsxMetadataCellOperation(entries, worksheetPart, cells, op
     const inspection = inspectXlsxPackage(entries);
     const worksheetDocument = readXlsxPartTree(entries, worksheetPart);
     const worksheetRoot = requiredRoot(worksheetDocument, inspection.profile.spreadsheetml, 'worksheet', worksheetPart);
-    const sheetData = firstOoxmlElement(worksheetRoot, inspection.profile.spreadsheetml, 'sheetData');
+    const sheetData = selectedSheetData(worksheetRoot, inspection.profile.spreadsheetml);
     if (!sheetData)
         return Object.freeze([]);
     const targetCells = new Set(cells);
@@ -288,7 +288,7 @@ export function writeXlsxCacheBindings(entries, {partPath,metadataPlan}) {
     const document=readXlsxPartTree(entries,partPath);
     const root=document.children.find(node=>node.kind==='element');
     const ns=root.name.namespaceUri;
-    const sheetData=firstOoxmlElement(root,ns,'sheetData');
+    const sheetData=selectedSheetData(root, ns);
     writeXlsxPlannedMetadata(entries,sheetData,ns,metadataPlan);
     writeXlsxPartTree(entries,partPath,document);
 }
@@ -356,7 +356,7 @@ function metadataIndexUsage(entries, attributeName, namespaceUri) {
             continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, namespaceUri, 'worksheet', sheet.partPath);
-        const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
+        const sheetData = selectedSheetData(root, namespaceUri);
         if (!sheetData)
             continue;
         for (const { element: row, index } of resolveXlsxRows(sheetData, namespaceUri)) {
@@ -375,7 +375,7 @@ function rewriteWorksheetMetadataIndexes(entries, attributeName, mapping, namesp
             continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = requiredRoot(document, namespaceUri, 'worksheet', sheet.partPath);
-        const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
+        const sheetData = selectedSheetData(root, namespaceUri);
         if (!sheetData)
             continue;
         let changed = false;

@@ -6,7 +6,7 @@ import { formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellRef
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { compactXlsxCellMetadata, internXlsxMetadataBlock, writeXlsxPlannedMetadata, } from './metadataEditor.js';
 import { parseXlsxMetadataModel, xlsxMetadataBlock, } from './metadata.js';
@@ -225,7 +225,7 @@ function requiredRoot(document, namespaceUri, localName, partPath) {
     return roots[0];
 }
 function requiredSheetData(root, namespaceUri, partPath) {
-    const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
+    const sheetData = selectedSheetData(root, namespaceUri);
     if (!sheetData)
         throw new Error(`XLSX worksheet sheetData is missing: ${partPath}`);
     return sheetData;

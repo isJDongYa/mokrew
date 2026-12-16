@@ -81,7 +81,7 @@ export function openSheetDataValidation(app: Workbench, anchor: HTMLElement, she
     ['time', localized('时间', 'Time')], ['textLength', localized('文本长度', 'Text length')],
   ], rule?.type ?? 'list', typeLabel);
   const currentFormula = rule?.listText ?? rule?.formula1 ?? '';
-  const quoted=rule?.source==='x14'&&rule.type==='list'&&!!rule.listText?.includes('"');
+  const quoted=rule?.type==='list'&&!!rule.listText?.includes('"');
   const inline = quoted || currentFormula.startsWith('"') && currentFormula.endsWith('"');
   const listModeLabel = localized('来源类型', 'List source type');
   const listMode = options([

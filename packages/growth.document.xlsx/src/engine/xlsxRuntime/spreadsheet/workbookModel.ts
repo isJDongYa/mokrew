@@ -48,7 +48,7 @@ export function parseXlsxWorkbookModel(entries, { readXmlPart = path => inspectX
     const smartTagProperties = parseXlsxSmartTagProperties(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagPr'));
     const smartTagTypes = parseXlsxSmartTagTypes(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTagTypes'), inspection.profile.spreadsheetml);
     const advancedData = parseXlsxAdvancedDataCatalog(entries, inspection);
-    const extensions = inspectXlsxExtensions(entries, inspection, sheets, advancedData);
+    const extensions = inspectXlsxExtensions(entries, inspection, sheets, advancedData, root);
     const revisionHistory = parseXlsxWorkbookRevisionHistory(entries, inspection);
     return Object.freeze({
         partPath: inspection.parts.workbook,

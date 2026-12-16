@@ -258,7 +258,13 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     if(originalFields.length!==plannedFields.length) throw new Error('Pivot report field count changed');
     for(const [index,field] of plannedFields.entries()){
       const original=originalFields[index];
+      if(plan.table.fields[index]?.ignored){
+        field.attributes=original.attributes;
+        field.children=original.children;
+        continue;
+      }
       const updates=new Set(plan.writePresentation?['axis','dataField','defaultSubtotal','showAll']:['axis','dataField']);
+      if(plan.table.dataFields[0]?.aggregationType)updates.delete('dataField');
       field.attributes=[...original.attributes.filter(attribute=>!updates.has(attribute.name.localName)),
         ...field.attributes.filter(attribute=>updates.has(attribute.name.localName))];
       field.children.push(...original.children.filter(child=>child.kind!=='element'||child.name.localName!=='items'));
@@ -267,6 +273,14 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
     const originalMeasure=firstOoxmlElement(firstOoxmlElement(root,ns,'dataFields'),ns,'dataField');
     plannedMeasure.attributes.push(...originalMeasure.attributes.filter(attribute=>
       !['name','fld','subtotal','numFmtId'].includes(attribute.name.localName)));
+    // A presentation-only edit must retain x14/x15 and opaque extLst payloads.
+    plannedMeasure.children.push(...originalMeasure.children);
+    if(plan.table.dataFields[0]?.aggregationType){
+      // Preserve the legacy fallback. Extended functions are not valid
+      // members of the base SpreadsheetML subtotal enumeration.
+      for(const key of ['name','fld','subtotal'])
+        setOoxmlAttribute(plannedMeasure,attr(key),getOoxmlAttribute(originalMeasure,'',key));
+    }
     const numberFormat=getOoxmlAttribute(originalMeasure,'','numFmtId');
     if(numberFormat!==undefined) setOoxmlAttribute(plannedMeasure,attr('numFmtId'),numberFormat);
     const originalLocation=firstOoxmlElement(root,ns,'location');
@@ -286,6 +300,10 @@ export function applyXlsxPivotRevisionParts(entries,revision) {
         if(typeof settings[key]==='boolean')set(root,attrName,settings[key]);
       }
       if(settings.repeatLabels!==undefined)updatePivotLabels(row,ns,settings.repeatLabels);
+      if(plan.columnField!==null&&!plan.table.fields[plan.columnField].axis){
+        const view=plan.table.fieldExtensions?.find(item=>item.role==='pivotTableDefinition');
+        updatePivotLabels(plannedFields[plan.columnField],ns,view?.fillDownLabelsDefault??false);
+      }
       const compact=settings.layout==='compact', outline=settings.layout!=='tabular';
       for (const node of [root,row]) {set(node,'compact',compact);set(node,'outline',outline)}
       set(root,'compactData',compact);

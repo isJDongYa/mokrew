@@ -10,7 +10,7 @@ import { parseXlsxMetadataModel, xlsxMetadataBlock } from './metadata.js';
 import { inspectXlsxPackage } from './package.js';
 import { compactXlsxValueMetadata } from './richValueEditor.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxDeleteHyperlinkEdit, applyXlsxSetHyperlinkEdit, } from './hyperlinkEditor.js';
 import { applyXlsxDeleteCommentEdit, applyXlsxSetCommentEdit, } from './commentEditor.js';
@@ -651,7 +651,7 @@ function assertMetadataAdjustmentSafety(entries, cell, address) {
 function worksheetContext(entries, sheet, namespaceUri) {
     const document = readXlsxPartTree(entries, sheet.partPath);
     const root = requiredRoot(document, namespaceUri, 'worksheet', sheet.partPath);
-    const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
+    const sheetData = selectedSheetData(root, namespaceUri);
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
     return { sheet, document, root, sheetData };

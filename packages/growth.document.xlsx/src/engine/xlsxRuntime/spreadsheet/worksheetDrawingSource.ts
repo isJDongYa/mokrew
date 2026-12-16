@@ -43,7 +43,7 @@ export function drawingObjectProperties(object: Element): Element | undefined {
 // ECMA-376 Part 1 §20.5.2, CT_Marker and a:ST_Coordinate. Keep the
 // source offsets in EMU for the AST and derive display pixels from them once.
 const unitEmu = new Map([['mm',36000], ['cm',360000], ['in',914400], ['pt',12700], ['pc',152400], ['pi',152400]]);
-function anchorNumber(raw: string | undefined, kind: 'index' | 'extent' | 'offset', field: string) {
+export function anchorNumber(raw: string | undefined, kind: 'index' | 'extent' | 'offset', field: string) {
   const token = raw?.trim() ?? '';
   const number = integer(token);
   if (number !== undefined) {

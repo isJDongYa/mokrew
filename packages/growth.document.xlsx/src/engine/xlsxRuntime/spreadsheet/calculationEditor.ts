@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/calculationEditor.mjs
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { serializeXlsxNumberLiteral } from '@mokrew/document/xlsx/formula-language';
 import { ensureXlsxDynamicArrayMetadata, writeXlsxDynamicArrayUris } from './formulaMetadata.js';
 import { encodeSpreadsheetText } from './spreadsheetText.js';
@@ -13,7 +14,7 @@ import {
     setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
+import { activeGrid, usesAlternateGrid, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
 import { calculateXlsxWorkbook, requiresSpillRecalculation } from './formulaCalculation.js';
 import { inspectXlsxPackage } from './package.js';
 import { rebuildXlsxCalculationChain } from './calculationChain.js';
@@ -40,7 +41,8 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
         const root = document.children.find((node) => node.kind === 'element');
         if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet')
             throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
-        const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+        const active = usesAlternateGrid(root) ? activeGrid(root, inspection.profile.spreadsheetml, false) : undefined;
+        const sheetData = active?.data ?? firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
         for (const row of resolveXlsxRows(sheetData, inspection.profile.spreadsheetml)) {
           for (const {element:cell, address:reference} of resolveXlsxCells(row.element, row.index, inspection.profile.spreadsheetml)) {
             if (!firstOoxmlElement(cell, inspection.profile.spreadsheetml, 'f'))
@@ -49,7 +51,7 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
             if (targets.has(key) && !unavailable.has(key)) {
                 const result = calculation.value(sheet.id, reference);
                 omittedSpill ||= requiresSpillRecalculation(result);
-                writeFormulaCache(cell, inspection.profile.spreadsheetml, result);
+                writeFormulaCache(cell, inspection.profile.spreadsheetml, result, false, active);
             }
           }
         }
@@ -74,20 +76,57 @@ export function recalculateXlsxWorkbook(entries, options = {}) {
     });
 }
 
-function writeFormulaCache(cell, namespaceUri, result, arrayFollower = false) {
-    const existingValue = firstOoxmlElement(cell, namespaceUri, 'v');
-    const existingInline = arrayFollower && firstOoxmlElement(cell, namespaceUri, 'is');
-    cell.children = cell.children.filter((node) => node !== existingValue && node !== existingInline);
+// A cell and each of its f/v/is children can live in different MCE scopes.
+// Resolve each semantic node independently, never search an inactive branch
+// by tag name or write a second v beside an already selected value.
+function sourceChild(view, namespace, key, active) {
+    const child = firstOoxmlElement(view, namespace, key);
+    return child && active ? active.original(child) : child;
+}
+function physicalParent(node, target) {
+    if (node.children.includes(target)) return node;
+    for (const child of node.children) {
+        if (child.kind !== 'element') continue;
+        const parent = physicalParent(child, target);
+        if (parent) return parent;
+    }
+}
+function writeFormulaCache(view, namespaceUri, result, arrayFollower = false, active) {
+    const cell = active ? active.original(view) : view;
+    const existingValue = sourceChild(view, namespaceUri, 'v', active);
+    const existingInline = arrayFollower && sourceChild(view, namespaceUri, 'is', active);
     const cache = cacheEncoding(result);
     setOoxmlAttribute(cell, ooxmlName('', 't', ''), cache.type);
-    if (cache.value === undefined)
+    if (existingInline) {
+        const parent = physicalParent(cell, existingInline);
+        parent.children.splice(parent.children.indexOf(existingInline), 1);
+    }
+    if (existingValue) {
+        if (existingValue.children.some(child => child.kind === 'element'))
+            throw new Error('Cannot overwrite structured XLSX formula cache content');
+        if (cache.value === undefined) {
+            const parent = physicalParent(cell, existingValue);
+            parent.children.splice(parent.children.indexOf(existingValue), 1);
+            return;
+        }
+        // Keep local namespace declarations, processing instructions and comments.
+        const nodes = existingValue.children.filter(node => node.kind !== 'text' && node.kind !== 'cdata');
+        nodes.unshift({ kind: 'text', value: cache.value });
+        existingValue.children = nodes;
         return;
-    const valueElement = ooxmlElement(ooxmlName(cell.name.prefix, 'v', namespaceUri), [], [
+    }
+    if (cache.value === undefined) return;
+    const formula = sourceChild(view, namespaceUri, 'f', active);
+    const owner = formula ? physicalParent(cell, formula) : cell;
+    const prefix = cell.name.prefix;
+    const valueElement = ooxmlElement(ooxmlName(prefix, 'v', namespaceUri), [], [
         { kind: 'text', value: cache.value },
     ]);
-    const formulaIndex = cell.children.findIndex((node) => node.kind === 'element'
-        && node.name.namespaceUri === namespaceUri && node.name.localName === 'f');
-    cell.children.splice(formulaIndex < 0 ? 0 : formulaIndex + 1, 0, valueElement);
+    // A nested Choice may shadow the cell's prefix, and a declaration on f
+    // itself is not inherited by the sibling cache.
+    if (owner !== cell) setOoxmlAttribute(valueElement, prefix
+        ? ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns) : ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), namespaceUri);
+    owner.children.splice(formula ? owner.children.indexOf(formula) + 1 : 0, 0, valueElement);
 }
 
 export function writeXlsxFormulaCaches(entries, workbook, edits) {
@@ -103,13 +142,15 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
         if (!sheet) continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
         const root = document.children.find(node => node.kind === 'element');
-        const sheetData = firstOoxmlElement(root, namespace, 'sheetData');
+        const active = usesAlternateGrid(root) ? activeGrid(root, namespace, false) : undefined;
+        const sheetData = active?.originalData ?? firstOoxmlElement(root, namespace, 'sheetData');
         const results = new Map(updates.map(edit => [edit.reference, edit]));
-        for (const row of resolveXlsxRows(sheetData, namespace)) {
-            for (const {element:cell, address:reference} of resolveXlsxCells(row.element, row.index, namespace)) {
+        for (const row of resolveXlsxRows(active?.data ?? sheetData, namespace)) {
+            for (const {element:view, address:reference} of resolveXlsxCells(row.element, row.index, namespace)) {
+                const cell = active?.original(view) ?? view;
                 const update = results.get(reference);
                 if (!update) continue;
-                const formula = firstOoxmlElement(cell, namespace, 'f');
+                const formula = sourceChild(view, namespace, 'f', active);
                 if (update.restoreDynamic && formula) {
                     if (getOoxmlAttribute(cell, undefined, 'cm') !== undefined)
                         throw new Error('Cannot replace existing cell metadata on a recovered dynamic array');
@@ -122,7 +163,7 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
                 if (update.dynamicRange && formula) setOoxmlAttribute(formula, ooxmlName('', 'ref', ''), update.dynamicRange);
                 if (update.arrayFollower || formula) {
                     omittedSpill ||= requiresSpillRecalculation(update.result);
-                    writeFormulaCache(cell, namespace, update.result, update.arrayFollower);
+                    writeFormulaCache(view, namespace, update.result, update.arrayFollower, active);
                 }
                 results.delete(reference);
             }
@@ -134,7 +175,8 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
             const row = ensureXlsxRow(sheetData, namespace, address.row);
             writeFormulaCache(ensureXlsxCell(row, namespace, address), namespace, update.result, true);
         }
-        if (missing.length) updateXlsxWorksheetDimension(root, sheetData, namespace);
+        if (missing.length) updateXlsxWorksheetDimension(root, sheetData, namespace,
+            active && activeGrid(root, namespace, false));
         writeXlsxPartTree(entries, sheet.partPath, document);
     }
     if (omittedSpill) applyXlsxCalculationPropertiesEdit(entries, {

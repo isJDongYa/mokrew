@@ -1,4 +1,5 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
+import { webBindingUri, x15Namespace } from './worksheetWebExtensions.js';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 
 type Name = { namespaceUri: string; localName: string };
@@ -27,6 +28,13 @@ export function visitFormulaElements(parent:{children:Text[];name?:Name},visit:(
     if(child.kind!=='element')continue;
     const node=child as XmlNode;
     const {namespaceUri,localName}=node.name;
+    if(extension&&namespaceUri===x15Namespace&&localName==='webExtensions'&&
+      sheetNamespaces.has(parent.name!.namespaceUri)&&attribute(parent as Element,'uri')?.toUpperCase()===webBindingUri){
+      for(const binding of node.children)if(binding.kind==='element'&&binding.name.namespaceUri===x15Namespace&&
+        binding.name.localName==='webExtension')for(const field of binding.children)
+        if(field.kind==='element'&&field.name.namespaceUri===xm&&field.name.localName==='f')visit(field);
+      continue;
+    }
     if(!containers.has(namespaceUri))continue;
     if(extension && !(namespaceUri===ns.spreadsheet2010DataValidation&&extensionData.has(localName)
         || namespaceUri===ns.drawing2010&&localName==='cameraTool'))continue;

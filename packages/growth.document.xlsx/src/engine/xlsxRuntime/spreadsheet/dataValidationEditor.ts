@@ -3,7 +3,9 @@
 import { encodeSpreadsheetText } from './spreadsheetText.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { newXlsxObjectIdentity } from './objectIdentity.js';
-import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { xlsxQuotedItems } from '@mokrew/document/xlsx/validation-list';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { XLSX_DATA_VALIDATION_EXTENSION_URI, XLSX_DATA_VALIDATION_LIST_NAMESPACE, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, XLSX_DATA_VALIDATION_X14_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE, dataValidationCollection, parseXlsxWorksheetDataValidations, validateXlsxDataValidationRule, } from './dataValidation.js';
 import { inspectXlsxPackage } from './package.js';
@@ -36,6 +38,12 @@ export function applyXlsxSetDataValidationEdit(entries, edit, plannedUid) {
     const element = createValidationElement(worksheet.root, container, context.spreadsheetNamespace, edit, uid);
     if (replace) {
         const target = validationElement(container, existing.index, existing.uid);
+        // A source may supply an application-specific approximation for
+        // legacy readers. Preserve it verbatim when only the rule changes.
+        if (existing.source === 'base' && existing.listText && existing.listText === edit.listText) {
+            element.children = target.children;
+            element.attributes.push(...target.attributes.filter(a => a.name.namespaceUri === OOXML_NAMESPACE.xmlns));
+        }
         container.children[container.children.indexOf(target)] = element;
     } else container.children.push(element);
     setOoxmlAttribute(container, ooxmlName('', 'count', ''), String(childOoxmlElements(container, container.name.namespaceUri, 'dataValidation').length));
@@ -75,7 +83,9 @@ export function planXlsxDataValidationEdit(sheet, edit, allocateObjectIdentity =
     const root = ooxmlElement(ooxmlName('', 'worksheet', ns));
     const container = ensureValidationContainer(root, ns, edit.source);
     container.children.push(createValidationElement(root, container, ns, edit, uid));
-    const rule = parseXlsxWorksheetDataValidations(root, sheet.id, ns).validations[0];
+    const semantic = edit.source === 'base' && edit.listText
+        ? processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_XLSX_NAMESPACES).children[0] : root;
+    const rule = parseXlsxWorksheetDataValidations(semantic, sheet.id, ns, root).validations[0];
     const sameCollection = existing?.source === edit.source;
     const candidates = sheet.dataValidations.flatMap(item => item === existing ? sameCollection ? [rule] : [] : [item]);
     if (!sameCollection) candidates.push(rule);
@@ -145,7 +155,7 @@ function createValidationElement(root, container, spreadsheetNamespace, edit, ui
     setDefaultedAttribute(element, 'type', edit.type, 'none');
     setDefaultedAttribute(element, 'errorStyle', edit.errorStyle, 'stop');
     setDefaultedAttribute(element, 'imeMode', edit.imeMode, 'noControl');
-    if (!['none', 'list', 'custom'].includes(edit.type)) {
+    if (!['none', 'list', 'custom'].includes(edit.type) || (edit.source === 'base' && edit.listText)) {
         setDefaultedAttribute(element, 'operator', edit.operator, 'between');
     }
     setTrueAttribute(element, 'allowBlank', edit.allowBlank);
@@ -161,6 +171,8 @@ function createValidationElement(root, container, spreadsheetNamespace, edit, ui
     const formula2 = optionalText(edit.formula2);
     const listText = optionalText(edit.listText);
     if (edit.source === 'base') {
+        if (listText !== undefined)
+            element.children.push(quotedListAlternate(prefix, spreadsheetNamespace, listText));
         if (formula1 !== undefined)
             element.children.push(textElement(element.name.prefix, 'formula1', spreadsheetNamespace, formula1));
         if (formula2 !== undefined)
@@ -187,6 +199,25 @@ function createValidationElement(root, container, spreadsheetNamespace, edit, ui
         ensureIgnorablePrefix(root, ensureNamespace(root, 'xr', XLSX_DATA_VALIDATION_REVISION_NAMESPACE));
     }
     return element;
+}
+// Excel's legacy branch uses a single string literal. The selected branch
+// keeps the exact field boundaries even when an item contains a comma.
+function quotedListAlternate(prefix, namespaceUri, listText) {
+    const mc = OOXML_NAMESPACE.markupCompatibility;
+    const mcPrefix = prefix === 'mc' ? 'compat' : 'mc';
+    const listPrefix = prefix === 'x12ac' ? 'quoted' : 'x12ac';
+    const legacy = '"' + xlsxQuotedItems(listText).join(',').replaceAll('"', '""') + '"';
+    return ooxmlElement(ooxmlName(mcPrefix, 'AlternateContent', mc), [
+        { name: ooxmlName('xmlns', mcPrefix, OOXML_NAMESPACE.xmlns), value: mc },
+        { name: ooxmlName('xmlns', listPrefix, OOXML_NAMESPACE.xmlns), value: XLSX_DATA_VALIDATION_LIST_NAMESPACE },
+    ], [
+        ooxmlElement(ooxmlName(mcPrefix, 'Choice', mc), [
+            { name: ooxmlName('', 'Requires', ''), value: listPrefix },
+        ], [textElement(listPrefix, 'list', XLSX_DATA_VALIDATION_LIST_NAMESPACE, encodeSpreadsheetText(listText))]),
+        ooxmlElement(ooxmlName(mcPrefix, 'Fallback', mc), [], [
+            textElement(prefix, 'formula1', namespaceUri, encodeSpreadsheetText(legacy)),
+        ]),
+    ]);
 }
 function x14FormulaElement(x14Prefix, xmPrefix, localName, text) {
     return ooxmlElement(ooxmlName(x14Prefix, localName, XLSX_DATA_VALIDATION_X14_NAMESPACE), [], [

@@ -6,7 +6,7 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, se
 import { formatXlsxCellReference, parseXlsxCellReference, } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { ensureXlsxCell, ensureXlsxRow, pruneEmptyCell, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, pruneEmptyCell, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { validateXlsxTypedCellContent, writeXlsxTypedCellContent, } from './cellContent.js';
 import { countXlsxSharedStrings } from './sharedStrings.js';
@@ -36,7 +36,7 @@ export function applyXlsxWorksheetCellPropertiesEdit(entries, edit) {
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
-    const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+    const sheetData = selectedSheetData(root, inspection.profile.spreadsheetml);
     const reference = parseXlsxCellReference(edit.cell);
     const row = ensureXlsxRow(sheetData, inspection.profile.spreadsheetml, reference.row);
     const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, reference);
@@ -71,7 +71,7 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet') {
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
     }
-    const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+    const sheetData = selectedSheetData(root, inspection.profile.spreadsheetml);
     const row = ensureXlsxRow(sheetData, inspection.profile.spreadsheetml, reference.row);
     const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, reference);
     const existingCell = existingModel.cells.find(({ reference: candidate }) => candidate === edit.cell);

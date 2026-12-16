@@ -1,3 +1,5 @@
+import {worksheetBranchRisk} from './worksheetBranches.js';
+import type {XlsxPackageSource} from './packageSource.js';
 import {pivotRisks,type PivotWorkbook} from './pivotCompatibility.js';
 import {analyzeWpsFormula,wpsProfile} from '../spreadsheet/wpsCompatibility.js';
 import {cellAt} from './gridIndex.js';
@@ -7,9 +9,10 @@ import {calculateXlsxModel,formulaText} from '../spreadsheet/formulaCalculation.
 type FormulaCell={reference:string;row:number;column:number;formula?:{kind:string;text:string;role?:string};formulaMembership?:unknown;
   metadata?:{richValue?:{type?:string;localImage?:{partPath:string;contentType:string;alt?:string}}};
   content?:{kind:string;code?:string;value?:unknown;index?:number}};
-type Workbook={workbook:PivotWorkbook&{definedNames:readonly {name:string;formula?:string}[];calculation?:{mode?:string}};
-  sharedStrings:readonly {text?:string}[];worksheets:ReadonlyMap<string,{cells:readonly FormulaCell[];opaqueSource?:unknown;
+type Workbook={source?:XlsxPackageSource;workbook:PivotWorkbook&{definedNames:readonly {name:string;formula?:string}[];calculation?:{mode?:string}};
+  sharedStrings:readonly {text?:string}[];worksheets:ReadonlyMap<string,{partPath?:string;cells:readonly FormulaCell[];opaqueSource?:unknown;
     reviewConversations?:readonly {reference?:string;messages:readonly {personId:string}[]}[];
+    protectedRanges?:readonly {securityDescriptors?:readonly string[]}[];
     protection?:{sheet?:boolean};cellPresentations?:ReadonlyMap<string,{resolvedStyle?:{protection?:{hidden?:boolean}}}>}>};
 type Query={scope:string;offset?:number;limit?:number;scanLimit?:number;sheetId?:string};
 type BranchCheck={sheetId:string;cell:string;source:string;replacement:string};
@@ -78,6 +81,16 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
         issues:[{risk:'thread-loss',reason:'wps-threaded-comments'}]});
     }
     start+=threads.length;
+    const grid=worksheetBranchRisk(sheet.partPath?ast.source?.xmlParts.get(sheet.partPath):undefined,id,sheet.cells.length);
+    if(grid){
+      if(start>=offset){
+        if(scanned>=scanLimit||items.length>=limit)
+          return {scope,profile:wpsProfile,offset,items,scanned,incomplete,nextOffset:start,truncated:true,continuation:'cell-index'};
+        items.push(grid);
+        scanned++;
+      }
+      start++;
+    }
   }
   for(const issue of pivotRisks(ast.workbook,sheetId,signal)){
     if(start<offset){start++;continue;}
@@ -101,6 +114,7 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
   const affected=new Set<string>(),slicers=new Set<string>(),charts=new Set<string>();
   const pivotExamples:{sheetId:string;cell:string;field:string}[]=[];
   let timelineCount=0;
+  const worksheetBranches:NonNullable<ReturnType<typeof worksheetBranchRisk>>[]=[];
   const threadExamples:{sheetId:string;cell:string}[]=[];
   const examples:{sheetId:string;cell:string;risks:string[]}[]=[];
   do {
@@ -126,6 +140,9 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
         threadCount++;
         messageCount+=entry.messages;
         if(threadExamples.length<12)threadExamples.push({sheetId:entry.sheetId,cell:entry.cell});
+      } else if ('canProject' in entry) {
+        worksheetBranches.push(entry);
+        if(!entry.canProject)blocked++;
       } else if ('imageAction' in entry) {
         if (entry.imageAction==='convert-to-dispimg' && images.length+commands.length<1000)
           images.push({sheetId:entry.sheetId,cell:entry.cell});
@@ -143,10 +160,15 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
     signal?.throwIfAborted();
     for(const message of thread.messages)authors.add(message.personId.toUpperCase());
   }
-  return {commands,images,branches,report:{profile:wpsProfile,total,scanned,blocked,incomplete,readsFormula,examples,
+  return {commands,images,branches,worksheetBranches,report:{profile:wpsProfile,total,scanned,blocked,incomplete,readsFormula,examples,
     ...(timelineCount>0 && {pivotLoss:{timelineCaches:timelineCount,reports:affected.size,
       slicers:slicers.size,charts:charts.size,examples:pivotExamples}}),
     ...(threadCount>0 && {threadLoss:{threads:threadCount,messages:messageCount,authors:authors.size,examples:threadExamples}}),
+    ...(worksheetBranches.length && {worksheetData:{sheets:worksheetBranches.length,
+      cells:worksheetBranches.reduce((n,grid)=>n+grid.cellCount,0),
+      protectedSheets:worksheetBranches.filter(grid=>ast.worksheets.get(grid.sheetId)?.protectedRanges?.some(
+        range=>range.securityDescriptors?.length)).length,
+      unsafe:worksheetBranches.filter(grid=>!grid.canProject).length}}),
     ...(images.length && {cellImages:images.length})}};
 }
 

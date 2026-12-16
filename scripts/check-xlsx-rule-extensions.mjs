@@ -272,7 +272,7 @@ test('S-G003-008/028/066 reject broken host and reference state, preserve invali
   const doc=start(t,source(93)),before=hash(doc.serialize());
   const list={kind:'sheet.setDataValidation',sheetId:first,source:'x14',type:'list',ranges:['Y3'],listText:'"One","Two"'};
   for(const [label,change]of [
-    ['base quoted child',{source:'base'}],['list and formula',{formula1:'$C$1'}],
+    ['unquoted base list',{source:'base',listText:'One,Two'}],['list and formula',{formula1:'$C$1'}],
     ['non-list quoted child',{type:'whole'}],['quoted item missing end',{listText:'"A,"B"'}],
     ['reference flags',{referenceState:{adjusted:true}}],
   ]){

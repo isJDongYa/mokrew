@@ -140,7 +140,7 @@ export type PivotExtensions={
 };
 
 export function validateWorkbookPivotGroups(entries:Entries,profile:Profile,workbook:string,links:readonly Link[],
-    groups:ReturnType<typeof workbookPivotGroups>,caches:readonly Cache[],tables:readonly Table[],timelineOnly:ReadonlySet<string>):PivotExtensions {
+    groups:ReturnType<typeof workbookPivotGroups>,caches:readonly Cache[],tables:readonly Table[],timelineOnly:ReadonlySet<string>):PivotExtensions & { olapConnections:ReadonlySet<number> } {
   const declarations=new Set<string>(),external=new Set<number>(),slicers=new Set<number>();
   const olapCaches:PivotExtensions['olapCaches']=new Map(),reports:PivotExtensions['reports']=new Map();
   for(const ref of groups.reports) {
@@ -151,7 +151,7 @@ export function validateWorkbookPivotGroups(entries:Entries,profile:Profile,work
   for(const ref of groups.olap)slicers.add(uint(ref,'cacheId',workbook)!);
   for(const ref of groups.external)external.add(uint(ref,'cacheId',workbook)!);
   const olapConnections=new Set<number>();
-  if(external.size || slicers.size) {
+  if(external.size || slicers.size || caches.some(c=>c.source.kind==='external')) {
     const link=links.find(item=>item.type===profile.documentRelationships+'/connections'&&item.targetMode==='Internal');
     if(link)for(const node of kids(read(entries,link.resolvedTarget),'connection'))
       if(!flag(node,'deleted',link.resolvedTarget)&&kids(node,'olapPr').length===1)olapConnections.add(uint(node,'id',link.resolvedTarget)!);
@@ -213,7 +213,7 @@ export function validateWorkbookPivotGroups(entries:Entries,profile:Profile,work
   }
   if(declarations.size)fail(workbook,'unresolved pivotTableReference');
   for(const id of available)if(!used.has(id))fail(workbook,'unconsumed x15 pivot cache '+id);
-  return {olapCaches,reports};
+  return {olapCaches,reports,olapConnections};
 }
 function kidVersion(node:Element) {
   return kids(kids(node,'extLst')[0],'ext').some(ext=>kids(ext,'pivotCacheIdVersion',x15).length);

@@ -30,6 +30,7 @@ export function sheetWpsCopy(tools:OfficeTools, read:Read):MenuAction {
       allow.disabled=true;
       status.textContent=t('正在核对并生成副本…','Checking and creating the copy…');
       void read({view,expected,export:true,acceptCellImageConversion:!!images && allow.checked,
+        acceptSheetDataProjection:!!plan.worksheetData && allow.checked,
         acceptFormulaTextChange:!!formulas && allow.checked}).then(output=>{
         if(!dialog.open||current!==version)return;
         if(!output.base64)throw new Error(t('未能生成副本','Could not create the copy'));
@@ -58,7 +59,14 @@ export function sheetWpsCopy(tools:OfficeTools, read:Read):MenuAction {
         const images=Number(result.images), formulas=Number(result.formulas);
         const loss=result.threadLoss as {threads:number;messages:number;authors:number}|undefined;
         const pivots=result.pivotLoss as {reports:number;slicers:number;charts:number}|undefined;
+        const grid=result.worksheetData as {sheets:number;cells:number;unsafe:number;protectedSheets:number}|undefined;
+        const changes=images+formulas+(grid?.sheets??0);
         const summary=[];
+        if(grid)summary.push(grid.unsafe?t('存在无法安全展开的工作表数据分支。','Worksheet data cannot be expanded safely.'):
+          t('WPS 可能忽略 '+grid.sheets+' 张工作表中的 '+grid.cells+' 个单元格。副本将直接写入当前有效数据，原件保留所有分支。',
+            'WPS may skip '+grid.cells+' cells in '+grid.sheets+' worksheets. The copy will use the active data. The original retains all branches.'));
+        if(grid?.protectedSheets)summary.push(t('WPS 再次保存时可能改写保护区域名称并移除访问权限信息。请保留原件并复核权限。',
+          'Saving again in WPS may rename protected ranges and remove access information. Keep the original and check permissions.'));
         if(pivots){
           summary.push(t(`WPS 保存时可能丢失时间线和透视缓存。关联 ${pivots.reports} 张透视表。`,
             `Saving in WPS may lose timelines and pivot caches. Linked PivotTables: ${pivots.reports}.`));
@@ -75,10 +83,10 @@ export function sheetWpsCopy(tools:OfficeTools, read:Read):MenuAction {
         status.textContent=pivots?t('无法安全生成兼容副本。请正常保存并保留原件。',
           'A compatible copy would be unsafe. Save normally and keep the original workbook.'):loss?t('普通备注无法保留回复关系。已停用兼容副本，请正常保存并保留原件。',
           'Notes cannot preserve replies. Export is disabled. Save normally and keep the original workbook.'):blocked?t('检查不完整或有无法安全转换的内容。请保留原件。','Incomplete checks or unsafe changes. Keep the original workbook.'):
-          Number(result.total)>images+formulas?t('还有无法自动处理的兼容性提示。请用 WPS 复核生成的副本。','Some compatibility warnings remain. Review the copy in WPS.'):'';
+          Number(result.total)>changes?t('还有无法自动处理的兼容性提示。请用 WPS 复核生成的副本。','Some compatibility warnings remain. Review the copy in WPS.'):'';
         if(!blocked){
           plan=result;
-          confirm.hidden=images+formulas===0;
+          confirm.hidden=changes===0;
           enable();
         }
       }).catch(e=>{if(current===version)status.textContent=String(e)});

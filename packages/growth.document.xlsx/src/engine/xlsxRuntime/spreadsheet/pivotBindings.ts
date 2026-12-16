@@ -3,6 +3,7 @@ import { inspectXlsxPartTree } from '../opc/partTrees.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetRange } from '@mokrew/document/sheet-layout';
+import { validateFieldLinks } from './pivotFieldExtensions.js';
 import { validateXlsxTimelineBindings } from './timelineBindings.js';
 import { validateXlsxSlicerBindings } from './slicerBindings.js';
 import { workbookPivotGroups, validateWorkbookPivotGroups } from './pivotWorkbookExtensions.js';
@@ -26,7 +27,7 @@ type Table = {
     partPath:string; name:string; cacheId:number; sourcePart:string; relationshipId:string; location?:{reference:string};
     fields:readonly {items:readonly {cacheIndex?:number}[]}[];
     rowAxis:{fields:readonly number[]}; columnAxis:{fields:readonly number[]};
-    dataFields:readonly {field:number}[]; pageFields:readonly {field:number; selected?:number}[];
+    dataFields:readonly {field:number;legacyField?:number}[]; pageFields:readonly {field:number; selected?:number}[];
 };
 type Workbook = {
     definedNames:readonly {name:string}[];
@@ -174,6 +175,7 @@ export function validateXlsxPivotBindings(entries:Entries, graph:Graph, inspecti
         } else if (cache.saveData && cache.recordCount) invalid(path,'missing saved pivot records');
     }
     for (const path of byPath.keys()) if (!claimed.has(path)) invalid(path,'unreferenced pivot part');
+    validateFieldLinks(caches,tables,path=>root(entries,path),features.olapConnections);
     validateXlsxSlicerBindings(entries, graph, inspection, workbook.advancedData, boundTables,features);
     validateXlsxTimelineBindings(entries, graph, inspection, workbook.advancedData, timelineOnly);
 }
@@ -185,7 +187,10 @@ function validateTable(table:Table,cache:Cache) {
     for (const field of [...table.rowAxis.fields,...table.columnAxis.fields]) {
         if (field!==-2) checkIndex(path,'axis field',field,total);
     }
-    for (const data of table.dataFields) checkIndex(path,'data field',data.field,total);
+    for (const data of table.dataFields) {
+        checkIndex(path,'data field',data.field,total);
+        if(data.legacyField!==undefined)checkIndex(path,'fallback data field',data.legacyField,total);
+    }
     for (const page of table.pageFields) checkIndex(path,'page field',page.field,total);
     for (const [index,field] of table.fields.entries()) {
         const source=cache.fields[index]!;

@@ -23,6 +23,7 @@ import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { checkXlsxProtocol, summarizeXlsxChange, xlsxCommands, xlsxProtocol } from './ast/contract.js';
 import { lookupCell, advanceHandles } from './editor/handles.js';
 import { scalarFailure, validateScalarInput } from './editor/workbook.js';
+import { projectWorksheetBranches } from './ast/worksheetBranches.js';
 import { checkWpsImageDependencies,checkWpsBranches,compatibilityPage,planCompatibility,sameCopyResult } from './ast/compatibility.js';
 import { analyzeWpsFormula } from './spreadsheet/wpsCompatibility.js';
 import { historyBudget, historyCharge } from './ast/historyBudget.js';
@@ -443,7 +444,7 @@ function openSession(filePath,originalBytes,options) {
   // An explicit compatibility export is an isolated AST transaction. It cannot
   // mark the editable workbook saved or replace an existing save receipt.
   function compileSnapshot({mode='incremental',strict=true,target,inspectCompatibility=false,
-      acceptFormulaTextChange=false,acceptCellImageConversion=false}={},detached=false) {
+      acceptFormulaTextChange=false,acceptCellImageConversion=false,acceptSheetDataProjection=false}={},detached=false) {
       const copy=target==='wps';
       if(target!==undefined && !copy)throw new TypeError('Unknown XLSX compilation target');
       checkRevision();
@@ -462,6 +463,11 @@ function openSession(filePath,originalBytes,options) {
             {code:'XLSX_WPS_UNSAFE_COPY',report});
         if (report.threadLoss)
           throw Object.assign(new Error('WPS 保存时可能丢失批注对话、回复和人员信息。请保留原工作簿。'),
+            {code:'XLSX_WPS_UNSAFE_COPY',report});
+        if (report.worksheetData && (report.worksheetData.unsafe || acceptSheetDataProjection!==true))
+          throw Object.assign(new Error(report.worksheetData.unsafe
+            ?'工作表有多个数据分支，生成副本会丢失内容。请保留原工作簿。'
+            :'WPS 可能忽略工作表数据。请确认仅在兼容副本中展开有效数据分支。'),
             {code:'XLSX_WPS_UNSAFE_COPY',report});
         if (images.length && acceptCellImageConversion!==true)
           throw Object.assign(new Error('WPS 可能丢失富值图片。仅在确认后将副本中的单元格图片转换为 DISPIMG。'),
@@ -517,6 +523,9 @@ function openSession(filePath,originalBytes,options) {
           inputs=plan.working.sourceEntries;
           for (const path of plan.result.changedParts) planned.add(path);
         }
+        const paths=compatibility.worksheetBranches.map(item=>item.partPath);
+        ast=projectWorksheetBranches(ast,paths);
+        for(const path of paths)planned.add(path);
       }
       let report;
       const inspect = output => {
@@ -532,6 +541,8 @@ function openSession(filePath,originalBytes,options) {
         report=Object.freeze({...report,baseline:'opened',savedGeneration,
           changedSinceSaved:Object.freeze(sinceSaved)});
         if(compatibility)report=Object.freeze({...report,compatibility:{...compatibility.report,
+          ...(copy && compatibility.worksheetBranches.length && {projectedSheetData:compatibility.worksheetBranches.map(
+            ({sheetId,partPath,cellCount,selected,requires})=>({sheetId,partPath,cellCount,selected,requires}))}),
           ...(copy && compatibility.images.length && {convertedCellImages:compatibility.images}),
           rewritten:copy?compatibility.commands.map(c=>({sheetId:c.sheet,cell:c.cell})):[]}});
         return copy || detached ? {bytes,report,copy:true} : {bytes,report,revision:bindOutput(bytes,parts)};
@@ -555,17 +566,19 @@ function openSession(filePath,originalBytes,options) {
       throw new Error('加密或签名的文件不能直接生成兼容副本');
     if (!/\.xlsx$/iu.test(filePath)) throw new Error('请先另存为 XLSX 文件');
     if (request.inspect===true) {
-      const {report,images,commands}=planCompatibility(documentAst,options.formulaEnvironment?.locale,options.signal);
-      const places=(report.threadLoss?.examples??[]).concat(report.pivotLoss?.examples??[],images).concat(commands.map(item=>({sheetId:item.sheet,cell:item.cell})));
+      const {report,images,commands,worksheetBranches}=planCompatibility(documentAst,options.formulaEnvironment?.locale,options.signal);
+      const places=(report.threadLoss?.examples??[]).concat(report.pivotLoss?.examples??[],worksheetBranches,images).concat(commands.map(item=>({sheetId:item.sheet,cell:item.cell})));
       return {expected:{id:sessionId,generation:validationGeneration,environmentRevision},
         total:report.total,blocked:report.blocked,incomplete:report.incomplete,images:images.length,formulas:commands.length,
         ...(report.pivotLoss && {pivotLoss:report.pivotLoss}),
         ...(report.threadLoss && {threadLoss:report.threadLoss}),
+        ...(report.worksheetData && {worksheetData:report.worksheetData}),
         examples:places.slice(0,12).map(key=>documentAst.worksheets.get(key.sheetId)?.name+(key.cell?'!'+key.cell:''))};
     }
     if (request.export!==true || !request.expected || request.expected.environmentRevision===undefined)
       throw new Error('请先预览兼容副本');
     const {bytes,report}=compileSnapshot({target:'wps',acceptCellImageConversion:request.acceptCellImageConversion===true,
+        acceptSheetDataProjection:request.acceptSheetDataProjection===true,
         acceptFormulaTextChange:request.acceptFormulaTextChange===true},true);
     return {filename:filePath.split(/[\\/]/u).pop().replace(/\.xlsx$/iu,'（WPS 兼容副本）.xlsx'),
       base64:Buffer.from(bytes).toString('base64'),compatibility:report.compatibility};

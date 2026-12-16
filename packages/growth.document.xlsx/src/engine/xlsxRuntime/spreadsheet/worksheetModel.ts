@@ -137,7 +137,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
     });
     const smartTags = parseXlsxCellSmartTags(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'smartTags'), inspection.profile.spreadsheetml, stableSheetId, workbook.smartTagTypes);
     const webPublishItems = parseXlsxWebPublishItems(firstOoxmlElement(root, inspection.profile.spreadsheetml, 'webPublishItems'), inspection.profile.spreadsheetml, stableSheetId);
-    const extensions = parseXlsxWorksheetExtensions(sourceRoot ?? root, inspection.profile.spreadsheetml, stableSheetId);
+    const extensions = parseXlsxWorksheetExtensions(sourceRoot ?? root, inspection.profile.spreadsheetml, stableSheetId, {entries,inspection});
     const {protectedRanges,ignoredErrors}=x14ReviewData(sourceRoot ?? root,stableSheetId,baseProtectedRanges,baseIgnoredErrors);
     const parsedStyles = parseXlsxStylesModel(entries);
     const styles = parsedStyles?.cellFormats.length ? parsedStyles : defaultXlsxStylesModel();
@@ -187,7 +187,7 @@ export function parseXlsxWorksheetModel(entries, stableSheetId, sharedMetadata, 
         documentRelationshipNamespace: inspection.profile.documentRelationships,
         worksheetRoot: root,
     });
-    const dataValidations = parseXlsxWorksheetDataValidations(root, stableSheetId, inspection.profile.spreadsheetml);
+    const dataValidations = parseXlsxWorksheetDataValidations(root, stableSheetId, inspection.profile.spreadsheetml, sourceRoot);
     const conditionalFormatting = parseXlsxWorksheetConditionalFormatting(root, stableSheetId, inspection.profile.spreadsheetml);
     // Keep the original source and tint available to subsequent rule edits.
     const visualColor = color => color.kind === 'rgb' && !color.tint ? color

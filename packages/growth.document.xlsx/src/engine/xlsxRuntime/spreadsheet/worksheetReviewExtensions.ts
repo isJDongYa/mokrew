@@ -16,7 +16,7 @@ const make=(prefix:string,key:string,uri:string)=>ooxmlElement(ooxmlName(prefix,
 const plain=(key:string)=>ooxmlName('',key,'');
 const attr=(item:Element,key:string):string|undefined=>getOoxmlAttribute(item,'',key);
 const nodes=(item:Element|undefined,uri?:string,key?:string):Element[]=>item?childOoxmlElements(item,uri,key):[];
-const text=(item:Element)=>item.children.flatMap(node=>node.kind==='element'?[]:[node.value]).join('').trim();
+const text=(item:Element)=>item.children.flatMap(node=>node.kind==='text'||node.kind==='cdata'?[node.value]:[]).join('').trim();
 const remove=(parent:Element,item:Element)=>parent.children.splice(parent.children.indexOf(item),1);
 const invalid=(message:string):never=>{throw new Error('XLSX x14 '+message)};
 const bool=(item:Element,key:string)=>{
@@ -27,8 +27,11 @@ const bool=(item:Element,key:string)=>{
 };
 function check(item:Element,allowed:readonly string[],simple=false) {
   if(!simple && text(item))invalid('unexpected character data in '+item.name.localName);
-  for(const {name} of item.attributes)if(!name.namespaceUri && !allowed.includes(name.localName))
-    invalid('unexpected '+item.name.localName+'@'+name.localName);
+  for(const {name} of item.attributes){
+    if((!name.namespaceUri && !allowed.includes(name.localName)) || name.namespaceUri===x14 || name.namespaceUri===xm ||
+      (name.namespaceUri===ns.spreadsheetMisleadingFormat && name.localName==='misleadingFormat' &&
+        item.name.localName!=='ignoredError'))invalid('unexpected '+item.name.localName+'@'+name.localName);
+  }
 }
 function locate(root:Element,kind:Kind){
   const main=root.name.namespaceUri;
@@ -63,7 +66,7 @@ function scope(item:Element) {
 }
 
 function verifierOf(item:Element) {
-  const password=attr(item,'password');
+  const password=attr(item,'password')?.trim();
   const algorithm=attr(item,'algorithmName'),hash=attr(item,'hashValue'),salt=attr(item,'saltValue'),spin=attr(item,'spinCount');
   const count=[algorithm,hash,salt,spin].filter(value=>value!==undefined).length;
   if(password!==undefined){
@@ -78,6 +81,7 @@ function verifierOf(item:Element) {
     const clean=raw.replace(/[ \t\r\n]/gu,'');
     if(!clean || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(clean))
       invalid('invalid protectedRange base64');
+    if(Buffer.from(clean,'base64').toString('base64')!==clean)invalid('invalid protectedRange base64 padding');
     return clean;
   };
   return Object.freeze({kind:'modern' as const,algorithm:decodeSpreadsheetText(algorithm),
@@ -112,7 +116,16 @@ export function x14ReviewData(root:Element,sheetId:string,baseRanges:readonly Pr
   });
   if(ignoredGroup)check(ignoredGroup,[]);
   const errors=nodes(ignoredGroup);
-  if(errors.at(-1)?.name.namespaceUri===x14 && errors.at(-1)?.name.localName==='extLst')errors.pop();
+  if(errors.at(-1)?.name.namespaceUri===x14 && errors.at(-1)?.name.localName==='extLst'){
+    const tail=errors.pop()!;
+    check(tail,[]);
+    for(const ext of nodes(tail)){
+      // CT_ExtensionList is defined in the base SpreadsheetML namespace.
+      if(ext.name.namespaceUri!==ns.spreadsheetml || ext.name.localName!=='ext' ||
+        nodes(ext).length!==1)invalid('invalid ignoredErrors extLst');
+      check(ext,['uri']);
+    }
+  }
   const more=errors.map((item,i)=>{
     if(item.name.namespaceUri!==x14 || item.name.localName!=='ignoredError')invalid('invalid ignoredErrors order or child');
     check(item,errorFlags);
@@ -247,12 +260,25 @@ function migrateIgnored(root:Element,item:Element,ref:Element,ranges:string[]) {
   base.children.splice(tail ? base.children.indexOf(tail):base.children.length,0,moved);
 }
 
-export function rewriteX14Review(root:Element,rebase:(refs:string[])=>string[]) {
+// A rule may cross from x14 into the base vocabulary as its reference
+// count shrinks. Rebase native records first, never the newly moved copy.
+export function rebaseReviewScopes(root:Element,rebase:(refs:string[])=>string[]) {
+  const main=root.name.namespaceUri;
   for(const kind of ['protectedRanges','ignoredErrors'] as const){
+    const tag=kind==='protectedRanges'?'protectedRange':'ignoredError';
+    const base=nodes(root,main,kind)[0];
+    if(base){
+      for(const item of nodes(base,main,tag)){
+        const value=attr(item,'sqref');
+        if(!value?.trim())return invalid('missing '+tag+' sqref');
+        const refs=rebase(value.trim().split(/\s+/u));
+        if(!refs.length)remove(base,item);
+        else if(refs.join(' ')!==value)setOoxmlAttribute(item,plain('sqref'),refs.join(' '));
+      }
+    }
     const container=locate(root,kind).container;
-    if(!container)continue;
-    const items=nodes(container,x14,kind==='protectedRanges'?'protectedRange':'ignoredError');
-    for(const item of items){
+    const items=nodes(container,x14,tag);
+    if(container)for(const item of items){
       const ref=rangeNode(item);
       const original=parseRefs(text(ref));
       if(!original.length)continue;
@@ -265,5 +291,9 @@ export function rewriteX14Review(root:Element,rebase:(refs:string[])=>string[]) 
       }else ref.children=[{kind:'text',value:ranges.join(' ')}];
     }
     if(items.length)cleanup(root,kind);
+    if(base&&!nodes(base,main,tag).length){
+      if(nodes(base).length)invalid('cannot drop extension data from empty '+kind);
+      remove(root,base);
+    }
   }
 }

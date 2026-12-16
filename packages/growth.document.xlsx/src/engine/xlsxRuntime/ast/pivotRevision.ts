@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { isPivotAggregation } from '../spreadsheet/pivotCalculationSettings.js';
 import { timelineSourceKey, timelineInstant, timelineDay } from '../spreadsheet/timelineDate.js';
 import { planMemberGroup } from './pivotMemberGroups.js';
 import { assertPivotWrites, pivotLocked } from './protectionView.js';
@@ -101,7 +102,8 @@ function locate(ast,request,scope) {
       .some(link=>link.partPath!==scope?.controlPart&&!scope?.controls?.some(c=>c.partPath===link.partPath)&&link.references.some(reference=>reference.name.toLowerCase()===view.name.toLowerCase()));
     if(pivotLocked(destination?.protection))return {error:'工作表受保护，无法修改关联数据透视表。',code:'XLSX_PROTECTED'};
     if(!destination||!view.location||view.rowAxis.fields.length!==1||view.columnAxis.fields.length>1
-        ||view.pageFields.length>1||view.dataFields.length!==1||!totals.has(measure?.subtotal)||!displays.has(measure.showDataAs)
+        ||view.pageFields.length>1||view.dataFields.length!==1||(!totals.has(measure?.subtotal)&&!isPivotAggregation(measure?.aggregationType))||!displays.has(measure.showDataAs)
+        ||[...view.rowAxis.fields,...view.columnAxis.fields,...view.pageFields.map(f=>f.field),measure.field].some(i=>view.fields[i]?.ignored)
         ||scope&&!scope.refresh&&![...view.rowAxis.fields,...view.columnAxis.fields].includes(scope.field)
         ||view.fields.some(field=>field.items.some(item=>item.detailsHidden||item.hidden&&field.index!==scope?.field
           &&!scope?.axisSelections?.has(field.index)
@@ -236,6 +238,11 @@ export function planXlsxPivotRevision(ast,command,scope) {
   if(context.error) throw Object.assign(new Error(context.error),{code:context.code});
   const {table,cache,source,reports,dateFields,grouping:currentGroup}=context;
   const refresh=command.kind==='sheet.refreshPivotCache';
+  // A cache rebuild would leave the associated rich records at their old
+  // row indexes. A filter that reuses the cache may still be changed.
+  if ((!scope || scope.refresh) && ast.workbook.extensions?.pivotRich?.items.some(
+    info=>info.partPath===cache.partPath && info.recordsId!==undefined))
+    throw new Error('该透视缓存含独立的富值记录，无法在保留对应关系的同时重建缓存。');
   const fromCache=() => ({
     source, range:bounds(cache.source.reference), headers:cache.fields.map(field=>field.name),
     records:cache.records.rows.map(row=>row.map((value,index)=>{
@@ -306,10 +313,21 @@ export function planXlsxPivotRevision(ast,command,scope) {
       valueField:changed?command.valueField:report.measure.field,
       subtotal:changed?command.subtotal:report.measure.subtotal,
     };
+    if(report.measure.aggregationType && (selectors.valueField!==report.measure.field || selectors.subtotal!==report.measure.subtotal))
+      throw new Error('透视表使用扩展汇总方式，无法直接更改来源字段或汇总函数。');
+    if([selectors.rowField,selectors.columnField,selectors.valueField].some(i=>pivot.fields[i]?.ignored))
+      throw new Error('该兼容字段不参与透视表计算。');
     if(grouping?.field===selectors.valueField) throw new Error('A grouped date field can be used on a row or column axis');
     const original=reportSettings(pivot);
     const presentation={...original,...(changed?command.presentation:undefined)};
-    if (changed && selectors.rowField!==pivot.rowAxis.fields[0] && presentation.caption===original.caption) presentation.caption='';
+    if (changed && selectors.rowField!==pivot.rowAxis.fields[0]) {
+      if(presentation.caption===original.caption)presentation.caption='';
+      if(command.presentation?.repeatLabels===undefined){
+        const view=pivot.fieldExtensions?.find(item=>item.role==='pivotTableDefinition');
+        const field=pivot.fields[selectors.rowField];
+        presentation.repeatLabels=field?.axis?field.repeatLabels:view?.fillDownLabelsDefault??false;
+      }
+    }
     if (changed && command.presentation)validateSettings(presentation,cache.fields,selectors,original);
     const request={...selectors,sheetId:report.destination.id,destination};
     const page=presentation.filter;

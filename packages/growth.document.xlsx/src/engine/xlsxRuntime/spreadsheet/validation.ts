@@ -73,6 +73,8 @@ export function validateXlsxPackageForSave(entries) {
         validateXlsxCustomData(workbook.extensions.customData);
         validateSurveyBindings(workbook.extensions.surveys);
         validateLinkedParts(workbook.extensions.sources,'source extension');
+        validateLinkedParts(workbook.extensions.richRefresh,'rich value refresh');
+        validateLinkedParts(workbook.extensions.pivotRich,'pivot rich data');
         validateLinkedParts(workbook.extensions.namedViews,'namedSheetViews');
         validateLinkedParts(workbook.extensions.python,'Python');
         validateFeaturePropertyBags(workbook.extensions.featureBags);
@@ -162,7 +164,7 @@ function validateWorkbookParts(model, {parts, profile, contentType}, entries) {
         if (path === '[Content_Types].xml') continue;
         const type = ooxmlContentTypeForPart(model.contentTypes, path);
         if (expected.has(type) && !expected.get(type).has(path))
-            throw new Error(`XLSX unreferenced or duplicate ${type} part: ${path}`);
+            throw new Error(`XLSX unreferenced or duplicate part with content type ${type}: ${path}`);
     }
     for (const {sourcePart, relationships} of model.relationshipSets) {
         for (const {type, id, resolvedTarget} of relationships) {

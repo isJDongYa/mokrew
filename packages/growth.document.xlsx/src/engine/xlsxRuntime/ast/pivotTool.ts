@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { isPivotAggregation } from '../spreadsheet/pivotCalculationSettings.js';
 import { pivotDateValue } from './pivotDates.js';
 import { xlsxCalendarSystem } from '../spreadsheet/dateSerial.js';
 import { dataToolContext } from './dataToolsView.js';
@@ -28,6 +29,22 @@ const functions=new Map([['sum',['Sum','SUM']],['average',['Average','AVERAGE']]
   ['countNums',['Count Numbers','COUNT']],['max',['Max','MAX']],['min',['Min','MIN']]]);
 
 function aggregate(values,operation) {
+  // §2.7.39 defines four distinct duplicate counts and median. Recompute
+  // every group and total from its own records, never add partial counts.
+  if(isPivotAggregation(operation)){
+    if(operation==='median')return aggregate(values,'MEDIAN');
+    const counts=new Map();
+    for(const item of values){
+      if(item.kind==='blank')continue;
+      const id=key(item);
+      counts.set(id,(counts.get(id)??0)+1);
+    }
+    if(operation==='distinctCount')return {kind:'number',value:counts.size};
+    let value=0;
+    for(const n of counts.values())if(n>1)
+      value+=operation==='distinctDuplicates'?1:operation==='countValuesDuplicated'?n-1:n;
+    return {kind:'number',value};
+  }
   if(operation==='COUNTA') return {kind:'number',value:values.filter(item=>item.kind!=='blank').length};
   if(operation!=='COUNT'){
     const error=values.find(item=>item.kind==='error');
@@ -64,9 +81,13 @@ export function planNativeXlsxPivot(ast,command,editing) {
   const {source,range,headers,records}=editing?.data ?? captureXlsxPivotSource(ast,command);
   const width=headers.length;
   const {rowField=0,columnField=null,valueField=1,subtotal='sum'}=command;
-  if(!functions.has(subtotal)) throw new Error('Unknown pivot value calculation');
+  const extended=isPivotAggregation(subtotal)&&editing?.table?.dataFields[0]?.aggregationType===subtotal;
+  if(!extended&&!functions.has(subtotal)) throw new Error('Unknown pivot value calculation');
   const indices=[rowField,valueField,...(columnField===null ? [] : [columnField])];
-  if(new Set(indices).size!==indices.length || indices.some(index=>!Number.isInteger(index)||index<0||index>=width)) {
+  // A 2023 data field may summarize the same sourceField used on an
+  // axis. The native fallback field is still preserved independently.
+  if((extended?rowField===columnField:new Set(indices).size!==indices.length) ||
+      indices.some(index=>!Number.isInteger(index)||index<0||index>=width)) {
     throw new Error('Select different fields for pivot rows, columns, and values');
   }
   const sheet=ast.worksheets.get(command.sheetId);
@@ -99,8 +120,8 @@ export function planNativeXlsxPivot(ast,command,editing) {
   }
   const rowValues=axis(rowField);
   const colValues=columnField===null ? [] : axis(columnField);
-  const [functionName,operation]=functions.get(subtotal);
-  const fieldCaption=functionName+' of '+headers[valueField];
+  const [functionName,operation]=extended?[subtotal,subtotal]:functions.get(subtotal);
+  const fieldCaption=extended&&editing.table.dataFields[0].name||functionName+' of '+headers[valueField];
   const dataCaption=headers.includes('Values') ? 'Pivot values' : 'Values';
   const byRow=new Map(),byColumn=new Map(),byBoth=new Map();
   const add=(map,k,v)=>{ const bucket=map.get(k) ?? []; bucket.push(v); map.set(k,bucket); };

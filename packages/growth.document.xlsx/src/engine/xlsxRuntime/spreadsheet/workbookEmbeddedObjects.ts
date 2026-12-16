@@ -1,4 +1,5 @@
 import type { WorkbookEmbeddedImage, WorkbookEmbeddedObject, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
+import { contentDrawingNamespace } from './drawingContent.js';
 import { xlsxImageIssue } from './mediaResources.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -164,8 +165,12 @@ export function inspectWorkbookEmbeddedObjects(entries: Entries, relationships: 
           if (id) rows.push({ id, kind: 'diagram', part, sheet,
             relationships: [relationship, ...linked, ...nested, ...companions, ...fallbackLink ? [fallbackLink] : []], fallback: image });
         }
-        if (node.name.localName !== 'contentPart' || ![drawingNamespace, strictDrawingNamespace].includes(node.name.namespaceUri)) continue;
-        for (const asset of relationshipsOf(node, part)) {
+        if (node.name.localName !== 'contentPart' || ![drawingNamespace, strictDrawingNamespace, contentDrawingNamespace].includes(node.name.namespaceUri)) continue;
+        // Only the explicit r:id identifies the XML content. Descendants
+        // can have unrelated hyperlink or extension relationships.
+        const id = getOoxmlAttribute(node, node.name.namespaceUri===contentDrawingNamespace
+          ? OOXML_NAMESPACE.relationshipAttributes : profile.relationshipAttributes, 'id');
+        for (const asset of id ? matching(part,[id]) : []) {
           const target = internal(asset);
           if (!target || !type(asset, 'customXml')) continue;
           const partRoot = root(target);

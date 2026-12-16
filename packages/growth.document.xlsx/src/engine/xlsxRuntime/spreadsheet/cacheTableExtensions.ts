@@ -1,6 +1,6 @@
 import {OOXML_NAMESPACE} from '@mokrew/document/opc/ooxml/namespaces';
 import {ooxmlElement,ooxmlName,setOoxmlAttribute} from '@mokrew/document/opc/ooxml/xmlAst';
-import {attr,children,flag,structure,type Element} from './linkedExtension.js';
+import {attr,children,flag,structure,text,type Element} from './linkedExtension.js';
 import {string,uint,x14} from './sourceExtensionHost.js';
 import {encodeSpreadsheetText} from './spreadsheetText.js';
 
@@ -35,11 +35,17 @@ function locate(root:Element,key:'table'|'pivotCacheDefinition') {
   for(const list of lists){
     for(const [index,ext] of children(list).entries()){
       if(reserved(ext))invalid();
-      const values=children(ext),owner=attr(ext,'uri')?.toUpperCase();
+      const values=children(ext),owner=attr(ext,'uri')?.trim().toUpperCase();
       if(!values.some(reserved)&&owner!==tableUri&&owner!==cacheUri)continue;
       const node=values[0];
       if(root.name.localName!==key||lists.length!==1||match||ext.name.namespaceUri!==ns||ext.name.localName!=='ext'||
          owner!==uri||values.length!==1||!node||node.name.namespaceUri!==x14||node.name.localName!==key) return invalid();
+      // CT_Extension is element-only and its one payload belongs to the
+      // extension namespace. Its unknown siblings stay opaque.
+      structure(list,[],['ext'],'ext');
+      if(text(ext).trim())throw new Error('unexpected text in ext');
+      if(ext.attributes.some(({name})=>name.namespaceUri!==OOXML_NAMESPACE.xmlns &&
+          (name.namespaceUri||name.localName!=='uri')))throw new Error('unexpected attribute on ext');
       match={list,ext,node,index};
     }
   }

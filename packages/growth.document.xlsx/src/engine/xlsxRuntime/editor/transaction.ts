@@ -1,4 +1,5 @@
 // @ts-nocheck
+import {assertGridBranchEdit} from '../ast/worksheetBranches.js';
 import { hasXlsxSheetSpans } from '../spreadsheet/formulaReferences.js';
 import { promotePagePart } from './promotePages.js';
 import { readXlsxXmlPart } from '../parser/xmlPart.js';
@@ -28,6 +29,7 @@ import { bindXlsxSourceChanges } from '../parser/workbook.js';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from '../spreadsheet/cellReference.js';
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
 import { changedXlsxFormControls } from '../ast/formControlLinks.js';
+import { changedLocalPivots, applyLocalPivotUpdate } from '../ast/pivotLocalRefresh.js';
 import { changedChartSources } from '../ast/chartSources.js';
 import { updateLinkedChartCaches } from '../spreadsheet/spreadsheetDrawingEditor.js';
 import { editXlsxCheckbox } from '../spreadsheet/worksheetFormControls.js';
@@ -234,6 +236,7 @@ function applyOne(working, input, { filePath, options, calculateFeed, allocateOb
     if (error instanceof Error && Object.isExtensible(error)) error.code ??= 'XLSX_PROTECTED';
     throw error;
   }
+  assertGridBranchEdit(working.ast,input);
   if (!options.replaying && ['sheet.setCell','sheet.setTypedCell','sheet.editFormulaGroup'].includes(input.kind)) {
     const text = typeof input.formula === 'string' ? input.formula : input.formula?.text;
     if (typeof text === 'string' && (text.length || typeof input.formula === 'string' || input.formula?.kind === 'normal')) {
@@ -562,6 +565,22 @@ export function applyXlsxTransaction(initial, command, { filePath, options, vali
       results.push({changed:true,changedParts,changedNodeIds:nodes,
         structuralChanges:nodes.map(nodeId=>Object.freeze({kind:'property',nodeId,property:'control'}))});
     }
+  }
+  // A batch observes its final source range, and all cache/report writes
+  // belong to the same AST transaction and undo entry as the cell change.
+  const pivots=working.ast!==initial.ast&&changedLocalPivots(initial.ast,working.ast);
+  if(pivots?.length){
+    for(const update of pivots){
+      const {changedParts,...next}=stageSourceEdit(working,filePath,options,entries=>
+        applyLocalPivotUpdate(entries,working.ast,update),allocateObjectIdentity);
+      if(!changedParts.length)continue;
+      working=next;
+      const nodeId='xlsx:pivot-cache:'+update.partPath;
+      results.push({changed:true,changedParts,changedNodeIds:[nodeId],
+        structuralChanges:[Object.freeze({kind:'property',nodeId,property:'pivotCache'})]});
+      if(changedParts.some(p=>p!==update.partPath))recalculateWorkbook=true;
+    }
+    flushCalculations(false);
   }
   const charts=working.ast!==initial.ast&&changedChartSources(initial.ast,working.ast);
   if(charts?.length){

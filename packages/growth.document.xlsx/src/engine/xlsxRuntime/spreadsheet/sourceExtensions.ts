@@ -1,3 +1,5 @@
+import {pivotRefreshSettings,pivotAutoRefresh,pivotDataSourceClean} from './pivotRefreshSettings.js';
+import {workbookSettings} from './workbookSettings.js';
 import {OOXML_NAMESPACE as ns} from '@mokrew/document/opc/ooxml/namespaces';
 import {attr,children,flag,structure,xmlRoot,type Archive,type Element,type Graph,type Issue,type Profile} from './linkedExtension.js';
 import {child,externalPr,hosted,string,uint,workbookProperties,workbookRoot,x14,x15,x15ac,type SourceFeature} from './sourceExtensionHost.js';
@@ -129,7 +131,7 @@ function sourceConnection(root:Element,cache:Cache,advanced:Advanced,connections
 }
 
 export function inspectSourceExtensions(entries:Archive,graph:Graph,profile:Profile,workbook:string,
-  advanced:Advanced,namespaces:ReadonlySet<string>):SourceExtensions|undefined{
+  advanced:Advanced,namespaces:ReadonlySet<string>,root:Element):SourceExtensions|undefined{
   const items:Record[]=[],issues:Issue[]=[],connections=new Map<number,Connection>();
   const inspect=(partPath:string,relationshipId:string,collect:()=>Array<SourceFeature|undefined>)=>{
     try{
@@ -139,6 +141,10 @@ export function inspectSourceExtensions(entries:Archive,graph:Graph,profile:Prof
     }
   };
   const sml=profile.spreadsheetml;
+  inspect(workbook,'',()=>workbookSettings(root));
+  if(namespaces.has(pivotAutoRefresh)||namespaces.has(pivotDataSourceClean)||advanced.pivotCacheDefinitions.some(c=>!c.partPath.endsWith('.xml')))
+    for(const cache of advanced.pivotCacheDefinitions)inspect(cache.partPath,cache.relationshipId,()=>[
+      pivotRefreshSettings(entries,cache.partPath,cache.cacheId)]);
   if(!workbook.endsWith('.xml')||[x14,x15,x15ac,ns.spreadsheetRevision2014,externalPr].some(n=>namespaces.has(n)))
     inspect(workbook,'',()=>workbookProperties(workbookRoot(entries,workbook,sml),reason=>{
       issues.push({partPath:workbook,relationshipId:'',reason,severity:'ignored'});

@@ -9,7 +9,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-import { resolveXlsxRows, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
+import { selectedSheetData, resolveXlsxRows, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 const ADDITIONAL_CHARACTERISTICS_NAMESPACE = OOXML_NAMESPACE.spreadsheet2010AdditionalCharacteristics;
 export const xlsxOutlineVisibilityNamespace = 'urn:mokrew:xlsx:outline-visibility:1';
 export function applyXlsxWorksheetFormatPropertiesEdit(entries, edit) {
@@ -63,7 +63,7 @@ export function applyXlsxWorksheetRowPropertiesEdits(entries, edits) {
     const target = worksheetTarget(entries, sheetId);
     const model = parseXlsxWorksheetModel(entries, sheetId);
     const { document, root } = worksheetDocument(entries, target.partPath, target.namespaceUri);
-    const sheetData = firstOoxmlElement(root, target.namespaceUri, 'sheetData');
+    const sheetData = selectedSheetData(root, target.namespaceUri);
     const originalRows = resolveXlsxRows(sheetData, target.namespaceUri);
     const rowsByIndex = new Map(originalRows.map(({ index, element }) => [index, element]));
     for (const edit of edits) {
@@ -252,7 +252,7 @@ function updateRowChildren(sheetData, original, rowsByIndex, namespaceUri) {
 }
 function updateOutlineCaches(root, namespaceUri, fallbackRowHeight) {
     const format = ensureSheetFormat(root, namespaceUri, fallbackRowHeight);
-    const sheetData = firstOoxmlElement(root, namespaceUri, 'sheetData');
+    const sheetData = selectedSheetData(root, namespaceUri);
     let columnLevel = 0;
     for (const group of childOoxmlElements(root, namespaceUri, 'cols')) {
         for (const col of childOoxmlElements(group, namespaceUri, 'col'))

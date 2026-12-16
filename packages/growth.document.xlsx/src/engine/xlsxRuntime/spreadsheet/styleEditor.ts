@@ -26,7 +26,7 @@ import {
 } from './styles.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
-import { ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
 
 const STYLES_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml';
 const STYLE_ORDER = new Map([
@@ -125,7 +125,7 @@ export function applyXlsxRangeStyleEdit(entries, edit) {
     const root = document.children.find((node) => node.kind === 'element');
     if (!root || root.name.namespaceUri !== inspection.profile.spreadsheetml || root.name.localName !== 'worksheet')
         throw new Error(`XLSX worksheet root is invalid: ${sheet.partPath}`);
-    const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+    const sheetData = selectedSheetData(root, inspection.profile.spreadsheetml);
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
     const worksheet = parseXlsxWorksheetModel(entries, sheet.id);

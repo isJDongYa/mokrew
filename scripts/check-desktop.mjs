@@ -315,6 +315,7 @@ try {
       authoredExtensions: ['./check-xlsx-authored-extensions-desktop.mjs', 'xlsxAuthoredExtensionFixtures', 'checkXlsxAuthoredExtensions'],
       pivotLinked: ['./check-xlsx-pivot-linked-desktop.mjs', 'pivotLinkedFixtures', 'checkXlsxPivotLinked'],
       cutRange: ['./check-xlsx-cut-range-desktop.mjs', 'xlsxCutRangeFixtures', 'checkXlsxCutRange'],
+      worksheetBranches: ['./check-xlsx-worksheet-branches-desktop.mjs', 'branchFixtures', 'checkWorksheetBranches'],
       dataTypeIcons: ['./check-xlsx-data-icons-desktop.mjs', 'xlsxDataIconFixtures', 'checkXlsxDataIcons'],
       dynamicArrays: ['./check-xlsx-dynamic-arrays-desktop.mjs', 'xlsxDynamicArraysFixtures', 'checkXlsxDynamicArrays'],
       spillInterop: ['./check-xlsx-spill-interop-desktop.mjs', 'xlsxSpillInteropFixtures', 'checkXlsxSpillInterop'],

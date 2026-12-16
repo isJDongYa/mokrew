@@ -9,7 +9,7 @@ import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPa
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
 import { parseXlsxFilterRange } from './filter.js';
-import { rewriteX14Review } from './worksheetReviewExtensions.js';
+import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
 import { rebaseRichSort } from './richFilterSort.js';
 import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { compactXlsxCellMetadata } from './metadataEditor.js';
@@ -32,7 +32,7 @@ import { cameraChoice } from './cameraDrawing.js';
 import { cameraPair,moveCameraPair,syncCameraReferences } from './cameraLegacy.js';
 import { findXlsxVmlNoteClients } from './comments.js';
 import { XLSX_DATA_VALIDATION_X14_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE, } from './dataValidation.js';
-import { resolveXlsxCells, resolveXlsxRows, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { selectedSheetData, resolveXlsxCells, resolveXlsxRows, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 /**
  * Inserts or deletes complete worksheet rows/columns in the sparse XML grid.
@@ -68,7 +68,7 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
     const root = roots[0];
     retainXlsxRuleIdentities(root, model);
     rebaseDeletedRuleOrigins(root,edit);
-    const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+    const sheetData = selectedSheetData(root, inspection.profile.spreadsheetml);
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
     relocateDeletedFormulaMasters(sheetData, inspection.profile.spreadsheetml, model, edit);
@@ -464,19 +464,6 @@ function rewriteSortStateAnchors(sortState, spreadsheetNamespace, edit) {
     return true;
 }
 function rewriteWorksheetReviewAnchors(root, spreadsheetNamespace, edit) {
-    const protectedRanges = childOoxmlElements(root, spreadsheetNamespace, 'protectedRanges')[0];
-    if (protectedRanges) {
-        for (const range of [...childOoxmlElements(protectedRanges, spreadsheetNamespace, 'protectedRange')]) {
-            const transformed = transformSequenceOfReferences(requiredAttribute(range, 'sqref', 'protectedRange'), edit);
-            if (transformed.length === 0)
-                protectedRanges.children.splice(protectedRanges.children.indexOf(range), 1);
-            else
-                setOoxmlAttribute(range, ooxmlName('', 'sqref', ''), transformed.join(' '));
-        }
-        if (childOoxmlElements(protectedRanges, spreadsheetNamespace, 'protectedRange').length === 0) {
-            root.children.splice(root.children.indexOf(protectedRanges), 1);
-        }
-    }
     const scenarios = childOoxmlElements(root, spreadsheetNamespace, 'scenarios')[0];
     if (scenarios) {
         const rawSummaryRanges = getOoxmlAttribute(scenarios, undefined, 'sqref');
@@ -510,20 +497,7 @@ function rewriteWorksheetReviewAnchors(root, spreadsheetNamespace, edit) {
             root.children.splice(root.children.indexOf(cellWatches), 1);
         }
     }
-    const ignoredErrors = childOoxmlElements(root, spreadsheetNamespace, 'ignoredErrors')[0];
-    if (ignoredErrors) {
-        for (const error of [...childOoxmlElements(ignoredErrors, spreadsheetNamespace, 'ignoredError')]) {
-            const transformed = transformSequenceOfReferences(requiredAttribute(error, 'sqref', 'ignoredError'), edit);
-            if (transformed.length === 0)
-                ignoredErrors.children.splice(ignoredErrors.children.indexOf(error), 1);
-            else
-                setOoxmlAttribute(error, ooxmlName('', 'sqref', ''), transformed.join(' '));
-        }
-        if (childOoxmlElements(ignoredErrors, spreadsheetNamespace, 'ignoredError').length === 0) {
-            root.children.splice(root.children.indexOf(ignoredErrors), 1);
-        }
-    }
-    rewriteX14Review(root,refs=>transformSequenceOfReferences(refs.join(' '),edit));
+    rebaseReviewScopes(root,refs=>transformSequenceOfReferences(refs.join(' '),edit));
 }
 function booleanXmlAttribute(element, name) {
     const value = getOoxmlAttribute(element, undefined, name);
