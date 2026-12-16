@@ -74,8 +74,10 @@ export function parseXlsxWorksheetComments(entries, context) {
         throw new Error('XLSX comments child order or grammar is invalid');
     }
     const authorElements = childOoxmlElements(standardChildren[0], context.spreadsheetNamespace, 'author');
-    if (authorElements.length === 0)
-        throw new Error('XLSX comments authors must contain at least one author');
+    // Empty authors and commentList are legal together. Each actual
+    // comment still needs a resolvable author index.
+    if (authorElements.length !== childOoxmlElements(standardChildren[0], context.spreadsheetNamespace).length)
+        throw new Error('Invalid XLSX authors child');
     const authorNames = authorElements.map(elementText);
     if (new Set(authorNames).size !== authorNames.length)
         throw new Error('XLSX comment author names must be unique');
@@ -85,6 +87,8 @@ export function parseXlsxWorksheetComments(entries, context) {
         name,
     }));
     const commentElements = childOoxmlElements(standardChildren[1], context.spreadsheetNamespace, 'comment');
+    if (commentElements.length !== childOoxmlElements(standardChildren[1], context.spreadsheetNamespace).length)
+        throw new Error('Invalid XLSX commentList child');
     if (commentElements.length > MAX_COMMENTS_PER_SHEET) {
         throw new RangeError(`XLSX worksheet comment count exceeds ${MAX_COMMENTS_PER_SHEET}`);
     }

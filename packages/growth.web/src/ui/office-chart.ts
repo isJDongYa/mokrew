@@ -113,7 +113,15 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
     if (!total) return canvas;
     const ring=kind.includes('doughnut')||plot.pieVariant==='ring';
     const raised=plot.pieVariant==='3d',split=kind==='of-pie'||plot.pieVariant==='pie'||plot.pieVariant==='bar';
-    const centerX=width*(split?.25:.42),centerY=172,radius=split?87:111;
+    const labels=first.dataLabels;
+    const labeled=!labels.hidden && !split && !raised && !ring &&
+      !!(labels.showPercent||labels.showValue||labels.showCategory||labels.showSeries);
+    const topLegend=labeled && object(chart.legend).position==='top';
+    const centered=labeled && (!chart.legend||topLegend);
+    const centerX=width*(split?.25:centered?.5:.42),centerY=topLegend?193:172,radius=split?87:topLegend?91:111;
+    const annotations:{text:string; x:number; y:number; side:number}[]=[];
+    const overrides=new Map(records(labels.points).map(entry=>[entry.index,entry]));
+    let cumulative=0;
     if(raised){
       context.save();context.translate(centerX,centerY);context.scale(1,.7);context.translate(-centerX,-centerY);
       context.fillStyle='#375578';context.beginPath();context.arc(centerX,centerY+16,radius,0,Math.PI*2);context.fill();
@@ -127,6 +135,25 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
       context.moveTo(centerX,centerY);
       context.arc(centerX,centerY,radius,angle,end);
       context.fill();
+      if(labeled && end>angle){
+        const point=overrides.get(index);
+        // Round cumulative boundaries, not the individual fractions. This
+        // keeps the final sum at 100%, including the 3:2:2 split (43,28,29).
+        const before=Math.round(cumulative/total*100);
+        cumulative+=value;
+        const percent=Math.round(cumulative/total*100)-before;
+        if(!point?.hidden){
+          const text=[labels.showSeries&&first.label,labels.showCategory&&first.labels[index],
+            labels.showValue&&String(value),labels.showPercent&&percent+'%'].filter(Boolean).join(stringValue(labels.separator)||', ');
+          const middle=(angle+end)/2;
+          const position=point?.position??labels.position;
+          const inside=position==='ctr'||position==='inEnd'||position==='inBase';
+          const distance=inside?radius*.63:radius+12;
+          const cosine=Math.cos(middle);
+          if(text)annotations.push({text,x:centerX+cosine*distance,y:centerY+Math.sin(middle)*distance,
+            side:inside||Math.abs(cosine)<.05?0:Math.sign(cosine)});
+        }
+      }
       if (hits && end>angle) {
         const start=angle;
         const middle=(start+end)/2;
@@ -157,8 +184,46 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, hits?:Chart
         }
       }
     }
+    if(annotations.length){
+      context.save();
+      context.fillStyle='#333';
+      context.textBaseline='middle';
+      canvas.setAttribute('aria-description',annotations.map(a=>a.text).join(' · '));
+      const bottom=height-10,top=topLegend?73:40;
+      for(const side of [-1,0,1]){
+        const group=annotations.filter(a=>a.side===side).sort((a,b)=>a.y-b.y);
+        const step=Math.min(17,(bottom-top)/Math.max(1,group.length-1));
+        context.font=Math.min(15,Math.max(9,step-1))+'px sans-serif';
+        context.textAlign=side===0?'center':side<0?'right':'left';
+        let prev=top-step;
+        group.forEach((label,i)=>{
+          const y=Math.min(bottom-step*(group.length-1-i),Math.max(prev+step,label.y));
+          const available=side<0?label.x-5:side>0?(centered?width-5:width*.65-5)-label.x:radius*1.1;
+          context.fillText(label.text,label.x,y,Math.max(1,available));
+          prev=y;
+        });
+      }
+      context.restore();
+    }
+    if(labeled&&!chart.legend)return canvas;
     context.textAlign = 'left';
     context.font = '14px sans-serif';
+    if(topLegend){
+      const entries=first.labels.slice(0,12);
+      const slot=(width-24)/Math.max(1,entries.length);
+      const sizes=entries.map(label=>Math.min(slot,context.measureText(label).width+27));
+      let x=(width-sizes.reduce((a,b)=>a+b,0))/2;
+      entries.forEach((label,index)=>{
+        const w=sizes[index]!;
+        context.fillStyle=first.pointColor(index)||palette[index%palette.length]!;
+        context.fillRect(x+4,46,10,10);
+        context.fillStyle='#334052';
+        context.fillText(label,x+18,56,w-22);
+        hits?.push({kind:'legend',box:[x,40,w,20],label,seriesIndex:first.index});
+        x+=w;
+      });
+      return canvas;
+    }
     first.labels.slice(0, 12).forEach((label, index) => {
       const y = 60 + index * 19;
       context.fillStyle = first.pointColor(index)||palette[index % palette.length]!;

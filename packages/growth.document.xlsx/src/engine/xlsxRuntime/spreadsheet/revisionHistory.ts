@@ -4,6 +4,8 @@ import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokre
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import { validPropertyDate } from '@mokrew/document/opc/ooxml/properties';
 import { parseXlsxRichString } from './richText.js';
+import { parseDifferentialFormat } from './styles.js';
+import { freezeXlsxTree } from '../ast/workbookAst.js';
 
 type SchemaProfile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string };
 type Inspection = { profile: SchemaProfile; parts: { workbook: string } };
@@ -18,7 +20,11 @@ type XmlElement = {
   attributes: { name: { namespaceUri?: string; localName: string }; value: string }[];
   children: XmlNode[];
 };
-export type XlsxRevisionCell = { reference?: string; type: string; value?: string; formula?: string };
+export type XlsxRevisionCell = {
+  reference?: string; type: string; value?: string; formula?: string;
+  inlineText?: ReturnType<typeof parseXlsxRichString>;
+  styleIndex?: number; cellMetadataIndex?: number; valueMetadataIndex?: number; phonetic?: boolean;
+};
 export type XlsxRevisionRecord = {
   id: string;
   kind: string;
@@ -29,6 +35,9 @@ export type XlsxRevisionRecord = {
   sourceReference?: string;
   before?: XlsxRevisionCell;
   after?: XlsxRevisionCell;
+  beforeFormat?: ReturnType<typeof parseDifferentialFormat>;
+  afterFormat?: ReturnType<typeof parseDifferentialFormat>;
+  definition?: Readonly<{ formula?: string; oldFormula?: string }>;
   attributes: Readonly<Record<string, string>>;
   undo: readonly Readonly<Record<string, string>>[];
   changes: readonly XlsxRevisionRecord[];
@@ -85,16 +94,68 @@ function revisionCell(cell: XmlElement | undefined, namespace: string, id: strin
   if (!cell) return;
   const attr = attributes(cell);
   const inline = child(cell, namespace, 'is');
+  const inlineText = inline && parseXlsxRichString(inline, namespace, id);
   return Object.freeze({
     reference: attr.r, type: attr.t ?? 'n', formula: text(child(cell, namespace, 'f')),
-    value: inline ? parseXlsxRichString(inline, namespace, id).text : text(child(cell, namespace, 'v')),
+    value: inlineText?.text ?? text(child(cell, namespace, 'v')),
+    ...(inlineText && { inlineText }),
+    ...(attr.s!==undefined && { styleIndex:uint(attr.s) }),
+    ...(attr.cm!==undefined && { cellMetadataIndex:uint(attr.cm) }),
+    ...(attr.vm!==undefined && { valueMetadataIndex:uint(attr.vm) }),
+    ...(attr.ph!==undefined && { phonetic:flag(attr.ph,false) }),
   });
 }
 
-function logs(root: XmlElement, namespace: string, batch: string): XlsxRevisionRecord[] {
+// P1 §18.11. Preserve source order. The move and row/column records
+// use a repeating choice, while the other records use sequences.
+const sequences: Record<string, readonly string[]> = {
+  header:['sheetIdMap','reviewedList','extLst'], userInfo:['extLst'],
+  rcc:['oc','nc','odxf','ndxf','extLst'], oc:['f','v','is','extLst'], nc:['f','v','is','extLst'],
+  rfmt:['dxf','extLst'], rdn:['formula','oldFormula','extLst'], rsnm:['extLst'],
+};
+function validChildren(element: XmlElement, namespace: string) {
+  const kind=element.name.localName;
+  const elements=children(element,namespace);
+  if (kind==='rrc' || kind==='rm') return elements.every(node=>['rcc','rfmt','undo'].includes(node.name.localName));
+  const order=sequences[kind]??[];
+  let previous=-1;
+  for (const node of elements) {
+    const index=order.indexOf(node.name.localName);
+    if (index<=previous) return false;
+    previous=index;
+  }
+  return true;
+}
+function logs(root: XmlElement, namespace: string, batch: string, path: string, issues: RevisionPart[]): XlsxRevisionRecord[] {
   function revision(element: XmlElement, id: string): XlsxRevisionRecord {
     const kind = element.name.localName;
     const attr = attributes(element);
+    const issue = (reason: string) => issues.push({ kind:'log', path, recordId:id, reason });
+    if (!validChildren(element,namespace)) issue('invalidRevisionChildren');
+    for (const item of children(element,namespace)) {
+      const key=item.name.localName;
+      if (['undo','oc','nc'].includes(key) && !validChildren(item,namespace)) issue('invalidRevisionChildren');
+      if (key==='oc' || key==='nc') {
+        const { t,s,cm,vm,ph }=attributes(item);
+        const inline=child(item,namespace,'is');
+        if (![s,cm,vm].every(value=>optional(value,uint)) || !flagValid(ph)
+          || (t==='inlineStr')!==Boolean(inline)
+          || inline && (child(item,namespace,'v') || child(item,namespace,'f'))) issue('invalidRevisionCell');
+      }
+    }
+    // Historic dxf fragments and name definitions belong to the revision,
+    // independent of the workbook's current styles and formula bindings.
+    function format(name: string) {
+      const node=child(element,namespace,name);
+      if (!node) return;
+      try { return freezeXlsxTree(parseDifferentialFormat(node,namespace)) }
+      catch { issue('invalidRevisionFormat') }
+    }
+    const beforeFormat=kind==='rcc' && format('odxf');
+    const afterFormat=kind==='rcc'?format('ndxf'):kind==='rfmt' && format('dxf');
+    const definition=kind==='rdn' && Object.freeze({
+      formula:text(child(element,namespace,'formula')), oldFormula:text(child(element,namespace,'oldFormula')),
+    });
     const before = revisionCell(child(element, namespace, 'oc'), namespace, id + ':before');
     const after = revisionCell(child(element, namespace, 'nc'), namespace, id + ':after');
     return Object.freeze({
@@ -102,6 +163,7 @@ function logs(root: XmlElement, namespace: string, batch: string): XlsxRevisionR
       sourceSheetId: kind === 'rm' ? uint(attr.sourceSheetId) || uint(attr.sheetId) : undefined,
       reference: after?.reference ?? before?.reference ?? attr.ref ?? attr.cell ?? attr.sqref ?? attr.destination,
       sourceReference: attr.source, before, after, attributes: attr,
+      ...(definition && { definition }), ...(beforeFormat && { beforeFormat }), ...(afterFormat && { afterFormat }),
       undo: Object.freeze(children(element, namespace, 'undo').map(attributes)),
       changes: Object.freeze(children(element, namespace).filter(item => knownRecords.has(item.name.localName))
         .map((item, index) => revision(item, id + ':' + index))),
@@ -111,6 +173,16 @@ function logs(root: XmlElement, namespace: string, batch: string): XlsxRevisionR
     .map((item, index) => revision(item, batch + ':' + index));
 }
 
+const flagNames: Record<string, readonly string[]> = {
+  rcc:['odxf','xfDxf','s','dxf','quotePrefix','oldQuotePrefix','ph','oldPh','endOfListFormulaUpdate'],
+  rdn:['customView','function','oldFunction','hidden','oldHidden'],
+  rfmt:['xfDxf','s'], rrc:['eol','edge'], rcmt:['alwaysShow','old','hiddenRow','hiddenColumn'],
+  raf:['applyNumberFormats','applyBorderFormats','applyFontFormats','applyPatternFormats','applyAlignmentFormats','applyWidthHeightFormats'],
+};
+const numberNames: Record<string, readonly string[]> = {
+  rcc:['numFmtId'], rdn:['functionGroupId','oldFunctionGroupId','shortcutKey','oldShortcutKey'],
+  rfmt:['start','length'], rcmt:['oldLength','newLength'], raf:['autoFormatId'],
+};
 const numbered = new Set(['rrc','rm','rsnm','ris','rcc','rdn','rcft']);
 const boolFields = ['shared','diskRevisions','history','trackRevisions','exclusive','keepChangeHistory','protected'];
 const guid = (value?:string) => !!value && /^\{[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}\}$/iu.test(value);
@@ -142,7 +214,8 @@ function checkLog(batch:RevisionBatch, issues:RevisionPart[], seen:Set<number>) 
       previous=revisionId;
       seen.add(revisionId);
     }
-    if (!flagValid(a.ua) || !flagValid(a.ra)) issue('invalidRevisionFlag');
+    if (!flagValid(a.ua) || !flagValid(a.ra) || flagNames[kind]?.some(key=>!flagValid(a[key]))) issue('invalidRevisionFlag');
+    if (numberNames[kind]?.some(key=>!optional(a[key],uint) || (kind==='rdn' && Number(a[key])>255))) issue('invalidRevisionNumber');
     // Insertions can introduce ids absent from the session's original map.
     if (kind==='ris') {
       if (historicalSheetId===undefined || historicalSheetId>=batch.maxSheetId
@@ -169,7 +242,11 @@ function checkLog(batch:RevisionBatch, issues:RevisionPart[], seen:Set<number>) 
       || kind==='rdn' && a.name===undefined) issue('invalidRevisionRecord');
     for (const undo of record.undo) {
       const sid=uint(undo.sId);
-      if (uint(undo.index)===undefined || !['ref','refError','area','areaError','computedArea'].includes(undo.exp??'')
+      // §18.18.63 calls ST_RefA a cell. The only use, undo@dr, also
+      // denotes a deleted range in §18.11.1.25. Preserve its exact spelling.
+      if ((kind==='rrc' && ['insertRow','insertCol'].includes(a.action??''))
+        || ['ref3D','array','v','nf','cs'].some(key=>!flagValid(undo[key]))
+        || uint(undo.index)===undefined || !['ref','refError','area','areaError','computedArea'].includes(undo.exp??'')
         || !range(undo.dr) || undo.r!==undefined && !cell(undo.r)
         || undo.sId!==undefined && (sid===undefined || !sheets.has(sid))
         || undo.dn!==undefined && (undo.r!==undefined || undo.sId!==undefined)) issue('invalidUndo');
@@ -227,6 +304,7 @@ export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array
       issues.push({ kind: 'users', path: usersPart.path, reason: 'invalidUser' });
       return [];
     }
+    if (!validChildren(element,namespace)) issues.push({kind:'users',path:usersPart.path,reason:'invalidUserChildren'});
     if (userIds.has(id)) issues.push({kind:'users',path:usersPart.path,reason:'duplicateUserId'});
     userIds.add(id);
     return [Object.freeze({ id, guid: attr.guid, name: attr.name, dateTime: attr.dateTime })];
@@ -245,6 +323,7 @@ export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array
       return [];
     }
     const issue = (reason:string) => issues.push({kind:'headers',path:headerPart.path,recordId:id,reason});
+    if (!validChildren(element,namespace)) issue('invalidHeaderChildren');
     if (!guid(id) || !dateTime(attr.dateTime) || identities.has(id.toUpperCase())) issue('invalidHeaderIdentity');
     identities.add(id.toUpperCase());
     const low = uint(attr.minRId), high = uint(attr.maxRId);
@@ -275,7 +354,7 @@ export function parseXlsxWorkbookRevisionHistory(entries: Map<string, Uint8Array
       || children(reviewed,namespace).length!==reviewedIds.length || new Set(reviewedIds).size!==reviewedIds.length))
       issue('invalidReviewedList');
     let records: XlsxRevisionRecord[] = [];
-    if (log) try { records = logs(log.root, namespace, id + ':' + index) }
+    if (log) try { records = logs(log.root, namespace, id + ':' + index, log.path, issues) }
     catch (error) { issues.push({ kind: 'log', path: log.path, reason: error instanceof Error ? error.message : String(error) }) }
     if (log && records.length!==children(log.root,namespace).length)
       issues.push({kind:'log',path:log.path,reason:'unsupportedRevision'});

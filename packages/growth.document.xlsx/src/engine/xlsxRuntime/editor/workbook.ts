@@ -34,7 +34,7 @@ import { planTextToColumns } from '../ast/dataToolsView.js';
 import { planCategorizedSubtotal, planMultiRangeConsolidation } from '../ast/analysisTools.js';
 import { planNativeXlsxPivot, stageXlsxPivotDefinition } from '../ast/pivotTool.js';
 import { refreshedFilter } from '../ast/filterRefresh.js';
-import { deduplicateXlsxRows } from '../ast/deduplicateRows.js';
+import { compactTableRules, deduplicateXlsxRows } from '../ast/deduplicateRows.js';
 import { planXlsxRecordForm, prepareXlsxRecordAppend, xlsxRecordInputs } from '../ast/recordForm.js';
 import { planXlsxDataValidationEdit } from '../spreadsheet/dataValidationEditor.js';
 import { planXlsxAutoFit } from '../spreadsheet/layoutMetrics.js';
@@ -108,7 +108,20 @@ export function applyXlsxWorkbookAstCommand(ast, command, options = {}) {
     return undefined;
   }
   if (command.kind === 'sheet.setRowProperties') return applyRowPropertiesMutation(ast, command);
-  if (command.kind === 'sheet.removeDuplicates') return deduplicateXlsxRows(ast, command);
+  if (command.kind === 'sheet.removeDuplicates') {
+    let result=deduplicateXlsxRows(ast,command);
+    if(!result.changed)return result;
+    const edits=compactTableRules(ast,result.ast.gridEdits.at(-1));
+    for(const edit of edits){
+      const apply=edit.ruleId?applyConditionalFormattingMutation:applyDataValidationMutation;
+      const updated=apply(result.ast,edit,options.allocateObjectIdentity);
+      if(!updated.changed)continue;
+      result=Object.freeze({...result,ast:updated.ast,
+        changedNodeIds:Object.freeze([...new Set([...result.changedNodeIds,...updated.changedNodeIds])]),
+        structuralChanges:Object.freeze([...result.structuralChanges,...updated.structuralChanges])});
+    }
+    return result;
+  }
   if (command.kind === 'sheet.setConditionalFormattingRule' || command.kind === 'sheet.deleteConditionalFormattingRule') {
     return applyConditionalFormattingMutation(ast, command, options.allocateObjectIdentity);
   }

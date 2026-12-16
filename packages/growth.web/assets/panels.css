@@ -4712,3 +4712,21 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-hidden-rows { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; max-block-size: min(280px,40vh); overflow: auto }
 .sheet-hidden-review :is(.sheet-hidden-actions,.sheet-hidden-rows) label { display: flex; align-items: center; gap: 6px; padding-block: 3px }
 .sheet-hidden-review :is(.sheet-hidden-actions,.sheet-hidden-rows) input[type="checkbox"] { inline-size: auto; block-size: auto; margin: 0 }
+
+.sheet-local-dialog.sheet-duplicate-dialog { width:min(386px,94vw); padding:0 16px 14px; gap:12px; border-radius:12px }
+.sheet-duplicate-dialog .sheet-duplicate-title { text-align:center; border-bottom:1px solid var(--line); padding:9px 0; font-weight:600 }
+.sheet-duplicate-dialog :is(form,.sheet-duplicate-keys) { display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0 }
+.sheet-duplicate-dialog p { margin:0; line-height:1.55; white-space:normal }
+.sheet-duplicate-dialog .sheet-duplicate-option { display:flex; gap:6px; min-width:0; align-items:center; cursor:pointer }
+.sheet-duplicate-dialog .sheet-duplicate-option span { overflow-wrap:anywhere; white-space:normal }
+.sheet-duplicate-dialog .sheet-duplicate-option input { margin:0; flex-shrink:0; accent-color:var(--accent) }
+.sheet-duplicate-dialog .sheet-duplicate-source { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px }
+.sheet-duplicate-dialog input[type=text] { width:100%; min-width:0 }
+.sheet-duplicate-dialog .sheet-duplicate-notice { white-space:normal; overflow-wrap:anywhere; color:var(--danger) }
+.sheet-duplicate-dialog .sheet-duplicate-notice:empty { display:none }
+.sheet-duplicate-dialog .sheet-settings-actions button { min-width:72px }
+.sheet-duplicate-dialog .sheet-duplicate-keys { max-height:min(32vh,214px); padding:10px; overflow:auto; border-radius:6px; border:1px solid var(--line); gap:9px }
+.sheet-duplicate-dialog .sheet-duplicate-feedback { overflow-wrap:anywhere; white-space:normal }
+.sheet-validation-alert.sheet-duplicate-warning { background:var(--warning-fill); border:1px solid var(--warning-stroke); padding:10px 12px }
+.sheet-duplicate-warning .sheet-validation-severity svg { color:var(--warning-stroke) }
+.sheet-validation-alert.sheet-duplicate-warning p { margin:4px 0; line-height:1.4 }

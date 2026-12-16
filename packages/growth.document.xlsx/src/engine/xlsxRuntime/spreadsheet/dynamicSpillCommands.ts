@@ -6,7 +6,12 @@ import { futureFunctionNamespaces } from './futureFunctionCatalog.js';
 import { dynamicXlsxFunctions } from './formulaDynamicArrays.js';
 import { xlsxRangeMoveBounds } from './rangeMove.js';
 
-const localArrays = new Set(['GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME']);
+// Office functions used by local files outside the older MS-XLSX token list.
+// Qualify newly authored tokens only. Existing workbook spellings stay intact.
+const authoredNamespaces = new Map(futureFunctionNamespaces);
+for (const name of ['XMATCH','IMAGE','ENTITY']) authoredNamespaces.set(name,'_xlfn.');
+
+const localArrays = new Set(['XLOOKUP','MAKEARRAY','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME']);
 const lambdaArrayFunctions = new Set(['MAP','BYROW','BYCOL','SCAN']);
 
 export function prepareXlsxSpillCommand(ast, command) {
@@ -80,7 +85,7 @@ export function prepareXlsxSpillCommand(ast, command) {
     // Only authored edits receive the MS-XLSX namespaces. Do not rewrite imported
     // formulas on load, unrelated edits or recalculation.
     if (typeof formula?.text === 'string') {
-        const text = xlsxStoredFormulaText(formula.text, futureFunctionNamespaces);
+        const text = xlsxStoredFormulaText(formula.text, authoredNamespaces);
         if (text!==formula.text) {
             formula={...formula,text};
             command={...command,formula};

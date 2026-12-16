@@ -39,6 +39,17 @@ export function parseXlsxWorksheetTables(entries, worksheetRoot, context) {
     }));
 }
 
+const columnFormats = ['headerRowDxfId', 'dataDxfId', 'totalsRowDxfId'];
+const tableFormats = [...columnFormats, 'headerRowBorderDxfId', 'tableBorderDxfId', 'totalsRowBorderDxfId'];
+function differentialIds(element, fields) {
+    const result = {};
+    for (const key of fields) {
+        const id = unsigned(element, key, false);
+        if (id !== undefined) result[key] = id;
+    }
+    return result;
+}
+
 function parseTablePart(entries, partPath, context) {
     const document = inspectXlsxPartTree(entries, partPath);
     const root = document.children.find((node) => node.kind === 'element');
@@ -84,6 +95,7 @@ function parseTablePart(entries, partPath, context) {
         return Object.freeze({
             id,
             name: required(column, 'name'),
+            ...differentialIds(column, columnFormats),
             ...(queryTableFieldId!==undefined ? {queryTableFieldId} : {}),
             ...(mapping ? {xmlColumn:Object.freeze({mapId:unsigned(mapping,'mapId',true),
                 xpath:required(mapping,'xpath'),xmlDataType:required(mapping,'xmlDataType'),
@@ -118,6 +130,7 @@ function parseTablePart(entries, partPath, context) {
         id,
         numericId,
         ...tableAlternative(root,partPath),
+        ...differentialIds(root, tableFormats),
         ...(connectionId===undefined ? {} : {connectionId}),
         ...(sortState ? {sortState} : {}),
         name,
@@ -174,9 +187,9 @@ function unsigned(element, name, requiredValue) {
         if (requiredValue) throw new Error(`XLSX table ${name} is required`);
         return undefined;
     }
-    if (!/^\d+$/u.test(raw) || !Number.isSafeInteger(Number(raw)) || Number(raw)>0xFFFFFFFF)
+    if (!/^(?:\+?\d+|-0+)$/u.test(raw.trim()) || Number(raw)>0xFFFFFFFF)
         throw new Error(`XLSX table ${name} must be an unsigned integer: ${raw}`);
-    return Number(raw);
+    return Number(raw) || 0;
 }
 function booleanAttribute(element, name, fallback) {
     const value = getOoxmlAttribute(element, undefined, name);

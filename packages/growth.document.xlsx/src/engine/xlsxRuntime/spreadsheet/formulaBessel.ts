@@ -41,14 +41,24 @@ function ordinaryAsymptotic(x: number, order: number): { j: number; y: number } 
     term = next;
     if (Math.abs(term) <= Number.EPSILON * 0.25) break;
   }
-  const angle = x - (order / 2 + 1 / 4) * Math.PI;
-  const amplitude = Math.sqrt(2 / Math.PI / x);
-  return { j: amplitude * (Math.cos(angle) * even - Math.sin(angle) * odd),
-    y: amplitude * (Math.sin(angle) * even + Math.cos(angle) * odd) };
+  // For large x, subtracting π/4 in binary64 loses the entire phase
+  // shift. Rotate the already reduced sine/cosine pair for orders 0 and 1.
+  const s = Math.sin(x), c = Math.cos(x);
+  const cosine = order === 0 ? c + s : s - c;
+  const sine = order === 0 ? s - c : -s - c;
+  const amplitude = Math.sqrt(1 / Math.PI / x);
+  return { j: amplitude * (cosine * even - sine * odd),
+    y: amplitude * (sine * even + cosine * odd) };
 }
 
 function downwardJ(x: number, order: number, j0: number, j1: number): number {
-  if (x < 1e-100) return order > 1 ? 0 : j1;
+  // At this scale the second term of the J series is below one ulp.
+  // Downward recurrence would overflow even for a representable J₂.
+  if (x < 1e-8) {
+    let term = x / 2;
+    for (let k = 2; term && k <= order; k++) term *= x / (2 * k);
+    return term;
+  }
   const max = order + Math.ceil(Math.sqrt(48 * order)) + 20;
   let high = 0;
   let current = 1;
@@ -68,7 +78,7 @@ function downwardJ(x: number, order: number, j0: number, j1: number): number {
 }
 
 function ordinaryBessel(x: number, order: number, second: boolean): number {
-  const { j0, j1, y0, y1 } = x < 17 ? ordinarySeries(x) : (() => {
+  const { j0, j1, y0, y1 } = x < 13 ? ordinarySeries(x) : (() => {
     const zero = ordinaryAsymptotic(x, 0);
     const one = ordinaryAsymptotic(x, 1);
     return { j0: zero.j, j1: one.j, y0: zero.y, y1: one.y };
@@ -132,7 +142,7 @@ function integrate(f: (x: number) => number, end: number): number {
 // NIST DLMF 10.32.9: derive K0 and K1 from the scaled real integral and recur.
 function modifiedSecond(x: number, order: number): number {
   if (x < 1e-120) return order === 0 ? -Math.log(x) + Math.LN2 - eulerGamma
-    : order === 1 ? 1 / x : (order - 1) / x * (2 / x);
+    : order === 1 ? 1 / x : order === 2 ? 2 / x / x : Infinity;
   const rescale = Math.sqrt(Math.max(1, x));
   const end = Math.acosh(1 + (64 + Math.max(0, -Math.log(x))) / x) * rescale;
   if (!end) return 0;

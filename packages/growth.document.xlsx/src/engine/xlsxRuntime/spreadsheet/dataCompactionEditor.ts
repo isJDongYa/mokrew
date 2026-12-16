@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { resizeRecordTable } from './recordFormEditor.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { firstOoxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
@@ -56,4 +57,5 @@ export function compactXlsxNativeRows(entries, edit) {
   }
   updateXlsxWorksheetDimension(root,sheetData,ns);
   writeXlsxPartTree(entries, sheet.partPath, worksheet);
+  resizeRecordTable(entries,edit,ns);
 }

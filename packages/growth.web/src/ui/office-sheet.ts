@@ -1,3 +1,4 @@
+import {sheetDuplicates} from './sheet-duplicates.js';
 import {sheetPictureOcr} from './sheet-picture-ocr.js';
 import {sheetCompressCopy} from './sheet-compress-copy.js';
 import {sheetCaptureTools} from './sheet-capture-tools.js';
@@ -861,6 +862,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         sortOptions());
   const books=workbookTools(tools,view.localData,sheets,selected,structureLocked);
   const localPanels=localSheetPanels(view,sheets,sheet,selected,!sheetId||sheetProtected);
+  const duplicateTools=sheetDuplicates({tools,selected,read:formulaTools.read,pick:formulaTools.pick,
+    preview:formulaTools.previewSort,sheets,locked:structureLocked});
   const rangeTools=rangeOperations(tools,formulaTools.read,sheets,selected);
   const diagonalHeader=sheetDiagonalHeader(tools,selected,formulaTools.read,rangeTools.batch);
   const captures=sheetCaptureTools(view,selected,formulaTools.read,rangeTools.batch);
@@ -1463,19 +1466,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       tools.group(['分析','Analyze'],tools.primary(launchTool('pivot',['数据透视表','PivotTable'],'table-properties'))),
       tools.group(['排序与筛选', 'Sort and filter'],toggleFilter(true),filterState(),sortSplit(true)),
       tools.group(['数据工具', 'Data tools'],
-      tools.menu(['重复项','Duplicates'],'copy',[
-        {label:tools.label(['检查重复值','Inspect duplicates']),run:()=>{if(target)dataTool('inspect',formulaTools.drawingGrid()??view.pageTools,target)}},
-        {label:tools.label(['标记重复值','Highlight duplicates']),run:()=>dispatch(command('setConditionalFormattingRule',{
-          ranges:[range],priority:1,type:'duplicateValues',formulas:[],stopIfTrue:false,format:{fill:'#ffc7ce',color:'#9c0006'}}))},
-        {label:tools.label(['清除高亮重复项','Clear duplicate highlighting']),run:()=>rangeTools.remove('duplicates')},
-        {label:tools.label(['统计重复次数','Count occurrences']),run:()=>tools.app.act(()=>rangeTools.compute(formulaTools.drawingGrid()??view.pageTools,'count'))},
-        {label:tools.label(['拒绝重复录入','Prevent duplicates']),run:()=>dispatch(command('setDataValidation',{
-          ranges:[range],type:'custom',source:'base',allowBlank:true,showErrorMessage:true,errorStyle:'stop',
-          errorTitle:'重复录入',error:tools.label(['不能录入重复值','Duplicate value']),formula1:'COUNTIF('+rangePair.map(abs).join(':')+','+rangePair[0]+')<=1',
-        }))},
-        {label:tools.label(['解除重复录入限制','Allow duplicates']),run:()=>rangeTools.remove('duplicatesAllowed')},
-        {label:tools.label(['删除重复项…','Remove duplicates…']),run:()=>{if(target)dataTool('remove',formulaTools.drawingGrid()??view.pageTools,target)}},
-      ]),
+      tools.menu(['重复项','Duplicates'],'copy',duplicateTools.menu),
       localPanels.lookup(),launchTool('split', ['分列', 'Text to columns'], 'columns-2'),
       tools.action(['数据验证', 'Data validation'], 'list-checks', anchor => {
         const selection = selected();
@@ -1776,9 +1767,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ]),toggleFilter()),
       tools.group(['表格样式','Table styles'],thumbnails,gallery),
       tools.group(['分析','Analyze'],analyze,slicer,
-        tools.action(['删除重复项','Remove duplicates'],'list-filter',anchor=>{
-          if(target)dataTool('remove',anchor,{...target,range:tableArea,ranges:[tableArea]});
-        }),
+        tools.action(['删除重复项','Remove duplicates'],'list-filter',duplicateTools.remove,{disabled:!target||target.writable===false}),
         tools.command(['表格列筛选全部显示','Clear table filter'],'filter-x',filterAllowed ? runFilters(filterActions(true)) : undefined)),
       tools.group(['表格列', 'Table columns'],
         tools.form(['重命名当前列', 'Rename current column'], 'pencil', [field('name', ['列名', 'Column name'], stringValue(tableColumnInfo?.name))],

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { duplicateExpression, duplicateKey } from './duplicateRules.js';
 import { evaluateXlsxConditionalFormatting } from '../spreadsheet/dataSemantics.js';
 import { evaluateXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -18,8 +19,24 @@ function conditionContext(ast,sheet) {
   const bounds=new Map(rules.map(rule=>[rule,rule.ranges.map(parseXlsxCellRangeReference)]));
   const covers=(rule,cell)=>bounds.get(rule).some(({start,end})=>
     cell.row>=start.row && cell.row<=end.row && cell.column>=start.column && cell.column<=end.column);
+  const duplicateCounts=new Map();
   const formula=(rule,cell,expression)=>{
     if (typeof expression!=='string') return;
+    const exact=duplicateExpression(expression);
+    if(exact&&exact.anchor===bounds.get(rule)[0].startCell){
+      let counts=duplicateCounts.get(rule);
+      if(!counts){
+        const {area}=exact;
+        counts=new Map();
+        for(const point of sheet.cells){
+          if(point.row<area.start.row||point.row>area.end.row||point.column<area.start.column||point.column>area.end.column)continue;
+          const key=duplicateKey(scalar(point));
+          if(key!==undefined)counts.set(key,(counts.get(key)??0)+1);
+        }
+        duplicateCounts.set(rule,counts);
+      }
+      return counts.get(duplicateKey(cellValue(cell)))>1;
+    }
     calculation ??= calculateXlsxModel(ast.workbook,ast.worksheets,ast.sharedStrings,{references:[],snapshot:true});
     const anchor=bounds.get(rule)[0].start;
     const translated=translateXlsxFormulaA1References(expression,cell.row-anchor.row,cell.column-anchor.column);

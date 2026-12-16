@@ -67,3 +67,20 @@ export function round(s,file,options,cases,extra=()=>{}){
   assert.equal(s.state().legacyFallbackCount,0);
   return {cases,values,outputs};
 }
+
+// Compare each output slot before and after both compilers and explicit recalculation.
+export function roundMatrices(s,file,options,cases,matrices={},extra=()=>{}){
+  const verify=t=>{
+    for(const [anchor,values] of Object.entries(matrices)){
+      const row=Number(anchor.slice(1)), start=anchor.charCodeAt(0);
+      for(const [i,line] of values.entries())for(const [j,value] of line.entries()){
+        const cell=String.fromCharCode(start+j)+(row+i);
+        const item=read(t,cell);
+        assert.equal(item.value,value,cell+' of '+anchor);
+        if(typeof value==='string'&&value.startsWith('#'))assert.equal(item.valueKind,'error',cell);
+      }
+    }
+    extra(t);
+  };
+  return {matrices,...round(s,file,options,cases,verify)};
+}

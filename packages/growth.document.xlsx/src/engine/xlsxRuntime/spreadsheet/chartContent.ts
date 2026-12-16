@@ -432,6 +432,7 @@ function parseSeriesLabels(labels) {
         position: valueOf(firstChild(labels, 'dLblPos')),
         hidden: booleanValue(firstChild(labels, 'delete')) === true,
         showValue: booleanValue(firstChild(labels, 'showVal')) === true,
+        ...(firstChild(labels, 'showPercent') && {showPercent: booleanValue(firstChild(labels, 'showPercent')) === true}),
         showCategory: booleanValue(firstChild(labels, 'showCatName')) === true,
         showSeries: booleanValue(firstChild(labels, 'showSerName')) === true,
         separator: textValue(firstChild(labels, 'separator')) || undefined,

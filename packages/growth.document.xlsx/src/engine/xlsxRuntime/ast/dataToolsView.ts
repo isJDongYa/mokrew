@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { duplicateKey } from './duplicateRules.js';
+import { selectionRemovalPlan } from './validationView.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { parseXlsxFormula, visitXlsxFormula } from '../spreadsheet/formulaLanguage.js';
 import { formattedXlsxValue, scalarValue } from './cellDisplay.js';
@@ -181,6 +183,21 @@ export function containsSubtotal(cell) {
 export function planDuplicateRows(ast, edit, options = {}) {
   const { sheet, range, width, cells } = dataToolContext(ast, edit);
   const columns = edit.columns ?? Array.from({length:width}, (_, index) => index + 1);
+  const owners=(sheet.tables??[]).filter(item=>{
+    const box=parseXlsxCellRangeReference(item.range);
+    return box.start.row<=range.end.row&&box.end.row>=range.start.row&&
+      box.start.column<=range.end.column&&box.end.column>=range.start.column;
+  });
+  const table=owners[0];
+  const box=table&&parseXlsxCellRangeReference(table.range);
+  const last=box?box.end.row-table.totalsRowCount:range.end.row;
+  const tableHeader=box&&range.start.row===box.start.row&&table.headerRowCount>0;
+  if(edit.tableId!==undefined && edit.tableId!==table?.id)
+    throw Object.assign(new Error('选中的表格已经改变，请重新选择。'),{code:'XLSX_TABLE_DUPLICATES_RANGE'});
+  if(table&&(owners.length!==1||range.start.column!==box.start.column||range.end.column!==box.end.column||
+    ![box.start.row,box.start.row+table.headerRowCount].includes(range.start.row)||
+    ![last,box.end.row].includes(range.end.row)||(range.start.row!==box.start.row&&range.end.row!==last)))
+    throw Object.assign(new Error('请选择完整表格或其全部数据行。'),{code:'XLSX_TABLE_DUPLICATES_RANGE'});
   if (!Array.isArray(columns) || !columns.length || columns.some(column => !Number.isSafeInteger(column) || column < 1 || column > width)
       || columns.length !== new Set(columns).size) throw new RangeError(`XLSX duplicate columns must be unique and within 1:${width}`);
   if (edit.caseSensitive !== undefined && typeof edit.caseSensitive !== 'boolean'
@@ -188,15 +205,15 @@ export function planDuplicateRows(ast, edit, options = {}) {
   // A transaction has already checked its formula sources. Preview and the
   // low-level adapter need the same check before trusting imported caches.
   if (!options.verified) assertXlsxPasteValues(ast,sheet.id,range,options.formulaEnvironment);
-  const first = range.start.row + Number(edit.hasHeader === true);
-  const selected = cell => cell.row >= first && cell.row <= range.end.row
+  const first = range.start.row + Number((edit.hasHeader??tableHeader)===true);
+  const selected = cell => cell.row >= first && cell.row <= last
     && cell.column >= range.start.column && cell.column <= range.end.column;
-  if (sheet.rows.some(row => row.index >= first && row.index <= range.end.row && row.outlineLevel > 0)
+  if (sheet.rows.some(row => row.index >= first && row.index <= last && row.outlineLevel > 0)
     || sheet.cells.some(cell => selected(cell) && containsSubtotal(cell))) {
     throw Object.assign(new Error('请先取消所选数据的分级显示和分类汇总。'), {code:'XLSX_OUTLINED_DATA'});
   }
   const groups = new Map();
-  for (let row = first; row <= range.end.row; row += 1) {
+  for (let row = first; row <= last; row += 1) {
     // Compare displayed results within each scalar family. A text identifier
     // "17" stays distinct from a number 17, even if both look alike. A text
     // formula, a shared string and an inline string have the same family.
@@ -224,7 +241,7 @@ export function planDuplicateRows(ast, edit, options = {}) {
     if (sheet.cells.some(cell => selected(cell) && (cell.formula && cell.formula.kind !== 'normal' || cell.formulaMembership)))
       throw new Error('XLSX duplicate removal intersects a grouped formula');
   }
-  return { sheet, range, first, selected, retained, duplicates, columns,
+  return { sheet, range, first, selected, table, last, retained, duplicates, columns,
     headers:Array.from({length:width}, (_, i) => {
       const cell = cells.get(address(range.start.row,range.start.column+i));
       return cell ? scalarValue(cell,ast.sharedStrings) : null;
@@ -249,9 +266,55 @@ export function inspectDuplicateCells(ast, edit) {
   return [...groups.values()].filter(group => group.cells.length > 1);
 }
 
+// Build the same native edits for both ribbon and selection commands.
+// Existing validations outside the replacement area keep their source,
+// relative formulas and identity.
+function duplicatePlan(ast,edit,environment) {
+  const {action,exact,sheetId}=edit;
+  const {sheet,range}=dataToolContext(ast,edit);
+  if(sheet.pages)throw new Error('请先完整加载工作表。');
+  const ranges=[range.reference];
+  const abs=point=>formatXlsxCellReference(point).replace(/^([A-Z]+)(\d+)$/u,'$$$1$$$2');
+  const area=abs(range.start)+(range.startCell!==range.endCell?':'+abs(range.end):'');
+  const cell=range.startCell;
+  const clear=scope=>selectionRemovalPlan(ast,{sheet:sheetId,ranges,scope},environment).commands;
+  if(action==='clearHighlight')return {commands:clear('duplicates')};
+  if(action==='clearRestriction')return {commands:clear('duplicatesAllowed')};
+  if(action==='restrict'){
+    const commands=clear('validation');
+    return {replace:commands.length>0,commands:[...commands,{
+      kind:'sheet.setDataValidation',sheetId,ranges,source:'base',type:'custom',allowBlank:true,
+      showErrorMessage:true,errorStyle:'warning',formula1:'COUNTIF('+area+','+cell+')<2',
+      errorTitle:edit.english?'Reject duplicate entries':'拒绝重复输入',
+      error:edit.english?'This entry duplicates another cell in this range.':'当前输入的内容，与本区域的其他单元格内容重复。',
+    }]};
+  }
+  if(action==='highlight'){
+    const priority=sheet.conditionalFormattingRules.reduce((last,r)=>Math.max(last,r.priority??0),0)+1;
+    const formula='AND(SUMPRODUCT(IFERROR(1*(('+area+'&"x")=('+cell+'&"x")),0))>1,NOT(ISBLANK('+cell+')))';
+    return {commands:[{kind:'sheet.setConditionalFormattingRule',sheetId,ranges,priority,
+      type:exact?'expression':'duplicateValues',formulas:exact?[formula]:[],stopIfTrue:false,format:{fill:'#FF9900'}}]};
+  }
+  if(action!=='count')throw new RangeError('Unknown duplicate operation');
+  assertXlsxPasteValues(ast,sheetId,range,environment);
+  const groups=new Map();
+  for(const c of sheet.cells){
+    if(c.row<range.start.row||c.row>range.end.row||c.column<range.start.column||c.column>range.end.column)continue;
+    const value=scalarValue(c,ast.sharedStrings);
+    if(value===null||value===undefined||value==='')continue;
+    const key=exact?duplicateKey(value):JSON.stringify([typeof value,duplicateKey(value)]);
+    const item=groups.get(key);
+    if(item)item[1]++;
+    else groups.set(key,[value,1]);
+  }
+  const values=[...groups.values()].filter(row=>row[1]>1);
+  return {values};
+}
+
 export function readXlsxDataTool(ast, request, formulaEnvironment) {
   const { view, ...edit } = request;
   if (view === 'delimitedTarget') return delimitedTarget(ast,edit);
+  if (view === 'duplicateCells'&&edit.action)return duplicatePlan(ast,edit,formulaEnvironment);
   if (view === 'duplicateCells') {
     const groups = inspectDuplicateCells(ast, edit);
     return { total:groups.length, groups:groups.slice(0,120).map(({cells,...group}) => ({...group, cells:cells.slice(0,400), count:cells.length})) };

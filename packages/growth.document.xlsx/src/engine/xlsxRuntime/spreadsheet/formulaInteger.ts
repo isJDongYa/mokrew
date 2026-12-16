@@ -40,8 +40,8 @@ export function integerFunction(name:string,args:(number|undefined)[],input:stri
     if(!Number.isInteger(a)||a<0||a>max)return range;
     const x=BigInt(a);
     if(name.endsWith('SHIFT')){
-      if(Math.abs(b)>53)return range;
-      const shift=BigInt(Math.trunc(b));
+      if(!Number.isInteger(b)||Math.abs(b)>53)return range;
+      const shift=BigInt(b);
       const value=name==='BITLSHIFT'?x<<shift:x>>shift;
       return value>max?range:Number(value);
     }

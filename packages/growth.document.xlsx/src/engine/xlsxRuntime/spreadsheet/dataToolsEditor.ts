@@ -12,7 +12,9 @@ import { checkDelimitedTarget } from '../ast/delimitedTarget.js';
 import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
 import { xlsxCellFilterRgb, xlsxFilterRgb } from '../ast/worksheetFilters.js';
 import { parseXlsxSharedStringTable, synchronizeSharedStringCounts } from './sharedStrings.js';
-import { planRowCompaction } from '../ast/deduplicateRows.js';
+import { applyXlsxDeleteConditionalFormattingRuleEdit, applyXlsxSetConditionalFormattingRuleEdit } from './conditionalFormattingEditor.js';
+import { applyXlsxDeleteDataValidationEdit, applyXlsxSetDataValidationEdit } from './dataValidationEditor.js';
+import { compactTableRules, planRowCompaction } from '../ast/deduplicateRows.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { remapXlsxNotes } from './cellAxisEditor.js';
@@ -248,11 +250,21 @@ export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
     const sheet=ast.worksheets.get(edit.sheetId);
     const plan = planRowCompaction(ast, edit);
     if (!plan) return Object.freeze([]);
+    const edits=compactTableRules(ast,plan.edit);
     compactXlsxNativeRows(entries, plan.edit);
-    if (!plan.active.some(cell => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row)))
-        return Object.freeze([sheet.partPath]);
-    synchronizeSharedStringCounts(entries);
-    return Object.freeze([sheet.partPath, inspectXlsxPackage(entries).parts.sharedStrings].sort());
+    const changed=new Set([sheet.partPath]);
+    if(plan.edit.tablePart)changed.add(plan.edit.tablePart);
+    for(const rule of edits){
+        const apply=rule.kind==='sheet.deleteConditionalFormattingRule'?applyXlsxDeleteConditionalFormattingRuleEdit:
+            rule.kind==='sheet.deleteDataValidation'?applyXlsxDeleteDataValidationEdit:
+            rule.ruleId?applyXlsxSetConditionalFormattingRuleEdit:applyXlsxSetDataValidationEdit;
+        for(const path of apply(entries,rule))changed.add(path);
+    }
+    if (plan.active.some(cell => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row))) {
+        synchronizeSharedStringCounts(entries);
+        changed.add(inspectXlsxPackage(entries).parts.sharedStrings);
+    }
+    return Object.freeze([...changed].sort());
 }
 
 export function applyXlsxTextToColumnsEdit(entries, edit) {

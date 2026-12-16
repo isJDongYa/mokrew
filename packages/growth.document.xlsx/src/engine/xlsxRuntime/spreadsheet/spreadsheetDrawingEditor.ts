@@ -418,6 +418,8 @@ function addChart(entries, edit, pivot, titleReference) {
     if (!CHART_TYPES.has(edit.chartType))
         throw new TypeError(`XLSX chart type is unsupported: ${edit.chartType}`);
     validateAnchor(edit.anchor);
+    if (edit.showPercentLabels !== undefined && (typeof edit.showPercentLabels !== 'boolean' || edit.chartType !== 'pie'))
+        throw new TypeError('XLSX showPercentLabels requires a pie chart and a boolean value');
     const specs = [{ valuesFormula: edit.valuesFormula, name: edit.seriesName, nameFormula: edit.seriesNameFormula }, ...(edit.extraSeries ?? [])];
     const expected = edit.chartType === 'stock' ? 3 : edit.chartType === 'combo' ? 2 : edit.chartType === 'pie' ? 1 : undefined;
     if (expected && specs.length !== expected) throw new Error(`XLSX ${edit.chartType} requires ${expected} series`);
@@ -1538,23 +1540,31 @@ function chartDocument(context, edit, data, pivot, linkedTitle) {
     const horizontal = edit.chartType === 'horizontalBar';
     const scatter = edit.chartType === 'scatter';
     const dates = edit.chartType === 'stock' || edit.categoryAxis === 'date';
-    const series = data.map(spec => chartSeries(c, spec, edit.categoriesFormula, scatter, dates));
+    const series = data.map(spec => chartSeries(c, spec, edit.categoriesFormula, scatter, dates, edit.showPercentLabels));
     if (edit.chartType === 'combo') plotArea.children.push(chartPlot(c, 'c', 'bar', series.slice(0, 1)), chartPlot(c, 'c', 'line', series.slice(1)));
     else plotArea.children.push(chartPlot(c, 'c', edit.chartType, series,undefined,edit));
     if (edit.chartType !== 'pie') plotArea.children.push(axis(c, scatter ? 'valAx' : dates ? 'dateAx' : 'catAx', '100001', '100002', horizontal ? 'l' : 'b'),
         axis(c, 'valAx', '100002', '100001', horizontal ? 'b' : 'l'));
     chart.children.push(plotArea);
-    if (edit.legend === true) chart.children.push(ooxmlElement(ooxmlName('c', 'legend', c), [], [valueElement(c, 'legendPos', 'b')]));
+    if (edit.legend === true) chart.children.push(ooxmlElement(ooxmlName('c', 'legend', c), [], [valueElement(c, 'legendPos', edit.showPercentLabels ? 't' : 'b')]));
     chart.children.push(valueElement(c, 'plotVisOnly', '1'), valueElement(c, 'dispBlanksAs', 'gap'));
     root.children.push(chart);
     return { kind: 'document', children: [root] };
 }
 
-function chartSeries(c, spec, categoryFormula, scatter, dates) {
+function chartSeries(c, spec, categoryFormula, scatter, dates, showPercentLabels) {
     const { index, name, valuesFormula, data } = spec;
     const series = ooxmlElement(ooxmlName('c', 'ser', c), [], [valueElement(c, 'idx', index), valueElement(c, 'order', index)]);
     if (spec.names) series.children.push(referenceElement(c,'tx','strRef',spec.nameFormula,spec.names));
     else if (name) series.children.push(ooxmlElement(ooxmlName('c', 'tx', c), [], [textElement('c', 'v', c, name)]));
+    // A series label overrides plot defaults and precedes both data
+    // references in CT_PieSer. Values stay linked to the workbook cells.
+    if (showPercentLabels) series.children.push(ooxmlElement(ooxmlName('c', 'dLbls', c), [], [
+        valueElement(c, 'dLblPos', 'outEnd'), valueElement(c, 'showLegendKey', '0'),
+        valueElement(c, 'showVal', '1'), valueElement(c, 'showCatName', '0'),
+        valueElement(c, 'showSerName', '0'), valueElement(c, 'showPercent', '1'),
+        valueElement(c, 'showBubbleSize', '0'), valueElement(c, 'showLeaderLines', '0'),
+    ]));
     if (categoryFormula) series.children.push(referenceElement(c, scatter ? 'xVal' : 'cat',
         scatter || dates ? 'numRef' : 'strRef', categoryFormula, data.categories));
     series.children.push(referenceElement(c, scatter ? 'yVal' : 'val', 'numRef', valuesFormula, data.values));

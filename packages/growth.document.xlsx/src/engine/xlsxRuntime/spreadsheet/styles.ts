@@ -169,7 +169,7 @@ export function xlsxPresetTableStyles() {
 
 export function availableXlsxCellStyles(styles, theme) {
     const model = styles ?? defaultXlsxStylesModel();
-    const source = model.namedStyles;
+    const source = model.namedStyles.filter(style => style.name);
     const names = new Set(source.map(style => style.name.toLocaleLowerCase('und')));
     const authored = source.map(style => ({ ...style, preview: resolveStyleResources(model, theme,
         model.cellStyleFormats[style.xfId] ?? DEFAULT_FORMAT, 0, style) }));
@@ -189,7 +189,8 @@ export function resolveXlsxTableStyle(styles, theme, name, pivot) {
         if (!definition || (pivot ? !definition.pivot : !definition.table)) continue;
         const source = preset ? { ...styles, differentialFormats: preset.differentialFormats } : styles;
         return { name: definition.name, regions: Object.fromEntries(definition.elements.map(item => [item.type, {
-            size: Math.max(1, item.size ?? 1), format: resolveXlsxDifferentialFormat(source, theme, item.dxfId),
+            size: Math.max(1, item.size ?? 1),
+            format: item.dxfId === undefined ? Object.freeze({}) : resolveXlsxDifferentialFormat(source, theme, item.dxfId),
         }])) };
     }
 }
@@ -439,9 +440,9 @@ function parseProtection(element) {
 }
 
 function parseNamedStyle(element) {
-    const name = getOoxmlAttribute(element, undefined, 'name');
-    if (!name)
-        throw new Error('XLSX named style name is required');
+    // CT_CellStyle requires xfId only. An unnamed entry can still be
+    // referenced and must not turn into a selectable, invented style.
+    const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
     return {
         name, xfId: requiredUnsigned(element, 'xfId', 'named style xfId', 0xFFFF_FFFF),
         ...(getOoxmlAttribute(element, undefined, 'builtinId') !== undefined ? { builtinId: unsignedAttribute(element, 'builtinId', 'named style builtinId', 0xFFFF_FFFF) } : {}),
@@ -474,6 +475,16 @@ export function parseDifferentialFormat(element, namespaceUri) {
     };
 }
 
+const tableRegionTypes = [
+    'wholeTable', 'headerRow', 'totalRow', 'firstColumn', 'lastColumn',
+    'firstRowStripe', 'secondRowStripe', 'firstColumnStripe', 'secondColumnStripe',
+    'firstHeaderCell', 'lastHeaderCell', 'firstTotalCell', 'lastTotalCell',
+    'firstSubtotalColumn', 'secondSubtotalColumn', 'thirdSubtotalColumn',
+    'firstSubtotalRow', 'secondSubtotalRow', 'thirdSubtotalRow', 'blankRow',
+    'firstColumnSubheading', 'secondColumnSubheading', 'thirdColumnSubheading',
+    'firstRowSubheading', 'secondRowSubheading', 'thirdRowSubheading', 'pageFieldLabels', 'pageFieldValues',
+];
+
 function parseTableStyles(container, namespaceUri) {
     if (!container)
         return Object.freeze({ styles: Object.freeze([]) });
@@ -481,14 +492,12 @@ function parseTableStyles(container, namespaceUri) {
         const name = getOoxmlAttribute(style, undefined, 'name');
         if (!name)
             throw new Error('XLSX table style name is required');
-        const elements = childOoxmlElements(style, namespaceUri, 'tableStyleElement').map((element) => Object.freeze({
-            type: getOoxmlAttribute(element, undefined, 'type') ?? '',
-            dxfId: requiredUnsigned(element, 'dxfId', 'table style dxfId', 0xFFFF_FFFF),
-            ...(getOoxmlAttribute(element, undefined, 'size') !== undefined ? { size: unsignedAttribute(element, 'size', 'table style size', 0xFFFF_FFFF) } : {}),
-        }));
-        const declared = getOoxmlAttribute(style, undefined, 'count');
-        if (declared !== undefined && parseUnsigned(declared, 'table style count', 0xFFFF_FFFF) !== elements.length)
-            throw new Error(`XLSX table style count does not match for ${name}`);
+        const elements = countedChildren(style, namespaceUri, 'tableStyleElement', 'table style ' + name).map(element => {
+            const type = enumeratedValue(getOoxmlAttribute(element, '', 'type'), tableRegionTypes, 'table style region');
+            const dxfId = optionalUnsignedAttribute(element, 'dxfId', 'table style dxfId', 0xFFFF_FFFF);
+            const size = optionalUnsignedAttribute(element, 'size', 'table style size', 0xFFFF_FFFF);
+            return Object.freeze({ type, ...(dxfId !== undefined && { dxfId }), ...(size !== undefined && { size }) });
+        });
         return Object.freeze({ name, pivot: booleanAttribute(style, 'pivot', true), table: booleanAttribute(style, 'table', true), elements: Object.freeze(elements) });
     });
     return Object.freeze({
@@ -567,7 +576,7 @@ function validateStyleResources(model, partPath, diagnostics, containers, namesp
     }
     for (const style of model.tableStyles.styles) {
         for (const element of style.elements)
-            assertIndex(element.dxfId, model.differentialFormats.length, 'table style dxfId');
+            if (element.dxfId !== undefined) assertIndex(element.dxfId, model.differentialFormats.length, 'table style dxfId');
     }
     return invalid;
 }

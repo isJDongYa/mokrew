@@ -418,7 +418,8 @@ export function newWorksheetSelection(mutation: Fields, sheets: Fields[]): Sheet
   if (!create || !['workbook.createChartDashboard', 'workbook.addSheet', 'workbook.copySheet'].includes(text(create.kind))) return;
   const sheet = text(sheets.find(item => item.name === text(create.name).trim())?.id);
   if (!sheet) return;
-  if (mutation.kind === 'document.batch' && (create.kind !== 'workbook.addSheet' || more.length
+  if (mutation.kind === 'document.batch' && (create.kind !== 'workbook.addSheet' ||
+    more.some(step=>!['sheet.addChart','sheet.setColumnProperties'].includes(text(step.kind))||step.sheetId!==sheet)
     || write?.kind !== 'sheet.setRange' || write.sheet !== sheet || write.startCell !== 'A1')) return;
   const origin = { row: 1, column: 1 };
   return { sheet, active: origin, origin, extent: origin, additional: [] };
@@ -876,7 +877,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             return name && cell ? text(name)+'!'+cell : cell;
           };
           const cell = location(issue);
-          const decision = await promptSheetValidation(app, { cell, title: text(issue.title),
+          const anchor = sheetInput && issues.length === 1 && !inTool && /^[A-Z]+\d+$/u.test(cell)
+            ? documentRoot.querySelector<HTMLElement>('.worksheet-grid:not([hidden]) td[data-cell="' + cell + '"]') : null;
+          const decision = await promptSheetValidation(app, { cell, anchor, title: text(issue.title),
             message: text(issue.message), severity: text(issue.severity),
             related: [...new Set(issues.map(location).filter(candidate=>candidate && candidate!==cell))] }, inTool);
           if (!sheetInput && decision === 'retry' && mutation.kind === 'sheet.setCell') {

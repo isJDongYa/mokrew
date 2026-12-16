@@ -5,11 +5,10 @@ import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText }
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 const MAX_EXCEL_CELL_CHARACTERS = 32_767;
-const RICH_PROPERTY_ORDER = Object.freeze([
+const RICH_PROPERTY_NAMES = new Set([
     'b', 'i', 'strike', 'condense', 'extend', 'outline', 'shadow', 'u', 'vertAlign',
     'sz', 'color', 'rFont', 'family', 'charset', 'scheme',
 ]);
-const RICH_PROPERTY_ORDER_INDEX = new Map(RICH_PROPERTY_ORDER.map((name, index) => [name, index]));
 export function parseXlsxRichString(element, namespaceUri, stableId) {
     const standardChildren = childOoxmlElements(element).filter(({ name }) => name.namespaceUri === namespaceUri);
     const plainTexts = [];
@@ -266,18 +265,11 @@ export function classifyXlsxText(value) {
 }
 function parseRichTextProperties(element, namespaceUri) {
     const children = childOoxmlElements(element).filter(({ name }) => name.namespaceUri === namespaceUri);
-    const seen = new Set();
-    let previousOrder = -1;
+    // CT_RPrElt is a repeated choice, not a sequence. Keep the source
+    // elements intact and use the last occurrence for each displayed property.
     for (const child of children) {
-        const order = RICH_PROPERTY_ORDER_INDEX.get(child.name.localName);
-        if (order === undefined)
+        if (!RICH_PROPERTY_NAMES.has(child.name.localName))
             throw new Error(`Unsupported XLSX rich text run property: ${child.name.localName}`);
-        if (order < previousOrder)
-            throw new Error(`XLSX rich text run property order is invalid at ${child.name.localName}`);
-        if (seen.has(child.name.localName))
-            throw new Error(`Duplicate XLSX rich text run property: ${child.name.localName}`);
-        previousOrder = order;
-        seen.add(child.name.localName);
     }
     const byName = new Map(children.map((child) => [child.name.localName, child]));
     const value = {

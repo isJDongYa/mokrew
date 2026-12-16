@@ -28,7 +28,7 @@ export function positionValidationPrompt(prompt: HTMLElement, grid: HTMLElement,
   prompt.style.top=Math.max(0,Math.min(y,grid.clientHeight-prompt.offsetHeight))+'px';
 }
 
-type ValidationIssue = { cell?: string; title?: string; message?: string; severity?: string; related?: string[] };
+type ValidationIssue = { cell?: string; anchor?: HTMLElement | null; title?: string; message?: string; severity?: string; related?: string[] };
 type Fields = Record<string, unknown>;
 
 function label(app: Workbench, zh: string, en: string) { return officeLabel(app, [zh, en]) }
@@ -375,14 +375,24 @@ export function promptSheetValidation(app: Workbench, issue: ValidationIssue, ke
     actions.append(cancel);
     if (severity === 'warning') actions.append(button(label(app, '重试', 'Retry'), () => finish('retry')));
     actions.append(confirm);
+    const duplicate = severity === 'warning' && ['拒绝重复输入','Reject duplicate entries'].includes(title);
+    const anchor = duplicate && issue.anchor?.getClientRects().length ? issue.anchor : undefined;
+    if (duplicate) {
+      alert.classList.add('sheet-duplicate-warning');
+      alert.insertBefore(element('p','',label(app,'再次按 Enter 确认输入。','Press Enter again to accept the entry.')),actions);
+      confirm.addEventListener('keydown', event => {
+        if (event.repeat && event.key === 'Enter') event.preventDefault();
+      });
+    }
     if (modal) {
       modal.oncancel = event => { event.preventDefault(); finish('cancelled') };
       modal.onclose = () => finish('cancelled');
       document.body.append(modal);
       modal.showModal();
     } else {
-      app.popups.open(new DOMRect(innerWidth / 2 - 164, innerHeight / 2 - 72, 0, 0), alert, !keepCurrent, true, 'bottom', () => resolve(decision));
+      app.popups.open(anchor ?? new DOMRect(innerWidth / 2 - 164, innerHeight / 2 - 72, 0, 0), alert,
+        !keepCurrent, !anchor, 'bottom', () => resolve(decision));
     }
-    cancel.focus();
+    (duplicate ? confirm : cancel).focus();
   });
 }

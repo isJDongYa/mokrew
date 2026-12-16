@@ -253,7 +253,7 @@ export function calculationStatus(ast: XlsxReadAst, sheet: Worksheet, cell: Cell
 
 const providers = new Map(xlsxFunctionInventory.filter(fn=>fn.source!=='local').map(fn=>[fn.name,fn.source]));
 function formulaProviders(text:string|undefined,issue?:FormulaIssue) {
-  if (!text || !/(?:DDE|RTD|CUBE[A-Z]+|WEBSERVICE|STOCKHISTORY|PQSOURCE|QUERYSTRING|PY(?:THON_\w+)?)\s*\(/iu.test(text)) return;
+  if (!text || !/(?:DDE|RTD|IMAGE|CUBE[A-Z]+|WEBSERVICE|STOCKHISTORY|PQSOURCE|QUERYSTRING|PY(?:THON_\w+)?)\s*\(/iu.test(text)) return;
   const found=new Set<string>();
   try {
     visitXlsxFormula(parseXlsxFormula(text),(node:{kind:string;name?:string})=>{

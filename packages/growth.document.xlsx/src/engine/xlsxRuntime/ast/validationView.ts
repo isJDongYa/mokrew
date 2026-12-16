@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { duplicateValidation, duplicateExpression } from './duplicateRules.js';
 import { assertXlsxPasteValues } from './foreignClipboard.js';
 import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
@@ -223,7 +224,7 @@ export function selectionRemovalPlan(ast,request,environment) {
   const same=(before,after)=>before.length===after.length&&before.every((v,i)=>format(v)===format(after[i]));
   if(all||scope==='validation'||scope==='duplicatesAllowed'){
     for(const rule of sheet.dataValidations??[]){
-      if(scope==='duplicatesAllowed'&&(rule.type!=='custom'||!/^=?COUNTIF\(/iu.test(rule.formula1??'')||rule.errorTitle!=='重复录入'))continue;
+      if(scope==='duplicatesAllowed'&&!duplicateValidation(rule))continue;
       const areas=rule.ranges.map(parseXlsxCellRangeReference);
       const keep=outside(areas);
       if(same(areas,keep))continue;
@@ -239,7 +240,8 @@ export function selectionRemovalPlan(ast,request,environment) {
   }
   if(all||scope==='styles'||scope==='conditions'||scope==='sheetConditions'||scope==='duplicates'){
     for(const rule of sheet.conditionalFormattingRules??[]){
-      if(scope==='duplicates'&&rule.type!=='duplicateValues')continue;
+      if(scope==='duplicates'&&rule.type!=='duplicateValues'&&
+        !(rule.type==='expression'&&duplicateExpression(rule.formulas?.[0])))continue;
       const areas=rule.ranges.map(parseXlsxCellRangeReference);
       const keep=scope==='sheetConditions'?[]:outside(areas);
       if(same(areas,keep))continue;

@@ -15,7 +15,8 @@ type Runtime={
   error:(s:string)=>Scalar;
   array:(v:Matrix)=>Value;
   maximumCells:number;
-  aggregate?:(rows:Matrix)=>Scalar;
+  aggregate?:(rows:Matrix,total?:Matrix)=>Scalar;
+  relativeAggregate?:boolean;
   sheetNames?:string[];
   documentPath?:string;
 };
@@ -261,52 +262,106 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
   const at=(i:number)=>args[i] ? valueRows(args[i]!) : [];
   const option=(i:number,def:number)=>args[i]?toNumber(scalar(args[i]!))??NaN:def;
   const rows=at(0),columns=pivot?at(1):[],values=at(pivot?2:1);
-  const mask=at(pivot?9:6).flat();
+  const filters=at(pivot?9:6);
   const rw=rows[0]?.length??0,cw=columns[0]?.length??0,vw=values[0]?.length??0;
   if (!aggregate || !rw || !vw || pivot && (!cw || columns.length!==rows.length) ||
-      values.length!==rows.length || mask.length && mask.length!==rows.length) return invalid();
+      values.length!==rows.length || filters.length && (filters.length!==rows.length || filters[0]?.length!==1)) return invalid();
   const headers=option(pivot?4:3,values.length>1 && values[0]![0]!.kind==='text' && values[1]![0]!.kind==='number' ? 1 : 0);
-  const rTotal=option(pivot?5:4,1),cTotal=pivot ? option(7,1) : 0;
-  const rOrder=option(pivot?6:5,1),cOrder=pivot ? option(8,1) : 1;
-  if (![0,1,2,3].includes(headers) || ![-1,0,1].includes(rTotal) || ![-1,0,1].includes(cTotal) ||
-      !Number.isInteger(rOrder) || !rOrder || Math.abs(rOrder)>rw+vw ||
-      !Number.isInteger(cOrder) || !cOrder || Math.abs(cOrder)>cw+vw) return invalid();
-  type Group={label:Scalar[];members:Matrix;cells:Map<Group,Matrix>};
-  const create=(label:Scalar[]):Group=>({label,members:[],cells:new Map()});
-  const group=(groups:Map<string,Group>,fields:Scalar[])=>{
-    const id=JSON.stringify(fields.map(v=>v.kind==='text'?v.value.toLowerCase():v));
-    let result=groups.get(id);
-    if (!result) groups.set(id,result=create(fields));
+  const relation=pivot?0:option(7,0), relative=pivot?option(10,0):2;
+  const rTotal=option(pivot?5:4,relation?1:rw), cTotal=pivot?option(7,cw):0;
+  const order=(index:number,width:number)=>{
+    const orders=at(index).flat().map(v=>toNumber(v)??NaN);
+    if (!orders.length) return [1];
+    if (orders.some(v=>!Number.isInteger(v)||!v||Math.abs(v)>(orders.length>1?width:width+vw))) return;
+    return orders;
+  };
+  const rOrder=order(pivot?6:5,rw),cOrder=pivot?order(8,cw):[1];
+  if (![0,1,2,3].includes(headers) || ![0,1].includes(relation) || ![0,1,2,3,4].includes(relative)
+      || !Number.isInteger(rTotal) || Math.abs(rTotal)>(relation?1:rw)
+      || !Number.isInteger(cTotal) || Math.abs(cTotal)>cw || !rOrder || !cOrder) return invalid();
+
+  // Keep the source row numbers. Recomputing a subtotal from the underlying
+  // records (not a sum of displayed children) matters for AVERAGE and lambdas.
+  type Group={label:Scalar[];members:number[];parent?:Group;index?:Set<number>};
+  const active:number[]=[];
+  for (let i=headers%2;i<rows.length;i++) {
+    const flag=filters[i]?.[0];
+    if (flag?.kind==='error') return flag;
+    if (flag && !api.toBoolean(flag)) continue;
+    active.push(i);
+  }
+  if (!active.length) return error('#CALC!');
+  const pick=(members:number[],column:number)=>members.map(i=>[values[i]![column]!]);
+  const totals=new WeakMap<number[],Map<number,Matrix>>();
+  const base=(members:number[],column:number)=>{
+    let columns=totals.get(members);
+    if (!columns) totals.set(members,columns=new Map());
+    let result=columns.get(column);
+    if (!result) columns.set(column,result=pick(members,column));
     return result;
   };
-  const total=(width:number)=>create(Array.from({length:width},(_,i)=>text(i?'':'总计')));
-  const left=new Map<string,Group>(),top=new Map<string,Group>();
-  const totalRow=total(rw),totalColumn=total(cw);
-  for(let i=headers%2;i<rows.length;i++) {
-    if (mask.length && !api.toBoolean(mask[i]!)) continue;
-    const row=group(left,rows[i]!),col=group(top,columns[i]??[]);
-    const bucket=row.cells.get(col)??[];
-    bucket.push(values[i]!);
-    row.cells.set(col,bucket);
-    row.members.push(values[i]!);
-    col.members.push(values[i]!);
-    totalRow.members.push(values[i]!);
-  }
-  if (!left.size) return error('#CALC!');
-  if ((left.size+4)*(rw+(top.size+1)*vw)>api.maximumCells) return error('#NUM!');
-  const calculate=(members:Matrix,i:number)=>members.length?aggregate(members.map(r=>[r[i]!])):text('');
-  const arrange=(groups:Map<string,Group>,order:number,summary:Group,position:number)=>{
-    const items=Array.from(groups.values(),g=>{
-      const index=Math.abs(order)-1;
-      return {g,key:g.label[index]??calculate(g.members,index-g.label.length)};
-    });
-    items.sort((a,b)=>Math.sign(order)*compare(a.key,b.key));
-    const sorted=items.map(item=>item.g);
-    if (position>0) sorted.push(summary);
-    if (position<0) sorted.unshift(summary);
-    return sorted;
+  const axis=(data:Matrix,width:number,depth:number,orders:number[])=>{
+    const root:Group={label:Array.from({length:width},(_,i)=>text(i?'':'总计')),members:active};
+    if (!width) return [root];
+    const flat:Group[]=[];
+    const requested=orders.map(v=>Math.abs(v)-1);
+    const overall=orders.length===1 && requested[0]!>=width;
+    const descend=(parent:Group,level:number)=>{
+      const groups=new Map<string,Group>();
+      for (const i of parent.members) {
+        const fields=data[i]!;
+        const key=JSON.stringify((relation?fields:[fields[level]!]).map(item=>
+          item.kind==='text' ? [item.kind,item.value.toLowerCase()] : item));
+        let group=groups.get(key);
+        if (!group) {
+          const label=relation||level+1===width?fields:fields.map((v,j)=>j<=level?v:text(j===level+1?'小计':''));
+          groups.set(key,group={label,members:[],parent});
+        }
+        group.members.push(i);
+      }
+      const sorted=[...groups.values()].map(group=>{
+        const summary=overall?aggregate(pick(group.members,requested[0]!-width),api.relativeAggregate?base(parent.members,requested[0]!-width):undefined):undefined;
+        return {group,summary};
+      });
+      sorted.sort((a,b)=>{
+        if (a.summary && b.summary) return Math.sign(orders[0]!)*compare(a.summary,b.summary);
+        if (!relation) {
+          const direction=orders.find(v=>Math.abs(v)===level+1)??1;
+          return Math.sign(direction)*compare(a.group.label[level]!,b.group.label[level]!);
+        }
+        for (const v of orders) {
+          const i=Math.abs(v)-1;
+          const result=Math.sign(v)*compare(a.group.label[i]!,b.group.label[i]!);
+          if (result) return result;
+        }
+        return 0;
+      });
+      for (const {group} of sorted) {
+        if (relation || level+1===width) flat.push(group);
+        else {
+          if (depth<-(level+1)) flat.push(group);
+          descend(group,level+1);
+          if (depth>level+1) flat.push(group);
+        }
+      }
+    };
+    if (depth<0) flat.push(root);
+    descend(root,0);
+    if (depth>0) flat.push(root);
+    return flat;
   };
-  const rowGroups=arrange(left,rOrder,totalRow,rTotal),colGroups=arrange(top,cOrder,totalColumn,cTotal);
+  // Depth and work budgets guard the recursive hierarchy, even for a
+  // specially shaped source with many dimensions and just one source row.
+  if (rw>256 || cw>256 || (rw*rw+cw*cw)*active.length>api.maximumCells*16) return error('#NUM!');
+  const rowGroups=axis(rows,rw,rTotal,rOrder),colGroups=axis(columns,cw,cTotal,cOrder);
+  if ((rowGroups.length+cw+2)*(rw+colGroups.length*vw)>api.maximumCells) return error('#NUM!');
+  const intersection=(left:Group,right:Group)=>{
+    if (left.members===active) return right.members;
+    if (right.members===active) return left.members;
+    if (left.members.length>right.members.length) [left,right]=[right,left];
+    const index=right.index??=new Set(right.members);
+    return left.members.filter(i=>index.has(i));
+  };
   const output:Matrix=[];
   const titles=(data:Matrix,caption:string)=>headers===3 ? data[0]! : data[0]!.map((_,i)=>text(caption+' '+(i+1)));
   const blanks=()=>Array.from({length:rw},()=>text(''));
@@ -317,8 +372,11 @@ function groupTable(pivot:boolean,args:(Value|undefined)[],api:Runtime):Value {
   if (headers>1) output.push([...titles(rows,'行字段'),...colGroups.flatMap(()=>titles(values,'值'))]);
   for(const row of rowGroups) {
     output.push([...row.label,...colGroups.flatMap(col=>{
-      const data=col===totalColumn ? row.members : row===totalRow ? col.members : row.cells.get(col)??[];
-      return values[0]!.map((_,i)=>calculate(data,i));
+      const members=intersection(row,col);
+      if (!members.length) return values[0]!.map(()=>text(''));
+      const total=!api.relativeAggregate?undefined:relative===0?col.members:relative===1?row.members:
+        relative===3?intersection(row,col.parent??col):relative===4?intersection(row.parent??row,col):active;
+      return values[0]!.map((_,i)=>aggregate(pick(members,i),total&&base(total,i)));
     })]);
   }
   return array(output);

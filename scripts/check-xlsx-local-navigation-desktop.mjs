@@ -119,7 +119,7 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     await select('D5');
     await hit('show table analysis',tab('table'));
     await hit('table duplicates',tool('删除重复项'));
-    const src='.sheet-data-tool input[aria-label="源范围"]';
+    const src='.sheet-duplicate-remove input[aria-label="源范围"]';
     await wait(src);
     assert.equal(await read(src),'A3:F21');
     await shot('L088-table');
@@ -133,10 +133,9 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     await select('B4:B21');
     await hit('Data tab',tab('data'));
     await hit('inspect duplicate commands',tool('重复项'));
-    await wait(menu('检查重复值'));
-    await wait(menu('标记重复值'));
-    await wait(menu('删除重复项…'));
-    await hit('inspect duplicates',menu('检查重复值'));
+    for(const action of ['设置高亮重复项…','清除高亮重复项','统计重复次数…','拒绝录入重复项…','清除拒绝录入限制','删除重复项'])await wait(menu(action));
+    await key('Escape',27);
+    await hit('inspect duplicates',tool('检查重复值'));
     const panel='.sheet-data-tool';
     await wait(panel+' .sheet-data-duplicate');
     await shot('L152-duplicates');

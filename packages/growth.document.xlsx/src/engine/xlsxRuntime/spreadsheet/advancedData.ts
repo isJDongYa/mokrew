@@ -415,6 +415,16 @@ function parseQueryTable(entries, inspection, sourcePart, relationship) {
     const deletedFields = childOoxmlElements(deleted ?? root, inspection.profile.spreadsheetml, 'deletedField')
         .map(field => requiredText(field, 'name'));
     assertCount(deleted, deletedFields.length, 'deleted query table fields');
+    // AG_AutoFormat carries no schema defaults. Preserve explicit false as
+    // distinct from a setting delegated to the importing application.
+    const autoFormat = {};
+    const autoFormatId = optionalUnsigned(root, 'autoFormatId');
+    if (autoFormatId !== undefined) autoFormat.autoFormatId = autoFormatId;
+    for (const field of ['applyNumberFormats', 'applyBorderFormats', 'applyFontFormats',
+        'applyPatternFormats', 'applyAlignmentFormats', 'applyWidthHeightFormats']) {
+        const value = booleanAttribute(root, field, undefined);
+        if (value !== undefined) autoFormat[field] = value;
+    }
     return Object.freeze({
         id: `worksheet:query-table:${encodeURIComponent(relationship.resolvedTarget)}`,
         sourcePart,
@@ -426,6 +436,7 @@ function parseQueryTable(entries, inspection, sourcePart, relationship) {
         backgroundRefresh: booleanAttribute(root, 'backgroundRefresh', true),
         disableRefresh: booleanAttribute(root, 'disableRefresh', false),
         deletedFields: Object.freeze(deletedFields),
+        ...(Object.keys(autoFormat).length && {autoFormat:Object.freeze(autoFormat)}),
         fields: Object.freeze(fields),
         execution: 'blocked',
         cachedDataState: 'preserved-may-be-stale',
