@@ -1,3 +1,4 @@
+import { DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
 import { docxSelection, docxRevisionConflict, type DocxSelection } from './docx-history.js';
 import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
 import { wordReadSelectorSchema } from '@mokrew/contracts/docx-read';
@@ -176,6 +177,7 @@ function withWordCommandDates(command: Fields, fromAgent: boolean): Fields {
 }
 
 export interface DocumentEntry {
+  lineage?: string[];
   id: string;
   schema?: 1;
   path?: string;
@@ -201,7 +203,7 @@ export interface DocumentEntry {
   password?: string;
   modifyPasswordCredential?: string;
   pdfXrefCompanions?: PdfXrefCompanion[];
-  pending?: { hash: string; path: string; cursor: number; wordBackup?: string;
+  pending?: { saveId?: string; node?: string; revision?: number; hash: string; path: string; cursor: number; wordBackup?: string;
     docxStage?: { name: string; dev: number; ino: number } };
 }
 
@@ -209,7 +211,8 @@ export class Documents {
   readonly certificates: PdfCertificateRegistry;
   private readonly folder: string;
   private readonly wordBackups: WordFileBackups;
-  private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>();
+  private readonly sessions = new DocumentSessions<{ format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>(format => this.formatEngine(format));
+  private readonly engines = this.sessions.bindings;
   private readonly originals = new Map<string, Buffer>();
   // Only retain address changes, scoped to the live engine. A discontinuity
   // (save, reload, undo or another engine) prevents speculative remapping.
@@ -279,6 +282,7 @@ export class Documents {
             delete entry.protectedHistory;
             delete entry.recoveryBase;
             entry.cursor = entry.cleanCursor = 0;
+            delete entry.lineage;
             entry.revision += 1;
           }
         }
@@ -399,6 +403,8 @@ export class Documents {
   }
   private recoverSave(entry: DocumentEntry): DocumentEntry {
     const pending = entry.pending!;
+    if (pending.node !== undefined && pending.node !== historyNode(entry, pending.cursor))
+      throw new Error('待确认保存对应的历史分支已失效');
     const written = historyFormat(entry.format) ? readWordVersion(pending.path, this.files) : undefined;
     const stage = entry.format === 'docx' ? pending.docxStage : undefined;
     const sameFile = (path: string) => {
@@ -442,7 +448,7 @@ export class Documents {
 
   private provider(format: Format): DocumentEngine {
     const provider = this.formatEngine(format);
-    if (!provider) throw new Error('支持 DOCX、XLSX、PPTX、PDF 文档');
+    if (!provider) throw new Error(format.toUpperCase() + ' 文档引擎不可用');
     return provider;
   }
 
@@ -464,6 +470,7 @@ export class Documents {
         item.history = [];
         delete item.docxSelections;
         item.cursor = item.cleanCursor = 0;
+        delete item.lineage;
         delete item.protectedHistory;
         delete item.recoveryBase;
       });
@@ -515,7 +522,7 @@ export class Documents {
   }
 
   private view(entry: DocumentEntry) {
-    const { history: _history, docxSelections: _docxSelections, protectedHistory: _protectedHistory, password: _password, pending: _pending,
+    const { lineage: _lineage, history: _history, docxSelections: _docxSelections, protectedHistory: _protectedHistory, password: _password, pending: _pending,
       modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions,
       recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, ...display } = entry;
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
@@ -523,7 +530,8 @@ export class Documents {
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
       saved: Boolean(peerDiskVersion && peerDiskVersion !== entry.version),
     } : undefined;
-    return { ...display, dirty: entry.cleanCursor !== entry.cursor, canUndo: entry.cursor > 0, canRedo: entry.cursor < this.historyLength(entry),
+    return { ...display, source: 'session' as const, binding: this.sessions.generation(entry.id), historyNode: historyNode(entry),
+      savedNode: historyNode(entry, entry.cleanCursor), dirty: entry.cleanCursor !== entry.cursor, canUndo: entry.cursor > 0, canRedo: entry.cursor < this.historyLength(entry),
       ...(peerChanges ? { peerChanges } : {}) };
   }
 
@@ -776,11 +784,13 @@ export class Documents {
     const versionedWord = entry.format === 'docx';
     if (versionedWord && this.get(id).revision !== entry.revision)
       throw new Error('Word 文档版本在读取期间发生变化，请重新读取');
+    const checkBinding = this.sessions.guard(entry, provider);
     const content = await provider.project(id, wordAst ? { ...request, snapshotKey: JSON.stringify([id, entry.revision]) } : request, signal);
     if ((versionedWord || pdfAst) && this.get(id).revision !== entry.revision) {
       throw new Error((versionedWord ? 'Word' : 'PDF') + ' 文档版本在读取期间发生变化，请重新读取');
     }
     if (xlsxAst && this.get(id).revision !== entry.revision) throw new Error('工作簿版本已更改，请重新读取');
+    checkBinding(this.get(id));
     const source = versionedWord && wordReadSource(entry, 'preview', request.view === 'word-agent-ast'
       ? (request.selector as Fields | undefined)?.scope ?? 'overview' : request.view ?? 'paper');
     return { document: this.view(entry), content, ...(source ? {source} : {}) };
@@ -792,9 +802,11 @@ export class Documents {
     for (let attempt = 0; attempt < 4; attempt++) {
       signal?.throwIfAborted();
       const before = this.get(id);
+      const checkBinding = this.sessions.guard(before, provider);
       const content = await provider.project(id, request, signal);
       const after = this.get(id);
       if (before.revision === after.revision && this.engines.get(id)?.provider === provider) {
+        checkBinding(after);
         const revision = content && typeof content === 'object' && 'revision' in content ? content.revision : undefined;
         return { document: { ...this.view(after), ...(typeof revision === 'number' ? { astRevision: revision } : {}) }, content };
       }
@@ -926,7 +938,9 @@ export class Documents {
       throw new Error('演示文稿版本已更改，请重新读取资源。');
     }
     const provider = await this.engine(entry);
+    const verify = this.sessions.guard(entry, provider);
     const asset = await provider.asset(id, resource);
+    verify(this.get(id));
     if (entry.format === 'docx' && this.get(id).revision !== entry.revision) throw new Error('文档版本已更改，请重新读取资源。');
     if (entry.format === 'pptx' && revision !== undefined && this.get(id).revision !== revision) {
       throw new Error('演示文稿版本已更改，请重新读取资源。');
@@ -1050,6 +1064,9 @@ export class Documents {
   }
 
   async mode(id: string, editing: boolean, suppliedPassword?: unknown, revision?: unknown, signal?: AbortSignal): Promise<ReturnType<Documents['view']>> {
+    return this.sessions.run(id, () => this.modeInSession(id, editing, suppliedPassword, revision, signal));
+  }
+  private async modeInSession(id: string, editing: boolean, suppliedPassword?: unknown, revision?: unknown, signal?: AbortSignal): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
     if (revision !== undefined && revision !== entry.revision) throw new Error('请先读取当前文档版本');
     if (!editing) return this.update(id, entry.revision, item => { item.mode = 'read' });
@@ -1140,6 +1157,12 @@ export class Documents {
   }
 
   private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false, signal?: AbortSignal): Promise<unknown> {
+    const execute = () => this.applyChange(id, args, fromAgent, pdfEditor, signal);
+    if (this.get(id).format === 'docx') return this.sessions.run(id, execute);
+    return this.sessions.edit(id, args, fromAgent, execute);
+  }
+
+  private async applyChange(id: string, args: Fields, fromAgent: boolean, pdfEditor = false, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
     if (entry.mode !== 'edit' && !fromAgent) throw new Error('文档处于只读模式');
     const checkRevision = (expected:unknown,actual:number) => {
@@ -1149,6 +1172,8 @@ export class Documents {
     };
     if (args.revision !== undefined) checkRevision(args.revision,entry.revision);
     const native = await this.engine(entry);
+    const verify = this.sessions.guard(entry, native);
+    if (args.binding !== undefined && args.binding !== this.sessions.generation(id)) throw new Error('文档绑定已变更，请重新读取');
     const sealed = entry.protectedHistory;
     // DOCX replay commands contain the text and resources of a draft.
     // Keep them out of the workspace database and its write-ahead log.
@@ -1162,6 +1187,7 @@ export class Documents {
     const history = [...this.history(entry)];
     const verb = args.direction;
     let clean = entry.cleanCursor;
+    verify(this.get(id));
     if (verb === 'undo') {
       if (!native.undo(id)) return this.view(entry);
       cursor -= 1;
@@ -1195,6 +1221,7 @@ export class Documents {
       }
       let result: unknown;
       const typingGroup=!fromAgent && !replaceWordPaste && typeof args.typingGroup==='string' ? args.typingGroup : undefined;
+      verify(this.get(id));
       try { result = entry.format === 'docx' ? native.apply(id, change, {
         signal, typingGroup, typingCount:typingGroup && typeof args.typingCount === 'number' ? args.typingCount : undefined,
         wordParagraphUpdate: !fromAgent && args.wordParagraphUpdate === true, mergeTyping: cursor>0 && cursor===history.length && clean!==cursor,
@@ -1252,6 +1279,7 @@ export class Documents {
       updated = this.update(id, entry.revision, item => {
         item.cursor = cursor;
         item.cleanCursor = clean;
+        if (verb !== 'undo' && verb !== 'redo') item.lineage = branchHistory(entry, cursor);
         item.history = next ? [] : history;
         if (selections) item.docxSelections=selections;
         item.recoveryBase = recoveryBase;
@@ -1438,6 +1466,10 @@ export class Documents {
 
   async save(id: string, target?: string, context?: ToolContext, signal = context?.signal,
     replace?: { path: string; version: string; revision: number }, revision?: unknown): Promise<ReturnType<Documents['view']>> {
+    return this.sessions.run(id, () => this.saveInSession(id, target, context, signal, replace, revision));
+  }
+  private async saveInSession(id: string, target?: string, context?: ToolContext, signal = context?.signal,
+    replace?: { path: string; version: string; revision: number }, revision?: unknown): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
     if (entry.format === 'docx') {
       signal?.throwIfAborted();
@@ -1455,10 +1487,12 @@ export class Documents {
       throw new Error('另存路径须使用相同格式');
     const engine = entry.format === 'docx' && (path !== entry.path || entry.cursor !== entry.cleanCursor)
       ? await this.assertWordDestination(entry, path, signal) : await this.engine(entry);
+    const saveId = randomUUID();
+    const binding = this.engines.get(id);
     const assertSaveRevision = () => {
       if (entry.format === 'docx') signal?.throwIfAborted();
       const latest = this.get(id);
-      if (latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
+      if (this.engines.get(id) !== binding || latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
         || this.engines.get(id)?.provider !== engine || this.formatEngine(entry.format) !== engine) {
         throw new Error('当前文档已变更，请重新保存');
       }
@@ -1473,7 +1507,7 @@ export class Documents {
         code:'docx-recovery-copy-required', action:'save-as', parts:entry.docxRecovery.parts,
       });
     }
-    const bytes = unchanged ? undefined : Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
+    const bytes = unchanged ? undefined : Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0, { saveId }));
     assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
@@ -1511,7 +1545,7 @@ export class Documents {
     const hash = versionOf(bytes);
     const wordBackup = current?.state === 'available' && current.file.version !== hash
       ? this.wordBackups.stage(current.bytes) : undefined;
-    const pending = { hash, path, cursor: entry.cursor, ...(wordBackup ? { wordBackup } : {}) };
+    const pending = { hash, path, saveId, revision: entry.revision, node: historyNode(entry), cursor: entry.cursor, ...(wordBackup ? { wordBackup } : {}) };
     try {
       if (wordBackup) {
         const latest = readWordVersion(path, this.files);
@@ -1552,15 +1586,16 @@ export class Documents {
       // A failure before verification leaves no pending record to settle.
       if (verify && wordBackup) this.wordBackups.settle(path, wordBackup, false);
       if (verify && settled.path === path && settled.version === hash && settled.cleanCursor === entry.cursor)
-        engine.saved(id);
+        engine.saved(id, undefined, saveId);
       throw error;
     }
     const result = this.get(id);
-    if (verify && (result.path !== path || result.version !== hash || result.cleanCursor !== entry.cursor))
-      throw externalChange();
+    if (result.path !== path || result.version !== hash || result.cleanCursor !== pending.cursor
+      || historyNode(result, result.cleanCursor) !== pending.node || this.engines.get(id) !== binding
+      || this.formatEngine(entry.format) !== engine) throw externalChange();
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
     // XLSX saved to a new path reopens from the persisted cursor on the next access.
-    if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id);
+    if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id, undefined, saveId);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
@@ -1740,6 +1775,9 @@ export class Documents {
     return this.resources.describe(asset.id);
   }
   async discard(id: string, revision?: unknown): Promise<{ closed: boolean }> {
+    return this.sessions.run(id, () => this.discardInSession(id, revision));
+  }
+  private async discardInSession(id: string, revision?: unknown): Promise<{ closed: boolean }> {
     const entry = this.get(id);
     if (revision !== undefined && revision !== entry.revision) throw new Error('文档已被另一个操作修改');
     await this.closeLive(id);
@@ -1758,9 +1796,11 @@ export class Documents {
     if (entry.password) this.credentials.remove(entry.password);
     if (modifyPasswordCredential) this.credentials.remove(modifyPasswordCredential);
     if (entry.protectedHistory) this.credentials.remove(entry.protectedHistory.credential);
+    this.sessions.forget(id);
     return { closed: true };
   }
   async close(): Promise<void> {
+    await this.sessions.drain();
     for (const id of this.engines.keys()) await this.closeLive(id);
     this.engines.clear();
     this.docxRequests.clear();
@@ -1781,7 +1821,7 @@ export class Documents {
       const value = this.get(string(args.id, '文档会话 ID'));
       if (value.shared) {
         const workbench = context.callId === undefined && !sessionOwner(context) && context.session.workspaceId;
-        if (value.format !== 'docx' || !value.path || !(workbench || this.referenced(value.id, context))) {
+        if (!value.path || !(workbench || this.referenced(value.id, context))) {
           throw new Error('请在当前 Agent 会话中打开此文件');
         }
         // A shared editor ID is not a capability. Check the reference and the actual file scope.
@@ -1847,19 +1887,11 @@ export class Documents {
       pptx: pptxReadSelectorSchema, xlsx: xlsxAgentSelectorSchema,
     }, [], (args, context) => {
       const { entry, path, view } = target(args, context);
-      const request = context.callId === undefined && entry && args.view !== 'word-paper-positions' ? args : {};
       const readRequest = (format: Format) => {
-        const expected = format === 'docx' ? 'word' : format;
-        const requested = ['word', 'pdf', 'pptx', 'xlsx'].filter(key => args[key] !== undefined);
-        if (requested.length > 1 || requested.some(kind => kind !== expected)) throw new Error('请选择与文档格式一致的 AST 范围');
-        if (format === 'docx' && args.view !== undefined) throw new Error('DOCX document_read 请用 word 指定 AST 范围');
-        const officeDefault = request.view === undefined && (format === 'docx' || format === 'pptx' || format === 'xlsx' && request.sheet === undefined);
-        const kind = requested[0] ?? (officeDefault ? expected : undefined);
-        return kind ? {
-          view: kind + '-agent-ast',
-          selector: kind === 'xlsx' && args.xlsx === undefined ? { scope: 'overview' } : args[kind],
-          ...(kind === 'pptx' ? { page: args.page } : {}),
-        } : { ...request, page: args.page ?? 1 };
+        if (args.view !== undefined) throw new Error(format.toUpperCase() + ' document_read 请指定 AST 范围');
+        const query = astRequest(format, args);
+        if (format === 'docx' && args.word === undefined) query.selector = undefined;
+        return query;
       };
       return { canRetry: true,
         execute: () => withTarget(view, async () => {
