@@ -7,8 +7,8 @@ export const file = trait<FileEnvironment>('sand.file', 'call',
   'createReadStream', 'existsSync', 'mkdirSync', 'readFileSync', 'readdirSync', 'realpathSync', 'renameSync', 'rmSync', 'statSync', 'unlinkSync', 'atomicWrite');
 export const fileReader = trait<Pick<FileEnvironment, 'readFileSync'>>('sand.file', 'call', 'readFileSync');
 export const processSand = trait<ProcessEnvironment>('sand.process', 'mixed', 'spawn', 'openTerminal', 'startCommand');
-export const interactiveTerminalSand = trait<Pick<ProcessEnvironment, 'openShellTerminal' | 'terminalApplications' | 'launchExternalTerminal'>>(
-  'sand.interactive-terminal', 'mixed', 'openShellTerminal', 'terminalApplications', 'launchExternalTerminal');
+export const interactiveTerminalSand = trait<Pick<ProcessEnvironment, 'supportsPty' | 'openShellTerminal' | 'terminalApplications' | 'launchExternalTerminal'>>(
+  'sand.interactive-terminal', 'mixed', 'supportsPty', 'openShellTerminal', 'terminalApplications', 'launchExternalTerminal');
 export const processPipe = trait<Pick<ProcessEnvironment, 'openPipe'>>('sand.process', 'mixed', 'openPipe');
 export const processProbe = trait<Pick<ProcessEnvironment, 'probeCommand'>>('sand.process.probe', 'call', 'probeCommand');
 export const programSand = trait<ProgramEnvironment>('sand.programs', 'mixed', 'programHost', 'programCandidates', 'inspectProgram', 'shellLaunch');

@@ -95,6 +95,10 @@ function bounded(value: unknown, fallback: number, min: number, max: number, lab
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new Error(label + '无效');
   return value;
 }
+function canPresent(context?: ToolAvailability) {
+  return !context?.entry || context.entry === 'desktop' || context.entry === 'web';
+}
+
 function presentation(value: unknown): Exclude<Presentation, 'external'> {
   if (value === undefined || value === 'dock') return 'dock';
   if (value === 'window') return 'window';
@@ -132,9 +136,10 @@ export class Terminals {
     };
     store.listeners.add(restrict);
     this.stopWatchingPermissions = () => { store.listeners.delete(restrict) };
-    tools.register(tool('terminal_run',
+    tools.register({ ...tool('terminal_run',
       '在当前运行端执行一次性 Shell 命令。只读模式拦截不可验证的命令，授权模式请求授权，完全模式将无法解析的原命令交给 Shell。所有模式拦截明确禁止的命令。',
-      commandFields, ['command'], (args, context) => this.prepareRun(args, context), 'per-call'));
+      commandFields, ['command'], (args, context) => this.prepareRun(args, context), 'per-call'),
+      probe: this.hasShell });
     this.registerTerminalTools();
   }
 
@@ -196,8 +201,17 @@ export class Terminals {
     }
   }
 
+  private readonly hasShell = async (context: ToolAvailability, signal: AbortSignal) => {
+    const { launch } = await this.environment.prepareShell(context.session?.workspaceId ?? context.homeWorkspaceId, undefined, signal);
+    const executable = this.files.statSync(launch.path);
+    return executable.isFile() && (process.platform === 'win32' || (executable.mode & 0o111) !== 0);
+  };
+
   private registerTerminalTools(): void {
-    const internal = (ctx?: ToolAvailability) => !ctx?.entry || ctx.entry === 'desktop' || ctx.entry === 'web';
+    const interactive = async (context: ToolAvailability, signal: AbortSignal) =>
+      await this.processes.supportsPty() && await this.hasShell(context, signal);
+    const externalReady = async (context: ToolAvailability, signal: AbortSignal) =>
+      this.external.refreshAvailable() && await interactive(context, signal);
     const external = this.external;
     const connected = () => Boolean(external.connection);
     const connection = { connectionId: text };
@@ -208,6 +222,18 @@ export class Terminals {
     const register = (name: string, description: string, fields: Args, required: string[], prepare: Parameters<typeof tool>[4],
       readOnly: Parameters<typeof tool>[5], enabled: NonNullable<Parameters<typeof this.tools.register>[0]['enabled']>) =>
       this.tools.register({ ...tool(name, description, fields, required, prepare, readOnly), enabled,
+        probe: name.startsWith('external_terminal_') ? externalReady : interactive,
+        parametersFor(context) {
+          let properties = fields;
+          if (!canPresent(context)) {
+            if (name === 'internal_terminal_open') properties = { cwd: commandFields.cwd };
+            if (name === 'internal_terminal_control') properties = { ...id, runId: text, action: { ...text, enum: ['interrupt', 'close'] } };
+          }
+          if (name === 'external_terminal_open' && external.connection) {
+            properties = { ...fields, placement: { ...text, enum: external.connection.application.placements } };
+          }
+          return { type: 'object', properties, required, additionalProperties: false };
+        },
         // Snapshot the grant in the model's tool catalogue. A revoked or replaced
         // connection then invalidates pending calls, including approvals.
         get binding() { return name.startsWith('external_terminal_') ? external.connection?.id : undefined },
@@ -217,11 +243,11 @@ export class Terminals {
         const grant = await this.external.connect(args.application, ownerOf(context), context.signal);
         return information({ connectionId: grant.id, application: grant.application.name, host: this.host,
           placements: grant.application.placements });
-      }), true, () => !connected() && !this.external.connecting && this.external.available);
+      }), true, () => !connected() && !this.external.connecting);
 
     for (const kind of ['internal', 'external'] as const) {
-      const name = kind === 'internal' ? '工作台终端' : '外部终端';
-      const enabled = kind === 'internal' ? internal : connected;
+      const name = kind === 'internal' ? '会话内置终端' : '外部终端';
+      const enabled = kind === 'internal' ? () => true : connected;
       const select = kind === 'internal' ? id : { ...connection, ...id };
       const required = kind === 'internal' ? ['id'] : ['connectionId', 'id'];
       const prefix = kind + '_terminal_';
@@ -288,6 +314,7 @@ export class Terminals {
     const job = terminal.describe().runId;
     const run = args.runId === undefined ? job : string(args.runId, '终端任务');
     if (action === 'interrupt' && run && run !== job) throw new Error('终端任务已结束或已切换');
+    if (action === 'focus' && !canPresent(context)) throw new Error('当前入口没有终端面板');
     const readOnly = action === 'focus' || action === 'interrupt' && run !== undefined;
     const userJob = action === 'interrupt' && !run;
     const confirmOnce = context.callId !== undefined && userJob;
@@ -426,9 +453,10 @@ export class Terminals {
     return item;
   }
   async start(args: Args, context: ToolContext, reveal = false) {
-    const location = presentation(args.placement);
+    if (!canPresent(context) && args.placement !== undefined) throw new Error('当前入口没有终端面板');
+    const location = canPresent(context) ? presentation(args.placement) : 'background';
     const item = await this.newTerminal(this.terminalDirectory(args, context), context, { presentation: location });
-    if (reveal || location === 'window') this.show(item);
+    if (location !== 'background' && (reveal || location === 'window')) this.show(item);
     return { ...this.describe(item), data: '' };
   }
   private prepareExternalOpen(args: Args, context: ToolContext) {

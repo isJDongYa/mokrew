@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,13 @@ const shQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 const psQuote = (value: string) => "'" + value.replaceAll("'", "''") + "'";
 const sourceIfPresent = (file: string) => '[ ! -r ' + shQuote(file) + ' ] || . ' + shQuote(file) + '\n';
 const runner = fileURLToPath(new URL('./terminal-command.js', import.meta.url));
+
+export async function supportsPty(): Promise<boolean> {
+  try {
+    if (process.platform === 'linux') accessSync('/dev/ptmx', constants.R_OK | constants.W_OK);
+    return typeof (await import('node-pty')).spawn === 'function';
+  } catch { return false }
+}
 
 export async function openShellTerminal(launch: ShellLaunch, kind: ShellKind, cwd: string, cols = 80, rows = 24) {
   const directory = mkdtempSync(join(tmpdir(), 'mokrew-shell-'));
@@ -33,7 +40,10 @@ export async function openShellTerminal(launch: ShellLaunch, kind: ShellKind, cw
     + '    ' + remember + '\n'
     + '    ' + launchRunner + '\n'
     + '  fi\n  ' + ready + '\n}\n';
-  const bashHook = prompt('builtin history -s -- "$(< ' + shQuote(history) + ')"')
+  // Newer Bash appends history -s instead of replacing the blank trigger.
+  // Ignore that exact blank without dropping the user's commands with leading spaces.
+  const bashHook = 'if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then HISTIGNORE=" ${HISTIGNORE:+:}${HISTIGNORE-}"; fi\n'
+    + prompt('builtin history -s -- "$(< ' + shQuote(history) + ')"')
     + 'if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a "* ]]; then\n'
     + '  PROMPT_COMMAND+=(__mokrew_ready)\n'
     + 'elif [ -n "$PROMPT_COMMAND" ]; then\n'

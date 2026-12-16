@@ -37,7 +37,11 @@ export class ExternalTerminals {
   }
   get connecting(): boolean { return Boolean(this.request) }
   get connection(): Grant | undefined { return this.grant }
-  get available(): boolean { return this.detect().length > 0 }
+  refreshAvailable(): boolean {
+    this.detectedAt = -Infinity;
+    const current = this.grant?.application;
+    return this.detect().some(app => !current || app.id === current.id && app.path === current.path);
+  }
   status(refresh = false) {
     if (refresh) this.detectedAt = -Infinity;
     const candidate = ({ id, name, placements }: Application) => ({ id, name, placements });

@@ -102,7 +102,7 @@ export class ToolKit {
   async requestCatalogue(context: ToolAvailability, signal: AbortSignal) {
     if (!context.session?.goalChecker) await Promise.all([...this.sources].map(source => source.warm(context, signal)));
     signal.throwIfAborted();
-    const visible = this.visibleTools(context);
+    const visible = await this.checkedTools(context, signal);
     return {
       tools: visible.map(({ name, description, parameters }) => ({ name, description, parameters })),
       bindings: new Map(visible.map(tool => [tool.name, tool.binding])),
@@ -122,11 +122,26 @@ export class ToolKit {
     return [...combined.values()].filter(item => (context.mode !== 'read-only' || item.readOnly === true || item.readOnly === 'per-call') &&
       (!context.session?.goalChecker || goalTools.has(item.name)) && !(context.session?.parentId && item.rootSessionOnly) && item.enabled?.(context) !== false);
   }
-  catalogEntries(args: Args, signal: AbortSignal) {
+  private async checkedTools(context: ToolAvailability, signal: AbortSignal) {
+    // Scope shared checks to this snapshot. A later request can recover after an installation or disconnect.
+    const results = new Map<NonNullable<Tool['probe']>, Promise<boolean>>();
+    const candidates = this.visibleTools(context);
+    const ready = await Promise.all(candidates.map(({ probe }) => {
+      if (!probe) return true;
+      const result = results.get(probe) ?? probe(context, signal).catch(() => false);
+      results.set(probe, result);
+      return result;
+    }));
+    signal.throwIfAborted();
+    return candidates.filter((item, i) => ready[i] && item.enabled?.(context) !== false)
+      .map(item => ({ name: item.name, description: item.description, parameters: item.parametersFor?.(context) ?? item.parameters,
+        binding: item.binding, readOnly: item.readOnly }));
+  }
+  async catalogEntries(args: Args, signal: AbortSignal) {
     const context = this.buildContext(args, signal);
     const { session } = context;
     const mode = args.session ? sessionPermissionMode(session) : 'full';
-    return this.visibleTools({ ...context, mode }).map(({ name, description, parameters, readOnly }) =>
+    return (await this.checkedTools({ ...context, mode }, signal)).map(({ name, description, parameters, readOnly }) =>
       ({ name, description, parameters, readOnly: readOnly === true }));
   }
   async prepare(name: string, args: Args, context: ToolContext): Promise<PreparedTool & { readOnly: boolean }> {
@@ -140,6 +155,10 @@ export class ToolKit {
         if (value) break;
       }
     }
+    if (value?.probe && !await value.probe(availability, context.signal).catch(() => false)) {
+      context.signal.throwIfAborted();
+      throw new StaleToolError('当前运行端已无法使用工具 ' + name + '，请重新查看可用工具');
+    }
     if (context.callId && value?.binding !== context.binding) {
       throw new StaleToolError('工具定义或服务连接已变化，请使用最新的工具目录重新调用');
     }
@@ -149,7 +168,7 @@ export class ToolKit {
     // The session runner supplies a call ID. Direct tool invocations are explicit user actions.
     const readOnlyError = () => new Error('当前会话处于只读模式，不能执行工具 ' + name);
     if (mode === 'read-only' && value.readOnly !== true && value.readOnly !== 'per-call') throw readOnlyError();
-    if (context.callId !== undefined) validateToolInput(args, value.parameters);
+    if (context.callId !== undefined) validateToolInput(args, value.parametersFor?.(availability) ?? value.parameters);
     const plan = await value.prepare(args, context);
     context.signal.throwIfAborted();
     const readOnly = value.readOnly === true || (value.readOnly === 'per-call' && plan.readOnly === true);

@@ -1,5 +1,5 @@
 import type { ContextOptions, HistorySummary, ImagePart, MediaCapabilities, MediaInput, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
-import { sessionPermissionMode } from '@mokrew/contracts/schema';
+import { defaultPromptId, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice } from '@mokrew/contracts/diagnostics';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
@@ -165,6 +165,12 @@ export class ContextBuilder {
     let system: string;
     try { system = session.goalChecker ? session.systemPrompt : this.renderSystemPrompt(session) }
     catch (error) { throw new DiagnosticError('system-prompt', diagnosticMessage(error)) }
+    if (!session.goalChecker && session.template?.id === defaultPromptId) {
+      const available = tools.map(tool => tool.name).filter(name => /^(?:(?:internal_|external_)?(?:terminal|browser)|computer|web)_/u.test(name));
+      const en = session.promptLanguage === 'en-US';
+      system += (en ? '\n\nHost tools available for this request\n' : '\n\n本次请求可用的运行端工具\n')
+        + (available.join(', ') || (en ? 'None' : '无'));
+    }
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
     const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,

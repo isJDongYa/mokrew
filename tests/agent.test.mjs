@@ -1765,8 +1765,8 @@ test('a local Agent can manage skill and prompt packages while built-in prompts 
   await assert.rejects(invoke('file_write', { path: builtin.value.path, mode: 'replace', content: 'overwrite' }), /只读/u);
   await invoke('prompt_delete', { id });
   const known = (await runtime.dispatch('tool.catalog', { session: chat.id })).map(tool => tool.name);
-  const withoutDesktop = names => [...names].filter(name => !name.startsWith('computer_') && !name.startsWith('internal_terminal_'));
-  assert.ok(known.every(name => !name.startsWith('internal_terminal_')));
+  const withoutDesktop = names => [...names].filter(name => !name.startsWith('computer_') && name !== 'external_terminal_connect');
+  assert.ok(known.includes('internal_terminal_open'));
   assert.deepEqual(withoutDesktop(known), withoutDesktop(catalog));
 });
 

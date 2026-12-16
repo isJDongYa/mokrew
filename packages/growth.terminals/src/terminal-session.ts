@@ -10,7 +10,7 @@ import type { CapturedText, TextCapture } from '@mokrew/growth.resources/resourc
 import type { PreparedShell } from './command-policy.js';
 
 export type TerminalOwner = { sessionId?: string; homeWorkspaceId?: string };
-export type Presentation = 'dock' | 'window' | 'external';
+export type Presentation = 'background' | 'dock' | 'window' | 'external';
 export type TerminalLocation = {
   presentation: Presentation; connectionId?: string; applicationId?: string; windowId?: string; title?: string; number: number;
 };

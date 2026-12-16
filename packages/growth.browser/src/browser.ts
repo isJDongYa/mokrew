@@ -147,6 +147,18 @@ export class Browser {
     return this.publicPage(this.remember({ id, title: '', url: destination, driver: { kind: 'embedded', page }, ...owner }));
   }
 
+  private async reachable(signal: AbortSignal): Promise<boolean> {
+    // Reading a profile or finding an installed app does not prove a debugger is listening.
+    const endpoint = this.window.chromeEndpoint();
+    const origins = new Set([this.address, endpoint?.replace(/^ws:/u, 'http:')].filter((x): x is string => !!x));
+    for (const address of origins) {
+      try {
+        const info = await metadata(this.network, debuggerRoot(address), AbortSignal.any([signal, AbortSignal.timeout(900)]));
+        if (str(info.webSocketDebuggerUrl)) return true;
+      } catch { signal.throwIfAborted() }
+    }
+    return false;
+  }
   private candidate(): boolean { return this.bridge.ready || Boolean(this.window.chromeEndpoint()) || this.window.chromeCandidate(); }
   externalBrowsers() {
     return [{ id: chromeId, name: 'Chrome', settingsUrl: 'chrome://inspect/#remote-debugging', minimumVersion: 144, address: this.address,
@@ -687,7 +699,8 @@ export class Browser {
     const active = () => this.wire?.connected === true;
     const extension = () => active() && this.bridge.has(this.extension);
     const internal = (context?: ToolAvailability) => this.embedded(context);
-    const register = (value: Tool, enabled: NonNullable<Tool['enabled']>) => this.toolKit.register({ ...value, enabled });
+    const register = (value: Tool, enabled: NonNullable<Tool['enabled']>) => this.toolKit.register({ ...value, enabled,
+      probe: value.name === 'external_browser_connect' ? (_context, signal) => this.reachable(signal) : undefined });
     const output = (value: unknown, page?: Target) => ({
       ok: true, value, text: value === undefined ? '页面操作完成' : JSON.stringify(value),
       views: page ? [{ type: 'webpage' as const, resource: page.id, name: page.title || page.url }] : undefined,
@@ -730,10 +743,10 @@ export class Browser {
 
     register(tool('external_browser_connect', '自动探测并连接外部 Chrome，等待用户在 Chrome 中确认。', {}, [], (_args, context) =>
       this.toolKit.plan(context, true, async () => {
-        if (!this.candidate()) throw new Error('运行端没有可连接的外部浏览器');
+        if (!this.address && !this.window.chromeEndpoint()) throw new Error('运行端没有可连接的外部浏览器');
         await this.connectExternal(chromeId, undefined, false, context.signal);
         return output({ connectionId: chromeId, status: 'connected' });
-      }), true), () => !active() && !this.pending && this.candidate());
+      }), true), () => !active() && !this.pending && Boolean(this.address || this.window.chromeEndpoint()));
     register(tool('external_browser_list', '列出在线的外部浏览器连接及当前会话的窗口、标签页和分组。', {}, [], (_args, context) =>
       this.toolKit.plan(context, true, async () => output(await this.externalList(browserOwner(context), context.signal))), true), active);
     register(tool('external_browser_share', '在 Chrome 中请用户共享已有窗口、标签组或标签页。', {

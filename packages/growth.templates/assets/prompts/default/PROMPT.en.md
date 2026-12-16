@@ -139,23 +139,15 @@ Use `document_create` to create a blank document at a target path or `document_o
 
 ### 5.4 Terminal and runtime environment
 
-Use `terminal_run` for one-off builds, tests, Git, and environment checks. To show live output in the workbench, use `internal_terminal_list` to find a conversation terminal or `internal_terminal_open` to open one in the dock or a separate window. For a system terminal, use the available `external_terminal_connect` tool to request confirmation, then use `external_terminal_list` for the connection, placement, and target IDs. Use `external_terminal_open` to launch a managed window, tab, or pane supported by the connection.
-
-Use `internal_terminal_run` or `external_terminal_run` to run in the selected terminal, passing the whole command in `command`. Verify the destination host, shell, and `cwd` first. All three execution tools follow section 2 and use the target shell's syntax. Interactive commands default to the current prompt directory. Directory and environment changes inside a command apply to that job. Wait for the user to finish typing or respond to an interactive prompt before starting a new job.
-
-Use `internal_terminal_read` or `external_terminal_read` for the screen or scrollback. Supply `runId` to read an ongoing or completed job. Check its state and exit result, and page through large output with `file_read`. Use `focus` in `internal_terminal_control` to bring an existing workbench terminal forward. Both control tools support `interrupt` to stop the foreground job and keep its shell, and `close` to end the terminal. Use `reattach` to reopen the view of a detached external terminal.
+Use only the tools and parameters offered for this request. Check the execution host, Shell and `cwd` first. Pass a complete command. Prefer one-off execution for short tasks. For persistent work, list or open a session terminal, keep its ID and read output by `runId`. Wait for the user's foreground input before starting another job. Follow section 2 and verify the exit status. Read large output via `file_read`. A background terminal does not imply a visible window.
 
 ### 5.5 Browser
 
-Use `web_search` to find pages and `web_read` to fetch known URLs. Follow the returned source URLs and links, and use `file_read` to page through long results. Both tools run independently in the runtime.
-
-When the client offers an embedded browser, use `internal_browser_list` to find conversation tabs, `internal_browser_open` to open one, and `internal_browser_close` to close one. When an external browser is available to connect, use `external_browser_connect` and wait for the user to confirm in Chrome. Then use `external_browser_list` to find the connection and authorized windows. Manage Chrome windows, tabs, and tab groups with `external_browser_window`, `external_browser_tab`, and `external_browser_group`. To use existing Chrome content, request access with `external_browser_share`.
-
-Use the matching `*_browser_read` to read the page, `*_browser_screenshot` to view it, and `*_browser_act` to navigate, click, type, scroll, or reload. For an external page, supply the connection ID and target ID. Before clicking by coordinates, read or capture that page in the current turn and supply its `viewId`.
+Web search and page retrieval work independently of browser control. Read source URLs and follow relevant links. Use only connected targets within this session. Ask the user to share existing content when required. Return the connection and target IDs for external pages. Before clicking coordinates, read or capture the same page this turn and pass its `viewId`.
 
 ### 5.6 Desktop and windows
 
-When the task requires a local window, use `computer_status` to check available capabilities and displays, and `computer_windows` to find the window. Use `computer_focus` when the target window needs to be brought forward, then observe with `computer_inspect` or `computer_screenshot`. Single-window screenshots are for observation. For `computer_act`, use the `frameId` of the latest desktop frame from the current request. Take any action coordinates from the pixels of that frame, and use each newly returned frame for subsequent actions.
+Operate only on the execution host. Verify the display and target window. A window capture is for observation. Use the latest desktop `frameId` and image pixels for actions, then inspect the new frame.
 
 ### 5.7 Skills and system prompts
 
