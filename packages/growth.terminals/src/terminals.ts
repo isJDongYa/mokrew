@@ -7,7 +7,7 @@ import type { Operations } from '@mokrew/contracts/operations';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
 import { sessionPermissionMode, string } from '@mokrew/contracts/schema';
 import type { ToolResult } from '@mokrew/contracts/schema';
-import { sessionOwner, tool, ToolExecutionError } from '@mokrew/contracts/tool';
+import { sessionOwner, StaleToolError, tool, ToolExecutionError } from '@mokrew/contracts/tool';
 import type { ToolAvailability, ToolContext } from '@mokrew/contracts/tool';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import type { Environment } from '@mokrew/growth.environment/environment';
@@ -104,6 +104,7 @@ function presentation(value: unknown): Exclude<Presentation, 'external'> {
 export class Terminals {
   private readonly terminals = new Map<string, TerminalSession>();
   private serial = 0;
+  private externalNumber = 0;
   private readonly shows = new Map<string, number>();
   private closing = false;
   private readonly stopWatchingPermissions: () => void;
@@ -141,6 +142,7 @@ export class Terminals {
     const command = string(args.command, '终端命令');
     if (command.length > 128_000 || command.includes('\0')) throw new Error('命令超出可检查的长度或包含空字符');
     const workspace = this.workspace(context);
+    if (terminal?.location.presentation === 'external') this.external.requireAttached(terminal);
     await terminal?.waitUntilReady(context.signal);
     const cwd = args.cwd ?? terminal?.cwd ?? workspace?.path;
     if (cwd === undefined) throw new Error('当前会话没有默认工作目录，请提供实际目录的绝对 cwd');
@@ -153,16 +155,13 @@ export class Terminals {
     const revision = terminal?.revision;
     const check = await checkTerminalCommand(this.files, this.processes, this.probe, context, prepared, command, path, workspace?.path ?? path,
       { id: terminal?.id, connection: terminal?.location.connectionId,
-        label: terminal && this.host + ' · ' + this.label(terminal, context) });
+        label: terminal && this.label(terminal, context) });
     const plan = this.tools.plan(context, check.readOnly, async () => {
       if (!terminal) return this.runOnce(prepared, check.launch, path, timeout, context);
       if (this.terminals.get(terminal.id) !== terminal || terminal.closed || terminal.revision !== revision || !terminal.idle) {
         throw new Error('目标终端在检查后发生变化，请重新读取终端状态');
       }
-      if (terminal.location.presentation === 'external') {
-        this.external.require(terminal.location.connectionId);
-        if (!this.external.attached(terminal.id)) throw new Error('外部终端窗口已断开，请先重新打开窗口');
-      }
+      if (terminal.location.presentation === 'external') this.external.requireAttached(terminal);
       const run = terminal.startRun(check.launch, path, command, this.tools.capture(context, 'terminal-' + terminal.id + '.txt'), {
         readOnly: check.readOnly, timeout,
         permission: context.callId && !check.readOnly ? sessionPermissionMode(context.session) : undefined,
@@ -199,7 +198,8 @@ export class Terminals {
 
   private registerTerminalTools(): void {
     const internal = (ctx?: ToolAvailability) => !ctx?.entry || ctx.entry === 'desktop' || ctx.entry === 'web';
-    const connected = () => Boolean(this.external.connection);
+    const external = this.external;
+    const connected = () => Boolean(external.connection);
     const connection = { connectionId: text };
     const id = { id: text };
     const targets = { cwd: commandFields.cwd, placement: { ...text, enum: ['dock', 'window'] } };
@@ -207,7 +207,11 @@ export class Terminals {
     const wait = { waitMs: { ...integer, minimum: 0, maximum: 5000 } };
     const register = (name: string, description: string, fields: Args, required: string[], prepare: Parameters<typeof tool>[4],
       readOnly: Parameters<typeof tool>[5], enabled: NonNullable<Parameters<typeof this.tools.register>[0]['enabled']>) =>
-      this.tools.register({ ...tool(name, description, fields, required, prepare, readOnly), enabled });
+      this.tools.register({ ...tool(name, description, fields, required, prepare, readOnly), enabled,
+        // Snapshot the grant in the model's tool catalogue. A revoked or replaced
+        // connection then invalidates pending calls, including approvals.
+        get binding() { return name.startsWith('external_terminal_') ? external.connection?.id : undefined },
+      });
     register('external_terminal_connect', '探测当前运行端的外部终端应用并等待用户确认接入。', { application: text }, [],
       (args, context) => this.tools.plan(context, true, async () => {
         const grant = await this.external.connect(args.application, ownerOf(context), context.signal);
@@ -221,22 +225,23 @@ export class Terminals {
       const select = kind === 'internal' ? id : { ...connection, ...id };
       const required = kind === 'internal' ? ['id'] : ['connectionId', 'id'];
       const prefix = kind + '_terminal_';
-      register(prefix + 'list', '列出当前会话的' + name + '、窗口位置、Shell 和运行状态。', {}, [],
+      register(prefix + 'list', '列出当前会话的' + name + '、窗口位置、Shell 和运行状态。' + (kind === 'external'
+        ? 'attached 表示窗口已接入，active 表示 Shell 仍存活。窗口断开后任务继续运行，使用 control 的 reattach 恢复显示。' : ''), {}, [],
         (_args, context) => this.tools.plan(context, true, () => information({
           host: this.host, ...(kind === 'external' ? { connection: this.external.status().connection } : {}),
           terminals: this.list(ownerOf(context), kind).map(({ data: _data, ...item }) => item),
         })), true, enabled);
       register(prefix + 'open', '新建' + name + '。通过返回的 ID 执行、读取或控制。', kind === 'internal' ? targets
         : { ...connection, cwd: commandFields.cwd, placement: presentationChoice, windowId: text },
-        kind === 'internal' ? [] : ['connectionId'], (args, context) => this.tools.plan(context, false, async () => {
-          if (kind === 'external') return information(await this.openExternal(args, context));
-          return information(await this.start(args, context, true));
-        }), false, enabled);
+        kind === 'internal' ? [] : ['connectionId'], (args, context) => kind === 'external'
+          ? this.prepareExternalOpen(args, context)
+          : this.tools.plan(context, false, async () => information(await this.start(args, context, true))), false, enabled);
       register(prefix + 'run', '在选中的' + name + '内执行完整命令。长任务可使用 runId 读取。', { ...select, ...commandFields, ...wait },
         [...required, 'command'], async (args, context) => {
           const terminal = this.target(kind, args, context);
           try { return await this.prepareRun(args, context, terminal) }
           catch (error) {
+            if (context.authorization && error instanceof StaleToolError) throw error;
             const summary = { id: terminal.id, number: terminal.location.number, cwd: typeof args.cwd === 'string'
               ? resolve(terminal.cwd, args.cwd) : terminal.cwd };
             throw new ToolExecutionError(error, { ok: false, text: '', value: summary, summary });
@@ -260,29 +265,40 @@ export class Terminals {
               ...(output.resource ? { resources: [output.resource.id] } : {}) };
           });
         }, true, enabled);
-      register(prefix + 'control', '控制' + name + '。interrupt 中断前台任务并保留 Shell，close 结束终端。',
+      register(prefix + 'control', '控制' + name + '。interrupt 中断前台任务并保留 Shell，close 结束终端。' +
+        (kind === 'external' ? 'reattach 仅可重新接入仍存活的 Shell，已退出时请用原 cwd 新建终端。' : ''),
         { ...select, action: { ...text, enum: kind === 'internal' ? ['focus', 'interrupt', 'close'] : ['reattach', 'interrupt', 'close'] },
           runId: text }, [...required, 'action'], (args, context) => this.control(kind, args, context), 'per-call', enabled);
     }
   }
 
+  private terminalName(number: number, context: ToolContext) {
+    return (context.session.promptLanguage === 'en-US' ? 'Terminal ' : '终端 ') + number;
+  }
+
   private label(terminal: TerminalSession, context: ToolContext) {
-    const { number, title } = terminal.location;
-    return number ? (context.session.promptLanguage === 'en-US' ? 'Terminal ' : '终端 ') + number : title ?? terminal.id;
+    const application = terminal.location.presentation === 'external' ? this.external.connection?.application.name : undefined;
+    return [this.host, application, this.terminalName(terminal.location.number, context)].filter(Boolean).join(' · ');
   }
 
   private control(kind: Target, args: Args, context: ToolContext) {
     const terminal = this.target(kind, args, context);
     const action = string(args.action, '终端动作');
+    if (action === 'reattach') this.external.requireLive(terminal);
     const job = terminal.describe().runId;
     const run = args.runId === undefined ? job : string(args.runId, '终端任务');
     if (action === 'interrupt' && run && run !== job) throw new Error('终端任务已结束或已切换');
     const readOnly = action === 'focus' || action === 'interrupt' && run !== undefined;
     const userJob = action === 'interrupt' && !run;
     const confirmOnce = context.callId !== undefined && userJob;
-    const approvals = [{ kind: 'operation' as const, value: createHash('sha256')
-      .update(JSON.stringify([terminal.id, terminal.revision, action, run])).digest('hex'),
-    label: [this.host + ' · ' + this.label(terminal, context), terminal.cwd, action].join('\n') }];
+    const english = context.session.promptLanguage === 'en-US';
+    const effect = action === 'close' ? (english ? 'End the shell and its tasks' : '结束 Shell 及其任务')
+      : action === 'reattach' ? (english ? 'Reconnect the window to this shell' : '重新接入原有 Shell')
+      : (english ? 'Interrupt the foreground task' : '中断前台任务');
+    const identity = [terminal.id, terminal.revision, action, run];
+    if (kind === 'external') identity.push(terminal.location.connectionId);
+    const approvals = [{ kind: 'operation' as const, value: createHash('sha256').update(JSON.stringify(identity)).digest('hex'),
+      label: [this.label(terminal, context), terminal.cwd, effect].join('\n') }];
     return { ...this.tools.plan(context, readOnly, async () => {
       this.target(kind, args, context);
       if (action === 'focus' && kind === 'internal') this.show(terminal);
@@ -291,6 +307,7 @@ export class Terminals {
         terminal.interrupt(run);
       } else if (action === 'close') this.closeTerminal(terminal.id, terminal.owner);
       else if (action === 'reattach' && kind === 'external') {
+        this.external.requireLive(terminal);
         if (!this.external.attached(terminal.id)) {
           const grant = this.external.require(terminal.location.connectionId);
           await this.external.open(terminal, grant, grant.application.placements[0]!, context.signal);
@@ -319,19 +336,20 @@ export class Terminals {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  snapshot() { return { terminals: this.snapshotTerminals(), externalTerminal: this.external.status() } }
+  snapshot() { return { terminals: this.snapshotTerminals(), externalTerminal: { ...this.external.status(), host: this.host } } }
   private snapshotTerminals() {
     return [...this.terminals.values()].filter(item => !item.closed).map(item => this.describe(item));
   }
   private emit(): void { for (const listener of this.listeners) listener() }
   private get(id: string, owner?: TerminalOwner): TerminalSession {
     const item = this.terminals.get(id);
-    if (!item || item.closed) throw new Error('终端已关闭');
+    if (!item || item.closed) throw new StaleToolError('终端已关闭');
     if (!matches(item, owner)) throw new Error('终端不属于当前会话');
     return item;
   }
   private describe(item: TerminalSession) {
-    return { ...item.describe(), host: this.host, attached: this.external.attached(item.id), show: this.shows.get(item.id) };
+    return { ...item.describe(), host: this.host, attached: item.active && !item.closed && this.external.attached(item.id),
+      show: this.shows.get(item.id) };
   }
   list(owner?: TerminalOwner, kind?: Target) {
     return [...this.terminals.values()].filter(item => !item.closed && matches(item, owner) && (
@@ -354,11 +372,13 @@ export class Terminals {
     this.show(item);
     return this.describe(item);
   }
-  private async newTerminal(args: Args, context: ToolContext, location: TerminalLocation): Promise<TerminalSession> {
-    if (this.closing) throw new Error('运行端正在退出');
-    const workspace = this.workspace(context);
-    const cwd = this.tools.path(context, args.cwd ?? workspace?.path);
+  private terminalDirectory(args: Args, context: ToolContext) {
+    const cwd = this.tools.path(context, args.cwd ?? this.workspace(context)?.path);
     if (!this.files.statSync(cwd).isDirectory()) throw new Error('工作目录不可用');
+    return cwd;
+  }
+  private async newTerminal(cwd: string, context: ToolContext, target: Omit<TerminalLocation, 'number' | 'title'>): Promise<TerminalSession> {
+    if (this.closing) throw new Error('运行端正在退出');
     const workspaceId = context.session.workspaceId ?? context.homeWorkspaceId;
     const prepared = await this.environment.prepareShell(workspaceId, undefined, context.signal);
     const kind = prepared.shell.shell;
@@ -366,8 +386,12 @@ export class Terminals {
     if (kind === 'cmd' && cwd.startsWith('\\\\')) throw new Error('CMD 工作目录需要本地驱动器路径');
     context.signal.throwIfAborted();
     const owner = ownerOf(context);
+    if (target.presentation === 'external') {
+      this.external.require(target.connectionId);
+      if (this.tools.path(context, cwd) !== cwd) throw new StaleToolError('终端工作目录已变化');
+    }
     // Start at the current panel size so the first prompt also wraps correctly.
-    const peer = location.presentation === 'dock' ? [...this.terminals.values()].findLast(item =>
+    const peer = target.presentation === 'dock' ? [...this.terminals.values()].findLast(item =>
       !item.closed && item.location.presentation === 'dock' && matches(item, owner)) : undefined;
     const shell = await this.processes.openShellTerminal(prepared.launch, kind, cwd, peer?.columns, peer?.rows);
     if (this.closing || context.signal.aborted) {
@@ -376,9 +400,16 @@ export class Terminals {
       context.signal.throwIfAborted();
       throw new Error('运行端正在退出');
     }
-    if (location.presentation !== 'external') {
-      const peers = [...this.terminals.values()].filter(item => !item.closed && matches(item, owner));
-      location.number = 1 + Math.max(0, ...peers.map(item => item.location.number ?? 0));
+    let location: TerminalLocation;
+    if (target.presentation === 'external') {
+      // Windows from different chats share the same desktop. Don't reuse a
+      // number when a window closes or its application reconnects.
+      const number = ++this.externalNumber;
+      const title = ['Mokrew', this.terminalName(number, context), this.workspace(context)?.name, this.host].filter(Boolean).join(' · ');
+      location = { ...target, number, title };
+    } else {
+      const peers = [...this.terminals.values()].filter(item => !item.closed && item.location.presentation !== 'external' && matches(item, owner));
+      location = { ...target, number: 1 + Math.max(0, ...peers.map(item => item.location.number)) };
     }
     const item = new TerminalSession(shell, prepared, owner, context.session.workspaceId, cwd, location, () => this.emit(), path => {
       const real = this.files.realpathSync(path);
@@ -396,25 +427,33 @@ export class Terminals {
   }
   async start(args: Args, context: ToolContext, reveal = false) {
     const location = presentation(args.placement);
-    const item = await this.newTerminal(args, context, { presentation: location });
+    const item = await this.newTerminal(this.terminalDirectory(args, context), context, { presentation: location });
     if (reveal || location === 'window') this.show(item);
     return { ...this.describe(item), data: '' };
   }
-  async openExternal(args: Args, context: ToolContext) {
+  private prepareExternalOpen(args: Args, context: ToolContext) {
     const grant = this.external.require(args.connectionId);
     const placement = args.placement ?? grant.application.placements[0];
     if (placement !== 'window' && placement !== 'tab' && placement !== 'pane' || !grant.application.placements.includes(placement)) {
       throw new Error('外部终端不支持所选的窗口位置');
     }
-    const windowId = args.windowId === undefined ? 'mokrew-' + randomUUID() : string(args.windowId, '终端窗口');
-    if (args.windowId !== undefined && !this.list(ownerOf(context), 'external').some(item => item.windowId === windowId)) {
-      throw new Error('外部窗口不属于当前会话');
-    }
-    const item = await this.newTerminal(args, context, { presentation: 'external', connectionId: grant.id,
-      applicationId: grant.application.id, windowId, title: ['Mokrew', this.workspace(context)?.name, this.host].filter(Boolean).join(' · ') });
-    try { await this.external.open(item, grant, placement, context.signal) }
-    catch (error) { this.closeTerminal(item.id, item.owner); throw error }
-    return this.describe(item);
+    const windowId = args.windowId === undefined ? undefined : string(args.windowId, '终端窗口');
+    const parent = windowId && this.list(ownerOf(context), 'external').find(item => item.windowId === windowId && item.active && item.attached);
+    if (windowId && !parent) throw new StaleToolError('外部窗口未接入或不属于当前会话');
+    const cwd = this.terminalDirectory(args, context);
+    const mode = context.session.promptLanguage === 'en-US'
+      ? { window: 'Window', tab: 'Tab', pane: 'Pane' } : { window: '窗口', tab: '标签页', pane: '分窗' };
+    const label = [this.host, grant.application.name, mode[placement],
+      parent && this.terminalName(parent.number, context)].filter(Boolean).join(' · ') + '\n' + cwd;
+    const value = createHash('sha256').update(JSON.stringify(['external_terminal_open', grant.id, cwd, placement, windowId])).digest('hex');
+    return this.tools.plan(context, false, async () => {
+      this.external.require(grant.id);
+      const item = await this.newTerminal(cwd, context, { presentation: 'external', connectionId: grant.id,
+        applicationId: grant.application.id, windowId: windowId ?? 'mokrew-' + randomUUID() });
+      try { await this.external.open(item, grant, placement, context.signal) }
+      catch (error) { if (!item.closed) this.closeTerminal(item.id, item.owner); throw error }
+      return information(this.describe(item));
+    }, [{ kind: 'operation', value, label }]);
   }
   write(id: string, value: unknown, owner?: TerminalOwner): void {
     this.writeInput(this.get(id, owner), value);

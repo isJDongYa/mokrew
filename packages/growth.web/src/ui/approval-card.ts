@@ -44,6 +44,8 @@ export function createApprovalCard(app: Workbench) {
   feedback.hidden = true;
   card.append(heading, contents, controls, feedback);
   let active: { session: Session; turn: Turn; call: ToolCall; request: ToolAuthorization } | undefined;
+  let connection: string | undefined;
+  const requestId = () => connection ?? active?.request.id;
 
   function option(value: string, label: string): HTMLOptionElement {
     const item = element('option', '', label);
@@ -64,26 +66,48 @@ export function createApprovalCard(app: Workbench) {
   target.addEventListener('change', drawTargets);
 
   function decide(decision: 'allow' | 'deny'): void {
-    if (!active || allow.disabled) return;
-    const { request } = active;
-    const data = approvalDecision(active, decision, target.value as ApprovalTarget['kind'], scope.value as 'session' | 'workspace');
+    const id = requestId();
+    if (!id || allow.disabled) return;
+    const action = connection ? 'terminal.external.resolve' : 'approval.resolve';
+    const data = active ? approvalDecision(active, decision, target.value as ApprovalTarget['kind'], scope.value as 'session' | 'workspace')
+      : { id, allow: decision === 'allow' };
     feedback.hidden = true;
     allow.disabled = deny.disabled = target.disabled = scope.disabled = true;
     app.act(async () => {
       try {
-        await app.api('approval.resolve', data);
+        await app.api(action, data);
         await app.refresh();
       } catch (error) {
-        if (active?.request.id !== request.id) return;
+        if (requestId() !== id) return;
         feedback.textContent = error instanceof Error ? error.message : String(error);
         feedback.hidden = false;
       } finally {
-        if (active?.request.id === request.id) allow.disabled = deny.disabled = target.disabled = scope.disabled = false;
+        if (requestId() === id) allow.disabled = deny.disabled = target.disabled = scope.disabled = false;
       }
     });
   }
 
   function update(session?: Session): boolean {
+    const status = app.state?.externalTerminal;
+    const pending = status?.pending;
+    if (session && pending?.source === 'agent' && pending.sessionId === session.id) {
+      if (connection === pending.id) return true;
+      active = undefined;
+      connection = pending.id;
+      card.hidden = false;
+      title.textContent = app.tr('externalTerminalConfirm', { name: pending.application.name });
+      operation.textContent = [session.name, status?.host].filter(Boolean).join(' · ');
+      const workspace = app.state?.workspaces.find(item => item.id === session.workspaceId);
+      paths.replaceChildren(...(workspace ? [element('div', 'session-approval-target', workspace.path)] : []));
+      coverage.hidden = false;
+      coverage.textContent = app.tr('externalTerminalScope');
+      targetControl.hidden = scopeControl.hidden = detail.hidden = feedback.hidden = true;
+      allow.disabled = deny.disabled = false;
+      allow.textContent = app.tr('connect');
+      allow.setAttribute('aria-label', allow.textContent);
+      return true;
+    }
+    connection = undefined;
     const next = pendingApproval(session);
     card.hidden = !next;
     if (!session || !next) { active = undefined; return false }
@@ -117,5 +141,5 @@ export function createApprovalCard(app: Workbench) {
     return true;
   }
 
-  return { element: card, update, focus: () => (active?.request.once ? allow : target).focus({ preventScroll: true }) };
+  return { element: card, update, focus: () => (connection || active?.request.once ? allow : target).focus({ preventScroll: true }) };
 }

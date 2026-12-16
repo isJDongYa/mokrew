@@ -12,7 +12,7 @@ import type { PreparedShell } from './command-policy.js';
 export type TerminalOwner = { sessionId?: string; homeWorkspaceId?: string };
 export type Presentation = 'dock' | 'window' | 'external';
 export type TerminalLocation = {
-  presentation: Presentation; connectionId?: string; applicationId?: string; windowId?: string; title?: string; number?: number;
+  presentation: Presentation; connectionId?: string; applicationId?: string; windowId?: string; title?: string; number: number;
 };
 type Exit = { code: number | null; signal: string | number | null };
 type RunStatus = 'starting' | 'running' | 'exited' | 'interrupted' | 'uncertain';
@@ -67,6 +67,9 @@ export class TerminalSession {
   }
 
   get active(): boolean { return this.ownExit === undefined }
+  get title(): string | undefined {
+    return this.location.title && [this.location.title, this.cwd].join(' · ').replace(/[\x00-\x1f\x7f-\x9f]/gu, '');
+  }
   get working(): boolean { return Boolean(this.job) }
   get idle(): boolean { return this.active && this.prompt === 'ready' && !this.job }
   get pid(): number { return this.shell.pty.pid }
@@ -76,9 +79,9 @@ export class TerminalSession {
 
   describe() {
     return { id: this.id, ...this.owner, workspaceId: this.workspaceId, cwd: this.cwd,
-      ...this.location, pid: this.pid, shell: this.prepared.shell.path, active: this.active, exit: this.ownExit,
-      status: !this.active ? 'exited' : this.job ? 'running' : this.idle ? 'idle' : this.initialized ? 'busy' : 'starting',
-      runId: this.job?.id, columns: this.columns, rows: this.rows, offset: this.offset };
+      ...this.location, title: this.title, pid: this.pid, shell: this.prepared.shell.path, active: this.active && !this.closed, exit: this.ownExit,
+      status: this.closed ? 'closed' : !this.active ? 'exited' : this.job ? 'running' : this.idle ? 'idle' : this.initialized ? 'busy' : 'starting',
+      runId: this.closed ? undefined : this.job?.id, columns: this.columns, rows: this.rows, offset: this.offset };
   }
   transcript() { return { ...this.describe(), data: this.data } }
 

@@ -103,6 +103,17 @@ export function documentToolView(session: Session, tool: ToolCall): ResultView |
   return previous;
 }
 
+export function terminalShellStatus(value: Record<string, unknown>, tr: Translate): string | undefined {
+  const external = value.presentation === 'external';
+  if (!external && value.presentation !== 'dock' && value.presentation !== 'window') return;
+  if (value.status === 'closed') return tr('terminalClosed');
+  if (value.active === false || value.status === 'exited') return tr('terminalShellExited');
+  const attachment = external && typeof value.attached === 'boolean' ? tr(value.attached ? 'terminalAttached' : 'terminalDetached') : undefined;
+  const status = value.status === 'running' ? tr('running') : value.status === 'idle' ? tr('toolIdle')
+    : value.status === 'busy' ? tr('terminalBusy') : value.status === 'starting' ? tr('terminalStarting') : undefined;
+  return [attachment, status].filter(Boolean).join(' · ') || undefined;
+}
+
 export function describeTool(state: Snapshot | undefined, session: Session, tool: ToolCall, tr: Translate) {
   const { input, result } = tool;
   const mcp = /^mcp__(.+?)__(.+)$/u.exec(tool.name);
@@ -146,12 +157,20 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     target = join(str(entry.directoryName ?? entry.name ?? input.name ?? input.id), path ?? str(entry.language ?? input.language));
   }
   else if (tool.name.startsWith('computer_')) target = tool.authorization?.targets[0]?.label || str(input.windowId ?? input.display) || '';
-  else if (tool.name.includes('_terminal_') && !isTerminalRun(tool.name)) {
+  else if (tool.name.includes('_terminal_')) {
     const value = obj(result?.value);
     const number = integer(value.number ?? result?.summary?.number)
       ?? state?.terminals.find(item => item.id === input.id && item.sessionId === session.id)?.number;
-    target = number ? tr('terminalTab', { number })
-      : str(value.title ?? value.application ?? input.cwd ?? input.application ?? input.id) || '';
+    const terminal = number ? tr('terminalTab', { number }) : undefined;
+    if (isTerminalRun(tool.name)) target = join(terminal, str(input.command));
+    else if (tool.name === 'external_terminal_connect') {
+      const external = state?.externalTerminal;
+      target = str(value.application) || external?.candidates.find(item => item.id === input.application)?.name ||
+        (external?.pending?.sessionId === session.id ? external.pending.application.name : '');
+    } else if (tool.name === 'external_terminal_list') target = str(obj(obj(value.connection).application).name) || '';
+    else if (tool.name === 'external_terminal_open' && !terminal) target = str(input.cwd)
+      || state?.workspaces.find(item => item.id === session.workspaceId)?.path || '';
+    else target = terminal ?? str(value.title ?? input.cwd) ?? '';
   }
   if (tool.name === 'terminal_run' && !target) target = state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
@@ -165,14 +184,16 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     : !result?.ok || failure || tool.authorization?.decision === 'deny' ? 'failed'
     : terminalJob && (value.status === 'running' || value.status === 'starting') ? 'running'
     : signal || (exit !== undefined && exit !== 0) ? 'failed' : 'completed';
-  const statusText = terminalJob && failure === 'timed-out' ? tr('toolTimedOut')
+  const shell = status === 'completed' && !terminalJob && tool.name.startsWith('external_terminal_')
+    ? terminalShellStatus(value, tr) : undefined;
+  const statusText = shell ?? (terminalJob && failure === 'timed-out' ? tr('toolTimedOut')
     : terminalJob && value.status === 'interrupted' ? tr('toolInterrupted')
     : terminalJob && value.status === 'uncertain' ? tr('uncertain')
     : terminalJob && value.status === 'running' ? tr('toolTerminalJobActive')
     : terminalJob && value.status === 'starting' ? tr('running')
     : exit !== undefined && (!failure || value.status === 'exited') ? tr('terminalExitStatus', { code: exit }) : (failure ? undefined : signal) ?? tr(
     failure === 'timed-out' ? 'toolTimedOut' : failure === 'cancelled' ? 'toolCancelled'
-      : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status);
+      : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status));
   return { title, target, status, statusText } as const;
 }
 

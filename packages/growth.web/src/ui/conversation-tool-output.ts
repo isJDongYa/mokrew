@@ -1,6 +1,6 @@
 import { array, integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ToolCall, ToolResult } from '@mokrew/contracts/schema';
-import { describeTool } from '@mokrew/workbench/tool-ui';
+import { describeTool, terminalShellStatus } from '@mokrew/workbench/tool-ui';
 import { button, element, icon, resourceIcon } from './dom.js';
 import { fileTarget, resultTarget, webTarget } from './conversation-tool-target.js';
 import type { ToolDisplay } from './conversation-tool-target.js';
@@ -237,18 +237,20 @@ function terminalOutput(display: ToolDisplay, tool: ToolCall, result: ToolResult
   const { app } = display;
   const value = { ...result.summary, ...obj(result.value) };
   const location = value.presentation ?? tool.input.placement;
+  const shellStatus = (row: Record<string, unknown>) => terminalShellStatus(row, (key, args) => app.tr(key, args))
+    ?? statusText(display, row.status);
   const placement = location === 'dock' ? app.tr('toolTerminalDockLocation') : location === 'window' ? app.tr('terminalWindow')
     : location === 'external' ? app.tr('toolTerminalExternalLocation') : str(location);
   const fields = toolFields([[app.tr('toolWorkingDirectory'), str(value.cwd ?? tool.input.cwd)],
     [app.tr('toolShell'), str(value.shell)], [app.tr('toolHost'), str(value.host)],
     [app.tr('toolPlacement'), placement], [app.tr('toolStatus'), tool.input.runId && tool.name.endsWith('_read')
       ? describeTool(app.state, display.session, { ...tool, result }, (key, args) => app.tr(key, args)).statusText
-      : statusText(display, value.status)],
+      : shellStatus(value)],
     [app.tr('name'), str(value.application)]]);
   if (tool.name.endsWith('_list')) {
     return catalogue(display, array(value.terminals ?? result.value), row => catalogueItem(
       typeof row.number === 'number' ? app.tr('terminalTab', { number: row.number }) + ' · ' + str(row.cwd) : str(row.title ?? row.cwd),
-      str(row.shell), statusText(display, row.status)));
+      str(row.shell), shellStatus(row)));
   }
   if (!tool.name.endsWith('_read') || !result.text) return fields;
   const output = element('div', 'tool-structured');

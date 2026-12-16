@@ -207,7 +207,6 @@ export class Workbench {
   private managementReturn?: HTMLElement;
   private terminalShow = 0;
   private readonly terminalPopups = new Map<string, Window>();
-  private terminalPair?: string;
   private compact = false;
 
   tr(label: Label, values?: Record<string, string | number>): string { return say(this.language, label, values) }
@@ -686,7 +685,6 @@ export class Workbench {
     connection.replaceChildren();
     slab.hidden = false;
     this.render();
-    this.showExternalTerminalRequest();
     this.events();
     await window.mokrew?.fileWindowReady?.(this.localRuntime);
   }
@@ -752,7 +750,6 @@ export class Workbench {
           ? [key.slice(5)] : []));
     }
     this.offline = false;
-    this.showExternalTerminalRequest();
     const requestedTerminals = snapshot.terminals.filter(item => (item.show ?? 0) > this.terminalShow
       && toolOwnerKey(item) === toolOwnerKey(this.toolOwner));
     this.terminalShow = Math.max(this.terminalShow, ...snapshot.terminals.map(item => item.show ?? 0));
@@ -1404,12 +1401,6 @@ export class Workbench {
       if (!activate) window.focus();
     }
     return Boolean(opened);
-  }
-  private showExternalTerminalRequest(): void {
-    const pending = this.state?.externalTerminal?.pending;
-    if (!pending || pending.id === this.terminalPair || toolOwnerKey(pending) !== toolOwnerKey(this.toolOwner)) return;
-    this.terminalPair = pending.id;
-    if (!this.management) this.openManagement('external-terminals');
   }
   private acceptTypography(value: unknown, revision: number): void {
     if (this.pendingFonts || revision !== this.fontRevision) return;

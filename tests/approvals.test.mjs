@@ -96,6 +96,7 @@ async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli')
   };
   return {
     folder, advertised, entry, pending, approvals: () => runtime.snapshot().approvals,
+    externalTerminals: () => runtime.tree.startById('mokrew.terminals').external,
     storedTurn: (sessionId, id) => runtime.store.read().sessions.find(session => session.id === sessionId).turns.find(turn => turn.id === id),
     async reopen() { await runtime.close(); runtime = new RunningTree(data, browserHost); },
     async workspace(name) {
@@ -288,6 +289,72 @@ test('pending and remembered approvals persist across restart, while mode change
     assert.equal(readFileSync(direct, 'utf8'), 'execute as full access');
     assert.deepEqual(f.approvals().map(item => item.id), [rule.id], 'switching to full access does not add a remembered grant');
     await assert.rejects(f.decide(previous, 'allow', 'file', 'workspace'));
+  });
+
+test('external terminal approvals bind the session, application, directory and original connection',
+  { timeout: 90_000 }, async t => {
+    const f = await fixture(t, undefined, 'web');
+    const workspace = await f.workspace('Terminal approval');
+    const session = await f.session(workspace, 'approval', 'External');
+    const external = f.externalTerminals();
+    const clients = [];
+    external.bridge = {
+      terminalApplications: () => [{ id: 'test', name: 'Test Terminal', path: '/fixture', placements: ['window'] }],
+      async launchExternalTerminal(_app, { ticket }) {
+        clients.push(external.attach(ticket));
+        return () => {};
+      },
+    };
+    await f.entry('terminal.external.status');
+    const connect = async allow => {
+      const sent = await f.send(session, 'external_terminal_connect', { application: 'test' });
+      for (let i = 0; i < 400 && !external.connecting; i++) await delay(25);
+      const { pending } = external.status();
+      assert.equal(pending?.source, 'agent');
+      assert.equal(pending.sessionId, session.id);
+      const { connection } = await f.entry('terminal.external.resolve', { id: pending.id, allow });
+      assert.equal(firstResult(await f.finish(sent)).ok, allow);
+      assert.equal(external.status().pending, undefined);
+      return connection?.id;
+    };
+    assert.equal(await connect(false), undefined);
+    const original = await connect(true);
+    const stale = await f.send(session, 'external_terminal_open', { connectionId: original });
+    const first = await f.pending(stale);
+    assert.ok(first.targets[0].label.includes('Test Terminal'));
+    assert.ok(first.targets[0].label.endsWith(workspace.path));
+    await f.entry('terminal.external.disconnect');
+    await f.decide(first, 'allow', 'operation', 'session');
+    assert.equal(firstResult(await f.finish(stale)).ok, false);
+    assert.equal(clients.length, 0);
+    const connectionId = await connect(true);
+    const open = await f.send(session, 'external_terminal_open', { connectionId });
+    const second = await f.pending(open);
+    assert.notEqual(first.targets[0].value, second.targets[0].value);
+    await f.decide(second, 'allow', 'operation', 'session');
+    const item = firstResult(await f.finish(open)).value;
+    assert.equal(item.attached, true);
+    assert.equal(item.number, 1);
+    const target = { session: session.id, id: item.id };
+    for (let i = 0; i < 200 && (await f.entry('terminal.read', target)).status !== 'idle'; i++) await delay(25);
+    const control = action => f.send(session, 'external_terminal_control', { connectionId, id: item.id, action });
+    const close = await control('close');
+    const confirmation = await f.pending(close);
+    const label = confirmation.targets[0].label;
+    assert.ok(label.includes(workspace.path));
+    assert.equal(label.split(item.host).length, 2);
+    assert.match(label, /(?:终端|Terminal) 1/u);
+    assert.doesNotMatch(label, /\bclose\b/u);
+    await f.decide(confirmation, 'deny');
+    await f.finish(close);
+    external.detach(clients[0].handle);
+    const reattach = await control('reattach');
+    const waiting = await f.pending(reattach);
+    await f.entry('terminal.write', { ...target, input: 'exit\r' });
+    for (let i = 0; i < 200 && (await f.entry('terminal.read', target)).active; i++) await delay(25);
+    await f.decide(waiting, 'allow', 'operation', 'session');
+    assert.match(firstResult(await f.finish(reattach)).text, /终端进程已结束/u);
+    assert.equal(clients.length, 1);
   });
 
 test('interactive terminals share command policy, keep their shell, and page completed output', { timeout: 120_000 }, async t => {
