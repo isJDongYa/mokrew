@@ -85,7 +85,7 @@ export async function checkDocxTextBoxes({ openOffice, reopenSavedOffice, saveDo
   await saveDocument();
   const saved = unzipSync(readFileSync(source));
   const xml = Buffer.from(saved['word/document.xml']).toString();
-  assert.match(xml, /<wps:linkedTxbx[^>]*id="[^"]+"[^>]*seq="1"/u);
+  assert.match(xml, /<[\w.-]+:linkedTxbx[^>]*id="[^"]+"[^>]*seq="1"/u);
   assert.equal((xml.match(/Approval transferred\./gu) ?? []).length, 1);
   await reopenSavedOffice(name, paper);
   await story(heading, 'Valve opening checked.');
