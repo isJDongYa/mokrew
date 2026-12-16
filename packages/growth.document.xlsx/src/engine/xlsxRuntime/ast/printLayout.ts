@@ -201,8 +201,10 @@ export function createSheetPrintLayout(source: PrintSource) {
   const settings = source.printSettings ?? {};
   const setup = settings.pageSetup ?? {};
   const paper = sheetPaperDimensions(setup);
-  const width = paper.width * 96 / 25.4;
-  const height = paper.height * 96 / 25.4;
+  // Reverse the authored inch-to-mm conversion before applying the CSS
+  // resolution. An exact 4-inch sheet must still be 384 CSS pixels wide.
+  const width = paper.width / 25.4 * 96;
+  const height = paper.height / 25.4 * 96;
   const margins = settings.margins ?? { top: .75, bottom: .75, left: .7, right: .7, header: .3, footer: .3 };
   const padding = Object.fromEntries(Object.entries(margins).map(([side, value]) => [side, Math.max(0, value) * 96]));
   const availableWidth = Math.max(1, width - padding.left! - padding.right! - (settings.options?.headings ? 38 : 0));
