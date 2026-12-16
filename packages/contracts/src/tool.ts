@@ -16,6 +16,7 @@ export interface ToolContext {
   signal: AbortSignal;
 }
 export interface PreparedTool {
+  question?: import('./questions.js').QuestionRequest;
   canRetry: boolean;
   readOnly?: boolean;
   approvalTargets?: ApprovalTarget[];

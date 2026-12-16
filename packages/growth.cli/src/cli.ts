@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
+import { selectedSystemPrompt } from '@mokrew/workbench/session-ui';
 import { errorText } from '@mokrew/contracts/schema';
 import { installation } from '@mokrew/tree/installation';
 import { appVersion } from '@mokrew/tree/startup';
@@ -19,71 +20,9 @@ import { Profile } from './profile.js';
 import { connectSsh } from './remote.js';
 import { terminalContext } from './terminal-context.js';
 import { accountLabel, signIn, signOut } from './account.js';
+import { findCommand, help, usage } from './command-line.js';
 
 type Command = typeof commands[number];
-
-const aliases = new Map([['ws', 'workspace'], ['ss', 'session'], ['msg', 'message'], ['ref', 'reference']]);
-const sessionAliases = new Map([['ct', 'content'], ['perm', 'permission']]);
-
-function canonical(args: string[]): string[] {
-  const [group, action, ...rest] = args;
-  if (!group) return [];
-  const first = aliases.get(group) ?? group;
-  if (action === undefined) return [first];
-  return [first, first === 'session' ? sessionAliases.get(action) ?? action : action, ...rest];
-}
-
-function matches(path: string[], args: string[]) {
-  return path.every((part, index) => part === args[index]);
-}
-
-function findCommand(args: string[]) {
-  return commands.filter(command => matches(command.path, args))
-    .reduce<Command | undefined>((longest, command) => !longest || longest.path.length < command.path.length ? command : longest, undefined);
-}
-
-function usage(command: Command) {
-  return ['mokrew', ...command.path, command.usage].filter(Boolean).join(' ');
-}
-
-function help(path: string[]) {
-  const entries = commands.filter(command => matches(path, command.path));
-  if (!entries.length) throw new Error('未知命令 ' + path.join(' '));
-  if (!path.length) {
-    return [
-      '用法  mokrew <命令> [参数]',
-      '',
-      '  start       在后台启动本机运行端',
-      '  stop        停止本机运行端',
-      '  connect     通过本机运行端连接 SSH 主机',
-      '  disconnect  断开远程连接并切回本机',
-      '  login       在官网授权登录墨伴账号',
-      '  logout      退出本机的墨伴账号',
-      '  status      查看当前工作区、会话、草稿、授权和模型状态',
-      '  workspace   管理和切换工作区',
-      '  session     切换或归档会话、查看内容、设置权限、模型和思考档位',
-      '  goal        标记或取消目标草稿，管理已提交的目标',
-      '  archive     列出、还原或删除归档会话',
-      '  message     编辑及发送草稿',
-      '  reference   管理草稿中的文件、目录和技能引用（ref）',
-      '  skill       列出可引用的技能',
-      '  provider    连接和切换提供商',
-      '  approval    处理当前会话的授权',
-      '  terminal    管理或接入外部终端',
-      '  version     显示版本',
-      '  tui         打开交互式终端工作台',
-      '',
-      '运行 mokrew <命令> --help 查看用法。列表可用显示的序号或稳定 ID 选择。',
-      '别名  mk、ws、ss、msg、ref、session ct、ss perm',
-    ].join('\n');
-  }
-  return entries.flatMap(command => [
-    usage(command) + '  ' + command.description,
-    ...command.options.map(option => '  --' + option.name + (option.value ? ' <' + option.value + '>' : '') + '  ' + option.description),
-    ...(['message send', 'session use', 'session wait', 'session retry'].includes(command.path.join(' '))
-      ? ['  Esc 或 Ctrl+C 退出等待，保留待处理请求。session use 切回会话时会自动恢复授权提示。', '  使用 --json 或重定向时，可通过 mokrew approval pending 查看授权请求。'] : []),
-  ]).concat('', '  --json  输出结构化结果').join('\n');
-}
 
 function parse(command: Command, args: string[]): Input {
   const positional: string[] = [];
@@ -160,6 +99,7 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
       return thinking?.level ?? thinking?.mode ?? (thinking?.budget === undefined ? 'default' : String(thinking.budget));
     };
     const { session, workspace } = context;
+    const systemPrompt = selectedSystemPrompt(context.snapshot, session, draft?.template);
     const account = target ? accountStatus : context.snapshot.account;
     const url = target ? local?.url : remote ? process.env.MOKREW_RUNTIME_URL : identity.url;
     const runtime = { connection, online: true, pid: identity.pid, tree: identity.tree, boot: identity.boot,
@@ -169,7 +109,7 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
       account: account ? { state: account.state, profile: account.profile } : null,
       session: session ? { id: session.id, name: session.name, ...activity } : { id: null, ...activity },
       provider: current.provider ? { id: current.provider.id, name: current.provider.name } : null,
-      selection: current.selection ?? null, approvals, draft: composer,
+      selection: current.selection ?? null, systemPrompt, approvals, draft: composer,
     };
     const lines = [
       '运行端  ' + endpoint + ' · 已连接 · PID ' + identity.pid + (identity.mode ? ' · ' + modeLabels[identity.mode] : ''),
@@ -179,6 +119,7 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
       ...(identity.directory ? ['数据目录  ' + identity.directory] : []),
       '工作区  ' + (workspace ? workspace.name + ' (' + workspace.id + ')' + (workspace.path ? '  ' + workspace.path : '') : '未选择'),
       '会话  ' + (session ? session.name + ' (' + session.id + ')' : '会话首页'),
+      '系统提示词  ' + systemPrompt.name + (!systemPrompt.available ? ' · 不可用' : systemPrompt.isDefault ? ' · 默认' : ''),
       '执行  ' + progressLabels[activity.state] + (activity.turn ? ' · 第 ' + activity.turn + ' 轮' : '')
         + (activity.queued ? ' · 排队 ' + activity.queued : ''),
       '提供商  ' + (current.provider?.name ?? '未选择'),
@@ -186,6 +127,7 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
       '思考  ' + (current.model ? effort(current.selection) : '未选择'),
       '权限  ' + activity.permission,
       '授权  待处理 ' + approvals.pending + ' · 已保存 ' + approvals.saved,
+      ...(activity.questions ? ['提问  ' + activity.questions + ' 组可回答 · mk que ls'] : []),
       '草稿  ' + (composer ? (composer.directive ? '^goal · ' : '') + composer.characters + ' 字符 · ' + composer.references + ' 项引用'
         : workspace ? '运行端需更新' : '未选择工作区'),
     ];
@@ -217,8 +159,7 @@ async function runService(): Promise<number> {
   finally { process.off('SIGINT', stop); process.off('SIGTERM', stop) }
 }
 
-async function main(argv: string[]): Promise<number> {
-  const args = canonical(argv);
+async function main(args: string[]): Promise<number> {
   const separator = args.indexOf('--');
   const options = separator < 0 ? args : args.slice(0, separator);
   if (!args.length || options.includes('--help') || options.includes('-h')) {
@@ -226,10 +167,7 @@ async function main(argv: string[]): Promise<number> {
     return emit({ data: null, text: help(helpPath) });
   }
   const selected = findCommand(args);
-  if (!selected) {
-    if (commands.some(command => matches(args, command.path))) return emit({ data: null, text: help(args) });
-    throw new Error('未知命令 ' + args[0] + '。请运行 mokrew --help');
-  }
+  if (!selected) return emit({ data: null, text: help(args) });
   const input = parse(selected, args.slice(selected.path.length));
   const group = selected.path[0];
   if (group === 'version') return emit({ data: appVersion, text: appVersion }, input.json);
@@ -287,7 +225,7 @@ async function main(argv: string[]): Promise<number> {
     const account = target && group === 'status'
       ? await base.call<AccountStatus>('account.status', {}, controller.signal) : undefined;
     if (target && !target.online) {
-      if (group !== 'status') throw new Error('远程 · ' + target.host + ' · 已断线，可重连或运行 mokrew disconnect');
+      if (group !== 'status') throw new Error('远程 · ' + target.host + ' · 已断线，可重连或运行 mk disc 切回本机');
       return emit({ data: { runtime: { connection: 'remote', host: target.host, online: false },
         account: account ? { state: account.state, profile: account.profile } : null },
         text: '运行端  远程 · ' + target.host + ' · 已断线' + (target.error ? '\n' + target.error : '') +

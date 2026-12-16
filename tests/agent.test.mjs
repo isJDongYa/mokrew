@@ -11,7 +11,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as spawnTerminal } from 'node-pty';
 import { toolResultMime } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
+import { pendingQuestions } from '../dist/tree/node_modules/@mokrew/contracts/dist/questions.js';
+import { QuestionForms } from '../dist/tree/node_modules/@mokrew/workbench/dist/question-ui.js';
 import { readProgress, waitForReply } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/conversation.js';
+import { commands } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/commands.js';
+import { findCommand, help, usage } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/command-line.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 import { Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
@@ -132,6 +136,165 @@ async function untilGoalState(runtime, id, ready) {
     await delay(25, undefined, { signal });
   }
 }
+
+test('ask_user keeps custom answers and per-item skips local across new questions and batch switches', () => {
+  const options = [{ label: 'One' }, { label: 'Two' }];
+  const tools = [{ question: { id: 'a', questions: [{ type: 'single', options }, { type: 'multiple', options }] } }];
+  const session = { id: 'example', turns: [{ id: 'turn', status: 'running', steps: [{ kind: 'assistant', tools }] }] };
+  const forms = new QuestionForms();
+  forms.sync(session);
+  const first = forms.current;
+  first.choose();
+  first.setText('Custom answer');
+  first.index++;
+  first.choose('One');
+  first.choose();
+  assert.equal(first.complete, false);
+  first.setText('Other');
+  first.skipItem();
+  tools.push({ question: { id: 'b', questions: [{ type: 'text', options: [] }] } });
+  forms.sync(session);
+  assert.equal(forms.current, first);
+  forms.move(1);
+  forms.current.setText('Second batch');
+  forms.move(-1);
+  assert.deepEqual(forms.current.args().answers, [{ selected: [], text: 'Custom answer' }, null]);
+  first.skipItem();
+  assert.deepEqual(first.args().answers[1], { selected: ['One'], text: 'Other' });
+  first.choose();
+  assert.deepEqual(first.args().answers[1], { selected: ['One'], text: '' });
+  tools[0].question.answers = [null, null];
+  forms.sync(session);
+  assert.equal(forms.current.answer.text, 'Second batch');
+});
+
+test('ask_user advances without waiting, retains local answers across batches and submits once during generation', async t => {
+  const { runtime } = runtimeFixture(t);
+  const { id } = await runtime.dispatch('session.new', { name: 'Questions', permissionMode: 'full' });
+  const requests = [];
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const options = [{ label: 'One', recommended: true }, { label: 'Two' }];
+  const questions = [{ question: 'Pick one', type: 'single', options }, { question: 'Pick several', type: 'multiple', options },
+    { question: 'Comments?', type: 'text' }];
+  await choose(runtime, await fakeProvider(t, async body => {
+    requests.push(body);
+    if (requests.length === 1) return called('ask_user', { questions }, 'first');
+    if (requests.length === 2) return called('ask_user', { questions: [questions[2]] }, 'second');
+    if (requests.length === 3) { await release.promise; return text('Kept working') }
+    return text('Updated');
+  }));
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'Work independently' });
+  const live = await untilGoalState(runtime, id, () => requests.length === 3);
+  assert.equal(live.turns[0].status, 'running');
+  assert.ok(requests[0].tools.some(tool => tool.function.name === 'ask_user'));
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).ok, true);
+  const forms = new QuestionForms();
+  forms.sync(live);
+  assert.equal(forms.items.length, 2);
+  const first = forms.current;
+  assert.equal(first.complete, false);
+  assert.deepEqual(first.answer.selected, []);
+  first.choose('Two');
+  first.index++;
+  first.choose('One');
+  first.choose('Two');
+  assert.throws(() => first.args(), /回答或跳过/u);
+  const send = args => runtime.dispatch('question.answer', args);
+  const base = first.args(true);
+  await assert.rejects(send({ ...base, answers: [null] }), /回答或跳过/u);
+  await assert.rejects(send({ ...base, answers: [{ selected: ['Invalid'] }, null, null] }), /无效/u);
+  await assert.rejects(send({ ...base, answers: [null, { selected: ['Two', 'Two'] }, null] }), /无效/u);
+  await assert.rejects(send({ ...base, turnId: 'stale' }), /失效/u);
+  forms.move(1);
+  const skipped = forms.current.args(true);
+  assert.equal((await send(skipped)).skipped, true);
+  await assert.rejects(send(skipped), /失效/u);
+  const partial = await runtime.dispatch('session.show', { id });
+  assert.deepEqual(partial.turns[0].supplements, []);
+  forms.sync(partial);
+  assert.equal(forms.current, first);
+  assert.equal(first.index, 1);
+  assert.deepEqual(first.answer.selected, ['One', 'Two']);
+  first.index++;
+  first.skipItem();
+  const args = first.args();
+  const results = await Promise.allSettled([send(args), send(args)]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(results.find(r => r.status === 'fulfilled').value.receipt.state, 'supplement');
+  release.resolve();
+  const { turn } = await runtime.dispatch('message.wait', { requestId }, wait());
+  assert.equal(turn.status, 'complete');
+  assert.equal(turn.steps.filter(step => step.kind === 'supplement').length, 1);
+  assert.equal(requests.length, 4);
+  const last = requests.at(-1).messages.at(-1);
+  assert.equal(last.role, 'user');
+  const payload = JSON.parse(last.content.match(/\[USER ANSWERS\]\n(.+)\n\[\/USER ANSWERS\]/u)[1]);
+  assert.deepEqual(payload, { requestId: args.requestId, answers: questions.map(({ question }, i) => ({ question, answer: args.answers[i] })) });
+  const complete = await runtime.dispatch('session.show', { id });
+  assert.equal(complete.turns.length, 1);
+  assert.deepEqual(pendingQuestions(complete), []);
+});
+
+test('ask_user survives restart, skips silently and accepts a late answer in a separate turn', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const { id } = await runtime.dispatch('session.new', { name: 'Late answer', permissionMode: 'read-only' });
+  let calls = 0;
+  await choose(runtime, await fakeProvider(t, () => {
+    calls++;
+    if (calls === 1) return called('ask_user', { questions: [{ type: 'single', question: 'Invalid', options: [] }] }, 'invalid');
+    if (calls === 2 || calls === 3) return called('ask_user', { questions: [{ type: 'text', question: 'Name ' + calls }] }, 'ask-' + calls);
+    return text('Finished');
+  }));
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'Start' });
+  const { turn } = await runtime.dispatch('message.wait', { requestId }, wait());
+  assert.equal(turn.status, 'complete');
+  assert.equal(calls, 4);
+  const [one, two] = pendingQuestions(await runtime.dispatch('session.show', { id }));
+  assert.equal(one.questions[0].question, 'Name 2');
+  await runtime.dispatch('question.answer', { ...two, answers: [null] });
+  await runtime.close();
+  const reopened = new RunningTree(join(folder, 'data'));
+  try {
+    const session = await reopened.dispatch('session.show', { id });
+    assert.deepEqual(pendingQuestions(session), [one]);
+    assert.equal(session.turns.length, 1);
+    assert.equal(session.queue.length, 0);
+    const { receipt } = await reopened.dispatch('question.answer', { ...one, answers: [{ text: 'New name' }] });
+    assert.equal(receipt.state, 'queued');
+    const next = await reopened.dispatch('message.wait', { requestId: receipt.requestId }, wait());
+    assert.equal(next.turn.status, 'complete');
+    assert.equal(next.turn.input.questionId, one.requestId);
+    assert.equal(calls, 5);
+    assert.deepEqual(pendingQuestions(await reopened.dispatch('session.show', { id })), []);
+  } finally { await reopened.close() }
+});
+
+test('ask_user cannot grant permission or bypass a pending approval', async t => {
+  const { runtime } = runtimeFixture(t);
+  const { id } = await runtime.dispatch('session.new', { name: 'Review', permissionMode: 'approval' });
+  let calls = 0;
+  await choose(runtime, await fakeProvider(t, () => {
+    calls++;
+    if (calls === 1) return called('ask_user', { questions: [{ type: 'text', question: 'File name?' }] }, 'question');
+    if (calls === 2) return called('file_write', { path: 'permission-required.txt', mode: 'create', content: 'data' }, 'write');
+    return text('Done');
+  }));
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'Prepare a file' });
+  const session = await untilGoalState(runtime, id, s => s.turns[0]?.status === 'waiting');
+  const [batch] = pendingQuestions(session);
+  const tool = session.turns[0].steps.at(-1).tools[0];
+  assert.equal(tool.name, 'file_write');
+  await assert.rejects(runtime.dispatch('question.answer', { ...batch, answers: [{ text: 'Allow' }] }), /授权请求/u);
+  assert.equal(runtime.sessions.status(requestId).turn.status, 'waiting');
+  await runtime.dispatch('approval.resolve', { sessionId: id, turnId: batch.turnId, callId: tool.id,
+    approvalId: tool.authorization.id, decision: 'deny' });
+  const { turn } = await runtime.dispatch('message.wait', { requestId }, wait());
+  assert.equal(turn.status, 'complete');
+  assert.equal(turn.steps[1].tools[0].result.ok, false);
+  assert.equal((await runtime.dispatch('question.answer', { ...batch, answers: [null] })).skipped, true);
+  assert.equal(calls, 3);
+});
 
 test('a goal verifies each main turn in a hidden read-only session and continues through the normal user role', async t => {
   const { runtime, folder } = runtimeFixture(t);
@@ -1690,6 +1853,108 @@ test('CLI stops waiting if the original goal is removed or paused', async () => 
   }
 });
 
+test('CLI sysprompt selects a home draft prompt, binds it on send and keeps existing sessions read-only', { timeout: 60_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-prompts-'));
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'prompt-a' };
+  const { command, start } = makeCli(env);
+  const { command: other } = makeCli({ ...env, MOKREW_CLI_CONTEXT: 'prompt-b' });
+  const prompts = [];
+  const { runtime } = host;
+  await choose(runtime, await fakeProvider(t, body => {
+    prompts.push(body.messages.find(item => item.role === 'system')?.content);
+    return text('Received');
+  }));
+  const custom = await runtime.dispatch('template.save', { id: 'cli-reviewer', name: '校对助手', purpose: '措辞检查',
+    language: 'zh-CN', body: 'Review fixture for {{ workspace.name }}.' });
+  const french = await runtime.dispatch('template.save', { id: 'cli-fr', name: '法语助手', language: 'fr', body: 'En français.' });
+  const original = await command('sp', 'show');
+  assert.equal(original.isDefault, true);
+  assert.equal(original.readOnly, false);
+  assert.equal(original.body, undefined);
+  await assert.rejects(command('sp', 'use', '2'), /sysprompt list/u);
+  const list = await command('sysprompt', 'ls');
+  assert.deepEqual(list.filter(item => item.current).map(item => item.id), [original.id]);
+  assert.equal(list.find(item => item.id === french.id).available, false);
+  await assert.rejects(command('sp', 'use', french.id), /语言版本/u);
+  assert.equal((await command('sp', 'show')).id, original.id);
+  const number = String(list.find(item => item.id === custom.id).number);
+  const file = join(folder, 'notes.txt');
+  writeFileSync(file, 'Notes');
+  await command('msg', 'Please review');
+  await command('ref', file);
+  await command('goal', 'set');
+  const draft = await command('msg');
+  assert.equal((await command('sp', 'use', number)).id, custom.id);
+  const selected = await command('msg');
+  assert.equal(selected.systemPrompt.id, custom.id);
+  assert.equal(selected.body, draft.body);
+  assert.equal(selected.directive, 'goal');
+  assert.deepEqual(selected.references, draft.references);
+  await command('sysprompt', 'use', custom.name);
+  assert.equal((await command('msg')).version, selected.version);
+  assert.equal((await command('st')).systemPrompt.id, custom.id);
+  assert.equal((await other('sp', 'show')).id, original.id);
+  assert.match(await start('sp', 'show').done, /校对助手.*新会话/u);
+  assert.equal((await command('sp', 'show', '--body')).body, custom.body);
+  assert.equal((await command('sp', 'reset')).id, original.id);
+  const reset = await command('msg');
+  assert.equal(reset.body, draft.body);
+  assert.deepEqual(reset.references, draft.references);
+  assert.equal(reset.directive, 'goal');
+  await command('goal', 'unset');
+  await command('sysprompt', 'use', custom.id);
+  await command('msg', 'Review the notes');
+  const home = await command('st');
+  const project = join(folder, 'second');
+  mkdirSync(project);
+  const added = await runtime.dispatch('workspace.add', { name: 'Second', path: project });
+  await command('ws', 'use', added.id);
+  assert.equal((await command('sp', 'show')).id, original.id);
+  await command('ws', 'use', home.workspace.id);
+  assert.equal((await command('sp', 'show')).id, custom.id);
+  assert.equal(runtime.snapshot().sessions.length, 0);
+  const { sessionId } = await command('msg', 'send');
+  assert.ok(prompts[0].includes('Review fixture for ' + home.workspace.name + '.'));
+  assert.equal(runtime.snapshot().sessions.find(item => item.id === sessionId).template.id, custom.id);
+  assert.equal((await command('sp', 'show')).readOnly, true);
+  assert.equal((await command('sp', 'list')).find(item => item.current).id, custom.id);
+  await assert.rejects(command('sp', 'reset'), /已有会话.*mk ss new/u);
+  await assert.rejects(command('sysprompt', 'use', original.id), /已有会话/u);
+  await assert.rejects(runtime.dispatch('draft.template', { kind: 'message', session: sessionId, template: null }), /会话首页/u);
+  await assert.rejects(runtime.dispatch('draft.template', { kind: 'settings', template: custom.id }), /会话首页/u);
+  await runtime.dispatch('template.save', { id: custom.id, language: 'zh-CN', body: 'Updated reviewer' });
+  assert.equal((await command('sp', 'show', '--body')).body, 'Updated reviewer');
+  await command('msg', 'Second turn');
+  await command('msg', 'send');
+  assert.ok(prompts[1].includes('Updated reviewer'));
+  await runtime.dispatch('template.save', { id: custom.id, language: 'en', body: 'English reviewer' });
+  await runtime.dispatch('template.remove', { id: custom.id, language: 'zh-CN' });
+  const bound = (await command('sp', 'ls')).find(item => item.current);
+  assert.equal(bound.language, 'zh-CN');
+  assert.equal(bound.available, false);
+  await assert.rejects(command('sp', 'show'), /不可用/u);
+  await command('ss', 'new');
+  assert.equal((await command('sysprompt', 'show')).id, original.id);
+  assert.equal((await command('sp', 'use', custom.id)).language, 'en');
+  assert.equal((await command('sp', 'show', '--body')).body, 'English reviewer');
+  await command('msg', 'Default prompt please');
+  await runtime.dispatch('template.remove', { id: custom.id });
+  await assert.rejects(command('sp', 'show'), /不可用.*mk sp reset/u);
+  await assert.rejects(command('msg', 'send'), /不可用.*mk sp reset/u);
+  await assert.rejects(command('sp', 'use', number), /未找到系统提示词/u);
+  await command('sysprompt', 'reset');
+  const next = await command('msg', 'send');
+  assert.notEqual(next.sessionId, sessionId);
+  assert.equal((await command('sp', 'show')).id, original.id);
+  assert.ok(prompts[2] && !/Updated reviewer|English reviewer|Review fixture/u.test(prompts[2]));
+  await command('ss', 'use', sessionId);
+  assert.equal((await command('st')).systemPrompt.available, false);
+  await assert.rejects(command('sp', 'show'), /不可用.*校对助手/u);
+});
+
 test('CLI goal set and unset only change the draft marker and preserve its text and references', { timeout: 45_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-marker-'));
   const host = await Host.open(join(folder, 'data'));
@@ -1808,6 +2073,71 @@ test('CLI starts a goal from home, waits across checking and continuation, and r
   assert.equal(tool.output, undefined);
   const [verbose] = await command('session', 'content', '--tools');
   assert.match(verbose.tools[0].output, /proof/u);
+});
+
+test('CLI help pairs full commands with working shortcuts and leaves literal arguments alone', () => {
+  const overview = help([]);
+  assert.doesNotMatch(overview, /\bsession ct\b/u);
+  assert.match(overview, /mokrew session content +mk ss ct +查看最后一轮/u);
+  assert.match(overview, /mokrew session content 1\s+mk ss ct 1/u);
+  assert.match(help(['ss', 'ct']), /默认查看最后一轮/u);
+  for (const command of commands) {
+    const { path } = command;
+    assert.ok(overview.includes('mokrew ' + path[0] + ' '), path[0]);
+    const short = usage(command).split('mk ')[1].split(' ').slice(0, path.length);
+    for (let mask = 0; mask < 2 ** path.length; mask++) {
+      const args = path.map((word, i) => mask & (1 << i) ? short[i] : word);
+      assert.equal(findCommand(args), command, args.join(' '));
+      assert.equal(help(args), help(path));
+    }
+  }
+  assert.equal(help(['ss', 'mdl']), help(['session', 'model']));
+  assert.equal(help(['sp']), help(['sysprompt']));
+  assert.match(help(['sp']), /mokrew sysprompt list +或 +mk sp ls/u);
+  assert.deepEqual(commands.filter(({ path }) => path[0] === 'sysprompt').map(({ path }) => path[1]).sort(),
+    ['list', 'reset', 'show', 'use']);
+  assert.equal(findCommand(['template']), undefined);
+  assert.equal(help(['mcp', 'res']), help(['mcp', 'resource']));
+  assert.equal(findCommand(['msg', 'ls']).path.join(' '), 'message');
+  assert.equal(findCommand(['ref', '--', 'ls']).path.join(' '), 'reference');
+  assert.equal(findCommand(['ss', 'ans']), undefined);
+  assert.equal(findCommand(['ans']), undefined);
+});
+
+test('CLI que and ans aliases share question numbers, interactive answers and JSON input with long commands', { timeout: 45_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-questions-'));
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const replies = [];
+  await choose(host.runtime, await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'user' && last.content.includes('[USER ANSWERS]')) replies.push(last.content);
+    const n = body.messages.filter(message => message.role === 'tool').length;
+    return n < 3 ? called('ask_user', { questions: [{ type: 'text', question: 'Question ' + (n + 1) }] }, 'ask-' + n) : text('Done');
+  }));
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'cli-questions' };
+  const { command, fromStdin } = makeCli(env);
+  await command('msg', 'Ask three questions');
+  const { sessionId } = await command('msg', 'send');
+  const batches = await command('que', 'list');
+  assert.equal(batches.length, 3);
+  assert.equal((await command('que', 'skip', '2')).skipped, true);
+  const tty = startTerminal(env, 'que', 'ans', '1');
+  try {
+    await tty.visible('回答 ›');
+    tty.child.write('First answer\r');
+    await tty.visible('回车提交整组');
+    tty.child.write(':send\r');
+    assert.equal((await tty.done).exitCode, 0);
+  } finally { tty.close() }
+  await untilGoalState(host.runtime, sessionId, s => s.turns.length === 2 && !s.activeTurnId);
+  const result = await fromStdin('[{"text":"Third answer"}]', 'question', 'ans', '3', '--from', '-');
+  await host.runtime.dispatch('message.wait', { requestId: result.receipt.requestId }, wait());
+  assert.deepEqual(await command('question', 'list'), []);
+  assert.equal(replies.length, 2);
+  assert.match(replies[0], /Question 1.*First answer/u);
+  assert.match(replies[1], /Question 3.*Third answer/u);
 });
 
 test('interactive CLI reviews approvals in place, resumes replies and preserves script mode', { timeout: 90_000 }, async t => {
@@ -3322,20 +3652,20 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   });
   await host.runtime.dispatch('provider.set', { id: 'other', url, protocol: 'openai-chat', modelId: 'other-model' });
   await host.runtime.dispatch('model.use', { modelId: 'other-model', provider: 'other' });
-  await command('provider', 'use', '1');
-  assert.equal((await command('session', 'model', 'list'))[0].id, 'cli-model');
-  await command('ss', 'model', 'use', '1');
-  const efforts = await command('session', 'thinking', 'list');
+  await command('prov', 'use', '1');
+  assert.equal((await command('ss', 'mdl', 'ls'))[0].id, 'cli-model');
+  await command('ss', 'mdl', 'use', '1');
+  const efforts = await command('ss', 'th', 'ls');
   assert.deepEqual(efforts.map(item => item.id), ['default', 'low', 'high']);
-  await command('ss', 'thinking', 'use', '3');
+  await command('ss', 'th', 'use', '3');
 
   await command('msg', 'with a file');
   await second('provider', 'use', 'remote-fixture');
   await second('message', 'another terminal draft');
   assert.equal((await command('message')).body, 'with a file');
   await command('ref', 'Fixture File.txt');
-  await command('reference', 'list');
-  await command('reference', 'remove', '1');
+  await command('ref', 'ls');
+  await command('ref', 'rm', '1');
   assert.deepEqual(await command('reference', 'list'), []);
   await command('ref', 'Fixture File.txt');
   const skill = (await command('skill', 'list')).find(item => item.id === 'fixture-review');
@@ -3343,7 +3673,7 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.equal(skill.description, 'Review the fixture');
   await assert.rejects(second('ref', 'skill', String(skill.number)), /请先运行 mokrew skill list/u);
   const skillReference = { kind: 'skill', id: skill.id, name: skill.name };
-  assert.deepEqual(await command('ref', 'skill', String(skill.number)), skillReference);
+  assert.deepEqual(await command('ref', 'sk', String(skill.number)), skillReference);
   assert.deepEqual(await command('ref', 'skill', skill.id), skillReference);
   const ready = await command('status');
   assert.equal(ready.session.state, 'home');
@@ -3371,10 +3701,13 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await command('msg', 'ask to write');
   assert.equal((await command('msg', 'send')).state, 'waiting');
   assert.equal((await command('status')).approvals.pending, 1);
-  assert.equal((await command('approval', 'pending'))[0].tool, 'file_write');
-  await command('approval', 'allow', '1');
+  assert.equal((await command('ap', 'pend'))[0].tool, 'file_write');
+  await command('ap', 'allow', '1');
   const requestId = host.runtime.sessions.get(sent.sessionId).turns.at(-1).input.requestId;
   await host.runtime.sessions.waitRequest(requestId, wait());
+  assert.deepEqual((await command('ss', 'ct', 'ls')).map(turn => turn.number), [1, 2]);
+  assert.deepEqual((await command('ss', 'ct')).map(turn => turn.input), ['ask to write']);
+  assert.deepEqual((await command('ss', 'ct', '1')).map(turn => turn.input), ['with a file']);
   const [rule] = await command('approval', 'list');
   assert.equal(rule.sessionId, sent.sessionId);
   assert.deepEqual(await second('approval', 'list'), []);

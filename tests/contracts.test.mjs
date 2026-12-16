@@ -9,7 +9,8 @@ import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/n
 import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
 import { DiagnosticError } from '../dist/tree/node_modules/@mokrew/contracts/dist/diagnostics.js';
 import { ModelLimitError } from '../dist/tree/node_modules/@mokrew/contracts/dist/model-providers.js';
-import { composerButtons, confirmSubmission, goalStateLabel, prepareSubmission, SessionDiagnosticView, submittingDraft } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
+import { composerButtons, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, selectedSystemPrompt,
+  SessionDiagnosticView, submittingDraft, systemPromptOption } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
 import { archivedSessionTreeRows, changeLayout, extent, followEvents, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
   occupiedDocks, upgradeWindowLayout, validWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
@@ -232,6 +233,26 @@ test('appearance keeps a saved conversation size and validates each typography p
   assert.deepEqual(appearancePatch({ terminalSize: 19 }), { terminalSize: 19 });
   for (const bad of [{ uiSize: 99 }, { conversationSize: 11 }, { editorSize: 12.5 }, { terminalSize: '18' },
     { editorFont: 'missing' }, { editorLigatures: 'false' }]) assert.throws(() => appearancePatch(bad));
+});
+
+test('home prompts use language fallbacks while bound prompts require their original ID and language', async () => {
+  const entry = { id: 'review', name: 'Reviewer', variants: [{ language: 'en' }, { language: 'zh' }] };
+  const state = { templates: [entry] };
+  assert.equal(systemPromptOption(entry, 'zh-CN').language, 'zh');
+  assert.equal(selectedSystemPrompt(state, undefined, entry.id, 'en-US').language, 'en');
+  assert.equal(systemPromptOption(entry, 'fr').language, 'en');
+  assert.equal(systemPromptOption({ ...entry, variants: [] }).available, false);
+  const session = { template: { id: entry.id, name: entry.name, language: 'zh-CN' }, promptLanguage: 'en-US' };
+  const missing = selectedSystemPrompt(state, session, 'another');
+  assert.equal(missing.id, entry.id);
+  assert.equal(missing.available, false);
+  assert.equal(await readSystemPrompt(missing, 'en-US', () => assert.fail('No fallback for a missing bound language')), undefined);
+  entry.variants.push({ language: 'zh-CN' });
+  const chosen = selectedSystemPrompt(state, session);
+  assert.equal(chosen.available, true);
+  assert.equal(await readSystemPrompt(chosen, 'en-US', async args => ({ ...args, language: 'en' })), undefined);
+  assert.equal(await readSystemPrompt(chosen, 'en-US', async args => ({ ...args, id: 'same-name' })), undefined);
+  assert.deepEqual(await readSystemPrompt(chosen, 'en-US', async args => args), { id: 'review', language: 'zh-CN' });
 });
 
 test('prompt templates render named variables and nested conditionals with local syntax errors', async () => {

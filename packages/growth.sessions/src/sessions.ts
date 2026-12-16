@@ -24,6 +24,8 @@ import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { approvalSelection, approvalTargets, approved, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
 import { installGenerationTools, mediaIds, saveBlocks } from './media.js';
 import { installSessionTools } from './collaboration.js';
+import { askUser } from './questions.js';
+import { answerText, parseAnswers, pendingQuestions } from '@mokrew/contracts/questions';
 import { promptLanguage } from './tasker-prompt.js';
 import { resolveInputReferences } from './reference-input.js';
 import { goalCheckMessage, goalContinuation, goalInput, goalPrompt, installGoalTools, mergeSkipped } from './goals.js';
@@ -192,6 +194,10 @@ function newSession(args: Record<string, unknown>, next: State, templateFor: (re
   const explicitPrompt = parent ? string(args.systemPrompt, '子任务系统提示词') : optionalString(args.systemPrompt, '系统提示词');
   const locale = parent?.promptLanguage ?? promptLanguage(args.language);
   const template = explicitPrompt === undefined ? templateFor(templateKey ?? defaultPromptId, locale) : undefined;
+  // A saved selection is an ID. A different prompt with that name must not replace a removed selection.
+  if (templateKey && (args.commandDraft || args.composer) && template?.id !== templateKey) {
+    throw new Error('所选系统提示词已不可用，请重新选择');
+  }
   const name = parent ? string(args.name, '子会话标题') : optionalString(args.name, '会话名') ?? unnamedSession;
   const created = now();
   return {
@@ -274,6 +280,7 @@ export class Sessions {
       });
     });
     installSessionTools(this);
+    this.toolkit.register(askUser);
     installGoalTools(this);
     this.installLibraryTools();
   }
@@ -378,6 +385,43 @@ export class Sessions {
     }
     this.kick(updated.id);
     return updated;
+  }
+  answerQuestion(args: Record<string, unknown>, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const sessionId = string(args.sessionId, '会话 ID');
+    const batchId = string(args.requestId, '提问 ID');
+    // Commit the entire batch and its delivery together. A second client cannot send it again.
+    const outcome = this.store.write(next => {
+      const session = next.sessions.find(item => item.id === sessionId && !item.archive && !item.goalChecker);
+      const origin = session?.turns.find(turn => turn.id === args.turnId);
+      const request = origin && toolsIn(origin).find(call => call.question?.id === batchId)?.question;
+      if (!session || !origin || !request || request.answers || origin.status === 'stopped' || origin.status === 'stopping'
+        || session.replacement || this.stopping.has(sessionId)) throw new Error('此组问题已处理或已失效');
+      const active = current(session);
+      if (active?.status === 'waiting') throw new Error('请先处理当前会话的授权请求');
+      const answers = parseAnswers(request.questions, args.answers);
+      request.answers = answers;
+      session.updatedAt = now();
+      if (!answers.some(Boolean)) return { skipped: true };
+      const requestId = randomUUID();
+      const rows = request.questions.map(({ question }, i) => ({ question, answer: answers[i] }));
+      const english = session.promptLanguage === 'en-US';
+      const text = (english ? 'Answers' : '回答') + ' · ' + answers.flatMap(a => a ? [answerText(a)] : []).join(' · ');
+      const input: Input = { requestId, questionId: batchId, text, references: [], at: now(), source: { kind: 'user' },
+        entry: entryName(args.clientEntry) ?? turnEntry(origin),
+        prompt: '[USER ANSWERS]\n' + JSON.stringify({ requestId: batchId, answers: rows }) + '\n[/USER ANSWERS]' };
+      const receipt: Receipt = { requestId, sessionId, state: active ? 'supplement' : 'queued', turnId: active?.id };
+      next.receipts.push(receipt);
+      if (active) active.supplements.push(input);
+      else {
+        cancelGoalInputs(next, session);
+        session.queue.push(input);
+      }
+      return { receipt, interrupted: active ? undefined : detachGoalCheck(session) };
+    });
+    if (outcome.interrupted) void this.stop(outcome.interrupted.sessionId, '停用', outcome.interrupted.turnId);
+    if (outcome.receipt) this.kick(sessionId);
+    return { ok: true, skipped: Boolean(outcome.skipped), receipt: outcome.receipt };
   }
   async resolveApproval(args: Record<string, unknown>, signal: AbortSignal) {
     signal.throwIfAborted();
@@ -496,6 +540,7 @@ export class Sessions {
       tool.state === 'permission' || tool.state === 'running' && tool.name === 'external_terminal_connect');
     return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
       ...(review ? { reviewId: review.authorization?.id ?? active!.id + ':' + review.id } : {}),
+      questionIds: pendingQuestions(session).map(batch => batch.requestId),
       ...(goalId ? { goal: goal ?? null } : {}),
       diagnostic: this.recentDiagnostic(receipt.requestId),
       blocked: active?.status === 'waiting' };
@@ -1361,7 +1406,7 @@ export class Sessions {
         });
         return false;
       }
-      this.recordResult(session.id, turn.id, index, result);
+      this.recordResult(session.id, turn.id, index, result, planned.question);
       if (completion && result.ok) this.trackTerminalCompletion(session.id, turn.id, callIndex, call.id, completion);
     }
     signal.throwIfAborted();
@@ -1399,10 +1444,11 @@ export class Sessions {
     if (step?.kind !== 'assistant' || !step.tools[index]) throw new Error('调用位置无效');
     return step.tools[index];
   }
-  private recordResult(sessionId: string, turnId: string, index: number, result: ToolResult): void {
+  private recordResult(sessionId: string, turnId: string, index: number, result: ToolResult, question?: ToolCall['question']): void {
     this.change(sessionId, turnId, (_next, _live, active) => {
       const call = this.lastCall(active, index);
       completeCall(call, result);
+      if (question && result.ok) call.question = question;
       if (call.name === 'image_generate' || call.name === 'audio_generate') {
         const blocks = (result.value as { blocks?: ReplyBlock[] } | undefined)?.blocks;
         const step = active.steps.findLast(s => s.kind === 'assistant');
@@ -1428,6 +1474,11 @@ export class Sessions {
     }
     delete turn.pendingMedia;
     turn.status = state;
+    if (state === 'stopped') {
+      for (const { question } of toolsIn(turn)) {
+        if (question && !question.answers) question.answers = question.questions.map(() => null);
+      }
+    }
     turn.endedAt = now();
     delete session.activeTurnId;
     setReceipt(next, turnRequestId(turn), state === 'stopped' ? 'cancelled' : state, turn.id);
@@ -1705,6 +1756,7 @@ export const sessionOperations = {
   'session.associate': (owner, args) => publicSession(owner.associate(reference(args), string(args.workspace, '工作区'))),
   'session.permissionMode': async (owner, args) => publicSession(await owner.setPermissionMode(reference(args), args.mode)),
   'approval.resolve': (owner, args, signal) => owner.resolveApproval(args, signal),
+  'question.answer': (owner, args, signal) => owner.answerQuestion(args, signal),
   'approval.revoke': (owner, args) => owner.revokeApproval(string(args.id, '授权条目 ID'), optionalString(args.sessionId, '会话 ID')),
   'session.stop': async (owner, args) => publicSession(await owner.stopSession(reference(args), optionalString(args.turnId, '轮次 ID'))),
   'goal.set': (owner, args, signal) => owner.setGoal(args, signal),

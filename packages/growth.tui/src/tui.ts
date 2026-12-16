@@ -6,8 +6,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { defaultAppearance, readAppearance } from '@mokrew/contracts/appearance';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
-import { canAssociateWorkspace, checkingGoal, errorText, resumableTurn } from '@mokrew/contracts/schema';
-import type { Receipt, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, checkingGoal, defaultPromptId, errorText, resumableTurn } from '@mokrew/contracts/schema';
+import type { Receipt, Session, Template, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
@@ -18,7 +18,8 @@ import type { Client } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
 import { activeTurn, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
-  composerPermissions, confirmSubmission, goalStateLabel, prepareSubmission, resolveSessionHome, SessionDiagnosticView, submittingDraft } from '@mokrew/workbench/session-ui';
+  composerPermissions, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, resolveSessionHome,
+  selectedSystemPrompt, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
 import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
@@ -27,6 +28,9 @@ import type { ReferenceCandidate } from '@mokrew/workbench/composer-references';
 import { fuzzyName } from '@mokrew/contracts/paths';
 import { approvalForSession, createApprovalReview } from '@mokrew/workbench/approval-ui';
 import { ApprovalPanel } from './approval-panel.js';
+import { QuestionPanel } from './question-panel.js';
+import { QuestionForms } from '@mokrew/workbench/question-ui';
+import { pendingQuestions } from '@mokrew/contracts/questions';
 import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
@@ -49,7 +53,7 @@ type Position = Pages & { anchor?: { id: string; inset: number; row?: number }; 
 type Preference = { page: Page; session?: string; workspace?: string; folds: string[]; archiveFolds: string[];
   positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
 type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string; anchor?: string;
-  command?: CommandPalette; dropdown?: Dropdown; approval?: ApprovalPanel };
+  command?: CommandPalette; dropdown?: Dropdown; approval?: ApprovalPanel; questions?: QuestionPanel };
 type CommandPalette = { editor: TuiTextEditor; selection: PanelSelection; error?: string };
 type CommandCandidate = { value: string; label: string; detail?: string };
 type Dropdown = { choices: readonly Choice[]; selection: PanelSelection; current?: string;
@@ -58,6 +62,7 @@ type Editing = { id: string; model: TuiTextEditor; change(value: string): void; 
 type RuntimeSwitch = { action: 'use'; id: string } | { action: 'disconnect' };
 type SshControls = { client: Client; state: RuntimeConnection };
 type TreeCache = { sessions: Snapshot['sessions']; workspaces: Snapshot['workspaces']; folds: string[]; rows: SessionTreeRow[] };
+const textRows = (lines: string[]): Choice[] => lines.map((label, i) => ({ id: 'text:' + i, label, disabled: true, use() {} }));
 
 const directions = new Set(['up', 'down', 'left', 'right']);
 const newDraft = (): DraftInput => ({ text: '', references: [] });
@@ -65,6 +70,7 @@ const newDraft = (): DraftInput => ({ text: '', references: [] });
 class Tui {
   private preference: Preference = { page: 'tree', folds: [], archiveFolds: [] };
   private readonly drafts = new Map<string, DraftInput>();
+  private readonly questionForms = new Map<string, QuestionForms>();
   private readonly draftEditors = new Map<string, TuiTextEditor>();
   private readonly expandedInput = new Set<string>();
   private readonly draftRevisions = new Map<string, number>();
@@ -302,6 +308,11 @@ class Tui {
     const ui = composerButtons(draft, session, Boolean(composerModels(this.data, session).selection), this.pending);
     if (ui.waiting || this.pendingReview()) { this.approval(); return }
     if (this.checkingReferences || ui.busy || (!ui.canSend && !ui.retry)) return;
+    if (!session && !ui.retry && draft.template && !this.systemPrompt().available) {
+      this.notify(this.tr('tuiPromptUnavailable'), 'danger');
+      this.chooseSystemPrompt();
+      return;
+    }
     const inputFocused = Boolean(this.editing?.composer || this.nav('conversation').activeId === 'primary');
     const requested = mode ?? (draft.replace ? 'replace' : 'send');
     const submission = !mode && draft.submission ? draft.submission
@@ -403,7 +414,7 @@ class Tui {
     }).sort((first, second) => first.score - second.score).map(entry => entry.choice);
   }
   private textDialog(title: string, lines: string[]): void {
-    this.layer(title, () => lines.map((label, i) => ({ id: 'text:' + i, label, disabled: true, use() {} })));
+    this.layer(title, () => textRows(lines));
   }
   form = (form: Form): void => {
     const values = Object.fromEntries(form.fields.map(field => [field.id, field.value ?? field.options?.[0]?.value ?? '']));
@@ -474,14 +485,47 @@ class Tui {
   private workspacePicker(): void {
     this.chooseWorkspace(workspace => { this.preference.workspace = workspace.id; this.remember() }, undefined, 'workspace');
   }
-  private chooseTemplate(): void {
-    const apply = (template?: string) => this.setDraft({ ...this.draft(), template, submission: undefined });
-    const selected = this.draft().template ?? 'default';
-    this.menu(this.tr('template'), [
-      { id: 'default', label: this.tr('defaultSystemPrompt'), use: () => apply() },
-      ...this.data.templates.map(template => ({ id: template.id, label: template.name, detail: template.category,
-        use: () => apply(template.id) })),
-    ], selected, 'template', 'field');
+  private systemPrompt() {
+    return selectedSystemPrompt(this.data, this.currentSession(), this.draft().template, this.language());
+  }
+  private chooseSystemPrompt(): void {
+    if (this.currentSession() || this.pending === 'sending') return;
+    const apply = (template?: string) => {
+      if (!this.currentSession() && this.pending !== 'sending' && this.draft().template !== template) {
+        this.setDraft({ ...this.draft(), template, submission: undefined });
+      }
+    };
+    const locale = this.language();
+    const selected = this.draft().template ?? defaultPromptId;
+    const defaultEntry = this.data.templates.find(item => item.id === defaultPromptId);
+    this.menu(this.tr('systemPrompt'), [
+      { id: defaultPromptId, label: this.tr('defaultSystemPrompt'), detail: defaultEntry?.name, use: () => apply() },
+      ...this.data.templates.filter(item => item.id !== defaultPromptId).map(item => {
+        const { available } = systemPromptOption(item, locale);
+        const detail = available ? [item.category, item.id].filter(Boolean).join(' · ') : this.tr('tuiPromptLanguageUnavailable');
+        return { id: item.id, label: item.name, detail, disabled: !available, use: () => apply(item.id) };
+      }),
+    ], selected, 'system-prompt', 'field');
+  }
+  private async showSystemPrompt(): Promise<void> {
+    const session = this.currentSession();
+    const prompt = this.systemPrompt();
+    const value = await readSystemPrompt(prompt, session?.promptLanguage ?? this.language(),
+      args => this.call<Template>('template.show', args));
+    if (!value) throw new Error(this.tr('tuiPromptUnavailable'));
+    const lines = [[value.name, value.id, value.language].filter(Boolean).join(' · '), '', value.body,
+      ...(session && !session.template && session.systemPrompt ? ['', this.tr('tuiSessionInstructions'), session.systemPrompt] : [])];
+    const source = clean(lines.join('\n').replace(/\r\n?/gu, '\n')).split('\n');
+    let width = 0;
+    let rows: Choice[] = [];
+    this.layer(this.tr('systemPrompt'), () => {
+      const next = Math.max(1, Math.min(78, this.surface.size().columns - 2) - 6);
+      if (next !== width) {
+        width = next;
+        rows = textRows(source.flatMap(line => line ? this.surface.wrap(line, width) : ['']));
+      }
+      return rows;
+    });
   }
   private tree(page: TreePage = 'tree'): SessionTreeRow[] {
     const { sessions, workspaces, defaultWorkspaceId } = this.data;
@@ -585,6 +629,26 @@ class Tui {
   }
   private configureProvider(): void { this.settings.section = 'providers'; this.openPage('settings') }
 
+  private questions(session = this.currentSession()) {
+    if (!session) return;
+    const key = this.data.tree + '/' + session.id;
+    const forms = this.questionForms.get(key) ?? new QuestionForms();
+    forms.sync(session);
+    if (!forms.current) { this.questionForms.delete(key); return }
+    this.questionForms.set(key, forms);
+    return forms;
+  }
+  private openQuestions(): void {
+    const forms = this.questions();
+    if (!forms || this.activeLayer() || this.pendingReview()) return;
+    this.completion.close(true);
+    const layer = this.layer(this.tr('askUser'), () => []);
+    layer.questions = new QuestionPanel(forms, this.tr, async (form, skip) => {
+      if (this.activeLayer() !== layer || form !== forms.current) return;
+      try { await this.call('question.answer', form.args(skip)) }
+      finally { await this.refresh() }
+    });
+  }
   private pendingReview(session = this.currentSession()) {
     return approvalForSession(this.data, session);
   }
@@ -690,7 +754,12 @@ class Tui {
       ...(turn?.usageAttempts?.some(attempt => attempt.usage?.total === undefined)
         ? [this.tr('providerUnreported') + ' · ' + turn.usageAttempts.filter(attempt => attempt.usage?.total === undefined).length] : []),
     ];
-    this.textDialog(this.tr('inputDetails'), items);
+    const prompt = this.systemPrompt();
+    this.menu(this.tr('inputDetails'), [
+      { id: 'show-system-prompt', label: (prompt.available ? this.tr('systemPrompt') : this.tr('tuiPromptUnavailable'))
+        + ' · ' + prompt.name + (prompt.available ? ' ›' : ''), disabled: !prompt.available, use: () => this.showSystemPrompt() },
+      ...textRows(items),
+    ]);
   }
   private alternatives(): void {
     this.menu(this.tr('moreActions'), [
@@ -892,7 +961,9 @@ class Tui {
     }
     if (layer?.command) { this.commandInput(layer, event, view); return }
     if (layer?.dropdown) { await this.dropdownInput(layer, event, view); return }
+    if (layer?.questions?.edit(event, view)) return;
     if (!layer && event.kind === 'key' && this.preference.page === 'conversation') {
+      if (event.name === 'f7') { this.openQuestions(); return }
       if (event.name === 'f4' || event.name === 'f5') {
         this.completion.close(true);
         if (event.name === 'f4') this.modelMenu();
@@ -1082,7 +1153,7 @@ class Tui {
     const field = view.fieldAt(hit.id);
     if (field) {
       if (hit.id === 'composer' && !this.editing?.composer) this.startEditing();
-      const model = layer?.command?.editor ?? layer?.dropdown?.filter?.editor ?? this.editing?.model;
+      const model = layer?.questions?.editor ?? layer?.command?.editor ?? layer?.dropdown?.filter?.editor ?? this.editing?.model;
       if (model && (button & 3) === 0) {
         model.setCursor(field.offset(x, y), Boolean(button & (32 | 4)));
         if (!layer) this.updateReferences();
@@ -1148,7 +1219,9 @@ class Tui {
       const turn = activeTurn(row.session);
       const selected = this.preference.session === row.session.id ? '• ' : '  ';
       const status = turn ? ' · ' + this.tr(this.pendingReview(row.session) ? 'approvalWaiting' : turn.status === 'stopping' ? 'stopping' : 'running') : '';
-      return { id, label: indent + selected + row.session.name + status, use: () => this.treeActions(row) };
+      const questions = pendingQuestions(row.session).length;
+      const hint = questions ? ' · ' + this.tr('askUser') + ' ' + questions : '';
+      return { id, label: indent + selected + row.session.name + status + hint, use: () => this.treeActions(row) };
     });
     if (page === 'archive' && !rows.length) view.text(area.x, area.y, this.tr('archiveEmpty'), area.width, 'muted');
     view.list(page, area, rows, this.pageState(page), '', region => this.horizontal(region));
@@ -1206,8 +1279,10 @@ class Tui {
     const goalVisible = Boolean(goal && area.height >= 5);
     const queued = session?.queue.filter(input => input.requestId !== goal?.pendingRequestId) ?? [];
     const showQueue = queued.length > 0 && area.height >= 7;
+    const questions = !waiting && area.height >= 7 ? this.questions(session) : undefined;
+    const questionRows = Number(Boolean(questions));
     const chips = references || directive;
-    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible) + Number(showQueue);
+    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible) + Number(showQueue) + questionRows;
     const preferred = expanded ? Math.floor(area.height * .68) : area.height >= 15 ? 6 : 4;
     const editorHeight = Math.max(1, Math.min(area.height - registeredSpace, preferred));
     if (!session && area.width > 82) area = { ...area, x: area.x + Math.floor((area.width - 82) / 2), width: 82 };
@@ -1215,16 +1290,17 @@ class Tui {
     const bottom = area.y + area.height - 1 - (session || expanded ? 0 : Math.floor(free / 2));
     const editorY = bottom - editorHeight;
     const bodyY = area.y;
-    const bodyHeight = editorY - bodyY - Number(chips) - Number(goalVisible) - Number(showQueue);
+    const bodyHeight = editorY - bodyY - Number(chips) - Number(goalVisible) - Number(showQueue) - questionRows;
     if (session && bodyHeight > 0) this.timeline(view, { ...area, y: bodyY, height: bodyHeight }, session);
     else if (!session && editorY > area.y) {
       const work = this.data.workspaces.find(item => item.id === this.home().workspace);
-      const template = this.data.templates.find(item => item.id === this.draft().template);
+      const prompt = this.systemPrompt();
+      const promptLabel = !prompt.available ? this.tr('tuiPromptUnavailable') : prompt.isDefault
+        ? this.tr('defaultSystemPrompt') : this.tr('systemPrompt') + ' · ' + prompt.name;
       const choices: Choice[] = [
         { id: 'workspace', label: (work?.name ?? this.tr('chooseWorkspace')) + ' ▾',
           use: () => this.workspacePicker(), disabled: Boolean(this.draft().submission) },
-        { id: 'template', label: (template?.name ?? this.tr('defaultSystemPrompt')) + ' ▾',
-          use: () => this.chooseTemplate(), disabled: Boolean(this.draft().submission) },
+        { id: 'system-prompt', label: promptLabel + ' ▾', use: () => this.chooseSystemPrompt(), disabled: this.pending === 'sending' },
       ];
       const scope = this.rowCount(view, area.width, choices) > 1 ? [{ id: 'home-scope', label: this.tr('tuiHomeOptions') + ' ▾',
         use: () => this.menu(this.tr('tuiHomeOptions'), choices, undefined, 'home-scope') }] : choices;
@@ -1242,6 +1318,11 @@ class Tui {
         : input.text.trim().replace(/\s+/gu, ' ') || input.references.map(referenceLabel).join(', ')));
       view.control(area.x, bodyY + bodyHeight, area.width, { id: 'queue-preview', label, tone: 'accent',
         use: () => this.textDialog(label, entries) }, label + ' ▾  ' + entries[0]);
+    }
+    if (questions?.current) {
+      const label = 'F7 ' + this.tr('askUser') + ' (' + questions.items.length + ')  ▸  ' + clean(questions.current.current.question);
+      view.control(area.x, bodyY + bodyHeight + Number(showQueue), area.width,
+        { id: 'questions', label, tone: 'info', use: () => this.openQuestions() });
     }
     if (goalVisible && session && goal) {
       const state = goalStateLabel(session);
@@ -1439,6 +1520,8 @@ class Tui {
     }
     const current = this.currentSession();
     const approval = this.pendingReview(current);
+    const panel = this.activeLayer()?.questions;
+    if (panel && (approval || this.questions(current) !== panel.forms)) this.closeLayer();
     const openedApproval = this.layers.findIndex(layer => layer.approval);
     if (openedApproval >= 0 && this.layers[openedApproval]?.approval?.review.id !== approval?.id) {
       while (this.layers.length > openedApproval) this.closeLayer();
@@ -1502,6 +1585,7 @@ class Tui {
       ? account.profile.name + (account.state === 'offline' ? ' · ' + this.tr('accountOffline') : '')
       : this.tr(account.state === 'authorizing' ? 'accountWaiting' : 'accountSignedOut')) : '';
     const navigation = this.activeLayer()?.approval ? this.tr('tuiApprovalKeys')
+      : this.activeLayer()?.questions ? this.tr('tuiQuestionKeys')
       : this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
       : this.tr('navigationFocus');
     view.text(content.x + left, rows - 1, [runtime, notice ? '' : navigation, accountLine].filter(Boolean).join('  ·  '),
@@ -1533,6 +1617,10 @@ class Tui {
   private paintLayer(frame: TuiFrame, styles: ViewStyles, parent: View, page: View,
     layer: Layer, active: boolean): View {
     const modal = new View(frame, this.surface, this.nav(layer.id), styles);
+    if (layer.questions) {
+      layer.questions.paint(modal, active);
+      return modal;
+    }
     if (layer.approval) {
       layer.approval.paint(modal, active);
       return modal;
@@ -1610,9 +1698,8 @@ class Tui {
   private paintDropdown(view: View, layer: Layer, choices: Choice[], anchor: TuiRect | undefined, active: boolean): void {
     const dropdown = layer.dropdown!;
     const { columns, rows } = view.frame;
-    const longest = dropdown.choices.reduce((width, choice) => Math.max(width,
-      this.surface.textWidth(choice.label) + Math.min(35, this.surface.textWidth(choice.detail ?? '')) + (choice.detail ? 2 : 0)), 0);
-    const width = Math.min(columns - 2, 72, Math.max(18, anchor?.width ?? 0, longest + 6));
+    const contentWidth = view.panelWidth(dropdown.choices, dropdown.current);
+    const width = Math.min(columns - 2, 72, Math.max(18, anchor?.width ?? 0, contentWidth + 2));
     const filter = dropdown.filter?.mode === 'field' ? dropdown.filter.editor : undefined;
     const chrome = filter ? 3 : 2;
     const desired = Math.max(1, Math.min(8, dropdown.choices.length)) + chrome;

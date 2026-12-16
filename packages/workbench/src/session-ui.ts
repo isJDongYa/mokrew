@@ -1,5 +1,5 @@
-import { checkingGoal, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
-import type { ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Turn, Workspace } from '@mokrew/contracts/schema';
+import { checkingGoal, defaultPromptId, promptVariant, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Template, TemplateSummary, Turn, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import type { ConversationReference } from '@mokrew/contracts/references';
@@ -27,6 +27,29 @@ export interface DraftInput {
   pendingRequestId?: string;
   template?: string;
   permissionMode?: PermissionMode;
+}
+
+export function systemPromptOption(entry: TemplateSummary, locale = 'zh-CN', boundLanguage?: string) {
+  const { id, name, variants } = entry;
+  const variant = boundLanguage ? variants?.find(item => item.language === boundLanguage) : promptVariant(variants ?? [], locale);
+  return { id, name, isDefault: id === defaultPromptId, language: boundLanguage ?? variant?.language,
+    available: !variants || Boolean(variant) };
+}
+
+export function selectedSystemPrompt(state: Pick<Snapshot, 'templates'>, session?: Session, homeId?: string, locale = 'zh-CN') {
+  const id = (session ? session.template?.id : homeId) ?? defaultPromptId;
+  const entry = state.templates.find(item => item.id === id);
+  const language = session?.template?.language;
+  if (entry) return systemPromptOption(entry, session?.promptLanguage ?? locale, language);
+  return { id, name: session?.template?.name ?? id, isDefault: id === defaultPromptId, language, available: false };
+}
+
+export async function readSystemPrompt(prompt: ReturnType<typeof selectedSystemPrompt>, locale: string,
+  load: (args: { id: string; language: string }) => Promise<Template>) {
+  if (!prompt.available) return;
+  const value = await load({ id: prompt.id, language: prompt.language ?? locale });
+  // Existing conversations keep their exact ID and language even if the catalog changes.
+  if (value.id === prompt.id && (!prompt.language || value.language === prompt.language)) return value;
 }
 
 export const composerPermissions = [

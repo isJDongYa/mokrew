@@ -8,6 +8,7 @@ import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import { say, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted, type Client } from '@mokrew/tree/transport';
 import { ApprovalPrompt } from './approval-prompt.js';
+import { pendingQuestions } from '@mokrew/contracts/questions';
 
 export interface Result {
   data: unknown;
@@ -28,6 +29,7 @@ interface Progress {
   stage?: Turn['stage'];
   toolName?: string;
   reviewId?: string;
+  questionIds?: string[];
   blocked?: boolean;
   diagnostic?: LiveDiagnostic;
   goal?: SessionGoal | null;
@@ -55,6 +57,7 @@ export function sessionStatus(session?: Session, snapshot?: Snapshot) {
     queued: (session?.queue.length ?? 0) + Number(Boolean(session?.replacement)),
     permission: sessionPermissionMode(session ?? {}),
     activeModel: active?.model ?? null,
+    questions: pendingQuestions(session).length,
   };
 }
 
@@ -132,6 +135,10 @@ function liveDisplay(controller: AbortController, json: boolean) {
   return {
     keyboard,
     get prompt() { return prompt },
+    question(text: string) {
+      clear();
+      output.write(safeTerminal(text) + '\n');
+    },
     review(snapshot: Snapshot, sessionId: string, key: string) {
       clear();
       prompt = ApprovalPrompt.open(snapshot, sessionId, key);
@@ -154,7 +161,7 @@ function liveDisplay(controller: AbortController, json: boolean) {
     },
     close() {
       clear();
-      if (prompt && controller.signal.aborted) output.write('已退出等待。运行 mokrew session wait 可继续处理。\n');
+      if (prompt && controller.signal.aborted) output.write('已退出等待。运行 mk ss wait 可继续处理。\n');
       if (keyboard) {
         input.removeListener('data', onKey);
         input.setRawMode(Boolean(raw));
@@ -191,12 +198,22 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
   try {
     display.show(receipt.state === 'queued' ? '排队中' : '正在生成回复');
     const args = { id: receipt.requestId, goalId };
+    const announced = new Set<string>();
     for (;;) {
       const progress = await read<Progress>('message.observe', args);
       const { state, requestId } = progress.receipt;
       const waiting = progress.status === 'waiting' || progress.blocked;
       const reviewKey = progress.reviewId ?? (waiting || progress.toolName === 'external_terminal_connect' ? requestId : undefined);
       if (display.prompt && display.prompt.key !== reviewKey) display.finish();
+      if (!json && !display.prompt && progress.questionIds?.some(id => !announced.has(id))) {
+        const snapshot = await read<Snapshot>('runtime.snapshot', {});
+        const batches = pendingQuestions(snapshot.sessions.find(item => item.id === receipt.sessionId));
+        for (const batch of batches) {
+          if (announced.has(batch.requestId)) continue;
+          announced.add(batch.requestId);
+          display.question('◇ AI 提问  ' + batch.questions.map(item => item.question).join(' / ') + '\n  可选回答 · mk que ans');
+        }
+      }
       if (goalId) {
         const goal = progress.goal;
         if (!goal) return { data: { ...progress.receipt, state: 'detached' }, exit: 1,
@@ -235,7 +252,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
           } catch (error) {
             if (signal.aborted) throw error;
             return { data: { ...progress.receipt, state: 'detached' }, exit: 1,
-              notice: '无法确认授权处理结果。请运行 mokrew session wait 核对当前状态。\n' + diagnosticMessage(error) };
+              notice: '无法确认授权处理结果。请运行 mk ss wait 核对当前状态。\n' + diagnosticMessage(error) };
           }
           display.finish(prompt.decision);
           continue;
@@ -245,14 +262,14 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
       }
       if (waiting) {
         return { data: { ...progress.receipt, state: 'waiting' },
-          notice: '等待授权。运行 mokrew approval pending 查看，处理后可运行 mokrew session wait。' };
+          notice: '等待授权。运行 mokrew approval pending 或 mk ap pend 查看请求，处理后用 mk ss wait 继续等待。' };
       }
       display.show(progressLine(progress));
       await delay(300, undefined, { signal });
     }
   } catch (error) {
     if (!signal.aborted) return { data: { ...receipt, state: 'detached' },
-      notice: '已收到发送回执，但无法读取后续进度。可运行 mokrew session wait 继续等待，或用 mokrew session content 查看结果。\n' + diagnosticMessage(error), exit: 1 };
+      notice: '已收到发送回执，但无法读取后续进度。可运行 mk ss wait 继续等待，或用 mk ss ct 查看结果。\n' + diagnosticMessage(error), exit: 1 };
     return { data: { ...receipt, state: 'detached' } };
   } finally { display.close() }
 }

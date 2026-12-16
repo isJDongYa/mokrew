@@ -14,6 +14,8 @@ import { renderMedia, mediaStatus } from './conversation-media.js';
 import { createComposer } from './composer.js';
 import { goalFooter } from './session-goal.js';
 import { createApprovalCard } from './approval-card.js';
+import { createQuestionCard } from './question-card.js';
+import { pendingQuestions } from '@mokrew/contracts/questions';
 import { createMcpInputCard } from './mcp-input.js';
 import { createThought, type ThoughtView } from './conversation-thought.js';
 import { createToolGroup, describeTool, renderToolExecution, type ToolGroup } from './conversation-tools.js';
@@ -44,7 +46,8 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
     const workspaces = app.state?.workspaces ?? [];
     const defaultId = app.state?.defaultWorkspaceId;
     const waiting = new Set(data.filter(item => item.activeTurnId && approvalForSession(app.state, item)).map(item => item.id));
-    const recent = JSON.stringify([app.selectedSession, defaultId, workspaces, [...app.folds], [...waiting], data.map(item => [
+    const questions = new Set(data.filter(item => pendingQuestions(item).length).map(item => item.id));
+    const recent = JSON.stringify([app.selectedSession, defaultId, workspaces, [...app.folds], [...waiting], [...questions], data.map(item => [
       item.id, item.name, item.parentId, item.workspaceId, item.activeTurnId, item.goal?.checkingTurnId, item.queue.length, item.turns.at(-1)?.status,
     ])]);
     if (!forced && latest === recent) return;
@@ -120,14 +123,16 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
       const state = checkingGoal(session) ? 'checking' : session?.turns.find(turn => turn.id === session.activeTurnId)?.status;
       if (expandable) row.append(toggle);
       row.append(label);
-      if (session && waiting.has(session.id)) {
-        const description = app.tr('approvalWaiting');
+      if (session && (waiting.has(session.id) || questions.has(session.id))) {
+        const approval = waiting.has(session.id);
+        const description = app.tr(approval ? 'approvalWaiting' : 'questionWaiting');
         label.title = name + ' · ' + description;
         label.setAttribute('aria-description', description);
-        const marker = icon('shield-question-mark');
-        marker.classList.add('tree-approval');
+        const marker = icon(approval ? 'shield-question-mark' : 'message-circle-question-mark');
+        marker.classList.add(approval ? 'tree-approval' : 'tree-question');
         label.append(marker);
-      } else if (state) {
+      }
+      if (state && session && !waiting.has(session.id)) {
         const dot = element('span', 'dot');
         dot.title = app.tr(state === 'checking' ? 'goalChecking' : state === 'stopping' ? 'stopping' : 'running');
         row.append(dot);
@@ -382,6 +387,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     timeline.scrollTop = timeline.scrollHeight; pinned = true; jump.hidden = true;
   }, 'arrow-down', 'follow');
   jump.hidden = true;
+  const follow = element('div', 'timeline-follow');
+  follow.append(jump);
   const queue = element('details', 'queued');
   const composer = createComposer(app, id, () => { pinned = true }, active => {
     if (active) conversationScroll = timeline.scrollTop;
@@ -389,11 +396,23 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     if (!active) timeline.scrollTop = pinned ? timeline.scrollHeight : conversationScroll;
   });
   const approval = createApprovalCard(app);
+  const questions = createQuestionCard(app, (submitted = false) => {
+    // Reflow the timeline before a card resize can fire a scroll event and clear the follow state.
+    if (submitted) pinned = true;
+    if (pinned && !wrapper.hasAttribute('data-longform')) {
+      timeline.scrollTop = timeline.scrollHeight;
+      jump.hidden = true;
+    }
+  });
   const mcpInput = createMcpInputCard(app);
-  frame.append(jump, queue, composer.connection, composer.editor, approval.element, mcpInput.element);
-  wrapper.append(timeline, frame);
+  frame.append(queue, composer.connection, composer.editor, approval.element, mcpInput.element);
+  wrapper.append(timeline, follow, questions.element, frame);
   const resize = new ResizeObserver(() => {
     if (wrapper.hasAttribute('data-longform')) return;
+    if (!pinned && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 32) {
+      pinned = true;
+      jump.hidden = true;
+    }
     if (pinned) timeline.scrollTop = timeline.scrollHeight;
   });
   resize.observe(timeline);
@@ -469,10 +488,11 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
       renderedTurns.clear();
       latest = '';
       messages.replaceChildren(element('span', 'muted', app.tr(session?.archive ? 'archive' : 'sessionUnavailable')));
-      frame.hidden = true;
+      frame.hidden = follow.hidden = true;
+      questions.element.hidden = true;
       return;
     }
-    frame.hidden = false;
+    frame.hidden = follow.hidden = false;
     const diagnostics = app.isCurrentComposer(id) ? app.sessionDiagnostics.forTurns(session, app.state) : undefined;
     const retryableTurnId = resumableTurn(session)?.id;
     resume.disabled = resuming;
@@ -480,6 +500,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const hadComposerFocus = composer.editor.contains(document.activeElement);
     const hadApprovalFocus = approval.element.contains(document.activeElement);
     const waiting = approval.update(session);
+    questions.update(session, waiting);
     mcpInput.update(session?.id);
     wrapper.toggleAttribute('data-approval-pending', waiting);
     composer.editor.hidden = waiting;

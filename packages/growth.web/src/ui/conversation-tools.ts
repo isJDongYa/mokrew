@@ -2,6 +2,7 @@ import { describeTool as describe, isTerminalRun, toolTitle as titleForTool } fr
 export { approvalCapability } from '@mokrew/workbench/tool-ui';
 import { obj, str } from '@mokrew/contracts/json-values';
 import type { Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
+import { answerText } from '@mokrew/contracts/questions';
 import { toolFields, toolOutput } from './conversation-tool-output.js';
 import { resourceTarget, resultTarget, toolOperation, toolTarget } from './conversation-tool-target.js';
 import { button, element, icon, syncChildren, updateIconButton } from './dom.js';
@@ -195,6 +196,17 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   }
 
   function paintOutput(): void {
+    if (tool.question) {
+      const { questions, answers } = tool.question;
+      const list = element('dl', 'question-history');
+      questions.forEach(({ question }, i) => {
+        list.append(element('dt', '', question));
+        const answer = answers?.[i];
+        if (answers) list.append(element('dd', '', answer ? answerText(answer) : app.tr('questionSkipped')));
+      });
+      output.replaceChildren(list);
+      return;
+    }
     if (terminal) { paintTerminal(true); return }
     for (const dispose of disposeMarkdown.splice(0)) dispose();
     const content = fullResult && toolOutput(display, tool, fullResult, markdown);

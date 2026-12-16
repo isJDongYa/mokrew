@@ -1,5 +1,6 @@
 import { integer, obj, str } from '@mokrew/contracts/json-values';
 import type { ApprovalTarget, GoalCheck, ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
+import { answerText } from '@mokrew/contracts/questions';
 import type { Label, Snapshot } from './workbench-ui.js';
 
 type Translate = (label: Label, params?: Record<string, string | number>) => string;
@@ -27,6 +28,7 @@ const toolLabels: Record<string, Label> = {
   document_edit: 'editDocument', document_save: 'saveDocument', document_create: 'toolDocumentCreate',
   session_create: 'createPeerSession', session_send: 'sendToSession', session_tree: 'readSessionTree',
   session_read_turns: 'readSessionTurns', session_wait: 'waitForSession', session_stop: 'stopSession',
+  ask_user: 'askUser',
   subtask_create: 'delegateTask', subtask_list: 'listSubtasks', subtask_read_turns: 'readSubtaskTurns',
   subtask_send: 'sendToSubtask', subtask_wait: 'waitForSubtask', subtask_stop: 'stopSubtask',
   skill_list: 'toolSkillList', skill_read: 'readSkill', skill_create: 'toolSkillCreate', skill_edit: 'toolSkillEdit', skill_delete: 'toolSkillDelete',
@@ -125,7 +127,10 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   const query = str(input.query ?? input.search);
   let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';
   const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
-  if (tool.name === 'file_search' || tool.name === 'file_replace_all') target = join(query, path);
+  if (tool.question) {
+    const { questions, answers } = tool.question;
+    target = answers?.some(Boolean) ? answers.flatMap(answer => answer ? [answerText(answer)] : []).join(' · ') : questions[0]!.question;
+  } else if (tool.name === 'file_search' || tool.name === 'file_replace_all') target = join(query, path);
   else if (['audio_listen', 'video_watch', 'media_inspect'].includes(tool.name)) {
     const value = obj(result?.value ?? result?.summary);
     const name = state?.resources.find(resource => resource.id === input.resource)?.name || target;
@@ -188,7 +193,9 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     : signal || (exit !== undefined && exit !== 0) ? 'failed' : 'completed';
   const shell = status === 'completed' && !terminalJob && tool.name.startsWith('external_terminal_')
     ? terminalShellStatus(value, tr) : undefined;
-  const statusText = shell ?? (terminalJob && failure === 'timed-out' ? tr('toolTimedOut')
+  const answered = tool.question?.answers;
+  const questionStatus = tool.question && tr(!answered ? 'questionWaiting' : answered.some(Boolean) ? 'questionAnswered' : 'questionSkipped');
+  const statusText = questionStatus ?? shell ?? (terminalJob && failure === 'timed-out' ? tr('toolTimedOut')
     : terminalJob && value.status === 'interrupted' ? tr('toolInterrupted')
     : terminalJob && value.status === 'uncertain' ? tr('uncertain')
     : terminalJob && value.status === 'running' ? tr('toolTerminalJobActive')

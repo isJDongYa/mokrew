@@ -23,12 +23,14 @@ const runtime = host.runtime;
 const requestApproval = Promise.withResolvers();
 const release = Promise.withResolvers();
 const answer = 'Complete answer from the fixture.';
+const prompts = [];
 const provider = createServer(async (request, response) => {
   try {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
     const title = body.messages?.[0]?.content?.startsWith('根据第一条消息生成会话标题。');
+    if (!title) prompts.push(body.messages.find(item => item.role === 'system')?.content);
     response.setHeader('content-type', 'text/event-stream');
     const frame = (delta, finish) => response.write('data: ' + JSON.stringify({ choices: [{ delta, finish_reason: finish }] }) + '\n\n');
     if (title) frame({ content: 'Terminal fixture' }, 'stop');
@@ -95,6 +97,9 @@ async function stop() {
 
 try {
   const project = await runtime.dispatch('workspace.add', { name: 'Selected workspace', path: workspace });
+  const prompt = await runtime.dispatch('template.save', { id: 'tui-review', name: '校对助手', language: 'zh-CN',
+    body: 'TUI review for {{ workspace.name }}.\n' + '自动换行'.repeat(25) + 'END-OF-LINE' });
+  const french = await runtime.dispatch('template.save', { id: 'tui-fr', name: '法语助手', language: 'fr', body: 'En français.' });
   await runtime.dispatch('provider.set', { id: 'fixture', protocol: 'openai-chat',
     url: 'http://127.0.0.1:' + provider.address().port + '/v1', key: 'test-only',
     customModels: [{ id: 'fixture', levels: [] }, ...Array.from({ length: 18 }, (_, index) => ({
@@ -128,6 +133,38 @@ try {
   click(project.name);
   await wait(project.name + ' ▾');
   assert.equal(runtime.snapshot().sessions.length, sessionsBefore, 'Choosing a workspace leaves the chat as a draft');
+  click('默认系统提示词');
+  await wait('✓ 默认系统提示词');
+  await wait(prompt.name);
+  await wait('当前语言不可用');
+  click(french.name);
+  await delay(100);
+  assert.ok(screen.text().includes('✓ 默认系统提示词'), 'Unavailable prompts cannot replace the home selection');
+  assert.equal(screen.text().match(/默认助手/gu)?.length, 1, 'The bundled default is listed once');
+  assert.ok(!screen.text().includes('模板'));
+  click(prompt.name);
+  const selectedPrompt = '系统提示词 · ' + prompt.name;
+  await wait(selectedPrompt + ' ▾');
+  click(selectedPrompt);
+  await wait('✓ ' + prompt.name);
+  click('默认系统提示词');
+  await wait('默认系统提示词 ▾');
+  click('输入详情');
+  await wait('系统提示词 · 默认助手 ›');
+  terminal.write('\r');
+  await wait('mokrew-default');
+  await screen.wait(frame => /- 1\/\d+ \+/u.test(frame), 'A long prompt opens on the first page');
+  terminal.write('+');
+  await screen.wait(frame => /- 2\/\d+ \+/u.test(frame), 'The prompt source can be paged without editing it');
+  terminal.write('\x1b');
+  await wait('系统提示词 · 默认助手 ›');
+  terminal.write('\x1b');
+  await screen.wait(frame => !frame.includes('系统提示词 · 默认助手'), 'Returning from the preview preserves the default selection');
+  click('默认系统提示词');
+  await wait('✓ 默认系统提示词');
+  terminal.write('tui-review\r');
+  await wait(selectedPrompt + ' ▾', 'Filtering by ID selects the correct system prompt');
+  assert.equal(runtime.snapshot().sessions.length, sessionsBefore);
 
   terminal.write('\x1b[15~');
   await wait('完全');
@@ -191,6 +228,8 @@ try {
   assert.equal(runtime.snapshot().sessions.length, sessionsBefore + 1);
   const created = runtime.snapshot().sessions.find(item => item.id !== history.id);
   assert.equal(created.workspaceId, project.id);
+  assert.equal(created.template.id, prompt.id);
+  assert.ok(prompts[0].includes('TUI review for ' + project.name + '.'));
   assert.equal(created.permissionMode, 'approval');
   assert.ok(created.turns[0].input.text.endsWith('+-'));
   assert.ok(screen.text().includes('Intermediate narration'));
@@ -235,6 +274,24 @@ try {
   release.resolve();
   await wait(answer, 'Full final reply');
   await wait('Queue drained.');
+  assert.ok(prompts.every(body => body.includes('TUI review for ' + project.name + '.')));
+  assert.ok(!screen.text().includes(selectedPrompt + ' ▾'));
+  click('输入详情');
+  await wait(selectedPrompt + ' ›');
+  click(selectedPrompt);
+  await wait('TUI review for {{ workspace.name }}.');
+  await wait('END-OF-LINE', 'The full source wraps long lines inside the read-only panel');
+  screen.resize(52, 20);
+  await screen.wait(frame => frame.includes('END-OF-LINE') && frame.split('\n').filter(line => line.includes('自动换行')).length >= 5,
+    'The read-only prompt reflows in a narrow terminal');
+  screen.resize(110, 32);
+  await screen.wait(frame => frame.includes('END-OF-LINE') && frame.split('\n').filter(line => line.includes('自动换行')).length === 3,
+    'Widening the terminal restores the larger line width');
+  terminal.write('\x1b');
+  await wait(selectedPrompt + ' ›');
+  terminal.write('\x1b');
+  await screen.wait(frame => !frame.includes(selectedPrompt), 'Returning to a session leaves the selector hidden');
+  assert.equal(runtime.snapshot().sessions.find(item => item.id === created.id).template.id, prompt.id);
   assert.ok(!screen.text().includes('排队消息 1'));
   assert.equal(readFileSync(join(workspace, 'ok.txt'), 'utf8'), 'Approved');
   assert.match(screen.lines()[1], /─{8,}/u);
@@ -554,7 +611,7 @@ try {
   click('保存');
   await screen.wait(() => runtime.snapshot().providers.some(entry => entry.name === 'PTY provider' && entry.url === url), 'Provider saved by TUI');
   await stop();
-  console.log('TUI verified grouped archives with timestamps, language settings, paging, anchored controls, message bubbles, tool status and output rails, goal details and check logs, streamed replies, tool disclosure, approval, and provider editing.');
+  console.log('TUI verified system prompt selection, reset, model requests and read-only previews, grouped archives, language settings, paging, anchored controls, message bubbles, tool status and output rails, goal details and check logs, streamed replies, tool disclosure, approval, and provider editing.');
 } finally {
   requestApproval.resolve();
   release.resolve();

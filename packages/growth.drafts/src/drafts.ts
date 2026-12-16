@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Draft, DraftKind, Receipt, WorkbenchRecord } from '@mokrew/contracts/schema';
-import { optionalString, record, string, strings } from '@mokrew/contracts/schema';
+import { defaultPromptId, optionalString, record, string, strings } from '@mokrew/contracts/schema';
 import { mergeReferences, parseReferences, referenceKey } from '@mokrew/contracts/references';
-import type { Workspaces } from '@mokrew/contracts/catalog';
+import type { Templates, Workspaces } from '@mokrew/contracts/catalog';
 import type { CredentialEnvironment } from '@mokrew/contracts/environment';
 import type { Models } from '@mokrew/growth.models/models';
 import type { Operations } from '@mokrew/contracts/operations';
@@ -20,7 +20,7 @@ export class Drafts {
   constructor(readonly store: Store, readonly workspaces: Pick<Workspaces, 'workspace'>,
     readonly sessions: Pick<Sessions, 'get' | 'submit'>, readonly models: Pick<Models, 'setProvider' | 'validateSelection'>,
     readonly settings: Pick<Settings, 'apply' | 'protect'>, private readonly credentials: CredentialEnvironment,
-    private readonly validator: Pick<Sessions, 'validateReferences'>) {}
+    private readonly validator: Pick<Sessions, 'validateReferences'>, private readonly prompts: Pick<Templates, 'template'>) {}
 
   private identify(args: Record<string, unknown>): DraftTarget {
     const kind = string(args.kind, '草稿类型') as DraftKind;
@@ -106,7 +106,7 @@ export class Drafts {
     signal.throwIfAborted();
     return this.revise({ ...data, references }, 'attach');
   }
-  revise(args: unknown, operation: 'edit' | 'add' | 'set' | 'directive' | 'attach' | 'detach' | 'copy'): ReturnType<Drafts['expose']> {
+  revise(args: unknown, operation: 'edit' | 'add' | 'set' | 'directive' | 'template' | 'attach' | 'detach' | 'copy'): ReturnType<Drafts['expose']> {
     const data = record(args);
     const target = this.identify(data);
     const { kind } = target;
@@ -115,7 +115,13 @@ export class Drafts {
       if (data.version !== undefined && data.version !== (existing?.version ?? 0)) throw new Error('草稿已被其他命令修改，请重新打开');
       if (existing && operation === 'copy') throw new Error('已经有一份草稿，原草稿保留');
       const draft = existing ?? emptyDraft(target);
-      if (operation === 'directive') {
+      if (operation === 'template') {
+        if (kind !== 'message' || data.session !== undefined) throw new Error('只能在会话首页选择系统提示词');
+        const id = data.template === null || data.template === defaultPromptId ? undefined : string(data.template, '系统提示词 ID');
+        if (id && this.prompts.template(id, optionalString(data.language, '语言')).id !== id) throw new Error('未找到系统提示词 ' + id);
+        if (draft.template === id) return this.expose(draft);
+        draft.template = id;
+      } else if (operation === 'directive') {
         if (kind !== 'message' || (data.directive !== 'goal' && data.directive !== null)) throw new Error('消息草稿标记无效');
         const directive = data.directive ?? undefined;
         if (draft.directive === directive) return this.expose(draft);
@@ -192,7 +198,7 @@ export class Drafts {
       const previous = this.store.read().receipts.find(item => item.requestId === draft.submission!.requestId);
       result = previous ?? await this.sessions.submit({ session, workspace,
         text: draft.body, references: draft.references, directive: draft.directive, clientEntry: data.clientEntry,
-        language: data.language, permissionMode: data.permissionMode,
+        template: session ? undefined : draft.template, language: data.language, permissionMode: data.permissionMode,
         requestId: draft.submission!.requestId,
         submissionId: draft.submission!.submissionId,
         mode: data.replace === true ? 'replace' : 'send',
@@ -232,6 +238,7 @@ export const draftOperations = {
   'draft.add': (owner, args) => owner.revise(args, 'add'),
   'draft.set': (owner, args) => owner.revise(args, 'set'),
   'draft.directive': (owner, args) => owner.revise(args, 'directive'),
+  'draft.template': (owner, args) => owner.revise(args, 'template'),
   'draft.attach': (owner, args, signal) => owner.attach(args, signal),
   'draft.detach': (owner, args) => owner.revise(args, 'detach'),
   'draft.copy': (owner, args) => owner.revise(args, 'copy'),

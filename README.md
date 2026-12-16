@@ -61,56 +61,114 @@ GitHub Actions 在三个目标平台构建和运行测试。`v<版本>` 标签�
 
 ### 命令行
 
-每个终端会记住各自的工作区、会话、模型选择、列表编号和会话首页草稿。不同终端可以共用同一个运行端，也可以各自进入不同的会话。`session new` 打开当前工作区的会话首页，首条草稿被接收时才创建会话。列表里的序号可以直接用于对应的选择命令。
+`mokrew` 和 `mk` 可以互换。运行 `mk --help` 查看完整命令和简写对照，运行 `mk ss --help` 查看会话命令，运行 `mk ss ct --help` 查看轮次参数。各级命令都可以独立使用全称或简写。
+
+#### 开始会话
+
+每个终端独立记住工作区、会话、模型、列表编号和会话首页草稿。同一终端可以用上次列表显示的序号选择对应条目。脚本需要跨进程共用同一份选择和草稿时，可设置相同的 `MOKREW_CLI_CONTEXT`。
+
+先启动运行端。首次连接模型提供商时，用 `mk prov link <提供商> [API-Key]` 验证并保存连接。可以通过 `--key-stdin` 从标准输入读取密钥。自定义连接还需要提供 `--url`、`--protocol` 和 `--model`。
+
+已有提供商后，可以按下面的流程选择工作区和模型，然后发送第一条消息。请根据列表结果替换示例中的序号。
 
 ```sh
-mokrew workspace list
-mokrew workspace use 1
-mokrew session new
-mokrew provider list
-mokrew provider use 1
-mokrew session model list
-mokrew session model use 1
-mokrew message "请总结这份资料"
-mokrew reference ./brief.md
-mokrew message send
+mk start
+mk ws ls
+mk ws use 1
+mk ss new
+mk prov ls
+mk prov use 1
+mk ss mdl ls
+mk ss mdl use 1
+mk msg "请总结这份资料"
+mk ref ./brief.md
+mk msg send
 ```
 
-提供商通过 `mokrew provider link <提供商> [API-Key]` 连接，验证成功后会保存。自定义连接可以指定 `--url`、`--protocol` 和 `--model`，也可以用 `--key-stdin` 从标准输入读取密钥。`mokrew session thinking list` 显示当前模型的思考档位，`mokrew session thinking use <档位或序号>` 选择档位。
+`mk ss new` 打开会话首页，首条消息发送成功后才创建会话。用 `mk ss ls` 查看已有会话，`mk ss use 2` 切到列表中的第二个会话。用 `mk ss th ls` 查看当前模型的思考档位，`mk ss th use <档位或序号>` 选择档位。
 
-`mokrew session shelve` 归档当前会话，也可传入 `session list` 显示的序号或会话 ID。`mokrew archive list` 显示已归档的会话名、工作区和归档时间。`mokrew archive restore <序号或ID>` 还原会话，`mokrew archive delete <序号或ID>` 永久删除。
+#### 常用命令对照
 
-`mokrew skill list` 列出技能及其序号。可用 `mk ref skill 2` 或 `mk ref skill <技能ID>` 把技能加入当前草稿，作为发送后的本轮必用技能。
+| 操作 | 完整命令 | 简写 |
+| --- | --- | --- |
+| 查看最后一轮 | `mokrew session content` | `mk ss ct` |
+| 查看第一轮 | `mokrew session content 1` | `mk ss ct 1` |
+| 列出全部轮次 | `mokrew session content list` | `mk ss ct ls` |
+| 查看当前会话状态 | `mokrew session status` | `mk ss st` |
+| 切换到授权模式 | `mokrew session permission approval` | `mk ss perm ask` |
+| 列出提供商 | `mokrew provider list` | `mk prov ls` |
+| 列出模型 | `mokrew session model list` | `mk ss mdl ls` |
+| 列出思考档位 | `mokrew session thinking list` | `mk ss th ls` |
+| 列出系统提示词 | `mokrew sysprompt list` | `mk sp ls` |
+| 为新会话选择第二项 | `mokrew sysprompt use 2` | `mk sp use 2` |
+| 查看当前系统提示词 | `mokrew sysprompt show` | `mk sp show` |
+| 恢复默认系统提示词 | `mokrew sysprompt reset` | `mk sp reset` |
+| 发送当前草稿 | `mokrew message send` | `mk msg send` |
+| 移除第一条引用 | `mokrew reference remove 1` | `mk ref rm 1` |
+| 列出待授权请求 | `mokrew approval pending` | `mk ap pend` |
+| 回答提问 | `mokrew question answer` | `mk que ans` |
+| 列出归档会话 | `mokrew archive list` | `mk arc ls` |
+| 查看外部终端连接 | `mokrew terminal status` | `mk term st` |
+| 准备浏览器扩展 | `mokrew browser setup` | `mk br setup` |
+| 列出 MCP 资源 | `mokrew mcp resource list <ID>` | `mk mcp res ls <ID>` |
+| 列出 MCP 提示词 | `mokrew mcp prompt list <ID>` | `mk mcp pr ls <ID>` |
+| 列出 MCP 输入请求 | `mokrew mcp input list` | `mk mcp in ls` |
 
-用 `mokrew goal set` 给当前消息草稿加上 `^goal` 标记。可以先标记再写正文，也可以先写正文再标记。用 `mokrew message` 查看正文、标记和引用，用 `mokrew status` 查看草稿摘要。
+**`mk ss ct` 默认查看最后一轮**，包括请求、工具步骤和回复。用 `mk ss ct 1 3` 查看第一轮和第三轮，添加 `--tools` 查看工具输出预览。等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端继续执行。用 `mk ss wait` 恢复等待，用 `mk ss stop` 停止当前轮次。
+
+#### 系统提示词
+
+在会话首页运行 `mk sp ls` 查看列表，再用 `mk sp use 2` 选择第二项，也可以传名称或 ID。选择随当前终端和工作区的首页草稿保存。`mk sp reset` 恢复默认，保留草稿正文、引用和目标标记。`mk msg clear` 会清空整份草稿，包括系统提示词选择。
+
+`mk sp show` 显示当前名称、语言和用途，`mk sp show --body` 查看变量替换前的原文。TUI 可在会话首页选择「系统提示词」，在「输入详情 → 系统提示词」查看原文。
+
+首条消息发送成功后，会话绑定选定的系统提示词。已有会话只能查看，每轮继续读取绑定的提示词及其语言版本。要换用其他提示词，请用 `mk ss new` 返回首页，新草稿默认使用「默认助手」。如需创建或编辑系统提示词，可在会话中请 Agent 操作。
+
+#### 草稿、引用与目标
+
+`mk msg` 查看当前草稿，`mk ref ls` 查看引用，`mk sk ls` 列出可用技能。用 `mk ref sk 2` 或 `mk ref sk <技能ID>` 将技能加入草稿，作为发送后这一轮的必用技能。正文或文件名与子命令同名时，用 `--` 分隔。例如 `mk msg -- send` 将正文设为 `send`，`mk ref -- ls` 引用名为 `ls` 的文件。
 
 ```sh
-mokrew message "修复登录失败并验证回归测试"
-mokrew goal set
-mokrew message
-mokrew message send
+mk msg "修复登录失败并验证回归测试"
+mk goal set
+mk msg
+mk msg send
 ```
 
-只有 `mokrew message send` 才提交草稿。目标草稿需要正文，发送后 CLI 会跟随目标检查与自动续跑。发送前可用 `mokrew goal unset` 移除标记，正文和引用都会保留。发送后用 `mokrew goal show` 查看目标，用 `mokrew goal edit <目标>` 编辑，用 `mokrew goal clear` 清除已提交的目标。
+`mk goal set` 给当前草稿加上 `^goal` 标记，可以先标记再写正文。发送前用 `mk goal unset` 取消标记，正文和引用都会保留。只有 `mk msg send` 才会提交目标，提交时需要正文。发送后 CLI 会跟随目标检查和自动续跑。可用 `mk goal show` 查看目标，`mk goal edit <目标>` 编辑，`mk goal clear` 清除已提交的目标。
 
-等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端会继续处理当前轮次。`mokrew session status` 查询运行状态，`mokrew session wait` 恢复等待，`mokrew session stop` 停止活动轮次。`mokrew session content` 查看最近一轮，`mokrew session content list` 列出轮次，随后可以用 `mokrew session content 1` 查看指定轮次。
+#### 归档与还原
+
+`mk ss shelve` 归档当前会话，也可传入会话 ID 或 `mk ss ls` 显示的序号。`mk arc ls` 列出归档会话、所属工作区和归档时间。用 `mk arc restore <序号或ID>` 还原，`mk arc delete <序号或ID>` 永久删除。
+
+#### 权限与授权
+
+`mk ss perm` 查看当前权限模式。用 `mk ss perm ro` 切到只读模式，`mk ss perm ask` 切到授权模式，`mk ss perm full` 切到完全模式。
 
 授权只会暂停发出请求的会话。桌面和 Web 的授权面板占用该会话的输入区，仍可查看历史、使用编辑器和终端、切换会话。TUI 会自动弹出授权面板，按 Esc 返回会话树。切回原会话时，如果请求仍在等待，面板会重新显示。
 
-交互式 CLI 遇到授权请求时，按 `Y` 允许或 `N` 拒绝，随后自动继续等待回复。可选时，按 `T` 切换授权对象，按 `S` 切换当前会话或工作区。按 Esc 退出等待后，可以切换会话。用 `mokrew session use` 切回原会话或运行 `mokrew session wait` 会恢复待处理的授权。此时编辑或发送草稿、修改目标或切换权限模式和模型都要先处理授权。原草稿保留，处理完需要重新执行之前的命令。
+交互式 CLI 遇到授权时，按 `Y` 允许或 `N` 拒绝，随后自动继续等待回复。有多个选项时，按 `T` 切换授权对象，按 `S` 切换会话或工作区范围。按 Esc 退出等待后可以切换会话。用 `mk ss use <序号或ID>` 切回，或用 `mk ss wait` 恢复授权提示。当前会话需要先处理授权，才能修改草稿、目标、权限模式或模型。原草稿会保留，处理后需重新执行之前的命令。
 
-使用 `--json` 或管道时，CLI 不会询问按键。用 `mokrew approval pending` 列出当前会话的请求，用 `mokrew approval allow 1` 或 `mokrew approval deny 1` 处理第一项。可记住的授权默认仅适用于当前会话。需要共享时，可在 `approval allow`、`approval list` 和 `approval revoke` 后添加 `--scope workspace`。外部终端连接请求通过 `mokrew terminal status` 查看，通过 `mokrew terminal approve <id>` 或 `mokrew terminal deny <id>` 处理。
+使用 `--json` 或管道时，CLI 不会询问按键。用 `mk ap pend` 列出请求，再用 `mk ap allow 1` 或 `mk ap deny 1` 处理第一项。可记住的授权默认仅适用于当前会话。要在工作区内共享，可在 `mk ap allow`、`mk ap ls` 和 `mk ap revoke` 后添加 `--scope workspace`。外部终端连接请求用 `mk term st` 查看，`mk term approve <id>` 或 `mk term deny <id>` 处理。
 
-普通 CLI 命令和 `mokrew status` 使用已启动的运行端。`mokrew version` 可在服务关闭时运行。
+#### 回答 AI 提问
 
-`mokrew start` 将本机运行端启动为后台常驻服务，等就绪后打印访问地址，再返回终端。运行端在线时，浏览器可以直接打开这个地址。桌面管理中心也可查看和复制访问地址。`mokrew stop` 等待服务退出。
+AI 可以用 `ask_user` 询问偏好，提问期间任务继续执行，也可以照常发送消息。每次提问是一组。组内每题都要回答或跳过，然后统一提交。不同组可以单独提交或整组跳过。整组跳过后不再提示，也不会触发新回复。任务进行中提交的回答会作为补充消息送入下一次模型请求，任务结束后提交则开始新一轮。提问不授予任何操作权限。
 
-桌面和 `mokrew tui` 共用同一个本机运行端。需要启动时，后台服务由实际启动它的桌面或 TUI 实例管理，随那个入口退出。运行 `mokrew start` 可以把已有实例原地转为常驻，保留地址、连接和会话。TUI 按 `:` 打开命令面板，输入 `quit` 后按 Enter 退出，也可使用 Ctrl+C。同一台机器只运行一个服务，正式版与开发版切换时先停止当前环境的服务。
+桌面和 Web 可以在输入框上方展开或收起提问，TUI 按 F7 打开、Esc 收起。切换提问组会保留已填写的内容。CLI 用 `mk que ls` 列出各组，用 `mk que ans` 开始作答。输入 `:g` 刷新列表，`:g 2` 切到第二组，`:s` 跳过单题，`:send` 提交整组，`:skip` 跳过整组，`:q` 退出并放弃未提交的内容。也可以直接用 `mk que skip 2` 跳过上次列表中的第二组。
+
+脚本可以用 `mk que ls --json` 获取提问 ID，再用 `mk que ans <ID> --from answers.json` 按题目顺序一次提交整组。文件内容例如 `[{"selected":["研发团队"]},{"text":"包含下周计划"},null]`，其中 `null` 表示跳过该题。用 `--from -` 从标准输入读取。
+
+#### 运行端与 SSH
+
+普通 CLI 命令和 `mk st` 使用已启动的运行端。`mk ver` 可在服务关闭时运行。
+
+`mk start` 将本机运行端启动为后台常驻服务，等就绪后打印访问地址，再返回终端。运行端在线时，浏览器可以直接打开这个地址。桌面管理中心也可查看和复制访问地址。`mk stop` 等待服务退出。
+
+桌面和 `mk tui` 共用同一个本机运行端。需要启动时，后台服务由实际启动它的桌面或 TUI 实例管理，随那个入口退出。运行 `mk start` 可以把已有实例原地转为常驻，保留地址、连接和会话。TUI 按 `:` 打开命令面板，输入 `quit` 后按 Enter 退出，也可使用 Ctrl+C。同一台机器只运行一个服务，正式版与开发版切换时先停止当前环境的服务。
 
 SSH 连接由本机运行端管理，需要本机可用的系统 SSH 客户端和目标机器可用的 SSH 服务。远端需安装 Mokrew，且 SSH 登录后可以运行 `mokrew`。连接时会复用远端已运行的服务，也可以启动远端已安装的 Mokrew。
 
-CLI 先执行 `mokrew start`，再执行 `mokrew connect devbox`。SSH 主机接受别名、`user@host` 和 `ssh://user@host:端口`。后续命令使用当前终端的目标，`mokrew status` 显示目标和连接状态。`mokrew disconnect` 切回本机。TUI 启动后用 `:connect` 选择主机，用 `:disconnect` 切回本机。桌面和 Web 在管理中心的「运行端」连接和断开，Web 继续打开本机的访问地址。
+CLI 先执行 `mk start`，再执行 `mk conn devbox`。SSH 主机接受别名、`user@host` 和 `ssh://user@host:端口`。后续命令使用当前终端的目标，`mk st` 显示目标和连接状态。`mk disc` 切回本机。TUI 启动后用 `:connect` 选择主机，用 `:disconnect` 切回本机。桌面和 Web 在管理中心的「运行端」连接和断开，Web 继续打开本机的访问地址。
 
-`mokrew stop` 断开本机持有的 SSH 连接并停止本机服务。要停止远端服务，在远端机器执行同一条命令。
-
-运行 `mokrew --help` 或 `mokrew <命令> --help` 查看完整用法。需要让多次脚本调用共用一个上下文时，可设置相同的 `MOKREW_CLI_CONTEXT`。简写包括 `ws`、`ss`、`msg`、`ref`、`session ct` 和 `ss perm`。
+`mk stop` 断开本机持有的 SSH 连接并停止本机服务。要停止远端服务，在远端机器执行同一条命令。

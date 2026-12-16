@@ -26,6 +26,9 @@ export interface PageRegion {
 export type Tone = 'normal' | 'muted' | 'accent' | 'danger' | 'user' | 'assistant' | 'detail' | 'secondary' | 'success' | 'warning' | 'info';
 export type ViewStyles = Record<Tone | 'focus' | 'input', TuiStyle>;
 
+const panelLabelShare = .55;
+const panelMarks = (current?: string) => current === undefined ? 2 : 4;
+
 export class View {
   private readonly controls = new Map<string, { target: TuiFocusTarget; choice: Choice; text?: string; draw?(focused: boolean): void }>();
   private readonly fields = new Map<string, { offset(x: number, y: number): number; width: number; caret?: TuiRect }>();
@@ -223,15 +226,27 @@ export class View {
     this.pageButtons.push({ x, y, region, step: -1 }, { x: next, y, region, step: 1 });
   }
 
+  panelWidth(choices: readonly Choice[], current?: string): number {
+    let label = 0;
+    let detail = 0;
+    for (const choice of choices) {
+      label = Math.max(label, this.surface.textWidth(choice.label));
+      if (choice.detail) detail = Math.max(detail, this.surface.textWidth(choice.detail));
+    }
+    const first = panelMarks(current) + label;
+    // All rows share the same column boundary, even when the longest label and detail occur on different rows.
+    return detail ? Math.max(24, Math.ceil((first + 1) / panelLabelShare), first + 2 + Math.min(35, detail)) : first;
+  }
+
   panelRows(id: string, area: TuiRect, choices: readonly Choice[], selected: number,
     options: { current?: string; headerY?: number; title?: string; showKeys?: boolean; active?: boolean } = {}): void {
     const { current, headerY, title = '', showKeys = true, active = true } = options;
     const pages = { v: Math.floor(Math.max(0, selected) / area.height), h: 0 };
     const range = this.page(id, area, choices.length, 0, pages, title, undefined, headerY, showKeys);
-    const marks = current === undefined ? 2 : 4;
+    const marks = panelMarks(current);
     const hasDetails = area.width >= 24 && choices.some(choice => choice.detail);
     const widest = hasDetails ? choices.reduce((width, choice) => Math.max(width, this.surface.textWidth(choice.label)), 0) : 0;
-    const labelWidth = hasDetails ? Math.min(Math.floor(area.width * .55), marks + widest + 2) : area.width;
+    const labelWidth = hasDetails ? Math.min(Math.floor(area.width * panelLabelShare), marks + widest + 2) : area.width;
     for (let at = range.start; at < range.end; at++) {
       const choice = choices[at]!;
       const row = { x: area.x, y: area.y + at - range.start, width: area.width, height: 1 };

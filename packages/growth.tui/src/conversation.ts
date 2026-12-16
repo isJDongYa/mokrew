@@ -1,6 +1,7 @@
 import { describeTool, goalCheckLog, isTerminalRun } from '@mokrew/workbench/tool-ui';
 import { obj, str } from '@mokrew/contracts/json-values';
 import type { GoalCheck, Input, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
+import { questionHistory } from '@mokrew/contracts/questions';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { goalCheckLabel, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import type { TuiLineViewport, TuiMarkdownRow, TuiSurface } from '@mokrew/contracts/tui';
@@ -32,6 +33,7 @@ function toolDescription(target: string): string {
 function toolMarker(tool: ToolCall): Marker {
   if (tool.state === 'uncertain' || tool.uncertainty) return { text: '?', tone: 'warning' };
   if (tool.state === 'permission') return { text: '!', tone: 'warning' };
+  if (tool.question && !tool.question.answers) return { text: '?', tone: 'info' };
   if (tool.state === 'running') return { text: '…', tone: 'info' };
   if (tool.state === 'pending') return { text: '○', tone: 'muted' };
   if (!tool.result?.ok || tool.result.failure) return { text: '×', tone: 'danger' };
@@ -138,6 +140,7 @@ export class ConversationBody {
   }
 
   private details(snapshot: Snapshot, session: Session, turn: Turn, tool: ToolCall, width: number, tr: Translator): Row[] {
+    if (tool.question) return this.prose(questionHistory(tool.question, tr('questionSkipped')), width);
     const result = tool.result;
     const output = snapshot.terminalStreams[session.id];
     const live = output?.turnId === turn.id && output.callId === tool.id && tool.state === 'running' ? output.text : undefined;

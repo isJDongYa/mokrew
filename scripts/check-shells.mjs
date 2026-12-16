@@ -19,6 +19,7 @@ const env = {
 };
 try {
   for (const name of ['mokrew', 'mk']) writeFileSync(join(folder, name), '#!/bin/sh\nexec ' + invocation + ' "$@"\n', { mode: 0o700 });
+  writeFileSync(join(process.env.MOKREW_DEFAULT_WORKSPACE_DIR, 'ls'), 'file named like a CLI command');
   for (const shell of ['zsh', 'bash']) {
     const call = script => run(shell, shell === 'zsh' ? ['-f', '-ec', script]
       : ['--noprofile', '--norc', '-ec', script], { env: { ...env, MOKREW_CLI_CONTEXT: 'shell-check-' + shell }, timeout: 18_000 });
@@ -30,6 +31,16 @@ try {
     const { stdout } = await call('mokrew message --json');
     assert.equal(JSON.parse(stdout).body, '--help send ws');
     assert.match((await call('mk ss ct --help')).stdout, /mokrew session content/u);
+    assert.match((await call('mk sp --help')).stdout, /mokrew sysprompt list\s+或\s+mk sp ls/u);
+    assert.ok(JSON.parse((await call('mk sp ls --json')).stdout).some(item => item.current && item.isDefault));
+    assert.match((await call('mk que ans --help')).stdout, /mokrew question answer/u);
+    assert.match((await call('mk ss ct ls --help')).stdout, /mokrew session content list\s+或\s+mk ss ct ls/u);
+    assert.match((await call('mk mcp res ls --help')).stdout, /mokrew mcp resource list/u);
+    assert.deepEqual(JSON.parse((await call('mk prov ls --json')).stdout), []);
+    await call('mk msg ans ls st');
+    assert.equal(JSON.parse((await call('mk msg --json')).stdout).body, 'ans ls st');
+    assert.equal(JSON.parse((await call('mk ref --json -- ls')).stdout).name, 'ls');
+    assert.equal(JSON.parse((await call('mk ref ls --json')).stdout).length, 1);
     await call('mokrew message clear');
   }
   const workspace = host.runtime.snapshot().defaultWorkspaceId;

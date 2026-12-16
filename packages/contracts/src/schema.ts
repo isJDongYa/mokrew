@@ -136,6 +136,15 @@ export interface TemplateSummary {
 export interface Template extends TemplateSummary { body: string; path?: string; language?: string; version?: string }
 export interface SessionTemplate { id: string; name: string; language?: string; version?: string }
 export const defaultPromptId = 'mokrew-default';
+export function promptVariant(variants: readonly PromptVariant[], language?: string): PromptVariant | undefined {
+  const base = language?.split('-')[0];
+  return (language ? variants.find(item => item.language === language) : undefined)
+    ?? (base ? variants.find(item => item.language === base)
+      ?? variants.find(item => item.language?.startsWith(base + '-')) : undefined)
+    ?? variants.find(item => item.language === 'en')
+    ?? variants.find(item => item.language?.startsWith('en-'))
+    ?? (!language ? variants.find(item => item.language) : undefined);
+}
 export interface PromptTemplateVariable { name: string; type: string; description: string; example: string }
 export interface Source {
   kind: 'user' | 'session' | 'goal' | 'goal-check';
@@ -143,6 +152,7 @@ export interface Source {
   turnId?: string;
 }
 export interface Input {
+  questionId?: string;
   requestId: string;
   text: string;
   references: ConversationReference[];
@@ -237,6 +247,7 @@ export interface ToolCall {
   input: Record<string, unknown>;
   binding?: string;
   state: 'pending' | 'permission' | 'running' | 'uncertain' | 'done';
+  question?: import('./questions.js').QuestionRequest;
   readOnly?: boolean;
   uncertainty?: 'interrupted' | 'cancelled' | 'timed-out';
   authorization?: ToolAuthorization;
@@ -409,6 +420,7 @@ export interface Draft {
   version: number;
   body: string;
   directive?: Input['directive'];
+  template?: string;
   references: ConversationReference[];
   copyFrom?: { turnId: string; requestId: string };
   secret?: string;

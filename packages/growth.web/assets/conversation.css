@@ -32,6 +32,7 @@
 .tree-row[data-selected="true"] .tree-label .icon { color: var(--focus) }
 .tree-row .dot { inline-size: 6px; block-size: 6px; margin-inline: 3px }
 .tree-row .tree-label .icon.tree-approval { color: var(--focus); margin-inline-start: auto }
+.tree-row .tree-label .icon.tree-question { color: var(--focus); margin-inline-start: auto }
 .tree-row .icon-button { inline-size: 24px; min-block-size: 24px }
 .tree-row .tree-toggle { inline-size: 18px }
 .tree-row:not(:has(.tree-toggle)) .tree-label { margin-inline-start: 20px }
@@ -150,7 +151,7 @@
   overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
 }
-.messages, .composer-frame { inline-size: 100%; max-inline-size: var(--reading-width); margin-inline: auto }
+.messages, .composer-frame, .timeline-follow { inline-size: 100%; max-inline-size: var(--reading-width); margin-inline: auto }
 .messages { display: flex; flex-direction: column; gap: 30px }
 .turn {
   --event-icon: 15px;
@@ -601,12 +602,78 @@
 .terminal-execution-command { color: var(--tool-ink); padding-block-end: 4px }
 .terminal-execution-stderr { color: var(--danger) }
 
-.composer-frame {
+.session-questions {
+  inline-size: calc(100% - 2 * var(--composer-gutter));
+  max-inline-size: var(--reading-width);
+  flex: 0 1 auto;
+  min-block-size: 0;
+  max-block-size: 46%;
+  margin: 4px auto;
+  display: flex;
+  flex-direction: column;
+  background: light-dark(color-mix(in srgb, var(--canvas) 52%, white), var(--chrome));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.session[data-longform] .session-questions { display: none }
+.question-header, .question-heading, .question-footer, .question-toggle, .question-pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.question-header { padding: 6px 12px; font-size: var(--ui-font-secondary); flex: none }
+.question-header .icon-button { inline-size: 26px; min-block-size: 26px }
+.question-toggle { padding: 0 4px; color: var(--goal-accent); font-weight: 600; flex: none }
+.question-toggle .icon:last-child { inline-size: 13px }
+.question-group, .question-summary, .question-type, .question-description, .question-skipped {
+  font-size: var(--ui-font-secondary); color: var(--muted);
+}
+.question-group, .question-type { flex: none }
+.question-summary { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.question-body { overflow: auto; min-block-size: 55px; padding: 0 16px 10px; overscroll-behavior: contain }
+.question-heading { justify-content: space-between; margin: 1px 0 7px }
+.question-heading h3 { margin: 0; font-size: 1.08em; font-weight: 600; line-height: 1.5 }
+.question-options { display: grid; gap: 2px }
+.question-option { display: flex; gap: 8px; align-items: center; padding: 7px 9px; cursor: pointer; border-radius: 8px; flex-wrap: wrap }
+.question-option:hover { background: var(--hover) }
+.question-option:has(:checked) { background: var(--accent-fill) }
+.question-option input { margin: 0; flex: none; width: 15px; height: 15px; accent-color: var(--focus) }
+.question-recommended { color: var(--goal-accent); font-weight: 550 }
+.question-text { display: block; margin-top: 4px; width: 100%; resize: vertical; padding: 8px 10px; border-radius: 8px; line-height: 1.5 }
+.question-footer { flex: none; border-top: 1px solid var(--line); padding: 8px 12px; flex-wrap: wrap }
+.question-footer button { padding: 0 10px; min-block-size: 32px; border-radius: 7px }
+.question-skip { color: var(--muted); margin-inline-end: auto }
+.question-pages button { padding: 0; width: 25px; min-block-size: 25px; border-radius: 50%; color: var(--secondary); font-size: var(--ui-font-secondary) }
+.question-pages button[data-state=complete] { color: var(--goal-ok); font-weight: 650 }
+.question-pages button[data-state=skipped] { color: var(--muted); text-decoration: line-through }
+.question-pages button[aria-current=true] { color: var(--goal-accent); background: var(--accent-fill); outline: 1px solid var(--goal-accent) }
+.question-pages { margin-inline-end: auto }
+.question-footer .question-submit { color: var(--canvas); background: var(--text); font-weight: 550 }
+.question-footer .question-submit:hover:enabled { background: color-mix(in srgb,var(--text) 90%,var(--canvas)) }
+.question-history { display: grid; gap: 4px; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.question-history dt { color: var(--muted) }
+.question-history dd { margin: 0 0 6px; color: var(--text) }
+@container dock (max-width: 500px) {
+  .question-footer, .question-header { padding-inline: 6px; gap: 3px }
+  .question-body { padding-inline: 10px }
+  .question-footer button { padding-inline: 6px }
+  .question-pages { gap: 2px }
+  .question-description { width: 100%; padding-inline-start: 23px }
+}
+@container dock (max-height: 520px) {
+  .session-questions { max-block-size: 48% }
+  .question-header, .question-footer { padding-block: 3px }
+  .session:not([data-longform]) .session-questions:not([hidden]) + .composer-frame { padding-block: 4px 10px }
+  .session:not([data-longform]) .session-questions:not([hidden]) + .composer-frame .composer-writing > textarea { block-size: 44px }
+}
+.timeline-follow, .composer-frame {
   position: relative;
   flex: none;
   inline-size: calc(100% - 2 * var(--composer-gutter));
-  padding-block: 8px 24px;
 }
+.composer-frame { padding-block: 8px 24px }
 .session[data-approval-pending] .composer-frame {
   display: flex;
   flex-direction: column;

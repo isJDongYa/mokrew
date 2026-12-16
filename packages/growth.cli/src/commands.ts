@@ -6,14 +6,16 @@ import type { PathListing } from '@mokrew/contracts/paths';
 import { referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import { approvalTargetLabel, checkingGoal, named, record, resumableTurn, turnRequestId } from '@mokrew/contracts/schema';
-import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
+import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Template, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
 import { say, thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted } from '@mokrew/tree/transport';
-import { confirmSubmission, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { confirmSubmission, readSystemPrompt, selectedSystemPrompt, systemPromptOption, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import { describeTool } from '@mokrew/workbench/tool-ui';
 import { diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import { Context } from './context.js';
+import { answerQuestions, listQuestions } from './questions.js';
+import { pendingQuestions, questionHistory } from '@mokrew/contracts/questions';
 import { activeTurn, approvalTarget, interactiveTerminal, pendingApprovals, progressLabels, readProgress, replyText,
   safeTerminal, sessionStatus, turnOutcome, waitForReply } from './conversation.js';
 import type { RequestState, Result } from './conversation.js';
@@ -169,7 +171,7 @@ async function sessionContent(context: Context, input: Input) {
         state: tool.state, statusText, ok: result?.ok, failure: result?.failure, uncertainty: tool.uncertainty,
         exitCode: typeof code === 'number' ? code : undefined, detailResource: result?.detailResource,
         outputFiles: result?.outputFiles?.map(({ name, resource, bytes }) => ({ name, resource, bytes })),
-        output: input.flags.has('tools') && result?.text ? diagnosticMessage(result.text) : undefined };
+        output: tool.question ? questionHistory(tool.question) : input.flags.has('tools') && result?.text ? diagnosticMessage(result.text) : undefined };
     })),
     outcome: turnOutcome(turn),
     interruptedText: turn.interruptedText,
@@ -221,7 +223,7 @@ async function waitForSession(context: Context, input: Input, session: Session):
   const latest = goal && session.turns.findLast(turn => turn.goalId === goal.id);
   const requestId = goal?.pendingRequestId ?? (active ? turnRequestId(active) : undefined)
     ?? session.replacement?.input.requestId ?? session.queue[0]?.requestId ?? (latest && turnRequestId(latest));
-  if (!requestId) return { data: sessionStatus(session), notice: '当前会话没有运行中的轮次，可用 mokrew session content 查看内容' };
+  if (!requestId) return { data: sessionStatus(session), notice: '当前会话没有运行中的轮次。用 mk ss ct 查看最近一轮。' };
   requireObservation(context);
   return waitForReply(context.client, { sessionId: session.id, requestId, state: active ? 'active' : 'queued' },
     input.json, context.signal, goal?.id);
@@ -247,17 +249,20 @@ async function submitOnce(context: Context, requestId: string, send: (signal: Ab
     }, { signal: context.signal });
   } catch (error) {
     if (!connectionInterrupted(error) || context.signal.aborted) throw error;
-    throw new Error('发送未确认，消息可能已送达。恢复连接后请先运行 mokrew session status 或 mokrew session content 核对，请勿重复提交。');
+    throw new Error('发送未确认，消息可能已送达。恢复连接后请先用 mk ss st 或 mk ss ct 核对，请勿重复提交。');
   }
 }
 
 async function send(context: Context, input: Input) {
   requireObservation(context);
   const draft = await context.draft();
-  if (draft.directive === 'goal' && !draft.body.trim()) throw new Error('目标草稿需要正文，请先用 mokrew message 输入目标');
+  if (draft.directive === 'goal' && !draft.body.trim()) throw new Error('目标草稿需要正文，请先用 mk msg 输入目标');
   if (!draft.body.trim() && !draft.references.length) throw new Error('草稿为空，请先录入消息正文或添加引用');
+  if (!context.session && draft.template && !selectedSystemPrompt(context.snapshot, undefined, draft.template).available) {
+    throw new Error('所选系统提示词已不可用，请用 mk sp use 重新选择，或用 mk sp reset 恢复默认');
+  }
   const { selection } = context.modelContext();
-  if (!selection) throw new Error('请先连接提供商并选择模型。可用 mokrew provider link 和 mokrew session model list');
+  if (!selection) throw new Error('请先用 mk prov link 连接提供商，再用 mk ss mdl ls 查看模型，mk ss mdl use <序号> 选择模型。');
   const workspace = context.needWorkspace();
   const page = requirePage(context);
   const tree = context.snapshot.tree;
@@ -312,13 +317,13 @@ async function link(context: Context, input: Input) {
 
 function currentProvider(context: Context) {
   const current = context.modelContext();
-  if (!current.provider) throw new Error('请先用 mokrew provider list 和 mokrew provider use 选择提供商');
+  if (!current.provider) throw new Error('请先用 mk prov ls 查看提供商，再用 mk prov use <序号> 选择。');
   return { ...current, provider: current.provider };
 }
 
 function currentModel(context: Context) {
   const current = currentProvider(context);
-  if (!current.model) throw new Error('请先用 mokrew session model list 和 mokrew session model use 选择模型');
+  if (!current.model) throw new Error('请先用 mk ss mdl ls 查看模型，再用 mk ss mdl use <序号> 选择。');
   return { ...current, model: current.model };
 }
 
@@ -351,7 +356,7 @@ async function decide(context: Context, input: Input, decision: 'allow' | 'deny'
   const pending = pendingApprovals(session);
   const { id } = context.selector('pending:' + requirePage(context), input.positional[0]!, 'approval pending');
   const request = pending.find(item => item.id === id);
-  if (!request) throw new Error('当前会话没有该待授权请求，请重新运行 mokrew approval pending');
+  if (!request) throw new Error('当前会话没有该待授权请求，请重新运行 mk ap pend');
   const target = decision === 'allow' && !request.once ? approvalTarget(request, value(input, 'target')) : undefined;
   if (request.once && (value(input, 'target') || value(input, 'scope'))) throw new Error('此请求只适用于本次工具调用');
   const scope = target && approvalScope(input);
@@ -366,7 +371,7 @@ async function decide(context: Context, input: Input, decision: 'allow' | 'deny'
 
 const mcpFile = option('from', '读取本机 JSON 文件，使用 - 从标准输入读取', '文件');
 const mcpCursor = option('cursor', '获取下一页内容', '游标');
-const mcpJson = async (input: Input) => {
+const readJsonInput = async (input: Input) => {
   const path = value(input, 'from');
   if (!path) throw new Error('需要 --from <JSON 文件> 或 --from -');
   return JSON.parse(path === '-' ? await readStdin() : await readFile(path, 'utf8')) as unknown;
@@ -385,11 +390,41 @@ async function mcpMaterial(context: Context, input: Input, name: string, args: R
   return show(report, [report.text, ...(report.resources ?? []).map(id => '资源 ' + id)].filter(Boolean).join('\n'));
 }
 
+async function currentPrompt(context: Context) {
+  const home = context.session ? undefined : await context.draft();
+  return selectedSystemPrompt(context.snapshot, context.session, home?.template);
+}
+
+async function selectPrompt(context: Context, reference?: string): Promise<Result> {
+  if (context.session) throw new Error('已有会话只能查看系统提示词。请用 mk ss new 回到会话首页再选择。');
+  if (!context.snapshot.available.actions.includes('draft.template')) throw new Error('请更新运行端以选择系统提示词');
+  const template = reference === undefined ? null : chosen(context, context.snapshot.templates, 'sysprompts',
+    reference, 'sysprompt list', '系统提示词').id;
+  const draft = await context.call<Draft>('draft.template', { ...context.draftTarget(), template, language: 'zh-CN' });
+  const prompt = selectedSystemPrompt(context.snapshot, undefined, draft.template);
+  return show(prompt, (prompt.isDefault ? '已恢复默认系统提示词  ' : '新会话系统提示词  ') + identified(prompt));
+}
+
+async function showPrompt(context: Context, input: Input): Promise<Result> {
+  const prompt = await currentPrompt(context);
+  const value = await readSystemPrompt(prompt, context.session?.promptLanguage ?? 'zh-CN', args => context.call<Template>('template.show', args));
+  if (!value) throw new Error('系统提示词不可用  ' + identified(prompt) + (context.session ? '' : '。用 mk sp reset 恢复默认。'));
+  const full = input.flags.has('body');
+  const instructions = context.session && !context.session.template ? context.session.systemPrompt : undefined;
+  return show({ ...prompt, language: value.language, purpose: value.purpose, readOnly: Boolean(context.session),
+    ...(full && { body: value.body, instructions }) }, [
+    '系统提示词  ' + identified(prompt) + (prompt.isDefault ? ' · 默认' : '') + (context.session ? ' · 只读' : ' · 新会话'),
+    ...(value.language ? ['语言  ' + value.language] : []),
+    ...(value.purpose ? ['用途  ' + value.purpose] : []),
+    ...(full ? ['', value.body, ...(instructions ? ['', '会话指令', instructions] : [])] : ['查看原文  mk sp show --body']),
+  ].join('\n'));
+}
+
 async function markGoal(context: Context, directive: 'goal' | null): Promise<Result> {
   if (!context.snapshot.available.actions.includes('draft.directive')) throw new Error('请更新运行端以使用目标草稿');
   const draft = await context.call<Draft>('draft.directive', { ...context.draftTarget(), directive });
   return show({ directive: draft.directive ?? null, version: draft.version }, draft.directive
-    ? '已标记 ^goal，运行 mokrew message send 提交目标'
+    ? '已标记 ^goal，运行 mk msg send 提交目标'
     : '当前草稿未标记 ^goal，将按普通消息发送');
 }
 
@@ -406,7 +441,7 @@ export const commands = [
   command('status', '', '显示运行端和当前工作区、会话、草稿、授权、模型状态'),
   command('login', '', '在官网授权登录墨伴账号', noArgs, undefined, [option('no-browser', '打印网址和短码，手动打开网页')]),
   command('logout', '', '退出本机运行端的墨伴账号'),
-  composerCommand('goal set', '', '给当前草稿加上 ^goal 标记，运行 mokrew message send 时提交目标',
+  composerCommand('goal set', '', '将草稿标为目标，运行 mk msg send 时提交',
     noArgs, context => markGoal(context, 'goal')),
   composerCommand('goal unset', '', '去掉草稿的 ^goal 标记，保留正文和引用，已提交的目标不受影响',
     noArgs, context => markGoal(context, null)),
@@ -450,7 +485,7 @@ export const commands = [
       .filter(Boolean).join(' · ')).join('\n') || '没有 MCP 连接');
   }),
   command('mcp set', '<ID> --from <文件>', '新增或修改 MCP 连接，按 JSON 填写连接字段', one, async (context, input) =>
-    mcpReport(await context.call('mcp.configure', { ...record(await mcpJson(input)), id: input.positional[0], confirmStart: false })), [mcpFile]),
+    mcpReport(await context.call('mcp.configure', { ...record(await readJsonInput(input)), id: input.positional[0], confirmStart: false })), [mcpFile]),
   command('mcp allow-start', '<ID>', '确认运行已配置的本机程序和参数', one, async (context, input) => {
     const id = input.positional[0];
     const items = await context.call<Snapshot['mcpServers']>('mcp.list');
@@ -461,7 +496,7 @@ export const commands = [
   command('mcp remove', '<ID>', '删除 MCP 连接', one, async (context, input) =>
     mcpReport(await context.call('mcp.configure', { id: input.positional[0], remove: true }))),
   command('mcp import', '--from <文件>', '预览常见 MCP JSON，添加 --apply 保存', noArgs, async (context, input) =>
-    mcpReport(await context.call('mcp.import', { config: await mcpJson(input),
+    mcpReport(await context.call('mcp.import', { config: await readJsonInput(input),
       apply: input.flags.has('apply'), replace: input.flags.has('replace') })), [mcpFile, option('apply', '保存导入项'), option('replace', '允许替换同名项')]),
   command('mcp test', '<ID>', '测试连接并刷新目录', one, async (context, input) =>
     mcpReport(await context.call('mcp.test', { id: input.positional[0], reconnect: input.flags.has('reconnect') })),
@@ -485,7 +520,7 @@ export const commands = [
   command('mcp input list', '', '列出等待用户处理的 MCP 输入', noArgs, context => mcpReport(context.snapshot.mcpInputs)),
   command('mcp input accept', '<ID>', '提交 MCP 请求的表单或确认已完成外部操作', one, async (context, input) =>
     mcpReport(await context.call('mcp.input.resolve', { id: input.positional[0], action: 'accept',
-      content: value(input, 'from') ? await mcpJson(input) : {} })), [mcpFile]),
+      content: value(input, 'from') ? await readJsonInput(input) : {} })), [mcpFile]),
   command('mcp input decline', '<ID>', '拒绝 MCP 输入请求', one, async (context, input) =>
     mcpReport(await context.call('mcp.input.resolve', { id: input.positional[0], action: 'decline' }))),
   command('workspace list', '', '列出工作区', noArgs, context =>
@@ -520,7 +555,8 @@ export const commands = [
     const session = chosen(context, availableSessions(context), 'sessions:' + workspace.id,
       input.positional[0]!, 'session list', '会话');
     context.focus(workspace, session);
-    const label = '当前会话  ' + identified(session);
+    const count = pendingQuestions(session).length;
+    const label = '当前会话  ' + identified(session) + (count ? ' · ' + count + ' 组可回答 · mk que ls' : '');
     return reviewPending(context, input, session, label) ?? show({ id: session.id, name: session.name, workspaceId: workspace.id }, label);
   }),
   command('session shelve', '[名称|ID|序号]', '归档当前会话或当前工作区的指定会话', [0, 1], async (context, input) => {
@@ -537,12 +573,13 @@ export const commands = [
     const turns = context.needSession().turns.map(turn => ({ id: turn.id, state: turn.status, input: turnLabel(turn) }));
     return list(context.numbered(key, turns), turn => stateLabel(turn.state) + '  ' + turn.input, '当前会话还没有轮次');
   }),
-  command('session content', '[轮次…]', '显示最后一轮或指定轮次的请求、工具步骤和回复', [0, many], sessionContent,
+  command('session content', '[轮次…]', '默认查看最后一轮的请求、工具步骤和回复。可指定轮次，例如 mk ss ct 1。', [0, many], sessionContent,
     [option('tools', '附带每步工具输出预览（最多 4096 字符）')]),
   command('session status', '', '查询当前会话是否运行及所在轮次', noArgs, context => {
     const status = sessionStatus(context.session, context.snapshot);
     return show({ ...status, permission: context.permission() },
-      stateLabel(status.state) + (status.turn ? ' · 第 ' + status.turn + ' 轮' : '') + (status.queued ? ' · 排队 ' + status.queued : ''));
+      stateLabel(status.state) + (status.turn ? ' · 第 ' + status.turn + ' 轮' : '') + (status.queued ? ' · 排队 ' + status.queued : '')
+      + (status.questions ? ' · ' + status.questions + ' 组可回答 · mk que ls' : ''));
   }),
   command('session wait', '', '等待当前轮次，目标执行中则跟随检查与自动续跑直到结束或需要处理', noArgs,
     (context, input) => waitForSession(context, input, context.needSession())),
@@ -569,7 +606,7 @@ export const commands = [
     return show(status, stateLabel(status.state));
   }),
   command('session permission', '[read-only|approval|full]',
-    '查看或设置当前会话的权限模式（简写 ss perm [ro|ask|full]）', [0, 1], async (context, input) => {
+    '省略参数时查看权限模式。ro 为只读，ask 为授权，full 为完全。', [0, 1], async (context, input) => {
     const [selected] = input.positional;
     if (!selected) return show({ permission: context.permission() }, '权限模式  ' + context.permission());
     const review = reviewPending(context, input);
@@ -618,6 +655,20 @@ export const commands = [
     });
     return show({ thinking: effort.thinking ?? null }, '当前思考档位  ' + effort.label);
   }),
+  command('sysprompt list', '', '列出系统提示词，标出当前选择和默认项', noArgs, async context => {
+    const current = await currentPrompt(context);
+    const entries = context.snapshot.templates.map(item => {
+      const selected = item.id === current.id;
+      return { ...(selected ? current : systemPromptOption(item)), purpose: item.purpose, category: item.category, current: selected };
+    });
+    return list(context.numbered('sysprompts', entries), entry => identified(entry)
+      + (entry.isDefault ? ' · 默认' : '') + (entry.current ? ' · 当前' : '')
+      + (!entry.available ? ' · 当前语言不可用' : entry.purpose ? '  ' + firstLine(entry.purpose) : ''), '没有可用的系统提示词');
+  }),
+  command('sysprompt use', '<名称|ID|序号>', '在会话首页为新会话选择系统提示词', one,
+    (context, input) => selectPrompt(context, input.positional[0]!)),
+  command('sysprompt show', '', '查看当前系统提示词', noArgs, showPrompt, [option('body', '同时显示提示词原文')]),
+  command('sysprompt reset', '', '在会话首页恢复默认系统提示词', noArgs, context => selectPrompt(context)),
   command('archive list', '', '列出归档会话及其工作区和归档时间', noArgs, context => {
     const clock = new Intl.DateTimeFormat('zh-CN', {
       year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -631,7 +682,7 @@ export const commands = [
   command('archive restore', '<ID|序号>', '还原到原工作区', one, (context, input) => changeArchive(context, input, 'restore')),
   command('archive delete', '<ID|序号>', '永久删除归档会话', one, (context, input) => changeArchive(context, input, 'delete')),
   composerCommand('message send', '', '发送当前草稿并等待回复，带 ^goal 标记时等待目标检查和自动续跑', noArgs, send),
-  composerCommand('message clear', '', '清空当前草稿的正文、引用和 ^goal 标记', noArgs, async context =>
+  composerCommand('message clear', '', '清空草稿及其引用、^goal 标记和首页系统提示词选择', noArgs, async context =>
     show(await context.call('draft.clear', context.draftTarget()), '已清空草稿')),
   command('message', '[正文…]', '输入或查看当前消息草稿', [0, many], async (context, input) => {
     const fromStdin = input.flags.has('from-stdin');
@@ -647,8 +698,10 @@ export const commands = [
     const draft = await context.draft();
     const references = draftReferences(context, draft.references);
     const text = (draft.directive ? '^goal\n' : '') + (draft.body || '草稿正文为空');
-    return show({ body: draft.body, directive: draft.directive, references, version: draft.version },
-      references.length ? text + '\n\n引用\n' + references.map(item => item.number + '. ' + referenceDescription(item.reference)).join('\n') : text);
+    const systemPrompt = draft.template ? selectedSystemPrompt(context.snapshot, context.session, draft.template) : undefined;
+    return show({ body: draft.body, directive: draft.directive, references, version: draft.version, systemPrompt },
+      [text, ...(systemPrompt ? ['系统提示词  ' + systemPrompt.name + (systemPrompt.available ? '' : ' · 不可用')] : []),
+        ...(references.length ? ['引用\n' + references.map(item => item.number + '. ' + referenceDescription(item.reference)).join('\n')] : [])].join('\n\n'));
   }, [option('from-stdin', '从标准输入读取正文')]),
   command('reference list', '', '列出当前草稿的引用', noArgs, async context =>
     list(draftReferences(context, (await context.draft()).references), item => referenceDescription(item.reference), '当前草稿没有引用')),
@@ -671,7 +724,7 @@ export const commands = [
   }),
   composerCommand('reference', '<文件或目录>', '向当前草稿添加引用，相对路径以工作区为准', one, async (context, input) =>
     attachReference(context, await resolveReference(context, input.positional[0]!))),
-  command('skill list', '', '列出可通过 ref skill 引用的技能', noArgs, async context =>
+  command('skill list', '', '列出技能。用 mk ref sk <序号> 加入当前草稿。', noArgs, async context =>
     list(context.numbered('skills', await skillCatalog(context)), skill =>
       identified(skill) + (skill.description ? ' · ' + firstLine(skill.description) : ''), '没有可用技能')),
   command('provider list', '', '列出已保存的提供商连接', noArgs, context =>
@@ -693,6 +746,13 @@ export const commands = [
     option('model', '用于验证连接的模型', '模型ID'),
     option('name', '显示名称', '名称'),
   ]),
+  command('question list', '', '列出本会话可回答的提问组', noArgs, listQuestions),
+  composerCommand('question skip', '<ID|序号>', '跳过一整组提问', one, (context, input) =>
+    answerQuestions(context, input.json, input.positional[0], true)),
+  command('question answer', '[ID|序号]', '逐题回答或跳过后整组提交。省略序号时从第一组开始。', [0, 1], async (context, input) =>
+    reviewPending(context, input) ?? answerQuestions(context, input.json, input.positional[0], false,
+      input.flags.has('from') ? { answers: await readJsonInput(input) } : undefined),
+    [option('from', '按题目顺序提供 JSON 回答数组，null 表示跳过该题', 'JSON 文件或 -')]),
   command('approval pending', '', '列出当前会话待处理的授权', noArgs, context => {
     context.needSession();
     const entries = context.numbered('pending:' + requirePage(context), pendingApprovals(context.session));

@@ -15,6 +15,7 @@ type FileLocation = { line: number; column: number; length?: number };
 type Operation = { icon: string; color: 'read' | 'create' | 'change' | 'move' | 'remove' | 'run' };
 
 export function toolOperation({ name, input, readOnly }: ToolCall): Operation {
+  if (name === 'ask_user') return { icon: 'message-circle-question-mark', color: 'read' };
   if (name === 'file_write') return input.mode === 'create'
     ? { icon: 'file-plus', color: 'create' } : { icon: 'file-pen-line', color: 'change' };
   if (name === 'file_replace' || name === 'file_replace_all') return { icon: 'file-pen-line', color: 'change' };
