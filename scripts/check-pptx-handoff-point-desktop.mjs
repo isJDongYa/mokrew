@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {chartDriver} from './check-pptx-chart-canvas-desktop.mjs';
-import {changedParts,sha256} from './pptx-wps-agent-roundtrip.mjs';
+import {changedParts,sha256} from './pptx-external-agent-roundtrip.mjs';
 import {gridCases,observeGrid} from './pptx-handoff-grid.mjs';
 
 export const pointFixtures=[gridCases.P079];

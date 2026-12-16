@@ -20,7 +20,7 @@ async function pixels(dir,frame) {
   return raw;
 }
 export async function comparePlayback(local,vendor,app,base,reference) {
-  if (!['WPS','PowerPoint'].includes(app) || vendor.application!==app || !vendor.version ||
+  if (!['External','PowerPoint'].includes(app) || vendor.application!==app || !vendor.version ||
       vendor.version===local.version || !vendor.observer || !Array.isArray(vendor.cases))
     throw new Error('Missing independent playback application, version or observer');
   const differences=[], images=[], unmeasured=[];
@@ -46,7 +46,7 @@ export async function comparePlayback(local,vendor,app,base,reference) {
       if (actual.interval!==undefined) {
         const span=actual.interval;
         if(!Array.isArray(span)||span.length!==2||!span.every(Number.isFinite)||span[0]<0||span[1]<span[0])
-          throw new Error('Invalid WPS sampling interval');
+          throw new Error('Invalid External sampling interval');
         uncertain=event.ms!==undefined && Math.max(Math.abs(event.ms-span[0]),Math.abs(event.ms-span[1]))>34;
         if(uncertain)
           unmeasured.push({key:item.key,index,field:'clock',requested:event.ms,interval:span});

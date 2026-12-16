@@ -1,4 +1,4 @@
-// Key, source fixture, page count, source SHA-256, WPS resave SHA-256.
+// Key, source fixture, page count, source SHA-256, External resave SHA-256.
 const original = [
   ['P099', 'pptx-52-native-review-anchors.pptx', 2,
     'c3049ed2caff48ed4880273271bd5031470b2189c67150ed9a0bd90ce4eaac17',
@@ -15,14 +15,14 @@ const original = [
 ];
 
 // Independent, reopened Save As controls from the same source bytes.
-// Key each run to its actual WPS build, without accepting arbitrary re-saves.
+// Key each run to its actual External build, without accepting arbitrary re-saves.
 const revised = {
   P099: '4b66caed3f260ce33d951917ee5233e4a2979c9feff1aad673eee3564012ff57',
   P115: '287c7a698601b4a519d6498b364babcb46aa1cbb17bcac65b9ca74f92d00ff8c',
   P124: '92ad9b155cab1aaa51e83f10e701079ad1410c1c28ddc334b2fe2e563c4c490f',
   P144: '9371e0901c94ec37347d4cd2dae088cb4181a60d93a9b9f055facce01b182038',
 };
-const version = process.env.MOKREW_PPTX_WPS_CONTROLS_VERSION ?? '12.1.29182';
-if (!['12.1.29182','12.1.30324'].includes(version)) throw new Error('Unknown WPS controls version');
-export const cases = version === '12.1.29182' ? original
+const version = process.env.MOKREW_PPTX_EXTERNAL_CONTROLS_VERSION ?? 'reference';
+if (!['reference','12.1.30324'].includes(version)) throw new Error('Unknown External controls version');
+export const cases = version === 'reference' ? original
   : original.map(([id,name,count,sha]) => [id,name,count,sha,revised[id]]);

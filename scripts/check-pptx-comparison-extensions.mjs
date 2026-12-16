@@ -1,4 +1,4 @@
-// Read-only comparisons. Supply test1 and optionally the closed P047 then P089 WPS no-edit control.
+// Read-only comparisons. Supply test1 and optionally the closed P047 then P089 External no-edit control.
 // Synthetic XML belongs to in-memory fixtures only, never to the implementation.
 import { strict as assert } from 'node:assert';
 import { createHash } from 'node:crypto';
@@ -133,7 +133,7 @@ test('K270 | internal UI review filters before pagination and never invokes supp
   assert.throws(()=>compareVersions(after,before,{},false,controller.signal),{name:'AbortError'});
 });
 
-if (process.argv[3]) test('AB-05 | original P047 versus the SHA-bound closed WPS control, both directions',()=>{
+if (process.argv[3]) test('AB-05 | original P047 versus the SHA-bound closed External control, both directions',()=>{
   const data=readFileSync(process.argv[3]);
   assert.equal(sha(group),'0c67e332f5ed34bf305363d9a7eef9c6bf6bc16ded0c76911fd72bada6d1cb7e');
   assert.equal(sha(data),'90eafda94ec764ef5e4917b17320aa7ca23c6d741fc7921465242715c4987a15');

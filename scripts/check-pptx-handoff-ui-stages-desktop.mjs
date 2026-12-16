@@ -6,7 +6,7 @@ import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join,resolve,basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {unzipSync} from 'fflate';
-import {changedParts,sha256} from './pptx-wps-agent-roundtrip.mjs';
+import {changedParts,sha256} from './pptx-external-agent-roundtrip.mjs';
 import {replaceSlideTextInput} from './check-pptx-text-input.mjs';
 import {equivalentHandoff} from './pptx-handoff-equivalence.mjs';
 import {gestures} from './check-pptx-object-gestures-desktop.mjs';
@@ -77,7 +77,7 @@ function describe(deck,cells){
     return {order:slides.map(s=>s.id),show:show.name,route:show.slideIds,
       heading:shape.textBody.paragraphs[0].runs.map(r=>r.text).join('')};
   }
-  if(code==='P061')return {sections,shows:customShows,...(process.env.MOKREW_HANDOFF_WPS_SOURCE?{order:slides.map(s=>s.id)}:{})};
+  if(code==='P061')return {sections,shows:customShows,...(process.env.MOKREW_HANDOFF_EXTERNAL_SOURCE?{order:slides.map(s=>s.id)}:{})};
   if(code==='P063')return {layout:slides[0].layout.partPath,masterFonts:masters.map(m=>m.theme.fonts)};
   const at=(page,id)=>slides.find(s=>s.id===page).elements.find(s=>s.id===id);
   if(code==='P104'){
@@ -186,7 +186,7 @@ export async function checkHandoffUiStages(c){
   const fingerprint=readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim();
   assert.equal(reference.tree,fingerprint,'regenerate the independent controls on the current build');
   const {createPptxDocumentSession}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
-  const external=process.env.MOKREW_HANDOFF_WPS_SOURCE;
+  const external=process.env.MOKREW_HANDOFF_EXTERNAL_SOURCE;
   const fixturePath=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','pptx',fixtures[code]);
   const prepared=(shapeCases[code]||referenceCases[code])&&reference.preparation;
   const source=external||(linkedCases[code]||prepared?join(standard,'input.pptx'):fixturePath);

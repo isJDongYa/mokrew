@@ -1,4 +1,4 @@
-// The WPS controls are actual resaved files. Pass a directory containing
+// The External controls are actual resaved files. Pass a directory containing
 // P099.pptx, P115.pptx, P124.pptx and P144.pptx, not the original fixtures.
 import { cases } from './pptx-handoff-diagnostic-samples.mjs';
 import assert from 'node:assert/strict';
@@ -11,9 +11,9 @@ import { pathToFileURL } from 'node:url';
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? join(process.env.MOKREW_TEST1_DIR ?? '../../test_echo_code/test1',
   '__echoink_document_fixtures__', 'pptx'));
-const controls = process.argv[3] ?? process.env.MOKREW_PPTX_WPS_CONTROLS;
+const controls = process.argv[3] ?? process.env.MOKREW_PPTX_EXTERNAL_CONTROLS;
 const output = resolve(process.argv[4] ?? 'dist/test-results/pptx-handoff-diagnostics');
-assert(controls, 'Pass the independently resaved WPS controls as the second argument');
+assert(controls, 'Pass the independently resaved External controls as the second argument');
 const api = (pkg, file) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', pkg, 'dist', file)));
 const { createPptxDocumentSession } = await api('growth.document.pptx', 'engine/pptxRuntime/session.js');
 const { openPptxDocument, parsePptxDocument } = await api('growth.document.pptx', 'engine/pptxRuntime/parser/document.js');
@@ -39,7 +39,7 @@ async function rejection(bytes) {
 }
 
 for (const [key, name, count, originalSha, savedSha] of cases) {
-  test(key + ' reads the original, identifies WPS relationship damage and rejects the resave', async () => {
+  test(key + ' reads the original, identifies External relationship damage and rejects the resave', async () => {
     const sourcePath = join(fixtures, name), savedPath = join(controls, key + '.pptx');
     const original = readFileSync(sourcePath), saved = readFileSync(savedPath);
     assert.equal(hash(original), originalSha);

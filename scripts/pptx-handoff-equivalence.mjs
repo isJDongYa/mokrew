@@ -2,7 +2,7 @@
 // bijection spanning all references, without changing any original ID.
 import assert from 'node:assert/strict';
 import {unzipSync} from 'fflate';
-import {sha256,changedParts} from './pptx-wps-agent-roundtrip.mjs';
+import {sha256,changedParts} from './pptx-external-agent-roundtrip.mjs';
 
 export function equivalentHandoff(code,step,input,saved,native,observed){
   const delta=changedParts(saved,native);

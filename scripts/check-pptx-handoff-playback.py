@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AB-07. Compare existing WPS control packages offline. No playback or external resolution."""
+"""AB-07. Compare existing External control packages offline. No playback or external resolution."""
 import argparse
 from collections import Counter
 import gzip

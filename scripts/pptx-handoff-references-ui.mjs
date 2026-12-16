@@ -94,7 +94,7 @@ export async function editReferences(c,code,i,expected,driver){
 export async function verifyReferences(c,code,expected,{canvas,click,visible}){
   const {evaluate,ui,until,activeDocument,host}=c;
   if(code==='P095'){
-    const {walkTimedShow}=await import('./check-pptx-wps-show-desktop.mjs');
+    const {walkTimedShow}=await import('./check-pptx-external-show-desktop.mjs');
     const source=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'pptx-agent-ast',
       selector:{scope:'timing',page:5,detail:true,limit:100}});
     const {timing,animations,playbackEffects}=source.content.pptx;

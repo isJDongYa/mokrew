@@ -1,5 +1,5 @@
 // Run against a successful check:pptx-core directory, optionally followed by
-// a directory of historical WPS reports, WPS chart generations and an Impress run.
+// a directory of historical External reports, External chart generations and an Impress run.
 // Only assess the specific native samples here. A preview image cannot stand
 // in for a recovered native object, and a re-save is not an external edit.
 import { verifyVendorRounds, vendorCoverage } from './pptx-vendor-rounds.mjs';
@@ -68,7 +68,7 @@ function nativeSample([kind,file,page,command,label,find]) {
 }
 
 const capabilities=specimens.map(nativeSample);
-const vendors=['WPS','PowerPoint','Impress'];
+const vendors=['External','PowerPoint','Impress'];
 const kinds=[...capabilities.map(c=>c.kind),'notes','master'];
 const rounds=[];
 function record(vendor,kind,application,status,generations,limitations=[],originalBuild=build){
@@ -84,7 +84,8 @@ if(history) for(const name of readdirSync(history)){
   const tag=/^\d{8}-(text|table|timing)$/u.exec(name)?.[1];
   if(!tag) continue;
   const meta=json(history,name,'report.json');
-  assert.match(meta.application,/^WPS Office .*\d/u);
+  assert.ok(process.env.MOKREW_REFERENCE_APPLICATION?.trim());
+  assert.equal(meta.application,process.env.MOKREW_REFERENCE_APPLICATION);
   const steps=meta.snapshots.map((snapshot,i)=>{
     const bytes=read(history,name,'step-'+i+'.pptx');
     assert.equal(hash(bytes),snapshot.sha256);
@@ -112,20 +113,20 @@ if(history) for(const name of readdirSync(history)){
   if(tag==='text') for(const field of ['text','notes']){
     assert.notEqual(a[field],b[field]);
     assert.notEqual(b[field],c[field]);
-    record('WPS',field,meta.application,'edited-and-reopened',steps,[],meta.build);
+    record('External',field,meta.application,'edited-and-reopened',steps,[],meta.build);
   }
   if(tag==='table'){
     assert.notEqual(a.rows[1][1],b.rows[1][1]);
     assert.equal(c.rows[1][1],b.rows[1][1]);
     assert.equal(b.rows.length,a.rows.length+1);
     assert.notEqual(b.rows.at(-1)[1],c.rows.at(-1)[1]);
-    record('WPS','table',meta.application,'edited-and-reopened',steps,
+    record('External','table',meta.application,'edited-and-reopened',steps,
       a.duration!==b.duration?['coexisting-fade-changed-by-vendor']:[],meta.build);
   }
   if(tag==='timing'){
     assert.equal(a.duration,b.duration);
     assert.notEqual(b.duration,c.duration);
-    record('WPS','animation',meta.application,'preserved-only',steps,
+    record('External','animation',meta.application,'preserved-only',steps,
       ['external-edit-was-to-a-table'],meta.inputBuild);
   }
 }
@@ -162,7 +163,7 @@ if(reference){
   const saved=chart(edited);
   assert.ok(saved.source);
   assert.deepEqual(original.values,saved.values);
-  const initialSave=chart(read(base,'office/V13-wps-before-style.pptx'));
+  const initialSave=chart(read(base,'office/V13-external-before-style.pptx'));
   assert.equal(initialSave.sha256,ref.chart.generations[1].sha256);
   assert.deepEqual(initialSave.values,original.values);
   assert.deepEqual([initialSave.gap,saved.gap],[150,260]);
@@ -176,12 +177,12 @@ if(reference){
       series:[{index:0,values:[137,83,65]},{index:1,values:[40,35,46]}]});
     return session.serialize({archiveMode:'full'});
   });
-  writeFileSync(join(path,'WPS-chart-return.pptx'),bytes);
+  writeFileSync(join(path,'External-chart-return.pptx'),bytes);
   const back=chart(bytes);
   assert.equal(back.gap,saved.gap);
   assert.equal(back.values[0][2],65);
   assert.ok(back.source);
-  record('WPS','chart',ref.application,'style-edited-data-unverified',[original,saved,back],
+  record('External','chart',ref.application,'style-edited-data-unverified',[original,saved,back],
     ['no-edit-through-native-chart-data-window']);
   rounds.at(-1).intermediateSave=initialSave;
 }

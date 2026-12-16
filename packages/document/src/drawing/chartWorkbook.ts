@@ -14,7 +14,7 @@ export function chartWorkbook(root: ChartNode | undefined, relationships: readon
   if (!data) return;
   const id = getOoxmlAttribute(data, OOXML_NAMESPACE.relationshipAttributes, 'id')
     ?? getOoxmlAttribute(data, OOXML_NAMESPACE.strictRelationshipAttributes, 'id');
-  // WPS writes a linked spreadsheet as an external oleObject on chartSpace.
+  // An external writer can store a linked spreadsheet as an external oleObject on chartSpace.
   // Keep that reference read-only. An embedded OLE binary is not an XLSX.
   const relationship = relationships.find(relation => relation.id === id && (relation.type.endsWith('/package') ||
     (relation.targetMode === 'External' && relation.type.endsWith('/oleObject'))));

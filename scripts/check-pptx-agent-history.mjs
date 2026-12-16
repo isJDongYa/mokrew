@@ -669,7 +669,7 @@ async function run(engine,workspace,area,entry,route,name,original) {
     const reopened = await inspect('reopen',true);
     assert.notEqual(reopened.snapshot,redo.snapshot);
     assert.deepEqual(reopened.projected,changed.projected);
-    // Keep the actual exchanged file for the independent desktop/WPS handoff.
+    // Keep the actual exchanged file for the independent desktop/External handoff.
     if (entry.ids.startsWith('AB-04-')) writeFileSync(join(output,key + '.pptx'),saved);
     writeFileSync(join(output,key + '.json'),JSON.stringify({ids:entry.ids,name,route,command:command.kind,
       revisions:[before,changed,undo,redo,reopened].map(v => v.revision), before:before.projected,

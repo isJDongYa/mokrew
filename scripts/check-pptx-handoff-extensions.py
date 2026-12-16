@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """AB-05: locate extension and native-object differences in locked PPTX pairs.
 
-Usage: python3 scripts/check-pptx-handoff-extensions.py CONTROL.json FIXTURES WPS_ROOT OUT.json.gz
-Requires lxml. CONTROL is the original handoff-controls-wps.json. A replay
-can also use WPS_ROOT/Pxxx.pptx. Inputs are read-only; links are never opened.
+Usage: python3 scripts/check-pptx-handoff-extensions.py CONTROL.json FIXTURES EXTERNAL_ROOT OUT.json.gz
+Requires lxml. CONTROL is the original handoff-controls-external.json. A replay
+can also use EXTERNAL_ROOT/Pxxx.pptx. Inputs are read-only; links are never opened.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import posixpath
 import re
+import os
 import runpy
 from zipfile import ZipFile
 
@@ -21,7 +22,7 @@ from lxml import etree as ET
 
 # Reuse only the package reader (physical case and OPC interleaved fragments).
 # Neither the earlier counters nor the presentation editor resolve our matches.
-Package = runpy.run_path(str(Path(__file__).with_name('check-pptx-wps-control-parts.py')))['Package']
+Package = runpy.run_path(str(Path(__file__).with_name('check-pptx-external-control-parts.py')))['Package']
 MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006'
 R = {'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
      'http://purl.oclc.org/ooxml/officeDocument/relationships'}
@@ -85,22 +86,22 @@ def payload(node):
     return node.tag, attrs, text, children
 
 
-def resolve_pairs(manifest, fixtures, wps):
+def resolve_pairs(manifest, fixtures, external):
     by_name = defaultdict(list)
     for path in fixtures.rglob('*.pptx'):
         by_name[path.name].append(path)
     for key, info in sorted(manifest.items()):
         guard(re.fullmatch(r'P\d{3}', key), key)
         original = [p for p in by_name[info['name']] if sha(p.read_bytes()) == info['source']['sha256']]
-        explicit = wps / (key + '.pptx')
+        explicit = external / (key + '.pptx')
         if explicit.is_file():
             saved = explicit
         elif 'session' in info:
             file = info['session']['file']
             guard(Path(file).name == file, 'Unexpected session filename')
-            saved = wps / 'controls' / key / file
+            saved = external / 'controls' / key / file
         else:
-            saved = wps / ('991216' + key[1:] + '.pptx')
+            saved = external / ('991216' + key[1:] + '.pptx')
         guard(len(original) == 1 and sha(saved.read_bytes()) == info['result']['sha256'],
               key + ': missing or ambiguous source or wrong resave')
         yield key, original[0], saved
@@ -135,7 +136,7 @@ def native_kind(node):
 
 
 def address_name(node):
-    # P084 is Strict on input and Transitional in the WPS output. Only
+    # P084 is Strict on input and Transitional in the External output. Only
     # structural host addresses use aliases. Actual extension keys, XML
     # hashes, attributes and choice namespaces remain fully qualified.
     ns, name = qname(node.tag)
@@ -153,12 +154,12 @@ def vendor_attr(node, key):
         return False
     owner = qname(node.tag)[0]
     # Track qualified foreign attributes and unqualified values on non-core
-    # elements, including VML, WPS, test-specific namespaces and mc:Choice.
+    # elements, including VML, External, test-specific namespaces and mc:Choice.
     scope = ns or owner
     if scope == MC:
         return 'mc'
     if scope and scope.startswith(('http://schemas.microsoft.com/', 'urn:schemas-microsoft-com:',
-                                   'https://web.wps.cn/', 'http://www.wps.cn/')):
+                                   *filter(None, os.getenv('MOKREW_EXTENSION_NAMESPACES','').split(',')))):
         return 'vendor'
     if scope and not scope.startswith(('http://schemas.openxmlformats.org/', 'http://purl.oclc.org/ooxml/')):
         return 'other'
@@ -512,14 +513,14 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('manifest', type=Path)
     cli.add_argument('fixtures', type=Path)
-    cli.add_argument('wps', type=Path)
+    cli.add_argument('external', type=Path)
     cli.add_argument('output', type=Path)
     options = cli.parse_args()
     manifest = json.loads(options.manifest.read_bytes())
-    guard(len(manifest) == 94, 'Expected the 94 original WPS controls')
+    guard(len(manifest) == 94, 'Expected the 94 original External controls')
     pairs = {}
     locked = []
-    for key, raw, resaved in resolve_pairs(manifest, options.fixtures, options.wps):
+    for key, raw, resaved in resolve_pairs(manifest, options.fixtures, options.external):
         meta = manifest[key]
         left, right = inspect(raw, meta['source']), inspect(resaved, meta['result'])
         pair = compare(left, right)

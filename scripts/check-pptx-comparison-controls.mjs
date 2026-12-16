@@ -1,4 +1,4 @@
-// Reopen both sides of each previously recorded WPS no-edit handoff.
+// Reopen both sides of each previously recorded External no-edit handoff.
 // Read-only engine check. No office automation and no unsaved fixture edits.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -10,7 +10,7 @@ import { gzipSync } from 'node:zlib';
 const [manifest, destination, mode] = process.argv.slice(2);
 const strict = mode === 'all-pages';
 assert(strict || mode === undefined);
-assert(manifest && destination, 'Expected a JSON map of {source,wps,sha:[old,new],slides} and new output.json.gz');
+assert(manifest && destination, 'Expected a JSON map of {source,external,sha:[old,new],slides} and new output.json.gz');
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
@@ -18,7 +18,7 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const audit = { tree: readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(), records: {} };
 const pairs = JSON.parse(readFileSync(manifest,'utf8'));
 for (const [id, pair] of Object.entries(pairs)) {
-  const files = [pair.source, pair.wps], bytes = files.map(file => readFileSync(file));
+  const files = [pair.source, pair.external], bytes = files.map(file => readFileSync(file));
   assert.deepEqual(bytes.map(sha), pair.sha, id);
   const docs = [];
   const row = audit.records[id] = { source: basename(pair.source), sha: pair.sha, slides: pair.slides };
@@ -30,14 +30,14 @@ for (const [id, pair] of Object.entries(pairs)) {
         assert.equal(doc.ast().presentation.slides.length, pair.slides);
       } catch (error) {
         if (i === 0 || docs.length !== 1) throw error;
-        row.wpsReadError = String(error.message).split('\n')[0].slice(0,300);
+        row.externalReadError = String(error.message).split('\n')[0].slice(0,300);
       }
     }
     if (docs.length !== 2) {
-      console.log(id, 'WPS input rejected');
+      console.log(id, 'External input rejected');
       continue;
     }
-    const [original, wps] = docs;
+    const [original, external] = docs;
     function compare(current, base, query = {}) {
       const result = current.compare({ against: { id: 'other' }, limit: 100, ...query }, false, base);
       assert.equal(result.revision, 0);
@@ -70,13 +70,13 @@ for (const [id, pair] of Object.entries(pairs)) {
         pagesRead: Math.max(1, Math.ceil(rows.length / 100)) };
     }
     for (const doc of docs) assert.equal(compare(doc, doc).total, 0, id);
-    row.forward = compare(wps, original);
-    row.reverse = compare(original, wps);
+    row.forward = compare(external, original);
+    row.reverse = compare(original, external);
     if (strict) assert.equal(row.forward.total, row.reverse.total, id);
     const sample = strict ? Array.from({length: pair.slides}, (_,i) => i+1) : [...new Set([1, pair.slides])];
     row.isolation = [];
     for (const page of sample) {
-      const result = compare(wps, original, {page});
+      const result = compare(external, original, {page});
       row.isolation.push({page, ...result});
     }
     console.log(id, row.forward.total, row.reverse.total, row.forward.counts.extension ?? 0,

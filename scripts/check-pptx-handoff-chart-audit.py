@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Replay SHA-locked P046 and P052 A/B/C and WPS no-edit controls offline.
-Args: evidence directory, fixture directory, tmp/pptx-20261216, tmp/core-validation/wps135,
+"""Replay SHA-locked P046 and P052 A/B/C and External no-edit controls offline.
+Args: evidence directory, fixture directory, tmp/pptx-20261216, tmp/core-validation/external135,
 optional new .json.gz file. Python 3.10+, lxml. Never modifies a package.
 """
 from collections import Counter, defaultdict
@@ -17,17 +17,17 @@ def load(name):
     return runpy.run_path(str(Path(__file__).with_name(f'check-pptx-{name}.py')))
 
 
-parts = load('wps-control-parts')
+parts = load('external-control-parts')
 nodes = load('handoff-text')
 opc = load('handoff-opc')
 ext = opc['tools']
 ET = opc['ET']
 sha, dump, guard = (ext[k] for k in ['sha','dump','guard'])
 paths46 = {
-    'WM': ['wps/mk-p046-work.pptx','handoff6/wpsHandoff/handoff.pptx','wps/mk-wm046-third.pptx'],
-    'WM-as': [f'wps/mk-as046-{i}.pptx' for i in '123'],
-    'MW': ['mw19/wpsHandoff/handoff.pptx','wps/mk-mw-046.pptx','mw21/wpsHandoff/handoff.pptx'],
-    'MW-as': [f'wps/mk-am046-{i}.pptx' for i in '123']
+    'WM': ['external/mk-p046-work.pptx','handoff6/externalHandoff/handoff.pptx','external/mk-wm046-third.pptx'],
+    'WM-as': [f'external/mk-as046-{i}.pptx' for i in '123'],
+    'MW': ['mw19/externalHandoff/handoff.pptx','external/mk-mw-046.pptx','mw21/externalHandoff/handoff.pptx'],
+    'MW-as': [f'external/mk-am046-{i}.pptx' for i in '123']
 }
 
 
@@ -202,16 +202,16 @@ def compare(a,b,path1,path2,writer,target,targets):
                 stats=stats,tree=tree,extensionIndex=extindex,extensions=extdiff,opcIndex=ix,opc=rel)
 
 
-def main(evidence,fixtures,desktop,wps,out=None):
+def main(evidence,fixtures,desktop,external,out=None):
     blobs={}
     def record(name):
         raw=(evidence/name).read_bytes()
         blobs[name]=sha(raw)
         return json.loads(raw)
-    manifest=record('handoff-controls-wps.json')
+    manifest=record('handoff-controls-external.json')
     states={}
     results={}
-    for case,src,control in ext['resolve_pairs']({k:manifest[k] for k in ('P046','P052')},fixtures,wps):
+    for case,src,control in ext['resolve_pairs']({k:manifest[k] for k in ('P046','P052')},fixtures,external):
         p46=case=='P046'
         targets=[3,4] if p46 else [1,2]
         row='43' if p46 else '44'
@@ -220,7 +220,7 @@ def main(evidence,fixtures,desktop,wps,out=None):
         states[s0]=state(src,s0,case,'42',initial,False)
         w0=manifest[case]['result']['sha256']
         states[w0]=state(control,w0,case,'42',initial,False)
-        results[case+'-control']=[compare(states[s0],states[w0],src,control,'WPS','none',targets)]
+        results[case+'-control']=[compare(states[s0],states[w0],src,control,'External','none',targets)]
         for mode in paths46:
             if p46:
                 log=record(mode[:2]+'-P046'+mode[2:]+'.json')['states']
@@ -228,7 +228,7 @@ def main(evidence,fixtures,desktop,wps,out=None):
                 files=[desktop/n for n in paths46[mode]]
             else:
                 items=record('handoff-052.json')['routes'][mode]['states']
-                files=[wps.parent/'wps52'/entry['name'] for entry in items[1:]]
+                files=[external.parent/'external52'/entry['name'] for entry in items[1:]]
             guard(len(items)==4 and s0==items[0]['sha256'],'invalid states')
             before=src
             key=case+'-'+mode
@@ -239,7 +239,7 @@ def main(evidence,fixtures,desktop,wps,out=None):
                 digest=items[i]['sha256']
                 states[digest]=state(p,digest,case,'44' if i==3 and end_text else row,
                                      final if i>=2 else initial, i==3 and not end_text)
-                writer='WPS' if mode[(i-1)%2]=='W' else 'Mokrew'
+                writer='External' if mode[(i-1)%2]=='W' else 'Mokrew'
                 target=['text','point','text' if end_text else 'bold'][i-1]
                 diff=compare(states[prior],states[digest],before,p,writer,target,targets)
                 if i==(1 if mode.startswith('WM') else 2):

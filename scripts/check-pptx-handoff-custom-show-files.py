@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read-only offline P054 handoff audit. Uses existing closed files and session receipts.
 
-Python 3.10+, lxml. Arguments: shows232, handoff-controls-wps.json, fixtures,
-wps135, new .json.gz, optional --routes WM-in WM-as MW-in MW-as.
+Python 3.10+, lxml. Arguments: shows232, handoff-controls-external.json, fixtures,
+external135, new .json.gz, optional --routes WM-in WM-as MW-in MW-as.
 """
 import argparse
 from collections import Counter, defaultdict
@@ -36,16 +36,16 @@ def checked_file(folder, name):
     return candidate
 
 
-def wps_save(folder, before, mode):
+def external_save(folder, before, mode):
     receipt, digest = read(folder / 'complete.json')
     session = receipt['opened']
-    guard(receipt['source'] == before and session['quit'], 'Wrong WPS input or incomplete close')
+    guard(receipt['source'] == before and session['quit'], 'Wrong External input or incomplete close')
     original = checked_file(folder, session['file'])
-    guard(sha(original.read_bytes()) == receipt['inplace'], 'Stale WPS file')
+    guard(sha(original.read_bytes()) == receipt['inplace'], 'Stale External file')
     if mode == 'saveAs':
         target = checked_file(folder, session['outputFile'])
         guard(original != target and receipt['inplace'] == before, 'Save As overwrote input')
-        guard(sha(target.read_bytes()) == receipt['saved'], 'Wrong WPS output file')
+        guard(sha(target.read_bytes()) == receipt['saved'], 'Wrong External output file')
     else:
         target = original
         guard(receipt['saved'] is None, 'In-place log also records export')
@@ -292,16 +292,16 @@ def compare(a,b,p,q,writer,stage):
                 lost=extension_loss,opcIndex=ix,opc=rel)
 
 
-def audit(root, control_file, fixtures, wps, routes):
+def audit(root, control_file, fixtures, external, routes):
     manifest, manifest_hash = read(control_file)
     plan, plan_hash = read(root/'plan.json')
     control = manifest['P054']
     guard(plan['source']==control['source']['sha256'] and plan['fixture']==control['name'], 'Wrong S0 manifest')
-    [(_, source, copy)] = list(ext['resolve_pairs']({'P054':control}, fixtures,wps))
+    [(_, source, copy)] = list(ext['resolve_pairs']({'P054':control}, fixtures,external))
     initial = expected(plan,'WM-in','S0')
     s0 = inspect(source,plan,initial)
     baseline = inspect(copy,plan,initial)
-    baseline_diff = compare(s0,baseline,source,copy,'WPS','control')
+    baseline_diff = compare(s0,baseline,source,copy,'External','control')
     states = {s0['hash']:s0, baseline['hash']:baseline}
     results = {}
     for name in routes:
@@ -311,9 +311,9 @@ def audit(root, control_file, fixtures, wps, routes):
         results[name] = route
         for i,(key,label) in enumerate(zip('ABC',ROUTES[name],strict=True)):
             goal = expected(plan,name,key)
-            writer = 'WPS' if name[i%2]=='W' else 'Mokrew'
-            if writer=='WPS':
-                target,receipt = wps_save(root/label,before['hash'],mode)
+            writer = 'External' if name[i%2]=='W' else 'Mokrew'
+            if writer=='External':
+                target,receipt = external_save(root/label,before['hash'],mode)
             else:
                 target,receipt = mokrew_save(root/label,before['hash'],mode,name,key,prior,goal)
             after = inspect(target,plan,goal)
@@ -322,7 +322,7 @@ def audit(root, control_file, fixtures, wps, routes):
             diff.update(receipt=receipt,file=target.relative_to(root).as_posix())
             if diff['residual'] and route['firstOutsidePlan'] is None:
                 route['firstOutsidePlan'] = [writer,key]
-            if writer=='WPS':
+            if writer=='External':
                 diff['againstNoEdit'] = dict(sameExtensionLoss=diff['lost']==baseline_diff['lost'],
                     sameExtensionSettings=after['settings']['extensionSettings']==baseline['settings']['extensionSettings'],
                     sameTitleMarkup=after['bound']['titleStructureWithoutText']==baseline['bound']['titleStructureWithoutText'],
@@ -345,11 +345,11 @@ def audit(root, control_file, fixtures, wps, routes):
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
-    for key in ('root','control','fixtures','wps','result'):
+    for key in ('root','control','fixtures','external','result'):
         args.add_argument(key,type=Path)
     args.add_argument('--routes',choices=list(ROUTES),nargs='+',default=list(ROUTES))
     opts=args.parse_args()
-    data=audit(opts.root,opts.control,opts.fixtures,opts.wps,opts.routes)
+    data=audit(opts.root,opts.control,opts.fixtures,opts.external,opts.routes)
     raw=dump(data)
     compressed=gzip.compress(raw,mtime=0)
     with opts.result.open('xb') as f:

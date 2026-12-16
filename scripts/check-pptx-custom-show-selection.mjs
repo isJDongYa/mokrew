@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { changedParts, sha256 } from './pptx-wps-agent-roundtrip.mjs';
+import { changedParts, sha256 } from './pptx-external-agent-roundtrip.mjs';
 
 const [fixtureRoot, out] = process.argv.slice(2).map(p => resolve(p));
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');

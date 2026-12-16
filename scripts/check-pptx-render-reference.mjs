@@ -16,9 +16,10 @@ const {createPptxDocumentSession:open}=await import(pathToFileURL(join(tree,
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const read=name=>readFileSync(join(directory,name));
 const build=readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim();
-const application='WPS Office Mac 12.1.29182';
+const application=process.env.MOKREW_REFERENCE_APPLICATION;
+assert.ok(application?.trim(),'Set the reference application and version');
 const input=read('Chinese.pptx');
-const pdf='WPS-Chinese-reference.pdf';
+const pdf='External-Chinese-reference.pdf';
 const reference=hash(read(pdf));
 // The print pages contain no searchable text. Pin the visual transcription
 // to the actual reviewed PDF so another file cannot inherit this result.
@@ -50,7 +51,7 @@ assert.deepEqual(compareText(['甲'],['甲'],{x:1}),['new-overflow']);
 async function raster(bytes,reference=false) {
   const image=await loadImage(bytes);
   const g=createCanvas(width,height).getContext('2d');
-  // The WPS print panel fitted the 16:9 slide to a centered landscape A4
+  // The External print panel fitted the 16:9 slide to a centered landscape A4
   // sheet. Remove the paper margin once, with no per-object registration.
   const h=image.width*height/width;
   if (reference) assert.ok(Math.abs(image.width/image.height - 842/595)<.002);
@@ -80,7 +81,7 @@ function difference(a,b) {
 
 mkdirSync(output,{recursive:true});
 const d=open('Chinese.pptx',input);
-const report={build,application,input:hash(input),reference,transcription:'visual, WPS 65% and local print output',
+const report={build,application,input:hash(input),reference,transcription:'visual, External 65% and local print output',
   fontWarning:true,pages:[]};
 assert.equal(d.ast().presentation.slides.length,pages.length);
 for (const [i,objects] of pages.entries()){
@@ -115,7 +116,7 @@ for (const [i,objects] of pages.entries()){
     failures:png.metadata.failures,pixelDifference:region()});
 }
 d.close();
-const generations=['Before-WPS.pptx','Chart-V13.pptx','Reedited-V13.pptx'].map((name,index)=>{
+const generations=['Before-External.pptx','Chart-V13.pptx','Reedited-V13.pptx'].map((name,index)=>{
   const input=read(name), session=open(name,input);
   const chart=session.ast().presentation.slides[1].elements.find(e=>e.type==='chart');
   const values=chart.series.map(s=>s.values);

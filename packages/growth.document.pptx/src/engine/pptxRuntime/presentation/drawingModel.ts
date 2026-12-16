@@ -762,7 +762,7 @@ function localReferenceCount(context, id) {
   return context.localReferences.get(id);
 }
 
-// WPS puts a VML OLE reference in mc:Choice and its DrawingML thumbnail
+// A producer can put a VML OLE reference in mc:Choice and its DrawingML thumbnail
 // in the equivalent fallback. Retain the selected object as authoritative.
 // A fallback may supply only a static local image and never grant edit access.
 function alternateOlePicture(graphicData, ole, context) {

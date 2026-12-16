@@ -274,7 +274,7 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     event.preventDefault();
     const row = Number(cell.dataset.chartRow), column = Number(cell.dataset.chartColumn);
     const lines = text.replace(/\r\n?/gu, '\n').replace(/\n$/u, '').split('\n');
-    // Never silently apply the top-left fragment of a WPS selection.
+    // Never silently apply the top-left fragment of a disjoint selection.
     if (workbook && lines.some((line, dr) => line.split('\t').some((_, dc) => {
       const target = columns[column + dc]?.cells[row + dr];
       return !target || target.disabled;

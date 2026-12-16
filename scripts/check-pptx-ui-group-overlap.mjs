@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {changedParts,sha256} from './pptx-wps-agent-roundtrip.mjs';
+import {changedParts,sha256} from './pptx-external-agent-roundtrip.mjs';
 
 const [operation,source,folder]=process.argv.slice(2);
 assert(['derive','front'].includes(operation)&&source&&folder);

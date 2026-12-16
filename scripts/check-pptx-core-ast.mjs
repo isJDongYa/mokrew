@@ -2133,7 +2133,7 @@ test('K079/204/205/209/232 | five generations keep crop, title metrics, media by
   }
 });
 
-test('K180/182/278 | native WPS click sequence, empty tmRoot, undo, compile and edit again', async () => {
+test('K180/182/278 | native External click sequence, empty tmRoot, undo, compile and edit again', async () => {
   const originalDeck = doc('07');
   const entries = unzipSync(bytes('07'));
   const path = 'ppt/slides/slide1.xml';
@@ -7009,25 +7009,25 @@ test('K234 playback evidence rejects a shifted click, changed delay, absent medi
   const {comparePlayback}=await import('./pptx-show-comparison.mjs');
   const local={version:'test',cases:[{key:'script',sha256:'input',media:[{kind:'audio',id:'7',resource:'track'}],
     events:[{action:'trigger',trigger:'4',target:'5',ms:670,slideId:'256',click:1,opacity:1,start:250,end:670}]}]};
-  const candidate=()=>({...structuredClone(local),application:'WPS',version:'test-control',observer:'negative test'});
+  const candidate=()=>({...structuredClone(local),application:'External',version:'test-control',observer:'negative test'});
   for(const edit of [s=>s.events[0].click++,s=>s.events[0].start+=50,s=>s.media.splice(0),s=>s.events.pop()]){
     const other=candidate();
     edit(other.cases[0]);
-    assert.equal((await comparePlayback(local,other,'WPS')).status,'different');
+    assert.equal((await comparePlayback(local,other,'External')).status,'different');
   }
   const other=candidate();
   other.cases[0].sha256='wrong';
-  await assert.rejects(comparePlayback(local,other,'WPS'),/Wrong playback input/u);
-  await assert.rejects(comparePlayback(local,local,'WPS'),/Missing independent/u);
+  await assert.rejects(comparePlayback(local,other,'External'),/Wrong playback input/u);
+  await assert.rejects(comparePlayback(local,local,'External'),/Missing independent/u);
   const sampled=candidate(), event=sampled.cases[0].events[0];
   sampled.cases[0].recording='screen recording';
   event.interval=[100,850];
   delete event.end;
-  const result=await comparePlayback(local,sampled,'WPS');
+  const result=await comparePlayback(local,sampled,'External');
   assert.equal(result.status,'inconclusive');
   assert.deepEqual(result.unmeasured.map(x=>x.field),['clock','end']);
   event.interval=[500,400];
-  await assert.rejects(comparePlayback(local,sampled,'WPS'),/sampling interval/u);
+  await assert.rejects(comparePlayback(local,sampled,'External'),/sampling interval/u);
 });
 
 test('K154 | resolve horizontal or sparse chart positions without following external references',async()=>{
@@ -7084,7 +7084,7 @@ test('K154/231/278 | linked OLE chart import requires the matching local plot an
   const parts=unzipSync(compiled);
   duplicated.close();
   d.close();
-  // Synthetic vendor input for the parser. Only actual WPS files are used
+  // Synthetic vendor input for the parser. Only actual External files are used
   // by the separate interoperability report.
   const rels=copy.partPath.replace('/charts/','/charts/_rels/')+'.rels';
   const target='/absent/plot.xlsx';
@@ -7123,15 +7123,15 @@ test('K154/231/278 | linked OLE chart import requires the matching local plot an
   binary.close();
 });
 
-test('K231/278 | require native WPS edits and keep deferred applications separate',async()=>{
+test('K231/278 | require native External edits and keep deferred applications separate',async()=>{
   const {vendorCoverage,requiredObjects}=await import('./pptx-vendor-rounds.mjs');
-  const rows=requiredObjects.map(kind=>({kind,vendor:'WPS',status:'edited-and-reopened',generations:[]}));
-  assert.deepEqual(vendorCoverage(rows).pending,[['WPS','chart']]);
+  const rows=requiredObjects.map(kind=>({kind,vendor:'External',status:'edited-and-reopened',generations:[]}));
+  assert.deepEqual(vendorCoverage(rows).pending,[['External','chart']]);
   rows.find(r=>r.kind==='chart').editedInChartDataWindow=true;
   assert.deepEqual(vendorCoverage(rows).pending,[]);
   assert.deepEqual(vendorCoverage(rows,true).pending,requiredObjects.map(k=>['PowerPoint',k]));
   rows.find(r=>r.kind==='animation').status='preserved-only';
-  assert.deepEqual(vendorCoverage(rows).pending,[['WPS','animation']]);
+  assert.deepEqual(vendorCoverage(rows).pending,[['External','animation']]);
 });
 
 test('K231/278 | identical files and standalone spreadsheet edits are insufficient for an external chart round trip',async()=>{
@@ -7147,7 +7147,7 @@ test('K231/278 | identical files and standalone spreadsheet edits are insufficie
     const before={file:'slide.pptx',sha256:createHash('sha256').update(content).digest('hex')};
     writeFileSync(join(area,before.file),content);
     const file=join(area,'list.json');
-    const row={kind:'chart',vendor:'WPS',version:'test 0',observer:'negative test',expected:67,
+    const row={kind:'chart',vendor:'External',version:'test 0',observer:'negative test',expected:67,
       before,saved:before,editedInChartDataWindow:true};
     const run=changes=>{
       writeFileSync(file,JSON.stringify([{...row,...changes}]));
@@ -7159,16 +7159,16 @@ test('K231/278 | identical files and standalone spreadsheet edits are insufficie
   }finally{rmSync(area,{recursive:true,force:true})}
 });
 
-// Supply S1 from WM-P046 (WPS changed the first North Pier reading to 43).
+// Supply S1 from WM-P046 (External changed the first North Pier reading to 43).
 // Replay the *actual saved file* at both sides of the writer's staging step.
-// Only the disposable session file changes. This test never launches WPS.
-if (process.env.MOKREW_PPTX_WPS_EDIT) test('AB-06 | WPS S1 wins before staging and immediately before atomic rename', async () => {
+// Only the disposable session file changes. This test never launches External.
+if (process.env.MOKREW_PPTX_EXTERNAL_EDIT) test('AB-06 | External S1 wins before staging and immediately before atomic rename', async () => {
   const { createHash } = await import('node:crypto');
   const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-  const peer = readFileSync(process.env.MOKREW_PPTX_WPS_EDIT);
+  const peer = readFileSync(process.env.MOKREW_PPTX_EXTERNAL_EDIT);
   const output = resolve(process.argv[3]);
   const input = bytes('01');
-  const record = { build: readFileSync(join(tree, 'tree-lock.sha256'), 'utf8').trim(), source: sha(input), wps: sha(peer), trials: [] };
+  const record = { build: readFileSync(join(tree, 'tree-lock.sha256'), 'utf8').trim(), source: sha(input), external: sha(peer), trials: [] };
   const inspect = d => ({
     value: read(d, { scope:'table', page:3, shapeId:'5', cellId:'5:cell:1:1' }).pptx.cell.text,
     title: read(d, { scope:'shape', page:1, shapeId:'2', detail:true }).pptx.shape.name,
@@ -7232,7 +7232,7 @@ if (process.env.MOKREW_PPTX_WPS_EDIT) test('AB-06 | WPS S1 wins before staging a
       assert.deepEqual(cold(saved), { ...initial, title:title + ' retry' });
       assert.deepEqual(readFileSync(path), peer);
       assert.deepEqual(readFileSync(occupied), peer);
-      assert.deepEqual(readFileSync(process.env.MOKREW_PPTX_WPS_EDIT), peer);
+      assert.deepEqual(readFileSync(process.env.MOKREW_PPTX_EXTERNAL_EDIT), peer);
       assert.deepEqual(bytes('01'), input);
       writeFileSync(join(output, 'AB06-' + stage + '.pptx'), saved);
       record.trials.push({ stage, conflict:'pptx-save-conflict', retained:pending.dirty, disk:sha(readFileSync(path)),

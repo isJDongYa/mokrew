@@ -10,8 +10,8 @@ import { cases } from './pptx-handoff-diagnostic-samples.mjs';
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? join(process.env.MOKREW_TEST1_DIR ?? '../../test_echo_code/test1',
   '__echoink_document_fixtures__', 'pptx'));
-const controls = process.argv[3] ?? process.env.MOKREW_PPTX_WPS_CONTROLS;
-assert(controls, 'Provide independently saved WPS controls');
+const controls = process.argv[3] ?? process.env.MOKREW_PPTX_EXTERNAL_CONTROLS;
+assert(controls, 'Provide independently saved External controls');
 const load = (pkg, path) => import(pathToFileURL(join(tree, 'node_modules/@mokrew', pkg, 'dist', path)));
 const pptx = path => load('growth.document.pptx', 'engine/pptxRuntime/' + path);
 const { parsePptxDocument, openPptxDocument } = await pptx('parser/document.js');
@@ -19,7 +19,7 @@ const { locateMissingCommentReferences, PPTX_MODERN_COMMENTS_RELATIONSHIP } = aw
 const { finishSteps, runCancellableSteps } = await pptx('workSteps.js');
 const { readOoxmlArchive, writeOoxmlArchive, readArchiveText, withOoxmlReadBudget } = await load('document', 'opc/opc/package.js');
 const { parseOoxmlXml } = await load('document', 'opc/ooxml/xmlAst.js');
-const wps = key => readFileSync(join(controls, key + '.pptx'));
+const external = key => readFileSync(join(controls, key + '.pptx'));
 const original = key => readFileSync(join(fixtures, cases.find(([id]) => id === key)[1]));
 const failure = input => {
   try { parsePptxDocument(input) }
@@ -29,7 +29,7 @@ const failure = input => {
 
 test('display messages identify only the first affected relationships', async () => {
   for (const [key] of cases) {
-    const bytes = wps(key);
+    const bytes = external(key);
     const error = failure(bytes);
     const message = error.message;
     assert(message.includes('[' + error.diagnostic.location.relationshipId + ']'));
@@ -77,7 +77,7 @@ const slides = Array.from({ length: 4 }, (_, i) => ({
 }));
 
 test('a secondary XML failure never replaces the original unpaired comment error', () => {
-  const complete = failure(wps('P099'));
+  const complete = failure(external('P099'));
   const first = complete.cause;
   assert.equal(first.diagnostic.missingCommentReferences.length, 1);
   const broken = path => parseOoxmlXml('<root>', path);
@@ -95,8 +95,8 @@ test('a secondary XML failure never replaces the original unpaired comment error
 });
 
 test('read limits survive the diagnostic branches and still bound a secondary page', async () => {
-  const compressed = wps('P124'), first = failure(wps('P144')).cause;
-  for (const [bytes, field, limit] of [[compressed, 'maxExpandedBytes', 256], [wps('P099'), 'maxDepth', 2],
+  const compressed = external('P124'), first = failure(external('P144')).cause;
+  for (const [bytes, field, limit] of [[compressed, 'maxExpandedBytes', 256], [external('P099'), 'maxDepth', 2],
     [original('P099'), 'maxRelationships', 1]]) {
     const limits = { [field]: limit };
     const expected = new RegExp('limit exceeded.*' + field, 'u');
@@ -111,7 +111,7 @@ test('read limits survive the diagnostic branches and still bound a secondary pa
 test('cancellation wins before open and during the secondary slide scan', async () => {
   const controller = new AbortController();
   const signal = controller.signal;
-  const first = failure(wps('P099')).cause;
+  const first = failure(external('P099')).cause;
   let visited = 0;
   const marker = new Error('stop reading the diagnostic sample');
   const steps = locateMissingCommentReferences(first, slides, 0, undefined, path => {
@@ -121,20 +121,20 @@ test('cancellation wins before open and during the secondary slide scan', async 
   });
   await assert.rejects(runCancellableSteps(steps, signal), error => error === marker);
   assert.equal(visited, 1);
-  const raw = wps('P124');
+  const raw = external('P124');
   await assert.rejects(openPptxDocument(raw, { signal }), error => error === marker);
   assert.throws(() => parsePptxDocument(raw, { signal }), error => error === marker);
 });
 
 test('external references are never opened or echoed, and malformed identifiers stay out of the message', () => {
   const marker = 'example.invalid/diagnostic-only';
-  const parts = readOoxmlArchive(wps('P099'));
+  const parts = readOoxmlArchive(external('P099'));
   const rel = 'ppt/slides/_rels/slide1.xml.rels';
   const xml = readArchiveText(parts, rel);
   const edited = xml.replace('Target="../comments/modernComment1.xml"', 'TargetMode="External" Target="https://' + marker + '"');
   assert.notEqual(edited, xml);
   parts.set(rel, Buffer.from(edited));
-  const chart = readOoxmlArchive(wps('P124'));
+  const chart = readOoxmlArchive(external('P124'));
   const chartRel = 'ppt/charts/_rels/chartEx1.xml.rels';
   const chartXml = readArchiveText(chart, chartRel);
   const events = [];

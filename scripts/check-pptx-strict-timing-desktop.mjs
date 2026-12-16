@@ -61,7 +61,7 @@ export async function checkPptxStrictTimingDesktop(context) {
       const { transition } = await scoped(page);
       assert.ok(result && !result.mode, JSON.stringify([page,transition,result]));
       // The seven reference slides specify med and omit an explicit duration.
-      // Match the 0.75 s WPS medium-speed reference used by the Ribbon.
+      // Match the 0.75 s External medium-speed reference used by the Ribbon.
       assert.equal(transition.speed, 'med');
       assert.equal(transition.durationMs, undefined);
       assert.equal(result.duration, 750);

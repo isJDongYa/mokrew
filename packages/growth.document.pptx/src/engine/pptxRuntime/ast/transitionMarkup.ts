@@ -257,7 +257,7 @@ function addExtensionCarrier(markup, transition, active) {
   const [prefix, ns] = extensionTypes[transition.type];
   const pml = markup.rootName.namespaceUri;
   const node = active ? cloneOoxmlNode(active) : makeTransition(markup);
-  // A WPS transition can inherit p14:dur and sound relationship prefixes
+  // A transition can inherit p14:dur and sound relationship prefixes
   // from mc:Choice. A new sibling choice does not share those bindings.
   if (active) {
     const inherit = (element, scope) => {

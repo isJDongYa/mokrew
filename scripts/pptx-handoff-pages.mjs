@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync,writeFileSync} from 'node:fs';
-import {sha256} from './pptx-wps-agent-roundtrip.mjs';
+import {sha256} from './pptx-external-agent-roundtrip.mjs';
 
 export const pageCases={
   P049:'pptx-04-classic-aspect-ratio.pptx',P056:'pptx-10-saved-view-and-guides.pptx',

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Offline AB-03 audit of the 94 saved WPS controls. No product parser or Office automation.
+"""Offline AB-03 audit of the 94 saved External controls. No product parser or Office automation.
 
-Usage: python3 scripts/check-pptx-handoff-text.py handoff-controls-wps.json \
-       "$MOKREW_TEST1_DIR/__echoink_document_fixtures__/pptx" tmp/core-validation/wps135 result.json.gz
+Usage: python3 scripts/check-pptx-handoff-text.py handoff-controls-external.json \
+       "$MOKREW_TEST1_DIR/__echoink_document_fixtures__/pptx" tmp/core-validation/external135 result.json.gz
 The only file written is a new report. No extraction, linked-file access or formula evaluation.
 """
 import argparse
@@ -19,7 +19,7 @@ import runpy
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-parts = runpy.run_path(str(Path(__file__).with_name('check-pptx-wps-control-parts.py')))
+parts = runpy.run_path(str(Path(__file__).with_name('check-pptx-external-control-parts.py')))
 Package, relation_id = parts['Package'], parts['relation_id']
 SHAPES = {'sp', 'pic', 'cxnSp', 'grpSp', 'graphicFrame'}
 UNSCOPED = {'extLst', 'AlternateContent'}

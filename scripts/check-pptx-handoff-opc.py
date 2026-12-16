@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""AB-04: compare 94 SHA-locked source/WPS packages. No external target is opened.
+"""AB-04: compare 94 SHA-locked source/External packages. No external target is opened.
 
 Arguments: control manifest, AB-05 scope evidence, test1 PPTX fixture directory,
-WPS resave root, new .json.gz report. Requires Python 3.10+ and lxml.
+External resave root, new .json.gz report. Requires Python 3.10+ and lxml.
 """
 import argparse
 from collections import Counter, defaultdict, deque
@@ -349,7 +349,7 @@ def compare(a, b):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    for name in ('control', 'extensions', 'fixtures', 'wps', 'output'):
+    for name in ('control', 'extensions', 'fixtures', 'external', 'output'):
         cli.add_argument(name, type=Path)
     opts = cli.parse_args()
     manifest = json.loads(opts.control.read_bytes())
@@ -359,7 +359,7 @@ def main():
     guard(len(manifest) == 94 and manifest.keys() == previous['cases'].keys(), 'Expected 94 controls')
     report = dict(inputs=previous['inputsHash'], scopes=sha(opts.extensions.read_bytes()),
                   script=sha(Path(__file__).read_bytes()), index={}, cases={}, totals=defaultdict(Counter))
-    for key, source, saved in resolve_pairs(manifest, opts.fixtures, opts.wps):
+    for key, source, saved in resolve_pairs(manifest, opts.fixtures, opts.external):
         prev = previous['cases'][key]
         a = inventory(source, manifest[key]['source'], prev['source'])
         b = inventory(saved, manifest[key]['result'], prev['result'])

@@ -131,7 +131,7 @@ export async function checkPptxShowReferenceDesktop(context) {
   const local = {application:'Mokrew',version:build,cases};
   writeFileSync(join(out,'mokrew.json'),JSON.stringify(local,null,2)+'\n');
   const reports = {};
-  for (const [app,env] of [['WPS','MOKREW_PPTX_WPS_SHOW'],['PowerPoint','MOKREW_PPTX_POWERPOINT_SHOW']]) {
+  for (const [app,env] of [['External','MOKREW_PPTX_EXTERNAL_SHOW'],['PowerPoint','MOKREW_PPTX_POWERPOINT_SHOW']]) {
     const path=process.env[env];
     if (app==='PowerPoint' && !path && process.env.MOKREW_PPTX_INCLUDE_POWERPOINT!=='1') continue;
     reports[app]=path?await comparePlayback(local,JSON.parse(readFileSync(path,'utf8')),app,out,resolve(path,'..')):{status:'missing'};

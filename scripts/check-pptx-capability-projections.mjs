@@ -1,5 +1,5 @@
 // Compare the complete AST response for every drawing in the numbered
-// local corpus. Run against two built trees, without starting a UI or WPS.
+// local corpus. Run against two built trees, without starting a UI or External.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';

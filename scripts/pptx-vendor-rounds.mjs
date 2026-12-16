@@ -14,14 +14,14 @@ export const requiredObjects = Object.freeze(Object.keys(field));
 // Only editors explicitly in the current run gate acceptance. Keep earlier
 // records, including those for deferred editors, in the evidence archive.
 export function vendorCoverage(rounds, includePowerPoint=false) {
-  const required = includePowerPoint ? ['WPS','PowerPoint'] : ['WPS'];
+  const required = includePowerPoint ? ['External','PowerPoint'] : ['External'];
   const pending = [], results = {};
   for (const app of required) {
     results[app] = {};
     for (const kind of requiredObjects) {
       const matches = rounds.filter(row=>row.vendor===app && row.kind===kind &&
         row.status==='edited-and-reopened' && (kind!=='chart' || row.editedInChartDataWindow ||
-          (row.chartRoute==='wps-linked-plot' && row.workbooks?.length===2 &&
+          (row.chartRoute==='external-linked-plot' && row.workbooks?.length===2 &&
             row.generations.length===4 && row.generations[1].source==='external' &&
             row.generations[2].source==='embedded' && row.generations[3].source==='embedded')));
       results[app][kind] = matches.map(row=>row.generations.map(step=>step.sha256));
@@ -81,7 +81,7 @@ function snapshot(deck,kind) {
 
 function reconcileRound({entry,load,open,out,initial,external,index}) {
   const {linkedPlot}=entry;
-  assert.equal(entry.vendor,'WPS');
+  assert.equal(entry.vendor,'External');
   assert.equal(entry.editedInChartDataWindow,false);
   const before=load(linkedPlot.before), saved=load(linkedPlot.saved);
   assert.notEqual(sha(before),sha(saved));
@@ -90,7 +90,7 @@ function reconcileRound({entry,load,open,out,initial,external,index}) {
   const expected=structuredClone(origin);
   expected.series[1].values[1]=entry.expected;
   assert.notEqual(entry.expected,initial.c3);
-  const session=open('WPS.pptx',external);
+  const session=open('External.pptx',external);
   try {
     const state=session.ast();
     const {sha256,...baseline}=initial;
@@ -109,12 +109,12 @@ function reconcileRound({entry,load,open,out,initial,external,index}) {
     session.redo();
     assert.deepEqual(snapshot(session.ast().presentation,'chart'),merged);
     const bytes=session.serialize({archiveMode:'full'});
-    const name='WPS-chart-'+index+'-embedded.pptx';
+    const name='External-chart-'+index+'-embedded.pptx';
     writeFileSync(join(out,name),bytes);
     const observed={sha256:sha(external),source:linked.sourceWorkbook.kind,
       shapeId:id,slideId:initial.slideId,plot:chartData(linked),c3:native.series[1].values[1]};
     return {observed,merged,bytes:readFileSync(join(out,name)),details:{
-      chartRoute:'wps-linked-plot',editedInChartDataWindow:false,embeddedOutput:name,
+      chartRoute:'external-linked-plot',editedInChartDataWindow:false,embeddedOutput:name,
       workbooks:[{sha256:sha(before),plot:origin},{sha256:sha(saved),plot:native}]}};
   } finally { session.close() }
 }
@@ -147,7 +147,7 @@ export function verifyVendorRounds(file,out,open) {
   assert.ok(Array.isArray(entries));
   return entries.map((entry,i)=>{
     const {vendor,kind,version,observer,expected}=entry;
-    assert.ok(['WPS','PowerPoint'].includes(vendor)&&Object.hasOwn(field,kind));
+    assert.ok(['External','PowerPoint'].includes(vendor)&&Object.hasOwn(field,kind));
     assert.ok(typeof version==='string'&&/\d/u.test(version)&&observer?.trim());
     if(entry.linkedPlot)assert.equal(kind,'chart');
     else if(kind==='chart')assert.equal(entry.editedInChartDataWindow,true);
@@ -222,7 +222,7 @@ export function verifyVendorRounds(file,out,open) {
       generations.push(last);
     }
     const limitations=[];
-    if(handoff)limitations.push('WPS-linked-chart-data-edited-in-spreadsheets','inline-data-window-unverified');
+    if(handoff)limitations.push('External-linked-chart-data-edited-in-spreadsheets','inline-data-window-unverified');
     if(kind==='master'&&changed.name!==initial.name)limitations.push('master-cSld-name-changed-by-vendor');
     return {vendor,kind,application:vendor+' '+version,observer,
       generations,limitations,output:name,...(handoff?.details??(kind==='chart'?{editedInChartDataWindow:true}:{})),

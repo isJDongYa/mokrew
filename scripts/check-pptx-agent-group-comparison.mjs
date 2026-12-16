@@ -1,7 +1,7 @@
 // Read-only P047 handoff comparison. All projected values are obtained via
 // the authorized document_read tool on this exact RunningTree.
 // MOKREW_DOCUMENT_TREE=<tree> node scripts/check-pptx-agent-group-comparison.mjs
-//   <returned-guest-folder> <wps-no-edit.pptx> <new-output-folder> strict
+//   <returned-guest-folder> <external-no-edit.pptx> <new-output-folder> strict
 // The baseline option is pinned to 239 and checks a known failure profile.
 // Temporary edits are confined to throwaway copies of w2 and m2.
 import assert from 'node:assert/strict';
@@ -293,13 +293,13 @@ function validate(log){
    assert.equal(change.requiresConfirmation,true);
   }
  }
- const hasWps=new Set(['w1','aw2','control','bo1']);
+ const hasExternal=new Set(['w1','aw2','control','bo1']);
  const count=rows=>rows.reduce((s,r)=>{s[r.kind]=(s[r.kind]??0)+1;return s;},{});
  // Parent IDs are an explicit match hint when slideId is supplied. For a
  // child permutation this differs from an inferred slide matched by frame.
  const norm=({slideBasis,...fields})=>fields;
  // Subtracting the no-edit control must reproduce the authored part of
- // both WPS saves, including its direction, position and numeric units.
+ // both External saves, including its direction, position and numeric units.
  for(const reverse of [false,true]){
   const differences=(l,r)=>log.groups[reverse?r+'->'+l:l+'->'+r].all.differences.items;
   const control=differences('w2','control');
@@ -320,13 +320,13 @@ function validate(log){
  };
  for(const [label,{from,to,all,views,byPage}]of Object.entries(log.groups)){
   const rows=all.differences.items;
-  const wps=hasWps.has(from)!==hasWps.has(to);
-  const flip=hasWps.has(from);
-  const wpsValues=(a,b)=>flip?[b,a]:[a,b];
+  const external=hasExternal.has(from)!==hasExternal.has(to);
+  const flip=hasExternal.has(from);
+  const externalValues=(a,b)=>flip?[b,a]:[a,b];
   const rotations=[from,to].map(k=>shape(k,3,'8').rotation);
   const switched=shape(from,3,'5').position!==shape(to,3,'5').position;
   const expected={};
-  if(wps)Object.assign(expected,{inheritance:3,extension:fixed?35:20,...(fixed?{presentation:2}:{})});
+  if(external)Object.assign(expected,{inheritance:3,extension:fixed?35:20,...(fixed?{presentation:2}:{})});
   if(rotations[0]!==rotations[1])expected.transform=1;
   if(switched)expected['shape-moved']=1;
   if(!fixed&&from!==to)expected['shape-ambiguous']=1;
@@ -360,19 +360,19 @@ function validate(log){
     assert.deepEqual(order,sequence(to));
    }
    if(i.kind==='inheritance'){
-    assert.deepEqual([i.before.theme,i.after.theme],wpsValues('ppt/slideMasters/theme/theme2.xml','ppt/theme/theme1.xml'));
+    assert.deepEqual([i.before.theme,i.after.theme],externalValues('ppt/slideMasters/theme/theme2.xml','ppt/theme/theme1.xml'));
     assert.equal(i.before.master,i.after.master);
     assert.equal(i.before.layout,i.after.layout);
    }
   }
   const extensions=rows.filter(i=>i.kind==='extension');
-  if(wps&&fixed){
+  if(external&&fixed){
    const fields=rows.filter(i=>i.kind==='presentation');
    assert.deepEqual(fields.map(f=>f.field).sort(),['chartTrackingRefBased','defaultImageDpi']);
    for(const i of fields){
     assert.equal(i.partPath,'ppt/presProps.xml');
     assert.equal(i.hostKind,'presentationProperties');
-    assert.deepEqual([i.before,i.after],i.field==='chartTrackingRefBased'?wpsValues(true,null):wpsValues(32767,220));
+    assert.deepEqual([i.before,i.after],i.field==='chartTrackingRefBased'?externalValues(true,null):externalValues(32767,220));
    }
    const pieces=(host,name)=>extensions.filter(v=>v.hostKind===host&&v.name===name);
    const native=pieces('slide','a16:creationId'),master=pieces('layout','a16:creationId');

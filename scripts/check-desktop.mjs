@@ -330,12 +330,12 @@ try {
   const pptxScenarios = [];
   if (process.env.MOKREW_PPTX_SCENARIO) {
     const modules = {
-      malformedPptx: ['./check-pptx-wps-exceptions-desktop.mjs','malformedPptxSamples','checkMalformedPptx'],
+      malformedPptx: ['./check-pptx-external-exceptions-desktop.mjs','malformedPptxSamples','checkMalformedPptx'],
       ...(process.env.MOKREW_PPTX_WAV_MANIFEST ? {
-        wpsWaveReview: ['./check-pptx-wps-wave-desktop.mjs','waveFixtures','checkWpsWaveReview'],
-        wpsWaveEnd: ['./check-pptx-wps-wave-end-desktop.mjs','waveEndFixtures','checkWpsWaveEnd'],
+        externalWaveReview: ['./check-pptx-external-wave-desktop.mjs','waveFixtures','checkExternalWaveReview'],
+        externalWaveEnd: ['./check-pptx-external-wave-end-desktop.mjs','waveEndFixtures','checkExternalWaveEnd'],
       } : {}),
-      ...(process.env.MOKREW_PPTX_WPS_CONTROLS ? {
+      ...(process.env.MOKREW_PPTX_EXTERNAL_CONTROLS ? {
         handoffDiagnostics: ['./check-pptx-handoff-diagnostics-desktop.mjs','diagnosticFixtures','checkHandoffDiagnostics'],
       } : {}),
       package: ['./check-pptx-package-desktop.mjs', 'pptxPackageFixtures', 'checkPptxPackageDesktop'],
@@ -784,7 +784,7 @@ try {
       pictureCleanup: ['./check-pptx-picture-processing-desktop.mjs', 'pptxPictureProcessingFixtures', 'checkPptxPictureProcessingDesktop'],
       pictureProcessing: ['./check-pptx-picture-processing-desktop.mjs', 'pptxPictureProcessingFixtures', 'checkPptxPictureProcessingDesktop'],
       horizontalHandoff: ['./check-pptx-horizontal-handoff.mjs', 'horizontalHandoff', 'checkHorizontalHandoff'],
-      wpsHandoff: ['./check-pptx-wps-handoff-desktop.mjs', 'wpsHandoffFixtures', 'checkPptxWpsHandoff'],
+      externalHandoff: ['./check-pptx-external-handoff-desktop.mjs', 'externalHandoffFixtures', 'checkPptxExternalHandoff'],
       handoffUiStages: ['./check-pptx-handoff-ui-stages-desktop.mjs', 'handoffUiFixtures', 'checkHandoffUiStages'],
       pageImages: ['./check-pptx-page-images-desktop.mjs', 'pageImageFixtures', 'checkPptxPageImagesDesktop'],
       pageImageEdges: ['./check-pptx-page-images-desktop.mjs', 'pageImageFixtures', 'checkPptxPageImageEdgesDesktop'],
@@ -813,7 +813,7 @@ try {
       vendorInterop: ['./check-pptx-vendor-interop-desktop.mjs', 'pptxVendorInteropFixtures', 'checkPptxVendorInteropDesktop'],
       renderRecovery: ['./check-pptx-render-recovery-desktop.mjs', 'pptxRenderRecoveryFixtures', 'checkPptxRenderRecoveryDesktop'],
       nativeModel3d: ['./check-pptx-native-model3d-desktop.mjs', 'pptxNativeModel3dFixtures', 'checkPptxNativeModel3dDesktop'],
-      conventionalPaths: ['./check-pptx-wps-paths-desktop.mjs', 'conventionalPathFixtures', 'checkConventionalPaths'],
+      conventionalPaths: ['./check-pptx-external-paths-desktop.mjs', 'conventionalPathFixtures', 'checkConventionalPaths'],
       dependencyBundle: ['./check-pptx-dependency-bundle-desktop.mjs', 'pptxDependencyBundleFixtures', 'checkPptxDependencyBundleDesktop'],
       vmlSourceValues: ['./check-pptx-vml-source-values-desktop.mjs', 'pptxVmlSourceValueFixtures', 'checkPptxVmlSourceValuesDesktop'],
       vmlGroupClip: ['./check-pptx-vml-group-clip-desktop.mjs', 'pptxVmlGroupClipFixtures', 'checkPptxVmlGroupClipDesktop'],
@@ -828,8 +828,8 @@ try {
       }
       pptxScenarios.push(module[checkExport]);
       if (scenario==='uiBenchmark') module.prepareUiPerformance(project);
-      if (scenario==='wpsWaveReview') module.prepareWpsWaveReview(project);
-      if (scenario==='wpsWaveEnd') module.prepareWpsWaveEnd(project);
+      if (scenario==='externalWaveReview') module.prepareExternalWaveReview(project);
+      if (scenario==='externalWaveEnd') module.prepareExternalWaveEnd(project);
       if (scenario==='handoffDiagnostics') module.prepareHandoffDiagnostics(project);
     }
   }

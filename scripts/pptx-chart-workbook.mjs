@@ -1,7 +1,7 @@
 // Local chart round trips. Export with:
 // node scripts/pptx-chart-workbook.mjs input.pptx slideId shapeId new.xlsx
-// Edit the chart's source in WPS Spreadsheets, then copy the actual chart
-// back into the presentation in WPS. A changed workbook alone is not a pass.
+// Edit the chart's source in a spreadsheet editor, then copy the actual chart
+// back into the presentation in External. A changed workbook alone is not a pass.
 // node scripts/pptx-chart-workbook.mjs import saved.pptx slideId originalId pastedId saved.xlsx new.pptx
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -25,7 +25,7 @@ export function chartData(chart) {
   return {title:chart.title,chartType:chart.chartType,series:seriesData(chart.series)};
 }
 
-// Accept only the newly pasted native WPS plot paired with the workbook
+// Accept only the newly pasted native External plot paired with the workbook
 // explicitly supplied by the caller. Never dereference an external target.
 // Refuse stale sources, mixed books, shifted cells and changes to the
 // original's categories or series. Keep its id, bounds, styling and actions.
@@ -59,7 +59,7 @@ export function reconcilePlottedWorkbook(session,slideId,originalId,pastedId,fil
     assert.equal(cache?.count,s.values.length);
     assert.deepEqual(cache.levels[0].map(p=>[p.index,Number(p.value)]),s.values.map((v,j)=>[j,v]));
   }
-  assert.deepEqual(linked,native,'The WPS presentation and worksheet disagree');
+  assert.deepEqual(linked,native,'The External presentation and worksheet disagree');
   assert.notDeepEqual(native,chartData(original),'No data was changed');
   const result=session.apply({kind:'document.batch',commands:[
     {kind:'presentation.setChartData',slideId,shapeId:originalId,series:updates},

@@ -132,10 +132,10 @@ def negatives(shapes):
             raise AssertionError(which)
     return caught
 
-def main(original, wps, output):
+def main(original, external, output):
     evidence = dict(sources={}, rows=[], negatives={}, crossChecks={})
     reference = {}
-    for name, root in (('original', original), ('wps', wps)):
+    for name, root in (('original', original), ('external', external)):
         ui = json.loads((root/'handoff-ui-stages.json').read_bytes())
         evidence['sources'][name] = dict(desktop=ui, native={})
         assert not ui['pilots'] and not ui['superseded']
@@ -166,8 +166,8 @@ def main(original, wps, output):
             for mode in ('inplace', 'saveAs'):
                 record, = [r for r in ui['records'] if r['code']==code and r['mode']==mode]
                 assert record['source']==manifest['source']
-                if name == 'wps':
-                    assert record['wpsNoEdit'] == dict(input=evidence['sources']['original']['native'][code]['source'],
+                if name == 'external':
+                    assert record['externalNoEdit'] == dict(input=evidence['sources']['original']['native'][code]['source'],
                                                         output=manifest['source'])
                 for i, edit in enumerate(record['stages'],1):
                     path = root/'runs'/code/mode/code/mode/(edit['step']+'.pptx')
@@ -189,7 +189,7 @@ def main(original, wps, output):
                 evidence['rows'].append(dict(source=name,code=code,mode=mode,step=step,sha256=expected,
                     slideSha256=sha256(archive[SLIDE]).hexdigest(),shapes=shapes,sites=sites))
     for code in ('P130','P131'):
-        a,b=[evidence['crossChecks'][name+code]['pageDrawings'] for name in ('original','wps')]
+        a,b=[evidence['crossChecks'][name+code]['pageDrawings'] for name in ('original','external')]
         matches = [list(x.items()) == list(y.items()) for x, y in zip(a, b, strict=True)]
         assert all(matches), (code, matches)
         print(code, 'same page drawing fields and order', matches)

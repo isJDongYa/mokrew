@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {createCanvas,loadImage} from '@napi-rs/canvas';
-import {sha256} from './pptx-wps-agent-roundtrip.mjs';
+import {sha256} from './pptx-external-agent-roundtrip.mjs';
 
 const [root,out]=process.argv.slice(2);
 assert(root&&out);

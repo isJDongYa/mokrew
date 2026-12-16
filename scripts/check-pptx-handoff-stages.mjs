@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { changedParts, sha256 } from './pptx-wps-agent-roundtrip.mjs';
+import { changedParts, sha256 } from './pptx-external-agent-roundtrip.mjs';
 import {registerShapeControls} from './pptx-handoff-shapes.mjs';
 import {registerBasicControls} from './pptx-handoff-basic.mjs';
 import {registerReferenceControls} from './pptx-handoff-references.mjs';

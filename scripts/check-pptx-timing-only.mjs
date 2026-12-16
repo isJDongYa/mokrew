@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { resolve,join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { timedSource } from './pptx-wps-timed-handoff.mjs';
+import { timedSource } from './pptx-external-timed-handoff.mjs';
 
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = path => import(pathToFileURL(join(tree,'node_modules/@mokrew',path)));
@@ -68,7 +68,7 @@ try {
     assert.equal(loop.end,null);
     assert.equal(next.start,null);
   });
-  await test('P095 WPS control contains no synthesized click or playback effect',()=>{
+  await test('P095 External control contains no synthesized click or playback effect',()=>{
     const bytes=readFileSync(control);
     assert.equal(createHash('sha256').update(bytes).digest('hex'),'f1daf27fe7a5999f370373a246b2cdc1b7d828e81ad8fccbf6b13d64dbf2082b');
     const saved=createPptxDocumentSession('P095.pptx',bytes);

@@ -3,7 +3,7 @@ import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {unzipSync} from 'fflate';
-import {changedParts,sha256} from './pptx-wps-agent-roundtrip.mjs';
+import {changedParts,sha256} from './pptx-external-agent-roundtrip.mjs';
 
 const tree=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree');
 const output=resolve(process.argv[2]);

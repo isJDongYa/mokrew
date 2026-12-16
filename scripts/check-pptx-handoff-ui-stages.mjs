@@ -8,7 +8,7 @@ import {createServer} from 'node:net';
 import {once} from 'node:events';
 import {execFileSync} from 'node:child_process';
 import {unzipSync} from 'fflate';
-import {sha256,changedParts} from './pptx-wps-agent-roundtrip.mjs';
+import {sha256,changedParts} from './pptx-external-agent-roundtrip.mjs';
 import {equivalentHandoff} from './pptx-handoff-equivalence.mjs';
 import {pageCases,designCases,importCases} from './pptx-handoff-pages.mjs';
 import {mediaCases,linkedCases,linkedPictureFixture,inspectMediaPackage} from './pptx-handoff-media.mjs';
@@ -48,7 +48,7 @@ const port=async()=>{
   await new Promise(resolve=>server.close(resolve));
   return String(port);
 };
-// Optional cold-open copies from the WPS no-edit controls. Keep the original
+// Optional cold-open copies from the External no-edit controls. Keep the original
 // test1 workspace for the desktop. Only replace the isolated project copy.
 const controls=process.env.MOKREW_HANDOFF_CONNECTION_CONTROLS;
 const inputs=controls?join(root,'controls'):fixtures;
@@ -82,7 +82,7 @@ if(!audit){
       env:{...process.env,MOKREW_DOCUMENT_TREE:build,MOKREW_TEST_RUNTIME_LOCK_PORT:await port(),
         MOKREW_CHECKLIST_SAVED:area,MOKREW_TEST_DESKTOP_TEMP_DIR:area,MOKREW_PPTX_SCENARIO_ONLY:'1',
         MOKREW_PPTX_SCENARIO:'handoffUiStages',MOKREW_HANDOFF_UI_REFERENCE:reference,
-        ...(controls?{MOKREW_HANDOFF_WPS_SOURCE:join(inputs,shapeCases[code])}:{}),
+        ...(controls?{MOKREW_HANDOFF_EXTERNAL_SOURCE:join(inputs,shapeCases[code])}:{}),
         MOKREW_HANDOFF_UI_CASE:code,MOKREW_HANDOFF_UI_MODE:mode}});
   }
 }
@@ -113,7 +113,7 @@ for(const path of files){
     const record=read(join(resolve(controls),code,'done.json'));
     assert.equal(sha256(readFileSync(join(fixtures,fixture))),record.input);
     assert.equal(sha256(bytes),record.output);
-    report.wpsNoEdit={input:record.input,output:record.output};
+    report.externalNoEdit={input:record.input,output:record.output};
   }
   if((shapeCases[code]||referenceCases[code])&&manifest.preparation){
     assert.equal(sha256(bytes),manifest.original);assert.notEqual(manifest.source,manifest.original);

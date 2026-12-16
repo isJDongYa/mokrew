@@ -6,12 +6,12 @@ import { cases } from './pptx-handoff-diagnostic-samples.mjs';
 
 export const diagnosticFixtures = [cases[0][1]];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const sample = key => 'WPS-' + key + '.pptx';
+const sample = key => 'External-' + key + '.pptx';
 
 export function prepareHandoffDiagnostics(project) {
   for (const [key, , , , expected] of cases) {
-    const bytes = readFileSync(join(process.env.MOKREW_PPTX_WPS_CONTROLS, key + '.pptx'));
-    assert.equal(hash(bytes), expected, key + ' WPS control');
+    const bytes = readFileSync(join(process.env.MOKREW_PPTX_EXTERNAL_CONTROLS, key + '.pptx'));
+    assert.equal(hash(bytes), expected, key + ' External control');
     writeFileSync(join(project, sample(key)), bytes, { flag: 'wx' });
   }
 }
@@ -70,7 +70,7 @@ export async function checkHandoffDiagnostics({
   })()`);
   await open(valid);
   const surface = '.slide-surface[data-document-page="1"]';
-  await until(() => evaluate('Boolean(' + ui(surface) + ')'), 'open intact original after rejecting WPS resaves');
+  await until(() => evaluate('Boolean(' + ui(surface) + ')'), 'open intact original after rejecting External resaves');
   await until(() => evaluate('Boolean(window.__handoffFirstSlide)'), 'first painted slide after error');
   const firstFrame = await evaluate('window.__handoffFirstSlide');
   const id = await activeDocument();
@@ -93,5 +93,5 @@ export async function checkHandoffDiagnostics({
   }, null, 2) + '\n');
   assert.equal(firstFrame.message, '', 'stale error covers the new PPTX reading controls');
   assert(firstFrame.ms < 5000, 'slow open cannot establish notice clearance before the original timeout');
-  passed('P099 P115 P124 P144 reject WPS resaves and reopen a valid control');
+  passed('P099 P115 P124 P144 reject External resaves and reopen a valid control');
 }

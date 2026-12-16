@@ -70,7 +70,7 @@ export function ensureTimingRoot(context) {
     ]);
     insertBeforeNamedChildren(context.slideRoot, timing, ['extLst']);
   }
-  // WPS leaves an empty tmRoot after removing its last effect. Never
+  // Some presentations retain an empty tmRoot after removing its last effect. Never
   // substitute a descendant list from a media/interactive branch.
   const root = firstChild(firstChild(firstChild(timing, 'tnLst'), 'par'), 'cTn');
   let rootChildren = firstChild(root, 'childTnLst');
@@ -217,7 +217,7 @@ function addNativeAnimation(context, animation) {
   return firstId;
 }
 
-// WPS discards a preset attached directly to tmRoot when it rewrites a
+// A playback engine can discard a preset attached directly to tmRoot when it rewrites a
 // slide. Store the native sequence, click group and navigation conditions
 // on the editable tree so reads, clipboard and both compilers see the same IDs.
 function attachMainEffect(context, timing, effect) {

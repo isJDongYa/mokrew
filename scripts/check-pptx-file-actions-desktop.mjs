@@ -435,7 +435,7 @@ export async function checkPptxScopeDesktop(context) {
   await collect('file',menu);
   await cancel();await gone(menu);
   const inline=ribbon+'.office-command-inline';
-  for(const name of ['导出当前幻灯片图像','会员专享','WPS 加载项','运行宏','人像美颜','图片文本修复','开发工具','图片转 Word','PDF 转 Excel','独立截图工具']) {
+  for(const name of ['导出当前幻灯片图像','会员专享','External 加载项','运行宏','人像美颜','图片文本修复','开发工具','图片转 Word','PDF 转 Excel','独立截图工具']) {
     await mouseClick(inline);
     await call('Input.insertText',{text:name});
     if(name==='导出当前幻灯片图像')await wait('.office-command-result[aria-label="'+name+'"]','native local command');

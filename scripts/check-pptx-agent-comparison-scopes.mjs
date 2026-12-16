@@ -6,19 +6,19 @@ import {createHash} from 'node:crypto';
 import {mkdirSync,mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-const [guest,p089,wps089,output,profile]=process.argv.slice(2);
-assert(guest&&p089&&wps089&&output&&['baseline','strict'].includes(profile));
+const [guest,p089,external089,output,profile]=process.argv.slice(2);
+assert(guest&&p089&&external089&&output&&['baseline','strict'].includes(profile));
 const folder=resolve(output),tree=resolve(process.env.MOKREW_DOCUMENT_TREE);
 mkdirSync(folder,{recursive:true});
 const {RunningTree}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/tree/dist/startup.js')));
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const lock=readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim();
-const source={w2:join(guest,'w2.pptx'),w1:join(guest,'w1.pptx'),p089, wps089};
+const source={w2:join(guest,'w2.pptx'),w1:join(guest,'w1.pptx'),p089, external089};
 const pins={
  w2:'0c67e332f5ed34bf305363d9a7eef9c6bf6bc16ded0c76911fd72bada6d1cb7e',
  w1:'6e48d4d3dafaad6e58fc3a527124e1cc887292bcd4f3386fd1980e9d8ca608d7',
  p089:'9fb5230432a41ce7a2738e1f4efe067e64854b180f285afd32d17bc73317e286',
- wps089:'4c74a94dd6533b1d4706bcc11eac93a2361448cb51022fffff436d39a52aacfe',
+ external089:'4c74a94dd6533b1d4706bcc11eac93a2361448cb51022fffff436d39a52aacfe',
 };
 const log={profile,tree:lock,script:sha(readFileSync(new URL(import.meta.url))),pins,docs:{},directions:{},reads:0};
 if(profile==='baseline')assert.equal(lock,'99be898d3f8e34055980d922178b554c0aa129d6340d6c34785ccd774a4e34c9');
@@ -61,7 +61,7 @@ try{
    info.pages.push({slideId:slide.slideId,page,shapes:shapes.items.map(s=>({id:s.shapeId,group:s.groupPath,name:s.name}))});
   }
  }
- for(const [from,to]of [['w2','w1'],['w1','w2'],['p089','wps089'],['wps089','p089']]){
+ for(const [from,to]of [['w2','w1'],['w1','w2'],['p089','external089'],['external089','p089']]){
   const a=docs[from],b=docs[to],key=from+'->'+to;
   const audit=log.directions[key]={pages:[],ids:[]};
   const query=async(opts={},top={})=>{
@@ -150,7 +150,7 @@ function check(log){
   explicitQueries:0,bareUnique:0,repeated:0,missing:0,rejected:0};
  for(const [route,test]of Object.entries(log.directions)){
   const aux=route.includes('089');
-  const reverse=route.startsWith('wps089');
+  const reverse=route.startsWith('external089');
   assert.deepEqual(test.all.counts,aux
     ?{presentation:3,extension:20,slide:7,theme:1,timing:1,'theme-impact':1}
     :{presentation:2,extension:35,inheritance:3,transform:1});

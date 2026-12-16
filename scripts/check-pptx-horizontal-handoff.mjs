@@ -1,4 +1,4 @@
-// P135. Both local routes open isolated copies. WPS edits are made through its own UI.
+// P135. Both local routes open isolated copies. External edits are made through its own UI.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ export const horizontalHandoff=[file];
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const target={page:1,shapeId:'4',scope:'shape',detail:true};
 const step=process.env.MOKREW_PPTX_LINE_STEP??'A';
-const saveAs=process.env.MOKREW_PPTX_WPS_SAVE_AS==='1';
+const saveAs=process.env.MOKREW_PPTX_EXTERNAL_SAVE_AS==='1';
 const edited=Object.hasOwn({A:1,B:1,C:1},step);
 function model(shape) {
   const {bounds,flipVertical,flipHorizontal,rotation,line}=shape;
@@ -79,7 +79,7 @@ export async function checkHorizontalHandoff(ctx) {
     assert.ok(Math.abs(points[0].y-points[2].y)<.01);
   };
   let path=join(project,file);
-  const source=process.env.MOKREW_PPTX_WPS_SOURCE;
+  const source=process.env.MOKREW_PPTX_EXTERNAL_SOURCE;
   if(source)copyFileSync(source,path);
   const original=readFileSync(path);
   await resize(1685,1049);

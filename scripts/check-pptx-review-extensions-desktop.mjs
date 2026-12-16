@@ -26,12 +26,12 @@ async function chooseLocal(context, path) {
   await until(() => evaluate('!' + ui(picker)), 'close local picker');
 }
 
-// The baseline is P047 opened in WPS, rotating group 8 to 27° on slide 3,
+// The baseline is P047 opened in External, rotating group 8 to 27° on slide 3,
 // then saved as group240/returned/w1.pptx. Never edit either input.
 export async function checkReviewExtensions(context) {
   const { project, savedChecklistSamples, hit, evaluate, ui, until, resize, shot, passed } = context;
   const source = process.env.MOKREW_PPTX_REVIEW_SOURCE;
-  assert.ok(source, 'set MOKREW_PPTX_REVIEW_SOURCE to the P047 WPS A handoff');
+  assert.ok(source, 'set MOKREW_PPTX_REVIEW_SOURCE to the P047 External A handoff');
   const [name, masterName, blankName] = reviewExtensionFixtures;
   const unchangedSource = process.env.MOKREW_PPTX_REVIEW_UNEDITED;
   const unchangedCopy = join(project, 'comparison-p047-no-edit.pptx');
@@ -42,7 +42,7 @@ export async function checkReviewExtensions(context) {
   const masterSource = process.env.MOKREW_PPTX_REVIEW_MASTER;
   const master = join(project, masterName), masterCopy = join(project, 'comparison-P089.pptx');
   if (masterSource) writeFileSync(masterCopy, readFileSync(masterSource), { flag: 'wx' });
-  const original = join(project, name), baseline = join(project, 'comparison-wps-A.pptx');
+  const original = join(project, name), baseline = join(project, 'comparison-external-A.pptx');
   const control = join(project, 'comparison-identical.pptx');
   writeFileSync(baseline, readFileSync(source), { flag: 'wx' });
   writeFileSync(control, readFileSync(original), { flag: 'wx' });
@@ -268,7 +268,7 @@ export async function checkReviewPictures(context) {
   const { project, savedChecklistSamples, evaluate, ui, hit, resize, shot, passed } = context;
   const [name] = reviewPictureFixtures;
   const source = process.env.MOKREW_PPTX_REVIEW_PICTURE;
-  assert.ok(source, 'set MOKREW_PPTX_REVIEW_PICTURE to the P072 unedited WPS copy');
+  assert.ok(source, 'set MOKREW_PPTX_REVIEW_PICTURE to the P072 unedited External copy');
   const original = join(project, name), baseline = join(project, 'comparison-P072.pptx');
   writeFileSync(baseline, readFileSync(source), { flag: 'wx' });
   const hashes = () => ({ source: digest(source), original: digest(original), baseline: digest(baseline) });
@@ -307,15 +307,15 @@ export async function checkReviewPictures(context) {
     const file = (path, sha) => 'ppt/media/' + path + '\nSHA-256 · ' + sha;
     const fallback = file('route-fallback.png','402a37bca4b267ad2e45e5bc9059e81bc7e23528276a61c91b0a30df65717256');
     const vector = file('route-original.svg','6e6c796d8613dc23f317294e4ec76fd1bf020e42bbdd2319e155af307bc131f8');
-    const wpsVector = vector.replace('route-original.svg','image2.svg');
+    const externalVector = vector.replace('route-original.svg','image2.svg');
     resource(1,'5','resourceId','resource-path','嵌入回退图',fallback,fallback.replace('route-fallback.png','image1.png'));
-    resource(1,'5','vector','resource-path','矢量原件',vector,wpsVector);
+    resource(1,'5','vector','resource-path','矢量原件',vector,externalVector);
     const supplier = file('supplier-preview.png','1d900e42737cc4bba22f2a6911c1a5d8918e1a662832f54a104dbb9b21fe37eb');
     resource(1,'8','resourceId','resource-path','主要资源',supplier,supplier.replace('supplier-preview.png','image3.png'));
     const rendition = file('rendition.png','15bb071fdf2827d8f248f97901430d7e85c1f526d655ad69eafe37cbeecf2320');
     resource(2,'5','resourceId','resource-path','主要资源',rendition,rendition.replace('rendition.png','image4.png'));
     resource(2,'5','original','resource-content','原始资源',file('photo-source.png','01f9217f9a45a44d74fb5712af0b5e73cf3bb1664b6dd484bf7e8bc6300c4a7f'),'未设置');
-    resource(2,'8','vector','resource-path','矢量原件',vector,wpsVector);
+    resource(2,'8','vector','resource-path','矢量原件',vector,externalVector);
     resource(2,'8','resourceId','resource-content','嵌入回退图',fallback,file('image6.png','8d21281f3153e54adfea8d12844242d5cf0aa11af76137fd90adbc9f505dd029'));
     resource(2,'11','resourceId','resource-content','嵌入回退图',fallback,'未设置');
     resource(2,'11','pictureSources.vectorLink','link','外部矢量图链接','SHA-256 · 9d0daae7dd7be79bae981eecdabe76b9136047ebf92e8a850aa9fedf51c712f9','未设置');

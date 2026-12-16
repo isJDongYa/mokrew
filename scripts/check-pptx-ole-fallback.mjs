@@ -74,7 +74,7 @@ test('Resizing native OLE, save and reopen preserve every embedded source, thumb
   } finally { session.close() }
 });
 
-test('P098 a WPS OLE alternative can lend a preview only for the same object, without enabling package editing',()=>{
+test('P098 a External OLE alternative can lend a preview only for the same object, without enabling package editing',()=>{
   const part='ppt/slides/slide1.xml';
   const original=Buffer.from(archive.get(part)).toString();
   const native=original.match(/<p:oleObj\b[^>]*>[\s\S]*?<\/p:oleObj>/u)?.[0];
