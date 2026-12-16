@@ -119,7 +119,7 @@ if (!phase) {
     const defaults={product:'standard',version:'1',platform:'macOS',language:'zh-CN',fonts:'host',purpose:'display'};
     const policy=target=>engine.project(id,{view:'document-policy',target});
     const standard=await policy(defaults);
-    const other=await policy({...defaults,product:'WPS',version:'12.1.29182'});
+    const other=await policy({...defaults,product:'alternate-reader',version:'1.0'});
     const restored=await policy(defaults);
     assert.notEqual(standard.key,other.key);
     assert.deepEqual(standard,restored);
