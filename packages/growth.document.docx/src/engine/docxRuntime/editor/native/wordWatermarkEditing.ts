@@ -49,7 +49,7 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
   const strict=context.wordNamespace===OOXML_NAMESPACE.strictWordprocessingml;
   const drawing = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
   const placement = strict ? OOXML_NAMESPACE.strictWordprocessingDrawing : OOXML_NAMESPACE.wordprocessingDrawing;
-  const wps = OOXML_NAMESPACE.wordprocessingShape;
+  const wsh = OOXML_NAMESPACE.wordprocessingShape;
   const wp14=OOXML_NAMESPACE.word2010;
   const mc=OOXML_NAMESPACE.markupCompatibility;
   const width=380, height=100;
@@ -62,20 +62,20 @@ function textShape(context: StoryContext, option: Extract<Options,{type:'text'}>
   const occupied = new Set(within(context.root,'docPr').map(node=>getOoxmlAttribute(node,'','id')));
   let id=1;
   while (occupied.has(String(id))) id++;
-  const xml='<w:p xmlns:w="'+context.wordNamespace+'" xmlns:wp="'+placement+'" xmlns:a="'+drawing+'" xmlns:wps="'+wps+
-    '" xmlns:w14="'+wp14+'" xmlns:mc="'+mc+'" mc:Ignorable="wps w14"><w:r><w:drawing>'+
+  const xml='<w:p xmlns:w="'+context.wordNamespace+'" xmlns:wp="'+placement+'" xmlns:a="'+drawing+'" xmlns:wsh="'+wsh+
+    '" xmlns:w14="'+wp14+'" xmlns:mc="'+mc+'" mc:Ignorable="wsh w14"><w:r><w:drawing>'+
     '<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="0" behindDoc="1" locked="0" layoutInCell="0" allowOverlap="1">'+
     '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:align>center</wp:align></wp:positionH>'+
     '<wp:positionV relativeFrom="page"><wp:align>center</wp:align></wp:positionV><wp:extent cx="'+cx+'" cy="'+cy+'"/><wp:wrapNone/>'+
-    '<wp:docPr id="'+id+'" name="EchoInkWatermarkText"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="'+wps+'"><wps:wsp>'+
-    '<wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm rot="'+angle+'"><a:off x="0" y="0"/><a:ext cx="'+cx+'" cy="'+cy+
-    '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>'+
-    '<wps:txbx><w:txbxContent><w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="center"/></w:pPr>'+
+    '<wp:docPr id="'+id+'" name="EchoInkWatermarkText"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="'+wsh+'"><wsh:wsp>'+
+    '<wsh:cNvSpPr txBox="1"/><wsh:spPr><a:xfrm rot="'+angle+'"><a:off x="0" y="0"/><a:ext cx="'+cx+'" cy="'+cy+
+    '"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wsh:spPr>'+
+    '<wsh:txbx><w:txbxContent><w:p><w:pPr><w:spacing w:before="0" w:after="0"/><w:jc w:val="center"/></w:pPr>'+
     '<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:b/><w:color w:val="'+ink+
     '"/><w:sz w:val="'+(size*2)+'"/><w14:textFill><w14:solidFill><w14:srgbClr w14:val="'+ink+
     '"><w14:alpha w14:val="'+alpha+'"/></w14:srgbClr></w14:solidFill></w14:textFill></w:rPr><w:t xml:space="preserve">'+label+
-    '</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr anchor="ctr" wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"/>'+
-    '</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>';
+    '</w:t></w:r></w:p></w:txbxContent></wsh:txbx><wsh:bodyPr anchor="ctr" wrap="none" lIns="0" tIns="0" rIns="0" bIns="0"/>'+
+    '</wsh:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>';
   const document = parseOoxmlXml(xml, 'watermark') as unknown as {children: WordWatermarkXmlElement['children']};
   const paragraph = document.children.find((node): node is WordWatermarkXmlElement => node.kind==='element');
   if (!paragraph) throw new Error('The DOCX text watermark paragraph could not be created');

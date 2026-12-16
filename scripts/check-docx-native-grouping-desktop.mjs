@@ -100,7 +100,7 @@ export async function checkDocxNativeGrouping({openOffice,reopenSavedOffice,save
   assert.doesNotMatch(separate,/<wpg:wgp/u);
   assert.equal(separate.match(/<wp:anchor\s/gu).length,3);
   assert.match(separate,/wp:docPr id="970"/u);assert.match(separate,/wp:docPr id="971"/u);assert.match(separate,/wp:docPr id="972"/u);
-  assert.doesNotMatch(separate,/<wps:cNvPr/u,'stand-alone shapes store their non-visual identity on wp:docPr');
+  assert.doesNotMatch(separate,/<[\w.-]+:cNvPr/u,'stand-alone shapes store their non-visual identity on wp:docPr');
   assert.match(separate,/Unselected body text remains independent/u);
   assert.deepEqual(assets(ungrouped),assets(original));
   await reopenSavedOffice(name,paper);
