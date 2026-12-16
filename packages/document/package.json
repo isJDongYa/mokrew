@@ -83,6 +83,10 @@
       "types": "./src/drawing/drawing-frame.ts",
       "default": "./dist/drawing/drawing-frame.js"
     },
+    "./drawing/pptx-text-fit": {
+      "types": "./src/drawing/pptx-text-fit.ts",
+      "default": "./dist/drawing/pptx-text-fit.js"
+    },
     "./drawing/pptx-reading-order": {
       "types": "./src/drawing/pptx-reading-order.ts",
       "default": "./dist/drawing/pptx-reading-order.js"

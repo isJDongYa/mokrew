@@ -552,6 +552,9 @@ try {
       lifecycle: ['./check-pptx-lifecycle-desktop.mjs', 'pptxLifecycleFixtures', 'checkPptxLifecycleDesktop'],
       slideRoster: ['./check-pptx-slide-roster-desktop.mjs', 'pptxSlideRosterFixtures', 'checkPptxSlideRosterDesktop'],
       astRender: ['./check-pptx-ast-render-desktop.mjs', 'pptxAstRenderFixtures', 'checkPptxAstRenderDesktop'],
+      ...(process.env.MOKREW_PPTX_SCENARIO==='session417' ? {
+        session417: ['./check-pptx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
+      } : {}),
       astIO: ['./check-pptx-ast-io-desktop.mjs', 'pptxAstIoFixtures', 'checkPptxAstIoDesktop'],
       compilerModes: ['./check-pptx-compiler-modes-desktop.mjs', 'pptxCompilerModeFixtures', 'checkPptxCompilerModesDesktop'],
       savedSlideView: ['./check-pptx-presentation-graph-desktop.mjs', 'pptxViewStateFixtures', 'checkPptxSavedViewDesktop'],

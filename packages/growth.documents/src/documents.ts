@@ -2141,7 +2141,13 @@ export class Documents {
       const selector = args.pptx as Fields | undefined;
       const other = selector?.against === undefined ? undefined : target(selector.against as Fields, context);
       if (other && selector?.scope !== 'comparison') throw new Error('仅 comparison 可选择另一份演示文稿。');
-      const readRequest = (format: Format) => astRequest(format, args);
+      const readRequest = (format: Format) => {
+        if (args.view !== undefined) throw new Error(format.toUpperCase() + ' document_read 请指定 AST 范围');
+        const request = astRequest(format, args);
+        // A path read opens a temporary engine per call. Its pagination token
+        // belongs to the source digest, never to the temporary session ID.
+        return format === 'pptx' ? { ...request, savedSource: !entry } : request;
+      };
       return { canRetry: true,
         execute: () => withTarget(view, async () => {
           if (other && selector) {

@@ -18,6 +18,11 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
   const drawingClipboard = new PptxDrawingClipboard();
   const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
   return new NativeFormat('pptx', {
+    policy: () => [
+      {rule:'typeface',behavior:'theme-and-script',basis:'document'},
+      {rule:'normal-autofit',behavior:'measure-and-reflow',basis:'standard'},
+      {rule:'shape-autofit',behavior:'report-required-extent',basis:'standard'},
+    ],
     originalIfUnchanged: true,
     async open({ name, bytes, password }, signal) {
       signal?.throwIfAborted();

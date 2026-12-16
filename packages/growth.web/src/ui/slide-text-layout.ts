@@ -1,3 +1,4 @@
+import { solvePptxTextFit } from '@mokrew/document/drawing/pptx-text-fit';
 import type { Fields } from './office-ribbon.js';
 import type { SlideTabLayout } from './slide-tabs.js';
 import { setSlideInlineSelection, slideInlineSelection } from './slide-inline-text.js';
@@ -122,16 +123,18 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     const selection = columns.length && box.hasAttribute('data-slide-inline-editor') ? slideInlineSelection(box) : undefined;
     deferredColumns = columns.length > 0;
     if (shrinking) {
-      scale(initialScale);
-      if (exceeds()) {
-        let low = .01, high = initialScale;
-        for (let index = 0; index < 9; index++) {
-          const candidate = (low+high)/2;
+      const prior = box.style.getPropertyValue('--slide-text-scale');
+      try {
+        const solution = solvePptxTextFit(initialScale, candidate => {
           scale(candidate);
-          if (exceeds()) high = candidate;
-          else low = candidate;
-        }
-        scale(low);
+          return geometry();
+        }, size => !exceeds(size), configured.columns > 1 || !horizontal);
+        scale(solution.scale);
+        box.toggleAttribute('data-slide-fit-exhausted', solution.exhausted);
+      } catch (error) {
+        box.style.setProperty('--slide-text-scale', prior);
+        deferredColumns = columns.length > 0;
+        throw error;
       }
     } else if (sizing) {
       shape.style[blockMinimum] = '';

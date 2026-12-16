@@ -71,7 +71,12 @@ test('file paths and four native document tool flows work in a Unicode workspace
     const { value: before } = await invoke('document_read', { id: original.id });
     const sheet = before.content.xlsx?.items[0]?.id;
     const command = commands[format] ?? { kind: 'sheet.setCell', sheet, cell: 'A1', value: 'Portable cell' };
-    await invoke('document_edit', { id: original.id, revision: before.document.revision, command });
+    const edit = { id: original.id, revision: before.document.revision, command };
+    if (format === 'pptx') {
+      await assert.rejects(invoke('document_edit',edit), /只读模式/);
+      edit.enterEdit = true;
+    }
+    await invoke('document_edit', edit);
     const output = '保存 文件.' + format;
     await invoke('document_save', { id: original.id, path: output });
     const { value: saved } = await invoke('document_open', { path: output });

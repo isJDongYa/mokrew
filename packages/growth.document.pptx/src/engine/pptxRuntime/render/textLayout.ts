@@ -1,3 +1,4 @@
+import { solvePptxTextFit } from '@mokrew/document/drawing/pptx-text-fit';
 import { visualPositions, shapedClusters } from './shapedText.js';
 import type { DrawingFrame } from '@mokrew/document/drawing/drawing-frame';
 import type { SKRSContext2D } from '@napi-rs/canvas';
@@ -136,12 +137,30 @@ function marker(para: Props, counters: Map<number, { type: string; value: number
 // Emit page coordinates at the last step, after the shape/group transforms.
 export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell?: Props,
   paintBullet?:(id:string,x:number,y:number,side:number)=>void) {
+  return layoutText(ctx,page,frame,body,cell,true,paintBullet);
+}
+
+// Measurements produce the same bounds, hit geometry and clipping ranges as
+// paint, without consuming the caller's page budget or drawing any pixels.
+export function measurePptxText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell?: Props) {
+  return layoutText(ctx,{...page},frame,body,cell,false);
+}
+
+function layoutText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell: Props | undefined,
+  paint: boolean, paintBullet?:(id:string,x:number,y:number,side:number)=>void) {
+  ctx.save();
+  try { return layoutInContext(ctx,page,frame,body,cell,paint,paintBullet) }
+  finally { ctx.restore() }
+}
+
+function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell: Props | undefined,
+  paint: boolean, paintBullet?:(id:string,x:number,y:number,side:number)=>void) {
   const p: Props = effectivePptxBodyProperties(body.properties);
   const top = cell?.marginTop ?? p.topInset, bottom = cell?.marginBottom ?? p.bottomInset;
   const left = cell?.marginLeft ?? p.leftInset, right = cell?.marginRight ?? p.rightInset;
   const vertical = cell?.vertical ?? p.vertical;
   const turned = vertical && vertical !== 'horizontal';
-  const initialScale = Math.max(0.01, Math.min(1, (p.fontScale ?? 100) / 100));
+  const initialScale = p.overflow === 'text-autofit' ? Math.max(0.01, Math.min(1, (p.fontScale ?? 100) / 100)) : 1;
   const limitations = new Set<string>();
   const upright = vertical === 'east-asian-vertical';
   if (turned && !upright && !['vertical', 'vertical-270'].includes(vertical)) limitations.add('vertical-glyph-orientation');
@@ -150,7 +169,6 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
   for (const para of body.paragraphs ?? []) for (const run of para.runs ?? []) {
     if ((page.remaining -= run.text?.length ?? 0) < 0) throw new RangeError('单页文字超出本机排版上限。');
   }
-  ctx.save();
   const origin = {x:frame.x + frame.width / 2,y:frame.y + frame.height / 2};
   const angle = ((p.rotation ?? 0) + (turned ? vertical === 'vertical-270' ? -90 : 90 : 0)) * Math.PI / 180;
   ctx.translate(origin.x,origin.y);
@@ -164,7 +182,9 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
   const width = turned ? allWidth : Math.max(0, (allWidth - (columns - 1) * gutter) / columns);
   const height = turned ? Math.max(0, (allHeight - (columns - 1) * gutter) / columns) : allHeight;
   const toPage = localToPage(page.frame,origin,angle,EMU,{x:-w/2+left,y:-h/2+top});
+  const baseLimitations = [...limitations];
   function flow(scale: number) {
+    const limitations = new Set(baseLimitations);
     const lines: Line[] = [];
     const fonts: Props[] = [], cache = new Map<string, { font: string; index: number }>();
     const counters = new Map<number, { type: string; value: number }>();
@@ -381,20 +401,14 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
       extents[column] = Math.max(extents[column]!, line.y + line.height);
     }
     extents[column] = Math.max(extents[column]!, cursor - origin);
-    return { fonts, lines, extents, scale, maxWidth, usedHeight: Math.max(...extents) };
+    return { limitations, fonts, lines, extents, scale, maxWidth, usedHeight: Math.max(...extents) };
   }
 
-  let result = flow(initialScale);
-  const fits = (layout: typeof result) => layout.maxWidth <= width + 1e-6 && layout.usedHeight <= height + 1e-6;
-  if (p.overflow === 'text-autofit' && !fits(result)) {
-    let low = 0.01, high = initialScale;
-    result = flow(low);
-    for (let i = 0; i < 9 && low < high; i++) {
-      const candidate = flow((low + high) / 2);
-      if (fits(candidate)) { low = candidate.scale; result = candidate; }
-      else high = candidate.scale;
-    }
-  }
+  const fit = p.overflow === 'text-autofit' ? solvePptxTextFit(initialScale, flow,
+    candidate => candidate.maxWidth <= width + 1e-6 && candidate.usedHeight <= height + 1e-6,
+    columns > 1 || !!turned) : undefined;
+  const result = fit?.layout ?? flow(initialScale);
+  for (const item of result.limitations) limitations.add(item);
   const { lines, fonts, scale, maxWidth, usedHeight } = result;
   const anchor = cell?.anchor ?? p.anchor ?? 'top';
   const grownHeight = p.overflow === 'shape-autofit' && !cell && columns === 1 ? Math.max(height, usedHeight) : height;
@@ -404,7 +418,7 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
   const clipY = ['clip', 'ellipsis'].includes(p.verticalOverflow) || !grownHeight;
   if (p.verticalOverflow === 'ellipsis') limitations.add('ellipsis');
   const mask = { x: clipX ? 0 : -1e6, y: clipY ? 0 : -1e6, width: clipX ? allWidth : 2e6, height: clipY ? visualHeight : 2e6 };
-  if (clipX || clipY) {
+  if (paint && (clipX || clipY)) {
     ctx.beginPath();
     ctx.rect(mask.x, mask.y, mask.width, mask.height);
     ctx.clip();
@@ -433,7 +447,7 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
     const y = line.y, baseline = y + line.ascent;
     const equations: Props[] = [];
     const tabs: { offset: number; start: Point; end: Point }[] = [];
-    if (line.prefix) {
+    if (paint && line.prefix) {
       ctx.font = line.prefix.font;
       ctx.fillStyle = line.prefix.color;
       ctx.letterSpacing = line.prefix.tracking + 'px';
@@ -466,21 +480,22 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
       ctx.fillStyle = piece.color;
       if (piece.text.trim()) {
         if (piece.math) {
-          drawMath(ctx,piece.math,x,pen);
+          if (paint) drawMath(ctx,piece.math,x,pen);
           equations.push({ id:piece.mathId, start:piece.start, end:piece.end,
             baseline:toPage({x,y:pen,width:piece.width,height:0}).slice(0,2),
             glyphs:piece.math.text.map(atom=>({role:atom.role??'body',
               polygon:toPage({x:x+atom.x,y:pen+atom.y-atom.ascent,width:atom.advance,height:atom.ascent+atom.descent})})),
             rules:piece.math.rules.map(rule=>({kind:rule.kind,polygon:toPage({...rule,x:x+rule.x,y:pen+rule.y})})) });
-        } else if (upright && eastAsian.test(piece.text)) {
+        } else if (paint && upright && eastAsian.test(piece.text)) {
           ctx.save();
-          ctx.translate(x + piece.width / 2, pen + (piece.descent - piece.ascent) / 2);
-          ctx.rotate(-Math.PI / 2);
-          ctx.fillText(piece.text, -piece.width / 2, (piece.ascent - piece.descent) / 2);
-          ctx.restore();
-        } else ctx.fillText(piece.text, x, pen);
-        if (piece.underline) ctx.fillRect(x, pen + 1, piece.width, piece.size / 16);
-        if (piece.strike) ctx.fillRect(x, pen - piece.size / 3, piece.width, piece.size / 16);
+          try {
+            ctx.translate(x + piece.width / 2, pen + (piece.descent - piece.ascent) / 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(piece.text, -piece.width / 2, (piece.ascent - piece.descent) / 2);
+          } finally { ctx.restore() }
+        } else if (paint) ctx.fillText(piece.text, x, pen);
+        if (paint && piece.underline) ctx.fillRect(x, pen + 1, piece.width, piece.size / 16);
+        if (paint && piece.strike) ctx.fillRect(x, pen - piece.size / 3, piece.width, piece.size / 16);
       }
       // Joining scripts and ligatures can make an isolated prefix wider
       // than the complete shaped run. In that case partition the measured
@@ -526,10 +541,9 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
     return { paragraph: line.paragraph, ...(equations.length ? {equations} : {}), tabs: tabs.length ? tabs : undefined, column: line.column, marker: line.prefix?.text, start: line.pieces[0]?.start, end: line.pieces.at(-1)?.end,
       bounds: envelope(polygon), polygon, baseline: toPage({ x: line.x, y: baseline, width: line.width, height: 0 }).slice(0, 2) };
   });
-  ctx.restore();
   return { lines: boxes, lineCount: lines.length, lastBaseline: boxes.at(-1)?.baseline, glyphs, scale,
     fonts, fontRanges: fontRanges.slice(0, 1024), fontRangesTruncated: fontRanges.length > 1024, columns, anchor,
-    fit: p.overflow ?? 'none', initialScale, lineSpaceReduction: p.lineSpaceReduction ?? 0,
+    fit: p.overflow ?? 'none', initialScale, fitProbes: fit?.probes, fitExhausted: fit?.exhausted, lineSpaceReduction: p.lineSpaceReduction ?? 0,
     expansion: { axis: turned ? 'x' : 'y', amount: Math.ceil((grownHeight - height) * EMU) },
     limitations: [...limitations], measured: !limitations.has('metrics-unavailable') && !limitations.has('unresolved-font'),
     clippedRanges: ranges(glyphs.filter(g => g.clipped)), overflow: { x: Math.max(0, Math.ceil((maxWidth - width) * EMU)),
