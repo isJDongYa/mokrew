@@ -1223,9 +1223,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     } else if (document.format === 'xlsx' && !event.altKey && !event.shiftKey && (key === 'f' || key === 'h')) {
       event.preventDefault();
       openSheetSearch(key === 'h');
+    } else if (document.format==='xlsx' && sheetTarget && !event.altKey && !event.shiftKey && !textInput &&
+        (key==='d'||key==='r') && target?.closest('.worksheet-grid')) {
+      event.preventDefault();
+      if(sheetTarget.writable!==false)app.act(()=>fillSheetSelection({mode:'direction',direction:key==='d'?'down':'right'}));
     } else if (document.format === 'xlsx' && key === 'e' && !event.altKey && !event.shiftKey && !textInput) {
       event.preventDefault();
-      showSheetSmartFill();
+      if(!sheetView?.groupedSheets().length)showSheetSmartFill();
     } else if (document.format==='xlsx' && sheetTarget && !event.altKey && !event.shiftKey
         && target?.matches('.worksheet-grid[data-entry-mode="ready"] :is(.worksheet-cell-input,.worksheet-scroll)')
         && (key==='b' || key==='i' || key==='u')) {
@@ -7118,15 +7122,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         await pendingMutation;
         if (document?.format !== 'xlsx' || document.mode !== 'edit') throw new Error(local(['工作表已关闭','The worksheet closed']));
         const revision = document.revision;
-        const {content} = await get({view:'selection-smart-fill',sheet:selection.sheet,range:selection.range},signal);
+        const {content} = await get({view:'selection-smart-fill',sheet:selection.sheet,range:selection.range,suggestFirst:true},signal);
         if (document?.revision !== revision) throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
         const proposals = list(content.proposals).map(item=>({cell:text(item.cell),value:text(item.value)}));
         return {revision,status:text(content.status),examples:number(content.examples),proposals};
       },
       async apply(revision,proposals) {
         if (document?.revision !== revision || document.mode !== 'edit') throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
-        const commands = proposals.map(item=>({kind:'sheet.setCell',sheet:selection.sheet,cell:item.cell,value:item.value}));
-        await applyCommand({command:commands.length===1 ? commands[0] : {kind:'document.batch',commands}});
+        const {content}=await get({view:'selection-smart-fill',sheet:selection.sheet,range:selection.range,
+          suggestFirst:true,accepted:proposals},request?.signal);
+        if(document?.revision!==revision||!content.command||list(content.skipped).length)
+          throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
+        await applyCommand({command:obj(content.command)});
         return document?.revision !== revision;
       },
       locate: cell=>{ sheetView?.locate(selection.sheet,cell) },
@@ -7165,7 +7172,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const first = sheetRange(range)?.start;
     return applySheetSelectionPlan({view:'selection-fill',sheet:selection.sheet,range,
       ...(edit.mode === 'repeat' && first ? {source:sheetColumn(first.column)+first.row} : {}),...edit,
-      visibleOnly:Boolean(selection.visibleRange) || edit.visibleOnly});
+      visibleOnly:Boolean(selection.visibleRange) || edit.visibleOnly}).then(()=>{if(edit.mode==='direction')sheetView?.focus()});
   }
   async function setCell(sheetId: string, cell: string, value: string, dateOrder: SheetDateOrder | undefined,
     change: SheetInputChange): Promise<SheetInputResult> {

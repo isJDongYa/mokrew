@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookResources.mjs
+import { readTextSettings } from './textConnection.js';
 import { parseVolatileDependencies } from './volatileDependencies.js';
 import { sheetAddress, sheetLimits } from '@mokrew/document/sheet-layout';
 import { readExternalLinkExtensions } from './externalLinkExtensions.js';
@@ -179,6 +180,7 @@ function parseConnections(entries, inspection, relationships) {
             refreshOnLoad: parseBoolean(element, 'refreshOnLoad', false),
             saveData: parseBoolean(element, 'saveData', false),
             keepAlive: parseBoolean(element, 'keepAlive', false),
+            ...(text && {textImport:readTextSettings(text)}),
             ...(encodings.length > 1 ? { conflictingTextEncodings: Object.freeze(encodings) } : {}),
             ...(database ? {
                 source: Object.freeze({

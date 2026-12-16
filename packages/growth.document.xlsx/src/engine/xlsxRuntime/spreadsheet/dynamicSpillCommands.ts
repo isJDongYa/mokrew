@@ -9,7 +9,7 @@ import { xlsxRangeMoveBounds } from './rangeMove.js';
 // Office functions used by local files outside the older MS-XLSX token list.
 // Qualify newly authored tokens only. Existing workbook spellings stay intact.
 const authoredNamespaces = new Map(futureFunctionNamespaces);
-for (const name of ['XMATCH','IMAGE','ENTITY']) authoredNamespaces.set(name,'_xlfn.');
+for (const name of ['XMATCH','IMAGE','ENTITY','TRANSLATE','DETECTLANGUAGE','FORMATNUMBER','LONGTEXT']) authoredNamespaces.set(name,'_xlfn.');
 
 const localArrays = new Set(['XLOOKUP','MAKEARRAY','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME']);
 const lambdaArrayFunctions = new Set(['MAP','BYROW','BYCOL','SCAN']);
@@ -76,7 +76,11 @@ export function prepareXlsxSpillCommand(ast, command) {
             tree = parseXlsxFormula(formula.text);
             while (tree.kind === 'group') tree = tree.expression;
         } catch { /* The formula editor reports the syntax after preserving authored text. */ }
-        if (tree?.kind === 'call' && (tree.name === 'RTD' || localArrays.has(tree.name)
+        const arrayInput = tree?.kind === 'call' && ['FORMATNUMBER','VALUETOTEXT'].includes(tree.name)
+            && tree.arguments.some(arg => ['array','range','axisRange','spill','structured'].includes(arg.kind)
+                || arg.kind === 'call' && (arg.name === 'ANCHORARRAY' || dynamicXlsxFunctions.has(arg.name)
+                    || localArrays.has(arg.name) || lambdaArrayFunctions.has(arg.name)));
+        if (tree?.kind === 'call' && (tree.member || arrayInput || tree.name === 'RTD' || localArrays.has(tree.name)
             || dynamicXlsxFunctions.has(tree.name) || lambdaArrayFunctions.has(tree.name))) {
             const reference = formatXlsxCellReference(parseXlsxCellReference(command.cell));
             formula = { kind: 'dynamicArray', text: formula.text, range: survivor?.formula.range.reference ?? reference };

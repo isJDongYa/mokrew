@@ -10,6 +10,7 @@ import type { XlsxXmlTree } from '../ast/xmlPart.js';
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { parseXlsxHeaderFooter, parseXlsxPageMargins, parseXlsxPageSetup, parseXlsxPrintOptions } from '../spreadsheet/worksheetPrint.js';
 import { parseXlsxWorksheetProtection } from '../spreadsheet/worksheetReview.js';
+import { parseXlsxWebPublishItems } from '../spreadsheet/webPublish.js';
 
 type Element = ReturnType<typeof firstOoxmlElement>;
 type Sheet = { id: string; kind: string; partPath: string };
@@ -148,7 +149,9 @@ export function bindSpecialSheets(entries: ReadonlyMap<string, Uint8Array>, book
         bindings.push({ role: 'printerSettings', id: link.id, target: link.resolvedTarget, mode: link.targetMode });
       }
     }
+    const publish = chart && single('webPublishItems');
     const specialSheet = freezeXlsxTree({ views, bindings, printSettings, customViews,
+      ...(publish && { webPublishItems: parseXlsxWebPublishItems(publish, ns, sheet.id) }),
       ...(sheetPr && { properties }), ...(format && { format }),
       ...(protection && { protection: { objects: protection.objects, verifier: protection.verifier?.kind,
         ...(chart ? { content: flag(protect, 'content') } : { sheet: protection.sheet }) } }) });

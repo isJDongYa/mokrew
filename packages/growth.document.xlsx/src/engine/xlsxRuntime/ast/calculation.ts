@@ -146,7 +146,8 @@ export function recalculateXlsxAst(ast, selection, options) {
       const changedRange = range && (!original || range.start.row !== original.start.row ||
         range.start.column !== original.start.column || range.end.row !== original.end.row || range.end.column !== original.end.column);
       const sameCache = (!cell.content && content.kind === 'blank')
-        || cell.content?.kind === content.kind && cell.content.value === content.value && cell.content.code === content.code;
+        || cell.content?.kind === content.kind && cell.content.value === content.value && cell.content.code === content.code
+          && cell.content.preferredFormat === content.preferredFormat;
       const member=calculation.arrayFollowers.get(key);
       const changedMembership=!!member && (member.membership?.masterCell!==cell.formulaMembership?.masterCell ||
         member.membership?.range!==cell.formulaMembership?.range || member.membership?.kind!==cell.formulaMembership?.kind);
@@ -252,7 +253,12 @@ export function recalculateXlsxAst(ast, selection, options) {
     }
     if (result.kind !== 'number' && result.kind !== 'text') return Object.freeze(next);
     const source = model.cellPresentations.get(cell.ref)?.resolvedStyle;
-    return Object.freeze(applyXlsxNumberFormatToPreviewCell(next, value, cell.style?.numberFormat ?? 'General', dateSystem, source));
+    const format = cell.style?.numberFormat ?? 'General';
+    const preferred = result.preferredFormat !== undefined && /^general$/iu.test(format);
+    const display = applyXlsxNumberFormatToPreviewCell(next, value, preferred ? result.preferredFormat : format, dateSystem, source);
+    // Preserve the underlying style so a changed preference can replace it.
+    if (preferred) display.style.numberFormat = format;
+    return Object.freeze(display);
   };
   const workbookPreview = ast.preview.workbook;
   const sheets = workbookPreview.sheets.map(sheet => {

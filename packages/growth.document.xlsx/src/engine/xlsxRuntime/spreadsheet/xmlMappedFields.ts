@@ -175,6 +175,20 @@ function resolveMapField(map: XmlMap, xpath: string) {
   return {path,repeat:repeatStep(map,path)};
 }
 
+// P1 §18.18.93 restricts ST_XmlDataType to XML Schema 1.0 simple
+// type names even though sml.xsd only specifies a string. The same
+// constraint applies to both single-cell and repeating-column bindings.
+const mappedTypes = new Set([
+  'anySimpleType','string','boolean','decimal','float','double','duration','dateTime','time','date',
+  'gYearMonth','gYear','gMonthDay','gDay','gMonth','hexBinary','base64Binary','anyURI','QName','NOTATION',
+  'normalizedString','token','language','NMTOKEN','NMTOKENS','Name','NCName','ID','IDREF','IDREFS',
+  'ENTITY','ENTITIES','integer','nonPositiveInteger','negativeInteger','long','int','short','byte',
+  'nonNegativeInteger','unsignedLong','unsignedInt','unsignedShort','unsignedByte','positiveInteger',
+]);
+function checkMappedType(value: string | undefined) {
+  if (!value || !mappedTypes.has(value)) throw new Error('Invalid XLSX xmlDataType: ' + value);
+}
+
 export function xmlMapBindingValidator(contents: XmlElement | undefined, location: string) {
   const maps = contents ? readMaps(contents,location) : new Map<string,XmlMap>();
   return (descriptor: XmlElement, part: string, table: boolean) => {
@@ -184,6 +198,7 @@ export function xmlMapBindingValidator(contents: XmlElement | undefined, locatio
     const xpath = attr(descriptor,'xpath');
     if (!xpath) throw new Error('Missing XML binding XPath in '+part);
     try {
+      checkMappedType(attr(descriptor,'xmlDataType'));
       const {repeat} = resolveMapField(map,xpath);
       if (!table && repeat!==undefined) throw new Error('Repeated XML field in singleXmlCell');
     } catch (error) {
@@ -234,6 +249,7 @@ function discover(entries:Entries,sheets:Iterable<readonly [string,{name:string;
     const type = attr(descriptor,'xmlDataType') ?? 'string';
     const target=table?'table-column':'single-cell';
     try {
+      checkMappedType(attr(descriptor,'xmlDataType'));
       const {path,repeat} = resolveMapField(map,xpath);
       if (table ? repeat===undefined : repeat!==undefined)
         throw new Error(table ? 'No repeating XML ancestor declared in the embedded schema' : 'A repeated XML field cannot target a single cell');

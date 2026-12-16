@@ -4730,3 +4730,26 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-validation-alert.sheet-duplicate-warning { background:var(--warning-fill); border:1px solid var(--warning-stroke); padding:10px 12px }
 .sheet-duplicate-warning .sheet-validation-severity svg { color:var(--warning-stroke) }
 .sheet-validation-alert.sheet-duplicate-warning p { margin:4px 0; line-height:1.4 }
+.sheet-local-dialog.sheet-series-dialog { padding:0 16px 14px; border-radius:12px; gap:12px; white-space:normal }
+.sheet-series-title { padding:8px 0; text-align:center; border-bottom:1px solid var(--line) }
+.sheet-series-dialog form { min-width:0; display:grid; gap:12px }
+.sheet-series-dialog fieldset { padding:0; min-width:0; margin:0; border:0; display:grid; align-content:start; gap:6px }
+.sheet-series-dialog legend { padding:0; font-weight:600; margin-bottom:7px }
+.sheet-series-dialog label { display:flex; align-items:center; min-width:0; gap:6px; cursor:pointer }
+.sheet-series-dialog :is(input[type=checkbox],input[type=radio]) { flex:none; accent-color:var(--accent); margin:0 }
+.sheet-series-dialog :is(label:has(input:disabled),fieldset:disabled legend) { opacity:.5; cursor:default }
+.sheet-series-dialog .sheet-series-choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
+.sheet-series-trend { margin-top:23px }
+.sheet-series-dialog .sheet-series-parameters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+.sheet-series-parameters input { min-width:0; width:100%; flex:1 }
+.sheet-series-parameters span { flex:none }
+.sheet-series-choices label { min-height:18px }
+.sheet-series-dialog .sheet-settings-actions button { min-width:74px }
+.sheet-series-preview,.sheet-series-feedback { min-width:0; white-space:normal; overflow-wrap:anywhere; line-height:1.4 }
+.sheet-series-preview { color:var(--muted); font-size:12px }
+.sheet-series-feedback { color:var(--danger) }
+.sheet-series-dialog :is(.sheet-series-preview,.sheet-series-feedback):empty { display:none }
+@media(max-width:460px) {
+  .sheet-series-dialog .sheet-series-choices { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .sheet-series-dialog .sheet-series-parameters { grid-template-columns:minmax(0,1fr) }
+}

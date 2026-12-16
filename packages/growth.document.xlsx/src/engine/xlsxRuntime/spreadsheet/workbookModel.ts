@@ -444,7 +444,12 @@ function parseWorkbookDefinedNames(root, namespaceUri, sheets) {
     if (!container)
         return Object.freeze([]);
     const identities = new Set();
-    return childOoxmlElements(container, namespaceUri, 'definedName').map((element) => {
+    const definitions = childOoxmlElements(container, namespaceUri);
+    if (definitions.some(node => node.name.localName !== 'definedName'))
+        throw new Error('Invalid XLSX definedNames child');
+    return definitions.map((element) => {
+        if (childOoxmlElements(element, namespaceUri).length)
+            throw new Error('Invalid XLSX definedName child');
         const name = getOoxmlAttribute(element, undefined, 'name') ?? '';
         validateXlsxDefinedName(name);
         const localSheetId = optionalUnsignedInteger(element, 'localSheetId');
@@ -460,12 +465,26 @@ function parseWorkbookDefinedNames(root, namespaceUri, sheets) {
         if (identities.has(identity))
             throw new Error(`Duplicate XLSX defined name in one scope: ${name}`);
         identities.add(identity);
+        // Preserve authored metadata on the name, including an explicit false.
+        // These flags alone never activate a procedure or publish a value.
+        const metadata = {};
+        for (const key of ['customMenu', 'description', 'help', 'statusBar', 'shortcutKey']) {
+            const value = getOoxmlAttribute(element, '', key);
+            if (value !== undefined) metadata[key] = value;
+        }
+        for (const key of ['function', 'vbProcedure', 'xlm', 'publishToServer', 'workbookParameter']) {
+            const value = parseBooleanAttribute(element, key, undefined);
+            if (value !== undefined) metadata[key] = value;
+        }
+        const groupId = optionalUnsignedInteger(element, 'functionGroupId');
+        if (groupId !== undefined) metadata.functionGroupId = groupId;
         const xmlSpace = readXlsxFormulaSpace(element);
         return Object.freeze({
             id: `workbook:defined-name:${encodeURIComponent(identityScope)}:${encodeURIComponent(name)}`,
             name,
             scope,
             formula: elementText(element),
+            ...metadata,
             ...(xmlSpace !== undefined && { xmlSpace }),
             ...(getOoxmlAttribute(element, undefined, 'comment')!==undefined &&
                 {comment:getOoxmlAttribute(element,undefined,'comment')}),

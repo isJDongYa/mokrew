@@ -1,6 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetModel.mjs
 import { pivotSubtotalSettings } from './pivotSubtotalSettings.js';
+import { parseXlsxFormula } from './formulaLanguage.js';
+import { parseXlsxNumberFormat } from './numberFormat.js';
 import { xlsxCalendarSystem } from './dateSerial.js';
 import { wpsPictureBinding } from './wpsCellImages.js';
 import { inspectXlsxPartTree, readXlsxPackageGraph } from '../opc/partTrees.js';
@@ -650,10 +652,122 @@ function columnStyleIndex(ranges, column) {
     return ranges.findLast(({ min, max }) => column >= min && column <= max)?.styleIndex;
 }
 
+// Numeric caches intentionally contain no number format. Recover a preferred
+// format from a literal or a cached text reference without recalculating the
+// workbook (in particular, without evaluating volatile or external calls).
+export function bindXlsxPreferredFormats(workbook, worksheets, sharedStrings, reuse) {
+    const bySheet = new Map();
+    const textAt = (sheet, ref) => {
+        const model = worksheets.get(sheet);
+        if (!model || model.pages) return;
+        if (!bySheet.has(sheet)) bySheet.set(sheet, new Map(model.cells.map(cell => [cell.reference,cell.content])));
+        const content = bySheet.get(sheet).get(ref.replaceAll('$','').toUpperCase());
+        if (content?.kind === 'sharedString') return sharedStrings[content.index]?.text;
+        if (content?.kind === 'inlineString') return content.value.text ?? content.value.runs?.map(run => run.text).join('');
+        if (content?.kind === 'formulaString') return content.value;
+    };
+    const bindings = new Map();
+    for (const [id,model] of worksheets) {
+        if (model.pages || !model.cellPresentations) continue;
+        const codes = new Map();
+        for (const cell of model.cells) {
+            const source = cell.formula?.text;
+            if (!source || !/\b(?:FORMATNUMBER|SETNUMBERFORMAT)\s*\(/iu.test(source)) continue;
+            try {
+                let node = parseXlsxFormula(source);
+                while (node.kind === 'group') node = node.expression;
+                if (node.kind !== 'call' || !['FORMATNUMBER','SETNUMBERFORMAT'].includes(node.name) || node.arguments.length !== 2) continue;
+                const format = node.arguments[1];
+                if (format.workbook) continue;
+                const sheet = format.sheet ? workbook.sheets.find(s => s.name.toLowerCase() === format.sheet.toLowerCase())?.id : id;
+                const validated = code => {
+                    if (typeof code !== 'string') return;
+                    try { parseXlsxNumberFormat(code); return code; } catch { return; }
+                };
+                if (format.kind === 'array') {
+                    const rows = format.rows.map(row => row.map(arg => arg.kind === 'text' ? validated(arg.value) : undefined));
+                    codes.set(cell.reference,point => {
+                        const line = rows[rows.length === 1 ? 0 : point.row-cell.row];
+                        return line?.[line.length === 1 ? 0 : point.column-cell.column];
+                    });
+                } else if (format.kind === 'range' && !format.start.workbook && !format.end.workbook) {
+                    const a = parseXlsxCellReference(format.start.reference.replaceAll('$',''));
+                    const b = parseXlsxCellReference(format.end.reference.replaceAll('$',''));
+                    codes.set(cell.reference,point => {
+                        const row = a.row === b.row ? a.row : a.row + point.row - cell.row;
+                        const column = a.column === b.column ? a.column : a.column + point.column - cell.column;
+                        if (row <= b.row && column <= b.column) return validated(textAt(sheet,formatXlsxCellReference({row,column})));
+                    });
+                } else {
+                    const code = validated(format.kind === 'reference' ? textAt(sheet,format.reference) : format.value);
+                    codes.set(cell.reference,() => code);
+                }
+            } catch { /* Keep the original numeric cache until explicit recalculation. */ }
+        }
+        if (codes.size) bindings.set(id,codes);
+    }
+    if (!bindings.size) return;
+    // Follow only plain cell references. Arithmetic intentionally discards
+    // the preference. Traversing edges once also bounds cycles.
+    const subscribers = new Map(), queue = [];
+    for (const [id,model] of worksheets) {
+        if (model.pages || !model.cellPresentations) continue;
+        const codes = bindings.get(id);
+        for (const cell of model.cells) {
+            if (cell.content?.kind !== 'number') continue;
+            const master = cell.formulaMembership?.masterCell ?? cell.reference;
+            if (codes?.has(master)) {
+                queue.push([id,cell.reference,codes.get(master)(cell)]);
+                continue;
+            }
+            const source = cell.formula?.text;
+            if (!source || !/\$?[a-z]{1,3}\$?[1-9]\d*\s*$/iu.test(source)) continue;
+            try {
+                const node = parseXlsxFormula(source);
+                if (node.kind !== 'reference' || node.workbook) continue;
+                const owner = node.sheet ? workbook.sheets.find(s => s.name.toLowerCase() === node.sheet.toLowerCase())?.id : id;
+                const key = owner+'!'+node.reference.replaceAll('$','').toUpperCase();
+                if (!subscribers.has(key)) subscribers.set(key,[]);
+                subscribers.get(key).push([id,cell.reference]);
+            } catch { /* leave unsupported formulas untouched */ }
+        }
+    }
+    bindings.clear();
+    for (const [id,ref,code] of queue) {
+        if (!bindings.has(id)) bindings.set(id,new Map());
+        bindings.get(id).set(ref,code);
+        const key = id+'!'+ref;
+        for (const [target,dest] of subscribers.get(key) ?? []) {
+            queue.push([target,dest,code]);
+        }
+        subscribers.delete(key);
+    }
+    for (const [id,codes] of bindings) {
+        const model = worksheets.get(id);
+        const presentations = new Map(model.cellPresentations);
+        const cells = model.cells.map(cell => {
+            if (cell.content?.kind !== 'number' || !codes.has(cell.reference)) return cell;
+            const preferredFormat = codes.get(cell.reference);
+            const content = Object.freeze({ kind:'number', value:cell.content.value, ...(preferredFormat !== undefined && {preferredFormat}) });
+            const original = presentations.get(cell.reference);
+            if (original) {
+                const {temporal, ...style} = original;
+                const display = xlsxCellDisplayPresentation(content,style.resolvedStyle.numberFormat.code,xlsxCalendarSystem(workbook));
+                presentations.set(cell.reference,Object.freeze({...style,...display}));
+            }
+            return Object.freeze({...cell,content});
+        });
+        worksheets.set(id,Object.freeze({...model,cells:Object.freeze(cells),cellPresentations:presentations}));
+        reuse.delete(id);
+    }
+}
+
 export function xlsxCellDisplayPresentation(content, formatCode, dateSystem) {
     if (!content)
         return {};
     if (content.kind === 'number') {
+        if (content.preferredFormat !== undefined && /^general$/iu.test(formatCode?.source ?? formatCode ?? 'General'))
+            formatCode = content.preferredFormat;
         let numberFormatEvaluation;
         try {
             numberFormatEvaluation = evaluateXlsxNumberFormat(content.value, formatCode, { dateSystem });

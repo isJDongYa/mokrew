@@ -103,7 +103,9 @@ function legacy(node:Node):Node|undefined{
     return rename('BETADIST',[...args.slice(0,3),...args.slice(4)]);
   if(name==='BETA.INV'&&arity>=3&&arity<=5&&x!==undefined&&x>0&&x<1)return rename('BETAINV');
   if(name==='LOGNORM.DIST'&&arity===4&&bool(3)===true)return rename('LOGNORMDIST',args.slice(0,3));
-  if(name==='HYPGEOM.DIST'&&arity===5&&bool(4)===false)return rename('HYPGEOMDIST',args.slice(0,4));
+  // Legacy HYPGEOMDIST requires at least one population success.
+  if(name==='HYPGEOM.DIST'&&arity===5&&bool(4)===false&&c!==undefined&&c>=1)
+    return rename('HYPGEOMDIST',args.slice(0,4));
   if(name==='MODE.SNGL'&&arity===1&&simple(args[0]!))return rename('MODE');
   if((name==='Z.TEST'||name==='ZTEST')&&(arity===2||arity===3)&&b!==undefined&&
      (arity===2||c!==undefined&&c>0)&&(args[0]?.kind==='range'||constantList(args[0]))){
@@ -127,7 +129,7 @@ function legacy(node:Node):Node|undefined{
   if(name==='CONFIDENCE.T'&&arity===3&&allNumbers&&c!>=2&&Number.isInteger(c)&&b!>0)
     return expr('TINV('+x+','+c+'-1)*'+b+'/SQRT('+c+')');
   if(name==='NEGBINOM.DIST'&&arity===4&&x!==undefined&&Number.isInteger(x)&&x>=0&&x<=32&&
-      b!==undefined&&c!==undefined&&bool(3)!==undefined){
+      b!==undefined&&c!==undefined&&c>0&&c<1&&bool(3)!==undefined){
     if(!bool(3))return rename('NEGBINOMDIST',args.slice(0,3));
     return expr(Array.from({length:x+1},(_,i)=>'NEGBINOMDIST('+i+','+b+','+c+')').join('+'));
   }

@@ -15,7 +15,7 @@ import { parseXlsxPreviewArchive } from '../preview/index.js';
 import { parseXlsxMetadataModel } from '../spreadsheet/metadata.js';
 import { parseXlsxSharedStringTable } from '../spreadsheet/sharedStrings.js';
 import { parseXlsxWorkbookModel } from '../spreadsheet/workbookModel.js';
-import { parseXlsxWorksheetModel } from '../spreadsheet/worksheetModel.js';
+import { bindXlsxPreferredFormats, parseXlsxWorksheetModel } from '../spreadsheet/worksheetModel.js';
 import { parseXlsxStylesModel, resolveXlsxDifferentialFormat } from '../spreadsheet/styles.js';
 import { parseXlsxThemeModel } from '../spreadsheet/theme.js';
 import { measureXlsxColumnDigitWidth } from '../spreadsheet/layoutMetrics.js';
@@ -173,6 +173,7 @@ function bindWorkbook(resources, filePath, options, authoredParts, previous, cha
   } catch (error) {
     parseDiagnostics.push(Object.freeze({ partPath: 'sharedStrings', message: error.message }));
   }
+  if (!grids.size) bindXlsxPreferredFormats(workbook, worksheets, sharedStrings, reuse);
   // Only derive indirect pictures when the actual formula evaluates to
   // the same display token. Never turn a stale cached string into a picture.
   if (workbook.wpsCellImages?.partPath && !grids.size) {

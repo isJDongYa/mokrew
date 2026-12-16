@@ -12,6 +12,7 @@ const BINARY_PRECEDENCE = Object.freeze(new Map([
 const REFERENCE_PRECEDENCE = new Map([[':', 100], [' ', 95], [',', 90]]);
 const REFERENCE_KINDS = new Set(['reference', 'axisRange', 'range', 'structured', 'name', 'union', 'intersection', 'spill']);
 const SPILL_PRECEDENCE = 110;
+const DOT_METHODS = new Set('GETFIELDNAMES GETFIELDS GETFIELDVALUES HASFIELD REMOVEFIELDS SETENTITYTEXT SETFIELDS SETICON SETNUMBERFORMAT'.split(' '));
 const TABLE_SECTIONS = new Map([['#all', 'all'], ['#data', 'data'], ['#headers', 'headers'], ['#totals', 'totals'], ['#this row', 'thisRow']]);
 
 export const XLSX_FORMULA_FUNCTION_CATALOG = Object.freeze([
@@ -130,6 +131,25 @@ export function tokenizeXlsxFormula(source) {
             continue;
         }
         const rest = formula.slice(index);
+        // A dot after a primary designates a field or an object method. Keep
+        // dotted function identifiers (ECMA.CEILING, _xlfn.*) intact.
+        if (character === '.' && tokens.at(-1)?.end === start) {
+            const member = /^\.(\[(?:[^\]\r\n]|\]\])+\]|[\p{L}_][\p{L}\p{M}\p{N}_]*)/u.exec(rest);
+            if (member) {
+                index += member[0].length;
+                tokens.push(token('member',member[1],start,index));
+                continue;
+            }
+        }
+        // A PQSOURCE operand is a raw GUID, not a subtraction expression.
+        if (tokens.at(-1)?.value === '(' && /^(?:_xlfn\.)?PQSOURCE$/iu.test(tokens.at(-2)?.value ?? '')) {
+            const guid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?=\s*\))/iu.exec(rest)?.[0];
+            if (guid) {
+                index += guid.length;
+                tokens.push(token('guid',guid,start,index));
+                continue;
+            }
+        }
         const qualifier = qualifiedSheet(rest);
         if (qualifier) {
             index += qualifier.raw.length;
@@ -167,7 +187,7 @@ export function tokenizeXlsxFormula(source) {
             tokens.push(token('axisRange', axis.start + ':' + axis.end, start, index, { axis: axis.kind, first: axis.start, last: axis.end }));
             continue;
         }
-        const cell = /^\$?[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{N}_.!?\[])/iu.exec(rest)?.[0];
+        const cell = /^\$?[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{N}_!?\[]|\.(?![\p{L}_\[]))/iu.exec(rest)?.[0];
         const suffix = cell && rest.slice(cell.length);
         if (cell && !suffix.startsWith('(') && validCell(cell)) {
             index += cell.length;
@@ -182,8 +202,12 @@ export function tokenizeXlsxFormula(source) {
         }
         const identifier = /^[\p{L}_\\][\p{L}\p{M}\p{N}_.\\?]*/u.exec(rest);
         if (identifier) {
-            index += identifier[0].length;
-            tokens.push(token('identifier', identifier[0], start, index));
+            let name = identifier[0];
+            const dot = name.lastIndexOf('.');
+            if (dot > 0 && rest[name.length] === '(' && DOT_METHODS.has(name.slice(dot+1).toUpperCase()))
+                name = name.slice(0,dot);
+            index += name.length;
+            tokens.push(token('identifier', name, start, index));
             continue;
         }
         const pair = formula.slice(index, index + 2);
@@ -429,6 +453,23 @@ class FormulaParser {
         let left = this.prefix(allowUnion, cubeMemberArray);
         while (true) {
             const current = this.current();
+            // The receiver is an actual expression. Visiting the argument list
+            // therefore visits its references during copy, move and calculation.
+            if (current.type === 'member' && minimum <= 100 && current.start === this.tokens[this.index - 1]?.end) {
+                this.take();
+                const spelling = current.value;
+                if (this.current().start === current.end && this.match('(')) {
+                    const name = spelling.toUpperCase();
+                    if (!DOT_METHODS.has(name)) formulaSyntax('Unknown XLSX value method',current.start);
+                    left = node('call',{ name, member:'method', spelling,
+                        arguments:Object.freeze([left,...this.arguments()]) });
+                } else {
+                    const field = spelling.startsWith('[') ? spelling.slice(1,-1).replaceAll(']]',']') : spelling;
+                    left = node('call',{ name:'FIELDVALUE', member:'field', spelling,
+                        arguments:Object.freeze([left,node('text',{value:field})]) });
+                }
+                continue;
+            }
             // A string such as "+" or ":" is never an operator.
             const operator = current.type === 'operator' ? current.value : undefined;
             if (operator === '(' && current.start === this.tokens[this.index - 1]?.end
@@ -487,6 +528,7 @@ class FormulaParser {
             const value = parseXlsxNumberLiteral(current.value);
             return Number.isFinite(value) ? node('number', { value, lexical: current.value }) : node('error',{code:'#NUM!'});
         }
+        if (current.type === 'guid') return node('text',{value:current.value, guid:true});
         if (current.type === 'string')
             return node('text', { value: current.value });
         if (current.type === 'error')
@@ -611,7 +653,7 @@ export function serializeXlsxFormula(ast, { preserveSource = false } = {}) {
 
 function serialize(ast, parentPrecedence) {
     if (ast.kind === 'number') return ast.lexical ?? String(ast.value);
-    if (ast.kind === 'text') return `"${ast.value.replaceAll('"', '""')}"`;
+    if (ast.kind === 'text') return ast.guid ? ast.value : `"${ast.value.replaceAll('"', '""')}"`;
     if (ast.kind === 'cubeMember') return ast.value;
     if (ast.kind === 'boolean') return ast.value ? 'TRUE' : 'FALSE';
     if (ast.kind === 'error') return scopePrefix(ast) + ast.code;
@@ -639,6 +681,11 @@ function serialize(ast, parentPrecedence) {
     }
     if (ast.kind === 'array') return `{${ast.rows.map((row) => row.map((value) => serialize(value, 0)).join(',')).join(';')}}`;
     if (ast.kind === 'call' || ast.kind === 'invoke') {
+        if (ast.member) {
+            const access = serialize(ast.arguments[0], SPILL_PRECEDENCE) + '.' + ast.spelling;
+            if (ast.member === 'field') return access;
+            return access + '(' + ast.arguments.slice(1).map(arg=>serialize(arg,0)).join(',') + ')';
+        }
         const name = ast.kind === 'call' ? (ast.namespace ?? '') + ast.name : serialize(ast.callee, SPILL_PRECEDENCE);
         return `${name}(${ast.arguments.map(argument => serialize(argument, 0)).join(',')})`;
     }

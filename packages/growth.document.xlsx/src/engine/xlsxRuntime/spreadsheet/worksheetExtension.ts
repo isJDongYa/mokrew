@@ -28,8 +28,14 @@ export function parseXlsxWorksheetExtensions(worksheetRoot, spreadsheetNamespace
         throw new Error('XLSX worksheet extLst contains an unsupported child');
     }
     const knownUris = new Set();
+    const identities = new Set();
     return Object.freeze(extensionElements.map((element, index) => {
-        const uri = getOoxmlAttribute(element, '', 'uri');
+        // CT_Extension.uri is an optional xsd:token. Different unknown
+        // records may share a token and the token itself can be numeric.
+        const uri = getOoxmlAttribute(element, '', 'uri')?.replace(/[\t\r\n ]+/gu, ' ').replace(/^ | $/gu, '');
+        const base = `${stableSheetId}:extension:${encodeURIComponent(uri ?? String(index))}`;
+        const id = identities.has(base) ? base + ':' + index : base;
+        identities.add(id);
         const knownDefinition = uri === undefined ? undefined : KNOWN_BY_URI.get(uri.toUpperCase());
         if (knownDefinition) {
             if (knownUris.has(knownDefinition.uri)) {
@@ -54,7 +60,7 @@ export function parseXlsxWorksheetExtensions(worksheetRoot, spreadsheetNamespace
             ? worksheetWebBindings(payload,uri,context)
             : ruleExtensionDetails(worksheetRoot,payload,uri,!knownDefinition);
         return Object.freeze({
-            id: `${stableSheetId}:extension:${encodeURIComponent(uri ?? String(index))}`,
+            id,
             index,
             kind: knownDefinition?.kind ?? 'unknown',
             ...(uri !== undefined ? { uri } : {}),

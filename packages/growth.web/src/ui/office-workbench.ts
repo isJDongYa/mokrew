@@ -52,7 +52,7 @@ export type WordSelection = {
   cell?: Fields;
 };
 
-export type SheetFillEdit = { mode: 'repeat' | 'linear' | 'growth' | 'date'; step?: number; unit?: string;
+export type SheetFillEdit = { mode: 'repeat' | 'linear' | 'growth' | 'date' | 'direction'; direction?:'down'|'right'|'up'|'left'; step?: number; unit?: string;
   visibleOnly?: boolean; range?: string; source?: string };
 
 export type SheetSelectionEdit = { operation: 'to-number' | 'to-text' }

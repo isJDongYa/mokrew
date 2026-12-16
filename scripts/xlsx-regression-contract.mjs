@@ -6,6 +6,8 @@ import expressions from './xlsx-k2-expressions.json' with {type:'json'};
 export const legacyNames=Object.keys(expressions).sort();
 assert.equal(legacyNames.length,477);
 export const additions=new Map([
+  ['EUROCONVERT', {round:7,expression:'EUROCONVERT(1.2,"DEM","EUR")',value:0.61}],
+  ['FORMATNUMBER', {round:7,expression:'_xlfn.FORMATNUMBER(12.5,"0.00")',value:12.5}],
   ['ENTITY', {round:6,expression:'ENTITY("Ada","Team","Design")',value:'Ada'}],
   ['AMORDEGRC', {round:4,expression:'AMORDEGRC(2400,39679,39813,300,1,0.15,1)',value:776}],
   ['AMORLINC', {round:4,expression:'AMORLINC(2400,39679,39813,300,1,0.15,1)',value:360}],

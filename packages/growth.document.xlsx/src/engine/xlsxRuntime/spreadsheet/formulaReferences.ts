@@ -394,7 +394,11 @@ function a1ReferenceToken(formula, start) {
         return undefined;
     const end = start + match[0].length;
     const next = formula[end];
-    if (next !== undefined && /[\p{L}\p{N}_.]/u.test(next))
+    // Shift the receiver in A1.Name, A1.[Long Name] and A1.HasField(...).
+    // A dotted sheet qualifier (A1.Data!B2) must stay intact.
+    const member = next === '.' && /^\.[\p{L}_\[]/u.test(formula.slice(end))
+        && !/^\.[\p{L}\p{N}_.]+(?::[\p{L}\p{N}_.]+)?!/u.test(formula.slice(end));
+    if (!member && next !== undefined && /[\p{L}\p{N}_.]/u.test(next))
         return undefined;
     if (next === '!' || next === '(')
         return undefined;

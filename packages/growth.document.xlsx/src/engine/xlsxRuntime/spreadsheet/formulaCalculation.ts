@@ -1,6 +1,8 @@
 // @ts-nocheck
 import { xlsxCalendarSystem } from './dateSerial.js';
 import { localCall, localFunctions } from './formulaLocal.js';
+import { entityMember, localEntity } from './formulaMembers.js';
+import { convertEuro } from './formulaEuro.js';
 import { xlsxFunctionSignature } from './functionSignatures.js';
 import { forecastSeries } from './formulaForecast.js';
 import { localXmlValues } from './formulaXml.js';
@@ -36,9 +38,9 @@ import { evaluateFinanceFunction, isFinanceFunction } from './formulaFinance.js'
 import { internalRate, modifiedInternalRate, netPresentValue, scheduledFutureValue } from './financialCashFlows.js';
 import { evaluateBondFunction, isBondFunction } from './bondSchedule.js';
 import { evaluateSecurityFunction, isSecurityFunction } from './securityPricing.js';
-import { formatXlsxNumber } from './numberFormat.js';
+import { formatXlsxNumber, parseXlsxNumberFormat } from './numberFormat.js';
 import { orderStatisticFunctions, percentileRankFunctions, rankFunctions, xlsxOrderStatistic } from './formulaOrderStatistics.js';
-import { distributionStatistic, distributionStatistics, regressionStatistic, regressionStatistics, trimmedMean } from './formulaStatistics.js';
+import { varianceStatistic, distributionStatistic, distributionStatistics, regressionStatistic, regressionStatistics, trimmedMean } from './formulaStatistics.js';
 import { xlsxAddress, xlsxIndexAxes, xlsxLookupCoordinate, xlsxR1C1ToA1 } from './formulaLookupReferences.js';
 
 import { xlsxCellInformation, xlsxEnvironmentInformation } from './formulaInformation.js';
@@ -294,7 +296,7 @@ function indexXlsxModel(workbook, models, sharedStrings, options) {
     if (!reuse) for (const [key, formula] of formulas) {
         const dynamic = formula.cell.formula.kind === 'dynamicArray' ||
             formula.cell.formula.kind==='array' && requestedSpills.has(key) &&
-            formula.ast?.kind==='call' && (dynamicXlsxFunctions.has(formula.ast.name)||['MUNIT','RANDARRAY','MAKEARRAY','XLOOKUP','MODE.MULT','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME'].includes(formula.ast.name));
+            formula.ast?.kind==='call' && (formula.ast.member||dynamicXlsxFunctions.has(formula.ast.name)||['FORMATNUMBER','VALUETOTEXT','MUNIT','RANDARRAY','MAKEARRAY','XLOOKUP','MODE.MULT','GROUPBY','PIVOTBY','TRIMRANGE','REPTARRAY','REGEXP','REGEXEXTRACT','SHEETSNAME'].includes(formula.ast.name));
         const legacy = formula.cell.formula.kind === 'array' && fixedMatrixExpression(formula.ast);
         if (!dynamic && !legacy) continue;
         const sourceRange = formula.cell.formula.range;
@@ -458,6 +460,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         reverseGraph,
         dependencyAreas,
         solverReports: context.solverReports,
+        entityResults: context.entityResults,
         order: Object.freeze([...order]),
         targets: Object.freeze(active),
         metrics: Object.freeze({ reusedBindings: Boolean(reuse), parsedFormulas, indexedCells:cells.size,
@@ -611,7 +614,7 @@ function readCalculatedCell(key, context) {
         for (const member of members) {
             const value = result.kind === 'array' ? result.rows[member.row]?.[member.column] ?? error('#N/A')
                 : result.kind === 'error' ? result : error('#N/A');
-            const normalized = value.kind === 'blank' ? number(0) : value;
+            const normalized = value.kind === 'blank' ? number(0) : memberDisplay(value,member.key,context);
             context.results.set(member.key, normalized);
             context.arrayFollowers.set(member.key, { ...member, result: normalized });
         }
@@ -625,10 +628,7 @@ function readCalculatedCell(key, context) {
     // as a blank follower. It is not an absent calculation cache.
     if (result.kind === 'blank' && (formula.ast?.kind === 'reference' || formula.ast?.name === 'FIELDVALUE' || context.dynamicArrays.has(key)))
         result = number(0);
-    if (result.kind === 'entity') {
-        context.entityResults.set(key,result);
-        result = text(result.value);
-    }
+    result=memberDisplay(result,key,context);
     if (result.kind === 'error' && result.code === '#NUM!' && context.state.get(key) === 'visiting') {
         context.results.set(key,result);
     }
@@ -713,9 +713,10 @@ function stageDynamicSpill(anchor, formula, value, context) {
     const range = through === reference ? reference : reference + ':' + through;
     const membership=Object.freeze({kind:'dynamicArray',masterCell:reference,range});
     for (const [key,member] of next) {
-        context.arrayFollowers.set(key,{...member,membership});
+        const result=memberDisplay(member.result,key,context);
+        context.arrayFollowers.set(key,{...member,membership,result});
         context.legacyArrayMembers.set(key,anchor);
-        context.results.set(key,member.result);
+        context.results.set(key,result);
     }
     context.dynamicRanges.set(anchor,range);
     return blocked ? evaluatedError('#SPILL!') : value;
@@ -1149,39 +1150,63 @@ function evaluateDecision({name, arguments:args}, current, context) {
     return array(result);
 }
 
-// Formula entities are values scoped to a single calculation. The cell's
-// display text alone cannot supply a FIELDVALUE result after a reopen.
-function evaluateEntity(args, current, context) {
-    if (args.length < 3 || args.length > 253 || !(args.length % 2)) return error('#VALUE!');
-    const label = scalar(evaluateAst(args[0],current,context));
-    if (label.kind === 'error') return label;
-    const fields = new Map();
-    const add = (key,value) => {
-        if (key.kind === 'error') return key;
-        const name = toText(key);
-        if (!name.length || name.length > 255 || value.kind === 'lambda' || value.kind === 'sparse') return error('#VALUE!');
-        fields.set(name.toLowerCase(),value);
-    };
-    for (let i = 1; i < args.length; i += 2) {
-        const names = evaluateAst(args[i], current, context);
-        const values = evaluateAst(args[i+1], current, context);
-        if (names.kind === 'sparse') return evaluatedError('#CALC!');
-        if (names.kind !== 'array') {
-            const issue = add(names,values);
-            if (issue) return issue;
-            continue;
-        }
-        const data = valueRows(values);
-        if (names.rows.length !== data.length) return error('#VALUE!');
-        for (const [r,row] of names.rows.entries()) {
-            if (data[r].length !== row.length) return error('#VALUE!');
-            for (const [c,key] of row.entries()) {
-                const issue = add(key,data[r][c]);
-                if (issue) return issue;
+// Keep rich values in the calculation graph. Only the display scalar is
+// eligible for the cell cache, including follower cells of a spilled result.
+function memberDisplay(value,key,context) {
+    if (value.kind!=='entity' && !value.fields && value.iconIndex===undefined) return value;
+    context.entityResults.set(key,value);
+    if (value.kind==='entity') return text(value.value);
+    const {fields,fieldNames,iconIndex,...display}=value;
+    return display;
+}
+
+const memberApi={text,boolean,error:evaluatedError,toText,toNumber,array,withPreferredFormat,maximumCells:MAX_DENSE_CELLS};
+
+function evaluateMember(ast,current,context) {
+    const [source,...inputs]=ast.arguments;
+    let target=evaluateAst(source,current,context);
+    // Imported typed data may expose only keys explicitly marked visible
+    // by the producer. Do not infer permission from a label or cache.
+    if(source.kind==='reference' && !target.fields && target.kind!=='error') {
+        const areas=calculationReference(source,current,context);
+        if (Array.isArray(areas) && areas.length===1) {
+            const area=areas[0], model=context.sheetById.get(area.sheetId)?.model;
+            const cell=model && cellAt(model.cells,{row:area.top,column:area.left});
+            const rich=cell?.metadata?.richValue;
+            if (rich && !cell.formula) {
+                const fields=new Map(),fieldNames=new Map();
+                for (const item of rich.entries) {
+                    if (item.key.startsWith('_') || item.visibility.excludeFromFile || !item.visibility.showInDotNotation) continue;
+                    const name=item.key.toLowerCase(),v=item.value;
+                    fields.set(name,typeof v==='string'?text(v):typeof v==='number'?number(v):
+                        typeof v==='boolean'?boolean(v):v?.kind==='error'?error(v.code):error('#FIELD!'));
+                    fieldNames.set(name,item.key);
+                }
+                target={kind:'entity',value:toText(target),linked:true,fields,fieldNames};
             }
         }
     }
-    return {kind:'entity', value:toText(label), fields};
+    const args=inputs.map(node=>evaluateAst(node,current,context));
+    return entityMember(ast.name,target,args,memberApi);
+}
+
+function evaluateEntity(args,current,context) {
+    if (args.length<3 || args.length>253 || args.length%2===0) return error('#VALUE!');
+    const label=scalar(evaluateAst(args[0],current,context));
+    return localEntity(label,args.slice(1).map(node=>evaluateAst(node,current,context)),memberApi);
+}
+
+function euroFormula(args,current,context) {
+    if (args.length<3 || args.length>5 || ['array','dynamicArray'].includes(context.cell?.formula?.kind)) return error('#VALUE!');
+    const values=args.map(node=>lookupArgument(node,current,context));
+    const issue=values.find(v=>v?.kind==='error');
+    if (issue) return issue;
+    const [value,source,target,option,places]=values;
+    if (!value || source?.kind!=='text' || target?.kind!=='text') return error('#VALUE!');
+    const full=option ? logicalOperand(option) : boolean(false);
+    if (full.kind==='error') return full;
+    const result=convertEuro(toNumber(value),source.value,target.value,full.value,places?toNumber(places)??NaN:undefined);
+    return typeof result==='number'?number(result):error(result);
 }
 
 // Validate local operands but never make an external request. A valid IMAGE
@@ -1202,6 +1227,16 @@ function evaluateOfflineImage(args,current,context) {
 }
 
 function evaluateCall(ast, current, context) {
+    if (ast.member) return evaluateMember(ast,current,context);
+    if (ast.name==='EUROCONVERT') return euroFormula(ast.arguments,current,context);
+    if (ast.name==='LONGTEXT') {
+        // MS-XLSX §2.2.2 describes its argument production only.
+        const args=ast.arguments;
+        const valid=args.length>=2 && args.length<=17 && args.every(node=>node.kind==='text' && !node.guid);
+        recordSolver(current,context,{name:ast.name,status:'preserved',reason:valid?'syntax-only':'invalid-literals',
+            ...(valid && {characters:args.reduce((n,node)=>n+node.value.length,0)})});
+        return error('#NAME?');
+    }
     if (localFunctions.has(ast.name)) return localFormula(ast,current,context);
     if (seriesNames.has(ast.name))return calculateSeries(ast,current,context);
     if (ast.name==='ENTITY') return evaluateEntity(ast.arguments,current,context);
@@ -1225,7 +1260,7 @@ function evaluateCall(ast, current, context) {
         if(!area || cell?.formula) {
             const entity=area ? evaluateCell(cellKey(area.sheetId,cell.reference),context)
                 : evaluateAst(ast.arguments[0],current,context);
-            if (entity.kind==='entity') return fieldResult(entity.fields.get(key) ?? error('#FIELD!'),'local-entity');
+            if (entity.fields) return fieldResult(entity.fields.get(key) ?? error('#FIELD!'),'local-entity');
             if (entity.kind==='error' && !cell?.metadata?.richValue) return fieldResult(entity,'value-argument');
             if (!area) return fieldResult(error('#FIELD!'),'not-one-reference');
         }
@@ -1285,6 +1320,14 @@ function evaluateCall(ast, current, context) {
     if (['MAP','BYROW','BYCOL'].includes(ast.name)) return evaluateLambdaArray(ast,current,context);
     const local = context.lexical?.get(lexicalXlsxName(ast.name));
     if (local) return invokeLambda(local,ast.arguments.map(argument => argument.kind==='missing'?{...blank(),omitted:true}:evaluateAst(argument,current,context)),context);
+    if (ast.name === 'FORMATNUMBER') {
+        if (!ast.arguments.length || ast.arguments.length > 2 || ast.arguments[0].kind === 'missing') return error('#VALUE!');
+        const [value, format] = ast.arguments;
+        const input = evaluateAst(value,current,{...context,arrayMode:true});
+        const fmt = format && format.kind !== 'missing' ? evaluateAst(format,current,{...context,arrayMode:true}) : undefined;
+        if (input.kind === 'sparse' || fmt?.kind === 'sparse') return evaluatedError('#CALC!');
+        return fmt?.kind === 'array' ? entityMember('SETNUMBERFORMAT',input,[fmt],memberApi) : withPreferredFormat(input,fmt);
+    }
     if (localizedText.has(ast.name)) {
         const args=ast.arguments.map(arg=>evaluateAst(arg,current,ast.name==='TEXTSPLIT'?{...context,arrayMode:true}:context));
         if (args.some(value=>value.kind==='sparse')) return evaluatedError('#CALC!');
@@ -1913,15 +1956,13 @@ export function evaluateNumericAggregate(operation, numbers) {
         const middle = Math.floor(count / 2);
         return number(count % 2 ? numbers[middle] : numbers[middle - 1] / 2 + numbers[middle] / 2);
     }
-    const mean = sum() / count;
-    if (operation === 'AVERAGE') return finiteNumber(mean);
-    const deviations = numbers.reduce((total, value) => total + (value - mean) ** 2, 0);
-    if (operation === 'DEVSQ') return finiteNumber(deviations);
+    if (operation === 'AVERAGE') return finiteNumber(sum()/count);
+    if (operation === 'DEVSQ') {
+        const mean = sum()/count;
+        return finiteNumber(numbers.reduce((total,value)=>total+(value-mean)**2,0));
+    }
     const population = ['VARP', 'VAR.P', 'STDEVP', 'STDEV.P'].includes(operation);
-    const divisor = population ? count : count - 1;
-    if (!divisor) return error('#DIV/0!');
-    const variance = deviations / divisor;
-    return finiteNumber(operation.startsWith('STDEV') ? Math.sqrt(variance) : variance);
+    return numericStatistic(varianceStatistic(numbers,population,operation.startsWith('STDEV')));
 }
 
 function numericStatistic(result) {
@@ -2152,17 +2193,23 @@ function evaluatePhonetic(arguments_, current, context) {
 
 function evaluateTextFunction(name, args, flattenedValues) {
     const values = args.map((value) => scalar(value));
-    if (name === 'CONCAT' || name === 'CONCATENATE')
-        return text(flattenedValues.map(toText).join(''));
-    if (name === 'TEXTJOIN') {
-        if (args.length < 3 || args.length > 254) return error('#VALUE!');
-        const delimiter = toText(values[0]);
-        const ignoreEmpty = toBoolean(values[1]);
-        const parts = flatten(args.slice(2))
-            .filter((value) => !ignoreEmpty || (value.kind !== 'blank' && toText(value) !== ''))
-            .map(toText);
-        const joined = parts.join(delimiter);
-        return textCharacters(joined).length > 32_767 ? error('#VALUE!') : text(joined);
+    if (name === 'CONCAT' || name === 'CONCATENATE' || name === 'TEXTJOIN') {
+        const join = name === 'TEXTJOIN';
+        if (args.length < (join ? 3 : 1) || args.length > (join ? 254 : name === 'CONCAT' ? 253 : 255)) return error('#VALUE!');
+        const delimiters = join ? flatten([args[0]]).map(toText) : [''];
+        const ignore = join ? logicalOperand(values[1]) : boolean(false);
+        if (ignore.kind === 'error') return ignore;
+        let result = '', count = 0;
+        for (const value of join ? flatten(args.slice(2)) : flattenedValues) {
+            const piece = toText(value);
+            if (ignore.value && !piece) continue;
+            const separator = count && delimiters.length ? delimiters[(count-1)%delimiters.length] : '';
+            // Avoid allocating very large intermediate strings for repeated ranges.
+            if (result.length + piece.length + separator.length > 32767) return error('#VALUE!');
+            result += separator + piece;
+            count++;
+        }
+        return text(result);
     }
     if (name === 'LEN')
         return values.length === 1 ? number(textCharacters(toText(values[0])).length) : error('#VALUE!');
@@ -2840,7 +2887,7 @@ function evaluateName(node, current, context) {
 }
 function contentValue(content, sharedStrings, dateSystem) {
     if (!content) return blank();
-    if (content.kind === 'number') return number(content.value);
+    if (content.kind === 'number') return content.preferredFormat !== undefined ? content : number(content.value);
     if (content.kind === 'boolean') return boolean(content.value);
     if (content.kind === 'error') return error(content.code);
     if (content.kind === 'formulaString') return text(content.value);
@@ -2961,6 +3008,24 @@ function cellKey(sheetId, reference) {
     return `${sheetId}!${reference}`;
 }
 function blank() { return Object.freeze({ kind: 'blank' }); }
+// FORMATNUMBER carries presentation on the numeric value. Arithmetic
+// creates a fresh number and therefore does not inherit this preference.
+function withPreferredFormat(value, format) {
+    if (format?.kind === 'error') return format;
+    if (value.kind === 'sparse') return evaluatedError('#CALC!');
+    const code = format?.kind === 'blank' ? undefined : format?.value;
+    if (code !== undefined) {
+        if (format.kind !== 'text') return error('#VALUE!');
+        try { parseXlsxNumberFormat(code); } catch { return error('#VALUE!'); }
+    }
+    const apply = item => {
+        if (item.kind === 'blank') item = number(0);
+        if (item.kind !== 'number') return item;
+        const { preferredFormat, ...original } = item;
+        return Object.freeze(code === undefined ? original : { ...original, preferredFormat: code });
+    };
+    return value.kind === 'array' ? array(value.rows.map(row => row.map(apply))) : apply(value);
+}
 function number(value) { return Object.freeze({ kind: 'number', value }); }
 function text(value) { return Object.freeze({ kind: 'text', value }); }
 function boolean(value) { return Object.freeze({ kind: 'boolean', value }); }

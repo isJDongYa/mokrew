@@ -260,10 +260,10 @@ function optionalUnsignedAttribute(element, name) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
-    if (!/^\d+$/u.test(raw))
+    if (!/^(?:\+?\d+|-0+)$/u.test(raw.trim()))
         throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`);
     const value = Number(raw);
     if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF)
         throw new Error(`XLSX ${name} is out of range: ${raw}`);
-    return value;
+    return value || 0;
 }

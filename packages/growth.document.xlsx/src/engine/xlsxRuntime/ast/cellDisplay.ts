@@ -21,8 +21,10 @@ export function formattedXlsxValue(ast: XlsxReadAst, sheet: Worksheet, cell: Cel
   if (value === null) return '';
   const pending = ast.numberFormatRanges?.findLast(rule => rule.sheetId === sheet.id && cell.row >= rule.range.start.row
     && cell.row <= rule.range.end.row && cell.column >= rule.range.start.column && cell.column <= rule.range.end.column);
-  const code = conditionalNumberCode(ast,sheet,cell,value) ?? pending?.format.source ?? inheritedCode ?? sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.numberFormat?.code;
-  if (!code || cell.content?.kind === 'error') return String(value);
+  const styleCode = conditionalNumberCode(ast,sheet,cell,value) ?? pending?.format.source ?? inheritedCode ?? sheet.cellPresentations?.get(cell.reference)?.resolvedStyle?.numberFormat?.code;
+  const code = cell.content?.kind==='number' && (styleCode===undefined || /^general$/iu.test(styleCode))
+    ? cell.content.preferredFormat ?? styleCode : styleCode;
+  if (code===undefined || cell.content?.kind === 'error') return String(value);
   try {
     if(cell.content?.kind==='date'){
       const dateSystem=xlsxCalendarSystem(ast.workbook);

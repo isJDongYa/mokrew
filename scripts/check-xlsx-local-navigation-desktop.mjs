@@ -305,7 +305,7 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
     const menu=caption=>'[role^=menuitem][aria-label="'+caption+'"]';
     await mouseClick(tool('填充'));
     for(const label of ['向下填充','向右填充','向上填充','向左填充'])await wait(menu(label));
-    assert.match(await evaluate(ui(menu('向下填充'))+'.textContent'),/B6:C6/);
+    assert.match(await evaluate(ui(menu('向下填充'))+'.textContent'),/⌘D/);
     await shot('L095-source');
     await changed(()=>hit('fill from row 6',menu('向下填充')));
     for(const col of ['B','C']){

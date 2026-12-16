@@ -1,5 +1,5 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
-import { sheetAxes, sheetColumn, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
+import { sheetAxes, sheetColumn, sheetLimits, sheetRange, type SheetLayout } from '@mokrew/document/sheet-layout';
 import { cellOffset, rowOffset } from './gridIndex.js';
 import { sheetNumberFormatRanges } from './numberFormatView.js';
 import { xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
@@ -54,6 +54,24 @@ function fillAxis(first:number, last:number, start:number, end:number, visible:(
 function dateValue(seed: number, dateSystem: '1900'|'1904', step: number, unit: unknown): number {
   if (unit === 'day') return seed + step;
   if (unit === 'week') return seed + step*7;
+  if (unit === 'weekday') {
+    if (!Number.isSafeInteger(step)||Math.abs(step)>3000000)throw new RangeError('Invalid weekday offset');
+    let day=Math.floor(seed),left=Math.abs(step);
+    const advance=Math.sign(step);
+    // 1900 serial 1 is Sunday under the spreadsheet leap-year convention.
+    const weekday=()=>((day+(dateSystem==='1904'?5:6))%7+7)%7;
+    while(left&&(weekday()===0||weekday()===6)){
+      day+=advance;
+      if(weekday()!==0&&weekday()!==6)left--;
+    }
+    day+=advance*7*Math.floor(left/5);
+    left%=5;
+    while(left){
+      day+=advance;
+      if(weekday()!==0&&weekday()!==6)left--;
+    }
+    return day+seed-Math.floor(seed);
+  }
   const date = xlsxSerialToDateTime(seed,dateSystem);
   if (date.kind !== 'calendar' && date.kind !== 'excel1900LeapDay') throw new RangeError('The initial cell does not contain a calendar date');
   const offset = unit === 'month' ? step : unit === 'year' ? step*12 : NaN;
@@ -141,6 +159,142 @@ function planGestureFill(rows: Rows, sheet: string, source: Range, target: Range
     if (commands.length > 1_000) throw new RangeError('Worksheet fill exceeds the native transaction size');
   }
   return commands;
+}
+
+type Visibility = (index:number)=>boolean;
+
+// A one-row selection fills from its neighbour. A taller selection fills
+// from the selected edge. The same rule, transposed, applies to columns.
+function directionalFill(rows:Rows, sheet:string, target:Range, direction:unknown,
+    visibleRow:Visibility, visibleColumn:Visibility) {
+  if (!['down','up','left','right'].includes(String(direction))) throw new RangeError('Invalid fill direction');
+  const vertical=direction==='down'||direction==='up';
+  const axis=vertical?'row':'column';
+  const isVisible=vertical?visibleRow:visibleColumn;
+  const max=vertical?sheetLimits.rows:sheetLimits.columns;
+  const reverse=direction==='up'||direction==='left';
+  const delta=reverse?-1:1;
+  let first=target.start[axis],last=target.end[axis];
+  while(first<=last&&!isVisible(first))first++;
+  while(last>=first&&!isVisible(last))last--;
+  if(first>last)return [];
+  let edge=reverse?last:first;
+  if(first===last){
+    do {edge-=delta} while(edge>=1&&edge<=max&&!isVisible(edge));
+    if(edge<1||edge>max)return [];
+  }
+  const source={...target,start:{...target.start,[axis]:edge},end:{...target.end,[axis]:edge}};
+  const envelope={...target,start:{...target.start,[axis]:Math.min(edge,first)},end:{...target.end,[axis]:Math.max(edge,last)}};
+  return planGestureFill(rows,sheet,source,envelope,visibleRow,visibleColumn,false,'all');
+}
+
+function trendLine(samples:{x:number;y:number}[], growth:boolean) {
+  if(samples.length<2||samples.some(p=>growth&&p.y<=0))
+    throw new RangeError('预测趋势至少需要两个数值，等比趋势需要正数。');
+  const count=samples.length;
+  const mx=samples.reduce((sum,p)=>sum+p.x,0)/count;
+  const y=(v:number)=>growth?Math.log(v):v;
+  const my=samples.reduce((sum,p)=>sum+y(p.y),0)/count;
+  const slope=samples.reduce((sum,p)=>sum+(p.x-mx)*(y(p.y)-my),0)/
+    samples.reduce((sum,p)=>sum+(p.x-mx)**2,0);
+  return (index:number)=>{
+    const fitted=my+slope*(index-mx);
+    return growth?Math.exp(fitted):fitted;
+  };
+}
+
+// A lane is one row or column of the selected rectangle. Keep all writes
+// in one AST transaction, including the date display format.
+function seriesFill(rows:Rows,sheet:string,target:Range,dateSystem:'1900'|'1904',request:DocumentFields,
+    visibleRow:Visibility,visibleColumn:Visibility) {
+  const {mode,stop,trend,step,axis}=request;
+  const automatic=mode==='auto';
+  const growth=mode==='growth';
+  const date=mode==='date';
+  if(axis!=='row'&&axis!=='column')throw new RangeError('Invalid series axis');
+  if(!automatic&&!growth&&!date&&mode!=='linear')throw new RangeError('Invalid worksheet series mode');
+  if(trend!==undefined&&typeof trend!=='boolean'||trend&&(automatic||date))
+    throw new TypeError('Invalid trend mode');
+  if(stop!==undefined&&(typeof stop!=='number'||!Number.isFinite(stop)||automatic))
+    throw new TypeError('Invalid series stop value');
+  if(!automatic&&!trend&&(typeof step!=='number'||!Number.isFinite(step)||date&&!Number.isSafeInteger(step)))
+    throw new RangeError('请填写有效步长，日期序列的步长应为整数。');
+  if(date&&!['day','weekday','week','month','year'].includes(String(request.unit)))
+    throw new TypeError('Invalid date fill unit');
+  const vertical=axis==='column';
+  const along=vertical?'row':'column',across=vertical?'column':'row';
+  const visible=vertical?visibleRow:visibleColumn;
+  const limit=vertical?sheetLimits.rows:sheetLimits.columns;
+  const single=target.start[along]===target.end[along];
+  const expand=single&&typeof stop==='number';
+  const maximum=expand?limit:target.end[along];
+  const commands:DocumentFields[]=[];
+  const preview:{cell:string;value:string|number}[]=[];
+  let written=0;
+  const push=(command:DocumentFields)=>{
+    if(commands.length>=1000)throw new RangeError('Worksheet fill exceeds the native transaction size');
+    commands.push(command);
+  };
+  for(let lane=target.start[across];lane<=target.end[across];lane++){
+    if(!(vertical?visibleColumn:visibleRow)(lane))continue;
+    const point=(i:number)=>vertical?{row:i,column:lane}:{row:lane,column:i};
+    const indices:number[]=[];
+    for(let i=target.start[along];i<=target.end[along];i++)if(visible(i))indices.push(i);
+    if(!indices.length)continue;
+    const seedAt=indices[0]!;
+    const seed=cellAt(rows,point(seedAt));
+    if(automatic){
+      const cells:(Cell|undefined)[]=[];
+      for(const pos of indices){
+        const c=cellAt(rows,point(pos));
+        if(!hasValue(c))break;
+        cells.push(c);
+      }
+      if(!cells.length||cells.length===indices.length)continue;
+      const line={...target,start:point(seedAt),end:point(indices.at(-1)!)};
+      const source={...line,end:point(indices[cells.length-1]!)};
+      const fill=planGestureFill(rows,sheet,source,line,visibleRow,visibleColumn,true,'all');
+      for(const command of fill){
+        push(command);
+        if(command.kind==='sheet.copyCell')written++;
+        if(command.kind==='sheet.setCell'&&preview.length<6)preview.push({cell:String(command.cell),value:String(command.value)});
+      }
+      continue;
+    }
+    const initial=fillValue(seed);
+    if(typeof initial!=='number'){
+      if(!hasValue(seed)&&target.start[across]!==target.end[across])continue;
+      throw new RangeError('每行或每列的首格需要是数值或日期。');
+    }
+    const fit=trend?trendLine(indices.flatMap((v,x)=>{
+      const y=fillValue(cellAt(rows,point(v)));
+      return typeof y==='number'?[{x,y}]:[];
+    }),growth):undefined;
+    const amount=typeof step==='number'?step:1;
+    const nth=(n:number)=>fit?fit(n):date?dateValue(initial,dateSystem,amount*n,request.unit)
+      :growth?initial*amount**n:initial+amount*n;
+    const first=nth(1);
+    if(expand&&(first===initial||growth&&!fit&&amount<=0||growth&&stop===0))
+      throw new RangeError('当前步长无法到达终止值，请更改步长或选择有限区域。');
+    const ascending=first>=initial;
+    let index=0;
+    for(let i=seedAt+1;i<=maximum;i++){
+      if(!visible(i))continue;
+      const raw=nth(++index);
+      if(!Number.isFinite(raw))throw new RangeError('The filled value exceeds the numeric range');
+      const value=Number(raw.toPrecision(15));
+      if(typeof stop==='number'&&(ascending?value>stop:value<stop))break;
+      if(date)xlsxSerialToDateTime(value,dateSystem);
+      const cell=ref(point(i));
+      push({kind:'sheet.setCell',sheet,cell,value});
+      if(date)push({kind:'sheet.setRangeStyle',sheetId:sheet,range:cell,
+        style:{numberFormat:seed?.style?.numberFormat==='General'?'yyyy/mm/dd':seed?.style?.numberFormat??'yyyy/mm/dd'}});
+      written++;
+      if(preview.length<6)preview.push({cell,value});
+      if(stop===value)break;
+    }
+  }
+  return {commands,preview,written};
 }
 
 // Plan all changes before dispatch so one undo also covers propagated blanks.
@@ -273,6 +427,8 @@ export function planXlsxFill(rows: Rows, axes: Layout, dateSystem: '1900'|'1904'
   if (mode === 'ordinal' || mode === 'blanks' || mode === 'constant') {
     return { range:ref(target.start)+':'+ref(target.end), commands:planLocalFill(rows,sheet,target,visible,request) };
   }
+  if (mode==='direction')return {commands:directionalFill(rows,sheet,target,request.direction,visibleRow,visibleColumn)};
+  if (request.axis!==undefined)return seriesFill(rows,sheet,target,dateSystem,request,visibleRow,visibleColumn);
   if (mode === 'shrink') {
     if (members(source)>1_000 || ref(source.start)!==ref(target.start) || !covers(source,target.end)
       || source.end.row!==target.end.row && source.end.column!==target.end.column) {

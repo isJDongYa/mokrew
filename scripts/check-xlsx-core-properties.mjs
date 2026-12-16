@@ -556,8 +556,12 @@ test('K061 K066 function signatures, localized numbers, Unicode and multiple lit
   const s=blank('text.xlsx',{formulaEnvironment:{locale:'de-DE'}});
   const inventory=[];
   for(let offset=0;offset<600;offset+=100)inventory.push(...query(s,{scope:'functions',limit:100,offset}).items);
-  assert.equal(inventory.length,537);
-  assert.equal(new Set(inventory.map(r=>r.name)).size,537);
+  assert.equal(inventory.length,544);
+  assert.equal(new Set(inventory.map(r=>r.name)).size,544);
+  for(const name of ['CALL','REGISTER.ID','TRANSLATE','DETECTLANGUAGE','LONGTEXT'])
+    assert.equal(inventory.find(r=>r.name===name).support,'preserve-only');
+  for(const name of ['EUROCONVERT','FORMATNUMBER'])
+    assert.equal(inventory.find(r=>r.name===name).support,'recalculate');
   assert.equal(inventory.find(r=>r.name==='IMAGE').support,'preserve-only');
   assert.equal(inventory.find(r=>r.name==='ENTITY').support,'recalculate');
   assert.equal(localFunctions(inventory).length,legacyNames.length+additions.size);

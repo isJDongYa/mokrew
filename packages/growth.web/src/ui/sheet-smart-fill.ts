@@ -15,6 +15,7 @@ const statusMessages: Record<string, Caption> = {
   selection: ['请选择相邻数据列右侧的单列区域。', 'Select one column to the right of the source data.'],
   examples: ['先在选区内填写至少一个示例。', 'Enter at least one example in the selection.'],
   blank: ['选区内没有可以填充的空白单元格。', 'There are no fillable blank cells in this selection.'],
+  suggested: ['多个规则均匹配，以下建议取第一个词。确认后才会填充。','Several patterns match. Review the first-word suggestions before applying.'],
   ambiguous: ['找到多个不同结果，请再填写一个示例。', 'Several patterns fit. Enter another example.'],
   pattern: ['没有找到适用于整个选区的模式。', 'No pattern fits the full selection.'],
 };

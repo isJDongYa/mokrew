@@ -190,11 +190,18 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
   }
   if (name==='GROUPBY'||name==='PIVOTBY') return groupTable(name==='PIVOTBY',args,api);
   if (name==='ARRAYTOTEXT'||name==='VALUETOTEXT') {
-    if (name==='ARRAYTOTEXT' && args[0]?.kind==='error') return args[0];
+    const issue=arg(1);
+    if (issue?.kind==='error') return issue;
     const mode=num(1,0);
     if (!rows.length || ![0,1].includes(mode)) return invalid();
     const stringify=(v:Scalar)=>mode && v.kind==='text' ? '"'+v.value.replaceAll('"','""')+'"' : toText(v);
-    if (name==='VALUETOTEXT') return text(stringify(arg(0)!));
+    if (name==='VALUETOTEXT') {
+      const convert=(v:Scalar)=>{
+        const output=stringify(v);
+        return output.length>32767 ? invalid() : text(output);
+      };
+      return args[0]?.kind==='array' ? array(rows.map(row=>row.map(convert))) : convert(arg(0)!);
+    }
     let output=mode?'{':'';
     for (const [i,row] of rows.entries()) {
       if (i) output+=mode?';':', ';
@@ -242,7 +249,10 @@ export function localCall(name:string,args:(Value|undefined)[],api:Runtime):Valu
   if (name==='REGEXP') return regexp(str(0),str(1),num(2,0),args[3]?str(3):undefined,api);
   if (name==='SUBSTITUTES') return substitute(str(0),grid(1).flat().map(toText),grid(2).flat().map(toText),args[3]?num(3):undefined,api);
   if (name==='ENCODEURL') {
-    try { return text(encodeURIComponent(str(0)).replace(/[!'()*]/gu,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase())) }
+    try {
+      const escaped=encodeURIComponent(str(0)).replace(/[!'()*]/gu,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
+      return escaped.length>32767 ? invalid() : text(escaped);
+    }
     catch { return invalid() }
   }
   const n=num(0),mode=Math.trunc(num(1));

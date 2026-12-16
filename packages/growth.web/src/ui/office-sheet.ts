@@ -1,3 +1,4 @@
+import {seriesTools} from './sheet-series.js';
 import {sheetDuplicates} from './sheet-duplicates.js';
 import {sheetPictureOcr} from './sheet-picture-ocr.js';
 import {sheetCompressCopy} from './sheet-compress-copy.js';
@@ -917,22 +918,18 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         ]},
       ], values=>fillSelection({mode:values.mode as SheetFillEdit['mode'],step:Number(values.step),unit:values.unit,
         visibleOnly:values.visibility==='visible'})),{disabled:!target || (target.ranges?.length ?? 1)>1 && !target.visibleRange});
+  const fills=seriesTools({tools,selected,grouped:formulaTools.groupedSheets,read:formulaTools.read});
   const directionFill=()=>{
     const directions=([
       ['down',['向下填充','Fill down']],['right',['向右填充','Fill right']],
       ['up',['向上填充','Fill up']],['left',['向左填充','Fill left']],
     ] as const).map(([direction,caption])=>{
-      const vertical=direction==='down'||direction==='up';
-      const edge=direction==='up'||direction==='left'?last:first;
-      const source=vertical ? sheetColumn(first.column)+edge.row+':'+sheetColumn(last.column)+edge.row
-        : sheetColumn(edge.column)+first.row+':'+sheetColumn(edge.column)+last.row;
-      const visibleOnly=!!target?.visibleRange||!!filterRef;
-      const fill=(visible:boolean)=>tools.app.act(()=>fillSelection({mode:'repeat',source,visibleOnly:visible}));
-      const disabled=!target||(target.ranges?.length??1)>1||(vertical?first.row===last.row:first.column===last.column);
-      return {label:tools.label(caption),shortcut:source,disabled,run:()=>fill(visibleOnly),
-        ...(visibleOnly&&{children:[
-          {label:tools.label(['仅填充可见单元格','Fill visible cells only']),run:()=>fill(true)},
-          {label:tools.label(['包含隐藏单元格','Include hidden cells']),run:()=>fill(false)}]})};
+      const disabled=!target||target.writable===false||((target.ranges?.length??1)>1&&!target.visibleRange)||
+        (direction==='down'&&last.row===1)||(direction==='right'&&last.column===1)||
+        (direction==='up'&&first.row===1048576)||(direction==='left'&&first.column===16384);
+      return {label:tools.label(caption),icon:'arrow-'+direction,
+        shortcut:direction==='down'?'⌘D':direction==='right'?'⌘R':undefined,disabled,
+        run:()=>tools.app.act(()=>fillSelection({mode:'direction',direction,visibleOnly:!!target?.visibleRange||!!filterRef}))};
     });
     const grouped=formulaTools.groupedSheets().filter(id=>id!==sheetId);
     const now=new Date();
@@ -944,17 +941,16 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     ]})}));
     const control=tools.action(['填充','Fill'],'arrow-down-to-line',anchor=>tools.app.popups.menu(anchor,[
       ...directions,
-      ...rangeTools.fillTools,rangeTools.textMenus[0]!,
-      {label:tools.label(['填充序列…','Series…']),disabled:series.disabled,run:()=>series.click()},
-      {label:tools.label(['计算并录入排名','Calculate ranks']),run:assisted[6]!.run},
-      {label:tools.label(['智能填充','Smart fill']),run:()=>{if(target)dataTool('smartFill',anchor,target)}},
-      {label:tools.label(['录入当前日期','Enter current date']),children:dateItems,run:()=>{}},
-      {label:tools.label(['至同组工作表','Across worksheets']),disabled:!grouped.length,run:()=>{},
-        children:([['all','全部','All'],['formulas','内容','Contents'],['formats','格式','Formats']] as const).map(([paste,zh,en])=>({
-          label:tools.label([zh,en]),run:()=>dispatch({kind:'document.batch',commands:grouped.map(destinationSheetId=>({
-            kind:'sheet.copyRange',sourceSheetId:sheetId,destinationSheetId,range,destinationCell:rangePair[0],paste,
-          }))}),
-        }))},
+      {label:tools.label(['录入123序列…','Numbering…']),icon:'list-ordered',children:rangeTools.fillTools.slice(0,3),run:()=>{}},
+      {label:tools.label(['计算并录入排名','Calculate ranks']),icon:'chart-no-axes-column',run:assisted[6]!.run},
+      {...rangeTools.fillTools[3]!,label:tools.label(['填充空白单元格…','Fill blank cells…']),icon:'table-cells-merge'},
+      {...rangeTools.textMenus[0]!,label:tools.label(['批量插入文本到单元格','Insert text into cells']),icon:'text-cursor-input'},
+      {label:tools.label(['录入当前日期','Enter current date']),icon:'calendar',children:dateItems,run:()=>{}},
+      {label:tools.label(['至同组工作表…','Across worksheets…']),separated:true,
+        disabled:!grouped.length||target?.writable===false||(target?.ranges?.length??1)>1,run:fills.across},
+      {label:tools.label(['序列…','Series…']),disabled:series.disabled||target?.writable===false,run:fills.openSeries},
+      {label:tools.label(['智能填充','Smart fill']),icon:'wand-sparkles',shortcut:'⌘E',disabled:!!grouped.length||!target||target.writable===false,
+        run:()=>{if(target)dataTool('smartFill',anchor,target)}},
     ]),{disabled:!target});
     control.setAttribute('aria-haspopup','menu');return control;
   };

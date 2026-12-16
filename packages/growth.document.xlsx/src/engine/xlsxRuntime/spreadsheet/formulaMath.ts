@@ -32,7 +32,7 @@ const binary = new Map<string, Operation>([
   ['ISO.CEILING', { min: 1, max: 2, run: (x, step = 1) => multipleOfStep(x, Math.abs(step), true) }],
   ['DELTA', { min: 1, max: 2, run: (first, second = 0) => Number(first === second) }],
   ['GESTEP', { min: 1, max: 2, run: (first, second = 0) => Number(first >= second) }],
-  ['FLOOR', { min: 2, max: 2, run: (x, step) => step === 0 ? 0 : x > 0 && step < 0 ? '#NUM!' : Math.floor(x / step) * step }],
+  ['FLOOR', { min: 2, max: 2, run: (x, step) => step === 0 ? 0 : x > 0 && step < 0 ? '#NUM!' : multipleOfStep(x,step,false) }],
   ['MROUND', { min: 2, max: 2, run: (x, step) => !step || !x ? 0 : Math.sign(x) !== Math.sign(step) ? '#NUM!' : Math.round(x / step) * step }],
   ['COMBIN', { min: 2, max: 2, run: (n, size) => permutations(n, size, true) }],
   ['PERMUT', { min: 2, max: 2, run: (n, size) => permutations(n, size, false) }],
@@ -59,7 +59,7 @@ export function evaluateXlsxMath(name: string, values: (number | undefined)[]): 
 function signedCeiling(value: number, significance: number): MathValue {
   if (!value || !significance) return 0;
   if (value > 0 && significance < 0) return '#NUM!';
-  return Math.ceil(value / significance) * significance;
+  return multipleOfStep(value, significance, true);
 }
 
 export function roundXlsxDecimal(value: number, places: number): number {

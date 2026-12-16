@@ -5,6 +5,8 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { setTextEncoding } from './textConnection.js';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { requireUnusedConnection } from './dataSourceBindings.js';
 import { validateWebScreenSize } from './workbookResources.js';
 import { patchWebPublishRecords } from './webPublish.js';
@@ -48,6 +50,10 @@ function editConnection(entries, edit) {
         }
     }
     else {
+        if (edit.textEncoding !== undefined) {
+            const ns = inspection.profile.spreadsheetml;
+            setTextEncoding(firstOoxmlElement(connection, ns, 'textPr'), edit.textEncoding, ns === OOXML_NAMESPACE.strictSpreadsheetml);
+        }
         setBoolean(connection, 'background', edit.background);
         setBoolean(connection, 'refreshOnLoad', edit.refreshOnLoad);
         setBoolean(connection, 'saveData', edit.saveData);

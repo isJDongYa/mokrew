@@ -9,6 +9,27 @@ function scaleOf(values: readonly number[]): number {
   return values.reduce((scale, value) => Math.max(scale, Math.abs(value)), 0) || 1;
 }
 
+// Work in units of the spread instead of the absolute offset. This keeps
+// consecutive, large input values distinct even if their mean rounds to one
+// of them, and avoids squaring an unscaled value for a standard deviation.
+export function centeredSample(values: readonly number[]) {
+  const first = values[0]!;
+  const origin = values.every(x => Number.isFinite(x - first)) ? first : 0;
+  const scale = values.reduce((m,x) => Math.max(m,Math.abs(x-origin)),0) || 1;
+  const mean = values.reduce((s,x) => s+(x-origin)/scale,0)/values.length;
+  const centered = (x:number) => (x-origin)/scale-mean;
+  const squared = values.reduce((s,x) => s+centered(x)**2,0);
+  return {scale,centered,squared};
+}
+
+export function varianceStatistic(values:readonly number[], population:boolean, deviation:boolean): NumericResult {
+  const count = values.length - (population ? 0 : 1);
+  if (count < 1) return '#DIV/0!';
+  const {scale,squared} = centeredSample(values);
+  const variance = squared/count;
+  return deviation ? Math.sqrt(variance)*scale : variance*scale*scale;
+}
+
 export function trimmedMean(values: number[], percent: number): NumericResult {
   if (percent < 0 || percent >= 1) return '#NUM!';
   if (!values.length) return '#DIV/0!';
@@ -56,6 +77,14 @@ export function distributionStatistic(name: string, values: readonly number[]): 
 
 export function regressionStatistic(name: string, pairs: readonly Pair[], forecast?: number): NumericResult {
   if (!pairs.length) return name === 'PEARSON' || name.startsWith('FORECAST') ? '#N/A' : '#DIV/0!';
+  if (name === 'COVAR' || name === 'COVARIANCE.P' || name === 'COVARIANCE.S') {
+    const count = pairs.length - Number(name === 'COVARIANCE.S');
+    if (!count) return '#DIV/0!';
+    const a = centeredSample(pairs.map(pair=>pair[0]));
+    const b = centeredSample(pairs.map(pair=>pair[1]));
+    const covariance = pairs.reduce((sum,[y,x])=>sum+a.centered(y)*b.centered(x),0)/count;
+    return covariance*Math.max(a.scale,b.scale)*Math.min(a.scale,b.scale);
+  }
   let xScale = 0;
   let yScale = 0;
   for (const [y, x] of pairs) {
@@ -80,8 +109,6 @@ export function regressionStatistic(name: string, pairs: readonly Pair[], foreca
     varianceY += dy * (y / yScale - meanY);
     covariance += dx * (y / yScale - meanY);
   }
-  if (name === 'COVAR' || name === 'COVARIANCE.P') return covariance / count * xScale * yScale;
-  if (name === 'COVARIANCE.S') return count >= 2 ? covariance / (count - 1) * xScale * yScale : '#DIV/0!';
   if (!varianceX) return '#DIV/0!';
   if (name === 'CORREL' || name === 'PEARSON' || name === 'RSQ') {
     if (!varianceY) return '#DIV/0!';

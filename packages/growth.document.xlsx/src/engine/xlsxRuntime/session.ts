@@ -41,6 +41,7 @@ import { readWorkbookView } from './render/workbenchProjection.js';
 import { readXlsxAgentSelection, readXlsxAgentView } from './ast/agentView.js';
 import { readXlsxRangeSharing } from './ast/shareRange.js';
 import { readXlsxSurveyIntake } from './editor/surveyIntake.js';
+import { planTextConnectionImport } from './spreadsheet/textConnection.js';
 import { readXlsxXmlMap } from './spreadsheet/xmlMappedFields.js';
 import { editXlsxSourceParts } from './editor/sourceTransaction.js';
 import { bindXlsxDomainEdits } from './opc/workbookPartEdits.js';
@@ -1052,6 +1053,7 @@ function openSession(filePath,originalBytes,options) {
       }
       if (request.view === 'shareRange') return readXlsxRangeSharing(documentAst,request,createEmptyXlsxDocumentSession);
       if (request.view === 'surveyIntake') return readXlsxSurveyIntake(documentAst,request);
+      if (request.view === 'textConnectionImport') return planTextConnectionImport(documentAst.workbook,request);
       if (request.view === 'xmlMap') return withSourceView(entries=>readXlsxXmlMap(entries,documentAst,request));
       if (request.view === 'foreign-clipboard') return { content: readForeignClipboardSource(documentAst,request,options.formulaEnvironment) };
       if (request.view === 'foreign-paste') return planForeignClipboardPaste(documentAst.workbook.properties.dateSystem,request,

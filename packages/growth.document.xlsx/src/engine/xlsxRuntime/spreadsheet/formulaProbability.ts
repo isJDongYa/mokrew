@@ -68,9 +68,14 @@ function inverseBinomial(trials: number, p: number, confidence: number): number 
     let hi = n;
     while (lo < hi) {
         const mid = lo + Math.floor((hi - lo) / 2);
-        const probability = binomialTail(mid, n, p);
+        // Near one a rounded CDF can erase the entire upper tail.
+        // Compare the smaller probability directly on both sides of 1/2.
+        const upper = confidence > .5;
+        const target = upper ? 1 - confidence : confidence;
+        const probability = betaTails(1-p,p,n-mid,mid+1)[upper ? 1 : 0];
         if (Number.isNaN(probability)) return NaN;
-        if (confidence - probability > confidence * 8 * Number.EPSILON) lo = mid + 1;
+        const gap = upper ? probability-target : target-probability;
+        if (gap > target * 8 * Number.EPSILON) lo = mid + 1;
         else hi = mid;
     }
     return lo;
@@ -135,6 +140,14 @@ export function fTails(x: number, first: number, second: number) {
 }
 
 export function tTails(x: number, degrees: number) {
+    // For very large df the beta argument rounds to one. The leading
+    // correction to the normal survival function remains representable.
+    if (degrees >= 1e10) {
+        const z = Math.abs(x);
+        if (z > 40) return x < 0 ? [0,1] as const : [1,0] as const;
+        const tail = gaussianTails(z)[1] + gaussianDensity(z)*z*(1+z*z)/(4*degrees);
+        return x < 0 ? [tail,1-tail] as const : [1-tail,tail] as const;
+    }
     const root = Math.abs(x) / Math.sqrt(degrees);
     const ratio = root > 1 ? (1 / root) ** 2 : root * root;
     const current = root > 1 ? ratio / (1 + ratio) : 1 / (1 + ratio);
@@ -182,7 +195,7 @@ function fisherInverse(p: number, df1: number, df2: number, right: boolean): num
 
 function studentInverse(p: number, df: number, twoTails: boolean): number {
     const degrees = Math.trunc(df);
-    if (!validDegrees(degrees) || !(twoTails ? p > 0 && p <= 1 : interiorProbability(p))) return NaN;
+    if (degrees < 1 || !(twoTails ? p > 0 && p <= 1 : interiorProbability(p))) return NaN;
     if (p === (twoTails ? 1 : .5)) return 0;
     const probability = twoTails ? p : Math.min(p, 1 - p);
     const value = positiveQuantile(x => tTails(x, degrees)[1] * (twoTails ? 2 : 1), probability, false, 1);
@@ -233,7 +246,10 @@ define('BINOM.INV CRITBINOM', 3, inverseBinomial);
 define('GAMMADIST GAMMA.DIST', 4, gammaDistribution);
 define('GAMMAINV GAMMA.INV', 3, (p, a, scale) => p >= 0 && p < 1 && a > 0 && scale > 0 ? scale * gammaQuantile(p, a) : NaN);
 define('GAMMALN GAMMALN.PRECISE', 1, x => x > 0 ? logGamma(x) : NaN);
-define('CHIDIST CHISQ.DIST.RT', 2, (x, df) => chiDistribution(x, df, 1, true));
+// P1 §§18.17.7.36–37 allow exactly 10^10 for CHIDIST but not CHIINV.
+define('CHIDIST', 2, (x, df) => x >= 0 && Math.trunc(df) === 1e10
+    ? gammaTails(x / 2, 5e9)[1] : chiDistribution(x,df,1,true));
+define('CHISQ.DIST.RT', 2, (x, df) => chiDistribution(x, df, 1, true));
 define('CHISQ.DIST', 3, (x, df, cumulative) => chiDistribution(x, df, cumulative, false));
 define('CHIINV CHISQ.INV.RT', 2, (p, df) => chiInverse(p, df, true));
 define('CHISQ.INV', 2, (p, df) => chiInverse(p, df, false));
@@ -241,9 +257,9 @@ define('FDIST F.DIST.RT', 3, (x, first, second) => fisherDistribution(x, first, 
 define('F.DIST', 4, (x, first, second, cumulative) => fisherDistribution(x, first, second, cumulative, false));
 define('FINV F.INV.RT', 3, (p, first, second) => fisherInverse(p, first, second, true));
 define('F.INV', 3, (p, first, second) => fisherInverse(p, first, second, false));
-define('HYPGEOMDIST', 4, (k, n, available, all) => hypergeometric(k, n, available, all, 0));
+define('HYPGEOMDIST', 4, (k, n, available, all) => Math.trunc(available) > 0 ? hypergeometric(k, n, available, all, 0) : NaN);
 define('HYPGEOM.DIST', 5, hypergeometric);
-define('NEGBINOMDIST', 3, (failures, successes, p) => negativeBinomial(failures, successes, p, 0));
+define('NEGBINOMDIST', 3, (failures, successes, p) => interiorProbability(p) ? negativeBinomial(failures, successes, p, 0) : NaN);
 define('NEGBINOM.DIST', 4, negativeBinomial);
 define('POISSON POISSON.DIST', 3, (value, mean, cumulative) => {
     const count = Math.trunc(value);
@@ -270,8 +286,10 @@ define('LOGNORMDIST', 3, (x, mean, deviation) => x > 0 ? normalDistribution(Math
 define('LOGNORM.DIST', 4, (x, mean, deviation, cumulative) => x > 0
     ? normalDistribution(Math.log(x), mean, deviation, cumulative) / (cumulative ? 1 : x) : NaN);
 define('LOGINV LOGNORM.INV', 3, (p, mean, deviation) => interiorProbability(p) && deviation > 0 ? Math.exp(mean + deviation * gaussianQuantile(p)) : NaN);
-define('TDIST', 3, (x, df, tails) => x >= 0 && validDegrees(Math.trunc(df)) && (tails === 1 || tails === 2)
-    ? tails * tTails(x, Math.trunc(df))[1] : NaN);
+define('TDIST', 3, (x, df, tails) => {
+    const count = Math.trunc(tails), degrees = Math.trunc(df);
+    return x >= 0 && degrees >= 1 && (count === 1 || count === 2) ? count * tTails(x,degrees)[1] : NaN;
+});
 define('T.DIST.RT', 2, (x, df) => validDegrees(Math.trunc(df)) ? tTails(x, Math.trunc(df))[1] : NaN);
 define('T.DIST.2T', 2, (x, df) => x >= 0 && validDegrees(Math.trunc(df)) ? 2 * tTails(x, Math.trunc(df))[1] : NaN);
 define('T.DIST', 3, (x, df, cumulative) => {

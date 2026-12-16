@@ -82,13 +82,13 @@ function optionalUnsignedAttribute(element, name) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
-    if (!/^\+?\d+$/u.test(raw.trim()))
+    if (!/^(?:\+?\d+|-0+)$/u.test(raw.trim()))
         throw new Error(`XLSX web publish ${name} must be an unsigned integer`);
     const value = Number(raw);
     if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF) {
         throw new Error(`XLSX web publish ${name} exceeds unsignedInt`);
     }
-    return value;
+    return value || 0;
 }
 function enumAttribute(element, name, values) {
     const raw = getOoxmlAttribute(element, undefined, name);

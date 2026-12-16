@@ -15,6 +15,9 @@ function numericText(source:string, decimal:string, group:string):number|undefin
   if (!raw) return 0;
   const suffix=raw.match(/%+$/u)?.[0].length??0;
   if (suffix) raw=raw.slice(0,-suffix);
+  // Only the requested decimal separator is legal. A period left in
+  // the input must never become an implicit JavaScript decimal point.
+  if (raw.includes('.') && decimal!=='.' && group!=='.') return;
   const parts=raw.split(decimal);
   if (parts.length>2 || group && parts[1]?.includes(group)) return;
   if (group) parts[0]=parts[0]!.split(group).join('');
@@ -52,11 +55,15 @@ export function evaluateLocalizedText(name:string,args:Value[],api:Values,locale
     if (args.length!==1) return invalid();
     const point=name==='UNICODE' ? input.codePointAt(0) : Math.trunc(api.numeric(first(0)) ?? NaN);
     if (!point || point<0 || point>0x10ffff) return invalid();
-    if (point>=0xd800 && point<=0xdfff) return api.error('#N/A');
+    if (point>=0xd800 && point<=0xdfff) return name==='UNICODE' ? invalid() : api.error('#N/A');
     return name==='UNICODE' ? api.number(point) : api.text(String.fromCodePoint(point));
   }
   if (args.length<2 || args.length>6) return invalid();
   if (name==='TEXTSPLIT') {
+    for(const item of args.slice(1,3)) if(item.kind==='array') {
+      const issue=item.rows.flat().find(v=>v.kind==='error');
+      if(issue)return issue;
+    }
     const delimiters=(i:number)=>{
       const raw=args[i];
       return (raw?.kind==='array' ? raw.rows.flat() : raw ? [raw] : []).map(api.string).filter(Boolean);
@@ -87,8 +94,9 @@ export function evaluateLocalizedText(name:string,args:Value[],api:Values,locale
   const instance=Math.trunc(arg(2,1)??NaN), mode=arg(3,0), end=arg(4,0);
   if (!instance || mode===undefined || end===undefined || ![0,1].includes(mode) || ![0,1].includes(end)) return invalid();
   const before=name==='TEXTBEFORE';
+  if (before && !input) return api.text('');
   if (!delimiter) return api.text(before===(instance>0) ? '' : input);
-  if (Math.abs(instance)>input.length && input) return invalid();
+  if (Math.abs(instance)>Array.from(input).length && input) return invalid();
   const matches=[...input.matchAll(new RegExp(delimiter,mode?'igu':'gu'))];
   const match=matches.at(instance>0 ? instance-1 : instance);
   if (match) return api.text(before ? input.slice(0,match.index) : input.slice(match.index+match[0].length));

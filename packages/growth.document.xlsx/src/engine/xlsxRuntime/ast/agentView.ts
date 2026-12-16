@@ -38,7 +38,7 @@ import { xlsxThreadPlaceholderId } from '../spreadsheet/comments.js';
 type Fields = Record<string, unknown>;
 export type Scalar = string | number | boolean | null;
 type CellContent =
-  | { kind: 'number' | 'boolean' | 'string' | 'formulaString'; value: Exclude<Scalar, null> }
+  | { kind: 'number' | 'boolean' | 'string' | 'formulaString'; value: Exclude<Scalar, null>; preferredFormat?:string }
   | { kind: 'inlineString'; value?: { text?: string } }
   | { kind: 'sharedString'; index: number }
   | { kind: 'date'; iso: string }
@@ -253,7 +253,7 @@ export function calculationStatus(ast: XlsxReadAst, sheet: Worksheet, cell: Cell
 
 const providers = new Map(xlsxFunctionInventory.filter(fn=>fn.source!=='local').map(fn=>[fn.name,fn.source]));
 function formulaProviders(text:string|undefined,issue?:FormulaIssue) {
-  if (!text || !/(?:DDE|RTD|IMAGE|CUBE[A-Z]+|WEBSERVICE|STOCKHISTORY|PQSOURCE|QUERYSTRING|PY(?:THON_\w+)?)\s*\(/iu.test(text)) return;
+  if (!text || !/(?:CALL|REGISTER\.ID|TRANSLATE|DETECTLANGUAGE|DDE|RTD|IMAGE|CUBE[A-Z]+|WEBSERVICE|STOCKHISTORY|PQSOURCE|QUERYSTRING|PY(?:THON_\w+)?)\s*\(/iu.test(text)) return;
   const found=new Set<string>();
   try {
     visitXlsxFormula(parseXlsxFormula(text),(node:{kind:string;name?:string})=>{
@@ -280,6 +280,9 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
   const visible=cell.formula && !hiddenFormula(sheet,cell);
   const lexical=visible ? status.effectiveFormula??cell.formula?.text : undefined;
   const display=detail && lexical ? wpsSequenceDisplay(lexical) : undefined;
+  const richResult=detail && !('pages' in sheet) && !status.calculationIssue && (visible ||
+      cell.formulaMembership && !sheet.protection?.sheet)
+    ? formulaSnapshot(ast,environment).entityResults.get(sheet.id+'!'+cell.reference) : undefined;
   const compatibility=lexical ? analyzeWpsFormula(lexical).issues : [];
   const sources=formulaProviders(lexical,status.calculationIssue);
   const value = typeof scalar === 'string' ? clipped(scalar, maxValue) : scalar;
@@ -291,6 +294,10 @@ function cellView(cell: Cell, ast: XlsxReadAst, sheet: Worksheet, environment?: 
   return {
     id: cell.id, reference: cell.reference, row: cell.row, column: cell.column, present: true,
     storageType: cell.storageType, valueKind: cell.content?.kind ?? 'blank', value,
+    ...(richResult?.fields ? {valueFields:{kind:richResult.kind,count:richResult.fields.size,
+      names:Array.from(richResult.fieldNames.values() as Iterable<string>).slice(0,256)}} : {}),
+    ...(richResult?.iconIndex!==undefined ? {iconIndex:richResult.iconIndex} : {}),
+    ...(cell.content?.kind==='number' && cell.content.preferredFormat!==undefined ? {preferredFormat:cell.content.preferredFormat} : {}),
     formattedValue:wpsImage?.issue==='missing-id' ? '#REF!' : clipped(formattedXlsxValue(ast,sheet,cell,scalar),maxValue),
     ...(picture ? {cellImage:{...picture,alt:clipped(picture.alt??'',maxValue),
       storage:nativeImage?'richValue':web?.cache?'webImageCache':'wps',...(!nativeImage&&!web?.cache&&{mode:wpsImage?.mode,...(wpsImage?.derived && {derived:true})})}} : {}),
