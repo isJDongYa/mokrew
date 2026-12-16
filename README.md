@@ -95,7 +95,13 @@ mokrew message send
 
 等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端会继续处理当前轮次。`mokrew session status` 查询运行状态，`mokrew session wait` 恢复等待，`mokrew session stop` 停止活动轮次。`mokrew session content` 查看最近一轮，`mokrew session content list` 列出轮次，随后可以用 `mokrew session content 1` 查看指定轮次。
 
-`mokrew approval pending` 列出当前会话待处理的授权。普通 CLI 命令和 `mokrew status` 使用已启动的运行端。`mokrew version` 可在服务关闭时运行。
+授权只会暂停发出请求的会话。桌面和 Web 的授权面板占用该会话的输入区，仍可查看历史、使用编辑器和终端、切换会话。TUI 会自动弹出授权面板，按 Esc 返回会话树。切回原会话时，如果请求仍在等待，面板会重新显示。
+
+交互式 CLI 遇到授权请求时，按 `Y` 允许或 `N` 拒绝，随后自动继续等待回复。可选时，按 `T` 切换授权对象，按 `S` 切换当前会话或工作区。按 Esc 退出等待后，可以切换会话。用 `mokrew session use` 切回原会话或运行 `mokrew session wait` 会恢复待处理的授权。此时编辑或发送草稿、修改目标或切换权限模式和模型都要先处理授权。原草稿保留，处理完需要重新执行之前的命令。
+
+使用 `--json` 或管道时，CLI 不会询问按键。用 `mokrew approval pending` 列出当前会话的请求，用 `mokrew approval allow 1` 或 `mokrew approval deny 1` 处理第一项。可记住的授权默认仅适用于当前会话。需要共享时，可在 `approval allow`、`approval list` 和 `approval revoke` 后添加 `--scope workspace`。外部终端连接请求通过 `mokrew terminal status` 查看，通过 `mokrew terminal approve <id>` 或 `mokrew terminal deny <id>` 处理。
+
+普通 CLI 命令和 `mokrew status` 使用已启动的运行端。`mokrew version` 可在服务关闭时运行。
 
 `mokrew start` 将本机运行端启动为后台常驻服务，等就绪后打印访问地址，再返回终端。运行端在线时，浏览器可以直接打开这个地址。桌面管理中心也可查看和复制访问地址。`mokrew stop` 等待服务退出。
 

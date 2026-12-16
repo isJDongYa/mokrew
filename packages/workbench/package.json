@@ -7,6 +7,10 @@
     "build": "tsc -p tsconfig.json"
   },
   "exports": {
+    "./approval-ui": {
+      "types": "./src/approval-ui.ts",
+      "default": "./dist/approval-ui.js"
+    },
     "./composer-references": {
       "types": "./src/composer-references.ts",
       "default": "./dist/composer-references.js"

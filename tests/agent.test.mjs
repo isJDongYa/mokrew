@@ -1810,6 +1810,99 @@ test('CLI starts a goal from home, waits across checking and continuation, and r
   assert.match(verbose.tools[0].output, /proof/u);
 });
 
+test('interactive CLI reviews approvals in place, resumes replies and preserves script mode', { timeout: 90_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-prompt-'));
+  const project = join(folder, 'reports');
+  mkdirSync(project);
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const url = await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') return text(JSON.parse(last.content).ok ? 'Saved report.' : 'No changes.');
+    const name = userText(last.content);
+    if (name === 'Reply with OK.') return text('OK');
+    if (name === 'chat B') return text('Independent reply.');
+    return called('file_write', { path: join(project, name + '.txt'), mode: 'create', content: 'body-not-in-prompt' });
+  });
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'approval-terminal' };
+  const { command, start } = makeCli(env);
+  await command('provider', 'link', 'local', '--url', url, '--protocol', 'openai-chat', '--model', 'fixture');
+  await command('ws', 'add', project);
+  await command('ws', 'use', (await command('ws', 'list')).find(row => row.name === 'reports').id);
+  await command('ss', 'perm', 'ask');
+  const open = async (...args) => {
+    const tty = startTerminal(env, ...args);
+    t.after(() => tty.close());
+    await tty.visible('[Esc]');
+    assert.match(tty.output(), /仅此文件 · 当前会话/u);
+    assert.doesNotMatch(tty.output(), /body-not-in-prompt|查看写入内容/u);
+    return tty;
+  };
+  await command('message', 'week');
+  const prompt = await open('msg', 'send');
+  prompt.child.write('t');
+  await prompt.visible('所在目录 · 当前会话');
+  prompt.child.write('s');
+  await prompt.visible('下的所有会话');
+  prompt.child.write('y');
+  assert.equal((await prompt.done).exitCode, 0);
+  assert.match(prompt.output(), /Saved report\./u);
+  assert.equal(readFileSync(join(project, 'week.txt'), 'utf8'), 'body-not-in-prompt');
+  const [rule] = await command('approval', 'list', '--scope', 'workspace');
+  assert.equal(rule.target.kind, 'directory');
+  assert.deepEqual(await command('approval', 'list'), []);
+  await assert.rejects(command('approval', 'revoke', rule.id), /当前会话没有该授权条目/u);
+  await command('approval', 'revoke', '1', '--scope', 'workspace');
+
+  await command('message', 'later');
+  const detached = await open('message', 'send');
+  assert.match(detached.output(), /\[Esc\] 退出等待/u);
+  detached.child.write('\x1b');
+  assert.equal((await detached.done).exitCode, 0);
+  assert.equal((await command('session', 'wait')).state, 'waiting');
+  const piped = start('session', 'wait');
+  let notice = '';
+  piped.child.stderr.on('data', chunk => { notice += chunk });
+  assert.equal(await piped.done, '');
+  assert.match(notice, /approval pending/u);
+  assert.doesNotMatch(notice, /\[Y\]/u);
+  const [original] = await command('approval', 'pending');
+  const sessionA = (await command('status')).session;
+  await command('message', 'Keep this draft');
+  const draft = await command('message');
+  await command('session', 'new');
+  await command('message', 'chat B');
+  assert.equal((await command('msg', 'send')).reply, 'Independent reply.');
+  assert.deepEqual(await command('approval', 'pending'), []);
+  const sessionB = (await command('status')).session;
+  assert.notEqual(sessionB.id, sessionA.id);
+  assert.equal((await command('session', 'use', sessionA.id)).id, sessionA.id, 'JSON selection does not prompt');
+  await command('session', 'use', sessionB.id);
+  const back = await open('ss', 'use', sessionA.id);
+  assert.ok(back.output().includes(sessionA.id));
+  assert.equal((await command('approval', 'pending'))[0].id, original.id);
+  assert.equal(existsSync(join(project, 'later.txt')), false);
+  back.child.write('\x1b');
+  assert.equal((await back.done).exitCode, 0);
+  for (const args of [['message', 'replacement'], ['goal', 'set'], ['ss', 'perm', 'full'], ['session', 'wait']]) {
+    const review = await open(...args);
+    review.child.write('\x1b');
+    assert.equal((await review.done).exitCode, 0);
+  }
+  assert.equal((await command('session', 'permission')).permission, 'approval');
+  const resumed = await open('msg', 'send');
+  assert.match(resumed.output(), /草稿已保留/u);
+  resumed.child.write('n');
+  assert.equal((await resumed.done).exitCode, 0);
+  assert.match(resumed.output(), /No changes\./u);
+  assert.equal(existsSync(join(project, 'later.txt')), false);
+  assert.deepEqual(await command('approval', 'pending'), []);
+  assert.deepEqual(await command('message'), draft);
+  assert.equal((await command('session', 'status')).turnId, sessionA.turnId);
+  assert.equal((await command('session', 'status')).queued, 0);
+});
+
 test('standalone CLI saves input, detaches from a live reply and waits again', { timeout: 45_000 }, async t => {
   const started = Promise.withResolvers();
   const proceed = Promise.withResolvers();
@@ -2305,51 +2398,91 @@ test('peer collaboration sends across workspaces, reads by turn and creates inde
   assert.throws(() => runtime.resources.get(asset.id, { sessionId: custom.id, workspaceId: workspace.id }), /访问范围/);
 });
 
-test('cross-chat stop requires a single explicit confirmation tied to the selected turn', { timeout: 25_000 }, async t => {
+test('peer stops follow the caller permission mode and never follow a new turn', { timeout: 30_000 }, async t => {
   const { runtime } = runtimeFixture(t);
-  const peer = await runtime.dispatch('session.new', { name: 'Long running peer' });
-  const controller = await runtime.dispatch('session.new', { name: 'Controller', permissionMode: 'full' });
-  const release = Promise.withResolvers();
-  const began = Promise.withResolvers();
-  t.after(() => release.resolve());
+  const peer = await runtime.dispatch('session.new', { name: 'Long running peer', permissionMode: 'full' });
+  const controller = await runtime.dispatch('session.new', { name: 'Controller', permissionMode: 'read-only' });
+  const advertised = [];
   let targetTurn;
-  const url = await fakeProvider(t, async body => {
+  const url = await fakeProvider(t, body => {
     const last = body.messages.at(-1);
-    if (last.role === 'tool') return text(JSON.parse(last.content).ok ? 'stop approved' : 'stop declined');
-    if (userText(last.content) === 'Stay active') {
-      began.resolve();
-      await release.promise;
-      return text('late schedule');
-    }
+    if (last.role === 'tool') return text(JSON.parse(last.content).ok ? 'stopped' : 'not stopped');
+    if (userText(last.content) === 'Stay active') return response => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.flushHeaders();
+    };
+    advertised.push(body.tools.some(tool => tool.function.name === 'session_stop'));
     return called('session_stop', { session: peer.id, turnId: targetTurn }, 'stop-one');
   });
   await choose(runtime, url);
-  const ongoing = await runtime.dispatch('message.send', { session: peer.id, text: 'Stay active' });
-  await began.promise;
-  targetTurn = runtime.sessions.status(ongoing.requestId).turn.id;
-  const sendStop = async () => {
-    const start = await runtime.dispatch('message.send', { session: controller.id, text: 'Stop the active turn in Long running peer.' });
-    for (let i = 0; i < 200; i++) {
-      const { turn } = runtime.sessions.status(start.requestId);
-      if (turn?.status === 'waiting') {
-        const call = turn.steps.at(-1).tools[0];
-        assert.equal(call.authorization.once, true);
-        return { start, card: { sessionId: controller.id, turnId: turn.id, callId: call.id, approvalId: call.authorization.id } };
-      }
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    assert.fail('stop confirmation did not appear');
+  const startPeer = async () => {
+    const request = await runtime.dispatch('message.send', { session: peer.id, text: 'Stay active' });
+    const signal = wait();
+    while (!runtime.sessions.status(request.requestId).turn) await delay(20, undefined, { signal });
+    targetTurn = runtime.sessions.status(request.requestId).turn.id;
+    return () => runtime.sessions.status(request.requestId).turn.status;
   };
-  const denied = await sendStop();
-  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'running');
-  await runtime.dispatch('approval.resolve', { ...denied.card, decision: 'deny' });
-  assert.equal((await runtime.sessions.waitRequest(denied.start.requestId, wait())).turn.steps.at(-1).text, 'stop declined');
-  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'running');
-  const allowed = await sendStop();
-  await runtime.dispatch('approval.resolve', { ...allowed.card, decision: 'allow' });
-  assert.equal((await runtime.sessions.waitRequest(allowed.start.requestId, wait())).turn.steps.at(-1).text, 'stop approved');
-  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'stopped');
+  const sendStop = () => runtime.dispatch('message.send', { session: controller.id, text: 'Stop the active peer turn.' });
+  const result = async request => (await runtime.sessions.waitRequest(request.requestId, wait())).turn.steps[0].tools[0];
+  const resolve = async (request, decision, scope = 'session') => {
+    const signal = wait();
+    let turn;
+    while ((turn = runtime.sessions.status(request.requestId).turn)?.status !== 'waiting') await delay(20, undefined, { signal });
+    const call = turn.steps[0].tools[0];
+    assert.ok(!call.authorization.once);
+    assert.equal(call.authorization.targets[0].value, peer.id + ':' + call.input.turnId);
+    await runtime.dispatch('approval.resolve', { sessionId: controller.id, turnId: turn.id, callId: call.id,
+      approvalId: call.authorization.id, decision, target: 'operation', scope });
+    return result(request);
+  };
+
+  const initial = await startPeer();
+  const blocked = await result(await sendStop());
+  assert.equal(advertised.at(-1), false);
+  assert.match(blocked.result.text, /只读/u);
+  assert.equal(initial(), 'running');
+  await runtime.dispatch('session.permissionMode', { id: controller.id, mode: 'approval' });
+  const denied = await resolve(await sendStop(), 'deny');
+  assert.equal(advertised.at(-1), true);
+  assert.equal(denied.result.ok, false);
+  assert.equal(initial(), 'running');
   assert.deepEqual(runtime.store.read().approvals ?? [], []);
+
+  const stale = await sendStop();
+  const signal = wait();
+  while (runtime.sessions.status(stale.requestId).turn?.status !== 'waiting') await delay(20, undefined, { signal });
+  const previousTurn = targetTurn;
+  await runtime.dispatch('session.stop', { id: peer.id, turnId: previousTurn });
+  const next = await startPeer();
+  assert.notEqual(previousTurn, targetTurn);
+  const expired = await resolve(stale, 'allow', 'workspace');
+  assert.match(expired.result.text, /目标轮次已结束或变化/u);
+  assert.equal(next(), 'running');
+  assert.deepEqual(runtime.store.read().approvals ?? [], []);
+
+  const approved = await resolve(await sendStop(), 'allow');
+  assert.equal(approved.result.value.stopped, true);
+  assert.equal(next(), 'stopped');
+  const rules = runtime.store.read().approvals;
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].scope, 'session');
+  assert.equal(rules[0].sessionId, controller.id);
+  assert.equal(rules[0].target.value, peer.id + ':' + targetTurn);
+
+  const final = await startPeer();
+  const held = await sendStop();
+  const pending = wait();
+  while (runtime.sessions.status(held.requestId).turn?.status !== 'waiting') await delay(20, undefined, { signal: pending });
+  assert.equal(final(), 'running', 'the previous approval cannot stop a new turn');
+  await runtime.dispatch('session.permissionMode', { id: controller.id, mode: 'full' });
+  assert.equal((await result(held)).result.value.stopped, true);
+  assert.equal(final(), 'stopped');
+  const direct = await startPeer();
+  const complete = await result(await sendStop());
+  assert.equal(complete.authorization, undefined);
+  assert.equal(complete.result.value.stopped, true);
+  assert.equal(direct(), 'stopped');
+  assert.deepEqual(runtime.store.read().approvals, rules);
 });
 
 test('peer waits detect cycles and time out without cancelling the target', { timeout: 10_000 }, async t => {

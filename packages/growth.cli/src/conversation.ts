@@ -4,8 +4,10 @@ import type { LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { checkingGoal, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { turnOutcomeLabel } from '@mokrew/workbench/session-ui';
-import { say } from '@mokrew/workbench/workbench-ui';
+import { approvalForSession } from '@mokrew/workbench/approval-ui';
+import { say, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted, type Client } from '@mokrew/tree/transport';
+import { ApprovalPrompt } from './approval-prompt.js';
 
 export interface Result {
   data: unknown;
@@ -25,6 +27,7 @@ interface Progress {
   status?: Turn['status'];
   stage?: Turn['stage'];
   toolName?: string;
+  reviewId?: string;
   blocked?: boolean;
   diagnostic?: LiveDiagnostic;
   goal?: SessionGoal | null;
@@ -39,12 +42,12 @@ export function activeTurn(session?: Session) {
   return session?.turns.find(turn => turn.id === session.activeTurnId);
 }
 
-export function sessionStatus(session?: Session) {
+export function sessionStatus(session?: Session, snapshot?: Snapshot) {
   const active = activeTurn(session);
   const latest = active ?? session?.turns.at(-1);
   const goalActive = session?.goal?.status === 'active';
   return {
-    state: !session ? 'home' : checkingGoal(session) ? 'checking-goal'
+    state: !session ? 'home' : approvalForSession(snapshot, session) ? 'waiting' : checkingGoal(session) ? 'checking-goal'
       : active?.status ?? (session.queue.length || session.replacement ? 'queued' : goalActive ? 'running' : latest?.status ?? 'idle'),
     running: Boolean(active || session?.queue.length || session?.replacement || goalActive),
     turn: session && latest ? session.turns.indexOf(latest) + 1 : null,
@@ -99,16 +102,22 @@ function progressLine(update: Progress) {
   return '正在生成回复';
 }
 
+export function interactiveTerminal(json: boolean) {
+  return !json && Boolean(process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY);
+}
+
 function liveDisplay(controller: AbortController, json: boolean) {
   const input = process.stdin;
   const output = process.stderr;
   const terminal = !json && Boolean(output.isTTY);
-  const keyboard = terminal && Boolean(input.isTTY);
+  const keyboard = interactiveTerminal(json);
+  let prompt: ApprovalPrompt | undefined;
   const raw = input.isRaw;
   const flowing = input.readableFlowing;
   const onKey = (key: Buffer | string) => {
     const bytes = Buffer.isBuffer(key) ? key : Buffer.from(key);
-    if (bytes.includes(3) || (bytes.length === 1 && bytes[0] === 27)) controller.abort();
+    if (bytes.includes(3) || (bytes.length === 1 && (bytes[0] === 27 || bytes[0] === 4))) controller.abort();
+    else if (prompt && /^[ynts]\r?$/iu.test(bytes.toString())) prompt.input(bytes.toString()[0]!.toLowerCase());
   };
   if (keyboard) {
     input.setRawMode(true);
@@ -116,7 +125,22 @@ function liveDisplay(controller: AbortController, json: boolean) {
     input.resume();
   }
   let current = '';
+  const clear = () => {
+    if (current) output.write('\r\x1b[2K');
+    current = '';
+  };
   return {
+    keyboard,
+    get prompt() { return prompt },
+    review(snapshot: Snapshot, sessionId: string, key: string) {
+      clear();
+      prompt = ApprovalPrompt.open(snapshot, sessionId, key);
+    },
+    finish(accepted?: boolean) {
+      clear();
+      prompt?.finish(accepted);
+      prompt = undefined;
+    },
     show(phase: string) {
       if (!terminal) return;
       const label = safeTerminal(phase);
@@ -129,7 +153,8 @@ function liveDisplay(controller: AbortController, json: boolean) {
       current = line;
     },
     close() {
-      if (current) output.write('\r\x1b[2K');
+      clear();
+      if (prompt && controller.signal.aborted) output.write('已退出等待。运行 mokrew session wait 可继续处理。\n');
       if (keyboard) {
         input.removeListener('data', onKey);
         input.setRawMode(Boolean(raw));
@@ -169,6 +194,9 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
     for (;;) {
       const progress = await read<Progress>('message.observe', args);
       const { state, requestId } = progress.receipt;
+      const waiting = progress.status === 'waiting' || progress.blocked;
+      const reviewKey = progress.reviewId ?? (waiting || progress.toolName === 'external_terminal_connect' ? requestId : undefined);
+      if (display.prompt && display.prompt.key !== reviewKey) display.finish();
       if (goalId) {
         const goal = progress.goal;
         if (!goal) return { data: { ...progress.receipt, state: 'detached' }, exit: 1,
@@ -192,7 +220,30 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         if (state === 'cancelled') return { data: detail, notice: outcome ?? '轮次已停止' };
         return { data: detail, text: reply };
       }
-      if (progress.status === 'waiting' || progress.blocked) {
+      if (display.keyboard && reviewKey) {
+        if (!display.prompt) {
+          const snapshot = await read<Snapshot>('runtime.snapshot', {});
+          display.review(snapshot, receipt.sessionId, reviewKey);
+        }
+        const prompt = display.prompt;
+        if (prompt?.decision !== undefined) {
+          const { action, args: decision } = prompt.review.resolve(prompt.decision);
+          // Never replay a decision after a lost acknowledgement. The runtime
+          // validates the request identity again, including concurrent clients.
+          try {
+            await client.call(action, decision, AbortSignal.any([signal, AbortSignal.timeout(sendConfirmationMs)]));
+          } catch (error) {
+            if (signal.aborted) throw error;
+            return { data: { ...progress.receipt, state: 'detached' }, exit: 1,
+              notice: '无法确认授权处理结果。请运行 mokrew session wait 核对当前状态。\n' + diagnosticMessage(error) };
+          }
+          display.finish(prompt.decision);
+          continue;
+        }
+        await delay(180, undefined, { signal });
+        continue;
+      }
+      if (waiting) {
         return { data: { ...progress.receipt, state: 'waiting' },
           notice: '等待授权。运行 mokrew approval pending 查看，处理后可运行 mokrew session wait。' };
       }

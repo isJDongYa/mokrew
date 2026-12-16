@@ -5,6 +5,7 @@ import { fileObservationKey } from '@mokrew/contracts/file-observation';
 import type { FileObservation, FileRevisions } from '@mokrew/contracts/file-observation';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import { resolveSessionHome, SessionDiagnosticView, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
@@ -415,13 +416,13 @@ export class Workbench {
     const session = this.activeSession();
     const key = session?.id ?? this.homeDraftKey();
     const entry = this.draft(key);
-    if (entry.pending || session?.turns.some(turn => turn.id === session.activeTurnId && turn.status === 'waiting')) {
+    if (entry.pending || approvalForSession(this.state, session)) {
       throw new Error(this.tr('approvalSwitchToResolve'));
     }
     const references = await this.validateDraftReferences(key, items);
     const current = this.activeSession();
     if ((current?.id ?? this.homeDraftKey()) !== key || entry.pending
-      || current?.turns.some(turn => turn.id === current.activeTurnId && turn.status === 'waiting')) return;
+      || approvalForSession(this.state, current)) return;
     const value = mergeReferences(entry.value.references, references);
     this.putDraft(key, { ...withoutSubmission(entry.value), references: value });
     if (!this.compact && !this.layout.maximized && !occupiedDocks(this.layout).some(dock => dock.window === 'session')) {

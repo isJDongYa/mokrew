@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { defaultAppearance, readAppearance } from '@mokrew/contracts/appearance';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
-import { canAssociateWorkspace, checkingGoal, commandDiagnosticText, errorText, resumableTurn } from '@mokrew/contracts/schema';
+import { canAssociateWorkspace, checkingGoal, errorText, resumableTurn } from '@mokrew/contracts/schema';
 import type { Receipt, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
@@ -17,15 +17,16 @@ import { connectionInterrupted, connectLocal, dataDirectory, storagePaths } from
 import type { Client } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
-import { activeTurn, approvalDecision, approvalLabels, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
-  composerPermissions, confirmSubmission, goalStateLabel, pendingApproval, prepareSubmission, resolveSessionHome, SessionDiagnosticView, submittingDraft } from '@mokrew/workbench/session-ui';
+import { activeTurn, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
+  composerPermissions, confirmSubmission, goalStateLabel, prepareSubmission, resolveSessionHome, SessionDiagnosticView, submittingDraft } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
 import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
 import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
 import { ComposerReferences } from '@mokrew/workbench/composer-references';
 import type { ReferenceCandidate } from '@mokrew/workbench/composer-references';
 import { fuzzyName } from '@mokrew/contracts/paths';
-import { approvalCapability, describeTool } from '@mokrew/workbench/tool-ui';
+import { approvalForSession, createApprovalReview } from '@mokrew/workbench/approval-ui';
+import { ApprovalPanel } from './approval-panel.js';
 import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
@@ -48,7 +49,7 @@ type Position = Pages & { anchor?: { id: string; inset: number; row?: number }; 
 type Preference = { page: Page; session?: string; workspace?: string; folds: string[]; archiveFolds: string[];
   positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
 type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string; anchor?: string;
-  command?: CommandPalette; dropdown?: Dropdown };
+  command?: CommandPalette; dropdown?: Dropdown; approval?: ApprovalPanel };
 type CommandPalette = { editor: TuiTextEditor; selection: PanelSelection; error?: string };
 type CommandCandidate = { value: string; label: string; detail?: string };
 type Dropdown = { choices: readonly Choice[]; selection: PanelSelection; current?: string;
@@ -99,7 +100,7 @@ class Tui {
   private readonly diagnostics = new SessionDiagnosticView();
   private localAccount?: AccountStatus;
   private retryAttempt?: { session: string; turnId: string; requestId: string };
-  private approvalShown?: string;
+  private resumeEditing?: string;
   private mcpInputShown?: string;
   private nextLayer = 0;
 
@@ -299,7 +300,7 @@ class Tui {
       return;
     }
     const ui = composerButtons(draft, session, Boolean(composerModels(this.data, session).selection), this.pending);
-    if (ui.waiting) { this.approval(); return }
+    if (ui.waiting || this.pendingReview()) { this.approval(); return }
     if (this.checkingReferences || ui.busy || (!ui.canSend && !ui.retry)) return;
     const inputFocused = Boolean(this.editing?.composer || this.nav('conversation').activeId === 'primary');
     const requested = mode ?? (draft.replace ? 'replace' : 'send');
@@ -443,6 +444,7 @@ class Tui {
     this.closeLayers();
     this.completion.close();
     this.editing = undefined;
+    this.resumeEditing = undefined;
     this.preference.page = page;
     this.diagnostics.open(page === 'conversation' ? this.currentSession()?.id : undefined, this.data);
     this.remember();
@@ -583,50 +585,27 @@ class Tui {
   }
   private configureProvider(): void { this.settings.section = 'providers'; this.openPage('settings') }
 
+  private pendingReview(session = this.currentSession()) {
+    return approvalForSession(this.data, session);
+  }
   private approval(): void {
-    const pending = pendingApproval(this.currentSession());
-    if (!pending) return;
-    const { targets, scopes, workspace } = approvalOptions(pending, this.data.workspaces);
-    let target = targets[0]!;
-    let scope = scopes[0]!;
-    const labels = { file: 'approvalTargetFile', directory: 'approvalTargetDirectory', operation: 'approvalTargetOperation' } as const;
-    const scopeLabels = { session: 'approvalScopeSession', workspace: 'approvalScopeWorkspace' } as const;
-    const resolve = async (decision: 'allow' | 'deny') => {
-      const active = pendingApproval(this.currentSession());
-      if (!active || active.request.id !== pending.request.id) return;
-      await this.call('approval.resolve', approvalDecision(pending, decision, target, scope));
-    };
-    const capability = approvalCapability(pending.request.targets[0]);
-    const details = targets.includes('operation') && Object.keys(pending.call.input).length > 0;
-    const description = describeTool(this.data, pending.session, pending.call, this.tr);
-    const actions = approvalLabels(pending);
-    const title = this.tr(actions.title) + ' · ' + description.title;
-    const layer = this.layer(title, () => [
-      ...(capability ? [{ id: 'coverage', label: this.tr(capability[1]), disabled: true, use() {} }] : []),
-      ...(target === 'directory' ? pending.request.directoryTargets ?? pending.request.targets : pending.request.targets)
-        .flatMap((entry, i) => [
-          ...(entry.diagnostic ? [{ id: 'reason:' + i, label: commandDiagnosticText(entry.diagnostic), disabled: true, use() {} }] : []),
-          { id: 'target:' + i, label: entry.label ?? entry.value, disabled: true, use() {} },
-        ]),
-      ...(!pending.request.once ? [
-        { id: 'targetKind', label: this.tr(labels[target]) + ' ▾', close: false, use: () => this.menu(this.tr('approvalTarget'),
-          targets.map(kind => ({ id: kind, label: this.tr(labels[kind]), use: () => { target = kind } })), target, 'targetKind') },
-        { id: 'scope', label: this.tr(scopeLabels[scope]) + (scope === 'workspace' && workspace ? ' · ' + workspace.name : '') + ' ▾',
-          close: false, use: () => this.menu(this.tr('approvalScope'), scopes.map(value => ({
-            id: value, label: this.tr(scopeLabels[value]), use: () => { scope = value },
-          })), scope, 'scope') },
-      ] : []),
-      ...(details ? [{ id: 'details', label: this.tr('approvalCommandDetails'), close: false, use: () =>
-        this.textDialog(this.tr('approvalCommandDetails'), JSON.stringify(pending.call.input, null, 2).split('\n')) }] : []),
-      { id: 'deny', label: this.tr('approvalReject'), use: () => resolve('deny') },
-      { id: 'allow', label: this.tr(actions.allow), use: () => resolve('allow') },
-    ]);
-    layer.id = 'approval:' + pending.request.id;
-    this.approvalShown = pending.request.id;
+    const source = this.pendingReview();
+    if (!source) return;
+    this.completion.close(true);
+    if (this.editing?.composer || this.openingField === 'composer') this.resumeEditing = source.session.id;
+    this.editing = undefined;
+    const review = createApprovalReview(this.data, source, this.tr);
+    const layer = this.layer(review.title, () => []);
+    layer.approval = new ApprovalPanel(review, this.tr, async allow => {
+      if (this.activeLayer() !== layer || this.pendingReview()?.id !== review.id) return;
+      const { action, args } = review.resolve(allow);
+      await this.call(action, args);
+      await this.refresh();
+    });
   }
 
   private async addReferences(items: ConversationReference[], selection?: { text: string; caret: number }): Promise<void> {
-    if (!items.length || this.pending || pendingApproval(this.currentSession())) return;
+    if (!items.length || this.pending || this.pendingReview()) return;
     const { slot, session, workspace } = this.draftWrite();
     const tree = this.data.tree;
     const model = this.editing?.composer ? this.editing.model : undefined;
@@ -635,7 +614,7 @@ class Tui {
     try {
       const validated = await this.call<ConversationReference[]>('reference.validate', { session, workspace, references: parseReferences(items) },
         AbortSignal.timeout(sendConfirmationMs));
-      if (this.data.tree !== tree || this.draftKey() !== slot || this.pending || pendingApproval(this.currentSession())) return;
+      if (this.data.tree !== tree || this.draftKey() !== slot || this.pending || this.pendingReview()) return;
       const draft = this.draft();
       const references = mergeReferences(draft.references, validated);
       if (selection && model && this.editing?.model === model && model.value === previous) {
@@ -646,7 +625,7 @@ class Tui {
     } finally { this.checkingReferences-- }
   }
   private async chooseReference(item?: ReferenceCandidate): Promise<void> {
-    if (!this.editing?.composer || this.pending || pendingApproval(this.currentSession())) return;
+    if (!this.editing?.composer || this.pending || this.pendingReview()) return;
     const picked = this.completion.take(item);
     if (!picked) return;
     if (picked.reference.kind === 'directive') {
@@ -684,7 +663,7 @@ class Tui {
   }
   private updateReferences(): void {
     const model = this.editing?.composer ? this.editing.model : undefined;
-    if (!model || this.pending || pendingApproval(this.currentSession())) { this.completion.close(); return }
+    if (!model || this.pending || this.pendingReview()) { this.completion.close(); return }
     const id = this.currentSession()?.id;
     this.completion.update(model.value, model.selection.start, model.selection.end, id ? { session: id } : { workspace: this.home().workspace });
   }
@@ -757,7 +736,7 @@ class Tui {
     if (layer && layer === this.activeLayer() && choice.close !== false) this.closeLayer();
   }
   private startEditing(): void {
-    if (pendingApproval(this.currentSession())) { this.approval(); return }
+    if (this.pendingReview()) { this.approval(); return }
     this.editing = { id: 'composer', model: this.composerEditor(), multiline: true, composer: true,
       change: text => this.setDraft({ ...this.draft(), text, submission: undefined }) };
     this.nav('conversation').focus('composer');
@@ -900,7 +879,10 @@ class Tui {
     if (event.kind === 'mouse') { await this.pointer(view, event); return }
 
     if (event.kind === 'key' && event.name === 'escape') {
-      if (layer && this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
+      if (layer?.approval) {
+        this.openPage('tree');
+        this.openingField = 'tree:' + this.preference.session;
+      } else if (layer && this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
       else if (layer) this.closeLayer();
       else if (this.completion.trigger) this.completion.close(true);
       else if (this.editing?.composer && this.expandedInput.delete(this.draftKey())) this.openingField = 'composer';
@@ -914,7 +896,7 @@ class Tui {
       if (event.name === 'f4' || event.name === 'f5') {
         this.completion.close(true);
         if (event.name === 'f4') this.modelMenu();
-        else if (pendingApproval(this.currentSession())) this.approval();
+        else if (this.pendingReview()) this.approval();
         else this.permissionMenu();
         return;
       }
@@ -1087,7 +1069,7 @@ class Tui {
       return;
     }
     if (reference) { if (!(button & 32)) await reference.hit(x, y)?.use(); return }
-    if (layer && !view.contains(x, y)) { if (!(button & 32)) this.closeLayer(); return }
+    if (layer && !view.contains(x, y)) { if (!layer.approval && !(button & 32)) this.closeLayer(); return }
     const hit = view.hit(x, y);
     if (!hit) {
       if (button === 0 && !layer && region?.id.startsWith('timeline:')) {
@@ -1165,7 +1147,7 @@ class Tui {
       }
       const turn = activeTurn(row.session);
       const selected = this.preference.session === row.session.id ? '• ' : '  ';
-      const status = turn ? ' · ' + this.tr(turn.status === 'waiting' ? 'approvalWaiting' : turn.status === 'stopping' ? 'stopping' : 'running') : '';
+      const status = turn ? ' · ' + this.tr(this.pendingReview(row.session) ? 'approvalWaiting' : turn.status === 'stopping' ? 'stopping' : 'running') : '';
       return { id, label: indent + selected + row.session.name + status, use: () => this.treeActions(row) };
     });
     if (page === 'archive' && !rows.length) view.text(area.x, area.y, this.tr('archiveEmpty'), area.width, 'muted');
@@ -1180,6 +1162,7 @@ class Tui {
     const current = thinking?.find(item => item.thinking && (item.thinking.level
       ? item.thinking.level === selection?.thinking?.level : item.thinking.mode === selection?.thinking?.mode)) ?? thinking?.[0];
     const result = composerButtons(draft, session, Boolean(selection), this.pending, Boolean(this.checkingReferences));
+    const waiting = Boolean(this.pendingReview(session));
     const { ratio } = composerContext(session, selection);
     const context = ratio === undefined ? '' : ' · ' + (ratio && ratio < .01 ? '<1%' : Math.round(ratio * 100) + '%');
     const key = this.draftKey();
@@ -1191,14 +1174,13 @@ class Tui {
         use: () => this.thinkingMenu(), disabled: (thinking?.length ?? 0) < 2 }] : []),
       { id: 'permission', label: this.tr(permission[1]) + ' ▾', use: () => this.permissionMenu() },
       { id: 'details', label: this.tr('inputDetails') + context, use: () => this.inputDetails() },
-      { id: 'longform', label: this.tr(expanded ? 'collapse' : 'longForm'), disabled: result.waiting,
+      { id: 'longform', label: this.tr(expanded ? 'collapse' : 'longForm'), disabled: waiting,
         use: () => { if (expanded) this.expandedInput.delete(key); else this.expandedInput.add(key); this.openingField = 'composer' } },
       { id: 'primary', label: this.tr(composerActionLabels[result.action]), disabled: result.disabled,
         use: () => result.action === 'stop' ? this.stop() : this.send() },
       ...(resumableTurn(session) ? [{ id: 'resume', label: this.tr('resumeGeneration'), disabled: Boolean(this.pending),
         use: () => this.retryGeneration() }] : []),
       ...(result.alternatives ? [{ id: 'alternatives', label: this.tr('moreActions') + ' ▾', use: () => this.alternatives() }] : []),
-      ...(result.waiting ? [{ id: 'approval', label: this.tr('approvalRequired'), use: () => this.approval() }] : []),
     ];
   }
   private rowCount(view: View, width: number, choices: readonly Choice[]): number {
@@ -1214,7 +1196,7 @@ class Tui {
 
   private conversation(view: View, area: TuiRect): void {
     const session = this.currentSession();
-    const waiting = Boolean(pendingApproval(session));
+    const waiting = Boolean(this.pendingReview(session));
     const draft = this.draft();
     const expanded = this.expandedInput.has(this.draftKey()) && !waiting;
     const scopeRows = session ? 0 : area.height >= 6 ? 2 : 1;
@@ -1304,7 +1286,7 @@ class Tui {
     if (leftWidth > 0) {
       if (this.rowCount(view, leftWidth, other) === 1) visible.push(...other);
       else {
-        for (const choice of other.filter(item => item.id === 'model' || item.id === 'permission' || item.id === 'approval')) {
+        for (const choice of other.filter(item => item.id === 'model' || item.id === 'permission')) {
           if (this.rowCount(view, leftWidth, [...visible, choice, more]) === 1) visible.push(choice);
         }
         visible.push(more);
@@ -1456,14 +1438,18 @@ class Tui {
       return;
     }
     const current = this.currentSession();
-    const approval = pendingApproval(current);
-    const openedApproval = this.layers.findIndex(layer => layer.id.startsWith('approval:'));
-    if (openedApproval >= 0 && this.layers[openedApproval]?.id !== 'approval:' + approval?.request.id) {
+    const approval = this.pendingReview(current);
+    const openedApproval = this.layers.findIndex(layer => layer.approval);
+    if (openedApproval >= 0 && this.layers[openedApproval]?.approval?.review.id !== approval?.id) {
       while (this.layers.length > openedApproval) this.closeLayer();
     }
-    if (this.preference.page === 'conversation' && approval && this.approvalShown !== approval.request.id && !this.activeLayer()) {
-      this.editing = undefined;
-      this.approval();
+    if (this.preference.page === 'conversation') {
+      const top = this.activeLayer();
+      if (approval && !top?.approval && top?.anchor !== 'page-menu') this.approval();
+      if (!approval && !top && this.resumeEditing) {
+        if (current?.id === this.resumeEditing) this.openingField = 'composer';
+        this.resumeEditing = undefined;
+      }
     }
 
     const mcpInput = current && this.data.mcpInputs.find(request => {
@@ -1515,7 +1501,8 @@ class Tui {
     const accountLine = account ? this.tr('account') + ' ' + (account.profile
       ? account.profile.name + (account.state === 'offline' ? ' · ' + this.tr('accountOffline') : '')
       : this.tr(account.state === 'authorizing' ? 'accountWaiting' : 'accountSignedOut')) : '';
-    const navigation = this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
+    const navigation = this.activeLayer()?.approval ? this.tr('tuiApprovalKeys')
+      : this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
       : this.tr('navigationFocus');
     view.text(content.x + left, rows - 1, [runtime, notice ? '' : navigation, accountLine].filter(Boolean).join('  ·  '),
       content.width - left, 'muted');
@@ -1524,7 +1511,8 @@ class Tui {
     this.openingField = undefined;
     this.referenceView = undefined;
     const overlayStyles: ViewStyles = {
-      ...styles,
+      ...styles, secondary: { ...styles.secondary, bg: theme.subtle }, info: { ...styles.info, bg: theme.subtle },
+      warning: { ...styles.warning, bg: theme.subtle },
       normal: { ...styles.normal, bg: theme.subtle }, muted: { ...styles.muted, bg: theme.subtle },
       accent: { ...styles.accent, bg: theme.subtle }, danger: { ...styles.danger, bg: theme.subtle },
       input: { fg: theme.text, bg: theme.surface },
@@ -1545,6 +1533,10 @@ class Tui {
   private paintLayer(frame: TuiFrame, styles: ViewStyles, parent: View, page: View,
     layer: Layer, active: boolean): View {
     const modal = new View(frame, this.surface, this.nav(layer.id), styles);
+    if (layer.approval) {
+      layer.approval.paint(modal, active);
+      return modal;
+    }
     const items = layer.rows();
     const editing = this.editing?.id.startsWith(layer.id + ':') ? this.editing : undefined;
     const anchor = layer.anchor ? parent.anchor(layer.anchor) ?? page.anchor(layer.anchor) ?? page.anchor('composer-more') ?? page.anchor('home-scope') : undefined;

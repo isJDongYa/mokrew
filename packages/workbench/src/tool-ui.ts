@@ -73,8 +73,10 @@ export function approvalCapability(target?: ApprovalTarget): [Label, Label] | un
 }
 
 export function toolSession(state: Snapshot | undefined, tool: ToolCall): Session | undefined {
-  if (!tool.result?.ok || !/^(session|subtask)_/u.test(tool.name)) return undefined;
-  const result = obj(tool.result.value);
+  if (!/^(session|subtask)_/u.test(tool.name)) return undefined;
+  // Stops identify an existing chat before the user has made a decision.
+  if (!tool.result?.ok && tool.name !== 'session_stop' && tool.name !== 'subtask_stop') return undefined;
+  const result = obj(tool.result?.value);
   const id = str(result.sessionId ?? result.id ?? tool.input.session);
   const found = id && state?.sessions.find(session => session.id === id);
   return found && !found.archive ? found : undefined;

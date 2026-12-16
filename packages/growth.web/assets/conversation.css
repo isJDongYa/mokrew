@@ -31,6 +31,7 @@
 .workspace-row .tree-label { font-weight: 650 }
 .tree-row[data-selected="true"] .tree-label .icon { color: var(--focus) }
 .tree-row .dot { inline-size: 6px; block-size: 6px; margin-inline: 3px }
+.tree-row .tree-label .icon.tree-approval { color: var(--focus); margin-inline-start: auto }
 .tree-row .icon-button { inline-size: 24px; min-block-size: 24px }
 .tree-row .tree-toggle { inline-size: 18px }
 .tree-row:not(:has(.tree-toggle)) .tree-label { margin-inline-start: 20px }
@@ -606,40 +607,106 @@
   inline-size: calc(100% - 2 * var(--composer-gutter));
   padding-block: 8px 24px;
 }
-.session-approval {
-  position: absolute;
-  z-index: 3;
-  inset-inline: 0;
-  inset-block-end: 103px;
+.session[data-approval-pending] .composer-frame {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-block-size: min(45dvh, 270px);
-  padding: 10px 12px;
-  border: 1px solid var(--warning-stroke);
-  border-radius: 10px;
-  background: var(--warning-fill);
-  box-shadow: 0 5px 18px rgb(0 0 0 / .22);
+  max-block-size: 68%;
 }
-.session-approval-title { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--ui-font-secondary); color: var(--text) }
-.session-approval-title .icon { inline-size: 14px; block-size: 14px; color: var(--focus) }
-.session-approval-content { min-block-size: 0; overflow: auto; overscroll-behavior: contain; font-size: var(--ui-font-secondary) }
-.session-approval-operation { margin: 0 0 4px; font-weight: 600 }
-.session-approval-coverage { margin: 4px 0 0 }
-.session-approval-target { font-family: var(--editor-font); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
-.session-approval-detail { margin-block-start: 4px; color: var(--secondary) }
-.session-approval-detail summary { cursor: pointer }
-.session-approval-detail pre { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere }
-.session-approval-controls, .session-approval-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 6px }
-.session-approval-select { display: grid; gap: 2px; flex: 1 1 104px; min-inline-size: 0; color: var(--secondary); font-size: var(--ui-font-small) }
-.session-approval-select select { inline-size: 100%; min-block-size: 28px; color: var(--text); text-overflow: ellipsis }
-.session-approval-actions { margin-inline-start: auto }
-.session-approval :is(.session-approval-allow, .session-approval-deny) { min-block-size: 28px; font-size: var(--ui-font-secondary) }
-.session-approval .session-approval-allow { border-color: var(--success); color: var(--success) }
-.session-approval .session-approval-deny { border-color: var(--danger); color: var(--danger) }
-.session-approval-feedback { margin: 0; color: var(--danger); font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
-.session[data-approval-pending] .composer-writing { opacity: .6 }
-.session[data-approval-pending] .messages { padding-block-end: 110px }
+.session-approval {
+  --approval-inset: 27px;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border: 1px solid color-mix(in srgb, var(--text) 20%, var(--canvas));
+  border-radius: 16px;
+  background: light-dark(color-mix(in srgb, var(--canvas) 52%, white), var(--chrome));
+  color: var(--text);
+  box-shadow: 0 4px 16px rgb(0 0 0 / .07);
+  overflow-wrap: anywhere;
+}
+.session-approval-review {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.session-approval-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0;
+  font: 600 calc(var(--ui-font-size) + 3px)/1.5 var(--ui-font);
+}
+.session-approval-title .icon { inline-size: 18px; block-size: 18px; margin-block-start: calc(.75em - 9px); color: var(--goal-accent) }
+.session-approval-content { margin: 6px 0 0 var(--approval-inset); color: var(--secondary); line-height: 1.65 }
+.session-approval-target, .session-approval-environment, .session-approval-detail pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: var(--ui-font-size)/1.65 var(--editor-font);
+  user-select: text;
+}
+.session-approval-target { color: var(--text) }
+.session-approval-environment { margin-block-start: 4px; font-size: var(--ui-font-secondary) }
+.session-approval-coverage, .session-approval-reason, .session-approval-detail { margin-block-start: 6px }
+.session-approval-reason { color: var(--goal-accent) }
+.session-approval-detail summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  min-block-size: 26px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--info);
+  font-size: var(--ui-font-secondary);
+}
+.session-approval-detail summary::-webkit-details-marker { display: none }
+.session-approval-detail[open] summary .icon { transform: rotate(90deg) }
+.session-approval-detail pre { margin-block-start: 4px; color: var(--text) }
+.session-approval-choices { display: grid; gap: 5px; margin-block-start: 12px }
+.session-approval-options { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 16px }
+.session-approval-options > span { color: var(--muted); font-size: var(--ui-font-secondary) }
+.session-approval-options label { display: flex; align-items: center; gap: 6px; min-block-size: 28px; cursor: pointer; color: var(--text) }
+.session-approval-options input { flex: none; width: 14px; height: 14px; padding: 0; margin: 0; cursor: inherit; accent-color: var(--text) }
+.session-approval-hint { margin-block-start: 7px; font-size: var(--ui-font-secondary) }
+.session-approval-hint[data-wide] { color: var(--goal-accent) }
+.session-approval-hint .session-approval-target { color: inherit; font-size: inherit }
+.session-approval-controls, .session-approval-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+  color: var(--secondary);
+}
+.session-approval-controls { border-block-start: 1px solid var(--line); padding-block-start: 10px }
+.session-approval-actions { margin-inline-start: auto; max-inline-size: 100% }
+.session-approval-actions button { min-block-size: 34px; padding-inline: 14px; border-radius: 7px; color: var(--text) }
+.session-approval .session-approval-allow { background: var(--text); color: var(--canvas); font-weight: 550 }
+.session-approval .session-approval-stop { background: light-dark(#a53631, #a93833); color: white }
+.session-approval .session-approval-allow:hover:enabled { background: color-mix(in srgb, var(--text) 91%, var(--canvas)) }
+.session-approval .session-approval-stop:hover:enabled { background: #922a28 }
+.session-approval .session-approval-allow:focus-visible { outline-offset: 2px }
+.session-approval-range, .session-approval-note { display: flex; gap: 7px; align-items: center; min-inline-size: 0 }
+.session-approval-range { text-align: start; min-block-size: 34px; margin-inline-start: -6px; padding-inline: 6px }
+.session-approval-range[aria-expanded=true] .icon:last-child { transform: rotate(180deg) }
+.session-approval-note { font-size: var(--ui-font-secondary) }
+.session-approval-feedback { color: var(--danger); font-size: var(--ui-font-secondary); max-block-size: 5em; overflow: auto }
+@container dock (max-width: 510px) {
+  .session-approval { --approval-inset: 0px; padding: 13px }
+  .session-approval-controls { gap: 5px 10px }
+  .session-approval-options { gap: 4px 12px }
+}
+@container dock (max-height: 440px) {
+  .session[data-approval-pending] .composer-frame { max-block-size: 84%; padding-block: 6px }
+  .session-approval { padding-block: 10px; gap: 8px }
+  .session-approval-controls { padding-block-start: 7px }
+}
+@media (pointer: coarse) {
+  .session-approval-actions button, .session-approval-options label, .session-approval-detail summary, .session-approval-range { min-block-size: 44px }
+}
 .composer {
   --composer-action-size: 30px;
   --composer-line: color-mix(in srgb, var(--text) 24%, var(--canvas));
@@ -958,10 +1025,10 @@
   .composer-frame { padding-block-end: 6px }
   .composer-writing { padding-block-start: 8px }
   .composer-writing > textarea { block-size: 37px; font-size: calc(var(--reading-font-size) + 2px) }
-  .session[data-approval-pending] { position: relative }
-  .session[data-approval-pending] .composer-frame { position: static }
-  .session-approval { inset: 4px; max-block-size: none; overflow: auto; overscroll-behavior: contain }
-  .session-approval-content { flex: none; overflow: visible }
+  .session[data-approval-pending] .composer-frame { max-block-size: 100%; overflow: auto }
+  .session[data-approval-pending] .timeline { padding-block: 0 }
+  .session-approval { flex: none }
+  .session-approval-review { overflow: visible }
 }
 @container dock (max-width: 280px) {
   .composer-actions { grid-template-columns: minmax(0, 1fr) }

@@ -489,10 +489,16 @@ export class Sessions {
     const tools = turn ? toolsIn(turn) : [];
     const call = tools.find(tool => tool.state === 'running' || tool.state === 'permission')
       ?? tools.find(tool => tool.state === 'pending');
+    // A queued receipt can be blocked by a decision on the preceding turn.
+    // Identify the review without transferring tool inputs on every progress poll.
+    const active = current(session);
+    const review = active && (active === turn ? tools : toolsIn(active)).find(tool =>
+      tool.state === 'permission' || tool.state === 'running' && tool.name === 'external_terminal_connect');
     return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
+      ...(review ? { reviewId: review.authorization?.id ?? active!.id + ':' + review.id } : {}),
       ...(goalId ? { goal: goal ?? null } : {}),
       diagnostic: this.recentDiagnostic(receipt.requestId),
-      blocked: current(session)?.status === 'waiting' };
+      blocked: active?.status === 'waiting' };
   }
   progress(request: string) {
     const { receipt, session } = this.status(request);
@@ -858,7 +864,11 @@ export class Sessions {
             const mode = sessionPermissionMode(live);
             if (!request) completeCall(call, interruptedTurn);
             else if (mode === 'read-only') completeCall(call, readOnlyApproval);
-            else if (!request.once && (mode === 'full' || approved(next, live, call.name, request.targets))) call.state = 'pending';
+            else if (call.name === 'session_stop' && request.once) {
+              // Re-plan pre-upgrade stops under the calling chat's current permission mode.
+              delete call.authorization;
+              call.state = 'pending';
+            } else if (!request.once && (mode === 'full' || approved(next, live, call.name, request.targets))) call.state = 'pending';
             else waiting = true;
           } else if (call.state === 'uncertain') {
             unknown = unknownEffect(next, live, active, call, call.uncertainty ?? 'interrupted');

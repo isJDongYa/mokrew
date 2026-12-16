@@ -2,6 +2,7 @@ import type { Input, MediaBlock, Receipt, Session, ToolCall, Turn } from '@mokre
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
 import { confirmSubmission, turnOutcomeLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
@@ -42,7 +43,8 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
     const data = app.state?.sessions.filter(session => !session.archive) ?? [];
     const workspaces = app.state?.workspaces ?? [];
     const defaultId = app.state?.defaultWorkspaceId;
-    const recent = JSON.stringify([app.selectedSession, defaultId, workspaces, [...app.folds], data.map(item => [
+    const waiting = new Set(data.filter(item => item.activeTurnId && approvalForSession(app.state, item)).map(item => item.id));
+    const recent = JSON.stringify([app.selectedSession, defaultId, workspaces, [...app.folds], [...waiting], data.map(item => [
       item.id, item.name, item.parentId, item.workspaceId, item.activeTurnId, item.goal?.checkingTurnId, item.queue.length, item.turns.at(-1)?.status,
     ])]);
     if (!forced && latest === recent) return;
@@ -118,7 +120,14 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
       const state = checkingGoal(session) ? 'checking' : session?.turns.find(turn => turn.id === session.activeTurnId)?.status;
       if (expandable) row.append(toggle);
       row.append(label);
-      if (state) {
+      if (session && waiting.has(session.id)) {
+        const description = app.tr('approvalWaiting');
+        label.title = name + ' · ' + description;
+        label.setAttribute('aria-description', description);
+        const marker = icon('shield-question-mark');
+        marker.classList.add('tree-approval');
+        label.append(marker);
+      } else if (state) {
         const dot = element('span', 'dot');
         dot.title = app.tr(state === 'checking' ? 'goalChecking' : state === 'stopping' ? 'stopping' : 'running');
         row.append(dot);
@@ -473,6 +482,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const waiting = approval.update(session);
     mcpInput.update(session?.id);
     wrapper.toggleAttribute('data-approval-pending', waiting);
+    composer.editor.hidden = waiting;
     composer.update(session);
     if (waiting && !wasWaiting && hadComposerFocus) approval.focus();
     if (!waiting && wasWaiting && hadApprovalFocus) composer.focus();

@@ -1,6 +1,7 @@
 import { activeTurn, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions,
   confirmSubmission, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
 import type { DraftInput, SendMode, Submission } from '@mokrew/workbench/session-ui';
+import { approvalForSession } from '@mokrew/workbench/approval-ui';
 export type { DraftInput } from '@mokrew/workbench/session-ui';
 import type { Input, PermissionMode, Receipt, Session, Thinking, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
 import { checkingGoal } from '@mokrew/contracts/schema';
@@ -120,7 +121,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const tokenCount = new Intl.NumberFormat(app.language);
   const percent = new Intl.NumberFormat(app.language, { style: 'percent', maximumFractionDigits: 0 });
   const currentSession = () => id ? app.session(id) : undefined;
-  const awaitingApproval = (session = currentSession()) => activeTurn(session)?.status === 'waiting';
+  const awaitingApproval = (session = currentSession()) => editor.hidden || Boolean(approvalForSession(app.state, session));
   const selection = () => composerModels(app.state, currentSession()).selection;
   const hasDraft = () => Boolean(draft.value.text.trim() || !draft.value.directive && draft.value.references.length);
   function showFeedback(text: string, level: 'error' | 'info' = 'error'): void {
@@ -185,8 +186,12 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     app.putDraft(key, { ...withoutSubmission(draft.value), text, references, replace, directive: replace ? undefined : draft.value.directive });
   }
 
-  function setLongForm(active: boolean, focus = true): void {
+  function setLongForm(active: boolean): void {
     draft.longform = active;
+    renderLongForm(active, true);
+  }
+
+  function renderLongForm(active: boolean, focus = false): void {
     const scroll = editorText.scrollTop;
     expanded(active);
     editor.toggleAttribute('data-longform', active);
@@ -532,8 +537,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     }
     const waiting = awaitingApproval(session);
     if (waiting || draft.pending) completion.close();
-    if (waiting && draft.longform) setLongForm(false, false);
-    if (editor.hasAttribute('data-longform') !== Boolean(draft.longform)) setLongForm(Boolean(draft.longform), false);
+    const longform = Boolean(draft.longform) && !waiting;
+    if (editor.hasAttribute('data-longform') !== longform) renderLongForm(longform);
     writing.inert = editorText.disabled = attach.disabled = long.disabled = waiting;
     const goalDraft = !session?.goal && draft.value.directive === 'goal';
     directive.hidden = !goalDraft;
@@ -609,7 +614,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   });
   draft.update = update;
   update();
-  setLongForm(Boolean(draft.longform), false);
+  if (!editor.hasAttribute('data-longform')) renderLongForm(false);
   if (draft.caret) {
     editorText.setSelectionRange(draft.caret.start, draft.caret.end);
     editorText.scrollTop = draft.caret.scroll;

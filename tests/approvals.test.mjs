@@ -98,7 +98,11 @@ async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli')
     folder, advertised, entry, pending, approvals: () => runtime.snapshot().approvals,
     externalTerminals: () => runtime.tree.startById('mokrew.terminals').external,
     storedTurn: (sessionId, id) => runtime.store.read().sessions.find(session => session.id === sessionId).turns.find(turn => turn.id === id),
-    async reopen() { await runtime.close(); runtime = new RunningTree(data, browserHost); },
+    async reopen(prepareSnapshot) {
+      if (prepareSnapshot) runtime.store.write(prepareSnapshot);
+      await runtime.close();
+      runtime = new RunningTree(data, browserHost);
+    },
     async workspace(name) {
       const path = join(folder, name);
       mkdirSync(path, { recursive: true });
@@ -290,6 +294,40 @@ test('pending and remembered approvals persist across restart, while mode change
     assert.deepEqual(f.approvals().map(item => item.id), [rule.id], 'switching to full access does not add a remembered grant');
     await assert.rejects(f.decide(previous, 'allow', 'file', 'workspace'));
   });
+
+test('pre-upgrade peer stop confirmations resume under the calling chat permission mode', { timeout: 100_000 }, async t => {
+  const f = await fixture(t);
+  const workspace = await f.workspace('Peer stop');
+  const peer = await f.session(workspace, 'approval', 'Peer');
+  const controller = await f.session(workspace, 'approval', 'Controller');
+  const file = join(workspace.path, 'peer.txt');
+  const task = await f.send(peer, 'file_write', writeInput(file, 'pending'));
+  const target = await f.pending(task);
+  for (const mode of ['approval', 'full']) {
+    const stop = await f.send(controller, 'session_stop', { session: peer.id, turnId: target.turnId });
+    const previous = await f.pending(stop);
+    await f.reopen(snapshot => {
+      const session = snapshot.sessions.find(item => item.id === controller.id);
+      session.permissionMode = mode;
+      const turn = session.turns.find(item => item.id === previous.turnId);
+      turn.steps.flatMap(step => step.tools ?? []).find(tool => tool.id === previous.callId).authorization.once = true;
+    });
+    if (mode === 'approval') {
+      const current = await f.pending(stop);
+      assert.ok(!current.once);
+      assert.notEqual(current.approvalId, previous.approvalId);
+      await assert.rejects(f.decide(previous, 'allow'));
+      await f.decide(current, 'deny');
+      assert.equal(firstResult(await f.finish(stop)).ok, false);
+      assert.deepEqual(await f.pending(task), target);
+    } else {
+      assert.equal(firstResult(await f.finish(stop)).value.stopped, true);
+      assert.equal((await f.finish(task)).status, 'stopped');
+    }
+  }
+  assert.equal(existsSync(file), false);
+  assert.deepEqual(f.approvals(), []);
+});
 
 test('external terminal approvals bind the session, application, directory and original connection',
   { timeout: 90_000 }, async t => {

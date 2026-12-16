@@ -2907,11 +2907,27 @@ try {
   const riskRequest = await runtime.dispatch('message.send', { session: riskChat.id, text: riskFixture });
   const riskCard = 'document.querySelector("[data-approval-card]:not([hidden])")';
   await until(() => evaluate(`Boolean(${riskCard})`), 'full mode displays the high-risk terminal approval');
+  const pendingRisk = () => runtime.sessions.status(riskRequest.requestId).turn.steps
+    .flatMap(step => step.tools ?? []).find(tool => tool.state === 'permission')?.authorization?.id;
+  const originalRisk = pendingRisk();
+  assert.ok(originalRisk);
+  await openChat(first.id);
+  await until(() => evaluate(`!${riskCard} && document.querySelector('.composer textarea')?.disabled === false`),
+    'an outstanding terminal review does not block another chat');
+  assert.ok(await evaluate(`Boolean(${selectorFor('session', riskChat.id)}.querySelector('.tree-approval'))`));
+  await openChat(riskChat.id);
+  await until(() => evaluate(`Boolean(${riskCard}) && document.querySelector('.composer textarea').disabled`),
+    'returning to the original conversation restores the one-time review');
+  assert.equal(pendingRisk(), originalRisk);
   assert.ok(existsSync(riskFolder));
-  assert.match(await evaluate(`${riskCard}.querySelector('.session-approval-title').textContent`), /请求单次授权|One-time approval required/u);
+  assert.match(await evaluate(`${riskCard}.querySelector('.session-approval-title').textContent`), /允许运行这条命令|Allow this command/u);
   assert.match(await evaluate(`${riskCard}.querySelector('[data-approval-allow]').getAttribute('aria-label')`), /仅允许本次|Allow once/u);
-  assert.ok(await evaluate(`${riskCard}.querySelector('.session-approval-target').textContent.includes(${JSON.stringify(riskCommand)})
-    && Array.from(${riskCard}.querySelectorAll('.session-approval-select')).every(control => control.hidden)`));
+  assert.ok(await evaluate(`${riskCard}.querySelector('.session-approval-command').textContent === ${JSON.stringify(riskCommand)}
+    && ${riskCard}.querySelector('.session-approval-environment').textContent.includes(${JSON.stringify(home)})
+    && ${riskCard}.querySelector('.session-approval-reason').textContent.trim()
+    && !${riskCard}.querySelector('.session-approval-range, input')
+    && ${riskCard}.closest('.session').querySelector('.composer').hidden`));
+  await shot('conversation-command-approval');
   await evaluate(`${riskCard}.querySelector('[data-approval-allow]').click()`);
   const riskResult = await runtime.dispatch('message.wait', { requestId: riskRequest.requestId });
   assert.equal(riskResult.receipt.state, 'complete');

@@ -20,6 +20,7 @@ process.env.MOKREW_TEST_RUNTIME_LOCK_PORT = String(lockProbe.address().port);
 await new Promise(resolve => lockProbe.close(resolve));
 const host = await Host.open(data);
 const runtime = host.runtime;
+const requestApproval = Promise.withResolvers();
 const release = Promise.withResolvers();
 const answer = 'Complete answer from the fixture.';
 const provider = createServer(async (request, response) => {
@@ -40,6 +41,7 @@ const provider = createServer(async (request, response) => {
       frame({ content: ' from the fixture.' }, 'stop');
     } else {
       frame({ content: 'Intermediate narration' });
+      await requestApproval.promise;
       frame({ tool_calls: [{ index: 0, id: 'write-fixture', type: 'function',
         function: { name: 'file_write', arguments: JSON.stringify({ path: 'ok.txt', mode: 'create', content: 'Approved' }) } }] }, 'tool_calls');
     }
@@ -168,20 +170,60 @@ try {
   terminal.write('\x1b');
   await screen.wait(frame => !frame.includes('✓ fixture'), 'The model dropdown closes with Escape');
   terminal.write('iWrite a fixture +-\r');
+  await wait('Intermediate narration');
+  terminal.write('\x1b[15~');
+  await wait('完全', 'The permission picker is available before the tool asks for approval');
+  requestApproval.resolve();
   await wait('请求授权', 'Approval dialog opens automatically for the current session');
   await wait('ok.txt');
+  await wait('允许创建「ok.txt」吗？');
+  assert.doesNotMatch(screen.text(), /Approved|查看写入内容|查看操作参数/u);
+  assert.ok(screen.text().includes('仅此文件 · 当前会话'));
+  assert.ok(!screen.text().includes('所在目录'), 'scope choices start collapsed');
+  click('仅此文件');
+  await wait('所在目录');
+  click('所在目录');
+  await wait('所在目录 · 当前会话');
+  click('工作区「');
+  await wait('下的所有会话');
+  assert.ok(screen.text().includes('允许并记住'));
+  assert.equal(existsSync(join(workspace, 'ok.txt')), false);
   assert.equal(runtime.snapshot().sessions.length, sessionsBefore + 1);
   const created = runtime.snapshot().sessions.find(item => item.id !== history.id);
   assert.equal(created.workspaceId, project.id);
   assert.equal(created.permissionMode, 'approval');
   assert.ok(created.turns[0].input.text.endsWith('+-'));
   assert.ok(screen.text().includes('Intermediate narration'));
+  const pending = () => runtime.snapshot().sessions.find(item => item.id === created.id).turns[0].steps
+    .flatMap(step => step.tools ?? []).find(tool => tool.state === 'permission')?.authorization?.id;
+  const original = pending();
+  assert.ok(original);
+  terminal.write('\x1b[<0;2;2M');
+  await delay(120);
+  assert.ok(screen.text().includes('下的所有会话'), 'A backdrop click does not dismiss or reset the review');
+  terminal.write('\x1bOQ');
+  await wait('✓ 会话');
   terminal.write('\x1b');
-  await screen.wait(frame => frame.includes('等待授权') && !frame.includes('同意并记住'), 'Escape returns to the pending tool');
+  await wait('允许并记住', 'Closing the page menu restores the active review');
+  terminal.write('\x1b');
+  await top('会话树');
+  await wait('等待授权');
+  click('Paged history');
+  await wait('› 进入');
+  terminal.write('\r');
+  await top('Paged history');
+  await wait('Historic reply');
+  assert.ok(!screen.text().includes('允许并记住'));
+  terminal.write('\x1b');
+  await top('会话树');
+  click('等待授权');
+  await wait('› 进入');
+  terminal.write('\r');
+  await wait('允许并记住', 'Re-entering the session automatically restores the pending approval');
+  assert.equal(pending(), original);
   assert.ok(!existsSync(join(workspace, 'ok.txt')));
-  terminal.write('\x1b[15~');
-  await wait('同意并记住', 'F5 reopens the pending approval');
-  click('同意并记住');
+  assert.ok(screen.text().includes('仅此文件 · 当前会话'), 'reopening defaults to a narrow grant');
+  click('允许并记住');
   await wait('Complete answer', 'The reply is visible before the final event');
   const streamed = screen.lines().findIndex(line => line.includes('Complete answer'));
   const streamCell = screen.cell(screen.lines()[streamed].indexOf('Complete answer'), streamed);
@@ -514,6 +556,7 @@ try {
   await stop();
   console.log('TUI verified grouped archives with timestamps, language settings, paging, anchored controls, message bubbles, tool status and output rails, goal details and check logs, streamed replies, tool disclosure, approval, and provider editing.');
 } finally {
+  requestApproval.resolve();
   release.resolve();
   if (terminal) try { terminal.kill() } catch {}
   screen?.dispose();

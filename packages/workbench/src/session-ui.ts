@@ -230,10 +230,10 @@ export function resolveSessionHome(workspaces: readonly Workspace[], defaultWork
 
 export function pendingApproval(session?: Session) {
   const turn = activeTurn(session);
-  if (!session || turn?.status !== 'waiting') return undefined;
+  if (!session || session.replacement || turn?.status !== 'waiting') return undefined;
   for (const step of turn.steps) {
     if (step.kind !== 'assistant') continue;
-    const call = step.tools.find(tool => tool.state === 'permission' && tool.authorization);
+    const call = step.tools.find(tool => tool.state === 'permission' && tool.authorization && !tool.authorization.decision);
     if (call?.authorization) return { session, turn, call, request: call.authorization };
   }
 }
@@ -247,7 +247,6 @@ export function approvalOptions(pending: NonNullable<ReturnType<typeof pendingAp
 }
 
 export function approvalLabels(pending: NonNullable<ReturnType<typeof pendingApproval>>): { title: Label; allow: Label } {
-  if (pending.request.once && pending.call.name === 'session_stop') return { title: 'confirmSessionStop', allow: 'confirmStopAction' };
   return pending.request.once ? { title: 'approvalOnceRequired', allow: 'approvalAllowOnce' }
     : { title: 'approvalRequired', allow: 'approvalAllow' };
 }

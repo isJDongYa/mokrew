@@ -2,6 +2,7 @@
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import type { AccountStatus } from '@mokrew/contracts/account';
+import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import { errorText } from '@mokrew/contracts/schema';
 import { installation } from '@mokrew/tree/installation';
 import { appVersion } from '@mokrew/tree/startup';
@@ -79,8 +80,8 @@ function help(path: string[]) {
   return entries.flatMap(command => [
     usage(command) + '  ' + command.description,
     ...command.options.map(option => '  --' + option.name + (option.value ? ' <' + option.value + '>' : '') + '  ' + option.description),
-    ...(command.path.join(' ') === 'message send' || command.path.join(' ') === 'session wait'
-      ? ['  Esc 或 Ctrl+C 退出等待，轮次继续运行。'] : []),
+    ...(['message send', 'session use', 'session wait', 'session retry'].includes(command.path.join(' '))
+      ? ['  Esc 或 Ctrl+C 退出等待，保留待处理请求。session use 切回会话时会自动恢复授权提示。', '  使用 --json 或重定向时，可通过 mokrew approval pending 查看授权请求。'] : []),
   ]).concat('', '  --json  输出结构化结果').join('\n');
 }
 
@@ -147,12 +148,13 @@ async function status(client: Client, profile: Profile, signal: AbortSignal, tar
     const identity = await client.call<RuntimeIdentity>('runtime.status', {}, signal);
     const context = await Context.open(client, profile, signal, remote);
     const current = context.modelContext();
-    const activity = { ...sessionStatus(context.session), permission: context.permission() };
+    const activity = { ...sessionStatus(context.session, context.snapshot), permission: context.permission() };
     const draftAvailable = context.workspace && (context.session || context.snapshot.available.homeDraftSlots);
     const draft = draftAvailable ? await context.draft() : undefined;
     const composer = draft ? { directive: draft.directive, characters: Array.from(draft.body).length,
       references: draft.references.length, version: draft.version } : null;
-    const approvals = { pending: pendingApprovals(context.session).length, saved: savedApprovals(context).length };
+    const connectionPending = approvalForSession(context.snapshot, context.session)?.connection;
+    const approvals = { pending: pendingApprovals(context.session).length + Number(Boolean(connectionPending)), saved: savedApprovals(context).length };
     const effort = (selected?: typeof current.selection | null) => {
       const thinking = selected?.thinking;
       return thinking?.level ?? thinking?.mode ?? (thinking?.budget === undefined ? 'default' : String(thinking.budget));
