@@ -246,7 +246,7 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   background: var(--canvas);
   container: dock / size;
 }
-.tabrow {
+.tabrow, .navigator-head {
   display: flex;
   align-items: stretch;
   flex: 0 0 var(--tab-height);

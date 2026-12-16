@@ -9,6 +9,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as pty } from 'node-pty';
 import { tuiScreen } from './tui-screen.mjs';
+import { checkWindowHeaders } from './check-window-headers.mjs';
 import { measureTextWidth } from '../dist/tree/node_modules/@mokrew/growth.tui.framework/dist/width.js';
 import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { changeWindowLayout, initialWindowLayout } from '../dist/tree/node_modules/@mokrew/workbench/dist/window-layout.js';
@@ -476,7 +477,7 @@ try {
   assert.equal(await evaluate('document.querySelectorAll("#activity button").length > 0'), true);
   assert.equal(await evaluate('Math.round(document.querySelector("#activity").getBoundingClientRect().width)'), 48);
   assert.equal(await evaluate('Math.round(document.querySelector("#activity .icon").getBoundingClientRect().width)'), 22);
-  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".navigator-head, .tabrow:not([hidden])"), row => row.getBoundingClientRect().height)'), [34, 34]);
+  await checkWindowHeaders(evaluate);
   assert.equal(await evaluate('getComputedStyle(document.querySelector(".dock")).borderInlineEndWidth'), '0px');
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#activity .rail-utility button")].map(button => button.dataset.railView)'), ['account']);
   assert.ok(await evaluate('Boolean(document.querySelector("#activity .account-avatar .icon"))'), 'the signed-out Web client uses the default avatar');
@@ -551,6 +552,7 @@ try {
   assert.equal(await dockId('archived'), undefined);
   await rail('search');
   assert.equal(await dockId('search'), leftDock);
+  await checkWindowHeaders(evaluate);
   await rail('sessions');
   const selectorFor = (attribute, id) => `document.querySelector(${JSON.stringify(`[data-${attribute}="${id}"]`)})`;
   const primaryGroup = selectorFor('workspace', workspace.id);
@@ -1875,6 +1877,7 @@ try {
   })()`), 'terminal scrollback uses the shared width and stays scrollable');
   assert.equal((await scrollbarPaint('.terminal-body .xterm-viewport')).clip, 'padding-box');
   const terminalDock = await dockId('terminal');
+  await checkWindowHeaders(evaluate);
   await shot('terminal-narrow-light');
   await evaluate('document.querySelector(\'#activity button[aria-label="Session tree"]\').click()');
   await runtime.dispatch('browser.click', { ...page, selector: '#field' });
@@ -1967,6 +1970,7 @@ try {
   assert.equal(await dockId('browser'), undefined);
   await openChat(nested.id);
   assert.equal(await evaluate('document.querySelectorAll(".terminal-tab").length'), 0);
+  await checkWindowHeaders(evaluate);
   await openChat();
   const commandCard = `document.querySelector('.terminal-execution[data-call="surface-call-0"]')`;
   await until(() => evaluate(`Boolean(${commandCard}?.dataset.state === 'running')`), 'full mode runs the command directly');

@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { checkWindowHeaders } from './check-window-headers.mjs';
 import { checkPptxPictureAppearanceDesktop, checkPptxPicturesDesktop, checkPptxPictureResourcesDesktop,
   pptxPictureAstFixtures } from './check-pptx-picture-ast-desktop.mjs';
 
@@ -1212,8 +1213,10 @@ try {
   const dockWindow = dock => evaluate(`document.querySelector(${JSON.stringify('.dock[data-dock="' + dock + '"]')})?.dataset.window`);
   await rail('files');
   assert.equal(await dockWindow(1), 'files');
+  await checkWindowHeaders(evaluate);
   await rail('search');
   assert.equal(await dockWindow(1), 'search');
+  await checkWindowHeaders(evaluate);
   assert.equal(await evaluate('Boolean(document.querySelector("[data-window=files]"))'), false);
   await evaluate(`(() => {
     const query = document.querySelector('.search-form input[type=search]');
@@ -1370,7 +1373,7 @@ try {
       && Math.abs(center.bottom - terminal.bottom) < 1;
   })()`), 'the desktop stacks the terminal below the editor when the editor opens later');
   const terminalHeader = 'document.querySelector(".terminal-header")';
-  assert.equal(await evaluate(`${terminalHeader}.getBoundingClientRect().height`), 28);
+  await checkWindowHeaders(evaluate);
   const addTerminal = () => evaluate(`(() => {
     const button = ${terminalHeader}.querySelector('button[aria-label=新建终端]');
     button.focus();
@@ -1383,6 +1386,7 @@ try {
   await until(() => evaluate(`Boolean(${terminalHeader}.querySelector('[data-terminal-id="${primaryTerminal.id}"]'))`), 'terminal tab is shown in the toolbar');
   await until(() => evaluate('document.activeElement?.matches(".terminal-pane .xterm-helper-textarea")'),
     'a manually opened terminal accepts input immediately');
+  await checkWindowHeaders(evaluate);
   await shot('terminal-right');
   await selectChat(secondChat.id);
   assert.equal(await evaluate(`${terminalHeader}.querySelectorAll('.terminal-tab').length`), 0);

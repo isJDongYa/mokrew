@@ -85,7 +85,7 @@ const windowEntries = [
   { id: 'approvals', label: 'approvals', icon: 'shield-check', feature: 'approvals' },
   { id: 'skills', label: 'skills', icon: 'book-open', feature: 'skills' },
   { id: 'templates', label: 'systemPrompt', icon: 'file-text', feature: 'templates' },
-  { id: 'editor', label: 'editor', icon: 'code-xml', feature: 'files' },
+  { id: 'editor', label: 'editor', icon: 'square-pen', feature: 'files' },
   { id: 'terminal', label: 'terminal', icon: 'square-terminal', feature: 'terminal' },
   { id: 'browser', label: 'browser', icon: 'globe', feature: 'browser' },
   { id: 'growth', label: 'extensions', icon: 'puzzle', feature: 'extensions' },

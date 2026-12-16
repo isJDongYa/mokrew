@@ -36,13 +36,6 @@
 .tool-field input:focus-visible { outline: none }
 
 .file-panel, .search-panel { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0 }
-.navigator-head {
-  display: flex;
-  align-items: stretch;
-  flex: 0 0 var(--tab-height);
-  min-inline-size: 0;
-  background: var(--chrome);
-}
 .workspace-picker { position: relative; display: flex; flex: 1; min-inline-size: 0 }
 .workspace-picker select {
   inline-size: 100%;
@@ -855,7 +848,6 @@
 .editor-close-dialog ul { max-block-size: 10em; margin-block: 8px; padding-inline-start: 18px; overflow: auto; overflow-wrap: anywhere }
 .archive-confirmation h2 { margin: 0 0 12px; font-size: var(--ui-font-size); overflow-wrap: anywhere }
 .editor-close-dialog .actions, .archive-confirmation .actions { justify-content: end; gap: 6px }
-.terminal-header { --tab-height: max(28px, calc(var(--ui-font-size) + 10px)) }
 .terminal-tab .tab-close { block-size: 100%; border-radius: 0 }
 .terminal-pane { background: var(--canvas) }
 .terminal-body { box-sizing: content-box; padding: 6px 8px; overflow: hidden }
