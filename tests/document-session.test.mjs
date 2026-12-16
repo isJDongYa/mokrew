@@ -85,9 +85,9 @@ for (const format of ['docx','xlsx','pptx','pdf']) test(format+' isolated engine
   const sheet = before.content.xlsx?.items[0]?.id;
   assert.ok(astRequest(format,{}).view.endsWith('-agent-ast'));
   const command = value => ({
-    docx:{kind:'word.insertParagraph',text:value},
-    xlsx:{kind:'sheet.setCell',sheet,cell:'A1',value},
-    pptx:{kind:'presentation.addSlide',name:value},
+    docx:{kind:'word.insertParagraph',text:"arch07-"+value+"-q91"},
+    xlsx:{kind:'sheet.setCell',sheet,cell:'A1',value:'arch07-'+value+'-q91'},
+    pptx:{kind:'presentation.addSlide',name:"arch07-"+value+"-q91"},
     pdf:{kind:'pdf.duplicatePage',pageNumber:1,position:value==='first'?2:1},
   })[format];
   const original = digest();
@@ -104,8 +104,8 @@ for (const format of ['docx','xlsx','pptx','pdf']) test(format+' isolated engine
   assert.equal(live.document.revision,first.revision);
   assert.equal(digest(),original);
   if (format!=='pdf') {
-    assert.match(JSON.stringify(live.content),/first/);
-    assert.doesNotMatch(JSON.stringify(disk.content),/first/);
+    assert.match(JSON.stringify(live.content),/arch07-first-q91/);
+    assert.doesNotMatch(JSON.stringify(disk.content),/arch07-first-q91/);
   }
   assert.deepEqual(app.tree.instances().filter(i=>i.id.startsWith('mokrew.document.')).map(i=>i.id),['mokrew.document.'+format]);
   const saved = await call('save',{revision:first.revision});
@@ -144,7 +144,7 @@ for (const format of ['docx','xlsx','pptx','pdf']) test(format+' isolated engine
   assert.equal(reopened.dirty,false);
   assert.equal(reopened.version,output);
   const content = (await app.dispatch('document.preview',{id:reopened.id,workspace:ws.id,...astRequest(format,selector)})).content;
-  if (format!=='pdf') assert.match(JSON.stringify(content),/second/);
+  if (format!=='pdf') assert.match(JSON.stringify(content),/arch07-second-q91/);
   else assert.equal(content.pageCount,2);
   t.diagnostic(JSON.stringify({format,original,output,first:first.historyNode,fork:fork.historyNode,revision:final.revision}));
 });
