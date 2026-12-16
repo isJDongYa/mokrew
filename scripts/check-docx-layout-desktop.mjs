@@ -432,7 +432,7 @@ export async function checkDocxCharacterFormat(context) {
       return runs.length === 5 && runs.slice(1,4).every(run => getComputedStyle(run)[${JSON.stringify(property)}].includes(${JSON.stringify(value)}));
     })()`), 'all three chosen segments render ' + label);
   };
-  // The first selected word ('alpha') is bold. WPS first clears the
+  // The first selected word ('alpha') is bold. The editor first clears the
   // mixed range, then applies bold to all three runs on the next click.
   await toggle('加粗', 'fontWeight', '400');
   await toggle('加粗', 'fontWeight', '700');

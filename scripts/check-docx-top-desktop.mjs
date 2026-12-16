@@ -334,7 +334,7 @@ export async function checkDocxTopCount(context) {
   await click(tab('review'));
   await inspect('reopened',true);
   record('top-count',name,{initial,columns,full,body,excerpt,paragraph,ranges,checks,toggles});
-  passed('DOCX-T-236-237 seven WPS statistics, selection, status, edit, undo, redo, save and reopen');
+  passed('DOCX-T-236-237 seven statistics, selection, status, edit, undo, redo, save and reopen');
 }
 
 export async function checkDocxTopCountSelection(context) {
@@ -375,7 +375,7 @@ export async function checkDocxTopCountSelection(context) {
   await inspect('collapsed',[1,91,541,614,20,91,0]);
   assert.deepEqual((await word()).blocks,original.blocks);
   record('top-count-selection',name,{cases});
-  passed('DOCX-T-236-238 WPS counts for standalone bullet, time in table, 14 and 93 characters, reset');
+  passed('DOCX-T-236-238 Counts for standalone bullet, time in table, 14 and 93 characters, reset');
 }
 
 export const topCountLanguages=['docx-04-multilingual-formatting.docx'];
@@ -813,7 +813,7 @@ export async function checkDocxTopBorders(context) {
   assert.deepEqual(frames,[['1','rgb(49, 102, 137)']]);
   await shot('top-171-reopen');
   record('top-borders',name,{settings:border(final),frames});
-  passed('DOCX-T-171-173 WPS default page tab, draft options, custom edges, clear and reopen');
+  passed('DOCX-T-171-173 Default page tab, draft options, custom edges, clear and reopen');
 }
 
 export async function checkDocxTopPresets(context) {

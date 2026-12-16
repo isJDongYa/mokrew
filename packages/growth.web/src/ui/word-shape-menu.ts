@@ -88,7 +88,7 @@ const groups: readonly [Caption, readonly Shape[]][] = [
     ['bentArrow', '折角箭头', 'Bent arrow'],
     ['uturnArrow', 'U形箭头', 'Uturn arrow'],
     ['circularArrow', '环形箭头', 'Circular arrow'],
-    ['leftCircularArrow', '逆向环形箭头', 'Left circular arrow'],
+    ['leftCircularArrow', '反向环形箭头', 'Left circular arrow'],
     ['leftRightCircularArrow', '双向环形箭头', 'Left right circular arrow'],
     ['curvedRightArrow', '右弧形箭头', 'Curved right arrow'],
     ['curvedLeftArrow', '左弧形箭头', 'Curved left arrow'],

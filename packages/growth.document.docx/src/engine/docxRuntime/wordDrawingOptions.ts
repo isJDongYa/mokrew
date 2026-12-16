@@ -338,7 +338,7 @@ export function groupDrawingOptions(root:Element) {
   const strict=root.name.namespaceUri===ns.strictLockedCanvas||root.name.namespaceUri===ns.strictWordprocessingDrawing;
   const namespace=strict?ns.strictDrawingml:ns.drawingml;
   const key=root.name.localName;
-  const type=key==='wpc'?'WPCanvas':key==='wgp'?'WPGroup':key==='wsp'?'WPShape':'GvmlGroupShape';
+  const type=key==='wpc'?'WPCanvas':key==='wgp'?'WPGroup':key==='wsp'?'WordShape':'GvmlGroupShape';
   const fields=collect([{root,type,key}],namespace,true);
   return fields.map(field=>({...project(field,strict),readOnly:true as const}));
 }

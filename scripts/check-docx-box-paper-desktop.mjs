@@ -12,7 +12,7 @@ const files={
   110:['docx-71-spillway-textbox-dispatch.docx','bbe7a7fff9b3'],
   133:['docx-86-empty-paper.docx','a4bedf390d7d'],
   136:['docx-90-spillway-separate-stories.docx','fe5ea3fba69c'],
-  147:['docx-98-wps-vendor-text-box.docx','340ccba955dd'],
+  147:['docx-98-alternate-content-text-box.docx','59effe5793d8'],
 };
 export const boxPaperFiles=Object.values(files).map(([name])=>name);
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -103,8 +103,8 @@ export async function checkNext(c){
       await c.shot(stage+'-changed');
     },71);
     const source=xml(await d.save(stage,72));
-    assert.match(source,/<wps:txbx id="7">[\s\S]*?续框[\s\S]*?<\/wps:txbx>/u);
-    assert.match(source,/<wps:linkedTxbx id="7" seq="1"\s*\/>/u);
+    assert.match(source,/<[\w.-]+:txbx id="7">[\s\S]*?续框[\s\S]*?<\/[\w.-]+:txbx>/u);
+    assert.match(source,/<[\w.-]+:linkedTxbx id="7" seq="1"\s*\/>/u);
     assert.equal(source.split('续框').length,2);
     await order(d,stage+'-cold');await d.expect(loc,expected);
   }
@@ -250,7 +250,7 @@ async function back(d,id){
   assert.equal(cursor.id,body.id);assert.equal(state.selected,false);assert.equal(state.edit,false);
 }
 export async function checkSelect(c) {
-  const d=await open(c,147),id='1',base='WPS TEXT BOX EXTENSION WITNESS';
+  const d=await open(c,147),id='1',base='XML TEXT BOX EXTENSION WITNESS';
   await d.expect(line(id),base);await outline(d,id);await c.shot('j063-border');
   const old=await geometry(d,id),offset=base.indexOf('WITNESS')+3;
   await d.clickGlyph(line(id),offset);await d.observe(frame(id)+'[data-word-text-edit]');
@@ -270,8 +270,8 @@ export async function checkSelect(c) {
     const moved=await geometry(d,id);d.note('j063-moved',{a,z,moved});close(moved.x-old.x,37,1.5);close(moved.y-old.y,33,1.5);
     await d.expect(line(id),changed);assert.equal(await c.evaluate('getSelection().toString()'),'');
   },id);
-  const source=xml(await d.save('j063',id));assert.match(source,/<wps:wsp[\s\S]*?字[\s\S]*?<\/wps:wsp>/u);
-  assert.equal((await d.text(page)).split('WPS TEXT BOX EXTENSION').length,2);
+  const source=xml(await d.save('j063',id));assert.match(source,/<[\w.-]+:wsp[\s\S]*?字[\s\S]*?<\/[\w.-]+:wsp>/u);
+  assert.equal((await d.text(page)).split('XML TEXT BOX EXTENSION').length,2);
   assert.equal(all(await d.word()).length,1);await d.expect(line(id),changed);c.passed('UI-J063');
 }
 export async function checkMulti(c){
@@ -495,15 +495,15 @@ export async function checkHosts(c) {
   const tree=process.env.MOKREW_DOCUMENT_TREE??join(process.cwd(),'dist/tree');
   const {parseOoxmlXml,childOoxmlElements}=await import(join(tree,'node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js'));
   const w='http://schemas.openxmlformats.org/wordprocessingml/2006/main',v='urn:schemas-microsoft-com:vml';
-  const wps='http://schemas.microsoft.com/office/word/2010/wordprocessingShape',mc='http://schemas.openxmlformats.org/markup-compatibility/2006';
+  const wordShape='http://schemas.microsoft.com/office/word/2010/wordprocessingShape',mc='http://schemas.openxmlformats.org/markup-compatibility/2006';
   const hostList=source=>{
     const out=[];
     const text=n=>n.kind==='text'?n.value:(n.children??[]).map(text).join('');
     const walk=(n,parent,branch='')=>{
       if(n.name?.namespaceUri===mc&&['Choice','Fallback'].includes(n.name.localName))branch=n.name.localName;
       if(n.name?.namespaceUri===w&&n.name.localName==='txbxContent'){
-        const blocks=childOoxmlElements(n),modern=parent.name.namespaceUri===wps;
-        assert.equal(parent.name.namespaceUri,modern?wps:v);assert.equal(parent.name.localName,modern?'txbx':'textbox');
+        const blocks=childOoxmlElements(n),modern=parent.name.namespaceUri===wordShape;
+        assert.equal(parent.name.namespaceUri,modern?wordShape:v);assert.equal(parent.name.localName,modern?'txbx':'textbox');
         assert.ok(blocks.length>0&&blocks.every(b=>b.name.namespaceUri===w&&b.name.localName==='p'));
         out.push({parent:parent.name,branch,blocks:blocks.map(b=>({element:b.name.localName,text:text(b)}))});
       }
@@ -518,10 +518,10 @@ export async function checkHosts(c) {
     assert.equal(hosts.length,id===136?1:2);
     if(id===147){
       assert.deepEqual(hosts.map(h=>h.branch),['Choice','Fallback']);
-      assert.deepEqual(hosts.map(h=>h.parent.namespaceUri),[wps,v]);
+      assert.deepEqual(hosts.map(h=>h.parent.namespaceUri),[wordShape,v]);
       assert.deepEqual(hosts[0].blocks,hosts[1].blocks);
     }
-    const active=hosts.filter(h=>h.parent.namespaceUri===wps).map(h=>h.blocks.map(b=>b.text));
+    const active=hosts.filter(h=>h.parent.namespaceUri===wordShape).map(h=>h.blocks.map(b=>b.text));
     const records=all(word).filter(p=>!p.box.continuation);
     assert.deepEqual(records.map(lines),active);
     const visible=await c.evaluate('[...document.querySelectorAll(".document-body .office-page .word-text-box-paragraph")].map(n=>n.textContent)');

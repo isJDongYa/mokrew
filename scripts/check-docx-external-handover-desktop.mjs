@@ -82,7 +82,7 @@ async function inspectS3Table(context, table) {
   return {plain,guides,print};
 }
 
-// The optional WPS A input is read once, into a fresh file-tree copy. Use
+// The optional EXTERNAL A input is read once, into a fresh file-tree copy. Use
 // separate runs for each caller. Neither the fixture nor A is ever a save target.
 export async function checkDocxHandover(context) {
   const { activeDocument, host, workspace, project, resize, saveDocument, reopenSavedOffice, shot, passed, toggleMax, mouseClick } = context;
@@ -98,7 +98,7 @@ export async function checkDocxHandover(context) {
   await resize(1720,1000);
   await scenario(name);
   let id = await activeDocument();
-  const evidence = {caller, input:digest(initial), fromWps:Boolean(source), stages:[]};
+  const evidence = {caller, input:digest(initial), fromExternal:Boolean(source), stages:[]};
   async function invoke(name,params) {
     let result = await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name,input:{id,...params}});
     if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
@@ -214,7 +214,7 @@ export async function checkDocxHandover(context) {
   await saveDocument();
   const saved = readFileSync(path);
   const input = unzipSync(initial), output = unzipSync(saved);
-  // WPS emits empty directory entries. They are ZIP metadata, not OPC parts.
+  // Some writers emit empty directory entries. They are ZIP metadata, not OPC parts.
   const parts = pack => Object.keys(pack).filter(k=>!k.endsWith('/') || pack[k].length).sort();
   evidence.omittedDirectories = Object.keys(input).filter(k=>k.endsWith('/') && !output[k]);
   assert.deepEqual(parts(output),parts(input));

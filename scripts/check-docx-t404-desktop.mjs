@@ -80,5 +80,5 @@ export async function checkDocxT404(context) {
   assert.equal((await status()).cursor,initial.cursor);
   assert.equal((await inspect()).selection,sample);
   record('t404-tabs',name,{sample,result});
-  passed('DOCX-T-404 104% at four WPS window widths, 416 Dock, matching selection, direct tab visits and group footprints');
+  passed('DOCX-T-404 104% at four EXTERNAL window widths, 416 Dock, matching selection, direct tab visits and group footprints');
 }

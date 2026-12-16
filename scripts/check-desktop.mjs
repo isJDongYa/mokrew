@@ -1337,7 +1337,7 @@ try {
       paperZoomGlyphs: ['./check-docx-paper-drafts-desktop.mjs', 'zoomGlyphFixtures', 'checkPaperZoomGlyphs'],
       paperGuardedHits: ['./check-docx-visual-desktop.mjs', 'paperPermissionFixtures', 'checkDocxPaperGuardedHits'],
       paperSelectionHits: ['./check-docx-visual-desktop.mjs', 'localFindFixtures', 'checkDocxPaperSelectionHits'],
-      handover: ['./check-docx-wps-handover-desktop.mjs', 'handoverFixtures', 'checkDocxHandover'],
+      handover: ['./check-docx-external-handover-desktop.mjs', 'handoverFixtures', 'checkDocxHandover'],
       reviewEdits: ['./check-docx-review-edits-desktop.mjs', 'reviewEditFixtures', 'checkDocxReviewEdits'],
       trackedMove: ['./check-docx-review-edits-desktop.mjs', 'reviewEditFixtures', 'checkDocxTrackedMove'],
     } : docxBatch === '43' ? {

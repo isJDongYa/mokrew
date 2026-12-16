@@ -169,7 +169,7 @@ test('DOCX-K-208 isolated review aliases and presence removal with one reversibl
 });
 
 test('DOCX-K-167/176 keep legacy drawings and their separate previews when editing adjacent text',()=>{
-  for(const [n,hint] of [[70,'archive'],[93,'survey'],[82,'vml'],[98,'wordart'],[98,'wps']]){
+  for(const [n,hint] of [[70,'archive'],[93,'survey'],[82,'vml'],[98,'wordart'],[98,'alternate-content']]){
     const start=load(n,hint);
     if(hint==='wordart')start.apply({kind:'word.insertWordArt',preset:'textArchUp',color:'#166080',text:'Gauge record'});
     if(n===93)start.apply({kind:'word.insertInk',afterParagraphId:base(start)[2].id,name:'Field route',width:80,height:34,
@@ -504,7 +504,7 @@ test('DOCX-K-164 nonzero nested origin and rotated frame yield the same four cor
     write('164-'+n+'-corners',target);
     d.close();
   }
-  const locked=archive(97,xml=>xml.replace('<wps:cNvSpPr/>','<wps:cNvSpPr><a:spLocks noGrp="1" noRot="1"/></wps:cNvSpPr>'));
+  const locked=archive(97,xml=>xml.replace(/<([\w.-]+):cNvSpPr\/>/u,'<$1:cNvSpPr><a:spLocks noGrp="1" noRot="1"/></$1:cNvSpPr>'));
   const initial=locked.ast();
   assert.throws(()=>locked.apply({kind:'word.groupShapes',drawingIds:['970','971']}),/锁定/u);
   assert.throws(()=>locked.apply(imagePatch('970',{rotation:90})),/rotated/u);
@@ -512,7 +512,7 @@ test('DOCX-K-164 nonzero nested origin and rotated frame yield the same four cor
 });
 test('DOCX-K-165 geometry and styles remain independent; retain the unknown extensions and connectors',()=>{
   const marker='<a:extLst><a:ext uri="urn:cedar:shape"><e:record xmlns:e="urn:cedar" key="92"/></a:ext></a:extLst>';
-  const d=archive(92,xml=>xml.replace('</wps:spPr>',marker+'</wps:spPr>'));
+  const d=archive(92,xml=>xml.replace(/<\/[\w.-]+:spPr>/u,marker+'$&'));
   const original=shape(d,'920').geometryDetail,custom=shape(d,'921').geometryDetail,connector=shape(d,'922').geometryDetail;
   commit(d,imagePatch('920',{shapeAdjustment:{handle:0,values:{adj1:45000}}}),s=>{
     const detail=shape(s,'920').geometryDetail;

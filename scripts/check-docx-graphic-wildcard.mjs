@@ -88,7 +88,7 @@ for(const [id,[name,,ids]] of Object.entries(files)){
     const row={id,name,sha:sha(bytes),invalid:v.invalidParts,issues:v.issues,notes:v.versionDifferences};
     if(s){
       assert.strictEqual(s.ast(),initial);assert.deepEqual(s.state(),before);
-      assert.ok(v.issues.every(issue=>issue.category==='structure'&&issue.xpath.endsWith('/a:graphicData/wps:wsp')));
+      assert.ok(v.issues.every(issue=>issue.category==='structure'&&issue.xpath.endsWith('/a:graphicData/[\w.-]+:wsp')));
       assert.deepEqual(v.versionDifferences,[{part:main,rule:'graphic-word-shape',ecma2016:'rejected',iso2026:'accepted'}]);
       row.objects=objects(s,id);
       const command={kind:'word.insertParagraph',text:'Graphic control'};

@@ -604,7 +604,7 @@ function parseNotes(story, context, elementName) {
         if (type === 'separator' || type === 'continuationSeparator' || type === 'continuationNotice') {
             return [];
         }
-        // WPS can assign zero to a normal note and positive IDs to the
+        // A document can assign zero to a normal note and positive IDs to the
         // separators. The type above identifies the special stories.
         if (!/^(?:0|[1-9]\d*)$/u.test(id))
             return [];

@@ -161,7 +161,7 @@ for(const [preset,alternate] of [['canalIntakeV2',true],['constructor',false]]){
   const input=modify(source('D138'),main,doc=>{
     const changed=doc.replace('prstGeom prst="rightArrow"','prstGeom prst="'+preset+'"');
     return alternate?changed.replace(/<w:drawing\b[\s\S]*?<\/w:drawing>/u,
-      s=>'<mc:AlternateContent><mc:Choice Requires="wps">'+s+'</mc:Choice>'+fallback+'</mc:AlternateContent>'):changed;
+      s=>'<mc:AlternateContent><mc:Choice Requires="'+s.match(/<([\w.-]+):wsp\b/u)[1]+'">'+s+'</mc:Choice>'+fallback+'</mc:AlternateContent>'):changed;
   });
   await trial('GE-04','D138','preset-'+preset,input,main,s=>{
     const detail=drawing(s,'920').geometryDetail;

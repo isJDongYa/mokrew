@@ -11,7 +11,7 @@ export const localScopeFixtures = [localWordFixtures[0], paperFormatFixtures[7],
 const ribbon = '.document-ribbon:not([hidden])';
 const search = '.office-command-search';
 const forbidden = /翻译|校对与翻译|AI\s*(写作|校对|伴写|润色)|请求建议|云文档|录制新宏|宏编辑器|加载项商店|上传至云|跨端分享|发送电子邮件|在线模板|Proofread and translate/iu;
-const excluded = ['WPS AI', 'AI 校对', '校对与翻译', '翻译', 'AI 伴写', '云文档', '在线模板', '录制新宏', '宏编辑器', '跨端分享'];
+const excluded = ['AI 助手', 'AI 校对', '校对与翻译', '翻译', 'AI 伴写', '云文档', '在线模板', '录制新宏', '宏编辑器', '跨端分享'];
 const blocked = ['运行宏', '宏安全性', '加载项'];
 const retained = ['拼写检查', '字数统计', '复制选区'];
 

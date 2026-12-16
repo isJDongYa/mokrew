@@ -342,7 +342,7 @@ export const drawingTypes = new Map<string,DrawingType>([
   ['WholeE2oFormatting',{children:{ln:'LineProperties',effectDag:'EffectContainer',effectLst:'EffectList'}}],
   ['WPTextBox',{attributes:{id:['unsignedShort','0',true]},children:{txbxContent:'WPContent',extLst:'OfficeArtExtensionList'}}],
   ['WPContinuation',{attributes:{id:['unsignedShort',null,true],seq:['unsignedShort',null,true]},children:{extLst:'OfficeArtExtensionList'}}],
-  ['WPShape',{attributes:{normalEastAsianFlow:['boolean','false']},children:{
+  ['WordShape',{attributes:{normalEastAsianFlow:['boolean','false']},children:{
       cNvPr:'NonVisualDrawingProps',cNvSpPr:'NonVisualDrawingShapeProps',cNvCnPr:'NonVisualConnectorProperties',
       spPr:'ShapeProperties',style:'ShapeStyle',extLst:'OfficeArtExtensionList',txbx:'WPTextBox',
       linkedTxbx:'WPContinuation',bodyPr:'TextBodyProperties'
@@ -353,9 +353,9 @@ export const drawingTypes = new Map<string,DrawingType>([
   ['WPPart',{attributes:{bwMode:['BlackWhiteMode']},children:{
       nvContentPartPr:'WPNonVisual',xfrm:'Transform2D',extLst:'OfficeArtExtensionList'}}],
   ['WPGroup',{children:{cNvPr:'NonVisualDrawingProps',cNvGrpSpPr:'NonVisualGroupDrawingShapeProps',
-      grpSpPr:'GroupShapeProperties',wsp:'WPShape',grpSp:'WPGroup',graphicFrame:'WPFrame',
+      grpSpPr:'GroupShapeProperties',wsp:'WordShape',grpSp:'WPGroup',graphicFrame:'WPFrame',
       pic:'WordPicture',contentPart:'WPPart',extLst:'OfficeArtExtensionList'}}],
-  ['WPCanvas',{children:{bg:'BackgroundFormatting',whole:'WholeE2oFormatting',wsp:'WPShape',pic:'WordPicture',
+  ['WPCanvas',{children:{bg:'BackgroundFormatting',whole:'WholeE2oFormatting',wsp:'WordShape',pic:'WordPicture',
       contentPart:'WPPart',wgp:'WPGroup',graphicFrame:'WPFrame',extLst:'OfficeArtExtensionList'}}],
   ['WordPicture',{children:{nvPicPr:'WordPictureNonVisual',blipFill:'BlipFillProperties',spPr:'ShapeProperties'}}],
   ['WordPictureNonVisual',{children:{cNvPr:'NonVisualDrawingProps',cNvPicPr:'NonVisualPictureProperties'}}],

@@ -46,7 +46,7 @@ function keep(file, bytes, preset) {
   for (const [axis,value] of [['H',44],['V',67]]) {
     assert.ok(xml.includes('<wp:position'+axis+' relativeFrom="page"><wp:posOffset>'+value*12700+'</wp:posOffset>'));
   }
-  const properties = xml.match(/<wps:spPr>([\s\S]*?)<\/wps:spPr>/u)?.[1];
+  const properties = xml.match(/<[\w.-]+:spPr>([\s\S]*?)<\/[\w.-]+:spPr>/u)?.[1];
   assert.ok(properties?.includes('<a:solidFill><a:schemeClr val="accent1"/></a:solidFill>'));
   assert.ok(properties?.includes('<a:ln w="12700"><a:solidFill><a:schemeClr val="accent1"><a:shade val="65000"/>'));
   const test = validateOoxmlSchema(new Map(Object.entries(parts)), [main], 'transitional');

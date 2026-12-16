@@ -896,7 +896,7 @@ function parseTable(table, relationships, context, sourcePartPath = context.docu
         return scope;
     }
     const rows = wordTableMembers(table, 'tr', wrappers);
-    // WPS can retain a style's conditional definitions while removing tblLook.
+    // A table can retain a style's conditional definitions while removing tblLook.
     // Keep the base and wholeTable formats, without inventing active regions.
     const look = tableSurface.look ?? {
         firstRow: false, lastRow: false, firstColumn: false, lastColumn: false,

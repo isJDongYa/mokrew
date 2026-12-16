@@ -7,7 +7,7 @@ export const localWritingFixtures = ['docx-01-operations-handbook.docx', 'docx-4
 const ribbon = '.document-ribbon:not([hidden])';
 const action = label => ribbon + ' button[aria-label="'+label+'"]';
 const tab = name => ribbon + ' [data-office-tab="'+name+'"]';
-const remote = /WPS\s*AI|AI\s*(助手|排版|伴写|写作|校对|阅读)|帮我写|帮我改|全文润色|续写|仿写|上传全文|请求建议|在线范文|AI writing/iu;
+const remote = /AI\s*(?:助手|工具)|AI\s*(助手|排版|伴写|写作|校对|阅读)|帮我写|帮我改|全文润色|续写|仿写|上传全文|请求建议|在线范文|AI writing/iu;
 
 export async function monitorLocalWriting(evaluate) {
     await evaluate(`(()=>{

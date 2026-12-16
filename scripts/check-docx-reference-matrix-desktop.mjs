@@ -143,8 +143,8 @@ export async function checkContentsWidth(c){
   if(!ref)return;
   await c.toggleMax(false);
   const file=contentsFiles[1],copy=join(c.project,file);
-  const bytes=readFileSync(join(ref,'wps','RoundTrip04.docx'));
-  // Replace only the isolated file-tree input, preserving the WPS export.
+  const bytes=readFileSync(join(ref,'external','RoundTrip04.docx'));
+  // Replace only the isolated file-tree input, preserving the EXTERNAL export.
   writeFileSync(copy,bytes);
   const reopened=probe(c,file);
   await reopened.open();
@@ -153,7 +153,7 @@ export async function checkContentsWidth(c){
   const changed=p.text+'已核。';
   const seen=text=>c.until(()=>c.evaluate("document.querySelector('.document-body .office-page')?.innerText.includes("+JSON.stringify(text)+")"),'returned body');
   await seen('【回验】');
-  await c.shot('wps-returned');
+  await c.shot('external-returned');
   await reopened.edit({kind:'word.editTextSelection',paragraphId:p.id,startOffset:p.text.length,endOffset:p.text.length,text:'已核。'});
   await seen(changed);
   await reopened.history('撤销');
@@ -164,8 +164,8 @@ export async function checkContentsWidth(c){
   const result=await word();
   assert.deepEqual(result.blocks.map(p=>p.text),returned.blocks.map((p,i)=>i===1?changed:p.text));
   assert.deepEqual(result.blocks[3].runs,returned.blocks[3].runs);
-  await c.shot('wps-second-cold');
-  reopened.report('wps-return',{fromWps:sha(bytes),after:sha(readFileSync(copy)),title:result.blocks[0].text,body:result.blocks[1].text,htmlPages:await c.evaluate("document.querySelectorAll('.document-body .office-page[data-document-page]').length")});
+  await c.shot('external-second-cold');
+  reopened.report('external-return',{fromExternal:sha(bytes),after:sha(readFileSync(copy)),title:result.blocks[0].text,body:result.blocks[1].text,htmlPages:await c.evaluate("document.querySelectorAll('.document-body .office-page[data-document-page]').length")});
   c.passed('DOCX-K-243');
 }
 export const cycleFiles=['docx-04-multilingual-formatting.docx'];

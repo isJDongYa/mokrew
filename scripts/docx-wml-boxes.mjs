@@ -11,9 +11,9 @@ import {parseOoxmlXml} from '../dist/tree/node_modules/@mokrew/document/dist/opc
 import {main,sha} from './docx-edition-inputs.mjs';
 
 const [root,out]=process.argv.slice(2).map(p=>resolve(p));
-const donor=join(root,'__echoink_document_fixtures__','docx','docx-98-wps-vendor-text-box.docx');
+const donor=join(root,'__echoink_document_fixtures__','docx','docx-98-alternate-content-text-box.docx');
 const bytes=readFileSync(donor),source=sha(bytes);
-assert.ok(source.startsWith('340ccba955dd'));
+assert.ok(source.startsWith('59effe5793d8'));
 const parts=unzipSync(bytes);
 const p=text=>'<w:p><w:r><w:t>'+text+'</w:t></w:r></w:p>';
 const table=text=>'<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="600"/></w:tblGrid><w:tr><w:tc>'+p(text)+'</w:tc></w:tr></w:tbl>';
@@ -34,7 +34,7 @@ function snapshot(xml,target){
   const branch=tag=>{
     const list=select(tree,tag);
     assert.equal(list.length,1);
-    assert.match(text(list[0]),/WPS TEXT BOX EXTENSION WITNESS/u);
+    assert.match(text(list[0]),/XML TEXT BOX EXTENSION WITNESS/u);
     return sha(JSON.stringify(canonical(list[0])));
   };
   const shapes=select(tree,'v:shape');

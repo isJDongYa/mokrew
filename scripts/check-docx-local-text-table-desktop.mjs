@@ -10,7 +10,7 @@ import { clickWordRibbon } from './docx-ribbon-controls.mjs';
 export const localTextTableFixtures=['docx-01-operations-handbook.docx'];
 const ribbon='.document-ribbon:not([hidden])',search='.office-command-search',form='.form-popover form';
 const label='文本转换成表格';
-const actions=/WPS\s*AI|帮我改|帮我写|AI\s*(助手|写作|排版|校对)|全文润色|转成表格|请求建议/iu;
+const actions=/AI\s*(?:助手|工具)|帮我改|帮我写|AI\s*(助手|写作|排版|校对)|全文润色|转成表格|请求建议/iu;
 const matrix=t=>t.rows.map(r=>r.cells.map(c=>c.blocks.map(p=>p.text).join('\n')));
 const matches=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
 const tableAt=w=>w.blocks[4]?.type==='table'?w.blocks[4]:undefined;
@@ -86,7 +86,7 @@ export async function checkLocalTextTable(context) {
       await click(ribbon+' .office-command-launcher');
       await observe(search+' input:focus');
       const results=recordData.searches[key]={};
-      for(const term of ['WPS AI','帮我改','转成表格','文本转换']){
+      for(const term of ['EXTERNAL AI','帮我改','转成表格','文本转换']){
         const items=await evaluate(`(()=>{
           const input=document.querySelector('.office-command-search input');
           input.value=${JSON.stringify(term)};

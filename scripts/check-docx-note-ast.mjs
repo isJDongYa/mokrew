@@ -32,18 +32,18 @@ function assertChangedParts(ast, expected) {
   assert.deepEqual(ast.xmlParts.filter(part => part.modified).map(part => part.path).sort(), [...expected].sort());
 }
 
-test('D008 normal note zero survives WPS-style renumbering, editing and deletion', () => {
+test('D008 normal note zero survives alternate renumbering, editing and deletion', () => {
   const name = 'docx-01-operations-handbook.docx';
   const original = readFileSync(file(name));
   const entries = unzipSync(original);
-  // Reproduce the three IDs observed in WPS without requiring a WPS install.
+  // Reproduce the three IDs for the alternate note numbering scheme.
   const notes = 'word/footnotes.xml', doc = 'word/document.xml';
   entries[doc] = strToU8(raw(entries[doc]).replace('<w:footnoteReference w:id="1"', '<w:footnoteReference w:id="0"'));
   entries[notes] = strToU8(raw(entries[notes])
     .replace('w:type="separator" w:id="-1"', 'w:type="separator" w:id="2"')
     .replace('w:type="continuationSeparator" w:id="0"', 'w:type="continuationSeparator" w:id="3"')
     .replace('<w:footnote w:id="1"', '<w:footnote w:id="0"'));
-  const sample = process.env.MOKREW_DOCX_WPS_NOTE ? readFileSync(process.env.MOKREW_DOCX_WPS_NOTE) : zipSync(entries);
+  const sample = process.env.MOKREW_DOCX_EXTERNAL_NOTE ? readFileSync(process.env.MOKREW_DOCX_EXTERNAL_NOTE) : zipSync(entries);
   const session = createDocxDocumentSession(name,sample);
   const originalText = open(name).ast().word.footnotes[0].text.trim();
   function verify(source,text) {

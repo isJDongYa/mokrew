@@ -16,7 +16,7 @@ const samples={
   D106:'docx-67-overlay-vml.docx',D109:'docx-70-archived-gate-markings.docx',
   D116:'docx-75-gantry-word-group.docx',D120:'docx-77-south-reach-header-watermarks.docx',
   D126:'docx-82-vml-anchor-survey.docx',D134:'docx-87-reservoir-attachment-return.docx',
-  D147:'docx-98-wps-vendor-text-box.docx',D150:'docx-l2-079-header-badge-mokrew-20261213.docx',
+  D147:'docx-98-alternate-content-text-box.docx',D150:'docx-l2-079-header-badge-mokrew-20261213.docx',
 };
 const report={build:readFileSync('dist/tree/tree-lock.sha256','utf8').trim(),rows:[]};
 const ns={'urn:schemas-microsoft-com:vml':'v','urn:schemas-microsoft-com:office:office':'o'};

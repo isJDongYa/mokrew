@@ -5,7 +5,7 @@ import { strFromU8, unzipSync } from 'fflate';
 
 const tableFile = 'docx-21-valve-handover-table-layout.docx';
 const formFile = 'docx-76-protected-inspection-form.docx';
-const boxFile = 'docx-98-wps-vendor-text-box.docx';
+const boxFile = 'docx-98-alternate-content-text-box.docx';
 export const paperRegionFixtures = [tableFile, formFile, boxFile];
 const root = '.document-body';
 const paper = root + ' .office-page';

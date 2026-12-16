@@ -47,7 +47,7 @@ export function wordStatistics(word: Fields, selected: string, ranges: CountPart
   const boxes:Fields[]=[];
   function text(value:string, math=false) {
     let inWord=false;
-    // WPS counts combining marks separately but keeps them in their word.
+    // Combining marks count separately but stay in the same word.
     for (const segment of value) {
       if (/^\p{White_Space}+$/u.test(segment)) {
         if (segment === '\t' || /\p{Zs}/u.test(segment)) spaces++;

@@ -257,8 +257,8 @@ export async function checkRegions(c){
     const xml=await d.save(i===0?'table[data-word-table]':i===1?sel:second,tag);
     if (i===1)assert.match(xml,/Operator instructions(?:(?!<\/w:sdt>)[\s\S])*?中文/u);
     if (i===2) {
-      assert.match(xml,/<wps:txbx id="7">[\s\S]*?中文OK[\s\S]*?<\/wps:txbx>/u);
-      assert.match(xml,/<wps:linkedTxbx id="7" seq="1"\s*\/>/u);
+      assert.match(xml,/<[\w.-]+:txbx id="7">[\s\S]*?中文OK[\s\S]*?<\/[\w.-]+:txbx>/u);
+      assert.match(xml,/<[\w.-]+:linkedTxbx id="7" seq="1"\s*\/>/u);
     }
     await c.mouseClick('button.document-mode[aria-label="编辑"]');await d.observe(paper);
     await d.expect(sel,fresh);

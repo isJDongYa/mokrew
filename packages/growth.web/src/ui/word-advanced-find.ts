@@ -61,7 +61,7 @@ function comparable(value: string, options: WordFindOptions, pattern = false) {
 }
 
 function findExpression(needle: string, options: WordFindOptions) {
-  // WPS disables the case checkbox in wildcard mode but matches the pattern literally.
+  // Wildcard mode disables the case checkbox but matches the pattern literally.
   const flags = options.wildcard || options.matchCase ? 'gu' : 'giu';
   if (!options.wildcard) return new RegExp(selectorEscape(needle), flags);
   let pattern = '', star = false;

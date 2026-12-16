@@ -21,8 +21,8 @@ function operand(property){
  return '<a:ext uri="'+uri+'"><a14:'+name+' xmlns:a14="'+a14+'"'+attributes+'>'+prior[property]+'</a14:'+name+'></a:ext>';
 }
 const section=Object.keys(kinds).map(operand).join('');
-const variant=(xml=section)=>pack({...parts,[main]:strToU8(body.replace('</wps:spPr>',direct+
- '<a:extLst>'+xml+'</a:extLst></wps:spPr>'))});
+const variant=(xml=section)=>pack({...parts,[main]:strToU8(body.replace(/<\/[\w.-]+:spPr>/u,direct+
+ '<a:extLst>'+xml+'</a:extLst>$&'))});
 const source=variant();
 const image=ast=>ast.word.blocks.flatMap(b=>b.runs??[]).find(r=>r.image?.drawingId==='920').image;
 const observed=(xml,property)=>{

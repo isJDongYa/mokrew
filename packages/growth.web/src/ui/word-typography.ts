@@ -314,8 +314,7 @@ export function officeFontAvailable(name: string, availability: Map<string,boole
 
 // Legacy East Asian auto spacing in table cells treats an ideographic
 // line as 1.30 em. Arial Unicode MS also contributes the face's full
-// ascent and descent. The two profiles were checked on WPS for Mac with
-// single/multiple spacing and different point sizes (45fea8 and 7a4e).
+// ascent and descent. Use the selected face for single and multiple spacing.
 // Resolve the actual local face once, in em units, before CSS zoom.
 const tableLineMetrics=new WeakMap<WordTypography,Map<string,number>>();
 export function wordTableIdeographicLine(run:FontFields,typography?:WordTypography) {

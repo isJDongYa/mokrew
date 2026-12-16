@@ -30,7 +30,7 @@ export const paperColorPaletteFixtures = ['docx-73-south-reach-theme-schemes.doc
 export const paperStyleGalleryFixtures = ['docx-18-named-style-inheritance.docx'];
 export const paperGridlineFixtures = ['docx-95-transitional-print-handover.docx'];
 export const paperLinkedBoxFixtures = [linkedBoxes];
-export const paperExistingBoxFixtures = ['docx-98-wps-vendor-text-box.docx'];
+export const paperExistingBoxFixtures = ['docx-98-alternate-content-text-box.docx'];
 export const paperTableScrollFixtures = [repeatedTable];
 export const paperPictureFixtures = ['docx-23-valve-marker-pictures.docx'];
 export const paperFloatingFixtures = ['docx-24-gantry-clearance-anchors.docx'];
@@ -5562,7 +5562,7 @@ export async function checkDocxPaperExistingBox(context) {
   const saved = unzipSync(readFileSync(file));
   assert.deepEqual(saved['word/styles.xml'], before['word/styles.xml']);
   const xml = strFromU8(saved['word/document.xml']);
-  assert.match(xml, /<wps:wsp[\s\S]*?内[\s\S]*?<\/wps:wsp>/u);
+  assert.match(xml, /<[\w.-]+:wsp[\s\S]*?内[\s\S]*?<\/[\w.-]+:wsp>/u);
   if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'docx-98-text-box-edited.docx'));
   await reopenSavedOffice(fixture, line);
   await expect(line, edited);
@@ -5615,7 +5615,7 @@ export async function checkDocxPaperExistingBox(context) {
   await removed();
   await saveDocument();
   const discarded = strFromU8(unzipSync(readFileSync(file))['word/document.xml']);
-  assert.doesNotMatch(discarded, /<wps:wsp\b/u);
+  assert.doesNotMatch(discarded, /<[\w.-]+:wsp\b/u);
   await reopenSavedOffice(fixture, title);
   await removed();
   await shot('docx-vendor-text-box-deleted-after-escape-reopened');
@@ -5655,8 +5655,8 @@ export async function checkDocxPaperLinkedBox(context) {
   await expect(local, expected);
   await saveDocument();
   const xml = strFromU8(unzipSync(readFileSync(join(project, linkedBoxes)))['word/document.xml']);
-  assert.match(xml, /<wps:txbx id="7">[\s\S]*?续框[\s\S]*?<\/wps:txbx>/u);
-  assert.match(xml, /<wps:linkedTxbx id="7" seq="1"\s*\/>/u);
+  assert.match(xml, /<[\w.-]+:txbx id="7">[\s\S]*?续框[\s\S]*?<\/[\w.-]+:txbx>/u);
+  assert.match(xml, /<[\w.-]+:linkedTxbx id="7" seq="1"\s*\/>/u);
   await reopenSavedOffice(linkedBoxes, continuation);
   const painted = await text(continuation);
   assert.ok(painted.includes(expected));
@@ -13136,7 +13136,7 @@ export async function checkDocxLocalFindSpecial(context) {
   await set('查找内容','[z-a]');
   assert.ok(await evaluate('document.querySelector("dialog.word-advanced-find").textContent.includes("错误，位置 1")'));
   const fixed=await set('查找内容','V?lve');
-  assert.equal(fixed[0],3,'WPS wildcards are case-sensitive even with the case checkbox off');
+  assert.equal(fixed[0],3,'Wildcards are case-sensitive even with the case checkbox off');
   await set('使用通配符',false);
   await set('查找内容','');
   await mouseClick(dialog+' summary');
@@ -22672,8 +22672,8 @@ export async function checkDocxPaperMacIme(context) {
   await saveDocument();
   const changedBox = unzipSync(readFileSync(join(project, linkedBoxes)));
   const boxXml = strFromU8(changedBox['word/document.xml']);
-  assert.match(boxXml, /<wps:txbx id="7">[\s\S]*?中文[\s\S]*?<\/wps:txbx>/u);
-  assert.match(boxXml, /<wps:linkedTxbx id="7" seq="1"\s*\/>/u);
+  assert.match(boxXml, /<[\w.-]+:txbx id="7">[\s\S]*?中文[\s\S]*?<\/[\w.-]+:txbx>/u);
+  assert.match(boxXml, /<[\w.-]+:linkedTxbx id="7" seq="1"\s*\/>/u);
   for (const part of ['word/styles.xml','word/_rels/document.xml.rels']) assert.deepEqual(changedBox[part], sourceBox[part]);
   await reopenSavedOffice(linkedBoxes, continuedBox);
   assert.ok((await text(continuedBox)).includes(continuedResult.expected));

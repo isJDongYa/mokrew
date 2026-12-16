@@ -21,7 +21,7 @@ const fingerprint=w=>({
   bold:w.blocks.map(p=>p.runs?.filter(r=>r.bold).map(r=>r.text))
 });
 // A synthetic credential exists only in this test renderer and its generating
-// process. No external credential, WPS instance or OS clipboard is involved.
+// process. No external credential, external editor or OS clipboard is involved.
 function protectedCopy(bytes,password){
   const parts=unzipSync(bytes);
   const salt=randomBytes(16),spins=100000;

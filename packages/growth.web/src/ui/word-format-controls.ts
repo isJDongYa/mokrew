@@ -357,7 +357,7 @@ export function wordRangeAllowed(word:Fields, ranges:WordFormatRange[]) {
   const permits=wordRangePermission(word);
   return !permits || ranges.length>0 && ranges.every(({paragraph,start,end})=>permits(stringValue(paragraph?.id),start,end));
 }
-// WPS has named menu sizes (e.g. 小三 = 15) that aren't increments.
+// The menu includes named sizes (e.g. 小三 = 15) that aren't increments.
 const wordSizeSteps = [1,2,3,4,5,5.5,6.5,7.5,8,9,10,10.5,11,12,14,16,18,20,22,24,26,28,30,36,48,56,72,96,100];
 function nextSize(value: unknown, step: 1 | -1): number {
   const size = Number(value) || 11;
@@ -424,7 +424,7 @@ export function wordRunFormatting(ranges: WordFormatRange[], typingFormat?: Fiel
       ({ kind: 'word.setRunFormat', paragraphId, startOffset: start, endOffset: end, format: changes }))) : undefined;
   const uniform = (key: string) => formats.every(item => item[key] === format[key]);
   const pressed = (key: string) => formats.length > 0 && formats.every(item => item[key] === true);
-  // WPS switches a mixed bold selection using the first selected character
+  // Toggle a mixed bold selection using the first selected character
   // in document order. Keep the toolbar's mixed indicator independent of it.
   const toggle = (key: string) => patch({ [key]: key === 'bold' ? format.bold !== true : !pressed(key) });
   // Resolve offsets only when opening the font dialog or stepping a mixed size.
