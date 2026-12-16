@@ -167,6 +167,8 @@
         "interaction": "mixed",
         "operations": [
           "document.open",
+          "document.cancelPptxOpen",
+          "document.recoverPptx",
           "document.status",
           "document.preview",
           "document.scanSources",
@@ -184,6 +186,7 @@
           "document.pdfEdit",
           "document.save",
           "document.download",
+          "document.releasePptxEditor",
           "document.discard"
         ]
       }

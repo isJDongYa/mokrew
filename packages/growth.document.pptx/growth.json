@@ -28,7 +28,7 @@
       "id": "mokrew.document.create-pptx",
       "version": 1,
       "interaction": "call",
-      "operations": ["createBlankPptx"]
+      "operations": ["createBlankPptx", "recoverPptxDirectory"]
     }
   ],
   "needs": [],

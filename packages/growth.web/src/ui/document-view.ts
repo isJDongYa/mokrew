@@ -91,7 +91,7 @@ import { mountSlidePresenter, selectSlideAudience } from './slide-presenter.js';
 import type { SlideAudience } from './slide-presenter.js';
 import { mountSlideInk, openSlideInkBrush, renderSlideInk, slideInkCommand, slideInkHit } from './slide-ink.js';
 import type { SlideInkBrush } from './slide-ink.js';
-import { showPens } from './slide-show-ink.js';
+import { playSlideLaserRecording, showPens } from './slide-show-ink.js';
 import { openSlideCapture, showSlideOcr } from './slide-capture.js';
 import { slideReadingText, slideSpelling } from './slide-review.js';
 import { planVideo } from './slide-video-scene.js';
@@ -126,7 +126,7 @@ import type { SlidePasteMode } from './slide-clipboard-text.js';
 import { openSlidePasteOptions, readSlideClipboard, writeSlideNativeClipboard, type SlideClipboardData } from './slide-clipboard.js';
 import { failedSlideTexts, slideTextDraftsFor, type FailedSlideText, type SlideTextAddress, type SlideTextBoxBounds } from './slide-text-drafts.js';
 import { prepareSlideTabs, type SlideTabLayout } from './slide-tabs.js';
-import { mountSlideStrokeHitArea, slideShapeGeometry } from './slide-shape-geometry.js';
+import { mountSlideStrokeHitArea, slideBackgroundPattern, slideShapeGeometry } from './slide-shape-geometry.js';
 import { slideWordArt } from './slide-word-art.js';
 import { slideVmlClipRegion } from './slide-vml-clip.js';
 import { paintSlideText, waitForSlideTextPaint } from './slide-text-paint.js';
@@ -365,6 +365,28 @@ function markEditableSlideRun(segment: HTMLElement, value: string, offset: numbe
   return offset + value.length;
 }
 
+// The draft is authoritative. Reuse a plain run only while the DOM still
+// represents its previous value (native composition can replace the children).
+function updateSlideRunText(box: HTMLElement, previous: Fields[], next: Fields[]): boolean {
+  if (previous.length !== 1 || next.length !== 1 || box.childNodes.length !== 1 ||
+      !box.isConnected || !box.hasAttribute('data-slide-inline-editor') || box.hasAttribute('data-slide-text-composing')) return false;
+  const paragraph = previous[0]!;
+  const runs = list(paragraph.runs);
+  if (runs.length !== 1 || list(next[0]!.runs).length !== 1 || slideRunIsProtected(runs[0]!) ||
+      list(paragraph.tabStops).length || (paragraph.bullet && obj(paragraph.bullet).kind !== 'none')) return false;
+  const before = text(runs[0]!.text), after = text(list(next[0]!.runs)[0]!.text);
+  if (!before || !after || before === after || /[\t\r\n\v]/u.test(before) || /[\t\r\n\v]/u.test(after)) return false;
+  const line = box.firstElementChild;
+  const span = line?.firstElementChild;
+  const node = span?.firstChild;
+  if (!line?.classList.contains('slide-text-paragraph') || line.childNodes.length !== 1 ||
+      !(span instanceof HTMLSpanElement) || span.dataset.slideTextOffset !== '0' || span.childNodes.length !== 1 ||
+      !(node instanceof Text) || node.data !== before || !sameSlideTextFormatting(previous, next)) return false;
+  node.data = after;
+  span.dataset.slideTextLength = String(after.length);
+  return true;
+}
+
 function wordTableAppearance(node: HTMLElement, source: Fields, fallback: Fields = {}): void {
   const shading = obj(source.shading);
   const fill = color(shading.pattern === 'solid' ? shading.color ?? shading.fill : shading.fill);
@@ -581,7 +603,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let disposed = false;
   let loadController: AbortController | undefined;
   let busy = false;
-  let watchSlideAfterLoad = false;
+  let slideWatchPending = false;
   let slidePreviewRetry: number | undefined;
   let slidePreviewRetryDelay = 100;
   let switchingMode = false;
@@ -813,6 +835,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const pdfPageSelection = new Set<number>();
   const pdfLayerVisibility: Record<string, boolean> = {};
   let pendingMutation: Promise<void> = Promise.resolve();
+  let lastAcceptedSlideRevision = -1;
+  let verifySlideSaveRetry = false;
+  // Page painters remain attached while a save only advances the file version.
+  // Do not rebind a painter with an outstanding resource request.
+  let mountedSlidePages: { revision:number; astRevision?:number; pending:number; pages:HTMLElement[] } | undefined;
   const slideTextWrites = new Set<Promise<void>>();
   let requestedSlideDraft: FailedSlideText | undefined;
   const pictures = new Map<string, Promise<string>>();
@@ -944,13 +971,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           && !['word.resolveRevision', 'word.setTrackChanges'].includes(text(mutation.kind))) {
         throw new Error(local(['切换到标记视图后继续编辑正文', 'Switch to All markup to edit the document text']));
       }
+      const guardedNote = document.format === 'pptx' && mutation.kind === 'presentation.setNotesText'
+        && Array.isArray(mutation.expectedParagraphTexts);
       const usesCommittedRange = ['presentation.formatTextRange', 'presentation.setTextHyperlink', 'presentation.setShapeTextCharacters', 'presentation.insertTextToken',
         'presentation.clearTextFormatting', 'presentation.setParagraphProperties', 'presentation.setTextBoxProperties'].includes(text(mutation.kind))
-        || mutation.kind === 'presentation.setNotesText' && Array.isArray(mutation.expectedParagraphTexts);
+        || guardedNote;
       const usesCurrentGeometry = mutation.kind === 'presentation.nudgeShapes'
         || mutation.kind === 'presentation.setShapeTransform' && typeof mutation.transformProperty === 'string';
       let revision = data.direction || usesCommittedRange || usesCurrentGeometry || pdfEdit?.operation === 'setFormFieldValue'
         ? document.revision : expected;
+      // A completed save advances the revision while the focused notes pane
+      // retains its projection. The runtime still checks every source paragraph.
+      if (guardedNote) revision = Math.max(document.revision, lastAcceptedSlideRevision);
       if (slideTextSource && document.format === 'pptx' && (expected !== document.revision
         || Number(documentRoot.dataset.currentDocumentRevision) > document.revision)) {
         const current = await get();
@@ -1013,6 +1045,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       const previousCursor = document.cursor;
       const update = await app.api<View>(pdfEdit ? 'document.pdfEdit' : 'document.command', { ...scope, ...commandData, revision });
+      if (document.format === 'pptx') lastAcceptedSlideRevision = update.revision;
       if (pdfEdit && !data.direction && update.revision === document.revision) return;
       const movedWordCursor = document.format === 'docx' && update.cursor !== previousCursor;
       const movedSheetCursor = document.format === 'xlsx' && update.cursor !== previousCursor;
@@ -1338,6 +1371,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   async function flushSlideEdits(allowRetainedDraft = false): Promise<void> {
     slideKeyboardNudge.finish();
     await commitInput(true, allowRetainedDraft);
+    await slideTasks.get('save');
     await pendingMutation;
     if (!allowRetainedDraft && slideTextDrafts().length) {
       throw new Error(local(['请先处理待恢复的幻灯片文字草稿', 'Resolve the presentation text drafts first']));
@@ -1349,6 +1383,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   type SlideTask = 'save' | 'image';
   const slideTasks = new Map<SlideTask, Promise<void>>();
+  let slideSaveMutation: Promise<void> | undefined;
+  let pendingSlideSaves = 0;
+  let deferredSlideSaves = 0;
   let slideTaskError: { kind: SlideTask; message: string } | undefined;
   function syncSlideActivity(): void {
     const pptx = document?.format === 'pptx';
@@ -1368,21 +1405,51 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slideDirtyStatus.hidden = !pptx || !document?.dirty || saving;
     slideDirtyStatus.textContent = local(['未保存', 'Unsaved']);
   }
-  function runSlideTask(kind: SlideTask, run: () => Promise<void>): Promise<void> {
+  function runSlideTask(kind: SlideTask, run: () => Promise<void>, queued = false): Promise<void> {
     const existing = slideTasks.get(kind);
-    if (existing) return existing;
+    if (existing && !queued) return existing;
     if (slideTaskError?.kind === kind) slideTaskError = undefined;
     const task = Promise.resolve().then(run).catch(error => {
       slideTaskError = { kind, message: diagnosticMessage(error) };
     }).finally(() => {
-      slideTasks.delete(kind);
+      if (slideTasks.get(kind) === task) slideTasks.delete(kind);
       if (!disposed) syncSlideActivity();
     });
     slideTasks.set(kind, task);
     syncSlideActivity();
     return task;
   }
-  const save = () => document?.format === 'pptx' ? runSlideTask('save', saveCurrentDocument) : saveCurrentDocument();
+  function save(): Promise<void> {
+    if (document?.format !== 'pptx') return saveCurrentDocument();
+    // Finish the live editor synchronously. A second Save may describe a
+    // different draft even while the first disk operation is in flight.
+    slideKeyboardNudge.finish();
+    const previous = slideTasks.get('save');
+    const pendingNote = notesPane.pending;
+    const prepared = commitInput(true);
+    if (previous && pendingMutation === slideSaveMutation && !pendingNote) {
+      return Promise.all([previous, prepared]).then(() => {});
+    }
+    slideSaveMutation = pendingMutation;
+    pendingSlideSaves++;
+    const reserve = () => {
+      const write = Promise.all([previous, prepared, pendingMutation]).then(async () => {
+        if (slideTextDrafts().length) {
+          throw new Error(local(['请先处理待恢复的幻灯片文字草稿', 'Resolve the presentation text drafts first']));
+        }
+        await persistCurrentDocument();
+      });
+      slideSaveMutation = pendingMutation = write.catch(() => {});
+      return write;
+    };
+    // Reserve the save between the edits already submitted and any later
+    // commands. A note whose previous write is pending can enqueue another
+    // command during flush, so let it do that before reserving its save.
+    const deferred = pendingNote || deferredSlideSaves > 0;
+    if (deferred) deferredSlideSaves++;
+    const write = deferred ? Promise.all([previous, prepared]).then(reserve).finally(() => { deferredSlideSaves-- }) : reserve();
+    return runSlideTask('save', () => write.finally(() => { pendingSlideSaves-- }), true);
+  }
   async function saveCurrentDocument(): Promise<void> {
     if (document?.format === 'pptx') await flushSlideEdits();
     else await commitInput(true);
@@ -1391,8 +1458,72 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await equationModes.commitAll(commands => applyCommand({ command: { kind: 'document.batch', commands } }));
     }
     await pendingMutation;
-    try { await app.api('document.save', scope) }
+    await persistCurrentDocument();
+  }
+  async function acknowledgeSlideSave(source:View, saved:View):Promise<boolean> {
+    const mounted = mountedSlidePages;
+    if (!mounted || source.mode !== 'edit' || source.astRevision === undefined || source.astRevision !== snapshot.revision
+        || mounted.revision !== source.revision || mounted.astRevision !== source.astRevision
+        || saved.id !== source.id || saved.path !== source.path || saved.name !== source.name || saved.mode !== source.mode
+        || saved.cursor !== source.cursor || saved.dirty || saved.cleanCursor !== source.cursor || saved.revision < source.revision) return false;
+    // A successful disk write and an unchanged cursor do not establish AST
+    // identity. Check the live session again, including concurrent edits.
+    const latest = await app.api<View>('document.status', scope);
+    if (disposed || busy || request?.signal.aborted || document !== source || mounted !== mountedSlidePages || mounted.pending
+        || latest.id !== saved.id || latest.revision !== saved.revision || latest.astRevision !== source.astRevision
+        || latest.version !== saved.version || latest.path !== saved.path || latest.mode !== saved.mode
+        || latest.cursor !== saved.cursor || latest.cleanCursor !== saved.cleanCursor || latest.dirty
+        || latest.canRedo !== source.canRedo || latest.canUndo !== source.canUndo
+        || Number(documentRoot.dataset.currentDocumentRevision) > latest.revision
+        || currentSlideInlineEditor()?.hasDraft() || notesPane.hasDraft || slideMasterSelection
+        || slideCompanion?.dialog.open || slideSorter?.dialog.open) return false;
+    document = latest;
+    mounted.revision = latest.revision;
+    const prior = String(source.revision), current = String(latest.revision);
+    const advance = (surface:HTMLElement) => {
+      if (surface.dataset.documentRevision === prior && surface.dataset.astRevision === String(latest.astRevision)) {
+        surface.dataset.documentRevision = current;
+      }
+    };
+    mounted.pages.forEach(advance);
+    navContent.querySelectorAll<HTMLElement>('.slide-surface[data-document-revision]').forEach(advance);
+    observeSlideRevision(latest);
+    documentRoot.dataset.previewDocumentRevision = current;
+    syncSlideActivity();
+    syncSlideDraftStatus();
+    return true;
+  }
+  async function persistCurrentDocument(): Promise<void> {
+    const source = document?.format === 'pptx' ? document : undefined;
+    let slideSaved: View | undefined;
+    try {
+      let revision: number | undefined;
+      if (source) revision = Math.max(source.revision, lastAcceptedSlideRevision);
+      // document.save checks this exact revision before compiling and again
+      // before publishing. Only a failed attempt may need to reconcile its
+      // advanced transaction revision with an unchanged editable snapshot.
+      if (source && revision !== undefined && verifySlideSaveRetry) {
+        const expected = revision;
+        const state = await app.api<View>('document.status', scope);
+        // A failed atomic write settles its transaction and advances the
+        // document revision even when the editable AST and file are unchanged.
+        if (state.revision !== expected && (state.revision < expected || source.astRevision === undefined
+            || state.astRevision !== source.astRevision || state.cursor !== source.cursor || state.cleanCursor !== source.cleanCursor
+            || state.path !== source.path || state.version !== source.version || state.mode !== source.mode || state.dirty !== source.dirty)) {
+          throw new Error(local(['当前文档版本已变化，请重新读取', 'The presentation changed. Reload it before saving.']));
+        }
+        revision = state.revision;
+      }
+      const saved = await app.api<View>('document.save', revision === undefined ? scope : { ...scope, revision });
+      if (source) {
+        verifySlideSaveRetry = false;
+        lastAcceptedSlideRevision = saved.revision;
+        observeSlideRevision(saved);
+        slideSaved = saved;
+      }
+    }
     catch (error) {
+      if (source) verifySlideSaveRetry = true;
       if (error instanceof Error && 'code' in error) {
         if (document?.format === 'docx' && error.code === wordSaveConflictCode) {
           showWordDiskComparison();
@@ -1413,7 +1544,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       throw error;
     }
-    await load();
+    if (source && slideSaved && await acknowledgeSlideSave(source,slideSaved)) return;
+    await load(Boolean(source));
   }
   function showOfficeDraftSaveAs(source: View, format: 'xlsx' | 'pptx' | 'pdf'): void {
     const className = format + '-save-conflict';
@@ -1432,7 +1564,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       : format === 'pptx' ? ['另存演示文稿草稿', 'Save presentation draft as'] : ['另存 PDF 草稿', 'Save PDF draft as']), () => {
       dialog.close();
       const name = source.name.replace(/(\.[^.]+)$/u, '-draft$1');
-      app.saveDocumentAs(scope, { name, path: source.path }, load);
+      app.saveDocumentAs(scope, { name, path: source.path, format, revision: source.revision }, load);
     }, undefined, 'primary-button');
     saveDraft.autofocus = true;
     choices.append(cancel, saveDraft);
@@ -1579,6 +1711,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const notesPane = mountSlideNotesPane(app, notes, (slideId, paragraphTexts, expectedParagraphTexts) => applyCommand({
     command: { kind: 'presentation.setNotesText', slideId, paragraphTexts, expectedParagraphTexts },
   }), viewEvents.signal);
+  notes.addEventListener('input', syncSlideDraftStatus, { signal: viewEvents.signal });
   const slideKeyboardNudge = mountSlideKeyboardNudge(viewEvents.signal, mutation => {
     app.act(() => applyCommand({ command: mutation }));
   });
@@ -1590,25 +1723,45 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     event.stopPropagation();
   }, { capture: true, signal: viewEvents.signal });
   const slideTextToolbarFrame = slidePreviewFrame(viewEvents.signal);
-  let slideTextPointer: { id: number; show?: () => void } | undefined;
+  const slideRangeFrame = slidePreviewFrame(viewEvents.signal);
+  let slideTextPointer: { id: number; moves: number; show?: () => void; refreshRibbon?: boolean } | undefined;
   const slideTextPointerEvents = { capture: true, signal: viewEvents.signal };
+  function flushSlideRangeControls(): void {
+    if (!slideTextPointer?.refreshRibbon) return;
+    slideRangeFrame.cancel();
+    slideTextPointer.refreshRibbon = false;
+    if (!disposed && document?.format === 'pptx' && document.mode === 'edit') syncRibbon();
+  }
+  function finishSlideTextPointer(openTools = false): void {
+    // A fast release may precede the last queued selectionchange. Update the
+    // editor's own range now so both the ribbon and popup use the final offsets.
+    const focus = window.document.activeElement;
+    if (openTools && focus instanceof HTMLElement) slideInlineEditors.get(focus)?.syncSelection();
+    flushSlideRangeControls();
+    const pending = slideTextPointer;
+    slideTextPointer = undefined;
+    if (openTools) pending?.show?.();
+  }
   documentRoot.addEventListener('pointerdown', event => {
     if (document?.format !== 'pptx' || event.button !== 0 || !event.isPrimary || !(event.target instanceof Element)
       || !event.target.closest('[data-slide-inline-editor], textarea.document-inline-input')) return;
     slideTextToolbarFrame.cancel();
     closeSlideTools?.();
-    slideTextPointer = { id: event.pointerId };
+    slideTextPointer = { id: event.pointerId, moves: 0 };
+  }, slideTextPointerEvents);
+  window.addEventListener('pointermove', event => {
+    if (slideTextPointer?.id === event.pointerId) slideTextPointer.moves++;
   }, slideTextPointerEvents);
   window.addEventListener('pointerup', event => {
     if (slideTextPointer?.id !== event.pointerId) return;
-    const show = slideTextPointer.show;
-    slideTextPointer = undefined;
-    show?.();
+    finishSlideTextPointer(true);
   }, slideTextPointerEvents);
   window.addEventListener('pointercancel', event => {
-    if (slideTextPointer?.id === event.pointerId) slideTextPointer = undefined;
+    if (slideTextPointer?.id === event.pointerId) finishSlideTextPointer();
   }, slideTextPointerEvents);
-  window.addEventListener('blur', () => { slideTextPointer = undefined }, { signal: viewEvents.signal });
+  window.addEventListener('blur', () => finishSlideTextPointer(), { signal: viewEvents.signal });
+  // Shortcuts can be invoked while the pointer is still down.
+  window.addEventListener('keydown', flushSlideRangeControls, slideTextPointerEvents);
   host.addEventListener('focusin', event => {
     if (document?.format !== 'pptx' || !(event.target instanceof HTMLElement) || ribbon.contains(event.target)) return;
     const next = navContent.contains(event.target) ? event.target.dataset.slideId : undefined;
@@ -1775,7 +1928,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       else await commitInput(true);
       if (document?.format === 'pdf') await pdfReader?.commitTextEdit();
       await pendingMutation;
-      if (document) app.saveDocumentAs(scope, document, load);
+      if (!document) return;
+      const protection = document.format === 'pptx' ? snapshot.modificationProtection : undefined;
+      const notice = protection === 'unsupported'
+        ? local(['副本将保留原修改限制。当前无法验证修改密码，副本仍只能预览。',
+          'The copy will keep its editing restrictions. This password method cannot be verified here. The copy will remain view-only.'])
+        : protection === 'hash' ? local(['副本将保留修改密码。重新打开后，编辑前需再次验证。',
+          'The copy will keep its modify password. Verify it again to edit after reopening.']) : undefined;
+      app.saveDocumentAs(scope, document, load, notice);
     });
   }
   const quickSave = button(app.tr('save'), () => {
@@ -2056,7 +2216,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       ink:!!inkTargets(false).length,deckInk:!!inkTargets(true).length,
     }),
     files:fileCommands,windows:()=>app.presentationWindows(),close:()=>app.closePresentationTab(tab),
-    command:officeRibbon.commandControl,buttonGroups:officeRibbon.buttonGroups,trigger:officeRibbon.runCommand,search:officeRibbon.search,
+    commandGroups:officeRibbon.commandGroups,trigger:officeRibbon.runCommand,search:officeRibbon.search,
     textBox:vertical=>configureSlideTool({kind:'textBox',vertical}),
     deleteInk:all=>app.act(async()=>{
       const commands=inkTargets(all);
@@ -2443,6 +2603,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const slideNavigation = button(local(['幻灯片导航', 'Slide navigation']), () => toggle('navigation'), 'panel-left');
   const slideNotesButton = button(local(['显示讲者备注', 'Show speaker notes']), () => toggle('notes'), 'notebook-pen');
   slideNotesButton.setAttribute('aria-controls', notes.id);
+  const slideProtectedCopy = button(local(['另存受保护副本', 'Save protected copy as']), saveCurrentAs, 'save-all');
   const slideCopyReads = button(local(['按阅读顺序复制', 'Copy in reading order']), copySlideReadingOrder, 'copy');
   const slideStatusSorter = button(local(['幻灯片浏览', 'Slide sorter']), showSlideSorter, 'layout-grid');
   const slideStatusStart = button(local(['放映起点', 'Start show options']), event =>
@@ -2648,7 +2809,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       theme: obj(obj(page.theme).colors),
       restoreFocus: target.restoreFocus,
       closed: () => { if (slideChartDataPopup === popup) slideChartDataPopup = undefined },
-      apply: chart.editableData === true && list(chart.series).length ? async changes => {
+      apply: chart.editableData === true && list(chart.series).length || list(chart.plots).some(p=>p.editableValues) ? async changes => {
         if (!valid()) throw new Error(local(['图表已更新，请重新打开数据编辑区', 'The chart changed. Reopen its data editor.']));
         applying = true;
         try {
@@ -2987,10 +3148,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!target || !document) return;
     chooseFile(['选择对照演示文稿', 'Choose comparison presentation'], anchor, ['pptx'], async file => {
       const view = 'presentation-import-source';
-      const { content } = await get({ view, dataBase64: file.base64 }, viewEvents.signal);
+      const { content } = await get({ view, dataBase64: file.base64, reviewComparison: true }, viewEvents.signal);
+      const { sourceToken } = content;
+      const comparison = obj(content.comparison);
+      const release = () => { if (sourceToken) void get({ view, sourceToken, release: true }).catch(() => {}) };
+      let deferred = false;
       try {
         target.check();
-        compareSlideText(app, obj(snapshot.presentation), obj(content.presentation), file.name, viewEvents.signal, (page, id) => {
+        if (content.revision !== snapshot.revision) throw new Error(local(['文稿已更新，请重新比对', 'The presentation changed. Compare it again.']));
+        const dialog = compareSlideText(app, obj(snapshot.presentation), obj(content.presentation), file.name, viewEvents.signal, (page, id) => {
+          if (content.revision !== snapshot.revision || !target.valid()) {
+            app.alert(local(['文稿已更新，请重新比对', 'The presentation changed. Compare it again.']));
+            return;
+          }
           openPage?.(page);
           if (id === 'page' || id === 'notes') return;
           requestAnimationFrame(() => {
@@ -2999,9 +3169,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               syncRibbon();
             }
           });
+        }, comparison, async offset => {
+          target.check();
+          const next = await get({ view, sourceToken, reviewComparison: true, offset,
+            snapshot: obj(comparison.current).snapshot, baselineSnapshot: obj(comparison.baseline).snapshot }, viewEvents.signal);
+          target.check();
+          return obj(next.content.comparison);
         });
+        if (obj(comparison.differences).nextOffset !== undefined) {
+          dialog.addEventListener('close', release, { once: true });
+          deferred = true;
+        }
       } finally {
-        if (content.sourceToken) void get({ view, sourceToken: content.sourceToken, release: true }).catch(() => {});
+        if (!deferred) release();
       }
     });
   }
@@ -3802,9 +3982,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     });
   }
 
-  function previewSlideBackground(background: string): (() => void) | undefined {
+  function previewSlideBackground(fill: string | Fields): (() => void) | undefined {
     const surface = currentSlideSurface();
     if (!surface) return;
+    const { width, height } = slideDimensions(obj(snapshot.presentation), currentSlide());
+    const background = typeof fill === 'string' ? fill : fill.kind === 'pattern'
+      ? slideBackgroundPattern(fill, width, height) : slidePaintCss(fill);
+    if (!background) return;
     const signal = beginSlidePreview('background', surface);
     const color = surface.style.background;
     surface.style.background = background;
@@ -5275,9 +5459,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const size = obj(base.notesSize);
       if (viewEvents.signal.aborted || item.id !== slideId || !(number(size.width) > 0 && number(size.height) > 0)) return;
       const master = list(base.notesMasters).find(part => part.partPath === obj(obj(item.notes).master).partPath) ?? list(base.notesMasters)[0];
+      const revision = document?.revision;
       const dialog = openSlideNotesPage(app, item, master, { width: number(size.width), height: number(size.height) },
-        value => slideSurface(base, value, 'print'), (paragraphTexts, expectedParagraphTexts) =>
-          applyCommand({ command: { kind: 'presentation.setNotesText', slideId, paragraphTexts, expectedParagraphTexts } }));
+        value => slideSurface(base, value, 'print'), obj(base.viewProperties), async (notes, guides) => {
+          if (viewEvents.signal.aborted || document?.mode !== 'edit' || document.revision !== revision || currentSlide().id !== slideId) {
+            throw new Error(local(['文稿已变更，请重新打开备注页。', 'Presentation changed. Reopen the notes page.']));
+          }
+          const commands = [
+            ...(notes ? [{ kind: 'presentation.setNotesText', slideId, ...notes }] : []),
+            ...(guides ? [{ kind: 'presentation.setViewProperties', ...guides }] : []),
+          ];
+          if (commands.length) await applyCommand({ command: commands.length === 1 ? commands[0] : { kind: 'document.batch', commands } });
+        });
       const close = () => dialog.close();
       viewEvents.signal.addEventListener('abort', close, { once: true });
       dialog.addEventListener('close', () => viewEvents.signal.removeEventListener('abort', close), { once: true });
@@ -6059,7 +6252,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     const canKeepInk = !options.recording && !options.rehearsal && document?.mode === 'edit';
     let keepInk = canKeepInk && keepSlideInk;
-    const pens=showPens(stage,local,()=>text(slides[current]?.id),text(settings.penColor),refreshInk);
+    const pens=showPens(stage,local,()=>text(slides[current]?.id),text(settings.penColor),refreshInk,text(settings.laserColor));
     let hideInk = false;
     let inkCanvas: ReturnType<typeof mountSlideInk> | undefined;
     let slideInkEvents: AbortController | undefined;
@@ -6116,6 +6309,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     let loopingCue = false;
     const controls = element('div', 'office-slideshow-controls');
     const currentLabel = element('span');
+    currentLabel.hidden = dialog.dataset.showMode === 'browse' && settings.showBrowseStatus === false;
     const hiddenLabel = element('span', 'muted', local(['隐藏幻灯片', 'Hidden slide']));
     hiddenLabel.setAttribute('role', 'status');
     hiddenLabel.hidden = true;
@@ -6176,6 +6370,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     let cues: (() => void)[][] = [];
     let step = 0;
+    type ZoomVisit={parent:number;path:number[]};
+    const visits:ZoomVisit[]=[];
+    const zoomDestination=(direction:1|-1)=>{
+      const visit=visits.at(-1);
+      if(!visit)return;
+      const index=visit.path.indexOf(current);
+      if(index>=0)return visit.path[index+direction]??visit.parent;
+    };
     function back(): void {
       if (blank) { setBlank(''); return }
       if (paused) { pause(false); return }
@@ -6184,10 +6386,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         history.remove(key);
         if (key.startsWith('step:')) step--;
         syncForward();
-      } else if (current > 0 || loop) jump(current > 0 ? current - 1 : slides.length - 1, true);
+      } else if (zoomDestination(-1)!==undefined || current > 0 || loop) jump(zoomDestination(-1)??(current > 0 ? current - 1 : slides.length - 1), true);
     }
-    const canAdvance = () => current < slides.length - 1 || loop;
-    const nextSlide = () => current + 1 < slides.length ? current + 1 : 0;
+    const canAdvance = () => zoomDestination(1)!==undefined || current < slides.length - 1 || loop;
+    const nextSlide = () => zoomDestination(1)??(current + 1 < slides.length ? current + 1 : 0);
     function setBlank(mode: typeof blank): void {
       blank = mode;
       stage.dataset.blank = mode;
@@ -6209,7 +6411,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       syncForward();
     }
     function syncForward(): void {
-      previous.disabled = current === 0 && !loop && !history.last();
+      previous.disabled = current === 0 && zoomDestination(-1)===undefined && !loop && !history.last();
       const end = !canAdvance() && step === cues.length;
       forward.disabled = end && options.rehearsal === true;
       updateIconButton(forward, end && parentShow ? local(['返回原放映','Return to show'])
@@ -6246,6 +6448,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const jump = (next: number, returning = false, remaining?: number) => {
       const focusInSlide = viewport.contains(viewport.ownerDocument.activeElement);
       const index = Math.max(0, Math.min(slides.length - 1, next));
+      while(visits.length&&!visits.at(-1)!.path.includes(index))visits.pop();
       navigation.changed(presentedSurface ? current : undefined,index);
       paused = false;
       suspension.reset();
@@ -6271,8 +6474,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         playActionSound(action);
         if (action.kind === 'slide') {
-          const destination = slides.findIndex(item => item.partPath === action.target);
-          if (destination >= 0 && destination !== current) jump(destination);
+          if (Array.isArray(action.zoomSlideIds)) {
+            // Honor the active custom show's membership and hidden slides.
+            const path=action.zoomSlideIds.map(id=>slides.findIndex(item=>item.id===id))
+              .filter(index=>index>=0&&index!==current);
+            if(path.length) {
+              if(action.returnToParent===true && visits.length<64)visits.push({parent:current,path});
+              jump(path[0]!);
+            }
+          } else {
+            const destination = slides.findIndex(item => item.partPath === action.target);
+            if (destination >= 0 && destination !== current) jump(destination);
+          }
         } else if (action.kind === 'relative') {
           if (action.jump === 'endShow') { closeShow(); return }
           const destination = action.jump === 'nextSlide' ? current + 1 : action.jump === 'previousSlide' ? current - 1
@@ -6283,6 +6496,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const previousSurface = presentedSurface;
       presentedSurface = surface;
       viewport.replaceChildren(surface);
+      const recording = obj(page.showRecording);
+      if (useTimings && settings.showNarration === true && !recording.ambiguous && !options.recording && !reducedMotion) {
+        playSlideLaserRecording(surface, list(recording.points), width, height, text(settings.laserColor), slidePlayback.signal);
+      }
       stage.dataset.slideId = text(page.id);
       slideInkEvents?.abort();
       slideInkEvents = new AbortController();
@@ -6304,8 +6521,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       step = 0;
       cues = [];
       const events = new Map<string, (() => void)[]>();
-      const shapes = new Map([...surface.querySelectorAll<HTMLElement>('[data-presentation-shape]')].map(shape => [shape.dataset.presentationShape, shape]));
-      const shapeFields = new Map(slideTargets(list(page.elements)).map(({ shape }) => [text(shape.id), shape]));
+      const animations = settings.showAnimation === false ? [] : list(page.animations);
+      // Still index media on return visits even when animations are disabled.
+      const shapes = new Map<string, HTMLElement>();
+      if (animations.length || saved?.media.size) {
+        for (const shape of surface.querySelectorAll<HTMLElement>('[data-presentation-shape]')) {
+          const key = shape.dataset.presentationShape;
+          if (key !== undefined) shapes.set(key, shape);
+        }
+      }
+      let bookmarkShapes: Map<string, Fields> | undefined;
       const initialEffects = new Set<HTMLElement>();
       const shapeCues = new Map<HTMLElement, Array<() => void>>();
       const shapeTiming = new Map<HTMLElement, { start: number; end: number }>();
@@ -6314,13 +6539,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       let group = immediate;
       let previousStart = 0;
       let previousEnd = 0;
-      for (const effect of settings.showAnimation === false ? [] : list(page.animations)) {
+      for (const effect of animations) {
         const key = text(effect.targetShapeId);
         const node = shapes.get(key);
-        if (!node || !supportedSlideEffect(effect)) continue;
+        if (!node || (!supportedSlideEffect(effect) && effect.timingOnly !== true)) continue;
         const trigger = effect.trigger === 'shapeClick' ? shapes.get(text(effect.triggerShapeId)) : undefined;
         if (effect.trigger === 'shapeClick' && !trigger) continue;
-        const bookmark = slideAnimationMediaBookmark(effect, shapeFields);
+        const bookmark = effect.trigger === 'mediaBookmark' ? slideAnimationMediaBookmark(effect,
+          bookmarkShapes ??= new Map(slideTargets(list(page.elements)).map(({ shape }) => [text(shape.id), shape]))) : undefined;
         const frame = bookmark && shapes.get(text(bookmark.shape.id))?.querySelector<HTMLElement>(':scope > .office-slide-media-frame');
         if (effect.trigger === 'mediaBookmark' && (!bookmark || !frame || frame.dataset.slideMediaStatus)) continue;
         const { targets, byParagraph, interval } = slideAnimationTargets(node, effect,playback);
@@ -7336,6 +7562,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!editable && document.format === 'pptx') {
       const slides = list(obj(snapshot.presentation).slides);
       slideReadActions.replaceChildren(slideNotesButton, slideCopyReads, slideReadPresent, slidePrintButton, slideFullScreen, slideExtraView,
+        ...(snapshot.modificationProtection ? [slideProtectedCopy] : []),
         ...(slides.some(item => list(item.comments).length || list(item.modernComments).length) ? [slideReviewButton] : []));
       reading.replaceChildren(findField, presentationFind, slideNavigation, pageTools, slideReadOptions, slideReadMore);
     } else if (!editable) {
@@ -7370,7 +7597,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return pending;
   }
   function slideAssetScope(signal: AbortSignal, revision: number, astRevision?: number,
-    readSource?: (resource: string) => Promise<{ mime: string; base64: string }>) {
+    readSource?: (resource: string) => Promise<{ mime: string; base64: string }>, allowOleDecodeFailure = false) {
     const requests: Promise<unknown>[] = [];
     const cache = readSource ? new Map<string, string>() : slidePictureSources;
     const verify = () => {
@@ -7394,7 +7621,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     const track = (request: Promise<unknown>) => { requests.push(request) };
     return {
-      signal, load, track,
+      signal, load, track, allowOleDecodeFailure,
       url(source: string) { const request = load(source); track(request); return request },
       async ready() { await Promise.all(requests); verify() },
     };
@@ -7411,6 +7638,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     selectedVideoFiles.set(url.href,URL.createObjectURL(new Blob([data],{type:file.mime})));
     return url.href;
   }
+  function decodeSlideMedia(base64: string): Uint8Array<ArrayBuffer> {
+    const bytes = Uint8Array as typeof Uint8Array & { fromBase64?(source: string): Uint8Array<ArrayBuffer> };
+    if (bytes.fromBase64) return bytes.fromBase64(base64);
+    const binary = atob(base64);
+    const decoded = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) decoded[i] = binary.charCodeAt(i);
+    return decoded;
+  }
   function slideMediaUrl(resource: string): Promise<string> {
     const key = resource.replace(/^echo-resource:/u, '');
     const existing = slideMediaSources.get(key);
@@ -7422,7 +7657,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (!/^(?:audio|video)\//iu.test(mime) && mime !== 'text/vtt') {
           throw new Error(local(['此部件没有可播放的媒体类型', 'This part has no playable media type']));
         }
-        const bytes = Uint8Array.from(atob(base64), character => character.charCodeAt(0));
+        const bytes = decodeSlideMedia(base64);
         source.blob = new Blob([bytes], { type: mime });
         const url = URL.createObjectURL(source.blob);
         source.url = url;
@@ -7551,7 +7786,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return { media, src };
   }
 
-  function slideMedia(shape: Fields, thumbnail: boolean, accessible: boolean, presenting: boolean, showNarration: boolean,
+  function slideMedia(shape: Fields, thumbnail: boolean, accessible: boolean, presenting: boolean, settings: Fields,
     work?: ReturnType<typeof slideAssetScope>, viewLifetime?: AbortSignal, editorNode?: HTMLElement,
     showAudio?: ReturnType<typeof slideShowAudio>): HTMLElement {
     const resource = text(shape.resourceId);
@@ -7575,7 +7810,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     else cover.append(icon(video ? 'video' : 'audio-lines'));
     region.append(cover);
     const playback = obj(shape.playback);
-    if (presenting && !showNarration && playback.narration === true) return region;
+    if (presenting && settings.showNarration !== true && (shape.shapeNarration ?? playback.narration) === true) return region;
     const unavailable = (reason: 'missing-source' | 'unsupported-format' | 'decode-error', focus = false) => {
       if (region.dataset.slideMediaStatus === reason) return;
       region.dataset.slideMediaStatus = reason;
@@ -7600,7 +7835,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const locate=button(local(caption),()=>chooseFile(caption,locate,['mp4','webm'],async file=>{
           if(!region.isConnected)return;
           rememberLinkedVideo(file,linked);
-          const replacement=slideMedia(shape,thumbnail,accessible,presenting,showNarration,work,viewLifetime,editorNode,showAudio);
+          const replacement=slideMedia(shape,thumbnail,accessible,presenting,settings,work,viewLifetime,editorNode,showAudio);
           region.replaceWith(replacement);
           if(editorNode)slideMediaSelection.get(editorNode)?.(editorNode.classList.contains('office-active-object'));
           syncSlideMediaButton();
@@ -7674,7 +7909,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (lifetime.aborted || !region.isConnected) return;
             sourceReady = true;
             const media = element(playbackElement, 'office-slide-media');
-            media.controls = !editorSelected;
+            media.controls = !editorSelected && (!presenting || settings.showMediaControls !== false);
             media.setAttribute('aria-label', name);
             const decodeFailed = () => { if (!lifetime.aborted && region.isConnected) unavailable('decode-error', moveFocus) };
             media.addEventListener('error', decodeFailed, { once: true, signal: lifetime });
@@ -9278,7 +9513,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function syncSlideDraftStatus(): void {
     const recoverable = document?.format === 'pptx' && slideTextDrafts().length > 0;
     slideDraftStatus.hidden = !recoverable;
-    if (document?.format === 'pptx') app.markTabDirty(tab, document.dirty || recoverable);
+    if (document?.format === 'pptx') app.markTabDirty(tab, document.dirty || recoverable || notesPane.hasDraft
+      || pendingSlideSaves > 1 || slideTasks.has('save') && slideTextWrites.size > 0);
   }
 
   function syncSlideSummary(): void {
@@ -9313,7 +9549,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function resumeSlideProjection(): void {
-    if (document?.format === 'pptx' && Number(documentRoot.dataset.currentDocumentRevision) > document.revision) app.act(watch);
+    if (document?.format !== 'pptx' || Number(documentRoot.dataset.currentDocumentRevision) <= document.revision) return;
+    if (checking || busy) retrySlidePreview();
+    else app.act(watch);
   }
 
   function forgetSlideTextDraft(entry: FailedSlideText): void {
@@ -9399,24 +9637,44 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   function selectSlideTextRange(surface: HTMLElement, range: SlideTextRange, findEditor: () => HTMLElement | null, showToolbar = true): void {
     slideTextRange = range;
     CSS.highlights?.delete('office-slide-selection');
-    scheduleRibbon();
+    // The editor's native selection and our offsets stay live during a drag.
+    // Refresh after one frame without movement, or immediately on release.
+    if (slideTextPointer && range.end > range.start && !slideFormattingPopup && !slideFormattingInput) {
+      slideTextPointer.refreshRibbon = true;
+      // Mouse moves may arrive before the animation frame, but the browser
+      // can report the new selection only after it. Skip that stale redraw.
+      const moves = slideTextPointer.moves;
+      slideRangeFrame.schedule(() => {
+        if (slideTextPointer?.moves === moves) flushSlideRangeControls();
+        else if (slideTextPointer?.refreshRibbon) slideRangeFrame.schedule(flushSlideRangeControls);
+      });
+    } else {
+      if (slideTextPointer) {
+        slideRangeFrame.cancel();
+        slideTextPointer.refreshRibbon = false;
+      }
+      scheduleRibbon();
+    }
     if (!showToolbar || range.end <= range.start) {
       slideTextToolbarFrame.cancel();
       if (slideTextPointer) slideTextPointer.show = undefined;
       closeSlideTools?.();
       return;
     }
-    const show = () => slideTextToolbarFrame.schedule(() => {
+    const show = () => {
       if (slideTextRange !== range || surface !== currentSlideSurface() || slideFormattingInputActive()) return;
       const editor = findEditor();
       const focused = window.document.activeElement;
       if (editor && focused && focused !== editor && app.popups.returnsFocusTo(focused, editor)) return;
       const selection = editor instanceof HTMLTextAreaElement ? { start: editor.selectionStart, end: editor.selectionEnd }
         : editor ? slideInlineSelection(editor) : undefined;
-      if (editor && selection && selection.end > selection.start) showSlideQuickTools(surface, editor);
-    });
-    if (slideTextPointer) slideTextPointer.show = show;
-    else show();
+      if (editor && selection && selection.start === range.start && selection.end === range.end) showSlideQuickTools(surface, editor);
+    };
+    const schedule = () => slideTextToolbarFrame.schedule(show);
+    // On release the range and formatting controls have already been flushed.
+    // Keep the deferred path when a separate ribbon refresh is still pending.
+    if (slideTextPointer) slideTextPointer.show = () => ribbonFrame ? schedule() : show();
+    else schedule();
   }
 
   function showSlideQuickTools(surface: Element, editor?: HTMLElement): void {
@@ -10018,7 +10276,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     delete paper.dataset.documentRevision;
     delete paper.dataset.astRevision;
     if (astRevision !== undefined) paper.dataset.projectedAstRevision = String(astRevision);
-    const work = slideAssetScope(signal, revision, astRevision);
+    const work = slideAssetScope(signal, revision, astRevision, undefined, thumbnail !== 'companion');
     slideSurface(base, item, thumbnail, undefined, paper, navigate, work);
     if (!thumbnail && paper.dataset.documentPage) {
       slideCommentMarkerStates.delete(paper);
@@ -10417,13 +10675,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           status.hidden = true;
           frame.dataset.objectPreviewStatus = 'loading';
           const paint = async () => {
+            let decodeFailures = 0;
             for (const resource of resources) {
               try {
                 const url = await (work?.load ?? pictureUrl)(resource);
                 work?.signal.throwIfAborted();
                 if (disposed) return;
                 image.src = url;
-                await image.decode();
+                try { await image.decode() }
+                catch (error) {
+                  if (error instanceof DOMException && error.name === 'EncodingError') decodeFailures++;
+                  throw error;
+                }
                 work?.signal.throwIfAborted();
                 frame.dataset.objectPreviewStatus = 'ready';
                 return;
@@ -10432,7 +10695,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             image.hidden = true;
             status.hidden = false;
             unavailable('decode-error', local(['无法显示后备图', 'Fallback image unavailable']));
-            if (work) throw new Error('PPTX object preview could not be decoded');
+            // Only an OLE preview read successfully but rejected by the image
+            // decoder can settle the workbench on its visible error tile.
+            // Missing bytes, cancelled jobs and export still fail the request.
+            if (work && (!work.allowOleDecodeFailure || decodeFailures !== resources.length))
+              throw new Error('PPTX object preview could not be decoded');
           };
           const pending = paint();
           if (work) work.track(pending);
@@ -10451,7 +10718,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         node.append(artwork);
       } else if (shape.type === 'audio' || shape.type === 'video') {
         const editor = editable && documentSurface && source === 'slide' && !slideMasterSelection ? node : undefined;
-        node.append(slideMedia(shape, staticPreview, accessible, presenting, obj(base.showProperties).showNarration === true,
+        node.append(slideMedia(shape, staticPreview, accessible, presenting, obj(base.showProperties),
           work, mediaLifetime, editor, showAudio));
       } else if (resource) {
         const effects = shape.type === 'image' ? list(shape.pictureEffects) : [];
@@ -10587,7 +10854,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
                   if (run.fieldType) segment.dataset.slideField = text(run.fieldType);
                   if (canEditCell) {
                     offset = markEditableSlideRun(segment, text(run.text), offset);
-                    if (slideRunIsProtected(run) && !run.break) {
+                    if (slideRunIsProtected(run) && (protectedCell || !run.break)) {
                       segment.dataset.slideTextProtected = '';
                       segment.contentEditable = 'false';
                     }
@@ -10885,7 +11152,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           pointSize(typeof inset === 'number' ? inset : fallback);
       }
       const paragraphTabs = new Map<Element, SlideTabLayout>();
+      let renderedText: Fields[] | undefined;
       const renderShapeText = (source: Fields[]) => {
+        const previous = renderedText;
+        if (canEditText && !protectedText && number(layout.columns) <= 1) renderedText = source;
+        if (previous && !paragraphTabs.size && updateSlideRunText(textBox, previous, source)) {
+          textBox.dispatchEvent(new Event('slide-text-layout'));
+          return;
+        }
         paragraphTabs.clear();
         const lines = [];
         let textOffset = 0;
@@ -10956,7 +11230,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             const segment = slideRun(run, editable, accessible, address, textFlow.fontSize);
             if (canEditText) {
               markEditableSlideRun(segment, text(run.text), textOffset);
-              if (slideRunIsProtected(run) && !run.break) {
+              if (slideRunIsProtected(run) && (protectedText || !run.break)) {
                 segment.dataset.slideTextProtected = '';
                 segment.contentEditable = 'false';
               }
@@ -11517,6 +11791,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
 
   function content(): void {
     clearSlideFind?.();
+    mountedSlidePages = undefined;
     if (slideViewport && slideViewport.mode === document?.mode) slideViewport.remember();
     slideViewport = undefined;
     slideNavigationView = undefined;
@@ -11940,11 +12215,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         select.setAttribute('aria-label', app.tr('slideNavigator'));
         select.append(...slides.map((item, index) => new Option(String(index + 1) + ' ' + slideTitle(item), String(index + 1))));
         const pages = slides.map(item => slideCanvas(base, item, true));
+        const mounted = { revision, astRevision, pending:0, pages };
+        mountedSlidePages = mounted;
+        const paintPage = async (item:Fields, thumbnail:boolean, paper:HTMLElement, signal:AbortSignal) => {
+          mounted.pending++;
+          try { await renderSlidePage(base, item, thumbnail, paper, signal, mounted.revision, astRevision) }
+          finally { mounted.pending-- }
+        };
         if (editable) updateSlideRulers = mountSlideRulers(app, ruler, center, documentRoot, () => pages[slide], size,
           () => shapeIds, controller.signal);
         const pagesView = mountDocumentPages(app, documentRoot, pageTools, pages, {
           initial: slide + 1, signal: controller.signal, modeKey: savedSlide + (editable ? ':edit-mode' : ':mode'), defaultMode: editable ? 'single' : 'continuous',
-          populate: (index, signal) => renderSlidePage(base, slides[index - 1]!, false, pages[index - 1]!, signal, revision, astRevision),
+          populate: (index, signal) => paintPage(slides[index - 1]!, false, pages[index - 1]!, signal),
           cancelObsoletePages: !editable,
           rememberSlideViewport: true,
           initialSlideViewport: slideModeViewport,
@@ -12059,7 +12341,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           } : {}),
           thumbnail: item => {
             const paper = slideCanvas(base, item, true);
-            return { paper, render: signal => renderSlidePage(base, item, true, paper, signal, revision, astRevision) };
+            return { paper, render: signal => paintPage(item, true, paper, signal) };
           },
         });
         renderSlideNotes();
@@ -12247,7 +12529,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     slidePreviewRetryDelay = Math.min(2_000, slidePreviewRetryDelay * 2);
   }
 
-  async function load(preservePdfTextDraft = false): Promise<void> {
+  async function load(preserveTextDraft = false): Promise<void> {
     if (disposed) return;
     const generation = ++sequence;
     loadController?.abort();
@@ -12261,7 +12543,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const fetched = await get(merge ? { view: 'word-mail-merge-preview', ...merge } : undefined, controller.signal);
       const value = document ? fetched : await validateOfficeDraft(fetched, controller.signal);
       if (!value || disposed || controller.signal.aborted || generation !== sequence) return;
-      if (preservePdfTextDraft && value.document.format === 'pdf' && pdfReader?.hasTextEdit()) return;
+      if (preserveTextDraft && value.document.format === 'pdf' && pdfReader?.hasTextEdit()) return;
       if (document?.format === 'xlsx' && value.document.revision < document.revision) return;
       if (value.document.format === 'pptx' && value.document.revision < Number(documentRoot.dataset.currentDocumentRevision ?? -1)) {
         retrySlidePreview();
@@ -12289,6 +12571,18 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const latest = await app.api<View>('document.status', scope, controller.signal);
         if (disposed || controller.signal.aborted || generation !== sequence) return;
         observeSlideRevision(latest);
+        const inline = currentSlideInlineEditor();
+        if (preserveTextDraft && latest.mode === 'edit' && (inline || notes.contains(window.document.activeElement))) {
+          // A save response or status poll must not replace a new inline
+          // editor mounted during the request. Its commit rechecks the source.
+          // A formatting command can also restore an untouched selection
+          // during save. Acknowledge that save without remounting the box.
+          if (document && !inline?.hasDraft() && !latest.dirty && latest.revision === lastAcceptedSlideRevision) {
+            document = { ...document, dirty: false, cleanCursor: latest.cleanCursor };
+            syncSlideDraftStatus();
+          }
+          return;
+        }
         if (latest.revision !== value.document.revision || latest.astRevision !== undefined
           && latest.astRevision !== value.content.revision) {
           retrySlidePreview();
@@ -12384,15 +12678,21 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (generation === sequence) {
         delete documentRoot.dataset.slideFontsPending;
         busy = false;
-        if ((watchSlideAfterLoad || sourcePending) && !disposed) {
-          watchSlideAfterLoad = false;
+        if ((slideWatchPending || sourcePending) && !disposed && !(checking && document?.format === 'pptx')) {
+          slideWatchPending = false;
           app.act(watch);
         }
       }
     }
   }
   const watch = async () => {
-    if (disposed || !document || checking) return;
+    if (disposed || !document) return;
+    if (checking) {
+      // A later snapshot can arrive while the previous status or its preview
+      // is in flight. Coalesce these notifications until that check settles.
+      if (document.format === 'pptx') slideWatchPending = true;
+      return;
+    }
     const editingInput = () => {
       const active = window.document.activeElement;
       return Boolean(pdfReader?.hasTextEdit() || document?.format === 'pptx' && currentSlideInlineEditor() || active instanceof HTMLElement && host.contains(active)
@@ -12401,7 +12701,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     if (editingInput() && !sourcePending && document.format !== 'pptx') return;
     if (busy) {
-      if (document.format === 'pptx') watchSlideAfterLoad = true;
+      if (document.format === 'pptx') slideWatchPending = true;
       return;
     }
     const checkSource = sourcePending;
@@ -12411,6 +12711,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       await pendingMutation;
       if (disposed) return;
       const keepDraft = editingInput();
+      const hadSlideEditor = document.format === 'pptx' && Boolean(currentSlideInlineEditor());
       const state = await app.api<View>('document.status', { ...scope, checkSource, keepDraft });
       if (disposed) return;
       if (checkSource) {
@@ -12422,9 +12723,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (state.revision < document.revision) return;
       const lostSlideEdit = document.format === 'pptx' && document.mode === 'edit' && state.mode === 'read';
-      if ((keepDraft || editingInput()) && !lostSlideEdit) return;
+      if ((keepDraft || editingInput()) && !lostSlideEdit) {
+        if (document.format === 'pptx' && state.revision > document.revision) {
+          // Preserve the user's draft. On close, resumeSlideProjection uses
+          // the observed revision to decide whether to refresh the canvas.
+          if (currentSlideInlineEditor()) observeSlideRevision(state);
+          else if (hadSlideEditor) slideWatchPending = true;
+        }
+        return;
+      }
       if (busy) {
-        if (document.format === 'pptx') watchSlideAfterLoad = true;
+        if (document.format === 'pptx') slideWatchPending = true;
         return;
       }
       observeSlideRevision(state);
@@ -12455,7 +12764,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       retrySlidePreview();
     } finally {
       checking = false;
-      if (sourcePending && !busy && !disposed) app.act(watch);
+      if ((slideWatchPending || sourcePending) && !busy && !disposed) {
+        slideWatchPending = false;
+        app.act(watch);
+      }
     }
   };
   host.addEventListener('focusout', () => {
@@ -12495,7 +12807,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (editingWord && document) rememberWordRange(document.revision,currentWordRange());
         if (editingSheet) sheetView?.remember();
         commitInput();
-        const pending = Promise.resolve().then(() => pendingMutation);
+        const pending = Promise.resolve().then(async () => {
+          if (editingPresentation) await slideTasks.get('save');
+          await pendingMutation;
+        });
         const documents = officePendingPanels.get(app) ?? new Map<string,Promise<void>>();
         officePendingPanels.set(app,documents);
         documents.set(id,pending);

@@ -5,7 +5,7 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { workbookPreview, type EmbeddedWorkbookEdit } from '../presentation/embeddedWorkbookPreview.js';
 
 export function compileWorkbook(bytes: Uint8Array, edit?: EmbeddedWorkbookEdit) {
-  return edit ? Buffer.from(writeChartWorkbook(bytes, edit.changes)) : bytes;
+  return edit ? Buffer.from(writeChartWorkbook(bytes, edit.changes, { hostFormat:'pptx' })) : bytes;
 }
 
 export function publishWorkbook(entries: Map<string, Uint8Array>, edit: EmbeddedWorkbookEdit) {

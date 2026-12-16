@@ -4,7 +4,7 @@ import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, screen, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
@@ -243,6 +243,30 @@ async function launch(): Promise<void> {
       throw new Error('无法截取屏幕，请在系统设置中检查屏幕录制权限。');
     }
     return 'closed';
+  });
+  const choosingPresentationPath = new Set<BrowserWindow>();
+  ipcMain.handle('mokrew/presentation-save-path', async (event, candidate: unknown, chinese: unknown) => {
+    const owner = authorize(event);
+    if (!connection.local || !fileReady.get(owner) || choosingPresentationPath.has(owner)) throw new Error('当前窗口不能选择本机路径');
+    if (typeof candidate !== 'string' || !isAbsolute(candidate) || candidate.includes('\0')
+      || !/^\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(extname(candidate))) throw new Error('演示文稿另存路径无效');
+    const extension = extname(candidate).slice(1).toLowerCase();
+    choosingPresentationPath.add(owner);
+    try {
+      const result = await dialog.showSaveDialog(owner, {
+        title: chinese === true ? '演示文稿另存为' : 'Save Presentation As',
+        message: chinese === true ? '请选择新文件名，已有的其他文件不会被覆盖。' : 'Choose a new name. Other existing files will not be overwritten.',
+        defaultPath: candidate,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+        properties: ['createDirectory', 'showOverwriteConfirmation'],
+      });
+      if (result.canceled || !result.filePath || !fileReady.get(owner) || authorize(event) !== owner) return null;
+      if (extname(result.filePath).toLowerCase() !== '.' + extension) throw new Error('另存路径须使用相同格式');
+      // The workbench still authorizes and saves the document via its original owner and revision.
+      return { directory: dirname(result.filePath), name: basename(result.filePath) };
+    } finally {
+      choosingPresentationPath.delete(owner);
+    }
   });
   ipcMain.handle('mokrew/presentation-displays', event => {
     const owner = authorize(event);

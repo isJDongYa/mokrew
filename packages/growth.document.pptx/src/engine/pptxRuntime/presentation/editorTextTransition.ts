@@ -45,8 +45,8 @@ export function applyPptxShapeTextEdit(entries, command, options = {}) {
   reconcilePptxTextRelationships(context, previousRelationshipIds, relationshipPlan.upsert);
 }
 
-export function applyPptxShapeTextCharacters(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
+export function applyPptxShapeTextCharacters(entries, command, bound) {
+  const context = bound ?? slideEditContext(entries, command.slideId);
   const shape = requiredShape(context.slideRoot, command.shapeId);
   const body = firstChild(shape, 'txBody');
   if (!body) throw new Error('PPTX shape has no text body: ' + command.shapeId);
@@ -293,8 +293,34 @@ export function applyPptxShapeTransformEdit(entries, command, options = {}) {
   const bounds = validateBounds(command.bounds, shape.name.localName === 'cxnSp' || isStraightDrawingLinePreset(preset));
   if (options.validateLocks !== false) assertShapeTransformUnlocked(shape, bounds, command.rotation);
   const transform = ensureTransform(shape, context.inspection.profile);
-  const offset = ensureChild(transform, 'off', transform.name.prefix, transform.name.namespaceUri);
-  const extent = ensureChild(transform, 'ext', transform.name.prefix, transform.name.namespaceUri);
+  writeTransform(transform, bounds, command, context.inspection.profile);
+  const pair = shape.name.localName === 'pic' && pairedModelDrawing(context.slideRoot, shape);
+  if (pair) synchronizeModelFrame(pair, transform);
+  if (shape.name.localName === 'contentPart') {
+    const fallback = contentFallback(context.slideRoot, shape);
+    if (fallback) writeTransform(ensureTransform(fallback, context.inspection.profile), bounds, command, context.inspection.profile);
+  }
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+}
+
+// Keep the static preview paired with its own p14:contentPart. A lone
+// Fallback drawing can have a different numeric ID from its Choice.
+function contentFallback(root, shape) {
+  const mc = OOXML_NAMESPACE.markupCompatibility;
+  const choice = findParent(root, shape);
+  if (choice?.name.namespaceUri !== mc || choice.name.localName !== 'Choice') return;
+  const carrier = findParent(root, choice);
+  if (carrier?.name.namespaceUri !== mc || carrier.name.localName !== 'AlternateContent') return;
+  const fallback = firstChildInNamespace(carrier, 'Fallback', mc);
+  const drawings = elementChildren(fallback).filter(item => ['sp','pic'].includes(item.name.localName)
+    && item.name.namespaceUri === shape.name.namespaceUri);
+  if (drawings.length === 1 && elementChildren(choice).length === 1) return drawings[0];
+  return drawings.find(item => shapeIdentity(item) === shapeIdentity(shape));
+}
+
+function writeTransform(transform, bounds, command, profile) {
+  const offset = ensureChild(transform, 'off', 'a', profile.drawingml);
+  const extent = ensureChild(transform, 'ext', 'a', profile.drawingml);
   setOoxmlAttribute(offset, ooxmlName('', 'x', ''), String(bounds.x));
   setOoxmlAttribute(offset, ooxmlName('', 'y', ''), String(bounds.y));
   setOoxmlAttribute(extent, ooxmlName('', 'cx', ''), String(bounds.width));
@@ -309,9 +335,6 @@ export function applyPptxShapeTransformEdit(entries, command, options = {}) {
   if (command.flipVertical !== undefined) {
     setOoxmlAttribute(transform, ooxmlName('', 'flipV', ''), command.flipVertical ? '1' : undefined);
   }
-  const pair = shape.name.localName === 'pic' && pairedModelDrawing(context.slideRoot, shape);
-  if (pair) synchronizeModelFrame(pair, transform);
-  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
 export function applyPptxShapeStyleEdit(entries, command) {
@@ -487,12 +510,12 @@ export function applyPptxReplaceTextEdit(entries, command) {
   if (replacements === 0) throw new Error(`PPTX text was not found: ${search}`);
 }
 
-export function applyPptxSlideStructureEdit(entries, command) {
+export function applyPptxSlideStructureEdit(entries, command, bound) {
   if (command.kind === 'presentation.duplicateSlide') duplicateSlide(entries, command);
   else if (command.kind === 'presentation.moveSlide') moveSlide(entries, command);
   else if (command.kind === 'presentation.deleteSlide') deleteSlide(entries, command);
   else if (command.kind === 'presentation.addSlide') addSlide(entries, command);
-  else if (command.kind === 'presentation.setSlideHidden' || command.kind === 'presentation.setSlideMasterShapes') setSlideHidden(entries, command);
+  else if (command.kind === 'presentation.setSlideHidden' || command.kind === 'presentation.setSlideMasterShapes') setSlideHidden(entries, command, bound);
   else if (command.kind === 'presentation.setSlideLayout') setSlideLayout(entries, command);
   else throw new Error(`Unsupported PPTX slide structure command: ${command.kind}`);
 }

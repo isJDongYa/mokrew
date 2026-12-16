@@ -7,7 +7,7 @@ type Cursor = 'automatic'|'visible'|'hidden';
 type Edit = {index: number; before: SlideStroke[]; after: SlideStroke[]};
 type Journal = {strokes: SlideStroke[]; undo: Edit[]; redo: Edit[]};
 
-export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, slide:()=>string, initial: string, refresh:()=>void) {
+export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, slide:()=>string, initial: string, refresh:()=>void, initialLaser?:string) {
   const pages = new Map<string, Journal>();
   const page = (id=slide()) => {
     const current=pages.get(id);
@@ -21,7 +21,8 @@ export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, s
   let hideTimer:number|undefined;
   let color=/^#[0-9a-f]{6}$/iu.test(initial) ? initial.toUpperCase() : '#D42D42';
   let customColor=false;
-  let laser='#F23645', radius=100, dim=.65;
+  let laser=initialLaser && /^#[0-9a-f]{6}$/iu.test(initialLaser) ? initialLaser.toUpperCase() : '#F23645';
+  let radius=100, dim=.65;
   let zoom=2, diameter=240;
   const moving=()=> {
     window.clearTimeout(hideTimer);
@@ -158,4 +159,39 @@ export function showPens(stage: HTMLElement, local:(caption: Caption)=>string, s
     add:(stroke:SlideStroke)=>apply({index:page().strokes.length,before:[],after:[stroke]}),
     dispose(){stage.removeEventListener('pointermove',moving);window.clearTimeout(hideTimer)},
   };
+}
+
+export function playSlideLaserRecording(surface:HTMLElement,points:Record<string,unknown>[],width:number,height:number,
+  color:string,signal:AbortSignal) {
+  if (!points.length || signal.aborted || width<=0 || height<=0) return;
+  const dot=surface.ownerDocument.createElement('div');
+  dot.className='office-slide-focus-marker office-slide-recorded-laser';
+  dot.setAttribute('aria-hidden','true');
+  dot.style.setProperty('--laser',/^#[0-9a-f]{6}$/iu.test(color)?color:'#F23645');
+  dot.hidden=true;
+  surface.append(dot);
+  const start=performance.now();
+  let i=0,timer:number|undefined;
+  function advance(){
+    if (signal.aborted) return;
+    const elapsed=performance.now()-start;
+    while (i<points.length){
+      const point=points[i]!;
+      const {timeMs,x,y}=point;
+      if (typeof timeMs!=='number' || !Number.isFinite(timeMs)) {dot.remove();return}
+      if (timeMs>elapsed) {
+        timer=window.setTimeout(advance,Math.min(2_147_483_647,Math.ceil(timeMs-elapsed)));
+        return;
+      }
+      dot.hidden=point.last===true || typeof x!=='number' || typeof y!=='number';
+      if (typeof x==='number' && typeof y==='number'){
+        dot.style.left=x*100/width+'%';
+        dot.style.top=y*100/height+'%';
+      }
+      i++;
+    }
+    dot.remove();
+  }
+  signal.addEventListener('abort',()=>{window.clearTimeout(timer);dot.remove()},{once:true});
+  advance();
 }

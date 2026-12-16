@@ -7,7 +7,7 @@ import { editCustomXmlMetadata } from './customXmlMetadata.js';
 import { editPptxExtendedProperty } from './extendedProperties.js';
 import { editPptxCustomProperty } from './customProperties.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
-import { retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
+import { changedPptxPagesInPlace, retainPptxNodeIdentities } from '../ast/nodeIdentity.js';
 import { pruneUnusedPictureFillAssets } from '../ast/pictureFills.js';
 import { pruneUnusedPptxTextPictures } from '../ast/textPictureAssets.js';
 import { pruneUnusedPptxMediaAssets } from '../ast/mediaResources.js';
@@ -17,8 +17,10 @@ import { editPptxShapePictureFill } from './shapePictureFill.js';
 import { importPptxAstSlides } from './importSlides.js';
 import { editPptxShapeGroups, pptxGroupCommands } from './groupShapes.js';
 import { editPptxConnectorAnchors, isPptxConnectorAnchorEdit } from './connectorAnchors.js';
+import { revisePptxDrawings } from '../ast/drawingRevision.js';
+import { shiftParagraphTiming } from './interactiveAnimations.js';
 import { planPptxEdit } from './changePlan.js';
-import { freezePptxSnapshot } from '../ast/immutable.js';
+import { freezePptxSnapshot, isSealedPptxSnapshot } from '../ast/immutable.js';
 import { applyPptxPictureCarousel } from './pictureCarousel.js';
 import { planPptxDrawingCopies } from './duplicateShape.js';
 import { pptxShapeCopyPlacements, pptxShapeNudges, pptxNestedShapeTranslation } from './nudgeShapes.js';
@@ -48,6 +50,9 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
     && command.name === '_MarkAsFinal' && command.remove === true && !options.derived;
   let working = { ast: snapshot.ast, sourceEntries: snapshot.sourceEntries };
   const results = [];
+  const visibilityBatch = commands.length > 1 && commands.every(c => c.kind === 'presentation.setSlideHidden') &&
+    isSealedPptxSnapshot(snapshot.ast) && !snapshot.ast.retiredIdentities.slides.length &&
+    !Object.keys(snapshot.ast.retiredIdentities.shapes).length;
   for (const nested of commands) {
     assertPptxEditKind(nested.kind);
     if (nested.expectedTarget !== undefined) verifyTarget(working.ast, nested);
@@ -55,25 +60,37 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
       throw new Error('文稿已定稿，请先单独恢复编辑。');
     }
     options.signal?.throwIfAborted();
-    const next = applyOne(working, resolveCellKeys(working.ast, nested), options);
+    const next = applyOne(working, resolveCellKeys(working.ast, nested), options, command.kind !== 'document.batch',
+      visibilityBatch && working.ast !== snapshot.ast);
     working = next;
     results.push(working.result);
   }
-  if (working.ast.presentation.slides !== snapshot.ast.presentation.slides) {
+  let affectedSlideIds = working.affectedSlideIds ?? changedPptxPagesInPlace(snapshot.ast, working.ast);
+  if (!affectedSlideIds && working.ast.presentation.slides !== snapshot.ast.presentation.slides) {
     const refreshed = refreshPptxSlideNumbers(snapshot.ast, working.ast, working.sourceEntries, options.signal);
     if (refreshed.changes.length) {
       working = { ...working, ast: refreshed.ast };
       results.push(...refreshed.changes);
     }
   }
-  const previous = new Map(snapshot.ast.presentation.slides.map(slide => [slide.id, slide]));
-  const affectedSlideIds = [];
-  for (const slide of working.ast.presentation.slides) {
-    if (previous.get(slide.id) !== slide) affectedSlideIds.push(slide.id);
-    previous.delete(slide.id);
+  if (!affectedSlideIds) {
+    const previous = new Map(snapshot.ast.presentation.slides.map(slide => [slide.id, slide]));
+    affectedSlideIds = [];
+    for (const slide of working.ast.presentation.slides) {
+      if (previous.get(slide.id) !== slide) affectedSlideIds.push(slide.id);
+      previous.delete(slide.id);
+    }
+    for (const removed of previous.keys()) affectedSlideIds.push(removed);
   }
-  const oldPaths = new Set(snapshot.ast.resourcePaths);
-  const newPaths = new Set(working.ast.resourcePaths);
+  let resourceChanges = { added: [], removed: [] };
+  if (snapshot.ast.resourcePaths !== working.ast.resourcePaths) {
+    const oldPaths = new Set(snapshot.ast.resourcePaths);
+    const newPaths = new Set(working.ast.resourcePaths);
+    resourceChanges = {
+      added: [...newPaths].filter(path => !oldPaths.has(path)),
+      removed: [...oldPaths].filter(path => !newPaths.has(path)),
+    };
+  }
   return Object.freeze({
     ast: freezePptxSnapshot(working.ast),
     sourceEntries: working.sourceEntries,
@@ -83,11 +100,7 @@ export function applyPptxTransaction(snapshot, command, options = {}, baseRevisi
     result: freezePptxSnapshot({
       ...mergeChangeResults(command, results),
       baseRevision: snapshot.revision,
-      affectedSlideIds: [...affectedSlideIds, ...previous.keys()],
-      resourceChanges: {
-        added: [...newPaths].filter(path => !oldPaths.has(path)),
-        removed: [...oldPaths].filter(path => !newPaths.has(path)),
-      },
+      affectedSlideIds, resourceChanges,
     }),
   });
 }
@@ -177,7 +190,28 @@ function retainReviewAnchors(before, after, command) {
   }
 }
 
-function applyOne(working, command, options) {
+// Only a changed predecessor in this pure batch can supply the validated
+// roster. Prove that this step replaced one page without changing its
+// identity or touching drawings or resources. Otherwise reconcile normally.
+function visibilityPart(before, after, command) {
+  const old = before.presentation.slides, next = after.presentation.slides;
+  if (before.source !== after.source || before.presentation.conformance !== after.presentation.conformance ||
+      before.resourcePaths !== after.resourcePaths || before.retiredIdentities !== after.retiredIdentities ||
+      old.length !== next.length || !Object.isFrozen(old) || !Object.isFrozen(next)) return;
+  let part;
+  for (let i = 0; i < old.length; i++) {
+    const previous = old[i], page = next[i];
+    if (previous === page) continue;
+    if (part || !Object.isFrozen(page) || previous.id !== page.id || page.id !== command.slideId ||
+        !page.partPath || previous.partPath !== page.partPath || previous.elements !== page.elements ||
+        previous.notes !== page.notes || previous.background !== page.background ||
+        previous.transition !== page.transition || page.hidden !== command.hidden) return;
+    part = page.partPath;
+  }
+  return part;
+}
+
+function applyOne(working, command, options, collectAffectedSlides = false, validatedVisibility = false) {
   checkTargetLocks(working.ast, command);
   if (command.kind === 'presentation.replaceImage' && (command.replacementMode !== undefined || command.focalPoint !== undefined)) {
     const { replacementMode, focalPoint, ...replace } = command;
@@ -232,13 +266,21 @@ function applyOne(working, command, options) {
     }
     return { ...current, result: mergeChangeResults(command, changes) };
   }
-  const native = editSnapshot(working, command, options);
+  const native = shiftParagraphTiming(working.ast,editSnapshot(working,command,options),command);
   if (!native?.changed) return { ...working, result: mergeChangeResults(command, []) };
   retainReviewAnchors(working.ast,native.ast,command);
   const assets = pruneUnusedPptxMediaAssets(pruneUnusedPptxTextPictures(pruneUnusedPictureFillAssets(native.ast)));
-  const candidate = retainPptxNodeIdentities(working.ast, pruneUnusedPptxAttachmentAssets(assets));
-  const { ast, changedParts } = planPptxEdit(working.ast, candidate, command, native);
-  return { ...working, ast, result: { ...native, changedParts } };
+  const pruned = pruneUnusedPptxAttachmentAssets(assets);
+  // The first changed command still checks every slide ID and part for
+  // uniqueness. Later visibility changes preserve that proof within the batch.
+  if (validatedVisibility && pruned === native.ast) {
+    const part = visibilityPart(working.ast, pruned, command);
+    if (part) return { ...working, ast: pruned, result: { ...native, changedParts: Object.freeze([part]) } };
+  }
+  const candidate = retainPptxNodeIdentities(working.ast, pruned);
+  const revised = revisePptxDrawings(candidate, native.changedNodeIds, options.allocateModification);
+  const { ast, changedParts, affectedSlideIds } = planPptxEdit(working.ast, revised, command, native, collectAffectedSlides);
+  return { ...working, ast, affectedSlideIds, result: { ...native, changedParts } };
 }
 
 function editSnapshot({ ast, sourceEntries }, command, options) {

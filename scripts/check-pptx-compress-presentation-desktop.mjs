@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { sourceFile, photo, sample, inspectPixels, crop } from './pptx-picture-edit-data-fixture.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -7,7 +8,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { unzipSync, zipSync } from 'fflate';
 
 const file = 'pptx-34-native-picture-batch-and-export.pptx';
-export const compressionFixtures = [file];
+export const compressionFixtures = [file,sourceFile];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const both = { hiddenShapes:true, unusedMasters:true };
 
@@ -56,6 +57,9 @@ export async function checkPptxCompressionDesktop(ctx) {
   const source = fixture(create,path);
   writeFileSync(path,source);
   const input = unzipSync(source);
+  const photoPath=join(project,sourceFile);
+  const photoBytes=sample(readFileSync(photoPath),true);
+  writeFileSync(photoPath,photoBytes);
   const reference = create(path,source,{archiveMode:'incremental'});
   const settings = {mode:'custom',ppi:300,quality:65,...both};
   const probe = args=>reference.preview({ view:'presentation-compression',settings,...args });
@@ -193,4 +197,48 @@ export async function checkPptxCompressionDesktop(ctx) {
   writeFileSync(join(output,'package-compression.json'),JSON.stringify(record,null,2)+'\n');
   writeFileSync(join(output,'package-compression-saved.pptx'),readFileSync(path));
   passed('U-S29 S30 S31 S32 active AST package bytes');
+
+  await ctx.toggleMax(false);
+  await openOffice(sourceFile,paper);
+  if(await evaluate('Boolean('+ui('.document-mode[aria-label="编辑"]')+')'))await edit();
+  const photoStatus=await status();
+  const exports=[];
+  for(const [choice,discard] of [['retain',false],['document',true],['discard',true]]) {
+    const predicted=await open();
+    assert.equal(await evaluate(ui(ctl('图片编辑数据'))+'.value'),'document');
+    await set('图片编辑数据',choice);
+    const expected=await calculate('ready');
+    if(discard)assert.equal(predicted,expected);
+    const impact=await evaluate(ui(selector+' .pptx-package-impact')+'.textContent');
+    assert.equal(impact.includes('删除裁剪区域'),discard);
+    assert.equal(impact.includes('删除原图'),discard);
+    if(choice==='discard')await shot('pptx-compression-edit-data');
+    const folder=join(dir,'original-'+choice);
+    mkdirSync(folder,{recursive:true});
+    const name=sourceFile.replace('.pptx','-压缩副本.pptx'),destination=join(folder,name);
+    await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:folder});
+    try {
+      await hit('export picture editing data '+choice,ctl('另存压缩副本'));
+      await until(()=>existsSync(destination)&&readFileSync(destination).length===expected,'picture editing data copy');
+    } finally {await call('Page.setDownloadBehavior',{behavior:'default'})}
+    const bytes=readFileSync(destination);
+    const doc=create(destination,bytes);
+    try {
+      const shape=doc.ast().presentation.slides[1].elements.find(item=>item.id==='5');
+      assert.equal(!!shape.pictureSources.original,!discard);
+      assert.deepEqual(shape.crop,discard?{left:0,top:0,right:0,bottom:0}:crop);
+      const pkg=unzipSync(bytes);
+      assert.equal(!!pkg[photo],!discard);
+      if(!discard)assert.deepEqual(pkg[photo],unzipSync(photoBytes)[photo]);
+      assert.equal(Buffer.from(pkg['ppt/slides/slide2.xml']).includes('a14:imgProps'),!discard);
+      assert.equal(Buffer.from(pkg['ppt/slides/_rels/slide2.xml.rels']).includes('rIdOriginalBitmap'),!discard);
+      const actual=await inspectPixels(bytes,shape.resourceId,discard);
+      exports.push({choice,discard,expected,sha256:hash(bytes),actual,impact});
+    } finally {doc.close()}
+    assert.equal((await status()).revision,photoStatus.revision);
+    assert.equal(hash(readFileSync(photoPath)),hash(photoBytes));
+  }
+  const report={file:sourceFile,source:hash(photoBytes),exports};
+  writeFileSync(join(output,'package-compression-edit-data.json'),JSON.stringify(report,null,2)+'\n');
+  passed('MX-006 retain, discard and document setting on actual compressed copies');
 }

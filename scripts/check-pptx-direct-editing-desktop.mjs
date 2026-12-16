@@ -52,14 +52,22 @@ export async function checkPptxDirectEditingDesktop(context) {
     await hit('enter editing from the default reader', editing);
     await shown(page() + ' [data-slide-shape]', 'editable drawing layer');
   };
-  const go = async index => {
-    await hit('navigate to slide ' + index, nav(index));
+  const currentPage = async index => {
     const { revision } = await host.runtime.dispatch('document.status', { id: await activeDocument() });
     await until(() => evaluate(`${ui(page(index))}?.dataset.documentRevision === ${JSON.stringify(String(revision))}`),
       'render the current revision of slide ' + index);
   };
+  const go = async index => {
+    await hit('navigate to slide ' + index, nav(index));
+    await currentPage(index);
+  };
   const positionChanges = (before, after) => [after.x - before.x, after.y - before.y];
-  const settle = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  const settle = async (index = 1) => {
+    // Committing the AST may precede the matching page projection. Use that
+    // revision for pointer targeting, then wait for the frame to be laid out.
+    await currentPage(index);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+  };
 
   await resize(1620, 970);
   await openOffice(drawings, page());
@@ -234,7 +242,19 @@ export async function checkPptxDirectEditingDesktop(context) {
   await hit('apply italic to the selected text', quick + ' button[aria-label="斜体"]');
   await until(async () => (await object('4')).textBody.paragraphs[0].runs.some(run => run.text === 'Intake' && run.italic),
     'format modifies only the selected native runs');
-  await saveDocument();
+  try { await saveDocument() }
+  catch (cause) {
+    const {revision,dirty,cursor,cleanCursor,astRevision} = await host.runtime.dispatch('document.status',{id:await activeDocument()});
+    const controls = await evaluate(`({
+      activity:document.querySelector('.slide-activity-status')?.textContent,
+      notice:document.querySelector('#notice')?.textContent,
+      dirty:!!document.querySelector('.tab[data-active=true] .tab-dirty:not([hidden])'),
+      surface:document.querySelector('.document-body .slide-surface')?.dataset.documentRevision,
+      editor:!!document.querySelector('[data-slide-inline-editor]'),active:document.activeElement?.className,
+      draft:!!document.querySelector('.slide-draft-status:not([hidden])')
+    })`);
+    throw new Error(JSON.stringify({revision,dirty,cursor,cleanCursor,astRevision,controls}),{cause});
+  }
   await reopenSavedOffice(drawings, page());
   const reopened = await preview();
   const reopenedSlide = reopened.slides[0];
@@ -290,7 +310,7 @@ export async function checkPptxDirectEditingDesktop(context) {
   }, 'table column is resized by dragging its internal edge');
   assert.equal(resizedColumns.columns[0].width + resizedColumns.columns[1].width, table.columns[0].width + table.columns[1].width);
   assert.equal(resizedColumns.bounds.x, table.bounds.x);
-  await settle();
+  await settle(3);
   await drag(border('row', 0), 0, 17);
   const resizedRows = await until(async () => {
     const next = await object(table.id, 3);

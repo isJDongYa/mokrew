@@ -11,14 +11,15 @@ import { officeSourceVersionViews, pdfSaveConflictCode, pptxSaveConflictCode, wo
 import type { WordSourceVersions } from '@mokrew/contracts/document-version';
 import type { Trait } from '@mokrew/trait';
 export type { Format } from '@mokrew/contracts/document-engine';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, hash as cryptoHash, randomUUID } from 'node:crypto';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { now, optionalString, record, string } from '@mokrew/contracts/schema';
 import type { State } from '@mokrew/contracts/schema';
+import { hasPresentationReferences, PptxEditorUse } from './pptxEditorUse.js';
 import type { Store } from '@mokrew/storage';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
-import { sessionOwner, tool, ToolExecutionError } from '@mokrew/contracts/tool';
+import { pptxSelectionReply, sessionOwner, tool, ToolExecutionError } from '@mokrew/contracts/tool';
 import type { ToolContext } from '@mokrew/contracts/tool';
 import { PdfCertificateRegistry } from './pdf-certificates.js';
 import { readWordVersion, WordFileBackups } from './word-versions.js';
@@ -156,6 +157,8 @@ const pptxReadSelectorSchema = {
     address: { type: 'string', maxLength: 447, description: 'chart 范围可传工作表名和地址（如 Review Data!B3）读取嵌入源格。math 范围使用返回的子式地址读取单个节点。节点的 expected 可用于 presentation.setMathSlot。' },
     offset: { type: 'integer', minimum: 0, description: '使用上一页结果的 nextOffset 继续读取。' },
     limit: { type: 'integer', minimum: 1, maximum: 100 },
+    customShowId: { type:'string',minLength:1,maxLength:256,description:'在 slides 传 detail:true 先列方案，再传方案 ID 分页读 customShow 和 members。保留原顺序、隐藏页及重复引用。position 是方案序号，page 是原稿页码，未定位时标 unresolved。沿用 snapshot，不能指定单页、形状或 indexOnly:true。' },
+    indexOnly: { type:'boolean',description:'仅用于 slides。传 true 可分页读页目录，包含 slideId、nodeId、页码、名称、隐藏状态和源部件路径。续页必须沿用 snapshot。不能与 detail:true 同用。省略时仍返回版式、母版、主题和背景。' },
     detail: { type: 'boolean', description: 'text 范围保留文字直接属性，并用 effective、sources、placeholderSources 给出有效值、继承层级和槽位。overview 范围列出自定义属性名称、ID 和类型。slides 范围同时读取实际放映顺序、方案、分节及计时设置。timing 范围分页读取时间轴节点。shape 范围分页读取当前几何。diagram 范围分页读取原生节点关系。' },
     pathIndex: { type: 'integer', minimum: 0, description: 'shape 范围读取这一条自定义路径的原生命令和坐标。使用路径摘要返回的序号，从 0 开始。' },
     query: { type: 'string', maxLength: 512, description: 'search 搜索正文、表格和备注并返回可定位的命中，timing 按节点名、原生类型或结构路径搜索。' },
@@ -239,13 +242,23 @@ export interface DocumentEntry {
   pending?: { hash: string; path: string; cursor: number; wordBackup?: string };
 }
 
+interface PptxRequest {
+  hash: string;
+  result: Promise<unknown>;
+  completed: boolean;
+}
+
 export class Documents {
   readonly certificates: PdfCertificateRegistry;
   private readonly folder: string;
   private readonly wordBackups: WordFileBackups;
   private readonly engines = new Map<string, { format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>();
+  // Keep only registration IDs, scoped by the live engine instance.
+  // Closing or replacing that engine drops any chance of reuse.
+  private readonly pptxImageIds = new WeakMap<object, Map<string, string>>();
   private readonly originals = new Map<string, Buffer>();
-  private readonly pptxRequests = new Map<string, Map<string, { hash: string; result: Promise<unknown> }>>();
+  private readonly pptxRequests = new Map<string, { entries: Map<string, PptxRequest>; completed: number }>();
+  readonly presentationEditors = new PptxEditorUse();
   private readonly sourceStamps = new Map<string, string>();
 
   constructor(readonly store: Store, readonly resources: Pick<Resources, 'bytes' | 'create' | 'describe' | 'get'>,
@@ -458,11 +471,15 @@ export class Documents {
     return provider;
   }
 
+  private sourceStamp(path: string): string {
+    const stat = this.files.statSync(path);
+    return JSON.stringify([path, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+  }
+
   private async refreshSource(entry: DocumentEntry): Promise<DocumentEntry> {
     if (!entry.path || entry.pending || entry.cursor !== entry.cleanCursor) return entry;
     if (!this.files.existsSync(entry.path) && this.originals.has(entry.id)) return entry;
-    const stat = this.files.statSync(entry.path);
-    const stamp = JSON.stringify([entry.path, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+    const stamp = this.sourceStamp(entry.path);
     if (this.sourceStamps.get(entry.id) === stamp) return entry;
     const bytes = this.files.readFileSync(entry.path);
     const version = versionOf(bytes);
@@ -538,6 +555,33 @@ export class Documents {
       ...(peerChanges ? { peerChanges } : {}) };
   }
 
+  recoverPptx(args: Fields, context: ToolContext) {
+    const source = this.tools.path(context, args.source, { mode:'read' });
+    const path = this.tools.path(context, args.path, { mode:'write', followTargetSymlink:false });
+    if (source === path || ![source,path].every(file=>extname(file).toLowerCase()==='.pptx') || this.files.existsSync(path)) {
+      throw new Error('请选择尚不存在的 PPTX 副本路径，不能覆盖文件。');
+    }
+    const engine = this.createPptx?.();
+    if (!engine) throw new Error('演示文稿引擎不可用。');
+    const original = this.files.readFileSync(source);
+    const { bytes, parts, slides } = engine.recoverPptxDirectory(original, context.signal);
+    context.signal.throwIfAborted();
+    if (versionOf(this.files.readFileSync(source)) !== versionOf(original)) throw new Error('恢复过程中原件已变更，请重新打开。');
+    this.files.atomicWriteNew(path,bytes,0o600);
+    return { path, parts, slides };
+  }
+
+  private async openingView(entry: DocumentEntry, editor: boolean, client?: unknown) {
+    if (entry.shared && entry.format === 'pptx') this.presentationEditors.attach(entry.id, client);
+    if (editor && entry.format === 'pptx' && entry.cleanCursor === entry.cursor) {
+      const { content, document } = await this.previewPptx(entry, {view: 'presentation-revision'});
+      if (content && typeof content === 'object' && 'readOnlyRecommended' in content && content.readOnlyRecommended === true) {
+        return { ...document, readOnlyRecommended: true };
+      }
+    }
+    return this.view(entry);
+  }
+
   async open(args: unknown, context: ToolContext, editor = false): Promise<ReturnType<Documents['view']>> {
     const data = record(args);
     const resourceId = optionalString(data.resource, '资源 ID');
@@ -569,10 +613,17 @@ export class Documents {
         });
       }
       if (existing) {
+        if (existing.shared && existing.format === 'pptx') this.presentationEditors.attach(existing.id, data.pptxEditorClient);
         const current = await this.refreshSource(this.get(existing.id));
         if (current.format === 'pdf') await this.engine(current, password, recipient);
-        return this.view(this.get(existing.id));
+        return this.openingView(this.get(existing.id), editor, data.pptxEditorClient);
       }
+      // Seed only the clean PPTX session's source check. Capture the stamp
+      // before reading so a replacement during parsing triggers a fresh read.
+      // Saves still compare the complete disk version before publication.
+      const pptx = documentFormat(name) === 'pptx';
+      if (pptx) context.signal.throwIfAborted();
+      const initialStamp = path && pptx ? this.sourceStamp(path) : undefined;
       const bytes = path ? this.files.readFileSync(path) : this.resources.bytes(resourceId!, this.tools.scope(context));
       const signature = bytes.subarray(0, 8);
       const format = documentFormat(name, signature);
@@ -582,7 +633,8 @@ export class Documents {
       if (!provider.probe(name, signature)) throw new Error('引擎不支持此文档格式');
       const input = { id, name, path, bytes, password, ...(format === 'pdf' && recipient ? { pdfRecipient: recipient } : {}),
         history: [], cleanCursor: 0, cursor: 0 } satisfies OpenDocument;
-      const companions = await this.openWithPdfXrefCompanions(provider, input, format, data.pdfExternalXrefPaths, context);
+      const companions = await this.openWithPdfXrefCompanions(provider, input, format, data.pdfExternalXrefPaths, context,
+        shared ? data.pptxEditorClient : undefined);
       const entry: DocumentEntry = {
         id, schema: 1, liveSource: true, shared, name, path, resourceId, sessionId, homeWorkspaceId,
         workspaceId: shared ? undefined : context.session.workspaceId, format,
@@ -592,7 +644,7 @@ export class Documents {
       try {
         context.signal.throwIfAborted();
         const concurrent = this.store.read().documents?.find(sameDocument);
-        if (concurrent) { provider.close(id); return this.view(this.get(concurrent.id)) }
+        if (concurrent) { provider.close(id); return this.openingView(this.get(concurrent.id), editor, data.pptxEditorClient) }
         for (const { info, bytes } of companions) this.files.atomicWriteNew(join(this.folder, info.id), bytes, 0o600);
         if (password) entry.password = this.credentials.put(password);
         this.store.write(next => { (next.documents ??= []).push(entry) });
@@ -607,13 +659,20 @@ export class Documents {
       }
       this.engines.set(id, { ready: Promise.resolve(), provider, format, path });
       this.originals.set(id, bytes);
-      return this.view(entry);
+      if (initialStamp) this.sourceStamps.set(id, initialStamp);
+      return this.openingView(entry, editor, data.pptxEditorClient);
     } finally { recipient?.bundle.fill(0) }
   }
 
   private async openWithPdfXrefCompanions(provider: DocumentEngine, input: OpenDocument, format: Format,
-    selectedPaths: unknown, context: ToolContext): Promise<{ info: PdfXrefCompanion; bytes: Buffer }[]> {
-    if (selectedPaths === undefined) { await provider.open(input); return []; }
+    selectedPaths: unknown, context: ToolContext, pptxClient?: unknown): Promise<{ info: PdfXrefCompanion; bytes: Buffer }[]> {
+    if (selectedPaths === undefined) {
+      if (format === 'pptx' && input.path && pptxClient) {
+        await this.presentationEditors.open(input.path, pptxClient, context.signal, signal => provider.open(input, signal));
+      } else if (format === 'pptx') await provider.open(input, context.signal);
+      else await provider.open(input);
+      return [];
+    }
     if (format !== 'pdf' || !input.path || input.pdfRecipient || typeof input.password === 'string'
       || !Array.isArray(selectedPaths) || selectedPaths.length > xrefCompanionLimit
       || selectedPaths.some(path => typeof path !== 'string' || !isAbsolute(path) || !pdfExternalXrefName.test(basename(path)))) {
@@ -911,7 +970,10 @@ export class Documents {
       throw new Error('演示文稿版本已更改，请重新读取资源。');
     }
     if (!asset) throw new Error('找不到文档资源');
-    return { mime: asset.mimeType, base64: Buffer.from(asset.bytes).toString('base64') };
+    // PPTX readPreviewResource has already isolated the asset from the AST.
+    // Encode that independent buffer directly, without another media-sized copy.
+    const bytes = entry.format === 'pptx' && Buffer.isBuffer(asset.bytes) ? asset.bytes : Buffer.from(asset.bytes);
+    return { mime: asset.mimeType, base64: bytes.toString('base64') };
   }
 
   private scanPaths(paths: unknown, context: ToolContext): string[] {
@@ -991,7 +1053,7 @@ export class Documents {
           compareSaved: args.compareSaved, expectedRegion: args.expectedRegion } } :
         { view: 'pptx-agent-resource', resource: string(args.resource, '图像资源'), selector: { snapshot: args.snapshot },
           savedSource: revision === undefined }, context.signal) as
-        { bytes: Uint8Array; mimeType: string; snapshot: string; revision: number; metadata: Fields };
+        { bytes: Uint8Array; mimeType: string; snapshot: string; revision: number; resourceId?: string; metadata: Fields };
       context.signal.throwIfAborted();
       if (revision !== undefined && (this.get(id).revision !== revision || this.engines.get(id)?.provider !== provider)) {
         throw new Error('演示文稿版本已更改，请重新读取资源。');
@@ -999,7 +1061,26 @@ export class Documents {
       if (!asset?.mimeType.startsWith('image/')) throw new Error('所选资源不是图像');
       if (page) return { ...this.resources.create(name + '-page-' + asset.metadata.page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType),
         pptx: { ...asset.metadata, snapshot: asset.snapshot, revision: asset.revision } };
-      return this.resources.create(name + '-image', asset.bytes, this.tools.scope(context), asset.mimeType);
+      const scope = this.tools.scope(context);
+      const active = this.engines.get(id);
+      // The provider above still authorizes and reads every request.
+      // A fresh, explicitly pinned live result may reuse the registration
+      // only after Resources verifies its scope and every byte on disk.
+      if (active && revision !== undefined && scope.workspaceId && scope.sessionId && scope.sessionId !== 'workbench' &&
+          typeof args.resource === 'string' && args.resource === asset.resourceId && asset.snapshot && args.snapshot === asset.snapshot) {
+        const key = createHash('sha256').update(JSON.stringify([scope.workspaceId, scope.sessionId,
+          id, revision, asset.snapshot, asset.revision, args.resource, name, asset.mimeType])).digest('hex');
+        const recent = this.pptxImageIds.get(active) ?? new Map<string, string>();
+        const previous = recent.get(key);
+        const image = this.resources.create(name + '-image', asset.bytes, scope, asset.mimeType, undefined,
+          { pptxImage: previous ?? '' });
+        recent.delete(key);
+        if (recent.size >= 64) recent.delete(recent.keys().next().value!);
+        recent.set(key, image.id);
+        this.pptxImageIds.set(active, recent);
+        return image;
+      }
+      return this.resources.create(name + '-image', asset.bytes, scope, asset.mimeType);
     }
     if (format === 'pdf') {
       const policy = await provider.project(id, { view: 'security' }, context.signal) as { access?: { copy: boolean } };
@@ -1091,22 +1172,40 @@ export class Documents {
     if (request === undefined) return perform();
     if (entry.format !== 'pptx' || typeof request !== 'string' || !request.trim() || request.length > 128
         || !Number.isSafeInteger(args.revision)) throw new TypeError('演示文稿重试需要请求标识和基准版本');
-    const requests = this.pptxRequests.get(id) ?? new Map();
-    const hash = createHash('sha256').update(JSON.stringify([fromAgent, args.revision, args.enterEdit === true, args.direction, args.command])).digest('hex');
+    const cache = this.pptxRequests.get(id) ?? { entries: new Map<string, PptxRequest>(), completed: 0 };
+    const requests = cache.entries;
     const prior = requests.get(request);
+    // A replay can legitimately carry an earlier revision. For a new ID
+    // let changeDocument reject a stale revision before reserving a slot.
+    if (!prior && args.revision !== entry.revision) return perform();
+    const hash = cryptoHash('sha256', JSON.stringify([fromAgent, args.revision, args.enterEdit === true, args.direction, args.command]), 'hex');
     if (prior) {
       if (prior.hash !== hash) throw new Error('该请求标识已用于其他操作');
       return structuredClone(await prior.result);
     }
-    const result = perform();
-    if (requests.size >= 128) requests.delete(requests.keys().next().value!);
-    requests.set(request, { hash, result });
-    this.pptxRequests.set(id, requests);
-    try { return structuredClone(await result); }
-    catch (error) {
-      if (requests.get(request)?.result === result) requests.delete(request);
+    const registered = { hash, result: perform(), completed: false };
+    requests.set(request, registered);
+    this.pptxRequests.set(id, cache);
+    let receipt: unknown;
+    try {
+      receipt = await registered.result;
+    } catch (error) {
+      requests.delete(request);
+      if (!requests.size && this.pptxRequests.get(id) === cache) this.pptxRequests.delete(id);
       throw error;
     }
+    // Only successful commands consume the 128 replay slots. Preserve
+    // registration order and keep concurrent retries attached to their work.
+    registered.completed = true;
+    if (++cache.completed > 128) {
+      for (const [key, item] of requests) {
+        if (!item.completed) continue;
+        requests.delete(key);
+        cache.completed--;
+        break;
+      }
+    }
+    return structuredClone(receipt);
   }
 
   async editPdf(id: string, args: Fields, fromAgent = false): Promise<unknown> {
@@ -1152,8 +1251,10 @@ export class Documents {
     if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
     signal?.throwIfAborted();
     let cursor = entry.cursor;
-    const history = [...this.history(entry)];
     const verb = args.direction;
+    // A PPTX preflight or rejected/no-op command never publishes history.
+    // Preserve the other engines' early history validation (including sealed PDF).
+    let pendingHistory = entry.format === 'pptx' ? undefined : [...this.history(entry)];
     let clean = entry.cleanCursor;
     if (verb === 'undo') {
       if (!native.undo(id)) return this.view(entry);
@@ -1193,9 +1294,11 @@ export class Documents {
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
       if (clean > cursor) clean = -1;
-      history.splice(cursor, history.length - cursor, replay);
+      pendingHistory ??= entry.history.slice(0, cursor);
+      pendingHistory.splice(cursor, pendingHistory.length - cursor, replay);
       cursor += 1;
     }
+    const history = pendingHistory ?? entry.history.slice();
     let next = sealed;
     let recoveryBase = entry.recoveryBase;
     let updated: ReturnType<Documents['view']>;
@@ -1472,13 +1575,15 @@ export class Documents {
     const entry=this.get(id);
     if (entry.format!=='pptx'||entry.path===target||extname(target).toLowerCase()!=='.pptx')
       throw new Error('请选择独立的 .pptx 演示文稿路径。');
-    const validate=()=>{
+    // The initial entry was read synchronously above. After any asynchronous
+    // work re-read the live session before creating or replacing the copy.
+    const validate=(current?:DocumentEntry)=>{
       signal.throwIfAborted();
-      const current=this.get(id);
+      current ??= this.get(id);
       if (current.revision!==request.revision||current.path!==entry.path||current.version!==entry.version)
         throw new Error('演示文稿已更改，请重新保存。');
     };
-    validate();
+    validate(entry);
     const render=async (engine:DocumentEngine,sourceId:string,unchanged:boolean)=>{
       let converted:Buffer|undefined;
       const result=record(await engine.project(sourceId,{view:'presentation-save-copy',targetPath:target,
@@ -1573,8 +1678,11 @@ export class Documents {
     return { path: target, name: basename(target), size: bytes.length, version: versionOf(bytes) };
   }
 
-  async save(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
+  async save(id: string, target?: string, context?: ToolContext, expectedRevision?: unknown): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
+    if (entry.format === 'pptx' && expectedRevision !== undefined && expectedRevision !== entry.revision) {
+      throw new Error('当前文档版本已变化，请重新读取');
+    }
     const destination = target ?? entry.path;
     if (!destination) throw new Error('请为资源副本选择保存路径');
     const path = context ? this.tools.path(context, destination, { mode: 'write' }) : destination;
@@ -1590,7 +1698,29 @@ export class Documents {
       }
     };
     assertSaveRevision();
-    if (entry.format === 'pptx' && path === entry.path) engine.editable(id);
+    const externalChange = () => {
+      const error = new Error('磁盘文件已外部修改，请选择另存或重新打开');
+      const code = entry.format === 'docx' ? wordSaveConflictCode : entry.format === 'xlsx' ? xlsxSaveConflictCode
+        : entry.format === 'pptx' ? pptxSaveConflictCode : entry.format === 'pdf' ? pdfSaveConflictCode : undefined;
+      return code ? Object.assign(error, { code }) : error;
+    };
+    // The target and the editing session have already passed permission,
+    // extension and revision checks. Avoid compiling an occupied Save As
+    // target. Keep the post-serialize check and exclusive create for races.
+    if (entry.format === 'pptx' && entry.mode === 'edit' && path !== entry.path && this.files.existsSync(path)) {
+      throw new Error('另存目标已存在');
+    }
+    if (entry.format === 'pptx' && path === entry.path) {
+      engine.editable(id);
+      // A clean PPTX can still have a long edit history. Saving it in place
+      // only verifies the existing saved revision and the actual disk bytes.
+      if (entry.cleanCursor === entry.cursor) {
+        const disk = readWordVersion(path, this.files);
+        if (disk.state !== 'available' || disk.file.version !== entry.version) throw externalChange();
+        assertSaveRevision();
+        return this.view(entry);
+      }
+    }
     const bytes = Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0));
     assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
@@ -1603,12 +1733,6 @@ export class Documents {
     }
     const found = this.files.existsSync(path);
     const current = historyFormat(entry.format) && path === entry.path ? readWordVersion(path, this.files) : undefined;
-    const externalChange = () => {
-      const error = new Error('磁盘文件已外部修改，请选择另存或重新打开');
-      const code = entry.format === 'docx' ? wordSaveConflictCode : entry.format === 'xlsx' ? xlsxSaveConflictCode
-        : entry.format === 'pptx' ? pptxSaveConflictCode : entry.format === 'pdf' ? pdfSaveConflictCode : undefined;
-      return code ? Object.assign(error, { code }) : error;
-    };
     if (path === entry.path) {
       const matches = current ? current.state === 'available' && current.file.version === entry.version
         : found && versionOf(this.files.readFileSync(path)) === entry.version;
@@ -1834,6 +1958,28 @@ export class Documents {
       context ? this.tools.scope(context) : { workspaceId: entry.workspaceId, sessionId: entry.sessionId });
     return this.resources.describe(asset.id);
   }
+  // A clean tab close may shed the parsed tree, never the persistent record.
+  // The next preview rebuilds the same id through engine() and refreshSource().
+  releasePptxEditor(id: string, client: unknown, revision: unknown): { released: boolean } {
+    const state = this.store.read();
+    const entry = state.documents?.find(doc => doc.id === id);
+    const live = this.engines.get(id);
+    if (!this.presentationEditors.detach(id, client) || !entry?.shared || entry.format !== 'pptx'
+      || !entry.liveSource || !entry.path || entry.revision !== revision || entry.pending
+      || entry.cursor !== entry.cleanCursor || entry.history.length || entry.protectedHistory
+      || entry.password || entry.modifyPasswordCredential || entry.recoveryBase || this.pptxRequests.has(id)
+      || !live || live.provider !== this.formatEngine('pptx') || hasPresentationReferences(state, id)
+      || !this.files.existsSync(entry.path) || versionOf(this.files.readFileSync(entry.path)) !== entry.version) {
+      return { released: false };
+    }
+    live.provider.close(id);
+    this.engines.delete(id);
+    this.originals.delete(id);
+    this.sourceStamps.delete(id);
+    this.presentationEditors.forget(id);
+    return { released: true };
+  }
+
   async discard(id: string, revision?: unknown): Promise<{ closed: boolean }> {
     const entry = this.get(id);
     if (revision !== undefined && revision !== entry.revision) throw new Error('文档已被另一个操作修改');
@@ -1841,6 +1987,7 @@ export class Documents {
     this.engines.delete(id);
     this.originals.delete(id);
     this.pptxRequests.delete(id);
+    this.presentationEditors.forget(id);
     this.sourceStamps.delete(id);
     const modifyPasswordCredential = this.store.write(next => {
       const current = next.documents?.find(item => item.id === id);
@@ -1860,6 +2007,7 @@ export class Documents {
     for (const id of this.engines.keys()) await this.closeLive(id);
     this.engines.clear();
     this.originals.clear();
+    this.presentationEditors.clear();
     this.sourceStamps.clear();
   }
   private async closeLive(id: string): Promise<void> {
@@ -1992,6 +2140,9 @@ export class Documents {
               document: document.format === 'pptx' ? { ...document, readSource: 'saved' } : document,
               content: await provider.project(id, readRequest(document.format), context.signal),
             }));
+          if (entry?.format === 'pptx' && (content as {content?:Fields} | undefined)?.content?.kind === 'pptx.ast-selection') {
+            return pptxSelectionReply(content,[view]);
+          }
           return { ok: true, text: JSON.stringify(content), value: content, views: [view] };
         }),
       };
@@ -2077,6 +2228,9 @@ const documentId = (owner: Documents, args: Fields, signal: AbortSignal) => owne
 
 export const documentOperations = {
   'document.open': (owner, args, signal) => owner.open(args, owner.context(args, signal), args.editor === true),
+  'document.cancelPptxOpen': (owner, args, signal) => owner.presentationEditors.cancel(
+    owner.tools.path(owner.context(args, signal), args.path, { mode: 'read' }), args.client),
+  'document.recoverPptx': (owner, args, signal) => owner.recoverPptx(args, owner.context(args, signal)),
   'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal), signal,
     args.checkSource === true, args.keepDraft === true),
   'document.preview': (owner, args, signal) => owner.preview(documentId(owner, args, signal), args, signal),
@@ -2127,8 +2281,9 @@ export const documentOperations = {
       return owner.saveProtectedOfficeCopy(id, path, documentPassword(args.password), args.revision, signal);
     }
     const context = owner.context(args, signal);
-    return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context);
+    return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context, args.revision);
   },
   'document.download': (owner, args, signal) => owner.download(documentId(owner, args, signal)),
+  'document.releasePptxEditor': (owner, args, signal) => owner.releasePptxEditor(documentId(owner, args, signal), args.client, args.revision),
   'document.discard': (owner, args, signal) => owner.discard(documentId(owner, args, signal), args.revision),
 } satisfies Operations<Documents>;

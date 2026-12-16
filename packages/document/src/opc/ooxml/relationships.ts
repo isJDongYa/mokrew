@@ -43,8 +43,9 @@ export function inspectOoxmlRelationshipGraph(entries) {
 export function updateOoxmlRelationships(entries, sourcePart, update, xmlParts?: OoxmlPartDrafts) {
     const current = xmlParts ?? entries;
     const normalizedSourcePart = normalizedRelationshipSource(current, sourcePart);
-    const mutations = (update.upsert ?? []).map((mutation) => normalizeMutation(normalizedSourcePart, mutation));
-    const removeIds = (update.removeIds ?? []).map(validatedRelationshipId);
+    const syntax = update.relationshipIdSyntax;
+    const mutations = (update.upsert ?? []).map((mutation) => normalizeMutation(normalizedSourcePart, mutation, syntax));
+    const removeIds = (update.removeIds ?? []).map(id => validatedRelationshipId(id, syntax));
     assertUniqueMutationIds(mutations, removeIds);
     const relationshipPart = relationshipPartForSource(normalizedSourcePart);
     const hadRelationshipPart = current.has(relationshipPart);
@@ -122,8 +123,8 @@ function normalizedRelationshipSource(entries, sourcePart) {
     }
     return normalized;
 }
-function normalizeMutation(sourcePart, mutation) {
-    const id = validatedRelationshipId(mutation.id);
+function normalizeMutation(sourcePart, mutation, syntax) {
+    const id = validatedRelationshipId(mutation.id, syntax);
     const type = mutation.type.trim();
     if (!/^[A-Za-z][A-Za-z0-9+.-]*:[^\s]+$/u.test(type)) {
         throw new TypeError(`OPC relationship type must be an absolute URI: ${mutation.type}`);
@@ -145,9 +146,15 @@ function normalizeMutation(sourcePart, mutation) {
     }
     return Object.freeze({ id, type, target, targetMode: mutation.targetMode });
 }
-function validatedRelationshipId(id) {
+// XML 1.0 (fifth edition), NameStartChar and NameChar excluding ':'.
+// Existing relationship IDs may be non-ASCII. Opt in when preserving
+// imported XML IDs, leaving the usual generated-ID contract unchanged.
+const ncStart = 'A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF'
+    + '\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\u{10000}-\\u{EFFFF}';
+const ncName = new RegExp('^['+ncStart+']['+ncStart+'0-9.\\u00B7\\u0300-\\u036F\\u203F-\\u2040-]*$', 'u');
+function validatedRelationshipId(id, syntax) {
     const value = id.trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/u.test(value)) {
+    if (syntax === 'ncname' ? !ncName.test(value) : !/^[A-Za-z_][A-Za-z0-9_.-]*$/u.test(value)) {
         throw new TypeError(`OPC relationship Id is invalid: ${id}`);
     }
     return value;

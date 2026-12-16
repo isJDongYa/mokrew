@@ -28,6 +28,13 @@ const diagramsBySlide = (session, id) => slides(session).find(slide => slide.id 
 const readNodes = (session, slideId, shapeId, selector = {}) => session.preview({ view:'pptx-agent-ast',
   selector:{ scope:'diagram',slideId,shapeId,...selector } }).pptx.nodes;
 const previewImageSources = shape => shape.diagram.drawing.filter(item=>item.fill?.kind==='image').map(item=>item.fill);
+function checkChangedParts(receipt,bytes) {
+  const before=unzipSync(original),after=unzipSync(bytes);
+  const files=new Set([...Object.keys(before),...Object.keys(after)]);
+  const changed=[...files].filter(name=>!name.endsWith('/') &&
+    (!before[name]||!after[name]||!Buffer.from(before[name]).equals(after[name]))).sort();
+  assert.deepEqual([...receipt.changedParts].sort(),changed);
+}
 
 function validateNative(bytes, shape, slidePart) {
   const parts = unzipSync(bytes);
@@ -48,7 +55,8 @@ test('PPTX-E220 converts the actual list into native editable SmartArt and retai
     const initial = slides(native)[0].elements[0];
     assert.ok(initial.textBody.paragraphs.every(paragraph => paragraph.bullet.kind === 'character'));
     assert.deepEqual(initial.textBody.paragraphs.map(paragraph => paragraph.text), labels);
-    assert.equal(native.apply({ kind: 'presentation.convertListToDiagram', slideId: slides(native)[0].id, shapeId: initial.id }).changed, true);
+    const receipt=native.apply({ kind: 'presentation.convertListToDiagram', slideId: slides(native)[0].id, shapeId: initial.id });
+    assert.equal(receipt.changed,true);
     created = diagram(native, 0);
     assert.equal(created.id, initial.id);
     assert.deepEqual(created.bounds, initial.bounds);
@@ -60,6 +68,7 @@ test('PPTX-E220 converts the actual list into native editable SmartArt and retai
     assert.deepEqual(readNodes(native,slides(native)[0].id,created.id,{limit:2}).items.map(item=>item.text),labels.slice(0,2));
     assert.equal(native.state().legacyFallbackCount, 0);
     bytes = native.serialize();
+    checkChangedParts(receipt,bytes);
     assert.deepEqual(Buffer.from(compilePptxArchive(native.ast(),readOoxmlArchive(original)).bytes),Buffer.from(bytes));
   } finally { native.close(); }
   validateNative(bytes, created, 'ppt/slides/slide1.xml');
@@ -84,8 +93,9 @@ test('PPTX-E263 builds a native picture-and-caption diagram and remaps raster re
     const snapshot = native.ast();
     const initial = slides(native)[1];
     assert.deepEqual(initial.elements.map(shape => shape.description), captions);
-    assert.equal(native.apply({ kind: 'presentation.convertPicturesToDiagram', slideId: initial.id,
-      shapeIds: initial.elements.map(shape => shape.id) }).changed, true);
+    const receipt=native.apply({ kind: 'presentation.convertPicturesToDiagram', slideId: initial.id,
+      shapeIds: initial.elements.map(shape => shape.id) });
+    assert.equal(receipt.changed,true);
     created = diagram(native, 1);
     assert.equal(slides(native)[1].elements.length, 1);
     assert.deepEqual(created.diagram.labels, captions);
@@ -95,6 +105,7 @@ test('PPTX-E263 builds a native picture-and-caption diagram and remaps raster re
     assert.equal(native.ast().shapeStructureEdits.at(-1).kind,'insertDiagram');
     assert.equal(native.state().legacyFallbackCount, 0);
     bytes = native.serialize();
+    checkChangedParts(receipt,bytes);
     assert.deepEqual(Buffer.from(compilePptxArchive(native.ast(),readOoxmlArchive(original)).bytes),Buffer.from(bytes));
   } finally { native.close(); }
   validateNative(bytes, created, 'ppt/slides/slide2.xml');

@@ -38,7 +38,7 @@ export async function checkPptxShapeLinkDesktop(context) {
   await hit('open the selected shape’s hyperlink dialog', '.document-ribbon:not([hidden]) button[aria-label="对象超链接"]:not(:disabled)');
   await evaluate(`(() => {
     const form = document.querySelector('.form-popover form');
-    form.querySelector('input[aria-label="网址"]').value = ${JSON.stringify(target)};
+    form.querySelector('input[aria-label="对象的网址或本机文件"]').value = ${JSON.stringify(target)};
     form.querySelector('input[aria-label="屏幕提示"]').value = ${JSON.stringify(tooltip)};
     form.requestSubmit();
   })()`);

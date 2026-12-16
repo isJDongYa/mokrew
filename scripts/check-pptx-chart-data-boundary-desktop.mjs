@@ -201,3 +201,73 @@ export async function checkPptxChartDataBoundaryDesktop(context) {
   }
   passed('PPTX-093 PPTX-UI-025');
 }
+
+export const sharedChartFixtures = ['part','workbook'].map(name =>
+  'regressions/chart-ownership/pptx-07-shared-chart-' + name + '.pptx');
+
+export async function checkSharedChartDataDesktop(context) {
+  const { activeDocument, call, evaluate, hit, host, mouseClick, openOffice, passed, project,
+    reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until } = context;
+  const scope = popup + ' input[name="chart-data-scope"]';
+  const visible = selector => evaluate('Boolean(' + ui(selector) + '?.getClientRects().length)');
+  const info = async page => (await host.runtime.dispatch('document.preview', {
+    id:await activeDocument(), view:'pptx-agent-ast', selector:{scope:'chart',page,shapeId:'5',detail:true},
+  })).content.pptx.chart;
+  const state = async () => Promise.all([2,3].map(async page => {
+    const c = await info(page);
+    return [c.series.points.items[0].value, c.sharedData?.references ?? 1];
+  }));
+  const verify = async expected => until(async () => {
+    const current = await state();
+    return JSON.stringify(current) === JSON.stringify(expected) && current;
+  }, 'await both chart caches and their current ownership ' + JSON.stringify(expected));
+  const receipts = [];
+  for (const fixture of sharedChartFixtures) {
+    const file = fixture.split('/').at(-1), path = join(project,file);
+    const hash = () => createHash('sha256').update(readFileSync(path)).digest('hex');
+    const row = {fixture, input:hash(), steps:[]};
+    await resize(1700,1020);
+    await openOffice(file,paper(1));
+    const initial = [[42,2],[42,2]], together = [[97,2],[97,2]], local = [[74,1],[97,1]];
+    await verify(initial);
+    for (const [mode,change,before,after] of [['shared',97,initial,together],['selection',74,together,local]]) {
+      const enter = '.document-mode[aria-label="编辑"]';
+      if (await visible(enter)) await hit('edit source from the file tree',enter);
+      await until(()=>visible('.document-mode[aria-label="只读"]:not([aria-busy])'),'enter editing');
+      await mouseClick('.office-nav [data-slide-number="2"]');
+      const shape = object(2,'5');
+      await until(()=>visible(shape+' .office-chart'),'show the first chart');
+      await mouseClick(shape);
+      await until(()=>visible(shape+'.office-active-object'),'selected chart owns the inspector');
+      await hit('chart tools',ribbon+' [role=tab][aria-label="图表工具"]');
+      await mouseClick(control('编辑图表数据'));
+      await until(()=>visible(scope),'shared data scope appears');
+      assert.equal(await evaluate(ui(scope+':checked')+'.value'),'selection');
+      if (mode === 'shared') {
+        await mouseClick(scope+'[value="shared"]');
+        await until(()=>evaluate(ui(scope+':checked')+'.value==="shared"'),'select the shared workbook scope');
+      }
+      await mouseClick(value);
+      await evaluate(ui(value)+'.select()');
+      await call('Input.insertText',{text:String(change)});
+      await shot('checklist-pptx-shared-chart-'+mode);
+      await mouseClick(popup+' button[type=submit]');
+      await until(async()=>!await visible(popup),'apply the change as one transaction');
+      await verify(after);
+      for (const [label,expected] of [['撤销',before],['重做',after]]) {
+        await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+        await verify(expected);
+      }
+      await saveDocument();
+      const saved = mode+'-'+file;
+      copyFileSync(path,join(savedChecklistSamples,saved));
+      await reopenSavedOffice(file,paper(2));
+      const checked = await verify(after);
+      row.steps.push({mode,change,after:checked,saved,sha256:hash()});
+    }
+    receipts.push(row);
+    await toggleMax(false);
+  }
+  writeFileSync(join(savedChecklistSamples,'shared-chart.json'),JSON.stringify(receipts,null,2)+'\n');
+  passed('PPTX-AB04-P137-P138-live-shared-and-independent-charts');
+}

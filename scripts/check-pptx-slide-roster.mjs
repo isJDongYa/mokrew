@@ -95,3 +95,47 @@ test('Comparison distinguishes an authored Slide 1 from a changing display numbe
     }
   } finally { inferred.close(); authored.close(); other.close() }
 });
+
+test('Cross-file comparison resolves only complete, unique shape positions within one parent', () => {
+  const file = join(fixtures, 'pptx-02-shapes-groups-and-layering.pptx');
+  const doc = createPptxDocumentSession(file, readFileSync(file));
+  try {
+    const ast = doc.ast(), presentation = ast.presentation, slide = presentation.slides[0];
+    const version = (elements, snapshot) => ({
+      snapshot, origin: 'file', entries: doc.entries(),
+      ast: { ...ast, presentation: { ...presentation, slides: [{ ...slide, elements, directElements: elements }] } },
+    });
+    const rectangles = slide.elements.filter(n => n.id === '5' || n.id === '6');
+    const [a, b] = rectangles;
+    assert.equal(rectangles.length, 2);
+    const diff = (before, after) => compareVersions(version(after, 'b'), version(before, 'a'), { limit: 100 }, false).differences.items;
+    assert.deepEqual(diff(rectangles, rectangles), []);
+    const renamed = diff(rectangles, [{ ...b, id: '32' }, { ...a, id: '33', name: 'Renamed' }]);
+    assert(!renamed.some(row => row.requiresConfirmation || row.restore));
+    assert.equal(renamed.filter(row => row.kind === 'shape-moved').length, 1);
+    const change = renamed.find(row => row.kind === 'object' && row.field === 'name');
+    assert.equal(change.basis, 'content-and-position');
+    assert.equal(change.previousShapeId, '5');
+    assert.equal(change.shapeId, '33');
+    assert.equal(change.before, a.name);
+    assert.equal(change.after, 'Renamed');
+    // An unresolved bucket has to survive intact without arbitrary pairings.
+    for (const next of [
+      [a, { ...b, bounds: a.bounds }],
+      [{ ...a, bounds: b.bounds }, { ...b, bounds: a.bounds }],
+      [a, { ...b, bounds: { ...b.bounds, x: b.bounds.x + 1 } }],
+      [a, { ...b, bounds: undefined }],
+    ]) {
+      for (const rows of [diff(rectangles, next), diff(next, rectangles)]) {
+        const unresolved = rows.filter(row => row.kind === 'shape-ambiguous');
+        assert.equal(unresolved.length, 1);
+        assert.deepEqual(unresolved[0].before, ['5', '6']);
+        assert.deepEqual(unresolved[0].after, ['5', '6']);
+        assert.equal(unresolved[0].requiresConfirmation, true);
+        assert(!rows.some(row => row.restore || row.shapeId));
+      }
+    }
+  } finally {
+    doc.close();
+  }
+});

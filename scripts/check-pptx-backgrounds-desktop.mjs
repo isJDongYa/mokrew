@@ -89,8 +89,16 @@ export async function checkPptxBackgroundsDesktop(context) {
     await until(() => evaluate('Boolean(' + address + ')'), 'desktop background image picker opens');
     await evaluate(`(() => { const address = ${address}; address.value = ${JSON.stringify(project)}; address.form.requestSubmit() })()`);
     await until(() => evaluate('Boolean(' + row + ')'), 'picker lists packaged test1 bitmap');
-    await evaluate(`${row}.click(); ${ui(picker + ' .path-picker-accept')}.click()`);
-    await until(() => evaluate('!' + ui(picker)), 'selected background bitmap opens');
+    await until(() => evaluate('!' + address + '.disabled'), 'finish browsing the background folder');
+    await evaluate(row + '.click()');
+    const accept = ui(picker + ' .path-picker-accept');
+    await until(() => evaluate('!' + accept + '.disabled'), 'enable the selected local background bitmap');
+    await evaluate(accept + '.click()');
+    await until(async () => {
+      const error = await evaluate(`${ui(picker + ' .path-picker-error')}?.textContent`);
+      if (error) throw Error('Background selection failed: '+error);
+      return evaluate('!' + ui(picker));
+    }, 'selected background bitmap opens');
   };
 
   await resize(1780, 1100);
@@ -109,11 +117,21 @@ export async function checkPptxBackgroundsDesktop(context) {
   mkdirSync(output, { recursive: true });
   await call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: output });
   const exported = join(output, 'Picture background-background.png');
+  assert.ok(!existsSync(exported),'background export target is new');
+  const pngEnd=Buffer.from('0000000049454e44ae426082','hex');
+  let downloaded;
   try {
     await hit('save rendered background as PNG', action('保存背景为图像'));
-    await until(() => existsSync(exported), 'desktop downloads the selected background PNG');
+    await until(() => {
+      // Chromium may create an empty destination before the download completes.
+      if (!existsSync(exported)) return false;
+      const bytes=readFileSync(exported);
+      if (!bytes.subarray(-pngEnd.length).equals(pngEnd)) return false;
+      downloaded=bytes;
+      return true;
+    }, 'desktop finishes the selected background PNG');
   } finally { await call('Page.setDownloadBehavior', { behavior: 'default' }) }
-  const image = await pixmap(readFileSync(exported));
+  const image = await pixmap(downloaded);
   assert.deepEqual([image.width, image.height], [1280, 720]);
   assert.ok(close(image.ctx.getImageData(12, 12, 1, 1).data, [218,79,54,255]));
   assert.ok(close(image.ctx.getImageData(1268, 708, 1, 1).data, [18,60,113,255]));

@@ -32,17 +32,35 @@ function directory(fd:number, offset:number) {
   return read(fd,offset,12 + tables*16);
 }
 
-function identify(fd:number, file:string, offset:number, face:number) {
-  const header = directory(fd,offset), names = fontTable(header,'name'), os = fontTable(header,'OS/2');
-  if (!names || !os || os.length < 64 || names.length > 524288) return;
-  const table = read(fd,names.offset,names.length), style = read(fd,os.offset,64);
+const nameTag = Buffer.from('name').readUInt32BE();
+const styleTag = Buffer.from('OS/2').readUInt32BE();
+
+function identify(fd:number, file:string, offset:number, face:number, header = read(fd,offset,12)) {
+  const countTables = header.readUInt16BE(4);
+  if (countTables > 256) throw new RangeError('Font table count limit');
+  const tables = read(fd,offset+12,countTables*16);
+  // Locate both records in one pass, preserving fontTable's ASCII tag
+  // decoding (high bit ignored) and first match for repeated tags.
+  let nameIndex = -1, styleIndex = -1;
+  for (let i=0;i<tables.length;i+=16) {
+    const tag = tables.readUInt32BE(i) & 0x7f7f7f7f;
+    if (nameIndex < 0 && tag === nameTag) nameIndex = i;
+    if (styleIndex < 0 && tag === styleTag) styleIndex = i;
+    if (nameIndex >= 0 && styleIndex >= 0) break;
+  }
+  if (nameIndex < 0 || styleIndex < 0 || tables.readUInt32BE(styleIndex+12) < 64) return;
+  const nameLength = tables.readUInt32BE(nameIndex+12);
+  if (nameLength > 524288) return;
+  const table = read(fd,tables.readUInt32BE(nameIndex+8),nameLength);
+  const style = read(fd,tables.readUInt32BE(styleIndex+8),64);
   const candidate = {file,offset,face,weight:style.readUInt16BE(4),italic:!!(style.readUInt16BE(62)&1)};
   const count = table.readUInt16BE(2), base = table.readUInt16BE(4);
   if (count > 4096 || count*12+6 > table.length) return;
   const aliases = new Set<string>();
   for (let i=6;i<6+count*12;i+=12) {
-    const macRoman = table.readUInt16BE(i) === 1 && table.readUInt16BE(i+2) === 0;
-    if (!macRoman && ![0,3].includes(table.readUInt16BE(i)) || ![1,16].includes(table.readUInt16BE(i+6))) continue;
+    const platform = table.readUInt16BE(i), field = table.readUInt16BE(i+6);
+    const macRoman = platform === 1 && table.readUInt16BE(i+2) === 0;
+    if ((!macRoman && platform !== 0 && platform !== 3) || (field !== 1 && field !== 16)) continue;
     const start = base+table.readUInt16BE(i+10), length = table.readUInt16BE(i+8);
     if (length > 512 || start+length > table.length) continue;
     const data = table.subarray(start,start+length);
@@ -77,7 +95,7 @@ function index() {
         try {
           fd = openSync(path,'r');
           const header = read(fd,0,12);
-          if (header.toString('ascii',0,4) !== 'ttcf') identify(fd,path,0,0);
+          if (header.toString('ascii',0,4) !== 'ttcf') identify(fd,path,0,0,header);
           else {
             const count = Math.min(128,header.readUInt32BE(8)), offsets = read(fd,12,count*4);
             for (let face=0;face<count;face++) identify(fd,path,offsets.readUInt32BE(face*4),face);

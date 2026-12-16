@@ -22,6 +22,16 @@ const DEFAULT_PACKAGE_MODEL_LIMITS = Object.freeze({
     maxContentTypeOverrides: 1_000_000,
 });
 export function parseOoxmlPackageModel(entries, limits = {}) {
+    const steps = parseOoxmlPackageModelSteps(entries, limits);
+    for (;;) {
+        const step = steps.next();
+        if (step.done) return step.value;
+    }
+}
+
+// A relationship part is an independent XML document. Allow a cancellable
+// reader to return to its event loop without exposing a partial graph.
+export function* parseOoxmlPackageModelSteps(entries, limits = {}) {
     const budget = packageModelBudget(limits);
     const packIri = limits.packIri === true;
     const resolvePart = createOoxmlPartLookup(entries, packIri ? packItemKey : opcPartComparisonKey);
@@ -40,7 +50,9 @@ export function parseOoxmlPackageModel(entries, limits = {}) {
         throw new Error(`OPC relationship part count limit exceeded: ${relationshipParts.length} > ${budget.maxRelationshipParts}`);
     }
     let totalRelationships = 0;
-    const relationshipSets = relationshipParts.map((relationshipPart) => {
+    const relationshipSets = [];
+    for (const relationshipPart of relationshipParts) {
+        yield;
         const relationshipSet = parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPart, packIri);
         if (relationshipSet.relationships.length > budget.maxRelationshipsPerPart) {
             throw new Error(`OPC relationships per part limit exceeded in ${relationshipPart}: ${relationshipSet.relationships.length} > ${budget.maxRelationshipsPerPart}`);
@@ -49,8 +61,8 @@ export function parseOoxmlPackageModel(entries, limits = {}) {
         if (totalRelationships > budget.maxTotalRelationships) {
             throw new Error(`OPC total relationship count limit exceeded: ${totalRelationships} > ${budget.maxTotalRelationships}`);
         }
-        return relationshipSet;
-    });
+        relationshipSets.push(relationshipSet);
+    }
     const propertyParts = Object.freeze({
         ...optionalRelatedPart(entries, relationshipSets, [
             'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties',

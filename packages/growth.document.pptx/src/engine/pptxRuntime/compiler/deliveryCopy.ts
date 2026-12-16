@@ -5,6 +5,7 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { DeliveryPolicy } from '../ast/deliveryCopy.js';
 import { deletePart } from '../presentation/editorXmlSupport.js';
+import { useConventionalPaths } from './conventionalPaths.js';
 import { discardUnreferencedPptxAssets } from './mediaResources.js';
 import { encodePptxXmlSource } from './opaqueMarkup.js';
 
@@ -99,4 +100,5 @@ export function writeDeliveryCopy(entries: Archive, policy: DeliveryPolicy) {
   if (policy.hiddenSlides) for (const field of ['Slides','HiddenSlides','HeadingPairs','TitlesOfParts']) fields.add(field);
   if (policy.externalLinks) for (const field of ['HyperlinkBase','HLinks','HyperlinksChanged']) fields.add(field);
   if (fields.size && propertyParts.extended) stripNodes(entries, propertyParts.extended, new Set(), fields);
+  if (policy.conventionalPaths && policy.pathChanges) useConventionalPaths(entries, policy.pathChanges);
 }

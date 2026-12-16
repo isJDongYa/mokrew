@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { writePptxDrawingId } from '../presentation/drawingCreationId.js';
 import { remapPptxCopiedImages } from '../ast/copiedImages.js';
 import { writePptxClipboardDependencies } from './clipboardPaste.js';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -25,6 +26,7 @@ export function writePptxGroupCopy(entries, edit) {
   const liveIds = new Set(edit.availableShapeIds);
   const present = new Set();
   for (const element of [envelope, ...allShapeNodes(envelope)]) {
+    if (element.name.namespaceUri !== context.inspection.profile.presentationml) continue;
     const identity = directShapeIdentity(element);
     if (!identity) continue;
     const sourceId = attribute(identity, 'id');
@@ -32,6 +34,8 @@ export function writePptxGroupCopy(entries, edit) {
     const copyId = shapeIds.get(sourceId);
     if (!copyId) throw new Error(`PPTX copied group has no assigned AST identity for drawing: ${sourceId}`);
     present.add(sourceId);
+    const creation = edit.drawingCreationIds?.[sourceId];
+    if (creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
     setOoxmlAttribute(identity, plain('id'), copyId);
   }
   if (edit.activeShapeIds.some(id => !present.has(id))) {
@@ -62,6 +66,19 @@ export function writePptxGroupCopy(entries, edit) {
   }
   if (edit.append) insertBeforeNamedChildren(parent, envelope, ['extLst']);
   else parent.children.splice(parent.children.indexOf(original) + 1, 0, envelope);
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+}
+
+// A copied slide can include object insertions or copies that existed only
+// in the source AST at copy time. Re-key them after materializing that snapshot.
+export function writePptxCopiedSlideDrawingIds(entries, edit) {
+  const context = slideEditContext(entries, edit.allocatedSlideId);
+  for (const drawing of allShapeNodes(context.slideRoot)) {
+    if (drawing.name.namespaceUri !== context.inspection.profile.presentationml) continue;
+    const identity = directShapeIdentity(drawing);
+    const creation = identity && edit.drawingCreationIds[attribute(identity, 'id')];
+    if (creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
+  }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 

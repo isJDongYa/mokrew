@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -64,6 +65,54 @@ function defaultSource(source: ReturnType<typeof sources>) {
   return source.embedded?.validRelationship ? source.embedded : source.linked?.validRelationship ? source.linked : source.embedded ?? source.linked;
 }
 
+const embeddedAnimation = 'http://schemas.microsoft.com/office/drawing/2018/animation/model3d';
+const animation = 'http://schemas.microsoft.com/office/drawing/2018/animation';
+const timeOffset = /^\d+(?:\.\d+)?(?:h|min|s|ms|µs|ns)?$/iu;
+
+function readAnimations(model: Element, bytes: Uint8Array | undefined) {
+  const list = children(model,pptxModel3dNamespace,'extLst')[0];
+  if (!list) return {};
+  const extensions = children(list).filter(item => item.name.localName === 'ext' &&
+    (item.name.namespaceUri === OOXML_NAMESPACE.drawingml || item.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml));
+  const entries = extensions.flatMap(item => children(item,embeddedAnimation));
+  const poster = entries.find(item => item.name.localName === 'posterFrame');
+  const clip = entries.find(item => item.name.localName === 'embedAnim');
+  if (!poster && !clip) return {};
+  // Only inspect the GLB JSON directory. Never open glTF resource URIs.
+  let clips: unknown[] | undefined;
+  if (bytes && validGlb(bytes)) {
+    const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(12,true);
+    if (size <= 4 * 1024 * 1024) try {
+      const index = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset + 20, size).toString('utf8'));
+      clips = Array.isArray(index?.animations) ? index.animations : [];
+    } catch { /* The model stays opaque. */ }
+  }
+  const reference = (entry: Element | undefined) => {
+    const id = read(entry,'animId');
+    if (!id || !/^\d+$/u.test(id) || Number(id)>0xffffffff) return;
+    const animationId = Number(id);
+    const target = clips?.[animationId];
+    const status = !bytes ? 'missing-model' as const : !clips ? 'unknown' as const :
+      !target || typeof target !== 'object' ? 'missing-clip' as const : 'matched' as const;
+    const clipName = target && typeof target === 'object' && 'name' in target && typeof target.name === 'string'
+      ? target.name.slice(0,1024) : undefined;
+    return { animationId, status, ...(clipName ? { clipName } : {}) };
+  };
+  const posterRef = reference(poster), clipRef = reference(clip);
+  const frame = read(poster,'frame');
+  const properties = children(clip,embeddedAnimation,'animPr')[0] ?? children(clip,animation,'animPr')[0];
+  const props: Record<string,string> = {};
+  for (const key of ['name','count','auto','length','offset','st','end']) {
+    const value = read(properties,key);
+    if (value !== undefined && (['name','count','auto'].includes(key) || timeOffset.test(value))) props[key]=value;
+  }
+  return {
+    ...(posterRef && frame && /^\d+$/u.test(frame) && Number(frame)<=100000 ?
+      { posterFrame:Object.freeze({ ...posterRef, frame:Number(frame)/1000 }) } : {}),
+    ...(clipRef && props.length ? { embeddedAnimation:Object.freeze({ ...clipRef, properties:Object.freeze(props) }) } : {}),
+  };
+}
+
 export function describePptxModel3d(model: Element, source: ModelSource): PptxModel3d {
   const native = sources(model, source, 'model');
   const primary = defaultSource(native);
@@ -72,6 +121,7 @@ export function describePptxModel3d(model: Element, source: ModelSource): PptxMo
   const image = defaultSource(rasterSources);
   const attribution = children(model, pptxModel3dNamespace, 'attrSrcUrl')[0];
   return Object.freeze({
+    ...readAnimations(model, native.embedded?.resourceId ? source.entries.get(native.embedded.resourceId) : undefined),
     relationshipId: primary?.relationshipId,
     relationshipType: primary?.relationshipType,
     targetMode: primary?.targetMode,

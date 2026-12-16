@@ -90,6 +90,15 @@ export function shapePaint(defs: SVGDefsElement, paint: Fields, width: number, h
     const image = svg('image', { width: tileWidth / visibleWidth, height: tileHeight / visibleHeight,
       x:-left * tileWidth / visibleWidth, y:-top * tileHeight / visibleHeight,
       opacity:opacity(paint), preserveAspectRatio:'none' });
+    const tint=stringValue(paint.diagramTint);
+    if (/^#[a-f0-9]{6}$/iu.test(tint)) {
+      const filter=svg('filter',{id:id+'-tint','color-interpolation-filters':'sRGB'});
+      const columns=[1,3,5].map(index=>parseInt(tint.slice(index,index+2),16)/255);
+      const rows=columns.map(channel=>[.299*(1-channel),.587*(1-channel),.114*(1-channel),0,channel].join(' '));
+      filter.append(svg('feColorMatrix',{type:'matrix',values:[...rows,'0 0 0 1 0'].join(' ')}));
+      defs.append(filter);
+      image.setAttribute('filter','url(#'+id+'-tint)');
+    }
     const ready = resourceUrl(paint.resourceId).then(url => image.setAttribute('href', url)).catch(() => {});
     track?.(ready);
     pattern.append(image);

@@ -5,7 +5,8 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
-import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
+import { readPptxDrawingId, writePptxDrawingId } from '../presentation/drawingCreationId.js';
+import { newPptxDrawingId, allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
 import { captureSelectedTiming, mergeSelectedTiming, replacePaintedTiming } from '../ast/shapeClipboardTiming.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
@@ -41,6 +42,7 @@ export function pastePptxAstShapes(ast, command, sourceEntries, drawingFragment)
     }
     const id = allocatePptxNativeId(used, 1, PPTX_MAX_SHAPE_ID);
     ids.set(previous, id);
+    if (readPptxDrawingId(identity, profile.drawingml)) writePptxDrawingId(identity, profile.drawingml, newPptxDrawingId());
     used.add(id);
     setOoxmlAttribute(identity, ooxmlName('', 'id', ''), id);
   }

@@ -46,14 +46,21 @@ export function* pptxSearchMatches(presentation: { slides: readonly Slide[] }, q
   includeNotes = false): Generator<Match> {
   if (!query) return;
   const pattern = pptxLiteralPattern(query);
-  for (const [index, slide] of presentation.slides.entries()) {
-    if (page !== undefined && page !== index + 1) continue;
+  const endPage = page ?? presentation.slides.length;
+  for (let index = (page ?? 1)-1; index < endPage; index++) {
+    const slide = presentation.slides[index];
+    if (!slide) continue;
     const segments = textSegments(slide);
     const notes = includeNotes && slide.notes?.text;
-    const sources = notes ? [...segments, { shape: '', name: '', inherited: false, value: notes }] : segments;
-    for (const { value, ...segment } of sources) {
+    for (let i=0; i<segments.length+(notes ? 1 : 0); i++) {
+      const source:Segment = segments[i] ?? { shape:'', name:'', inherited:false, value:String(notes) };
+      const value = source.value;
       let bounds: ReturnType<typeof textBoundaries> | undefined;
-      for (const hit of value.matchAll(pattern)) {
+      // Literal queries are non-empty. Reuse this call's global expression
+      // instead of cloning it per paragraph, preserving Unicode case folding.
+      pattern.lastIndex = 0;
+      let hit;
+      while ((hit = pattern.exec(value)) !== null) {
         const offset = hit.index;
         const length = hit[0].length;
         bounds ??= textBoundaries(value);
@@ -61,6 +68,7 @@ export function* pptxSearchMatches(presentation: { slides: readonly Slide[] }, q
         const start = bounds.ceil(Math.max(0, offset - 24));
         const end = bounds.floor(Math.min(value.length, offset + length + 38));
         const excerpt = (start ? '…' : '') + value.slice(start, end).replace(/\s+/gu, ' ') + (end < value.length ? '…' : '');
+        const { value:_value, ...segment } = source;
         const nodeId = !slide.id || segment.inherited ? undefined : segment.shape
           ? 'pptx:shape:' + slide.id + ':' + segment.shape : 'pptx:slide:' + slide.id;
         yield { ...segment, slideId: slide.id, nodeId, page: index + 1, slide: pptxSlideLabel(slide, index) ?? '', offset, length, excerpt };

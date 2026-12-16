@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/collaborationMetadata.mjs
+import { slideBaseMonikers } from '../parser/slideBaseMonikers.js';
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -123,6 +124,7 @@ export function parsePptxChangesInfo(entries, packageModel, presentationPart) {
   return Object.freeze({
     partPath,
     changeLists: Object.freeze(listElements.map(parseDocumentChangeList)),
+    ...slideBaseMonikers(listElements),
   });
 }
 

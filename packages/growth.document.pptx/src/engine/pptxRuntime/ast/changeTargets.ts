@@ -12,7 +12,7 @@ type Change = {
   modernComments?: readonly Change[]; replies?: readonly Change[]; objectChanges?: readonly Change[];
 };
 type Identified = { id: string; partPath?: string };
-type Shape = Identified & { type: string; children?: readonly Shape[] };
+type Shape = Identified & { type: string; drawingCreationId?: string; children?: readonly Shape[] };
 type Comment = Identified & {
   authorId: string; index?: string; replies?: readonly Comment[];
   threading?: { malformed?: boolean; timeZoneBias?: number; parent?: {authorId:number;index:number} };
@@ -25,7 +25,7 @@ type Owner = {
 type Snapshot = {
   source: { opaqueMarkup?: readonly PptxOpaqueMarkup[] };
   presentation: {
-    partPath: string; changesInfo?: { partPath: string; changeLists: readonly { documentChanges: readonly Change[] }[] };
+    partPath: string; changesInfo?: { partPath: string; slideBaseMonikers?: readonly import('./slideBaseMonikers.js').SlideBaseRecord[]; changeLists: readonly { documentChanges: readonly Change[] }[] };
     slides: readonly Owner[]; masters: readonly Owner[]; layouts: readonly Owner[]; commentAuthors: readonly (Identified & {userId?:string;providerId?:string})[];
   };
 };
@@ -132,7 +132,7 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
     const found = drawingIndex(owner).get(target.objectId!) ?? [];
     if (found.length !== 1) return emit(key, kind, item, { ...parent, status:status(found.length) });
     const {shape, path} = found[0]!;
-    const ids = creationIds.get(owner.partPath + '#' + shape.id) ?? [];
+    const ids = creationIds.get(owner.partPath + '#' + shape.id) ?? (shape.drawingCreationId ? [shape.drawingCreationId] : []);
     const result = !objectTypes[kind]?.includes(shape.type) ? 'wrong-kind' :
       target.creationId !== undefined && ids.length > 1 ? 'ambiguous' : checkCreation(target.creationId,ids[0]);
     emit(key, kind, item, { ...parent, status:result, ...(result === 'matched' ? { objectPath:path } : {}) });
@@ -175,5 +175,30 @@ export function inspectPptxChangeTargets(ast: Snapshot, request: { section?: str
       emit(key+'/author/'+i,'author',change,{status:status(authors.length),part:authors[0]?.partPath});
     });
   }));
+  for (const ref of p.changesInfo?.slideBaseMonikers ?? []) {
+    const key = ref.host + '/sldBaseMkLst';
+    const detail = { kind: 'slideBase', ownerKind: ref.kind, host: ref.host, sequence: ref.sequence, ...ref.target };
+    if (ref.issue || !ref.target) {
+      record(key, { ...detail, status: 'invalid', issue: ref.issue });
+      continue;
+    }
+    const target = ref.target;
+    let owners = ref.kind === 'slide' ? p.slides.filter(s => s.id === target.slideId)
+      : p.masters.filter(m => m.id === target.masterId);
+    if (ref.kind === 'layout' && owners.length === 1) {
+      const master = owners[0]!;
+      const checked = checkCreation(target.masterCreationId, master.creationId);
+      if (checked !== 'matched') {
+        record(key, { ...detail, status: checked });
+        continue;
+      }
+      const declarations = master.layoutDeclarations?.filter(row => row.id === target.slideLayoutId) ?? [];
+      owners = declarations.flatMap(row => p.layouts.filter(l => l.partPath === row.partPath));
+    }
+    const owner = owners.length === 1 ? owners[0] : undefined;
+    const result = owner ? checkCreation(target.creationId, owner.creationId) : status(owners.length);
+    record(key, { ...detail, status: result, ...(owner && result === 'matched' ? { part: owner.partPath,
+      ...(ref.kind === 'slide' ? { page: p.slides.indexOf(owner) + 1 } : {}) } : {}) });
+  }
   return {section:'change-targets',basis:'ast',part:p.changesInfo?.partPath,offset,limit,total,rows};
 }

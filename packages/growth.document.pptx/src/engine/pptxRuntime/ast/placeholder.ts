@@ -1,4 +1,9 @@
-export type PptxPlaceholder = { type: string; index?: number };
+export type PptxPlaceholder = {
+  type: string;
+  index?: number;
+  extendedType?: 'cameo' | 'unknown';
+  extensionIssue?: 'invalid-placeholder-type';
+};
 
 export function masterPlaceholderType(type: string) {
   if (type === 'ctrTitle') return 'title';

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { dormantFixture } from './pptx-native-drawing-data.mjs';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,8 +10,35 @@ export function registerPptxAgentDrawingCases({scenario,cmd,batch,prepare,fromOr
   const shape = async (ctx,shapeId) => (await ctx.read({scope:'shape',slideId,shapeId})).shape;
   const effects = async ctx => (await ctx.read({scope:'timing',slideId})).animations.items;
   const page = ctx => ctx.d.ast().presentation.slides[0];
+  const metadata=props=>cmd('setSlideMetadata',{slideId,shapeId:'7',...props});
+  scenario('PC-196','design196',metadata({designElement:false,tagName:'documentRole',tagValue:'QA & reports'}),async ctx=>{
+    const detail=(await shape(ctx,'7')).designMetadata;
+    assert.equal(detail.classification,'hdr');
+    assert.equal(detail.designElement,!ctx.changed);
+    assert.equal(detail.tags.items[0].value,ctx.changed?'QA & reports':'calibrationHeading');
+    await ctx.reject(metadata({tagName:'unknown',tagValue:'x'}),/design tag/iu);
+    await ctx.reject(metadata({classification:'date'}),/classification/iu);
+    return detail;
+  });
   const order = slide => slide.elements.map(shape => shape.id);
   const original = (ctx,n) => fromOriginal(n,deck => deck.slides[0])(ctx.original);
+
+  const switchProperty = (extension,operation='show')=>cmd('setDrawingExtension',{slideId,shapeId:'2',extension,operation});
+  scenario('PC-194','07',batch(...['hiddenFill','hiddenLine','hiddenEffects','hiddenScene3d','hiddenSp3d']
+    .map(key=>switchProperty(key))),async ctx=>{
+    const target=(await ctx.read({scope:'shape',slideId,shapeId:'2',detail:true})).shape;
+    const ext=target.drawingExtensions.items;
+    assert.equal(ext.length,5);
+    assert(ext.every(item=>item.visible===ctx.changed));
+    assert.equal(target.fill.color,ctx.changed?'#20AB7D':undefined);
+    assert.equal(target.line.width,ctx.changed?2:0);
+    assert.equal(target.effects.items.length,ctx.changed?1:0);
+    assert.equal(target.appearance3d?.format.material,ctx.changed?'metal':undefined);
+    assert.equal(target.appearance3d?.scene.camera.preset,ctx.changed?'perspectiveFront':undefined);
+    await ctx.reject(switchProperty('arbitrary'),/Missing or ambiguous/u);
+    await ctx.reject(switchProperty('hiddenFill','remove'),/requires preservation/u);
+    return [ext,target.fill,target.line,target.effects,target.appearance3d];
+  },bytes=>dormantFixture(bytes));
 
   const themePath = 'ppt/slideMasters/theme/theme2.xml';
   const themeRelations = 'ppt/slideMasters/theme/_rels/theme2.xml.rels';

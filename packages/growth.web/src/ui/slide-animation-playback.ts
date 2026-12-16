@@ -108,8 +108,11 @@ export function playSlideEffect(node: HTMLElement, surface: HTMLElement, effect:
   const options: KeyframeAnimationOptions = {
     duration, delay, iterations: iterations * (effect.autoReverse === true ? 2 : 1),
     direction: effect.autoReverse === true ? 'alternate' : 'normal',
-    easing: animationEasing(effect), fill: mode === 'preview' && typeof effect.textIntervalMs!=='number' ? 'none' : 'forwards',
+    easing: reducedMotion ? 'linear' : animationEasing(effect), fill: mode === 'preview' && typeof effect.textIntervalMs!=='number' ? 'none' : 'forwards',
   };
+  // Preserve the authored interval in the show without claiming that a
+  // missing color has been painted, or enabling the unsupported preview.
+  if (mode === 'show' && effect.timingOnly === true && !effect.color) return [node.animate([{}, {}], options)];
   const preset=stringValue(effect.preset);
   const entry=pptxEffectPreset(preset);
   if (effect.presetClass === 'entr' || effect.presetClass === 'exit') {
@@ -279,6 +282,35 @@ export async function previewSlideAnimations(surface: HTMLElement, effects: Fiel
 function animationEasing(effect: Fields): string {
   const accelerate = Math.max(0, Math.min(1, numeric(effect.accelerate) / 100));
   const decelerate = Math.max(0, Math.min(1, numeric(effect.decelerate) / 100));
+  // The preset is a UI hint. Only the behavior's bounceEnd changes the clock.
+  // Sample a damped spring over the requested tail, joining the regular
+  // motion continuously in both position and velocity at the boundary.
+  const tail=numeric(effect.bounceEnd)/100;
+  if (tail>0 && tail<=1) {
+    const start=1-tail;
+    const velocity=1/(1-accelerate/2);
+    const boundary=1-velocity*tail;
+    const pos=(t:number)=>t<accelerate?velocity*t*t/(2*accelerate):velocity*(t-accelerate/2);
+    const samples:string[]=[];
+    const add=(x:number,t:number)=>samples.push(Number(x.toFixed(7))+' '+Number((100*t).toFixed(7))+'%');
+    if (start>0) {
+      add(0,0);
+      if(accelerate>0) for(let i=1;i<16;i++){
+        const t=Math.min(start,accelerate)*i/16;
+        add(pos(t),t);
+      }
+    }
+    const at=accelerate<=start?boundary:pos(start);
+    const speed=accelerate<=start?velocity:velocity*start/accelerate;
+    const decay=4.6+decelerate*2, frequency=3.5*Math.PI;
+    for(let i=0;i<64;i++){
+      const u=i/64;
+      const delta=(1-at)*Math.cos(frequency*u)+((1-at)*decay-speed*tail)/frequency*Math.sin(frequency*u);
+      add(1-Math.exp(-decay*u)*delta,start+u*tail);
+    }
+    add(1,1);
+    return 'linear('+samples.join(', ')+')';
+  }
   return accelerate || decelerate ? `cubic-bezier(${accelerate},0,${1 - decelerate},1)` : 'linear';
 }
 

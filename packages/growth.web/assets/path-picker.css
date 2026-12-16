@@ -107,6 +107,7 @@
 }
 .path-picker-empty { flex: 1; padding: 8px; color: var(--muted) }
 .path-picker-main:has(.path-picker-empty:not([hidden])) .path-picker-list { flex: 0 }
+.path-picker-notice { padding: 6px 8px; color: var(--secondary); overflow-wrap: anywhere; font-size: var(--ui-font-small) }
 .path-picker-error { padding: 6px 8px; color: var(--danger); overflow-wrap: anywhere }
 .path-picker-footer {
   min-block-size: 49px;

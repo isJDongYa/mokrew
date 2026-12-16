@@ -9,7 +9,8 @@ import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
-import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
+import { offerPresentationRecovery } from './pptx-recovery.js';
+import { pptxDirectoryErrorCode, pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import { extent, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
 import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
@@ -61,6 +62,7 @@ declare global {
     wordPrint(settings: WordPrintSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
     presentationCapture?(hide: boolean): Promise<Uint8Array<ArrayBuffer> | undefined>;
     presentationRecording?(mode: 'show' | 'screen'): Promise<void>;
+    presentationSavePath?(path: string, chinese: boolean): Promise<{ directory: string; name: string } | null>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string): Promise<void>;
@@ -97,7 +99,7 @@ const windowEntries = [
 ] as const satisfies { id: WindowKind; label: Label; icon: string; feature: string }[];
 
 interface EditorTabs { files: Tab[]; activeFile?: string }
-type OpenDocument = { id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
+type OpenDocument = { revision: number; readOnlyRecommended?: boolean; id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
 type InspectedFile = FileKind & { path: string; name: string; readOnly?: boolean; sha256?: string };
 interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
 interface MountedWindow { body: HTMLElement; panel: Panel }
@@ -147,6 +149,11 @@ export class Workbench {
   private refreshAgain = false;
   private eventSignal?: AbortController;
   private readonly fileObserver = crypto.randomUUID();
+  private readonly pptxEditors = new Map<string, string>();
+  private pptxNavigation = 0;
+  private cancelPptxOpen?: () => void;
+  private readonly pptxOpenFailures = new WeakSet<Error>();
+  private pptxOpenNotice?: number;
   private readonly fileObservers = new Map<HTMLElement, FileObservation[]>();
   private observationTimer?: number;
   private observationRegistration = '';
@@ -488,7 +495,7 @@ export class Workbench {
       const error = new Error(body.error ?? String(response.status));
       if (body.code === pdfExternalXrefRequiredCode) throw Object.assign(error, { code: body.code, fileName: body.fileName });
       throw body.code === pdfPasswordRequiredCode || body.code === pdfCertificateRequiredCode || body.code === officePasswordRequiredCode
-        || body.code === pptxModifyPasswordRequiredCode || isOfficeSaveConflictCode(body.code) || body.code === 'ENOENT' || body.code === 'ENOTDIR'
+        || body.code === pptxDirectoryErrorCode || body.code === pptxModifyPasswordRequiredCode || isOfficeSaveConflictCode(body.code) || body.code === 'ENOENT' || body.code === 'ENOTDIR'
         ? Object.assign(error, { code: body.code }) : error;
     }
     return body.result;
@@ -537,7 +544,8 @@ export class Workbench {
   alert(message: unknown): void {
     notice.textContent = diagnosticMessage(message);
     if (this.timer) clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => { notice.textContent = '' }, 5000);
+    this.timer = window.setTimeout(() => { notice.textContent = ''; this.pptxOpenNotice = undefined }, 5000);
+    this.pptxOpenNotice = message instanceof Error && this.pptxOpenFailures.has(message) ? this.timer : undefined;
   }
   act(run: () => void | Promise<unknown>): void {
     void Promise.resolve().then(run).catch(error => this.alert(error));
@@ -918,13 +926,20 @@ export class Workbench {
     this.mutate({ type: 'show', window });
     if (window === 'editor') this.windows.get('editor')?.panel.reveal?.();
   }
-  private async openEditorTab(tab: Tab): Promise<void> {
+  private nextNavigation() {
+    this.cancelPptxOpen?.();
+    this.cancelPptxOpen = undefined;
+    return ++this.pptxNavigation;
+  }
+  private async openEditorTab(tab: Tab, currentRequest?: () => boolean): Promise<void> {
+    if (!currentRequest) this.nextNavigation();
     const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
     const ownerKey = toolOwnerKey(owner)!;
     const file = { ...tab, ...owner };
     const key = tabKey(file);
     const current = this.windows.get('editor')?.panel;
     if (toolOwnerKey(this.toolOwner) === ownerKey && current?.key !== key) await current?.flushEdits?.();
+    if (currentRequest && !currentRequest()) return;
     const editor = this.content.editors[ownerKey] ??= { files: [] };
     if (!editor.files.some(item => tabKey(item) === key)) editor.files.push(file);
     editor.activeFile = key;
@@ -1076,9 +1091,13 @@ export class Workbench {
   async openPath(path: string, workspaceId?: string, location?: EditorLocation, requestedOwner?: ToolOwner, readOnly?: boolean): Promise<void> {
     const owner = this.requireToolOwner(requestedOwner);
     const tree = this.state?.tree;
+    const request = this.nextNavigation();
     workspaceId ??= owner.sessionId ? this.session(owner.sessionId)?.workspaceId : owner.homeWorkspaceId;
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
+    const presentation = /\.pptx$/iu.test(file.name);
+    const current = () => !presentation || request === this.pptxNavigation && tree === this.state?.tree;
+    if (!current()) return;
     const localFile = file.path;
     const scoped = { path: localFile, localFile, workspaceId, readOnly: readOnly || file.readOnly, ...owner };
     const files = Object.values(this.content.editors).flatMap(editor => editor.files);
@@ -1094,23 +1113,62 @@ export class Workbench {
       const status = await this.api<OpenDocument>('document.status', this.documentScope(tab)).catch(() => undefined);
       return { tab, key, dirty: status?.dirty };
     }));
-    if (tree !== this.state?.tree) return;
+    if (tree !== this.state?.tree || !current()) return;
     const recovered = alreadyOpen ? undefined : legacy.find(item => item.dirty);
     const retired = new Set(legacy.filter(item => item.dirty === false).map(item => item.key));
     let tab: Tab;
+    let releaseUnused: (() => void) | undefined;
     if (file.kind === 'document') {
       const scope = { workspace: workspaceId, ...toolOwnerArgs(owner) };
       const recovery = recovered?.tab.type === 'document' ? recovered : undefined;
       const args = recovery ? { ...this.documentScope(recovery.tab), draft: recovery.tab.resource } : scope;
-      const value = await this.requestDocument(file.name, { ...args, path: localFile, editor: true });
+      const priorClient = this.pptxEditors.get(localFile);
+      const pptxEditorClient = presentation ? priorClient ?? crypto.randomUUID() : undefined;
+      // Keep listening for the original response. If the server has already
+      // published the document we still need its id to release this tab's lease.
+      if (pptxEditorClient && !priorClient) this.cancelPptxOpen = () => {
+        void this.api('document.cancelPptxOpen', { ...scope, path: localFile, client: pptxEditorClient }).catch(() => undefined);
+      };
+      const value = await this.requestDocument(file.name, { ...args, path: localFile, editor: true, pptxEditorClient }).finally(() => {
+        if (request === this.pptxNavigation) this.cancelPptxOpen = undefined;
+      }).catch(error => {
+        if (!current()) return;
+        if (!recovery && tree === this.state?.tree && error?.code === pptxDirectoryErrorCode && /\.pptx$/iu.test(file.name)) {
+          return offerPresentationRecovery(this, file.name, localFile, error.message, scope,
+            path => this.openPath(path, workspaceId, undefined, owner));
+        }
+        if (presentation && error instanceof Error) this.pptxOpenFailures.add(error);
+        throw error;
+      });
       if (!value || tree !== this.state?.tree) return;
+      // An open may still finish after a different tab has been
+      // chosen. Retire only this request's lease, never another window's tab.
+      if (pptxEditorClient && !priorClient) releaseUnused = () => {
+        if (this.pptxEditors.get(localFile) === pptxEditorClient) {
+          if (Object.values(this.content.editors).some(editor => editor.files.some(file => file.resource === value.id))) return;
+          this.pptxEditors.delete(localFile);
+        }
+        void this.api('document.releasePptxEditor', {
+          ...scope, id: value.id, client: pptxEditorClient, revision: value.revision,
+        }).catch(() => undefined);
+      };
+      if (!current()) { releaseUnused?.(); return }
+      // Retire only the preceding PPTX open failure. A newer notice, even
+      // one with identical wording, belongs to its own operation.
+      if (presentation && this.pptxOpenNotice !== undefined && this.pptxOpenNotice === this.timer) {
+        clearTimeout(this.timer);
+        this.pptxOpenNotice = this.timer = undefined;
+        notice.textContent = '';
+      }
       tab = { type: 'document', resource: value.id, name: value.name, ...scoped };
       if (recovery && recovery.tab.resource === value.id) retired.add(recovery.key);
-      const preferred = scoped.readOnly ? 'read' : this.editorMode(value.format);
+      const preferred = scoped.readOnly || value.readOnlyRecommended ? 'read' : this.editorMode(value.format);
       if (!alreadyOpen && !value.dirty && preferred && preferred !== value.mode) {
         // A protected document can still be previewed when its remembered mode needs a password.
         await this.api('document.mode', { ...scope, id: value.id, edit: preferred === 'edit' }).catch(() => undefined);
       }
+      if (!current()) { releaseUnused?.(); return }
+      if (pptxEditorClient) this.pptxEditors.set(localFile, pptxEditorClient);
     } else {
       tab = { type: 'editor', resource: localFile, name: file.name, ...scoped };
       const key = tabKey(tab);
@@ -1129,7 +1187,8 @@ export class Workbench {
       }
     }
     if (tree !== this.state?.tree) return;
-    await this.openEditorTab(tab);
+    await this.openEditorTab(tab, current);
+    if (!current()) { releaseUnused?.(); return }
     this.windows.get('editor')?.panel.update?.();
     for (const key of retired) if (this.editors.has(key)) await this.saveEditor(key, null);
   }
@@ -1284,11 +1343,14 @@ export class Workbench {
     }
   }
 
-  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string },
-    accepted: () => void | Promise<void>): void {
-    openPathPicker(this, { kind: 'save', title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
+  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>,
+    document: { name: string; path?: string; format?: string; revision?: number },
+    accepted: () => void | Promise<void>, notice?: string): void {
+    openPathPicker(this, { kind: 'save', ...(notice ? { notice } : {}), title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
+      nativePresentation: document.format === 'pptx' && this.localRuntime,
       name: document.name, path: document.path, confirm: async ([path]) => {
-        const saved = await this.api<{ name: string; path: string }>('document.save', { ...scope, path });
+        const saved = await this.api<{ name: string; path: string }>('document.save', { ...scope, path,
+          ...(document.format === 'pptx' ? { revision: document.revision } : {}) });
         let moved = false;
         for (const editor of Object.values(this.content.editors)) {
           editor.files = editor.files.map(tab => {
@@ -1600,6 +1662,7 @@ export class Workbench {
     }));
   }
   private selectEditorTab(editor:EditorTabs,file:Tab) {
+    this.nextNavigation();
     this.act(async()=>{
       const key=tabKey(file);
       if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
@@ -1612,19 +1675,37 @@ export class Workbench {
   }
   private closeTabs(tabs: Tab[]): void {
     if (!tabs.length) return;
+    this.nextNavigation();
     if (!tabs.some(tab => tab.type === 'editor' || tab.type === 'document')) { this.removeTabs(tabs, false); return }
     this.act(async () => {
       const panel = this.windows.get('editor')?.panel;
       if (panel && tabs.some(tab => tabKey(tab) === panel.key)) await panel.flushEdits?.('close');
       const items = await Promise.all(tabs.map(async tab => {
         const scope = this.documentScope(tab);
-        const document = tab.type === 'document' ? await this.api<{ dirty: boolean; path?: string; revision: number }>('document.status', scope) : undefined;
+        const document = tab.type === 'document'
+          ? await this.api<{ dirty: boolean; path?: string; format: string; revision: number }>('document.status', scope)
+          : undefined;
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
         const slideDrafts = tab.type === 'document' && tab.resource ? slideTextDraftsFor(this, tab.resource) : [];
         return { tab, scope, document, draft, slideDrafts };
       }));
       const dirty = items.filter(({ document, draft, slideDrafts }) => document?.dirty || draft && draft.text !== draft.original || slideDrafts.length);
-      if (!dirty.length) { this.removeTabs(tabs, false); return }
+      if (!dirty.length) {
+        this.removeTabs(tabs, false);
+        for (const { tab, scope, document: status } of items) {
+          if (!status || !tab.localFile || !tab.resource) continue;
+          const client = this.pptxEditors.get(tab.localFile);
+          if (!client || Object.values(this.content.editors).some(editor =>
+            editor.files.some(file => file.resource === tab.resource))) continue;
+          this.pptxEditors.delete(tab.localFile);
+          // Let the host inspect current editor lists. A reopen gets a new lease.
+          const writes = Object.keys(this.content.editors).map(key => this.writes.get('editors:' + key));
+          void Promise.all(writes).then(() => this.api('document.releasePptxEditor', {
+            ...scope, client, revision: status.revision,
+          })).catch(() => undefined); // An older host keeps its presentation cache.
+        }
+        return;
+      }
       if (document.querySelector('.editor-close-dialog[open]')) return;
       const dialog = element('dialog', 'editor-close-dialog');
       dialog.setAttribute('aria-label', this.tr('unsavedChanges'));
@@ -1653,12 +1734,13 @@ export class Workbench {
           return;
         }
         if (item.document?.dirty) {
+          const { format, revision } = item.document;
           const save = async (path?: string) => {
-            await this.api('document.save', { ...item.scope, path });
+            await this.api('document.save', { ...item.scope, path, ...(format === 'pptx' ? { revision } : {}) });
             await saveNext(index + 1);
           };
           if (item.document.path) await save();
-          else this.saveDocumentAs(item.scope, { name: item.tab.name }, () => saveNext(index + 1));
+          else this.saveDocumentAs(item.scope, { name: item.tab.name, format, revision }, () => saveNext(index + 1));
           return;
         }
         const draft = item.draft!;

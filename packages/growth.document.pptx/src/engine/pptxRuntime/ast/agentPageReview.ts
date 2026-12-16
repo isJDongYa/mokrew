@@ -5,7 +5,10 @@ import type { Shape, Slide } from './agentView.js';
 
 export function staticMediaReview(shape: Shape) {
   const formats = shape.type === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS;
-  const supported = typeof shape.mimeType === 'string' && Object.hasOwn(formats, shape.mimeType);
+  // A saved WAV can use the alias already accepted by drawingAction. Preserve
+  // the declared MIME and keep the insertion allowlist separate from review.
+  const knownMime = typeof shape.mimeType === 'string' && (Object.hasOwn(formats, shape.mimeType)
+    || (shape.type === 'audio' && shape.mimeType === 'audio/x-wav'));
   const source = shape.resourceId ? 'embedded' : shape.externalSource ? 'external' : 'missing';
   // Container support alone says nothing about the codec, output device, or
   // successful playback. In particular, never follow a link during a read.
@@ -14,8 +17,11 @@ export function staticMediaReview(shape: Shape) {
     sourceRelationshipId:shape.activeMediaRelationshipId ?? shape.relationshipId,
     poster:shape.posterResourceId ? 'embedded' : shape.posterExternalSource ? 'external' : 'missing',
     posterResourceId:shape.posterResourceId, posterRelationshipId:shape.posterRelationshipId,
+    ...(shape.type === 'audio' ? {
+      shapeNarration:shape.shapeNarration, narration:shape.shapeNarration ?? (shape.playback as {narration?:boolean} | undefined)?.narration ?? false,
+    } : {}),
     trim:shape.mediaTrim, fade:shape.mediaFade, playback:shape.playback ?? pptxMediaPlaybackDefaults(shape.type),
-    playbackCheck:source !== 'embedded' ? 'unavailable' : supported ? 'not-tested' : 'unsupported-container',
+    playbackCheck:source !== 'embedded' ? 'unavailable' : knownMime ? 'not-tested' : 'unsupported-container',
     preview:'static-only',
   };
 }

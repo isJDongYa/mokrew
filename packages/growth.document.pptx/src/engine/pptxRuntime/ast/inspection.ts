@@ -10,6 +10,46 @@ const fields = (value: unknown): Fields => value && typeof value === 'object' ? 
 const strings = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 const known = new Set(['shape', 'image', 'table', 'chart', 'group', 'connector', 'diagram', 'ink', 'video', 'audio']);
 
+function chartCapabilities(shape: Shape, options: Fields, blocked: string | undefined,
+  offer: (name: string, reason?: string, target?: Fields) => void) {
+  const appearance = shape.chartAppearance;
+  const multiple = Array.isArray(shape.plots) && shape.plots.length > 1;
+  const reason = multiple ? 'multiple-plots' : !appearance ? 'unsupported-plot' : undefined;
+  const plotIndex = Number(options.plotIndex ?? 0);
+  const plot = shape.plots?.[plotIndex];
+  if (options.plotIndex !== undefined && !plot && (multiple || plotIndex!==0)) throw new Error('图表绘图区不存在。');
+  const series = (plot?.series ?? shape.series)?.[Number(options.seriesIndex ?? 0)];
+  if (!series && (options.seriesIndex !== undefined || options.pointIndex !== undefined)) throw new Error('图表系列不存在。');
+  const native = appearance?.series.find(s => s.index === series?.index);
+  const target = { seriesIndex: series?.index, pointIndex: options.pointIndex };
+  const workbook = shape.workbookAst;
+  const dataReason = multiple ? 'multiple-plots' : !workbook ? 'no-local-workbook' : workbook.signed ? 'signed-workbook' : undefined;
+  const convertible = !!shape.canChangeChartType && !appearance?.hiddenSeries?.length && !reason && !blocked;
+  const family = multiple ? 'combination' : shape.chartType === 'bar' && shape.direction !== 'bar' ? 'column' : shape.chartType;
+  const formats = ['column', ...chartTypes, 'combination'].map(type => ({
+    type, read:true, desktopPreview:true, create:type !== 'combination',
+    convertFromSelection: convertible && type !== family && ['column','line'].includes(type),
+    nativeDataEdit:type === family && shape.editableData === true && !blocked,
+  }));
+  const chart = { family, formats, type: shape.chartType, plot: appearance?.plot, source: fields(shape.sourceWorkbook).kind,
+    embeddedWorkbook: !!workbook, seriesIndex: series?.index, seriesPosition: options.seriesIndex ?? 0,
+    pointIndex: options.pointIndex, canAddSeries: appearance?.canAddSeries === true };
+  if (plot?.editableValues) offer('setChartData',undefined,{plotIndex,seriesIndex:series?.index,valuesOnly:true});
+  else offer('setChartData', multiple ? 'multiple-plots' : shape.editableData !== true ? dataReason ?? 'unsupported-source' : undefined);
+  if (workbook) offer('setEmbeddedWorkbookCells', dataReason ?? (shape.editableData === true ? undefined : 'unsupported-source'));
+  offer('setChartElementFill', reason ?? (appearance?.plot !== 'column' ? 'column-only' : !native ? 'missing-series'
+    : options.pointIndex !== undefined && !native.indices.includes(Number(options.pointIndex)) ? 'missing-point' : undefined), target);
+  offer('setChartSeriesFilter', (appearance ?? shape.seriesFilter)?.canFilterSeries ? undefined : 'unsupported-series-filter');
+  offer('setChartExtension', shape.chartFields?.length && !multiple ? undefined : 'no-chart-extension');
+  offer('setChartType', reason ?? (!shape.canChangeChartType || appearance?.hiddenSeries?.length ? 'non-convertible' : undefined));
+  const ids = inspectChartAxisIds(shape);
+  offer('repairChartAxisIds', ids.repairable ? undefined : ids.invalid.length ? 'ambiguous-axis-references' : 'no-invalid-axis-ids');
+  offer('setChartStyle', reason ?? (appearance?.canSetStyle ? undefined : 'alternate-style-definition'));
+  offer('setChartTitle', reason ?? (appearance?.titleEditable === false ? 'linked-or-complex-title' : undefined));
+  offer('addChartSeries', dataReason ?? (appearance?.canAddSeries ? undefined : 'unsupported-series-layout'));
+  return chart;
+}
+
 // Candidates describe the selected AST node, not permission to write. The
 // service checks mode, revision and modification credentials on every preflight.
 export function objectCapabilities(presentation: Presentation, shape: Shape, options: Fields, unsigned: boolean,
@@ -18,10 +58,16 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
   const properties = presentation.package?.properties?.custom;
   const final = properties?.some(p => p.name === '_MarkAsFinal' && p.value === true);
   const signed = !unsigned && !!presentation.package?.specialParts?.signatures?.length;
-  const locks = new Set([shape, ...ancestors].flatMap(drawing =>
-    Object.entries(fields(drawing.locks)).filter(([, enabled]) => enabled === true).map(([name]) => name)));
+  const locks = new Set<string>();
+  for (const item of [shape, ...ancestors]) {
+    if (!item.locks) continue;
+    for (const [name, enabled] of Object.entries(fields(item.locks))) {
+      if (enabled === true) locks.add(name);
+    }
+  }
   const blocked = signed ? 'signed' : final ? 'marked-final' : locks.has('noSelect') ? 'noSelect' : undefined;
   const workbookValues = shape.type === 'embedded-object' && !!fields(shape.embeddedObject).editableWorkbook;
+  const attachment = shape.type === 'embedded-object' && !!shape.embeddedObject;
   const possible = known.has(shape.type) || workbookValues;
   const operations: { command: string; status: string; reason?: string; target?: Fields }[] = [];
   function offer(name: string, reason?: string, target?: Fields) {
@@ -29,9 +75,27 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
     operations.push({ command: 'presentation.' + name, status: restriction ? 'blocked' : 'candidate', reason: restriction, target });
   }
   const lock = (name: string) => locks.has(name) ? name : undefined;
+  const transformRestriction = !shape.bounds ? 'missing-bounds'
+    : lock('noMove') && lock('noResize') && lock('noRot') ? 'transform-locked' : undefined;
   if (possible && !workbookValues) {
-    offer('setShapeTransform', !shape.bounds ? 'missing-bounds' : lock('noMove') && lock('noResize') && lock('noRot') ? 'transform-locked' : undefined);
+    offer('setShapeTransform', transformRestriction);
     offer('setShapeName');
+  }
+  // The frame can be positioned without granting access to its payload.
+  const frameRestriction = blocked || transformRestriction;
+  const placement = attachment ? {
+    command: 'presentation.setShapeTransform', status: frameRestriction ? 'blocked' : 'candidate',
+    reason: frameRestriction, noMove: locks.has('noMove'), noResize: locks.has('noResize'), noRot: locks.has('noRot'),
+  } : undefined;
+  if (drawing?.pairedDrawing && drawing.embeddedAnimation)
+    offer('setDrawingExtension',lock('noSelect'),{ host:'embedAnim',extension:'animPr',operation:'remove' });
+  if (shape.designMetadata) offer('setSlideMetadata',shape.designMetadata.ambiguous?'ambiguous-design':lock('noSelect'));
+  for (const { summary } of shape.drawingExtensions ?? []) {
+    if (summary.deprecatedId) offer('setDrawingExtension',lock('noChangeShapeType'),
+      {host:summary.host,extension:'legacySignatureId',operation:'remove'});
+    const operation = 'removable' in summary && summary.removable ? 'remove' :
+      'canToggle' in summary && summary.canToggle && 'visible' in summary ? summary.visible ? 'hide' : 'show' : undefined;
+    if (operation) offer('setDrawingExtension',lock('noChangeShapeType'),{ host:summary.host, extension:summary.kind, operation });
   }
   if (shape.type === 'shape' && shape.geometry) offer('setShapePreset', lock('noChangeShapeType'));
   if (shape.type === 'image' && shape.geometry) offer('setShapePreset', lock('noChangeShapeType') || lock('noCrop'));
@@ -68,45 +132,20 @@ export function objectCapabilities(presentation: Presentation, shape: Shape, opt
   if (shape.type === 'diagram') {
     offer('setDiagramNodeText', !shape.diagram ? 'missing-diagram' : shape.diagram.readOnlyReason);
     offer('insertDiagramNode', shape.diagram?.canInsert ? undefined : 'unsupported-diagram-layout');
+    const nodes=shape.diagram?.nodes.filter(n=>n.editable && n.picture && (!options.nodeId || n.id===options.nodeId));
+    if(nodes?.length) offer('replaceImage',lock('noChangePicture'),{nodeIds:nodes.map(n=>n.id)});
   }
   let chart;
   if (shape.type === 'chart') {
-    const appearance = shape.chartAppearance;
-    const multiple = Array.isArray(shape.plots) && shape.plots.length > 1;
-    const reason = multiple ? 'multiple-plots' : !appearance ? 'unsupported-plot' : undefined;
-    const series = shape.series?.[Number(options.seriesIndex ?? 0)];
-    if (!series && (options.seriesIndex !== undefined || options.pointIndex !== undefined)) throw new Error('图表系列不存在。');
-    const native = appearance?.series.find(s => s.index === series?.index);
-    const target = { seriesIndex: series?.index, pointIndex: options.pointIndex };
-    const workbook = shape.workbookAst;
-    const dataReason = multiple ? 'multiple-plots' : !workbook ? 'no-local-workbook' : workbook.signed ? 'signed-workbook' : undefined;
-    const convertible = !!shape.canChangeChartType && !appearance?.hiddenSeries?.length && !reason && !blocked;
-    const family = multiple ? 'combination' : shape.chartType === 'bar' && shape.direction !== 'bar' ? 'column' : shape.chartType;
-    const formats = ['column', ...chartTypes, 'combination'].map(type => ({
-      type, read:true, desktopPreview:true, create:type !== 'combination',
-      convertFromSelection: convertible && type !== family && ['column','line'].includes(type),
-      nativeDataEdit:type === family && shape.editableData === true && !blocked,
-    }));
-    chart = { family, formats, type: shape.chartType, plot: appearance?.plot, source: fields(shape.sourceWorkbook).kind,
-      embeddedWorkbook: !!workbook, seriesIndex: series?.index, seriesPosition: options.seriesIndex ?? 0,
-      pointIndex: options.pointIndex, canAddSeries: appearance?.canAddSeries === true };
-    offer('setChartData', multiple ? 'multiple-plots' : shape.editableData !== true ? dataReason ?? 'unsupported-source' : undefined);
-    if (workbook) offer('setEmbeddedWorkbookCells', dataReason ?? (shape.editableData === true ? undefined : 'unsupported-source'));
-    offer('setChartElementFill', reason ?? (appearance?.plot !== 'column' ? 'column-only' : !native ? 'missing-series'
-      : options.pointIndex !== undefined && !native.indices.includes(Number(options.pointIndex)) ? 'missing-point' : undefined), target);
-    offer('setChartSeriesFilter', (appearance ?? shape.seriesFilter)?.canFilterSeries ? undefined : 'unsupported-series-filter');
-    offer('setChartType', reason ?? (!shape.canChangeChartType || appearance?.hiddenSeries?.length ? 'non-convertible' : undefined));
-    const ids = inspectChartAxisIds(shape);
-    offer('repairChartAxisIds', ids.repairable ? undefined : ids.invalid.length ? 'ambiguous-axis-references' : 'no-invalid-axis-ids');
-    offer('setChartStyle', reason ?? (appearance?.canSetStyle ? undefined : 'alternate-style-definition'));
-    offer('setChartTitle', reason ?? (appearance?.titleEditable === false ? 'linked-or-complex-title' : undefined));
-    offer('addChartSeries', dataReason ?? (appearance?.canAddSeries ? undefined : 'unsupported-series-layout'));
+    chart = chartCapabilities(shape, options, blocked, offer);
   } else if (options.seriesIndex !== undefined || options.pointIndex !== undefined) {
     throw new Error('系列和数据点需要选择图表对象。');
   }
-  const linked = !!shape.externalSource;
+  const linked = !!shape.externalSource || attachment && !!fields(shape.embeddedObject).externalTarget;
+  const preview = drawing || attachment && fields(shape.embeddedObject).fallback ? 'fallback-picture'
+    : !possible ? 'unverified' : linked ? 'external-dependency' : attachment ? 'unverified' : 'projection';
   return {
-    readable: true, preview: drawing || workbookValues ? 'fallback-picture' : !possible ? 'unverified' : linked ? 'external-dependency' : 'projection',
+    readable: true, preview, ...(placement ? { placement } : {}),
     ...(drawing ? { model: { drawingId: drawing.primaryDrawingId, geometry: 'preserve-only',
       placement: drawing.pairedDrawing ? 'paired-frame' : 'preserve-only', imageEdits: 'fallback-only' } } : {}),
     ...(linked ? { external: { fetched: false, playback: 'unverified',

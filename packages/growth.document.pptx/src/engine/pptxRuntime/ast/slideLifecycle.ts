@@ -2,7 +2,9 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/ast/slideLifecycle.mjs
 import { copyCustomXmlOwner, removeCustomXmlOwner } from './customXml.js';
 import { pptxSlideLabel } from './slideLabel.js';
+import { newPptxDrawingId } from './nodeIdentity.js';
 import { randomInt } from 'node:crypto';
+import { posix as path } from 'node:path';
 import { pptxSlideRemoval } from './slideRemoval.js';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
@@ -96,6 +98,24 @@ export function movePptxAstSlides(ast, command) {
   });
 }
 
+// Choose the same vacant sibling as the lifecycle writer, including parts
+// which exist in the OPC source without being in the slide list. A deletion
+// in this transaction frees its slot for subsequent additions.
+function nextSlidePart(ast, source = undefined) {
+  const directory = source ? path.dirname(source) : path.join(path.dirname(ast.presentation.partPath), 'slides');
+  const extension = source ? path.extname(source) || '.xml' : '.xml';
+  const occupied = new Set(ast.source.parts.map(part => part.partPath));
+  for (const edit of ast.structuralEdits) {
+    if (edit.kind === 'presentation.deleteSlide') occupied.delete(edit.removedPart);
+    if (edit.kind === 'presentation.importSlides') for (const part of edit.parts) occupied.add(part.partPath);
+  }
+  for (const slide of ast.presentation.slides) occupied.add(slide.partPath);
+  for (let index = 1; ; index++) {
+    const part = path.join(directory, 'slide' + index + extension);
+    if (!occupied.has(part)) return part;
+  }
+}
+
 export function addPptxAstSlide(ast, command) {
   const slides = ast.presentation.slides;
   const position = command.position ?? slides.length;
@@ -123,7 +143,7 @@ export function addPptxAstSlide(ast, command) {
   const slide = Object.freeze({
     id: slideId,
     relationshipId: undefined,
-    partPath: `ppt/slides/__created-${slideId}.xml`,
+    partPath: nextSlidePart(ast),
     name,
     hidden: false,
     showMasterShapes: true,
@@ -223,12 +243,22 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
     const used = new Set(ast.presentation.slides.map(slide => slide.creationId));
     do { creationId = randomInt(0x1_0000_0000); } while (used.has(creationId));
   }
-  const partPath = `ppt/slides/__created-${slideId}.xml`;
+  const partPath = nextSlidePart(ast, source.partPath);
   const chartParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertChart' && edit.slideId === source.id)
     .map(edit => [edit.shapeId, allocatePptxChartParts(ast.source, slideId, edit.shapeId)]));
   const diagramParts = new Map(ast.shapeStructureEdits.filter(edit => edit.kind === 'insertDiagram' && edit.slideId === source.id)
     .map(edit => [edit.shapeId, allocatePptxDiagramParts(ast.source, slideId, edit.shapeId)]));
+  const drawingCreationIds = Object.create(null);
   const rebaseDrawings = drawings => drawings.map(drawing => {
+    if (drawing.drawingCreationId) {
+      const drawingCreationId = drawingCreationIds[drawing.id] ??= newPptxDrawingId();
+      drawing = { ...drawing, drawingCreationId };
+    }
+    // The lifecycle writer clones every chart and its workbook into a private
+    // part graph. Do not include this pending copy in the original's owners.
+    if (drawing.type === 'chart' && drawing.sourceWorkbook?.kind === 'embedded') {
+      drawing = { ...drawing, detachedData: true };
+    }
     const parts = chartParts.get(drawing.id);
     const diagram = diagramParts.get(drawing.id);
     const children = drawing.children ? rebaseDrawings(drawing.children) : undefined;
@@ -341,6 +371,7 @@ export function duplicatePptxAstSlide(ast, command, copyTextBodies) {
         Object.freeze({
           kind: 'presentation.duplicateSlide',
           ...(creationId !== undefined ? { creationId } : {}),
+          ...(Object.keys(drawingCreationIds).length ? { drawingCreationIds: Object.freeze(drawingCreationIds) } : {}),
           allocatedSlideId: slideId,
           slideId: source.id,
           position,
@@ -494,7 +525,7 @@ export function deletePptxAstSlide(ast, command) {
         'pptx:presentation:slides', 'children'),
       structuralEdits: Object.freeze([
         ...ast.structuralEdits,
-        Object.freeze({ kind: 'presentation.deleteSlide', slideId: slide.id, ...(retired.length ? {retiredCustomXml:retired} : {}) }),
+        Object.freeze({ kind: 'presentation.deleteSlide', slideId: slide.id, removedPart: slide.partPath, ...(retired.length ? {retiredCustomXml:retired} : {}) }),
       ]),
       shapeStructureEdits: filterSlideEdits(ast.shapeStructureEdits, slide.id),
       drawingEffectEdits: filterSlideEdits(ast.drawingEffectEdits ?? [], slide.id),

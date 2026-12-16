@@ -7,6 +7,15 @@ import type { ChartBox, ChartElement, ChartRegion, ChartScene } from './slide-ch
 type Series = { index: number; labelExtensions?: unknown; paletteIndex: number; label: string; labels: string[]; values: number[]; missing?: Set<number> };
 const colors = ['#4F81BD','#C0504D','#9BBB59','#8064A2','#4BACC6','#F79646'];
 
+function chartLabelValue(value: number, format: unknown): string {
+  const data = object(format), code = stringValue(data.code);
+  const parts = /^(#,##)?0(?:\.(0{1,6}))?(%)?$/u.exec(code);
+  if (!parts || data.sourceLinked === true) return String(value);
+  const places = parts[2]?.length ?? 0;
+  return value.toLocaleString('en-US', { style: parts[3] ? 'percent' : 'decimal',
+    useGrouping: Boolean(parts[1]), minimumFractionDigits: places, maximumFractionDigits: places });
+}
+
 function chartTicks(min: number,max: number,step: number): number[] {
   const output = [];
   for (let index = 0; index <= 120; index++) {
@@ -310,7 +319,7 @@ export function paintPptxChart(
       const fromRange = showRange ? stringValue(cachedLabels.get(pointIndex)) : '';
       const separator = typeof options.separator === 'string' ? options.separator : ', ';
       const content = stringValue(point?.text) || stringValue(defaults.text) || [
-        options.showSeries && item.label, options.showCategory && item.labels[index], options.showValue && String(value),
+        options.showSeries && item.label, options.showCategory && item.labels[index], options.showValue && chartLabelValue(value, options.numberFormat),
       ].filter(Boolean).join(separator);
       const text = fromRange && content !== fromRange ? [fromRange,content].filter(Boolean).join(separator) : content;
       if (!text) continue;

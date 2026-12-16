@@ -1,3 +1,4 @@
+import { finishSteps } from '../workSteps.js';
 import { staticModelPreview, type PptxModel3d } from '../ast/model3d.js';
 import { effectLayer } from './effectLayer.js';
 import { paintOfficeChart } from '@mokrew/document/drawing/office-chart';
@@ -24,6 +25,23 @@ export type Source = { ast: Props; entries: ReadonlyMap<string, Uint8Array>; sna
 type Target = { shapeId: string; groupPath: string[]; layer: number; inherited: boolean; cellId?: string };
 export type TextBox = Target & ReturnType<typeof paintText>;
 export type Surface = Target & { polygon: Point[]; kind: string; opacity: number; role: string };
+
+// Count explicit path verbs without a regex search per segment. A large
+// path can contain hundreds of thousands of commands. Keep the previous
+// Unicode case-folding rule for non-ASCII input, including malformed data.
+const pathVerb = /[MLHVCSQTAZ]/iu;
+const pathVerbs = Uint8Array.from({ length: 128 }, (_, i) => Number(pathVerb.test(String.fromCharCode(i))));
+function pathCommandCount(data: string, remaining: number, signal?: AbortSignal): number {
+  let count = 0;
+  for (let i = 0; i < data.length; ++i) {
+    const code = data.charCodeAt(i);
+    if (code < 128 ? pathVerbs[code] : pathVerb.test(data[i]!)) {
+      if (++count > remaining) break;
+      if ((count & 4095) === 0) signal?.throwIfAborted();
+    }
+  }
+  return Math.max(1, count);
+}
 
 export function pptxPagePixels(size: Props, options: Props) {
   const ratio = size.width / size.height;
@@ -68,6 +86,10 @@ function opacity(fill?: Props) {
 }
 
 export function renderPage(source: Source, slide: Props, options: Props, signal?: AbortSignal) {
+  return finishSteps(renderPageSteps(source, slide, options, signal));
+}
+
+export function* renderPageSteps(source: Source, slide: Props, options: Props, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const { Path2D } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
   const { ast, entries } = source;
@@ -115,7 +137,7 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
     ctx.stroke();
     ctx.restore();
   }
-  const picture = (id: string, crop: Props | undefined, w: number, h: number, target?: Target) => {
+  const picture = (id: string, crop: Props | undefined, w: number, h: number, target?: Target, tint?: string) => {
     signal?.throwIfAborted();
     const handle = pptxPreviewResource(ast as Parameters<typeof pptxPreviewResource>[0], id);
     const bytes = handle && readPptxResourceBytes(ast, entries, id);
@@ -140,7 +162,20 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
       const sw = img.width - x - img.width * (crop?.right ?? 0) / 100;
       const sh = img.height - y - img.height * (crop?.bottom ?? 0) / 100;
       if (sw <= 0 || sh <= 0) throw new Error('invalid crop');
-      ctx.drawImage(img, x, y, sw, sh, 0, 0, w, h);
+      if (tint && /^#[\da-f]{6}$/iu.test(tint)) {
+        if (img.width*img.height>pixelsRemaining) return problem(target,'image-budget',id);
+        pixelsRemaining-=img.width*img.height;
+        const rgb=[1,3,5].map(index=>parseInt(tint.slice(index,index+2),16));
+        const offscreen=pptxPictureCanvas(img.width,img.height);
+        offscreen.drawImage(img,0,0);
+        const pixels=offscreen.getImageData(0,0,img.width,img.height),data=pixels.data;
+        for (let index=0;index<data.length;index+=4) {
+          const gray=(data[index]!*.299+data[index+1]!*.587+data[index+2]!*.114)/255;
+          for (let channel=0;channel<3;channel++) data[index+channel]=rgb[channel]!+(255-rgb[channel]!)*gray;
+        }
+        offscreen.putImageData(pixels,0,0);
+        ctx.drawImage(offscreen.canvas,x,y,sw,sh,0,0,w,h);
+      } else ctx.drawImage(img, x, y, sw, sh, 0, 0, w, h);
     } catch { problem(target, 'decode-image', id); }
   };
   function text(target: Target, rect: Frame, body: Props, cell?: Props) {
@@ -255,8 +290,14 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
       ctx.restore();
     });
   }
-  function visit(shapes: Props[], groupPath: string[], inherited: boolean, parent = pageFrame, diagramOwner?: Target) {
+  // A document font may be registered process-wide during painting. Keep
+  // that pass synchronous until page.typefaces.close() removes its aliases.
+  const canPause = !ast.presentation.embeddedFonts?.length;
+  let visited = 0;
+  function* visit(shapes: Props[], groupPath: string[], inherited: boolean, parent = pageFrame, diagramOwner?: Target): Generator<void | 'dispatch', void, void> {
     for (const shape of shapes ?? []) {
+      // Bound both elapsed paint time and objects processed between turns.
+      if (canPause) yield ++visited % 8 === 0 ? 'dispatch' : undefined;
       signal?.throwIfAborted();
       if (shape.hidden || inherited && shape.placeholder) continue;
       if (++layer > 10000 || groupPath.length > 64) throw new RangeError('页面对象或组合层数超出预览上限。');
@@ -287,7 +328,7 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
         if (child?.width && child.height) { ctx.scale(w / child.width, h / child.height); ctx.translate(-child.x, -child.y) }
         else limitations.add('group-transform:' + shape.id);
         const nested = child?.width && child.height ? childDrawingFrame(parent,shape.id,drawing,child) : page.frame;
-        visit(shape.children, [...groupPath, shape.id], inherited, nested.toPage ? nested : page.frame, diagramOwner);
+        yield* visit(shape.children, [...groupPath, shape.id], inherited, nested.toPage ? nested : page.frame, diagramOwner);
         finish();
         continue;
       }
@@ -309,7 +350,7 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
           ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip();
           ctx.scale(w/view.width,h/view.height);
           ctx.translate(-(view.x??0),-(view.y??0));
-          visit(children,[...groupPath,shape.id],inherited,nested.toPage?nested:page.frame,target);
+          yield* visit(children,[...groupPath,shape.id],inherited,nested.toPage?nested:page.frame,target);
           for (const box of boxes.splice(count)) for (const font of box.fonts) diagramFonts.add(JSON.stringify(font));
           if(model.readOnlyReason)limitations.add('diagram:'+target.shapeId);
         }
@@ -356,19 +397,12 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
         for (const path of paths.length ? paths : [{}]) {
           signal?.throwIfAborted();
           const data = path.d ?? '';
-          let commands = 0;
-          if (data.length <= 4_194_304) {
-            const tokens = /[MLHVCSQTAZ]/giu;
-            while (tokens.test(data)) {
-              if (++commands > commandsRemaining) break;
-              if (commands % 4096 === 0) signal?.throwIfAborted();
-            }
-          }
-          if (data.length > 4_194_304 || Math.max(1,commands) > commandsRemaining) {
+          const commands = data.length > 4_194_304 ? Infinity : pathCommandCount(data, commandsRemaining, signal);
+          if (commands > commandsRemaining) {
             problem(target, 'geometry-budget');
             break;
           }
-          commandsRemaining -= Math.max(1,commands);
+          commandsRemaining -= commands;
           let d;
           try { d = new Path2D(data || undefined); }
           catch { problem(target, 'invalid-geometry'); continue }
@@ -393,7 +427,7 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
             if (clipPath) ctx.clip(clipPath);
             ctx.globalAlpha = Math.max(0, Math.min(1, 1 - (shape.transparency ?? 0) / 100));
             const before = failures.length;
-            picture(pictureId, shape.crop ?? shape.fill?.crop, w, h, target);
+            picture(pictureId, shape.crop ?? shape.fill?.crop, w, h, target, shape.fill?.diagramTint);
             if (failures.length > before) placeholder(w, h);
           } finally { ctx.restore(); }
         } else if (shape.type === 'image') {
@@ -415,15 +449,17 @@ export function renderPage(source: Source, slide: Props, options: Props, signal?
       finish();
     }
   }
-  ctx.scale(page.sx, page.sy);
-  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size.width, size.height);
-  const bg = slide.background?.fill, color = paint(ctx, bg, size.width, size.height);
-  if (color) { ctx.fillStyle = color; ctx.fillRect(0, 0, size.width, size.height) }
-  if (bg?.resourceId) picture(bg.resourceId, bg.crop, size.width, size.height);
+  const bg = slide.background?.fill;
   try {
-    visit(slide.inheritedElements, [], true);
-    visit(slide.elements, [], false);
+    ctx.scale(page.sx, page.sy);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size.width, size.height);
+    const color = paint(ctx, bg, size.width, size.height);
+    if (color) { ctx.fillStyle = color; ctx.fillRect(0, 0, size.width, size.height) }
+    if (bg?.resourceId) picture(bg.resourceId, bg.crop, size.width, size.height);
+    yield* visit(slide.inheritedElements, [], true);
+    yield* visit(slide.elements, [], false);
   } finally { page.typefaces.close(); }
+  yield;
   signal?.throwIfAborted();
   const fonts = [...new Set(boxes.flatMap(box => box.fonts.map(f => JSON.stringify(f))))].sort().map(f => JSON.parse(f));
   // Geometry is in EMUs, independent of output dimensions. The transcript

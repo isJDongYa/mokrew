@@ -19,7 +19,8 @@ type FilterIssue = 'invalid-filter-member' | 'duplicate-filter-binding';
 export type PptxChartSeriesFilter = Readonly<{canFilterSeries: boolean; hiddenSeries?: readonly number[]; filterIssue?: FilterIssue}>;
 export function newPptxChartSeriesFilter(chartType: string, count: number, strict: boolean, horizontal = false) {
   if (!strict && count > 1 && (horizontal && chartType === 'bar' ||
-    ['area', 'area-3d', 'line-3d', 'bar-3d', 'scatter', 'radar', 'surface', 'surface-3d', 'bubble'].includes(chartType))) {
+    ['area', 'area-3d', 'line-3d', 'bar-3d', 'scatter', 'radar', 'surface', 'surface-3d', 'bubble',
+      'pie', 'pie-3d', 'doughnut', 'of-pie'].includes(chartType))) {
     return { seriesFilter: Object.freeze({ canFilterSeries: true }) };
   }
   return {};
@@ -41,7 +42,8 @@ type LegendPosition = (typeof PPTX_CHART_LEGEND_POSITIONS)[number];
 type ChartLabels = Readonly<Partial<Record<(typeof PPTX_CHART_LABEL_FLAGS)[number], boolean>> & {
   separator?: string; position?: string; hidden?: boolean;
 }>;
-type ChartPointLabel = ChartLabels & Readonly<{ index: number; text?: string; textEditable?: boolean; layout?: ChartLayout }>;
+type ChartPointLabel = ChartLabels & Readonly<{ index: number; text?: string; textEditable?: boolean; layout?: ChartLayout;
+  numberFormat?: Readonly<{ code: string; sourceLinked?: boolean }> }>;
 type ChartThemePaint = Readonly<{ color?: string; scheme: string; transparency?: number;
   schemeTransforms?: readonly { type: string; amount: number }[] }>;
 export type ChartTrend = Readonly<{ type:'linear'|'exp'|'movingAvg'; forward:number; period:number; equation:boolean }>;
@@ -134,7 +136,7 @@ export type PptxChartAppearanceCommand = Target & (
   Readonly<{ kind: 'presentation.setChartAxisTitle'; axis: PptxChartAxisRole; axisId?: string; text: string }> |
   Readonly<{ kind: 'presentation.setChartLegend'; position: LegendPosition | null }> |
   (Readonly<{ kind: 'presentation.setChartDataLabels'; seriesIndex?: number }> & LabelSettings) |
-  Readonly<{ kind: 'presentation.setChartPointLabel'; seriesIndex: number; pointIndex: number; text: string }> |
+  Readonly<{ kind: 'presentation.setChartPointLabel'; seriesIndex: number; pointIndex: number; text?: string; numberFormat?: string }> |
   Readonly<{ kind: 'presentation.setChartMarker'; seriesIndex: number; pointIndex?: number; symbol: PptxChartMarkerSymbol; size: number }> |
   Readonly<{ kind: 'presentation.setChartLogScale'; axisId?: string; base: number | null; bounds?: PptxAxisBounds }> |
   Readonly<{ kind: 'presentation.setChartMinorGridlines'; axisId?: string; visible: boolean }> |
@@ -154,6 +156,7 @@ export type PptxChartAppearanceEdit = Target & (
   Readonly<{ kind: 'chartAxisTitle'; axis: PptxChartAxisRole; axisId: string; text: string | null }> |
   Readonly<{ kind: 'chartLegend'; position: LegendPosition | null }> |
   Readonly<{ kind: 'chartLabels'; seriesIndex?: number; labels: LabelSettings }> |
+  Readonly<{ kind: 'chartPointNumberFormat'; seriesIndex: number; pointIndex: number; format: string }> |
   Readonly<{ kind: 'chartPointLabel'; disableRange?:boolean; overrideDefault?:boolean; seriesIndex: number; pointIndex: number; text: string; position: 'outEnd' | 't' }> |
   Readonly<{ kind: 'chartSeriesMarker'; seriesIndex: number; pointIndex?: number; marker: PptxChartMarker }> |
   Readonly<{ kind: 'chartValueScale'; axisId: string; base: number | null; bounds?: PptxAxisBounds }> |
@@ -170,7 +173,7 @@ const commandKinds = new Set<string>([
 ]);
 const editKinds = new Set<string>([
   'chartSeriesMarker', 'chartValueScale', 'chartMinorGridlines', 'chartDataTable',
-  'chartPlotType', 'chartLayout', 'chartAdornment', 'chartElementFill', 'chartStyle', 'chartAxisIdRepair', 'chartAxisTitle', 'chartLegend', 'chartLabels', 'chartPointLabel',
+  'chartPlotType', 'chartLayout', 'chartAdornment', 'chartElementFill', 'chartStyle', 'chartAxisIdRepair', 'chartAxisTitle', 'chartLegend', 'chartLabels', 'chartPointLabel', 'chartPointNumberFormat',
   'chartTitle', 'chartElementPosition', 'chartSeriesFilter',
 ]);
 

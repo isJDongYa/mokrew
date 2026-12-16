@@ -11,7 +11,7 @@ import { digest } from '@mokrew/trait';
 
 import type { PreparedTool, Tool, ToolAvailability, ToolContext, ToolSource } from '@mokrew/contracts/tool';
 import type { EntryName } from '@mokrew/contracts/entries';
-import { inside, StaleToolError, validateToolInput } from '@mokrew/contracts/tool';
+import { inside, StaleToolError, takePptxSelectionReply, validateToolInput } from '@mokrew/contracts/tool';
 
 type Args = Record<string, unknown>;
 const goalTools = new Set(['goal_read_parent_turns', 'goal_check_result', 'file_list', 'file_inspect', 'file_read', 'file_search',
@@ -156,18 +156,46 @@ export class ToolKit {
     if (mode === 'read-only' && !readOnly) throw readOnlyError();
     // A direct file preview renders bytes for the user without retaining a tool result.
     const preview = context.callId === undefined && name === 'file_inspect' && args.preview === true;
-    const prepared = { ...plan, readOnly, execute: preview ? plan.execute : async () => this.compactResult(await plan.execute(), context) };
+    const prepared = { ...plan, readOnly, execute: preview ? plan.execute : async () => this.compactResult(await plan.execute(), context, name) };
     if (prepared.confirmOnce && !context.callId) throw new Error('请使用会话的停止操作');
     if (mode === 'approval' && !readOnly && !prepared.approvalTargets?.length) {
       return { ...prepared, approvalTargets: [{ kind: 'operation', value: digest([this.workspace(context)?.path, name, args]) }] };
     }
     return prepared;
   }
-  compactResult(result: ToolResult, context: ToolContext): ToolResult {
+  compactResult(result: ToolResult, context: ToolContext, toolName?: string): ToolResult {
     if (result.page) return result;
-    const output = JSON.stringify(result);
-    if (Buffer.byteLength(output) < inlineToolResultBytes) return result;
-    const asset = this.resources.create('工具结果-' + now().slice(0, 10) + '.json', Buffer.from(output), this.scope(context), toolResultMime);
+    // Only a fresh, authorized projection of a specific live PPTX revision
+    // can reuse its immutable detail file. Each tool call still runs in full.
+    const value = result.value as { document?: Args; content?: Args } | undefined;
+    const doc = value?.document, ast = value?.content;
+    const repeatable = toolName === 'document_read' && result.ok && doc?.format === 'pptx' &&
+      doc.readSource === 'live' && typeof doc.id === 'string' && doc.id && Number.isSafeInteger(doc.revision) &&
+      ast?.kind === 'pptx.ast-selection' && typeof ast.snapshot === 'string' && ast.snapshot &&
+      Number.isSafeInteger(ast.revision) && doc.astRevision === ast.revision;
+    let output:string;
+    const builtIn = repeatable && takePptxSelectionReply(result);
+    if (builtIn) {
+      // The internal getter stringifies this authorized projection now.
+      // Use that string once as JSON text and once as its value. Preserve
+      // field order and the byte threshold of JSON.stringify(ToolResult).
+      const { text, views } = result;
+      result = { ok:true, text, value, views };
+      // A UTF-16 unit takes at most 3 UTF-8 bytes in the raw value and
+      // 6 in the quoted text (including \uXXXX escapes). The envelope,
+      // including the text quotes, adds 39 ASCII bytes. If that upper
+      // bound fits we need no second serialization to measure the reply.
+      const textBound = typeof text === 'string' ? 39 + 9 * text.length : Infinity;
+      const quoted = textBound >= inlineToolResultBytes ? JSON.stringify(text) : undefined;
+      const encodedViews = JSON.stringify(views);
+      if (typeof encodedViews === 'string' && textBound + 3 * encodedViews.length < inlineToolResultBytes) return result;
+      output = '{"ok":true,"text":'+(quoted ?? JSON.stringify(text))+',"value":'+text+',"views":'+encodedViews+'}';
+    } else output = JSON.stringify(result);
+    // An encoded UTF-16 unit cannot cost less than one UTF-8 byte.
+    // For a known large selection, Buffer.from below computes the exact size.
+    if ((!builtIn || output.length < inlineToolResultBytes) && Buffer.byteLength(output) < inlineToolResultBytes) return result;
+    const asset = this.resources.create('工具结果-' + now().slice(0, 10) + '.json', Buffer.from(output), this.scope(context),
+      toolResultMime, undefined, repeatable ? 'pptx-ast-detail' : undefined);
     const preview = utf8Prefix(Buffer.from(result.text.slice(0, toolResultPreviewBytes)).subarray(0, toolResultPreviewBytes));
     return {
       ok: result.ok, failure: result.failure,

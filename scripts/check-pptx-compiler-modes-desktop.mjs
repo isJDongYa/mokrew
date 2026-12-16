@@ -66,10 +66,28 @@ export async function checkPptxCompilerModesDesktop({ activeDocument, call, eval
     try {
       assert.deepEqual(complete.preview().presentation, incremental.preview().presentation);
       const schemas = await Promise.all([complete.validateSchema({}), incremental.validateSchema({})]);
-      assert.deepEqual(schemas[0], schemas[1]);
-      assert.equal(schemas[0].invalidParts, 0);
+      const comparable = schemas.map(({ outputSnapshot, ...report }, index) => {
+        assert.equal(outputSnapshot, [complete, incremental][index].preview().snapshot);
+        return report;
+      });
+      assert.notEqual(schemas[0].outputSnapshot, schemas[1].outputSnapshot);
+      assert.deepEqual(comparable[0], comparable[1]);
+      const inherited = expectedPart === 'package/hall/inspection.xml';
+      if (inherited) {
+        const before = createPptxDocumentSession(pieces, source);
+        try {
+          const existing = await before.validateSchema({});
+          assert.equal(existing.invalidParts, 1);
+          assert.deepEqual(existing.issues.map(item => [item.sourcePart, item.relationshipId, item.target, item.code, item.origin]),
+            [[expectedPart, 'invalidExampleUri', 'https://example.com/a%Q0', 'invalid-target-uri', 'inherited']]);
+          assert.equal(schemas[0].invalidParts, existing.invalidParts);
+          assert.deepEqual(schemas[0].issues, existing.issues);
+          const rels = 'package/hall/_rels/inspection.xml.rels';
+          assert.deepEqual(rewritten.entries.get(rels), predecessor.entries.get(rels));
+        } finally { before.close(); }
+      } else assert.equal(schemas[0].invalidParts, 0, JSON.stringify(schemas[0].issues?.slice(0, 3)));
       return { full, local, receipt: { changedParts: full.changedParts, reusedParts: local.reusedParts,
-        checkedParts: schemas[0].checkedParts, source: predecessor.sha256, full: hash(full.bytes), incremental: hash(local.bytes) } };
+        inheritedIssues: schemas[0].issues, checkedParts: schemas[0].checkedParts, source: predecessor.sha256, full: hash(full.bytes), incremental: hash(local.bytes) } };
     } finally {
       complete.close();
       incremental.close();
@@ -154,7 +172,19 @@ export async function checkPptxCompilerModesDesktop({ activeDocument, call, eval
   reference.apply(command);
   const result = await compare(reference, bytes, first.partPath);
   reference.close();
-  await saveDocument();
+  try { await saveDocument() }
+  catch (error) {
+    const current = await state();
+    const diagnostic = await evaluate(`({
+      activity: document.querySelector('.slide-activity-status')?.textContent,
+      notice: document.querySelector('#notice')?.textContent,
+      dirtyTab: Boolean(document.querySelector('.tab[data-active=true] .tab-dirty:not([hidden])')),
+      surface: document.querySelector('.slide-surface[data-document-page="1"]')?.dataset.documentRevision,
+      active: document.activeElement?.tagName,
+    })`);
+    throw new Error(JSON.stringify({ revisionBeforeDeniedWrite:pending.revision, actual:current.revision,
+      dirty:current.dirty, ...diagnostic }),{cause:error});
+  }
   // The production save path should emit precisely the reuse-enabled archive.
   const saved = readFileSync(join(project, original));
   assert.equal(hash(saved), hash(result.local.bytes));

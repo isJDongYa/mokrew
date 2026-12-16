@@ -35,6 +35,10 @@ export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, origina
   }
   for (const [part, expected] of parts) {
     const bytes = output.get(part)!;
+    // Materialization may clone an intact part into a new Buffer. Matching
+    // bytes already contain the exact original lexemes and inactive branches.
+    const sourceBytes = original.get(part);
+    if (sourceBytes && Buffer.compare(bytes, sourceBytes) === 0) continue;
     const raw = decodeOoxmlXmlSource(bytes);
     const locations = new WeakMap(), attributeLocations = new WeakMap(), inactive = new WeakSet();
     const document = parseOoxmlXml(raw, part, { locations, attributeLocations });

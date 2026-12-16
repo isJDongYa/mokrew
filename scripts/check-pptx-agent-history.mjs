@@ -11,10 +11,12 @@ import { registerPptxAgentDrawingCases } from './pptx-agent-drawing-cases.mjs';
 import { registerPptxAgentChartCases } from './pptx-agent-chart-cases.mjs';
 import { registerPptxAgentTextCases } from './pptx-agent-text-cases.mjs';
 import { registerPptxAgentTimingCases } from './pptx-agent-timing-cases.mjs';
+import { registerPptxHandoffCases } from './pptx-agent-handoff-cases.mjs';
 import { registerPptxAgentDiagramCases } from './pptx-agent-diagram-cases.mjs';
 import { registerPptxAgentMasterCases } from './pptx-agent-master-cases.mjs';
 import { registerPptxAgentCommandCases } from './pptx-agent-command-cases.mjs';
 import { unzipSync, zipSync } from 'fflate';
+import { checkPptxRouteEquivalence } from './pptx-agent-route-equivalence.mjs';
 
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const fixtures = resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/pptx');
@@ -27,8 +29,11 @@ const { createPptxDocumentSession:openNative } = await import(pathToFileURL(join
 const file = n => n === 'shared223' ? 'regressions/xsd-shared-properties/pptx-transitional-shared-property-owners.pptx'
   : n === 'e518' ? 'regressions/timing-deletion/e518-delete-target-and-keep-independent-cues.pptx'
   : n === 'missing154' ? 'regressions/parser-source/pptx-46-unsupported-font.pptx'
+  : n === 'shared-part' ? 'regressions/chart-ownership/pptx-07-shared-chart-part.pptx'
+  : n === 'shared-workbook' ? 'regressions/chart-ownership/pptx-07-shared-chart-workbook.pptx'
   : n === 'rtl76' ? 'regressions/table-styles/pptx-76-rtl-table-style-layers.pptx'
   : n === '98' ? 'regressions/pptx-98-native-chart-series-sources.pptx'
+  : n === 'design196' ? 'regressions/xsd-comment-extensions/pptx-vendor-design-revision-owners.pptx'
   : readdirSync(fixtures).find(name => name.startsWith('pptx-' + n + '-') && name.endsWith('.pptx'));
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const cmd = (kind, fields) => ({kind:'presentation.' + kind,...fields});
@@ -564,6 +569,7 @@ scenario('RQ-27','55',fromOriginal('55',deck => cmd('updateAnimation',{slideId:'
 registerPptxAgentCommandCases({scenario,cmd,batch,prepare,fromOriginal,text,thread,author});
 registerPptxAgentMasterCases({scenario,cmd,batch,prepare,fromOriginal});
 registerPptxAgentDiagramCases({scenario,cmd,batch,prepare,fromOriginal,text});
+registerPptxHandoffCases({scenario,cmd,batch,prepare,fromOriginal,fixtures,file,openNative});
 registerPptxAgentTimingCases({scenario,cmd,batch,prepare,fromOriginal});
 registerPptxAgentTextCases({scenario,cmd,batch,prepare,fromOriginal,text});
 registerPptxAgentChartCases({scenario,cmd,batch,prepare,fromOriginal});
@@ -572,9 +578,7 @@ registerPptxAgentPaintCases({scenario,cmd,batch,prepare,fromOriginal});
 registerPptxAgentDrawingCases({scenario,cmd,batch,prepare,fromOriginal,text,fixtures,openNative});
 registerPptxAgentMediaCases({scenario,cmd,batch,prepare,fixtures,fromOriginal,readOfficeFileAttachment});
 
-async function run(engine,workspace,area,entry,route) {
-  const name = file(entry.n);
-  const original = entry.changeSource(readFileSync(join(fixtures,name)));
+async function run(engine,workspace,area,entry,route,name,original) {
   const key = entry.ids.replaceAll(' ','-') + '-' + route;
   const path = join(area,key + '.pptx');
   writeFileSync(path,original);
@@ -665,9 +669,12 @@ async function run(engine,workspace,area,entry,route) {
     const reopened = await inspect('reopen',true);
     assert.notEqual(reopened.snapshot,redo.snapshot);
     assert.deepEqual(reopened.projected,changed.projected);
+    // Keep the actual exchanged file for the independent desktop/WPS handoff.
+    if (entry.ids.startsWith('AB-04-')) writeFileSync(join(output,key + '.pptx'),saved);
     writeFileSync(join(output,key + '.json'),JSON.stringify({ids:entry.ids,name,route,command:command.kind,
       revisions:[before,changed,undo,redo,reopened].map(v => v.revision), before:before.projected,
       changed:changed.projected, changedParts, input:digest(original), output:digest(saved)},null,2) + '\n');
+    return saved;
   } finally { await call('discard'); }
 }
 
@@ -678,8 +685,26 @@ test('PPTX live Agent reads after document.command and document_edit', async t =
   const engine = new RunningTree(join(area,'state'));
   try {
     const { id:workspace } = await engine.dispatch('workspace.add',{path:area});
-    for (const entry of scenarios) for (const route of ['command','tool']) {
-      await t.test(entry.ids + ' ' + route,() => run(engine,workspace,area,entry,route));
+    for (const entry of scenarios) {
+      // Fixture mutations may generate IDs and ZIP timestamps. Compare both routes on identical bytes.
+      const name = file(entry.n);
+      const original = entry.changeSource(readFileSync(join(fixtures,name)));
+      let reference;
+      for (const route of ['command','tool']) {
+        await t.test(entry.ids + ' ' + route,async () => {
+          const saved = await run(engine,workspace,area,entry,route,name,Buffer.from(original));
+          if (route === 'command') reference = saved;
+          else if (reference && digest(reference) !== digest(saved)) {
+            const path = join(output,entry.ids.replaceAll(' ','-'));
+            writeFileSync(path + '-command.pptx',reference);
+            writeFileSync(path + '-tool.pptx',saved);
+            const comparison=checkPptxRouteEquivalence(original,reference,saved);
+            const folder=join(output,'comparisons');
+            mkdirSync(folder,{recursive:true});
+            writeFileSync(join(folder,entry.ids.replaceAll(' ','-')+'.json'),JSON.stringify(comparison,null,2)+'\n');
+          }
+        });
+      }
     }
   } finally {
     await engine.close();

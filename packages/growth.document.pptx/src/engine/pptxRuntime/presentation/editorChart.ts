@@ -25,7 +25,7 @@ import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_
 import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
 import { pptxChartSeriesNodes } from './chartSeriesFilter.js';
 
-export function applyPptxChartDataEdit(entries, command) {
+export function applyPptxChartDataEdit(entries, command, publications, copied) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   if (frame.name.localName !== 'graphicFrame') throw new TypeError(`PPTX shape is not a chart: ${command.shapeId}`);
@@ -44,9 +44,55 @@ export function applyPptxChartDataEdit(entries, command) {
   const originalMarkup = readArchiveText(entries, relationship.resolvedTarget);
   const document = parseOoxmlXml(originalMarkup, relationship.resolvedTarget);
   const chartSpace = root(document);
+  if (command.literalEdits) {
+    const ns = chartSpace.name.namespaceUri;
+    const area = firstDescendant(chartSpace,'plotArea');
+    const plot = elementChildren(area).filter(({name})=>/Chart$/u.test(name.localName))[command.plotIndex];
+    if (!plot || plot.name.namespaceUri!==ns) throw new Error('PPTX literal plot target changed');
+    const series = pptxChartSeriesNodes(plot);
+    for (const edit of command.literalEdits) {
+      const target = series.find((node,i)=>Number(attribute(firstChildInNamespace(node,'idx',ns),'val') ?? i)===edit.index);
+      const literal = target && firstChildInNamespace(firstChildInNamespace(target,'val',ns),'numLit',ns);
+      if (!literal) throw new Error('PPTX literal series has no native values');
+      const points = new Map(elementChildrenInNamespace(literal,'pt',ns).map(node=>[Number(attribute(node,'idx')),node]));
+      for (const change of edit.points) {
+        const pt = points.get(change.index);
+        const value = pt && firstChildInNamespace(pt,'v',ns);
+        if (!value || Number(elementText(value))!==change.before) throw new Error('PPTX literal chart point changed');
+        setElementText(value,String(change.value));
+      }
+    }
+    writeArchiveText(entries,relationship.resolvedTarget,serializeOoxmlXml(document));
+    return;
+  }
   const workbook = chartWorkbook(chartSpace, pptxRelationshipsFor(context.inspection.packageModel, relationship.resolvedTarget));
   if (workbook && (workbook.kind !== 'embedded' || !/\.xlsx$/iu.test(workbook.partPath) || !entries.has(workbook.partPath))) {
     throw new Error('PPTX chart requires an editable workbook inside the presentation');
+  }
+  if (command.appendedRows) {
+    if (!workbook || !copied && workbook.partPath!==command.workbookPart) throw new Error('Embedded chart address changed');
+    entries.set(workbook.partPath,writeChartWorkbook(entries.get(workbook.partPath),command.appendedRows,{appendRows:true,hostFormat:'pptx'}));
+    return;
+  }
+  const shared = command.sharedBinding;
+  if (shared) {
+    if (!workbook || (!copied && (shared.chartPart !== relationship.resolvedTarget || shared.workbookPart !== workbook.partPath))
+        || (copied && (shared.chartPart === relationship.resolvedTarget || shared.workbookPart === workbook.partPath))) {
+      throw new Error('The shared chart source changed before publication');
+    }
+    // A single source patch can survive on any subset of its original owners.
+    // Duplicated slides have their own cloned targets and publication context.
+    const published = publications.get(shared.publication) ?? new Map();
+    publications.set(shared.publication, published);
+    let refreshed = published.get(workbook.partPath);
+    if (!refreshed) {
+      const { changes } = shared.publication;
+      if (changes.length) entries.set(workbook.partPath, writeChartWorkbook(entries.get(workbook.partPath), changes, { simpleText: true, hostFormat: 'pptx' }));
+      refreshed = new Set();
+      published.set(workbook.partPath, refreshed);
+    }
+    if (shared.workbookOnly || refreshed.has(relationship.resolvedTarget)) return;
+    refreshed.add(relationship.resolvedTarget);
   }
   const chart = firstDescendant(chartSpace, 'chart');
   const plotArea = firstDescendant(chart, 'plotArea');
@@ -89,8 +135,12 @@ export function applyPptxChartDataEdit(entries, command) {
     if (!mapped || mapped.value !== cell.value) throw new Error('Chart data no longer matches its worksheet address: ' + cell.cell);
   }
   if (markup === originalMarkup && !cells.length) return;
+  if (shared) {
+    writeArchiveText(entries, relationship.resolvedTarget, markup);
+    return;
+  }
   const output = isolateChartDataTarget(context, chartReference, reference, relationship, workbook, cells.length > 0);
-  if (cells.length) entries.set(output.workbookPart, writeChartWorkbook(entries.get(output.workbookPart), cells, { simpleText: true }));
+  if (cells.length) entries.set(output.workbookPart, writeChartWorkbook(entries.get(output.workbookPart), cells, { simpleText: true, hostFormat: 'pptx' }));
   writeArchiveText(entries, output.chartPart, markup);
 }
 
@@ -169,30 +219,44 @@ function assignWorkbookCells(assignments, source, values) {
 export function validateChartSeries(value) {
   if (!Array.isArray(value) || value.length === 0) throw new TypeError('PPTX chart series must be a non-empty array');
   const seen = new Set();
-  return value.map((item, position) => {
+  const series = new Array(value.length);
+  for (let position = 0; position < series.length; position++) {
+    if (!(position in value)) continue;
+    const item = value[position];
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError(`PPTX chart series ${position} must be an object`);
     const index = nonnegativeInteger(item.index, `series[${position}].index`);
     if (seen.has(index)) throw new TypeError(`PPTX chart series index is duplicated: ${index}`);
     seen.add(index);
     const categories = item.categories === undefined ? undefined : item.categories.map((entry, valueIndex) => string(entry, `series[${position}].categories[${valueIndex}]`));
-    const result = { index, ...(item.name === undefined ? {} : { name: string(item.name, 'name') }) };
+    const result = { index };
+    if (item.name !== undefined) result.name = string(item.name, 'name');
     if (categories) result.categories = categories;
+    // Check lengths while copying. Report invalid points before any length
+    // mismatch, as the original full validation did.
+    let length = Array.isArray(categories) ? categories.length : undefined;
+    let mismatch = false;
     for (const field of ['values', 'xValues', 'bubbleSizes']) {
       const data = item[field] ?? (field === 'values' ? item.yValues : undefined);
       if (data === undefined) continue;
       if (!Array.isArray(data)) throw new TypeError('PPTX chart data must be an array');
-      result[field] = Array.from(data, (entry, i) => {
-        if (entry === null || entry === '') return '';
-        const value = finite(entry, 'series[' + position + '].' + field + '[' + i + ']');
-        if (field === 'bubbleSizes' && value < 0) throw new RangeError('Bubble sizes cannot be negative');
-        return value;
-      });
+      const values = [];
+      for (const entry of data) {
+        if (entry === null || entry === '') values.push('');
+        else {
+          if (!Number.isFinite(entry)) finite(entry, 'series[' + position + '].' + field + '[' + values.length + ']');
+          if (field === 'bubbleSizes' && entry < 0) throw new RangeError('Bubble sizes cannot be negative');
+          values.push(entry);
+        }
+      }
+      length ??= values.length;
+      if (values.length !== length) mismatch = true;
+      result[field] = values;
     }
-    const lengths = new Set(Object.values(result).filter(Array.isArray).map(values => values.length));
-    if (lengths.size > 1) throw new TypeError('PPTX chart categories and values must have the same length');
-    if (Object.keys(result).length === 1) throw new TypeError('PPTX chart series has no edit');
-    return result;
-  });
+    if (mismatch) throw new TypeError('PPTX chart categories and values must have the same length');
+    if (length === undefined && !categories && result.name === undefined) throw new TypeError('PPTX chart series has no edit');
+    series[position] = result;
+  }
+  return series;
 }
 
 function setChartTitle(chart, value) {

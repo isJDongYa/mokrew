@@ -1,3 +1,13 @@
+import { posix } from 'node:path';
+
+export function allocateViewPropertiesPath(presentation:string, paths:Iterable<string>) {
+  const used=new Set([...paths].map(path=>path.toLowerCase()));
+  for(let index=1; ; index++) {
+    const candidate=posix.join(posix.dirname(presentation),'viewProps'+(index===1?'':index)+'.xml');
+    if(!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 // A normal-view splitter measures the left or top area as a percentage
 // of the available work area. Hidden panes keep their last restored size.
 type Fraction = Readonly<{ numerator: number; denominator: number }>;

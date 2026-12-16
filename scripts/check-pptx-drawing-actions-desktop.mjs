@@ -129,7 +129,7 @@ export async function checkPptxDrawingActionsDesktop(context) {
   await hit('open the hyperlink form', ribbon + ' button[aria-label="对象超链接"]:not(:disabled)');
   await evaluate(`(() => {
     const form = ${ui('.form-popover form')};
-    form.querySelector('input[aria-label="网址"]').value = ${JSON.stringify(revised)};
+    form.querySelector('input[aria-label="对象的网址或本机文件"]').value = ${JSON.stringify(revised)};
     form.querySelector('input[aria-label="屏幕提示"]').value = 'Read the edited inert guide';
     form.requestSubmit();
   })()`);

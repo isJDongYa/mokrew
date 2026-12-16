@@ -15,15 +15,37 @@ export function slideShapeOutline(tools:OfficeTools, shapes:readonly Fields[], a
   const line = object(shapes[0]?.line);
   const visible = shapes.length===1 && (line.kind==='none' || !shapes[0]?.line)
     ? {color:'#203864',kind:'solid', width:numeric(line.width)||1} : {};
+  const customEnd = (key:'headEnd'|'tailEnd',caption:Caption) => {
+    const prior = object(line[key]);
+    const sizes = [
+      {value:'sm',label:tools.label(['小','Small'])},{value:'med',label:tools.label(['中','Medium'])},
+      {value:'lg',label:tools.label(['大','Large'])},
+    ];
+    return {
+      label:tools.label(caption),
+      run:()=>tools.app.form(menu.getBoundingClientRect(),[
+        {id:'type',label:tools.label(['箭头类型','Arrow type']),value:String(prior.type??'none'),
+          options:arrows.map(([value,choice])=>({value,label:tools.label(choice)}))},
+        {id:'width',label:tools.label(['箭头宽度','Arrow width']),value:String(prior.width??'med'),options:sizes},
+        {id:'length',label:tools.label(['箭头长度','Arrow length']),value:String(prior.length??'med'),options:sizes},
+      ],async values=>{
+        const command=apply({...visible,[key]:{type:values.type,width:values.width,length:values.length}});
+        if(command)await tools.dispatch(command);
+      }),
+    };
+  };
   const end = (key:'headEnd'|'tailEnd',caption:Caption) => ({
     label:tools.label(caption), disabled:!enabled, run:()=>{},
     children:arrows.map(([type,label])=>tools.item(label,enabled ? apply({...visible,[key]:{type}}) : undefined)),
   });
-  return tools.menu(['轮廓样式','Outline style'],'pen-line',[
+  const menu = tools.menu(['轮廓样式','Outline style'],'pen-line',[
     tools.item(['无线条','No line'],apply({noFill:true})),
     {label:tools.label(['粗细','Weight']),run:()=>{},children:[.25,.5,.75,1,1.5,2,3,4.5,6].map(width=>
       tools.item([width+' 磅',width+' pt'],apply({...visible,width})))},
     {label:tools.label(['虚线','Dashes']),run:()=>{},children:dashes.map(([dash,label])=>tools.item(label,apply({...visible,dash})))},
     end('headEnd',['起点箭头','Start arrow']),end('tailEnd',['终点箭头','End arrow']),
+    ...(enabled && shapes.length===1 ? [customEnd('headEnd',['自定义起点箭头','Custom start arrow']),
+      customEnd('tailEnd',['自定义终点箭头','Custom end arrow'])] : []),
   ], false, 'position');
+  return menu;
 }

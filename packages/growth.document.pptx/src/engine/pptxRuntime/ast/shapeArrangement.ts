@@ -11,8 +11,12 @@ const KINDS = new Set([
   'presentation.rotateShapes',
 ]);
 
+export function isPptxShapeArrangement(kind: string): boolean {
+  return KINDS.has(kind);
+}
+
 export function arrangePptxAstShapes(ast, command) {
-  if (!KINDS.has(command.kind)) return undefined;
+  if (!isPptxShapeArrangement(command.kind)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];

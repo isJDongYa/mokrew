@@ -1,3 +1,4 @@
+import { planConventionalPaths } from '../ast/conventionalPaths.js';
 import { deliveryChoices as choices, type DeliveryPolicy } from '../ast/deliveryCopy.js';
 import { pptxDependencyUsage } from '../ast/dependencies.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
@@ -11,10 +12,14 @@ type Picture = { slideId: string; shapeId: string; source: string; mime: string;
 
 export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unknown) {
   if (!Array.isArray(selection) || !selection.length || selection.some(k => !choices.includes(k))
-    || new Set(selection).size !== selection.length) throw new TypeError('请选择要从交付副本移除的内容。');
-  const policy = Object.freeze(Object.fromEntries(choices.map(k => [k, selection.includes(k)]))) as DeliveryPolicy;
+    || new Set(selection).size !== selection.length) throw new TypeError('请选择交付副本的处理范围。');
   const { presentation: deck, source } = draft.ast;
-  const blockers: string[] = [];
+  const paths = selection.includes('conventionalPaths') ? planConventionalPaths(source, deck.slides) : undefined;
+  const policy = Object.freeze({
+    ...Object.fromEntries(choices.map(k => [k, selection.includes(k)])),
+    ...(paths ? { pathChanges: paths.moves } : {}),
+  }) as DeliveryPolicy;
+  const blockers: string[] = paths?.blockers ?? [];
   const pictures: Picture[] = [];
   const uses = new Map<string, number>();
   const usage = pptxDependencyUsage(deck);
@@ -57,6 +62,7 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
   const personalProperties = ['creator','lastModifiedBy','lastPrinted'].filter(k=>properties.core?.[k] !== undefined)
     .concat(['Company','Manager','HyperlinkBase'].filter(k=>properties.extended?.[k] !== undefined));
   const impact = { comments, notes, hiddenSlides, personalProperties, externalLinks, croppedImages: pictures.length,
+    ...(paths ? { conventionalPaths: paths.moves.map(move => move.from + " → " + move.to) } : {}),
     retainedSharedPictures: [...new Set(pictures.filter(p=>p.shared).map(p=>p.source))] };
   const confirmation = sha256Hex(JSON.stringify({ snapshot, policy, impact }));
   return { policy, pictures, preview: { snapshot, confirmation, impact, blockers, revision: draft.revision } };

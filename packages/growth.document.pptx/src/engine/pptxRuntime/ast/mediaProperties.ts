@@ -19,6 +19,14 @@ export function editPptxAstMediaProperties(ast, command, sourceEntries) {
   const previous = target.media[property];
   const changes = {};
   if (JSON.stringify(previous) !== JSON.stringify(value)) changes[property] = value;
+  // Shape metadata and timing are independent in imported files. An unrelated
+  // playback edit must leave even a conflicting pair of source values intact.
+  if (property === 'playback' && target.media.type === 'audio') {
+    const clear = command.playback === null;
+    const marked = clear ? false : (command.playback ?? command).narration;
+    if (marked !== undefined && marked !== target.media.shapeNarration
+        && (marked || target.media.shapeNarration !== undefined)) changes.shapeNarration = marked;
+  }
   if (property==='mediaTrim') {
     const prior = target.media.mediaFade;
     let fade = prior;

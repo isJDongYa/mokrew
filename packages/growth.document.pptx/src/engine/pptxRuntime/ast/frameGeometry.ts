@@ -35,10 +35,29 @@ export function clip(subject: Point[], mask: Point[]) {
 }
 
 export const corners = ({ width, height }: Size) => [{ x: 0, y: 0 }, { x: width, y: 0 }, { x: width, y: height }, { x: 0, y: height }];
+// Broad phase for a positive, axis-aligned viewport only. Keep touching
+// edges for zero-area connectors, and preserve the original point order.
+export function clipToRectangle(points: Point[], mask: Point[]) {
+  if (!(area(mask)>0)) return clip(points,mask);
+  const topLeft=mask[0]!, bottomRight=mask[2]!;
+  let left=0, right=0, above=0, below=0;
+  for (const p of points) {
+    if (p.x < topLeft.x) left++;
+    else if (p.x > bottomRight.x) right++;
+    if (p.y < topLeft.y) above++;
+    else if (p.y > bottomRight.y) below++;
+  }
+  if (!left && !right && !above && !below) return points;
+  if (left===points.length || right===points.length || above===points.length || below===points.length) return [];
+  return clip(points,mask);
+}
 export function envelope(points: Point[]): DrawingBounds {
-  const xs = points.map(p => p.x), ys = points.map(p => p.y);
-  const x = Math.min(...xs), y = Math.min(...ys);
-  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+  let x=Infinity, y=Infinity, right=-Infinity, bottom=-Infinity;
+  for (const point of points) {
+    x=Math.min(x,point.x); y=Math.min(y,point.y);
+    right=Math.max(right,point.x); bottom=Math.max(bottom,point.y);
+  }
+  return { x, y, width: right - x, height: bottom - y };
 }
 export function lineIntersects(a: Point, b: Point, size: Size) {
   let low = 0, high = 1;

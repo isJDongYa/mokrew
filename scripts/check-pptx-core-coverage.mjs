@@ -21,19 +21,19 @@ const { PPTX_COMMAND_CATALOG: catalog } = await import(pathToFileURL(join(tree,
   'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/presentation/commandProtocol.js')));
 const suites = [
   'ast-command-matrix', 'core-ast', 'ast-identity', 'ast-transactions', 'ast-io', 'master-design', 'media',
-  'native-chart-editing', 'chart-axis-ids', 'agent-page-review', 'comments', 'diagram-create', 'group-duplication', 'native-chart-appearance',
+  'native-chart-editing', 'chart-axis-ids', 'chart-extensions', 'chart-pivot', 'agent-page-review', 'comments', 'comment-task-owners', 'diagram-create', 'group-duplication', 'native-chart-appearance',
   'slide-roster', 'animation-edit', 'shape-merge', 'diagram-style', 'ink', 'native-picture-effects',
   'paper-fields', 'print', 'themes', 'backgrounds', 'dependency-bundle', 'diagram-structure', 'dirty-slide-copy',
   'office-math', 'package-editing', 'extended-properties', 'text-flow', 'transition-sound', 'annex-h', 'attachments', 'clipboard',
   'diagram-split', 'drawing-insertions', 'format-brush', 'masters', 'media-relationships', 'native-chart-series',
   'picture-batch', 'picture-lifecycle', 'picture-processing', 'presentation-graph', 'scene3d', 'shape-appearance',
   'import-slides', 'lifecycle', 'preview-revisions', 'chart-ownership', 'transitions',
-  'timing', 'table-style-ast', 'table-track-identity', 'new-and-view', 'modify-verifier-lifecycle',
+  'timing', 'table-style-ast', 'table-track-identity', 'document-defaults', 'new-and-view', 'modify-verifier-lifecycle',
   'auxiliary-masters', 'chart-compatibility', 'companion-sorter', 'connector-anchors', 'cross-group-connectors',
-  'delete-shape-timing', 'diagrams', 'drawing-actions', 'drawing-order', 'drawing-tree',
+  'delete-shape-timing', 'design-metadata', 'diagrams', 'drawing-actions', 'drawing-order', 'drawing-tree',
   'editor-controls', 'embedded-fonts', 'font-mtx', 'gradient-native', 'grouping',
   'image-only', 'interactive-sequence', 'large-geometry', 'layer-dependencies', 'layout-ast',
-  'media-fallback', 'media-fidelity', 'metadata', 'native-model3d', 'objects',
+  'media-fallback', 'media-fidelity', 'metadata', 'native-model3d', 'native-drawing-data', 'objects',
   'ole-fallback', 'package', 'parser-ast', 'path-points', 'powerpoint-media-timing',
   'shape-adjustments', 'slide-notes', 'slide-relationships', 'table-style-presence', 'text-effects',
   'text-paint', 'transitional-compatibility', 'visual-reference', 'vml-group-clip', 'vml-source-inspection',
@@ -81,7 +81,9 @@ async function run(suite) {
 console.log('Writing PPTX regression evidence to ' + output);
 const pending = [...suites];
 const results = [];
-await Promise.all(Array.from({ length: 3 }, async () => {
+const workers = Number(process.env.MOKREW_PPTX_CORE_WORKERS ?? 3);
+assert.ok(Number.isInteger(workers) && workers >= 1 && workers <= 3, 'Expected 1–3 PPTX check workers');
+await Promise.all(Array.from({ length: workers }, async () => {
   while (pending.length) results.push(await run(pending.shift()));
 }));
 const failures = results.filter(item => item.status !== 0).map(item => item.suite);

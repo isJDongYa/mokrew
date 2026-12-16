@@ -669,3 +669,90 @@ export async function checkShowRecording(context) {
   g.record('recordings',rows);
   passed('U-H13');
 }
+
+export const showExtensionFixtures=['regressions/xsd-vendor-transitions/ms-pptx-media-animation-attributes.pptx'];
+
+export async function checkShowExtensions(context) {
+  const {valueOf,hit,saveDocument,reopenSavedOffice,passed,shot,until,evaluate,ui,activeDocument,host}=context;
+  const g=setup(context),name=showExtensionFixtures[0].split('/').at(-1);
+  await g.open(name);
+  const read=async selector=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'pptx-agent-ast',
+    selector:{...selector,detail:true}})).content.pptx;
+  const settings=async()=> (await read({scope:'slides'})).showProperties;
+  const records=async()=> (await read({scope:'timing',page:1})).showRecording;
+  const view=async()=> (await read({scope:'overview'})).viewProperties.lastView;
+  const original={show:await settings(),recording:await records(),view:await view()};
+  assert.equal(original.show.showMediaControls,true);
+  assert.equal(original.show.showBrowseStatus,false);
+  const apply=async(media,status,color)=>{
+    const before=await settings();
+    await g.tool('设置放映');
+    await g.wait(input('显示媒体控件'),'show extensions form');
+    await valueOf(input('放映类型'),'browse');
+    await valueOf(input('显示媒体控件'),media);
+    await valueOf(input('浏览模式页码'),status);
+    await valueOf(input('使用换页计时'),'yes');
+    await valueOf(input('播放旁白'),'yes');
+    await valueOf(input('激光笔颜色'),color);
+    await g.changes(()=>hit('apply slideshow properties',dialog+' button[type=submit]'));
+    const changed=await settings();
+    assert.equal(changed.mode,'browse');
+    assert.equal(changed.laserColor,color.toUpperCase());
+    assert.equal(changed.showMediaControls,media==='default'?undefined:media==='yes');
+    assert.equal(changed.showBrowseStatus,status==='yes');
+    assert.equal(await view(),original.view);
+    await g.changes(()=>g.history('撤销'));
+    assert.deepEqual(await settings(),before);
+    await g.changes(()=>g.history('重做'));
+    assert.deepEqual(await settings(),changed);
+    await saveDocument();
+    await reopenSavedOffice(name,surface);
+    await g.edit();
+    await g.tab('放映');
+    assert.deepEqual(await settings(),changed);
+    const recording=await records();
+    assert.deepEqual(recording.events,original.recording.events);
+    assert.deepEqual(recording.points,original.recording.points);
+    assert.equal(recording.laserColor,changed.laserColor);
+    await g.tool('设置放映');
+    assert.equal(await g.dom(input('显示媒体控件'),'value'),media);
+    assert.equal(await g.dom(input('浏览模式页码'),'value'),status);
+    assert.equal(await g.dom(input('激光笔颜色'),'value'),color);
+    await g.cancel();
+    await until(()=>evaluate('!'+ui(dialog)),'show settings closed');
+    return changed;
+  };
+  const replay=async state=>{
+    await evaluate(`(() => {
+      const trace=window.mokrewShowTrace=[];
+      window.mokrewObserver=new MutationObserver(()=>{
+        const dot=document.querySelector('.office-slideshow[open] .office-slide-recorded-laser');
+        const value=dot&&!dot.hidden?[dot.style.left,dot.style.top,dot.style.getPropertyValue('--laser')]:undefined;
+        if(value && !trace.some(p=>p[0]===value[0])) trace.push(value);
+      });
+      window.mokrewObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['hidden','style']});
+    })()`);
+    await g.tool('从头放映');
+    await g.check(show,'dataset.showMode','browse');
+    await g.check(stage,'dataset.slideId','256');
+    await g.check(toolbar+' > span:first-of-type','hidden',!state.showBrowseStatus);
+    const play=stage+' [data-presentation-shape="90"] button[aria-label="播放媒体"]';
+    await g.wait(play,'video start button in the show');
+    await hit('play native embedded video',play);
+    const video=stage+' video.office-slide-media';
+    await until(()=>evaluate(ui(video)+'?.readyState >= 2'),'video decoded');
+    assert.equal(await g.dom(video,'controls'),state.showMediaControls!==false);
+    await until(()=>evaluate('window.mokrewShowTrace.length>=2'),'recorded pointer moves across the stage');
+    await until(()=>evaluate('!'+ui(stage+' .office-slide-recorded-laser')),'pointer removed at final time');
+    const trace=await evaluate('window.mokrewObserver.disconnect(); window.mokrewShowTrace');
+    assert.equal(trace[0][2],state.laserColor);
+    assert.ok(Math.abs(parseFloat(trace[0][0])-10)<0.01,JSON.stringify(trace));
+    await shot('pptx-show-extensions-'+String(state.showMediaControls));
+    await g.close();
+    return {state,trace};
+  };
+  const hidden=await replay(await apply('no','no','#3366aa'));
+  const defaults=await replay(await apply('default','yes','#992244'));
+  g.record('show-extensions',{original,hidden,defaults},name);
+  passed('PPTX-show-extensions-and-recorded-laser');
+}

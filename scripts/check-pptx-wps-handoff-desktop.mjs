@@ -6,12 +6,36 @@ import { unzipSync } from 'fflate';
 import { selectSlideText } from './check-pptx-text-input.mjs';
 import { dualChart, dualTable, dualReopen, dualValues, readDualHandoff, inspectDualFiles, dualSource } from './pptx-wps-dual-chart.mjs';
 
+import { phase as hiddenPhase, source as hiddenSource } from './pptx-wps-hidden-handoff.mjs';
+import { checkHiddenHandoff } from './check-pptx-wps-hidden-desktop.mjs';
 import { timedSource,timingCase } from './pptx-wps-timed-handoff.mjs';
 import { checkPptxTimedHandoff } from './check-pptx-wps-show-desktop.mjs';
 
+import { axisPhase, axisFile } from './pptx-wps-axis-handoff.mjs';
+import { checkAxisHandoff } from './check-pptx-wps-axis-desktop.mjs';
+
+import { olePhase, oleFile } from './pptx-wps-ole-handoff.mjs';
+import { checkOleHandoff } from './check-pptx-wps-ole-desktop.mjs';
+
+import { sharedPhase, sharedFile, sharedFixture } from './pptx-wps-shared-handoff.mjs';
+import { checkSharedHandoff } from './check-pptx-wps-shared-desktop.mjs';
+
+import { tablePhase, tableFile } from './pptx-wps-tables-handoff.mjs';
+import { checkTableHandoff } from './check-pptx-wps-tables-desktop.mjs';
+
 // Only copy an externally prepared WPS handoff into the disposable desktop project.
-const file = timingCase ? timedSource : dualChart ? dualSource : 'pptx-01-operations-briefing.pptx';
-export const wpsHandoffFixtures = [file];
+const route = [
+  [tablePhase, tableFile, '075', checkTableHandoff],
+  [sharedPhase, sharedFile, sharedPhase?.slice(0,3), checkSharedHandoff],
+  [olePhase, oleFile, '098', checkOleHandoff],
+  [axisPhase, axisFile, '080', checkAxisHandoff],
+  [hiddenPhase, hiddenSource, '050', checkHiddenHandoff],
+  [timingCase, timedSource, '095', checkPptxTimedHandoff],
+  [dualChart, dualSource, '052', checkPptxDualChartHandoff],
+  [true, 'pptx-01-operations-briefing.pptx', '046'],
+].find(([enabled]) => enabled);
+const [, file, number, handler] = route;
+export const wpsHandoffFixtures = [sharedPhase ? sharedFixture : file];
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const page = n => '.document-body .slide-surface[data-document-page="' + n + '"]:not([hidden])';
 const xml = bytes => Buffer.from(bytes).toString('utf8');
@@ -49,7 +73,7 @@ export async function checkPptxWpsHandoff(ctx) {
       await reopenSavedOffice(file, page(1));
       return;
     }
-    const copy = timingCase?'P095 local copy.pptx':dualChart?'P052 local copy.pptx':'P046 local copy.pptx';
+    const copy = 'P'+number+' local copy.pptx';
     const output = join(project, copy);
     assert.equal(existsSync(output),false);
     const prior = await activeDocument();
@@ -66,8 +90,7 @@ export async function checkPptxWpsHandoff(ctx) {
     await reopenSavedOffice(copy,page(1));
     assert.notEqual(await activeDocument(),prior);
   };
-  if(timingCase)return checkPptxTimedHandoff(ctx,()=>path,saveAndReopen);
-  if(dualChart)return checkPptxDualChartHandoff(ctx,()=>path,saveAndReopen);
+  if (handler) return handler(ctx,()=>path,saveAndReopen);
   const before = inspect(readFileSync(path), validateOnly ? 39 : 38, cell);
   await resize(1700, 1050);
   await openOffice(file, page(1));

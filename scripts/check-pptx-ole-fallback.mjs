@@ -10,7 +10,7 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/pptx-ole-fallback')
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const load = module => import(pathToFileURL(join(tree, 'node_modules/@mokrew', module)));
 const { createPptxDocumentSession } = await load('growth.document.pptx/dist/engine/pptxRuntime/session.js');
-const { readOoxmlArchive } = await load('document/dist/opc/opc/package.js');
+const { readOoxmlArchive,writeOoxmlArchive } = await load('document/dist/opc/opc/package.js');
 const path = join(fixtures,name);
 const bytes = readFileSync(path);
 const archive = readOoxmlArchive(bytes);
@@ -72,4 +72,49 @@ test('Resizing native OLE, save and reopen preserve every embedded source, thumb
     mkdirSync(output,{recursive:true});
     writeFileSync(join(output,'pptx-51-ole-fallback-native-reopened.pptx'),edited);
   } finally { session.close() }
+});
+
+test('P098 a WPS OLE alternative can lend a preview only for the same object, without enabling package editing',()=>{
+  const part='ppt/slides/slide1.xml';
+  const original=Buffer.from(archive.get(part)).toString();
+  const native=original.match(/<p:oleObj\b[^>]*>[\s\S]*?<\/p:oleObj>/u)?.[0];
+  assert.ok(native);
+  const selected=native.replace(/<p:pic>[\s\S]*?<\/p:pic>/u,'');
+  assert.doesNotMatch(selected,/<p:pic/u);
+  for(const [source,same] of [[native,true],[native.replace('rIdWorkbook"','rIdArchive"'),false],
+    [native.replace('Excel.Sheet.12','Package'),false],[native.replace('Valve workbook','Other'),false],
+    [native.replace('rIdWorkbookThumb','rIdArchive'),false],[native.replace('r:embed=','r:link='),false]]){
+    const entries=new Map(archive);
+    const wrapper='<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:v="urn:schemas-microsoft-com:vml">'
+      +'<mc:Choice Requires="v">'+selected+'</mc:Choice><mc:Fallback>'+source+'</mc:Fallback></mc:AlternateContent>';
+    entries.set(part,Buffer.from(original.replace(native,wrapper)));
+    const input=writeOoxmlArchive(entries);
+    const d=open(input);
+    try{
+      const s=slides(d)[0];
+      const shape=objects(s)[0];
+      const inspect=item=>{
+        assert.equal(item.embeddedObject.relationshipId,'rIdWorkbook');
+        assert.equal(item.embeddedObject.sourcePartPath,'ppt/embeddings/valve-workbook.xlsx');
+        assert.equal(item.embeddedObject.editableWorkbook,undefined);
+        assert.equal(item.embeddedObject.fallback?.resourceId,same?'ppt/media/ole-workbook.png':undefined);
+      };
+      inspect(shape);
+      assert.deepEqual(d.serialize(),input);
+      const moved={...shape.bounds,x:shape.bounds.x+5000};
+      d.apply({kind:'presentation.setShapeTransform',slideId:s.id,shapeId:shape.id,bounds:moved});
+      const result=d.serialize();
+      const again=open(result);
+      try{
+        inspect(objects(slides(again)[0])[0]);
+        assert.deepEqual(objects(slides(again)[0])[0].bounds,moved);
+      }finally{again.close()}
+      const parts=readOoxmlArchive(result);
+      for(const [name,data] of entries)if(name!==part)assert.deepEqual(parts.get(name),data,name);
+      const xml=Buffer.from(parts.get(part)).toString();
+      assert.equal((xml.match(/<p:oleObj\b/gu)||[]).length,3);
+      assert.match(xml,/<mc:Choice\b/u);
+      assert.match(xml,/<mc:Fallback\b/u);
+    }finally{d.close()}
+  }
 });

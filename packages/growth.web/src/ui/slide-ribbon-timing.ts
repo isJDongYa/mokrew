@@ -166,8 +166,15 @@ export function animationRibbon(tools: OfficeTools, slide: Fields | undefined, s
       ...(selected?.presetClass==='entr'?[['lt',['逐字播放','By letter']] as const]:[]),
     ] },
     {id:'interval',label:['逐字间隔（毫秒）','Letter interval (ms)'],type:'number',value:String(selected?.textIntervalMs??100)},
+    {id:'paragraphStart',label:['起始段落（从 1 开始）','First paragraph (from 1)'],type:'number',
+      value:typeof selected?.paragraphStart==='number'?String(selected.paragraphStart+1):''},
+    {id:'paragraphEnd',label:['结束段落（含）','Last paragraph (inclusive)'],type:'number',
+      value:typeof selected?.paragraphEnd==='number'?String(selected.paragraphEnd+1):''},
   ], selected && hasText ? values => mutate('updateAnimation', {
     paragraphBuild: values.build === 'whole'||values.build==='lt' ? null : values.build,
+    ...(values.paragraphStart || values.paragraphEnd ? {
+      paragraphStart:Number(values.paragraphStart)-1,paragraphEnd:Number(values.paragraphEnd||values.paragraphStart)-1,
+    }:selected.paragraphStart!==undefined?{paragraphStart:null,paragraphEnd:null}:{}),
     ...(values.build==='lt'?{textIntervalMs:Number(values.interval)}:typeof selected.textIntervalMs==='number'?{textIntervalMs:null}:{}),
   }) : undefined);
   const removal=animationRemoval(tools,slides,slide,pages,shapeIds,stop);

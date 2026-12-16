@@ -1,8 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/opc/package.mjs
-import { strFromU8, strToU8, unzipSync, Zip, ZipDeflate, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, inflateSync, Zip, ZipDeflate, zipSync } from 'fflate';
 import { activeOoxmlBudget } from '../readBudget.js';
-export { withOoxmlReadBudget, type OoxmlReadLimits } from '../readBudget.js';
+export { withOoxmlReadBudget, withOoxmlReadBudgetAsync, type OoxmlReadLimits } from '../readBudget.js';
 import { packItemKey, packPiece, assertPackPartHierarchy } from './packIri.js';
 export { packItemKey } from './packIri.js';
 import { crc32 } from 'node:zlib';
@@ -23,7 +23,21 @@ export function hasOoxmlZipSignature(input: Uint8Array): boolean {
     return input[2] === 3 && input[3] === 4 || input[2] === 5 && input[3] === 6;
 }
 
-export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompressedPart?) {
+export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompressedPart?): Map<any, any> {
+    // The synchronous path still lets fflate extract the entire archive in one call.
+    const result = readArchive(input, limits, onPhysicalEntry, onCompressedPart, false).next();
+    if (!result.done) throw new Error('Unexpected pause in synchronous OOXML archive extraction');
+    return result.value;
+}
+
+// Yield points do not schedule work. The caller decides when to return control
+// to the event loop, or can close the iterator without decoding the next part.
+export function readOoxmlArchiveSteps(input: Uint8Array, limits = {}, onPhysicalEntry?, onCompressedPart?)
+    : Generator<void, Map<string, Uint8Array>, void> {
+    return readArchive(input, limits, onPhysicalEntry, onCompressedPart, true);
+}
+
+function* readArchive(input, limits, onPhysicalEntry, onCompressedPart, stepped) {
     if (input.byteLength >= 8
         && input[0] === 0xD0
         && input[1] === 0xCF
@@ -44,10 +58,14 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
     }
     const canonicalParts = new Map();
     const directory = zipDirectory(input);
+    if (stepped) {
+        yield;
+        request?.checkpoint();
+    }
     let physicalIndex = 0;
     let entryCount = 0;
     let totalUncompressedBytes = 0;
-    const unzipped = unzipSync(input, {
+    const extract = {
         filter(info) {
             const physical = directory[physicalIndex++];
             const checksum = physical?.checksum;
@@ -85,12 +103,19 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
                 compression: info.compression, compressedBytes: info.size });
             return true;
         },
-    });
+    };
+    const unzipped = stepped
+        ? yield* unzipSteps(input, directory, extract, request, budget.maxEntries)
+        : unzipSync(input, extract);
     const entries = new Map();
     if (physicalIndex !== directory.length) throw new Error('OOXML ZIP entry count does not match the central directory');
     const interleaved = new Map();
     const wholeParts = new Set();
     for (const { entryPath, normalized, checksum, physical, length, compression, compressedBytes } of canonicalParts.values()) {
+        if (stepped) {
+            yield;
+            request?.checkpoint();
+        }
         const bytes = unzipped[entryPath];
         if (!bytes)
             throw new Error(`OOXML ZIP extractor omitted validated part: ${entryPath}`);
@@ -115,6 +140,10 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
         }
     }
     for (const [key, pieces] of interleaved) {
+        if (stepped) {
+            yield;
+            request?.checkpoint();
+        }
         pieces.sort((left, right) => left.index - right.index);
         const name = pieces[0].name;
         if (wholeParts.has(key)) throw new Error(`OOXML package mixes whole and interleaved values for part ${name}`);
@@ -136,6 +165,49 @@ export function readOoxmlArchive(input, limits = {}, onPhysicalEntry?, onCompres
     }
     return entries;
 }
+
+function* unzipSteps(input, directory, extract, request, maxEntries) {
+    // Gather only fflate's metadata. Each part must pass the original filter
+    // immediately before inflation, so a bad DEFLATE block still precedes a
+    // later URI or budget error. Do not materialize an unbounded second index.
+    if (directory.length > maxEntries) return unzipSync(input, extract);
+    const parts = [];
+    let files;
+    try {
+        files = unzipSync(input, { filter(info) {
+            if (parts.length >= directory.length) throw new Error('OOXML ZIP entry count does not match the central directory');
+            parts.push(info);
+            return false;
+        } });
+    } catch {
+        // The native pass preserves diagnostic order for an unreadable header.
+        return unzipSync(input, extract);
+    }
+    for (let index = 0; index < parts.length; index++) {
+        yield;
+        request?.checkpoint();
+        const info = parts[index];
+        const physical = directory[index];
+        const payload = physical?.compressedSize === info.size && physical.compression === info.compression
+            ? zipCompressedPayload(input, physical) : undefined;
+        if (!payload && !info.name.endsWith('/')) {
+            // ZIP64 sentinels, non-reusable local headers and unfamiliar
+            // methods need fflate's own handling. Process the suffix in one
+            // pass without double-counting or decoding the preceding entries.
+            let skip = index;
+            const suffix = unzipSync(input, { filter: item => skip-- <= 0 && extract.filter(item) });
+            return Object.assign(files, suffix);
+        }
+        if (!extract.filter(info)) continue;
+        // Match unzipSync's bounded output and copy for stored entries, including
+        // zero-byte files. Complete extraction before publishing any callbacks.
+        files[info.name] = info.compression === 0
+            ? new Uint8Array(payload)
+            : inflateSync(payload, { out: new Uint8Array(info.originalSize) });
+    }
+    return files;
+}
+
 function archiveBudget(limits) {
     const value = (name) => {
         const candidate = limits[name] ?? DEFAULT_ARCHIVE_LIMITS[name];

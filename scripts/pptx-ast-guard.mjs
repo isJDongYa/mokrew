@@ -123,10 +123,18 @@ registerHooks({
       const label = JSON.stringify(file + '#' + name);
       return (prefix ?? '') + 'function ' + name + '(...args) { return globalThis.__mokrewPptxEditGuard.handler(args['
         + index + '], traced_' + name + '(...args), ' + label + '); }\nfunction traced_' + name + '(' + parameters + ') {';
-    }).replace('const next = applyOne(working, resolveCellKeys(working.ast, nested), options);',
-      'const stepCommand = resolveCellKeys(working.ast, nested); globalThis.__mokrewPptxEditGuard.enter(stepCommand); '
-      + 'const next = applyOne(working, stepCommand, options); globalThis.__mokrewPptxEditGuard.record(next.result);');
-    return { ...result, source: instrumented };
+    });
+    if (file !== 'editor/transaction.ts') return { ...result, source: instrumented };
+    // Observe only the outer command. Keep every emitted option, including
+    // the affected-slide flag, and fail here if the call site changes.
+    const resolve = 'resolveCellKeys(working.ast, nested)';
+    const calls = instrumented.split('\n').map(line => line.trim())
+      .filter(line => line.startsWith('const next = applyOne(working, ' + resolve + ', ') && line.endsWith(');'));
+    if (calls.length !== 1) throw new Error('Expected one PPTX transaction step probe, got ' + calls.length);
+    const call = calls[0];
+    return { ...result, source: instrumented.replace(call, () =>
+      'const stepCommand = ' + resolve + '; globalThis.__mokrewPptxEditGuard.enter(stepCommand); '
+      + call.replace(resolve, 'stepCommand') + ' globalThis.__mokrewPptxEditGuard.record(next.result);') };
   },
 });
 process.on('exit', () => {

@@ -260,10 +260,24 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
     smaller.disabled = scale <= .1;
     larger.disabled = scale >= 4;
   }
+  let readerFitFrame = 0;
   function change(next: Zoom, point?: ZoomPoint): void {
     if (typeof next !== 'number' || Number.isFinite(next) && next > 0) {
       mode = typeof next === 'number' ? Math.max(10, Math.min(400, next)) : next;
       localStorage.setItem(storage, String(mode));
+    }
+    if (readerFitFrame) {
+      cancelAnimationFrame(readerFitFrame);
+      readerFitFrame = 0;
+    }
+    if (!paper && !ribbon && (next === 'width' || next === 'page')) {
+      // The PPTX reader can fit in a narrow Dock, then return to its previous
+      // wide size before ResizeObserver samples the intermediate layout.
+      const { clientWidth, clientHeight } = viewport;
+      readerFitFrame = requestAnimationFrame(() => {
+        readerFitFrame = 0;
+        if (clientWidth !== viewport.clientWidth || clientHeight !== viewport.clientHeight) resize();
+      });
     }
     resize(point);
     for (const control of fields) control.value = Math.round(scale * 100) + '%';
@@ -276,7 +290,10 @@ function mountPageZoom(app: Workbench, viewport: HTMLElement, toolbar: HTMLEleme
   }
   const observer = new ResizeObserver(() => resize());
   observer.observe(viewport);
-  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  signal.addEventListener('abort', () => {
+    observer.disconnect();
+    if (readerFitFrame) cancelAnimationFrame(readerFitFrame);
+  }, { once: true });
   resize();
   return () => resize();
 }

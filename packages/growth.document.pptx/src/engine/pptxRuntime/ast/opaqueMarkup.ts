@@ -27,6 +27,11 @@ const reserved = new Set<string>([ns.xmlns, ns.xml, ns.markupCompatibility]);
 const understood: ReadonlySet<string> = SUPPORTED_PPTX_NAMESPACES;
 const unknown = (name: Name) => name.namespaceUri && !reserved.has(name.namespaceUri)
   && !understood.has(name.namespaceUri);
+// Use exactly the predicate used by preserve(attribute) below. When any
+// attribute needs a lexical range the parser records the entire opening tag.
+export function needsPptxAttributeLocations(node: Pick<Node, 'attributes'>): boolean {
+  return node.attributes.some(attribute => unknown(attribute.name));
+}
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 function nativeId(node: Node) {
@@ -54,10 +59,11 @@ export function capturePptxOpaqueMarkup(document: { children: Node[] }, raw: str
       const name = node.name.qualifiedName;
       const drawingId = nativeId(node);
       const shapes = drawingId ? [...owners, drawingId] : owners;
-      // Removing the last section removes its p:ext. Its siblings must still
+      // Deleting a section or property removes its p:ext or a:ext. Siblings must still
       // match their own extension URI, even if their physical index changes.
       const extensionUri = owner?.name.localName === 'extLst' && node.name.localName === 'ext'
-        && presentation.has(node.name.namespaceUri) && owner.name.namespaceUri === node.name.namespaceUri
+        && (presentation.has(node.name.namespaceUri) || node.name.namespaceUri===ns.drawingml || node.name.namespaceUri===ns.strictDrawingml)
+        && owner.name.namespaceUri === node.name.namespaceUri
         ? node.attributes.find(a => a.name.qualifiedName === 'uri')?.value : undefined;
       const ownedProperty = ownedPptxCustomValue(root,owner,node);
       const propertyId = ownedProperty && owner===root && node.attributes.find(a=>a.name.qualifiedName==='pid')?.value;

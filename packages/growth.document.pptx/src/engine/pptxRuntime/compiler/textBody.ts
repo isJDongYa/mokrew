@@ -12,10 +12,10 @@ import {
 } from '../presentation/editorXmlSupport.js';
 
 /** Write the specific authored text subtree and preserve the rest of the source slide. */
-export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback, links, wrapMathShape = false) {
-  const context = slideEditContext(entries, slideId);
+export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback, links, wrapMathShape = false, bound = undefined) {
+  const context = bound ?? slideEditContext(entries, slideId);
   const shape = requiredShape(context.slideRoot, shapeId);
-  const namespace = context.inspection.profile.presentationml;
+  const namespace = bound ? bound.slideRoot.name.namespaceUri : context.inspection.profile.presentationml;
   let previous = firstOoxmlElement(shape, namespace, 'txBody');
   if (!previous) {
     const sources = new WeakMap();
@@ -45,7 +45,8 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, m
     parent.children.splice(parent.children.indexOf(shape),1,wrapPptxMathShape(shape,copy));
   } else if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
-  writeTextRelationships(context, written, oldRelationships, pictures, links);
+  if (!bound) writeTextRelationships(context, written, oldRelationships, pictures, links);
+  else if (oldRelationships.size || referencedPptxRelationshipIds(written).size) throw new Error('Unexpected PPTX text relationship');
 }
 
 export function writeTextRelationships(context, written, oldRelationships, pictures, links) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { unzipSync, zipSync } from 'fflate';
 
-export function derive(count,source) {
+export function derive(count,source,mtime=undefined) {
   const parts=unzipSync(source);
   const manifest='[Content_Types].xml', main='ppt/presentation.xml', rels='ppt/_rels/presentation.xml.rels';
   const xml=part=>Buffer.from(parts[part]).toString();
@@ -22,5 +22,5 @@ export function derive(count,source) {
   parts[main]=Buffer.from(xml(main).replace(/<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/u,'<p:sldIdLst>'+ids.join('')+first+'</p:sldIdLst>'));
   parts[rels]=Buffer.from(xml(rels).replace('</Relationships>',links.join('')+'</Relationships>'));
   parts[manifest]=Buffer.from(xml(manifest).replace('</Types>',overrides.join('')+'</Types>'));
-  return zipSync(parts,{level:1});
+  return zipSync(parts,{level:1,...(mtime===undefined?{}:{mtime})});
 }

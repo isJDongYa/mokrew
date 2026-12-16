@@ -168,7 +168,12 @@ export function observeSlideTextLayout(root: HTMLElement, check: () => void, sig
   const observer = new ResizeObserver(schedule);
   observer.observe(root);
   if (parent) observer.observe(parent);
-  void root.ownerDocument.fonts.ready.then(schedule);
+  // Reading FontFaceSet.ready can force layout. Finish inserting this batch
+  // of slide shapes first, then observe the fonts used by the completed DOM.
+  // Keep the initial frame and the follow-up when web fonts finish loading.
+  queueMicrotask(() => {
+    if (!signal?.aborted) void root.ownerDocument.fonts.ready.then(schedule);
+  });
   signal?.addEventListener('abort', () => { observer.disconnect(); cancelAnimationFrame(pending) }, { once: true });
   schedule();
 }

@@ -3678,6 +3678,17 @@ test('K171/263 | distinguish opaque OLE, 3D fallback, external timing metadata a
     assert.equal(workbook.preview,'fallback-picture');
     assert.equal(workbook.next,'inspect-workbook-cells');
     assert.deepEqual(workbook.operations.map(op=>op.command),['presentation.setEmbeddedWorkbookCells']);
+    for(const [target,capability] of [['4',workbook],['5',opaque]]) {
+      assert.equal(capability.placement.command,'presentation.setShapeTransform');
+      assert.equal(capability.placement.status,'candidate');
+      const frame=shape(embedded,target);
+      const next={...frame.bounds,x:frame.bounds.x+12000};
+      embedded.apply({kind:capability.placement.command,slideId:'256',shapeId:target,bounds:next});
+      assert.deepEqual(shape(embedded,target).bounds,next);
+      assert.deepEqual(shape(embedded,target).embeddedObject,frame.embeddedObject);
+      embedded.undo();
+      assert.deepEqual(shape(embedded,target).bounds,frame.bounds);
+    }
     const before=embedded.ast();
     assert.throws(()=>embedded.apply({kind:'presentation.setShapeText',slideId:'256',shapeId:'4',paragraphs:[{runs:[{text:'Invalid'}]}]}));
     assert.equal(embedded.ast(),before);
@@ -5474,6 +5485,65 @@ function delivery(d, selection, plan = deliveryPlan(d,selection)) {
   const archive = Buffer.from(output.base64,'base64');
   return { parts:unzipSync(archive), copy:open(output.name,archive) };
 }
+test('P083 P085 | export conventional package paths without changing the working document', async () => {
+  const selection = ['conventionalPaths'];
+  const { planConventionalPaths } = await runtime('ast/conventionalPaths.js');
+  const original = doc('36').ast().source;
+  const block = planConventionalPaths({
+    ...original, parts: [...original.parts, {partPath: 'ppt/presentation.xml'}],
+    relationshipSets: [{sourcePart: original.presentationPart, relationships: [{targetMode: 'External', target: 'relative/notice.xlsx'}]}],
+  }, []);
+  assert.equal(block.blockers.length, 1);
+  assert.match(block.blockers[0], /已存在/u);
+  const relative = planConventionalPaths({
+    ...original, relationshipSets: [{sourcePart: original.presentationPart, relationships: [{targetMode:'External',target:'relative/notice.xlsx'}]}],
+  }, []);
+  assert.match(relative.blockers[0], /外部相对地址/u);
+  let baseline;
+  for (const n of ['36','38']) {
+    const d = doc(n), source = d.ast().source;
+    const before = d.state(), original = d.serialize(), plan = astOnly(() => deliveryPlan(d,selection));
+    assert.deepEqual(plan.blockers, []);
+    assert.deepEqual(plan.impact.conventionalPaths, [
+      'package/dispatch.xml → ppt/presentation.xml',
+      'package/hall/inspection.xml → ppt/slides/slide1.xml',
+      'ppt/media/DECK%20detail.png → ppt/media/image1.png',
+    ]);
+    const { parts, copy } = delivery(d, selection, plan);
+    assert.equal(copy.ast().source.presentationPart, 'ppt/presentation.xml');
+    assert.deepEqual(copy.ast().presentation.slides.map(s=>s.partPath), ['ppt/slides/slide1.xml','ppt/slides/slide2.xml']);
+    const next = copy.ast().source;
+    const numericNodes = session => session.ast().presentation.slides.map(s=>[s.id,s.elements.map(el=>[el.id,el.type])]);
+    assert.deepEqual(numericNodes(d),numericNodes(copy));
+    const rename = new Map(plan.impact.conventionalPaths.map(s=>s.split(' → ')));
+    const links = (src, remap) => src.relationshipSets.flatMap(set=>set.relationships.map(r=>JSON.stringify([
+      remap.get(set.sourcePart) ?? set.sourcePart, r.id, r.type, r.targetMode,
+      r.targetMode === 'External' ? r.target : remap.get(r.resolvedTarget) ?? r.resolvedTarget,
+    ]))).sort();
+    assert.deepEqual(links(source,rename),links(next,new Map()));
+    const first = unzipSync(original);
+    const head = 'package/hall/inspection.xml';
+    const xml = n==='36' ? first[head] : Buffer.concat([first[head + '/[0].piece'],first[head + '/[1].last.piece']]);
+    assert.deepEqual(Buffer.from(parts['ppt/slides/slide1.xml']),Buffer.from(xml));
+    assert.deepEqual(parts['ppt/presentation.xml'],first['package/dispatch.xml']);
+    assert.deepEqual(parts['ppt/media/image1.png'],first['ppt/media/DECK%20detail.png']);
+    assert.deepEqual(parts['package/sensors/receipt.bin'],first['package/sensors/receipt.bin']);
+    assert.deepEqual(Object.keys(parts).filter(name=>name.endsWith('.piece')), []);
+    if (baseline) assert.deepEqual(parts,baseline);
+    baseline=parts;
+    assert.deepEqual(d.state(),before);
+    assert.deepEqual(d.serialize(),original);
+    const id = d.ast().presentation.slides[0].id;
+    astOnly(()=>d.apply({kind:'presentation.setSlideHidden',slideId:id,hidden:true}));
+    assert.throws(()=>delivery(d,selection,plan),/重新检查/u);
+    const dirty = delivery(d,selection).copy;
+    assert.equal(dirty.ast().presentation.slides[0].hidden,true);
+    assert.equal(d.state().dirty,true);
+    d.undo();
+    assert.deepEqual(d.serialize(),original);
+  }
+});
+
 test('K276 52 delivery removes both comment models, notes, named properties and hyperlink relationships only in a separately compiled copy',()=>{
   const d = doc('52'), selection = ['comments','notes','personalProperties','externalLinks'];
   const initial = text(d), expired = deliveryPlan(d,selection);
@@ -7087,4 +7157,87 @@ test('K231/278 | identical files and standalone spreadsheet edits are insufficie
     assert.throws(()=>run({editedInChartDataWindow:false}));
     assert.throws(()=>run({saved:{...before,sha256:'0'.repeat(64)}}),/Unexpected chart generation/u);
   }finally{rmSync(area,{recursive:true,force:true})}
+});
+
+// Supply S1 from WM-P046 (WPS changed the first North Pier reading to 43).
+// Replay the *actual saved file* at both sides of the writer's staging step.
+// Only the disposable session file changes. This test never launches WPS.
+if (process.env.MOKREW_PPTX_WPS_EDIT) test('AB-06 | WPS S1 wins before staging and immediately before atomic rename', async () => {
+  const { createHash } = await import('node:crypto');
+  const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+  const peer = readFileSync(process.env.MOKREW_PPTX_WPS_EDIT);
+  const output = resolve(process.argv[3]);
+  const input = bytes('01');
+  const record = { build: readFileSync(join(tree, 'tree-lock.sha256'), 'utf8').trim(), source: sha(input), wps: sha(peer), trials: [] };
+  const inspect = d => ({
+    value: read(d, { scope:'table', page:3, shapeId:'5', cellId:'5:cell:1:1' }).pptx.cell.text,
+    title: read(d, { scope:'shape', page:1, shapeId:'2', detail:true }).pptx.shape.name,
+    series: read(d, { scope:'chart', page:4, shapeId:'5' }).pptx.chart.series.points.items.map(p => p.value),
+  });
+  const cold = data => {
+    const d = open('independent-copy.pptx', data);
+    try { return inspect(d); } finally { d.close(); }
+  };
+  const current = record.peer = cold(peer);
+  const initial = record.initial = cold(input);
+  assert.equal(current.value, '43');
+  assert.equal(initial.value, '42');
+  assert.deepEqual(initial.series, current.series);
+  await withCoreService(async ({ openCopy, files, area }) => {
+    for (const stage of ['before-save','before-rename']) {
+      const { id, d, path, call, edit, status } = await openCopy('AB06-' + stage, '01');
+      const title = 'Mokrew retained ' + stage;
+      const name = value => ({kind:'presentation.setShapeName',slideId:'256',shapeId:'2',name:value});
+      await edit(name(title));
+      const prior = await status();
+      const ast = d.ast();
+      assert.equal(prior.dirty, true);
+      assert.deepEqual(inspect(d), { ...initial, title });
+      assert.deepEqual(readFileSync(path), input);
+      const io = files.files;
+      let writes = 0;
+      const competingWrite = () => {
+        assert.deepEqual(readFileSync(path), input);
+        io.atomicWrite(path, peer, 0o600);
+        writes++;
+      };
+      if (stage === 'before-save') competingWrite();
+      else files.files = { ...io, atomicWrite(target, payload, mode, check) {
+        if (target !== path) return io.atomicWrite(target, payload, mode, check);
+        io.atomicWrite(target, payload, mode, () => {
+          assert.equal(typeof check, 'function');
+          competingWrite();
+          check();
+        });
+      } };
+      try { await assert.rejects(() => call('save'), { code:'pptx-save-conflict' }); }
+      finally { files.files = io; }
+      assert.equal(writes, 1);
+      assert.deepEqual(readFileSync(path), peer);
+      assert.deepEqual(cold(readFileSync(path)), current);
+      const pending = await status();
+      assert.strictEqual(d.ast(), ast);
+      for (const key of ['path','version','cursor','cleanCursor','dirty','canUndo','astRevision']) assert.equal(pending[key], prior[key], key);
+      assert.deepEqual(readdirSync(area).filter(f => f.endsWith('.tmp')), []);
+      const occupied = join(area, 'existing-' + stage + '.pptx');
+      writeFileSync(occupied, peer);
+      await assert.rejects(() => call('save',{path:occupied}), /已存在/u);
+      assert.deepEqual(readFileSync(occupied), peer);
+      assert.ok((await status()).dirty);
+      const draft = join(area, 'draft-' + stage + '.pptx');
+      await edit(name(title + ' retry'));
+      await call('save', {path:draft});
+      assert.equal((await status()).dirty, false);
+      const saved = readFileSync(draft);
+      assert.deepEqual(cold(saved), { ...initial, title:title + ' retry' });
+      assert.deepEqual(readFileSync(path), peer);
+      assert.deepEqual(readFileSync(occupied), peer);
+      assert.deepEqual(readFileSync(process.env.MOKREW_PPTX_WPS_EDIT), peer);
+      assert.deepEqual(bytes('01'), input);
+      writeFileSync(join(output, 'AB06-' + stage + '.pptx'), saved);
+      record.trials.push({ stage, conflict:'pptx-save-conflict', retained:pending.dirty, disk:sha(readFileSync(path)),
+        occupied:sha(readFileSync(occupied)), draft:sha(saved), reopened:cold(saved) });
+    }
+  });
+  writeFileSync(join(output, 'AB06.json'), JSON.stringify(record,null,2)+'\n');
 });

@@ -24,10 +24,13 @@ export type PptxChartSourceEdit = PptxChartEditTarget & (Readonly<{
     name: string; categories: readonly string[]; values: readonly number[] }>[];
 }> | Readonly<{
   kind: 'chartSeriesSource';
+  pointIndices?: readonly number[];
   seriesIndex: number;
   formula: string;
+  categoryFormula?: string;
+  categories?: readonly string[];
   references?:PptxChartSource['references'];
-  values: readonly number[];
+  values: readonly (number|'')[];
 }> | Readonly<{
   kind: 'insertChartSeries';
   seriesIndex: number;
@@ -42,13 +45,23 @@ export function withChartCache(source: PptxChartSource, values: readonly (number
   if (source.kind === 'literal') return Object.freeze({ ...source, literal: String(values[0] ?? '') });
   if (source.kind === 'multiLvlStrRef') return source;
   const kind = source.cache?.kind ?? (source.kind === 'strRef' ? 'strCache' : source.kind === 'numRef' ? 'numCache' : source.kind);
-  const points = Object.freeze(values.flatMap((value, index) =>
-    value === '' && (kind === 'numCache' || kind === 'numLit') ? [] : [Object.freeze({ index, value: String(value) })]));
+  const numeric = kind === 'numCache' || kind === 'numLit';
+  const before = source.cache?.levels[0];
+  const points: PptxChartPoint[] = [];
+  for (let index = 0; index < values.length; index++) {
+    if (!(index in values) || (numeric && values[index] === '')) continue;
+    const value = String(values[index]);
+    // Missing points and noncanonical numbers may have equal projected
+    // values. Reuse a point only at the exact native index and spelling.
+    const point = before?.[points.length];
+    points.push(point?.index === index && point.value === value && Object.isFrozen(point)
+      ? point : Object.freeze({ index, value }));
+  }
   return Object.freeze({ ...source, cache: Object.freeze({
     kind, count: values.length,
     ...(source.cache?.formatCode === undefined && kind !== 'numCache' && kind !== 'numLit'
       ? {} : { formatCode: source.cache?.formatCode ?? 'General' }),
-    levels: Object.freeze([points]),
+    levels: Object.freeze([Object.freeze(points)]),
   }) });
 }
 

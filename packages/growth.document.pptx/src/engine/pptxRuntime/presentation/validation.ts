@@ -3,6 +3,7 @@
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { hasPptxCompatibilityMarkup } from '../parser/markup.js';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import {
   getOoxmlAttribute,
@@ -10,26 +11,68 @@ import {
   visitOoxmlElements,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { PPTX_REVISION_INFO_RELATIONSHIP } from './collaborationMetadata.js';
-import { inspectPptxPackage } from './package.js';
-import { PptxParseError } from '../parser/diagnostics.js';
+import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
+import { PptxParseError, pptxParseFailure, pptxRelationshipHint } from '../parser/diagnostics.js';
 import { pptxLocalReferenceId, pptxTimingNodeReference, pptxTimingTargetReference } from '../ast/timingReferences.js';
 
 // Opening can retain an otherwise readable slide with ambiguous native
 // drawing IDs. Saving, imports and generated packages still use strict checks.
 export function validatePptxPackageForOpen(entries, inspection) {
+  validateRelationshipTargets(entries, inspection, true);
+  const pending = validateSlideDeclarations(inspection);
   const conflicts = [];
-  validatePackage(entries, inspection, conflict => conflicts.push(conflict));
-  return conflicts;
+  const record = conflict => conflicts.push(conflict);
+  // The full parser visits the original syntax of every declared slide.
+  // Consume it immediately, with the same strict MCE projection as before.
+  // No document-wide cache of raw or projected slide trees is retained.
+  return {
+    inspectSlide(partPath, syntax) {
+      if (!pending.has(partPath)) return;
+      try {
+        validateLocalDrawingReferences(entries, partPath, inspection, record, syntax);
+        pending.delete(partPath);
+      } catch (cause) {
+        // Keep reference diagnostics distinct from XML syntax failures.
+        throw pptxParseFailure('invalid-presentation', cause, {});
+      }
+    },
+    finish() {
+      if (pending.size) throw new Error('PPTX slide was not validated: ' + pending.values().next().value);
+      return conflicts;
+    },
+  };
 }
 
-export function validatePptxPackageForSave(entries, inspection = inspectPptxPackage(entries)) {
-  return validatePackage(entries, inspection);
-}
-
-function validatePackage(entries, inspection, reportConflict) {
-  validateRelationshipTargets(entries, inspection, !!reportConflict);
-  validateSlideDeclarations(inspection);
-  for (const slide of inspection.parts.slides) validateLocalDrawingReferences(entries, slide.partPath, inspection.profile, reportConflict);
+export function validatePptxPackageForSave(entries, slideBindings?: ReadonlyMap<string, { partPath: string; relationshipId: string }>) {
+  // Check the newly materialized bytes, including unchanged slides. Reuse each
+  // page's syntax only for the duration of its own root and reference checks.
+  // Preserve the precedence of package and declaration errors over local errors.
+  let localFailure;
+  const validated = new Set();
+  const inspection = inspectPptxPackage(entries, (partPath, syntax, context) => {
+    if (localFailure) return;
+    try {
+      validateLocalDrawingReferences(entries, partPath, context, undefined, syntax);
+      validated.add(partPath);
+    } catch (cause) {
+      localFailure = { cause };
+    }
+  });
+  validateRelationshipTargets(entries, inspection, false);
+  const declared = validateSlideDeclarations(inspection);
+  if (slideBindings?.size) {
+    const pages = new Map(inspection.parts.slides.map(slide => [slide.id, slide]));
+    for (const [id, target] of slideBindings) {
+      const declared = pages.get(id);
+      if (!declared || declared.relationshipId !== target.relationshipId || declared.partPath !== target.partPath) {
+        throw new Error('PPTX compiled slide identity differs from the presentation AST: ' + id);
+      }
+    }
+  }
+  if (localFailure) throw localFailure.cause;
+  for (const path of declared) {
+    if (!validated.has(path)) throw new Error('PPTX slide was not validated: ' + path);
+  }
   return Object.freeze({
     conformance: inspection.profile.conformance,
     presentationPart: inspection.parts.presentation,
@@ -38,6 +81,10 @@ function validatePackage(entries, inspection, reportConflict) {
 }
 
 function validateRelationshipTargets(entries, inspection, opening) {
+  // A single resave can leave many slide-specific relationships dangling.
+  // Report a bounded list, preserving the first location used by existing readers.
+  const missing = [];
+  let count = 0;
   for (const set of inspection.packageModel.relationshipSets) {
     for (const relationship of set.relationships) {
       if (relationship.targetMode !== 'Internal') continue;
@@ -50,16 +97,27 @@ function validateRelationshipTargets(entries, inspection, opening) {
           && target && set.sourcePart === inspection.parts.presentation) continue;
         if (opening && relationship.type === inspection.profile.documentRelationships + '/image'
           && target && inspection.parts.slides.some(slide => slide.partPath === set.sourcePart)) continue;
-        throw new PptxParseError({
-          code: 'broken-relationship',
-          message: `PPTX relationship target is missing from ${set.sourcePart || '<package>'}: ${target}`,
-          location: { partPath: set.relationshipPart, relationshipId: relationship.id, target: relationship.target },
+        count++;
+        if (missing.length < 128) missing.push({
+          sourcePart: set.sourcePart, partPath: set.relationshipPart, relationshipId: relationship.id,
+          target: relationship.target, resolvedTarget: target,
         });
+        continue;
       }
-      if (!ooxmlContentTypeForPart(inspection.packageModel.contentTypes, target)) {
+      if (!count && !ooxmlContentTypeForPart(inspection.packageModel.contentTypes, target)) {
         throw new Error(`PPTX relationship target has no content type: ${target}`);
       }
     }
+  }
+  if (count) {
+    const { sourcePart, partPath, relationshipId, target, resolvedTarget } = missing[0];
+    const summary = count > 1 ? ` (missing targets for ${count} relationships)` : '';
+    throw new PptxParseError({
+      code: 'broken-relationship',
+      message: `PPTX relationship target is missing from ${sourcePart || '<package>'}: ${resolvedTarget}${summary}` + pptxRelationshipHint(relationshipId),
+      location: { partPath, relationshipId, target },
+      missingTargetCount: count, missingTargets: missing,
+    });
   }
 }
 
@@ -75,11 +133,36 @@ function validateSlideDeclarations(inspection) {
     relationshipIds.add(slide.relationshipId);
     targets.add(slide.partPath);
   }
+  return targets;
 }
 
-function validateLocalDrawingReferences(entries, partPath, profile, reportConflict) {
-  const raw = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
-  const document = processMarkupCompatibility(raw, SUPPORTED_PPTX_NAMESPACES, { validateOrder:true, ignorePreservation:true });
+// A subSp token can name a VML subshape (ECMA-376 §19.5.77). Only
+// consult drawings attached to this slide, never an unrelated slide or
+// a global pool of VML IDs. Other timing and connector IDs stay local.
+function legacySubshapeIds(entries, partPath, inspection) {
+  const ids = new Set();
+  if (inspection.profile.conformance !== 'transitional') return ids;
+  const names = new Set(['shape','group','rect','roundrect','oval','polyline','line','curve','arc','image']);
+  for (const rel of pptxRelationshipsFor(inspection.packageModel,partPath)) {
+    if (rel.type !== inspection.profile.documentRelationships+'/vmlDrawing' || rel.targetMode !== 'Internal') continue;
+    const path = rel.resolvedTarget;
+    if (!entries.has(path)) continue;
+    const tree = parseOoxmlXml(readArchiveText(entries,path),path);
+    visitOoxmlElements(tree, element => {
+      if (element.name.namespaceUri !== 'urn:schemas-microsoft-com:vml' || !names.has(element.name.localName)) return;
+      const id = getOoxmlAttribute(element,'urn:schemas-microsoft-com:office:office','spid') || getOoxmlAttribute(element,'','id');
+      if (id) ids.add(id);
+    });
+  }
+  return ids;
+}
+
+function validateLocalDrawingReferences(entries, partPath, inspection, reportConflict, syntax) {
+  const { profile } = inspection;
+  const raw = syntax;
+  const document = hasPptxCompatibilityMarkup(raw)
+    ? processMarkupCompatibility(raw, SUPPORTED_PPTX_NAMESPACES, { validateOrder:true, ignorePreservation:true })
+    : raw;
   const shapeIds = new Set();
   const timeIds = new Set();
   const references = [];
@@ -102,11 +185,14 @@ function validateLocalDrawingReferences(entries, partPath, profile, reportConfli
     const shapeId = namespaceUri === profile.drawingml && ['stCxn', 'endCxn'].includes(localName)
       ? attribute(element, 'id') : pptxTimingTargetReference(element, profile.presentationml);
     const timeId = pptxTimingNodeReference(element, profile.presentationml);
-    if (shapeId) references.push({ id:shapeId, valid:shapeIds, role:'shape', element:element.name.qualifiedName });
+    if (shapeId) references.push({ id:shapeId, valid:shapeIds, role:'shape', element:element.name.qualifiedName,
+      subshape:namespaceUri===profile.presentationml && localName==='subSp' });
     if (timeId) references.push({ id:timeId, valid:timeIds, role:'time node', element:element.name.qualifiedName });
   });
+  let legacy;
   for (const reference of references) {
     if (reference.valid.has(reference.id)) continue;
+    if (reference.subshape && (legacy ??= legacySubshapeIds(entries,partPath,inspection)).has(reference.id)) continue;
     throw new PptxParseError({
       code:'broken-relationship',
       message:`PPTX ${reference.element} references a missing local ${reference.role} ${reference.id}: ${partPath}`,

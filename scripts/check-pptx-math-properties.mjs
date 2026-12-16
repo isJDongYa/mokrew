@@ -121,6 +121,11 @@ for (const family of ['S','T']) {
   entry('lMargin-zero',option('lMargin','0'),true);
   entry('lMargin-distance',option('lMargin','1cm'),true);
   entry('lMargin-negative',option('lMargin','-1'),false);
+  for (const [label,value,valid] of [
+    ['max','18446744073709551615',true],['overflow','18446744073709551616',false],
+    ['fraction','0.5',false],['negativeMeasure','-1pc',false],['invalidUnit','3px',false],
+    ...['in','mm','cm','pt','pc','pi'].map(unit=>[unit,'2.5'+unit,true]),
+  ]) entry('lMargin-'+label,option('lMargin',value),valid);
   for (const key of ['rMargin','preSp','postSp','interSp','intraSp','wrapIndent']) {
     entry(key,option(key,'720'),true);
     entry(key+'-omitted',option(key),false);

@@ -184,9 +184,17 @@ export function readPptxChartStyleParts(entries: Entries, model: PackageModel, p
   const palette = read('chartColorStyle','colorStyle');
   const drawing = new Set<string>([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]);
   const color = new Set(['srgbClr','scrgbClr','hslClr','sysClr','schemeClr','prstClr']);
+  const roleRefs=(role:XmlElement)=>Object.freeze(nodes(role).flatMap(ref=>{
+    if (!['lnRef','fillRef','effectRef','fontRef'].includes(ref.name.localName)) return [];
+    const paint=(childOoxmlElements(ref,undefined,undefined) as XmlElement[]).find(el=>
+      drawing.has(el.name.namespaceUri) && color.has(el.name.localName));
+    return [Object.freeze({ref:ref.name.localName,index:attribute(ref,'idx'),
+      ...(paint ? {kind:paint.name.localName,value:attribute(paint,'val')} : {})})];
+  }));
   return Object.freeze({
     ...(style ? { stylePart: Object.freeze({ ...style.linked, id: attribute(style.element,'id'),
       elementStyles: Object.freeze(nodes(style.element).map(child => child.name.localName)),
+      roles:Object.freeze(nodes(style.element).map(child=>Object.freeze({role:child.name.localName,refs:roleRefs(child)}))),
     }) } : {}),
     ...(palette ? { colorStyle: Object.freeze({ ...palette.linked, id: attribute(palette.element,'id'),
       method: attribute(palette.element,'meth'), colors: Object.freeze((childOoxmlElements(palette.element, undefined, undefined) as XmlElement[])

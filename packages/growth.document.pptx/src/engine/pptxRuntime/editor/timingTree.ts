@@ -210,6 +210,7 @@ function addNativeAnimation(context, animation) {
   setAnimationPacing(effect, animation.effectSettings);
   setTextInterval(context,effect,animation.shapeId,animation.effectSettings.textIntervalMs);
   setAnimationTextBuild(context, timing, effect, animation.shapeId, animation.effectSettings.paragraphBuild);
+  setParagraphTarget(context,effect,animation.shapeId,animation.effectSettings);
   rootChildren.children.push(ooxmlElement(ooxmlName(context.slideRoot.name.prefix, 'par', p), [], [effect]));
   if (animation.triggerShapeId) setInteractiveAnimationGate(context,timing,effect,animation.triggerShapeId);
   else if (!animation.mediaBookmarkTrigger) attachMainEffect(context, timing, effect);
@@ -461,7 +462,38 @@ function animationColor(context, rgb) {
   ]);
 }
 
+function setBouncePercent(target, key, value) {
+  if (value === undefined) return;
+  if (!target) {
+    if (value === null) return;
+    throw new TypeError('This PPTX animation has no bounce behavior');
+  }
+  const ns=OOXML_NAMESPACE.powerpoint2010;
+  const existing=target.attributes.find(a=>a.name.namespaceUri===ns && a.name.localName===key);
+  if (value === null) {
+    if(existing) setOoxmlAttribute(target,existing.name,undefined);
+    return;
+  }
+  const attr=existing?.name ?? ooxmlName('mkBounce',key,ns);
+  if (!existing) {
+    const mc=OOXML_NAMESPACE.markupCompatibility;
+    setOoxmlAttribute(target,ooxmlName('xmlns','mkBounce',OOXML_NAMESPACE.xmlns),ns);
+    const previous=target.attributes.find(a=>a.name.namespaceUri===mc && a.name.localName==='Ignorable');
+    if (!previous) setOoxmlAttribute(target,ooxmlName('xmlns','mkBounceMc',OOXML_NAMESPACE.xmlns),mc);
+    const prefixes=new Set(previous?.value.split(/\s+/u).filter(Boolean));
+    prefixes.add(attr.prefix);
+    setOoxmlAttribute(target,previous?.name ?? ooxmlName('mkBounceMc','Ignorable',mc),[...prefixes].join(' '));
+  }
+  setOoxmlAttribute(target,attr,String(Math.round(value*1000)/1000)+'%');
+}
+
 function setAnimationPacing(node, settings) {
+  setBouncePercent(node,'presetBounceEnd',settings.presetBounceEnd);
+  if (settings.bounceEnd !== undefined) {
+    const targets=elementChildren(firstChild(node,'childTnLst')).filter(child=>child.name.namespaceUri===node.name.namespaceUri
+      && ['anim','animRot','animScale','animMotion'].includes(child.name.localName));
+    setBouncePercent(targets.find(child=>child.name.localName==='animMotion') ?? targets[0],'bounceEnd',settings.bounceEnd);
+  }
   if (settings.autoReverse !== undefined) {
     setOoxmlAttribute(node, ooxmlName('', 'autoRev', ''), settings.autoReverse === null ? undefined : settings.autoReverse ? '1' : '0');
   }
@@ -484,6 +516,27 @@ function setTextInterval(context,effect,shapeId,milliseconds) {
   const timing=ooxmlElement(name('tmAbs'),[{name:ooxmlName('','val',''),value:String(milliseconds)}]);
   const iterate=ooxmlElement(name('iterate'),[{name:ooxmlName('','type',''),value:'lt'}],[timing]);
   insertBeforeNamedChildren(effect,iterate,['childTnLst','subTnLst']);
+}
+
+function setParagraphTarget(context,effect,shapeId,{paragraphStart:start,paragraphEnd:end}) {
+  if (start===undefined) return;
+  const count=context.requireShape(shapeId).textBody?.paragraphs?.length;
+  if (start!==null && (!count || end>=count)) throw new RangeError('PPTX animation paragraph is outside the target text');
+  const name=key=>ooxmlName(context.slideRoot.name.prefix,key,context.inspection.profile.presentationml);
+  const targets=descendants(effect,'cBhvr').map(node=>firstDescendant(node,'spTgt'));
+  if (!targets.length || targets.some(node=>!node || attribute(node,'spid')!==shapeId)) {
+    throw new Error('PPTX animation targets do not identify one text object');
+  }
+  for(const target of targets) {
+    const prior=firstChild(target,'txEl');
+    if(prior && !firstChild(prior,'pRg') || elementChildren(target).some(child=>child!==prior)) {
+      throw new Error('PPTX animation already has a different native sub-target');
+    }
+    if (prior) removeNode(target,prior);
+    if (start!==null) target.children.push(ooxmlElement(name('txEl'),[],[ooxmlElement(name('pRg'),[
+      {name:ooxmlName('','st',''),value:String(start)}, {name:ooxmlName('','end',''),value:String(end)},
+    ])]));
+  }
 }
 
 function setAnimationTextBuild(context, timing, effect, shapeId, build) {
@@ -517,7 +570,7 @@ function updateAnimation(context, command, previous) {
   const animationId = validatedId(command.animationId, 'animationId');
   const animation = animationById(timing, animationId);
   if (!animation) throw new Error(`PPTX animation was not found: ${animationId}`);
-  if (!['preset', 'presetSubtype', 'trigger', 'triggerShapeId', 'delayMs', 'durationMs', 'repeatTimes', 'accelerate', 'decelerate', 'autoReverse', 'paragraphBuild', 'textIntervalMs', 'motionPath', 'color', 'mediaShapeId', 'bookmarkName']
+  if (!['preset', 'presetSubtype', 'trigger', 'triggerShapeId', 'delayMs', 'durationMs', 'repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd', 'autoReverse', 'paragraphBuild', 'paragraphStart', 'paragraphEnd', 'textIntervalMs', 'motionPath', 'color', 'mediaShapeId', 'bookmarkName']
     .some(field => command[field] !== undefined)) throw new TypeError('PPTX animation update requires timing, trigger, or effect fields');
   if (command.preset!==undefined || command.presetSubtype!==undefined) {
     replaceEffect(context,timing,animation,previous,command);
@@ -579,6 +632,7 @@ function updateAnimation(context, command, previous) {
   const settings = validatePptxAnimationSettings(command, colorBehavior ? (command.preset??previous.preset) : motionBehavior ? 'motion-path' : '');
   setAnimationPacing(animation, settings);
   setTextInterval(context,animation,previous.targetShapeId,settings.textIntervalMs);
+  setParagraphTarget(context,animation,previous.targetShapeId,settings);
   setAnimationTextBuild(context, timing, animation, attribute(firstDescendant(firstDescendant(animation, 'cBhvr'), 'spTgt'), 'spid'), settings.paragraphBuild);
   if (settings.motionPath) setOoxmlAttribute(motionBehavior, ooxmlName('', 'path', ''), settings.motionPath);
   if (settings.color) {

@@ -3,7 +3,9 @@ import { diagramEditParts } from './diagramChangePlan.js';
 import { pptxSourceGraph } from '../ast/sourceGraph.js';
 import { relationshipPart } from '../presentation/editorXmlSupport.js';
 import { allocatePptxPresentationPropertiesPath } from '../ast/printProperties.js';
+import { allocateViewPropertiesPath } from '../ast/slideViewport.js';
 import { assertPptxPresentationAst } from '../ast/model.js';
+import { isSealedPptxSnapshot } from '../ast/immutable.js';
 
 const manifest = '[Content_Types].xml';
 const relationships = owner => owner ? relationshipPart(owner) : '_rels/.rels';
@@ -19,6 +21,9 @@ function drawings(elements, map = new Map()) {
 
 // Inspect live semantics only. Source snapshots, undo records and previous syntax
 // remain reachable for preservation but cannot keep a retired resource visible.
+const ignoredResourceFields = new Set([
+  'meta','directElements','directBackground','syntax','raw','package','dataBase64','workbookAst','text','name','description','title',
+]);
 function resources(root, paths) {
   const found = new Set();
   const seen = new Set();
@@ -29,9 +34,15 @@ function resources(root, paths) {
     }
     if (!value || typeof value !== 'object' || seen.has(value)) return;
     seen.add(value);
-    for (const [key, item] of Object.entries(value)) {
-      if (['meta','directElements','directBackground','syntax','raw','package','dataBase64','workbookAst','text','name','description','title'].includes(key)) continue;
-      visit(item);
+    // Walk the same own enumerable fields without allocating an array of
+    // key/value pairs for every node. Stop only once all targets are live.
+    for (const key in value) {
+      if (found.size === paths.size) return;
+      if (!Object.hasOwn(value,key) || ignoredResourceFields.has(key)) continue;
+      const item = value[key];
+      if (typeof item === 'string') {
+        if (paths.has(item)) found.add(item);
+      } else if (item && typeof item === 'object') visit(item);
     }
   }
   visit(root);
@@ -40,10 +51,12 @@ function resources(root, paths) {
 
 function resourceDelta(before, after, touched, dirty) {
   const oldPaths = new Set(before.resourcePaths);
-  const newPaths = new Set(after.resourcePaths);
   const removed = new Set();
-  for (const part of newPaths) if (!oldPaths.has(part)) dirty.add(part);
-  for (const part of oldPaths) if (!newPaths.has(part)) dirty.add(part);
+  if (before.resourcePaths !== after.resourcePaths) {
+    const newPaths = new Set(after.resourcePaths);
+    for (const part of newPaths) if (!oldPaths.has(part)) dirty.add(part);
+    for (const part of oldPaths) if (!newPaths.has(part)) dirty.add(part);
+  }
   if (oldPaths.size && touched.length) {
     const previous = resources(touched, oldPaths);
     if (previous.size) {
@@ -55,6 +68,18 @@ function resourceDelta(before, after, touched, dirty) {
     }
   }
   if (!removed.size) return after;
+  // Content types belong to physical parts, not to shape references. Retiring
+  // the final asset of an extension also retires its default type.
+  const { defaults, overrides } = before.source.contentTypes;
+  const extension = path => path.slice(path.lastIndexOf('.') + 1).toLowerCase();
+  const originals = new Set(before.source.resources.map(item => item.partPath));
+  const live = new Set(after.resourcePaths);
+  for (const { partPath } of before.source.parts) if (!originals.has(partPath)) live.add(partPath);
+  for (const part of removed) live.delete(part);
+  for (const part of removed) {
+    const type = extension(part);
+    if (overrides['/' + part] || defaults[type] && ![...live].some(path => extension(path) === type)) dirty.add(manifest);
+  }
   const keep = obj => Object.freeze(Object.fromEntries(Object.entries(obj).filter(([path]) => !removed.has(path))));
   return { ...after, resourcePaths: after.resourcePaths.filter(path => !removed.has(path)),
     resourceMimeTypes: keep(after.resourceMimeTypes),
@@ -80,17 +105,28 @@ function designParts(before, after, command, change, add, rel) {
   }
   for (const { owner } of plan?.relations ?? []) rel(owner);
   if (plan?.parts?.length) add(manifest);
+  const themeReference = command.kind === 'presentation.setPresentationTheme';
+  const scheme = command.kind === 'presentation.setSlideMasterPalette' ||
+    command.kind === 'presentation.setSlideMasterFonts' || themeReference && command.component;
   for (const id of change.changedNodeIds) {
-    if (id.startsWith('pptx:design:') && !plan?.layoutOrder && command.kind !== 'presentation.setSlideMasterFonts') {
-      add(id.slice('pptx:design:'.length));
+    if (id.startsWith('pptx:design:') && !plan?.layoutOrder) {
+      const part = id.slice('pptx:design:'.length);
+      if (themeReference && !scheme) rel(part);
+      else if (!scheme) add(part);
     }
     if (id.startsWith('pptx:shape:')) add(current.slides.find(s => s.id === id.split(':')[2])?.partPath);
   }
   const owner = old.layouts.find(l => l.partPath === layout)?.master?.partPath ?? master;
   if (plan?.layoutOrder) add(owner);
-  if (command.kind === 'presentation.setSlideMasterFonts') {
-    if (plan?.parts?.length) rel(master);
-    add(current.masters.find(item => item.partPath === master)?.theme?.partPath);
+  if (scheme) {
+    const ownerTheme = deck => [...deck.masters, ...deck.notesMasters, ...deck.handoutMasters]
+      .find(item => item.partPath === master)?.theme?.partPath;
+    const original = ownerTheme(old), destination = ownerTheme(current);
+    if (destination) add(destination);
+    if (destination && destination !== original) {
+      rel(master);
+      if (before.source.relationshipSets.some(set => set.sourcePart === original && set.relationships.length)) rel(destination);
+    }
   }
   if (plan?.relations?.some(r => r.owner === current.partPath)) add(current.partPath);
   if (plan?.relations?.some(r => r.owner === owner && r.destination.includes('slideLayout'))) add(owner);
@@ -110,7 +146,7 @@ function designParts(before, after, command, change, add, rel) {
 
 // A receipt describes the logical write set. The compiler independently verifies
 // actual bytes and OPC closure when an archive is requested.
-export function planPptxEdit(before, after, command, change) {
+export function planPptxEdit(before, after, command, change, collectAffectedSlides = false) {
   assertPptxPresentationAst(after);
   const old = before.presentation, next = after.presentation;
   if (after.source !== before.source || next.conformance !== old.conformance) {
@@ -119,21 +155,36 @@ export function planPptxEdit(before, after, command, change) {
   const dirty = new Set(change.changedParts ?? []);
   const add = (...parts) => { for (const part of parts) if (typeof part === 'string' && part) dirty.add(part); };
   const rel = part => add(relationships(part));
-  const previous = new Map(old.slides.map(s => [s.id, s]));
+  // Only use positional lookup when both frozen lists still describe
+  // exactly the same pages. The uniqueness check below runs in both paths.
+  // Insertions, moves, changed parts and mutable inputs always reconcile by ID.
+  const inPlace = old.slides.length === next.slides.length && isSealedPptxSnapshot(old.slides) &&
+    Object.isFrozen(next.slides) && old.slides.every((slide, index) => {
+      const page = next.slides[index];
+      return page === slide || (Object.isFrozen(page) && slide.id === page.id && slide.partPath === page.partPath);
+    });
+  // A single top-level edit needs the same page identity comparison for
+  // its receipt. The lists must be frozen, in order, and pass the complete
+  // ID and part-path checks below. Never retain the list across operations.
+  const affectedSlideIds = inPlace && collectAffectedSlides ? [] : undefined;
+  const previous = inPlace ? undefined : new Map(old.slides.map(s => [s.id, s]));
   const touched = [];
   const ids = new Set(), paths = new Set();
   const kind = command.kind;
+  const diagramPicture = kind==='presentation.replaceImage' && command.nodeId!==undefined;
   const last = after.structuralEdits !== before.structuralEdits && after.structuralEdits.at(-1);
   const design = ['pptx.themeDesign','pptx.masterDesign'].includes(last?.kind)
     || change.changedNodeIds?.some(id => id.startsWith('pptx:design:'));
   if (design) designParts(before, after, command, change, add, rel);
-  for (const page of next.slides) {
+  for (let index = 0; index < next.slides.length; index++) {
+    const page = next.slides[index];
     if (!page.id || ids.has(page.id) || paths.has(page.partPath)) throw new Error('Duplicate PPTX slide identity or path');
     ids.add(page.id);
     paths.add(page.partPath);
-    const original = previous.get(page.id);
-    previous.delete(page.id);
+    const original = inPlace ? old.slides[index] : previous.get(page.id);
+    previous?.delete(page.id);
     if (original === page) continue;
+    affectedSlideIds?.push(page.id);
     if (!original) {
       add(next.partPath, page.partPath, manifest);
       rel(next.partPath);
@@ -165,16 +216,19 @@ export function planPptxEdit(before, after, command, change) {
       for (const [id, item] of shapes) {
         const was = prior.get(id);
         if (item === was) continue;
+        if (item.modificationId !== was?.modificationId) add(page.partPath);
+        if (item.type === 'chart' && command.appendRows && kind==='presentation.setEmbeddedWorkbookCells'
+            && was && was.workbookAst!==item.workbookAst) add(item.sourceWorkbook?.partPath);
         if (item.type === 'chart' && item.partPath && (!was || was.series !== item.series || was.chartAppearance !== item.chartAppearance
-            || was.seriesFilter !== item.seriesFilter
+            || was.plots !== item.plots || was.seriesFilter !== item.seriesFilter || was.chartFields !== item.chartFields
             || was.chartType !== item.chartType || was.axes !== item.axes || was.title !== item.title)) {
-          if (was && was.partPath === item.partPath && kind !== 'presentation.setChartData' && /Chart/u.test(kind)) {
+          if (was && was.partPath === item.partPath && (kind !== 'presentation.setChartData' || command.plotIndex !== undefined) && /Chart/u.test(kind)) {
             const owners = pptxSourceGraph(after.source).incoming(item.partPath);
             const uses = [...shapes.values()].filter(shape => shape.type === 'chart' && shape.partPath === item.partPath);
             if (owners.length > 1 || uses.length !== 1) throw new Error('PPTX chart shares its native part with another drawing');
           }
           add(item.partPath);
-          if (!was || kind === 'presentation.setChartData' || kind === 'presentation.setEmbeddedWorkbookCells') add(item.sourceWorkbook?.partPath);
+          if (!was || kind === 'presentation.setChartData' && command.plotIndex === undefined || kind === 'presentation.setEmbeddedWorkbookCells') add(item.sourceWorkbook?.partPath);
           if (!was) { rel(item.partPath); rel(page.partPath); add(manifest, page.partPath); }
         }
         if (item.type === 'embedded-object' && was && item.workbookAst !== was.workbookAst) {
@@ -182,28 +236,69 @@ export function planPptxEdit(before, after, command, change) {
           if (item.embeddedObject.fallback.resourceId !== was.embeddedObject.fallback.resourceId) { rel(page.partPath); add(manifest); }
         }
         if (item.type === 'diagram' && item.diagramMarkup !== was?.diagramMarkup) {
-          if (item.diagramChangedSlots?.length) add(...diagramEditParts(after,page,item));
+          // A converted list or picture keeps its anchor id. All of the diagram
+          // parts are new even though there are no edited slots on the new frame.
+          const converted = !was?.diagramMarkup && (kind === 'presentation.convertListToDiagram'
+            || kind === 'presentation.convertPicturesToDiagram');
+          if (converted || item.diagramChangedSlots?.length) add(...diagramEditParts(page,item,was));
+          if (diagramPicture) {
+            add(manifest);
+            for (const [slot,part] of Object.entries(item.diagramMarkup)) {
+              if (part.retiredImageIds!==was?.diagramMarkup?.[slot]?.retiredImageIds) rel(part.partPath);
+            }
+          }
         }
       }
     }
     if (original && !design && !['presentation.setSlideSize','presentation.setHandoutPaper','presentation.setAuxiliaryMasterPlaceholder'].includes(kind)) {
       if (original.notes !== page.notes) add(page.notes?.partPath);
       if (original.notes !== page.notes && original.elements === page.elements) continue;
-      if (!/Chart|Diagram|EmbeddedWorkbook/u.test(kind) || !dirty.size) add(page.partPath);
+      // The layout reference lives in slideN.xml.rels. Inherited paints and
+      // projected text can change without changing the slide XML itself.
+      const layoutOnly = kind === 'presentation.setSlideLayout'
+        && original.layout?.partPath !== page.layout?.partPath
+        && change.structuralChanges.every(item => item.property === 'layout');
+      const ownThread = after.modernCommentEdits !== before.modernCommentEdits
+        && original.modernComments !== page.modernComments;
+      if (!diagramPicture && !layoutOnly && !ownThread && (!/Chart|Diagram|EmbeddedWorkbook/u.test(kind) || !dirty.size)) add(page.partPath);
       if (original.layout?.partPath !== page.layout?.partPath || change.textRelationshipsRemoved || change.textRelationshipsAdded
         || ['presentation.setShapeAction','presentation.setSlideTransitionSound'].includes(kind)) rel(page.partPath);
     }
-    if (original && (original.elements !== page.elements || original.background !== page.background
+    // An image crop moves only the source rectangle and optionally its
+    // frame. It cannot detach an image, so do not search the whole deck
+    // for retired resources when the edit reports only those properties.
+    const cropOnly = kind === 'presentation.setImageCrop' && command.slideId === page.id &&
+      before.resourcePaths === after.resourcePaths && change.structuralChanges?.length &&
+      change.structuralChanges.every(item => item.kind === 'property' &&
+        item.nodeId === 'pptx:shape:' + page.id + ':' + command.shapeId &&
+        (item.property === 'crop' || item.property === 'bounds'));
+    if (original && ((original.elements !== page.elements && !cropOnly) || original.background !== page.background
       || original.transition !== page.transition)) touched.push(original);
   }
-  for (const page of previous.values()) {
+  for (const page of previous?.values() ?? []) {
     touched.push(page);
     add(page.partPath, page.notes?.partPath, manifest, next.partPath);
     rel(page.partPath);
     rel(next.partPath);
   }
-  if (old.slides.some((s, i) => s.id !== next.slides[i]?.id)) add(next.partPath);
-  if (old.printProperties !== next.printProperties || old.showProperties !== next.showProperties) {
+  if (!inPlace && old.slides.some((s, i) => s.id !== next.slides[i]?.id)) add(next.partPath);
+  if (old.declaredConformance !== next.declaredConformance) add(next.partPath);
+  if (kind === 'presentation.setDocumentDefaults' && old.tableStyles !== next.tableStyles) {
+    add(next.tableStyles.source.partPath);
+    if (!old.tableStyles.source) { add(manifest); rel(next.partPath); }
+  }
+  if (old.viewProperties !== next.viewProperties) {
+    const changed = field => JSON.stringify(old.viewProperties[field]) !== JSON.stringify(next.viewProperties[field]);
+    if (Object.keys(next.viewProperties).some(field => field !== 'readOnlyRecommended' && changed(field))) {
+      const part = before.source.viewPropertiesPart;
+      if (!part) { add(manifest); rel(next.partPath); }
+      add(part ?? allocateViewPropertiesPath(next.partPath,before.source.parts.map(p => p.partPath)));
+      if ((changed('guides') && next.viewProperties.extendedGuides)
+        || (changed('notesGuides') && next.viewProperties.extendedNotesGuides)) add(next.partPath);
+    }
+  }
+  if (old.printProperties !== next.printProperties || old.showProperties !== next.showProperties || old.recentColors !== next.recentColors
+    || old.viewProperties?.readOnlyRecommended !== next.viewProperties?.readOnlyRecommended) {
     const part = before.source.presentationPropertiesPart;
     if (!part) { add(manifest); rel(next.partPath); }
     add(part ?? allocatePptxPresentationPropertiesPath(next.partPath, before.source.parts.map(p => p.partPath)));
@@ -229,6 +324,11 @@ export function planPptxEdit(before, after, command, change) {
     if (last.modernCommentAuthors) add(last.modernCommentAuthors.partPath);
     for (const part of last.parts) { add(part.partPath); if (part.relationships.length) rel(part.partPath); }
   }
+  if (kind === 'presentation.addInk') {
+    const ink = after.shapeStructureEdits.at(-1);
+    add(ink.source.partPath, ink.thumbnail.partPath, manifest);
+    rel(next.slides.find(slide => slide.id === command.slideId).partPath);
+  }
   if (kind === 'presentation.duplicateShape' && after.shapeStructureEdits.at(-1)?.pictures) {
     add(manifest);
     rel(next.slides.find(slide => slide.id === command.slideId).partPath);
@@ -242,7 +342,8 @@ export function planPptxEdit(before, after, command, change) {
   }
   const count = dirty.size;
   const ast = resourceDelta(before, after, touched, dirty);
-  if (dirty.size !== count) for (const page of touched) rel(page.partPath);
+  if (!diagramPicture && dirty.size !== count) for (const page of touched) rel(page.partPath);
   if (!dirty.size) add(next.partPath);
-  return { ast, changedParts: Object.freeze([...dirty].sort()) };
+  return { ast, changedParts: Object.freeze([...dirty].sort()),
+    ...(affectedSlideIds && ast.presentation === next ? { affectedSlideIds } : {}) };
 }

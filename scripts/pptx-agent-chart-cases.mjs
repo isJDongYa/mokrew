@@ -7,6 +7,28 @@ export function registerPptxAgentChartCases({scenario,cmd,batch,prepare,fromOrig
   const read = async (ctx,fields) => (await ctx.read({scope:'chart',...target,...fields})).chart;
   const edit = (kind,fields) => cmd(kind,{...target,...fields});
 
+  for (const [source, count] of [['part',1],['workbook',2]]) {
+    const target = {slideId:'257',shapeId:'5',dataScope:'shared'};
+    const mutation = count === 1 ? cmd('setChartData',{...target, series:[
+      {index:0,name:'Shared Readings',values:[97,38,50]}, {index:1,values:[40,35,46]},
+    ]}) : cmd('setEmbeddedWorkbookCells',{...target,changes:[{sheet:'Chart Data',cell:'B2',expected:42,value:97}]});
+    scenario('AB-04-' + source,'shared-'+source,mutation,async ctx => {
+      const values = [];
+      for (const page of [2,3]) {
+        const {chart} = await ctx.read({scope:'chart',page,shapeId:'5',pointIndex:0});
+        assert.equal(chart.pointSource.value,ctx.changed?97:42);
+        assert.equal(chart.pointSource.matchesCache,true);
+        assert.equal(chart.series.selectedPoint.value,chart.pointSource.value);
+        assert.equal(chart.sharedData.references,2);
+        assert.equal(chart.sharedData.charts,count);
+        if (count === 1) assert.equal(chart.series.name,ctx.changed?'Shared Readings':'Readings');
+        values.push([chart.source.partPath, chart.series.name, chart.pointSource.value, chart.sharedData]);
+      }
+      assert.deepEqual(values[0],values[1]);
+      return values;
+    });
+  }
+
   scenario('PC-185','31',edit('repairChartAxisIds',{}),async ctx=>{
     const chart=await read(ctx);
     const source=fromOriginal('31',select)(ctx.original);
@@ -143,6 +165,37 @@ export function registerPptxAgentChartCases({scenario,cmd,batch,prepare,fromOrig
     return [view.type,view.plotAxisIds,view.series.points.items];
   });
 
+  const combo = {slideId:'257',shapeId:'5'};
+  const literal = (index,values)=>cmd('setChartData',{...combo,plotIndex:1,series:[{index,values}]});
+  scenario('PC-009-literal','79',literal(9,[20,44,62,85]),async ctx=>{
+    const details = async plotIndex => (await ctx.read({scope:'chart',...combo,plotIndex,pointIndex:1})).chart;
+    const secondary = await details(1);
+    assert.deepEqual(secondary.plots.map(p=>p.type),['bar','line']);
+    assert.equal(secondary.plots[1].editableValues,true);
+    assert.equal(secondary.series.selectedPoint.value,ctx.changed?44:42);
+    assert.equal(secondary.pointSource,undefined);
+    assert.equal((await details(0)).series.selectedPoint.value,38);
+    const action = async plotIndex => (await ctx.read({scope:'capabilities',...combo,plotIndex})).capabilities
+      .operations.find(op=>op.command==='presentation.setChartData');
+    assert.equal((await action(0)).reason,'multiple-plots');
+    assert.equal((await action(1)).status,'candidate');
+    assert.deepEqual((await action(1)).target,{plotIndex:1,seriesIndex:9,valuesOnly:true});
+    await ctx.reject({...ctx.command,plotIndex:0},/literal values/u);
+    await ctx.reject({...ctx.command,plotIndex:2},/literal values/u);
+    await ctx.reject({...ctx.command,title:'Should fail'},/only series/u);
+    await ctx.reject(literal(0,[1,2,3,4]),/series index/u);
+    await ctx.reject(literal(9,[20,42,62]),/point count/u);
+    await ctx.reject(literal(9,[20,null,62,85]),/existing points/u);
+    if(ctx.saved){
+      const before=unzipSync(ctx.original), after=unzipSync(ctx.saved);
+      const owner=ctx.d.ast().presentation.slides[1].elements.find(s=>s.id==='5').partPath;
+      for(const [part,bytes] of Object.entries(before))if(part!==owner && !part.endsWith('/'))assert.deepEqual(after[part],bytes);
+      const xml=Buffer.from(after[owner]).toString();
+      assert.match(xml,/<c:lineChart>.*?<c:numLit>.*?<c:pt idx="1"><c:v>44<\/c:v>/su);
+    }
+    return [secondary.plots,secondary.series.selectedPoint];
+  });
+
   const categories = ['AA','BB','CC'];
   const change = edit('setChartData',{series:[
     {index:0,categories,values:[50,null,52]},
@@ -274,6 +327,18 @@ export function registerPptxAgentChartCases({scenario,cmd,batch,prepare,fromOrig
       assert.deepEqual(saved[poster],original[poster]);
     }
     return [cell.value,data.fallback.resourceId];
+  });
+
+  const numericLabel = edit('setChartPointLabel',{seriesIndex:0,pointIndex:1,numberFormat:'0.00'});
+  scenario('PC-018-number','32',numericLabel,async ctx=>{
+    const {chart}=await ctx.read({scope:'chart',...target,seriesIndex:0,pointIndex:1});
+    const {selectedPoint}=chart.series;
+    assert.equal(selectedPoint.value,39);
+    assert.equal(chart.pointSource.matchesCache,true);
+    assert.equal(selectedPoint.label?.text,undefined);
+    assert.deepEqual(selectedPoint.label?.numberFormat,ctx.changed?{code:'0.00',sourceLinked:false}:undefined);
+    if(!ctx.changed)await ctx.reject({...numericLabel,numberFormat:'invalid'},/format/u);
+    return [selectedPoint,chart.pointSource];
   });
 
   const label = edit('setChartPointLabel',{seriesIndex:0,pointIndex:2,text:'Local override'});
@@ -440,6 +505,22 @@ export function registerPptxAgentChartCases({scenario,cmd,batch,prepare,fromOrig
     entries[key]=Buffer.from(changed);
     return Buffer.from(zipSync(entries));
   };
+  const displayId='c16r3:dataDisplayOptions16:chart';
+  const display=(id=displayId)=>edit('setChartExtension',{fieldId:id,action:'remove'});
+  scenario('PC-195','98',display(),async ctx=>{
+    const result=await read(ctx);
+    const fields=result.chartFields?.items ?? [];
+    assert.equal(fields.some(field=>field.id===displayId),!ctx.changed);
+    if(!ctx.changed) assert.equal(fields.find(field=>field.id===displayId).flags.dispNaAsBlank,true);
+    await ctx.reject(display('unrelated'),/chart.*extension/i);
+    if(ctx.saved) {
+      const original=unzipSync(ctx.original),saved=unzipSync(ctx.saved);
+      assert.deepEqual(Object.keys(saved).filter(name=>Buffer.compare(saved[name],original[name])),['ppt/charts/chart1.xml']);
+    }
+    return [fields,result.series.points];
+  },amendChart(xml=>xml.replace('</c:chart>',
+    '<c:extLst><c:ext uri="{56B9EC1D-385E-4148-901F-78D8002777C0}"><c16r3:dataDisplayOptions16 xmlns:c16r3="http://schemas.microsoft.com/office/drawing/2017/03/chart">'+
+    '<c16r3:dispNaAsBlank val="1"/></c16r3:dataDisplayOptions16></c:ext></c:extLst></c:chart>')));
   for(const linked of [false,true]) {
     const source=amendChart(xml=>linked?xml.replace(/<c:rich>.*?<\/c:rich>/su,
       "<c:strRef><c:f>'Review Data'!$B$1</c:f><c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>Measured</c:v></c:pt></c:strCache></c:strRef>"):

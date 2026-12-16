@@ -100,3 +100,12 @@ export function withOoxmlReadBudget<T>(options: Options, run: (budget:ReadBudget
     finally { budget.checkpoint() }
   });
 }
+
+export async function withOoxmlReadBudgetAsync<T>(options: Options, run: (budget: ReadBudget) => Promise<T>): Promise<T> {
+  const budget = new ReadBudget(options);
+  return storage.run(budget, async () => {
+    budget.checkpoint();
+    try { return await run(budget) }
+    finally { budget.checkpoint() }
+  });
+}

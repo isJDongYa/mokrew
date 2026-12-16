@@ -20,6 +20,62 @@ const field = reader + ' input[aria-label="页码"]';
 const liveTab = '[data-view=document] .tab[data-active=true]';
 export const pptxWorkbenchFixtures = [file];
 
+// Exercise two Dock moves inside a single renderer task, even on faster machines.
+// ResizeObserver can sample the same wide size on either side of this sequence.
+async function checkReaderDockRoundTrip({ evaluate, ui, until, savedChecklistSamples }) {
+  const measure = `(() => {
+    const viewport = ${ui(pane)}, style = getComputedStyle(viewport);
+    const available = viewport.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const slides = [...viewport.querySelectorAll('.document-pages > .slide-surface:not([hidden])')].map(node => {
+      const {width, height} = node.getBoundingClientRect();
+      return {number: Number(node.dataset.documentPage), width, height};
+    });
+    return {at: performance.now(), available, slides, scroll: viewport.scrollHeight - viewport.clientHeight,
+      current: ${ui(field)}.value, zoom: ${ui(reader + ' input[data-zoom]')}.value,
+      continuous: ${ui(box(reader, '连续查看'))}.getAttribute('aria-pressed'),
+      widthFit: ${ui(box(reader, '适应宽度'))}.getAttribute('aria-pressed')};
+  })()`;
+  const snapshots = await evaluate(`(async () => {
+    const frames = [];
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    await frame(); await frame();
+    const before = ${measure};
+    ${ui('[data-window=editor] .dock-nav-menu')}.click();
+    ${ui('[role=menuitem][aria-label="取消最大化"]')}.click();
+    ${ui(box(reader, '更多阅读工具'))}.click();
+    ${ui(box('.slide-view-overflow', '适应整页'))}.click();
+    ${ui(box('.slide-view-overflow', '适应宽度'))}.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    const narrow = ${measure};
+    ${ui('[data-window=editor] .dock-nav-menu')}.click();
+    ${ui('[role=menuitem][aria-label="最大化"]')}.click();
+    const restored = ${measure};
+    for (let i = 0; i < 3; i++) {
+      const time = await frame();
+      frames.push({time, ...${measure}});
+    }
+    return {before, narrow, restored, frames};
+  })()`);
+  const fits = state => state.continuous === 'true' && state.widthFit === 'true'
+    && state.current === '1' && state.slides.length === 5
+    && state.slides.every(({number,width,height}, i) => number === i + 1 && height > 0 && Math.abs(width - state.available) <= 2);
+  const { before, narrow, restored, frames } = snapshots;
+  try {
+    assert.ok(fits(before) && before.scroll > 1_000, 'start with five fitted slides in the wide reader');
+    assert.ok(fits(narrow) && narrow.available < before.available, 'fit all five slides to the narrow Dock');
+    assert.equal(restored.available, before.available);
+    assert.ok(frames[0].time < frames[1].time && frames[1].time < frames[2].time);
+    await until(async () => {
+      snapshots.final = await evaluate(measure);
+      return fits(snapshots.final) && snapshots.final.available === before.available && snapshots.final.scroll > 1_000;
+    }, 'refit every continuous slide after narrowing and widening the Dock within one frame');
+  } finally {
+    if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'pptx-14-reader-dock-geometry.json'),
+      JSON.stringify(snapshots, null, 2) + '\n');
+    console.log('PPTX reader Dock geometry', JSON.stringify(snapshots));
+  }
+}
+
 export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, evaluate, hit, host, mouseClick, mousePoint, openOffice,
   passed, project, readable, referenceDraft, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot,
   toggleMax, tree, ui, until, valueOf, waitForForm }) {
@@ -59,6 +115,9 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
   await shot('checklist-pptx-14-reader-status-and-top-tools');
   passed('PPTX-U007');
 
+  if (process.env.MOKREW_PPTX_WORKBENCH_SAME_FRAME === '1') {
+    await checkReaderDockRoundTrip({ evaluate, ui, until, savedChecklistSamples });
+  }
   await toggleMax(false);
   const moreReading = box(reader, '更多阅读工具');
   const readingOptions = '.slide-view-overflow';

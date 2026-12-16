@@ -75,12 +75,18 @@ export function pptxSlideSchedule(slide:Fields, enabled = true) {
   });
   return expanded.map(({effect,paragraph,warning},index)=>{
     const {branch,start,end,delay,duration} = times[index]!;
+    // A native no-op fade still consumes its click and interval in the
+    // slideshow. Keep those distinct from a skipped, unsupported effect.
+    const playback = pptxEffectPlayback(effect);
+    const timingOnly = effect.timingOnly === true && !effect.color;
+    const skipped = playback === 'unavailable' && !timingOnly;
     return {animationId:effect.id,shapeId:effect.targetShapeId,paragraph:paragraph ?? effect.paragraphStart,
       paragraphEnd:paragraph ?? effect.paragraphEnd,branch,delay,duration,
       start:Number.isFinite(start) ? start : null, end:Number.isFinite(end) ? end : null,
-      enabled:enabled && !warning && Number.isFinite(start),
+      enabled:enabled && !warning && !skipped && Number.isFinite(start),
+      playback, ...(timingOnly ? {timingOnly:true} : {}),
       ...(warning ? {warning} : !Number.isFinite(start) ? {warning:'unbounded-predecessor'}
-        : !Number.isFinite(end) ? {warning:'unbounded-repeat'} : {})};
+        : skipped ? {warning:'unavailable-effect'} : !Number.isFinite(end) ? {warning:'unbounded-repeat'} : {})};
   });
 }
 

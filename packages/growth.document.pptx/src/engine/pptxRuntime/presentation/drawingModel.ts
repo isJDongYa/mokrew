@@ -13,6 +13,8 @@ import { readDrawingShapeGeometry, readDrawingTextWarpProperties } from '@mokrew
 import { editablePptxPlotType } from './chartTypes.js';
 import { readPptxChartAppearance } from './chartAppearance.js';
 import { canFilterPptxChartSeries, pptxFilteredSeriesIndices, pptxChartSeriesNodes, pptxChartFilterIssue } from './chartSeriesFilter.js';
+import { scanChartExtensions } from './chartExtensions.js';
+import { bindChartPivotFields } from '../parser/chartPivot.js';
 import { readPptxSeriesLabels } from '../parser/chartLabelExtensions.js';
 import { readPptxChartSeriesSources } from '../parser/chartSources.js';
 import {
@@ -20,11 +22,17 @@ import {
 } from './chartSourceProperties.js';
 import { parsePptxCoordinate } from './coordinates.js';
 import { describePptxModel3d, pptxModel3dNamespace } from '../parser/model3d.js';
-import { sourcePptxDrawing3dMarkup } from '../parser/markup.js';
+import { addInRelationship, readOfficeAddIn, parsePptxZoom, attachSummaryItems } from '../ast/slideAlternatives.js';
+import { sourcePptxDrawing3dMarkup, sourcePptxAlternative } from '../parser/markup.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { pptxRelationshipsFor } from './package.js';
 import { parsePptxDiagram, projectPptxDiagramMarkup } from './diagramModel.js';
 import { drawingNamespace as diagramDrawingNamespace } from './diagramParts.js';
+import { drawingParts, drawingPartSites, inkActionSites, inkContextSites, actionSummary } from '../ast/drawingContent.js';
+import { readDrawingExtensions } from '../ast/drawingExtensions.js';
+import { drawingDesign } from '../ast/designMetadata.js';
+import { readPptxDrawingModificationId } from './drawingModificationId.js';
+import { readPptxDrawingId } from './drawingCreationId.js';
 import { readPptxDecorativeObject } from './decorativeObjects.js';
 import { projectPptxTextScene } from './textAppearance.js';
 import { readPptxTableTrack } from './tableTracks.js';
@@ -33,7 +41,7 @@ import { parsePptxMediaPicture } from '../parser/media.js';
 import { pptxTextCascade, pptxThemeFontKeys as THEME_FONT_KEYS } from '../ast/textCascade.js';
 import { parsePptxDrawingAction } from '../parser/drawingAction.js';
 import { pptxOfficeMathRoot, projectPptxOfficeMath } from '../parser/mathMarkup.js';
-import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize } from './pictureResources.js';
+import { PPTX_PHOTO_EXTENSION_URI, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, isPptxSvg, pptxNaturalPictureSize, pptxPhysicalPictureSize } from './pictureResources.js';
 import { readPptxPictureEffectMarkup, projectPptxPictureEffectMarkup } from '../ast/pictureEffectMarkup.js';
 
 const DEFAULT_BOUNDS = Object.freeze({ x: 0, y: 0, width: 0, height: 0 });
@@ -238,6 +246,8 @@ function tableStyleSwitch(value) {
 
 export function parsePptxShapeTree({
   entries,
+  chartWorkbooks,
+  diagrams,
   shapeTree,
   relationships,
   packageModel,
@@ -250,20 +260,32 @@ export function parsePptxShapeTree({
 }) {
   if (!shapeTree) return Object.freeze([]);
   const relationshipMap = new Map(relationships.map((relationship) => [relationship.id, relationship]));
-  const context = { entries, shapeTree, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles, captureTextBody, pictureMarkupSource };
+  const inkChoices=inkActionSites(pictureMarkupSource?.(shapeTree)??shapeTree);
+  const context = { entries, chartWorkbooks, diagrams, shapeTree, inkChoices, relationshipMap, packageModel, addResource, theme, inheritedTextStyles, placeholderListStyles, captureTextBody, pictureMarkupSource };
   return Object.freeze(elementChildren(shapeTree).flatMap((node) => parseShapeTreeNode(node, context)));
 }
 
-export function parsePptxTheme(entries, partPath, baseTheme) {
+export function parsePptxTheme(entries, partPath, baseTheme, captureExtensions?) {
   if (!partPath || !entries.has(partPath)) return baseTheme ?? emptyTheme();
-  const document = processMarkupCompatibility(
-    parseOoxmlXml(readArchiveText(entries, partPath), partPath),
-    SUPPORTED_PPTX_NAMESPACES,
-  );
-  return projectPptxThemeMarkup(rootElement(document), partPath, baseTheme);
+  const raw = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+  captureExtensions?.(raw,partPath);
+  const document = processMarkupCompatibility(raw, SUPPORTED_PPTX_NAMESPACES);
+  return projectPptxThemeMarkup(rootElement(document), partPath, baseTheme, rootElement(raw));
 }
 
-export function projectPptxThemeMarkup(root, partPath, baseTheme) {
+function themeFamily(root) {
+  const familyNamespace = 'http://schemas.microsoft.com/office/thememl/2012/main';
+  const ext = elementChildren(firstChild(root,'extLst'),'ext').filter(item => item.name.namespaceUri===root.name.namespaceUri
+    && [familyNamespace,'{05A4C25C-085E-4340-85A3-A5531E510DB2}'].includes(attribute(item,'uri')));
+  const value = ext.flatMap(item => elementChildren(item,'themeFamily'))
+    .find(item => item.name.namespaceUri===familyNamespace);
+  const guid = /^\{[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\}$/iu;
+  const id = attribute(value,'id'), variantId = attribute(value,'vid');
+  if (!value || !guid.test(id ?? '') || !guid.test(variantId ?? '')) return {};
+  return { family:Object.freeze({ name:attribute(value,'name'), id, variantId }) };
+}
+
+export function projectPptxThemeMarkup(root, partPath, baseTheme, original = root) {
   if (!root || !['theme', 'themeOverride'].includes(root.name.localName)) return baseTheme ?? emptyTheme();
   const styles = root.name.localName === 'theme' ? firstChild(root, 'themeElements') : root;
   const colorScheme = firstChild(styles, 'clrScheme');
@@ -279,6 +301,7 @@ export function projectPptxThemeMarkup(root, partPath, baseTheme) {
     ...(colorScheme ? { colorSchemeName: attribute(colorScheme, 'name') ?? '', colors: parseColorScheme(colorScheme) } : {}),
     ...(fontScheme ? parseFontScheme(fontScheme) : {}),
     ...(root.name.localName === 'theme' ? {
+      ...themeFamily(original),
       colorVariants: Object.freeze(elementChildren(firstChild(root, 'extraClrSchemeLst'), 'extraClrScheme')
         .map(variant => {
           const scheme = firstChild(variant, 'clrScheme');
@@ -462,7 +485,7 @@ function parseShape(node, context) {
   const identity = parseIdentity(node, context);
   const shapeProperties = firstChild(node, 'spPr');
   const transform = parseTransform(node);
-  const placeholder = parsePlaceholder(node);
+  const placeholder = parsePlaceholder(node, context);
   const body = firstChild(node, 'txBody');
   const listStyle = firstChild(body, 'lstStyle');
   if (placeholder && listStyle) context.placeholderListStyles?.set(identity.id, listStyle);
@@ -489,7 +512,8 @@ export function projectPptxDrawingFormat(properties, style, context, { group = f
   // Keep the lower-priority theme values so clearing a local override works
   // in the editing AST before compilation, including after format painting.
   const directFill = group || !picture ? parseFill(properties, theme, context) : undefined;
-  const themeFill = style && (group || !picture) ? parseTableStyleFill(style, theme, context).fill : undefined;
+  const inheritedFill = style && (group || !picture) ? parseTableStyleFill(style, theme, context) : undefined;
+  const themeFill = inheritedFill?.fill;
   const fill = directFill ?? themeFill;
   const directLine = !group && parseLine(properties, theme, 'ln', context);
   const lineReference = !group && readTableStyleReference(style, 'lnRef', theme);
@@ -503,7 +527,15 @@ export function projectPptxDrawingFormat(properties, style, context, { group = f
   const themeEffect = effectReference?.index > 0 && elementChildren(firstChild(format?.node, 'effectStyleLst'))[effectReference.index - 1];
   const effects = themeEffect ? parseEffects(themeEffect, { ...theme, placeholderColor: effectReference }) : parseEffects(properties, theme);
   const threeDimensional = readObject3d(properties, theme, { children: style ? [style] : [] });
+  // phClr is local to the matching format-matrix reference. Persist the
+  // reference separately from its resolved colors so subsequent palette edits
+  // can reapply both the reference tint and the individual stop transforms.
+  const references = style ? {} : undefined;
+  if (references) for (const [key, ref] of [['fill', inheritedFill?.fillReference], ['line', lineReference], ['effects', effectReference]]) {
+    if (ref?.scheme && ref.scheme !== 'phClr') references[key] = compact({ role: ref.scheme, transforms: ref.schemeTransforms });
+  }
   const styleInheritance = style ? Object.freeze({ fill: themeFill, line: inheritedLine,
+    ...(Object.keys(references).length ? {colorReferences: Object.freeze(references)} : {}),
     localFill: !!directFill, localLine: !!directLine, localEffects: !!directEffect }) : undefined;
   return { fill, line, effects, styleInheritance, appearance3d: threeDimensional.appearance3d,
     drawing3dMarkup: threeDimensional.drawing3dMarkup,
@@ -512,6 +544,38 @@ export function projectPptxDrawingFormat(properties, style, context, { group = f
 
 function parsePicture(node, context) {
   const identity = parseIdentity(node, context);
+  const selected=sourcePptxAlternative(node);
+  if(selected?.name.localName.endsWith('Zm'))identity.zoom=parsePptxZoom(selected);
+  if(selected?.name.localName==='webextensionref'){
+    const relationshipId=relationshipAttribute(selected,'id');
+    const link=context.relationshipMap.get(relationshipId);
+    const path=link?.type===addInRelationship&&link.targetMode==='Internal'&&link.resolvedTarget;
+    const base={relationshipId,execution:'disabled'};
+    identity.officeAddIn=Object.freeze({...base,status:'unavailable'});
+    if(path&&context.entries.has(path)&&ooxmlContentTypeForPart(context.packageModel.contentTypes,path)==='application/vnd.ms-office.webextension+xml'){
+      try {
+        const details=readOfficeAddIn(rootElement(parseOoxmlXml(readArchiveText(context.entries,path),path)));
+        if(details) {
+          const references=context.packageModel.relationshipSets.flatMap(owner=>owner.relationships
+            .filter(relation=>relation.resolvedTarget===path&&relation.type===addInRelationship)
+            .map(relation=>Object.freeze({owner:owner.sourcePart,relationshipId:relation.id})));
+          identity.officeAddIn=Object.freeze({...base,...details,partPath:path,status:'preserved',references:Object.freeze(references)});
+        }
+      } catch { /* Retain the package and use the original static picture. */ }
+    }
+  }
+  const choices=selected?.name.localName==='contentPart'&&context.inkChoices?.get(identity.id);
+  if(choices?.length===1){
+    const relation=context.relationshipMap.get(choices[0].summary.attributes.relationshipId);
+    const part=relation?.targetMode==='Internal' && relation.type.endsWith('/customXml') && relation.resolvedTarget;
+    if(part && context.entries.has(part)) {
+      try {
+        const source=parseOoxmlXml(readArchiveText(context.entries,part),part);
+        const extension=actionSummary(choices[0],rootElement(source));
+        if(extension)identity.drawingExtensions=Object.freeze([...(identity.drawingExtensions??[]),extension]);
+      } catch { /* An unsupported choice must never prevent use of its static fallback. */ }
+    }
+  }
   const properties = firstChild(node, 'spPr');
   const transform = parseTransform(node);
   const appearance = {
@@ -536,17 +600,17 @@ function parsePicture(node, context) {
         right: percentage(attribute(crop, 'r'), 0),
         bottom: percentage(attribute(crop, 'b'), 0),
       }),
-      placeholder: parsePlaceholder(node),
+      placeholder: parsePlaceholder(node, context),
     }));
   }
   const sources = pictureSources(blip, context);
   const display = sources.embedded?.resourceId ? sources.embedded : sources.link?.resourceId ? sources.link : sources.vector;
   const resourceId = display?.resourceId;
-  const naturalSize = [sources.vector, sources.original, display].flatMap(source => {
-    if (!source?.resourceId) return [];
-    const size = pptxNaturalPictureSize(context.entries.get(source.resourceId), source.mimeType);
-    return size ? [size] : [];
-  })[0];
+  const physicalSize = [sources.vector, sources.original, display].map(source =>
+    source?.resourceId ? pptxPhysicalPictureSize(context.entries.get(source.resourceId), source.mimeType) : undefined).find(Boolean);
+  const rawBlip = blip && (context.pictureMarkupSource?.(blip) ?? blip);
+  const propertiesNode = firstChild(firstChild(node, 'nvPicPr'), 'cNvPr');
+  const rawProperties = propertiesNode && (context.pictureMarkupSource?.(propertiesNode) ?? propertiesNode);
   const effects = parsePictureEffects(blip, context.theme);
   const pictureEffectMarkup = blip && context.pictureMarkupSource
     ? readPptxPictureEffectMarkup(blip, effects, context.pictureMarkupSource) : undefined;
@@ -567,7 +631,8 @@ function parsePicture(node, context) {
       syntax: freezePptxTextMarkup(pictureFillSyntax),
       relationships: Object.freeze(allRelationshipAttributes(pictureFillSyntax).flatMap(id => context.relationshipMap.get(id) ?? [])),
     }),
-    naturalSize,
+    ...physicalSize,
+    ...pictureSettings(rawBlip, rawProperties, context),
     crop: Object.freeze({
       left: percentage(attribute(crop, 'l'), 0),
       top: percentage(attribute(crop, 't'), 0),
@@ -584,8 +649,41 @@ function parsePicture(node, context) {
     pictureEffectMarkup,
     ...readObject3d(properties, context.theme, node),
     canEditPictureEffects: Boolean(properties && !firstChild(properties,'effectDag')),
-    placeholder: parsePlaceholder(node),
+    placeholder: parsePlaceholder(node, context),
   }));
+}
+
+function pictureSettings(blip, properties, context) {
+  if (!blip) return {};
+  const a = blip.name.namespaceUri;
+  const extensions = parent => elementChildren(firstChild(parent, 'extLst'), 'ext')
+    .filter(item => item.name.namespaceUri === a);
+  const local = extensions(blip)
+    .filter(node => attribute(node, 'uri')?.toUpperCase() === '{28A0092B-C50C-407E-A947-70E740481C1C}')
+    .flatMap(node => elementChildren(node, 'useLocalDpi'))
+    .find(item => item.name.namespaceUri === OOXML_NAMESPACE.drawing2010);
+  const attribution = [...extensions(blip), ...extensions(properties)]
+    .flatMap(node => elementChildren(node, 'picAttrSrcUrl'))
+    .find(item => item.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2016/11/main');
+  const relationshipId = relationshipAttribute(attribution, 'id');
+  let pictureAttribution;
+  if (relationshipId) {
+    // Resolve only package bytes. A page address is inert attribution data.
+    const relation = context.relationshipMap.get(relationshipId);
+    const partPath = relation?.targetMode === 'Internal' ? relation.resolvedTarget : undefined;
+    const data = partPath && context.entries.get(partPath);
+    let address = relation?.targetMode === 'External' ? relation.target : undefined;
+    if (data && data.byteLength <= 16384) {
+      const text = Buffer.from(data).toString('utf8').trim();
+      if (text.startsWith('<')) {
+        try { address = elementText(parseOoxmlXml(text, partPath)).trim(); } catch { /* Keep the original relation. */ }
+      } else address = text;
+    }
+    pictureAttribution = Object.freeze(compact({ relationshipId, targetMode: relation?.targetMode, partPath,
+      address: /^https?:\/\/[^\s<>]+$/iu.test(address ?? '') ? address : undefined }));
+  }
+  return compact({ pictureAttribution, compressionState: attribute(blip, 'cstate'),
+    useLocalDpi: local && optionalBoolean(attribute(local, 'val') ?? 'true') });
 }
 
 function pictureSources(blip, context) {
@@ -664,6 +762,37 @@ function localReferenceCount(context, id) {
   return context.localReferences.get(id);
 }
 
+// WPS puts a VML OLE reference in mc:Choice and its DrawingML thumbnail
+// in the equivalent fallback. Retain the selected object as authoritative.
+// A fallback may supply only a static local image and never grant edit access.
+function alternateOlePicture(graphicData, ole, context) {
+  const raw = context.pictureMarkupSource?.(graphicData);
+  const id = relationshipAttribute(ole, 'id');
+  if (!raw || raw === graphicData || !id) return;
+  const mc = OOXML_NAMESPACE.markupCompatibility;
+  const p = ole.name.namespaceUri;
+  const unique = (parent, name, ns) => {
+    const matches = elementChildren(parent, name).filter(child => child.name.namespaceUri === ns);
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  const alt = unique(raw, 'AlternateContent', mc);
+  if (!alt || elementChildren(raw, 'oleObj').length) return;
+  const primary = unique(unique(alt, 'Choice', mc), 'oleObj', p);
+  const backup = unique(unique(alt, 'Fallback', mc), 'oleObj', p);
+  const matches = obj => obj && relationshipAttribute(obj, 'id') === id
+    && ['name','progId','showAsIcon'].every(key => attribute(obj, key) === attribute(ole, key))
+    && ['embed','link'].every(key => !!unique(obj, key, p) === !!unique(ole, key, p));
+  if (!matches(primary) || !matches(backup)) return;
+  const pic = unique(backup, 'pic', p);
+  if (!pic) return;
+  const blip = unique(unique(pic, 'blipFill', p), 'blip', graphicData.name.namespaceUri);
+  if (!blip || relationshipAttribute(blip, 'link')) return;
+  const relationship = context.relationshipMap.get(relationshipAttribute(blip, 'embed'));
+  if (relationship?.targetMode !== 'Internal' || !relationship.type.endsWith('/image')
+    || !context.entries.has(relationship.resolvedTarget)) return;
+  return pic;
+}
+
 function parseGraphicFrame(node, context) {
   const identity = parseIdentity(node, context);
   const childrenIn = (parent, localName, namespace) => elementChildren(parent, localName)
@@ -673,10 +802,28 @@ function parseGraphicFrame(node, context) {
   const graphic = childrenIn(node, 'graphic', drawingNamespace);
   const graphicData = childrenIn(graphic, 'graphicData', drawingNamespace);
   const uri = attribute(graphicData, 'uri') ?? '';
-  const placeholder = parsePlaceholder(node);
+  const placeholder = parsePlaceholder(node, context);
   const common = { ...identity, locks: parseDrawingLocks(node), ...parseTransform(node), graphicUri: uri,
     blackWhiteMode: attribute(node, 'bwMode') ?? 'auto',
     ...(placeholder ? { placeholder } : {}) };
+  const picNs = strict ? OOXML_NAMESPACE.strictPicture : OOXML_NAMESPACE.picture;
+  const nativePic = uri === picNs && childrenIn(graphicData, 'pic', picNs);
+  if (nativePic) {
+    const raw = context.pictureMarkupSource?.(nativePic) ?? nativePic;
+    const marker = 'http://schemas.microsoft.com/office/drawing/2010/picture';
+    const style = childrenIn(raw, 'style', marker);
+    const list = childrenIn(raw, 'extLst', marker);
+    const references = style && Object.freeze(Object.fromEntries(['lnRef','fillRef','effectRef','fontRef']
+      .map(name=>[name,attribute(childrenIn(style,name,drawingNamespace),'idx')])));
+    const fallback = pictureSources(childrenIn(childrenIn(nativePic,'blipFill',picNs),'blip',drawingNamespace),context).embedded;
+    return Object.freeze(compact({ ...common,type:'image',resourceId:fallback?.resourceId,
+      relationshipId:fallback?.relationshipId,mimeType:fallback?.mimeType,
+      graphicPicture:Object.freeze(compact({ references,
+        extensionUris:list && Object.freeze(elementChildren(list,'ext').filter(item=>item.name.namespaceUri===drawingNamespace)
+          .map(item=>attribute(item,'uri'))),
+      })),
+    }));
+  }
   const ole = elementChildren(graphicData).find(child => child.name.localName === 'oleObj'
     && child.name.namespaceUri === node.name.namespaceUri);
   if (ole) {
@@ -686,10 +833,11 @@ function parseGraphicFrame(node, context) {
     const partPath = objectSource?.targetMode === 'Internal' ? objectSource.resolvedTarget : undefined;
     const bytes = partPath ? context.entries.get(partPath) : undefined;
     const linked = firstChild(ole, 'link');
-    const picture = firstChild(ole, 'pic');
+    const nativePicture = firstChild(ole, 'pic');
+    const picture = nativePicture ?? alternateOlePicture(graphicData, ole, context);
     const fallback = picture ? parsePicture(picture, context) : undefined;
     let workbookAst;
-    if (!linked && bytes && /\.xlsx$/iu.test(partPath) && /\/package$/u.test(objectSource.type)
+    if (nativePicture && !linked && bytes && /\.xlsx$/iu.test(partPath) && /\/package$/u.test(objectSource.type)
         && attribute(ole, 'progId') === 'Excel.Sheet.12' && !optionalBoolean(attribute(ole, 'showAsIcon'))
         && ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
         && fallback?.mimeType === 'image/png' && fallback.pictureSources?.embedded && !fallback.pictureSources.vector
@@ -745,11 +893,21 @@ function parseGraphicFrame(node, context) {
     const partPath = extended ? linked?.partPath : relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
     const chart = !partPath || !context.entries.has(partPath) ? emptyChart()
       : linked ? { ...linked, ...readPptxChartStyleParts(context.entries, context.packageModel, partPath) }
-      : parseChart(context.entries, partPath, context.packageModel, context.theme);
+      : parseChart(context.entries, partPath, context.packageModel, context.theme, context.chartWorkbooks);
+    const overlay=chart.userShapes?.partPath;
+    if(overlay){
+      const source=rootElement(parseOoxmlXml(readArchiveText(context.entries,overlay),overlay));
+      common.drawingExtensions=drawingParts(drawingPartSites(source,true),common.drawingExtensions,overlay);
+    }
     return Object.freeze(compact({ type: 'chart', ...common, relationshipId, partPath, ...chart }));
   }
   const diagram = uri.endsWith('/diagram') ? parsePptxDiagram(graphicData, context,
-    (tree, relationshipMap) => projectDiagramDrawing(tree, relationshipMap, context)) : undefined;
+    (tree, relationshipMap) => projectDiagramDrawing(tree, relationshipMap, context),node=>parseColorNode(node,context.theme).color) : undefined;
+  if (uri===drawingNamespace) {
+    const source=context.pictureMarkupSource?.(graphicData)??graphicData;
+    const parts=drawingPartSites(source);
+    common.drawingExtensions=drawingParts(parts,common.drawingExtensions);
+  }
   const relationshipIds = allRelationshipAttributes(graphicData);
   return Object.freeze({
     type: uri.includes('diagram') ? 'diagram' : 'graphic',
@@ -761,7 +919,7 @@ function parseGraphicFrame(node, context) {
 }
 
 export function projectPptxDiagramDrawingMarkup(markup, context) {
-  return projectPptxDiagramMarkup(markup, (tree, relationships) => projectDiagramDrawing(tree, relationships, context));
+  return projectPptxDiagramMarkup(markup, (tree, relationships) => projectDiagramDrawing(tree, relationships, context),node=>parseColorNode(node,context.theme).color);
 }
 
 function projectDiagramDrawing(tree, relationshipMap, context) {
@@ -770,6 +928,8 @@ function projectDiagramDrawing(tree, relationshipMap, context) {
 
 function parseGroup(node, context) {
   const identity = parseIdentity(node, context);
+  const primary=sourcePptxAlternative(node);
+  const zoom=primary&&parsePptxZoom(primary);
   const groupProperties = firstChild(node, 'grpSpPr');
   const children = elementChildren(node).flatMap((child) => parseShapeTreeNode(child, context));
   const childTransform = firstDescendant(groupProperties, 'xfrm');
@@ -787,7 +947,8 @@ function parseGroup(node, context) {
       width: number(attribute(childExtent, 'cx'), 0),
       height: number(attribute(childExtent, 'cy'), 0),
     }),
-    children: Object.freeze(children),
+    ...(zoom?{zoom}:{}),
+    children: Object.freeze(zoom?attachSummaryItems(zoom,children):children),
   });
 }
 
@@ -815,17 +976,35 @@ function parseContentPart(node, context) {
   const relationship = relationshipId ? context.relationshipMap.get(relationshipId) : undefined;
   const partPath = relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
   const sourceIdentity = parseIdentity(node, context);
-  const identity = { ...sourceIdentity, id: sourceIdentity.id || relationshipId || '', name: sourceIdentity.name || 'Content part' };
+  const p14 = OOXML_NAMESPACE.powerpoint2010;
+  const modern = name => elementChildren(node, name).find(child => child.name.namespaceUri === p14);
+  const nonvisual = modern('nvContentPartPr');
+  const extensions = modern('extLst');
+  const contentPart = Object.freeze(compact({
+    nonVisualId: attribute(firstChild(nonvisual, 'cNvPr'), 'id'),
+    bwMode: node.attributes.find(item => item.name.namespaceUri === p14 && item.name.localName === 'bwMode')?.value,
+    extensionUris: extensions && Object.freeze(elementChildren(extensions,'ext').filter(item =>
+      item.name.namespaceUri === node.name.namespaceUri).map(item => attribute(item,'uri')).filter(Boolean)),
+    relationshipType: relationship?.type,
+    targetMode: relationship?.targetMode,
+    contentType: partPath && ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath),
+  }));
+  const identity = { ...sourceIdentity, ...parseTransform(node), contentPart,
+    id: sourceIdentity.id || relationshipId || '', name: sourceIdentity.name || 'Content part' };
   if (partPath && context.entries.has(partPath)
     && ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) === 'application/inkml+xml') {
     let ink;
-    try { ink = parseInkMl(readArchiveText(context.entries, partPath), partPath) } catch { /* Preserve unrenderable ink source in the package. */ }
-    return Object.freeze(compact({ ...identity, type: 'ink', ...parseTransform(node), relationshipId, partPath, ink }));
+    try {
+      const document=parseOoxmlXml(readArchiveText(context.entries, partPath),partPath);
+      ink=parseInkMl(document,partPath);
+      const syntax=rootElement(document);
+      if(ink&&syntax)identity.drawingExtensions=drawingParts(inkContextSites(syntax),identity.drawingExtensions,partPath,syntax);
+    } catch { /* Preserve unrenderable ink source in the package. */ }
+    return Object.freeze(compact({ ...identity, type: 'ink', relationshipId, partPath, ink }));
   }
   return Object.freeze(compact({
     type: 'content-part',
     ...identity,
-    bounds: DEFAULT_BOUNDS,
     relationshipId,
     partPath,
     externalSource: relationship?.targetMode === 'External' ? relationship.target : undefined,
@@ -843,6 +1022,11 @@ function parseIdentity(node, context) {
     title: attribute(properties, 'title'),
     description: attribute(properties, 'descr'),
     hidden: optionalBoolean(attribute(properties, 'hidden')),
+    drawingExtensions: readDrawingExtensions(node, context.pictureMarkupSource,
+      paint => projectPptxDrawingFormat(paint, undefined, context)),
+    modificationId: readPptxDrawingModificationId(node, context.pictureMarkupSource),
+    designMetadata:drawingDesign(context.pictureMarkupSource?.(node)??node),
+    drawingCreationId: readPptxDrawingId(properties && (context.pictureMarkupSource?.(properties) ?? properties), drawing),
     decorative: readPptxDecorativeObject(properties, drawing),
     clickAction: parsePptxDrawingAction(elementChildren(properties, 'hlinkClick').find(node => node.name.namespaceUri === drawing), context),
     hoverAction: parsePptxDrawingAction(elementChildren(properties, 'hlinkHover').find(node => node.name.namespaceUri === drawing), context),
@@ -872,10 +1056,41 @@ function parseDrawingLocks(node) {
   ]))));
 }
 
-function parsePlaceholder(node) {
-  const placeholder = firstDescendant(firstDescendant(node, 'nvPr'), 'ph');
+function drawingNvPr(node) {
+  const container = DRAWING_LOCK_PATHS[node.name.localName]?.[0];
+  if (!container) return;
+  const ns = node.name.namespaceUri;
+  const properties = elementChildren(node, container).find(child => child.name.namespaceUri === ns);
+  return elementChildren(properties, 'nvPr').find(child => child.name.namespaceUri === ns);
+}
+
+// MS-PPTX §2.22. The extension refines the placeholder. Keep the original
+// type and idx as the key for template matching, including unknown types.
+function extendedPlaceholderType(placeholder) {
+  const ns = placeholder.name.namespaceUri;
+  const ext = 'http://schemas.microsoft.com/office/powerpoint/2023/02/main';
+  const children = (node, localName, namespace) =>
+    elementChildren(node, localName).filter(child => child.name.namespaceUri === namespace);
+  const definitions = children(placeholder, 'extLst', ns)
+    .flatMap(list => children(list, 'ext', ns))
+    .flatMap(extension => children(extension, 'phTypeExt', ext));
+  if (!definitions.length) return;
+  const types = elementChildren(definitions[0]);
+  const choices = elementChildren(types[0]);
+  if (definitions.length !== 1 || types.length !== 1 || types[0].name.namespaceUri !== ext
+      || types[0].name.localName !== 'type' || choices.length !== 1 || choices[0].name.namespaceUri !== ext
+      || !['cameo', 'unknown'].includes(choices[0].name.localName) || elementChildren(choices[0]).length) {
+    return { extensionIssue: 'invalid-placeholder-type' };
+  }
+  return { extendedType: choices[0].name.localName };
+}
+
+function parsePlaceholder(node, context) {
+  const nvPr = drawingNvPr(node);
+  const placeholder = elementChildren(nvPr, 'ph').find(child => child.name.namespaceUri === node.name.namespaceUri);
   if (!placeholder) return undefined;
   return Object.freeze(compact({
+    ...extendedPlaceholderType(context.pictureMarkupSource?.(placeholder) ?? placeholder),
     type: attribute(placeholder, 'type') ?? 'obj',
     index: optionalInteger(attribute(placeholder, 'idx')),
     size: attribute(placeholder, 'sz'),
@@ -1146,22 +1361,30 @@ function parseTablePaintColor(node, theme, rich, alwaysRecord) {
 }
 
 /** Theme changes resolve authored scheme references again without altering their native values. */
-export function projectPptxSchemeColors(value, theme) {
+function schemeBase(theme, scheme) {
+  return theme?.colors?.[(theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP)[scheme] ?? scheme];
+}
+
+export function projectPptxSchemeColors(value, theme, placeholder = undefined) {
   if (!value || typeof value !== 'object') return value;
   if (Array.isArray(value)) {
-    const next = value.map(item => projectPptxSchemeColors(item, theme));
+    const next = value.map(item => projectPptxSchemeColors(item, theme, placeholder));
     return next.some((item, index) => item !== value[index]) ? Object.freeze(next) : value;
   }
   if (Object.getPrototypeOf(value) !== Object.prototype) return value;
   const next = {};
   let changed = false;
+  const references = value.styleInheritance?.colorReferences ?? value.colorReferences;
   for (const [key, child] of Object.entries(value)) {
-    next[key] = projectPptxSchemeColors(child, theme);
+    const binding = references?.[key];
+    const base = binding?.role ? schemeBase(theme, binding.role) : undefined;
+    const inherited = base ? applyColorTransforms(base, binding.transforms ?? []) : placeholder;
+    next[key] = projectPptxSchemeColors(child, theme, inherited);
     changed ||= next[key] !== child;
   }
   const scheme = value.scheme;
-  if (typeof scheme === 'string' && scheme !== 'phClr') {
-    const base = theme?.colors?.[(theme?.colorMap ?? PPTX_STANDARD_COLOR_MAP)[scheme] ?? scheme];
+  if (typeof scheme === 'string') {
+    const base = scheme === 'phClr' ? placeholder : schemeBase(theme, scheme);
     if (base) {
       next.color = applyColorTransforms(base, value.schemeTransforms ?? []);
       changed ||= next.color !== value.color;
@@ -1266,7 +1489,9 @@ function parseParagraph(paragraph, theme, index, relationshipMap, addResource, i
     hangingPunctuation: optionalBoolean(value('hangingPunct')),
     tabStops: parseTabStops(childProperty('tabLst')),
     defaultRunProperties: defaults?.values,
-    defaultRunSources: inherited.length > 2 ? defaults?.sources : undefined,
+    defaultRunSources: inherited.length > 2 || defaults?.values.fontRoles &&
+      Object.entries(defaults.sources).some(([key, source]) => key.startsWith('fontRoles.') && source !== 'paragraph')
+      ? defaults?.sources : undefined,
     endParagraphRunProperties: firstChild(paragraph, 'endParaRPr')
       ? parseTextCharacterProperties(firstChild(paragraph, 'endParaRPr'), theme, relationshipMap, sourceContext)
       : undefined,
@@ -1452,7 +1677,7 @@ function parseTable(table, theme, shapeId, relationshipMap, addResource, sourceC
   };
 }
 
-function parseChart(entries, partPath, packageModel, theme) {
+function parseChart(entries, partPath, packageModel, theme, chartWorkbooks) {
   const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
   const root = rootElement(document);
   const styles = packageModel ? readPptxChartStyleParts(entries, packageModel, partPath) : {};
@@ -1481,11 +1706,27 @@ function parseChart(entries, partPath, packageModel, theme) {
     });
   }));
   const series = seriesFor(chartNode);
-  const plots = plotsSource.map((plot, index) => Object.freeze({
-    type: chartTypeName(plot.name.localName),
-    ...(attribute(firstChild(plot,'barDir'),'val') === 'bar' ? { direction:'bar' } : {}), axisIds: Object.freeze(elementChildren(plot, 'axId').map(node => attribute(node, 'val')).filter(Boolean)),
-    series: index === 0 ? series : seriesFor(plot),
-  }));
+  const chartFields = bindChartPivotFields(Object.freeze(scanChartExtensions(root).map(item=>item.field)),
+    workbook?.kind==='embedded' ? entries.get(workbook.partPath) : undefined);
+  const plots = plotsSource.map((plot, index) => {
+    const list = index === 0 ? series : seriesFor(plot);
+    const editableValues = plotsSource.length > 1 && plot.name.namespaceUri === plotArea.name.namespaceUri
+      && list.length && !pptxChartFilterIssue(plot) && !pptxFilteredSeriesIndices(plot)?.length
+      && new Set(list.map(item=>item.index)).size === list.length
+      && list.every(item=>{
+        const cache = item.sources.values?.cache;
+        const points = cache?.levels[0];
+        return item.sources.values?.kind === 'numLit' && cache?.kind==='numLit' && cache.count===item.values.length
+          && points?.length && cache.levels.length===1 && new Set(points.map(point=>point.index)).size===points.length
+          && points.every(point=>Number.isFinite(item.values[point.index]) && Number(point.value)===item.values[point.index]);
+      });
+    return Object.freeze({
+      type: chartTypeName(plot.name.localName),
+      ...(attribute(firstChild(plot,'barDir'),'val') === 'bar' ? { direction:'bar' } : {}),
+      axisIds: Object.freeze(elementChildren(plot, 'axId').map(node => attribute(node, 'val')).filter(Boolean)),
+      series: list, ...(editableValues ? {editableValues:true} : {}),
+    });
+  });
   const axes = readPptxChartAxes(plotArea);
   const userShapes = packageModel && root && readPptxChartUserShapes(entries, packageModel, partPath, root);
   const titleNode = firstChild(firstChild(root, 'chart'), 'title');
@@ -1499,7 +1740,13 @@ function parseChart(entries, partPath, packageModel, theme) {
       }));
   let workbookAst;
   if (editableWorkbook) {
-    try { workbookAst = parseChartWorkbookAst(entries.get(workbook.partPath)); }
+    try {
+      workbookAst = chartWorkbooks?.get(workbook.partPath);
+      if (!workbookAst) {
+        workbookAst = parseChartWorkbookAst(entries.get(workbook.partPath));
+        chartWorkbooks?.set(workbook.partPath, workbookAst);
+      }
+    }
     catch { /* A broken or unsupported child must not prevent viewing the chart cache. */ }
   }
   const chartAppearance = readPptxChartAppearance(root,plotArea,node => parseColorNode(node,theme));
@@ -1521,6 +1768,7 @@ function parseChart(entries, partPath, packageModel, theme) {
   return Object.freeze({
     chartType,
     plotOptions: readNativePlotOptions(chartNode),
+    ...(chartFields.length ? { chartFields } : {}),
     displayBlanksAs: attribute(firstChild(firstChild(root, 'chart'), 'dispBlanksAs'), 'val'),
     ...(plots[0]?.direction === 'bar' ? { direction:'bar' } : {}),
     ...(workbookAst ? { workbookAst } : {}),

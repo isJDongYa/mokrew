@@ -1,14 +1,15 @@
-import { hasOoxmlZipSignature, readOoxmlArchive, withOoxmlReadBudget, type OoxmlReadLimits } from '@mokrew/document/opc/opc/package';
+import { hasOoxmlZipSignature, readOoxmlArchive, readOoxmlArchiveSteps, withOoxmlReadBudget, withOoxmlReadBudgetAsync, type OoxmlReadLimits } from '@mokrew/document/opc/opc/package';
 import type { PhysicalEntry } from '../presentation/packageInspection.js';
-import { inspectPptxPackage } from '../presentation/package.js';
+import { inspectPptxPackageSteps } from '../presentation/package.js';
 import { validatePptxPackageForOpen } from '../presentation/validation.js';
 import { PptxParseError, pptxParseFailure } from './diagnostics.js';
-import { parsePptxPresentationAst } from './presentation.js';
+import { finishSteps, runCancellableSteps } from '../workSteps.js';
+import { parsePptxPresentationAstSteps } from './presentation.js';
 
 export function parsePptxDocument(input: Uint8Array, options: {limits?:OoxmlReadLimits; signal?:AbortSignal} = {}) {
   try {
     return withOoxmlReadBudget(options,budget=>{
-      const document = parseParts(input);
+      const document = finishSteps(parseParts(input, false));
       budget.graph(document.ast.source.relationshipSets);
       return document;
     });
@@ -18,7 +19,20 @@ export function parsePptxDocument(input: Uint8Array, options: {limits?:OoxmlRead
   }
 }
 
-function parseParts(input:Uint8Array) {
+export async function openPptxDocument(input: Uint8Array, options: { limits?: OoxmlReadLimits; signal: AbortSignal }) {
+  try {
+    return await withOoxmlReadBudgetAsync(options, async budget => {
+      const document = await runCancellableSteps(parseParts(input, true), options.signal);
+      budget.graph(document.ast.source.relationshipSets);
+      return document;
+    });
+  } catch (cause) {
+    options.signal.throwIfAborted();
+    throw pptxParseFailure('invalid-presentation', cause, {});
+  }
+}
+
+function* parseParts(input: Uint8Array, cooperative: boolean) {
   if (!hasOoxmlZipSignature(input)) {
     throw new PptxParseError({
       code: 'invalid-signature',
@@ -29,7 +43,11 @@ function parseParts(input:Uint8Array) {
   const physicalEntries: Readonly<PhysicalEntry>[] = [];
   let entries: Map<string, Uint8Array>;
   try {
-    entries = readOoxmlArchive(input, { packIri: true }, (entry: PhysicalEntry) => physicalEntries.push(Object.freeze(entry)));
+    const capture = (entry: PhysicalEntry) => physicalEntries.push(Object.freeze(entry));
+    entries = cooperative
+      ? yield* readOoxmlArchiveSteps(input, { packIri: true }, capture)
+      : readOoxmlArchive(input, { packIri: true }, capture);
+    yield;
   } catch (cause) {
     // The end-of-central-directory record may be preceded by the maximum permitted ZIP comment.
     // Keep the readable byte interval when a malformed archive has no usable central directory.
@@ -39,9 +57,13 @@ function parseParts(input:Uint8Array) {
     });
   }
   try {
-    const inspection = inspectPptxPackage(entries);
-    const conflicts = validatePptxPackageForOpen(entries, inspection);
-    const ast = parsePptxPresentationAst(entries, inspection);
+    const inspection = yield* inspectPptxPackageSteps(entries);
+    yield;
+    const validation = validatePptxPackageForOpen(entries, inspection);
+    yield;
+    const ast = yield* parsePptxPresentationAstSteps(entries, inspection, undefined, undefined, validation.inspectSlide);
+    yield;
+    const conflicts = validation.finish();
     return Object.freeze({
       ast: conflicts.length ? Object.freeze({ ...ast, identityConflicts: conflicts }) : ast,
       entries,

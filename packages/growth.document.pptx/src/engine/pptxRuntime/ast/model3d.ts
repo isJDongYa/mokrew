@@ -33,6 +33,8 @@ export type PptxModel3d = Readonly<{
   resourceId?: string;
   sources: SourceChoices;
   attribution?: PptxModel3dSource;
+  posterFrame?: ModelAnimationReference & Readonly<{ frame: number }>;
+  embeddedAnimation?: ModelAnimationReference & Readonly<{ properties?: Readonly<Record<string, string>> }>;
   raster?: Readonly<{
     relationshipId?: string;
     partPath?: string;
@@ -42,6 +44,12 @@ export type PptxModel3d = Readonly<{
     resourceId?: string;
     sources: SourceChoices;
   }>;
+}>;
+
+type ModelAnimationReference = Readonly<{
+  animationId: number;
+  status: 'missing-model' | 'missing-clip' | 'unknown' | 'matched';
+  clipName?: string;
 }>;
 
 export function modelPerspective(model?: PptxModel3d) {

@@ -5,6 +5,7 @@ import { canDeleteProcessNode, canInsertProcessNode } from '@mokrew/document/dra
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { hasPptxCompatibilityMarkup } from '../parser/markup.js';
 import { canSplitPptxDiagram } from './diagramSplit.js';
 import { readPptxDiagramLayout } from './diagramLayout.js';
 import { diagramAppearance, logicalProcessDrawing } from './diagramAppearance.js';
@@ -12,6 +13,7 @@ import { diagramSource, drawingNamespace } from './diagramParts.js';
 import { pptxRelationshipsFor } from './package.js';
 import { allDescendants, attribute, elementChildren, firstChild, root } from './editorXmlSupport.js';
 
+import { diagramExtensions, diagramTints } from './diagramExtensions.js';
 import { cachedShapes, diagramText, resolveDiagramDrawing } from './diagramText.js';
 export { diagramText } from './diagramText.js';
 
@@ -68,7 +70,7 @@ function orderSemanticLabels(nodes, connections) {
   return output;
 }
 
-export function parsePptxDiagram(graphic, context, parseDrawing) {
+export function parsePptxDiagram(graphic, context, parseDrawing, readColor) {
   const source = diagramSource(graphic, context);
   if (!source) return undefined;
   const markup = Object.freeze(Object.fromEntries(Object.entries(source).filter(([, part]) => part).map(([slot, part]) => [
@@ -77,19 +79,43 @@ export function parsePptxDiagram(graphic, context, parseDrawing) {
       relationships: Object.freeze(pptxRelationshipsFor(context.packageModel, part.partPath)),
     }),
   ])));
-  return { diagram: projectPptxDiagramMarkup(markup, parseDrawing), diagramMarkup: markup };
+  return { diagram: projectPptxDiagramMarkup(markup, parseDrawing, readColor, source), diagramMarkup: markup };
 }
 
-export function projectPptxDiagramMarkup(markup, parseDrawing) {
+// Compatibility processing is independent of slide theme. Reuse only
+// read-only, frozen design markup from the native source. Edits that replace
+// markup get a new key. Each projection still resolves colors for its slide.
+const designElements = new WeakMap();
+function diagramPartElement(part, slot, parsed) {
+  const syntax = part.syntax;
+  const design = (slot === 'layout' || slot === 'quickStyle' || slot === 'colors') && Object.isFrozen(syntax);
+  const cached = design && designElements.get(syntax);
+  if (cached) return cached;
+  // These parts are read-only here. Without compatibility markup the AST
+  // already is the active tree. resolveDiagramDrawing owns its mutable copy.
+  const element = parsed?.[slot]?.element ?? root(Object.isFrozen(syntax) && !hasPptxCompatibilityMarkup(syntax)
+    ? syntax : processMarkupCompatibility(syntax, SUPPORTED_PPTX_NAMESPACES));
+  if (design && element) designElements.set(syntax, element);
+  return element;
+}
+
+export function projectPptxDiagramMarkup(markup, parseDrawing, readColor, parsed) {
   const parts = Object.fromEntries(Object.entries(markup).map(([slot, part]) => [slot, {
-    ...part, element: root(processMarkupCompatibility(part.syntax, SUPPORTED_PPTX_NAMESPACES)),
+    ...part, element: diagramPartElement(part, slot, parsed),
   }]));
   const records = modelRecords(parts.data.element);
   const drawing = parts.drawing?.element;
   const resolved = drawing && resolveDiagramDrawing(records, drawing, parts.quickStyle?.element);
   const tree = firstChild(resolved?.drawing, 'spTree');
   const relationships = parts.drawing?.relationships ?? [];
-  const shapes = tree ? parseDrawing(tree, new Map(relationships.map(relation => [relation.id, relation]))) : [];
+  const native = root(markup.data.syntax);
+  const extensionProperties = diagramExtensions(native,readColor);
+  const tints = extensionProperties?.recolorImages && diagramTints(native,parts.colors?.element,readColor);
+  const rawShapes = tree ? parseDrawing(tree, new Map(relationships.map(relation => [relation.id, relation]))) : [];
+  const shapes = !tints ? rawShapes : rawShapes.map(shape=>{
+    const diagramTint=shape.fill?.kind==='image' && tints.get(shape.diagramModelId);
+    return !diagramTint ? shape : Object.freeze({...shape,fill:Object.freeze({...shape.fill,diagramTint})});
+  });
   const group = firstChild(firstChild(tree, 'grpSpPr'), 'xfrm');
   const offset = firstChild(group, 'chOff') ?? firstChild(group, 'off');
   const extent = firstChild(group, 'chExt') ?? firstChild(group, 'ext');
@@ -113,10 +139,23 @@ export function projectPptxDiagramMarkup(markup, parseDrawing) {
     || Object.keys(pptxDiagramComposites).some(kind => id === pptxDiagramLayoutId(kind));
   const anchors = new Map(shapes.filter(shape => shape.diagramModelId)
     .map(shape => [shape.diagramModelId, shape.textBody?.properties?.anchor]));
+  const pointProperties = new Map(elementChildren(firstChild(native,'ptLst'),'pt')
+    .map(point => [attribute(point,'modelId'), diagramExtensions(point,readColor)]));
+  const imageViews = new Map();
+  for (const shape of shapes) {
+    if (shape.fill?.kind !== 'image' || !shape.fill.resourceId || shape.fill.externalSource) continue;
+    const images = imageViews.get(shape.diagramModelId) ?? [];
+    images.push(shape);
+    imageViews.set(shape.diagramModelId, images);
+  }
   const nodes = records.filter(item => item.id).map(({ point, ...item }) => {
     const views = matches.get(item.id);
     const editable = supported && ['node', 'asst'].includes(item.type) && !!firstChild(point, 't') && !!views;
-    return Object.freeze({ ...item, editable, ...(editable ? { drawingIds: Object.freeze(views), anchor: anchors.get(views[0]) ?? 'top' } : {}) });
+    const properties = pointProperties.get(item.id);
+    const pictures = editable && imageViews.size ? [...new Set(views)].flatMap(id => imageViews.get(id) ?? []) : [];
+    const picture=pictures.length===1 ? Object.freeze({resourceId:pictures[0].fill.resourceId,
+      drawingId:pictures[0].diagramModelId}) : undefined;
+    return Object.freeze({ ...item, editable, ...(picture ? {picture} : {}), ...(properties ? {extensionProperties:properties} : {}), ...(editable ? { drawingIds: Object.freeze(views), anchor: anchors.get(views[0]) ?? 'top' } : {}) });
   });
   const connections = modelConnections(parts.data.element);
   const ordered = orderSemanticLabels(nodes, connections);
@@ -125,6 +164,7 @@ export function projectPptxDiagramMarkup(markup, parseDrawing) {
   const hierarchy = supported && drawing ? readDiagramHierarchy(parts.data.element, drawing, { width, height, pptxBranchLayout: true }) : undefined;
   return Object.freeze({
     parts: Object.freeze(Object.fromEntries(Object.entries(parts).filter(([, part]) => part).map(([slot, part]) => [slot, part.partPath]))),
+    ...(extensionProperties ? { extensionProperties } : {}),
     ...(resolved?.conflicts.length ? { textConflicts: resolved.conflicts } : {}),
     nodes: Object.freeze(nodes), connections: Object.freeze(connections),
     semanticOrder: Object.freeze(ordered.map(item => item.id)),

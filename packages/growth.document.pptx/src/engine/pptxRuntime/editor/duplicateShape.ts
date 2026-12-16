@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
+import { newPptxDrawingId, allocatePptxNativeId, PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
 import { copyPptxTextBodies } from './textRange.js';
 import { capturePptxGroupMedia, registerPptxGroupMedia } from './groupCopyMedia.js';
 import { copyPptxDrawingPictures } from './duplicatePictures.js';
@@ -65,6 +65,8 @@ export function duplicatePptxAstDrawing(ast, command, { copyBounds, copyPlan: pl
   const media = capturePptxGroupMedia(ast, slide, members, ids);
   const nodeKey = id => `pptx:shape:${slide.id}:${id}`;
   const slideKey = `pptx:slide:${slide.id}`;
+  const drawingCreationIds = Object.freeze(Object.fromEntries([...members.values()]
+    .filter(({ shape }) => shape.drawingCreationId).map(({ shape }) => [shape.id, newPptxDrawingId()])));
   const patch = (shape, includeMeta) => {
     const id = ids.get(shape.id);
     const position = shape.id === source.shape.id
@@ -82,6 +84,7 @@ export function duplicatePptxAstDrawing(ast, command, { copyBounds, copyPlan: pl
     const table = shape.type === 'table' ? remapTable(shape, id) : undefined;
     return Object.freeze({
       ...shape, id, ...position, ...connections, ...media?.patches.get(shape.id), ...pictures?.patches.get(shape.id),
+      ...(drawingCreationIds[shape.id] ? { drawingCreationId: drawingCreationIds[shape.id] } : {}),
       ...(fill !== undefined ? { fill } : {}),
       ...table,
       ...(shape.children ? { children: Object.freeze(shape.children.map(child => patch(child, includeMeta))) } : {}),
@@ -145,7 +148,7 @@ export function duplicatePptxAstDrawing(ast, command, { copyBounds, copyPlan: pl
         slideId: slide.id,
         shapeId: source.shape.id,
         ...(copies.some(model => model.drawingId === copyId) ? { pairedModel: true } : {}),
-        identities: plan.identities, append, pictures: pictures?.dependencies,
+        identities: plan.identities, drawingCreationIds, append, pictures: pictures?.dependencies,
         bounds,
         name,
         snapshot: media ? Object.freeze({ ...snapshot, mediaChanges: media.changes, mediaAssets: media.assets }) : snapshot,

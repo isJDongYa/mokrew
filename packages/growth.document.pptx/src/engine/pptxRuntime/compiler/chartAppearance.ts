@@ -382,6 +382,15 @@ export function writePptxChartAppearance(entries: Map<string, Uint8Array>, edit:
       setElementText(ensure(labels, 'separator', LABEL_ORDER.slice(LABEL_ORDER.indexOf('separator') + 1)), separator);
       break;
     }
+    case 'chartPointNumberFormat': {
+      const point = pointLabel(edit.seriesIndex, edit.pointIndex);
+      const order = ['idx', 'delete', 'layout', 'tx', ...LABEL_ORDER.slice(2)];
+      const format = ensure(point, 'numFmt', order.slice(order.indexOf('numFmt') + 1));
+      setOoxmlAttribute(format, ooxmlName('', 'formatCode', ''), edit.format);
+      setOoxmlAttribute(format, ooxmlName('', 'sourceLinked', ''), '0');
+      upsert(point, 'showVal', '1', order);
+      break;
+    }
     case 'chartPointLabel': {
       const point = pointLabel(edit.seriesIndex, edit.pointIndex);
       if (edit.overrideDefault || edit.disableRange) {

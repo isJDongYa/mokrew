@@ -5,7 +5,9 @@ export type PptxDiagramNode = Readonly<{
   association?: string;
   presentationName?: string;
   editable: boolean;
+  extensionProperties?: Readonly<Record<string,unknown>>;
   drawingIds?: readonly string[];
+  picture?: Readonly<{resourceId:string;drawingId:string}>;
 }>;
 
 export type PptxDiagramConnection = Readonly<{
@@ -32,6 +34,7 @@ export type PptxDiagramProjection = Readonly<{
   parts: Readonly<Record<string, string>>;
   nodes: readonly PptxDiagramNode[];
   connections: readonly PptxDiagramConnection[];
+  extensionProperties?: Readonly<Record<string,unknown>>;
   semanticOrder: readonly string[];
   readOnlyReason?: string;
   appearance?: Readonly<{ layout?: string; palette?: string; reset?: boolean }>;

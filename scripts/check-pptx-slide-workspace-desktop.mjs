@@ -270,13 +270,20 @@ export async function checkPptxSlideWorkspaceDesktop(context) {
   await hit('show the native play tools', tab('放映'));
   await hit('present the saved slide full-screen in the workbench', action('.document-ribbon', '从头放映'));
   await until(() => visible(showPage + ' [data-presentation-shape="5"]'), 'present the saved boundary-crossing shape');
-  const showRect = await rectangle(showPage);
+  // A width-constrained show has no off-paper pixel on either side. Give
+  // the crossing shape a measurable left gutter before sampling the frame.
+  await resize(1880, 840);
+  const showRect = await until(async () => {
+    const rect = await rectangle(showPage);
+    return rect.left >= 10 && rect.width > 0 && rect;
+  }, 'reserve a real margin for the slideshow clipping check');
   const y = showRect.top + colorY * showRect.height;
-  const [onPaper, offPaper] = await screenshotPixels([{ x: showRect.left + 5, y }, { x: Math.max(0, showRect.left - 5), y }]);
+  const [onPaper, offPaper] = await screenshotPixels([{ x: showRect.left + 5, y }, { x: showRect.left - 5, y }]);
   assert.deepEqual(onPaper, fill);
   assert.notDeepEqual(offPaper, fill);
   await shot('pptx-001-workspace-saved-slideshow-crop');
   await hit('leave the running slideshow', action(show, '关闭'));
+  await resize(1580, 940);
   await hit('open the native image export tools', tab('工具'));
   const output = join(savedChecklistSamples ?? project, 'slide-raster');
   mkdirSync(output, { recursive: true });

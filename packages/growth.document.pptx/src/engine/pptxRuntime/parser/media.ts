@@ -5,7 +5,7 @@ import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokr
 import { getMimeTypeByPartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { parsePptxUniversalTimeOffset } from '../ast/nativeTime.js';
 import { pptxMediaPlaybackDefaults } from '../ast/mediaPlayback.js';
-import { MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_EXTENSION,
+import { MEDIA_NARRATION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE, PPTX_MEDIA_TRACK_EXTENSION,
   PPTX_MEDIA_TRACK_RELATIONSHIP } from '../presentation/editorConstants.js';
 
 const standardRelationships = [
@@ -95,9 +95,12 @@ export function parsePptxMediaPicture(picture, blip, context) {
   const trim = child(media, extension, 'trim');
   const fade = child(media, extension, 'fade');
   const marks = child(media, extension, 'bmkLst');
+  const narration = type === 'audio' && child(namedExtension(nonVisual, pml, pml, MEDIA_NARRATION_URI),
+    OOXML_NAMESPACE.powerpoint2012, 'isNarration');
   return compact({
     type,
     relationshipId,
+    shapeNarration: narration ? boolean(read(narration, 'val'), false) : undefined,
     mediaLegacyRelationshipId: legacyId,
     mediaExtensionRelationshipId,
     activeMediaRelationshipId: active?.relationshipId !== relationshipId ? active?.relationshipId : undefined,

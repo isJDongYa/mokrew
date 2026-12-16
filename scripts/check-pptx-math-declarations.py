@@ -70,7 +70,7 @@ def formula(namespace, index):
             toggle(pr, 'grow')
             setting(pr, 'shp', ['centered', 'match'])
         if name in ('eqArr', 'm'):
-            setting(pr, 'baseJc', ['top', 'bottom', 'center'])
+            setting(pr, 'baseJc', ['top', 'bottom', 'center', 'inline', 'inside', 'outside'])
         if name == 'eqArr':
             toggle(pr, 'maxDist objDist')
         if name == 'f':
@@ -109,7 +109,7 @@ def formula(namespace, index):
         toggle(style, 'aln')
         text = add(run, 't')
         text.set(SPACE, ['default', 'preserve'][index % 2])
-        text.text = '变量' + str(index)
+        text.text = {2: '', 3: '  中文 & <x>  ', 4: '𝛼', 5: '  '}.get(index, '变量' + str(index))
     return root
 
 
@@ -174,6 +174,8 @@ def cases(root, records, annexes, family, out):
                     probe('attribute '+value, lambda n: n.set(attribute, value))
         else:
             probe('misplaced element', lambda n: xml.SubElement(n, m + 'argSz' if n.tag != m + 'argPr' else m + 'jc'))
+            if key == 'OM-014':
+                probe('invalid ST_YAlign', lambda n: n.set(m + 'val', 'middle'))
             for name in node.attrib:
                 probe('omit @' + xml.QName(name).localname, lambda n: n.attrib.pop(name))
                 if name == SPACE:

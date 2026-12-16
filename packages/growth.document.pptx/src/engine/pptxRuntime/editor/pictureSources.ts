@@ -2,15 +2,16 @@
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
-import { createPptxPictureMarkup, preparePptxPictureInput, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
+import { createPptxPictureMarkup, preparePptxPictureInput, replacePptxPictureBlip, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { IMAGE_FORMATS } from '../presentation/editorConstants.js';
-import { allocatePart, nonemptyString, relativeTarget, string } from '../presentation/editorXmlSupport.js';
+import { relationshipReferences } from '../presentation/editorSlideLifecycle.js';
+import { allocatePart, firstChildInNamespace, nonemptyString, relativeTarget, string } from '../presentation/editorXmlSupport.js';
 import { parsePptxShapeTree } from '../presentation/drawingModel.js';
-import { fitPptxPicture, PPTX_SVG_MIME, pptxNaturalPictureSize } from '../presentation/pictureResources.js';
+import { fitPptxPicture, PPTX_SVG_MIME, pptxPhysicalPictureSize } from '../presentation/pictureResources.js';
 import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShapeEdits, withPptxContentPlaceholder } from './placeholderContent.js';
 
 export function editPptxAstPictureSources(ast, command, sourceEntries) {
@@ -43,6 +44,7 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
   const placement = insertion ? pptxContentPlacement(ast, slide, command, 'picture') : undefined;
   const id = placement?.id ?? current.id;
   const asset = painted ?? preparePptxPictureInput(command);
+  const preserveOriginal = !insertion && command.compressionEditData === 'retain' && !!current.pictureSources.original;
   const sources = prepareSources(ast, id, asset, command, sourceEntries);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   let syntax;
@@ -59,16 +61,34 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
     picture = projectInsertedPicture(syntax, slide, sources, profile);
   } else {
     const [embedded, vector] = sources.map(source => pictureReference(slide, source));
-    const original = painted && current.pictureSources.original;
+    const original = (painted || preserveOriginal) && current.pictureSources.original;
     const originalBytes = readPptxResourceBytes(ast, sourceEntries, original?.resourceId);
-    const originalSize = originalBytes ? pptxNaturalPictureSize(originalBytes, original.mimeType) : undefined;
-    const naturalSize = (asset.svg && pptxNaturalPictureSize(asset.svg, PPTX_SVG_MIME))
-      ?? originalSize ?? pptxNaturalPictureSize(asset.bytes, embedded.mimeType);
+    const originalSize = originalBytes ? pptxPhysicalPictureSize(originalBytes, original.mimeType) : undefined;
+    const physicalSize = (asset.svg && pptxPhysicalPictureSize(asset.svg, PPTX_SVG_MIME))
+      ?? originalSize ?? pptxPhysicalPictureSize(asset.bytes, embedded.mimeType);
     picture = { ...current, resourceId: embedded.resourceId, mimeType: embedded.mimeType, relationshipId: embedded.relationshipId,
-      pictureSources: Object.freeze({ ...(painted ? current.pictureSources : {}), embedded,
+      pictureSources: Object.freeze({ ...(painted || preserveOriginal ? current.pictureSources : {}), embedded,
         ...(vector ? { vector, fallbackResourceId: embedded.resourceId } : {}) }),
-      naturalSize,
     };
+    // The native fill is also used by later duplicates and resource lifetime
+    // checks. Do not keep its old relationship IDs in the edited AST.
+    if (current.pictureFillMarkup) {
+      const syntax = cloneOoxmlNode(current.pictureFillMarkup.syntax);
+      const blip = firstChildInNamespace(syntax, 'blip', profile.drawingml);
+      if (blip) {
+        replacePptxPictureBlip(blip, profile, {kind:painted ? 'paintPicture' : 'replacePicture', sources, preserveOriginal});
+        const ids = new Set(relationshipReferences(syntax));
+        const retained = current.pictureFillMarkup.relationships.filter(link => ids.has(link.id));
+        picture.pictureFillMarkup = Object.freeze({syntax:freezePptxTextMarkup(syntax),
+          relationships:Object.freeze([...retained, ...sources.map(source => Object.freeze({
+            ...pictureReference(slide, source), id:source.relationshipId,
+            type:profile.relationshipAttributes + '/image', resolvedTarget:source.partPath,
+          }))])});
+      }
+    }
+    delete picture.sourceDpi;
+    delete picture.naturalSize;
+    Object.assign(picture, physicalSize);
     if (!painted) delete picture.externalSource;
   }
 
@@ -87,7 +107,7 @@ function stagePictureSources(ast, command, sourceEntries, painted) {
   const preserved = withoutPptxPlaceholderShapeEdits(ast, slide.id, placement);
   const dirtyFields = preserved.dirtyFields ?? ast.dirtyFields;
   const event = Object.freeze({ kind: insertion ? 'insertPicture' : painted ? 'paintPicture' : 'replacePicture',
-    slideId: slide.id, shapeId: id, syntax, sources, ...(placeholder ? { placeholder } : {}) });
+    slideId: slide.id, shapeId: id, syntax, sources, ...(preserveOriginal ? { preserveOriginal } : {}), ...(placeholder ? { placeholder } : {}) });
   return Object.freeze({
     ast: Object.freeze({ ...ast, ...preserved, meta, presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
       pictureAssets: Object.freeze({ ...ast.pictureAssets, ...Object.fromEntries(sources.map(source => [source.partPath, source])) }),
@@ -121,12 +141,15 @@ function cropPictureToSlot(slot, image) {
 function validateReplacement(picture, command, ast, entries) {
   if (!picture) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (picture.type !== 'image' || !picture.pictureSources) throw new TypeError(`PPTX shape is not a still image: ${command.shapeId}`);
-  if (command.sourceResource === undefined && command.sourceHash === undefined) return;
+  if (command.compressionEditData === undefined && command.sourceResource === undefined && command.sourceHash === undefined) return;
   if (picture.locks?.noSelect || picture.locks?.noCrop) throw new Error(`PPTX picture processing is locked for shape ${picture.id}`);
   const { embedded, link, vector, vectorLink, original } = picture.pictureSources;
   const source = embedded?.resourceId;
   const bytes = readPptxResourceBytes(ast, entries, source);
-  if (!bytes || source !== command.sourceResource || sha256Hex(bytes) !== command.sourceHash || link || vector || vectorLink || original) {
+  const resizingPreview = original?.resourceId && ['retain', 'discard'].includes(command.compressionEditData)
+    && !command.svgBase64 && command.originalResource === original.resourceId;
+  if (!bytes || source !== command.sourceResource || sha256Hex(bytes) !== command.sourceHash || link || vector || vectorLink
+    || (original || command.compressionEditData !== undefined) && !resizingPreview) {
     throw new Error('PPTX picture source changed or has unsupported alternate data');
   }
 }
@@ -158,10 +181,22 @@ function prepareSources(ast, id, asset, command, sourceEntries) {
     // Use the AST's type and size index before reading any matching payload.
     // Do not resolve absent relationship targets or consult external files.
     for (const part of ast.source.parts) {
-      if (part.contentType !== mimeType || part.bytes !== byteLength || !part.partPath.startsWith(directory+'/')
-        || ast.resourceMimeTypes[part.partPath] !== mimeType) continue;
-      const prior = readPptxResourceBytes(ast, sourceEntries, part.partPath);
-      if (prior && Buffer.from(prior).toString('base64') === dataBase64) return part.partPath;
+      const path = part.partPath;
+      if (part.contentType !== mimeType || part.bytes !== byteLength || !path.startsWith(directory+'/')) continue;
+      const activeType = ast.resourceMimeTypes[path];
+      let prior;
+      if (activeType === undefined) {
+        // Reimporting actual bytes can reclaim a retired source part. Its old
+        // resource ID is not a read capability, and its relationship stays retired.
+        if (command.imageResourceId !== undefined || ast.resourcePaths.includes(path) ||
+          !ast.source.resources.some(item => item.partPath === path && item.contentType === mimeType && item.bytes === byteLength)) continue;
+        prior = sourceEntries?.get(path);
+        if (!prior || readPptxResourceBytes(ast, sourceEntries, path) !== prior) continue;
+      } else {
+        if (activeType !== mimeType) continue;
+        prior = readPptxResourceBytes(ast, sourceEntries, path);
+      }
+      if (prior && Buffer.from(prior).toString('base64') === dataBase64) return path;
     }
   };
   const store = (dataBase64, byteLength, mimeType, extension, suffix) => {

@@ -28,7 +28,13 @@ export async function checkPptxWordArtDesktop(context) {
     await evaluate(`${control}.value = ${JSON.stringify(String(number))}; ${control}.dispatchEvent(new Event('change', { bubbles: true }))`);
   };
   const form = async (label, values) => {
-    await hit(label, button(label));
+    const control=button(label);
+    await until(() => evaluate('Boolean(' + ui(control) + ')'), label + ' available');
+    const group=await evaluate(ui(control) + '.closest(\'[data-office-group="compact"]\')?.querySelector(".office-group-trigger")?.getAttribute("aria-label")');
+    if (group) {
+      await hit('expand ' + group, '.office-group-trigger[aria-label=' + JSON.stringify(group) + ']');
+      await hit(label, control.replace('.document-ribbon:not([hidden])','.office-group-popup'));
+    } else await hit(label, control);
     await until(() => evaluate('Boolean(document.querySelector(".form-popover form"))'), label + ' popover');
     await evaluate(`(() => {
       const form = document.querySelector('.form-popover form');
@@ -105,9 +111,12 @@ export async function checkPptxWordArtDesktop(context) {
   const inserted = (await model(4)).id;
   const selected = page(4) + ' [data-slide-shape=' + JSON.stringify(inserted) + ']';
   await evaluate(`${ui(selected)}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-  const editor = ui(selected + ' .document-inline-input');
-  await until(() => evaluate('Boolean(' + editor + ' && !' + editor + '.readOnly)'), 'inserted WordArt supports text editing');
-  await evaluate(`${editor}.value = 'Measure outlet flow'; ${editor}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+  const editor = ui(selected + ' textarea.document-inline-input:not([readonly])');
+  await until(() => evaluate('Boolean(' + editor + ')'), 'inserted WordArt supports text editing');
+  await evaluate(editor + '.select()');
+  await call('Input.insertText', {text:'Measure outlet flow'});
+  for (const type of ['keyDown','keyUp'])
+    await call('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
   await baseline(art(4, 'textArchDown'), 'Measure outlet flow');
   await raster(art(4, 'textArchDown'), [172,40,36]);
   await shot('checklist-pptx-74-inserted-editable-wordart');

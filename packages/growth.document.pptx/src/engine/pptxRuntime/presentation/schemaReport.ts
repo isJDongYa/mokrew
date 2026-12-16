@@ -110,6 +110,39 @@ function identity(issue: Issue) {
   return JSON.stringify([issue.part, issue.relationshipId ?? issue.xpath, issue.code, issue.detail]);
 }
 
+// dgm:shape/@r:blip uses the diagram layout's relationship set, not
+// that of its slide. Empty strings are the declared no-image default.
+function checkLayoutImages(part: string, projection: string, context: PackageModel, family: OoxmlSchemaFamily,
+  emit: (issue: Issue) => void) {
+  if (!projection.includes('layoutDef') || !projection.includes(':blip=')) return;
+  const strict=family==='strict';
+  const uri=strict?'http://purl.oclc.org/ooxml/drawingml/diagram':ns.diagram;
+  const r=strict?ns.strictRelationshipAttributes:ns.relationshipAttributes;
+  const [layout]=childOoxmlElements(parseOoxmlXml(projection,part),uri,'layoutDef') as Element[];
+  if (!layout) return;
+  const links: readonly (Relationship & { type:string })[]=context.relationshipSets.find(set=>set.sourcePart===part)?.relationships??[];
+  const byId=new Map(links.map(link=>[link.id,link]));
+  const visit=(parent:Element,path:string) => {
+    const count=new Map<string,number>();
+    for (const node of childOoxmlElements(parent,uri,undefined) as Element[]) {
+      const key=node.name.localName;
+      count.set(key,(count.get(key)??0)+1);
+      const here=path+'/'+node.name.qualifiedName+'['+count.get(key)+']';
+      if (key==='shape') {
+        const id=getOoxmlAttribute(node,r,'blip');
+        if (!id) continue;
+        const rel=byId.get(id);
+        if (!rel || rel.type!==r+'/image' || (rel.targetMode!=='External' &&
+          !ooxmlContentTypeForPart(context.contentTypes,rel.resolvedTarget.split(/[?#]/u,1)[0])?.startsWith('image/'))) {
+          emit({part,relationshipId:id,xpath:here+'/@r:blip',code:'diagram-layout-image',
+            detail:'Diagram layout image reference requires an image relationship owned by the layout'});
+        }
+      } else if (key!=='extLst') visit(node,here);
+    }
+  };
+  visit(layout,'/'+layout.name.qualifiedName);
+}
+
 export async function pptxSchemaReport(entries: Entries, model: PackageModel, family: OoxmlSchemaFamily,
   request: Record<string, unknown>, signal?: AbortSignal, original: Entries = entries) {
   const edition = request.edition ?? 'ecma-2016';
@@ -124,6 +157,7 @@ export async function pptxSchemaReport(entries: Entries, model: PackageModel, fa
     const math = mathSchemaChecks(family, iso2026, signal);
     function validateProjection(part: string, projection: string, emit: (issue: Issue) => void, source: unknown) {
       checkPptxPropertyHost(part,source,context.propertyParts,family==='strict',emit);
+      checkLayoutImages(part,projection,context,family,emit);
       graphicData.check(part, projection, emit);
       math.check(part, source, emit);
     }

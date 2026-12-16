@@ -4,7 +4,7 @@ import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { NativeSession } from '@mokrew/document/native';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
-import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
+import { pptxDirectoryErrorCode, officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
 
@@ -19,18 +19,29 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
   const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
   return new NativeFormat('pptx', {
     originalIfUnchanged: true,
-    async open({ name, bytes, password }) {
+    async open({ name, bytes, password }, signal) {
+      signal?.throwIfAborted();
       const compound = inspectOfficeCompoundContainer(bytes);
       if (compound?.kind === 'legacy-presentation') throw new Error('此文件使用旧版 PowerPoint 二进制格式（.ppt），请在 PowerPoint 中另存为 PPTX。');
       if (!compound && !hasOoxmlZipSignature(bytes)) throw new Error('未找到 OOXML ZIP 文件签名，无法打开演示文稿。');
       if (compound && compound.kind !== 'encrypted') throw new Error('OLE 复合文件缺少可识别的 PowerPoint 文稿或 Office 加密记录。');
       if (/\.ppt$/iu.test(name)) throw new Error('扩展名 .ppt 与 Office Open XML 封装不符，请核对原文件的 PowerPoint 格式。');
       const engine = await import('./engine/pptxRuntime/session.js');
-      if (compound?.kind !== 'encrypted') return engine.createPptxDocumentSession(name, bytes, { slideClipboard, drawingClipboard, archiveMode: 'incremental' }) as unknown as NativeSession;
+      signal?.throwIfAborted();
+      if (compound?.kind !== 'encrypted') {
+        try {
+          return await engine.openPptxDocumentSession(name, bytes, { signal, slideClipboard, drawingClipboard, archiveMode: 'incremental' }) as unknown as NativeSession;
+        } catch (error) {
+          const cause = error instanceof Error ? error.cause : undefined;
+          if (error instanceof Error && /\.pptx$/iu.test(name) && cause instanceof Error && 'code' in cause && cause.code === 'ooxml-zip-central-directory'
+            && 'offset' in cause && cause.offset === bytes.length) throw Object.assign(error, { code:pptxDirectoryErrorCode });
+          throw error;
+        }
+      }
       if (compound.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + compound.version);
       const prompt = () => Object.assign(new Error('此演示文稿需要打开密码。'), { code: officePasswordRequiredCode });
       if (!password) throw prompt();
-      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { password, slideClipboard, drawingClipboard, archiveMode: 'incremental' }) as unknown as NativeSession }
+      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { signal, password, slideClipboard, drawingClipboard, archiveMode: 'incremental' }) as unknown as NativeSession }
       catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'INVALID_OFFICE_PASSWORD') throw prompt();
         throw error;
@@ -38,8 +49,8 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
     },
     projection({ native }, request, signal) {
       const presentation = native as PresentationSession | undefined;
-      if (request.view === 'pptx-agent-ast' || request.view === 'pptx-agent-resource' || request.view === 'pptx-agent-page' || request.view === 'selection-reference') return native?.preview?.({ ...request, signal });
-      if (request.view === 'presentation-print-page') return native?.preview?.({ ...request, signal, deferred: true });
+      if (request.view === 'pptx-agent-ast' || request.view === 'pptx-agent-resource' || request.view === 'selection-reference') return native?.preview?.({ ...request, signal });
+      if (request.view === 'presentation-print-page' || request.view === 'pptx-agent-page') return native?.preview?.({ ...request, signal, deferred: true });
       if (request.view === 'presentation-delivery-plan' || request.view === 'presentation-export-copy') return native?.preview?.({ ...request, signal });
       if (request.view === 'presentation-compression' || request.view === 'presentation-assembly' && typeof request.publish === 'function') {
         return native?.preview?.({ ...request, signal });

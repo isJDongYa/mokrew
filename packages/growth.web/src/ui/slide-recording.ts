@@ -110,7 +110,8 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
     lifetime.removeEventListener('abort', discard);
   }
   function finish() {
-    if (cancelled || ending || !recorder) return;
+    if (cancelled || ending) return;
+    if (!recorder) { discard(); return }
     ending = true;
     if (recorder.state === 'inactive') { discard(); return }
     recorder.stop();
@@ -189,6 +190,32 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
       const firstFrame = camera.getVideoPlaybackQuality().totalVideoFrames;
       let started: number | undefined;
       const waiting = performance.now();
+      // captureStream may enqueue its initial bitmap immediately. Subscribe
+      // after rendering a decoded video frame, including any visible caption.
+      const beginCapture = () => {
+        output = canvas.captureStream(30);
+        for (const track of voice?.getAudioTracks() ?? []) output.addTrack(track);
+        recorder = new MediaRecorder(output, { mimeType: 'video/webm' });
+        recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) };
+        recorder.onerror = () => error(new Error());
+        recorder.onstop = () => {
+          if (cancelled) return;
+          release();
+          if (!chunks.length) { error(new Error()); return }
+          file = new Blob(chunks, { type: 'video/webm' });
+          url = URL.createObjectURL(file);
+          camera.autoplay = false;
+          camera.controls = true;
+          camera.src = url;
+          camera.muted = false;
+          preview.hidden = download.hidden = false;
+          watermark.hidden = audio.hidden = bounds.hidden = begin.hidden = share.hidden = crop.hidden = true;
+          hint.textContent = local(['预览录制。取消将放弃本次视频。', 'Preview recording. Cancel discards the video.']);
+          status.textContent = (file.size / 1024).toFixed(1) + ' KB';
+          dialog.showModal();
+        };
+        recorder.start(1000);
+      };
       const render = () => {
         if (ending || cancelled) return;
         if (live && (!stage?.isConnected || !show?.dialog.open)) { finish(); return }
@@ -212,7 +239,7 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
             ctx.restore();
           }
           if (started === undefined) {
-            try { recorder!.start(1000) } catch (e) { error(e); return }
+            try { beginCapture() } catch (e) { error(e); return }
             started = performance.now();
           }
         } else if (started === undefined && performance.now() - waiting > 5000) {
@@ -220,27 +247,6 @@ export function openSlideRecording(app: Workbench, mode: Mode, lifetime: AbortSi
           return;
         }
         frame = requestAnimationFrame(render);
-      };
-      output = canvas.captureStream(30);
-      for (const track of voice?.getAudioTracks() ?? []) output.addTrack(track);
-      recorder = new MediaRecorder(output, { mimeType: 'video/webm' });
-      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data) };
-      recorder.onerror = () => error(new Error());
-      recorder.onstop = () => {
-        if (cancelled) return;
-        release();
-        if (!chunks.length) { error(new Error()); return }
-        file = new Blob(chunks, { type: 'video/webm' });
-        url = URL.createObjectURL(file);
-        camera.autoplay = false;
-        camera.controls = true;
-        camera.src = url;
-        camera.muted = false;
-        preview.hidden = download.hidden = false;
-        watermark.hidden = audio.hidden = bounds.hidden = begin.hidden = share.hidden = crop.hidden = true;
-        hint.textContent = local(['预览录制。取消将放弃本次视频。', 'Preview recording. Cancel discards the video.']);
-        status.textContent = (file.size / 1024).toFixed(1) + ' KB';
-        dialog.showModal();
       };
       (show?.dialog.querySelector('.office-slideshow-controls') ?? document.body).append(bar);
       show?.dialog.addEventListener('close', finish, { once: true });

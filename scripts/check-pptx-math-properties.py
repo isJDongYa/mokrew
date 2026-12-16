@@ -107,7 +107,7 @@ def verify(schemas, seeds, output, assets, fixtures):
                         assert report['sample']['justification'] == {'declared':'left','effective':'right'}
                 assert report['invalidParts'] == int(not valid) and valid == record['valid']
         records.append(record)
-    assert len(records)==174
+    assert len(records)==196
     for key in OM:
         for family in 'ST':
             matching = [r for r in records if r['family']==family and key in r['ids']]

@@ -67,7 +67,7 @@ const wordPrintCss = `
   .word-print-output .office-slide-print-paper { margin: 0; box-shadow: none }
 `;
 
-function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], word: boolean): string {
+function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], word: boolean, slides = false): string {
   const paperSizes = new Map<string, string>();
   const doc = target.ownerDocument;
   for (const page of pages) {
@@ -81,7 +81,9 @@ function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], w
     sheet.style.width = `${width}px`;
     sheet.style.minHeight = `${height}px`;
     sheet.style.setProperty('page', identifier);
-    sheet.append(doc.importNode(page.node, true));
+    // Snapshot slide canvases and reveal single-view sheets in the same copy.
+    // Keep the preview attached, including when mounting into a print iframe.
+    sheet.append(slides ? printableClone(page.node) : doc.importNode(page.node, true));
     target.append(sheet);
   }
   return [...paperSizes].map(([size, name]) => `@page ${name} { size: ${size}; margin: 0 }`).join('\n');
@@ -122,7 +124,7 @@ async function withPrintPages<T>(name: string, pages: readonly PrintablePage[], 
   const word = format === 'word' || format === 'slide';
   const output = element('div', 'office-print-export ' + (word ? 'word-print-output ' : '') + format + '-print-export');
   output.setAttribute('aria-hidden', 'true');
-  const paperRules = mountPrintPages(output, pages, word || format === 'pdf');
+  const paperRules = mountPrintPages(output, pages, word || format === 'pdf', format === 'slide');
   const style = element('style');
   style.textContent = `
     @media screen { .office-print-export { display: none !important } }
@@ -272,7 +274,7 @@ export async function printOfficePages(name: string, pages: readonly PrintablePa
   }
   for (const face of fonts) target.fonts.add(face);
   const stylesheet = target.createElement('style');
-  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word);
+  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word, format === 'slide');
   target.head.append(stylesheet);
   const dispose = () => frame.remove();
   window.addEventListener('afterprint', dispose, { once: true });

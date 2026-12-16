@@ -75,7 +75,7 @@ office(rule('package',content+' chartSpace','','application/*','externalData:id 
 office(rule('font','presentation','','application/x-fontdata application/vnd.openxmlformats-officedocument.obfuscatedFont',
   'regular:id bold:id italic:id boldItalic:id',many));
 office(rule('image',content+' chartSpace userShapes theme themeOverride dataModel layoutDef drawing xml webextension customUI',
-  '','image/*','blip:embed blip:link svgBlip:embed svgBlip:link snapshot:embed imgLayer:embed imagedata:relid imagedata:id fill:id image:id',many,both));
+  '','image/*','blip:embed blip:link svgBlip:embed svgBlip:link snapshot:embed imgLayer:embed imagedata:relid imagedata:id imagedata:pict imagedata:href top:topLeft top:topRight bottom:bottomLeft bottom:bottomRight shape:blip fill:id image:id',many,both));
 office(rule('printerSettings','presentation','',pres+'printerSettings'));
 office(rule('hyperlink','*','','*','hlinkClick:id hlinkHover:id hlinkMouseOver:id',many,both));
 rules.set(transitional+'vmlDrawing',rule('vmlDrawing','sld chartSpace','xml',base+'vmlDrawing','legacyDrawing:id legacyDrawingHF:id',single,internal,'implicit'));

@@ -3,7 +3,7 @@ import type { PdfAccessPermission } from './pdf-protection.js';
 export { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode, pdfAccessPermissions } from './pdf-protection.js';
 export type { PdfAccessPermission } from './pdf-protection.js';
 
-export { pptxModifyPasswordRequiredCode } from './presentation-protection.js';
+export { pptxDirectoryErrorCode, pptxModifyPasswordRequiredCode } from './presentation-protection.js';
 
 export type Format = 'docx' | 'xlsx' | 'pptx' | 'pdf';
 export type DocumentFields = Record<string, unknown>;
@@ -23,7 +23,7 @@ export interface OpenDocument {
 export interface DocumentAsset { bytes: Uint8Array; mimeType: string }
 export interface DocumentEngine {
   probe(name: string, signature?: Uint8Array): boolean;
-  open(source: OpenDocument): Promise<void>;
+  open(source: OpenDocument, signal?: AbortSignal): Promise<void>;
   project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
   compare?(id: string, otherId: string, selector: DocumentFields, savedSource: boolean, signal: AbortSignal): Promise<unknown>;
   editable(id: string, modifyPassword?: string): boolean | void;
@@ -59,8 +59,9 @@ export interface CreateXlsxEngine {
 export const createXlsxEngine = trait<CreateXlsxEngine>('mokrew.document.create-xlsx', 'call', 'createBlankXlsx');
 export interface CreatePptxEngine {
   createBlankPptx(initialSlides?: 0 | 1): Uint8Array;
+  recoverPptxDirectory(input: Uint8Array, signal?: AbortSignal): { bytes: Uint8Array; parts: number; slides: number };
 }
-export const createPptxEngine = trait<CreatePptxEngine>('mokrew.document.create-pptx', 'call', 'createBlankPptx');
+export const createPptxEngine = trait<CreatePptxEngine>('mokrew.document.create-pptx', 'call', 'createBlankPptx', 'recoverPptxDirectory');
 
 export interface CreatePdfEngine { createBlankPdf(): Uint8Array }
 export const createPdfEngine = trait<CreatePdfEngine>('mokrew.document.create-pdf', 'call', 'createBlankPdf');

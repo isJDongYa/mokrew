@@ -1,7 +1,7 @@
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/document/drawing/drawing-frame';
 import type { DrawingBounds, DrawingFrame, DrawingPoint as Point } from '@mokrew/document/drawing/drawing-frame';
 import type { Presentation, Shape, Slide } from './agentView.js';
-import { area, clip, corners, envelope, lineIntersects } from './frameGeometry.js';
+import { area, clip, clipToRectangle, corners, envelope, lineIntersects } from './frameGeometry.js';
 
 type Size = Presentation['slideSize'];
 type Hit = {
@@ -65,13 +65,13 @@ export function inspectPptxRegion(slide: Slide, size: Size, value: unknown, offs
           x: local.x + p.x, y: local.y + p.y,
         }), frame, pageFrame)).filter((p): p is Point => !!p);
         if (polygon.length !== 4) { unresolved++; return }
-        const intersection = clip(polygon, mask);
+        const intersection = clipToRectangle(polygon, mask);
         if (Math.abs(area(intersection)) < 1) {
           if (Math.abs(area(polygon)) >= 1 || !lineIntersects(relative(polygon[0]!), relative(polygon[2]!), rect)) return;
         }
         const text = cell ? cell.text : shape.text;
         hits.push({ shapeId: shape.id, nodeId: 'pptx:shape:' + slide.id + ':' + shape.id, layer, groupPath,
-          type: shape.type, polygon, bounds: envelope(polygon), intersection,
+          type: shape.type, polygon, bounds: envelope(polygon), intersection:intersection===polygon ? polygon.slice() : intersection,
           ...(cell ? { cellId: cell.id, row: cell.row, column: cell.column } : {}),
           ...(typeof text === 'string' ? { textLength: text.length } : {}) });
       };
@@ -105,6 +105,8 @@ export function inspectPptxRegion(slide: Slide, size: Size, value: unknown, offs
       if (tested++ >= 100_000 || framesAbove.length >= 16) { truncated = true; break }
       const upper = hits[j]!;
       if (hit.layer === upper.layer || Math.abs(area(upper.intersection)) < 1) continue;
+      const a=hit.bounds, b=upper.bounds;
+      if (a.x+a.width<b.x || b.x+b.width<a.x || a.y+a.height<b.y || b.y+b.height<a.y) continue;
       if (Math.abs(area(clip(hit.intersection, upper.intersection))) >= 1) {
         framesAbove.push({ shapeId: upper.shapeId, cellId: upper.cellId, layer: upper.layer });
       }

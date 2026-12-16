@@ -29,7 +29,7 @@ export function createPptxExportQueue(cache: Cache) {
       for (const slideId of ids) {
         await setImmediate(undefined, { signal });
         signal.throwIfAborted();
-        const page = cache.render(source, source, { slideId, width, output: 'print' }, signal);
+        const page = await cache.renderAsync(source, source, { slideId, width, output: 'print' }, signal);
         signal.throwIfAborted();
         const pending = write({ ...page, revision, snapshot: source.snapshot }, signal);
         if (pending) {

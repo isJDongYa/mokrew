@@ -7,9 +7,8 @@ type Context={
   state:()=>{editable:boolean;writing:boolean;slide:boolean;canUndo:boolean;canRedo:boolean;ink:boolean;deckInk:boolean};
   files:()=>MenuAction[];
   windows:()=>MenuAction[];
-  command:(tab:string,id:string)=>HTMLElement|undefined;
   trigger:(tab:string,id:string)=>void;
-  buttonGroups:(tab:string)=>{title:string;buttons:{id:string;label:string}[]}[];
+  commandGroups:(tab:string)=>{title:string;controls:HTMLElement[]}[];
   textBox:(vertical:boolean)=>void;
   deleteInk:(all:boolean)=>void;
   close:()=>void;
@@ -26,6 +25,7 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
   let last='',token='',nonce=0,scheduled=false,disposed=false;
   const local=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
   const callbacks=new Map<string,()=>void>();
+  const checkable=new Set<string>();
   const publish=(value:string|null)=>{void api.setPresentationMenu!(value).catch(error=>console.error(error))};
   function clear(){
     if(live!==owner)return;
@@ -45,14 +45,33 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
       const text=document.activeElement?.closest('textarea,input,[contenteditable=true],[data-slide-inline-editor]');
       const disabled=!!modal;
       callbacks.clear();
+      checkable.clear();
       const action=(label:string,fn:()=>void,enabled=true,shortcut?:string,checked?:boolean,radio?:boolean):Entry=>{
         const id=String(callbacks.size);
         callbacks.set(id,fn);
+        if (checked !== undefined) checkable.add(id);
         return {label,id,enabled:!disabled&&enabled,shortcut,checked,radio};
       };
       const group=(label:string,children:Entry[]):Entry=>({label,children});
+      // A menu refresh reads each current tab once. Never retain the index
+      // across refreshes: a rebuilt ribbon can replace even a same-ID control.
+      function currentTab(tab:string){
+        const controls=new Map<string,HTMLElement>();
+        const groups=context.commandGroups(tab);
+        for(const group of groups)for(const control of group.controls){
+          const id=control.dataset.officeCommandId;
+          if(id&&!controls.has(id))controls.set(id,control);
+        }
+        return {groups,controls};
+      }
+      const tabs=new Map<string,ReturnType<typeof currentTab>>();
+      function commands(tab:string){
+        let index=tabs.get(tab);
+        if(!index){index=currentTab(tab);tabs.set(tab,index)}
+        return index;
+      }
       const route=(label:string,tab:string,id:string,write=false,shortcut?:string,radio=false)=>{
-        const control=context.command(tab,id);
+        const control=commands(tab).controls.get(id);
         const pressed=control?.getAttribute('aria-pressed');
         return action(label,()=>context.trigger(tab,id),state.editable&&(!write||editable)&&!!control&&!control.matches(':disabled'),
           shortcut,pressed==null?undefined:pressed==='true',radio);
@@ -60,7 +79,7 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
       const view=(zh:string,en:string,id:string=en)=>route(local(zh,en),'view',id);
       const align=(zh:string,en:string,id=en)=>route(local(zh,en),'home',id,true,undefined,true);
       const baseline=(zh:string,en:string,value:string)=>{
-        const control=context.command('home','Font alignment') as HTMLSelectElement|undefined;
+        const control=commands('home').controls.get('Font alignment') as HTMLSelectElement|undefined;
         return action(local(zh,en),()=>{
           if(!control||control.disabled)return;
           control.value=value;
@@ -86,13 +105,15 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
       ];
       function groups(tab:string,skip:string[]=[]){
         const seen=new Set(skip);
-        return context.buttonGroups(tab).flatMap(({title,buttons})=>{
-          const commands=buttons.flatMap(({id,label})=>{
-            if(seen.has(id))return [];
+        return commands(tab).groups.flatMap(({title,controls})=>{
+          const entries=controls.flatMap(control=>{
+            if(!(control instanceof HTMLButtonElement))return [];
+            const {officeCommandId:id,officeCommand:label}=control.dataset;
+            if(!id||label===undefined||seen.has(id))return [];
             seen.add(id);
             return [route(label,tab,id,true)];
           });
-          return commands.length?[group(title,commands)]:[];
+          return entries.length?[group(title,entries)]:[];
         });
       }
       const shortcuts=()=>{
@@ -150,7 +171,7 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
           group(local('对齐方式','Alignment'),[align('左对齐','Align left'),align('居中','Center'),align('右对齐','Align right'),
             align('两端对齐','Justify'),align('分散对齐','Distributed')]),
           ...['Font','Paragraph','Bullets','Numbering','Replace fonts'].flatMap(id=>{
-            const current=context.command('home',id);
+            const current=commands('home').controls.get(id);
             return current instanceof HTMLButtonElement?[route(current.ariaLabel??id,'home',id,true)]:[];
           }),
           route(local('设置背景格式','Format background'),'design','Format background',true),
@@ -173,6 +194,7 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
         group(local('帮助','Help'),[action(local('查找命令','Find commands'),context.search,state.editable),find(),
           action(local('快捷键','Keyboard shortcuts'),shortcuts)]),
       ];
+      tabs.clear();
       for(const item of items.flatMap(section=>section.children??[])){
         if(item.shortcut)callbacksForKeys.push(item.label+'    '+item.shortcut.replace('CmdOrCtrl+','⌘').replace('Shift+','⇧'));
       }
@@ -189,9 +211,10 @@ export function presentationSystemMenu(app:Workbench,host:HTMLElement,context:Co
     const callback=callbacks.get(id);
     if(!callback)return;
     callback();
-    // Native checkboxes may have toggled as part of tracking, including
-    // commands that were cancelled or did not produce a new revision.
-    last='';
+    // A native checkbox can toggle even if the action was cancelled.
+    // Replacing the whole menu while a search field regains focus can
+    // invalidate the following click, so ordinary actions reuse their menu.
+    if (checkable.has(id)) last='';
     sync();
   });
   const observed=new ResizeObserver(sync);

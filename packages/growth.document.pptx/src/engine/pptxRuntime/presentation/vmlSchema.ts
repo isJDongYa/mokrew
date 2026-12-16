@@ -20,6 +20,20 @@ const diagramText = 'http://schemas.microsoft.com/office/2006/relationships/lega
 const image = r + '/image';
 const nodes = (n: unknown) => childOoxmlElements(n,undefined,undefined) as Node[];
 
+// Transitional VML text boxes may contain w:txbxContent. Any image
+// references on the embedded section's page borders are still owned by
+// the drawing part. Neither their attributes nor v:imagedata's r:href
+// name a hyperlink (ECMA-376 Part 4, imagedata).
+function imageReference(uri: string, owner: string, namespace: string, local: string) {
+  if (uri===OOXML_NAMESPACE.wordprocessingml && namespace===r) {
+    return owner==='top' && ['topLeft','topRight'].includes(local)
+      || owner==='bottom' && ['bottomLeft','bottomRight'].includes(local);
+  }
+  if (uri!==v || !['imagedata','fill','stroke'].includes(owner)) return false;
+  return namespace===r && (local==='id' || owner==='imagedata' && ['pict','href'].includes(local))
+    || namespace===o && local==='relid';
+}
+
 export function isVmlDrawing(part: Part) {
   return part.contentType?.toLowerCase() === legacyType;
 }
@@ -71,10 +85,9 @@ export function validateVmlDrawings(entries: ReadonlyMap<string,Uint8Array>, par
           fragments.set(path,standalone(child,[wrapper]));
         }
         const legacyText = uri===ppt && name==='textdata';
-        const bitmap = uri===v && ['imagedata','fill','stroke'].includes(name);
-        if (legacyText || bitmap) for (const attr of child.attributes) {
+        for (const attr of child.attributes) {
           const local = attr.name.localName, namespace = attr.name.namespaceUri;
-          if (legacyText ? namespace || local!=='id' : !(namespace===r&&local==='id' || namespace===o&&local==='relid')) continue;
+          if (legacyText ? namespace || local!=='id' : !imageReference(uri,name,namespace,local)) continue;
           const link = links.get(attr.value);
           sample.references++;
           const invalid = !link || link.type!==(legacyText?diagramText:image)

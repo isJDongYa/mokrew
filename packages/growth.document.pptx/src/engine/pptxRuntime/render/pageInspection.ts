@@ -4,15 +4,20 @@ import { localToPage } from './textLayout.js';
 import { readPptxAgentView, selectPptxPage } from '../ast/agentView.js';
 import { area, clip, corners } from '../ast/frameGeometry.js';
 import { pptxPageRectangle } from '../ast/region.js';
-import { hash, renderPage } from './pageRaster.js';
+import { finishSteps } from '../workSteps.js';
+import { hash, renderPage, renderPageSteps } from './pageRaster.js';
 import type { Raster, Source, TextBox } from './pageRaster.js';
 import { ranges } from './textLayout.js';
 import type { Frame, Props, Point } from './textLayout.js';
 
-function reference(saved: Source, id: string, options: Props, signal?: AbortSignal) {
+function reference(...args: Parameters<typeof referenceSteps>) {
+  return finishSteps(referenceSteps(...args));
+}
+
+function* referenceSteps(saved: Source, id: string, options: Props, signal?: AbortSignal) {
   const slides = saved.ast.presentation.slides.filter((s: Props) => s.id === id);
   if (slides.length !== 1) return;
-  return renderPage(saved, slides[0], options, signal);
+  return yield* renderPageSteps(saved, slides[0], options, signal);
 }
 
 // Compare actual pixels before marking the image. The optional expected area
@@ -48,17 +53,27 @@ export function difference(now: Raster, before: Raster, expected?: Frame, annota
     baselineLimitations: before.metadata.limitations };
 }
 
-export function pageImage(current: Source, saved: Source, options: Props, signal?: AbortSignal) {
+export function pageImage(...args: Parameters<typeof pageImageSteps>) {
+  return finishSteps(pageImageSteps(...args));
+}
+
+export function* pageImageSteps(current: Source, saved: Source, options: Props, signal?: AbortSignal,
+  dependencies?: { usesTableStyles: boolean }) {
   const { slide, position } = selectPptxPage(current.ast.presentation, options);
   if (options.expectedRegion && options.compareSaved !== true) throw new Error('预期区域需要同时启用保存版本对比。');
   const expected = options.expectedRegion && pptxPageRectangle(current.ast.presentation.slideSize, options.expectedRegion);
-  const now = renderPage(current, slide, options, signal);
+  const now = yield* renderPageSteps(current, slide, options, signal);
+  // The raster traversal includes inherited, nested and diagram drawings.
+  if (dependencies) dependencies.usesTableStyles = now.tables.length > 0;
   let comparison;
   if (options.compareSaved === true) {
-    const before = reference(saved, slide.id, { ...options, width: now.metadata.width, height: now.metadata.height }, signal);
+    const before = yield* referenceSteps(saved, slide.id, { ...options, width: now.metadata.width, height: now.metadata.height }, signal);
     if (!before) throw new Error('保存版本中没有唯一对应的幻灯片。');
     comparison = { snapshot: saved.snapshot, ...difference(now, before, expected) };
   }
+  // Even a short paint can precede a long, indivisible native PNG encode.
+  // Deliver queued cancellation and close events before entering the encoder.
+  yield 'dispatch' as const;
   const bytes = now.ctx.canvas.encodeSync('png');
   signal?.throwIfAborted();
   return { bytes, mimeType: 'image/png', metadata: { page: position + 1, ...now.metadata, sha256: hash(bytes), comparison } };

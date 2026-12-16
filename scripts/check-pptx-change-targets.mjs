@@ -348,3 +348,50 @@ test('OX-080 OX-086 ordered drawing and text anchors move to the duplicate slide
   } finally {doc.close()}
   writeFileSync(join(out,'anchors.json'),JSON.stringify(trace)+'\n');
 });
+
+test('P194 slide-base lists keep their own branch, history and current document ownership', () => {
+  const slide = '<pc:sldMk sldId="256" cId="2104248528"/>';
+  const master = '<pc:sldMasterMk sldId="2147483648" cId="2104248529"/>';
+  const layout = '<pc:sldLayoutMk sldId="2147483654" cId="2104248530"/>';
+  const cases = [
+    [docMk + slide, 'slide', 'matched'], [docMk + master, 'master', 'matched'],
+    [docMk + master + layout, 'layout', 'matched'],
+    [slide + docMk, 'invalid', 'invalid'], [docMk + layout, 'invalid', 'invalid'],
+    [docMk + layout + master, 'invalid', 'invalid'],
+    [docMk + slide.replace('256', '100'), 'invalid', 'invalid'],
+    [docMk + slide.replace('256', '800'), 'slide', 'missing'],
+    [docMk + slide.replace('2104248528', '2104248529'), 'slide', 'stale'],
+    [docMk + master.replace('2104248529', '2104248528') + layout, 'layout', 'stale'],
+    [docMk + master + layout.replace('2147483654', '2147483900'), 'layout', 'missing'],
+    [docMk + master + layout.replace('2104248530', '2104248528'), 'layout', 'stale'],
+    [docMk + slide.replace('pc:', 'p:'), 'invalid', 'invalid'],
+    [docMk + slide.replace('cId=', 'cId="4294967296" orig='), 'invalid', 'invalid'],
+    [docMk + slide.replace('/>', '><pc:docMk/></pc:sldMk>'), 'invalid', 'invalid'],
+  ];
+  const slots = cases.map(([children], i) => '<p:ext uri="urn:mokrew:slide-base:' + i + '">' +
+    '<pc:sldBaseMkLst>' + children + '</pc:sldBaseMkLst></p:ext>').join('');
+  const opaque = '<p:ext uri="urn:mokrew:vendor"><x:opaque xmlns:x="urn:foreign">' +
+    '<pc:sldBaseMkLst>' + docMk + slide + '</pc:sldBaseMkLst></x:opaque></p:ext>';
+  const xml = log.replace('</pc:docChg>', '<pc:extLst>' + slots + opaque + '</pc:extLst></pc:docChg>');
+  scenario('slide-base', original, supplier(original, xml, sourcePart), sourcePart, (doc, save, trace) => {
+    const refs = rows => rows.filter(item => item.kind === 'slideBase');
+    const first = refs(trace.initial);
+    assert.equal(new Set(first.map(item => item.host)).size, cases.length);
+    assert.deepEqual(first.map(item => [item.ownerKind, item.status]), cases.map(([, kind, status]) => [kind, status]));
+    assert.equal(first[0].page, 1);
+    for (const item of first.slice(3)) assert.equal(item.part, undefined);
+    for (const [i, kind] of ['slide', 'master', 'layout'].entries()) assert.equal(first[i].part, info(trace.initial, kind).part);
+    const slideId = '256';
+    edited(doc, { operation: 'duplicateSlide', slideId });
+    const copyId = doc.ast().presentation.slides.at(-1).id;
+    const different = refs(edited(doc, { operation: 'moveSlide', slideId: copyId, position: 0 }));
+    assert.deepEqual(different, first.map((item, i) => i ? item : { ...item, page: 2 }));
+    save('moved');
+    const removed = refs(edited(doc, { operation: 'deleteSlide', slideId }));
+    assert.equal(removed[0].status, 'missing');
+    assert.equal(removed[0].page, undefined);
+    assert.equal(removed[0].part, undefined);
+    assert.deepEqual(removed.slice(1, 3), first.slice(1, 3));
+    save('removed');
+  });
+});

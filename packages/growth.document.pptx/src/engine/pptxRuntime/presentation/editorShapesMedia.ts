@@ -28,7 +28,7 @@ import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { writePptxDrawingOrder } from './shapeOrderWriteback.js';
 import { PPTX_MEDIA_TRACK_RELATIONSHIP } from './editorConstants.js';
-import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
+import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_NARRATION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
 import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
 import { mediaShapeKind, removeAnimationsForShape } from './editorAnimationComments.js';
 import { appendPptxCaptionMarkup, createPptxMediaExtension, createPptxMediaPicture } from './mediaMarkup.js';
@@ -46,6 +46,7 @@ import { powerpoint2010Media } from './editorXmlSupport.js';
 import { PPTX_SVG_MIME, fitPptxPicture } from './pictureResources.js';
 import { retainPptxCompatibilityBranches } from './compatibilityWriteback.js';
 import { detachedPptxChartWorkbooks, isPptxChartRelationship } from './ownedChartParts.js';
+import { addInRelationship } from '../ast/slideAlternatives.js';
 import { PPTX_INK_MIME } from '../ast/ink.js';
 export function applyPptxDeleteShapeEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
@@ -75,7 +76,7 @@ export function removeUnusedPptxDeletedShapeRelationships(context, relationshipI
     .map((id) => context.slide.relationships.find((relationship) => relationship.id === id))
     .filter((relationship) => relationship
       && (linkTypes.has(relationship.type) || diagramTypes.has(relationship.type)
-        || ownedShapeRelationship(relationship) || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP
+        || ownedShapeRelationship(relationship) || relationship.type===addInRelationship || relationship.type === PPTX_MEDIA_TRACK_RELATIONSHIP
         || relationship.type.endsWith('/customXml') && relationship.targetMode === 'Internal'
           && ooxmlContentTypeForPart(model.contentTypes, relationship.resolvedTarget) === PPTX_INK_MIME));
   if (removableRelationships.length > 0) {
@@ -87,7 +88,7 @@ export function removeUnusedPptxDeletedShapeRelationships(context, relationshipI
     const charts = owned.filter(relation => isPptxChartRelationship(relation.type)).map(relation => relation.resolvedTarget);
     const targets = new Set(owned.map(relation => relation.resolvedTarget));
     for (const part of detachedPptxChartWorkbooks(model, charts, targets)) targets.add(part);
-    const diagramRoots = owned.filter(relation => diagramTypes.has(relation.type) || relation.type.endsWith('/diagramDrawing'));
+    const diagramRoots = owned.filter(relation => relation.type===addInRelationship || diagramTypes.has(relation.type) || relation.type.endsWith('/diagramDrawing'));
     addDetachedDiagramParts(model, diagramRoots.map(relation => relation.resolvedTarget), targets, context.slide.partPath, removeIds);
     updateOoxmlRelationships(entries, context.slide.partPath, { removeIds: [...removeIds] });
     for (const target of targets) deletePart(entries, target);
@@ -98,7 +99,7 @@ export function removeUnusedPptxDeletedShapeRelationships(context, relationshipI
 }
 
 function addDetachedDiagramParts(model, roots, removed, slidePart, removeIds) {
-  // A diagram data part may own the drawing cache. Images in either part may
+  // Diagrams may own cache drawings. Images or add-in snapshots may
   // also be shared by other diagrams and ordinary slide drawings.
   if (!roots.length) return;
   const pending = new Set(roots);
@@ -541,6 +542,31 @@ export function applyPptxAddMediaCaptionEdit(entries, command) {
   }] });
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   return shapeIdentity(picture);
+}
+
+export function applyPptxMediaNarrationEdit(entries, slideId, shapeId, value) {
+  const context = slideEditContext(entries, slideId);
+  const picture = requiredShape(context.slideRoot, shapeId);
+  if (mediaShapeKind(context, picture) !== 'audio') throw new TypeError('PPTX narration applies only to audio');
+  const pml = picture.name.namespaceUri;
+  const owner = firstChildInNamespace(firstChildInNamespace(picture, 'nvPicPr', pml), 'nvPr', pml);
+  if (!owner) throw new Error('Missing PPTX non-visual media properties');
+  const list = firstChildInNamespace(owner, 'extLst', pml) ?? ooxmlElement(ooxmlName(owner.name.prefix, 'extLst', pml));
+  const matches = elementChildrenInNamespace(list, 'ext', pml).filter(ext => attribute(ext, 'uri')?.toUpperCase() === MEDIA_NARRATION_URI);
+  const slot = matches[0] ?? ooxmlElement(ooxmlName(list.name.prefix, 'ext', pml),
+    [{ name:ooxmlName('', 'uri', ''), value:MEDIA_NARRATION_URI }]);
+  const ns = OOXML_NAMESPACE.powerpoint2012;
+  const flags = elementChildrenInNamespace(slot, 'isNarration', ns);
+  if (matches.length > 1 || flags.length > 1 || (matches.length && !flags.length)) {
+    throw new Error('Ambiguous PPTX audio narration extension');
+  }
+  const flag = flags[0] ?? ooxmlElement(ooxmlName('p15', 'isNarration', ns),
+    [{ name:ooxmlName('xmlns', 'p15', OOXML_NAMESPACE.xmlns), value:ns }]);
+  setOoxmlAttribute(flag, ooxmlName('', 'val', ''), value ? '1' : '0');
+  if (!flags.length) slot.children.push(flag);
+  if (!matches.length) list.children.push(slot);
+  if (!owner.children.includes(list)) owner.children.push(list);
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
 export function applyPptxMediaTrimEdit(entries, command) {

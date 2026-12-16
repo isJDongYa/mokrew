@@ -22,7 +22,7 @@ export type NativeSession = {
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession }
 export type FormatDriver = {
-  open(source: OpenDocument): Promise<NativeSession | undefined>;
+  open(source: OpenDocument, signal?: AbortSignal): Promise<NativeSession | undefined>;
   projection?(value: LiveDocument, request: DocumentFields, signal?: AbortSignal): Promise<unknown> | unknown;
   asset?(value: LiveDocument, resource: string, serialized: () => Promise<Uint8Array>): Promise<DocumentAsset | undefined>;
   render?(page: number, projection: () => Promise<unknown>, asset: (id: string) => Promise<DocumentAsset | undefined>, signal: AbortSignal): Promise<DocumentAsset>;
@@ -35,10 +35,13 @@ export class NativeFormat implements DocumentEngine {
 
   constructor(readonly format: Format, private readonly driver: FormatDriver) {}
   probe(name: string, signature?: Uint8Array): boolean { return documentFormat(name, signature) === this.format }
-  private async load({ modifyPassword, ...source }: OpenDocument): Promise<LiveDocument> {
-    const native = await this.driver.open(source);
+  private async load({ modifyPassword, ...source }: OpenDocument, signal?: AbortSignal): Promise<LiveDocument> {
+    // Cancellation belongs to this load, not the persisted document or its history.
+    signal?.throwIfAborted();
+    const native = await this.driver.open(source, signal);
     if (native) {
       try {
+        signal?.throwIfAborted();
         if (this.format === 'pptx' && modifyPassword !== undefined) {
           if (!native.assertEditable) throw new Error('此演示文稿引擎不支持修改密码');
           native.assertEditable(modifyPassword);
@@ -56,9 +59,9 @@ export class NativeFormat implements DocumentEngine {
     }
     return { source, native };
   }
-  async open(source: OpenDocument): Promise<void> {
+  async open(source: OpenDocument, signal?: AbortSignal): Promise<void> {
     let pending = this.opened.get(source.id);
-    if (!pending) { pending = this.load(source); this.opened.set(source.id, pending) }
+    if (!pending) { pending = this.load(source, signal); this.opened.set(source.id, pending) }
     try {
       const value = await pending;
       if (this.opened.get(source.id) !== pending) { value.native?.close(); throw new Error('文档已关闭') }

@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { writeArchiveText, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
-import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -138,7 +139,13 @@ export function capturePptxShapes(entries, ast, request, preserveParents = false
   const slidePart = context.slide.partPath;
   const common = firstChild(slideRoot, 'cSld');
   const tree = firstChild(common, 'spTree');
-  const available = allShapeNodes(slideRoot);
+  // Inactive AlternateContent branches may repeat the same cNvPr id.
+  // Keep the native drawing for the branch that owns the selected AST node.
+  const active = new WeakSet();
+  processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES, {
+    ignorePreservation: true, onElement(source) { active.add(source); },
+  });
+  const available = allShapeNodes(slideRoot).filter(shape => active.has(shape));
   if (shapeIds.some(id => !available.some(shape => shapeIdentity(shape) === id))) {
     throw new Error('PPTX clipboard selection no longer contains every selected drawing');
   }

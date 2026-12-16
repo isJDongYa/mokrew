@@ -333,10 +333,18 @@ export async function checkNativeBar(context) {
   await g.wait('.office-command-result[aria-label="版式"]','find Layout without an external browser');
   await close(search);
   await until(()=>evaluate('!'+ui('.office-command-search')),'leave local search');
+  await g.nextFrame();
+  await until(()=>evaluate('document.hasFocus() && !document.querySelector("dialog:modal")'),'search returned focus to the presentation');
   await g.expectMenu(['帮助'],entries=>entries.some(v=>v.title==='快捷键'&&v.enabled));
   await press('帮助','快捷键');
   const keys='dialog[aria-label="快捷键"][open]';
-  await g.wait(keys,'local key reference');
+  try {
+    await g.wait(keys,'local key reference');
+  } catch (error) {
+    console.log('Help focus after native action',await evaluate(`[document.hasFocus(),document.activeElement?.className,
+      [...document.querySelectorAll('dialog[open]')].map(item=>item.ariaLabel)]`));
+    throw error;
+  }
   assert.match(await evaluate(ui(keys)+'.textContent'),/F5/);
   await close(keys);
   passed('U-T11');
@@ -373,15 +381,23 @@ export async function checkNativeBarEdit(context){
   await verify(36);
   await g.edit();
   passed('U-T02','U-T03');
-  const canvas=await g.box(g.home);
-  const corner={x:canvas.left+3,y:canvas.top+3};
-  await g.mouse('mousePressed',corner);await g.mouse('mouseReleased',corner);
+  const blank=await until(()=>evaluate(`(()=>{
+    const sheet=${ui(g.home)}, bounds=sheet.getBoundingClientRect();
+    for(const fy of [.82,.72,.92,.54,.3])for(const fx of [.92,.84,.67,.1,.03]){
+      const x=bounds.left+bounds.width*fx, y=bounds.top+bounds.height*fy;
+      if(document.elementFromPoint(x,y)===sheet)return {x,y};
+    }
+  })()`),'locate empty paper clear of the slideshow controls');
+  await g.mouse('mousePressed',blank);await g.mouse('mouseReleased',blank);
   await g.nextFrame();
+  assert.equal(await evaluate('Boolean(document.querySelector("dialog:modal, .slide-surface .office-active-object"))'),false);
+  assert.equal((await g.status()).mode,'edit');
   const disabled=await g.expectMenu(['格式','对齐方式'],entries=>entries.every(entry=>!entry.enabled));
   assert.ok(disabled.length===5&&disabled.every(entry=>!entry.enabled));
   await g.tab('插入');
   const groups=await read('插入');
   assert.ok(groups.some(v=>v.title==='文本框'));
+  await g.expectMenu(['插入'],entries=>entries.some(v=>v.title==='新建幻灯片'&&v.enabled));
   const links=await read('插入','批注与链接');
   assert.ok(links.some(v=>v.title.includes('超链接')&&!v.enabled));
   passed('U-T05');
@@ -420,8 +436,12 @@ export async function checkNativeBarShow(context){
       if(keyboard)await nativeKey(cmd);
       else await press('幻灯片放映',name);
       await until(()=>evaluate(ui(show+' .office-slideshow-stage')+'?.dataset.slideId==='+JSON.stringify(pages[index].id)),name+' goes to the right slide');
+      const menuState=enabled=>g.expectMenu(['幻灯片放映'],items=>
+        ['从头放映','从当前页放映'].every(title=>items.find(entry=>entry.title===title)?.enabled===enabled));
+      await menuState(false);
       await hit('stop show',show+' button[aria-label="关闭"]');
       await g.wait(page,'restore page two');
+      await menuState(true);
     }
   }
   passed('U-T08');
@@ -429,6 +449,9 @@ export async function checkNativeBarShow(context){
   await hit('select title for companion',page+' [data-slide-shape="2"]');
   await g.tab('开始');
   await g.change(()=>g.tool('增大字号'),'pending draft for both views');
+  // The new edit changes the native menu token. Wait for the draft menu
+  // before pressing its workspace command, just as for native undo/redo.
+  await g.expectMenu(['文件'],entries=>entries.some(entry=>entry.title==='保存'&&entry.enabled));
   await g.press('工作区','打开第二视图');
   const other='.office-slide-companion[open]';
   await g.wait(other,'show second view');

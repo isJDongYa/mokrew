@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('mokrew', {
     return new Uint8Array(await (await image).arrayBuffer());
   },
   presentationRecording: mode => ipcRenderer.invoke('mokrew/presentation-recording', mode),
+  presentationSavePath: (path, chinese) => ipcRenderer.invoke('mokrew/presentation-save-path', path, chinese),
   presentationDisplays: () => ipcRenderer.invoke('mokrew/presentation-displays'),
   presentationWindow: displayId => ipcRenderer.invoke('mokrew/presentation-window', displayId),
   terminalWindow: id => ipcRenderer.invoke('mokrew/terminal-window', id),

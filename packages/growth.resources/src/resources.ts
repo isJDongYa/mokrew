@@ -2,7 +2,7 @@ import type { FileEnvironment } from '@mokrew/contracts/environment';
 import type { Workspaces } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
 import { createHash, randomUUID } from 'node:crypto';
-import { basename, dirname, isAbsolute } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { readTextPage, TextFileReader, utf8Prefix } from '@mokrew/contracts/file-text';
 import type { Store } from '@mokrew/storage';
 import type { Resource, State } from '@mokrew/contracts/schema';
@@ -52,7 +52,8 @@ export class Resources {
     return { asset, size: this.files.statSync(path).size, body: this.files.createReadStream(path, { signal }) };
   }
 
-  create(name: string, bytes: Uint8Array, scope: ResourceScope = {}, mime = mimeOf(name), sourcePath?: string): Resource {
+  create(name: string, bytes: Uint8Array, scope: ResourceScope = {}, mime = mimeOf(name), sourcePath?: string,
+    reuse?: 'pptx-ast-detail' | { pptxImage: string }): Resource {
     const id = randomUUID();
     const key = createHash('sha256').update(bytes).digest('hex');
     const asset: Resource = { id, name: basename(name), mime, file: key, sourcePath, ...scope };
@@ -60,6 +61,22 @@ export class Resources {
     if (!this.files.existsSync(file)) {
       this.files.mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       this.files.atomicWrite(file, bytes);
+    } else if (!sourcePath && scope.workspaceId && scope.sessionId &&
+        (reuse === 'pptx-ast-detail' && mime === toolResultMime ||
+          typeof reuse === 'object' && typeof reuse?.pptxImage === 'string' && mime.startsWith('image/'))) {
+      // Details contain the full authorized AST reply. Live images must
+      // match the resource ID issued for this document and snapshot too.
+      // Never accept merely restored or explicitly shared access.
+      const stat = this.files.statSync(file);
+      if (!stat.isFile() || stat.size !== bytes.byteLength ||
+          this.files.realpathSync(file) !== join(this.files.realpathSync(dirname(file)), key) ||
+          !this.files.readFileSync(file).equals(bytes)) {
+        throw new Error('PPTX 工具结果资源校验失败。');
+      }
+      const existing = this.store.read().resources.find(item => item.file === key && item.name === asset.name &&
+        item.mime === mime && !item.sourcePath && item.sessionId === scope.sessionId && item.workspaceId === scope.workspaceId &&
+        (reuse === 'pptx-ast-detail' || (reuse.pptxImage !== '' && item.id === reuse.pptxImage)));
+      if (existing) return existing;
     }
     return this.register(asset);
   }

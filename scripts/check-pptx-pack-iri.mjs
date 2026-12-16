@@ -12,7 +12,7 @@ const load=path=>import(pathToFileURL(join(tree,'node_modules/@mokrew',path)));
 const runtime='growth.document.pptx/dist/engine/pptxRuntime/';
 const {createPptxDocumentSession,createPptxDocumentSessionWithPassword}=await load(runtime+'session.js');
 const {pptxSourceGraph}=await load(runtime+'ast/sourceGraph.js');
-const {composePackIri,parsePackIri,samePackResource,resolvePackTarget}=await load('document/dist/opc/opc/packIri.js');
+const {composePackIri,parsePackIri,samePackResource,resolvePackTarget,packPartKey,packItemKey}=await load('document/dist/opc/opc/packIri.js');
 const {readOoxmlArchive}=await load('document/dist/opc/opc/package.js');
 const editions=['ecma-2016','iso-2026'];
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -23,6 +23,19 @@ const links='ppt/slides/_rels/slide1.xml.rels';
 const types='[Content_Types].xml';
 const report={sample,seed:sha(seed),tree:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(),cases:[]};
 const original=unzipSync(seed);
+test('Pack part comparisons fold only ASCII and check each segment boundary',()=>{
+  for(const item of ['_rels/.rels','PPT/SlideLayouts/slideLayout1.xml','A-9.B/_X/..C','a...b','.a/a.-b']) {
+    assert.equal(packPartKey(item),item.toLowerCase());
+    assert.equal(packItemKey(item),item.toLowerCase());
+  }
+  assert.equal(packItemKey('[Content_Types].XML'),'[content_types].xml');
+  assert.equal(packItemKey('PIC.A/[2].LAST.Piece'),'pic.a/[2].last.piece');
+  assert.equal(packPartKey('R/%C3%89.%3A'),'r/É.%3a');
+  for(const item of ['', '/', '/a','a/', 'a//b','a./b','./b','../b','a/b.', 'a/.','a/..','a/%2F','a/%41','a/%','a?b','a\nb','a\n']) {
+    assert.throws(()=>packPartKey(item), /Unsafe OPC part name/);
+    assert.throws(()=>packItemKey(item), /Unsafe OPC part name/);
+  }
+});
 const append=(data,path,child,root)=>{data[path]=Buffer.from(Buffer.from(data[path]).toString().replace('</'+root+'>',child+'</'+root+'>'));};
 function attach(data,id,target,path=links,mode='Internal') {
   append(data,path,'<Relationship Id="'+id+'" Type="urn:mokrew:test:pack-iri" TargetMode="'+mode+'" Target="'+target+'"/>','Relationships');

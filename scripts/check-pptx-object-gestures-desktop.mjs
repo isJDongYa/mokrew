@@ -27,7 +27,7 @@ function near(actual, expected, error = .8) {
 const selectedShapes = items => items.map(item => item.id);
 const positionKey = ({ left, top, width, height }) => [left, top, width, height];
 
-function gestures(context) {
+export function gestures(context) {
   const { call, evaluate, hit, openOffice, project, reopenSavedOffice, saveDocument, savedChecklistSamples, shot, ui, until } = context;
   const driver = pptxGuideDesktopDriver(context);
   const { box, deck, status, wait, mouse, nextFrame, tab, tool, cancel } = driver;

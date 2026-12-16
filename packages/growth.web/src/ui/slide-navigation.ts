@@ -554,14 +554,52 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
 
   const preview = new WeakMap<Element, () => void>();
   let thumbnailsRender: AbortController | undefined;
-  const observer = new IntersectionObserver(entries => {
-    for (const entry of entries) if (entry.isIntersecting && entry.target.isConnected) {
-      observer.unobserve(entry.target);
-      preview.get(entry.target)?.();
-      preview.delete(entry.target);
+  // A rapid series of jumps can cross several screens in consecutive frames.
+  // Keep those targets observed until we actually start the thumbnail. Rows
+  // leaving the viewport while queued can then be dropped and requested again.
+  const pending = new Set<Element>();
+  let scrolled = false;
+  let queuedAt = 0;
+  let paintFrame: number | undefined;
+  function cancelPreviews(): void {
+    if (paintFrame !== undefined) cancelAnimationFrame(paintFrame);
+    paintFrame = undefined;
+    pending.clear();
+    scrolled = false;
+    observer.disconnect();
+  }
+  function paintVisible(): void {
+    paintFrame = undefined;
+    if (options.signal.aborted || !pending.size) return;
+    const now = performance.now();
+    // Wait one frame for another scroll event, independent of refresh rate.
+    // During sustained scrolling still start work at least every 120ms.
+    const moving = scrolled;
+    scrolled = false;
+    if (moving && now - queuedAt < 120) {
+      paintFrame = requestAnimationFrame(paintVisible);
+      return;
     }
+    const batch = Array.from(pending);
+    pending.clear();
+    for (const paper of batch) {
+      if (!paper.isConnected || !pane.contains(paper)) continue;
+      observer.unobserve(paper);
+      preview.get(paper)?.();
+      preview.delete(paper);
+    }
+  }
+  pane.addEventListener('scroll', () => { scrolled = true }, { passive: true, signal: options.signal });
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting && entry.target.isConnected) pending.add(entry.target);
+      else pending.delete(entry.target);
+    }
+    if (paintFrame !== undefined || !pending.size) return;
+    queuedAt = performance.now();
+    paintVisible();
   }, { root: pane, rootMargin: '100px 0px' });
-  options.signal.addEventListener('abort', () => observer.disconnect(), { once: true });
+  options.signal.addEventListener('abort', cancelPreviews, { once: true });
 
   function changeMode(next: 'thumbnails' | 'outline'): void {
     if (mode === next) return;
@@ -571,7 +609,7 @@ export function mountSlideNavigation(app: Workbench, pane: HTMLElement, target: 
   }
 
   function render(): void {
-    observer.disconnect();
+    cancelPreviews();
     thumbnailsRender?.abort();
     thumbnailsRender = new AbortController();
     const signal = AbortSignal.any([options.signal, thumbnailsRender.signal]);

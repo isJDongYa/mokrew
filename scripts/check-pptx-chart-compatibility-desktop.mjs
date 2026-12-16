@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
@@ -24,18 +24,23 @@ export async function checkPptxChartCompatibilityDesktop(context) {
   const features = () => evaluate(`(() => {
     const chart = ${ui(chart(2))};
     const pixels=chart.getContext('2d').getImageData(0,0,chart.width,chart.height).data;
-    const counts=[0,0,0];
+    // Series 0 and 1 have explicit fills. Only the secondary line uses
+    // the chart palette. Count the overridden palette entries separately.
+    const counts=[0,0,0],overridden=[0,0];
     for (let at=0;at<pixels.length;at+=4) {
-      if (pixels[at]===213 && pixels[at+1]===55 && pixels[at+2]===104) counts[0]++;
-      if (pixels[at]===35 && pixels[at+1]===119 && pixels[at+2]===72) counts[1]++;
+      if (pixels[at]===23 && pixels[at+1]===104 && pixels[at+2]===95) counts[0]++;
+      if (pixels[at]===231 && pixels[at+1]===189 && pixels[at+2]===128) counts[1]++;
+      if (pixels[at]===213 && pixels[at+1]===55 && pixels[at+2]===104) overridden[0]++;
+      if (pixels[at]===35 && pixels[at+1]===119 && pixels[at+2]===72) overridden[1]++;
       if (pixels[at]===0 && pixels[at+1]===89 && pixels[at+2]===179) counts[2]++;
     }
-    return {first:chart.dataset.valueAxisBounds,second:chart.dataset.secondaryAxisBounds,counts};
+    return {first:chart.dataset.valueAxisBounds,second:chart.dataset.secondaryAxisBounds,counts,overridden};
   })()`);
   const verifyPlots = async () => {
     const f=await features();
     assert.deepEqual([f.first,f.second],['0:75','10:100']);
     assert.ok(f.counts[0]>100 && f.counts[1]>100 && f.counts[2]>25,JSON.stringify(f.counts));
+    assert.deepEqual(f.overridden,[0,0]);
     return f;
   };
   const nativeName = async (index,name) => {
@@ -55,6 +60,8 @@ export async function checkPptxChartCompatibilityDesktop(context) {
   await seek(2,false);
   const rendered=await verifyPlots();
   const sources=(await model()).slides[1].elements.find(item=>item.id==='5');
+  assert.deepEqual(sources.seriesPaints,{'0':{color:'#17685F'},'1':{color:'#E7BD80'}});
+  assert.deepEqual(sources.colorStyle.colors.map(c=>c.value),['D53768','237748','0059B3']);
   assert.equal(sources.compatibility.legacyDrawing.imageParts[0].partPath,'ppt/media/legacyIndicator.png');
   assert.equal(sources.stylePart.partPath,'ppt/slides/charts/survey-style.xml');
   await shot('checklist-pptx-79-native-secondary-axis-and-palette');
@@ -88,6 +95,11 @@ export async function checkPptxChartCompatibilityDesktop(context) {
   await shot('checklist-pptx-79-secondary-bounds');
   await hit('undo the secondary bounds','.office-quick-actions button[aria-label="撤销"]');
   await until(()=>evaluate(ui(chart(2))+`?.dataset.secondaryAxisBounds === '10:100'`),'restore original secondary bounds before preservation checks');
+  await hit('redo the secondary bounds','.office-quick-actions button[aria-label="重做"]');
+  await until(()=>evaluate(ui(chart(2))+`?.dataset.secondaryAxisTicks === '10:40:70:100:130'`),'redo only the secondary axis edit');
+  assert.equal(await evaluate(ui(chart(2))+'.dataset.valueAxisBounds'),rendered.first);
+  await hit('undo before the round trip','.office-quick-actions button[aria-label="撤销"]');
+  await until(()=>evaluate(ui(chart(2))+`?.dataset.secondaryAxisBounds === '10:100'`),'restore original secondary bounds after redo');
   await nativeName(2,'Survey axes verified');
   await seek(3,true);
   await nativeName(3,'Compatible chart verified');
@@ -98,7 +110,8 @@ export async function checkPptxChartCompatibilityDesktop(context) {
     Buffer.from(original['ppt/slides/slide3.xml']).toString().match(partChoice)?.[0]);
   await reopenSavedOffice(file,page(1));
   await seek(2,false);
-  assert.deepEqual(await verifyPlots(),rendered);
+  const after=await verifyPlots();
+  assert.deepEqual(after,rendered);
   const reopened=(await model()).slides[1].elements.find(item=>item.id==='5');
   assert.equal(reopened.name,'Survey axes verified');
   assert.deepEqual(reopened.compatibility,sources.compatibility);
@@ -110,6 +123,10 @@ export async function checkPptxChartCompatibilityDesktop(context) {
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(join(project,file),join(savedChecklistSamples,'comparison-79-chart-source-preserved.pptx'));
+    writeFileSync(join(savedChecklistSamples,'comparison-79-chart-palette.json'),JSON.stringify({
+      file,seriesPaints:sources.seriesPaints,palette:sources.colorStyle.colors,rendered,after,
+      secondaryTicksAfterEditAndRedo:'10:40:70:100:130',fallbackIdentical:true,
+    },null,2));
   }
   passed('PPTX-P114','PPTX-P186','PPTX-P187','PPTX-P188');
   await toggleMax(false);

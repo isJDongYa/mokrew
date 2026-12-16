@@ -23,6 +23,12 @@ function logicalSegment(value: string): string {
 const foldAscii = (text:string) => text.replace(/[A-Z]/gu, c=>c.toLowerCase());
 
 export function packPartKey(path: string) {
+  // A simple ASCII path needs neither percent decoding nor Unicode checks.
+  // Route every empty segment, trailing dot or extended character through
+  // logicalSegment to retain the original validation and error location.
+  if (path && !/[^a-zA-Z0-9._\/-]/u.test(path)
+      && !path.startsWith('/') && !path.endsWith('/') && !path.endsWith('.')
+      && !path.includes('//') && !path.includes('./')) return path.toLowerCase();
   return foldAscii(path.split('/').map(logicalSegment).join('/'));
 }
 
@@ -30,7 +36,7 @@ export const packPiece = /^(.*)\/\[(0|[1-9]\d*)\]\.([lL][aA][sS][tT]\.)?[pP][iI]
 export function packItemKey(path: string) {
   const piece = packPiece.exec(path);
   const prefix = piece ? piece[1]! : path;
-  const key = foldAscii(prefix)==='[content_types].xml' ? '[content_types].xml' : packPartKey(prefix);
+  const key = prefix.startsWith('[') && foldAscii(prefix)==='[content_types].xml' ? '[content_types].xml' : packPartKey(prefix);
   return piece ? key+foldAscii(path.slice(prefix.length)) : key;
 }
 

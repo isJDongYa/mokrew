@@ -51,6 +51,12 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     panel.append(preview, button(label(['关闭', 'Close']), () => tools.app.popups.close(true), undefined, 'flat-button'));
     return show();
   }
+  const plots = records(chart.plots);
+  if (plots.some(p=>p.editableValues)) {
+    panel.append(preview);
+    literalChartValues(tools,panel,chart,options.theme,preview,applyChanges);
+    return show();
+  }
   const location = element('p', 'office-slide-chart-data-source', sourceCaption);
   location.setAttribute('aria-live', 'polite');
   panel.append(location, preview);
@@ -152,6 +158,26 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
   footer.append(cancel, apply);
   const error = element('div', 'office-slide-chart-data-error');
   error.setAttribute('role', 'alert');
+  const references = Number(object(chart.sharedData).references);
+  const sharedScope = element('input');
+  if (references > 1) {
+    const scopes = element('fieldset', 'office-slide-chart-scopes');
+    scopes.append(element('legend', '', label(['修改范围', 'Apply changes to'])));
+    const current = element('input');
+    for (const [input, value, caption] of [
+      [current, 'selection', label(['只改当前图表', 'Only this chart'])],
+      [sharedScope, 'shared', label([`更新共享源（${references} 处引用）`, `Shared source (${references} references)`])],
+    ] as const) {
+      input.type = 'radio';
+      input.name = 'chart-data-scope';
+      input.value = value;
+      input.checked = value === 'selection';
+      const option = element('label');
+      option.append(input, caption);
+      scopes.append(option);
+    }
+    form.append(scopes);
+  }
   if (title) form.append(field(titleName, title));
   viewport.append(table);
   form.append(viewport, error, footer);
@@ -215,7 +241,7 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     panel.setAttribute('aria-busy', 'true');
     tools.app.act(async () => {
       try {
-        await applyChanges(changes);
+        await applyChanges(references > 1 ? { ...changes, dataScope: sharedScope.checked ? 'shared' : 'selection' } : changes);
         if (panel.isConnected) tools.app.popups.close(true);
       } catch (failure) {
         if (panel.isConnected) error.textContent = failure instanceof Error ? failure.message : String(failure);
@@ -265,4 +291,99 @@ export function openSlideChartData(tools: OfficeTools, anchor: Anchor, chart: Fi
     queuePreview();
   });
   return show();
+}
+
+// A combination chart may mix independent literal values with workbook series.
+// Keep the latter visible for context, without exposing their caches as inputs.
+function literalChartValues(tools:OfficeTools,panel:HTMLElement,chart:Fields,theme:Fields,preview:HTMLElement,
+  save:(changes:Fields)=>Promise<void>) {
+  const plots = records(chart.plots);
+  const label = (text:Caption)=>tools.label(text);
+  const choice = element('select');
+  const title = label(['绘图区','Plot']);
+  choice.setAttribute('aria-label',title);
+  for (const [i,plot] of plots.entries()) {
+    const names = records(plot.series).map(series=>stringValue(series.name)).filter(Boolean);
+    choice.add(new Option((i+1)+' · '+(names.join(', ')||stringValue(plot.type)),String(i)));
+  }
+  choice.selectedIndex = plots.findIndex(p=>p.editableValues);
+  const form = element('form');
+  const source = element('p','office-slide-chart-data-source');
+  source.setAttribute('aria-live','polite');
+  const viewport = element('div','office-slide-chart-data-viewport');
+  const error = element('div','office-slide-chart-data-error');
+  error.setAttribute('role','alert');
+  const footer = element('div','office-slide-chart-data-actions');
+  const cancel = button(label(['取消','Cancel']),()=>tools.app.popups.close(true),undefined,'flat-button');
+  const apply = element('button','primary-button');
+  apply.type = 'submit';
+  apply.textContent = label(['应用','Apply']);
+  footer.append(cancel,apply);
+  form.append(viewport,error,footer);
+  panel.append(field(title,choice),source,form);
+  function display() {
+    const plotIndex = choice.selectedIndex;
+    const plot = plots[plotIndex]!;
+    const editable = plot.editableValues===true;
+    const series = records(plot.series);
+    source.textContent = editable ? label(['图表内的数值，不会修改嵌入工作簿','Values stored in the chart. The workbook stays unchanged.'])
+      : stringValue(object(chart.sourceWorkbook).partPath) || label(['当前绘图区只读','This plot is read-only']);
+    const table = element('table','office-slide-chart-data-grid');
+    const header = table.createTHead().insertRow();
+    const body = table.createTBody();
+    header.append(element('th','',label(['类目','Category'])));
+    for(const item of series) header.append(element('th','',stringValue(item.name)));
+    const values = series.map(item=>Array.isArray(item.values)?[...item.values]:[]);
+    const categories = series.map(item=>Array.isArray(item.categories)?item.categories:[]);
+    const count = Math.max(0,...values.map(items=>items.length));
+    for(let row=0;row<count;row++) {
+      const tr = body.insertRow();
+      const category = [...new Set(categories.map(items=>stringValue(items[row])).filter(Boolean))].join(' / ') || String(row+1);
+      tr.append(element('th','',category));
+      for(const [column,item] of series.entries()) {
+        const before = values[column]![row];
+        const cell = input(stringValue(item.name)+' · '+category,stringValue(before));
+        cell.dataset.chartRow = String(row);
+        cell.dataset.chartColumn = String(column);
+        cell.inputMode = 'decimal';
+        cell.readOnly = !editable || !Number.isFinite(before);
+        cell.required = !cell.readOnly;
+        cell.oninput = () => {
+          if (cell.readOnly) return;
+          values[column]![row] = cell.value.trim()?Number(cell.value):NaN;
+          const valid = values.every(group=>group.every(v=>v==='' || Number.isFinite(v)));
+          const draft = series.map((s,i)=>({...s,values:values[i]}));
+          choice.disabled = series.some((s,i)=>JSON.stringify(s.values)!==JSON.stringify(values[i]));
+          error.textContent = valid?'':label(['请在已有数据点输入有效数值','Enter a valid number for each existing point']);
+          apply.disabled = !valid || !choice.disabled;
+          if (!valid) return;
+          const next = plots.map((p,i)=>i===plotIndex?{...p,series:draft}:p);
+          preview.replaceChildren(renderOfficeChart({...chart,plots:next,...(plotIndex===0?{series:draft}:{})},theme));
+        };
+        tr.insertCell().append(cell);
+      }
+    }
+    viewport.replaceChildren(table);
+    error.textContent = '';
+    apply.disabled = true;
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (apply.disabled || !editable) return;
+      apply.disabled = cancel.disabled = true;
+      const changes = series.map((item,i)=>({index:item.index,values:values[i]}));
+      tools.app.act(async()=>{
+        try {
+          await save({plotIndex,series:changes});
+          if (panel.isConnected) tools.app.popups.close(true);
+        } catch(failure) {
+          if (!panel.isConnected) throw failure;
+          error.textContent = failure instanceof Error?failure.message:String(failure);
+        } finally {
+          apply.disabled = cancel.disabled = false;
+        }
+      });
+    };
+  }
+  choice.onchange = display;
+  display();
 }

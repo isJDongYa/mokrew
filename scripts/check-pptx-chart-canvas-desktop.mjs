@@ -14,7 +14,7 @@ const canvas = (page = 2) => shape(page) + ' > canvas.office-chart';
 const tool = label => 'button[aria-label=' + JSON.stringify(label) + ']';
 const show = '.office-slideshow[open] .office-slideshow-viewport .slide-surface';
 
-function chartDriver(context) {
+export function chartDriver(context, source=fixture) {
   const { call, evaluate, hit, openOffice, ui, until } = context;
   const base = pptxGuideDesktopDriver(context);
   const { deck, status, mouse, wait, nextFrame } = base;
@@ -34,7 +34,7 @@ function chartDriver(context) {
     await painted(number);
   };
   const open = async () => {
-    await openOffice(fixture, '.slide-surface:not([hidden])');
+    await openOffice(source, '.slide-surface:not([hidden])');
     await edit();
     await page(2);
     await hit('fit the chart slide', '.slide-status-tools ' + tool('适应整页'));

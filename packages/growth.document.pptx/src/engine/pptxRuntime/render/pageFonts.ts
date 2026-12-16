@@ -42,6 +42,16 @@ export function pageFonts(source: Source, resources: Map<string, string>) {
   }
   const loaded = new Map<string, Face>();
   const keys: FontKey[] = [];
+  // Canvas enumerates installed families for each has() call. A synchronous
+  // page pass can reuse family availability, but never glyph coverage.
+  const available = new Map<string, boolean>();
+  function has(family: string) {
+    const known = available.get(family);
+    if (known !== undefined) return known;
+    const present = GlobalFonts.has(family);
+    available.set(family, present);
+    return present;
+  }
   let remaining = 64 * 1024 * 1024;
   function load(resourceId: string): Face {
     if (keys.length >= 64 || remaining <= 0) return { reason: 'embedded-font-budget' };
@@ -59,6 +69,7 @@ export function pageFonts(source: Source, resources: Map<string, string>) {
     const alias = 'MokrewEmbedded' + digest;
     const key = GlobalFonts.register(font.bytes, alias);
     if (!key) return { ...info, reason: 'invalid-font' };
+    available.clear();
     keys.push(key);
     return { ...info, alias, covers:embeddedCoverage(font.bytes) };
   }
@@ -80,6 +91,6 @@ export function pageFonts(source: Source, resources: Map<string, string>) {
     if (!local.has(key)) local.set(key,localFont(family,variant));
     return local.get(key);
   }
-  return { resolve, system, close() { if (keys.length) GlobalFonts.removeBatch(keys.splice(0)); } };
+  return { has, resolve, system, close() { if (keys.length) GlobalFonts.removeBatch(keys.splice(0)); } };
 }
 export type PageFonts = ReturnType<typeof pageFonts>;

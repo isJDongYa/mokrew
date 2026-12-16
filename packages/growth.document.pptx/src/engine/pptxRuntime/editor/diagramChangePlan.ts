@@ -1,12 +1,14 @@
 import { posix as path } from 'node:path';
+import { rebasePptxCreatedDiagramMarkup } from '../ast/diagramCreation.js';
 import { pptxSourceGraph } from '../ast/sourceGraph.js';
 import { allocatePart, relationshipPart } from '../presentation/editorXmlSupport.js';
 
-type Part = { partPath: string; relationships: readonly unknown[] };
+type Markup = Parameters<typeof rebasePptxCreatedDiagramMarkup>[0];
+type Slot = keyof Markup;
 type Diagram = {
   id: string;
-  diagramMarkup?: Readonly<Record<string,Part>>;
-  diagramChangedSlots?: readonly string[];
+  diagramMarkup?: Markup;
+  diagramChangedSlots?: readonly Slot[];
   children?: readonly Diagram[];
 };
 type Slide = { id:string; partPath:string; elements: readonly Diagram[] };
@@ -20,50 +22,51 @@ function collect(elements: readonly Diagram[], result: Diagram[] = []) {
   return result;
 }
 
-// Reflect the compiler's copy-on-write decision without opening an archive.
-// Earlier dirty frames consume names in slide order. A source part retained by
-// a second frame must never be advertised as being written to by this edit.
-export function diagramEditParts(ast:Snapshot, target:Slide, shape:Diagram): string[] {
+// Reserve a destination in the editing snapshot, before publishing a new
+// projection. Moving or deleting another dirty frame must not renumber this one.
+export function splitSharedDiagramMarkup(ast:Snapshot, page:Slide, shape:Diagram, markup:Markup, edits:readonly Slot[]) {
   const graph = pptxSourceGraph(ast.source);
-  const paths = new Set(ast.source.parts.map(item=>item.partPath));
-  const pages = ast.presentation.slides.map(page=>({page,frames:collect(page.elements)}));
-  for (const {frames} of pages) for (const frame of frames) {
-    for (const part of Object.values(frame.diagramMarkup!)) paths.add(part.partPath);
+  const frames = collect(page.elements);
+  const shared = (slot:Slot) => {
+    const file = markup[slot]?.partPath;
+    return !!file && (graph.incoming(file).length>1 || frames.some(other =>
+      shape.id!==other.id && other.diagramMarkup?.[slot]?.partPath===file));
+  };
+  const copies = new Set<Slot>();
+  if (shared('data') || shared('drawing')) {
+    copies.add('data');
+    copies.add('drawing');
   }
-  for (const {page,frames} of pages) {
-    for (const frame of frames) {
-      if (!frame.diagramChangedSlots?.length) continue;
-      const parts = frame.diagramMarkup!;
-      const shared = (slot:string) => {
-        const file = parts[slot]?.partPath;
-        return !!file && (graph.incoming(file).length>1 || frames.some(other =>
-          frame!==other && other.diagramMarkup?.[slot]?.partPath===file));
-      };
-      const desired = new Set(frame.diagramChangedSlots);
-      const copies = new Set<string>();
-      if (shared('data') || graph.incoming(parts.drawing!.partPath).length>1) {
-        for (const slot of ['data','drawing']) { desired.add(slot); copies.add(slot) }
-      }
-      for (const slot of desired) if (shared(slot)) copies.add(slot);
-      const result = new Set<string>();
-      if (copies.size) {
-        result.add('[Content_Types].xml');
-        result.add(page.partPath);
-        result.add(relationshipPart(page.partPath));
-      }
-      for (const slot of desired) {
-        const part=parts[slot]!;
-        if (!copies.has(slot)) {
-          result.add(part.partPath);
-          continue;
-        }
-        const destination = allocatePart(paths,path.dirname(part.partPath),slot,'.xml');
-        paths.add(destination);
-        result.add(destination);
-        if (part.relationships.length) result.add(relationshipPart(destination));
-      }
-      if (target.id === page.id && frame.id === shape.id) return [...result];
+  for (const slot of edits) if (shared(slot)) copies.add(slot);
+  if (!copies.size) return markup;
+  const occupied = new Set(ast.source.parts.map(item=>item.partPath.toLowerCase()));
+  for (const slide of ast.presentation.slides) for (const item of collect(slide.elements)) {
+    for (const part of Object.values(item.diagramMarkup!)) occupied.add(part.partPath.toLowerCase());
+  }
+  const paths = Object.fromEntries(Object.entries(markup).map(([key,part])=>[key,part.partPath])) as Record<Slot,string>;
+  const entries = {has:(file:string)=>occupied.has(file.toLowerCase()) || occupied.has(relationshipPart(file).toLowerCase())};
+  for (const slot of copies) {
+    paths[slot] = allocatePart(entries,path.dirname(markup[slot].partPath),slot,'.xml');
+    occupied.add(paths[slot].toLowerCase());
+  }
+  return rebasePptxCreatedDiagramMarkup(markup,paths);
+}
+
+export function diagramEditParts(page:Slide, shape:Diagram, before?:Diagram): string[] {
+  const result = new Set<string>();
+  const parts = shape.diagramMarkup!;
+  for (const key of Object.keys(parts) as Slot[]) {
+    const part = parts[key];
+    const prior = before?.diagramMarkup?.[key];
+    if (part.partPath !== prior?.partPath) {
+      result.add('[Content_Types].xml');
+      result.add(page.partPath);
+      result.add(relationshipPart(page.partPath));
+      result.add(part.partPath);
+      if (part.relationships.length) result.add(relationshipPart(part.partPath));
+    } else if (part.syntax !== prior.syntax && shape.diagramChangedSlots?.includes(key)) {
+      result.add(part.partPath);
     }
   }
-  return [];
+  return [...result];
 }

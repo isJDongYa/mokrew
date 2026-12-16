@@ -1,5 +1,5 @@
 import { pptxEffectPreset } from '@mokrew/document/drawing/pptx-timeline';
-export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'autoReverse', 'color', 'motionPath', 'paragraphBuild', 'textIntervalMs'] as const;
+export const optionalAnimationFields = ['triggerShapeId', 'repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd', 'autoReverse', 'color', 'motionPath', 'paragraphBuild', 'paragraphStart', 'paragraphEnd', 'textIntervalMs'] as const;
 
 export function validatePptxAnimationSettings(source: Record<string, unknown>, preset: string) {
   const checked: Record<string, string | number | boolean | null> = {};
@@ -7,7 +7,7 @@ export function validatePptxAnimationSettings(source: Record<string, unknown>, p
     if (typeof source.autoReverse !== 'boolean' && source.autoReverse !== null) throw new TypeError('PPTX autoReverse must be boolean or null');
     checked.autoReverse = source.autoReverse;
   }
-  for (const field of ['repeatTimes', 'accelerate', 'decelerate'] as const) {
+  for (const field of ['repeatTimes', 'accelerate', 'decelerate', 'bounceEnd', 'presetBounceEnd'] as const) {
     const value = source[field];
     if (value === undefined) continue;
     if (value === null) {
@@ -41,6 +41,18 @@ export function validatePptxAnimationSettings(source: Record<string, unknown>, p
       throw new TypeError('PPTX textIntervalMs must be a nonnegative whole number of milliseconds');
     }
     checked.textIntervalMs=ms;
+  }
+  if (source.paragraphStart !== undefined || source.paragraphEnd !== undefined) {
+    const start=source.paragraphStart,end=source.paragraphEnd===undefined?start:source.paragraphEnd;
+    if(start===null && end===null) checked.paragraphStart=checked.paragraphEnd=null;
+    else {
+      if(typeof start!=='number' || !Number.isSafeInteger(start) || start<0 ||
+          typeof end!=='number' || !Number.isSafeInteger(end) || end<start) {
+        throw new RangeError('PPTX paragraph animation requires a valid inclusive range');
+      }
+      checked.paragraphStart=start;
+      checked.paragraphEnd=end;
+    }
   }
   if (source.paragraphBuild !== undefined) {
     if (source.paragraphBuild !== null && source.paragraphBuild !== 'p' && source.paragraphBuild !== 'allAtOnce') {

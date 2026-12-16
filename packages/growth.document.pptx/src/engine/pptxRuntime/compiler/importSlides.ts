@@ -12,7 +12,9 @@ export function writePptxImportedSlides(entries, edit) {
     if (entries.has(part.partPath)) throw new Error('PPTX imported part already exists: ' + part.partPath);
     if (part.syntax) writeArchiveText(entries, part.partPath, serializeOoxmlXml(part.syntax));
     else entries.set(part.partPath, Buffer.from(part.bytes, 'base64'));
-    if (part.relationships.length) updateOoxmlRelationships(entries, part.partPath, { upsert: part.relationships });
+    if (part.relationships.length) updateOoxmlRelationships(entries, part.partPath, {
+      upsert: part.relationships, relationshipIdSyntax:'ncname',
+    });
   }
   for (const roster of [edit.commentAuthors, edit.modernCommentAuthors]) {
     if (!roster) continue;

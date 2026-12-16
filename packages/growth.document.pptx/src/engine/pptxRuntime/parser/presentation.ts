@@ -7,16 +7,31 @@ import { PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { PPTX_PRESENTATION_AST_KIND } from '../ast/model.js';
 import { inspectPptxPackage } from '../presentation/package.js';
-import { parsePptxPresentationModel } from '../presentation/presentationModel.js';
+import { finishSteps } from '../workSteps.js';
+import { parsePptxPresentationModelSteps } from '../presentation/presentationModel.js';
 import { processPptxMarkup, readPptxMarkupPart, sourcePptxSlideMarkup, type PptxOpaqueMarkup } from './markup.js';
-import { capturePptxTypefaces } from './typefaces.js';
+import { capturePptxTypefaces, pptxPartTypefaces } from './typefaces.js';
+import { captureComparisonExtensions, type ComparisonExtension } from '../ast/comparisonExtensions.js';
 import { parsePptxModificationVerifier } from './modifyVerifier.js';
 
-export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
-  selectedSlideIds?: ReadonlySet<string>, incomingMarkup?: ReadonlyMap<string, unknown>) {
+export function parsePptxPresentationAst(...args: Parameters<typeof parsePptxPresentationAstSteps>) {
+  return finishSteps(parsePptxPresentationAstSteps(...args));
+}
+
+export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
+  selectedSlideIds?: ReadonlySet<string>, incomingMarkup?: ReadonlyMap<string, unknown>,
+  inspectSlide?: (partPath: string, syntax: unknown) => void) {
   const resourcePaths = new Set<string>();
+  const typefaces = new Map<string, readonly string[]>();
   const resourceMimeTypes: Record<string, string> = {};
   const opaqueMarkup: PptxOpaqueMarkup[] = [];
+  const comparisonExtensions: ComparisonExtension[] = [];
+  const indexedParts = new Set<string>();
+  const capture = (document, path) => {
+    if (indexedParts.has(path)) return;
+    indexedParts.add(path);
+    captureComparisonExtensions(document,path,comparisonExtensions);
+  };
   const textBodiesBySlide = Object.create(null);
   const mediaSourcesBySlide = Object.create(null);
   let textInheritance;
@@ -30,7 +45,11 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   const readMarkup = partPath => {
     const syntax = incomingMarkup?.get(partPath);
     const document = syntax ? processPptxMarkup(syntax, partPath)
-      : readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item));
+      : readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item), (document, raw) => {
+        if (slideIdsByPart.has(partPath)) inspectSlide?.(partPath, document);
+        else if (raw.includes('extLst')) capture(document,partPath);
+        typefaces.set(partPath, /\btypeface\s*=/u.test(raw) ? pptxPartTypefaces(document) : []);
+      });
     if (partPath === inspection.parts.presentation) {
       const namespace = inspection.profile.presentationml;
       const root = firstOoxmlElement(document, namespace, 'presentation');
@@ -58,7 +77,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     }
     return document;
   };
-  const presentationModel = parsePptxPresentationModel(entries, (partPath: string, mimeType?: string) => {
+  const presentationModel = yield* parsePptxPresentationModelSteps(entries, (partPath: string, mimeType?: string) => {
     const normalized = normalizePartPath(partPath);
     if (!normalized) return '';
     resourcePaths.add(normalized);
@@ -67,7 +86,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   }, inspection, readMarkup,
   (slideId, text) => { textBodiesBySlide[slideId] = text; },
   (slideId, media) => { mediaSourcesBySlide[slideId] = media; },
-  inherited => { textInheritance = inherited; }, selectedSlideIds, incomingMarkup);
+  inherited => { textInheritance = inherited; }, selectedSlideIds, incomingMarkup, capture);
   const slides = Object.freeze(presentationModel.slides.map((slide) => Object.freeze({
     ...slide,
     elements: decorateElements(slide.elements, slide),
@@ -98,7 +117,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     }))),
     meta: cleanNodeMeta('pptx:presentation', presentationModel.partPath),
   });
-  const source = buildPptxSource(entries, inspection, resourcePaths, resourceMimeTypes, opaqueMarkup);
+  const source = buildPptxSource(entries, inspection, resourcePaths, resourceMimeTypes, opaqueMarkup, comparisonExtensions);
   return Object.freeze({
     kind: PPTX_PRESENTATION_AST_KIND,
     meta: presentation.meta,
@@ -117,7 +136,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     }),
     source,
     ...(modifyVerifier ? { modifyVerifier } : {}),
-    ...capturePptxTypefaces(entries, source.parts),
+    ...capturePptxTypefaces(entries, source.parts, typefaces),
     resourcePaths: Object.freeze([...resourcePaths].sort()),
     resourceMimeTypes: Object.freeze(resourceMimeTypes),
     dirtyNodeIds: Object.freeze([]),
@@ -192,7 +211,8 @@ function decorateElements(elements, slide) {
 }
 
 function buildPptxSource(entries: ReadonlyMap<string, Uint8Array>, inspection: ReturnType<typeof inspectPptxPackage>,
-  resources: ReadonlySet<string>, mimeTypes: Readonly<Record<string, string>>, opaqueMarkup: PptxOpaqueMarkup[]) {
+  resources: ReadonlySet<string>, mimeTypes: Readonly<Record<string, string>>, opaqueMarkup: PptxOpaqueMarkup[],
+  comparisonExtensions: ComparisonExtension[]) {
   const { packageModel, profile, identity, contentType, parts } = inspection;
   const { defaults, overrides } = packageModel.contentTypes;
   const standard = PPTX_EDITOR_STANDARD_PROFILE.ecma;
@@ -212,8 +232,10 @@ function buildPptxSource(entries: ReadonlyMap<string, Uint8Array>, inspection: R
       ? Object.freeze({ part1: standard.part1, part2: standard.part2, part3: standard.part3 }) : standard,
     presentationPart: parts.presentation,
     presentationPropertiesPart: parts.presentationProperties?.partPath,
+    viewPropertiesPart: parts.viewProperties?.partPath,
     contentTypes, parts: partRecords, resources: resourceRecords,
     relationshipSets: packageModel.relationshipSets,
     opaqueMarkup: Object.freeze(opaqueMarkup),
+    comparisonExtensions: Object.freeze(comparisonExtensions),
   });
 }

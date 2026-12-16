@@ -5,8 +5,10 @@ import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mok
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { replaceDiagramNodePicture } from './diagramPicture.js';
+import { splitSharedDiagramMarkup } from './diagramChangePlan.js';
 import { allocatePptxNativeId, PPTX_MAX_SHAPE_ID } from '../ast/nodeIdentity.js';
-import { freezePptxTextMarkup } from '../ast/textBody.js';
+import { freezePptxTextMarkup, replacePptxDiagramNodes } from '../ast/textBody.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
 import { drawingNamespaces, pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { editDiagramAppearance, refreshDiagramColors, reflectProcess, ensureViewport } from '../presentation/diagramAppearance.js';
@@ -27,7 +29,21 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
   const original = shape.diagramMarkup;
   if (!original?.drawing || !original.data) throw new Error('Native diagram source or drawing is unavailable');
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  const docs = Object.fromEntries(Object.entries(original).map(([slot, part]) => [slot, cloneOoxmlNode(part.syntax)]));
+  // Node text and embedded pictures affect only the logical and cached
+  // drawing records. Keep the immutable style and layout parts by identity.
+  const nodeOnly = command.kind === 'presentation.setDiagramNodeText' || command.kind === 'presentation.replaceImage';
+  const targeted = nodeOnly && command.anchor === undefined && command.format === undefined &&
+    Object.isFrozen(original.data.syntax) && Object.isFrozen(original.drawing.syntax);
+  const docs = Object.fromEntries(Object.entries(original).map(([slot, part]) => {
+    if (targeted) return [slot, part.syntax];
+    // A picture held only by the drawing has no image relationship in the
+    // model. Its existing syntax can be inspected directly. The picture edit
+    // still checks the model for dangling and conflicting image sources.
+    const modelReadOnly = command.kind === 'presentation.replaceImage' && slot === 'data' &&
+      !part.relationships.some(relation => relation.type.endsWith('/image'));
+    const mutable = !nodeOnly || slot === 'drawing' || slot === 'data' && !modelReadOnly;
+    return [slot, mutable ? cloneOoxmlNode(part.syntax) : part.syntax];
+  }));
   const parts = Object.fromEntries(Object.entries(docs).map(([slot, doc]) => [slot, root(doc)]));
   const { data, drawing } = parts;
   const viewport = { ...shape.diagram.viewport, pptxBranchLayout: true };
@@ -37,13 +53,17 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
     action();
     if (reverse) reflectProcess(drawing, viewport);
   };
-  let edited;
+  let edited, picture;
   switch (command.kind) {
+    case 'presentation.replaceImage':
+      picture=replaceDiagramNodePicture(ast,slide,shape,docs,profile,command,sourceEntries,targeted);
+      edited=Object.keys(picture.bindings);
+      break;
     case 'presentation.setDiagramNodeText': {
       const aligned = command.anchor !== undefined && setNodeAnchor(data, drawing, command.nodeId, command.anchor);
       const formatted = command.format !== undefined && setNodeFormat(data, drawing, command.nodeId, command.format, profile);
       const renamed = ((command.anchor === undefined && command.format === undefined) || command.text !== undefined)
-        && editText(data, drawing, command.nodeId, command.text, profile);
+        && editText(data, drawing, command.nodeId, command.text, profile, false, targeted ? docs : undefined);
       edited = aligned || formatted || renamed ? ['data', 'drawing'] : [];
       break;
     }
@@ -95,11 +115,12 @@ export function editPptxDiagramAst(ast, slide, shape, command, sourceEntries) {
   if (!edited.length) return undefined;
   if (['presentation.insertDiagramNode','presentation.deleteDiagramNode','presentation.changeDiagramNodeLevel'].includes(command.kind))
     refreshDiagramColors(data,drawing);
-  const markup = Object.freeze(Object.fromEntries(Object.entries(original).map(([slot, part]) => [
-    slot, edited.includes(slot) ? Object.freeze({ ...part, syntax: freezePptxTextMarkup(docs[slot]) }) : part,
+  const revised = Object.freeze(Object.fromEntries(Object.entries(original).map(([slot, part]) => [
+    slot, edited.includes(slot) ? Object.freeze({ ...part,...picture?.bindings[slot], syntax: targeted ? docs[slot] : freezePptxTextMarkup(docs[slot]) }) : part,
   ])));
-  const diagram = projectCurrentPptxDiagram(ast, slide, markup, sourceEntries);
-  return Object.freeze({ diagram, diagramMarkup: markup,
+  const markup = splitSharedDiagramMarkup(ast,slide,shape,revised,edited);
+  const diagram = projectCurrentPptxDiagram(picture?{...ast,...picture.resources}:ast,slide,markup,sourceEntries);
+  return Object.freeze({ diagram, diagramMarkup: markup,...(picture?{resources:picture.resources}:{}),
     diagramChangedSlots: Object.freeze([...new Set([...(shape.diagramChangedSlots ?? []), ...edited])]),
   });
 }
@@ -198,7 +219,7 @@ function setNodeAnchor(model, drawing, nodeId, anchor) {
   return changed;
 }
 
-function editText(model, drawing, nodeId, value, profile, allowEmpty = false) {
+function editText(model, drawing, nodeId, value, profile, allowEmpty = false, docs = undefined) {
   const records = modelRecords(model);
   const selected = records.find(item => item.id === nodeId && ['node', 'asst'].includes(item.type));
   if (!selected) throw new Error('PPTX diagram semantic node does not exist');
@@ -209,8 +230,19 @@ function editText(model, drawing, nodeId, value, profile, allowEmpty = false) {
     throw new TypeError('PPTX diagram text must contain 1–4096 printable characters');
   }
   if (selected.text === value && linked.every(shape => diagramText(firstChild(shape, 'txBody')) === value)) return false;
-  replaceText(body, value, profile);
-  for (const shape of linked) replaceText(firstChild(shape, 'txBody'), value, profile);
+  const cached = linked.map(shape => firstChild(shape, 'txBody'));
+  if (docs) {
+    const rewrite = (source, bodies) => replacePptxDiagramNodes(source, new Map(bodies.map(target => {
+      const edited = cloneOoxmlNode(target);
+      replaceText(edited, value, profile);
+      return [target, edited];
+    })));
+    docs.data = rewrite(docs.data, [body]);
+    docs.drawing = rewrite(docs.drawing, cached);
+  } else {
+    replaceText(body, value, profile);
+    for (const target of cached) replaceText(target, value, profile);
+  }
   return true;
 }
 

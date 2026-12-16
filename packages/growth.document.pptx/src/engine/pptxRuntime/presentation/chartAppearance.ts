@@ -68,6 +68,12 @@ function readManualLayout(owner) {
   });
 }
 
+function readPointNumberFormat(point) {
+  const format=firstChild(point,'numFmt');
+  if (!format) return;
+  return compact({code:attribute(format,'formatCode'),sourceLinked:boolean(attribute(format,'sourceLinked'))});
+}
+
 function readLabels(node) {
   if (!node) return undefined;
   const value = Object.fromEntries(Object.entries(CHART_DATA_LABEL_XML_FIELDS).map(([field,local]) => [field,boolean(valueOf(node,local))]));
@@ -155,7 +161,7 @@ export function readPptxChartAppearance(root, area, parsePaint) {
       marker: marker && compact({ symbol:valueOf(marker,'symbol'), size:number(valueOf(marker,'size')) }),
       points: elementChildren(labels,'dLbl').map(point => compact({
         index:number(valueOf(point,'idx')), ...readLabels(point), text:firstChild(point,'tx') && readChartTitle(point),
-        textEditable: editableChartText(point), layout: readManualLayout(point),
+        textEditable: editableChartText(point), layout: readManualLayout(point), numberFormat: readPointNumberFormat(point),
       })),
     });
   });

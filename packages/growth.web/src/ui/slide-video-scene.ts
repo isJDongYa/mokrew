@@ -78,7 +78,7 @@ export function planVideo(pages: Fields[], options: Options) {
     if (!posters) for (const [key, shape] of objects) {
       if (!['video','audio'].includes(stringValue(shape.type))) continue;
       const playback = object(shape.playback), trim = object(shape.mediaTrim);
-      if (playback.narration && settings.showNarration === false) continue;
+      if ((shape.shapeNarration ?? playback.narration) && settings.showNarration === false) continue;
       const at = playback.autoplay ? 0 : objectClick(key);
       if (at === undefined) continue;
       const offset = at + numeric(playback.startDelayMs);

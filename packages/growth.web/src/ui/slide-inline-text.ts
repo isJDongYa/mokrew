@@ -325,9 +325,11 @@ export type SlideInlineEditor = {
   value(): string;
   paragraphs(): Fields[];
   selection(): SlideTextOffsets;
+  syncSelection(): void;
   currentFormat(): Fields | undefined;
   selectedFormats(): Fields[];
   composing(): boolean;
+  hasDraft(): boolean;
   formatInsertion(style: Fields, range: SlideTextOffsets): void;
   formatSelection(style: Fields | undefined, range: SlideTextOffsets): void;
   previewSelection(style: Fields | undefined, range: SlideTextOffsets): void;
@@ -558,9 +560,10 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
     return write;
   }
 
-  root.ownerDocument.addEventListener('selectionchange', () => {
+  function syncSelection(): void {
     if (!focusTransferred && root.ownerDocument.activeElement === root) remember();
-  }, events);
+  }
+  root.ownerDocument.addEventListener('selectionchange', syncSelection, events);
   root.addEventListener('compositionstart', () => {
     typing = undefined;
     closePaste();
@@ -695,7 +698,8 @@ export function editSlideInline(options: Options): SlideInlineEditor | undefined
   if (initial?.insert !== undefined) replace(initial.insert, { start, end });
   else remember({ start, end });
   return { root, value: () => bodyText(draft), paragraphs: () => draft,
-    selection, composing: () => composition !== undefined,
+    selection, syncSelection, composing: () => composition !== undefined,
+    hasDraft: () => composition !== undefined || draft !== paragraphs,
     currentFormat, selectedFormats: () => slideTextFormats(draft, selected, options.inheritedFormat),
     formatInsertion, formatSelection, previewSelection, formatParagraphs, replace, copy, paste, finish,
     retainDraft: () => { finish('retain') } };

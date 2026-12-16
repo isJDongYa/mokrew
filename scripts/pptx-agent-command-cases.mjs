@@ -27,6 +27,22 @@ export function registerPptxAgentCommandCases({scenario,cmd,batch,prepare,fromOr
   const show = cmd('addCustomShow',{name:'Route A',slideIds:['256','258','259']});
   const shows = prepare('14',batch(show,cmd('addCustomShow',{name:'Route B',slideIds:['257','260']})));
   const metric={partPath:'customXml/survey-profile.xml',role:'characteristic',index:0,field:'relation',value:'lt'};
+  const styleId = '{5940675A-B579-460E-94D1-54222C63F5DA}';
+  const defaults = cmd('setDocumentDefaults',{recentColors:['#012345','#fe1200'],defaultTableStyleId:styleId,
+    declaredConformance:'transitional'});
+  scenario('PC-193','07',defaults,async ctx => {
+    const view = await ctx.read({scope:'overview',detail:true});
+    const colors = view.recentColors?.items ?? [];
+    assert.equal(view.declaredConformance,ctx.changed?'transitional':undefined);
+    await ctx.reject(cmd('setDocumentDefaults',{declaredConformance:'strict'}),/package family/u);
+    assert.equal(view.defaultTableStyleId,ctx.changed ? styleId : '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}');
+    assert.deepEqual(colors,ctx.changed ? ['012345','FE1200'].map(val => ({
+      kind:'srgbClr',components:{val},transforms:[],
+    })) : []);
+    await ctx.reject(cmd('setDocumentDefaults',{recentColors:['#ABC']}),/recent color/u);
+    await ctx.reject(cmd('setDocumentDefaults',{defaultTableStyleId:'{00000000-0000-0000-0000-000000000000}'}),/Unknown PPTX table style/u);
+    return [view.defaultTableStyleId,colors];
+  });
   scenario('PC-190','shared223', cmd('setCustomXmlMetadata',metric),async ctx => {
     const view = await ctx.read({scope:'overview',detail:true,limit:100});
     const entry = view.customXmlMetadata.items.find(item=>item.partPath===metric.partPath);

@@ -17,6 +17,7 @@ const [
   api('document', 'opc/opc/package.js'),
   api('document', 'opc/ooxml/xmlAst.js'),
 ]);
+const { zipDirectory } = await api('document', 'opc/opc/zipCentralDirectory.js');
 const plain = 'pptx-36-dispatch-package.pptx';
 const strict = 'pptx-37-strict-channel-survey.pptx';
 const printMaster = 'pptx-17-master-layout-design.pptx';
@@ -34,6 +35,30 @@ const byPart = (source, part) => source.relationshipSets.find(set => set.sourceP
 const collect = list => list.flatMap(item => [item, ...collect(item.children ?? [])]);
 
 mkdirSync(output, { recursive: true });
+
+test('ZIP end record search stays inside the comment limit and respects the input view', () => {
+  const source = load(plain);
+  const expected = zipDirectory(source);
+  const trailer = source.length - 22;
+  assert.equal(source.readUInt32LE(trailer), 0x06054b50);
+  assert.equal(source.readUInt16LE(trailer + 20), 0);
+  for (const size of [0, 1, 21, 22, 23, 512, 65535]) {
+    const bytes = Buffer.concat([Buffer.alloc(13), source, Buffer.alloc(size), Buffer.alloc(5)]).subarray(13, -5);
+    bytes.writeUInt16LE(size, trailer + 20);
+    if (size > 22) {
+      bytes.writeUInt32LE(0x06054b50, source.length);
+      bytes.writeUInt16LE(65535, source.length + 20);
+    }
+    assert.deepEqual(zipDirectory(bytes), expected);
+    if (size) assert.throws(() => zipDirectory(bytes.subarray(0, bytes.length - 1)), {code:'ooxml-zip-central-directory'});
+  }
+  const empty = Buffer.alloc(22);
+  empty.writeUInt32LE(0x06054b50);
+  assert.deepEqual(zipDirectory(empty), []);
+  for (const invalid of [Buffer.alloc(0), empty.subarray(0, 21), Buffer.concat([empty, Buffer.alloc(65536)])]) {
+    assert.throws(() => zipDirectory(invalid), {code:'ooxml-zip-central-directory', offset:invalid.length});
+  }
+});
 
 function record(name, file, details) {
   const source = load(file);
@@ -281,4 +306,158 @@ test('PPTX-P410 retains an undecodable embedded font and its load status through
   } finally {
     document.close();
   }
+});
+
+test('report missing drawing targets without bypassing package rejection or growing an unbounded list', () => {
+  const { entries } = parsePptxDocument(load(timed));
+  const rels = 'ppt/slides/_rels/slide1.xml.rels';
+  const raw = decodeOoxmlXmlSource(entries.get(rels));
+  const missing = Array.from({ length: 160 }, (_, i) => '<Relationship Id="missing' + i
+    + '" Type="http://schemas.microsoft.com/office/2007/relationships/diagramDrawing"'
+    + ' Target="../diagrams/absent' + i + '.xml"/>');
+  const next = raw.replace(/<\/(?:[\w.-]+:)?Relationships>/u, end => missing.join('') + end);
+  assert.notEqual(raw, next);
+  const copy = new Map(entries);
+  copy.set(rels, Buffer.from(next));
+  assert.throws(() => parsePptxDocument(writeOoxmlArchive(copy)), ({ diagnostic }) => {
+    assert.equal(diagnostic.code, 'broken-relationship');
+    assert.equal(diagnostic.missingTargetCount, missing.length);
+    assert.equal(diagnostic.missingTargets.length, 128);
+    assert.equal(diagnostic.location.relationshipId, 'missing0');
+    assert.deepEqual(diagnostic.missingTargets[127], {
+      relationshipId: 'missing127', sourcePart: 'ppt/slides/slide1.xml', partPath: rels,
+      target: '../diagrams/absent127.xml', resolvedTarget: 'ppt/diagrams/absent127.xml',
+    });
+    assert.ok(Object.isFrozen(diagnostic.missingTargets));
+    assert.ok(diagnostic.missingTargets.every(Object.isFrozen));
+    return true;
+  });
+});
+
+test('Modern review relationship errors identify the affected slide without accepting orphaned threads', () => {
+  const source = load('pptx-52-native-review-anchors.pptx');
+  const { entries } = parsePptxDocument(source);
+  const partPath = 'ppt/slides/slide1.xml';
+  const rels = 'ppt/slides/_rels/slide1.xml.rels';
+  const verify = (part, match, replacement, message, expected) => {
+    const edited = new Map(entries);
+    const before = decodeOoxmlXmlSource(edited.get(part));
+    const after = before.replace(match, replacement);
+    assert.notEqual(before, after);
+    edited.set(part, Buffer.from(after));
+    assert.throws(() => parsePptxDocument(writeOoxmlArchive(edited)), ({ diagnostic }) => {
+      assert.equal(diagnostic.code, 'broken-relationship');
+      assert.match(diagnostic.message, message);
+      assert.deepEqual(diagnostic.location, { partPath, ...expected });
+      return true;
+    });
+  };
+  verify(partPath, /<p188:commentRel [^>]*\/>/u, '', /0 references, 1 relationships/u,
+    { relationshipId: 'rSlideReview', target:'../comments/thread1.xml' });
+  verify(rels, /<Relationship Id="rSlideReview"[^>]*\/>/u, '', /1 references, 0 relationships/u,
+    { relationshipId: 'rSlideReview' });
+  verify(partPath, 'r:id="rSlideReview"', 'r:id="rUnbound"', /relationship is missing/u,
+    { relationshipId: 'rUnbound' });
+});
+
+test('PPTX open validates references in the raw slide, independently from later strict save checks', async () => {
+  const {validatePptxPackageForSave}=await api('growth.document.pptx','engine/pptxRuntime/presentation/validation.js');
+  const bytes=load(timed), {entries}=parsePptxDocument(bytes);
+  const partPath='ppt/slides/slide1.xml';
+  const source=decodeOoxmlXmlSource(entries.get(partPath));
+  const edited=(from,to)=>{
+    const copy=new Map(entries), xml=source.replace(from,to);
+    assert.notEqual(xml,source);
+    copy.set(partPath,Buffer.from(xml));
+    return copy;
+  };
+  const results=[];
+  for(const [element,from,to] of [
+    ['a:stCxn','<a:stCxn id="4"','<a:stCxn id="00420001"'],
+    ['a:endCxn','<a:endCxn id="5"','<a:endCxn id="420001"'],
+    ['p:spTgt','<p:spTgt spid="6"','<p:spTgt spid="420001"'],
+    ['p:tn','<p:cond delay="0"/>','<p:cond delay="0"><p:tn val="420001"/></p:cond>'],
+  ]){
+    const copy=edited(from,to), data=writeOoxmlArchive(copy);
+    const location={partPath,target:'420001',element};
+    const check=error=>{
+      assert.equal(error.diagnostic?.code,'broken-relationship');
+      assert.deepEqual(error.diagnostic.location,location);
+      return true;
+    };
+    assert.throws(()=>parsePptxDocument(data),check);
+    assert.throws(()=>validatePptxPackageForSave(copy),check);
+    results.push({location,sha256:hash(data),refused:['open','save']});
+  }
+  const duplicate=edited('<p:cNvPr id="7"','<p:cNvPr id="0002"');
+  const conflict=parsePptxDocument(writeOoxmlArchive(duplicate)).ast.identityConflicts;
+  assert.deepEqual(conflict.map(c=>[c.code,c.shapeId,c.partPath]),[['duplicate-shape-id','2',partPath]]);
+  assert.throws(()=>validatePptxPackageForSave(duplicate),/duplicate shape Id 2/u);
+  // A failed open cannot contaminate the next session, even on the same paths.
+  const valid=edited('<p:spTgt spid="6"','<p:spTgt spid="0006"');
+  assert.equal(parsePptxDocument(writeOoxmlArchive(valid)).ast.identityConflicts,undefined);
+  assert.equal(validatePptxPackageForSave(valid).slides,2);
+  const last='ppt/slides/slide2.xml', saved=valid.get(last);
+  valid.set(last,edited('<a:endCxn id="5"','<a:endCxn id="420001"').get(partPath));
+  assert.throws(()=>validatePptxPackageForSave(valid),error=>{
+    assert.deepEqual(error.diagnostic?.location,{partPath:last,target:'420001',element:'a:endCxn'});
+    return true;
+  });
+  valid.set(last,saved);
+  assert.equal(validatePptxPackageForSave(valid).slides,2);
+  assert.deepEqual(load(timed),bytes);
+  record('reference-validation',timed,{results,conflict,validPaddedId:true,recheckedLastSlide:last});
+});
+
+test('Read-only validation still projects nested compatibility attributes and default-namespace choices', async () => {
+  const {validatePptxPackageForSave}=await api('growth.document.pptx','engine/pptxRuntime/presentation/validation.js');
+  const {entries}=parsePptxDocument(load(timed));
+  const part='ppt/slides/slide1.xml';
+  const target='<p:spTgt spid="6"/>';
+  const compatibility='http://schemas.openxmlformats.org/markup-compatibility/2006';
+  const source=decodeOoxmlXmlSource(entries.get(part));
+  assert.ok(source.includes(target));
+  function input(replacement){
+    const result=new Map(entries);
+    result.set(part,Buffer.from(source.replace(target,replacement)));
+    return result;
+  }
+  const illegal=input('<p:spTgt spid="6" xmlns:x="'+compatibility+'" xmlns:bad="urn:test:unavailable" x:MustUnderstand="bad"/>');
+  assert.throws(()=>parsePptxDocument(writeOoxmlArchive(illegal)),/MustUnderstand/u);
+  assert.throws(()=>validatePptxPackageForSave(illegal),/MustUnderstand/u);
+  const wrap=inside=>'<AlternateContent xmlns="'+compatibility+'" xmlns:bad="urn:test:unavailable">'+inside+'</AlternateContent>';
+  const choice='<Choice Requires="bad"><p:spTgt spid="420001"/></Choice>';
+  const fallback='<Fallback>'+target+'</Fallback>';
+  const wrongOrder=input(wrap(fallback+choice));
+  assert.throws(()=>parsePptxDocument(writeOoxmlArchive(wrongOrder)),/Choice elements followed/u);
+  assert.throws(()=>validatePptxPackageForSave(wrongOrder),/Choice elements followed/u);
+  const valid=input(wrap(choice+fallback));
+  assert.equal(parsePptxDocument(writeOoxmlArchive(valid)).ast.identityConflicts,undefined);
+  validatePptxPackageForSave(valid);
+});
+
+test('The last declared slide is checked for its root, profile and retired IDs on every open',async()=>{
+  const {validatePptxPackageForSave}=await api('growth.document.pptx','engine/pptxRuntime/presentation/validation.js');
+  const {pptxIdentityExtension:uri,pptxIdentityNamespace:ns}=await api('growth.document.pptx','engine/pptxRuntime/ast/nodeIdentity.js');
+  const {entries,ast}=parsePptxDocument(load(timed));
+  const last=ast.presentation.slides.at(-1),part=last.partPath;
+  assert.equal(part,'ppt/slides/slide2.xml');
+  const xml=decodeOoxmlXmlSource(entries.get(part));
+  const replace=value=>new Map(entries).set(part,Buffer.from(value));
+  for(const [bad,message] of [
+    [xml.replace('<p:sld ','<p:notes ').replace('</p:sld>','</p:notes>'),/sld root is missing/],
+    [xml.replace('http://schemas.openxmlformats.org/presentationml/2006/main','urn:incorrect-profile'),/namespace does not match/],
+  ]){
+    const parts=replace(bad);
+    assert.throws(()=>validatePptxPackageForSave(parts),message);
+    assert.throws(()=>parsePptxDocument(writeOoxmlArchive(parts)),message);
+  }
+  const identities='<p:extLst><p:ext uri="'+uri+'"><mk:retired xmlns:mk="'+ns+'" ids="44 00045 44 0"/></p:ext></p:extLst>';
+  const withIds=replace(xml.replace('</p:sld>',identities+'</p:sld>'));
+  const input=writeOoxmlArchive(withIds);
+  const retired=parsePptxDocument(input).ast.retiredIdentities.shapes;
+  assert.deepEqual(retired[last.id],['44','45']);
+  assert.ok(Object.isFrozen(retired[last.id]));
+  assert.deepEqual(parsePptxDocument(load(timed)).ast.retiredIdentities,ast.retiredIdentities);
+  record('last-slide-root',timed,{part,lastId:last.id,retired,sha256:hash(input)});
 });

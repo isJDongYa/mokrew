@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorSlideLifecycle.mjs
 import { PPTX_MODERN_COMMENTS_CONTENT_TYPE, PPTX_MODERN_COMMENTS_RELATIONSHIP } from './modernComments.js';
 import { writePptxSlideCreationId } from './slideCreationId.js';
+import { slideDesignTagUri } from '../ast/designMetadata.js';
 import { copyPptxModernCommentPart } from './modernCommentCopies.js';
 import { clonePptxOwnedChartPart, detachedPptxChartWorkbooks, isPptxChartRelationship } from './ownedChartParts.js';
 import * as path from 'node:path';
@@ -73,6 +74,19 @@ function duplicateSlide(entries, command) {
   const mainRoot = root(main);
   const slideList = firstChild(mainRoot, 'sldIdLst') ?? ensureChild(mainRoot, 'sldIdLst', mainRoot.name.prefix, inspection.profile.presentationml);
   const declaration = slideDeclaration(slideList, inspection.profile.relationshipAttributes, slideId, relationshipId);
+  const prior=elementChildren(slideList,'sldId').find(el=>attribute(el,'id')===source.id);
+  const priorList=firstChild(prior,'extLst');
+  if(priorList) {
+    const tags=cloneOoxmlNode(priorList);
+    tags.children=elementChildren(tags,'ext').filter(el=>el.name.namespaceUri===slideList.name.namespaceUri &&
+      attribute(el,'uri')?.toUpperCase()===slideDesignTagUri);
+    if(tags.children.length) {
+      for (const decl of prior.attributes) if(decl.name.namespaceUri===OOXML_NAMESPACE.xmlns &&
+        !tags.attributes.some(a=>a.name.namespaceUri===OOXML_NAMESPACE.xmlns && a.name.localName===decl.name.localName))
+        tags.attributes.push({...decl});
+      declaration.children.push(tags);
+    }
+  }
   insertElementAt(slideList, 'sldId', position, declaration);
   if (command.sectionId === undefined) insertSectionMembership(mainRoot, slideList, source.id, slideId);
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
@@ -368,8 +382,8 @@ function addSlide(entries, command) {
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
 }
 
-function setSlideHidden(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
+function setSlideHidden(entries, command, bound) {
+  const context = bound ?? slideEditContext(entries, command.slideId);
   if (command.kind === 'presentation.setSlideMasterShapes') {
     const visible = requiredBoolean(command.showMasterShapes, 'showMasterShapes');
     setOoxmlAttribute(context.slideRoot, ooxmlName('', 'showMasterSp', ''), visible ? undefined : '0');

@@ -4,6 +4,7 @@ import { inspectPptxQuality, qualityCodes } from '../ast/quality.js';
 import { pptxPageRectangle } from '../ast/region.js';
 import { difference, overlaps } from './pageInspection.js';
 import { renderPage } from './pageRaster.js';
+import type { createPptxPageCache } from './pageCache.js';
 import type { Source } from './pageRaster.js';
 import type { Props } from './textLayout.js';
 
@@ -12,7 +13,8 @@ export const deliveryCodes = [...qualityCodes, 'font-fallback', 'text-overflow',
 
 // This report is a local projection. External declarations are never followed
 // and glyph presence cannot be certified from a successful font lookup alone.
-export function deliveryReport(source: Source, saved: Source, options: Props, signal?: AbortSignal, format?: PptxDeliveryFormat) {
+export function deliveryReport(source: Source, saved: Source, options: Props, signal?: AbortSignal, format?: PptxDeliveryFormat,
+  cache?: ReturnType<typeof createPptxPageCache>) {
   const { ast } = source;
   const { offset = 0, limit = 24, issueKind, page, slideId } = options;
   if (![offset, limit].every(Number.isSafeInteger) || offset < 0 || limit < 1 || limit > 100) throw new RangeError('交付报告分页无效。');
@@ -80,6 +82,12 @@ export function deliveryReport(source: Source, saved: Source, options: Props, si
       continue;
     }
     try {
+      const previousReport = visual ? undefined : cache?.delivery(source,index,signal);
+      if (previousReport?.issues) {
+        for (const issue of previousReport.issues) add(issue);
+        measured++;
+        continue;
+      }
       const raster = renderPage(source, slide, { width: 640 }, signal);
       const { boxes, metadata } = raster;
       if (visual) {
@@ -98,31 +106,37 @@ export function deliveryReport(source: Source, saved: Source, options: Props, si
           }
         }
       }
+      const issues:Props[] = [];
+      function observed(issue: Props) {
+        add(issue);
+        if (previousReport && issues.length<=1024) issues.push(issue);
+      }
       const coverage = overlaps(raster);
       for (const candidate of coverage.candidates) {
         if (candidate.reason === 'text-on-text' || candidate.reason === 'opaque-frame' && candidate.full) {
-          add({ ...address, code: 'text-obscured', severity: 'warning', ...candidate });
+          observed({ ...address, code: 'text-obscured', severity: 'warning', ...candidate });
         }
       }
-      if (coverage.truncated) add({ ...address, code: 'incomplete', reason: 'overlap-limit', severity: 'warning' });
+      if (coverage.truncated) observed({ ...address, code: 'incomplete', reason: 'overlap-limit', severity: 'warning' });
       measured++;
       for (const line of boxes) {
         const target = { ...address, shapeId: line.shapeId, cellId: line.cellId, inherited: line.inherited };
-        if (!line.measured) add({ ...target, code: 'unsupported-font', severity: 'warning' });
+        if (!line.measured) observed({ ...target, code: 'unsupported-font', severity: 'warning' });
         if (line.overflow.x || line.overflow.y || line.clippedRanges.length) {
-          add({ ...target, code: 'text-overflow', severity: line.clippedRanges.length ? 'error' : 'warning',
+          observed({ ...target, code: 'text-overflow', severity: line.clippedRanges.length ? 'error' : 'warning',
             overflow: line.overflow, lineCount: line.lineCount, clippedRanges: line.clippedRanges });
         }
-        for (const font of line.fonts) if (font.fallback) add({ ...target, code: 'font-fallback', severity: 'warning', ...font });
+        for (const font of line.fonts) if (font.fallback) observed({ ...target, code: 'font-fallback', severity: 'warning', ...font });
       }
       const diagnosed = new Set<string>();
       for (const failure of metadata.failures) {
         diagnosed.add(failure.reason + ':' + (failure.resourceId ?? failure.shapeId ?? 'background'));
-        add({ ...address, ...failure, code: failure.reason.includes('image') ? 'unavailable-image' : 'render-limitation', severity: 'error' });
+        observed({ ...address, ...failure, code: failure.reason.includes('image') ? 'unavailable-image' : 'render-limitation', severity: 'error' });
       }
       for (const reason of metadata.limitations) if (!diagnosed.has(reason)) {
-        add({ ...address, code: 'render-limitation', reason, severity: 'warning' });
+        observed({ ...address, code: 'render-limitation', reason, severity: 'warning' });
       }
+      previousReport?.remember?.(issues,metadata);
     } catch {
       signal?.throwIfAborted();
       unmeasured++;

@@ -25,6 +25,26 @@ export function writePptxChartSeries(entries: Map<string, Uint8Array>, edit: Ppt
     const formula = firstChild(source, 'f');
     if (!formula || !firstChild(source, 'numCache')) throw new Error('PPTX chart numeric cache changed before writeback');
     setElementText(formula, edit.formula);
+    if(edit.categoryFormula && edit.categories) {
+      const ref=firstChild(firstChild(series,'cat'),'strRef');
+      const f=firstChild(ref,'f');
+      if (!f || !firstChild(ref,'strCache')) throw new Error('PPTX chart category cache changed before writeback');
+      setElementText(f,edit.categoryFormula);
+      replaceChartCache(ref,edit.categories,'string',ref.name.prefix,ref.name.namespaceUri);
+    }
+    if (edit.pointIndices) {
+      const ns=source.name.namespaceUri;
+      for(const [parent,name] of [[series,'dPt'],[firstChildInNamespace(series,'dLbls',ns),'dLbl']]) {
+        if(!parent) continue;
+        for(const point of elementChildrenInNamespace(parent,name,ns)) {
+          const idx=firstChildInNamespace(point,'idx',ns);
+          const next=edit.pointIndices[Number(attribute(idx,'val'))];
+          if(next===undefined) throw new Error('Chart point index is outside the tracked range');
+          if(next<0) parent.children.splice(parent.children.indexOf(point),1);
+          else setOoxmlAttribute(idx,ooxmlName('','val',''),String(next));
+        }
+      }
+    }
     if (edit.references) {
       const ns = source.name.namespaceUri;
       const c15 = 'http://schemas.microsoft.com/office/drawing/2012/chart';

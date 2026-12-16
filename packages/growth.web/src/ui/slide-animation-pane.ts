@@ -160,6 +160,10 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
       field('accelerate', ['加速（%）', 'Accelerate (%)'], effect.accelerate ?? 0, 'number'),
       field('decelerate', ['减速（%）', 'Decelerate (%)'], effect.decelerate ?? 0, 'number'),
     ];
+    if (effect.preset === 'motion-path' || effect.bounceEnd !== undefined || effect.presetBounceEnd !== undefined) {
+      fields.push(field('bounceEnd',['末尾弹跳（%）','Bounce end (%)'],effect.bounceEnd ?? '', 'number'),
+        field('presetBounceEnd',['弹跳预设（%）','Bounce preset (%)'],effect.presetBounceEnd ?? '', 'number'));
+    }
     if (effect.preset === 'motion-path') fields.push(field('path', ['路径坐标', 'Path coordinates'], effect.motionPath ?? defaultPath));
     if (pptxEffectPreset(effect.preset)?.colorAttribute) fields.push(field('color', ['目标颜色', 'Target color'], effect.color ?? defaultColor, 'color'));
     if (records(target?.paragraphs).length || records((target?.textBody as Fields | undefined)?.paragraphs).length) {
@@ -205,6 +209,12 @@ export function mountSlideAnimationPane(app: Workbench, parent: HTMLElement, sli
           ...(accelerate === numeric(effect.accelerate) ? {} : { accelerate }),
           ...(decelerate === numeric(effect.decelerate) ? {} : { decelerate }),
         };
+        for (const key of ['bounceEnd','presetBounceEnd']) {
+          const value=values[key];
+          if (value===undefined) continue;
+          const next=value.trim()===''?null:Number(value);
+          if (next!==(effect[key]??null)) timing[key]=next;
+        }
         if (values.path) timing.motionPath = values.path;
         if (values.color) timing.color = values.color;
         if (values.build && values.build !== (effect.paragraphBuild ?? 'whole')) timing.paragraphBuild = values.build === 'whole' ? null : values.build;

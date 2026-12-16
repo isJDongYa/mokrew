@@ -68,6 +68,9 @@ export function projectPptxAnimations(timing) {
     const paragraphRange = firstDescendant(target, 'pRg');
     const motion = firstDescendant(node, 'animMotion');
     const angle = optionalInteger(attribute(motion,'rAng'));
+    const bounceTargets = elementChildren(firstChild(node,'childTnLst')).filter(child =>
+      child.name.namespaceUri === node.name.namespaceUri && ['anim','animRot','animScale','animMotion'].includes(child.name.localName));
+    const bounceHost = motion ?? bounceTargets[0];
     const iterate=firstChild(node,'iterate');
     const letters=attribute(iterate,'type')==='lt' && attribute(iterate,'backwards')!=='1' && attribute(iterate,'backwards')!=='true';
     output.push(Object.freeze(compact({
@@ -92,7 +95,16 @@ export function projectPptxAnimations(timing) {
       repeatTimes: animationPercentage(repeated),
       accelerate: animationPercentage(attribute(node, 'accel')),
       decelerate: animationPercentage(attribute(node, 'decel')),
+      ...bouncePercentage(node,'presetBounceEnd'),
+      ...bouncePercentage(bounceHost,'bounceEnd'),
       color: /^[0-9a-f]{6}$/iu.test(color ?? '') ? '#' + color.toUpperCase() : undefined,
+      // A preset hint alone cannot supply a target fill. A native fade with
+      // transition="none" still owns a click and an interval in the sequence.
+      timingOnly: attribute(node, 'presetClass') === 'emph' && presetId === '1'
+        && elementChildren(firstChild(node, 'childTnLst')).length === 1
+        && filter?.name.namespaceUri === node.name.namespaceUri && attribute(filter, 'filter') === 'fade'
+        && attribute(filter, 'transition') === 'none' && !firstDescendant(node, 'animClr')
+        && duration(authoredDuration) > 0 ? true : undefined,
       motionPath: attribute(motion, 'path'),
       motionOrigin: motion ? effectivePptxTimingValue('CT_TLAnimateMotionBehavior','origin',attribute(motion,'origin')) : undefined,
       motionAngle: angle === undefined ? undefined : angle / 60000,
@@ -107,6 +119,15 @@ export function projectPptxAnimations(timing) {
   };
   walk(timing);
   return Object.freeze(output);
+}
+
+function bouncePercentage(node,key) {
+  const value = node && getOoxmlAttribute(node,OOXML_NAMESPACE.powerpoint2010,key);
+  if (value === undefined) return {};
+  const text = value.trim();
+  const n = /^(?:[+]?[0-9]+|[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)%)$/u.test(text)
+    ? animationPercentage(text) : undefined;
+  return n === undefined || n < 0 || n > 100 ? { [key+'Invalid']:value } : { [key]:n };
 }
 
 function animationPercentage(value) {

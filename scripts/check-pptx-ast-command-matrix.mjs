@@ -111,6 +111,64 @@ test('Text | use absolute AST offsets across linked runs and break tokens', () =
   });
 });
 
+test('Successive drawing edits share only unchanged immutable write sets', () => {
+  const d = fixture('02');
+  const target = { ...first, shapeId: '3' };
+  edit(d, 'setShapeName', { ...target, name: 'Panel A' });
+  const a = d.ast();
+  const written = a.dirtyNodeIds.find(id => id.endsWith(':3'));
+  assert.ok(written);
+  assert.ok(Object.isFrozen(a.dirtyNodeIds) && Object.isFrozen(a.dirtyFields[written]));
+  edit(d, 'setShapeName', { ...target, name: 'Panel B' });
+  const b = d.ast();
+  assert.strictEqual(b.dirtyNodeIds, a.dirtyNodeIds);
+  assert.strictEqual(b.dirtyFields, a.dirtyFields);
+  edit(d, 'setShapeHidden', { ...target, hidden: true });
+  const c = d.ast();
+  assert.notStrictEqual(c.dirtyFields, b.dirtyFields);
+  assert.strictEqual(c.dirtyNodeIds, b.dirtyNodeIds);
+  assert.deepEqual(b.dirtyFields[written], ['name']);
+  assert.deepEqual(c.dirtyFields[written], ['name', 'hidden']);
+  edit(d, 'setSlideHidden', { ...first, hidden: true });
+  assert.notStrictEqual(d.ast().dirtyNodeIds, c.dirtyNodeIds);
+  assert.equal(d.ast().dirtyNodeIds.length, c.dirtyNodeIds.length + 1);
+  verify(d, s => [shape(s, '3').name, shape(s, '3').hidden, deck(s).slides[0].hidden]);
+});
+
+test('Drawing properties | direct edits retain batch rollback, permissions, history and serialization', () => {
+  const d = fixture('02');
+  const before = d.ast();
+  const target = { ...first, shapeId: '3' };
+  const rename = { kind: 'presentation.setShapeName', ...target, name: 'Panel A' };
+  const locked = { kind: 'presentation.setShapeLocks', ...target, locks: { noSelect: true } };
+  for (const commands of [
+    [rename, { kind: 'presentation.setSlideHidden', ...first, hidden: 1 }],
+    [rename, { kind: 'presentation.setShapesHidden', ...first, hidden: true, shapeIds: ['4', '4'] }],
+    [locked, rename],
+  ]) {
+    assert.throws(() => d.apply({ kind: 'document.batch', commands }, { baseRevision: 0 }));
+    assert.strictEqual(d.ast(), before);
+    assert.equal(d.state().revision, 0);
+    assert.equal(d.state().dirty, false);
+    assert.equal(d.retainedState().history, 0);
+  }
+  edit(d, 'setShapeName', { ...target, name: rename.name });
+  const renamed = d.ast();
+  assert.equal(d.apply(rename).changed, false);
+  assert.strictEqual(d.ast(), renamed);
+  edit(d, 'setShapeDecorative', { ...target, decorative: true });
+  edit(d, 'setShapeHidden', { ...target, hidden: true });
+  edit(d, 'setShapesHidden', { ...first, shapeIds: ['4', '5'], hidden: true });
+  edit(d, 'setSlideMasterShapes', { ...first, showMasterShapes: false });
+  edit(d, 'setSlideHidden', { ...first, hidden: true });
+  edit(d, 'setShapeLocks', { ...target, locks: locked.locks });
+  assert.throws(() => d.apply({ ...rename, name: 'Panel B' }));
+  const project = s => [shape(s, '3').name, shape(s, '3').decorative, shape(s, '3').locks?.noSelect,
+    ...['3', '4', '5'].map(id => shape(s, id).hidden), deck(s).slides[0].showMasterShapes, deck(s).slides[0].hidden];
+  assert.deepEqual(project(d), ['Panel A', true, true, true, true, true, false, true]);
+  verify(d, project);
+});
+
 test('Drawings | transforms, visibility and locks', () => {
   const d = fixture('02');
   const selection = { ...first, shapeIds: ['3', '4', '5'] };

@@ -571,12 +571,9 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     activate,
     runCommand,
     search:()=>showSearch(search),
-    buttonGroups:(tabId:string)=>available.find(tab=>tab.id===tabId)?.groups.map(group=>({
-      title:group.caption,buttons:groupCommands(group).flatMap(control=>control instanceof HTMLButtonElement&&control.dataset.officeCommandId
-        ?[{id:control.dataset.officeCommandId,label:control.dataset.officeCommand!}]:[]),
+    commandGroups:(tabId:string)=>available.find(tab=>tab.id===tabId)?.groups.map(group=>({
+      title:group.caption,controls:groupCommands(group),
     }))??[],
-    commandControl:(tabId:string,id:string)=>available.find(tab=>tab.id===tabId)?.groups
-      .flatMap(groupCommands).find(control=>control.dataset.officeCommandId===id),
     activeTab: () => current,
     dispose: () => {
       observer.disconnect();

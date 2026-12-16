@@ -7,28 +7,36 @@ import { assignPptxSlideGuideIds, assertPptxSlideGuidesUnlocked } from '../prese
 
 export function setPptxAstViewProperties(ast, command) {
   const previous = ast.presentation.viewProperties;
+  if (previous.conflictingRecommendation && command.readOnlyRecommended !== undefined
+      && command.readOnlyRecommended !== previous.readOnlyRecommended) throw new Error('Ambiguous PPTX read-only recommendation');
   const validated = validatePptxViewProperties({ ...previous, ...command });
-  const byId = new Map(previous.guides.filter(guide => guide.id !== undefined).map(guide => [guide.id, guide]));
-  const edited = validated.guides.map(guide => {
-    const old = byId.get(guide.id);
-    if (!old || guide.colorSourceId === undefined || guide.colorSourceId !== old.colorSourceId
-      || guide.color === old.color && guide.transparency === old.transparency) return guide;
-    const { colorSourceId: _source, ...colorChange } = guide;
-    return colorChange;
-  });
-  // Retain the precision of an existing unit-bearing guide when the
-  // command only changes the grid or another independent view setting.
-  const guides = command.guides === undefined ? previous.guides
-    : assignPptxSlideGuideIds(edited, [...byId.keys()], previous.extendedGuides);
-  assertPptxSlideGuidesUnlocked(previous.guides, guides);
-  const value = Object.freeze({ ...previous, ...currentPptxView(previous, command), ...freezeViewProperties({ ...validated, guides }),
+  function updateGuides(key, extended) {
+    const byId = new Map(previous[key].filter(guide => guide.id !== undefined).map(guide => [guide.id, guide]));
+    const edited = validated[key].map(guide => {
+      const old = byId.get(guide.id);
+      if (!old || guide.colorSourceId === undefined || guide.colorSourceId !== old.colorSourceId
+        || guide.color === old.color && guide.transparency === old.transparency) return guide;
+      const { colorSourceId: _source, ...colorChange } = guide;
+      return colorChange;
+    });
+    // Retain the precision of an existing unit-bearing guide when the
+    // command only changes the grid or another independent view setting.
+    if (command[key] === undefined) return previous[key];
+    const next = assignPptxSlideGuideIds(edited, [...byId.keys()], extended);
+    assertPptxSlideGuidesUnlocked(previous[key], next);
+    return next;
+  }
+  const guides = updateGuides('guides', previous.extendedGuides);
+  const notesGuides = updateGuides('notesGuides', previous.extendedNotesGuides);
+  const value = Object.freeze({ ...previous, ...currentPptxView(previous, command), ...freezeViewProperties({ ...validated, guides, notesGuides }),
+    ...(notesGuides.some(guide => guide.id !== undefined) ? { extendedNotesGuides: true } : {}),
     ...(guides.some(guide => guide.id !== undefined) ? { extendedGuides: true } : {}) });
   if (JSON.stringify(previous) === JSON.stringify(value)) {
     return Object.freeze({ ast, changed: false, changedNodeIds: Object.freeze([]) });
   }
   const nodeId = 'pptx:presentation:view-properties';
   const rootMeta = dirtyNodeMeta(ast.meta);
-  const changes = ['showGuides', 'snapToGrid', 'snapToObjects', 'gridSpacing', 'guides', 'slideViewport', 'normalView']
+  const changes = ['readOnlyRecommended', 'lastView', 'showNotesGuides', 'notesGuides', 'showGuides', 'snapToGrid', 'snapToObjects', 'gridSpacing', 'guides', 'slideViewport', 'normalView']
     .filter(field => JSON.stringify(previous[field]) !== JSON.stringify(value[field]));
   return Object.freeze({
     ast: Object.freeze({
@@ -60,6 +68,10 @@ export function setPptxAstViewProperties(ast, command) {
 
 function freezeViewProperties(value) {
   return Object.freeze({
+    readOnlyRecommended: value.readOnlyRecommended,
+    lastView: value.lastView,
+    showNotesGuides: value.showNotesGuides,
+    notesGuides: Object.freeze(value.notesGuides.map(guide => Object.freeze({ ...guide }))),
     showGuides: value.showGuides,
     snapToGrid: value.snapToGrid,
     snapToObjects: value.snapToObjects,

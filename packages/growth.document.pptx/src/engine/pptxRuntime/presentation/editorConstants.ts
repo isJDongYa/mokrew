@@ -66,6 +66,7 @@ export const SAFE_PPTX_TEXT_ACTIONS = new Set([
 ]);
 export { PPTX_RELATIVE_SHAPE_ACTIONS } from '../ast/drawingAction.js';
 export const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
+export const MEDIA_NARRATION_URI = '{42D2F446-02D8-4167-A562-619A0277C38B}';
 export const MEDIA_EXTENSION_URI = '{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}';
 export const MEDIA_RELATIONSHIP_TYPE = 'http://schemas.microsoft.com/office/2007/relationships/media';
 

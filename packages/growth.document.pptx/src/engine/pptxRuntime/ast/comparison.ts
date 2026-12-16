@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readPptxResourceBytes } from './resourceBytes.js';
+import { hasPptxStagedResources, readPptxResourceBytes } from './resourceBytes.js';
 import { effectivePptxRun } from './textCascade.js';
 import { pptxTimingRecords } from './timingStructure.js';
+import { comparePresentationExtensions } from './comparisonExtensions.js';
 import { selectPptxPage } from './agentView.js';
 
 type Node = Readonly<Record<string, any>>;
-type Version = { readComments?: boolean; ast: Node; entries: ReadonlyMap<string, Uint8Array>; snapshot: string; origin: string };
+type Version = { initialSlides?: readonly Node[]; sourceDigest?: string; readComments?: boolean; ast: Node; entries: ReadonlyMap<string, Uint8Array>; snapshot: string; origin: string };
 type Match = { previous: Node; current: Node; from: number; to: number; basis: string; moved?: boolean };
 type Emit = (kind: string, target: Node, oldValue?: unknown, newValue?: unknown, command?: Node) => void;
 
@@ -30,9 +31,18 @@ const styles = (node?: Node) => select(node, styleKeys);
 const shapeKey = (n: Node) => [n.type, n.placeholder?.type, n.placeholder?.index, n.geometry?.preset, n.chartType, n.rows?.length, n.columns?.length];
 const structure = (n: Node): unknown => [shapeKey(n), n.layout?.type, members(n).map(structure)];
 const anchor = (n: Node) => JSON.stringify([structure(n), n.bounds, members(n).map(m => m.bounds)]);
-function fingerprint(n: Node, version: Version): string {
+// Identical repeated slide bodies share only the digest of their exact
+// signature within this call. Resource bytes are still read on each side.
+function fingerprint(n: Node, version: Version, digests:Map<string,string>): string {
   const image = n.resourceId && readPptxResourceBytes(version.ast, version.entries, n.resourceId);
-  return digest(JSON.stringify([shapeKey(n), text(n), image ? digest(image) : undefined, members(n).map(m => fingerprint(m, version))]));
+  const signature = JSON.stringify([shapeKey(n), text(n), image ? digest(image) : undefined,
+    members(n).map(m => fingerprint(m, version, digests))]);
+  if (signature.length > 2048) return digest(signature);
+  const known = digests.get(signature);
+  if (known) return known;
+  const value = digest(signature);
+  if (digests.size < 256) digests.set(signature, value);
+  return value;
 }
 
 // Only the relative order of matched nodes counts. An insertion alone cannot
@@ -64,15 +74,49 @@ function align(old: Node[], next: Node[], base: Version, live: Version, lineage:
     }
     return map;
   }
+  function pair(from: number, to: number, basis: string) {
+    pairs.push({ previous: old[from]!, current: next[to]!, from, to, basis });
+    a.delete(from); b.delete(to);
+  }
+  // Empty rectangles often have identical content. Only refine a tied bucket
+  // if the *entire* set of positions is a bijection within the same parent.
+  // Do not guess from proximity, ordinal, or a leftover singleton after a move.
+  function matchPositions(xs: number[], ys: number[]) {
+    if (xs.length < 2 || xs.length !== ys.length) return false;
+    const positions = new Map<string, number>();
+    const identities = new Map<string, number>();
+    for (const to of ys) {
+      const n = next[to]!;
+      if (!n.bounds) return false;
+      const key = anchor(n);
+      if (positions.has(key)) return false;
+      positions.set(key, to);
+      if (n.id && n.name) identities.set(JSON.stringify([n.id, n.name]), to);
+    }
+    const resolved: [number, number][] = [];
+    for (const from of xs) {
+      const n = old[from]!;
+      if (!n.bounds) return false;
+      const key = anchor(n), to = positions.get(key);
+      if (to === undefined) return false;
+      // An unchanged native identity elsewhere can mean two objects swapped
+      // places. Geometry alone cannot disambiguate that edit.
+      const named = identities.get(JSON.stringify([n.id, n.name]));
+      if (named !== undefined && named !== to) return false;
+      positions.delete(key);
+      resolved.push([from, to]);
+    }
+    for (const [from, to] of resolved) pair(from, to, 'content-and-position');
+    return true;
+  }
   function match(basis: string, left: (n: Node) => string, right = left, ambiguous = false) {
     const leftKeys = index(old, a, left), rightKeys = index(next, b, right);
     for (const key of new Set([...leftKeys.keys(), ...rightKeys.keys()])) {
       const xs = leftKeys.get(key) ?? [], ys = rightKeys.get(key) ?? [];
       if (key && xs.length === 1 && ys.length === 1) {
-        const from = xs[0]!, to = ys[0]!;
-        pairs.push({ previous: old[from]!, current: next[to]!, from, to, basis });
-        a.delete(from); b.delete(to);
+        pair(xs[0]!, ys[0]!, basis);
       } else if (ambiguous && (!key || xs.length > 1 || ys.length > 1)) {
+        if (kind === 'shape' && basis === 'content-and-resources' && matchPositions(xs, ys)) continue;
         emit(kind + '-ambiguous', { ...target, basis, requiresConfirmation: true }, xs.map(i => id(old[i]!)), ys.map(i => id(next[i]!)));
         xs.forEach(i => a.delete(i)); ys.forEach(i => b.delete(i));
       }
@@ -80,7 +124,23 @@ function align(old: Node[], next: Node[], base: Version, live: Version, lineage:
   }
   if (lineage) match('native-id', id, id, true);
   else {
-    match('content-and-resources', n => fingerprint(n, base), n => fingerprint(n, live), true);
+    // Two pictures may share one raster fallback even though they have
+    // different SVG sources. A resave can drop one fallback and re-encode the
+    // other. Compare each picture in its fixed slot before tying on the bytes.
+    if (kind === 'shape') {
+      const pictureKey = (nodes: Node[], indices: Set<number>) => {
+        const position = (n: Node) => n.type === 'image' && n.bounds ? anchor(n) : '';
+        const slots = index(nodes, indices, position);
+        return (n: Node) => {
+          const key = position(n);
+          return key && slots.get(key)?.length === 1 && n.id && n.name
+            ? JSON.stringify([n.id, n.name, key]) : '';
+        };
+      };
+      match('named-picture-and-position', pictureKey(old, a), pictureKey(next, b));
+    }
+    const digests = new Map<string,string>();
+    match('content-and-resources', n => fingerprint(n, base, digests), n => fingerprint(n, live, digests), true);
     // On an explicitly selected slide, a deletion changes the entire slide's
     // structural signature. Retain a unique native match on this page, never
     // an ordinal guess. Cross-document pairs remain read-only (no restore).
@@ -161,19 +221,109 @@ function bounded(value: unknown) {
   return JSON.parse(json);
 }
 
-export function compareVersions(live: Version, base: Version, selector: Node, sameSession: boolean, signal?: AbortSignal) {
+// Two independent sessions can start from identical bytes. Skip the nested
+// diff only when each slide is still its own immutable source object at the
+// same original position, including after a reorder. Always align first.
+function originalPairs(base: Version, live: Version) {
+  if (!base.initialSlides || !live.initialSlides || !base.sourceDigest || base.sourceDigest !== live.sourceDigest ||
+    base.ast.identityConflicts?.length || live.ast.identityConflicts?.length ||
+    hasPptxStagedResources(base.ast) || hasPptxStagedResources(live.ast)) return;
+  const pairs = new Map<Node, Node>();
+  for (const [i, original] of base.initialSlides.entries()) {
+    const other = live.initialSlides[i];
+    if (other && other.id === original.id) pairs.set(original,other);
+  }
+  return pairs;
+}
+
+// A drawing ID is local to its slide. Check both revisions so a deleted shape
+// can still be selected without accidentally returning a same-numbered sibling
+// from another slide. Never infer a page from its ordinal in the other deck.
+function comparisonSlide(previous: Node, current: Parameters<typeof selectPptxPage>[0], selector: Node, signal?: AbortSignal) {
+  if (selector.slideId!==undefined || selector.page!==undefined) return selectPptxPage(current,selector).slide.id;
+  const requested=selector.shapeId;
+  if (requested===undefined) return;
+  if (typeof requested!=='string' || !requested || requested.length>256) throw new TypeError('需要有效的 PPTX 对象 ID。');
+  const owners = new Set<string>();
+  function visit(elements: readonly Node[], slideId: string) {
+    for (const shape of elements) {
+      if (shape.id===requested) {
+        owners.add(slideId);
+        if (owners.size>1) throw new Error('多个幻灯片使用同一对象 ID，请指定页码或幻灯片 ID。');
+      }
+      if (shape.children) visit(shape.children,slideId);
+    }
+  }
+  for (const deck of [current,previous]) for (const slide of deck.slides) {
+    signal?.throwIfAborted();
+    visit(slide.elements,slide.id);
+  }
+  const [slideId]=owners;
+  if (!slideId) throw new Error('两份演示文稿中都未找到此对象，请重新选择。');
+  if (!current.slides.some((s:Node)=>s.id===slideId)) throw new Error('对象所在的幻灯片已删除，请改为整稿比对。');
+  return selectPptxPage(current,{slideId}).slide.id;
+}
+
+// A selected child is only comparable after its containing groups have been
+// paired. A missing child of a matched group is a deletion. An unpaired group,
+// or a move between different groups, requires confirmation instead.
+function selectedParents(previous: Node[], current: Node[], requested: string) {
+  type Owner = { elements: Node[]; path: string[] };
+  function parents(elements: Node[], found: Owner[] = [], path: string[] = []) {
+    for (const shape of elements) {
+      if (shape.id === requested) found.push({elements,path});
+      if (shape.children) parents(shape.children,found,[...path,shape.id]);
+    }
+    return found;
+  }
+  const left = parents(previous), right = parents(current);
+  const unique = left.length <= 1 && right.length <= 1 &&
+    (!left.length || !right.length || isDeepStrictEqual(left[0]!.path,right[0]!.path));
+  return {
+    left, right,
+    resolved: unique && left[0]?.elements === right[0]?.elements,
+    match(x: Node[], y: Node[]) {
+      if (unique && (!left.length || left[0]?.elements === x) && (!right.length || right[0]?.elements === y)) this.resolved = true;
+    },
+  };
+}
+
+function extensionShape(node: Node): string | undefined {
+  if (node.shapeIds.length===1) return node.shapeIds[0];
+  if (node.boundary!=='identity' || !node.drawingCreationId || !node.shapeIds.length) return;
+  // For a creation ID nested in a group, the collector includes each ancestor.
+  // Do not assign an opaque multi-object wrapper to the last ID it references.
+  const owners = Array.from(String(node.parent).matchAll(/#([0-9]+)(?=\/|$)/gu), match => match[1]);
+  if (owners.length===node.shapeIds.length && owners.every((id,index)=>id===node.shapeIds[index])) return owners.at(-1);
+}
+
+export function compareVersions(live: Version, base: Version, selector: Node, sameSession: boolean, signal?: AbortSignal,
+  review?: (kind: string, field?: string) => boolean) {
   const { offset = 0, limit = 24, ignoreStyles = false } = selector;
   if (![offset, limit].every(Number.isSafeInteger) || offset < 0 || limit <= 0 || limit > 100) throw new RangeError('比较分页无效。');
   if (selector.snapshot !== undefined && selector.snapshot !== live.snapshot || selector.baselineSnapshot !== undefined && selector.baselineSnapshot !== base.snapshot ||
     offset && (!selector.snapshot || !selector.baselineSnapshot)) throw new Error('比较需要双方当前的快照，请重新读取。');
   const a = base.ast.presentation, b = live.ast.presentation;
-  const scope = selector.slideId !== undefined || selector.page !== undefined ? selectPptxPage(b, selector).slide.id : undefined;
+  const scope = comparisonSlide(a,b,selector,signal);
   let total = 0;
   const counts: Record<string, number> = {};
   const items: Node[] = [];
+  let parents: ReturnType<typeof selectedParents> | undefined;
   const emit: Emit = (kind, target, before, after, command) => {
+    if (parents && !parents.resolved && target.basis !== 'unmatched-parent') return;
+    if (review && !review(kind, target.field)) return;
     if (!kind.endsWith('-ambiguous') && isDeepStrictEqual(before, after)) return;
-    if (scope && target.slideId && target.slideId !== scope) return;
+    if ((scope && kind==='slide-ambiguous') || (selector.shapeId!==undefined && kind==='shape-ambiguous')) {
+      // Keep the ambiguity, but do not enumerate candidates outside this query.
+      const id = kind==='slide-ambiguous' ? scope : selector.shapeId;
+      const left = Array.isArray(before) ? before.filter(item=>item===id) : [];
+      const right = Array.isArray(after) ? after.filter(item=>item===id) : [];
+      if (!left.length && !right.length) return;
+      before = left;
+      after = right;
+      target = { ...target, slideId:scope, ...(selector.shapeId!==undefined ? {shapeId:selector.shapeId} : {}) };
+    }
+    if (scope && target.slideId !== scope) return;
     if (selector.shapeId !== undefined && target.shapeId !== selector.shapeId) return;
     counts[kind] = (counts[kind] ?? 0) + 1;
     if (total++ < offset || items.length >= limit) return;
@@ -196,6 +346,7 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
   }
   function shapes(x: Node[], y: Node[], left: Node[], right: Node[], page: Node, groupPath: string[], trusted: boolean,
     oldTheme: Node, newTheme: Node, explain: Emit) {
+    parents?.match(x,y);
     const oldDirect = new Map(left.map(n => [n.id, n])), newDirect = new Map(right.map(n => [n.id, n]));
     for (const pair of align(x, y, base, live, trusted, 'shape', { ...page, groupPath }, emit)) {
       signal?.throwIfAborted();
@@ -219,16 +370,26 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
         explain('appearance', { ...target, field }, u[field], v[field]);
       }
       changes('geometry', target, u, v, 'geometry childBounds fillMode tile');
-      const related = (n: Node, field: string) => n[field] ?? n.pictureSources?.[field]?.resourceId;
+      const related = (n: Node, field: string) => n[field] ?? (field === 'fallbackResourceId'
+        ? n.pictureSources?.fallbackResourceId : n.pictureSources?.[field]?.resourceId);
+      const isFallback = (n: Node) => !!n.resourceId && n.resourceId === related(n, 'fallbackResourceId');
 
       for (const field of ['resourceId', 'posterResourceId', 'fallbackResourceId', 'vector', 'original', 'embedded']) {
         const oldKey = related(u, field), newKey = related(v, field);
-        if (field === 'embedded' && oldKey === u.resourceId && newKey === v.resourceId) continue;
+        if ((field === 'embedded' || field === 'fallbackResourceId') && oldKey === u.resourceId && newKey === v.resourceId) continue;
         const before = asset(base, oldKey), after = asset(live, newKey);
-        emit(before?.sha256 === after?.sha256 ? 'resource-path' : 'resource-content', { ...target, field }, before, after);
+        const role = field === 'resourceId' && (isFallback(u) || isFallback(v))
+          ? { beforeIsFallback: isFallback(u), afterIsFallback: isFallback(v) } : {};
+        emit(before?.sha256 === after?.sha256 ? 'resource-path' : 'resource-content', { ...target, field, ...role }, before, after);
       }
       changes('link', target, u, v, 'externalSource linkTarget clickAction hoverAction');
       emit('link', { ...target, field: 'pictureSources.link' }, u.pictureSources?.link?.target, v.pictureSources?.link?.target);
+      // Compare the external SVG relationship without following or disclosing its URL.
+      const vectorTarget = (node: Node) => {
+        const url = node.pictureSources?.vectorLink?.target;
+        return typeof url === 'string' ? { sha256: digest(url) } : undefined;
+      };
+      emit('link', { ...target, field: 'pictureSources.vectorLink' }, vectorTarget(u), vectorTarget(v));
       paragraphDiff(u, v, dx, dy, target, ignoreStyles, explain, editable && v.type === 'shape', oldTheme, newTheme);
       if (u.rows || v.rows) {
         const grid = (n: Node) => ({ rows: n.rows?.map((r: Node) => r.height), columns: n.columns?.map((c: Node) => c.width) });
@@ -254,20 +415,26 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
           emit('chart-source', { ...target, series, role }, source(u), source(v));
         }
       }
-      if (u.children || v.children) shapes(u.children ?? [], v.children ?? [], dx?.children ?? [], dy?.children ?? [], page, [...groupPath, v.id], trusted, oldTheme, newTheme, explain);
+      // A selected group member cannot be inferred from a different parent
+      // with an identical child arrangement, even when its shape ID matches.
+      if ((u.children || v.children) && (!parents || u.id === v.id)) shapes(u.children ?? [], v.children ?? [], dx?.children ?? [], dy?.children ?? [], page, [...groupPath, v.id], trusted, oldTheme, newTheme, explain);
       emit('extension', target, u.meta?.extensionSlots, v.meta?.extensionSlots);
     }
   }
-  changes('presentation', {}, a, b, 'slideSize sections customShows showProperties');
+  if (!scope) {
+    changes('presentation', {}, a, b, 'slideSize sections customShows showProperties');
+    comparePresentationExtensions(base.ast,live.ast,emit,signal);
+  }
   const themes = new Set<string>();
   const dependents = new Map<string, { partPath: string; count: number; samples: Node[] }>();
-  for (const pair of align(a.slides, b.slides, base, live, sameSession, 'slide', {}, emit, selector.slideId)) {
+  const originals = sameSession && base.ast !== live.ast ? originalPairs(base, live) : undefined;
+  for (const pair of align(a.slides, b.slides, base, live, sameSession, 'slide', {}, emit, scope)) {
     signal?.throwIfAborted();
     const { previous: u, current: v } = pair;
     if (scope && v.id !== scope) continue;
     const target = { slideId: v.id, previousSlideId: u.id, page: pair.to + 1, previousPage: pair.from + 1, slideBasis: pair.basis };
     if (pair.moved) emit('slide-moved', target, pair.from + 1, pair.to + 1);
-    if (u === v) continue;
+    if (u === v || originals?.get(u) === v) continue;
     // The displayed ordinal follows the roster. An explicit name such as
     // "Slide 1" is still authored content even when it equals that label.
     emit('slide', {...target, field:'name'}, u.inferredName ? undefined : u.name, v.inferredName ? undefined : v.name);
@@ -292,7 +459,7 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
     if (!ignoreStyles) {
       if (!themes.has(key)) {
         themes.add(key);
-        changes('theme', { partPath: v.theme?.partPath }, u.theme ?? {}, v.theme ?? {}, 'colors fonts colorMap');
+        changes('theme', { ...(scope ? {slideId:scope} : {}), partPath: v.theme?.partPath }, u.theme ?? {}, v.theme ?? {}, 'colors fonts colorMap');
       }
       const inheritance = (n: Node) => ({ master: n.master?.partPath, layout: n.layout?.partPath, theme: n.theme?.partPath });
       emit('inheritance', target, inheritance(u), inheritance(v));
@@ -303,11 +470,21 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
       for (const path of new Set([...l.keys(), ...r.keys()])) emit(l.get(path)?.kind === 'extension' || r.get(path)?.kind === 'extension' ?
         'timing-extension' : 'timing', { ...target, path }, l.get(path), r.get(path));
     }
+    if (selector.shapeId !== undefined) parents = selectedParents(u.elements,v.elements,selector.shapeId);
     shapes(u.elements, v.elements, u.directElements ?? [], v.directElements ?? [], target, [], sameSession, u.theme, v.theme, explain);
+    if (parents && !parents.resolved) {
+      const { left, right } = parents;
+      emit('shape-ambiguous', { ...target, basis:'unmatched-parent', requiresConfirmation:true },
+        left.length ? [selector.shapeId] : [], right.length ? [selector.shapeId] : []);
+      // Neither unpaired labels nor opaque records are safe to attribute.
+      continue;
+    }
     emit('extension', target, u.meta?.extensionSlots, v.meta?.extensionSlots);
+    emit('extension', { ...target, hostKind:'slide', partPath:v.partPath, field:'creationId', name:'p14:creationId' },
+      u.creationId, v.creationId);
   }
   for (const { partPath, count, samples } of dependents.values()) {
-    emit('theme-impact', { partPath }, undefined, { count, samples, truncated: samples.length < count });
+    emit('theme-impact', { ...(scope ? {slideId:scope} : {}), partPath }, undefined, { count, samples, truncated: samples.length < count });
   }
   // Uninterpreted content stays opaque. Never include lexical XML, protected
   // comment content or an unbounded subtree in the comparison projection.
@@ -318,8 +495,8 @@ export function compareVersions(live: Version, base: Version, selector: Node, sa
       for (const node of version.ast.source?.opaqueMarkup ?? []) {
         const slideId = byPath.get(node.partPath);
         if (!slideId || scope && slideId !== scope) continue;
-        const location = { slideId, partPath: node.partPath, parent: node.parent, name: node.name, position: node.position,
-          shapeId: node.shapeIds.length === 1 ? node.shapeIds[0] : undefined, boundary: node.boundary };
+        const location = { slideId, hostKind:'slide', partPath: node.partPath, parent: node.parent, name: node.name,
+          position: node.position, shapeId: extensionShape(node), boundary: node.boundary };
         records.set(JSON.stringify(location), { location, digest: node.fingerprint });
       }
       return records;

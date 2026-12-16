@@ -235,7 +235,10 @@ export async function checkPptxAnimationEditDesktop(context) {
     await until(() => evaluate('Boolean(' + ui(form) + ')'), 'open the active animation form');
     await evaluate(`(() => {
       const form = ${ui(form)};
-      const fields = [...form.querySelectorAll('input,select')];
+      // Bounce timing is verified separately. Address the original controls
+      // by role so the path is still typed into its actual text field.
+      const fields = [...form.querySelectorAll('input,select')].filter(control =>
+        !['末尾弹跳（%）','弹跳预设（%）','Bounce end (%)','Bounce preset (%)'].includes(control.getAttribute('aria-label')));
       ${quote(values)}.forEach((value,index) => { fields[index].value = value });
       form.requestSubmit();
     })()`);
@@ -296,7 +299,10 @@ export async function checkPptxAnimationEditDesktop(context) {
   await until(async () => (await animation('fade-out', '6'))?.repeatTimes === 2, 'write division of exit acceleration and repeats');
   await openOptions('edit the motion path and choose a shape trigger',motion.id);
   await fill(['onClick', '4', '60', '800', '1', '0', '0', motionPath, 'whole']);
-  await until(async () => (await animation('motion-path', '5'))?.triggerShapeId === '4', 'bind the motion path to the chosen shape');
+  await until(async () => {
+    const effect=await animation('motion-path','5');
+    return effect?.triggerShapeId==='4' && effect.motionPath===motionPath;
+  }, 'bind the cubic motion path to the chosen shape');
   await openOptions('choose paragraph build options',paragraph.id);
   await fill(['onClick', '', '0', '400', '1', '0', '0', 'p']);
   await until(async () => (await animation('appear', '7'))?.paragraphBuild === 'p', 'write the native paragraph build');
@@ -617,7 +623,17 @@ export async function checkPptxAnimationEditDesktop(context) {
     window.pptxOutgoingAnimations = ${ui(stage)}.getAnimations({subtree:true});
     window.pptxOutgoingAnimations.forEach(animation => animation.pause());
   })()`);
-  await mouseClick('.office-slideshow[open] button[aria-label="下一页"]');
+  // Capturing the triggered state can outlast the slideshow toolbar timeout.
+  // Move the real pointer to the controls before resolving their hit target.
+  const showNext = '.office-slideshow[open] button[aria-label="下一页"]';
+  const navPoint = await evaluate(`(() => {
+    const box = ${ui(showNext)}.getBoundingClientRect();
+    return { x:box.left+box.width/2, y:box.top+box.height/2 };
+  })()`);
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...navPoint});
+  await until(() => evaluate(`${ui(showNext)}.contains(document.elementFromPoint(${navPoint.x},${navPoint.y}))`),
+    'reveal the navigation controls after triggering the slide object');
+  await mouseClick(showNext);
   await until(() => evaluate('window.pptxOutgoingAnimations.length > 0 && window.pptxOutgoingAnimations.every(animation => animation.playState === "idle")'),
     'jumping to the second shown slide releases the previous animations');
   await hit('close the slide show', '.office-slideshow[open] button[aria-label="关闭"]');
@@ -676,4 +692,87 @@ export async function checkPptxAnimationEditDesktop(context) {
   }
   await toggleMax(false);
   passed('PPTX-E037', 'PPTX-E278–E292', 'PPTX-R053', 'PPTX-R055', 'PPTX-R056', 'PPTX-R057', 'PPTX-R415', 'PPTX-V135', 'PPTX-V518');
+}
+
+export async function checkPptxBounce(context){
+  const {activeDocument,call,evaluate,hit,host,mouseClick,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,
+    savedChecklistSamples,shot,toggleMax,ui,until,valueOf,waitForForm}=context;
+  const {pptxGuideDesktopDriver}=await import('./check-pptx-slide-guides-desktop.mjs');
+  const g=pptxGuideDesktopDriver(context);
+  const file=basename(bookmarkFixture),path=join(project,file);
+  const row=pane+' [data-slide-animation="4"]';
+  const single=row+' button[data-animation-control="preview"]';
+  const read=async()=>{
+    const data=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'pptx-agent-ast',
+      selector:{scope:'timing',page:1,detail:true}});
+    const effect=data.content.pptx.animations.items.find(item=>item.id==='4');
+    return [effect.bounceEnd,effect.presetBounceEnd];
+  };
+  const select=async()=>{
+    await g.edit();
+    await g.tab('动画');
+    if(!await evaluate('Boolean('+ui(row)+')'))await g.tool('动画窗格');
+    await hit('select the recorded motion',row+' button[data-animation-control="select"]');
+  };
+  const preview=async()=>{
+    await mouseClick(single);
+    const sample=await until(()=>evaluate(`(() => {
+      const node=${ui(editShape('2'))};
+      const media=${ui(editShape('90')+' video[data-slide-preview-media]')};
+      const active=node?.getAnimations().find(a=>a.effect.getTiming().duration===800);
+      if(!active || !media?.videoWidth)return;
+      const timing=active.effect.getTiming();
+      active.pause();
+      const points=[0,.1,.2,.3,.4,.5,.6,.7,.8,.85,.9,.93,.95,.97,.99,.99999].map(t=>{
+        active.currentTime=Number(timing.delay)+Number(timing.duration)*t;
+        return [t,active.effect.getComputedTiming().progress,getComputedStyle(node).translate];
+      });
+      active.play();
+      return {width:media.videoWidth,at:media.currentTime,easing:timing.easing,points};
+    })()`),'native motion effect linked to a decoded video');
+    await until(()=>evaluate(ui(single)+'?.getAttribute("aria-pressed")!=="true"'),'animation preview ends');
+    return sample;
+  };
+  const adjust=async(actual,preset)=>{
+    const prior=await read();
+    await hit('edit bounce options',row+' button[aria-label="动画选项"]');
+    const track=form+' input[aria-label="末尾弹跳（%）"]';
+    const hint=form+' input[aria-label="弹跳预设（%）"]';
+    await g.wait(track,'behavior percentage editor');
+    assert.equal(await evaluate(ui(track)+'.value'),String(prior[0]));
+    assert.equal(await evaluate(ui(hint)+'.value'),String(prior[1]));
+    await valueOf(track,String(actual));await valueOf(hint,String(preset));
+    await hit('write bounce options',form+' button[type=submit]');
+    await waitForForm();
+    for(const [action,expected] of [['apply',[actual,preset]],['撤销',prior],['重做',[actual,preset]]]){
+      if(action!=='apply')await g.history(action);
+      await until(async()=>String(await read())===String(expected),action+' bounce values');
+      await g.painted();
+    }
+    await saveDocument();
+    await reopenSavedOffice(file,canvas);
+    await select();
+    assert.deepEqual(await read(),[actual,preset]);
+    copyFileSync(path,join(savedChecklistSamples,'bounce-'+actual+'-'+preset+'.pptx'));
+  };
+  await resize(1680,1020);
+  await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  await openOffice(file,canvas);
+  await select();
+  assert.deepEqual(await read(),[15,25]);
+  const initial=await preview();
+  assert.ok(initial.points.some(([,progress])=>progress>1));
+  await adjust(15,100);
+  const presetOnly=await preview();
+  assert.equal(presetOnly.easing,initial.easing);
+  await adjust(0,100);
+  const none=await preview();
+  assert.ok(none.points.every(([,progress])=>progress<=1));
+  await adjust(100,0);
+  const full=await preview();
+  assert.ok(full.points.some(([t,progress])=>t<.6&&progress>1));
+  await shot('pptx-bounce-independent-preset');
+  writeFileSync(join(savedChecklistSamples,'bounce-desktop.json'),JSON.stringify({initial,presetOnly,none,full},null,2)+'\n');
+  await toggleMax(false);
+  passed('PPTX-bounce-options-preview-undo-redo-cold-reopen');
 }

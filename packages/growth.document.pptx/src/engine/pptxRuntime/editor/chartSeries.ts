@@ -2,7 +2,7 @@ import { chartWorkbookAstSource, readChartWorkbookSeries, readChartWorkbookValue
 import type { ChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
 import { sheetColumn, sheetRange, sheetSeriesCell } from '@mokrew/document/sheet-layout';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import type { PptxChartSeriesSources, PptxChartSourceEdit } from '../ast/chartSources.js';
+import type { PptxChartSeriesSources, PptxChartSourceEdit, PptxChartLabelExtensions } from '../ast/chartSources.js';
 import { withChartCache } from '../ast/chartSources.js';
 import { canUsePptxLogScale } from '../ast/chartAppearance.js';
 
@@ -19,6 +19,7 @@ type Series = Readonly<{
   values: readonly (number | string)[];
   bubbleSizes: readonly (number | string)[];
   sources?: PptxChartSeriesSources;
+  labelExtensions?: PptxChartLabelExtensions;
 }>;
 type Appearance = Readonly<{
   canAddSeries?: boolean;
@@ -39,10 +40,59 @@ type ChartDrawing = Readonly<{
   plots?: readonly Readonly<{ series: readonly Series[] }>[];
   series: readonly Series[];
 }>;
+type RowCell = Readonly<{sheet:string;cell:string;expected:null;value:number|string}>;
+
+// Allow only new points directly below an existing chart source. Existing
+// cells, formulas and independent columns stay under the normal edit guards.
+export function appendChartSourceRows(chart:ChartDrawing,changes:readonly RowCell[]) {
+  const book=chart.workbookAst;
+  const sheet=book?.sheets.find(item=>item.name===changes[0]?.sheet);
+  if (!book || !sheet || book.signed || sheet.protected || !categoryValue.has(chart.chartType)) {
+    throw new Error('Chart row append requires an editable local category chart');
+  }
+  let last=0;
+  for(const key of Object.keys(sheet.cells)) last=Math.max(last,sheetRange(key)?.start.row??0);
+  const columns = new Map<number,number>();
+  const valid = new Set<number>();
+  for(const series of chart.series) {
+    const a=sheetRange(series.categoryFormula??''), b=sheetRange(series.valueFormula??'');
+    if(a?.sheet!==sheet.name || b?.sheet!==sheet.name || !a || !b || a.start.column!==a.end.column ||
+        b.start.column!==b.end.column || a.end.row!==last || b.end.row!==last || a.start.row!==b.start.row ||
+        series.sources?.categories?.kind!=='strRef' || series.sources.values?.kind!=='numRef') continue;
+    columns.set(b.end.column,a.end.column);
+    valid.add(a.end.column);
+  }
+  const rows = new Map<number,Set<number>>();
+  const cells = {...sheet.cells};
+  const target = changes.map(({sheet:name,cell,expected,value})=>{
+    const range=typeof cell==='string' && sheetRange(cell);
+    const address=range && range.start;
+    if(!address || sheetColumn(address.column)+address.row!==cell || expected!==null || sheet.name!==name
+        || address.row<=last || Object.hasOwn(cells,cell)) throw new Error('Invalid or occupied chart append address');
+    const {column,row}=address;
+    if (valid.has(column) ? typeof value!=='string' || !value.trim() || value.length>32767 ||
+          /[\0-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]/u.test(value)
+        : !columns.has(column) || !Number.isFinite(value)) throw new Error('Invalid chart append column or value');
+    const group=rows.get(row)??new Set<number>();
+    group.add(column);
+    rows.set(row,group);
+    cells[cell]=Object.freeze({value,formula:false});
+    return Object.freeze({sheet:name,cell,value});
+  });
+  for (const [row,added] of [...rows].sort(([a],[b])=>a-b)) {
+    if(row!==++last || [...added].some(col=>!added.has(columns.get(col)??col))) {
+      throw new Error('Chart appends require consecutive rows with a category');
+    }
+  }
+  const next=Object.freeze({...sheet,cells:Object.freeze(cells)});
+  return {book:Object.freeze({...book,sheets:Object.freeze(book.sheets.map(item=>item===sheet?next:item))}),
+    changes:Object.freeze(target)};
+}
+
 type SeriesAction = Readonly<{kind:'presentation.setChartSeriesSource'; action:'transpose'|'earlier'|'later'|'remove'; seriesIndex:number}>;
 type ChartSourceCommand = Readonly<{ slideId: string; shapeId: string }> & (
   SeriesAction |
-  Readonly<{ kind: 'presentation.setChartSeriesSource'; sourceRange:string; seriesIndex: number }> |
+  Readonly<{ kind: 'presentation.setChartSeriesSource'; sourceRange:string; categoryRange?:string; seriesIndex: number }> |
   Readonly<{ kind: 'presentation.addChartSeries'; sourceRange:string; nameRange: string }>);
 type SourceValueEdit = Readonly<{
   index: number; name?: string; categories?: readonly string[]; values?: readonly (number | string)[];
@@ -53,7 +103,7 @@ const sourceFields = { name: 'nameFormula', categories: 'categoryFormula', value
 const categoryValue = new Set(['bar', 'bar-3d', 'line', 'line-3d', 'pie', 'pie-3d', 'doughnut', 'area', 'area-3d',
   'radar', 'stock', 'surface', 'surface-3d', 'of-pie']);
 
-export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSourceCommand) {
+export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSourceCommand, trackReferences=false) {
   if (chart.type !== 'chart') throw new TypeError('PPTX shape is not an editable chart: ' + command.shapeId);
   const source = chart.workbookAst && chartWorkbookAstSource(chart.workbookAst);
   if (!source) throw new Error('PPTX chart source edit requires an embedded workbook');
@@ -97,6 +147,37 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
   if (numbers?.kind !== 'numRef' || numbers.formula === undefined || !numbers.cache || categoryCount === undefined) {
     throw new Error('PPTX chart series requires a native numeric reference and category cache');
   }
+  if (command.categoryRange!==undefined) {
+    const categoryFormula=requiredText(command.categoryRange,'category range');
+    const categories=previous.sources?.categories;
+    const a=sheetRange(categoryFormula), b=sheetRange(formula);
+    const oldA=sheetRange(categories?.formula??''),oldB=sheetRange(numbers.formula);
+    if(categories?.kind!=='strRef' || !categories.cache || !a?.sheet || !b || !oldA || !oldB ||
+        a.sheet!==b.sheet || a.sheet!==oldA.sheet || b.sheet!==oldB.sheet || numbers.references || categories.references ||
+        a.start.row!==b.start.row || a.end.row!==b.end.row || [a,b].some((r,i)=>{
+          const old=i===0?oldA:oldB;
+          return r.end.column!==r.start.column || r.start.column!==old.start.column || old.start.column!==old.end.column
+            || r.start.row!==old.start.row || r.end.row<=old.end.row || r.end.row-old.end.row>256;
+        })) throw new Error('Expected a longer local category and value range on the same chart columns');
+    const get=source(a.sheet);
+    const labels:string[]=[], values:(number|'')[]=[];
+    for (let row=a.start.row;row<=a.end.row;row++) {
+      const label=get(row,a.start.column),cell=get(row,b.start.column);
+      if (typeof label?.value!=='string' || !label.value.trim() || cell && !Number.isFinite(cell.value)) {
+        throw new Error('The chart range requires text labels and numeric or empty values');
+      }
+      labels.push(label.value);
+      values.push(cell ? cell.value as number : '');
+    }
+    const names=Object.freeze(labels), data=Object.freeze(values);
+    const next=Object.freeze({...previous,categories:names,values:data,categoryFormula,valueFormula:formula,
+      sources:Object.freeze({...previous.sources,categories:withChartCache({...categories,formula:categoryFormula},names),
+        values:withChartCache({...numbers,formula},data)})});
+    const drawing=withSeries(chart,chart.series.map(s=>s===previous?next:s),seriesIndex);
+    const edit:PptxChartSourceEdit=Object.freeze({...target,kind:'chartSeriesSource',seriesIndex,formula,
+      values:data,categoryFormula,categories:names});
+    return {drawing,edit};
+  }
   const values = Object.freeze(readChartWorkbookValues(source, formula, categoryCount));
   if (numbers.formula === formula && previous.values.length === values.length
     && previous.values.every((value, index) => value === values[index])) return undefined;
@@ -109,11 +190,63 @@ export function editPptxAstChartSeries(chart: ChartDrawing, command: ChartSource
   const mirrors = numbers.references && Object.freeze(Object.fromEntries(Object.entries(numbers.references)
     .map(([key,value]) => [key, value === numbers.formula ? absolute : value])));
   const changes = mirrors ? {references:mirrors} : {};
+  const pointIndices = trackReferences && numbers.formula !== formula ?
+    trackingIndices(numbers.formula,formula,numbers.cache.count ?? previous.values.length,values.length) : undefined;
+  const labels=previous.labelExtensions;
   const next = Object.freeze({ ...previous, valueFormula: formula, values,
+    ...(pointIndices && labels?.points ? {labelExtensions:moveLabels(labels,pointIndices)} : {}),
     sources: Object.freeze({ ...previous.sources, values: withChartCache({ ...numbers, ...changes, formula }, values) }),
   });
-  const edit: PptxChartSourceEdit = Object.freeze({ ...target, kind: 'chartSeriesSource', seriesIndex, formula, values, ...changes });
-  return { drawing: withSeries(chart, chart.series.map(series => series === previous ? next : series), seriesIndex), edit };
+  const edit: PptxChartSourceEdit = Object.freeze({ ...target, kind: 'chartSeriesSource', seriesIndex, formula, values, ...changes,
+    ...(pointIndices ? {pointIndices} : {}) });
+  const updated = withSeries(chart, chart.series.map(series => series === previous ? next : series), seriesIndex);
+  return {drawing:pointIndices ? trackPoints(updated,seriesIndex,pointIndices) : updated, edit};
+}
+
+// The stored array is indexed by the old local point index. -1 means that
+// the corresponding workbook cell is no longer selected by the new formula.
+function trackingIndices(before:string,after:string,count:number,size:number) {
+  const from=sheetRange(before),to=sheetRange(after);
+  if (!from || !to || count>1048576) throw new Error('Invalid chart tracking reference');
+  const positions = new Map<string,number>();
+  for(let i=0;i<size;i++) {
+    const cell=sheetSeriesCell(to,i);
+    if(!cell) throw new Error('Invalid chart tracking range');
+    positions.set(cell.reference,i);
+  }
+  return Object.freeze(Array.from({length:count},(_,i)=>{
+    const cell=sheetSeriesCell(from,i);
+    if(!cell) throw new Error('Invalid chart tracking source');
+    return from.sheet?.toLowerCase()===to.sheet?.toLowerCase() ? positions.get(cell.reference) ?? -1 : -1;
+  }));
+}
+
+function movePoint<T extends {index:number}>(point:T,indices:readonly number[]) {
+  const index=indices[point.index];
+  return index===undefined || index<0 ? [] : [Object.freeze({...point,index})];
+}
+function moveLabels(labels:PptxChartLabelExtensions,indices:readonly number[]) {
+  const points=labels.points?.flatMap(item=>movePoint(item,indices));
+  if(!points?.length && !labels.group && !labels.range) return undefined;
+  return Object.freeze({...labels,points:points?.length ? Object.freeze(points) : undefined});
+}
+function trackPoints(chart:ChartDrawing,index:number,indices:readonly number[]) {
+  const appearance=chart.chartAppearance;
+  if(!appearance?.series) return chart;
+  const series=appearance.series.map(item=>{
+    if(item.index!==index) return item;
+    const result={...item,points:Object.freeze((item.points as readonly {index:number}[]).flatMap(point=>movePoint(point,indices)))};
+    for(const key of ['pointColors','pointPaints','pointMarkers'] as const) {
+      const pairs=Object.entries(item[key] ?? {}).flatMap(([key,value])=>{
+        const id=indices[Number(key)];
+        return id===undefined || id<0 ? [] : [[id,value]];
+      });
+      if(pairs.length) result[key]=Object.freeze(Object.fromEntries(pairs));
+      else delete result[key];
+    }
+    return Object.freeze(result);
+  });
+  return Object.freeze({...chart,chartAppearance:Object.freeze({...appearance,series:Object.freeze(series)})});
 }
 
 function withSeries(chart: ChartDrawing, series: readonly Series[], index: number): ChartDrawing {
@@ -159,7 +292,7 @@ export function updatePptxNativeChartCache(series: Series, change: SourceValueEd
 
 // Resolve bound worksheet cells through the live chart AST. Never infer a
 // missing coordinate from a cached point's display index or open the package.
-export function pptxSeriesForWorkbookCells(chart: ChartDrawing, values: Readonly<Record<string, string | number>>) {
+export function pptxSeriesForWorkbookCells(chart: ChartDrawing, values: Readonly<Record<string, string | number>>, requireAll = true) {
   const handled = new Set<string>();
   function cellValues(formula: string | undefined, current: readonly (string | number)[], asText = false) {
     if (!formula) return;
@@ -198,16 +331,16 @@ export function pptxSeriesForWorkbookCells(chart: ChartDrawing, values: Readonly
     };
   });
   const title = cellValues(chart.titleFormula, [chart.title ?? ''], true);
-  if (Object.keys(values).some(key => !handled.has(key))) {
+  if (requireAll && Object.keys(values).some(key => !handled.has(key))) {
     throw new Error('A worksheet cell is outside the editable chart ranges');
   }
   return { series, ...(title ? { title: title[0] } : {}) };
 }
 
-export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: readonly SourceValueEdit[], titleFormula?: string, title?: string) {
+export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: readonly SourceValueEdit[],
+    positions: ReadonlyMap<number, number>, titleFormula?: string, title?: string) {
   if (chart.sourceWorkbook?.kind !== 'embedded') return undefined;
   const cells: Record<string, string | number> = {};
-  const assigned = new Map<string, number | string>();
   const add = (formula: string | undefined, data: readonly (number | string)[], previous: readonly (number | string)[]) => {
     const range = formula ? sheetRange(formula) : undefined;
     if (!formula) return;
@@ -221,13 +354,12 @@ export function capturePptxChartWorkbookCells(chart: ChartDrawing, series: reado
       if (value === previous[offset]) continue;
       const address = sheetSeriesCell(range, offset)!.reference;
       const key = range.sheet.toLowerCase() + '!' + address;
-      if (assigned.has(key) && assigned.get(key) !== value) throw new Error('PPTX chart series have conflicting values at ' + address);
-      assigned.set(key, value);
+      if (Object.hasOwn(cells, key) && cells[key] !== value) throw new Error('PPTX chart series have conflicting values at ' + address);
       cells[key] = value;
     }
   };
   for (const change of series) {
-    const previous = chart.series.find(item => item.index === change.index);
+    const previous = chart.series[positions.get(change.index)!];
     if (!previous) continue;
     for (const key of Object.keys(sourceFields) as (keyof typeof sourceFields)[]) {
       const value = change[key];

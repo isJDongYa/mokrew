@@ -2,6 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import {
+  PPTX_MODERN_AUTHORS_RELATIONSHIP,
+  PPTX_MODERN_COMMENTS_RELATIONSHIP,
+  allocatePptxModernCommentPath,
   assertPptxModernCommentReplyFields,
   normalizePptxModernCommentAuthor,
   normalizePptxModernCommentContent,
@@ -12,8 +15,46 @@ import {
   pptxModernCommentReactionType,
   pptxModernCommentTimestamp,
 } from '../presentation/modernComments.js';
+import { pptxSourceGraph } from '../ast/sourceGraph.js';
+import { relationshipPart } from '../presentation/editorXmlSupport.js';
 
 const empty = Object.freeze([]);
+
+// Resolve by relationship type, including vendor paths. Reapply staged
+// ownership changes so two unsaved slides cannot be assigned the same part.
+function planModernCommentParts(ast, slide, threads, nextAuthors) {
+  const main = ast.presentation.partPath;
+  const graph = pptxSourceGraph(ast.source);
+  const target = (owner, type) => graph.outgoing(owner).find(edge => edge.link.type === type)?.destination;
+  let comments = slide.modernComments[0]?.partPath ?? target(slide.partPath, PPTX_MODERN_COMMENTS_RELATIONSHIP);
+  let authors = target(main, PPTX_MODERN_AUTHORS_RELATIONSHIP);
+  const occupied = new Map();
+  for (const prior of ast.modernCommentEdits) {
+    const plan = prior.ownership;
+    if (!plan) continue;
+    occupied.set(plan.comments, !plan.removed);
+    occupied.set(plan.authors, !plan.pruned);
+    if (prior.slideId === slide.id) comments = plan.removed ? undefined : plan.comments;
+    authors = plan.pruned ? undefined : plan.authors;
+  }
+  const paths = { has: path => occupied.get(path) ?? Boolean(graph.part(path)) };
+  const removed = !threads.length, pruned = !nextAuthors.length;
+  const parts = new Set();
+  const binding = owner => {
+    parts.add('[Content_Types].xml');
+    parts.add(relationshipPart(owner));
+  };
+  if (!comments || removed) {
+    parts.add(slide.partPath);
+    binding(slide.partPath);
+  }
+  comments ??= allocatePptxModernCommentPath(paths, main, 'comments');
+  parts.add(comments);
+  if (!authors || pruned) binding(main);
+  authors ??= allocatePptxModernCommentPath(paths, main, 'authors');
+  if (ast.presentation.modernCommentAuthors.length !== nextAuthors.length) parts.add(authors);
+  return { ownership:Object.freeze({ comments, authors, removed, pruned }), parts:Object.freeze([...parts]) };
+}
 
 export function editPptxAstModernComment(ast, command, options = {}) {
   if (!pptxModernCommentCommands.has(command.kind)) return;
@@ -42,6 +83,7 @@ export function editPptxAstModernComment(ast, command, options = {}) {
     ? retainReferencedAuthors(authors, nextSlides)
     : result.change.author && !authors.includes(result.change.author)
       ? Object.freeze([...authors, result.change.author]) : authors;
+  const { ownership, parts } = planModernCommentParts(ast, slide, threads, nextAuthors);
   const rootMeta = dirtyMeta(ast.meta);
   const changedNodeIds = Object.freeze([result.nodeId]);
   return Object.freeze({
@@ -50,10 +92,11 @@ export function editPptxAstModernComment(ast, command, options = {}) {
       meta: rootMeta,
       presentation: Object.freeze({ ...ast.presentation, meta: rootMeta, slides: nextSlides, modernCommentAuthors: nextAuthors }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
-      modernCommentEdits: Object.freeze([...ast.modernCommentEdits, Object.freeze({ slideId: slide.id, ...result.change })]),
+      modernCommentEdits: Object.freeze([...ast.modernCommentEdits, Object.freeze({ slideId: slide.id, ...result.change, ownership })]),
     }),
     changed: true,
     changedNodeIds,
+    changedParts: parts,
     structuralChanges: Object.freeze([Object.freeze({ kind: result.operation, nodeId: result.nodeId })]),
     reportChangedParts: true,
   });
@@ -182,6 +225,9 @@ function retainReferencedAuthors(authors, slides) {
   for (const { modernComments } of slides) {
     for (const thread of modernComments) {
       for (const authorId of thread.assignedAuthorIds) ids.add(authorId);
+      for (const event of thread.taskHistory??[]) {
+        for(const id of [event.authorId,event.assigneeId]) if(id) ids.add(id.toUpperCase());
+      }
       for (const node of [thread, ...thread.replies]) {
         ids.add(node.authorId);
         for (const reaction of node.reactions) ids.add(reaction.authorId);

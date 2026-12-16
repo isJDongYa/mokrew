@@ -107,6 +107,15 @@ export async function checkPptxPicturePaintDesktop(context) {
     assert.ok(edge.clip.startsWith('polygon'));assert.equal(at(state).line.join,'bevel');
     return edge;
   });
+  await check('explicit-solid-miter',()=>submit('图片边框',{'线型':'solid','边框拐角':'miter','边框透明度 (%)':'0'}),async state=>{
+    const edge=await border();
+    assert.deepEqual(at(state).line,{kind:'solid',color:'#2961C1',width:7.5,dash:'solid',join:'miter',transparency:0});
+    assert.ok(edge.sides.every(([style])=>style==='solid'));assert.equal(edge.opacity,'1');
+    return edge;
+  });
+  await check('keep-solid-miter',()=>submit('图片边框',{'边框宽度（pt）':'4'}),async state=>{
+    assert.deepEqual(at(state).line,{kind:'solid',color:'#2961C1',width:4,dash:'solid',join:'miter',transparency:0});
+  });
   await check('crop-ellipse',()=>entry('裁剪样式','椭圆'),async state=>{
     assert.equal(at(state).mask,'ellipse');
     const css=await evaluate('getComputedStyle('+ui(shape(5)+' .slide-picture-frame')+').clipPath');

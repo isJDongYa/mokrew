@@ -1,9 +1,10 @@
+import { mountSlideGuides } from './slide-canvas-geometry.js';
 import { configureHandoutGrid } from './slide-handout-layout.js';
 import { waitForSlideBackgrounds } from './slide-background.js';
 import { button, element, input } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
-import { exportSlidePrintPdf, printOfficePages, printSlidePagesWithDevice, printableClone } from './office-print.js';
+import { exportSlidePrintPdf, printOfficePages, printSlidePagesWithDevice } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
 import { slideComments } from './slide-comments.js';
 import { slideTitle } from './slide-navigation.js';
@@ -56,8 +57,16 @@ function paintPage(paper: HTMLElement, index: number, color: string, size: Paper
   paper.classList.add('office-slide-print-paper');
   paper.dataset.slidePrintPaper = String(index + 1);
   paper.dataset.slidePrintColor = color;
-  paper.style.inlineSize = width + 'px';
-  paper.style.blockSize = height + 'px';
+  // Re-parsing a serialized inline style on a hidden sheet can round
+  // 1279.967979px to 1279.97px, changing text measured in container units.
+  // Keep fractional lengths as raw CSS tokens through cloneNode for print.
+  const length = (axis: string, value: number) => {
+    if (Number.isInteger(value)) return value + 'px';
+    paper.style.setProperty('--pptx-paper-' + axis, value + 'px');
+    return 'var(--pptx-paper-' + axis + ')';
+  };
+  paper.style.inlineSize = length('width', width);
+  paper.style.blockSize = length('height', height);
   paper.style.margin = '0 auto';
   if (!paper.style.background) paper.style.backgroundColor = 'white';
   if (color !== 'clr') paper.style.filter = color === 'gray' ? 'grayscale(1)' : 'grayscale(1) contrast(2)';
@@ -126,7 +135,8 @@ function notesCanvas(slide: Fields, master: Fields | undefined, size: { width: n
 
 export function openSlideNotesPage(app: Workbench, slide: Fields, master: Fields | undefined,
   size: { width: number; height: number }, render: PrintOptions['renderSlide'],
-  saveText: (paragraphs: readonly string[], expectedParagraphs: readonly string[]) => Promise<void>): HTMLDialogElement {
+  view: Fields, save: (text: { paragraphTexts: readonly string[]; expectedParagraphTexts: readonly string[] } | undefined,
+    guidePatch: Fields | undefined) => Promise<void>): HTMLDialogElement {
   const local = (caption: Caption) => officeLabel(app, caption);
   const notes = object(slide.notes);
   const original = slideNoteParagraphs(slide);
@@ -157,26 +167,69 @@ export function openSlideNotesPage(app: Workbench, slide: Fields, master: Fields
   const percent = (key: string, extent: number, fallback: number) => (hasBodyBounds ? numeric(bounds[key]) / extent * 100 : fallback) + '%';
   editor.style.cssText = 'left:' + percent('x', size.width, 12) + ';top:' + percent('y', size.height, 54)
     + ';width:' + percent('width', size.width, 76) + ';height:' + percent('height', size.height, 38);
+  let guides = records(view.notesGuides);
+  let visible = view.showNotesGuides === true;
+  let drawing: AbortController | undefined;
+  const controls = element('div', 'panel-toolbar');
+  const toggle = button(local(['备注页参考线','Notes page guides']), () => {
+    visible = !visible;
+    repaint();
+  });
+  function repaint() {
+    drawing?.abort();
+    drawing = new AbortController();
+    toggle.setAttribute('aria-pressed', String(visible));
+    paper.querySelectorAll(':scope > .office-slide-guide').forEach(line => line.remove());
+    mountSlideGuides(app, paper, { showGuides: visible, guides }, size, drawing.signal, edit => {
+      guides = records(edit.guides);
+      repaint();
+    });
+  }
+  const add = (horizontal: boolean) => {
+    const orientation = horizontal ? 'horizontal' : 'vertical';
+    const limit = horizontal ? size.height : size.width;
+    const step = 12_700 / 8;
+    const occupied = new Set(guides.filter(g => g.orientation === orientation).map(g => Math.round(numeric(g.position) / step)));
+    const extent = Math.floor(limit / step);
+    let at = Math.floor(extent / 2);
+    for (let i=0; i<=guides.length && occupied.has(at); i++) at = (at + 96) % (extent + 1);
+    if (guides.length >= 1000 || occupied.has(at)) return;
+    guides = [...guides, {orientation, position: at * step, userDrawn: true}];
+    visible = true;
+    repaint();
+  };
+  controls.append(toggle, button(local(['添加水平参考线','Add horizontal guide']), () => add(true)),
+    button(local(['添加垂直参考线','Add vertical guide']), () => add(false)));
+  repaint();
+  dialog.addEventListener('close', () => drawing?.abort(), {once:true});
   const commit = button(local(['应用备注', 'Apply notes']), () => app.act(async () => {
     if (!composing) updateBreaks(draft, editor.value);
     const paragraphs = noteDraftParagraphs(draft);
-    if (sameNoteParagraphs(original, paragraphs)) { dialog.close(); return }
+    const text = sameNoteParagraphs(original, paragraphs) ? undefined : { paragraphTexts: paragraphs, expectedParagraphTexts: original };
+    const changed = JSON.stringify(guides) !== JSON.stringify(records(view.notesGuides));
+    const guidePatch = changed || visible !== (view.showNotesGuides === true)
+      ? { showNotesGuides: visible, ...(changed ? { notesGuides: guides } : {}) } : undefined;
+    if (!text && !guidePatch) { dialog.close(); return }
+    controls.inert = true;
+    paper.inert = true;
     editor.readOnly = true;
     commit.disabled = true;
     close.disabled = true;
     try {
-      await saveText(paragraphs, original);
+      await save(text, guidePatch);
       dialog.close();
     } finally {
       editor.readOnly = false;
+      controls.inert = false;
+      paper.inert = false;
       commit.disabled = false;
       close.disabled = false;
     }
   }), 'check');
   const close = button(local(['关闭', 'Close']), () => dialog.close(), 'x');
-  toolbar.append(element('span', '', local(['备注页', 'Notes page'])), commit, close);
+  toolbar.append(element('span', '', local(['备注页', 'Notes page'])), controls, commit, close);
   if (!records(master?.elements).some(item => placeholderRole(item) === 'body' && item.hidden)) paper.append(editor);
-  else commit.disabled = true;
+  else editor.readOnly = true;
   viewport.append(paper);
   dialog.append(toolbar, viewport);
   dialog.addEventListener('close', () => dialog.remove(), { once: true });
@@ -218,7 +271,7 @@ export function presentationOutputPages(presentation: Fields, renderSlide: Print
 }
 
 function printPages(options: Pick<PrintOptions,'presentation'|'renderSlide'>, settings: PrintSettings, source: readonly PrintSlide[], size: PaperSize,
-  printBackground: boolean): PrintablePage[] {
+  printBackground: boolean, previous?: ReadonlyMap<number, { slide: Fields; paper: PrintablePage }>): PrintablePage[] {
   const deck = options.presentation;
   const format = settings.printWhat;
   const render: PrintOptions['renderSlide'] = printBackground ? options.renderSlide : slide => {
@@ -259,6 +312,13 @@ function printPages(options: Pick<PrintOptions,'presentation'|'renderSlide'>, se
     return pages;
   }
   return source.map(({ slide, index }, page) => {
+    const prior = previous?.get(index);
+    if (prior?.slide === slide) {
+      // Slide-number fields refer to the original deck. Only the position
+      // in the filtered print job changes for a retained full-size slide.
+      prior.paper.node.dataset.slidePrintPaper = String(page + 1);
+      return prior.paper;
+    }
     const masterPart = object(object(slide.notes).master).partPath;
     const master = records(deck.notesMasters).find(part => part.partPath === masterPart);
     const node = format === 'notes' ? notesCanvas(slide, master, size, render)
@@ -387,7 +447,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
     await document.fonts.ready;
     controller.signal.throwIfAborted();
     if (planned !== pages) throw new Error(local(['打印范围已变化', 'Print range changed']));
-    return planned.map(page => ({ ...page, node: printableClone(page.node) }));
+    return planned;
   };
   const print = button(local(['打印', 'Print']), () => app.act(async () => {
     const device = printer.value;
@@ -426,7 +486,12 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
       if (!signal.aborted) warnings.textContent = String(error);
     }
   }
-  const update = () => {
+  // Hold only the descriptors for the immediately preceding full-size
+  // vector view. The dialog and its render function own one AST snapshot.
+  let previousSlides: { deck: Fields; source: PrintSlide[]; size: PaperSize; color: string; background: boolean } | undefined;
+  const update = (event?: Event) => {
+    const prior = previousSlides;
+    previousSlides = undefined;
     rendering?.abort();
     warnings.textContent = warnings.title = '';
     order.hidden = !layout.value.startsWith('handouts');
@@ -438,15 +503,40 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
       const source = slidesInPrintRange(deck, range.value, plan.printHiddenSlides);
       const size = plan.printWhat === 'slides' ? dimensions(object(deck.slideSize), [12_192_000, 6_858_000])
         : dimensions(object(deck.notesSize), [6_858_000, 9_144_000]);
+      const plain = plan.printWhat === 'slides' && !engine.control.checked && !comments.control.checked && sides.value === 'all';
+      let previous: Map<number, { slide: Fields; paper: PrintablePage }> | undefined;
+      if (plain && (event?.target === range || event?.target === hidden.control) && prior?.deck === deck
+        && prior.color === plan.colorMode && prior.background === background.control.checked
+        && prior.size.width === size.width && prior.size.height === size.height) {
+        previous = new Map();
+        for (const [i, { slide, index }] of prior.source.entries()) {
+          const paper = pages[i];
+          if (paper?.node.parentElement === viewport && paper.node.dataset.printSourceSlide === String(index + 1)) {
+            previous.set(index, { slide, paper });
+          }
+        }
+      }
+      // Always publish a fresh array, even if the same sheets survive. This
+      // invalidates a previous readyPages() still waiting for images or fonts.
       pages = engine.control.checked
         ? source.map(({ index }, page) => {
           const node = element('div');
           node.dataset.printSourceSlide = String(index + 1);
           return paintPage(node, page, plan.colorMode, size);
         })
-        : printPages(options, plan, source, size, background.control.checked);
+        : printPages(options, plan, source, size, background.control.checked, previous);
       current = 0;
-      viewport.replaceChildren(...pages.map(({ node }) => node));
+      if (previous) {
+        // Filtering preserves deck order. Leave retained nodes attached so
+        // continuous scrolling can keep its anchor and active image loads.
+        const keep = new Set(pages.map(page => page.node));
+        for (const old of [...viewport.children]) if (!keep.has(old as HTMLElement)) old.remove();
+        let next = viewport.firstElementChild;
+        for (const { node } of pages) {
+          if (node === next) next = node.nextElementSibling;
+          else viewport.insertBefore(node, next);
+        }
+      } else viewport.replaceChildren(...pages.map(({ node }) => node));
       if (comments.control.checked) appendPrintComments(viewport, pages, source, size, plan.colorMode, local);
       let bitmapSource=source;
       if (sides.value!=='all') {
@@ -463,6 +553,7 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
       } else sides.title='';
       range.setAttribute('aria-invalid', 'false');
       pageRepaint();
+      if (plain && source.length) previousSlides = { deck, source, size, color: plan.colorMode, background: background.control.checked };
       if (engine.control.checked && bitmapSource.length) {
         print.disabled = pdf.disabled = true;
         warnings.textContent = local(['正在绘制位图…', 'Rendering bitmaps…']);
@@ -487,7 +578,12 @@ export function openSlidePrintPreview(app: Workbench, options: PrintOptions): HT
   toolBar.append(layout, order, color, sides, range, hidden.field, background.field, engine.field, comments.field, warnings, view, previous, next, status, printer,
     print, pdf, ...(save ? [save] : []), button(app.tr('close'), () => dialog.close(), 'x'));
   dialog.append(toolBar, viewport);
-  dialog.addEventListener('close', () => { rendering?.abort(); controller.abort(); dialog.remove() }, { once: true });
+  dialog.addEventListener('close', () => {
+    previousSlides = undefined;
+    rendering?.abort();
+    controller.abort();
+    dialog.remove();
+  }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
   update();

@@ -1,6 +1,5 @@
 import { visualPositions, shapedClusters } from './shapedText.js';
 import type { DrawingFrame } from '@mokrew/document/drawing/drawing-frame';
-import { createRequire } from 'node:module';
 import type { SKRSContext2D } from '@napi-rs/canvas';
 import { drawMath, layoutMath } from './mathLayout.js';
 import { effectivePptxRun } from '../ast/textCascade.js';
@@ -10,7 +9,6 @@ import { coversText } from './fontCoverage.js';
 import type { PageFonts } from './pageFonts.js';
 import { corners, envelope } from '../ast/frameGeometry.js';
 
-const require = createRequire(import.meta.url);
 
 const eastAsian = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u;
 const complex = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
@@ -138,7 +136,6 @@ function marker(para: Props, counters: Map<number, { type: string; value: number
 // Emit page coordinates at the last step, after the shape/group transforms.
 export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, body: Props, cell?: Props,
   paintBullet?:(id:string,x:number,y:number,side:number)=>void) {
-  const { GlobalFonts } = require('@napi-rs/canvas') as typeof import('@napi-rs/canvas');
   const p: Props = effectivePptxBodyProperties(body.properties);
   const top = cell?.marginTop ?? p.topInset, bottom = cell?.marginBottom ?? p.bottomInset;
   const left = cell?.marginLeft ?? p.leftInset, right = cell?.marginRight ?? p.rightInset;
@@ -205,7 +202,7 @@ export function paintText(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bo
         let unverified;
         family = 'sans-serif';
         for (const name of candidates) {
-          if (!GlobalFonts.has(name)) continue;
+          if (!page.typefaces.has(name)) continue;
           const face = page.typefaces.system(name,variant);
           const coverage = coversText(face?.covers,text);
           if (coverage === false) {

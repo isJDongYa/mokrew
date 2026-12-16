@@ -223,7 +223,13 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
   viewport.append(photo);
   body.append(viewport, settings);
   dialog.append(header, body, footer);
-  const refresh = () => {
+  // Start the initial preview and isolated edits promptly. During a burst
+  // coalesce intermediate input and let only its last value enable Apply.
+  let lastInput = -Infinity;
+  const refresh = (event?: Event) => {
+    const now = performance.now();
+    const delay = event && (!current || now - lastInput < 150) ? 150 : 0;
+    if (event) lastInput = now;
     const next = ++generation;
     clearTimeout(timer);
     current = undefined;
@@ -249,7 +255,7 @@ export function openPictureAdjustment(app: Workbench, mode: AdjustmentMode, slid
         photo.removeAttribute('src');
         status.textContent = error instanceof Error ? error.message : String(error);
       }
-    }, 150);
+    }, delay);
   };
   settings.addEventListener('input', refresh);
   signal.addEventListener('abort', finish, { once: true });

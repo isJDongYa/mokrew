@@ -87,7 +87,10 @@ export function parseOoxmlXml(source, fileName, limits = {}) {
         if (limits.locations || limits.attributeLocations) {
             const start = source.lastIndexOf('<', parser.position - 1);
             if (limits.locations) limits.locations.set(element, { start, end: parser.position });
-            if (limits.attributeLocations && tagAttributes.length) {
+            // A caller preserving only selected tags can avoid rescanning
+            // unrelated opening tags. Parsing and budget checks always run.
+            if (limits.attributeLocations && tagAttributes.length &&
+                (!limits.attributeLocationsForElement || limits.attributeLocationsForElement(element))) {
                 locateAttributes(source, start, parser.position, element, limits.attributeLocations);
             }
         }

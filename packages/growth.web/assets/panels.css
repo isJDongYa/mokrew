@@ -3942,6 +3942,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .office-slide-chart-data-grid input { display: block; min-inline-size: 105px; inline-size: 100%; border-color: transparent; min-block-size: 25px }
 .office-slide-chart-data-grid input:focus { border-color: var(--focus) }
 .office-slide-chart-data-grid input[disabled] { opacity: .45 }
+.office-slide-chart-scopes { display: flex; gap: 8px 18px; flex-wrap: wrap; padding: 6px 0; border: 0; margin: 0; min-inline-size: 0 }
+.office-slide-chart-scopes legend { color: var(--muted); padding: 0; font-size: 12px }
+.office-slide-chart-scopes label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer }
+.office-slide-chart-scopes input[type=radio] { margin: 0; block-size: 15px; inline-size: 15px }
 .office-slide-chart-data-actions { display: flex; align-items: center; gap: 5px; margin-block-start: 8px }
 .office-slide-chart-data-actions button[type="submit"] { margin-inline-start: auto }
 .office-slide-chart-data-error:not(:empty) { margin-block-start: 6px; color: var(--danger) }
@@ -4369,8 +4373,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 
 .office-slide-final:not([hidden]) { display: flex; align-items: center; padding: 5px 15px; gap: 16px; background: var(--accent-fill) }
 .office-slide-final button, .slide-comparison-row button { color: var(--text); border: 1px solid var(--line); background: var(--raised); border-radius: 4px; padding: 4px 9px }
-.office-slide-comparison { width: min(850px, 92vw); max-height: 82vh; color: var(--text); background: var(--chrome); border: 1px solid var(--line); border-radius: 12px }
-.office-slide-comparison header { justify-content: space-between }
+.office-slide-comparison { width: min(850px, 92vw); max-height: 82vh; padding-block-start: 0; color: var(--text); background: var(--chrome); border: 1px solid var(--line); border-radius: 12px }
+.office-slide-comparison header { justify-content: space-between; padding-block-start: 1em }
+.office-slide-comparison > .slide-comparison-heading { position: sticky; top: 0; z-index: 1; background: var(--chrome); border-bottom: 1px solid var(--line) }
+.office-slide-comparison .slide-comparison-row { scroll-margin-top: 52px }
 .slide-comparison-row { display: grid; grid-template-columns: 140px 1fr 1fr; gap: 16px; padding: 10px 0; align-items: start; border-top: 1px solid var(--line); overflow-wrap: anywhere }
 .slide-comparison-row span { user-select: text; white-space: pre-wrap }
 

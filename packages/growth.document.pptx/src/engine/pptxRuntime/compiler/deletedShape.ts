@@ -4,6 +4,7 @@ import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxLocalReferenceId } from '../ast/timingReferences.js';
+import { matchedAlternative } from '../ast/slideAlternatives.js';
 import { relationshipReferences } from '../presentation/editorSlideLifecycle.js';
 import { removeUnusedPptxDeletedShapeRelationships } from '../presentation/editorShapesMedia.js';
 import { removePptxInkDrawing } from '../presentation/slideInk.js';
@@ -14,8 +15,9 @@ export function writePptxDeletedShape(entries, deletion) {
   const context = slideEditContext(entries, deletion.slideId);
   const target = requiredShape(context.slideRoot, deletion.shapeId);
   const drawing = deletion.pairedModel ? pairedModelDrawing(context.slideRoot, target)?.wrapper
+    : deletion.alternate ? previewEnvelope(context.slideRoot,target,deletion.alternate)
     : deletion.math ? mathDrawingEnvelope(context.slideRoot, target) ?? target : target;
-  if (!drawing) throw new Error('PPTX model could not be paired with its preview');
+  if (!drawing) throw new Error('PPTX object could not be paired with its preview');
   const relationships = deletion.ink ? removePptxInkDrawing(context.slideRoot, target) : relationshipReferences(drawing);
   if (!deletion.ink) {
     const container = findParent(context.slideRoot, drawing);
@@ -39,6 +41,18 @@ export function writePptxDeletedShape(entries, deletion) {
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
   return relationships;
+}
+
+function previewEnvelope(slideRoot,target,kind) {
+  let owner;
+  processMarkupCompatibility({kind:'document',children:[slideRoot]},SUPPORTED_PPTX_NAMESPACES,{
+    ignorePreservation:true,
+    onAlternate(info,wrapper) {
+      const match=matchedAlternative(info,wrapper);
+      if(match?.picture===target&&match.selected.name.localName===kind)owner=wrapper;
+    },
+  });
+  return owner;
 }
 
 function mathDrawingEnvelope(slideRoot, shape) {

@@ -1,6 +1,6 @@
 import { childDrawingFrame, convertDrawingPoint, pageFrame, pointInParent } from '@mokrew/document/drawing/drawing-frame';
 import type { DrawingFrame, DrawingBounds, DrawingPoint as Point } from '@mokrew/document/drawing/drawing-frame';
-import { area, clip, corners, envelope, lineIntersects } from './frameGeometry.js';
+import { area, clip, clipToRectangle, corners, envelope, lineIntersects } from './frameGeometry.js';
 import type { PptxDrawingAction } from './drawingAction.js';
 
 type Size = { width: number; height: number };
@@ -35,9 +35,8 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
   if (filter !== undefined && !qualityCodes.some(code => code === filter)) throw new TypeError('未知的页面检查类型。');
   const size = presentation.slideSize;
   const viewport = corners(size);
-  const pageIds = new Set(presentation.slides.map(page => page.id));
-  const pageParts = new Set(presentation.slides.map(page => page.partPath).filter(Boolean));
-  const resources = new Set(paths);
+  // A single-page scan needs the full roster only for internal links.
+  let pageIds:Set<string> | undefined, pageParts:Set<string | undefined> | undefined, resources:Set<string> | undefined;
   const totals: Record<string, number> = {};
   const items: Issue[] = [];
   let total = 0, pages = 0, drawings = 0, testedPairs = 0, skippedHidden = 0, complete = true;
@@ -48,8 +47,10 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
     total++;
   }
 
-  for (const [index, page] of presentation.slides.entries()) {
-    if (selected !== undefined && selected !== index) continue;
+  const end = selected === undefined ? presentation.slides.length : selected+1;
+  for (let index=selected ?? 0; index<end; index++) {
+    const page = presentation.slides[index]!;
+    if (!page) continue;
     pages++;
     const location = { page: index + 1, slideId: page.id, nodeId: 'pptx:slide:' + page.id };
     if (page.hidden) add({ ...location, code: 'hidden-slide', severity: 'info' });
@@ -64,20 +65,21 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
         layer++;
         const subject = { ...location, shapeId: shape.id, name: shape.name?.slice(0, 120),
           nodeId: 'pptx:shape:' + page.id + ':' + shape.id, groupPath: parents };
-        for (const [trigger, action] of [['click', shape.clickAction], ['hover', shape.hoverAction]] as const) {
+        if (shape.clickAction || shape.hoverAction) for (const [trigger, action] of [['click', shape.clickAction], ['hover', shape.hoverAction]] as const) {
           const broken = action?.kind === 'slide' && (action.targetSlideId
-            ? !pageIds.has(action.targetSlideId) : !action.target || !pageParts.has(action.target));
+            ? !(pageIds ??= new Set(presentation.slides.map(p=>p.id))).has(action.targetSlideId)
+            : !action.target || !(pageParts ??= new Set(presentation.slides.map(p=>p.partPath))).has(action.target));
           if (action?.kind === 'unresolved' || broken) {
             add({ ...subject, code: 'broken-link', severity: 'error', trigger, targetSlideId: action.targetSlideId });
           }
         }
         const pictures = shape.pictureSources as Record<string, { missingPart?: string; relationshipId?: string }> | undefined;
-        for (const role of ['embedded', 'vector', 'original', 'link', 'vectorLink']) {
-          const source = pictures?.[role];
+        if (pictures) for (const role of ['embedded', 'vector', 'original', 'link', 'vectorLink']) {
+          const source = pictures[role];
           if (source?.missingPart) add({ ...subject, code: 'missing-resource', severity: 'error',
             resourceId: source.missingPart, relationshipId: source.relationshipId, role });
         }
-        if (typeof shape.resourceId === 'string' && !resources.has(shape.resourceId)) {
+        if (typeof shape.resourceId === 'string' && !(resources ??= new Set(paths)).has(shape.resourceId)) {
           add({ ...subject, code: 'missing-resource', severity: 'error', resourceId: shape.resourceId });
         }
         if (['unsupported', 'unknown', 'opaque'].includes(shape.type)) add({ ...subject, code: 'unsupported', severity: 'warning' });
@@ -97,16 +99,35 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
           else add({ ...subject, code: 'invalid-frame', severity: 'warning' });
           continue;
         }
-        const points = corners(bounds).map(p => convertDrawingPoint(pointInParent(transform, p), frame, pageFrame))
-          .filter((p): p is Point => !!p);
+        // With an untranslated page frame and no rotation or flip the
+        // four affine evaluations reduce to a translation. Stay in the
+        // range where the original half-extent arithmetic is exact.
+        const { x, y, width, height } = bounds;
+        const aligned = frame === pageFrame && !transform.rotation && !transform.flipHorizontal && !transform.flipVertical &&
+          Number.isSafeInteger(x) && Number.isSafeInteger(y) && Number.isSafeInteger(width) && Number.isSafeInteger(height) &&
+          Math.abs(x) + width < 2 ** 51 && Math.abs(y) + height < 2 ** 51 && !Object.is(x,-0) && !Object.is(y,-0);
+        // A top-level, integral box wholly inside the slide cannot add
+        // an overflow issue. Non-text objects have no remaining pair work.
+        // Preserve the original polygon area calculation for text frames.
+        const contained = aligned && x >= 0 && y >= 0 && x + width <= size.width && y + height <= size.height;
+        if (contained && (shape.decorative === true || !shape.text?.trim())) continue;
+        const points = aligned
+          ? [{x,y},{x:x+width,y},{x:x+width,y:y+height},{x,y:y+height}]
+          : corners(bounds).map(p => convertDrawingPoint(pointInParent(transform, p), frame, pageFrame))
+              .filter((p): p is Point => !!p);
         if (points.length !== 4) { add({ ...subject, code: 'invalid-frame', severity: 'warning' }); continue }
+        if (contained) {
+          const visibleArea = Math.abs(area(points));
+          if (visibleArea >= 1) texts.push({ subject, layer, box: bounds, polygon: points, area: visibleArea });
+          continue;
+        }
         const box = envelope(points);
         const excess = { left: Math.max(0, Math.round(-box.x)), top: Math.max(0, Math.round(-box.y)),
           right: Math.max(0, Math.round(box.x + box.width - size.width)), bottom: Math.max(0, Math.round(box.y + box.height - size.height)) };
-        const visible = clip(points, viewport);
+        const visible = clipToRectangle(points, viewport);
         const visibleArea = Math.abs(area(visible));
-        const fullArea = Math.abs(area(points));
-        if (Object.values(excess).some(amount => amount > 0)) {
+        if (excess.left || excess.top || excess.right || excess.bottom) {
+          const fullArea = visible===points ? visibleArea : Math.abs(area(points));
           const outside = fullArea < 1 ? !lineIntersects(points[0]!, points[2]!, size) : visibleArea < 1;
           const bleed = !outside && !shape.text?.trim() && (shape.decorative === true ||
             box.x <= 0 && box.y <= 0 && box.width + box.x >= size.width && box.height + box.y >= size.height);
@@ -115,7 +136,7 @@ export function inspectPptxQuality(presentation: { slides: readonly Page[]; slid
             visibleRatio: fullArea >= 1 ? Math.min(1, visibleArea / fullArea) : undefined });
         }
         if (shape.text?.trim() && shape.decorative !== true && visibleArea >= 1) {
-          texts.push({ subject, layer, box: envelope(visible), polygon: visible, area: visibleArea });
+          texts.push({ subject, layer, box: visible===points ? box : envelope(visible), polygon: visible, area: visibleArea });
         }
       }
     }

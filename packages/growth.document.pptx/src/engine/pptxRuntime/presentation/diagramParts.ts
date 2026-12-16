@@ -25,8 +25,16 @@ function readPart(context, records, id, kind, rootName) {
   const partPath = relation.resolvedTarget;
   if (kind === 'diagramDrawing' && (relation.type !== 'http://schemas.microsoft.com/office/2007/relationships/diagramDrawing'
     || ooxmlContentTypeForPart(context.packageModel.contentTypes, partPath) !== 'application/vnd.ms-office.drawingml.diagramDrawing+xml')) return undefined;
-  const document = parseOoxmlXml(readArchiveText(context.entries, partPath), partPath);
-  const element = root(processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES));
+  // Only the presentation parser supplies this per-open cache. The compiler
+  // obtains a private document for every write. The relationship and role
+  // belong to the individual reference, even when its source markup is shared.
+  let syntax = context.diagrams?.get(partPath);
+  if (!syntax) {
+    const document = parseOoxmlXml(readArchiveText(context.entries, partPath), partPath);
+    syntax = { document, element: root(processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES)) };
+    context.diagrams?.set(partPath, syntax);
+  }
+  const { document, element } = syntax;
   if (element?.name.localName !== rootName || (kind === 'diagramDrawing' ? element.name.namespaceUri !== drawingNamespace : !isDiagram(element))) return undefined;
   return { partPath, relation, document, element };
 }

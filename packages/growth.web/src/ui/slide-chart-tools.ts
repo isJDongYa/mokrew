@@ -1,4 +1,4 @@
-import { sheetRange } from '@mokrew/document/sheet-layout';
+import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { chartElementOptions } from './slide-chart-element-options.js';
 import { button, element } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
@@ -146,6 +146,32 @@ export function openSlideChartTool(app: Workbench, anchor: HTMLElement, tool: Sl
         const initial = stringValue(point?.text) || (Array.isArray(series?.categories) ? stringValue(series.categories[index]) : '');
         if (series && index >= 0) editText(['数据标签文字', 'Data label text'], initial, text =>
           apply('setChartPointLabel', { seriesIndex: series.index, pointIndex: target.pointIndex, text }), point?.textEditable !== false);
+        const extensions=object(series?.labelExtensions);
+        const overrides=records(extensions.points).find(entry=>entry.index===target.pointIndex);
+        const group=object(extensions.group);
+        if (series && index >= 0 && point?.text === undefined && point?.hidden === undefined && point?.textEditable !== false
+          && !object(seriesAppearance?.labels).hidden && !object(appearance.labels).hidden
+          && !overrides?.forSave && group.text === undefined && overrides?.text === undefined
+          && !(overrides?.showRange ?? group.showRange)) {
+          const field=element('label'), select=element('select');
+          const caption=label(['数据标签数值格式','Data label number format']);
+          select.setAttribute('aria-label',caption);
+          const current=stringValue(object(point?.numberFormat).code);
+          const formats=['0','0.0','0.00','#,##0','#,##0.00','0%','0.0%','0.00%'];
+          if (current && !formats.includes(current)) formats.unshift(current);
+          for (const code of formats) {
+            const option=element('option','',code);
+            option.value=code;
+            option.selected=code===current;
+            select.append(option);
+          }
+          const control=button(label(['应用数值格式','Apply number format']),()=>apply('setChartPointLabel',{
+            seriesIndex:series.index,pointIndex:target.pointIndex,numberFormat:select.value,
+          }));
+          control.type='button';
+          field.append(element('span','',caption),select);
+          form.append(field,control);
+        }
         break;
       }
       case 'legend': {
@@ -228,7 +254,7 @@ export function slideChartGallery(tools: OfficeTools, chart: Fields, theme: Fiel
   return strip;
 }
 
-export function slideChartSources(tools: OfficeTools, chart: Fields, selected: number | undefined, apply: (fields:Fields)=>Promise<void>) {
+export function slideChartSources(tools: OfficeTools, chart: Fields, selected: number | undefined, apply: (fields:Fields,append?:boolean)=>Promise<void>) {
   const series = records(chart.series);
   const appearance = object(chart.chartAppearance);
   const rearrange = object(chart.sourceWorkbook).kind==='embedded' && !!chart.editableData && !!appearance.plot
@@ -249,17 +275,45 @@ export function slideChartSources(tools: OfficeTools, chart: Fields, selected: n
     feedback.setAttribute('aria-live','polite');
     const range=element('input');
     range.setAttribute('aria-label',tools.label(['数值区域','Values range']));
-    const commit=async (fields:Fields)=>{
+    const category=element('input');
+    category.setAttribute('aria-label',tools.label(['分类区域','Categories range']));
+    const more = element('details');
+    more.append(element('summary','',tools.label(['向嵌入工作簿追加数据','Append data to the embedded workbook'])));
+    const lines = element('textarea');
+    lines.rows=3;
+    lines.placeholder=tools.label(['每行输入分类和数值，用制表符分隔。可只填分类。','One category per line. Add an optional value after a tab.']);
+    lines.setAttribute('aria-label',tools.label(['新数据行','New rows']));
+    const commit=async (fields:Fields,append=false)=>{
       if (panel.hasAttribute('aria-busy')) return;
       panel.setAttribute('aria-busy','true');
       try {
-        await apply(fields);
+        await apply(fields,append);
         if (panel.isConnected) tools.app.popups.close();
       } catch (error) { feedback.textContent=error instanceof Error?error.message:String(error) }
       finally {panel.removeAttribute('aria-busy')}
     };
     const action=(caption:Caption,fields:()=>Fields)=>button(tools.label(caption),()=>tools.app.act(()=>commit(fields())));
-    const source=action(['应用数值区域','Apply range'],()=>({seriesIndex:Number(choose.value),sourceRange:range.value}));
+    const source=action(['应用数值区域','Apply range'],()=>({seriesIndex:Number(choose.value),sourceRange:range.value,
+      ...(category.value!==series[choose.selectedIndex]?.categoryFormula?{categoryRange:category.value}:{})}));
+    const append=button(tools.label(['追加数据行','Append rows']),()=>{
+      const item=series[choose.selectedIndex];
+      const a=sheetRange(stringValue(item?.categoryFormula)), b=sheetRange(stringValue(item?.valueFormula));
+      const rows=lines.value.replace(/\r\n?/gu,'\n').replace(/\n$/u,'').split('\n').map(row=>row.split('\t'));
+      if (!a?.sheet || !b || a.sheet!==b.sheet || a.end.row!==b.end.row || a.start.column!==a.end.column
+          || b.start.column!==b.end.column || rows.some(row=>row.length>2 || !row[0]?.trim()
+            || row[1]?.trim() && !Number.isFinite(Number(row[1])))) {
+        feedback.textContent=tools.label(['请为每行提供一个分类，数值可以留空。','Each row needs a category and an optional number.']);
+        return;
+      }
+      const changes:Fields[]=[];
+      for (const [i,line] of rows.entries()) {
+        const row=a.end.row+1+i;
+        changes.push({sheet:a.sheet,cell:sheetColumn(a.start.column)+row,expected:null,value:line[0]});
+        if(line[1]?.trim()) changes.push({sheet:a.sheet,cell:sheetColumn(b.start.column)+row,expected:null,value:Number(line[1])});
+      }
+      tools.app.act(()=>commit({appendRows:true,changes},true));
+    });
+    more.append(lines,append);
     const change=(caption:Caption,name:string)=>action(caption,()=>({action:name,seriesIndex:Number(choose.value)}));
     const up=change(['上移系列','Move series up'],'earlier');
     const down=change(['下移系列','Move series down'],'later');
@@ -271,13 +325,18 @@ export function slideChartSources(tools: OfficeTools, chart: Fields, selected: n
       const area=sheetRange(range.value);
       const categories=series[choose.selectedIndex]?.categories;
       const expected=Array.isArray(categories)?categories.length:0;
-      const valid=area?.sheet && (area.start.row===area.end.row || area.start.column===area.end.column) &&
-        area.end.row-area.start.row+area.end.column-area.start.column+1===expected;
+      const labels=sheetRange(category.value);
+      const extending=category.value!==stringValue(series[choose.selectedIndex]?.categoryFormula);
+      const valid=area?.sheet && (extending ? labels?.sheet===area.sheet && labels.start.column===labels.end.column &&
+        area.start.column===area.end.column && labels.start.row===area.start.row && labels.end.row===area.end.row &&
+        area.end.row-area.start.row+1>expected : (area.start.row===area.end.row || area.start.column===area.end.column)
+          && area.end.row-area.start.row+area.end.column-area.start.column+1===expected);
       source.disabled=!valid;
       range.setAttribute('aria-invalid',String(!valid));
       feedback.textContent=valid?'':tools.label(['数值区域必须包含工作表名，并与分类数相同','Use a local range with the same number of categories']);
     };
     range.addEventListener('input',validate);
+    category.addEventListener('input',validate);
     const render = () => {
       const current = series[choose.selectedIndex];
       up.disabled=choose.selectedIndex===0;
@@ -285,6 +344,8 @@ export function slideChartSources(tools: OfficeTools, chart: Fields, selected: n
       remove.disabled=series.length<2;
       transpose.disabled=!appearance.canAddSeries;
       range.value=stringValue(current?.valueFormula);
+      category.value=stringValue(current?.categoryFormula);
+      lines.value='';
       validate();
       area.replaceChildren(element('strong', '', tools.label(['分类区域', 'Categories'])),
         element('p', '', value(current?.categoryFormula, current?.categories)),
@@ -295,7 +356,7 @@ export function slideChartSources(tools: OfficeTools, chart: Fields, selected: n
     choose.onchange = render;
     render();
     panel.append(choose, area);
-    if (rearrange) panel.append(range,source,actions,feedback);
+    if (rearrange) panel.append(range,category,source,actions,more,feedback);
     panel.append(button(tools.label(['关闭', 'Close']), () => tools.app.popups.close()));
     tools.app.popups.open(anchor.getBoundingClientRect(), panel);
     choose.focus();

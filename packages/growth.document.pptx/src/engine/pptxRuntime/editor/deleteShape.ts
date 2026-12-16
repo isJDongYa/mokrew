@@ -80,6 +80,10 @@ export function deletePptxAstShape(ast, command) {
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
         kind:'presentation.deleteShape', slideId:slide.id, shapeId:located.shape.id, ink:located.shape.type === 'ink',
         ...(located.shape.textBody?.paragraphs.some(paragraph => paragraph.runs.some(run => run.math)) ? { math: true } : {}),
+        ...(located.shape.zoom && !located.shape.zoom.summaryItem ?
+          {alternate:located.shape.zoom.kind==='slide'?'sldZm':located.shape.zoom.kind+'Zm'} : {}),
+        ...(located.shape.officeAddIn ? { alternate:'webextensionref' } : {}),
+        ...(located.shape.drawingExtensions?.some(item=>item.summary.host==='inkAlternative') ? {alternate:'contentPart'} : {}),
         ...(models.some(model => model.drawingId === located.shape.id) ? { pairedModel: true } : {}),
         removedShapeIds:Object.freeze([...removed]), ...(transientMedia ? { transientMedia } : {}),
       })]),

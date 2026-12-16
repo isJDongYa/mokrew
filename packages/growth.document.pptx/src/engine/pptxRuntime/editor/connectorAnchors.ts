@@ -4,6 +4,8 @@ import {
   childDrawingFrame, convertDrawingPoint, isInDrawingGroup, pageFrame, pointInParent,
   type DrawingBounds, type DrawingFrame, type DrawingPoint, type DrawingTransform,
 } from './drawingFrame.js';
+import { isSealedPptxSnapshot } from '../ast/immutable.js';
+import { isPptxShapeArrangement } from '../ast/shapeArrangement.js';
 import { applyPptxAstCommand } from './presentationMutations.js';
 
 type Connection = { shapeId: string; index: number };
@@ -23,6 +25,14 @@ type Ast = PptxPresentationSnapshot<{ slides: readonly Slide[] }>;
 type Slide = { id: string; partPath: string; elements: readonly Model[] };
 type Location = { shape: Model; frame: DrawingFrame };
 
+function findDrawing(elements: readonly Model[], id: string): Model | undefined {
+  for (const shape of elements) {
+    if (shape.id === id) return shape;
+    const nested = shape.children && findDrawing(shape.children, id);
+    if (nested) return nested;
+  }
+}
+
 function drawingLocations(elements: readonly Model[], frame = pageFrame, locations = new Map<string, Location>()): Map<string, Location> {
   for (const shape of elements) {
     locations.set(shape.id, { shape, frame });
@@ -35,28 +45,90 @@ const findSlide = (ast: Ast, id: string): Slide | undefined => ast.presentation.
 const movable = (shape: Model) => !shape.locks?.noMove && !shape.locks?.noResize && !shape.locks?.noRot &&
   !shape.locks?.noChangeAspect && !shape.locks?.noEditPoints;
 
-function connectorsAffectedByMove(locations: ReadonlyMap<string, Location>, movingId: string): Location[] {
-  const moves = (target: Location) => target.shape.id === movingId || isInDrawingGroup(target.frame, movingId);
-  return [...locations.values()].filter(connector => {
-    const { shape, frame } = connector;
-    if (shape.type !== 'connector' || !movable(shape)) return false;
-    const parentMoves = isInDrawingGroup(frame, movingId);
-    return [shape.startConnection, shape.endConnection].some(reference => {
-      const target = reference && locations.get(reference.shapeId);
-      return target && moves(target) !== parentMoves;
-    });
-  });
+// A move only needs connector recalculation when an attached connector
+// moves directly, or a reference crosses the boundary of a moving group.
+// Track group membership by ID here. The actual edit still resolves full
+// coordinate frames. Like drawingLocations, the last occurrence wins.
+function movesAttachedEnd(elements: readonly Model[], movingId: string): boolean {
+  type Attached = { shape: Model; moving: boolean };
+  const membership = new Map<string, boolean | Attached>();
+  let attached = false;
+  function collect(items: readonly Model[], parentMoves: boolean) {
+    for (const shape of items) {
+      const moving = parentMoves || shape.id === movingId;
+      if (shape.type === 'connector' && (shape.startConnection || shape.endConnection) && movable(shape)) {
+        membership.set(shape.id, { shape, moving });
+        attached = true;
+      } else membership.set(shape.id, moving);
+      if (shape.children) collect(shape.children, moving);
+    }
+  }
+  collect(elements, false);
+  if (!attached) return false;
+  function crossesGroup(reference: Connection | undefined, moving: boolean): boolean {
+    if (!reference) return false;
+    const target = membership.get(reference.shapeId);
+    return target !== undefined && (typeof target === 'boolean' ? target : target.moving) !== moving;
+  }
+  for (const location of membership.values()) {
+    if (typeof location === 'boolean') continue;
+    const { shape, moving } = location;
+    if (shape.id === movingId || crossesGroup(shape.startConnection, moving) || crossesGroup(shape.endConnection, moving)) return true;
+  }
+  return false;
 }
+
+function connectorsAffectedByMove(locations: ReadonlyMap<string, Location>, movingId: string): Location[] {
+  const affected: Location[] = [];
+  const crosses = (reference: Connection | undefined, parentMoves: boolean) => {
+    const target = reference && locations.get(reference.shapeId);
+    return target && (target.shape.id === movingId || isInDrawingGroup(target.frame, movingId)) !== parentMoves;
+  };
+  for (const connector of locations.values()) {
+    const { shape, frame } = connector;
+    if (shape.type !== 'connector' || !movable(shape)) continue;
+    const parentMoves = isInDrawingGroup(frame, movingId);
+    if (crosses(shape.startConnection, parentMoves) || crosses(shape.endConnection, parentMoves)) affected.push(connector);
+  }
+  return affected;
+}
+
+function hasAttachedConnector(elements: readonly Model[]): boolean {
+  return elements.some(shape => shape.type === 'connector' && movable(shape) && (shape.startConnection || shape.endConnection)
+    || shape.children && hasAttachedConnector(shape.children));
+}
+
+// Arrangement transforms apply to top-level objects. Endpoints in the
+// same group already inherit its transform. Cross-group endpoints need
+// the final coordinate systems of both groups, even if both were moved.
+function arrangedRoot(location: Location, changed: ReadonlySet<string>): string | undefined {
+  let id = location.shape.id;
+  for (let frame: DrawingFrame | undefined = location.frame; frame; frame = frame.parent) {
+    if (frame.group) id = frame.group;
+  }
+  return changed.has(id) ? id : undefined;
+}
+
+// Preflight and commit normally address the same drawing on the same
+// frozen page. Remember only its topology decision, never its coordinates.
+const moveDecision = new WeakMap<readonly Model[], { id: string; attached: boolean }>();
 
 export function isPptxConnectorAnchorEdit(ast: Ast, command: Command): boolean {
   if (command.kind === 'presentation.setConnectorConnections' || command.kind === 'presentation.setShapePreset') return true;
+  if (isPptxShapeArrangement(command.kind)) {
+    const slide = findSlide(ast, command.slideId);
+    return !!slide && hasAttachedConnector(slide.elements);
+  }
   if (command.kind !== 'presentation.setShapeTransform') return false;
   const slide = findSlide(ast, command.slideId);
   if (!slide) return false;
-  const locations = drawingLocations(slide.elements);
-  const shape = locations.get(command.shapeId)?.shape;
-  return (shape?.type === 'connector' && movable(shape) && !!(shape.startConnection || shape.endConnection))
-    || connectorsAffectedByMove(locations, command.shapeId).length > 0;
+  const elements = slide.elements, id = command.shapeId;
+  if (!isSealedPptxSnapshot(elements) || typeof id !== 'string' || id.length > 10) return movesAttachedEnd(elements, id);
+  const last = moveDecision.get(elements);
+  if (last?.id === id) return last.attached;
+  const attached = movesAttachedEnd(elements, id);
+  moveDecision.set(elements, { id, attached });
+  return attached;
 }
 
 function attachment(locations: ReadonlyMap<string, Location>, connector: Location, reference: Connection | undefined | null): DrawingPoint | undefined {
@@ -77,9 +149,6 @@ function fitConnector(connector: Location, locations: ReadonlyMap<string, Locati
 export function editPptxConnectorAnchors(ast: Ast, command: Command) {
   const slide = findSlide(ast, command.slideId);
   if (!slide) throw new Error('PPTX connection object was not found');
-  const locations = drawingLocations(slide.elements);
-  const target = locations.get(command.shapeId);
-  if (!target) throw new Error('PPTX connection object was not found');
   const changes: NonNullable<ReturnType<typeof applyPptxAstCommand>>[] = [];
   let current = ast;
   const apply = (edit: Record<string, unknown>) => {
@@ -99,7 +168,28 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
     if (!identical) apply({ kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: shape.id, ...next });
   };
 
-  if (command.kind === 'presentation.setConnectorConnections') {
+  if (isPptxShapeArrangement(command.kind)) {
+    apply(command);
+    if (!changes.length) return { ast: current, changes };
+    const elements = findSlide(current, slide.id)!.elements;
+    const changed = new Set(elements.filter((shape, i) => shape !== slide.elements[i]).map(shape => shape.id));
+    const scene = drawingLocations(elements);
+    for (const connector of scene.values()) {
+      const line = connector.shape;
+      if (line.type !== 'connector' || !movable(line) || !(line.startConnection || line.endConnection)) continue;
+      const root = arrangedRoot(connector, changed);
+      const crosses = (reference?: Connection) => {
+        const endpoint = reference && scene.get(reference.shapeId);
+        return endpoint && arrangedRoot(endpoint, changed) !== root;
+      };
+      if (changed.has(line.id) || crosses(line.startConnection) || crosses(line.endConnection)) {
+        refit(connector, scene, line.startConnection, line.endConnection);
+      }
+    }
+  } else if (command.kind === 'presentation.setConnectorConnections') {
+    const locations = drawingLocations(slide.elements);
+    const target = locations.get(command.shapeId);
+    if (!target) throw new Error('PPTX connection object was not found');
     if (target.shape.type !== 'connector') throw new TypeError('Select a connector to attach its endpoints');
     if (!movable(target.shape)) throw new Error('The connector endpoints are locked');
     // An omitted endpoint stays attached. Only an explicit null detaches it.
@@ -130,6 +220,12 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
     apply({ kind: command.kind, slideId: slide.id, shapeId: target.shape.id, startConnection, endConnection });
     refit(target, locations, startConnection, endConnection, first, last);
   } else {
+    // A transform only uses the coordinates *after* the move. Verify
+    // its target without constructing an unused set of original frames.
+    const target = command.kind === 'presentation.setShapeTransform'
+      ? findDrawing(slide.elements, command.shapeId)
+      : drawingLocations(slide.elements).get(command.shapeId)?.shape;
+    if (!target) throw new Error('PPTX connection object was not found');
     apply(command);
     if (changes.length) {
       const moved = drawingLocations(findSlide(current, slide.id)!.elements);
@@ -142,7 +238,7 @@ export function editPptxConnectorAnchors(ast: Ast, command: Command) {
         // attachment instead of sending a right-side line to the new top.
         const nearest = (reference?: Connection) => {
           if (reference?.shapeId !== command.shapeId) return reference;
-          const old = target.shape.geometry?.connections?.[reference.index];
+          const old = target.geometry?.connections?.[reference.index];
           const sites = own?.shape.geometry?.connections;
           if (!old || !sites?.length) throw new Error('The selected shape cannot preserve a connector endpoint');
           const distance = (p: DrawingPoint) => Math.hypot(p.x - old.x, p.y - old.y);

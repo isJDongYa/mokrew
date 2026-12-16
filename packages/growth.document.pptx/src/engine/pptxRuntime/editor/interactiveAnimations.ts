@@ -3,11 +3,11 @@ import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { capturePptxTiming } from '../ast/timingModel.js';
 import { optionalAnimationFields } from '../presentation/animationSettings.js';
 import { PPTX_EDITABLE_ANIMATIONS } from '../presentation/editorConstants.js';
-import { firstChildInNamespace } from '../presentation/editorXmlSupport.js';
+import { attribute, descendants, firstChildInNamespace } from '../presentation/editorXmlSupport.js';
 import { applyPptxMediaTiming, applyPptxTimingTreeEdit } from './timingTree.js';
 
 const prefix = 'presentation.';
@@ -41,6 +41,54 @@ export function withPptxMediaTiming(result, slideId, shapeId, previous) {
   const context = timingContext(ast, slide);
   const { slideRoot, inspection: { profile } } = context;
   applyPptxMediaTiming(context, findShape(slide.elements, shapeId), previous);
+  return publishTiming(result,slides,index,slideRoot,profile);
+}
+
+// Match unchanged paragraph prefixes and suffixes. Newly inserted leading
+// paragraphs must not acquire the explicit effects of the old first line.
+export function shiftParagraphTiming(before,result,command) {
+  if (!result?.changed || !command.slideId || !command.shapeId) return result;
+  const old=before.presentation.slides.find(s=>s.id===command.slideId);
+  if(!old?.animations.some(a=>a.targetShapeId===command.shapeId && a.paragraphStart!==undefined))return result;
+  const {ast}=result;
+  const slides=ast.presentation.slides;
+  const index=slides.findIndex(s=>s.id===command.slideId);
+  const slide=slides[index];
+  if(!slide || slide.timing!==old.timing) return result;
+  const paragraphs=s=>findShape(s.elements,command.shapeId)?.textBody?.paragraphs;
+  const a=paragraphs(old),b=paragraphs(slide);
+  if(!a || !b || a.length===b.length) return result;
+  const delta=b.length-a.length;
+  let start=0,last=a.length;
+  while(start<a.length && start<b.length && a[start].text===b[start].text) start++;
+  while(last>start && last+delta>start && a[last-1].text===b[last-1+delta].text) last--;
+  if(last===a.length)return result;
+  const {inspection:{profile},slideRoot}=timingContext(ast,slide);
+  const ns=profile.presentationml;
+  let changed=false;
+  for(const target of descendants(slideRoot,'spTgt')) {
+    if(target.name.namespaceUri!==ns || attribute(target,'spid')!==command.shapeId)continue;
+    const range=firstChildInNamespace(firstChildInNamespace(target,'txEl',ns),'pRg',ns);
+    if(!range)continue;
+    const from=Number(attribute(range,'st')),to=Number(attribute(range,'end'));
+    if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to>=a.length||to<last)continue;
+    const lower=from>=last?from+delta:from;
+    if(lower<0 || lower>to+delta)continue;
+    setOoxmlAttribute(range,ooxmlName('','st',''),String(lower));
+    setOoxmlAttribute(range,ooxmlName('','end',''),String(to+delta));
+    changed=true;
+  }
+  if (!changed)return result;
+  const id='pptx:slide:'+command.slideId;
+  return publishTiming({...result,
+    changedNodeIds:Object.freeze([...new Set([...result.changedNodeIds,id])]),
+    structuralChanges:Object.freeze([...result.structuralChanges,Object.freeze({kind:'property',nodeId:id,property:'paragraphTiming'})]),
+    inverse:Object.freeze({kind:'pptx.internal.restore',commandKind:command.kind}),
+  },[...slides],index,slideRoot,profile);
+}
+
+function publishTiming(result,slides,index,slideRoot,profile) {
+  const {ast}=result, slide=slides[index];
   const timing = firstChildInNamespace(slideRoot, 'timing', profile.presentationml);
   slides[index] = Object.freeze({ ...slide, ...projectTiming(slideRoot, profile, timing), meta: dirtyNodeMeta(slide.meta) });
   const id = `pptx:slide:${slide.id}`;

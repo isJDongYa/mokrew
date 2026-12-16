@@ -87,6 +87,17 @@ export async function checkPptxTimedHandoff(ctx,getPath,saveAndReopen) {
     writeFileSync(join(savedChecklistSamples,'handoff.json'),JSON.stringify({before,history,after,action,playback},null,2)+'\n');
   };
   store();
+  await walkTimedShow(ctx,result,playback,store);
+  if(result.missingEffects)console.warn('P095 compatibility incomplete. WPS removed timing nodes and shape targets before this handoff.');
+  if(result.unavailable.length)console.warn('P095 contains unavailable effects:',result.unavailable);
+  passed('PPTX P095 editor, saved file, media and slide walk. Compatibility tracked separately.');
+}
+
+export async function walkTimedShow(ctx,result,playback=[],store=()=>{}){
+  const {call,hit,evaluate,ui,mouseClick,until}=ctx;
+  const key=async (key,windowsVirtualKeyCode)=>{
+    for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode});
+  };
   await hit('activate presentation tab',tab('放映'));
   await hit('start presentation',button('从头放映'));
   let at=performance.now();
@@ -117,19 +128,36 @@ export async function checkPptxTimedHandoff(ctx,getPath,saveAndReopen) {
         const v=${ui(video)};
         return v&&v.videoWidth>0&&v.currentTime>.04&&{width:v.videoWidth,height:v.videoHeight,time:v.currentTime};
       })()`),'decode saved video');
+      row.maximized=await evaluate('Boolean('+ui(stage+' .slide-media-maximized')+')');
+      if(row.maximized){
+        await key('Escape',27);
+        await until(()=>evaluate(ui(stage)+'?.dataset.slideId==="'+id+'"&&!'+ui(stage+' .slide-media-maximized')),'exit the movie only');
+      }
       row.animation=[];
+      row.timingOnly=[];
       row.unavailable=result.unavailable;
       for(const [animationId,target,preset] of result.cues){
-        if(result.unavailable.includes(animationId))continue;
-        await mouseClick(next);
+        const unavailable=result.unavailable.includes(animationId);
+        const timed=animationId==='19'&&preset==='change-fill-color'&&unavailable;
+        if(unavailable&&!timed)continue;
+        // PageDown advances the show even when the movie owns arrow keys.
+        await key('PageDown',34);
         const timing=await until(()=>evaluate(`(() => {
           const node=${ui(stage+' [data-presentation-shape="'+target+'"]')};
           const a=node?.getAnimations({subtree:true}).find(a=>a.playState==='running'&&a.effect.getTiming().duration===400);
-          return a&&{...a.effect.getTiming(),opacity:a.effect.getKeyframes().map(frame=>Number(frame.opacity))};
+          return a&&{...a.effect.getTiming(),frames:a.effect.getKeyframes().map(frame=>
+            Object.fromEntries(Object.entries(frame).filter(([k])=>!['offset','computedOffset','easing','composite'].includes(k))))};
         })()`),'run '+preset+' for 400 ms');
-        assert.ok(['fade','fade-out'].includes(preset));
-        assert.deepEqual(timing.opacity,preset==='fade'?[0,1]:[1,0]);
-        row.animation.push({animationId,target,preset,timing});
+        if(timed){
+          // This fixture has a click interval and no underlying color behavior.
+          assert.deepEqual(timing.frames,[{},{}]);
+          row.timingOnly.push({animationId,target,preset,timing});
+        }else{
+          assert.ok(['fade','fade-out'].includes(preset));
+          timing.opacity=timing.frames.map(f=>Number(f.opacity));
+          assert.deepEqual(timing.opacity,preset==='fade'?[0,1]:[1,0]);
+          row.animation.push({animationId,target,preset,timing});
+        }
         await delay(450);
       }
     }
@@ -137,13 +165,12 @@ export async function checkPptxTimedHandoff(ctx,getPath,saveAndReopen) {
     if(n===2)continue;
     if(n<25){
       await delay(1000);
-      await mouseClick(next);
+      if(n>=5)await key('PageDown',34);
+      else await mouseClick(next);
     }
   }
   await key('Escape',27);
   await until(()=>evaluate('!'+ui(show)),'finish complete presentation');
   assert.equal(playback.length,25);
-  if(result.missingEffects)console.warn('P095 compatibility incomplete. WPS removed timing nodes and shape targets before this handoff.');
-  if(result.unavailable.length)console.warn('P095 contains unavailable effects:',result.unavailable);
-  passed('PPTX P095 editor, saved file, media and slide walk. Compatibility tracked separately.');
+  return playback;
 }

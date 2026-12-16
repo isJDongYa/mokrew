@@ -21,11 +21,16 @@ const tree = bundled ? join(app, 'Contents/Resources/app')
 const program = process.env.MOKREW_ELECTRON ?? (bundled ? join(app, 'Contents/MacOS/mokrew') : resolve('node_modules/electron/dist',
   process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : process.platform === 'win32' ? 'electron.exe' : 'electron'));
 assert.ok(existsSync(program), 'Electron executable unavailable');
+if (process.env.MOKREW_PPTX_SCENARIO === 'engineSave') {
+  (await import('./pptx-save-probes.mjs')).installPptxSaveProbe();
+}
 const { Host } = await import(pathToFileURL(join(tree, 'node_modules/@mokrew/tree/dist/transport.js')).href);
 const directory = mkdtempSync(join(process.env.MOKREW_TEST_DESKTOP_TEMP_DIR ?? tmpdir(), 'mokrew-desktop-'));
 const profile = join(directory, 'profile');
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(directory, 'mokrew');
+const hostStart = performance.timeOrigin + performance.now();
 const host = await Host.open(join(directory, 'state'));
+const hostReady = performance.timeOrigin + performance.now();
 const environment = {
   ...process.env, MOKREW_DATA_DIR: host.runtime.store.directory, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
 };
@@ -326,6 +331,13 @@ try {
   if (process.env.MOKREW_PPTX_SCENARIO) {
     const modules = {
       malformedPptx: ['./check-pptx-wps-exceptions-desktop.mjs','malformedPptxSamples','checkMalformedPptx'],
+      ...(process.env.MOKREW_PPTX_WAV_MANIFEST ? {
+        wpsWaveReview: ['./check-pptx-wps-wave-desktop.mjs','waveFixtures','checkWpsWaveReview'],
+        wpsWaveEnd: ['./check-pptx-wps-wave-end-desktop.mjs','waveEndFixtures','checkWpsWaveEnd'],
+      } : {}),
+      ...(process.env.MOKREW_PPTX_WPS_CONTROLS ? {
+        handoffDiagnostics: ['./check-pptx-handoff-diagnostics-desktop.mjs','diagnosticFixtures','checkHandoffDiagnostics'],
+      } : {}),
       package: ['./check-pptx-package-desktop.mjs', 'pptxPackageFixtures', 'checkPptxPackageDesktop'],
       ribbonTransitions: ['./check-pptx-ribbon-targets-desktop.mjs', 'ribbonObjects', 'checkRibbonTransitions'],
       ribbonTable: ['./check-pptx-ribbon-targets-desktop.mjs', 'ribbonObjects', 'checkRibbonTable'],
@@ -358,6 +370,8 @@ try {
       ribbonFiles: ['./check-pptx-ribbon-targets-desktop.mjs', 'ribbonPictures', 'checkRibbonFiles'],
       ribbonChinese: ['./check-pptx-ribbon-targets-desktop.mjs','ribbonObjects','checkRibbonChinese'],
       ribbonSpelling: ['./check-pptx-ribbon-targets-desktop.mjs', 'ribbonObjects', 'checkRibbonSpelling'],
+      reviewPictureResources: ['./check-pptx-review-extensions-desktop.mjs', 'reviewPictureFixtures', 'checkReviewPictures'],
+      reviewExtensions: ['./check-pptx-review-extensions-desktop.mjs', 'reviewExtensionFixtures', 'checkReviewExtensions'],
       ribbonProof: ['./check-pptx-ribbon-targets-desktop.mjs', 'ribbonObjects', 'checkRibbonProof'],
       ribbonLocal: ['./check-pptx-ribbon-targets-desktop.mjs', 'ribbonObjects', 'checkRibbonLocal'],
       ribbonModes: ['./check-pptx-ribbon-targets-desktop.mjs', 'ribbonObjects', 'checkRibbonModes'],
@@ -390,6 +404,7 @@ try {
       strictTiming: ['./check-pptx-strict-timing-desktop.mjs', 'pptxStrictTimingFixtures', 'checkPptxStrictTimingDesktop'],
       transitionalVerifier: ['./check-pptx-modify-verifier-lifecycle-desktop.mjs',
         'pptxTransitionalVerifierFixtures', 'checkPptxTransitionalVerifierDesktop'],
+      verifierCopies: ['./check-pptx-modify-verifier-lifecycle-desktop.mjs','portableVerifierCopies','checkVerifierCopies'],
       modifyVerifierLifecycle: ['./check-pptx-modify-verifier-lifecycle-desktop.mjs',
         'pptxModifyVerifierLifecycleFixtures', 'checkPptxModifyVerifierLifecycleDesktop'],
       lockScope: ['./check-pptx-permissions-desktop.mjs', 'pptxLockScopeFixtures', 'checkPptxLockScopeDesktop'],
@@ -522,8 +537,12 @@ try {
       backgroundExport: ['./check-pptx-backgrounds-desktop.mjs','pptxBackgroundExportFixtures','checkPptxBackgroundExportDesktop'],
       backgrounds: ['./check-pptx-backgrounds-desktop.mjs', 'pptxBackgroundFixtures', 'checkPptxBackgroundsDesktop'],
       paper: ['./check-pptx-paper-fields-desktop.mjs', 'pptxPaperFixtures', 'checkPptxPaperFieldsDesktop'],
+      audioNarration: ['./check-pptx-narration.mjs', 'narrationFixtures', 'checkPptxNarration'],
+      openingSettings: ['./check-pptx-opening-settings.mjs', 'openingSettingsFixtures', 'checkPptxOpeningSettings'],
+      notesGuides: ['./check-pptx-notes-page-desktop.mjs', 'notesGuideFixtures', 'checkPptxNotesGuides'],
       notesPage: ['./check-pptx-notes-page-desktop.mjs', 'pptxNotesPageFixtures', 'checkPptxNotesPageDesktop'],
       scopeAudit: ['./check-pptx-file-actions-desktop.mjs','fileScopeFixtures','checkPptxScopeDesktop'],
+      uiBenchmark: ['./check-pptx-ui-performance-desktop.mjs','uiPerformanceFixtures','checkPptxUiPerformance'],
       fileOpen: ['./check-pptx-file-actions-desktop.mjs','fileActionFixtures','checkPptxFileOpenDesktop'],
       filePrint: ['./check-pptx-file-actions-desktop.mjs','filePrintFixtures','checkPptxFilePrintDesktop'],
       fileHistory: ['./check-pptx-file-actions-desktop.mjs','fileActionFixtures','checkPptxFileHistoryDesktop'],
@@ -590,9 +609,13 @@ try {
       playbackStates: ['./check-pptx-playback-core-desktop.mjs', 'pptxPlaybackCoreFixtures', 'checkPptxPlaybackStatesDesktop'],
       showPause: ['./check-pptx-show-navigation-desktop.mjs', 'pptxShowPauseFixtures', 'checkPptxShowPauseDesktop'],
       showRace: ['./check-pptx-show-navigation-desktop.mjs', 'pptxShowPauseFixtures', 'checkPptxMediaAdvanceDesktop'],
+      agentPerformance: ['./check-pptx-agent-performance-desktop.mjs','agentBenchFixtures','checkAgentBenchmarkDesktop'],
+      showZoom: ['./check-pptx-zoom-desktop.mjs','pptxZoomFixtures','showZoom'],
+      staleZoom: ['./check-pptx-zoom-desktop.mjs','pptxZoomFixtures','unavailableZoom'],
       showRoute: ['./check-pptx-show-navigation-desktop.mjs', 'pptxShowNavigationFixtures', 'checkPptxShowRouteDesktop'],
       showInk: ['./check-pptx-show-ink-desktop.mjs', 'pptxShowInkFixtures', 'checkPptxShowInkDesktop'],
       pictureTiles: ['./check-pptx-tiles-desktop.mjs', 'pptxTileFixtures', 'checkPptxTilesDesktop'],
+      showExtensions: ['./check-pptx-show-modes-desktop.mjs', 'showExtensionFixtures', 'checkShowExtensions'],
       showFirstFrame: ['./check-pptx-show-modes-desktop.mjs', 'pptxShowModeFixtures', 'checkShowFirstFrame'],
       showPrivateView: ['./check-pptx-show-modes-desktop.mjs', 'pptxShowModeFixtures', 'checkShowPrivateView'],
       ...(process.platform==='darwin'?{showRecording: ['./check-pptx-show-modes-desktop.mjs', 'pptxShowModeFixtures', 'checkShowRecording']}:{}),
@@ -602,6 +625,7 @@ try {
       showClock: ['./check-pptx-show-navigation-desktop.mjs', 'pptxShowNavigationFixtures', 'checkPptxShowClockDesktop'],
       showNavigation: ['./check-pptx-show-navigation-desktop.mjs', 'pptxShowNavigationFixtures', 'checkPptxShowNavigationDesktop'],
       playbackCore: ['./check-pptx-playback-core-desktop.mjs', 'pptxPlaybackCoreFixtures', 'checkPptxPlaybackCoreDesktop'],
+      animationBounce: ['./check-pptx-animation-edit-desktop.mjs', 'pptxAnimationBookmarkFixtures', 'checkPptxBounce'],
       animationBookmark: ['./check-pptx-animation-edit-desktop.mjs', 'pptxAnimationBookmarkFixtures', 'checkPptxAnimationBookmarkDesktop'],
       deleteShapeTiming: ['./check-pptx-delete-shape-timing-desktop.mjs', 'pptxDeleteShapeTimingFixtures', 'checkPptxDeleteShapeTimingDesktop'],
       legacyVml: ['./check-pptx-vml-desktop.mjs', 'pptxVmlFixtures', 'checkPptxVmlDesktop'],
@@ -730,6 +754,7 @@ try {
       chartSeries: ['./check-pptx-native-chart-series-desktop.mjs', 'pptxNativeChartSeriesFixtures', 'checkPptxNativeChartSeriesDesktop'],
       chartAppearance: ['./check-pptx-native-chart-appearance-desktop.mjs', 'pptxNativeChartAppearanceFixtures', 'checkPptxNativeChartAppearanceDesktop'],
       chartEditing: ['./check-pptx-native-chart-editing-desktop.mjs', 'pptxNativeChartEditingFixtures', 'checkPptxNativeChartEditingDesktop'],
+      sharedChartData: ['./check-pptx-chart-data-boundary-desktop.mjs', 'sharedChartFixtures', 'checkSharedChartDataDesktop'],
       chartDataBoundary: ['./check-pptx-chart-data-boundary-desktop.mjs', 'pptxChartDataBoundaryFixtures', 'checkPptxChartDataBoundaryDesktop'],
       chartTypeMenu: ['./check-pptx-chart-elements-desktop.mjs', 'pptxChartElementFixtures', 'checkPptxChartTypeMenuDesktop'],
       chartTypeXY: ['./check-pptx-chart-elements-desktop.mjs', 'pptxChartXYFixtures', 'checkPptxChartTypeXYDesktop'],
@@ -741,6 +766,7 @@ try {
       chartLabels: ['./check-pptx-chart-elements-desktop.mjs', 'pptxChartElementFixtures', 'checkPptxChartLabelsDesktop'],
       chartGrids: ['./check-pptx-chart-elements-desktop.mjs', 'pptxChartElementFixtures', 'checkPptxChartGridsDesktop'],
       chartAnalysis: ['./check-pptx-chart-elements-desktop.mjs', 'pptxChartElementFixtures', 'checkPptxChartAnalysisDesktop'],
+      chartPointFormat: ['./check-pptx-handoff-point-desktop.mjs', 'pointFixtures', 'checkPointFormat'],
       chartCanvas: ['./check-pptx-chart-canvas-desktop.mjs', 'pptxChartCanvasFixtures', 'checkPptxChartCanvasDesktop'],
       chartFamilyFilters: ['./check-pptx-chart-filters-desktop.mjs', 'pptxChartFilterFixtures', 'checkPptxChartFiltersDesktop'],
       chartLocalTools: ['./check-pptx-chart-canvas-desktop.mjs', 'pptxChartCanvasFixtures', 'checkPptxChartLocalToolsDesktop'],
@@ -748,11 +774,15 @@ try {
       chartOwnership: ['./check-pptx-chart-ownership-desktop.mjs', 'pptxChartOwnershipFixtures', 'checkPptxChartOwnershipDesktop'],
       fileVideo: ['./check-pptx-narration-video-desktop.mjs', 'fileVideoFixtures', 'checkPptxFileVideoDesktop'],
       narrationVideo: ['./check-pptx-narration-video-desktop.mjs', 'pptxNarrationVideoFixtures', 'checkPptxNarrationVideoDesktop'],
+      engineSave: ['./check-pptx-engine-save-desktop.mjs', 'saveInputs', 'checkEngineSave'],
+      engineSession: ['./check-pptx-engine-session-desktop.mjs', 'sessionInputs', 'checkEngineSession'],
+      engineMediaPlayback: ['./check-pptx-engine-media-desktop.mjs', 'mediaInputs', 'checkEngineMediaPlayback'],
       qrExport: ['./check-pptx-qr-export-desktop.mjs', 'pptxQrExportFixtures', 'checkPptxQrExportDesktop'],
       pictureCleanup: ['./check-pptx-picture-processing-desktop.mjs', 'pptxPictureProcessingFixtures', 'checkPptxPictureProcessingDesktop'],
       pictureProcessing: ['./check-pptx-picture-processing-desktop.mjs', 'pptxPictureProcessingFixtures', 'checkPptxPictureProcessingDesktop'],
       horizontalHandoff: ['./check-pptx-horizontal-handoff.mjs', 'horizontalHandoff', 'checkHorizontalHandoff'],
       wpsHandoff: ['./check-pptx-wps-handoff-desktop.mjs', 'wpsHandoffFixtures', 'checkPptxWpsHandoff'],
+      handoffUiStages: ['./check-pptx-handoff-ui-stages-desktop.mjs', 'handoffUiFixtures', 'checkHandoffUiStages'],
       pageImages: ['./check-pptx-page-images-desktop.mjs', 'pageImageFixtures', 'checkPptxPageImagesDesktop'],
       pageImageEdges: ['./check-pptx-page-images-desktop.mjs', 'pageImageFixtures', 'checkPptxPageImageEdgesDesktop'],
       pictureLuminance: ['./check-pptx-picture-style-desktop.mjs','pictureStyleFixtures','checkPptxPictureLuminanceDesktop'],
@@ -780,6 +810,7 @@ try {
       vendorInterop: ['./check-pptx-vendor-interop-desktop.mjs', 'pptxVendorInteropFixtures', 'checkPptxVendorInteropDesktop'],
       renderRecovery: ['./check-pptx-render-recovery-desktop.mjs', 'pptxRenderRecoveryFixtures', 'checkPptxRenderRecoveryDesktop'],
       nativeModel3d: ['./check-pptx-native-model3d-desktop.mjs', 'pptxNativeModel3dFixtures', 'checkPptxNativeModel3dDesktop'],
+      conventionalPaths: ['./check-pptx-wps-paths-desktop.mjs', 'conventionalPathFixtures', 'checkConventionalPaths'],
       dependencyBundle: ['./check-pptx-dependency-bundle-desktop.mjs', 'pptxDependencyBundleFixtures', 'checkPptxDependencyBundleDesktop'],
       vmlSourceValues: ['./check-pptx-vml-source-values-desktop.mjs', 'pptxVmlSourceValueFixtures', 'checkPptxVmlSourceValuesDesktop'],
       vmlGroupClip: ['./check-pptx-vml-group-clip-desktop.mjs', 'pptxVmlGroupClipFixtures', 'checkPptxVmlGroupClipDesktop'],
@@ -793,6 +824,10 @@ try {
         copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', name), join(project, basename(name)));
       }
       pptxScenarios.push(module[checkExport]);
+      if (scenario==='uiBenchmark') module.prepareUiPerformance(project);
+      if (scenario==='wpsWaveReview') module.prepareWpsWaveReview(project);
+      if (scenario==='wpsWaveEnd') module.prepareWpsWaveEnd(project);
+      if (scenario==='handoffDiagnostics') module.prepareHandoffDiagnostics(project);
     }
   }
   const pdfScenarios = [];
@@ -1210,7 +1245,9 @@ try {
     writeFileSync(join(project, 'layout-source.pptx'), zipSync(differentLayout));
     writeFileSync(join(project, 'master-source.pptx'), zipSync(original));
   }
+  const workspaceStart = performance.timeOrigin + performance.now();
   const workspace = await host.runtime.dispatch('workspace.add', { name: 'Desktop workspace alias', path: project });
+  const workspaceAdded = performance.timeOrigin + performance.now();
   if (checklist || pdfLegacyChecklist) {
     const savedFixture = async (name, command) => {
       const { id } = await host.runtime.dispatch('document.open', { workspace: workspace.id, path: join(project, name) });
@@ -1235,10 +1272,16 @@ try {
   const nativePptxIme = ['macIme', 'macToolbarIme', 'macModeIme', 'macCoordinateIme', 'macListIme', 'macNoteIme'].includes(process.env.MOKREW_PPTX_SCENARIO);
   const nativeThumbnailMove = process.env.MOKREW_PPTX_SCENARIO?.split(',').some(name => name === 'thumbnailMove' || name === 'thumbnailGridEdge');
   const nativeSlideDialogs = ['nativeBar','nativeBarEdit','nativeBarShow','nativeWindow','nativePackage','nativeMasters','nativeInsert','nativeInk','nativeMenus','fileClose','overlayBoundary', 'printNative', 'captureDenied', 'captureCancel', 'captureCards', 'pictureCarousel', 'showRecording', 'nativeDisplays', 'nativeAudience'].includes(process.env.MOKREW_PPTX_SCENARIO);
-  const visibleDesktop = nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme || nativeThumbnailMove || nativeSlideDialogs;
+  const uiBenchmark=process.env.MOKREW_PPTX_SCENARIO==='uiBenchmark';
+  const visibleDesktop = nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme || nativeThumbnailMove || nativeSlideDialogs
+    || (uiBenchmark && process.env.MOKREW_UI_VISIBLE==='1');
   const args = [...(visibleDesktop ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   if (!bundled) args.push(app);
+  // For unbundled PPTX benchmarks only. fileArguments treats absolute
+  // paths after the switches as launch files unless a separator is present.
+  if (uiBenchmark && !bundled && process.env.MOKREW_UI_NO_LAUNCH_FILE === '1') args.push('--');
   const launchServices = bundled && (nativeVoiceOver || nativeIme || process.env.MOKREW_PPTX_SCENARIO==='captureDenied') && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
+  const desktopLaunchTime=performance.timeOrigin+performance.now();
   if (launchServices) {
     const keys = ['MOKREW_DEFAULT_WORKSPACE_DIR','MOKREW_DATA_DIR','MOKREW_RUNTIME_URL','MOKREW_RUNTIME_TOKEN','MOKREW_TEST_RUNTIME_LOCK_PORT'].filter(k=>k in environment);
     const variables = keys.flatMap(key=>['--env',key+'='+environment[key]]);
@@ -1267,7 +1310,7 @@ try {
   const call = (method, params) => {
     const request = ++id;
     return new Promise((resolve, reject) => {
-      const timedOut = setTimeout(() => { socket.removeEventListener('message', answer); reject(new Error('Window script timed out: ' + method)) }, 8000);
+      const timedOut = setTimeout(() => { socket.removeEventListener('message', answer); reject(new Error('Window script timed out: ' + method)) }, uiBenchmark?60000:8000);
       const answer = event => {
         const message = JSON.parse(event.data);
         if (message.id !== request) return;
@@ -1412,12 +1455,13 @@ try {
     return actual;
   };
 
-  const reopenSavedOffice = async (name, surface) => {
+  const reopenSavedOffice = async (name, surface, beforeDiscard) => {
     const id = await activeDocument();
     const title = '.tab button.title[aria-label=' + JSON.stringify(name) + ']';
     await toggleMax(false);
     await hit('close the saved tab for ' + name, title + ' ~ .tab-close');
     await until(() => evaluate('!' + ui(title)), 'saved tab removed for ' + name);
+    if (beforeDiscard) await beforeDiscard(id);
     await host.runtime.dispatch('document.discard', { id });
     // Presentation sessions remember the last active slide. Tests inspecting
     // a specific page must navigate there using the reopened reader.
@@ -1453,12 +1497,39 @@ try {
   const nativePptxScenario = nativePptxIme || nativePptxVoiceOver || nativeAudience;
   if (focusedDocx || directPdfEditor || nativeIme || nativePptxScenario || focusedPptx || nativeXlsxVoiceOver
     || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
+    const workbenchReady = performance.timeOrigin + performance.now();
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : nativeXlsxVoiceOver ? xlsxScenarios
       : nativePptxScenario || focusedPptx ? pptxScenarios : pdfScenarios;
     for (const checkNative of focused) await checkNative({openOffice, workspace, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, mousePoint, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, debugHttp: http,
+      ...(process.env.MOKREW_PPTX_SCENARIO==='engineSession' ? {
+        startup: { processStart: performance.timeOrigin, hostStart, hostReady, workspaceStart, workspaceAdded,
+          desktopLaunchTime, workbenchReady },
+      } : {}),
+      ...(uiBenchmark?{desktopLaunchTime,visibleDesktop,restartUiDesktop:async()=>{
+        assert.ok(uiBenchmark&&!bundled&&process.env.MOKREW_UI_BENCH_CASE?.startsWith('recovery:'));
+        assert.ok(profile&&child.spawnargs.includes('--user-data-dir='+profile)&&child.spawnargs.includes(app));
+        if(visibleDesktop)assert.equal(await evaluate('document.visibilityState'),'visible');
+        assert.ok(!launchedPid&&child.pid===desktopPid&&child.exitCode===null);
+        const ended=once(child,'exit');socket.close();
+        // Confine the abrupt exit to the dedicated Electron process we own.
+        child.kill('SIGKILL');await ended;
+        rmSync(marker,{force:true});
+        child=spawn(program,args,{env:environment,stdio:['ignore','ignore','pipe']});
+        child.stderr.on('data',chunk=>{logs=(logs+chunk).slice(-2300)});
+        const next=await until(()=>existsSync(marker)&&readFileSync(marker,'utf8').split(/\r?\n/u)[0],'replacement desktop debugger');
+        const pages='http://127.0.0.1:'+next+'/json/list';
+        const view=await until(async()=>(await fetch(pages,{signal:AbortSignal.timeout(1000)}).then(r=>r.json()))
+          .find(p=>p.type==='page'&&p.url===host.address.url+'/'),'replacement window on existing runtime');
+        socket=new WebSocket(view.webSocketDebuggerUrl);
+        await once(socket,'open',{signal:AbortSignal.timeout(8000)});
+        if(!visibleDesktop)await resize(1536,960);
+        await until(()=>evaluate('Boolean(window.mokrew&&document.querySelector("#connection")?.hidden&&document.querySelector("#activity [data-rail-view=files]"))'),'rejoined runtime');
+        if(visibleDesktop)assert.equal(await evaluate('document.visibilityState'),'visible');
+        return child.pid;
+      }}:{}),
       pathPicker, pickerAddress, pickerRow, pickerButton, waitForFolder, cdpEvent, referenceDraft: () => referenceDraft(true) });
   } else {
   const centerDock = await evaluate('document.querySelector("[data-view=session]").dataset.dock');

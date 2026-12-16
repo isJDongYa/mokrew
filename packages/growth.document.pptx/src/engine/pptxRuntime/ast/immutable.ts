@@ -2,6 +2,12 @@
 // shallow-frozen, so Object.isFrozen alone is not enough to skip a subtree.
 const sealed = new WeakSet<object>();
 
+// A shallow freeze on an arbitrary caller's array does not guarantee that
+// its page objects have been traversed and frozen as well.
+export function isSealedPptxSnapshot(value: object): boolean {
+  return sealed.has(value) && Object.isFrozen(value);
+}
+
 export function freezePptxSnapshot<T>(value: T): T {
   if (!value || typeof value !== 'object' || sealed.has(value)) return value;
   if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Map || value instanceof Set) {

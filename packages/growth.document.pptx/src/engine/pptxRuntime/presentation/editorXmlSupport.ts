@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { DRAWING_LOCK_DEFINITIONS } from '../ast/drawingLocks.js';
 import { pptxTextEffectList } from './textAppearance.js';
+import { hasPptxCompatibilityMarkup } from '../parser/markup.js';
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorXmlSupport.mjs
 import * as path from 'node:path';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
@@ -26,6 +27,27 @@ import { createPptxChart } from './chartCreation.js';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
 import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
+// Only the final compiler supplies this map. Its full package validator checks
+// each recorded slide ID, relationship ID and resolved path before the archive
+// can be emitted. Other callers still resolve their targets by inspecting OPC.
+export function boundSlideContext(entries, slide, bindings, textShapeId, nextText) {
+  if (!bindings) return;
+  if (!slide.id || !slide.partPath || !slide.relationshipId) throw new Error('Missing PPTX slide binding: ' + slide.id);
+  const earlier = bindings.get(slide.id);
+  if (earlier && (earlier.partPath !== slide.partPath || earlier.relationshipId !== slide.relationshipId)) {
+    throw new Error('Conflicting PPTX slide targets: ' + slide.id);
+  }
+  bindings.set(slide.id, { partPath: slide.partPath, relationshipId: slide.relationshipId });
+  if (!/^ppt\/slides\/slide[1-9]\d*\.xml$/u.test(slide.partPath)) return;
+  const slideDocument = parseOoxmlXml(readArchiveText(entries, slide.partPath), slide.partPath);
+  const slideRoot = root(slideDocument);
+  if (slideRoot.name.namespaceUri !== OOXML_NAMESPACE.presentationml || slideRoot.name.localName !== 'sld'
+      || hasPptxCompatibilityMarkup(slideDocument)) return;
+  if (textShapeId !== undefined && (referencedPptxRelationshipIds(requiredShape(slideRoot, textShapeId)).size
+      || nextText && referencedPptxRelationshipIds(nextText).size)) return;
+  return { entries, slide, slideDocument, slideRoot };
+}
+
 function slideEditContext(entries, slideId) {
   const inspection = inspectPptxPackage(entries);
   const slide = requiredSlide(inspection, slideId);
@@ -365,7 +387,7 @@ function paragraphElement(paragraph, profile) {
         [{name:ooxmlName('','typeface',''),value:nonemptyString(paragraph.bulletFont,'bulletFont')}]):undefined,
     bulletElement(paragraph.bullet, profile),
     tabStopListElement(paragraph.tabStops, profile),
-    textCharacterPropertiesElement('defRPr', paragraph.defaultRunProperties, profile),
+    textCharacterPropertiesElement('defRPr', explicitParagraphFonts(paragraph), profile),
   ].filter(Boolean);
   const children = [];
   if (properties.length > 0 || paragraphPropertyChildren.length > 0) children.push(ooxmlElement(ooxmlName('a', 'pPr', profile.drawingml), properties, paragraphPropertyChildren));
@@ -384,6 +406,16 @@ function paragraphElement(paragraph, profile) {
   }
   children.push(textCharacterPropertiesElement('endParaRPr', paragraph.endParagraphRunProperties ?? {}, profile, { always: true }));
   return ooxmlElement(ooxmlName('a', 'p', profile.drawingml), [], children);
+}
+
+function explicitParagraphFonts({ defaultRunProperties: style, defaultRunSources: origins }) {
+  if (!origins || !style?.fontRoles) return style;
+  // A paragraph default is the effective cascade for the renderer. Rebuilding
+  // it must not freeze a layout or text body typeface into a direct override.
+  const direct = key => origins[key] === undefined || origins[key] === 'paragraph';
+  const fontRoles = Object.fromEntries(Object.entries(style.fontRoles)
+    .filter(([key]) => direct('fontRoles.' + key)));
+  return { ...style, fontRoles, fontFamily: direct('fontFamily') ? style.fontFamily : undefined };
 }
 
 function textCharacterPropertiesElement(localName, value, profile, { always = false, hyperlink = false } = {}) {
@@ -414,7 +446,22 @@ function textCharacterPropertiesElement(localName, value, profile, { always = fa
   const effects = pptxTextEffectList(value.textEffects, profile);
   if (effects) children.push(effects);
   if (value.highlight !== undefined && value.highlight !== null) children.push(highlightElement(value.highlight, profile));
-  if (value.fontFamily !== undefined) children.push(ooxmlElement(ooxmlName('a', 'latin', profile.drawingml), [{ name: ooxmlName('', 'typeface', ''), value: nonemptyString(value.fontFamily, `${localName}.fontFamily`) }]));
+  const roles = value.fontRoles;
+  if (roles !== undefined && (!roles || typeof roles !== 'object' || Array.isArray(roles))) {
+    throw new TypeError(`PPTX ${localName}.fontRoles must be an object`);
+  }
+  // Parsed fontFamily can be the fallback for an East Asian or complex
+  // script run. Do not synthesize a Latin override when copying that run.
+  const primary = roles?.latin ?? roles?.eastAsian ?? roles?.complexScript;
+  const override = value.fontFamily !== undefined && value.fontFamily !== primary
+    ? nonemptyString(value.fontFamily, `${localName}.fontFamily`) : undefined;
+  for (const [role, tag] of [['latin','latin'], ['eastAsian','ea'], ['complexScript','cs'], ['symbol','sym']]) {
+    const typeface = role === 'latin' && override !== undefined ? override : roles?.[role];
+    if (typeface === undefined) continue;
+    children.push(ooxmlElement(ooxmlName('a', tag, profile.drawingml), [
+      { name: ooxmlName('', 'typeface', ''), value: string(typeface, `${localName}.fontRoles.${role}`) },
+    ]));
+  }
   const hyperlinkElement = hyperlink ? runHyperlinkElement(value, profile) : undefined;
   if (hyperlinkElement) children.push(hyperlinkElement);
   return always || attributes.length > 0 || children.length > 0
@@ -555,6 +602,16 @@ function textElement(value, profile) {
 }
 
 function ensureTransform(shape, profile) {
+  if (shape.name.localName === 'contentPart') {
+    const p14 = OOXML_NAMESPACE.powerpoint2010;
+    const existing = firstChildInNamespace(shape, 'xfrm', p14);
+    if (existing) return existing;
+    const created = transformElement({ x: 0, y: 0, width: 1, height: 1 }, profile, 'p14', p14);
+    setOoxmlAttribute(created, ooxmlName('xmlns', 'p14', OOXML_NAMESPACE.xmlns), p14);
+    setOoxmlAttribute(created, ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), profile.drawingml);
+    insertBeforeNamedChildren(shape, created, ['extLst']);
+    return created;
+  }
   if (shape.name.localName === 'graphicFrame') {
     const existing = firstChild(shape, 'xfrm');
     if (existing) return existing;

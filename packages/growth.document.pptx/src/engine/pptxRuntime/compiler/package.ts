@@ -15,7 +15,7 @@ function changedParts(original: Parts, compiled: Parts): readonly string[] {
     .filter(part => {
       const before = original.get(part);
       const after = compiled.get(part);
-      return before !== after && (!before || !after || !Buffer.from(before).equals(after));
+      return before !== after && (!before || !after || Buffer.compare(before, after) !== 0);
     }).sort());
 }
 
@@ -57,10 +57,11 @@ function verifyPptxArchive(bytes: Uint8Array, expected: Parts) {
 
 export function compilePptxArchive(ast: Snapshot, sourceEntries: Parts, originalEntries: Parts = sourceEntries,
   options: { readonly incrementalFrom?: Uint8Array } = {}) {
-  const entries = materializePptxPresentationAst(ast, sourceEntries) as Map<string, Uint8Array>;
+  const slideBindings = new Map<string, { partPath: string; relationshipId: string }>();
+  const entries = materializePptxPresentationAst(ast, sourceEntries, slideBindings) as Map<string, Uint8Array>;
   restorePptxOpaqueMarkup(entries, sourceEntries, ast.source?.opaqueMarkup);
   if (ast.deliveryCopy) writeDeliveryCopy(entries, ast.deliveryCopy);
-  const validated = validatePptxPackageForSave(entries);
+  const validated = validatePptxPackageForSave(entries, slideBindings);
   if (validated.conformance !== ast.presentation.conformance) {
     throw new Error('Compiled PPTX conformance differs from the presentation AST');
   }

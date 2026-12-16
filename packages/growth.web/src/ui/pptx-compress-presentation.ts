@@ -5,7 +5,7 @@ import type { Workbench } from './web.js';
 
 type Plan = { before: number; after: number; state: 'already'|'unreachable'|'unchanged'|'ready'; skipped: number;
   images: Fields[]; deletions: Fields[]; confirmation: string; revision: number };
-type Settings = { mode: string; quality: number; ppi: number; target?: number; unusedMasters: boolean; hiddenShapes: boolean };
+type Settings = { mode: string; quality: number; ppi: number; target?: number; unusedMasters: boolean; hiddenShapes: boolean; discardImageEditData?: boolean };
 
 export function openPresentationCompression(app: Workbench, scope: { id: string; workspace?: string }, signal: AbortSignal,
   download: (asset: Blob, name: string) => void, apply: ((commands: Fields[], revision: number) => Promise<void>) | undefined) {
@@ -33,6 +33,9 @@ export function openPresentationCompression(app: Workbench, scope: { id: string;
     ['quality',t('按品质','By quality')],['target',t('按体积','Target size')],['custom',t('自定义','Custom')]],'quality');
   const quality = pick(t('图像质量','Quality'),[['88',t('高','High')],['65',t('中','Medium')],['40',t('低','Low')]],'65');
   const ppi = pick(t('图片分辨率','Resolution'),['300','220','150','96'].map(v=>[v,v+' PPI']),'300');
+  const edits = pick(t('图片编辑数据','Image editing data'),[
+    ['document',t('按文稿设置','Document settings')],['retain',t('保留原图与裁剪区域','Keep originals and cropped regions')],
+    ['discard',t('丢弃原图与裁剪区域','Discard originals and cropped regions')]],'document');
   const size = input(t('目标体积','Target size'),'100','number');
   size.step = 'any'; size.required = true; size.min = '0.001';
   options.append(field(size.placeholder,size));
@@ -92,6 +95,7 @@ export function openPresentationCompression(app: Workbench, scope: { id: string;
     }
     const settings: Settings = { mode:mode.value, quality:Number(quality.value),
       ppi: mode.value === 'custom' ? Number(ppi.value) : quality.value === '88' ? 220 : quality.value === '65' ? 150 : 96,
+      ...(edits.value === 'document' ? {} : {discardImageEditData:edits.value === 'discard'}),
       ...(mode.value === 'target' ? {target} : {}), hiddenShapes:hidden.checked, unusedMasters:unused.checked };
     status.textContent = t('正在编译压缩预览…','Compiling preview…');
     try {
@@ -107,7 +111,12 @@ export function openPresentationCompression(app: Workbench, scope: { id: string;
       Object.assign(dialog.dataset,{before:String(before),after:String(after),state});
       status.textContent = before+' B → '+after+' B · '+message[state];
       impact.append(element('strong','',t('重采样图片 ','Updated pictures ')+images.length+' · '+t('删除对象 ','Removals ')+deletions.length+' · '+t('跳过 ','Skipped ')+skipped));
-      for (const item of images) impact.append(element('div','',item.slideId+' / '+item.shapeId+' · '+item.width+' × '+item.height+' · '+item.ppi+' PPI'));
+      if (images.some(item=>item.discardOriginal || item.removeCrop)) {
+        impact.append(element('strong','',t('将丢弃所列图片的原图或裁剪区域，共 ','Originals or cropped areas to discard: ')+
+          images.filter(item=>item.discardOriginal || item.removeCrop).length));
+      }
+      for (const item of images) impact.append(element('div','',item.slideId+' / '+item.shapeId+' · '+item.width+' × '+item.height+' · '+item.ppi+' PPI'
+        +(item.discardOriginal?t(' · 删除原图',' · Discard original'):'')+(item.removeCrop?t(' · 删除裁剪区域',' · Discard crop'):'')));
       for (const item of deletions) impact.append(element('div','',t('删除 ','Remove ')+
         (item.masterPartPath ?? item.slideId+' / '+item.shapeId)));
       if (state === 'ready') {

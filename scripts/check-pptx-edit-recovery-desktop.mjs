@@ -40,8 +40,17 @@ export async function checkPptxEditRecoveryDesktop(context) {
   };
   const ready = async (index, selector) => {
     const revision = (await status()).revision;
-    await until(() => evaluate(ui(page(index)) + '?.dataset.documentRevision === ' + quote(String(revision))
-      + ' && Boolean(' + ui(selector) + ')'), 'draw the latest slide contents');
+    try {
+      await until(() => evaluate(ui(page(index)) + '?.dataset.documentRevision === ' + quote(String(revision))
+        + ' && Boolean(' + ui(selector) + ')'), 'draw the latest slide contents');
+    } catch (cause) {
+      const current=await status();
+      const uiState=await evaluate(`({page:document.querySelector('.document-body .slide-surface:not([hidden])')?.dataset,
+        target:!!${ui(selector)},root:document.querySelector('.document-body')?.dataset,
+        active:document.activeElement?.className,editor:!!document.querySelector('[data-slide-inline-editor]'),
+        notice:document.querySelector('#notice')?.textContent})`);
+      throw new Error(JSON.stringify({revision,index,current:current.revision,uiState}),{cause});
+    }
   };
   const key = async (name, windowsVirtualKeyCode, modifiers = 0) => {
     for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode, modifiers });
@@ -100,7 +109,7 @@ export async function checkPptxEditRecoveryDesktop(context) {
   await key('z', 90, shortcut);
   assert.equal((await status(id)).cursor, initial.cursor);
   await input('✓');
-  await inject(id, 'presentation.setShapeText', 'reject');
+  await inject(id, 'presentation.setShapeTextCharacters', 'reject');
   let rejected;
   try {
     await evaluate(ui(save) + '.click()');
@@ -138,7 +147,7 @@ export async function checkPptxEditRecoveryDesktop(context) {
     'open the failed input back in the original drawing');
   await input('α');
   assert.equal(await evaluate(ui(editDrawing) + '.textContent'), edited);
-  await inject(id, 'presentation.setShapeText', 'hold');
+  await inject(id, 'presentation.setShapeTextCharacters', 'hold');
   let waitingSave;
   try {
     await evaluate(ui(save) + '.click()');
@@ -222,7 +231,8 @@ export async function checkPptxEditRecoveryDesktop(context) {
   await hit('discard the first unsaved close attempt', closeDialog + ' button[aria-label="放弃"]');
   await until(async () => !await visible(tabTitle(tableFile)), 'close and discard the first cell edit');
   assert.deepEqual(readFileSync(join(project, tableFile)), originalTableFile);
-  await openOffice(tableFile, page(1));
+  // Reopening restores the last viewed page. Navigate explicitly below.
+  await openOffice(tableFile, '.slide-surface:not([hidden])');
   await edit();
   const reopenedTableId = await activeDocument();
   await hit('return to the native table slide', '.office-nav [data-slide-number="3"]');
@@ -359,7 +369,7 @@ export async function checkPptxEditRecoveryDesktop(context) {
   const beforeDiscard = readFileSync(join(project, drawingFile));
   await focusText(neighbor, editNeighbor);
   await input('κ');
-  await inject(coldId, 'presentation.setShapeText', 'reject');
+  await inject(coldId, 'presentation.setShapeTextCharacters', 'reject');
   try {
     await evaluate(ui(tabTitle(drawingFile) + ' ~ .tab-close') + '.click()');
     await wait(closeDialog + ' button[aria-label="保存并关闭"]:disabled', 'ask before closing with an edit rejected during close');

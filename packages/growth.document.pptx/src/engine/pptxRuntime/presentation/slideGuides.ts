@@ -24,7 +24,9 @@ export type PptxSlideGuide = {
   locked?: true;
 };
 
-const presentationExtension = '{EFAFB233-063F-42B5-8137-9DF3F51BA10A}';
+// MS-PPTX 2.2.11 associates two independent lists with p:presentation.
+const slideList = { uri: '{EFAFB233-063F-42B5-8137-9DF3F51BA10A}', name: 'sldGuideLst' };
+export const notesList = { uri: '{2D200454-40CA-4A62-9FC3-DE9A4176ACB9}', name: 'notesGuideLst' };
 const extendedNamespace = OOXML_NAMESPACE.powerpoint2012;
 const step = 12_700 / 8;
 const maxGuideId = 0xffffffff;
@@ -73,11 +75,11 @@ function extension(owner: XmlElement | undefined, namespace: string, uri: string
   return { list, node };
 }
 
-function extendedList(root: XmlElement | undefined): XmlElement | undefined {
-  return root && child(extension(root, root.name.namespaceUri, presentationExtension).node, extendedNamespace, 'sldGuideLst');
+function extendedList(root: XmlElement | undefined, list = slideList): XmlElement | undefined {
+  return root && child(extension(root, root.name.namespaceUri, list.uri).node, extendedNamespace, list.name);
 }
 
-export const hasPptxExtendedSlideGuides = (root: XmlElement | undefined): boolean => Boolean(extendedList(root));
+export const hasPptxExtendedSlideGuides = (root: XmlElement | undefined, list = slideList): boolean => Boolean(extendedList(root, list));
 
 function guideMetadata(node: XmlElement) {
   const namespace = child(node, OOXML_NAMESPACE.strictPresentationml, 'extLst')
@@ -87,8 +89,8 @@ function guideMetadata(node: XmlElement) {
 }
 
 export function readPptxSlideGuides(root: XmlElement | undefined, legacyList: XmlElement | undefined,
-  presentationml: string, theme: Theme): readonly PptxSlideGuide[] {
-  const modern = extendedList(root);
+  presentationml: string, theme: Theme, list = slideList): readonly PptxSlideGuide[] {
+  const modern = extendedList(root, list);
   if (!modern) return Object.freeze(children(legacyList, presentationml, 'guide').slice(0, maxPptxSlideGuides)
     .map(node => Object.freeze(readCoordinates(node))));
   return Object.freeze(children(modern, extendedNamespace, 'guide').slice(0, maxPptxSlideGuides).map(node => {
@@ -176,21 +178,21 @@ export function assertPptxSlideGuidesUnlocked(previous: readonly PptxSlideGuide[
   }
 }
 
-export function writePptxExtendedSlideGuides(root: XmlElement, guides: readonly PptxSlideGuide[], extended = false): boolean {
-  let modern = extendedList(root);
+export function writePptxExtendedSlideGuides(root: XmlElement, guides: readonly PptxSlideGuide[], extended = false, target = slideList): boolean {
+  let modern = extendedList(root, target);
   if (!modern && !extended && !guides.some(guide => guide.id !== undefined)) return false;
   const namespace = root.name.namespaceUri;
   if (!modern) {
-    let { list, node } = extension(root, namespace, presentationExtension);
+    let { list, node } = extension(root, namespace, target.uri);
     if (!list) {
       list = createElement(ooxmlName(root.name.prefix, 'extLst', namespace));
       root.children.push(list);
     }
     if (!node) {
-      node = createElement(ooxmlName(list.name.prefix, 'ext', namespace), [attribute('uri', presentationExtension)]);
+      node = createElement(ooxmlName(list.name.prefix, 'ext', namespace), [attribute('uri', target.uri)]);
       list.children.push(node);
     }
-    modern = createElement(ooxmlName('p15', 'sldGuideLst', extendedNamespace), [declare('p15', extendedNamespace)]);
+    modern = createElement(ooxmlName('p15', target.name, extendedNamespace), [declare('p15', extendedNamespace)]);
     node.children.push(modern);
   }
   const authored = new Map(children(modern, extendedNamespace, 'guide').map(node => [nativeId(node), node]));

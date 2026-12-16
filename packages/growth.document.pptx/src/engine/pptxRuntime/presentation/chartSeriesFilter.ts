@@ -7,6 +7,7 @@ const filterNamespace = 'http://schemas.microsoft.com/office/drawing/2012/chart'
 const filterUri = '{02D57815-91ED-43cb-92C2-25804820EDAC}';
 const names = {
   areaChart: 'filteredAreaSeries', area3DChart: 'filteredAreaSeries',
+  doughnutChart: 'filteredPieSeries', pieChart: 'filteredPieSeries', pie3DChart: 'filteredPieSeries', ofPieChart: 'filteredPieSeries',
   barChart: 'filteredBarSeries', bar3DChart: 'filteredBarSeries',
   lineChart: 'filteredLineSeries', line3DChart: 'filteredLineSeries',
   scatterChart: 'filteredScatterSeries', radarChart: 'filteredRadarSeries',
@@ -100,7 +101,7 @@ export function writePptxChartSeriesFilter(plot, hiddenIndices) {
     else insertBeforeNamedChildren(plot, series, [
       'dLbls', 'gapWidth', 'gapDepth', 'overlap', 'serLines', 'dropLines', 'hiLowLines', 'upDownBars',
       'marker', 'smooth', 'shape', 'bandFmts', 'bubble3D', 'bubbleScale', 'showNegBubbles', 'sizeRepresents',
-      'axId', 'extLst',
+      'firstSliceAng', 'holeSize', 'splitType', 'splitPos', 'custSplit', 'secondPieSize', 'axId', 'extLst',
     ]);
     removeNode(extension, wrapper);
     if (!elementChildren(extension).length) removeNode(list, extension);

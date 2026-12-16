@@ -46,7 +46,10 @@ function readChartWorkbook(bytes: Uint8Array, embedded = false) {
   }
   const relations: readonly Relationship[] = model.relationshipSets.find(({ sourcePart }: { sourcePart: string }) => sourcePart === workbookPart)?.relationships ?? [];
   const sheets = childOoxmlElements(firstOoxmlElement(root, namespace, 'sheets'), namespace, 'sheet');
-  return { entries, workbookPart, workbook, root, namespace, relations, sheets };
+  // The model has already inspected every relationship part, including
+  // signature targets, with default OPC case and path normalization.
+  const signed = model.specialParts.signatures.length > 0;
+  return { entries, workbookPart, workbook, root, namespace, relations, sheets, signed };
 }
 
 function chartSheet(source: ReturnType<typeof readChartWorkbook>, name: string) {
@@ -143,7 +146,7 @@ export function parseChartWorkbookAst(bytes: Uint8Array): ChartWorkbookAst {
       cells: Object.freeze(cells) });
   });
   return Object.freeze({ kind: 'xlsx.chart-source', sheets: Object.freeze(sheets),
-    signed: discoverOoxmlDigitalSignatureParts(source.entries).length > 0 });
+    signed: source.signed });
 }
 
 export function chartWorkbookAstSource(book: ChartWorkbookAst): ChartSourceSheet {
@@ -234,15 +237,62 @@ function readChartSourceValues(sheet: ChartSourceSheet, formula: string, expecte
   });
 }
 
-export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChange[], options: { simpleText?: boolean } = {}): Uint8Array {
+export function writeChartWorkbook(bytes: Uint8Array, changes: readonly CellChange[], options: { simpleText?: boolean; appendRows?: boolean; hostFormat?: 'pptx' } = {}): Uint8Array {
   const source = readChartWorkbook(bytes);
   const { entries, workbookPart, workbook, root, namespace } = source;
-  if (discoverOoxmlDigitalSignatureParts(entries).length) throw new Error('The chart workbook is digitally signed');
+  const signed = options.hostFormat === 'pptx' ? source.signed : discoverOoxmlDigitalSignatureParts(entries).length > 0;
+  if (signed) throw new Error('The chart workbook is digitally signed');
   const bySheet = Map.groupBy(changes, item => item.sheet.toLowerCase());
   for (const [name, updates] of bySheet) {
     const { part, sheetRoot, worksheet, cells } = chartSheet(source, name);
     const protection = firstOoxmlElement(sheetRoot, namespace, 'sheetProtection');
     if (['1', 'true'].includes(getOoxmlAttribute(protection, undefined, 'sheet'))) throw new Error('The chart worksheet is protected: ' + name);
+    if (options.appendRows) {
+      const data = firstOoxmlElement(sheetRoot,namespace,'sheetData');
+      if (!data || ['mergeCells','tableParts'].some(key=>firstOoxmlElement(sheetRoot,namespace,key))) {
+        throw new Error('Cannot append chart rows to a structured or merged worksheet');
+      }
+      const rowNodes = childOoxmlElements(data,namespace,'row');
+      let last = 0;
+      for(const row of rowNodes) {
+        const number = Number(getOoxmlAttribute(row,undefined,'r'));
+        if (!Number.isSafeInteger(number) || number<=last) throw new Error('Ambiguous chart worksheet row order');
+        last = number;
+      }
+      const byRow = new Map<number,{cell:string;column:number}[]>();
+      for (const {cell} of updates) {
+        const address = sheetRange(cell)?.start;
+        if (!address || cells.has(cell) || address.row<=last) throw new Error('The chart row is not empty');
+        const list = byRow.get(address.row) ?? [];
+        list.push({cell,column:address.column});
+        byRow.set(address.row,list);
+      }
+      const tag = (name:string)=>ooxmlName(data.name.prefix,name,namespace);
+      for (const [index,list] of [...byRow].sort(([a],[b])=>a-b)) {
+        if(index!==last+1) throw new Error('The chart row is not adjacent to its source');
+        const row = {...ooxmlElement(tag('row')),attributes:[{name:ooxmlName('','r',''),value:String(index)}],children:[] as XmlElement[]};
+        for(const {cell,column} of list.sort((a,b)=>a.column-b.column)) {
+          if (sheetColumn(column)+index!==cell || cells.has(cell)) throw new Error('Invalid appended chart cell');
+          const node = {...ooxmlElement(tag('c')),attributes:[{name:ooxmlName('','r',''),value:cell}]};
+          cells.set(cell,node);
+          row.children.push(node);
+        }
+        data.children.push(row);
+        last = index;
+      }
+      const dimension = firstOoxmlElement(sheetRoot,namespace,'dimension');
+      if (dimension) {
+        const old = sheetRange(getOoxmlAttribute(dimension,undefined,'ref') ?? '');
+        if (!old || old.sheet) throw new Error('Invalid chart worksheet dimension');
+        let lo = old.start.column, hi = old.end.column;
+        for(const {cell} of updates) {
+          const column = sheetRange(cell)!.start.column;
+          lo=Math.min(lo,column);
+          hi=Math.max(hi,column);
+        }
+        setOoxmlAttribute(dimension,ooxmlName('','ref',''),sheetColumn(lo)+old.start.row+':'+sheetColumn(hi)+Math.max(last,old.end.row));
+      }
+    }
     for (const change of updates) {
       const cell = cells.get(change.cell);
       if (!cell || firstOoxmlElement(cell, namespace, 'f')) throw new Error('The chart source is not a writable data cell: ' + change.cell);

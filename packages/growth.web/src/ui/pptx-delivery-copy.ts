@@ -6,7 +6,7 @@ import type { Workbench } from './web.js';
 type Plan = {
   confirmation: string; blockers: string[];
   impact: { comments: number; notes: number; hiddenSlides: string[]; personalProperties: string[];
-    croppedImages: number; retainedSharedPictures: string[]; externalLinks: number };
+    croppedImages: number; retainedSharedPictures: string[]; externalLinks: number; conventionalPaths: string[] };
 };
 type Export = { name: string; mime: string; base64: string };
 
@@ -21,7 +21,7 @@ export function openSlideDeliveryCopy(app: Workbench, scope: { id: string; works
   const close = () => dialog.close();
   header.append(element('strong','',title),button(app.tr('close'),close,'x'));
   const rows = element('div','office-dependency-bundle-assets');
-  rows.append(element('p','',label('勾选要从新副本移除的内容。当前文稿和撤销记录将保留。','Select what to remove from a new copy. The current file and undo history stay intact.')));
+  rows.append(element('p','',label('选择要清理的内容或规范包内路径。当前文稿和撤销记录将保留。','Choose content to remove or standardize the paths in the copy. The current file and undo history stay intact.')));
   const choices = [
     ['comments','批注、回复和作者','Comments, replies and authors'],
     ['notes','演讲者备注页','Speaker notes pages'],
@@ -29,6 +29,7 @@ export function openSlideDeliveryCopy(app: Workbench, scope: { id: string; works
     ['personalProperties','作者、最后修改者、打印时间、公司、经理和超链接基址','Author, last editor, last printed, company, manager and hyperlink base'],
     ['croppedImages','裁剪框外的图片像素','Pixels outside the crop area'],
     ['externalLinks','外部超链接（不访问链接）','External hyperlinks (no network access)'],
+    ['conventionalPaths','规范包内路径（兼容其他演示软件）','Use conventional package paths for compatibility'],
   ] as const;
   const status = element('p','');
   status.setAttribute('role','status');

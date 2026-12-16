@@ -1,7 +1,7 @@
 import { toolOwnerArgs, type Tab } from '@mokrew/workbench/workbench';
 import { button, element, field, input, textButton } from './dom.js';
 import { officeLabel, records, type Fields } from './office-ribbon.js';
-import { printableClone, slidePrintBytes, type PrintablePage } from './office-print.js';
+import { slidePrintBytes, type PrintablePage } from './office-print.js';
 import { openPathPicker } from './path-picker.js';
 import { presentationOutputPages } from './slide-print-view.js';
 import { waitForSlideBackgrounds } from './slide-background.js';
@@ -340,7 +340,7 @@ const selected=()=>rows.filter(row=>row.checked);
               node.style.cssText='display:block;width:100%;height:100%;object-fit:fill';
               await node.decode();
               output.push({...page,node});
-            } else output.push({...page,node:printableClone(page.node)});
+            } else output.push(page);
           }
           const bytes=await slidePrintBytes(name,output,job);
           const protection=protect.checked?{userPassword:user.value,ownerPassword:owner.value,

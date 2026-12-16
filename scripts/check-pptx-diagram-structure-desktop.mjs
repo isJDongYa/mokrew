@@ -27,6 +27,12 @@ export async function checkPptxDiagramNodePaneDesktop(context) {
     && ${ui(row(id))}?.getAttribute('aria-pressed') === 'true'`), 'link the local slide node to its text pane row');
   const choose = async (index, label) => {
     const target = await node(index, label);
+    // History can commit before the previous layout's hit buttons are replaced.
+    // Click exactly once on the new revision, after geometry is available.
+    const revision = String((await status()).revision);
+    await until(() => evaluate(`${ui(paper(index))}?.dataset.documentRevision === ${JSON.stringify(revision)}
+      && Boolean(${ui(marker(index,target.id))})`), 'paint the latest native diagram node positions');
+    await nextFrame();
     await mouseClick(marker(index, target.id));
     await selected(index, target.id);
     return target;

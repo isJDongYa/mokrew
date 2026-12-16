@@ -6,6 +6,8 @@ export const timingCase=process.env.MOKREW_PPTX_WPS_CASE==='P095';
 export const timedSource='pptx-48-timing-contexts-and-transition-gallery.pptx';
 const mokrewFirst=process.env.MOKREW_PPTX_WPS_TABLE==='1';
 const second=process.env.MOKREW_PPTX_WPS_REOPEN==='1';
+const resavedControl=process.env.MOKREW_PPTX_WPS_TIMING_CONTROL==='12.1.30324';
+if(resavedControl)assert(timingCase && mokrewFirst && !second, 'Use the same title edit on the resaved control');
 const copy=process.env.MOKREW_PPTX_WPS_SAVE_AS==='1';
 const title='Breakwater cue · blinds';
 const suffix=' '+(mokrewFirst?copy?9512:9511:copy?9502:9501);
@@ -43,13 +45,26 @@ export async function readTimedHandoff(read,changed) {
   assert.equal(clock.advanceAfterMs,expected.advance);
   assert.equal(clock.type,'push');
   assert.equal(clock.advanceOnClick,true);
-  const {transition,timing,animations,playbackEffects}=await read({scope:'timing',page:5,limit:100,detail:true});
+  const {transition,timing,animations,playbackEffects,schedule}=await read({scope:'timing',page:5,limit:100,detail:true});
   assert.equal(transition.type,'blinds');
   assert.equal(transition.sound.loop,true);
   const cues=animations.items.map(a=>[a.id,a.targetShapeId,a.preset,a.trigger,a.durationMs]);
   const unavailable=playbackEffects.items.filter(effect=>effect.playback==='unavailable').map(effect=>effect.id);
-  if(action==='title'){
+  if(resavedControl){
+    // The missing branch is itself the compatibility failure. Never infer
+    // a replacement animation, even when the original target still exists.
+    assert.equal(timing.total,1);
+    assert.equal(schedule.total,0);
+    assert.equal(playbackEffects.total,0);
+    assert.equal(animations.total,0);
+  }else if(action==='title'){
     assert.deepEqual(unavailable,['19']);
+    assert.deepEqual(schedule.items.map(s=>[s.animationId,s.branch,s.enabled,s.playback,s.timingOnly,s.start,s.end]),[
+      ['17','click:1',true,'direct',undefined,0,400],
+      ['19','click:2',true,'unavailable',true,0,400],
+      ['21','click:3',true,'direct',undefined,0,400],
+    ]);
+    assert.equal(playbackEffects.items[1].timingOnly,true);
     assert.equal(animations.items[1].color,undefined);
     assert.equal(timing.total,23);
     assert.deepEqual(cues,[['17',shapeId,'fade','onClick',400],['19',shapeId,'change-fill-color','onClick',400],
@@ -76,7 +91,7 @@ export async function readTimedHandoff(read,changed) {
     }
     series.push({name:data.series.name,values});
   }
-  return {order,shapeId,...expected,clock,transition,cues,unavailable,timeNodes:timing.total,missingEffects,
+  return {order,shapeId,...expected,clock,transition,cues,unavailable,schedule:schedule.items,timeNodes:timing.total,missingEffects,
     video:media.resourceId,poster:media.posterResourceId,series};
 }
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
@@ -84,6 +99,7 @@ export function inspectTimedParts(bytes,state,previous) {
   const parts=unzipSync(bytes);
   const keys=Object.keys(parts).filter(p=>!p.endsWith('/'));
   const hashes=Object.fromEntries(keys.map(name=>[name,hash(parts[name])]));
+  if(resavedControl&&!previous)assert.equal(hash(bytes),'f1daf27fe7a5999f370373a246b2cdc1b7d828e81ad8fccbf6b13d64dbf2082b');
   const transitions=[];
   for(const [i,expected] of order.entries()){
     const xml=Buffer.from(parts['ppt/slides/slide'+(i+1)+'.xml']).toString();
@@ -100,6 +116,7 @@ export function inspectTimedParts(bytes,state,previous) {
     assert.deepEqual(changed,action==='verify'?[]:['ppt/slides/slide'+(action==='advance'?2:5)+'.xml']);
     assert.deepEqual(counts,previous.counts);
     assert.deepEqual(state.cues,previous.state.cues);
+    assert.deepEqual(state.schedule,previous.state.schedule);
     assert.deepEqual(state.order,previous.state.order);
     assert.deepEqual(state.series,previous.state.series);
   }

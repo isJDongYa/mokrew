@@ -75,6 +75,7 @@ type AssetConsumer = {
   readonly fill?: { readonly resourceId?: string } | null;
   readonly children?: readonly AssetConsumer[];
   readonly rows?: readonly { readonly cells: readonly AssetConsumer[] }[];
+  readonly diagram?: { readonly drawing?: readonly AssetConsumer[] };
 };
 type PictureFillAssetSnapshot = {
   readonly pictureFillAssets?: Readonly<Record<string, PictureFillAsset>>;
@@ -96,6 +97,7 @@ export function pruneUnusedPictureFillAssets<T extends PictureFillAssetSnapshot>
       if (id && Object.hasOwn(assets, id)) used.add(id);
       if (element.children) collect(element.children);
       if (element.rows) for (const row of element.rows) collect(row.cells);
+      if (element.diagram?.drawing) collect(element.diagram.drawing);
     }
   };
   for (const slide of ast.presentation.slides) {

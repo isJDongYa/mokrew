@@ -2073,6 +2073,12 @@ export async function checkRibbonRecord(context) {
   // Feed actual MediaRecorder a deterministic moving canvas. Never acquire the machine's display or audio.
   await evaluate(`(() => {
     window.testCaptures = [];
+    window.recordingUrl = URL.createObjectURL;
+    URL.createObjectURL = function(source) {
+      const url = window.recordingUrl.call(URL,source);
+      if (source?.type === 'video/webm') window.testRecording = {url,source};
+      return url;
+    };
     window.testRecordingDenied = false;
     window.testMicRequests = 0;
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable:true, value: async () => {
@@ -2085,9 +2091,13 @@ export async function checkRibbonRecord(context) {
       canvas.width = 640;
       canvas.height = 360;
       const ctx = canvas.getContext('2d');
+      // The synthetic source starts with an opaque scene, like a shared
+      // desktop. A delayed timer must not supply a transparent first frame.
+      ctx.fillStyle = '#345678';
+      ctx.fillRect(0,0,640,360);
       const stream = canvas.captureStream(30);
       window.testCaptures.push(stream);
-      let i = 0;
+      let i = 1;
       const id = setInterval(() => {
         if (!stream.active) {clearInterval(id);return}
         ctx.fillStyle = i++ % 2 === 0 ? '#345678' : '#ef9834';
@@ -2141,14 +2151,65 @@ export async function checkRibbonRecord(context) {
         await until(() => evaluate('Boolean(' + ui(stage + ' .office-slide-ink-layer polyline') + ')'), 'draw in the recorded slide');
       }
       await until(() => evaluate(ui(bar + ' output') + '?.value > "00:00"'), 'advance recording timer');
+      // Watch the first presentation of the blob. readyState alone does not
+      // guarantee that Chromium has submitted the decoded frame for drawing.
+      await evaluate(`(() => {
+        window.testRecordingFrame = undefined;
+        document.addEventListener('loadedmetadata', function observe(event) {
+          const video = event.target;
+          if (!(video instanceof HTMLVideoElement) || !video.controls ||
+              video.currentSrc !== window.testRecording?.url) return;
+          document.removeEventListener('loadedmetadata',observe,true);
+          video.requestVideoFrameCallback((_,meta) => {
+            window.testRecordingFrame = {src:video.currentSrc,time:meta.mediaTime,count:meta.presentedFrames};
+          });
+        },true);
+        return true;
+      })()`);
       await hit('stop recording', bar + ' button[aria-label="停止录制"]');
       await g.wait(dialog + ' button[aria-label="保存视频"]', 'offer to save locally');
       const video = dialog + ' video[controls]';
       await until(() => evaluate(ui(video) + '?.readyState >= 2'), 'decode recorded WebM for preview');
       const width = await g.prop(video, 'videoWidth');
       assert.ok(live ? width > 0 : width === 320, 'respect the selected crop');
-      assert.ok(await evaluate('(() => {const c=document.createElement("canvas").getContext("2d"); c.drawImage('
-        + ui(video) + ',0,0,1,1);return c.getImageData(0,0,1,1).data[0] > 25})()'), 'record the generated scene instead of a blank frame');
+      if(context.savedChecklistSamples){
+        // The capture source above is a generated canvas. Keep the actual
+        // encoded stream for an independent decoder, even if preview fails.
+        const movie=await evaluate(`(async()=>{
+          const {source:blob,url}=window.testRecording;
+          if(url!==${ui(video)}.currentSrc)throw Error('Recording source mismatch');
+          return new Promise((resolve,reject)=>{
+            const reader=new FileReader();
+            reader.onload=()=>resolve(reader.result.split(',')[1]);
+            reader.onerror=()=>reject(reader.error);
+            reader.readAsDataURL(blob);
+          });
+        })()`);
+        const bytes=Buffer.from(movie,'base64');
+        assert.equal(bytes.subarray(0,4).toString('hex'),'1a45dfa3');
+        writeFileSync(join(context.savedChecklistSamples,live?'presentation.webm':'region.webm'),bytes);
+      }
+      await until(() => evaluate('window.testRecordingFrame?.src === ' + ui(video) + '.currentSrc'), 'present the first frame of the recorded WebM');
+      // Read the paused frame at its native resolution to verify the whole crop.
+      const firstFrame = await evaluate(`(() => {
+        const video = ${ui(video)};
+        const canvas = document.createElement("canvas");
+        const w = canvas.width = video.videoWidth, h = canvas.height = video.videoHeight;
+        const ctx = canvas.getContext('2d',{willReadFrequently:true});
+        ctx.drawImage(video,0,0);
+        const pixels = ctx.getImageData(0,0,w,h).data;
+        let red = 0, opaque = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          red += pixels[i];
+          if (pixels[i+3] === 255) opaque++;
+        }
+        return {paused:video.paused, time:video.currentTime, red:red/(w*h), opaque:opaque/(w*h),
+          presented:window.testRecordingFrame.count, mediaTime:window.testRecordingFrame.time};
+      })()`);
+      console.log('Recording preview',live ? 'presentation' : 'region',JSON.stringify(firstFrame));
+      assert.ok(firstFrame.paused && firstFrame.time === 0 && firstFrame.mediaTime === 0 && firstFrame.presented === 1,
+        'inspect the first frame without seeking');
+      assert.ok(firstFrame.opaque === 1 && firstFrame.red > 25, 'record the generated scene instead of a blank frame');
       assert.ok(await evaluate('window.testCaptures.every(s => !s.active)'));
       await cancel();
       if (live) {
@@ -2159,7 +2220,8 @@ export async function checkRibbonRecord(context) {
     }
     assert.equal(await evaluate('window.testMicRequests'), 0);
   } finally {
-    await evaluate('delete navigator.mediaDevices.getDisplayMedia;delete navigator.mediaDevices.getUserMedia;true');
+    await evaluate('URL.createObjectURL=window.recordingUrl;delete window.testRecording;delete window.testRecordingFrame;delete window.recordingUrl;'+
+      'delete navigator.mediaDevices.getDisplayMedia;delete navigator.mediaDevices.getUserMedia;true');
   }
 }
 

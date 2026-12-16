@@ -22,7 +22,7 @@ const chart=doc=>page(doc).elements.find(e=>e.id==='9001');
 const filter=doc=>chart(doc).chartAppearance??chart(doc).seriesFilter;
 const target=doc=>({slideId:page(doc).id,shapeId:'9001'});
 const command=(doc,hiddenSeries)=>({kind:'presentation.setChartSeriesFilter',...target(doc),hiddenSeries});
-const types=['area','bar','horizontal','bubble','line','radar','scatter','surface'];
+const types=['area','bar','horizontal','bubble','line','radar','scatter','surface','doughnut'];
 mkdirSync(out,{recursive:true});
 
 function mutate(doc,cmd){

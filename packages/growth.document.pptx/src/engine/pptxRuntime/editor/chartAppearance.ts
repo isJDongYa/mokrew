@@ -329,10 +329,36 @@ export function editPptxAstChartAppearance(drawing: ChartDrawing, command: PptxC
       if (current.length !== 1 || !Number.isSafeInteger(pointIndex) || !current[0]!.indices.includes(pointIndex)) {
         throw new Error('PPTX chart data point was not found');
       }
-      const text = validateChartText(command.text);
-      if (!text.trim()) throw new TypeError('Enter a non-empty PPTX chart point label');
       const chosen = current[0]!;
       const previous = chosen.points.find(item => item.index === pointIndex);
+      if (command.numberFormat !== undefined) {
+        const code = command.numberFormat;
+        if (command.text !== undefined || typeof code !== 'string' || !/^(?:#,##)?0(?:\.0{1,6})?%?$/u.test(code)) {
+          throw new TypeError('Choose a numeric PPTX data label format independently of literal label text');
+        }
+        const labels = drawing.series.find(entry => entry.index === command.seriesIndex)?.labelExtensions;
+        const overrides = labels?.points?.find(item => item.index === pointIndex);
+        // Do not hide a linked field, a range-derived value or a literal label
+        // beneath a numeric override that cannot affect its displayed text.
+        if (chosen.points.filter(p => p.index === pointIndex).length > 1 || previous?.hidden !== undefined
+          || previous?.text !== undefined || previous?.textEditable === false || chosen.labels?.hidden
+          || appearance.labels?.hidden || labels?.group?.text !== undefined || overrides?.forSave
+          || overrides?.text !== undefined || (overrides?.showRange ?? labels?.group?.showRange)) {
+          throw new Error('PPTX point has a hidden, literal, linked or ambiguous data label');
+        }
+        if (previous?.numberFormat?.code === code && previous.numberFormat.sourceLinked === false && previous.showValue) return;
+        const point = Object.freeze({ textEditable:true, ...previous, index:pointIndex, showValue:true,
+          numberFormat:Object.freeze({code,sourceLinked:false}) });
+        const points = Object.freeze(previous ? chosen.points.map(p => p === previous ? point : p) : [...chosen.points,point]);
+        const series = Object.freeze(appearance.series.map(s => s === chosen ? Object.freeze({
+          ...s, labels:s.labels ?? Object.freeze({}), points,
+        }) : s));
+        return finish({ ...target, kind:'chartPointNumberFormat', seriesIndex:command.seriesIndex, pointIndex, format:code },
+          { ...appearance, series });
+      }
+      if (typeof command.text !== 'string') throw new TypeError('Enter PPTX chart point label text or a numeric format');
+      const text = validateChartText(command.text);
+      if (!text.trim()) throw new TypeError('Enter a non-empty PPTX chart point label');
       if (previous?.text !== text && previous?.textEditable === false) throw new Error('PPTX chart title or label has complex or linked text');
       const position = appearance.plot === 'column' ? 'outEnd' : 't';
       const flags = Object.fromEntries(PPTX_CHART_LABEL_FLAGS.map(flag => [flag, false]));
