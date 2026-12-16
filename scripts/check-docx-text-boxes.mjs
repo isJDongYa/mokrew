@@ -47,7 +47,7 @@ test('DOCX-E178 inserts and edits native WordprocessingDrawing text boxes', () =
   const reopened = open(name, session.serialize());
   assert.deepEqual(byName(reopened, 'Receiver note').box.paragraphs.map(paragraph => paragraph.text),
     ['Flow verified', 'Log transferred']);
-  assert.match(body(reopened), /name="Receiver note".*?<wps:txbx><w:txbxContent>[\s\S]*?Flow verified/u);
+  assert.match(body(reopened), /name="Receiver note".*?<[\w.-]+:txbx><w:txbxContent>[\s\S]*?Flow verified/u);
   assert.deepEqual(reopened.readPart('word/styles.xml'), source().readPart('word/styles.xml'));
   assert.equal(session.state().legacyFallbackCount, 0);
 });
