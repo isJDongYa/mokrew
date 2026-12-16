@@ -2,6 +2,7 @@
 
 Set MOKREW_TEST1_DIR and pass each built checkout as an argument. Uses pypdf
 only for independent PDF verification. No document runtime is loaded.
+Pass --adapters to verify the additional v1 adapter results.
 """
 import hashlib
 import json
@@ -118,8 +119,49 @@ def check(worktree):
     print(fmt, lock[:12], len(results), "outputs verified")
 
 
+def check_adapters(worktree):
+    ev = worktree / "tmp/arch07"
+    folder = Path((ev / "adapter.log").read_text().splitlines()[0])
+    report = read(folder / "report.json")
+    assert report["steps"][-1]["stage"] == "verified"
+    fmt = report["format"]
+    lock = digest(worktree / "dist/tree/tree-lock.json")
+    assert lock == report["build"]
+    assert report["sha"] == digest(Path(report["source"]))
+    stages = {step["stage"]: step for step in report["steps"]}
+    data = {
+        "docx": [("typing.docx", "reopen", "417273")],
+        "xlsx": [("data-a.xlsx", "reopen-data-a", "4172"), ("data-b.xlsx", "reopen-data-b", "4179")],
+        "pptx": [("title.pptx", "reopen", "4172")],
+    }
+    results = {}
+    for name, stage, number in data.get(fmt, ()):
+        path = folder / "workspace" / name
+        expected = stages[stage]["state"]["disk"]
+        assert digest(path) == expected
+        results[name] = dict(sha256=expected, content=inspect(path, fmt, number))
+    if fmt == "pdf":
+        from pypdf import PdfReader
+        path = folder / "workspace/restricted.pdf"
+        assert digest(path) == stages["recheck"]["protected"]
+        pdf = PdfReader(path, strict=True)
+        assert pdf.is_encrypted
+        assert not int(pdf.trailer["/Encrypt"]["/P"]) & 16
+        names = [s["name"] for s in report["steps"] if s["stage"] == "denied"]
+        assert names == ["retired-resource", "text", "image", "ocr", "search", "attachment"]
+        results[path.name] = dict(sha256=digest(path), encrypted=True, copy=False, denied=names)
+    assert results
+    result = dict(format=fmt, build=lock, results=results)
+    (folder / "outputs.json").write_text(json.dumps(result, indent=2) + "\n")
+    print(fmt, lock[:12], len(results), "adapter files verified")
+
+
 if __name__ == "__main__":
     if not __debug__ or len(sys.argv) < 2:
         sys.exit("Run with Python assertions enabled and supply one or more checkout paths")
-    for checkout in sys.argv[1:]:
-        check(Path(checkout).resolve())
+    adapters = sys.argv[1] == "--adapters"
+    paths = sys.argv[2:] if adapters else sys.argv[1:]
+    if not paths:
+        sys.exit("Supply a built checkout to verify")
+    for checkout in paths:
+        (check_adapters if adapters else check)(Path(checkout).resolve())
