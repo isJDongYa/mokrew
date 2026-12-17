@@ -2762,6 +2762,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return { path,name,mime:mimeByExtension[extension] ?? blob.type ?? 'application/octet-stream',base64:btoa(binary) };
   }
 
+  function slideRibbonControl(anchor?: HTMLElement, command?: string) {
+    const replacement = command ? ribbon.querySelector<HTMLElement>('button[data-office-command-id="' + CSS.escape(command) + '"]:not(:disabled)') : null;
+    const control = replacement ?? (anchor?.isConnected && !anchor.matches(':disabled') ? anchor : undefined);
+    const action = control?.closest('[data-office-group="compact"]')?.querySelector<HTMLElement>('.office-group-trigger')
+      ?? (control?.getClientRects().length && !control.closest('[inert]') ? control : undefined);
+    return action;
+  }
   function captureSlideOverlay(anchor?: HTMLElement) {
     const source = document;
     if (source?.format !== 'pptx') return;
@@ -2788,10 +2795,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (restoreTab && officeRibbon.activeTab() !== originTab && ribbon.querySelector('[data-office-tab="' + CSS.escape(originTab) + '"]')) {
           officeRibbon.activate(originTab);
         }
-        const replacement = command ? ribbon.querySelector<HTMLElement>('button[data-office-command-id="' + CSS.escape(command) + '"]:not(:disabled)') : null;
-        const control = replacement ?? (anchor?.isConnected && !anchor.matches(':disabled') ? anchor : undefined);
-        const action = control?.closest('[data-office-group="compact"]')?.querySelector<HTMLElement>('.office-group-trigger')
-          ?? (control?.getClientRects().length && !control.closest('[inert]') ? control : undefined);
+        const action = slideRibbonControl(anchor, command);
         const target = action ?? surface?.querySelector<HTMLElement>('.office-active-object[data-slide-shape]') ?? surface ?? documentRoot;
         target.focus({ preventScroll: true });
       },
@@ -6222,6 +6226,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     slideshow?.close();
     const returnFocus = window.document.activeElement;
+    // Navigating in a show can rebuild the ribbon before the dialog closes.
+    // Retain a command identity only for this document's own ribbon.
+    const sourceId = document?.id;
+    const trigger = returnFocus instanceof HTMLElement && ribbon.contains(returnFocus) ? returnFocus : undefined;
+    const triggerId = trigger?.dataset.popupCommandId ?? trigger?.dataset.officeCommandId;
     const dialog = element('dialog', 'office-slideshow');
     dialog.dataset.showMode = options.rehearsal ? 'rehearsal' : options.recording ? 'recording'
       : options.audience ? 'presenter' : text(settings.mode) || 'present';
@@ -6768,7 +6777,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (slideshow?.dialog === dialog) {
         slideshow = undefined;
         if (options.restoreFocus) options.restoreFocus();
-        else if (returnFocus instanceof HTMLElement && returnFocus.isConnected) returnFocus.focus({ preventScroll: true });
+        else if (!disposed && document?.id === sourceId && host.isConnected && !host.closest('[hidden]')) {
+          const target = trigger ? slideRibbonControl(trigger, triggerId) : returnFocus;
+          if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true });
+        }
       }
     }
     function closeShow(): void {

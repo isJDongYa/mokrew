@@ -65,6 +65,8 @@ export async function checkPptxShowNavigationDesktop(context) {
     await until(()=>evaluate('!'+ui(current)),'leave the slide show');
     const focus=await evaluate('document.activeElement?.getAttribute("aria-label")');
     assert.equal(focus,from);
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    assert.equal(await evaluate('document.activeElement === '+ui(control(from))),true,'focus survives a ribbon refresh');
     rows.push({name:'Escape',focus});
   };
   const hidden=async value=>{

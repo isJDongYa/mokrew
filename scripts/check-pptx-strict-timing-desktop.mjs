@@ -282,6 +282,9 @@ async function checkTransitionPixels(context) {
   };
   const near = (actual, expected) => assert.ok(actual.every((value,index) => Math.abs(value-expected[index]) < 12),
     JSON.stringify({actual,expected}));
+  // A full-width slide leaves no matte on either side. Keep both side
+  // probes on screen, outside the actual slide viewport.
+  await context.resize(1536,780);
   await openOffice(basename(pixels),canvas(1));
   const mode = async () => (await context.host.runtime.dispatch('document.status', { id: await context.activeDocument() })).mode;
   if ((await mode()) === 'read') await hit('enter editor for two-color fixture','.document-mode[aria-label="编辑"]');
@@ -330,7 +333,9 @@ async function checkTransitionPixels(context) {
     near(colors[1],pull ? green : blue);
     const matte = await evaluate('getComputedStyle(' + ui(stage) + '.closest(".office-slideshow-stage")).backgroundColor');
     assert.match(matte, /^rgb\(\d+, \d+, \d+\)$/u);
+    assert.ok(bounds.left>=6 && bounds.right+6<=1536,JSON.stringify(bounds));
     near((await paint({...bounds,left:bounds.left-6,width:5},[[.5,.5]]))[0], matte.match(/\d+/gu).map(Number));
+    near((await paint({...bounds,left:bounds.right+1,width:5},[[.5,.5]]))[0], matte.match(/\d+/gu).map(Number));
     await shot('strict-transition-'+(pull?'pull':'cover')+'-source-layers');
     samples.push({page,pull,state,points,colors});
   }
