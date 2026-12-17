@@ -10,8 +10,11 @@ export type PasteSpecialSettings = {
 };
 
 const modes = [
-  ['all','全部','All'], ['values','仅数值','Values only'], ['formulas','仅公式','Formulas only'],
-  ['formats','仅格式','Formats only'], ['validation','仅数据验证','Validation only'], ['column-widths','仅列宽','Column widths only'],
+  ['all','全部','All'], ['validation','仅数据验证','Validation only'],
+  ['formulas','仅公式','Formulas only'], ['except-borders','边框除外','All except borders'],
+  ['values','仅数值','Values only'], ['column-widths','仅列宽','Column widths only'],
+  ['formats','仅格式','Formats only'], ['formula-number','公式和数字格式','Formulas and number formats'],
+  ['comments','批注','Comments'], ['value-number','值和数字格式','Values and number formats'],
 ] as const;
 const operations = [
   ['none','无','None',''], ['add','加','Add','12 + 3 = 15'], ['subtract','减','Subtract','12 − 3 = 9'],

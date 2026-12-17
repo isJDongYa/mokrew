@@ -246,7 +246,7 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   await shown('H11',5);
   await shown('I11',15);
   await ready(cell('H10')+'.worksheet-active-cell','the matched target starts from the top-left cell');
-  assert.equal(await evaluate(ui(name)+'.value'),'H10:I11');
+  await until(()=>evaluate(ui(name)+'?.value==="H10" && '+ui(name)+'?.getAttribute("aria-description")==="H10:I11"'),'the name box gives the active cell and full pasted extent');
   assert.equal((await status()).cursor,initial.cursor+1);
   await history('撤销');
   await until(async()=>(await readGrid()).H10?.value === beforeTarget.H10?.value,'undo restores all four original destinations');
@@ -325,7 +325,7 @@ export async function checkXlsxSelectionClipboard({openOffice,reopenSavedOffice,
   await shown('J8',205);
   await shown('I9',17);
   await shown('J9',27);
-  await until(()=>evaluate(ui(name)+'?.value === "I8:J9"'),'the transposed paste selects its real written area');
+  await until(()=>evaluate(ui(name)+'?.value==="I8" && '+ui(name)+'?.getAttribute("aria-description")==="I8:J9"'),'the transposed paste selects its real written area');
   passed('XLSX-E066');
 
   await shot('xlsx-57-native-clipboard-filled-targets');

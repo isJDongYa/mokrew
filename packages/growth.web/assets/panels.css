@@ -860,6 +860,7 @@
   color: var(--text); background: var(--chrome); border: 1px solid var(--line);
   border-radius: 7px; box-shadow: var(--popup-shadow);
 }
+.worksheet-paste-special.sheet-copy-picture { inline-size:min(300px,calc(100% - 24px)) }
 .worksheet-paste-special::backdrop { background: var(--overlay) }
 .worksheet-paste-special form { display: grid; gap: 10px }
 .worksheet-paste-special-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
@@ -4013,6 +4014,8 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   position: absolute; z-index: 7; min-block-size: 22px; block-size: 22px; inline-size: 23px; padding: 2px;
   border: 1px solid var(--line); background: var(--raised); color: var(--text);
 }
+.worksheet-paste-options.icon-button { inline-size:39px; gap:4px }
+.worksheet-paste-options.icon-button > .icon:last-child { width:10px }
 :is(.worksheet-fill-options, .worksheet-paste-options)[hidden] { display: none }
 .worksheet-drawing:not([data-pivot-control]):has(.worksheet-drawing-handles),
 .worksheet-drawing[data-pivot-control] :is(.worksheet-slicer-caption,.worksheet-timeline-caption) { touch-action: none }
@@ -4772,6 +4775,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-ribbon [data-sheet-home=cells] .office-action:not([data-office-command-id="Insert and delete"]) .office-action-label,
 .sheet-ribbon [data-sheet-home=styles] .office-action-label { display:none }
 .sheet-ribbon [data-sheet-home=clipboard] .office-group-controls { gap:2px }
+.sheet-ribbon [data-sheet-home=clipboard] .office-primary { min-inline-size:36px; padding-inline:4px }
+.sheet-ribbon [data-sheet-home=clipboard] .sheet-paste-split { grid-row:span 2; border:0; align-items:end; gap:0 }
+.sheet-ribbon [data-sheet-home=clipboard] .sheet-paste-split > .office-action + .office-action { border-inline-start:0 }
+.sheet-ribbon [data-sheet-home=clipboard] .office-primary .office-action-label { display:inline }
 .sheet-ribbon [data-sheet-home=clipboard] .sheet-paste-split > .office-compact { min-inline-size:14px; inline-size:14px; padding:0 }
 .sheet-ribbon [data-sheet-home=clipboard] .sheet-paste-split > .office-compact .icon { inline-size:10px }
 .sheet-ribbon [data-sheet-home=cells] .office-group-controls { column-gap:2px }

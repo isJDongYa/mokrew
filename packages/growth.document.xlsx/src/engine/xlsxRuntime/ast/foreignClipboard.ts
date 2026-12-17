@@ -6,7 +6,7 @@ import { sheetAddress, sheetColumn, sheetLimits, sheetRange } from '@mokrew/docu
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
 import { tokenizeXlsxFormula } from '../spreadsheet/formulaLanguage.js';
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
-import { resolveXlsxStyle } from '../spreadsheet/styles.js';
+import { resolveXlsxStyle, resolveXlsxTableStyle, tableStyleCascade } from '../spreadsheet/styles.js';
 import { xlsxDateTimeToSerial } from '../spreadsheet/dateSerial.js';
 import { xlsxCellDisplayPresentation } from '../spreadsheet/worksheetModel.js';
 
@@ -21,11 +21,11 @@ type ValidationRule = DocumentFields & { id?:string; ranges:readonly string[]; f
 type Rectangle = {start:Address;end:Address};
 type Worksheet = { name?:string; opaqueSource?: boolean; cells: SemanticCell[]; cellPresentations: ReadonlyMap<string,Presentation>;
   rows: { index: number; styleIndex?: number; customFormat?: boolean }[]; columnRanges: { min:number; max:number; styleIndex?:number }[];
-  dataValidations?: readonly ValidationRule[] };
+  dataValidations?: readonly ValidationRule[]; tables?:readonly {range:string;style?:{name:string}}[] };
 type Workbook = { worksheets: ReadonlyMap<string,Worksheet>; workbook: { calculation?:{mode?:string;calculationCompleted?:boolean}; properties: { dateSystem: DateSystem } };
   textResources?: { styles?: unknown; theme?: unknown }; sharedStrings: readonly unknown[];
   numberFormatRanges?: readonly {sheetId:string; range:{start:Address;end:Address};format:{source:string}}[] };
-type TransferCell = Address & { unavailable?:string;content: Content; formula?: string; style: DocumentFields; date?: DocumentFields; display?: string };
+type TransferCell = Address & { tableStyle?:DocumentFields; unavailable?:string;content: Content; formula?: string; style: DocumentFields; date?: DocumentFields; display?: string };
 type Transfer = { start: Address; height: number; width: number; dateSystem: DateSystem; cells: TransferCell[]; validations?:readonly ValidationRule[] };
 
 const maximumCells = 500;
@@ -147,6 +147,18 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     if (row.customFormat && row.styleIndex!==undefined) rowFormats.set(row.index,row.styleIndex);
   }
   const formats = ast.numberFormatRanges?.filter(range=>range.sheetId===request.sheet) ?? [];
+  // An explicit keep-formatting paste outside a table should retain the
+  // source bands and edge colors even though the grid no longer owns them.
+  const overlays = request.tableAppearance===true && ast.textResources?.styles ? (sheet.tables??[]).flatMap(table=>{
+    const area=sheetRange(table.range);
+    if (!area || !table.style || !intersection(area,range)) return [];
+    const {styles,theme}=ast.textResources!;
+    const resolved=resolveXlsxTableStyle(styles,theme,table.style.name,false);
+    if (!resolved) return [];
+    const at=tableStyleCascade(styles,table,{startRow:area.start.row,startColumn:area.start.column,
+      endRow:area.end.row,endColumn:area.end.column},resolved.regions);
+    return [{area,at}];
+  }) : [];
   const cells: TransferCell[]=[];
   for(let row=start.row;row<=end.row;row++) for(let column=start.column;column<=end.column;column++){
     const id=reference(row,column);
@@ -161,6 +173,10 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
       const value = ast.sharedStrings[native.index ?? -1];
       content=value ? {kind:'inlineString',value} : {kind:'blank'};
     }
+    const table=overlays.find(({area})=>row>=area.start.row&&row<=area.end.row&&column>=area.start.column&&column<=area.end.column);
+    const index=paint?.effectiveStyleIndex ?? rowFormats.get(row) ?? sheet.columnRanges.find(group=>column>=group.min && column<=group.max)?.styleIndex ?? 0;
+    const patch=table?.at(row,column,index) as DocumentFields|undefined;
+    const tableStyle=patch && Object.keys(patch).length ? patch : undefined;
     const style = xlsxPortableCellStyle(paint?.resolvedStyle ?? defaultStyle());
     const override = formats.findLast(({range})=>row>=range.start.row && row<=range.end.row && column>=range.start.column && column<=range.end.column);
     if (override) style.numberFormat = override.format.source;
@@ -168,7 +184,7 @@ export function readForeignClipboardSource(ast: Workbook, request: DocumentField
     const date = temporal && 'value' in temporal && (temporal.kind==='calendar' || temporal.kind==='excel1900LeapDay')
       ? temporal.value : undefined;
     const display = typeof displayValue==='string' ? displayValue : undefined;
-    cells.push({row,column,content,style,...(unavailable ? {unavailable}:{}),
+    cells.push({row,column,content,style,...(tableStyle?{tableStyle}:{}),...(unavailable ? {unavailable}:{}),
       ...(sourceCell?.formula?.kind==='normal' && sourceCell.formula.text ? {formula:sourceCell.formula.text} :
         sourceCell?.formula && request.includeFormulaKind===true ? {formulaKind:sourceCell.formula.kind} : {}),
       ...(date?{date}:{}),...(display?{display}:{})});

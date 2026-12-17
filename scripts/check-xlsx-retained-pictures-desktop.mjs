@@ -174,7 +174,8 @@ export async function checkRetainedPictures(context){
     assert.deepEqual(await record('table-cancel'),before);
 
     await pressEnter(names,'A5:F5');await wait(cell('F5')+'.worksheet-active-cell');
-    await tab('home');await tap(command('复制为图片'));
+    await tab('home');await tap(command('复制选项'));await tap('[role=menuitem][aria-label="复制为图片"]');
+    await close('确定');
     await until(()=>evaluate('Boolean(window.__retainedImages.clip)'),'the clipboard receives a PNG');
     const clipboard=await png('copy',await evaluate('window.__retainedImages.clip'));
     assert.deepEqual(await record('copy',{clipboard}),before);

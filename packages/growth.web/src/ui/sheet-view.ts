@@ -429,6 +429,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       run:()=>{ if (mode!==choice.mode) app.act(()=>choice.choose(mode)) },
     })));
   },'clipboard','worksheet-paste-options');
+  pasteOptions.append(icon('chevron-down'));
   pasteOptions.setAttribute('aria-haspopup','menu');
   pasteOptions.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowDown');
   pasteOptions.hidden = true;
@@ -1604,6 +1605,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const first = r1c1Address(start), last = r1c1Address(end);
       return first===last ? first : first+':'+last;
     }).join(',') : matchingName?matchingName.name:matchingTable?matchingTable.displayName:selectedRanges.join(',');
+    nameBox.setAttribute('aria-description', selectedRanges.join(','));
     if(noteObjectName&&!entry&&document.activeElement!==nameBox)nameBox.value=noteObjectName;
     const cell = cells.get(id);
     if(resultTarget!==current?.sheet.id+'!'+id||entry||!cell?.formula)resultTarget='';
@@ -1782,7 +1784,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     fillHandle.hidden = !canFill;
     const option = canPaste ? pasteOptions : canFill && fillChoice?.sheet===current?.sheet.id && fillChoice?.range===selectedRanges[0] ? fillOptions : undefined;
     if (option) {
-      option.style.left = Math.min(grid.clientWidth-26,Math.max(1,(corner-root.left)/scale+(rtl()?-29:6)))+'px';
+      option.style.left = Math.min(grid.clientWidth-(canPaste?41:26),Math.max(1,(corner-root.left)/scale+(rtl()?(canPaste?-45:-29):6)))+'px';
       option.style.top = Math.min(grid.clientHeight-26,Math.max(1,(cell.bottom-root.top)/scale+6))+'px';
       option.hidden = false;
     }
@@ -5876,7 +5878,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     },
     offerPasteChoice(choice: SheetPasteChoice) {
       pasteChoice = choice;
-      if (latestSelection?.sheet===choice.sheet) updateFormula();
+      if (latestSelection?.sheet===choice.sheet) {
+        if (selectedRanges[0]===choice.range && !sheetRangeAxis(selectionBox(origin,extent))) navigatedWithin=active;
+        updateFormula();
+      }
     },
     setPainter(source?: SheetFormatPainter) {
       if (source===paintSource) return;

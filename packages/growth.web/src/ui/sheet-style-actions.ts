@@ -39,7 +39,13 @@ export function changePrecision(code:string, delta:number, raw:string) {
 export function numberActions(tools:OfficeTools,selection:SheetSelection|undefined,command:StyleCommand) {
   const code=stringValue(selection?.style?.numberFormat);
   const shortcut=(label:Caption,text:string,format:string|undefined)=>{
-    const action=tools.command(label,'hash',format ? command({numberFormat:format}):undefined,{compact:true});
+    // A name-box jump can beat the next ribbon repaint after committing
+    // a formula. Resolve the destination from the active selection on click.
+    const change=()=>format ? command({numberFormat:format}):undefined;
+    const action=tools.action(label,'hash',()=>{
+      const update=change();
+      if (update) tools.app.act(()=>tools.dispatch(update));
+    },{compact:true,disabled:!change()});
     action.replaceChildren(element('b','sheet-number-symbol',text));
     return action;
   };

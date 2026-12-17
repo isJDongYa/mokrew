@@ -110,26 +110,50 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
   ] as const;
 }
 
-const pasteModes: readonly [SheetPasteMode, Caption, string][] = [
-  ['all', ['全部', 'All'], 'clipboard-paste'],
-  ['except-borders',['除边框外全部','All except borders'],'square-dashed'],
-  ['text',['仅粘贴文本','Text only'],'type'],
-  ['picture',['粘贴图片','Paste picture'],'image'],
+const pasteModes: readonly [SheetPasteMode, Caption, string,boolean?][] = [
   ['values', ['仅数值', 'Values only'], 'hash'],
-  ['visible-values', ['仅向可见格粘贴值', 'Paste values into visible cells'], 'eye'],
   ['formulas', ['仅公式', 'Formulas only'], 'function-square'],
+  ['except-borders',['无边框','All except borders'],'square-dashed'],
+  ['transpose', ['转置', 'Transpose'], 'arrow-down-up'],
+  ['all', ['带格式粘贴','Paste with formatting'], 'clipboard-paste',true],
+  ['picture',['粘贴为图片','Paste picture'],'image'],
+  ['text',['只粘贴文本','Text only'],'type'],
+  ['all', ['全部', 'All'], 'clipboard-paste'],
   ['formats', ['仅格式', 'Formats only'], 'paintbrush'],
   ['validation', ['仅数据验证', 'Validation only'], 'list-checks'],
   ['column-widths', ['仅列宽', 'Column widths only'], 'columns-2'],
-  ['transpose', ['转置', 'Transpose'], 'arrow-down-up'],
+  ['visible-values', ['仅向可见格粘贴值', 'Paste values into visible cells'], 'eye'],
 ];
-export function sheetPasteItems(tools: OfficeTools, clipboard: Clipboard): MenuAction[] {
-  const cut = clipboard.source()?.cut === true;
-  const items: MenuAction[] = pasteModes.map(([mode, caption, icon]) => ({
-    label: tools.label(caption), icon, disabled: cut && mode !== 'all', run: () => tools.app.act(() => clipboard.paste(mode)),
-  }));
-  items.push({label:tools.label(['选择性粘贴设置…','Paste special settings…']),icon:'sliders-horizontal',
-    disabled:cut,separated:true,run:()=>tools.app.act(clipboard.openSpecial)});
+type Formats=Awaited<ReturnType<Clipboard['formats']>>;
+export function sheetPasteItems(tools: OfficeTools, clipboard: Clipboard, formats?:Formats, selection?:SheetSelection): MenuAction[] {
+  const disjoint = (selection?.ranges?.length ?? 1)>1;
+  const source = formats ? formats.range : clipboard.source();
+  const cutting = source?.cut === true;
+  const axis = source && sheetRangeAxis(source.range);
+  const permits = (mode: SheetPasteMode) => {
+    if (disjoint && !(mode==='visible-values' && selection?.visibleRange)) return false;
+    if (cutting) return mode==='all' && (!formats || formats.sameBook);
+    if (axis && (['except-borders','text','picture','transpose','visible-values'].includes(mode)
+        || mode==='column-widths' && axis!=='column')) return false;
+    if (!formats) return true;
+    if (mode==='picture') return formats.picture;
+    if (mode==='text') return formats.text;
+    if (mode==='all') return !!source || formats.text || formats.chart;
+    if (mode==='visible-values') return !!formats.range?.portable || formats.text;
+    if (mode==='except-borders') return !!formats.range?.portable;
+    if (mode==='column-widths') return !!source && formats.sameBook;
+    return !!source && (formats.sameBook || !!formats.range?.portable);
+  };
+  const items: MenuAction[] = pasteModes.map(([mode,caption,icon,keep]) => {
+    const disabled=!permits(mode);
+    const shortcut=!disabled ? undefined : cutting ? tools.label(['剪切仅支持完整粘贴','Cut requires Paste all'])
+      : disjoint ? tools.label(['请选择连续区域','Select a single range'])
+      : axis ? tools.label(['整行或整列不适用','Not for whole rows or columns']) : undefined;
+    return {label:tools.label(caption),icon,disabled,shortcut,separated:mode==='all',run:()=>tools.app.act(()=>clipboard.paste(mode,keep))};
+  });
+  items.splice(7,0,{label:tools.label(['选择性粘贴设置…','Paste special settings…']),icon:'sliders-horizontal',
+    disabled:disjoint || cutting || !!formats && !formats.range && !formats.text,separated:true,
+    run:()=>tools.app.act(clipboard.openSpecial)});
   return items;
 }
 
@@ -138,38 +162,41 @@ export function sheetPasteControl(tools: OfficeTools, clipboard: Clipboard, sele
   split.setAttribute('role','group');
   split.setAttribute('aria-label',tools.label(['粘贴','Paste']));
   const disjoint = (selection?.ranges?.length ?? 1)>1;
-  const source = clipboard.source();
-  const cutting = source?.cut === true;
-  const axis = source && sheetRangeAxis(source.range);
-  const permits = (mode: SheetPasteMode) => Boolean(selection)
-    && (!cutting || mode==='all')
-    && (!axis || !['except-borders','text','picture'].includes(mode)&&mode!=='transpose' && mode!=='visible-values' && (axis==='column' || mode!=='column-widths'))
-    && (!disjoint || mode==='visible-values' && selection?.visibleRange);
-  const apply = (mode: SheetPasteMode) => tools.app.act(() => clipboard.paste(mode));
-  const primary = tools.action(['粘贴','Paste'],'clipboard-paste',()=>apply('all'),{disabled:!permits('all')});
-  const options = tools.action(['选择性粘贴','Paste special'],'chevron-down',anchor=>{
-    const items = sheetPasteItems(tools,clipboard);
-    for (const [index,[mode]] of pasteModes.entries()) {
-      const item = items[index]!;
-      item.disabled = !permits(mode);
-      if (item.disabled) item.shortcut=tools.label(!selection?['请选择目标','Select target']:
-        cutting?['剪切仅支持完整粘贴','Cut requires Paste all']:
-        disjoint?['请选择连续区域','Select a single range']:['整行或整列不适用','Not for whole rows or columns']);
-      else if (mode==='all') item.shortcut=tools.label(['主按钮','Default']);
-      if (mode==='all') item.icon = 'check';
-      item.run = () => apply(mode);
-    }
-    items.at(-1)!.disabled = disjoint || cutting;
-    if(copyTools.length)items.push(...copyTools.map((item,i)=>({...item,separated:!i})));
+  const primary = tools.primary(tools.action(['粘贴','Paste'],'clipboard-paste',()=>tools.app.act(()=>clipboard.paste('all')),
+    {disabled:!selection || disjoint}));
+  const options = tools.action(['选择性粘贴','Paste special'],'chevron-down',anchor=>tools.app.act(async()=>{
+    const position=anchor.getBoundingClientRect();
+    const formats=await clipboard.formats();
+    if (!anchor.isConnected && !document.querySelector('.sheet-ribbon')) return;
+    const items = sheetPasteItems(tools,clipboard,formats,selection);
+    items.push({label:tools.label(['复制活动格','Copy active cell']),icon:'copy',separated:true,
+      run:()=>tools.app.act(()=>navigator.clipboard.writeText(selection?.value??''))},...copyTools);
     options.setAttribute('aria-expanded','true');
-    tools.app.popups.menu(anchor,items,{
+    tools.app.popups.menu(position,items,{
       restoreFocus:anchor, onClose:()=>options.setAttribute('aria-expanded','false'),
     });
-  },{disabled:!selection,compact:true});
+  }),{disabled:!selection,compact:true});
   options.setAttribute('aria-haspopup','menu');
   options.setAttribute('aria-expanded','false');
   split.append(primary,options);
   return split;
+}
+export function sheetCopyControl(tools:OfficeTools, clipboard:Clipboard, selection:SheetSelection|undefined):HTMLElement {
+  const disabled=!selection || (selection.ranges?.length??1)>1;
+  const copy=()=>tools.app.act(clipboard.copy);
+  const primary=tools.action(['复制选区','Copy range'],'copy',copy,{disabled,compact:true});
+  const shortcut=navigator.platform.startsWith('Mac')?'⌘C':'Ctrl+C';
+  primary.setAttribute('aria-keyshortcuts',navigator.platform.startsWith('Mac')?'Meta+C':'Control+C');
+  const arrow=tools.action(['复制选项','Copy options'],'chevron-down',anchor=>{
+    arrow.setAttribute('aria-expanded','true');
+    tools.app.popups.menu(anchor,[
+      {label:tools.label(['复制','Copy']),icon:'copy',shortcut,run:copy},
+      {label:tools.label(['复制为图片','Copy as picture']),icon:'image',run:()=>tools.app.act(clipboard.copyPicture)},
+    ],{restoreFocus:anchor,onClose:()=>arrow.setAttribute('aria-expanded','false')});
+  },{compact:true,disabled});
+  arrow.setAttribute('aria-haspopup','menu');
+  arrow.setAttribute('aria-expanded','false');
+  return splitTool(primary,arrow);
 }
 
 export function sheetSelectionStyle(selection: SheetSelection | undefined, protection: Fields, changes: Fields | null): Fields | undefined {

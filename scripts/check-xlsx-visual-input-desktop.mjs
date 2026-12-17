@@ -702,7 +702,8 @@ export async function checkXlsxVisualInput(context) {
   await hit('paste the accepted native values as one revision','[role=menuitem][aria-label="仅数值"]');
   await display('C5','液压');
   await display('D5','63');
-  await show(nameBox,'value','C5:D5');
+  await show(nameBox,'value','C5');
+  assert.equal(await evaluate(ui(nameBox)+'.getAttribute("aria-description")'),'C5:D5');
   assert.equal((await status()).cursor,beforeNative.cursor+1);
   assert.deepEqual((await view('D5')).style,valid.style);
   await undo();

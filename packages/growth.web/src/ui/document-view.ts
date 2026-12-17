@@ -153,6 +153,7 @@ import { exportSheetPrintPdf, exportSheetSelectionImage, officeArchive, printOff
 import type { PrintablePage } from './office-print.js';
 import { openSheetPrintOutput } from './sheet-print-output.js';
 import { renderSheetPaper, resolveSheetPaper } from './sheet-print-view.js';
+import { worksheetPicture } from './sheet-copy-picture.js';
 import { captureSheetCamera, type SheetCameraPage } from './sheet-camera.js';
 import { sheetRange } from '@mokrew/document/sheet-layout';
 import { openSheetFormulaFreeze } from './sheet-formula-freeze.js';
@@ -794,12 +795,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     sheetName: sheetId => text(sheets().find(item=>item.id===sheetId)?.name) || undefined,
     signal: () => request?.signal,
     read: async (sheet,range,trimAxisExtent) => text((await get({view:'selection-copy',sheet,ranges:[range],includeHidden:true,trimAxisExtent},request?.signal)).content.text),
-    picture:async(sheet,source)=>{
+    picture:async(sheet,source,choice)=>{
       const signal=request?.signal??viewEvents.signal;
       const page=(await get({view:'camera',sheet,source},signal)).content as unknown as SheetCameraPage;
-      return captureSheetCamera(page,pictureUrl,signal);
+      const native=sheets().find(item=>item.id===sheet);
+      const settings=obj(native?.printSettings);
+      const view=choice.print ? {...page,gridLines:obj(settings.options).gridLines===true,
+        monochrome:obj(settings.pageSetup).blackAndWhite===true,
+        cameraDrawings:page.cameraDrawings.filter(item=>item.drawing.printObject!==false)} : page;
+      return worksheetPicture(view,pictureUrl,signal,choice.bitmap);
     },
-    exportSource: async (sheet,range) => (await get({view:'foreign-clipboard',sheet,range},request?.signal)).content.content,
+    exportSource: async (sheet,range,tableAppearance) => (await get({view:'foreign-clipboard',sheet,range,tableAppearance},request?.signal)).content.content,
     foreignPaste: async fields => list((await get({view:'foreign-paste',...fields},request?.signal)).content.commands),
     dispatch: (command,area) => applyCommand({command},undefined,undefined,{
       sheet:area.sheet, active:area.active, origin:area.start, extent:area.end, additional:area.additional ?? [], pane:sheetView?.selectionAnchor()?.pane,

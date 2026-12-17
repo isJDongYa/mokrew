@@ -489,7 +489,9 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
     await reachable(control,'ribbon command '+caption);
     return control;
   }
-  await mouseClick(await ribbonControl('剪贴板','复制活动格'));
+  await mouseClick(await ribbonControl('剪贴板','选择性粘贴'));
+  await reachable(menu('复制活动格'),'copy active cell from clipboard menu');
+  await mouseClick(menu('复制活动格'));
   try { await clipboardMatch('34') }
   catch (error) { throw new Error(error.message+' · '+JSON.stringify({
     narrowClipboard:await evaluate('navigator.clipboard.readText().catch(String)'),

@@ -67,7 +67,7 @@ import { numericFilterCriteria } from './sheet-filter-tools.js';
 import { openSheetSort, warnSortScope } from './sheet-sorting.js';
 import { openSheetNames, createNamesFromLabels } from './sheet-names.js';
 import { attachmentThumbnail } from './word-embedded-object.js';
-import { clearSheetSelection, editSheetHyperlink, sheetFontControls, sheetPasteControl, sheetSelectionStyle, sheetStyleButton, sheetStyleSelect } from './sheet-edit-controls.js';
+import { clearSheetSelection, editSheetHyperlink, sheetFontControls, sheetCopyControl, sheetPasteControl, sheetSelectionStyle, sheetStyleButton, sheetStyleSelect } from './sheet-edit-controls.js';
 import { sheetFormatPicker } from './sheet-format-pickers.js';
 import type { SheetPalette } from './sheet-format-pickers.js';
 import { sheetNumberField } from './sheet-number-field.js';
@@ -1199,13 +1199,12 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   }
   const tabs = [
     tools.tab('home', ['开始', 'Home'],
-      tools.group(['剪贴板', 'Clipboard'], sheetPasteControl(tools,clipboard,target,copyTools),
-        tools.action(['复制选区', 'Copy range'], 'copy', () => tools.app.act(clipboard.copy), { disabled: !sheetId }),
-        tools.action(['剪切选区', 'Cut range'], 'scissors', () => tools.app.act(clipboard.cut), { disabled: !sheetId }),
-        tools.action(['复制为图片','Copy as picture'],'image',()=>tools.app.act(clipboard.copyPicture),{disabled:!target||(target.ranges?.length??1)>1}),
-        tools.action(['复制活动格', 'Copy active cell'], 'copy', () => tools.app.act(() => navigator.clipboard.writeText(target?.value ?? '')), { disabled: !sheetId }),
-        tools.action(['格式刷', 'Format painter'], 'paintbrush', () => { const active=selected(); if (active) painter.toggle(active,painter.mode==='persistent') },
+      tools.group(['剪贴板', 'Clipboard'],
+        tools.primary(tools.action(['格式刷', 'Format painter'], 'paintbrush', () => { const active=selected(); if (active) painter.toggle(active,painter.mode==='persistent') },
           { pressed: Boolean(painter.mode), disabled: !target || sheetProtected && sheetProtection.formatCells !== false })),
+        sheetPasteControl(tools,clipboard,target,copyTools),
+        tools.rows([tools.action(['剪切选区', 'Cut range'], 'scissors', () => tools.app.act(clipboard.cut),
+          { disabled: !target || (target.ranges?.length??1)>1, compact:true })],[sheetCopyControl(tools,clipboard,target)])),
       tools.group(['字体', 'Font'],tools.rows([family,size,stepSize(tools,style,styleCommand,true),stepSize(tools,style,styleCommand,false)],
         [...decorations,typography,rangeTools.clear(sheetProtected,[clearPictures],true)])),
       tools.group(['对齐', 'Alignment'], tools.rows([...verticalAlignment,indent(-1),indent(1),wrap,

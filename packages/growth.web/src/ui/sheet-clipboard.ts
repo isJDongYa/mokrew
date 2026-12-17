@@ -4,11 +4,12 @@ import { button, element } from './dom.js';
 import { object,records } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
+import { choosePicture, type PictureChoice } from './sheet-copy-picture.js';
 import { showPasteSpecial } from './sheet-paste-special.js';
 import type { PasteSpecialSettings, SpecialPasteMode } from './sheet-paste-special.js';
 import type { Workbench } from './web.js';
 
-export type SheetPasteMode = 'except-borders'|'text'|'picture'|'all' | 'values' | 'visible-values' | 'formulas' | 'formats' | 'validation' | 'column-widths' | 'transpose';
+export type SheetPasteMode = 'comments'|'formula-number'|'value-number'|'except-borders'|'text'|'picture'|'all' | 'values' | 'visible-values' | 'formulas' | 'formats' | 'validation' | 'column-widths' | 'transpose';
 type PasteChoiceMode = Extract<SheetPasteMode,'all'|'values'|'formulas'|'formats'|'transpose'>;
 export type SheetPasteChoice = { sheet: string; range: string; revision: number; mode: PasteChoiceMode;
   modes: readonly PasteChoiceMode[]; choose(mode: PasteChoiceMode): Promise<void> };
@@ -18,7 +19,7 @@ export type SheetClipboardSource = { sheet: string; range: Range; cut: boolean }
 type ClipboardVersion = { revision: number; clipboardVersion?: string };
 type Copy = SheetClipboardSource & ClipboardVersion & { token?: string; source: string; widths: readonly number[];
   axis?: NonNullable<ReturnType<typeof sheetRangeAxis>>; portable?: unknown };
-type PortableCell = { content: { kind: string }; formula?: string };
+type PortableCell = { content: { kind: string }; formula?: string; tableStyle?:Fields; style?:Fields };
 type PreparedSpecial = PasteSpecialSettings & { height: number; width: number; copied?: Copy; plain?: string };
 const own = new WeakMap<Workbench, Copy>();
 const marker = 'web application/x-mokrew-sheet-selection';
@@ -37,8 +38,8 @@ type Model = {
   sheetName: (sheet: string) => string | undefined;
   signal: () => AbortSignal | undefined;
   read: (sheet: string, range: string, trimAxisExtent?: boolean) => Promise<string>;
-  picture:(sheet:string,range:string)=>Promise<Uint8Array>;
-  exportSource: (sheet: string, range: string) => Promise<unknown>;
+  picture:(sheet:string,range:string,choice:PictureChoice)=>Promise<Record<string,Blob>>;
+  exportSource: (sheet: string, range: string, tableAppearance?:boolean) => Promise<unknown>;
   foreignPaste: (request: Fields) => Promise<Fields[]>;
   dispatch: (command: Fields, area: PasteArea) => Promise<void>;
   offerChoice: (choice: SheetPasteChoice) => void;
@@ -55,9 +56,13 @@ export function createSheetClipboard(app: Workbench, model: Model) {
   async function copyPicture(){
     const target=model.selection(),before=model.current();
     if(!target||!before||(target.ranges?.length??1)!==1)return;
-    const data=await model.picture(target.sheet,target.range);
-    if(model.current()?.revision!==before.revision||model.current()?.id!==before.id)return;
-    await navigator.clipboard.write([new ClipboardItem({'image/png':new Blob([new Uint8Array(data)],{type:'image/png'})})]);
+    const current=()=>model.current()?.revision===before.revision&&model.current()?.id===before.id&&
+      model.selection()?.range===target.range&&model.selection()?.sheet===target.sheet;
+    const choice=await choosePicture(model.message,model.signal());
+    if (!choice||!current()) return;
+    const types=await model.picture(target.sheet,target.range,choice);
+    if (!current()) return;
+    await navigator.clipboard.write([new ClipboardItem(types)]);
     charts.delete(app);replaceClipboard();
   }
   async function copyChart(sheet:string,drawingId:string,width:number,height:number): Promise<void> {
@@ -108,7 +113,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       'Copy whole rows or columns through the native clipboard. To cut, select the cell range.'));
     const [text,portable] = await Promise.all([
       model.read(selection.sheet,selection.range,Boolean(axis)),
-      cut || axis ? undefined : model.exportSource(selection.sheet,selection.range).catch(()=>undefined),
+      cut || axis ? undefined : model.exportSource(selection.sheet,selection.range,true).catch(()=>undefined),
     ]);
     if (model.current()?.id !== source.id || model.current()?.revision !== source.revision) throw new Error(model.message(
       '工作簿已修改，请重新选取','The workbook changed. Select the range again.'));
@@ -149,6 +154,21 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       if (item && await (await item.getType(marker)).text() === copy.token) return copy;
       if (own.get(app)===copy) replaceClipboard();
     } catch { /* External or unavailable typed clipboard falls back to text. */ }
+  }
+
+  // Check advertised types only when opening the menu. A plain-text
+  // representation of our own cells is not an external text selection.
+  async function formats() {
+    if (!navigator.clipboard.read) return;
+    try {
+      const items=await navigator.clipboard.read();
+      const copied=own.get(app);
+      const item=copied?.token && items.find(entry=>entry.types.includes(marker));
+      const range=item && await (await item.getType(marker)).text()===copied!.token ? copied : undefined;
+      const has=(type:string)=>items.some(entry=>entry.types.includes(type));
+      return { range, sameBook:range?.source===model.current()?.id, chart:has(chartMarker),
+        picture:has('image/png'),text:!range && has('text/plain') };
+    } catch { return undefined }
   }
 
   function pasteArea(selection: SheetSelection, selected: Range, mode: SheetPasteMode, height: number, width: number): PasteArea {
@@ -202,6 +222,10 @@ export function createSheetClipboard(app: Workbench, model: Model) {
     const modes: SpecialPasteMode[] = copied?.cut ? ['all'] : sameBook
       ? ['all','values','formulas','formats','validation','column-widths']
       : copied?.portable ? ['all','values','formulas','formats','validation'] : ['values'];
+    if (sameBook && !copied?.cut && !copied?.axis) {
+      modes.push('comments');
+      if (copied?.portable) modes.push('except-borders','formula-number','value-number');
+    }
     if (copied?.axis==='row') modes.splice(modes.indexOf('column-widths'),1);
     const stillSelected = () => {
       const current = model.current(), active = model.selection();
@@ -228,7 +252,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
   }
 
   type PastPaste = { interaction: string; revision: number; range: string; targetCell:string; selection: SheetSelection; copied?: Copy; plain?: string };
-  async function paste(mode: SheetPasteMode, past?: PastPaste, special?: PreparedSpecial): Promise<void> {
+  async function paste(mode: SheetPasteMode, past?: PastPaste, special?: PreparedSpecial, keepFormatting=false): Promise<void> {
     const target = model.current();
     const selection = past?.selection ?? model.selection();
     const visibleRange = mode==='visible-values' ? selection?.visibleRange : undefined;
@@ -335,7 +359,7 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       if(copied)finishPaste(copied,target);
       return;
     }
-    if(mode==='except-borders'&&!copied?.cut){
+    if(mode==='except-borders'&&!copied?.cut && copied?.source!==target.id){
       if(!copied?.portable)throw new Error(model.message('请先复制单元格区域','Copy a cell range first'));
       const area=areaFor(copied.range.end.row-copied.range.start.row+1,copied.range.end.column-copied.range.start.column+1);
       const destination=reference+':'+sheetColumn(area.end.column)+area.end.row;
@@ -455,10 +479,20 @@ export function createSheetClipboard(app: Workbench, model: Model) {
     const height = end.row-start.row+1;
     const width = end.column-start.column+1;
     const area = transpose ? areaFor(width,height) : areaFor(height,width);
-    if (mode === 'all' && !skipBlanks && !transpose) {
+    const portable=records(object(copied.portable).cells);
+    const appendAppearance=(commands:Fields[])=>{
+      for (const [index,cell] of portable.entries()) {
+        if (!cell.tableStyle) continue;
+        const range=sheetColumn(address.column+index%width)+(address.row+Math.floor(index/width));
+        commands.push({kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,style:cell.tableStyle});
+      }
+    };
+    if ((mode === 'all' || mode==='comments') && !skipBlanks && !transpose) {
       const range = sheetColumn(start.column)+start.row+':'+sheetColumn(end.column)+end.row;
-      await write({kind:'sheet.copyRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
-        range,destinationCell:reference},area);
+      const full:Fields[]=[{kind:'sheet.copyRange',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
+        range,destinationCell:reference,paste:mode}];
+      if (keepFormatting) appendAppearance(full);
+      await write(full.length===1 ? full[0]! : {kind:'document.batch',commands:full},area);
       finishPaste(copied, target);
       return;
     }
@@ -476,6 +510,13 @@ export function createSheetClipboard(app: Workbench, model: Model) {
       const overlap = sameSheet && address.row <= end.row && last.row >= start.row && address.column <= end.column && last.column >= start.column;
       if (overlap && transpose) throw new Error(model.message(
         '请在与原选区不相交的位置转置粘贴','Choose a nonoverlapping destination for transposed paste'));
+      const numeric=mode==='formula-number' || mode==='value-number';
+      const except=mode==='except-borders';
+      const previous=except ? records(object(await model.exportSource(selection.sheet,
+        reference+':'+sheetColumn(area.end.column)+area.end.row)).cells) : [];
+      if ((numeric||except) && (portable.length!==height*width || except && previous.length!==portable.length)) {
+        throw new Error(model.message('请缩小复制区域','Copy a smaller range'));
+      }
       const order = Array.from({length:height*width},(_,index)=>index);
       if (sameSheet && (address.row>start.row || address.row===start.row && address.column>start.column)) order.reverse();
       const sourceCells = skipBlanks ? (copied.portable as {cells: PortableCell[]}).cells : undefined;
@@ -484,17 +525,27 @@ export function createSheetClipboard(app: Workbench, model: Model) {
         if (source?.content.kind==='blank' && !source.formula) continue;
         const row = Math.floor(index/width);
         const column = index%width;
-        commands.push({kind:'sheet.copyCell',sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,
-          sourceCell:sheetColumn(start.column+column)+(start.row+row),
-          destinationCell:sheetColumn(address.column+(transpose?row:column))+(address.row+(transpose?column:row)),
-          paste:mode==='transpose'?'all':mode});
+        const sourceCell=sheetColumn(start.column+column)+(start.row+row);
+        const destinationCell=sheetColumn(address.column+(transpose?row:column))+(address.row+(transpose?column:row));
+        const paste=mode==='transpose'||except?'all':mode==='formula-number'?'formulas':mode==='value-number'?'values':mode;
+        const transfer={sourceSheetId:copied.sheet,destinationSheetId:selection.sheet,destinationCell,paste};
+        commands.push(mode==='comments' ? {kind:'sheet.copyRange',...transfer,range:sourceCell+':'+sourceCell} :
+          {kind:'sheet.copyCell',...transfer,sourceCell});
+        if (numeric || except) {
+          const style=object(portable[index]?.style);
+          const prior=previous[transpose?column*height+row:index];
+          commands.push({kind:'sheet.setRangeStyle',sheetId:selection.sheet,range:destinationCell,
+            style:except?{...style,border:object(prior?.style).border??{}}:{numberFormat:style.numberFormat??'General'},
+            ...(except?{replace:true}:{})});
+        }
       }
     }
+    if (mode==='formats' && !transpose && !skipBlanks) appendAppearance(commands);
     if (!commands.length) return;
     await write(commands.length===1?commands[0]!:{kind:'document.batch',commands},area);
     finishPaste(copied, target);
   }
-  return {copyPicture,copy: () => copy(),cut: () => copy(true),copyChart,paste:(mode: SheetPasteMode)=>paste(mode),openSpecial,source,clear};
+  return {formats,copyPicture,copy: () => copy(),cut: () => copy(true),copyChart,paste:(mode: SheetPasteMode,keep=false)=>paste(mode,undefined,undefined,keep),openSpecial,source,clear};
 }
 
 function portableText(values: (string | number | boolean | null)[][]) {
