@@ -464,6 +464,9 @@ try {
   const pdfScenarios = [];
   if (process.env.MOKREW_PDF_SCENARIO) {
     const modules = {
+      ...(process.env.MOKREW_PDF_SCENARIO==='graphicsRevisions' ? {
+        graphicsRevisions: ['./check-pdf-graphics-desktop.mjs','graphicsSamples','checkGraphics'],
+      } : {}),
       ...(process.env.MOKREW_PDF_SCENARIO==='sourceRevision' ? {
         sourceRevision: ['./check-pdf-revision-desktop.mjs','samples','verifyRevision'],
       } : {}),
