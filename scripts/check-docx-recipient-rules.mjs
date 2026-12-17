@@ -101,3 +101,63 @@ test('DOCX recipient rules preserve the empty and oversized source safeguards af
   const indexed = readDocxXmlPart(rulesPath, entries);
   assert.equal(parseDocxDocumentAst(entries, standard, [indexed]).word.mailMergeSource.recipientRules, undefined);
 });
+
+const settingsLinks='word/_rels/settings.xml.rels';
+const recipientPath='word/recipientData.xml';
+const transRel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const strictRel='http://purl.oclc.org/ooxml/officeDocument/relationships';
+function recipientPackage(strict, change) {
+  const files=unzipSync(input(standard));
+  for(const [name,bytes] of Object.entries(files)) {
+    if(!/\.(xml|rels)$/u.test(name)) continue;
+    const xml=Buffer.from(bytes).toString();
+    files[name]=Buffer.from(change(name,strict ? xml.replaceAll(transRel,strictRel)
+      .replaceAll('http://schemas.openxmlformats.org/wordprocessingml/2006/main','http://purl.oclc.org/ooxml/wordprocessingml/main') : xml));
+  }
+  return zipSync(files);
+}
+
+test('recipient selection preserves the relationship spelling and family on an AST edit',()=>{
+  for(const strict of [true,false]) for(const role of ['recipientData','mailMergeRecipientData']) {
+    const ns=strict?strictRel:transRel;
+    const bytes=recipientPackage(strict,(part,xml)=>part===settingsLinks
+      ? xml.replace(ns+'/mailMergeRecipientData',ns+'/'+role) : xml);
+    const doc=open(standard,bytes);
+    const before=doc.ast();
+    assert.deepEqual(before.word.mailMergeSource.excludedRecords,[1]);
+    select(doc,2,false);
+    const changed=doc.ast();
+    assert.deepEqual(changed.word.mailMergeSource.excludedRecords,[1,2]);
+    assert.ok(doc.undo());assert.strictEqual(doc.ast(),before);
+    assert.ok(doc.redo());assert.strictEqual(doc.ast(),changed);
+    const saved=doc.save(),output=unzipSync(saved);
+    const links=Buffer.from(output[settingsLinks]).toString();
+    assert.ok(links.includes(ns+'/'+role+'"'));
+    assert.equal(links.match(/\/(?:recipientData|mailMergeRecipientData)"/gu)?.length,1);
+    assert.deepEqual(open(standard,saved).ast().word.mailMergeSource.excludedRecords,[1,2]);
+    assert.deepEqual(Buffer.from(output[sourceName]),input(csv));
+    copy('recipients-'+(strict?'strict-':'transitional-')+role+'.docx',saved);
+  }
+});
+
+test('unknown relationship families cannot contribute records or have their payloads erased',()=>{
+  for(const strict of [false,true]) for(const source of [true,false]) {
+    const role=source?'mailMergeSource':'mailMergeRecipientData';
+    const path=source?sourceName:recipientPath;
+    const foreign='urn:unrelated:mail/'+role;
+    const bytes=recipientPackage(strict,(part,xml)=>part===settingsLinks
+      ? xml.replace((strict?strictRel:transRel)+'/'+role,foreign) : xml);
+    const doc=open(standard,bytes),before=doc.ast();
+    if(source)assert.equal(before.word.mailMergeSource,undefined);
+    else {
+      assert.equal(before.word.mailMergeSource.recipientRules,undefined);
+      assert.throws(()=>select(doc,2,false),/recipient data relationship/u);
+      assert.strictEqual(doc.ast(),before);
+    }
+    doc.apply({kind:'word.setMailMergeSource',clear:true});
+    const saved=doc.save(),output=unzipSync(saved);
+    assert.ok(Buffer.from(output[settingsLinks]).toString().includes(foreign));
+    assert.deepEqual(output[path],unzipSync(bytes)[path]);
+    assert.equal(open(standard,saved).ast().word.mailMergeSource,undefined);
+  }
+});

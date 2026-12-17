@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
-import { OOXML_NAMESPACE, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { parseWordRecipientRules, readWordMergeRelationship, wordExcludedRecipients, type WordMergePartReader, type WordRecipientRule } from './wordRecipientRules.js';
+import { firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+import { parseWordRecipientRules, readWordMergeRelationship, wordMergeReferenceId, wordMergeRelationshipRole, wordExcludedRecipients, type WordMergePartReader, type WordRecipientRule } from './wordRecipientRules.js';
 
 export const maxWordMailMergeSourceBytes = 4 * 1024 * 1024;
 // Word reads its predefined data mappings by their position in w:odso.
@@ -18,7 +18,6 @@ export type WordMailMergeSource = { kind: 'missing' | 'external' | 'unsupported'
 };
 type WordPackage = WordMergePartReader & { readBuffer(path: string): Uint8Array | null };
 type NativeMergeSettings = { odso?: { fieldMappings?: Array<{ name?: string; column?: number; mappedName?: string }> } };
-const relationshipAttrs = [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes];
 const knownRoles = new Set<string>([...wordRecipientRoles, 'Courtesy Title']);
 
 const roleAliases: Partial<Record<RecipientRole, string[]>> = {
@@ -129,9 +128,9 @@ export function parseWordMailMergeSource(pkg: WordPackage, settingsRoot: any, se
   if (!merge) return undefined;
   const odso = firstOoxmlElement(merge, namespace, 'odso');
   const sources = [firstOoxmlElement(merge, namespace, 'dataSource'), odso && firstOoxmlElement(odso, namespace, 'src')];
-  const id = sources.flatMap(node => relationshipAttrs.map(ns => getOoxmlAttribute(node, ns, 'id'))).find(Boolean);
+  const id = sources.map(wordMergeReferenceId).find(Boolean);
   const relation = id && readWordMergeRelationship(pkg, settingsPart, id);
-  if (!relation || !relation.type.endsWith('/mailMergeSource')) return undefined;
+  if (!relation || wordMergeRelationshipRole(relation.type, namespace) !== 'data') return undefined;
   const partPath = relation.target as string;
   const sourceName = partPath.split(/[\\/]/u).at(-1)?.split(/[?#]/u, 1)[0] || 'Data source';
   if (relation.targetMode === 'External') return { kind: 'external', sourceName };

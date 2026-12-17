@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { wordOfficeSettings } from './wordOfficeFeatures.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordInfrastructure.mjs
-import { wordRecipientPart } from '../wordRecipientRules.js';
+import { wordMergeReferenceId, wordMergeRelationshipRole, wordRecipientPart } from '../wordRecipientRules.js';
 import { wordBoolean, wordHex } from './wordSchemaValues.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { childOoxmlElements, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
@@ -227,10 +227,9 @@ function parseMailMerge(root, relationships, pkg) {
 }
 function parseMailMergeOdso(root, relationships, pkg) {
     const source = relatedPartPath(directChild(root, 'src'), relationships, pkg);
-    const reference = childOoxmlElements(root, root.name.namespaceUri, 'recipientData')[0];
-    const id = reference?.attributes.find(({name}) => name.localName === 'id' &&
-        (name.namespaceUri === OOXML_NAMESPACE.relationshipAttributes || name.namespaceUri === OOXML_NAMESPACE.strictRelationshipAttributes))?.value;
-    const recipient = id && wordRecipientPart(pkg, relationships.get(id))?.path;
+    const references = childOoxmlElements(root, root.name.namespaceUri, 'recipientData');
+    const id = references.length === 1 && wordMergeReferenceId(references[0]);
+    const recipient = id ? wordRecipientPart(pkg, relationships.get(id), root.name.namespaceUri)?.path : undefined;
     return {
         ...optional('udl', childValue(root, 'udl')),
         ...optional('table', childValue(root, 'table')),
@@ -381,11 +380,12 @@ function attributeToggle(element, localName, fallback = true) {
     return value === undefined ? fallback : wordBoolean(value, element.name.namespaceUri) ?? fallback;
 }
 function relatedPartPath(element, relationships, pkg) {
-    const id = element?.attributes.find(({ name }) => name.localName === 'id')?.value;
+    const id = wordMergeReferenceId(element);
     const relationship = id ? relationships.get(id) : undefined;
-    if (!relationship || relationship.targetMode === 'External' || !pkg.hasPart(relationship.target))
-        return undefined;
-    return relationship.target;
+    const role = element?.name.localName === 'headerSource' ? 'header' : 'data';
+    if (!relationship || wordMergeRelationshipRole(relationship.type, element.name.namespaceUri) !== role) return;
+    const path = internalDocxTarget(relationship);
+    return path && pkg.hasPart(path) ? path : undefined;
 }
 function numericOrText(value) {
     const number = Number(value);

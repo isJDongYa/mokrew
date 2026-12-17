@@ -9,7 +9,7 @@ import {
     wordElement, wordRelationshipNamespace, wordValElement, uniquePartPath,
 } from './wordDocumentEditor.part09.js';
 import { removePartIfUnreferenced } from './wordDocumentEditor.part08.js';
-import { maxWordRecipientRuleCharacters, wordMergeRowHash, wordUniqueTagFallback } from '../../wordRecipientRules.js';
+import { wordMergeRelationshipRole, maxWordRecipientRuleCharacters, wordMergeRowHash, wordUniqueTagFallback } from '../../wordRecipientRules.js';
 import { defaultWordMergeMappings, readWordMergeInput, wordMailMergeMappings, wordRecipientRoles } from '../../wordMailMergeSource.js';
 
 export function writeWordMailMergeSettings(entries, docPart, context, command) {
@@ -91,17 +91,20 @@ function removeUnreferencedMergeLinks(entries, settings, context, merge) {
     const odso = directWordChild(merge, 'odso');
     const links = [...childOoxmlElements(merge), ...(odso ? childOoxmlElements(odso) : [])];
     const namespace = wordRelationshipNamespace(context);
-    const ids = new Set(links.flatMap(node => {
+    const ids = new Map();
+    for (const node of links) {
+        const role = isWord(node, 'dataSource') || isWord(node, 'src') ? 'data'
+            : isWord(node, 'headerSource') ? 'header' : isWord(node, 'recipientData') ? 'recipients' : undefined;
         const id = getOoxmlAttribute(node, namespace, 'id');
-        return id ? [id] : [];
-    }));
+        if (id && role) ids.set(id, role);
+    }
     visitOoxmlElements(settings.root, node => {
         const id = getOoxmlAttribute(node, namespace, 'id');
         if (id) ids.delete(id);
     });
-    for (const id of ids) {
+    for (const [id, role] of ids) {
         const relationship = partRelationshipById(entries, settings.partPath, id, true, parts);
-        if (!relationship || !/\/(?:mailMergeSource|mailMergeHeaderSource|recipientData|mailMergeRecipientData)$/u.test(relationship.type)) continue;
+        if (!relationship || wordMergeRelationshipRole(relationship.type, context.wordNamespace) !== role) continue;
         const part = relationshipTargetById(entries, settings.partPath, id, parts);
         removePartRelationship(entries, settings.partPath, id, parts);
         removePartIfUnreferenced(entries, part, parts);
@@ -110,16 +113,21 @@ function removeUnreferencedMergeLinks(entries, settings, context, merge) {
 
 function writeWordRecipientPart(entries, settings, context, odso, command) {
     const parts = context.partChanges;
-    const previous = directWordChild(odso, 'recipientData');
+    const references = childOoxmlElements(odso, context.wordNamespace, 'recipientData');
+    if (references.length > 1) throw new Error('Ambiguous DOCX recipient data references');
+    const previous = references[0];
+    let previousType;
     const namespace = wordRelationshipNamespace(context);
     if (previous) {
         const oldId = getOoxmlAttribute(previous, namespace, 'id');
         const oldPart = oldId && relationshipTargetById(entries, settings.partPath, oldId, parts);
         const relation = oldId && partRelationshipById(entries, settings.partPath, oldId, true, parts);
-        if (relation && /\/(?:recipientData|mailMergeRecipientData)$/u.test(relation.type)) {
-            removePartRelationship(entries, settings.partPath, oldId, parts);
-            removePartIfUnreferenced(entries, oldPart, parts);
+        if (!relation || !oldPart || wordMergeRelationshipRole(relation.type, context.wordNamespace) !== 'recipients') {
+            throw new Error('Cannot replace an unrecognized DOCX recipient data relationship');
         }
+        previousType = relation.type;
+        removePartRelationship(entries, settings.partPath, oldId, parts);
+        removePartIfUnreferenced(entries, oldPart, parts);
         removeNode(odso, previous);
     }
     if (!command.excluded.length) return;
@@ -149,8 +157,8 @@ function writeWordRecipientPart(entries, settings, context, odso, command) {
     ensureNamespace(root, 'w', context.wordNamespace);
     const directory = posix.dirname(settings.partPath);
     const partPath = uniquePartPath(parts ?? entries, directory, 'recipientData.xml');
-    const family = context.wordNamespace.includes('purl.oclc.org') ? '/mailMergeRecipientData' : '/recipientData';
-    const relId = ensurePartRelationship(entries, settings.partPath, namespace + family, posix.relative(directory, partPath), 'Internal', parts);
+    const type = previousType ?? namespace + (context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml ? '/mailMergeRecipientData' : '/recipientData');
+    const relId = ensurePartRelationship(entries, settings.partPath, type, posix.relative(directory, partPath), 'Internal', parts);
     odso.children.push(wordElement(context, 'recipientData', [attribute(relationshipIdName(settings.root, namespace), relId)]));
     const document = { kind: 'document', children: [root] };
     if (parts) parts.write(partPath, document);
