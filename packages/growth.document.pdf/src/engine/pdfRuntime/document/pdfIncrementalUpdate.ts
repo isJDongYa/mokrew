@@ -135,7 +135,43 @@ export function createPdfIncrementalUpdate(document, mutation, protection?: Retu
     }
     const first = document.xref.entries.get('0 65535');
     let freeHead = first?.kind === 'free' ? first.nextFreeObjectNumber : 0;
+    // A reused number leaves the free list at its current generation. Never
+    // leave an in-use object reachable through the free list's head or links.
+    const free=new Map();
+    const revived=new Set();
+    const written=new Set();
+    for (const entry of document.xref.entries.values()) if (entry.kind==='free') free.set(entry.objectNumber,entry);
+    for (const {ref} of mutation.objects) {
+        if (ref.objectNumber<1 || written.has(ref.objectNumber)) throw new Error('Duplicate or invalid PDF object in update');
+        written.add(ref.objectNumber);
+        const previous=free.get(ref.objectNumber);
+        if (!previous) continue;
+        if (previous.generationNumber===65535 || previous.generationNumber!==ref.generationNumber)
+            throw new Error('Cannot reuse a free PDF object with an invalid generation');
+        revived.add(ref.objectNumber);
+    }
+    const nextFree=number=>{
+        const visited=new Set();
+        while (revived.has(number)) {
+            if (visited.has(number)) throw new Error('PDF free object list contains a cycle');
+            visited.add(number);
+            number=free.get(number).nextFreeObjectNumber;
+        }
+        return number;
+    };
+    if (revived.size) {
+        freeHead=nextFree(freeHead);
+        for (const entry of free.values()) {
+            if (!entry.objectNumber || revived.has(entry.objectNumber) || !revived.has(entry.nextFreeObjectNumber)) continue;
+            const {objectNumber,generationNumber}=entry;
+            xrefEntries.push({ref:{objectNumber,generationNumber},offset:nextFree(entry.nextFreeObjectNumber),flag:'f'});
+        }
+    }
     for (const { objectNumber, generationNumber } of mutation.freedObjects ?? []) {
+        if (written.has(objectNumber) || !document.objects.has(objectNumber+' '+generationNumber)) {
+            throw new Error('Cannot free a missing or replaced PDF object');
+        }
+        written.add(objectNumber);
         xrefEntries.push({
             ref: { objectNumber, generationNumber: Math.min(generationNumber + 1, 65535) },
             offset: freeHead,

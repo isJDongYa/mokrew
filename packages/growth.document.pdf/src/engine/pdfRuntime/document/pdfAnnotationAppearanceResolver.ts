@@ -117,6 +117,19 @@ export function pdfPushButtonAppearanceIcon(document, annotation, phase = 'N') {
         }
     }
 }
+export function pdfGeneratedFreeTextInputs(document, annotation) {
+    if (pdfAnnotationSubtype(annotation)!=='FreeText' || annotation.entries.AP || annotation.entries.RC
+        || annotation.entries.RD || annotation.entries.CL || annotation.entries.Rotate || annotation.entries.Q) return;
+    const values = Object.fromEntries(['Rect','Contents','DA','BS','C','IC','CA'].map(key=>
+        [key,pdfDictValue(document.objects,annotation,key)]));
+    const {Contents,DA,Rect}=values;
+    if (typeof Contents!=='string' || !/^[\x09\x0a\x0d\x20-\x7e\xa0-\xff]{1,8192}$/u.test(Contents)
+        || typeof DA!=='string' || DA.length>256 || !/^\/(?:Helv|Helvetica)\s+\d+(?:\.\d+)?\s+Tf(?:\s+[\d.]+){1,3}\s+(?:rg|g)\s*$/u.test(DA.trim())
+        || !Array.isArray(Rect) || Rect.length!==4 || !Rect.every(Number.isFinite)
+        || Rect[2]<=Rect[0] || Rect[3]<=Rect[1]) return;
+    return values;
+}
+
 export function pdfAnnotationSupportsGeneratedAppearance(document, annotation, usage = 'View') {
     if (!pdfAnnotationIsVisible(annotation, usage, document.objects)) {
         return false;
@@ -129,7 +142,7 @@ export function pdfAnnotationSupportsGeneratedAppearance(document, annotation, u
         return textWidgetHasGeneratedAppearanceInputs(document, annotation)
             || buttonWidgetHasGeneratedAppearanceInputs(document, annotation);
     }
-    return pdfAnnotationSubtype(annotation) === 'Square';
+    return pdfAnnotationSubtype(annotation) === 'Square' || Boolean(pdfGeneratedFreeTextInputs(document,annotation));
 }
 export function pdfAcroFormDefaultAppearance(document) {
     const value = acroFormDict(document)?.entries.DA;

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 const name = 'pdf-47-viewport-physical-scale.pdf';
 const reader = '.document-reading-controls:not([hidden])';
@@ -17,6 +19,375 @@ const paper = number => page(number) + ' canvas.pdf-page';
 const pageWitnesses = ['A. Portrait crop witness', 'B. Source Rotate 90', 'C. Engineering sheet at UserUnit 2'];
 const textWitness = pageWitnesses[2];
 export const pdfViewportFixtures = [name];
+const quarterTurnFixture='pdf-ui-negative-origin-quarter-turns-20261210.pdf';
+export const pdfNativeQuarterTurnFixtures=[quarterTurnFixture];
+
+export async function checkPdfScreensDesktop({activeDocument,call,desktopPid,evaluate,hit,host,openOffice,shot,ui,until,savedChecklistSamples}) {
+  const helper=process.env.MOKREW_PDF_MACOS_POINTER_HELPER;
+  assert.ok(helper && process.platform==='darwin');
+  const execute=async(...args)=>(await promisify(execFile)(helper,args,{timeout:8000})).stdout.trim();
+  const previous=await execute('--frontmost');
+  const proof=[];
+  await openOffice(name,paper(1));
+  await call('Emulation.clearDeviceMetricsOverride');
+  try {
+    for (const index of [0,1,0]) {
+      if(!proof.length) {
+        await hit('choose actual size on the source display',reader+' button[aria-label="原始大小"]');
+        await evaluate(ui(pageField)+'.focus()');
+      }
+      const screen=JSON.parse(await execute('--move-screen',String(desktopPid),String(index)));
+      const record=await until(()=>evaluate(`(()=>{
+        const page=${ui(paper(1))},node=${ui(pageField)};
+        if (!page?.width || window.screenX<${screen.left} || window.screenX+window.outerWidth>${screen.right}+1) return;
+        const b=page.getBoundingClientRect(),level=${ui('.pdf-zoom-status')}?.textContent;
+        const run=[...document.querySelectorAll('.pdf-stage[data-page="1"] .pdf-text span')].find(e=>e.textContent.includes('Portrait crop'));
+        if (!run) return;
+        const glyph=run.getBoundingClientRect(),x=glyph.left+glyph.width/2,y=glyph.top+glyph.height/2;
+        if (!run.contains(document.elementFromPoint(x,y))) return;
+        return {x:window.screenX,y:window.screenY,width:window.outerWidth,ratio:devicePixelRatio,page:node.value,
+          focus:node===document.activeElement,level,paper:b.width,point:[x,y],text:run.textContent};
+      })()`),'move the actual app window to '+screen.screen+' and restore the active PDF hit target');
+      assert.equal(record.ratio,screen.scale);
+      assert.equal(record.focus,true);
+      assert.equal(record.page,'1');
+      assert.equal(record.level,'100%');
+      if (proof.length) assert.ok(Math.abs(record.paper-proof[0].record.paper)<1);
+      proof.push({screen,record});
+      await shot('pdf-native-display-'+proof.length);
+    }
+    assert.notEqual(proof[0].screen.screen,proof[1].screen.screen);
+    assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).dirty,false);
+    writeFileSync(join(savedChecklistSamples,'screens.json'),JSON.stringify(proof,null,2));
+  } finally {if (previous!==String(desktopPid) && previous!=='0') await execute('--activate',previous).catch(()=>{});}
+}
+
+export async function checkPdfNativeScrollingDesktop({activeDocument,call,desktopPid,evaluate,hit,host,openOffice,resize,shot,ui,until,valueOf}) {
+  const metrics=()=>evaluate(`(() => {
+    const view=${ui(viewport)}, box=view.getBoundingClientRect();
+    return {left:view.scrollLeft,top:view.scrollTop,x:box.left,y:box.top,w:view.clientWidth,h:view.clientHeight,
+      bar:view.offsetWidth-view.clientWidth,width:view.scrollWidth,height:view.scrollHeight,
+      minThumb:parseFloat(getComputedStyle(view,'::-webkit-scrollbar-thumb:vertical').minHeight)};
+  })()`);
+  const pointer=(type,point,dragging=true)=>call('Input.dispatchMouseEvent',type==='mouseMoved'
+    ? {type,...point,button:dragging?'left':'none',buttons:dragging?1:0}
+    : {type,...point,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  const wheel=(at,dx,dy,modifiers=0)=>call('Input.dispatchMouseEvent',{type:'mouseWheel',...at,deltaX:dx,deltaY:dy,modifiers});
+  const key=(type,key,code,windowsVirtualKeyCode)=>call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode});
+  const native=process.platform==='darwin' && process.env.MOKREW_PDF_MACOS_POINTER_HELPER;
+  if (native) await call('Emulation.clearDeviceMetricsOverride');
+  else await resize(1470,925);
+  async function nativeGesture(from,to) {
+    const inset=await evaluate('({x:0,y:outerHeight-innerHeight})');
+    assert.ok(inset.y>=0 && inset.y<90,inset);
+    const points=[from.x+inset.x,from.y+inset.y,to.x+inset.x,to.y+inset.y].map(String);
+    const {stdout}=await promisify(execFile)(native,['--scrollbar',String(desktopPid),...points],{timeout:8000});
+    assert.match(stdout,/done scrollbar/u);
+  }
+  await openOffice(name,paper(1));
+  await hit('enable continuous scrolling',reader+' button[aria-label="连续查看"]');
+  await valueOf(scaleField,'245');
+  const scrollHome=()=>evaluate(`${ui(viewport)}.scrollTo({left:0,top:0,behavior:'instant'})`);
+  await scrollHome();
+  const view=await until(async()=>{const rect=await metrics();return rect.width>rect.w+100 && rect.height>rect.h*2 && rect.bar>=8 && rect;},
+    'enable both scrollbars on the actual high-zoom PDF');
+  const origin={x:view.x+view.w*.4,y:view.y+view.h*.48};
+  await wheel(origin,0,144,8);
+  const shifted=await until(async()=>{const state=await metrics();return state.left>view.left+50 && state;},
+    'send Shift-wheel input horizontally through the actual page viewport');
+  assert.ok(Math.abs(shifted.top-view.top)<=2);
+  await wheel(origin,-36,0);
+  const horizontal=await until(async()=>{const state=await metrics();return state.left<shifted.left-1 && state;},
+    'reverse the horizontal wheel offset');
+  await wheel(origin,0,175);
+  await until(async()=> (await metrics()).top>80,'ordinary wheel input scrolls the actual page vertically');
+  assert.equal((await metrics()).left,horizontal.left);
+  await scrollHome();
+  const start=await metrics();
+  const scrollbarX=start.x+start.w+start.bar/2;
+  const track={x:scrollbarX,y:start.y+start.h*.85};
+  if (native) await nativeGesture(track,track);
+  else {
+    await pointer('mousePressed',track);
+    await pointer('mouseReleased',track);
+  }
+  await until(async()=> (await metrics()).top>100,'clicking the real scrollbar track advances the PDF viewport');
+  await evaluate('new Promise(resolve => setTimeout(resolve, 350))');
+  await scrollHome();
+  await until(async()=> (await metrics()).top===0,'return the scrollbar thumb to the top of its track');
+  const thumbHeight=Math.max(start.h*start.h/start.height,start.minThumb||24);
+  const thumb={x:scrollbarX,y:start.y+thumbHeight/2};
+  await shot('pdf-scrollbar-thumb-before-physical-drag');
+  const end={...thumb,y:thumb.y+start.h*.65};
+  if (native) await nativeGesture(thumb,end);
+  else {
+    await pointer('mouseMoved',thumb,false);
+    await pointer('mousePressed',thumb);
+    for(let step=1;step<=7;step++) {
+      await pointer('mouseMoved',{...thumb,y:thumb.y+start.h*.65*step/7});
+      await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
+    }
+    await pointer('mouseReleased',end);
+  }
+  await until(async()=> (await metrics()).top>start.height/2,'dragging the actual scrollbar thumb moves to the far physical pages').catch(async error=>{
+    await shot('pdf-scrollbar-thumb-after-physical-drag');
+    throw new Error(error.message+' · '+JSON.stringify({start,track,thumb,after:await metrics()}),{cause:error});
+  });
+  const whole=await metrics();
+  const current=Number((await evaluate(ui('.pdf-page-status')+'.textContent')).split(' / ')[0]);
+  assert.ok(current>=2 && whole.top<whole.height);
+  await shot('pdf-real-scrollbar-thumb-and-logical-pages');
+
+  await hit('enter native editing with the scrolled document','button.document-mode[aria-label="编辑"]');
+  await hit('show the annotations ribbon','.document-ribbon [role=tab][aria-label="批注"]');
+  const gallery='.document-ribbon button[aria-label="图章库"]';
+  await until(()=>evaluate('Boolean('+ui(gallery)+')'),'make the stamp gallery button reachable by keyboard');
+  await evaluate(ui(gallery)+'.focus({preventScroll:true})');
+  await hit('open the focused stamp gallery on the desktop',gallery);
+  const list='.pdf-stamp-list';
+  const menu=await until(()=>evaluate(`(() => {
+    const list=${ui(list)},box=list?.getBoundingClientRect();
+    if(!box?.width || list.scrollHeight<=list.clientHeight+30) return;
+    return {x:box.left+box.width*.5,y:box.top+box.height*.6};
+  })()`),'mount the popup’s own scrollable list');
+  const before=await metrics();
+  await wheel(menu,0,153);
+  await until(()=>evaluate(`${ui(list)}.scrollTop>50`),'scroll the open popup without turning the PDF pages');
+  assert.deepEqual(await metrics(),before);
+  for(const type of ['keyDown','keyUp']) await key(type,'Delete','Delete',46);
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor,0);
+  for(const type of ['keyDown','keyUp']) await key(type,'Escape','Escape',27);
+  await until(()=>evaluate(`!${ui(list)} && document.activeElement===${ui(gallery)}`),'dismiss the popup and restore the tool button focus');
+  assert.deepEqual(await metrics(),before);
+}
+
+export async function checkPdfPageJumpHistoryDesktop({activeDocument,call,evaluate,hit,host,openOffice,project,
+  resize,shot,ui,until,valueOf}) {
+  const path=join(project,name);
+  const before=readFileSync(path);
+  const button=label=>reader+' button[aria-label='+JSON.stringify(label)+']';
+  const tool=label=>hit(label,button(label)+':enabled');
+  const pageAt=number=>until(()=>evaluate(`${ui('.pdf-page-status')}?.textContent.startsWith(${JSON.stringify(number+' / 3')})
+    && Boolean(${ui(paper(number))}?.width)`),'paint physical page '+number);
+  const state=()=>evaluate(`(() => {
+    const view=${ui(viewport)}, active=${ui('.pdf-page-status')}, zoom=${ui('.pdf-zoom-status')};
+    const visible=Array.from(view.querySelectorAll('.pdf-stage:not([hidden])'));
+    const rotation=visible[0]?.querySelector('.pdf-surface')?.style.transform;
+    return {page:active.textContent,zoom:zoom.textContent,rotation,top:view.scrollTop,left:view.scrollLeft,visible:visible.length,
+      active:${ui('.office-nav [aria-current="page"]')}?.dataset.officePdfPage};
+  })()`);
+  const key=(type,key,code,windowsVirtualKeyCode,modifiers=0,commands)=>call('Input.dispatchKeyEvent',{
+    type,key,code,windowsVirtualKeyCode,modifiers,...(commands ? {commands} : {}),
+  });
+  await resize(1510,980);
+  await openOffice(name,paper(1));
+  if(!await evaluate('Boolean('+ui('.office-nav [data-office-pdf-page]')+')')) await tool('缩略图');
+  await until(()=>evaluate('Boolean('+ui('.office-nav [data-office-pdf-page="1"]')+')'),'open the actual PDF thumbnail pane');
+  await tool('单页查看');
+  await pageAt(1);
+  assert.equal(await evaluate(ui(button('上一页'))+'.disabled'),true);
+  assert.equal(await evaluate(ui(reader+' .pdf-total')+'.textContent.trim()'),'/ 3');
+  await valueOf(pageField,'3');
+  await pageAt(3);
+  assert.equal(await evaluate(ui(button('下一页'))+'.disabled'),true);
+  assert.equal((await state()).active,'3');
+  assert.match((await state()).page,/SHEET-9/u);
+  await valueOf(scaleField,'175');
+  await tool('顺时针旋转视图');
+  await pageAt(3);
+  const mouse=await evaluate(`(() => { const bounds=${ui(viewport)}.getBoundingClientRect();
+    return {x:bounds.left+bounds.width/2,y:bounds.top+bounds.height/2}; })()`);
+  await call('Input.dispatchMouseEvent',{type:'mouseWheel',...mouse,deltaX:72,deltaY:183});
+  let previous;
+  const beforeJump=await until(async()=>{
+    const now=await state();
+    const settled=now.top>140 && now.rotation.includes('90deg') && previous?.top===now.top && previous?.left===now.left;
+    previous=now;
+    return settled && now;
+  },'remember the settled scroll position in the rotated engineering page');
+  for(const rejected of ['0','2.5','9','']) {
+    await valueOf(pageField,rejected);
+    assert.equal(await evaluate(ui(pageField)+'.value'),'3');
+    assert.deepEqual(await state(),beforeJump);
+  }
+  await evaluate(ui(pageField)+'.focus()');
+  const modifier=process.platform==='darwin'?4:2;
+  await key('keyDown','a','KeyA',65,modifier,['selectAll']);
+  await key('keyUp','a','KeyA',65,modifier);
+  await call('Input.insertText',{text:'1'});
+  assert.equal(await evaluate(ui(pageField)+'.value'),'1');
+  await key('keyDown','Enter','Enter',13);
+  await key('keyUp','Enter','Enter',13);
+  await pageAt(1);
+  assert.equal((await state()).active,'1');
+  await tool('适应整页');
+  await tool('逆时针旋转视图');
+  await tool('连续查看');
+  const afterJump=await state();
+  assert.notEqual(afterJump.zoom,beforeJump.zoom);
+  await tool('返回上一位置');
+  await pageAt(3);
+  const assertView=(actual,expected)=>{
+    const {left,top,...rest}=actual;
+    const {left:oldLeft,top:oldTop,...oldRest}=expected;
+    assert.deepEqual(rest,oldRest);
+    assert.ok(Math.abs(left-oldLeft)<=1 && Math.abs(top-oldTop)<=1,JSON.stringify({actual,expected}));
+  };
+  assertView(await state(),beforeJump);
+  await shot('pdf-page-jump-back-restores-rotation-scale-and-scroll');
+  await tool('前往下一位置');
+  await pageAt(1);
+  assertView(await state(),afterJump);
+  assert.deepEqual(readFileSync(path),before);
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).dirty,false);
+}
+
+export async function checkPdfNativeQuarterTurnsDesktop({activeDocument,call,evaluate,hit,host,openOffice,project,
+  reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until,valueOf}) {
+  const expected=[
+    {page:1,rotation:180,crop:[-56,-38,400,325],media:[-80,-65,445,350],unit:1.25,letter:'A'},
+    {page:2,rotation:270,crop:[-74,-53,406,317],media:[-120,-110,465,380],unit:1.6,letter:'B'},
+  ];
+  const fieldRect=[165,58,300,84], delta=[12,-9];
+  const checkAngle=async(sample,angle,step)=>{
+    await until(()=>evaluate(ui(page(sample.page)+' .pdf-surface')+'?.style.transform.includes("rotate('+angle+'deg)")'),
+      'retain the viewer rotation on page '+sample.page+' after '+step);
+  };
+  const shifted=fieldRect.map((value,index)=>value+delta[index%2]);
+  const quads=[-20,292,88,292,-20,268,88,268];
+  const preview=async number=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:number})).content;
+  const field=async sample=>(await preview(sample.page)).formFields.find(item=>item.name==='projection_'+sample.letter).widgets[0].rect;
+  const rectMatches=(actual,target)=>actual.every((value,index)=>Math.abs(value-target[index])<.15);
+  const tab=caption=>'.document-ribbon [role=tab][aria-label='+JSON.stringify(caption)+']';
+  const button=caption=>'button[aria-label='+JSON.stringify(caption)+']';
+  const mode=caption=>'.document-body.pdf-document[data-pdf-tool='+JSON.stringify(caption)+']';
+  const undo=()=>hit('undo the native PDF transform','.office-quick-actions button[aria-label="撤销"]:enabled');
+  const redo=()=>hit('redo the native PDF transform','.office-quick-actions button[aria-label="重做"]:enabled');
+  function scalePoint(sample,additional,x,y) {
+    const [left,bottom,right,top]=sample.crop;
+    const u=(x-left)/(right-left), v=(top-y)/(top-bottom);
+    return [[u,v],[1-v,u],[1-u,1-v],[v,1-u]][((sample.rotation+additional)%360)/90];
+  }
+  async function point(sample,additional,x,y) {
+    const [u,v]=scalePoint(sample,additional,x,y);
+    return until(()=>evaluate(`(() => {
+      const sheet=${ui(page(sample.page))};
+      if(!sheet?.querySelector('canvas')) return;
+      const rect=sheet.getBoundingClientRect(),x=rect.left+rect.width*${u},y=rect.top+rect.height*${v};
+      if(sheet.contains(document.elementFromPoint(x,y))) return {x,y};
+    })()`),'hit a point projected from native PDF space on page '+sample.page+' at '+(sample.rotation+additional));
+  }
+  async function overlay(sample,additional,selector,source) {
+    const [a,b]=[scalePoint(sample,additional,source[0],source[1]),scalePoint(sample,additional,source[2],source[3])];
+    const rectangle=await until(()=>evaluate(`(() => {
+      const sheet=${ui(page(sample.page))}.getBoundingClientRect(), border=${ui(selector)}?.getBoundingClientRect();
+      if(!border?.width || !sheet.width) return;
+      return {box:[border.left,border.top,border.right,border.bottom],expected:[sheet.left+sheet.width*${Math.min(a[0],b[0])},
+        sheet.top+sheet.height*${Math.min(a[1],b[1])},sheet.left+sheet.width*${Math.max(a[0],b[0])},
+        sheet.top+sheet.height*${Math.max(a[1],b[1])}]};
+    })()`),'see a geometry outline from the live PDF selection '+selector);
+    assert.ok(rectangle.box.every((value,index)=>Math.abs(value-rectangle.expected[index])<=1),JSON.stringify(rectangle));
+  }
+  const mouse=(type,point,modifiers=0)=>call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons:type==='mouseReleased'?0:1,
+    clickCount:type==='mouseMoved'?0:1,modifiers});
+  const pick=async(sample,extra,x,y)=>{
+    const at=await point(sample,extra,x,y);
+    await mouse('mousePressed',at);
+    await mouse('mouseReleased',at);
+  };
+
+  await resize(1520,980);
+  await openOffice(quarterTurnFixture,paper(1));
+  await hit('fit the cropped pages','button[aria-label="适应整页"]');
+  await hit('enter native editing','button.document-mode[aria-label="编辑"]');
+  for (const sample of expected) {
+    await hit('select the thumbnail for page '+sample.page,'.office-nav [data-office-pdf-page="'+sample.page+'"]');
+    const document=await preview(sample.page);
+    const native=document.pageSizes[sample.page-1];
+    assert.deepEqual(native.mediaBox,sample.media);
+    assert.deepEqual(native.cropBox,sample.crop);
+    assert.equal(native.rotation,sample.rotation);
+    assert.equal(native.userUnit,sample.unit);
+    assert.deepEqual(document.pages[0].annotations.find(item=>item.subtype==='Highlight').quadPoints,quads);
+    const imageFrame=page(sample.page)+' .pdf-image-transform polygon';
+    for (const extra of [0,90]) {
+      await hit('use the editor view controls',tab('开始'));
+      if(extra) await hit('add a viewer rotation without changing the native Rotate',button('顺时针旋转视图'));
+      await until(()=>evaluate(`${ui(page(sample.page)+' .pdf-surface')}?.style.transform.includes(${JSON.stringify('rotate('+extra+'deg)')})`),
+        'paint this viewer rotation on the cropped source').catch(async error=>{
+        console.log('Viewer orientation',sample.page,extra,await evaluate("Array.from(document.querySelectorAll('.pdf-stage'), s=> [s.dataset.page, s.hidden, s.querySelector('.pdf-surface')?.style.transform])"));
+        await shot('pdf-native-turn-missing');
+        throw error;
+      });
+      await hit('fit this orientation','button[aria-label="适应整页"]');
+      await hit('activate native-content hits',tab('编辑'));
+      await until(()=>evaluate('Boolean('+ui(mode('content'))+')'),'route the point to native content');
+      await pick(sample,extra,88,70);
+      await overlay(sample,extra,imageFrame,[38,40,148,102]);
+      await pick(sample,extra,21,280);
+      await until(()=>evaluate(`${ui('.pdf-selection-status')}?.textContent==='原生文字'`),'select the visible positioned source text');
+
+      await hit('activate annotation hits',tab('批注'));
+      await pick(sample,extra,21,280);
+      await until(()=>evaluate(`${ui('.pdf-selection-status')}?.textContent==='批注'`),'prefer the overlapping real highlight in annotation mode');
+      await overlay(sample,extra,page(sample.page)+' .pdf-selected-annotation',[-22,265,90,294]);
+      await hit('activate field hits',tab('填写并签名'));
+      await hit('enter field design',button('设计字段'));
+      await until(()=>evaluate('Boolean('+ui(mode('form'))+')'),'select the field design tool');
+      await pick(sample,extra,218,70);
+      await overlay(sample,extra,page(sample.page)+' .pdf-widget-transform polygon',fieldRect);
+      await shot('pdf-native-geometry-'+sample.rotation+'-view-'+extra);
+    }
+    const at=await point(sample,90,218,70),to=await point(sample,90,218+delta[0],70+delta[1]);
+    await mouse('mousePressed',at);
+    await mouse('mouseMoved',to,1);
+    await until(()=>evaluate('Boolean('+ui('.pdf-widget-transform[data-pdf-image-dragging]')+')'),'preview the actual field drag');
+    await overlay(sample,90,page(sample.page)+' .pdf-widget-transform polygon',shifted);
+    await mouse('mouseReleased',to,1);
+    await until(async()=>rectMatches(await field(sample),shifted),'write the expected native field change on the rotated page');
+    await checkAngle(sample,90,'drag');
+    await undo();
+    await until(async()=>rectMatches(await field(sample),fieldRect),'restore the original native rectangle');
+    await checkAngle(sample,90,'undo');
+    await redo();
+    await until(async()=>rectMatches(await field(sample),shifted),'reapply the exact native rectangle');
+    await checkAngle(sample,90,'redo');
+    await hit('return to viewer commands',tab('开始'));
+    await hit('restore the original view orientation without changing the document',button('逆时针旋转视图'));
+    await checkAngle(sample,0,'restoring the view');
+  }
+  await saveDocument();
+  if(savedChecklistSamples) copyFileSync(join(project,quarterTurnFixture),join(savedChecklistSamples,'pdf-native-quarter-turns-saved.pdf'));
+  await reopenSavedOffice(quarterTurnFixture,paper(1));
+  for(const sample of expected) {
+    await valueOf('.office-page-tools input[aria-label="页码"]',String(sample.page));
+    await until(()=>evaluate(`Boolean(${ui(paper(sample.page))}?.width) && ${ui('.pdf-page-status')}?.textContent.startsWith(${JSON.stringify(sample.page+' /')})`),
+      'paint the reopened rotated and cropped page');
+    assert.ok(rectMatches(await field(sample),shifted));
+    const source=await preview(sample.page);
+    assert.equal(source.pageSizes[sample.page-1].rotation,sample.rotation);
+    assert.deepEqual(source.pages[0].annotations.find(item=>item.subtype==='Highlight').quadPoints,quads);
+  }
+  const sample=expected[1];
+  await hit('rotate the reopened reader without changing its PDF Rotate',reader+' '+button('顺时针旋转视图'));
+  await hit('fit the reopened rotated sheet',reader+' '+button('适应整页'));
+  const anchor=await point(sample,90,21,280);
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...anchor,button:'right',buttons:2,clickCount:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...anchor,button:'right',clickCount:1});
+  const contextMenu=await until(()=>evaluate(`(() => {
+    const item=${ui('[role=menuitem][aria-label="复制所选文字"]')};
+    const menu=item?.closest('[role=menu]');
+    if(menu && menu.style.visibility==='visible' && !menu.getAnimations().some(animation=>animation.playState==='running')) {
+      return menu.getBoundingClientRect().toJSON();
+    }
+  })()`),'open the native reading context menu at the projected PDF word');
+  assert.equal(await evaluate('getSelection().toString()'),'Projection');
+  const offsetX=Math.min(Math.abs(contextMenu.left-anchor.x),Math.abs(contextMenu.right-anchor.x));
+  const offsetY=Math.min(Math.abs(contextMenu.top-anchor.y-5),Math.abs(contextMenu.bottom-anchor.y+4));
+  assert.ok(offsetX<=1 && offsetY<=1,JSON.stringify({anchor,contextMenu,offsetX,offsetY}));
+  await shot('pdf-cropped-rotated-page-context-menu-native-anchor');
+  for(const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+}
 
 export async function checkPdfViewportDesktop(context) {
   const { openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
@@ -53,6 +424,8 @@ export async function checkPdfViewportDesktop(context) {
     await hit('show general appearance options', '.settings-tabs button[aria-label="常规"]');
     await hit(label, '.theme-options button[aria-label=' + JSON.stringify(label) + ']');
     await hit('save the local test preferences', '.management-footer .primary-button');
+    await until(() => evaluate('document.documentElement.dataset.theme === ' + JSON.stringify(label === '浅色' ? 'light' : 'dark')),
+      'the workbench applies the saved PDF theme');
     await hit('return to the PDF', '.management-header button[aria-label="关闭管理中心"]');
     await until(() => evaluate('Boolean(' + ui(paper(1)) + ')'), 'paint the PDF after the theme change');
   };
@@ -79,6 +452,35 @@ export async function checkPdfViewportDesktop(context) {
   const activeTab = '[data-view=document] .tab[data-active=true]';
   const openedTab = await evaluate(ui(activeTab) + '?.dataset.tabKey');
   const originalTransaction = await host.runtime.dispatch('document.status', { id:openedId });
+  await tool('适应整页');
+  const expectedPaperWidth=(await native(1)).pageSizes[0].width;
+  const density=()=>evaluate(`(() => {
+    const canvas=${ui(paper(1))}, b=canvas?.getBoundingClientRect();
+    return b?.width && {ratio:devicePixelRatio,raster:canvas.width,css:b.width,
+      focus:document.activeElement===${ui(pageField)},page:${ui('.pdf-page-status')}?.textContent};
+  })()`);
+  const expectedRaster=state=>Math.round(expectedPaperWidth*Math.round(Math.max(1,state.css/expectedPaperWidth)*4)/4*state.ratio);
+  await mouseClick(pageField);
+  const resolution=await until(async()=>{
+    const state=await density();return state?.focus && Math.abs(state.raster-expectedRaster(state))<=2 && state;
+  },'focus the actual page-number field on the freshly fitted raster before a display density change').catch(async error=>{
+    throw new Error(error.message+' '+JSON.stringify({expectedPaperWidth,actual:await density()}),{cause:error});
+  });
+  const other=resolution.ratio===1 ? 2 : 1;
+  try {
+    await call('Emulation.setDeviceMetricsOverride',{width:1536,height:950,screenWidth:1536,screenHeight:950,deviceScaleFactor:other,mobile:false});
+    const scaled=await until(async()=>{
+      const state=await density();
+      return state?.ratio===other && Math.abs(state.raster-resolution.raster*other/resolution.ratio)<=2 && state;
+    },'rerasterize the same PDF page when device pixel density changes without a CSS resize');
+    assert.ok(scaled.focus && Math.abs(scaled.css-resolution.css)<1 && scaled.page===resolution.page);
+    await shot('pdf-density-reraster-keeps-page-and-focus');
+  } finally { await resize(1536,950); }
+  await until(async()=>{
+    const state=await density();return state?.ratio===resolution.ratio && Math.abs(state.raster-resolution.raster)<=2 && state.focus;
+  },'restore the original device pixel density with the PDF page still focused').catch(async error=>{
+    throw new Error(error.message+' '+JSON.stringify({before:resolution,restored:await density()}),{cause:error});
+  });
   const storedViewport = () => evaluate(`(() => {
     const key = Object.keys(localStorage).find(name => name.endsWith(${JSON.stringify(':pdf-view:' + openedId)}));
     return key && { ...JSON.parse(localStorage.getItem(key)), mode:localStorage.getItem(key + ':mode') };
@@ -193,6 +595,39 @@ export async function checkPdfViewportDesktop(context) {
   assert.deepEqual([revision,cursor,dirty],[originalTransaction.revision,originalTransaction.cursor,originalTransaction.dirty]);
   assert.deepEqual(readFileSync(path),original);
   passed('PDF-U004','PDF-A011');
+  const temporaryFrom=await anchor();
+  const documentArea=await rect(viewport);
+  const held={x:Math.round(documentArea.left+documentArea.width/2),y:Math.round(documentArea.top+documentArea.height/2)};
+  await evaluate(ui(viewport)+'.focus({preventScroll:true})');
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:' ',code:'Space',windowsVirtualKeyCode:32});
+  await until(()=>evaluate('Boolean('+ui(viewport+'[data-pdf-pan]')+')'),'hold Space for the temporary hand tool');
+  assert.equal(await evaluate('getComputedStyle('+ui(page(3))+').cursor'),'grab');
+  await until(()=>evaluate(`Boolean(document.elementFromPoint(${held.x},${held.y})?.closest('.pdf-stage[data-page="3"]'))`),
+    'the temporary hand points at the actual zoomed third page');
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...held});
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...held,button:'left',buttons:1,clickCount:1});
+  await until(()=>evaluate('Boolean('+ui(viewport+'[data-pdf-panning]')+')'),'capture the temporary hand pointer');
+  const room=await evaluate('(() => {const v='+ui(viewport)+';return [v.scrollWidth-v.clientWidth-v.scrollLeft,v.scrollHeight-v.clientHeight-v.scrollTop];})()');
+  const firstDrag={x:held.x+(room[0]>40?-34:34),y:held.y+(room[1]>54?-47:47)};
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:(held.x+firstDrag.x)/2,y:(held.y+firstDrag.y)/2,button:'left',buttons:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...firstDrag,button:'left',buttons:1});
+  const temporarilyMoved=await until(async()=>{
+    const next=await anchor();
+    return Math.abs(next.left-temporaryFrom.left)>24 && Math.abs(next.top-temporaryFrom.top)>36 && next;
+  },'pan the visible page while the temporary key is held').catch(async error=>{
+    await shot('pdf-temporary-hand-diagnostic');
+    throw new Error(error.message+' '+JSON.stringify({before:temporaryFrom,after:await anchor(),room,
+      active:await evaluate(ui(viewport)+'?.dataset.pdfPan!==undefined'),captured:await evaluate(ui(viewport)+'?.dataset.pdfPanning!==undefined')}),{cause:error});
+  });
+  await shot('pdf-temporary-hand-in-progress');
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:' ',code:'Space',windowsVirtualKeyCode:32});
+  await until(()=>evaluate('!'+ui(viewport+'[data-pdf-pan]')),'release Space before releasing the mouse and restore the reader tool');
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',x:held.x-100,y:held.y-124,button:'left',buttons:1});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:held.x-100,y:held.y-124,button:'left',clickCount:1});
+  const stopped=await anchor();
+  assert.ok(closeTo(stopped.left,temporarilyMoved.left) && closeTo(stopped.top,temporarilyMoved.top));
+  assert.equal((await host.runtime.dispatch('document.status',{id:openedId})).cursor,originalTransaction.cursor);
+  await evaluate(ui(viewport)+'.scrollTo('+temporaryFrom.left+','+temporaryFrom.top+')');
   await tool('拖动画布');
   const area = await rect(viewport);
   const beforePan = await anchor();
@@ -208,6 +643,20 @@ export async function checkPdfViewportDesktop(context) {
   }, 'pan the actual paper in both directions');
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: start.x - 96, y: start.y - 170, button:'left', buttons:0, clickCount:1 });
   await tool('拖动画布');
+  const zoomAt={x:Math.round(area.left+area.width*.43),y:Math.round(area.top+area.height*.42)};
+  await until(()=>evaluate(`Boolean(document.elementFromPoint(${zoomAt.x},${zoomAt.y})?.closest('.pdf-stage[data-page="3"]'))`),
+    'reach an actual paper point for a modifier-wheel zoom');
+  const beforeWheel=await rect(page(3));
+  const fraction={x:(zoomAt.x-beforeWheel.left)/beforeWheel.width,y:(zoomAt.y-beforeWheel.top)/beforeWheel.height};
+  const wheel=deltaY=>call('Input.dispatchMouseEvent',{type:'mouseWheel',...zoomAt,deltaX:0,deltaY,modifiers:2});
+  await wheel(-72);
+  await until(()=>evaluate(`parseFloat(${ui('.pdf-zoom-status')}.textContent)>200`),'zoom the PDF on a modified wheel event');
+  const afterWheel=await rect(page(3));
+  const error=Math.hypot(afterWheel.left+afterWheel.width*fraction.x-zoomAt.x,afterWheel.top+afterWheel.height*fraction.y-zoomAt.y);
+  assert.ok(error<=1.05,'the same PDF point stays within one DIP after wheel zoom: '+error);
+  await wheel(72);
+  await until(()=>evaluate(`${ui('.pdf-zoom-status')}.textContent==='200%'`),'reverse the same wheel zoom at the chosen anchor');
+  await shot('checklist-pdf-47-wheel-zoom-at-cursor');
   await valueOf(scaleField, '250');
   await until(() => evaluate(ui('.pdf-zoom-status') + '?.textContent === "250%"'), 'apply the new zoom factor');
   const zoomed = await anchor();
@@ -295,6 +744,7 @@ export async function checkPdfViewportDesktop(context) {
   await mode('编辑');
   await hit('choose the intrinsically rotated second sheet', '.office-nav [data-office-pdf-page="2"]');
   const rotatedWitness = pageWitnesses[1];
+  await hit('select the native text interaction before probing the rotated page', ribbon + ' [role=tab][aria-label="编辑"]');
   const rotatedRuns = page(2) + ' [data-office-pdf-text]';
   const rotatedGlyph = await until(() => evaluate(`(() => {
     const nodes = [...document.querySelectorAll(${JSON.stringify(rotatedRuns)})];
@@ -331,15 +781,24 @@ export async function checkPdfViewportDesktop(context) {
         if (!cross.every(offset=>data[offset]<80 && data[offset+1]<80 && data[offset+2]<80 && data[offset+3]>220)) continue;
         const x = view.left + (left+column+.5) / scaleX;
         const y = view.top + (top+row+.5) / scaleY;
-        if (document.elementFromPoint(x,y)?.closest('.pdf-stage') === canvas.closest('.pdf-stage')) return {x,y};
+        const hit = document.elementFromPoint(x,y);
+        if (hit?.closest('.pdf-stage') === canvas.closest('.pdf-stage') && !hit.closest('button')) return {x,y};
       }
     }
   })()`), 'find a dark interior pixel of the actual painted rotated glyph');
   await call('Input.dispatchMouseEvent', {type:'mousePressed', ...ink, button:'left', buttons:1, clickCount:1});
   await call('Input.dispatchMouseEvent', {type:'mouseReleased', ...ink, button:'left', buttons:0, clickCount:1});
   await until(() => evaluate(ui(rotatedGlyph) + '?.classList.contains("office-active-object")'),
-    'map the actual rotated-page pointer back to the source text operation');
-  await hit('show commands for the selected source text', ribbon + ' [role=tab][aria-label="编辑"]');
+    'map the actual rotated-page pointer back to the source text operation').catch(async error => {
+    const state = await evaluate(`({
+      tool:document.querySelector('.pdf-document')?.dataset.pdfTool,
+      target:document.elementFromPoint(${ink.x},${ink.y})?.outerHTML.slice(0,300),
+      selection:document.querySelector('.pdf-selection-status')?.textContent,
+      selected:[...document.querySelectorAll('.pdf-text .office-active-object')].map(span=>span.textContent),
+      rotation:${ui(page(2) + ' .pdf-surface')}?.style.transform,
+    })`);
+    throw new Error(error.message+' '+JSON.stringify({ink,state}), {cause:error});
+  });
   await hit('inspect the selected native text operand', ribbon + ' button[aria-label="编辑选中文字"]:not(:disabled)');
   assert.equal(await evaluate(ui('.form-popover input[aria-label="文字"]') + '.value'),sourceRuns[0].text);
   await shot('checklist-pdf-47-rotated-native-text-hit');

@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { documentFormat } from '@mokrew/contracts/file-format';
 import { decoded, versionOf } from '@mokrew/contracts/file-text';
 import type { ConversationReference, TextPoint } from '@mokrew/contracts/references';
 import { parseReferences, referenceKey } from '@mokrew/contracts/references';
@@ -28,11 +29,13 @@ function textSelection(owner: Sessions, state: State, item: TextReference): stri
     if (!value || value.version !== item.version || !value.draft) throw changed();
     const { base, start, end, replacement } = record(value.draft);
     if (typeof base !== 'string' || typeof start !== 'number' || typeof end !== 'number' || typeof replacement !== 'string') throw changed();
+    if(documentFormat(item.path,Buffer.from(base.slice(0,8)))==='pdf') throw new Error('请从 PDF 的文档选区引用文字。');
     text = base.slice(0, start) + replacement + base.slice(end);
     if (versionOf(Buffer.from(text)) !== item.draftVersion) throw changed();
   } else {
     const bytes = owner.files.readFileSync(item.path);
     if (versionOf(bytes) !== item.version) throw changed();
+    if(documentFormat(item.path,bytes)==='pdf') throw new Error('请从 PDF 的文档选区引用文字。');
     text = decoded(bytes, item.encoding).text;
   }
   const lines = text.replace(/\r\n?/gu, '\n').split('\n');
@@ -74,7 +77,8 @@ export async function resolveInputReferences(owner: Sessions, next: State, targe
       resolved = { kind: 'resource', id: resource.id, name: resource.name };
       if (materialize && !references.has(referenceKey(resolved))
         && (resource.mime.startsWith('text/') || ['application/json', 'application/xml'].includes(resource.mime))) {
-        contents.push({ resourceId: resource.id, text: owner.resources.bytes(resource.id, scope).subarray(0, 9000).toString('utf8') });
+        const bytes=owner.resources.bytes(resource.id, scope);
+        if(documentFormat(resource.name,bytes)!=='pdf') contents.push({resourceId:resource.id,text:bytes.subarray(0,9000).toString('utf8')});
       }
     } else if (item.kind === 'document') {
       const documents = owner.documentSelection();

@@ -1,0 +1,24 @@
+const segments=new Intl.Segmenter('und',{granularity:'grapheme'});
+
+// The keys are untrusted PDF data. Cluster metadata is useful only for a
+// complete, gapless partition of the logical string with no split graphemes.
+export function pdfShapeMap(text:string,properties:Record<string,unknown>,length:number){
+  const {Ranges:ranges,Advance:advance,MokrewShape:version,First:first}=properties;
+  if(version!==1 || !text || text.length>4000 || !length || length>8192 ||
+    !Array.isArray(ranges) || ranges.length!==2*length || typeof advance!=='number' ||
+    !Number.isFinite(advance) || !(advance>0 && advance<=1e7) ||
+    !Array.isArray(first) || first.length!==2 || !first.every(k=>typeof k==='number' && Number.isFinite(k) && Math.abs(k)<=1e7))return;
+  const boundaries=new Set(Array.from(segments.segment(text),segment=>segment.index));
+  boundaries.add(text.length);
+  const clusters:{start:number;end:number;glyphStart:number;glyphEnd:number}[]=[];
+  for(let i=0;i<length;i++){
+    const start=ranges[i*2],end=ranges[i*2+1];
+    if(!boundaries.has(start)||!boundaries.has(end)||end<=start)return;
+    const last=clusters.at(-1);
+    if(last && last.start===start && last.end===end)last.glyphEnd++;
+    else clusters.push({start,end,glyphStart:i,glyphEnd:i+1});
+  }
+  clusters.sort((a,b)=>a.start-b.start);
+  if(clusters.at(-1)?.end!==text.length || clusters.some((c,i)=>c.start!==(clusters[i-1]?.end??0)))return;
+  return {clusters,advance,first};
+}

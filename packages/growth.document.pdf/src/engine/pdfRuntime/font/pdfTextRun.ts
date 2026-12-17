@@ -100,7 +100,10 @@ export function decodeAndMeasurePdfText(value, font, state) {
         let fallback;
         if (cidCmap) {
             entry=readPdfCmapCode(cidCmap.spaces,bytes,index);
-            if (entry) cid=cidCmap.map(entry.code,entry.consumed);
+            if (entry) {
+                cid=cidCmap.map(entry.code,entry.consumed);
+                if (predefinedCMap==='UniGB-UCS2-H' || predefinedCMap==='UniGB-UCS2-V') fallback=String.fromCharCode(entry.code);
+            }
         }
         else if (predefinedCMap) {
             entry=decodePdfPredefinedCMapCharacter(predefinedCMap,bytes,index);
@@ -132,6 +135,11 @@ export function decodeAndMeasurePdfText(value, font, state) {
         const collectionText=font.cidUnicode && (cid!==undefined || identity) ? font.cidUnicode(glyphCode) : undefined;
         const mapped=unicode ?? (identity && font.cidUnicode ? collectionText : fallback ?? collectionText) ?? (composite ? undefined : encoded);
         const decoded=mapped ?? (composite ? '�' : winAnsiCharacter(codeBytes[0]??0));
+        const conflict=font.toUnicode?.conflict?.(sourceHex)===true;
+        const reliable=!conflict && mapped!==undefined && !!mapped && !/[\uFFFD\uD800-\uDFFF]/u.test(mapped);
+        const mapping=unicode!==undefined?'ToUnicode'
+            : collectionText!==undefined && (identity && font.cidUnicode || fallback===undefined) ? 'CID-collection'
+            : fallback!==undefined?'predefined-CMap':mapped!==undefined?'encoding':'unmapped';
         const width=pdfGlyphWidth(font,glyphCode,decoded);
         const horizontal=state.horizontalScale/100;
         const [verticalWidth,originX,originY]=vertical ? pdfGlyphVerticalMetrics(font,glyphCode,width) : [0,0,0];
@@ -142,7 +150,7 @@ export function decodeAndMeasurePdfText(value, font, state) {
         advance+=glyphAdvance;
         text+=decoded;
         glyphs.push({
-            text:decoded,code,codeBytes,cid,sourceHex,unicodeMapped:mapped!==undefined,
+            text:decoded,code,codeBytes,cid,sourceHex,unicodeMapped:reliable,mapping,conflict,
             glyphName,glyphIndex:trueTypeGlyphIndexForText(font,decoded,glyphCode),
             cffGlyphIndex:cffGlyphIndexCandidatesForText(font,glyphName,decoded,glyphCode),
             advance:glyphAdvance,width:glyphWidth,
@@ -153,11 +161,32 @@ export function decodeAndMeasurePdfText(value, font, state) {
     if (!font.toUnicode && font.subtype === 'Type3' && mostlyNonPrintableText(text)) {
         text = '';
         for (const glyph of glyphs) {
+            glyph.unicodeMapped=false;
+            glyph.mapping='type3-recovery';
             glyph.text = glyph.codeBytes.map((byte) => winAnsiCharacter(byte)).join('');
             text += glyph.text;
         }
     }
     return { text, advance, glyphs, vertical };
+}
+export function isPdfLigature(glyph) {
+    return Array.from(glyph.text).length > 1 || /[\uFB00-\uFB06]/u.test(glyph.text);
+}
+export function pdfNativeTextEditRestriction(font, decoded, mode) {
+    if(font.program?.issue) return 'unreadable-font-program';
+    if (mode >= 4) return 'text-clip';
+    if (mode === 3) return 'invisible';
+    // Variable-length or ambiguous writing maps cannot be reversed safely.
+    if (decoded.vertical && (font.predefinedCMap!=='Identity-V' || (!font.toUnicode && !font.cidUnicode) ||
+        decoded.glyphs.some(g=>g.codeBytes.length!==2 || !(g.advance<0) ||
+            !['ToUnicode','CID-collection'].includes(g.mapping)))) return 'vertical';
+    if (font.shaped) return 'shaped-cluster';
+    if (font.subtype === 'Type3') return 'type3';
+    if (decoded.glyphs.some(glyph => glyph.conflict)) return 'conflicting-map';
+    if (decoded.glyphs.some(glyph => !glyph.unicodeMapped)) return 'unmapped';
+    if (decoded.glyphs.some(isPdfLigature)) {
+        return 'ligature';
+    }
 }
 export function pdfTextRenderingModePaints(mode) {
     return mode === 0 || mode === 1 || mode === 2 || mode === 4 || mode === 5 || mode === 6;

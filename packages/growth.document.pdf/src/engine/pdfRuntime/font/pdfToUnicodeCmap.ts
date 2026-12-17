@@ -23,6 +23,7 @@ function parseToUnicode(stream,objects,resolveNamed,active) {
 }
 function parseMapping(text,base) {
     const entries=new Map();
+    const conflicting=new Set();
     const spans=[];
     const localSpaces=pdfCmapCodeSpaces(text);
     const spaces=localSpaces.length ? localSpaces : base?.spaces ?? [];
@@ -30,7 +31,9 @@ function parseMapping(text,base) {
     const add=(source,target)=>{
         const hex=pdfCmapSourceHex(source);
         if(!hex) return;
-        entries.set(hex,pdfUnicodeFromUtf16BeHex(target));
+        const text=pdfUnicodeFromUtf16BeHex(target);
+        if(entries.has(hex) && entries.get(hex)!==text) conflicting.add(hex);
+        entries.set(hex,text);
         maxCodeBytes=Math.max(maxCodeBytes,hex.length/2);
     };
     for(const block of text.matchAll(/beginbfchar\b([\s\S]*?)\bendbfchar/gu)){
@@ -72,5 +75,45 @@ function parseMapping(text,base) {
     }
     const explicit=base?.entries ? new Map([...base.entries].map(([source,value])=>[source,localMapping(source) ?? value])) : entries;
     if (base?.entries) for (const [source,value] of entries) explicit.set(source,value);
-    return { maxCodeBytes, spaces, entries:explicit, get:source=>localMapping(source) ?? base?.get(source) };
+    const get=source=>localMapping(source) ?? base?.get(source);
+    // Reverse only the requested value. A single bfrange can describe billions
+    // of codes, and a child CMap may shadow individual parent mappings.
+    const lengths=new Set([...(base?.rangeLengths ?? []),...spans.map(span=>span.targetLength/4)]);
+    function rangeSources(value) {
+        if (!value || !lengths.has(value.length)) return [];
+        const target=BigInt('0x'+Buffer.from(value,'utf16le').swap16().toString('hex'));
+        const candidates=[];
+        for (const span of spans) {
+            if (span.targetLength!==value.length*4) continue;
+            const delta=target-span.value;
+            if (delta<0n || delta>BigInt(span.high-span.low)) continue;
+            const source=(span.low+Number(delta)).toString(16).padStart(span.length,'0').toUpperCase();
+            if (get(source)===value) candidates.push(source);
+        }
+        for (const source of base?.rangeSources?.(value) ?? []) if (get(source)===value) candidates.push(source);
+        return candidates;
+    }
+    // Distinguish conflicting local definitions from a legitimate /UseCMap
+    // override. Check only queried codes, never expand a variable-width range.
+    const cached=new Map();
+    const conflict=source=>{
+        if (conflicting.has(source)) return true;
+        if (!spans.length && (!base || entries.has(source))) return false;
+        if (cached.has(source)) return cached.get(source);
+        const code=Number.parseInt(source,16);
+        let assigned=entries.get(source);
+        let result=false;
+        for (const span of spans) {
+            if (source.length!==span.length || code<span.low || code>span.high) continue;
+            const value=(span.value+BigInt(code-span.low)).toString(16);
+            if (value.length>span.targetLength) { result=true; break; }
+            const decoded=pdfUnicodeFromUtf16BeHex(value.padStart(span.targetLength,'0'));
+            if (assigned!==undefined && assigned!==decoded) { result=true; break; }
+            assigned=decoded;
+        }
+        if (!result && assigned===undefined) result=base?.conflict?.(source)===true;
+        if (cached.size<4096) cached.set(source,result);
+        return result;
+    };
+    return { maxCodeBytes, spaces, entries:explicit, get, conflict, rangeSources,rangeLengths:[...lengths] };
 }

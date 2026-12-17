@@ -1,6 +1,7 @@
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import type { Workspaces } from '@mokrew/contracts/catalog';
 import type { Operations } from '@mokrew/contracts/operations';
+import { Readable } from 'node:stream';
 import { createHash, randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { readTextPage, TextFileReader, utf8Prefix } from '@mokrew/contracts/file-text';
@@ -10,10 +11,10 @@ import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { inside } from '@mokrew/contracts/tool';
 import { inlineToolResultBytes, optionalString, string, toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
 
-import { mimeOf } from '@mokrew/contracts/mime';
 import { documentFormat } from '@mokrew/contracts/file-format';
+import { mimeOf } from '@mokrew/contracts/mime';
 
-export interface ResourceScope { workspaceId?: string; sessionId?: string }
+export interface ResourceScope { workspaceId?: string; sessionId?: string; pdfLifetime?:AbortSignal }
 export interface CapturedText { text: string; bytes: number; resource?: Resource }
 export interface TextCapture {
   write(chunk: Buffer): void;
@@ -24,10 +25,14 @@ const capturedTextMime = 'text/plain; charset=utf-8';
 
 export class Resources {
   private readonly textFiles: TextFileReader;
+  private readonly pdfImages=new Map<string,{asset:Resource;bytes:Buffer;clear:()=>void}>();
+  private pdfBytes=0;
   constructor(readonly store: Store, private readonly files: FileEnvironment,
     private readonly workspaces: Pick<Workspaces, 'workspace' | 'matchesRestored'>,
     private readonly explicitlyShared: (id: string, sessionId: string) => boolean) {
-    this.textFiles = new TextFileReader(files);
+    this.textFiles = new TextFileReader(files,(_path,bytes)=>{
+      if(documentFormat('',bytes)==='pdf') throw new Error('请通过 document_open 和 document_read 读取 PDF 附件。');
+    });
   }
 
   snapshot() { return { resources: this.store.read().resources, fileMoves: this.store.read().fileMoves ?? [] } }
@@ -50,6 +55,11 @@ export class Resources {
   }
   stream(id: string, signal: AbortSignal, range?: string) {
     const asset = this.get(id);
+    const transient=this.pdfImages.get(id);
+    if(transient) {
+      signal.throwIfAborted();
+      return {asset,size:transient.bytes.length,body:Readable.from([Buffer.from(transient.bytes)],{signal})};
+    }
     const path = this.store.resourceFile(asset.file);
     const size = this.files.statSync(path).size;
     if (!range) return { asset, size, body: this.files.createReadStream(path, { signal }) };
@@ -65,6 +75,27 @@ export class Resources {
     const reuse = typeof options === 'string' || options && 'pptxImage' in options ? options : undefined;
     const media = typeof options === 'object' && !('pptxImage' in options) ? options : undefined;
     const id = randomUUID();
+    if (documentFormat(name,bytes)==='pdf') mime='application/pdf';
+    const lifetime=scope.pdfLifetime;
+    if(lifetime) {
+      lifetime.throwIfAborted();
+      const budget=64*1024*1024;
+      if(bytes.byteLength>budget) throw new Error('受保护 PDF 的图像超出临时资源上限。');
+      while(this.pdfImages.size>=32 || this.pdfBytes+bytes.byteLength>budget) this.pdfImages.values().next().value!.clear();
+      const {workspaceId,sessionId}=scope;
+      const asset:Resource={id,name:basename(name),mime,file:'memory-'+id,workspaceId,sessionId};
+      const buffer=Buffer.from(bytes);
+      const clear=()=>{
+        if(!this.pdfImages.delete(id)) return;
+        this.pdfBytes-=buffer.length;
+        buffer.fill(0);
+        lifetime.removeEventListener('abort',clear);
+      };
+      this.pdfImages.set(id,{asset,bytes:buffer,clear});
+      this.pdfBytes+=buffer.length;
+      lifetime.addEventListener('abort',clear,{once:true});
+      return asset;
+    }
     const key = createHash('sha256').update(bytes).digest('hex');
     const asset: Resource = { id, name: basename(name), mime, file: key, sourcePath, ...scope, ...media,
       ...(media ? { size: bytes.byteLength } : {}) };
@@ -152,12 +183,13 @@ export class Resources {
     (state.fileMoves ??= []).push({ revision: state.revision + 1, from, to });
   }
   get(id: string, scope?: ResourceScope): Resource {
-    const asset = this.store.read().resources.find(item => item.id === id);
+    const transient=this.pdfImages.get(id);
+    const asset = transient?.asset ?? this.store.read().resources.find(item => item.id === id);
     if (!asset) throw new Error('找不到资源 ' + id);
     const otherWorkspace = scope && asset.workspaceId && asset.workspaceId !== scope.workspaceId
       && !this.workspaces.matchesRestored(scope.workspaceId, asset.workspaceId);
     const otherSession = scope && asset.sessionId && asset.sessionId !== scope.sessionId;
-    if ((otherWorkspace || otherSession) && !(scope?.sessionId && this.explicitlyShared(id, scope.sessionId))) {
+    if ((otherWorkspace || otherSession) && (transient || !(scope?.sessionId && this.explicitlyShared(id, scope.sessionId)))) {
       throw new Error('资源不在此会话的访问范围');
     }
     return asset;
@@ -165,7 +197,11 @@ export class Resources {
   prepareRead(args: Record<string, unknown>, context: ToolContext): PreparedTool {
     const id = string(args.resource, '资源 ID');
     const scope = { workspaceId: context.session.workspaceId, sessionId: context.session.id };
-    this.get(id, scope);
+    const source=this.get(id, scope);
+    if(source.mime==='application/pdf' || documentFormat(source.name)==='pdf') {
+      throw new Error('请通过 document_open 和 document_read 读取 PDF 附件。');
+    }
+    if(this.pdfImages.has(id)) throw new Error('临时 PDF 图像没有可读取的本地路径。');
     return {
       canRetry: true,
       execute: async () => {
@@ -186,10 +222,13 @@ export class Resources {
   }
   bytes(id: string, scope?: ResourceScope): Buffer {
     const asset = this.get(id, scope);
+    const transient=this.pdfImages.get(id);
+    if(transient) return Buffer.from(transient.bytes);
     return this.files.readFileSync(this.store.resourceFile(asset.file));
   }
   describe(id: string): Resource & { path: string } {
     const asset = this.get(id);
+    if(this.pdfImages.has(id)) throw new Error('临时 PDF 图像没有本地路径。');
     return { ...asset, path: this.store.resourceFile(asset.file) };
   }
 }

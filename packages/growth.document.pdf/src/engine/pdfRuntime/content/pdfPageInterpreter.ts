@@ -1,10 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfPageInterpreter.mjs
+import { pdfColorFallbacks } from './pdfColorFallbacks.js';
 import { readPdfEditableOcrBlock } from '../editing/pdfOcrTextLayer.js';
 import { pdfFormOccurrenceProperties } from '../editing/pdfFormObjectEditing.js';
+import { assertPageOwnedContentStream, pageContentSources, pdfLocalFormTextProgram } from '../editing/pdfPageTextEditing.js';
 import { appendPdfContentDiagnostics } from './pdfContentDiagnostics.js';
-import { createPdfContentOperationSnapshot } from './pdfContentOperationSnapshot.js';
+import { createPdfContentOperationSnapshot,pdfMarkedContentLanguage } from './pdfContentOperationSnapshot.js';
 import { parsePdfContentStreamAst } from './pdfContentStream.js';
+import { createPdfPageContentSequence } from '../document/pdfDocumentContentAst.js';
 import { appendPdfAnnotationAppearanceCommands } from './pdfAnnotationAppearanceCommands.js';
 import { applyPdfColorOperator, refreshPdfManagedColors } from './pdfColorOperations.js';
 import { applyPdfExtGState } from './pdfExtGstateOperations.js';
@@ -24,38 +27,95 @@ import { appendPdfInlineImage, applyPdfXObjectOperator } from './pdfXobjectOpera
 import { pdfImageEditContext } from './pdfImageCommands.js';
 import { IDENTITY_PDF_MATRIX, isIdentityPdfMatrix as isIdentityMatrix } from '../geometry/pdfGeometry.js';
 import { pdfPageUserSpaceTransform as pageUserSpaceTransform } from '../geometry/pdfPageGeometry.js';
-import { isPdfName, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
+import { isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
 import { createPdfMarkedTextState } from './pdfMarkedText.js';
 import { createPdfPathHitCollector, pdfVectorShapeKey } from './pdfPathHitGeometry.js';
 import { appendPdfHitPath } from './pdfGlyphHitGeometry.js';
 export function interpretPdfPage(filePath, document, page, glyphResources = createPdfGlyphResourceRegistry(), environmentBonds, layerOptions, textGeometry, analysis, textBlockObserver?: (run: any) => void) {
     const pageTextItems = [];
+    let remainingOperations = 1_000_000;
     let textItems = pageTextItems;
     const images = new Map();
     const diagnostics = [];
     let renderOps = [];
     const operations = [];
     const markedText = createPdfMarkedTextState();
-    const pathHit=textGeometry==='hit' ? createPdfPathHitCollector() : undefined;
+    const pathHit=textGeometry==='hit' ? createPdfPathHitCollector(document.inspectLayerGeometry===true || document.inspectObjectPaths===true) : undefined;
     const formHits = [];
+    const sharedTextStreams=new Set();
+    if (document.canonicalEditTargets) {
+        const seen=new Set();
+        for (const source of pageContentSources(document,page)) {
+            if (seen.has(source.key)) sharedTextStreams.add(source.key);
+            seen.add(source.key);
+            try { assertPageOwnedContentStream(document,page,source); }
+            catch { sharedTextStreams.add(source.key); }
+        }
+    }
     let activeOcr;
-    const graphicsStack = [];
+    let graphicsStack = [];
+    const reportStack=(code,operator,ref,operation,index,depth)=>{
+        if (diagnostics.length>=1000) return;
+        diagnostics.push({source:'pdf-content',severity:'error',code:'pdf-content.'+code,
+            pageNumber:page.pageNumber,operator,depth,operatorIndex:index,
+            stream:ref?[ref.objectNumber,ref.generationNumber]:undefined,
+            sourceSpan:operation?.sourceSpan,scope:activeResourceScope.map(s=>s.kind),
+            message:operator==='Q'?'Unmatched Q in this graphics scope':'Graphics state q was not restored in this scope'});
+    };
+    const closeStack=()=>{
+        if (!graphicsStack.length) return;
+        const first=graphicsStack[0].opened;
+        reportStack('unclosed-save','q',first.ref,first.operation,first.index,graphicsStack.length);
+        for (let count=graphicsStack.length;count>0;count--) renderOps.push({type:'restore'});
+        graphicsStack.length=0;
+    };
     const activeType3Glyphs = new Set();
     const resourceStack = [page.resources];
     const initialCtm = pageUserSpaceTransform(page);
     const graphicsState = createInitialPdfGraphicsState(initialCtm);
     const textOperationState = initialPdfTextOperationState();
     const pathState = initialPdfPathState();
-    const optionalContent = createPdfOptionalContentVisibilityContext(document, layerOptions);
+    const optionalContent = createPdfOptionalContentVisibilityContext(document, layerOptions, analysis?.includeHidden === true || document.agentReading && layerOptions?.mode==='all');
     let activeContentSource;
     let activeContentNodes;
     let activeOperatorIndex = -1;
+    const colors=pdfColorFallbacks(diagnostics,page.pageNumber,graphicsState,()=>{
+        const op=activeContentNodes?.[activeOperatorIndex];
+        const components=op?.operands?.filter(c=>typeof c==='number'&&Number.isFinite(c)).length;
+        return {nodeId:op?.meta?.nodeId,operator:op?.operator,operatorIndex:activeOperatorIndex,intent:graphicsState.renderingIntent,
+            ...(components?{components}:{}),
+            stream:activeContentSource ? [activeContentSource.objectNumber,activeContentSource.generationNumber] : undefined};
+    });
+    const host=environmentBonds;
+    environmentBonds={...host,requireById:name=>host?.requireById?.(name),pdfColorHost:host??null,pdfColorFallback:colors.note};
     let activeResourceScope = [];
+    let formCalls = [];
+    const inspectForm = () => document.inspectObjectPaths && formCalls.length && formCalls.every(call=>call?.edge);
+    const hitSource = () => activeContentSource ?? (inspectForm() ? activeResourceScope.at(-1) : undefined);
+    const nestedSource = () => inspectForm() ? {formPath:{calls:formCalls.map(call=>call.edge)}} : {};
+    const imageClips = () => {
+        if (!pathHit) return;
+        if (!activeResourceScope.length || inspectForm()) return pathHit.reserveHit(4) ?? null;
+        if (formCalls.length !== activeResourceScope.length || formCalls.some(call=>!call?.clip || call.unsafeClip)) return null;
+        const clips = pathHit.reserveHit(4 + formCalls.reduce((n,call)=>n+call.clip.points.length,0));
+        return clips && clips.length + formCalls.length <= 64 ? [...clips,...formCalls.map(call=>call.clip)] : null;
+    };
     let activeVectorLayer = false;
+    const groups=page.dict.entries.MokrewShapeGroups;
+    const membership=new Map<string,number>();
+    if (Array.isArray(groups)) groups.forEach((group,index)=>{
+        if (!Array.isArray(group) || group.length<2 || group.length>1000) return;
+        for (const item of group) if (item?.kind==='ref') membership.set(objectKey(item.objectNumber,item.generationNumber),index+1);
+    });
     let activeStreamIndex = -1;
     let patternBaseCtm = initialCtm;
     let pageCompatibilityDepth = 0;
+    const nextPageStream=createPdfPageContentSequence(page.pageNumber,index=>{
+        document.querySignal?.throwIfAborted();
+        const stream=page.contents[index],ref=contentEntries[index];
+        return stream && isPdfRef(ref) ? readContentAst(stream,ref) : undefined;
+    });
     let unreadableContent;
     const readContentAst = (content, reference, compatibilityDepth = 0) => {
         if (isPdfStream(content)) {
@@ -66,7 +126,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
     };
     const operationSelection = operation => {
         const nodeId = operation.meta?.nodeId;
-        return nodeId && document.astRevision ? { ...document.astRevision, nodeId } : undefined;
+        return nodeId && document.astRevision ? { ...document.astRevision, nodeId,
+            ...(operation.fragments ? {continued:true} : {}) } : undefined;
     };
     const recordOperation = (operation, resources, resourceScope, source) => {
         const record=createPdfContentOperationSnapshot(operation, {
@@ -86,7 +147,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         resourceStack,
         textOperationState,
         currentResources,
-        environmentBonds,
+        environmentBonds:host,
     });
     const withSoftMaskRenderOps = (commands, run) => {
         const previousRenderOps = renderOps;
@@ -113,7 +174,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
     const handleOperator = (operation, record) => {
         const { operator, operands } = operation;
         const astSelection = operationSelection(operation);
-        const editSelection = document.canonicalEditTargets ? astSelection : undefined;
+        const editSelection = document.canonicalEditTargets && !operation.operandSources && !operation.fragments ? astSelection : undefined;
         if (operator === 'gs') {
             if (!optionalContent.isVisible()) {
                 return;
@@ -135,15 +196,23 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             return;
         }
         if (applyPdfMarkedContentVisibility(optionalContent, operator, operands, currentResources())) {
-            if(operator==='BMC' || operator==='BDC') markedText.begin(record,textItems,optionalContent.isVisible());
+            if(operator==='BMC' || operator==='BDC') markedText.begin(record,textItems,optionalContent.isVisible(),
+                pdfMarkedContentLanguage(operands,currentResources(),document.objects));
             else if(operator==='EMC') markedText.end();
             return;
         }
         if (!optionalContent.isVisible()) {
             return;
         }
+        colors.before(operator,textOperationState.textState?.renderingMode);
+        if (operator==='Q' && !graphicsStack.length) {
+            reportStack('unmatched-restore',operator,activeContentSource ?? activeResourceScope.at(-1),operation,activeOperatorIndex,0);
+            return;
+        }
+        if (operator==='q' && graphicsStack.length>=2048) throw new RangeError('PDF graphics state nesting limit exceeded on page '+page.pageNumber);
         if (applyPdfPageGraphicsStateStackOperator({ renderOps, graphicsState, textOperationState, graphicsStack, initialCtm }, operator)) {
-            if (!activeResourceScope.length) pathHit?.stack(operator);
+            if (operator==='q') graphicsStack.at(-1).opened={ref:activeContentSource ?? activeResourceScope.at(-1),operation,index:activeOperatorIndex};
+            if (!activeResourceScope.length || inspectForm()) pathHit?.stack(operator);
             return;
         }
         if (applyPdfGraphicsStateParameterOperator(renderOps, graphicsState, operator, operands)) {
@@ -177,11 +246,15 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         }, operator, operands)) {
             return;
         }
-        markedText.observe(operator,operands,graphicsState.ctm);
+        markedText.observe(operator,operands,graphicsState.ctm,activeOperatorIndex,astSelection?.nodeId);
         const nextCommand = renderOps.length;
         if (applyPdfPathOperator(renderOps, pathState, operator, operands)) {
-            if (pathHit && !activeResourceScope.length) pathHit.observe(renderOps.slice(nextCommand),graphicsState,
-                activeContentSource,activeOperatorIndex,operation.sourceSpan,activeVectorLayer,operations.length,editSelection);
+            if (pathHit && (!activeResourceScope.length || inspectForm())) {
+                const anchor=document.inspectObjectPaths ? {...astSelection,...nestedSource()} : document.inspectLayerGeometry ? astSelection : editSelection;
+                pathHit.observe(renderOps.slice(nextCommand),graphicsState,
+                    hitSource(),activeOperatorIndex,operation.sourceSpan,activeVectorLayer,operations.length,activeVectorLayer && activeContentSource ?
+                        {...anchor,groupId:membership.get(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber))} : anchor,operator);
+            }
             if (analysis?.pathPaint) {
                 const paint = renderOps.slice(nextCommand).find(command => ['fill', 'stroke', 'fillStroke'].includes(command.type));
                 if (paint) analysis.pathPaint(paint);
@@ -191,14 +264,30 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         if (applyPdfTextStateOperator(textOperationState, operator, operands)) {
             if (operator === 'BT') renderOps.push({ type: 'beginText' });
             if (operator === 'ET') renderOps.push({ type: 'endText' });
+            if (pathHit && (!activeResourceScope.length || inspectForm())) {
+                if (operator==='BT') pathHit.beginText();
+                if (operator==='ET') pathHit.endText();
+            }
             return;
         }
+        const sharedText=activeContentSource && sharedTextStreams.has(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber));
+        const inForm=activeResourceScope.some(scope=>scope.kind==='form');
+        const formText=inForm && editSelection && !activeOcr && formCalls.length===activeResourceScope.length
+            && formCalls.at(-1)?.localText && formCalls.every(call=>call?.safe && !call.unsafeClip);
+        const textRestriction=operation.fragments ? 'continued-stream' : operation.operandSources ? 'split-operands' :
+            inForm && !formText ? 'form-content' : sharedText ? 'shared-stream' : undefined;
         if (applyPdfTextShowingOperator({
             renderOps,
             textItems,
             graphicsState,
             textOperationState,
             currentFont: fontResolver.currentFont,
+            agentReading: document.agentReading,
+            fontDiagnostics: document.fontDiagnostics,
+            glyphDetails: document.glyphDetails,
+            inspectGlyphs: document.inspectGlyphs,
+            slideObjects: document.slideObjects,
+            measureInk: document.measureInk,
             appendType3Glyphs: (font, decoded, glyphHits) => appendPdfType3Glyphs({
                 objects: document.objects,
                 renderOps,
@@ -211,29 +300,41 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                 processContent,
             }, font, decoded, glyphHits),
             addGlyphPathResource: glyphResources.addGlyphPathResource,
+            collectTextClip:pathHit && (!activeResourceScope.length || inspectForm()) ? pathHit.glyphClip : undefined,
             textGeometry,
             semanticTag: markedText.tag(),
             editorTextStyle: markedText.editorStyle(),
+            textRestriction,
             ocr: activeOcr,
             textSource: {
                 span: operation.sourceSpan,
                 operatorIndex: activeOperatorIndex,
                 reference: activeContentSource ?? activeResourceScope.at(-1),
+                appearance: activeResourceScope.find(scope=>scope.kind==='annotation-appearance' ||
+                    scope.kind==='generated-annotation-appearance')?.kind,
                 astSelection,
             },
             traceText: analysis && (run => analysis.text({ ...run, stream: activeContentSource,
                 operatorIndex: activeOperatorIndex, ctm: [...graphicsState.ctm], lineWidth: graphicsState.lineWidth,
-                miterLimit: graphicsState.miterLimit })),
+                miterLimit: graphicsState.miterLimit, textLineMatrix:textOperationState.textLineMatrix })),
             observeText: textBlockObserver && activeContentSource && !activeResourceScope.length && !activeOcr
                 && textOperationState.inTextObject ? (run => textBlockObserver({ ...run, stream: activeContentSource,
                     operatorIndex: activeOperatorIndex, ctm: graphicsState.ctm })) : undefined,
-            currentEditTarget: (textOperandIndex) => activeContentSource && !activeOcr ? {
-                streamObjectNumber: activeContentSource.objectNumber,
-                streamGenerationNumber: activeContentSource.generationNumber,
-                operatorIndex: activeOperatorIndex,
-                textOperandIndex,
-                ...editSelection,
-            } : undefined,
+            currentEditTarget: (textOperandIndex) => {
+                if (formText) {
+                    const calls=formCalls.map(call=>call.edge), owner=activeResourceScope.at(-1);
+                    const leaf={...editSelection,operatorIndex:activeOperatorIndex,textOperandIndex,
+                        streamObjectNumber:owner.objectNumber,streamGenerationNumber:owner.generationNumber};
+                    return {...calls[0],textOperandIndex,formText:{calls,leaf}};
+                }
+                return activeContentSource && !activeOcr && !textRestriction ? {
+                    streamObjectNumber: activeContentSource.objectNumber,
+                    streamGenerationNumber: activeContentSource.generationNumber,
+                    operatorIndex: activeOperatorIndex,
+                    textOperandIndex,
+                    ...editSelection,
+                } : undefined;
+            },
         }, operator, operands)) {
             return;
         }
@@ -252,8 +353,39 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             environmentBonds,
             imagePaint: analysis?.imagePaint,
             currentPaintOrder: pathHit ? () => operations.length : undefined,
+            currentImageClips: imageClips,
+            streamIndex:activeStreamIndex,
+            formInvocation(reference, name, stream, bbox, matrix) {
+                const owner = activeContentSource ?? activeResourceScope.at(-1);
+                if (!owner?.objectNumber || !reference || !bbox || !astSelection) return;
+                const [x0,y0,x1,y1] = bbox;
+                const points = [];
+                appendPdfHitPath(points,{type:'rectangle',x:x0,y:y0,width:x1-x0,height:y1-y0},IDENTITY_PDF_MATRIX);
+                const entries = stream.dict.entries;
+                return {
+                    clip:{points,matrix:[...matrix],rule:'nonzero'},
+                    safe:!operation.fragments && !['F','Ref','StructParent','StructParents','OPI'].some(key=>Object.hasOwn(entries,key)),
+                    edge:{...astSelection,streamObjectNumber:owner.objectNumber,streamGenerationNumber:owner.generationNumber,
+                        operatorIndex:activeOperatorIndex,streamIndex:activeStreamIndex,start:operation.sourceSpan.start,
+                        end:operation.sourceSpan.end,formName:name,formObjectNumber:reference.objectNumber,
+                        formGenerationNumber:reference.generationNumber,bbox:[...bbox],matrix:[...matrix]},
+                };
+            },
+            nestedImage(reference, imageName) {
+                if (!reference || !astSelection || !formCalls.length || formCalls.length!==activeResourceScope.length
+                    || formCalls.some(call=>!call)) return;
+                const owner=activeResourceScope.at(-1);
+                const leaf={nodeId:astSelection.nodeId,operatorIndex:activeOperatorIndex,streamObjectNumber:owner.objectNumber,
+                    streamGenerationNumber:owner.generationNumber,imageObjectNumber:reference.objectNumber,
+                    imageGenerationNumber:reference.generationNumber,imageName};
+                const calls=formCalls.map(call=>call.edge);
+                const path={calls,leaf};
+                const local=pdfImageEditContext(owner,activeOperatorIndex,activeContentNodes,imageName,astSelection);
+                const replace=editSelection && local && formCalls.every(call=>call.safe && !call.unsafeClip);
+                return {formPath:path,...(replace ? {replacementTarget:{...calls[0],nested:path}} : {})};
+            },
             astSelection,
-            formPaint: pathHit && !activeResourceScope.length && activeContentSource ? (reference, name, stream, bbox, matrix) => {
+            formPaint: pathHit && hitSource() && (!activeResourceScope.length || inspectForm()) ? (reference, name, stream, bbox, matrix) => {
                 if (formHits.length >= 4000) return;
                 const [a,b,c,d] = bbox;
                 if (![a,b,c,d].every(Number.isFinite) || a === c || b === d) return;
@@ -261,12 +393,12 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                 appendPdfHitPath(points,{type:'rectangle',x:Math.min(a,c),y:Math.min(b,d),width:Math.abs(c-a),height:Math.abs(d-b)}, IDENTITY_PDF_MATRIX);
                 const clips = pathHit.reserveHit(points.length);
                 if (!clips) return;
-                formHits.push({ points, matrix:[...matrix], fill:'nonzero', clips,
+                formHits.push({ ...(document.inspectLayerGeometry ? {layerSources:optionalContent.sources()}:{}),points, matrix:[...matrix], fill:'nonzero', clips,
                     source:{ formName:name, formObjectNumber:reference.objectNumber, formGenerationNumber:reference.generationNumber,
-                        streamObjectNumber:activeContentSource.objectNumber, streamGenerationNumber:activeContentSource.generationNumber,
+                        streamObjectNumber:hitSource().objectNumber, streamGenerationNumber:hitSource().generationNumber,
                         streamIndex:activeStreamIndex, operatorIndex:activeOperatorIndex, start:operation.sourceSpan.start,
                         end:operation.sourceSpan.end, paintOrder:operations.length,
-                        ...editSelection, ...pdfFormOccurrenceProperties(stream) } });
+                        ...(document.inspectObjectPaths ? astSelection : editSelection), ...nestedSource(), ...pdfFormOccurrenceProperties(stream) } });
             } : undefined,
             currentImageEditContext: (imageName) => pdfImageEditContext(
                 activeContentSource,
@@ -279,28 +411,59 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             return;
         }
     };
-    const processContent = (content, source, nestedScope, resourceRef) => {
+    const processContent = (content, source, nestedScope, resourceRef, invocation) => {
+        document.querySignal?.throwIfAborted();
+        const ref = source ?? resourceRef;
+        const at = ref?.objectNumber != null ? ref.objectNumber+' '+ref.generationNumber+' R' : 'page '+page.pageNumber;
+        if (nestedScope?.kind==='form' && nestedScope.objectNumber != null &&
+            activeResourceScope.some(parent=>parent.kind==='form' && parent.objectNumber===nestedScope.objectNumber &&
+                parent.generationNumber===nestedScope.generationNumber)) {
+            throw Object.assign(new RangeError('PDF Form cycle at '+at),
+                {code:'PDF_CONTENT_CYCLE',stage:'form',at});
+        }
+        const previousCalls = formCalls;
+        if (nestedScope) formCalls = [...formCalls,invocation];
         const previousSource = activeContentSource;
         const previousNodes = activeContentNodes;
         const previousOperatorIndex = activeOperatorIndex;
         const previousScope = activeResourceScope;
         const previousPatternBase = patternBaseCtm;
         const pageStream = nestedScope === undefined;
+        // A page's /Contents array is one continuous program. A form,
+        // appearance, mask or glyph is an isolated child program.
+        const parentStack=graphicsStack;
+        const parentText=pageStream ? undefined : {...textOperationState,textState:{...textOperationState.textState},
+            textMatrix:[...textOperationState.textMatrix],textLineMatrix:[...textOperationState.textLineMatrix]};
+        if (!pageStream) graphicsStack=[];
         const leaveNested = !pageStream ? markedText.enterNested() : undefined;
+        const leaveGeometry = !pageStream && document.inspectObjectPaths ? pathHit?.enterForm(invocation?.clip) : undefined;
         if (nestedScope) {
             activeResourceScope = [...activeResourceScope, nestedScope];
             patternBaseCtm = graphicsState.ctm;
         }
         activeContentSource = source;
-        const ast = readContentAst(content, source ?? resourceRef, pageStream ? pageCompatibilityDepth : 0);
+        const local = readContentAst(content, source ?? resourceRef, pageStream ? pageCompatibilityDepth : 0);
+        const ast = pageStream ? nextPageStream(local,activeStreamIndex,pageCompatibilityDepth,source) : local;
+        remainingOperations -= ast.nodes.length;
+        if (remainingOperations<0) throw Object.assign(new RangeError('PDF page operation limit at '+at),
+            {code:'PDF_CONTENT_LIMIT',stage:'content',at,metric:'operations',limit:1_000_000});
+        if (invocation) {
+            invocation.unsafeClip = ast.nodes.some(node=>node.operator==='W' || node.operator==='W*');
+            invocation.safe &&= !ast.opaque;
+            invocation.localText = invocation.safe && document.canonicalEditTargets && isPdfStream(content)
+                && pdfLocalFormTextProgram(document.objects,content,ast);
+        }
         if (pageStream && ast.opaque) {
-            unreadableContent ??= ast.diagnostics[0]?.message ?? 'PDF page content stream could not be read';
+            const problem = ast.diagnostics.find(d=>d.code==='pdf-content.incomplete-inline-image') ?? ast.diagnostics[0];
+            const location = source ? source.objectNumber+' '+source.generationNumber+' R' : 'Contents['+activeStreamIndex+']';
+            unreadableContent ??= location+' · '+(problem?.message ?? 'PDF page content stream could not be read');
         }
         if (pageStream) pageCompatibilityDepth = ast.compatibilityDepth;
         analysis?.content?.(ast);
         activeContentNodes = ast.nodes;
         appendPdfContentDiagnostics(diagnostics, ast, page.pageNumber);
         for (const [operatorIndex, operation] of ast.nodes.entries()) {
+            if ((operatorIndex & 255) === 0) document.querySignal?.throwIfAborted();
             activeOperatorIndex = operatorIndex;
             const record = recordOperation(operation, currentResources(), activeResourceScope, source);
             analysis?.operator?.(operation, source, operatorIndex, currentResources(), graphicsState, pathState);
@@ -324,18 +487,37 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                         environmentBonds,
                         astSelection,
                         currentPaintOrder: pathHit ? () => operations.length : undefined,
+                        currentImageClips: pathHit && !activeResourceScope.length ? () => pathHit.reserveHit(4) ?? null : undefined,
                         currentImageEditContext: imageName => pdfImageEditContext(source, operatorIndex, ast.nodes, imageName,
                             document.canonicalEditTargets ? astSelection : undefined),
                     }, operation.inlineImage.dict, operation.inlineImage.data);
                 }
                 continue;
             }
-            handleOperator(operation, record);
+            if (!document.inspectLayerGeometry) {
+                handleOperator(operation, record);
+                continue;
+            }
+            const from=textItems.length, pathStart=pathHit?.items.length ?? 0;
+            handleOperator(operation,record);
+            if (textItems.length>from || (pathHit?.items.length??0)>pathStart) {
+                const conditions=optionalContent.sources();
+                if (!conditions) continue;
+                for(let i=from;i<textItems.length;i++) textItems[i].layerSources??=conditions;
+                for(let i=pathStart;i<(pathHit?.items.length??0);i++) pathHit.items[i].layerSources??=conditions;
+            }
         }
+        if (!pageStream) {
+            closeStack();
+            graphicsStack=parentStack;
+            Object.assign(textOperationState,parentText);
+        }
+        leaveGeometry?.();
         leaveNested?.();
         activeContentSource = previousSource;
         activeContentNodes = previousNodes;
         activeOperatorIndex = previousOperatorIndex;
+        formCalls = previousCalls;
         activeResourceScope = previousScope;
         patternBaseCtm = previousPatternBase;
     };
@@ -352,20 +534,27 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         activeStreamIndex = index;
         if (analysis?.skipStream?.(stream, source, { ctm:graphicsState.ctm, text:textOperationState.textState, pathOpen:pathState.pathOpen })) continue;
         const block = readPdfEditableOcrBlock(stream, source);
+        const proof=stream.dict.entries.MokrewRecognition?.entries;
+        const recognized=['agent','editor'].includes(proof?.Channel?.value) && /^[0-9a-f]{64}$/u.test(proof.Input)
+            && [proof.RequestRevision,proof.SourceRevision,proof.Line,proof.ReviewCount].every(n=>Number.isSafeInteger(n)&&n>=0)
+            && typeof proof.Languages==='string' && /^[a-zA-Z,-]{1,80}$/u.test(proof.Languages)
+            ? {ocrRecognition:{channel:proof.Channel.value,revision:proof.RequestRevision,pageRevision:proof.SourceRevision,
+                line:proof.Line,input:proof.Input,languages:proof.Languages,reviewed:proof.ReviewCount,confirmed:proof.Confirmed===true}}:{};
         activeOcr = stream.dict.entries.EchoInkOCR === true ? { source: 'ocr', confidence: stream.dict.entries.EchoInkOCRConfidence,
-            ...(block ? { ocrBlock: block } : {}) } : undefined;
+            ...(typeof stream.dict.entries.EchoInkOCRCorrected==='boolean'
+                ? {ocrCorrected:stream.dict.entries.EchoInkOCRCorrected}:{}),
+            ...recognized,...(block ? { ocrBlock: block } : {}) } : undefined;
         activeVectorLayer = isPdfName(stream.dict.entries[pdfVectorShapeKey]);
         processContent(stream, source);
     }
     activeOcr = undefined;
+    closeStack();
     if (analysis) {
         if (unreadableContent) throw new Error(unreadableContent);
         return { diagnostics, renderOps };
     }
     if (separatesAnnotations) {
         // Page contents and annotation appearances have independent initial graphics states.
-        for (let count=graphicsStack.length; count>0; count--) renderOps.push({type:'restore'});
-        graphicsStack.length=0;
         renderOps.push({type:'restore'},{type:'endPath'});
         restorePdfGraphicsState(graphicsState,createInitialPdfGraphicsState(initialCtm));
         Object.assign(pathState,initialPdfPathState());
@@ -392,6 +581,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         optionalContent,
         usage: layerOptions?.usage,
         comments: layerOptions?.comments,
+        hideReview: layerOptions?.hideReview,
+        forms: layerOptions?.forms,
         annotationAppearance:layerOptions?.annotationAppearance,
         environmentBonds,
     });

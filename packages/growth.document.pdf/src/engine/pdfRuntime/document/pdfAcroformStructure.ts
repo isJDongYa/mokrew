@@ -6,6 +6,7 @@ import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { createPdfAnnotationSnapshot } from './pdfAnnotationStructure.js';
 import { pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue, pdfStructureRefKey, pdfStructureSnapshotValue, pdfStructureStringValue, } from './pdfDocumentStructureHelpers.js';
 import { pdfStructureAdditionalActionsSnapshot } from './pdfActionStructure.js';
+import { pdfStandardDateFormat, pdfStandardNumberRule, describePdfCalculations } from './pdfStandardFormRules.js';
 const PDF_FORM_FIELD_FLAGS = {
     common: [
         [1, 'ReadOnly'],
@@ -231,6 +232,11 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         }
         if (defaultAppearance) {
             fieldSnapshot.defaultAppearance = defaultAppearance;
+            const face=defaultAppearance.match(/\/([^\s/()[\]<>%]+)\s+([\d.]+)\s+Tf\b/u);
+            const acroForm=pdfStructureResolvedDict(document,document.catalog.entries.AcroForm);
+            const fonts=face && pdfStructureResolvedDict(document,pdfStructureResolvedDict(document,acroForm.entries.DR)?.entries.Font);
+            const name=face && pdfNameValue(pdfStructureResolvedDict(document,fonts?.entries[face[1]])?.entries.BaseFont);
+            if (name) fieldSnapshot.appearanceFont=name;
         }
         if (typeof quadding === 'number') {
             fieldSnapshot.quadding = quadding;
@@ -240,11 +246,20 @@ function extractFormFields(document, values, output, inherited, pageContexts, vi
         }
         if (additionalActions) {
             fieldSnapshot.additionalActions = additionalActions;
+            if (type === 'Tx' && !(flags & (4096 | 8192 | 1048576 | 33554432))) {
+                const dateFormat = pdfStandardDateFormat(additionalActions);
+                if (dateFormat) fieldSnapshot.dateFormat = dateFormat;
+                const numeric=pdfStandardNumberRule(additionalActions);
+                if (numeric) fieldSnapshot.numberRule=numeric;
+            }
         }
         if (widgets) {
             fieldSnapshot.widgets = widgets;
         }
         if (type === 'Sig') {
+            const signature=pdfStructureResolvedDict(document,field.entries.V);
+            const signed=signature?.entries.Contents!==undefined && pdfStructureResolvedArray(document,signature.entries.ByteRange).length>=4;
+            fieldSnapshot.signatureStatus=signed ? 'signed' : signature || (flags&1) ? 'restricted' : 'unsigned';
             const lock = signatureLock(document, field);
             if (lock) fieldSnapshot.signatureLock = lock;
         }
@@ -273,6 +288,7 @@ export function extractPdfAcroFormFields(document) {
         defaultAppearance: pdfStructureStringValue(acroForm.entries.DA),
         quadding: pdfNumericValue(acroForm.entries.Q) ?? undefined,
     }, widgetPages(document));
+    describePdfCalculations(fields,pdfStructureResolvedArray(document,acroForm.entries.CO).flatMap(entry=>fieldRefId(entry)??[]));
     return fields;
 }
 export { extractPdfAcroForm } from './pdfAcroformSummary.js';

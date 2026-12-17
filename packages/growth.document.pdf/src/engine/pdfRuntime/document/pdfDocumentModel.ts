@@ -1,6 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfDocumentModel.mjs
-import { isPdfDict, isPdfName, isPdfRef, objectKey, } from '../syntax/pdfValues.js';
+import { PdfParseBudget } from './pdfParseBudget.js';
+import { pdfNumericValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfStream, isPdfDict, isPdfName, isPdfRef, objectKey, } from '../syntax/pdfValues.js';
 import { PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
 import { effectivePdfVersion, parsePdfDocumentHeader } from './pdfDocumentHeader.js';
@@ -12,6 +14,36 @@ import { pdfSignatureCoverage } from './pdfSignatureCoverage.js';
 import { parsePdfCrossReference, } from './pdfXref.js';
 import { inheritPdfDocumentContentStreams } from './pdfDocumentContentAst.js';
 export { createPdfIncrementalUpdate } from './pdfIncrementalUpdate.js';
+// Only the explicit recovery-copy planner may set this key. A normal open
+// (including a read-only tool request) always checks every live xref entry.
+const isolateZeroOffsets = Symbol('isolate zero-offset xref entries');
+export function parsePdfZeroOffsetRecoveryModel(buffer) {
+    return new PdfDocumentModel(buffer, {
+        [isolateZeroOffsets]: true,
+        parseLimits: { inputBytes:64*1024*1024, sections:1, xrefEntries:100000, objects:100000, timeoutMs:15000 },
+    });
+}
+
+function recoveryGraph(xref) {
+    const section = xref.sections[0];
+    if (xref.sections.length !== 1 || section.kind !== 'table' || xref.repairs.length
+        || xref.ending.incompleteAt !== undefined || xref.trailer.entries.Encrypt !== undefined) {
+        throw new Error('零偏移恢复只支持完整、未加密的单次经典交叉引用表。');
+    }
+    const entries = new Map();
+    let isolated = 0;
+    for (const [key, entry] of xref.entries) {
+        if (entry.kind === 'in-use' && entry.offset === 0) isolated++;
+        else entries.set(key, entry);
+    }
+    if (!isolated) throw new Error('未发现需要隔离的零偏移对象。');
+    if (isolated > 256) throw new Error('零偏移对象过多，无法安全恢复。');
+    const root = xref.trailer.entries.Root;
+    if (!isPdfRef(root) || entries.get(objectKey(root.objectNumber,root.generationNumber))?.kind!=='in-use')
+        throw new Error('交叉引用表中的目录对象不可用，已停止恢复。');
+    return { ...xref, entries };
+}
+
 export class PdfDocumentModel {
     originalBytes;
     header;
@@ -25,14 +57,19 @@ export class PdfDocumentModel {
     pageTree;
     sourcePageTreeRepairs;
     constructor(buffer, options = {}) {
+        const budget = options.parseBudget ?? new PdfParseBudget(buffer.byteLength,options);
         this.originalBytes = buffer;
         this.header = parsePdfDocumentHeader(buffer);
-        this.xref = parsePdfCrossReference(buffer, options);
+        this.xref = parsePdfCrossReference(buffer, {...options,parseBudget:budget});
         this.trailer = this.xref.trailer;
         if (this.xref.sections.length === 0 || this.xref.entries.size === 0) {
             throw new Error('PDF cross-reference section was not found');
         }
-        const objectGraph = parsePdfObjectGraphFromXref(buffer, this.xref);
+        // Preserve original declarations for diagnostics. Never pass quarantined
+        // offsets to the object reader or its indirect Length resolver.
+        const graph = options[isolateZeroOffsets] ? recoveryGraph(this.xref) : this.xref;
+        const objectGraph = parsePdfObjectGraphFromXref(buffer, graph, budget);
+        budget.check('security','trailer');
         this.objects = objectGraph.objects;
         this.objectSources = objectGraph.objectSources;
         const securityContext = createPdfSecurityContext(this.objects, this.trailer, {
@@ -47,7 +84,19 @@ export class PdfDocumentModel {
         try { decryptPdfObjects(this.objects, securityContext.decryptValue, securityContext.encryptObjectKey); }
         finally { securityContext.close?.(); }
         const locked = this.security.encrypted && this.security.decryption.status !== 'authenticated';
-        if (!locked) expandPdfObjectStreams(this.objects, this.xref, this.objectSources);
+        if (!locked) {
+            expandPdfObjectStreams(this.objects, this.xref, this.objectSources, budget);
+            for (const [key,{value}] of this.objects) {
+                if (!isPdfStream(value)) continue;
+                const entries = value.dict.entries;
+                const subtype = this.resolve(entries.Subtype);
+                if (!isPdfName(subtype) || subtype.value !== 'Image') continue;
+                const width = pdfNumericValue(this.resolve(entries.Width));
+                const height = pdfNumericValue(this.resolve(entries.Height));
+                if (width > 0 && height > 0) budget.add('imagePixels',width*height,'image',key+' R');
+            }
+        }
+        budget.check('references','trailer');
         const root = this.trailer.entries.Root;
         const rootEntry = isPdfRef(root) ? this.xref.entries.get(objectKey(root.objectNumber,root.generationNumber)) : undefined;
         this.catalog = locked && rootEntry?.kind === 'compressed' ? {kind:'dict',entries:{}} : findPdfCatalog(this.objects, this.trailer);
@@ -93,13 +142,47 @@ export class PdfDocumentModel {
         return this.getPageTree().pages;
     }
 }
+// A newly authored document has no input bytes, xref offsets, or earlier revision.
+export function createAuthoredPdfModel(objects, root, info) {
+    const model = Object.create(PdfDocumentModel.prototype);
+    model.originalBytes = Buffer.alloc(0);
+    model.header = { version: '1.7' };
+    model.objects = new Map();
+    model.objectSources = new Map();
+    let size = 1;
+    for (const {ref,value} of objects) {
+        if (!isPdfRef(ref) || !Number.isSafeInteger(ref.objectNumber) || ref.objectNumber <= 0
+            || ref.generationNumber !== 0) throw new Error('新建 PDF 的对象引用无效');
+        const key = objectKey(ref.objectNumber, 0);
+        if (model.objects.has(key)) throw new Error('新建 PDF 存在重复对象');
+        model.objects.set(key, {objectNumber:ref.objectNumber, generationNumber:0, value});
+        size = Math.max(size, ref.objectNumber + 1);
+    }
+    model.trailer = { kind:'dict', entries:{ Root:root, ...(info ? { Info:info } : {}), Size:size } };
+    model.xref = { trailer:model.trailer, entries:new Map(), sections:[], revisions:[], repairs:[] };
+    model.security = createPdfSecurityContext(model.objects, model.trailer).snapshot;
+    model.catalog = findPdfCatalog(model.objects, model.trailer);
+    model.objectReferences = indexPdfObjectReferences(model.objects, model.trailer);
+    if (!model.getPages().length || model.getPageTree().repairs.length) throw new Error('新建 PDF 页树不完整');
+    return model;
+}
+
 export function parsePdfDocumentModel(buffer, options = {}) {
     return new PdfDocumentModel(buffer, options);
 }
 
-export function applyPdfMutationToDocumentModel(model, mutation, { retainContentLineage = true } = {}) {
+export function applyPdfMutationToDocumentModel(model, mutation, { retainContentLineage = true, shareFrozenIndex = false } = {}) {
+    if (shareFrozenIndex && Object.isFrozen(model) && !mutation.objects?.length && !Object.keys(mutation.trailerEntries ?? {}).length) {
+        // A content program is stored separately per model. No object, page-tree
+        // entry or incoming reference changed. Preserve read-only descriptors.
+        const next = Object.create(PdfDocumentModel.prototype, Object.getOwnPropertyDescriptors(model));
+        if (retainContentLineage) inheritPdfDocumentContentStreams(model, next, mutation);
+        return next;
+    }
     const next = Object.create(PdfDocumentModel.prototype);
-    next.originalBytes = model.originalBytes;
+    const original=Object.getOwnPropertyDescriptor(model,'originalBytes');
+    if (original?.get) Object.defineProperty(next,'originalBytes',original);
+    else next.originalBytes = model.originalBytes;
     next.header = model.header;
     next.xref = model.xref;
     next.objects = new Map(model.objects);

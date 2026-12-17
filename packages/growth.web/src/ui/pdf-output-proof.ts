@@ -11,7 +11,7 @@ export function pdfProofableOutputIntent(intent: Fields): boolean {
 
 export function showPdfOutputProof(app: Workbench, intents: Fields[], page: number, total: number, signal: AbortSignal,
   overprintAvailable:boolean,
-  load: (intentId: string, page: number, overprint:boolean, signal: AbortSignal) => Promise<Fields>): void {
+  load: (intentId: string, page: number, overprint:boolean, signal: AbortSignal,colorant?:string) => Promise<Fields>): void {
   const local = (zh: string,en: string) => officeLabel(app,[zh,en]);
   const title = local('输出意图预览','Output intent preview');
   const dialog = element('dialog','pdf-scan-preview pdf-output-proof');
@@ -29,16 +29,21 @@ export function showPdfOutputProof(app: Workbench, intents: Fields[], page: numb
   overprint.disabled=!overprintAvailable;
   const toggle=element('label','office-scope');
   toggle.append(overprint,overprintTitle);
-  if (!overprintAvailable) toggle.title=local('在管理中心环境中配置 MuPDF mutool。','Configure MuPDF mutool under Environment.');
+  if(!overprintAvailable)toggle.title=local('当前文件不允许打印。','Printing is restricted.');
+  const inks=element('select','office-select');
+  inks.setAttribute('aria-label',local('印刷色版','Print plate'));
+  inks.hidden=true;
   const stage = element('div','pdf-output-proof-paper');
   const status = element('footer','muted');
   status.setAttribute('role','status');
   const choices = intents.filter(pdfProofableOutputIntent);
   let busy: AbortController | undefined;
-  controls.append(pageInput,profiles,toggle);
+  controls.append(pageInput,profiles,toggle,inks);
   dialog.append(header,controls,stage,status);
 
   function updateProfiles() {
+    inks.replaceChildren();
+    inks.hidden=true;
     const previous = profiles.value;
     const selected = pageInput.valueAsNumber;
     const available = choices.filter(item=>!item.pageNumber || numeric(item.pageNumber)===selected);
@@ -64,13 +69,18 @@ export function showPdfOutputProof(app: Workbench, intents: Fields[], page: numb
     stage.setAttribute('aria-busy','true');
     status.textContent=local('正在预览…','Rendering proof…');
     try {
-      const result = await load(profiles.value,pageInput.valueAsNumber,overprint.checked,cancel);
+      const colorant=overprint.checked?inks.value||undefined:undefined;
+      const result = await load(profiles.value,pageInput.valueAsNumber,overprint.checked,cancel,colorant);
       if (cancel.aborted || !dialog.open) return;
+      const names=Array.isArray(result.colorants)?result.colorants.filter((n):n is string=>typeof n==='string'):[];
+      inks.hidden=!names.length;
+      inks.replaceChildren(new Option(local('合成预览','Composite'),''),...names.map(n=>new Option(n,n)));
+      inks.value=colorant??'';
       const image = element('img');
       image.src='data:image/png;base64,'+stringValue(result.image);
       image.alt=local('当前页印刷预览','Current page output proof');
       stage.append(image);
-      status.textContent = [result.overprint ? local('MuPDF 叠印模拟','MuPDF overprint simulation')
+      status.textContent = [result.overprint ? local('Mokrew 叠印模拟','Mokrew overprint simulation')
         : local('设备色彩模拟','Device color simulation'),numeric(result.page)+' / '+numeric(result.total)].join(' · ');
     } catch (error) {
       if (!cancel.aborted) status.textContent=error instanceof Error ? error.message : local('无法生成预览','Could not render the proof');
@@ -80,8 +90,12 @@ export function showPdfOutputProof(app: Workbench, intents: Fields[], page: numb
   }
   const abort = () => { if (dialog.open) dialog.close(); };
   pageInput.addEventListener('change',()=>{ updateProfiles(); app.act(refresh); });
-  profiles.addEventListener('change',()=>app.act(refresh));
-  overprint.addEventListener('change',()=>app.act(refresh));
+  inks.addEventListener('change',()=>app.act(refresh));
+  for(const control of [profiles,overprint])control.addEventListener('change',()=>{
+    inks.replaceChildren();
+    inks.hidden=true;
+    app.act(refresh);
+  });
   dialog.addEventListener('close',()=>{
     busy?.abort(); signal.removeEventListener('abort',abort); dialog.remove();
   },{once:true});

@@ -68,8 +68,9 @@ export async function checkPdfDraftsDesktop(context) {
   await until(()=>evaluate('!'+ui('dialog.pdf-save-conflict')),'remove the earlier disk-conflict dialog before closing the tab');
   await hit('request closure of the dirty PDF tab','[data-view=document] .tab[data-active=true] .tab-close');
   const close='dialog.editor-close-dialog[open]';
-  await until(()=>evaluate(`(() => { const dialog=${ui(close)}; return dialog?.querySelectorAll('button').length===3 && dialog.textContent.includes(${JSON.stringify(file)}); })()`),
-    'the actual dirty PDF close prompt identifies the document and its three choices');
+  await until(()=>evaluate(`(() => { const dialog=${ui(close)}; return dialog?.querySelectorAll('button').length===4 &&
+      ['取消','放弃','保存副本并关闭','保存并关闭'].every(label=>dialog.querySelector('button[aria-label="'+label+'"]')) && dialog.textContent.includes(${JSON.stringify(file)}); })()`),
+    'the actual dirty PDF close prompt identifies the document, cancellation, discard, separate copy and in-place save');
   await hit('cancel dirty tab closure',close+' '+btn('取消'));
   assert.ok(await monitor());
   await call('Page.reload');
@@ -100,6 +101,26 @@ export async function checkPdfDraftsDesktop(context) {
     copyFileSync(source,join(savedChecklistSamples,'pdf-47-independent-disk-source.pdf'));
   }
   await shot('checklist-pdf-47-native-draft-copy-reopened');
+  await edit();
+  const abandoned='Unstored draft deliberately discarded';
+  await append(abandoned);
+  const amended=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+  await context.toggleMax(false);
+  await hit('request closure with the unsaved change on the copy','[data-view=document] .tab[data-active=true] .tab-close');
+  await until(()=>evaluate('Boolean('+ui(close)+')'),'show the unsaved prompt over the current PDF');
+  for(const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Delete',code:'Delete',windowsVirtualKeyCode:46});
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).cursor,amended.cursor);
+  assert.ok(await contains(abandoned));
+  const discard=close+' .actions button.flat-button:not([aria-label="取消"])';
+  await hit('discard only the deliberately unsaved edit on the copy',discard);
+  const closedTab='.tab button.title[aria-label='+JSON.stringify(copyName)+']';
+  await until(()=>evaluate('!'+ui(close)+' && !'+ui(closedTab)),'close the copy and remove the discarded local draft');
+  assert.deepEqual(readFileSync(draft),saved);
+  await openOffice(copyName,canvas);
+  assert.ok(await contains(second));
+  assert.equal(await contains(abandoned),false);
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).dirty,false);
+  await shot('pdf-draft-discard-reopens-durable-revision');
   passed('PDF-E020','PDF-E021','PDF-E022','PDF-E023','PDF-E029','PDF-E032','PDF-V124','PDF-V125');
 }
 
@@ -147,6 +168,9 @@ export async function checkPdfSessionDraftDesktop(context) {
   await openOffice(file,canvas);
   const other = { id:await activeDocument(),session:secondChat.id };
   assert.notEqual(other.id,first.id);
+  await assert.rejects(read({id:first.id,session:secondChat.id}),/会话|引用/u);
+  await assert.rejects(invoke({name:'document_read',workspace:workspace.id,session:secondChat.id,
+    input:{id:first.id,pdf:{scope:'text'}}}),/会话|引用/u);
   assert.ok(!(await read(other)).content.pages[0].textItems.some(item=>item.text===inUi || item.text===fromAgent));
   await toggleMax(false);
   await showChat(firstChat.id);

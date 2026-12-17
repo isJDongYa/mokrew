@@ -4,7 +4,7 @@ import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
 export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:AbortSignal,
-  download:(blob:Blob,filename:string)=>void) {
+  download:(blob:Blob,filename:string)=>void,render:(slide:Fields,container:HTMLElement,signal:AbortSignal)=>Promise<void>) {
   if(lifetime.aborted) return;
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
   const title=local('PDF 转 PowerPoint','PDF to PowerPoint');
@@ -29,8 +29,27 @@ export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:Abort
   }),'download');
   save.append(element('span','',local('下载 PPTX','Download PPTX')));
   let current=0, request=0;
-  let imageUrl:string|undefined;
+  let imageUrl:string|undefined,active:AbortController|undefined;
+  const report=object(result.report);
+  const details=element('details','pdf-conversion-details');
+  const raster=records(report.rasterized),omitted=records(report.omitted);
+  const counts=[numeric(report.text),numeric(report.paths),numeric(report.pictures),raster.length,omitted.length];
+  details.append(element('summary','',local(
+    `文本框 ${counts[0]} · 路径 ${counts[1]} · 图片 ${counts[2]} · 图像回退 ${counts[3]} · 省略 ${counts[4]}`,
+    `${counts[0]} text boxes · ${counts[1]} paths · ${counts[2]} pictures · ${counts[3]} rasterized · ${counts[4]} omitted`)));
+  const reasons:Record<string,string>={
+    'dependent-compositing':local('依赖整页合成','Page compositing'),'affine-image':local('图片斜切或翻转','Skewed or flipped image'),
+    'fixed-layout':local('选择整页图片','Page images selected'),'unsupported-glyph-placement':local('复杂字形定位','Complex glyph positioning'),
+    'dashed-stroke':local('虚线描边','Dashed stroke'),clip:local('局部裁剪','Clipping'),
+    'page-boundary':local('跨越页面边界','Crosses a page edge'),'object-limit':local('对象数量超限','Object limit'),
+    'no-visible-pixels':local('无可见像素','No visible pixels')};
+  for(const row of [...raster,...omitted]){
+    const reason=stringValue(row.reason);
+    details.append(element('p','',local('第 '+numeric(row.page)+' 页','Page '+numeric(row.page))+' · '+
+      (reasons[reason]??reason)+' · '+(row.bounds?local('绘制位置','Paint order'):'')+' #'+(numeric(row.index)+1)));
+  }
   function releaseImage() {
+    active?.abort();
     paper.replaceChildren();
     if(imageUrl) URL.revokeObjectURL(imageUrl);
     imageUrl=undefined;
@@ -46,6 +65,12 @@ export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:Abort
     status.textContent=local('正在读取转换后的幻灯片','Loading converted slide');
     releaseImage();
     try {
+      if(slide.model){
+        active=new AbortController();
+        await render(slide,paper,AbortSignal.any([active.signal,lifetime]));
+        if(revision===request)status.textContent='';
+        return;
+      }
       const data=await app.resourceBlob(stringValue(slide.resource));
       if(lifetime.aborted || revision!==request || !preview.open) return;
       const editable=numeric(slide.editableLabels);
@@ -68,7 +93,7 @@ export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:Abort
   }
   paper.style.aspectRatio=width+' / '+height;
   tools.append(previous,pageLabel,next,save);
-  layout.append(paper,status);
+  layout.append(details,paper,status);
   preview.append(header,tools,layout);
   const cancel=()=>preview.close();
   lifetime.addEventListener('abort',cancel,{once:true});

@@ -35,7 +35,7 @@ export async function assessPdfLongTermEvidence(candidate: Candidate, documentTi
   const [signature, timestamp, current]: [SignatureEvidence | undefined, SignatureEvidence, SignatureEvidence | undefined] = results;
   const histories = [signature?.status ?? 'good', timestamp.status];
   const status = histories.includes('revoked') ? 'revoked-at-proof' : histories.every(item => item === 'good') ? 'applicable' : 'insufficient';
-  const timeSource = independentTime !== candidate || candidate.archivePrefix !== undefined ? 'document'
+  const timeSource:'document'|'validation-index'|'signature' = independentTime !== candidate || candidate.archivePrefix !== undefined ? 'document'
     : candidate.indexTimestamp ? 'validation-index' : 'signature';
   return { status, time: stamp.date, timeSource,
     ...(signature ? { signature } : {}), timestamp, ...(current ? { current } : {}) };

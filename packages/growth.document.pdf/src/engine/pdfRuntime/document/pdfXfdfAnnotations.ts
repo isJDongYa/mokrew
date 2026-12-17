@@ -221,8 +221,8 @@ function annotation(node: XmlElement, parentPage?: number): XfdfAnnotation {
   return data;
 }
 
-export function parsePdfXfdfAnnotations(bytes: Uint8Array): XfdfAnnotation[] {
-  const root = parsePdfXfdfRoot(bytes);
+export function parsePdfXfdfAnnotations(bytes: Uint8Array,model?:unknown): XfdfAnnotation[] {
+  const root = parsePdfXfdfRoot(bytes,model);
   const nodes = elements(root, 'annots').flatMap(container => elements(container));
   if (nodes.length > 1000) throw new RangeError('An XFDF file can import up to 1,000 annotations at a time');
   return nodes.map(node => annotation(node));
@@ -283,8 +283,8 @@ function markup(annotation: XfdfAnnotation, indent: string): string {
   return nested.length ? start + '>\n' + nested.join('\n') + '\n' + indent + '</' + tag + '>' : start + '/>';
 }
 
-export function serializePdfXfdfAnnotations(annotations: XfdfAnnotation[], filename: string): string {
+export function serializePdfXfdfAnnotations(annotations: XfdfAnnotation[], filename: string, ids=''): string {
   return '<?xml version="1.0" encoding="UTF-8"?>\n<xfdf xmlns="' + xfdfNamespace + '" xml:space="preserve">\n'
-    + '  <f href="' + escape(filename, true) + '"/>\n  <annots>\n' + annotations.map(item => markup(item, '    ')).join('\n')
+    + ids + '  <f href="' + escape(filename, true) + '"/>\n  <annots>\n' + annotations.map(item => markup(item, '    ')).join('\n')
     + '\n  </annots>\n</xfdf>\n';
 }

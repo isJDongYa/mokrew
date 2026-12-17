@@ -15,7 +15,7 @@ import { readPdfValidationStore } from './pdfSignatureValidationStore.js';
 import { pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
 import { assessCertifiedPdfChangeScope } from './pdfCertificationChanges.js';
 import { effectivePdfVersion } from './pdfDocumentHeader.js';
-import { derContents } from './pdfSignatureAsn1.js';
+import { derContents, detachedPdfSignatureContents } from './pdfSignatureAsn1.js';
 import { verifyTimestampToken } from './pdfSignatureTimestamp.js';
 import type { PdfTimestampReport, PdfTimestampValidationIdentity } from './pdfSignatureTimestamp.js';
 
@@ -43,6 +43,11 @@ type SignatureResult = Partial<PdfSignatureRules> & {
   timestamp?: Awaited<ReturnType<typeof verifyPdfSignatureCms>>['timestamp'];
   validationIndexTimestamp?: PdfTimestampReport;
   validationEvidence?: Awaited<ReturnType<typeof assessPdfLongTermEvidence>>;
+  offlineVerification?:{
+    time:'signature'|'document'|'validation-index'|'untrusted'|'invalid'|'missing'|'unknown';
+    revocationAtProof:string; revocationNow:string;
+    certificateAtInspection:'expired'|'not-yet-valid'|'within-validity'|'unknown';
+  };
   changeScope?: ReturnType<typeof assessCertifiedPdfChangeScope>;
 };
 
@@ -61,10 +66,10 @@ function declaredSignatureQuality(buildProperties: unknown) {
     ...(systems.length && systems.every(value => value && value.length <= 100) ? { operatingSystems: systems } : {}) };
 }
 
-async function validationIndexTimestamp(token: ContentInfo, contents: Buffer, roots?: readonly string[]) {
+async function validationIndexTimestamp(token: ContentInfo, contents: Buffer, subFilter: string | undefined, roots?: readonly string[]) {
   let identity: PdfTimestampValidationIdentity | undefined;
   try {
-    const der = derContents(contents);
+    const der = subFilter === 'adbe.pkcs7.detached' ? detachedPdfSignatureContents(contents) : derContents(contents);
     if (!der) return { report: { status: 'invalid' } as const };
     const envelope = ContentInfo.fromBER(der);
     const cms = new SignedData({ schema: envelope.content });
@@ -76,7 +81,7 @@ async function validationIndexTimestamp(token: ContentInfo, contents: Buffer, ro
 }
 
 export async function inspectPdfSignatures(
-  document: PdfDocumentModel, options: { signal?: AbortSignal; trustAnchors?: readonly string[]; includeValidationEvidence?: boolean;
+  document: PdfDocumentModel, options: { signal?: Pick<AbortSignal,'throwIfAborted'>; trustAnchors?: readonly string[]; includeValidationEvidence?: boolean;
     includeChangeScope?: boolean; evidenceNow?: Date } = {},
 ) {
   const bytes: Buffer = document.originalBytes;
@@ -164,8 +169,7 @@ export async function inspectPdfSignatures(
     const signers: ValidationSigners | undefined = nativeEvidence ? {} : undefined;
     const crypto = await verifyPdfSignatureCms(
       coverage.contents, [bytes.subarray(0, prefixLength), bytes.subarray(suffixStart, coverage.end)], subFilter, options.trustAnchors, signers,
-      { legacyUsageRights: rules.kind === 'usage-rights' && effectivePdfVersion(coveredDocument) === '1.7',
-        legacyCertificates: original.entries.Cert },
+      { legacyCertificates: original.entries.Cert },
     );
     options.signal?.throwIfAborted();
     const declaredQuality = crypto.integrity === 'valid' && ['1.7', '2.0'].includes(effectivePdfVersion(coveredDocument))
@@ -181,7 +185,7 @@ export async function inspectPdfSignatures(
       const index = validationStore?.vri.find(entry => entry.key === hash);
       const token = index?.timestamp && nativeEvidence?.timestamps?.get(index.timestamp.reference);
       const result = token && !index.timeConflict
-        ? await validationIndexTimestamp(token, coverage.contents, options.trustAnchors) : undefined;
+        ? await validationIndexTimestamp(token, coverage.contents, subFilter, options.trustAnchors) : undefined;
       if (index?.timestamp) row.validationIndexTimestamp = result?.report ?? { status: 'invalid' };
       const useIndex = row.kind !== 'timestamp' && row.timestamp?.status !== 'trusted' && result?.report.status === 'trusted' && result.identity;
       if (useIndex) signers.timestamp = useIndex;
@@ -194,17 +198,23 @@ export async function inspectPdfSignatures(
   }
   if (certificationScopes.size) {
     const timestamps = new Map<number, string>();
+    const approvals = new Map<number, string>();
     const duplicate = new Set<number>();
     for (const row of rows) {
-      if (row.kind !== 'timestamp' || !row.attachedToCurrentField || row.timestamp?.status !== 'trusted' ||
-          !row.reference || row.revision === undefined || row.trailingUnsignedBytes) continue;
-      if (timestamps.has(row.revision)) duplicate.add(row.revision);
-      else timestamps.set(row.revision, row.reference);
+      if (!row.attachedToCurrentField || !row.reference || row.revision === undefined || row.trailingUnsignedBytes) continue;
+      const evidence = row.kind === 'timestamp' && row.timestamp?.status === 'trusted' ? timestamps
+        : row.kind === 'approval' && row.integrity === 'valid' ? approvals : undefined;
+      if (!evidence) continue;
+      if (timestamps.has(row.revision) || approvals.has(row.revision)) duplicate.add(row.revision);
+      else evidence.set(row.revision, row.reference);
     }
-    for (const revision of duplicate) timestamps.delete(revision);
+    for (const revision of duplicate) {
+      timestamps.delete(revision);
+      approvals.delete(revision);
+    }
     for (const [row, covered] of certificationScopes) {
       row.changeScope = assessCertifiedPdfChangeScope(covered, document, row.permission!, row.laterRevisions!,
-        row.trailingUnsignedBytes!, getCovered, options.signal, timestamps);
+        row.trailingUnsignedBytes!, getCovered, options.signal, timestamps, approvals);
     }
   }
   if (nativeEvidence) {
@@ -215,6 +225,23 @@ export async function inspectPdfSignatures(
       row.validationEvidence = await assessPdfLongTermEvidence(candidate, documentTimestamps, nativeEvidence, now, options.trustAnchors);
     }
     options.signal?.throwIfAborted();
+  }
+  if(options.includeValidationEvidence!==false) {
+    const observed=(options.evidenceNow ?? new Date()).getTime();
+    for (const row of rows) {
+      if (row.integrity==='unsigned') continue;
+      const evidence=row.validationEvidence && 'timeSource' in row.validationEvidence ? row.validationEvidence : undefined;
+      const stamp=row.timestamp;
+      const from=Date.parse(row.certificate?.validFrom ?? ''),until=Date.parse(row.certificate?.validUntil ?? '');
+      row.offlineVerification={
+        time:row.integrity!=='valid' ? 'unknown' : evidence?.timeSource ??
+          (stamp?.status==='trusted' ? row.kind==='timestamp'?'document':'signature' : stamp?.status ?? 'missing'),
+        revocationAtProof:evidence?.signature?.status ?? (row.kind==='timestamp'?evidence?.timestamp?.status:undefined) ?? 'unknown',
+        revocationNow:evidence?.current?.status ?? 'unknown',
+        certificateAtInspection:!Number.isFinite(from+until+observed)?'unknown':observed<from?'not-yet-valid'
+          :observed>until?'expired':'within-validity',
+      };
+    }
   }
   return { revisions: document.xref.revisions.length as number, entries: rows, ...(validationStore ? { validationStore } : {}) };
 }

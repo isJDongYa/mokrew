@@ -164,6 +164,10 @@ export async function checkPdfSignedRevisionDesktop(context) {
   assert.equal(certification.permission,3);
   assert.equal(certification.integrity,'valid');
   assert.equal(certification.laterRevisions,1);
+  assert.equal(certification.offlineVerification.time,'missing');
+  assert.equal(certification.offlineVerification.revocationNow,'unknown');
+  assert.match(await evaluate(ui(signature+' [data-signature-detail="time-evidence"]')+'?.textContent'),/缺少可验证的时间证据/);
+  assert.match(await evaluate(ui(signature+' [data-signature-detail="offline-revocation"]')+'?.textContent'),/状态未知/);
   const trustMessage=process.env.MOKREW_TEST_SIGNATURE_TRUST==='1'
     ? '证书链受本机或启动配置的根证书信任' : '证书未获准用于 PDF 签名';
   assert.equal(await evaluate(ui(signature+' [data-signature-detail="trust"]')+'?.textContent'),trustMessage);

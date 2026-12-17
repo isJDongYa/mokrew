@@ -5,7 +5,7 @@ import type { PdfOcrBox } from './pdf-ocr-panel.js';
 import type { Workbench } from './web.js';
 
 type Selection = { page: number; total: number; pages: number[]; image?: string; region?: PdfOcrBox };
-export type ScanFilter = { turn: number; deskew: number; sharpen: number; ink: string; quality?: number };
+export type ScanFilter = { turn: number; deskew: number; ink: string; quality?: number };
 type Statistics = { originalBytes: number; outputBytes: number; removed: number };
 export type ScanPreview = Statistics & { before: string; after: string; beforeSize: number[]; afterSize: number[] };
 export type ScanPrepared = Statistics & { edits: Record<string, unknown>[] };
@@ -17,6 +17,7 @@ type Service = {
   preview(source: Source, filter: ScanFilter, signal: AbortSignal): Promise<ScanPreview>;
   prepare(source: Source, filter: ScanFilter, signal: AbortSignal): Promise<ScanPrepared>;
   apply(edits: Record<string, unknown>[], revision: number): Promise<void>;
+  pageOutput(pages:number[],template:string):void;
   export(pages: number[], mode: 'original' | 'page', template: string, signal: AbortSignal): Promise<ScanExport>;
 };
 
@@ -47,8 +48,6 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   const rotation = rotationField.querySelector('select')!;
   const deskewLabel = local('纠偏角度', 'Deskew angle');
   const deskew = numeric(deskewLabel, '0', -15, 15, .1);
-  const sharpenLabel = local('锐化强度', 'Sharpen amount');
-  const sharpen = numeric(sharpenLabel, '0', 0, 100);
   const inkField = pick(local('去除标记', 'Remove marks'), [
     ['none', local('关闭', 'Off')], ['blue', local('蓝色', 'Blue')], ['red', local('红色', 'Red')],
     ['green', local('绿色', 'Green')], ['dark', local('选区内深色笔迹', 'Dark marks in selected region')],
@@ -67,7 +66,7 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   status.setAttribute('role', 'status');
   let busy = false;
   let dialog: HTMLDialogElement | undefined;
-  const inputs = [range, rotation, deskew, sharpen, ink, quality, template];
+  const inputs = [range, rotation, deskew, ink, quality, template];
   const taskButton = (label: string, icon: string, run: (signal: AbortSignal) => Promise<void>) =>
     textButton(label, () => app.act(() => task(run)), icon);
   const preview = taskButton(local('预览校正', 'Preview correction'), 'eye', async signal => {
@@ -109,15 +108,19 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
     status.textContent = local('已应用到 ', 'Applied to ') + chosen.length + local(' 页', ' pages');
   });
   const extract = taskButton(local('提取原图', 'Extract embedded images'), 'image', signal => download('original', signal));
-  const render = taskButton(local('导出页面图像', 'Export page images'), 'download', signal => download('page', signal));
+  const render = taskButton(local('导出页面图像', 'Export page images'), 'download', async () => service.pageOutput(readPages(service.selection()),template.value));
 
   const filters = element('div', 'pdf-scan-fields');
-  filters.append(rotationField, field(deskewLabel, deskew), field(sharpenLabel, sharpen), inkField, field(qualityLabel, quality));
+  filters.append(rotationField, field(deskewLabel, deskew), inkField, field(qualityLabel, quality));
   const actions = element('div', 'pdf-scan-actions');
   actions.append(preview, apply);
   const exports = element('div', 'pdf-scan-actions');
   exports.append(extract, render);
-  root.append(field(rangeLabel, range), filters, scope, actions, field(templateLabel, template), hint, exports, status);
+  const purpose=element('p','muted pdf-scan-purpose',local('纠偏角度只校正图像像素。页面旋转永久改变页面方向，阅读时旋转视图仅临时生效。校正不会把整页原生文字转成图片。',
+    'Deskew corrects image pixels. Page rotation is permanent, while view rotation is temporary. Native text remains text.'));
+  const compression=element('p','muted pdf-compress-purpose',local('JPEG 压缩仅重新编码选中图像，不降低像素尺寸。填写质量值会有损重编码，留空为无损。应用会更改当前文档，建议先另存副本。清理未使用资源在转换页单独导出。',
+    'JPEG compression re-encodes the selected image at the same dimensions. Quality values are lossy. Leave blank for lossless. Apply changes the open document. Save a copy first. Export unused-resource cleanup separately from Convert.'));
+  root.append(field(rangeLabel, range), purpose,filters, compression,scope, actions, field(templateLabel, template), hint, exports, status);
 
   function update() {
     const selection = service.selection();
@@ -139,10 +142,10 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   }
 
   function readFilter(): ScanFilter {
-    if (![deskew, sharpen, quality].every(control => control.checkValidity())) {
+    if (![deskew, quality].every(control => control.checkValidity())) {
       throw new Error(local('请输入范围内的校正数值', 'Enter correction values within the allowed range'));
     }
-    return { turn: Number(rotation.value), deskew: Number(deskew.value), sharpen: Number(sharpen.value), ink: ink.value,
+    return { turn: Number(rotation.value), deskew: Number(deskew.value), ink: ink.value,
       ...(quality.value ? { quality: Number(quality.value) } : {}) };
   }
 

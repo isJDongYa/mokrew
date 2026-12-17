@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { pdfPageUserSpaceTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
+import { pdfPageToUserTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
 import { isPdfDict, isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
 import { createPdfAuthoredContentStreamAst } from '../document/pdfDocumentAst.js';
@@ -10,6 +10,12 @@ const operation = (operator, operands = []) => ({ operator, operands });
 const intersects = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 const validBox = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1];
 
+const validCover = (cover,rect,region) => validBox(cover) && cover.every((value,i)=>{
+    const sign=i<2?-1:1;
+    const padding=(value-rect[i])*sign;
+    return padding>=0 && padding<=2.001 && (!region || sign*(value-region[i])<=.001);
+});
+
 export function transformPdfOcrBox(box, matrix) {
     const [a, b, c, d, e, f] = matrix;
     const corners = [[box[0], box[1]], [box[0], box[3]], [box[2], box[1]], [box[2], box[3]]];
@@ -17,12 +23,6 @@ export function transformPdfOcrBox(box, matrix) {
     const ys = corners.map(([x,y]) => b*x+d*y+f);
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
 }
-function inverse(matrix) {
-    const [a, b, c, d, x, y] = matrix;
-    const det = a*d-b*c;
-    return [d/det, -b/det, -c/det, a/det, (c*y-d*x)/det, (b*x-a*y)/det];
-}
-
 export function planPdfOcrLayers(model, command) {
     if (!Array.isArray(command.pages) || !command.pages.length || command.pages.length > 200) {
         throw new RangeError('A searchable text layer requires up to 200 recognized PDF pages');
@@ -30,7 +30,7 @@ export function planPdfOcrLayers(model, command) {
     const pages = model.getPages();
     const seen = new Set();
     let total = 0;
-    return command.pages.map(({ pageNumber, region, runs }) => {
+    return command.pages.map(({ pageNumber, region, runs, candidateId }) => {
         if (!Number.isSafeInteger(pageNumber) || seen.has(pageNumber) || !pages[pageNumber-1]?.pageRef) {
             throw new RangeError('Invalid or repeated PDF OCR page');
         }
@@ -41,14 +41,16 @@ export function planPdfOcrLayers(model, command) {
         if (region !== undefined && !fits(region)) throw new RangeError('PDF OCR selection is outside the page');
         if (!Array.isArray(runs) || !runs.length || runs.length > 1500) throw new RangeError('PDF OCR has no usable lines or exceeds the page limit');
         for (const run of runs) {
-            if (!run || !fits(run.rect) || region && !intersects(run.rect, region)
+            if (!run || !fits(run.rect) || region && (run.rect[0]<region[0]-.001 || run.rect[1]<region[1]-.001
+                || run.rect[2]>region[2]+.001 || run.rect[3]>region[3]+.001)
+                || run.cover!==undefined && (!fits(run.cover) || !validCover(run.cover,run.rect,region))
                 || !validText(run.text) || (total += run.text.length) > 300_000
                 || !Number.isFinite(run.confidence) || run.confidence < 0 || run.confidence > 1) {
                 throw new RangeError('Invalid PDF OCR line, confidence or geometry');
             }
             encodePdfTextStringHex(run.text);
         }
-        return { page, pageNumber, region, runs };
+        return { page, pageNumber, region, runs, ...(candidateId===undefined?{}:{candidateId}) };
     });
 }
 
@@ -81,11 +83,13 @@ export function planPdfOcrBlockEdit(model, command) {
     if (!isPdfStream(source) || !editableBlock(source.dict.entries)) throw new Error('Choose an editable OCR block on this page');
     if (!validText(text)) throw new RangeError('An editable OCR line must contain 1–1024 characters without line breaks');
     encodePdfTextStringHex(text);
-    const { EchoInkOCRBox:rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color,
+    const { EchoInkOCRBox:rect, EchoInkOCRCover:cover=rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color,
         EchoInkOCRConfidence:confidence } = source.dict.entries;
     if (!validBox(rect) || !Array.isArray(matrix) || matrix.length !== 6 || matrix.some(value => !Number.isFinite(value))
         || !validColor(background) || !validColor(color) || !Number.isFinite(confidence)) throw new Error('Invalid editable OCR block geometry');
-    return { page, target, matrix, runs: [{ rect, text, confidence, background, color }] };
+
+    if (!validCover(cover,rect)) throw new Error('Invalid editable OCR cover');
+    return { page, target, matrix, runs: [{ rect, text, confidence, background, color, cover }] };
 }
 
 export function preparePdfOcrEditPlan(model, command, mode) {
@@ -170,7 +174,7 @@ export function buildPdfOcrLayers(model, command) {
     // A blank glyph keeps the searchable layer invisible even in viewers that ignore Tr for Type 3.
     const hiddenGlyph = visible ? undefined : addContent([operation('d1', [1000, 0, 0, 0, 1000, 1000])]);
     const glyphRefs = new Map();
-    for (const { page, region, runs, target, matrix = inverse(pdfPageUserSpaceTransform(page)) } of plan) {
+    for (const { page, region, runs, target, matrix = pdfPageToUserTransform(page) } of plan) {
         if (!isPdfRef(page.pageRef)) throw new Error('PDF OCR requires an indirect page dictionary');
         const scope = region && transformPdfOcrBox(region, matrix);
         const runBoxes = visible && !editing ? runs.map(run => transformPdfOcrBox(run.rect, matrix)) : [];
@@ -251,7 +255,7 @@ export function buildPdfOcrLayers(model, command) {
                 ToUnicode:add(stream(unicodeMap(group))),
             }));
         }
-        for (const { text, rect, confidence, background, color } of outputRuns) {
+        for (const { text, rect, cover=rect, confidence, background, color, corrected,recognition } of outputRuns) {
             const used = new Set();
             const encoded = [];
             const glyphs = Array.from(text);
@@ -271,13 +275,18 @@ export function buildPdfOcrLayers(model, command) {
                     operation('Tf', [name(resource), size]), operation('Tj', [Buffer.from(hex, 'hex').toString('latin1')]),
                 ]), operation('ET')];
             const paint = visible ? [operation('q'), operation('cm', matrix), operation('rg', background),
-                operation('re', [rect[0], rect[1], width, height]), operation('f'),
+                operation('re', [cover[0], cover[1], cover[2]-cover[0], cover[3]-cover[1]]), operation('f'),
                 operation('Q'), operation('rg', color)] : [];
             const block = addContent([operation('q'), ...paint, ...drawText, operation('Q')], {
                 EchoInkOCR:true, EchoInkOCRBounds:transformPdfOcrBox(rect,matrix), EchoInkOCRConfidence:confidence,
+                ...(typeof corrected==='boolean'?{EchoInkOCRCorrected:corrected}:{}),
+                ...(recognition?{MokrewRecognition:dict({Channel:name(recognition.channel),
+                    RequestRevision:recognition.revision,SourceRevision:recognition.pageRevision,Line:recognition.line,
+                    Input:recognition.input,Languages:recognition.languages,ReviewCount:recognition.reviewed,
+                    Confirmed:recognition.confirmed})}:{}),
                 EchoInkOCRFonts:[...used].map(name),
                 ...(visible ? { EchoInkOCRText:Buffer.from(encodePdfTextStringHex(text),'hex').toString('latin1'),
-                    EchoInkOCRBox:rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color } : {}),
+                    EchoInkOCRBox:rect, EchoInkOCRCover:cover, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color } : {}),
             });
             if (editing) {
                 contents.splice(editIndex, 0, block);

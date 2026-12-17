@@ -1,7 +1,7 @@
 import { decodePdfStreamDataWithDiagnostics } from '../filters/pdfFilters.js';
 import { parsePdfContentStreamAst } from '../content/pdfContentStream.js';
-import { createPdfDocumentAst, materializePdfDocumentAst, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
-import { rewritePdfDocument } from '../document/pdfFullRewrite.js';
+import { applyPdfDocumentAstMutation, compilePdfDocumentAst, createPdfDocumentAst, materializePdfDocumentAst,
+  parsePdfDocumentAst, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict,isPdfRef,isPdfStream,objectKey } from '../syntax/pdfValues.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
@@ -188,7 +188,7 @@ function scanResources(model:PdfDocumentModel,signal?:AbortSignal): Usage {
     if (ast.trailingOperandCount || ast.compatibilityDepth) scope.incomplete=true;
     for (const node of ast.nodes) {
       step();
-      if (node.operandError || !node.supported && !node.ignoredInCompatibility) {
+      if (node.operandError || !node.supported || node.ignoredInCompatibility) {
         scope.incomplete=true;
         continue;
       }
@@ -322,6 +322,27 @@ export function createPdfResourceCleanupCopy(source:CleanupSource,signal?:AbortS
   const plan=scanResources(model,signal);
   if (!plan.removals.length) throw new Error('当前 PDF 没有可清理的未使用资源。');
   signal?.throwIfAborted();
-  const result=rewritePdfDocument(model,value=>plan.replacements.get(value as Dictionary),{preservePageTree:true});
-  return {base64:(result.bytes as Buffer).toString('base64'),pages:result.pages,removed:plan.removals.length,size:result.bytes.length};
+  // Each direct resource dictionary belongs to a page, pages node, program
+  // stream or font. Indirect dictionaries are replaced at their own object.
+  const objects=[];
+  for (const {objectNumber,generationNumber,value} of model.objects.values()) {
+    signal?.throwIfAborted();
+    const owner=(isPdfStream(value) ? value.dict : value) as Dictionary;
+    if (!isPdfDict(owner)) continue;
+    const replacement=plan.replacements.get(owner);
+    const nested=plan.replacements.get(owner.entries.Resources as Dictionary);
+    if (!replacement && !nested) continue;
+    const dict=replacement ?? {...owner,entries:{...owner.entries,Resources:nested}};
+    objects.push({ref:{kind:'ref',objectNumber,generationNumber},value:isPdfStream(value)?{...value,dict}:dict});
+  }
+  const fork=createPdfDocumentAst(model,{repairPageTree:false});
+  const changed=applyPdfDocumentAstMutation(fork,{objects});
+  if (changed===fork) throw new Error('未找到需要清理的资源字典。');
+  signal?.throwIfAborted();
+  const bytes=compilePdfDocumentAst(changed,{mode:'full',preservePageTree:true}) as Buffer;
+  signal?.throwIfAborted();
+  const reopened=parsePdfDocumentAst(bytes,{strictPageTree:true});
+  if (reopened.pages.length!==fork.pages.length || reopened.model.objectReferences.unresolved.length ||
+      scanResources(reopened.model,signal).removals.length) throw new Error('清理后的 PDF 未通过引用复核，已停止输出。');
+  return {base64:bytes.toString('base64'),pages:reopened.pages.length,removed:plan.removals.length,size:bytes.length};
 }

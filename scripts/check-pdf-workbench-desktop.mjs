@@ -41,10 +41,12 @@ export async function checkPdfWorkbenchDesktop(context) {
   await tab('开始');
   await tool('属性窗格');
   const props = await until(() => rect(pane),'open the property pane for the selected native object');
-  const grip = await rect('.word-properties-grip:not([hidden])');
+  const grip = await rect('.word-properties-grip:not(.pdf-navigation-grip):not([hidden])');
   const origin = { x:grip.left+grip.width/2,y:grip.top+Math.min(grip.height/2,150) };
+  assert.equal(await evaluate('document.elementFromPoint('+origin.x+','+origin.y+')?.matches(".word-properties-grip:not(.pdf-navigation-grip)")'),true);
   await sendPointer('mousePressed',origin,'left',1);
   await sendPointer('mouseMoved',{x:origin.x-75,y:origin.y},'left',1);
+  await shot('pdf-workbench-properties-grip');
   await until(async () => (await rect(pane)).width > props.width+50,'resize the native PDF property pane with the pointer');
   await sendPointer('mouseReleased',{x:origin.x-75,y:origin.y},'left',0);
   const field = await currentField('station');

@@ -3,7 +3,7 @@ import {numeric,officeLabel,records,stringValue} from './office-ribbon.js';
 import type {Fields} from './office-ribbon.js';
 import type {Workbench} from './web.js';
 
-export function showPdfConformanceCopy(app:Workbench,options:Fields,signal:AbortSignal,
+export function showPdfConformanceCopy(app:Workbench,options:Fields,source:{name:string;revision:number},signal:AbortSignal,
   run:(profile:string,signal:AbortSignal)=>Promise<Fields>,download:(profile:string,base64:string)=>void) {
   if(signal.aborted) return;
   const local=(zh:string,en:string)=>officeLabel(app,[zh,en]);
@@ -13,6 +13,9 @@ export function showPdfConformanceCopy(app:Workbench,options:Fields,signal:Abort
   const header=element('header');
   header.append(element('strong','',title),button(local('关闭','Close'),()=>dialog.close(),'x'));
   const body=element('div','pdf-clean-copy-options');
+  const origin=element('p','pdf-conformance-source',source.name+' · '+local('修订 ','Revision ')+source.revision);
+  const preservation=element('p','muted',local('保留当前页面、图形资源、字体、标签和交互。根据所选配置验证这些内容，并列出失败规则。',
+    'Keeps the current pages, graphics resources, fonts, tags, and interactions. Validation checks them against the selected profile and lists any failed rules.'));
   const label=element('label','field');
   const profileLabel=local('PDF/A 配置','PDF/A profile');
   const selector=element('select');
@@ -72,7 +75,7 @@ export function showPdfConformanceCopy(app:Workbench,options:Fields,signal:Abort
     status.textContent='veraPDF '+stringValue(options.version);
   });
   footer.append(verify,save);
-  body.append(label,status,rules);
+  body.append(origin,preservation,label,status,rules);
   dialog.append(header,body,footer);
   const close=()=>dialog.close();
   signal.addEventListener('abort',close,{once:true});

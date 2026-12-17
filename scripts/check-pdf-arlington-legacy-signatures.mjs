@@ -41,7 +41,9 @@ const identity = new X509Certificate(readFileSync(signer));
 const toPdfBytes = data => ({ kind: 'hex-bytes', data });
 const digest = (bytes, algorithm = 'sha256') => createHash(algorithm).update(bytes).digest();
 const hex = bytes => digest(bytes).toString('hex');
-const options = { trustAnchors: [readFileSync(root, 'utf8')] };
+// The public historical test CA need not own the new approval key.
+const archiveRoot=mode==='verify' && process.env.MOKREW_TEST_ARCHIVE_CA || root;
+const options = { trustAnchors: [...new Set([archiveRoot,root].map(path=>readFileSync(path,'utf8')))] };
 const openssl = process.env.MOKREW_TEST_OPENSSL ?? '/opt/homebrew/bin/openssl';
 const doRun = (command, args) => execFileSync(command, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
 const ssl = args => doRun(openssl, args);
@@ -161,11 +163,14 @@ function checkIndependent(model, signature, edition, work) {
     const wrapped = fromBER(encoded).result;
     assert.ok(wrapped instanceof OctetString);
     writeFileSync(signatureFile, Buffer.from(wrapped.getValue()));
-    writeFileSync(publicKey, identity.publicKey.export({ type: 'spki', format: 'pem' }));
+    const cert=model.resolve(model.objects.get(signature.reference).value.entries.Cert);
+    const leaf=new X509Certificate(Buffer.from(Array.isArray(cert)?cert[0]:cert,'latin1'));
+    assert.ok(leaf.verify(new X509Certificate(readFileSync(archiveRoot)).publicKey));
+    writeFileSync(publicKey,leaf.publicKey.export({type:'spki',format:'pem'}));
     assert.match(ssl(['dgst', '-' + edition.digest, '-verify', publicKey, '-signature', signatureFile, bytesFile]).toString(), /Verified OK/u);
   } else {
     writeFileSync(signatureFile, encoded);
-    assert.deepEqual(ssl(['cms', '-verify', '-binary', '-inform', 'DER', '-in', signatureFile, '-CAfile', root, '-purpose', 'any',
+    assert.deepEqual(ssl(['cms', '-verify', '-binary', '-inform', 'DER', '-in', signatureFile, '-CAfile', archiveRoot, '-purpose', 'any',
       ...(signatureRequirements?['-content',bytesFile]:[])]),signatureRequirements ? covered : digest(covered,'sha1'));
   }
   return hex(covered);
@@ -294,7 +299,7 @@ try {
     for (const edition of editions) generate(edition, work);
     writeFileSync(join(fixtures, 'fixture-legacy-root.pem'), readFileSync(root));
   }
-  assert.deepEqual(readFileSync(join(fixtures, 'fixture-legacy-root.pem')), readFileSync(root));
+  assert.deepEqual(readFileSync(join(fixtures, 'fixture-legacy-root.pem')), readFileSync(archiveRoot));
   const password = 'synthetic-only-legacy-signatures';
   const pfx = ssl(['pkcs12', '-export', '-in', signer, '-inkey', privateKey, '-certfile', root, '-passout', 'pass:' + password]);
   const results = [];

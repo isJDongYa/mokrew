@@ -35,10 +35,11 @@ function packInput(input: Input, store: StoreText): StoredInput {
   const { prompt, referenceText, references, ...attributes } = input;
   return {
     ...attributes,
-    prompt: referenceText || prompt === userPrompt(input) ? undefined : prompt,
+    prompt: referenceText || references.some(ref=>ref.kind==='document' && ref.transientPdf) || prompt === userPrompt(input) ? undefined : prompt,
     referenceText: referenceText?.map(item => ({ ...item, text: store(item.text) })),
     references: references.map(reference => {
       if (reference.kind === 'skill' && reference.content !== undefined) return { ...reference, content: store(reference.content) };
+      if (reference.kind==='document' && reference.transientPdf) return {...reference,excerpt:undefined};
       if (reference.kind === 'text' || reference.kind === 'document' && reference.excerpt !== undefined) {
         return { ...reference, excerpt: store(reference.excerpt!) };
       }
@@ -61,7 +62,10 @@ function unpackInput(input: StoredInput, load: LoadText): Input {
   return { ...parts, prompt: prompt ?? userPrompt(parts) };
 }
 
-function packPayload(name: string, { input, result }: Pick<ToolCall, 'input' | 'result'>, store: StoreText): StoredPayload {
+function packPayload(name: string, { input, result }: Pick<ToolCall, 'input' | 'result'>, store: StoreText, protectedIds?:ReadonlySet<string>): StoredPayload {
+  if (name.startsWith('document_') && (result?.transientPdf || typeof input.id==='string' && protectedIds?.has(input.id))) {
+    return {input:{id:input.id},result:result && {ok:result.ok,transientPdf:true,text:'受保护 PDF 内容仅在当前会话可用，请重新授权后读取。'}};
+  }
   let writtenContent: ContentRef | undefined;
   let savedInput = input;
   if (name === 'file_write' && typeof input.content === 'string') {
@@ -91,19 +95,19 @@ function unpackCall({ input, result, writtenContent, ...call }: StoredCall, load
   return { ...call, ...unpackPayload({ input, result, writtenContent }, load) };
 }
 
-export function packEffect(effect: UncertainEffect, store: StoreText): StoredEffect {
-  return { ...effect, ...packPayload(effect.tool, effect, store) };
+export function packEffect(effect: UncertainEffect, store: StoreText, protectedIds?:ReadonlySet<string>): StoredEffect {
+  return { ...effect, ...packPayload(effect.tool, effect, store, protectedIds) };
 }
 
 export function unpackEffect({ input, result, writtenContent, ...effect }: StoredEffect, load: LoadText): UncertainEffect {
   return { ...effect, ...unpackPayload({ input, result, writtenContent }, load) };
 }
 
-export function packTurn(turn: Turn, store: StoreText): StoredTurn {
+export function packTurn(turn: Turn, store: StoreText, protectedIds?:ReadonlySet<string>): StoredTurn {
   return { ...turn, input: packInput(turn.input, store), supplements: (turn.supplements ?? []).map(input => packInput(input, store)),
     cancelledSupplements: (turn.cancelledSupplements ?? []).map(input => packInput(input, store)),
     steps: turn.steps.map(step => step.kind === 'supplement' ? { ...step, input: packInput(step.input, store) }
-      : { ...step, tools: step.tools.map(call => ({ ...call, ...packPayload(call.name, call, store) })) }) };
+      : { ...step, tools: step.tools.map(call => ({ ...call, ...packPayload(call.name, call, store, protectedIds) })) }) };
 }
 
 export function unpackTurn(turn: StoredTurn, load: LoadText): Turn {

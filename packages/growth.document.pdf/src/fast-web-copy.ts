@@ -30,13 +30,15 @@ function execute(spawn:ProcessEnvironment['spawn'],path:string,input:string,sign
     });
     let processError:Error|undefined;
     child.once('error',error=>{processError=error});
-    child.once('close',code=>{
+    child.once('close',(code,termination)=>{
       if (cancel.aborted) { reject(cancel.reason); return }
-      if (processError) { reject(processError); return }
       if (size>2*limit) { reject(new Error('线性化后的 PDF 超出输出大小限制。')); return }
-      if (code!==0 || size<1) {
+      if (processError || code!==0 || size<1) {
         const diagnostic=details.trim().replaceAll(input,basename(input));
-        reject(new Error(diagnostic || 'QPDF 未能生成用于快速 Web 查看的 PDF。'));
+        const status=termination??(code===0?'输出为空':'退出码 '+String(code));
+        reject(Object.assign(new Error('QPDF 线性化失败（'+status+'）。当前文档未更改，可以重新导出。'+diagnostic,
+          {cause:processError}),{code:'PDF_HELPER_FAILED',stage:'linearize',helper:'qpdf',
+          exitCode:code,termination,recovery:'retry-copy'}));
         return;
       }
       accept(Buffer.concat(chunks,size));

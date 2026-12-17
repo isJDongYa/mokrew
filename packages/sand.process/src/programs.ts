@@ -100,11 +100,6 @@ export function programCandidates(kind: ProgramKind): ProgramLocation[] {
       add(fileURLToPath(new URL('../qpdf/bin/qpdf', import.meta.url)), 'runtime');
     }
     if (windows) add(fileURLToPath(new URL('../qpdf/qpdf.exe', import.meta.url)), 'runtime');
-  } else if (kind === 'mutool') {
-    const binary=windows ? 'mutool.exe' : 'mutool';
-    add(process.env.MOKREW_MUTOOL,'environment');
-    onPath([binary]);
-    for (const directory of systemBins) add(join(directory,binary),'system');
   } else if (kind === 'verapdf') {
     const names = windows ? ['verapdf.exe', 'verapdf.bat', 'verapdf.cmd'] : ['verapdf'];
     add(process.env.MOKREW_VERAPDF, 'environment');
@@ -255,10 +250,6 @@ async function qpdfInfo(path: string, signal: AbortSignal): Promise<Omit<Program
   const version = /^qpdf version (\d+\.\d+\.\d+)\b/u.exec(await probe(path,['--version'],signal))?.[1];
   return version ? {version} : {problem:'unrecognized'};
 }
-async function mutoolInfo(path: string, signal: AbortSignal): Promise<Omit<ProgramProbe,'path'>> {
-  const version=/^mutool version (\d+\.\d+\.\d+)\b/iu.exec(await probe(path,['-v'],signal))?.[1];
-  return version ? {version} : {problem:'unrecognized'};
-}
 
 async function veraPdfInfo(path:string,signal:AbortSignal):Promise<Omit<ProgramProbe,'path'>> {
   const javaHome=process.env.JAVA_HOME;
@@ -274,7 +265,6 @@ export async function inspectProgram(kind: ProgramKind, path: string, signal: Ab
   if (!executable(path)) return { path, problem: 'notExecutable' };
   try {
     const info = kind === 'qpdf' ? await qpdfInfo(path,signal)
-      : kind === 'mutool' ? await mutoolInfo(path,signal)
       : kind === 'verapdf' ? await veraPdfInfo(path,signal)
       : await (kind === 'node' ? nodeInfo(path, signal) : kind === 'shell' ? shellInfo(path, signal) : chromeInfo(path, signal));
     const nodeCommand = kind === 'node' && (windows ? /^node\.exe$/iu.test(basename(path)) : basename(path) === 'node')

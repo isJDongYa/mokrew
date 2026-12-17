@@ -8,10 +8,11 @@ import { flattenAppearanceObject, planPdfFlattenAppearance } from './pdfFlattenA
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { pdfDict as dict, resolvePdfArray as array, resolvedPdfDict as dictionary } from './pdfSessionMutationValues.js';
 
-export function isPdfFlattenCommand(kind) { return kind === 'pdf.flattenFields' || kind === 'pdf.flattenAnnotations'; }
+export function isPdfFlattenCommand(kind) { return kind === 'pdf.deleteFormFields' || kind === 'pdf.flattenFields' || kind === 'pdf.flattenAnnotations'; }
 
 export function planPdfFlatten(model, command) {
-    const flattenFields = command.kind === 'pdf.flattenFields';
+    const deleting = command.kind === 'pdf.deleteFormFields';
+    const flattenFields = deleting || command.kind === 'pdf.flattenFields';
     const ids = flattenFields ? command.fieldIds : command.annotationIds;
     if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string')) {
         throw new TypeError('Select distinct PDF fields or annotations to flatten');
@@ -23,6 +24,19 @@ export function planPdfFlatten(model, command) {
     const form = dictionary(model, model.catalog.entries.AcroForm);
     if (flattenFields && (selectedFields.length !== ids.length || !form || form.entries.XFA !== undefined)) {
         throw new Error('Select editable terminal fields from a PDF AcroForm');
+    }
+    const names=new Set(selectedFields.map(field=>field.name));
+    for (const field of fields) {
+        if(requested.has(field.id)){
+            if (field.type==='Sig' && (!deleting || field.signatureStatus!=='unsigned'))throw new Error('不能删除已签名字段或展平签名。');
+            if (field.ref && field.widgets?.some(w=>w.signatureStatus==='signed'))throw new Error('签名控件不可移除。');
+            continue;
+        }
+        if (!field.calculation)continue;
+        const rule=field.calculation.rule;
+        const unknown=!rule && field.additionalActions?.find(action=>action.event==='C')?.action?.script;
+        if (rule?.names.some(name=>names.has(name)) || unknown && [...names].some(name=>unknown.includes(name)))
+            throw new Error('保留的计算字段 '+field.name+' 仍引用所选字段，请一并处理。');
     }
     const widgetOwners = new Map();
     for (const field of selectedFields) for (const widget of field.widgets ?? []) {
@@ -50,7 +64,8 @@ export function planPdfFlatten(model, command) {
             if (!field && (flattenFields || snapshot.subtype === 'Widget' || !requested.has(key))) continue;
             const annotation = dictionary(model, value);
             if (!isPdfRef(page.pageRef)) throw new Error('PDF page has no editable indirect dictionary');
-            const placement = planPdfFlattenAppearance(model, annotation, field, snapshot);
+            if (deleting && annotation.entries.StructParent!==undefined)throw new Error('不能删除仍与结构树关联的表单控件。');
+            const placement = deleting ? undefined : planPdfFlattenAppearance(model, annotation, field, snapshot,command.includeLinkBorder===true);
             selected.set(index, { value, placement });
             located.add(key);
             if (isPdfRef(value)) removed.add(pdfStructureRefKey(value));
@@ -166,6 +181,7 @@ export function writePdfFlatten(model, command, addObject, addContentStream, nex
                 operations.push(`/OC /${alias} BDC`);
             }
             operations.push('q', `${placement.fit.map(number => Number(number.toFixed(10))).join(' ')} cm`, `/${alias} Do`, 'Q');
+            if(placement.frame?.length)operations.push(...placement.frame);
             if (placement.optionalContent !== undefined) operations.push('EMC');
         }
         if (operations.length) {

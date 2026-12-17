@@ -5,9 +5,8 @@ import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues
 const keyOf = ref => objectKey(ref.objectNumber, ref.generationNumber);
 export const omitPdfValue = Symbol('omit PDF value');
 
-export function inspectReachablePdfValues(model) {
+export function inspectReachablePdfValues(model, references = new Set<string>()) {
     const pending = [model.trailer.entries.Root, model.trailer.entries.Info];
-    const references = new Set();
     const visited = new Set();
     const values = [];
     while (pending.length) {

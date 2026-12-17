@@ -4,9 +4,12 @@ import { composePdfSoftMaskSurface, copyPdfCanvasState, createPdfSoftMaskSurface
 import { clampPdfAlpha, PdfCanvasRenderError, resolvePdfCanvasBitmapSize } from './canvasBasics.js';
 import { averagePdfMeshColor, makePdfCanvasShadingPattern, paintPdfCanvasShading, pdfColorToCss } from './canvasShading.js';
 import { appendPdfGlyphPathToContext, missingGlyphResourceError } from './canvasGlyphs.js';
+import { standardGlyphPainter } from './pdfStandardGlyph.js';
 import { applyPdfMatrixToContext } from './canvasMatrix.js';
 import { paintPdfCanvasCommands } from './pdfCanvasCommandPainter.js';
 import { loadPdfImageResource } from './canvasImages.js';
+import { pdfTileReplayBounds } from './pdfTileReplay.js';
+export { pdfTileReplayBounds };
 export { PdfCanvasRenderError, pdfBlendModeToCanvasOperation, resolvePdfCanvasBitmapSize } from './canvasBasics.js';
 export async function renderPdfPageToCanvas({ canvas, page, renderResources, scale, devicePixelRatio = 1, signal, browserRuntime,
     rasterTile = undefined as { x:number; y:number; width:number; height:number } | undefined,
@@ -21,6 +24,30 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
         || rasterTile.x+rasterTile.width>pageBitmap.width || rasterTile.y+rasterTile.height>pageBitmap.height)) {
         throw new PdfCanvasRenderError('pdf-render-canvas.invalid-tile','PDF raster tile lies outside the destination bitmap.');
     }
+    if (rasterTile) {
+        const clip = pdfTileReplayBounds(page.renderOps, pageBitmap, rasterTile);
+        if (clip !== rasterTile) {
+            signal?.throwIfAborted();
+            const scratch = browserRuntime.document.createElement('canvas');
+            try {
+                await paintPdfRegion({canvas:scratch,page,renderResources,scale,devicePixelRatio,signal,
+                    browserRuntime,rasterTile:clip,sharedImageCache},scratch.getContext('2d'),pageBitmap);
+                signal?.throwIfAborted();
+                canvas.width=rasterTile.width;
+                canvas.height=rasterTile.height;
+                rootContext.drawImage(scratch, clip.x-rasterTile.x, clip.y-rasterTile.y);
+            } finally {
+                scratch.width=scratch.height=0;
+            }
+            return;
+        }
+    }
+    return paintPdfRegion({canvas,page,renderResources,scale,devicePixelRatio,signal,browserRuntime,rasterTile,
+        sharedImageCache},rootContext,pageBitmap);
+}
+
+async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRatio,signal,browserRuntime,rasterTile,
+    sharedImageCache},rootContext,pageBitmap) {
     const bitmapSize = rasterTile ? {width:rasterTile.width,height:rasterTile.height} : pageBitmap;
     canvas.width = bitmapSize.width;
     canvas.height = bitmapSize.height;
@@ -44,7 +71,9 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
             sharedImageCache.set(resourceId, pending);
             return pending;
         };
-        const initialMatrix = initialPdfCanvasMatrix(pageBitmap.height, scale, devicePixelRatio);
+        // Canvas allocation rounds outwards, but the PDF baseline is relative
+        // to the mathematical page edge, including when rendering a tile.
+        const initialMatrix = initialPdfCanvasMatrix(page.height * scale * devicePixelRatio, scale, devicePixelRatio);
         if (rasterTile) {
             initialMatrix[4] -= rasterTile.x;
             initialMatrix[5] -= rasterTile.y;
@@ -156,6 +185,7 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
             context.clip('nonzero');
             context.beginPath();
         };
+        const paintStandard = standardGlyphPainter(() => browserRuntime.document.createElement('canvas'));
         const paintGlyphRun = (command) => {
             if (command.renderingMode === 3) {
                 return;
@@ -172,6 +202,12 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
                 }
                 context.save();
                 applyPdfMatrixToContext(context, command.glyphs.slice(cursor + 1, cursor + 7));
+                if (command.standardEm && command.renderingMode === 0 && !fillMeshShading && !activeKnockoutGroup()
+                    && browserRuntime?.document?.createElement
+                    && paintStandard(context, path, glyphIndex, command.standardEm, clampPdfAlpha(fillAlpha))) {
+                    context.restore();
+                    continue;
+                }
                 if (command.renderingMode >= 4) {
                     textClipStack.at(-1)?.push({ matrix: matrixSnapshot(), path });
                 }

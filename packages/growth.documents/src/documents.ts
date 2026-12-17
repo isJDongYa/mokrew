@@ -21,6 +21,7 @@ import { WorkbookPresence } from './sheet-presence.js';
 import { compileWorksheetOutput } from './xlsx-output.js';
 import { WorkbookRequests } from './xlsx-requests.js';
 import { readWorkbookAst } from './xlsx-read.js';
+import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { now, optionalString, record, string } from '@mokrew/contracts/schema';
@@ -30,11 +31,13 @@ import type { Store } from '@mokrew/storage';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { pptxSelectionReply, sessionOwner, tool, ToolExecutionError } from '@mokrew/contracts/tool';
 import type { ToolContext } from '@mokrew/contracts/tool';
+import { PdfLiveAccess } from './pdf-live-access.js';
 import { PdfCertificateRegistry } from './pdf-certificates.js';
 import { readWordVersion, WordFileBackups } from './word-versions.js';
 import { convertPdfToPptx } from './pdfPptxConversion.js';
 import { convertPdfToDocx } from './pdfDocxConversion.js';
 import { convertPdfToXlsx } from './pdfXlsxConversion.js';
+import { pdfReadSelectorSchema, pdfSnapshotIdentity, readPdfSnapshot } from './pdf-read.js';
 import { readOfficeSelection } from './reference-selection.js';
 
 type Fields = Record<string, unknown>;
@@ -54,26 +57,12 @@ function wordReadSource(entry: {id:string; revision:number} | {path:string; vers
   return source;
 }
 
+type PdfOutputReader = { id:string; provider:DocumentEngine; origin:Fields; verify:()=>void };
 type PdfXrefCompanion = { id: string; name: string; path: string; hash: string };
 const xrefCompanionLimit = 8;
 const xrefStorageId = /^xref-[a-f0-9-]{36}$/u;
 type NativeDocumentCommand = Fields & { kind: string };
 const commandKind = /^[a-z][a-z0-9]*(?:\.[A-Za-z][A-Za-z0-9]*)+$/u;
-const pdfReadSelectorSchema = {
-  type: 'object',
-  required: ['scope'],
-  properties: {
-    scope: { type: 'string', enum: ['overview', 'page', 'content-stream', 'node', 'object'],
-      description: '读取当前 PDF AST。page 返回页面和内容流引用，content-stream 分页读取操作，node 读取稳定节点 ID，object 查看原生间接对象。' },
-    page: { type: 'integer', minimum: 1, description: 'scope=page 时必填，第一页为 1。' },
-    objectNumber: { type: 'integer', minimum: 1, description: 'content-stream 或 object 的对象号。' },
-    generationNumber: { type: 'integer', minimum: 0, description: 'PDF 对象代号，默认为 0。' },
-    nodeId: { type: 'string', description: 'scope=node 时必填，使用当前 AST 返回的节点 ID。' },
-    offset: { type: 'integer', minimum: 0, description: '使用上次返回的 nextOffset 继续。' },
-    limit: { type: 'integer', minimum: 1, maximum: 100 },
-  },
-  additionalProperties: false,
-};
 const nativeDocumentCommandSchema = {
   type: 'object',
   required: ['kind'],
@@ -102,9 +91,14 @@ const pdfEditSchema = {
   required: ['operation'],
   properties: {
     operation: { type: 'string', pattern: '^[a-z][A-Za-z0-9]*$',
-      description: 'PDF Editor operation such as replaceText, setTextStyle, setTextBlockGeometry or setImagePlacement. Use batch with edits for one atomic edit.' },
+      description: 'PDF Editor operation such as replaceText, setTextStyle, setTextBlockGeometry, setImagePlacement or transformPageContent. For transformPageContent use positive scale, dx and dy in default page coordinates. This also transforms annotations, fields and local destinations. Page boxes stay fixed. Use batch with edits for one atomic edit.' },
     pageNumber: { type: 'integer', minimum: 1 },
+    pageId:{type:'string',description:'PDF 页的原生 ID，可按此身份在同一批编辑中跟踪移位的页面。'},
+    expectedInstances:{type:'array',minItems:1,maxItems:10000,items:{type:'string',maxLength:4096},
+      description:'replaceImageDefinition 需先从 objects 收集对应 definition 的全部 instanceKey，并传入同一版本的 documentId、revision、objectNumber 与 generationNumber。单处替换请用 replaceImageOccurrence。'},
+    rotationDelta:{type:'integer',enum:[-270,-180,-90,90,180,270],description:'setPageGeometry 的相对旋转，与绝对 rotation 互斥。'},
     target: { type: 'object', description: 'The PDF object or text target returned by document_read. Use the current AST node and revision.' },
+    flow: {type:'string',enum:['inline','preserve-position'],description:'replaceText 的行内续排或原位替换，原位模式保留后续字形位置。'},
   },
   additionalProperties: true,
 };
@@ -247,6 +241,33 @@ function withWordCommandDates(command: Fields, fromAgent: boolean): Fields {
 }
 
 type RelocatedWorkbook={bytes:Uint8Array;baseline?:Uint8Array;history:Fields[]};
+type PdfTransaction = {
+  actor:'agent'|'user';
+  operations:string[];
+  revision:number;
+  request?:{id:string;digest:string};
+  replay?:{version:1;digest:string};
+};
+
+// The persisted sequence includes redo entries. Detect missing, reordered or
+// corrupted commands before any of the original content is made available.
+// Encrypted command payloads remain authenticated by the credential store.
+function pdfReplayDigest(id:string, index:number, command:Fields) {
+  return versionOf(Buffer.from(JSON.stringify([1,id,index,command])));
+}
+
+// Persist only the operation names and request and replay digests. Content stays in the
+// normal protected or unprotected command history, never in these receipts.
+function pdfRequestIdentity(args:Fields, actor:PdfTransaction['actor']) {
+  if (args.requestId===undefined) return;
+  if (typeof args.requestId!=='string' || !/^[a-zA-Z0-9._:-]{1,128}$/u.test(args.requestId)) {
+    throw new Error('PDF 编辑请求标识无效');
+  }
+  const digest=versionOf(Buffer.from(JSON.stringify([actor,args.revision,args.edit,args.command],(_,value)=>
+    value && typeof value==='object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key=>[key,value[key]])) : value)));
+  return {id:versionOf(Buffer.from(args.requestId)),digest};
+}
 
 export interface DocumentEntry {
   lineage?: string[];
@@ -256,6 +277,10 @@ export interface DocumentEntry {
   shared?: true;
   liveSource?: true;
   recoveryBase?: string;
+  pdfInstance?: string;
+  pdfCertificateSession?: true;
+  pdfEditorOwner?: string;
+  pdfTransactions?: (PdfTransaction|null)[];
   sessionId?: string;
   homeWorkspaceId?: string;
   workspaceId?: string;
@@ -291,7 +316,7 @@ export class Documents {
   readonly certificates: PdfCertificateRegistry;
   private readonly folder: string;
   private readonly wordBackups: WordFileBackups;
-  private readonly sessions = new DocumentSessions<{ format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>(format => this.formatEngine(format));
+  private readonly sessions = new DocumentSessions<{ format: Format; provider: DocumentEngine; path?: string; ready: Promise<void>; pdfAccess?:PdfLiveAccess }>(format => this.formatEngine(format));
   private readonly engines = this.sessions.bindings;
   private readonly workbookSaves = new Map<string, Promise<void>>();
   // Keep only registration IDs, scoped by the live engine instance.
@@ -311,6 +336,9 @@ export class Documents {
   }
   private readonly pptxRequests = new Map<string, { entries: Map<string, PptxRequest>; completed: number }>();
   readonly presentationEditors = new PptxEditorUse();
+  // An engine session can have multiple async saves. A completed save invalidates
+  // older continuations even when the resulting bytes match the previous version.
+  private readonly pdfPublications = new WeakMap<object, object>();
   private readonly sourceStamps = new Map<string, string>();
 
   constructor(readonly store: Store, readonly resources: Pick<Resources, 'bytes' | 'create' | 'describe' | 'get'>,
@@ -340,6 +368,8 @@ export class Documents {
       const data=this.files.readFileSync(join(this.folder, entry.recoveryBase));
       if (entry.format==='xlsx' && 'base-'+versionOf(data)!==entry.recoveryBase)
         throw Object.assign(new Error('工作簿恢复基线损坏，已保留原文件'),{code:'XLSX_RECOVERY_BASE'});
+      if (entry.format === 'pdf' && 'base-' + versionOf(data) !== entry.recoveryBase)
+        throw new Error('PDF 恢复基线摘要不符，已保留草稿和恢复文件');
       return data;
     }
     if (entry.path) return this.files.readFileSync(entry.path);
@@ -378,6 +408,7 @@ export class Documents {
             entry.history = [];
             delete entry.docxSelections;
             delete entry.xlsxJournal;
+            delete entry.pdfTransactions;
             delete entry.protectedHistory;
             delete entry.recoveryBase;
             entry.cursor = entry.cleanCursor = 0;
@@ -424,6 +455,17 @@ export class Documents {
   }
   private history(entry: DocumentEntry): Fields[] {
     const sealed = entry.protectedHistory;
+    if (!sealed && entry.format === 'pdf') {
+      if (entry.format === 'pdf' && entry.pdfTransactions?.some(t => t?.replay)) {
+        if (entry.history.length !== entry.pdfTransactions.length) throw new Error('PDF 恢复命令数量不符，已保留草稿');
+        for (const [index, transaction] of entry.pdfTransactions.entries()) {
+          const replay = transaction?.replay;
+          if (replay && (replay.version !== 1 || replay.digest !== pdfReplayDigest(entry.id,index,entry.history[index]!)))
+            throw new Error('PDF 恢复命令第 ' + (index + 1) + ' 步版本或摘要不符，已保留草稿');
+        }
+      }
+      return entry.history;
+    }
     const description = entry.format === 'docx' ? '受保护的 Word 编辑历史' : entry.format === 'pdf' ? '受保护的 PDF 编辑历史' : '受保护的文档编辑历史';
     const saved = sealed && record(JSON.parse(this.credentials.get(sealed.credential)), description);
     if (sealed && (!saved || saved.id !== entry.id || !Array.isArray(saved.commands) || saved.commands.length !== sealed.length))
@@ -445,10 +487,14 @@ export class Documents {
     if(item.format!=='xlsx') throw new Error('请选择工作簿');
     return structuredClone(item.xlsxAudit ?? []);
   }
-  private input(entry: DocumentEntry): OpenDocument {
+  private input(entry: DocumentEntry, suppliedPassword?:string): OpenDocument {
     this.checkState(entry);
-    return { id: entry.id, name: entry.name, path: entry.path, bytes: this.bytes(entry),
-      password: entry.password ? this.credentials.get(entry.password) : undefined,
+    const bytes = this.bytes(entry);
+    if (entry.pdfXrefCompanions?.length && !entry.recoveryBase && !this.originals.has(entry.id) && versionOf(bytes) !== entry.version)
+      throw new Error('PDF 来源已更改，请重新打开并授权此版本的交叉引用文件。');
+    return { id: entry.id, name: entry.name, path: entry.path, bytes,
+      ...(entry.pdfInstance ? {pdfInstance:entry.pdfInstance} : {}),
+      password: suppliedPassword ?? (entry.password ? this.credentials.get(entry.password) : undefined),
       ...(entry.modifyPasswordCredential ? {
         modifyPassword: documentPassword(JSON.parse(this.credentials.get(entry.modifyPasswordCredential))),
       } : {}),
@@ -460,6 +506,10 @@ export class Documents {
       history: this.history(entry), cursor: entry.cursor, cleanCursor: entry.cleanCursor };
   }
 
+  private checkPdfCompanion(companion:PdfXrefCompanion) {
+    if (!this.files.existsSync(companion.path) || versionOf(this.readPdfXrefCompanion(companion.path)) !== companion.hash)
+      throw new Error('所选 PDF 交叉引用文件已变更，请重新打开 PDF 并选择文件。');
+  }
   private readPdfXrefCompanion(path: string): Buffer {
     const info = this.files.statSync(path);
     if (!info.isFile() || info.size < 1 || info.size > pdfExternalXrefFileLimit) {
@@ -495,6 +545,25 @@ export class Documents {
     if (!entry) throw new Error('文档会话已关闭');
     return entry.pending ? this.recoverSave(entry,relocation) : entry;
   }
+  private documentReadPath(context:ToolContext, input:unknown):string {
+    const path=this.tools.path(context,input,{mode:'read'});
+    // Extensionless files can be identified as PDF by the signature probe.
+    // Enforce the same workspace boundary as a referenced PDF before that probe.
+    const format=documentFormat(path);
+    if (context.callId!==undefined && (!format || format==='pdf')) {
+      return this.tools.path(context,path,{mode:'read',workspaceOnly:true});
+    }
+    return path;
+  }
+  private pdfEditorOwner(context:ToolContext) {
+    return JSON.stringify([context.session.workspaceId,context.homeWorkspaceId,sessionOwner(context)]);
+  }
+  private checkPdfEditorOwner(entry:DocumentEntry, context:ToolContext) {
+    if (entry.format==='pdf' && entry.shared && entry.pdfEditorOwner!==undefined &&
+      entry.pdfEditorOwner!==this.pdfEditorOwner(context) && !this.referenced(entry.id,context)) {
+      throw new Error('PDF 草稿不属于当前会话，请先在会话中引用此文档');
+    }
+  }
   private referenced(id: string, context: ToolContext): boolean {
     return Boolean(sessionOwner(context) && context.session.turns.some(turn => [turn.input,
       ...turn.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : []),
@@ -506,6 +575,7 @@ export class Documents {
     const { homeWorkspaceId } = context;
     const entry = this.get(id);
     if (entry.shared && entry.path && context.callId === undefined) {
+      this.checkPdfEditorOwner(entry,context);
       this.tools.path(context, entry.path, { mode: 'read' });
       return id;
     }
@@ -553,7 +623,7 @@ export class Documents {
         if (document.path !== pending.path) document.name = basename(pending.path);
         document.path = pending.path;
         document.cleanCursor = pending.cursor;
-        delete document.recoveryBase;
+        if (document.cursor === pending.cursor) delete document.recoveryBase;
         delete document.peerDiskVersion;
         if(document.format==='xlsx' && relocation) {
           document.history=relocation.history;
@@ -569,7 +639,7 @@ export class Documents {
       return document;
     });
     if (saved && relocation?.baseline) this.originals.set(entry.id,Buffer.from(relocation.baseline));
-    if (saved) this.releaseBase(entry.recoveryBase);
+    if (saved && !result.recoveryBase) this.releaseBase(entry.recoveryBase);
     return result;
   }
 
@@ -600,9 +670,15 @@ export class Documents {
         item.version = version;
         // A clean editor refreshes automatically. Keep the peer notice for the version it just loaded.
         if (item.peerDiskVersion !== version) delete item.peerDiskVersion;
+        if (item.format==='pdf') {
+          item.pdfInstance=randomUUID();
+          // A companion authorization belongs to these exact source bytes.
+          delete item.pdfXrefCompanions;
+        }
         item.history = [];
         delete item.docxSelections;
         delete item.xlsxJournal;
+        delete item.pdfTransactions;
         item.cursor = item.cleanCursor = 0;
         delete item.lineage;
         delete item.protectedHistory;
@@ -610,26 +686,50 @@ export class Documents {
       });
       this.presence.close(entry.id);
       if (live && live.provider === this.formatEngine(live.format)) live.provider.close(entry.id);
-      this.engines.delete(entry.id);
+      this.forgetLive(entry.id);
       this.originals.delete(entry.id);
       if (entry.protectedHistory) this.credentials.remove(entry.protectedHistory.credential);
       this.releaseBase(entry.recoveryBase);
+      for (const companion of entry.pdfXrefCompanions ?? []) {
+        const snapshot = join(this.folder, companion.id);
+        if (this.files.existsSync(snapshot)) this.files.unlinkSync(snapshot);
+      }
       entry = this.get(entry.id);
     }
     if (!this.originals.has(entry.id)) this.originals.set(entry.id, bytes);
     this.sourceStamps.set(entry.id, stamp);
     return entry;
   }
-  private async engine(entry: DocumentEntry, password?: string, recipient?: OpenDocument['pdfRecipient']): Promise<DocumentEngine> {
+  private trackPdfAccess(id:string,password?:string,recipient?:OpenDocument['pdfRecipient']) {
+    const session=this.engines.get(id);
+    if (!session || session.format!=='pdf') return;
+    session.pdfAccess=new PdfLiveAccess(id,password,recipient,()=>{
+      if(this.engines.get(id)!==session) return;
+      this.forgetLive(id);
+      if(session.provider===this.formatEngine('pdf')) session.provider.close(id);
+      this.originals.delete(id);
+      this.sourceStamps.delete(id);
+    });
+  }
+  private forgetLive(id:string) {
+    this.engines.get(id)?.pdfAccess?.close();
+    this.engines.delete(id);
+  }
+  private async engine(entry: DocumentEntry, password?: string, recipient?: OpenDocument['pdfRecipient'],
+    selection?: {paths:unknown;context:ToolContext}): Promise<DocumentEngine> {
     const provider = this.provider(entry.format);
     let active = this.engines.get(entry.id);
+    const reuse=active?.provider===provider;
     if (active?.provider !== provider || entry.format === 'xlsx' && active.path !== entry.path) {
       if (active?.provider === provider) provider.close(entry.id);
-      const source = this.input(entry);
+      if(active) this.forgetLive(entry.id);
+      const source = this.input(entry,password);
       this.originals.set(entry.id, Buffer.from(source.bytes.buffer, source.bytes.byteOffset, source.bytes.byteLength));
       if (password !== undefined) source.password = password;
       if (recipient) source.pdfRecipient = recipient;
-      const ready = provider.open(source).then(() => {
+      const opening = selection && entry.format==='pdf' && !entry.pdfXrefCompanions?.length
+        ? this.authorizePdfRevision(provider, entry, source, selection) : provider.open(source);
+      const ready = opening.then(() => {
         if (password === undefined) return;
         let credential: string | undefined;
         try {
@@ -648,18 +748,28 @@ export class Documents {
       });
       active = { ready, provider, format: entry.format, path: entry.path };
       this.engines.set(entry.id, active);
+      this.trackPdfAccess(entry.id,source.password,recipient);
     }
-    try { await active.ready; return active.provider }
+    try { await active.ready }
     catch (error) {
-      if (this.engines.get(entry.id) === active) this.engines.delete(entry.id);
+      if (this.engines.get(entry.id) === active) this.forgetLive(entry.id);
       throw error;
     }
+    if (active.pdfAccess) {
+      if(this.engines.get(entry.id)!==active) throw new Error('PDF 会话已关闭，请重新打开');
+      if(reuse) active.pdfAccess.check(password,recipient,()=>{
+        const ref=this.get(entry.id).password;
+        return ref ? this.credentials.get(ref) : undefined;
+      });
+    }
+    return active.provider;
   }
 
   private view(entry: DocumentEntry) {
     const { lineage: _lineage, history: _history, docxSelections: _docxSelections, xlsxAudit: _audit, xlsxJournal: _journal, protectedHistory: _protectedHistory, password: _password, pending: _pending,
       modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions,
-      recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, ...display } = entry;
+      pdfCertificateSession: _certificate, recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, pdfTransactions, pdfEditorOwner: _owner, ...display } = entry;
+    const current=pdfTransactions?.[entry.cursor-1];
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
       drafts: (this.store.read().documents ?? []).filter(peer => peer.id !== entry.id && peer.path === entry.path
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
@@ -671,6 +781,7 @@ export class Documents {
       canUndo: entry.cursor > 0 && (!window || window.undo > 0),
       canRedo: entry.cursor < this.historyLength(entry) && (!window || window.redo > 0),
       ...(window?.discarded ? { historyWindow: window } : {}),
+      ...(current ? {pdfTransaction:{actor:current.actor,operations:[...current.operations],revision:current.revision}} : {}),
       ...(peerChanges ? { peerChanges } : {}) };
   }
 
@@ -721,14 +832,23 @@ export class Documents {
       resourceId = this.resources.create(data.newWordDraft,blank,this.tools.scope(context),
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document').id;
     }
-    const path = data.path === undefined ? undefined : this.tools.path(context, data.path, { mode: 'read' });
+    const path = data.path === undefined ? undefined : this.documentReadPath(context,data.path);
     const asset = resourceId ? this.resources.get(resourceId, this.tools.scope(context)) : undefined;
     const name = path ? basename(path) : asset?.name ?? '';
     if (!path && !asset) throw new Error('需要文档路径或资源');
+    if (!editor && path && !asset) {
+      const current = this.store.read().documents?.find(item => item.shared && item.format==='pdf' && item.path===path
+        && this.referenced(item.id,context));
+      if (current) {
+        this.tools.path(context,path,{mode:'read',workspaceOnly:true});
+        return this.view(this.get(current.id));
+      }
+    }
     const shared = editor && path && !asset ? true : undefined;
     const sessionId = shared ? undefined : sessionOwner(context);
     const homeWorkspaceId = shared ? undefined : context.homeWorkspaceId;
     const sameDocument = (item: DocumentEntry) => item.path === path && item.resourceId === resourceId
+      && (!shared || item.format!=='pdf' || item.pdfEditorOwner===this.pdfEditorOwner(context))
       && item.shared === shared && (shared || item.workspaceId === context.session.workspaceId
         && item.sessionId === sessionId && item.homeWorkspaceId === homeWorkspaceId);
     const existing = this.store.read().documents?.find(sameDocument);
@@ -743,6 +863,7 @@ export class Documents {
         if (prior.path !== path || prior.resourceId || prior.cursor === prior.cleanCursor) throw new Error('文档草稿已变更');
         return this.update(prior.id, prior.revision, item => {
           item.shared = true;
+          if (item.format==='pdf') item.pdfEditorOwner=this.pdfEditorOwner(context);
           delete item.sessionId;
           delete item.homeWorkspaceId;
           delete item.workspaceId;
@@ -751,7 +872,8 @@ export class Documents {
       if (existing) {
         if (existing.shared && existing.format === 'pptx') this.presentationEditors.attach(existing.id, data.pptxEditorClient);
         const current = await this.refreshSource(this.get(existing.id));
-        if (current.format === 'pdf') await this.engine(current, password, recipient);
+        if (current.format === 'pdf') await this.engine(current, password, recipient,
+          data.pdfExternalXrefPaths === undefined ? undefined : { paths: data.pdfExternalXrefPaths, context });
         return this.openingView(this.get(existing.id), editor, data.pptxEditorClient);
       }
       // Seed only the clean PPTX session's source check. Capture the stamp
@@ -773,8 +895,10 @@ export class Documents {
         shared ? data.pptxEditorClient : undefined);
       const entry: DocumentEntry = {
         id, schema: 1, liveSource: true, shared, name, path, resourceId, sessionId, homeWorkspaceId,
+        ...(shared && format==='pdf'?{pdfEditorOwner:this.pdfEditorOwner(context)}:{}),
         workspaceId: shared ? undefined : context.session.workspaceId, format,
         version: versionOf(bytes), history: [], cursor: 0, cleanCursor: 0, revision: 0, mode: 'read',
+        ...(format==='pdf' && recipient ? {pdfCertificateSession:true as const} : {}),
         ...(companions.length ? { pdfXrefCompanions: companions.map(item => item.info) } : {}),
       };
       try {
@@ -784,7 +908,13 @@ export class Documents {
           if (Array.isArray(parts) && parts.length) entry.docxRecovery = {source:path,parts};
         }
         const concurrent = this.store.read().documents?.find(sameDocument);
-        if (concurrent) { provider.close(id); return this.openingView(this.get(concurrent.id), editor, data.pptxEditorClient) }
+        if (concurrent) {
+          provider.close(id);
+          if(format==='pdf') await this.engine(this.get(concurrent.id),password,recipient);
+          return this.openingView(this.get(concurrent.id), editor, data.pptxEditorClient);
+        }
+        if (companions.length && path && versionOf(this.files.readFileSync(path)) !== entry.version)
+          throw new Error('选择交叉引用文件时 PDF 已更改，请重新打开。');
         for (const { info, bytes } of companions) this.files.atomicWriteNew(join(this.folder, info.id), bytes, 0o600);
         if (password) entry.password = this.credentials.put(password);
         this.store.write(next => { (next.documents ??= []).push(entry) });
@@ -798,10 +928,34 @@ export class Documents {
         throw error;
       }
       this.engines.set(id, { ready: Promise.resolve(), provider, format, path });
+      this.trackPdfAccess(id,password,recipient);
       this.originals.set(id, bytes);
       if (initialStamp) this.sourceStamps.set(id, initialStamp);
       return this.openingView(entry, editor, data.pptxEditorClient);
     } finally { recipient?.bundle.fill(0) }
+  }
+
+  private async authorizePdfRevision(provider: DocumentEngine, entry:DocumentEntry, source:OpenDocument,
+    selection:{paths:unknown;context:ToolContext}):Promise<void> {
+    if (entry.cursor !== entry.cleanCursor || !entry.path) throw new Error('请先处理当前 PDF 草稿。');
+    const companions = await this.openWithPdfXrefCompanions(provider, source, 'pdf', selection.paths, selection.context);
+    if (!companions.length) return;
+    const created:string[] = [];
+    try {
+      selection.context.signal.throwIfAborted();
+      if (versionOf(Buffer.from(source.bytes.buffer, source.bytes.byteOffset, source.bytes.byteLength)) !== entry.version || versionOf(this.files.readFileSync(entry.path)) !== entry.version)
+        throw new Error('选择交叉引用文件时 PDF 已更改，请重新打开。');
+      for (const {info,bytes} of companions) {
+        const path = join(this.folder, info.id);
+        this.files.atomicWriteNew(path, bytes, 0o600);
+        created.push(path);
+      }
+      this.update(entry.id, entry.revision, item => { item.pdfXrefCompanions = companions.map(c=>c.info) });
+    } catch(error) {
+      provider.close(entry.id);
+      for (const path of created) this.files.unlinkSync(path);
+      throw error;
+    }
   }
 
   private async openWithPdfXrefCompanions(provider: DocumentEngine, input: OpenDocument, format: Format,
@@ -882,16 +1036,17 @@ export class Documents {
     const stored = this.get(item.documentId);
     const sessionId = sessionOwner(context);
     if (stored.shared && stored.path) {
+      this.checkPdfEditorOwner(stored,context);
       this.tools.path(context, stored.path, { mode: 'read', workspaceOnly: fromAgent });
     } else if (stored.sessionId ? stored.sessionId !== sessionId && !this.referenced(stored.id, context)
       : stored.workspaceId !== context.session.workspaceId) {
       throw new Error('文档引用不在当前会话的访问范围');
     }
     const liveWord = stored.format === 'docx' && this.engines.has(stored.id);
-    if (!liveWord && stored.path && stored.cursor === stored.cleanCursor && !this.files.existsSync(stored.path)) {
+    if (!liveWord && stored.format !== 'pdf' && stored.path && stored.cursor === stored.cleanCursor && !this.files.existsSync(stored.path)) {
       throw new Error('文档源文件不存在：' + stored.path);
     }
-    const entry = stored.path && !liveWord ? await this.refreshSource(stored) : stored;
+    const entry = stored.path && !liveWord && stored.format !== 'pdf' ? await this.refreshSource(stored) : stored;
     const changed = () => new Error('文档选区已失效，请重新选择：' + entry.name);
     const selectionVersion = this.selectionVersion(entry);
     if (entry.format !== item.anchor.format || (item.version && item.version !== entry.version)
@@ -904,6 +1059,8 @@ export class Documents {
     return { ...item, ...(entry.format === 'docx' && !materialize ? {excerpt:undefined} : {}),
       name: latest.name, revision: latest.revision, version: latest.version, selectionVersion, ...(materialize ? {
       path: latest.path, workspaceId: latest.workspaceId, resourceId: latest.resourceId, excerpt,
+      ...(latest.format==='pdf' && (latest.password || latest.pdfCertificateSession ||
+          this.engines.get(latest.id)?.pdfAccess?.protectedSource) ? {transientPdf:true as const} : {}),
       savedSelection: latest.path && latest.cursor === latest.cleanCursor ? true : undefined,
     } : {}) };
   }
@@ -916,6 +1073,77 @@ export class Documents {
       document.revision += 1;
     }
   }
+  // Re-derive visible OCR ink and background on this AST even when a caller
+  // supplies its own glyph program or a prior preparation. Verified replay
+  // commands are loaded internally by NativeFormat and do not pass this boundary.
+  private checkPdfSources(command:Fields) {
+    const commands=command.edits??command.commands;
+    if (Array.isArray(commands))for(const child of commands)this.checkPdfSources(record(child));
+    if (!command.importBinding)return;
+    const binding=record(command.importBinding);
+    const source=this.get(string(binding.id,'PDF 来源 ID'));
+    if (binding.kind==='active' ? source.revision!==binding.documentRevision :
+        !source.path||source.version!==binding.version||versionOf(this.files.readFileSync(source.path))!==binding.version)
+      throw new Error('PDF 来源版本已更改，请重新选择来源页面。');
+  }
+
+  private async preparePdfEdit(id:string, provider:DocumentEngine, command:Fields, signal?:AbortSignal,agent=false): Promise<Fields> {
+    const op=String(command.operation??command.kind).replace(/^pdf\./u,'');
+    const members=op==='batch' ? 'edits' : op==='document.batch' ? 'commands' : undefined;
+    if (members) {
+      const commands=command[members];
+      if (!Array.isArray(commands) || commands.length>1000) throw new Error('PDF 批量编辑参数无效');
+      const items=[];
+      for (const member of commands) {
+        const item=record(member);
+        if (item.operation==='batch' || item.kind==='document.batch') throw new Error('PDF 不支持嵌套的批量编辑');
+        items.push(await this.preparePdfEdit(id,provider,item,signal,agent));
+      }
+      return {...command,[members]:items};
+    }
+    if (command.importBinding!==undefined)throw new Error('请通过文档 ID 选择来源版本。');
+    if (op==='importPages' && command.source!==undefined) {
+      if(command.dataBase64!==undefined)throw new Error('请选择一种 PDF 页面来源。');
+      const descriptor=record(command.source,'PDF 页面来源');
+      const target=this.get(id),reference=this.get(string(descriptor.id,'PDF 来源 ID'));
+      if (id===reference.id || reference.format!=='pdf' || reference.workspaceId!==target.workspaceId ||
+          reference.sessionId!==target.sessionId || reference.homeWorkspaceId!==target.homeWorkspaceId)
+        throw new Error('请选择当前会话工作区内另一份 PDF。');
+      const kind=descriptor.kind;
+      if(kind!=='saved'&&kind!=='active')throw new Error('请选择已保存或活动的 PDF 来源。');
+      if(kind==='active' ? descriptor.revision!==reference.revision : descriptor.version!==reference.version)
+        throw new Error('PDF 来源版本已更改，请重新读取。');
+      const cancel=signal??new AbortController().signal;
+      const {source:_selection,...edit}=command;
+      return this.withPdfOutput(reference,kind,cancel,async reader=>{
+        if(kind==='saved'&&reader.origin.version!==descriptor.version)throw new Error('已保存的 PDF 已更改。');
+        const frozen=record(await reader.provider.project(reader.id,{view:'pdf-import-source'},cancel));
+        const tree=record(reader.origin.ast);
+        if(frozen.documentId!==tree.documentId||frozen.revision!==tree.revision)
+          throw new Error('PDF 来源树版本不一致。');
+        return {...edit,dataBase64:frozen.dataBase64,importBinding:{id:reference.id,kind,version:reader.origin.version,
+          documentRevision:reference.revision,documentId:tree.documentId,revision:tree.revision}};
+      });
+    }
+    if (op==='writeOcrTextLayer'||op==='writeOcrEditableBlocks'||op==='editOcrBlock') {
+      const pages=Array.isArray(command.pages)?command.pages.map(page=>{
+        const p=record(page);
+        if(!Array.isArray(p.runs))return p;
+        return {...p,runs:p.runs.map(line=>{
+          const {recognition:_derived,corrected:_flag,...run}=record(line);
+          return run;
+        })};
+      }):undefined;
+      command={...command,...(pages?{pages}:{}),ocrChannel:agent?'agent':'editor'};
+    }
+    if (op!=='writeOcrEditableBlocks' && op!=='editOcrBlock') return command;
+    const data=op==='editOcrBlock' ? {page:command.pageNumber,blockRef:command.blockRef,text:command.text} : {pages:command.pages};
+    const prepared=record(await provider.project(id,{view:'ocr-block-prepare',...data},signal));
+    const result=record(command.operation===undefined?prepared.command:prepared.edit);
+    if ((result.operation??result.kind)!==(command.operation??command.kind)) throw new Error('识别块编辑类型不一致');
+    return {...command,...result};
+  }
+
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
     if (request.view === 'workbook-relocation') throw new Error('请使用工作簿另存命令。');
@@ -943,20 +1171,30 @@ export class Documents {
       throw new Error('Word AST 按需读取只支持 DOCX 文档');
     }
     const pdfAst = request.view === 'pdf-agent-ast';
+    const planning = request.view==='pdf-edit-plan';
+    const protectionView = entry.format==='pdf' &&
+      (request.view==='signatures' || request.view==='signed-revision' || request.view==='security');
+    if (protectionView) {
+      signal?.throwIfAborted();
+      if (request.revision!==undefined && request.revision!==entry.revision) throw new Error('请先读取当前 PDF 版本');
+    }
+    if (planning && (entry.format!=='pdf' || entry.revision!==request.revision)) throw new Error('请先读取当前 PDF 版本');
     if (pdfAst && entry.format !== 'pdf') throw new Error('PDF AST 读取只支持 PDF 文档');
     if (request.view === 'pptx-agent-ast' && entry.format !== 'pptx') throw new Error('请选择要读取 AST 的 PPTX 演示文稿。');
     const xlsxAst = request.view === 'xlsx-agent-ast';
     if (xlsxAst && entry.format !== 'xlsx') throw new Error('请选择要读取 AST 的 XLSX 工作簿');
     const officeConversion = request.view === 'pdf-pptx-conversion' ? 'pptx'
       : request.view === 'pdf-xlsx-conversion' ? 'xlsx' : request.view === 'pdf-docx-conversion' ? 'docx' : undefined;
-    if (officeConversion) {
-      const cancel=signal ?? new AbortController().signal;
-      return this.previewPdfOffice(entry,officeConversion,request.pages,this.context(request,cancel));
+    const output=officeConversion || request.print===true || ['page-copy','compare-pdf','scan-export','text',
+      'annotation-data','form-data','page-image','output-proof'].includes(String(request.view));
+    if (entry.format==='pdf' && output && !pdfAst) {
+      return this.previewPdfOutput(entry,request,signal ?? new AbortController().signal,officeConversion);
     }
     if (request.view === 'worksheet-output') {
       const content=await this.worksheetOutput(id,request,signal??new AbortController().signal);
       return {document:this.view(entry),content};
     }
+    if (officeConversion || request.view==='compare-pdf' || request.pdfSource!==undefined) throw new Error('请选择有效的 PDF 输出类型');
     if (request.view === 'sheet-copy-package') throw new Error('请使用工作表复制命令。');
     if (Object.values(officeSourceVersionViews).some(view => view === request.view)) {
       if (request.view !== officeSourceVersionViews[entry.format]) throw new Error('当前文档格式没有可读取的来源版本');
@@ -996,32 +1234,53 @@ export class Documents {
       return this.previewPptx(entry, request, signal);
     }
     const provider = await this.engine(entry);
-    if (request.view === 'compare-pdf') {
-      const reference = this.get(string(request.referenceId, '对比文档 ID'));
-      if (entry.format !== 'pdf' || reference.format !== 'pdf' || reference.workspaceId !== entry.workspaceId
-        || reference.sessionId !== entry.sessionId || reference.homeWorkspaceId !== entry.homeWorkspaceId) {
-        throw new Error('请选择当前会话工作区内的 PDF 文档');
+    if(request.view==='pdf-import-source')throw new Error('页面来源仅供导入事务使用。');
+    if (planning) request={...request,edit:await this.preparePdfEdit(id,provider,record(request.edit),signal)};
+    if(entry.format==='pdf' && request.view==='page-import-preview' && Array.isArray(request.sources)){
+      const sources=[];
+      for(const row of request.sources){
+        const item=record(row);
+        sources.push({...item,edit:await this.preparePdfEdit(id,provider,record(item.edit),signal)});
       }
-      const other = await this.engine(reference);
-      const content = await provider.project(id, {
-        ...request,
-        reference: () => other.project(reference.id, { view: 'compare-pdf-page', page: request.rightPage ?? request.leftPage }, signal),
-      }, signal);
-      if (this.get(id).revision !== entry.revision || this.get(reference.id).revision !== reference.revision) {
-        throw new Error('对比文档已发生变化，请重新比对');
-      }
-      return { document: this.view(entry), content };
+      request={...request,sources};
     }
     const versionedWord = entry.format === 'docx';
     if (versionedWord && this.get(id).revision !== entry.revision)
       throw new Error('Word 文档版本在读取期间发生变化，请重新读取');
-    const checkBinding = this.sessions.guard(entry, provider);
+    const verify = this.sessions.guard(entry, provider);
+    if (entry.format==='pdf' && request.view==='clean-copy') {
+      const binding=this.engines.get(id);
+      const document=this.view(entry);
+      const ast=record(await provider.project(id,{view:'pdf-output-origin'},signal));
+      verify(this.get(id));
+      const content=record(await provider.project(id,request,signal));
+      signal?.throwIfAborted();
+      // The copy owns the captured revision. New edits can continue, but
+      // changing the binding or replacing the source invalidates the export.
+      const current=this.get(id);
+      this.sessions.guard(current,provider);
+      if (!binding || this.engines.get(id)!==binding || current.path!==entry.path || current.version!==entry.version
+          || !isDeepStrictEqual(content.origin,ast) || record(content.coverage).verified!==true) {
+        throw Object.assign(new Error('PDF 清理副本来源已变化，请重新选择清理项目'),{code:'DOCUMENT_STALE_RESULT'});
+      }
+      return {document,content,pdfOutput:{id:randomUUID(),purpose:'clean-copy',digest:content.digest,
+        origin:{kind:'active',version:entry.version,documentRevision:entry.revision,ast}}};
+    }
     const content = await provider.project(id, wordAst ? { ...request, snapshotKey: JSON.stringify([id, entry.revision]) } : request, signal);
-    if ((versionedWord || pdfAst) && this.get(id).revision !== entry.revision) {
+    verify(this.get(id));
+    if (planning) {
+      signal?.throwIfAborted();
+      this.checkPdfSources(record(request.edit));
+    }
+    if(request.view==='page-import-preview' && Array.isArray(request.sources)){
+      for(const row of request.sources)this.checkPdfSources(record(record(row).edit));
+      if (this.get(id).revision!==entry.revision)throw new Error('插页预演期间目标文档已更改。');
+    }
+    if (protectionView) signal?.throwIfAborted();
+    if ((versionedWord || pdfAst || planning || protectionView) && this.get(id).revision !== entry.revision) {
       throw new Error((versionedWord ? 'Word' : 'PDF') + ' 文档版本在读取期间发生变化，请重新读取');
     }
     if (xlsxAst && this.get(id).revision !== entry.revision) throw new Error('工作簿版本已更改，请重新读取');
-    checkBinding(this.get(id));
     const source = versionedWord && wordReadSource(entry, 'preview', request.view === 'word-agent-ast'
       ? (request.selector as Fields | undefined)?.scope ?? 'overview' : request.view ?? 'paper');
     const view = this.view(entry);
@@ -1059,45 +1318,126 @@ export class Documents {
     throw new Error('演示文稿在读取期间持续更改，请重试。');
   }
 
-  private async previewPdfOffice(entry:DocumentEntry,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext) {
+  private async withPdfOutput<T>(entry:DocumentEntry,choice:unknown,signal:AbortSignal,run:(reader:PdfOutputReader)=>Promise<T>) {
+    if (choice!==undefined && choice!=='active' && choice!=='saved') throw new Error('请选择活动版或已保存版 PDF');
+    const use=async(id:string,provider:DocumentEngine,version:string,saved:boolean)=>{
+      const check={view:'pdf-output-origin'};
+      const ast=record(await provider.project(id,check,signal));
+      const verify=()=>{
+        signal.throwIfAborted();
+        if (saved) {
+          if (versionOf(this.files.readFileSync(entry.path!))!==version) throw new Error('磁盘 PDF 已变更，请重新输出');
+        } else if (this.get(entry.id).revision!==entry.revision) throw new Error('PDF 已修改，请重新输出');
+      };
+      verify();
+      const origin={kind:saved?'saved':'active',version,...(!saved?{documentRevision:entry.revision}:{}),ast};
+      const result=await run({id,provider,origin,verify});
+      if (!isDeepStrictEqual(ast,await provider.project(id,check,signal))) throw new Error('PDF 输出期间 AST 已变更');
+      verify();
+      return result;
+    };
+    if (choice==='saved') {
+      if(!entry.path) throw new Error('该 PDF 没有可读取的磁盘版本');
+      return this.withSavedDocument(entry.path,signal,({id,format,version},provider)=>{
+        if (format!=='pdf') throw new Error('磁盘文件已不是 PDF');
+        return use(id,provider,version,true);
+      });
+    }
+    return use(entry.id,await this.engine(entry),entry.version,false);
+  }
+
+  private async previewPdfOutput(entry:DocumentEntry,request:Fields,signal:AbortSignal,office?:'pptx'|'xlsx'|'docx') {
+    return this.withPdfOutput(entry,request.pdfSource,signal,async reader=>{
+      const {provider,id,origin}=reader;
+      const compare=request.view==='compare-pdf';
+      const printing=request.print===true || request.view==='scan-export';
+      const pages=office ? request.pages : compare ? [request.leftPage ?? 1]
+        : request.pageNumbers ?? (request.page!==undefined ? [request.page] : 'all');
+      const output={origin,pages,view:office ?? request.view ?? 'print',
+        layers:office || compare ? 'View' : request.print===true ? 'Print' : request.baseLayerConfig===true?'Default':'View',
+        ...(!office && !compare && request.layerVisibility ? {layerVisibility:request.layerVisibility} : {}),
+        comments:printing && request.printComments===false?'exclude':'document',
+        ...(request.print===true && request.printBox!==undefined?{printBox:request.printBox}:{}),
+        forms:printing && request.printForms===false?'exclude':'document'};
+      if (office) {
+        const converted=await this.previewPdfOffice(entry,reader,office,request.pages,this.context(request,signal),request.pdfCellMode,request.pdfLayout);
+        return {...converted,pdfOutput:output};
+      }
+      if (compare) {
+        const reference = this.get(string(request.referenceId, '对比文档 ID'));
+        if (reference.format !== 'pdf' || reference.workspaceId !== entry.workspaceId
+          || reference.sessionId !== entry.sessionId || reference.homeWorkspaceId !== entry.homeWorkspaceId) {
+          throw new Error('请选择当前会话工作区内的 PDF 文档');
+        }
+        return this.withPdfOutput(reference,request.referencePdfSource,signal,async other=>{
+          const page=request.rightPage ?? request.leftPage ?? 1;
+          const content=await provider.project(id,{...request,
+            reference:(selected=page,plan=false)=>other.provider.project(other.id,
+              {view:'compare-pdf-page',page:selected,...(plan?{plan}:{} )},signal)},signal);
+          const views=record(content);
+          const selected=request.align===true?record(views.original).page:undefined;
+          const paired=request.align===true?record(views.comparison).page:page;
+          return {document:this.view(entry),content,pdfOutput:{...output,...(request.align===true?{pages:selected?[selected]:[]}:{}),
+            reference:{origin:other.origin,pages:paired?[paired]:[]}}};
+        });
+      }
+      const content=await provider.project(id,request,signal);
+      return {document:this.view(entry),content,pdfOutput:output};
+    });
+  }
+
+  private async convertPdfOffice(entry:DocumentEntry,reader:PdfOutputReader,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext,cellMode:unknown,layout:unknown) {
     if(entry.format!=='pdf' || !Array.isArray(pages) || pages.some(page=>typeof page!=='number')) {
       throw new TypeError('请选择要转换的 PDF 页面。');
     }
     const target=this.formatEngine(format);
     if(!target) throw new Error('Office 文档引擎不可用。');
-    const provider=await this.engine(entry);
-    const policy=record(await provider.project(entry.id,{view:'security'},context.signal));
+    const {provider,id,verify}=reader;
+    const policy=record(await provider.project(id,{view:'security'},context.signal));
     if(policy.access && record(policy.access).copy===false) throw new Error('当前 PDF 的权限不允许转换页面。');
     const filename=entry.name.replace(/\.pdf$/iu,'')+'.'+format;
-    const scope=this.tools.scope(context);
-    const verify=()=>{
-      context.signal.throwIfAborted();
-      if(this.get(entry.id).revision!==entry.revision) throw new Error('PDF 已修改，请重新预览转换。');
-    };
     if(format==='docx') {
       const blank=this.createDocx?.()?.createBlankDocx();
       if(!blank) throw new Error('Word 文档引擎不可用。');
-      const {word,estimatedPages,bytes}=await convertPdfToDocx(provider,entry.id,target,blank,filename,pages,context.signal);
+      const converted=await convertPdfToDocx(provider,id,target,blank,filename,pages,context.signal,layout);
       verify();
-      const draft=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-      return {document:this.view(entry),content:{filename,word,estimatedPages,resource:draft.id}};
+      return {format,...converted} as const;
     }
     if(format==='xlsx') {
       const blank=this.createXlsx?.()?.createBlankXlsx();
       if(!blank) throw new Error('Excel 文档引擎不可用。');
-      const {worksheets,bytes}=await convertPdfToXlsx(provider,entry.id,target,blank,filename,pages,context.signal);
+      const converted=await convertPdfToXlsx(provider,id,target,blank,filename,pages,context.signal,cellMode);
       verify();
-      const workbook=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      return {document:this.view(entry),content:{filename,worksheets,resource:workbook.id}};
+      return {format,...converted} as const;
     }
     const blank=this.createPptx?.()?.createBlankPptx();
     if(!blank) throw new Error('PowerPoint 文档引擎不可用。');
-    const {dimensions,slides,bytes}=await convertPdfToPptx(provider,entry.id,target,blank,filename,pages,context.signal);
+    const converted=await convertPdfToPptx(provider,id,target,blank,filename,pages,context.signal,layout);
     verify();
+    return {format,...converted} as const;
+  }
+
+  private async previewPdfOffice(entry:DocumentEntry,reader:PdfOutputReader,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext,cellMode:unknown,layout:unknown) {
+    const converted=await this.convertPdfOffice(entry,reader,format,pages,context,cellMode,layout);
+    const {filename,bytes}=converted;
+    const scope=this.tools.scope(context);
+    if(converted.format==='docx') {
+      const {word,estimatedPages,images,report}=converted;
+      const draft=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      const media=images.map(({key,asset})=>({key,resource:this.resources.create(key,asset.bytes,scope,asset.mimeType).id}));
+      return {document:this.view(entry),content:{filename,word,estimatedPages,report,media,resource:draft.id}};
+    }
+    if(converted.format==='xlsx') {
+      const {worksheets}=converted;
+      const workbook=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      return {document:this.view(entry),content:{filename,worksheets,resource:workbook.id}};
+    }
+    const {dimensions,slides,report}=converted;
     const deck=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.presentationml.presentation');
-    const images=slides.map(({page,bounds,image,preview,editableLabels})=>({page,bounds,editableLabels,
-      resource:this.resources.create('PDF-page-'+page+'.png',(preview??image).bytes,scope,'image/png').id}));
-    return {document:this.view(entry),content:{filename,dimensions,slides:images,resource:deck.id}};
+    const images=slides.map(({page,bounds,image,model,media,preview,editableLabels})=>image?{page,bounds,editableLabels,
+      resource:this.resources.create('PDF-page-'+page+'.png',(preview??image).bytes,scope,(preview??image).mimeType).id}:
+      {page,bounds,model,media:media?.map(({key,asset})=>({key,resource:this.resources.create(key,asset.bytes,scope,asset.mimeType).id}))});
+    return {document:this.view(entry),content:{filename,dimensions,slides:images,resource:deck.id,report}};
   }
 
   private async finalizeOfficePrint(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
@@ -1182,11 +1522,16 @@ export class Documents {
     if (entry.format === 'pptx' && revision !== undefined && revision !== entry.revision) {
       throw new Error('演示文稿版本已更改，请重新读取资源。');
     }
+    const expectedPdfRevision=entry.format==='pdf' ? entry.revision : undefined;
+    if (entry.format==='pdf' && revision!==undefined && revision!==expectedPdfRevision)
+      throw new Error('PDF 资源版本已更改，请重新读取。');
     const provider = await this.engine(entry);
     const verify = this.sessions.guard(entry, provider);
     const asset = await provider.asset(id, resource);
     verify(this.get(id));
     if (entry.format === 'docx' && this.get(id).revision !== entry.revision) throw new Error('文档版本已更改，请重新读取资源。');
+    if (entry.format==='pdf' && this.get(id).revision!==expectedPdfRevision)
+      throw new Error('读取资源期间 PDF 版本已更改，请重新读取。');
     if (entry.format === 'pptx' && revision !== undefined && this.get(id).revision !== revision) {
       throw new Error('演示文稿版本已更改，请重新读取资源。');
     }
@@ -1269,7 +1614,10 @@ export class Documents {
         || this.get(id).revision !== entry.revision)) throw new Error('文档版本已更改，请重新读取资源。');
     };
     check();
-    return this.renderImage(entry, await this.engine(entry), args, context, check);
+    const publish=await this.renderImage(entry, await this.engine(entry), args, context, check);
+    if (entry.format==='pdf' && this.get(id).revision!==entry.revision) throw new Error('PDF 渲染期间版本已变化');
+    check();
+    return publish();
   }
 
   private async renderImage({ id, name, format, revision }: Pick<DocumentEntry, 'id' | 'name' | 'format'> & { revision?: number },
@@ -1288,8 +1636,8 @@ export class Documents {
         throw new Error('演示文稿版本已更改，请重新读取资源。');
       }
       if (!asset?.mimeType.startsWith('image/')) throw new Error('所选资源不是图像');
-      if (page) return { ...this.resources.create(name + '-page-' + asset.metadata.page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType),
-        pptx: { ...asset.metadata, snapshot: asset.snapshot, revision: asset.revision } };
+      if (page) return () => ({ ...this.resources.create(name + '-page-' + asset.metadata.page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType),
+        pptx: { ...asset.metadata, snapshot: asset.snapshot, revision: asset.revision } });
       const scope = this.tools.scope(context);
       const active = this.engines.get(id);
       // The provider above still authorizes and reads every request.
@@ -1307,25 +1655,39 @@ export class Documents {
         if (recent.size >= 64) recent.delete(recent.keys().next().value!);
         recent.set(key, image.id);
         this.pptxImageIds.set(active, recent);
-        return image;
+        return () => image;
       }
-      return this.resources.create(name + '-image', asset.bytes, scope, asset.mimeType);
+      return () => this.resources.create(name + '-image', asset.bytes, scope, asset.mimeType);
     }
+    let pdfLifetime:AbortSignal|undefined;
     if (format === 'pdf') {
-      const policy = await provider.project(id, { view: 'security' }, context.signal) as { access?: { copy: boolean } };
+      const policy = await provider.project(id, { view: 'security' }, context.signal) as { encrypted?:boolean; access?: { copy: boolean } };
+      if(policy.encrypted) pdfLifetime=this.engines.get(id)?.pdfAccess?.signal ?? AbortSignal.timeout(30*60_000);
       if (policy.access?.copy === false) throw new Error('当前 PDF 的用户权限不允许导出图像。');
     }
+    const scope={...this.tools.scope(context),...(pdfLifetime?{pdfLifetime}:{})};
+    if (args.imageMode!==undefined) {
+      if (format!=='pdf') throw new Error('只有 PDF 支持此图像提取方式');
+      const result=await provider.project(id,{view:'pdf-image-export',readOnly:revision===undefined,imageMode:args.imageMode,
+        resource:args.resource,occurrenceId:args.occurrenceId,page:args.page,rect:args.rect,dpi:args.dpi,
+        background:args.background},context.signal) as {bytes:Uint8Array;mimeType:string;metadata:Fields};
+      const filename=name+'-'+result.metadata.page+'-'+args.imageMode+(result.mimeType==='image/png'?'.png':'.bin');
+      return () => ({...this.resources.create(filename,Buffer.from(result.bytes),scope,result.mimeType),
+        pdfImage:result.metadata});
+    }
+    if ([args.rect,args.dpi,args.background,args.occurrenceId].some(value=>value!==undefined))
+      throw new Error('请先指定 PDF 图像提取方式 imageMode');
     if (args.resource !== undefined) {
       const asset = await provider.asset(id, string(args.resource, '图像资源'));
       check?.();
       if (!asset || !/^image\//.test(asset.mimeType)) throw new Error('所选资源不是图像');
-      return this.resources.create(name + '-image', asset.bytes, this.tools.scope(context), asset.mimeType);
+      return () => this.resources.create(name + '-image', asset.bytes, scope, asset.mimeType);
     }
     const page = args.page ?? 1;
     if (typeof page !== 'number' || !Number.isInteger(page) || page < 1) throw new Error('页码必须是正整数');
     const asset = await provider.render(id, page, context.signal);
     check?.();
-    return this.resources.create(name + '-page-' + page + '.png', asset.bytes, this.tools.scope(context), asset.mimeType);
+    return () => this.resources.create(name + '-page-' + page + '.png', asset.bytes, scope, asset.mimeType);
   }
 
   private async withSavedDocument<T>(path: string, signal: AbortSignal,
@@ -1342,7 +1704,11 @@ export class Documents {
     try {
       await provider.open({ id, name, path, bytes, history: [], cursor: 0, cleanCursor: 0, isolatedRead:true });
       signal.throwIfAborted();
-      return await read({ id, name, path, format, version: versionOf(bytes) }, provider);
+      const version = versionOf(bytes);
+      const result = await read({ id, name, path, format, version }, provider);
+      signal.throwIfAborted();
+      if (format === 'pdf' && versionOf(this.files.readFileSync(path)) !== version) throw new Error('磁盘 PDF 已变更，请重新读取');
+      return result;
     } finally {
       provider.close(id);
     }
@@ -1372,7 +1738,7 @@ export class Documents {
     } catch (error) {
       if (unlocked === true) {
         provider.close(id);
-        this.engines.delete(id);
+        this.forgetLive(id);
       }
       if (credential) this.credentials.remove(credential);
       throw error;
@@ -1522,12 +1888,16 @@ export class Documents {
         return this.sessions.snapshot(id, execute);
       return this.sessions.run(id, execute);
     }
+    // This adapter can confirm a frozen prefix while later appends are live.
+    if (this.get(id).format === 'pdf') return this.sessions.run(id, execute);
     return this.sessions.edit(id, args, fromAgent, execute);
   }
 
   private async applyChange(id: string, args: Fields, fromAgent: boolean, pdfEditor = false, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const entry = this.get(id);
+    if (entry.format==='pdf' && (args.signedRevision!==undefined || args.view==='signed-revision'))
+      throw new Error('PDF 签名历史修订只允许查看。');
     const editOnCopy = entry.mode === 'read' && entry.format === 'xlsx' && !pdfEditor && args.direction === undefined
       && args.editOnApply === true && args.command && typeof args.command === 'object'
       && 'kind' in args.command && args.command.kind === 'workbook.copyWorksheetFrom';
@@ -1537,8 +1907,20 @@ export class Documents {
     if (entry.mode !== 'edit' && !editOnCopy && (!fromAgent || entry.format === 'pptx' && !entering)) {
       throw new Error('文档处于只读模式，请先进入编辑模式。');
     }
+    const actor=fromAgent ? 'agent' : 'user';
+    const request=entry.format==='pdf' ? pdfRequestIdentity(args,actor) : undefined;
+    if (request) {
+      const index=entry.pdfTransactions?.findIndex(item=>item?.request?.id===request.id) ?? -1;
+      if (index>=0) {
+        const prior=entry.pdfTransactions![index]!;
+        if (prior.request?.digest!==request.digest) throw new Error('已使用的 PDF 请求标识不能用于其他编辑');
+        return {...this.view(entry),duplicate:true,appliedAt:prior.revision,inCurrentHistory:index<entry.cursor};
+      }
+    }
     const checkRevision = (expected:unknown,actual:number) => {
       if (expected === actual) return;
+      if (entry.format==='pdf') throw Object.assign(new Error('请先读取当前文档版本。PDF 会话 '+entry.id+
+        ' 当前 revision 为 '+entry.revision+'，请重查目标后合并修改。'),{code:'PDF_SESSION_CONFLICT',revision:entry.revision});
       if (entry.format === 'docx') throw docxRevisionConflict(expected,actual);
       if (entry.format === 'xlsx') throw Object.assign(new Error('请先读取当前文档版本'),{code:'XLSX_STALE_REVISION',currentRevision:actual});
       throw new Error(expected === entry.revision ? '文档版本已更改' : '请先读取当前文档版本');
@@ -1564,6 +1946,9 @@ export class Documents {
     let pendingHistory = entry.format === 'pptx' ? undefined : [...this.history(entry)];
     let xlsxChange:unknown;
     let applied = verb === 'undo' ? pendingHistory?.[cursor-1] : pendingHistory?.[cursor];
+    let rollback:(()=>boolean)|undefined;
+    let pdfChange:Fields|undefined;
+    let transaction:PdfTransaction|undefined;
     let clean = entry.cleanCursor;
     verify(this.get(id));
     if (verb === 'undo') {
@@ -1575,9 +1960,32 @@ export class Documents {
       if (selections) receipt={selection:selections[cursor]?.after};
       cursor += 1;
     } else {
-      const change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command,fromAgent);
+      let change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command,fromAgent);
       if (pdfEditor && (typeof change.operation !== 'string' || Object.hasOwn(change, 'kind'))) {
         throw new Error('请选择 PDF Editor 操作');
+      }
+      if (entry.format==='pdf') {
+        change=await this.preparePdfEdit(id,native,change,undefined,fromAgent);
+        this.checkPdfSources(change);
+      }
+      if (this.get(id).revision !== entry.revision) throw new Error('文档版本已更改');
+      if (fromAgent && entry.format === 'pdf') {
+        const commands = change.operation === 'batch' ? change.edits : change.kind === 'document.batch' ? change.commands : [change];
+        if (!Array.isArray(commands)) throw new Error('PDF 批量编辑参数无效');
+        for (const item of commands) {
+          const operation = record(item);
+          if (String(operation.operation ?? operation.kind).replace(/^pdf\./u,'')==='replaceImageDefinition'
+            && (typeof operation.documentId!=='string' || !operation.documentId || !Number.isSafeInteger(operation.revision))) {
+            throw new Error('请从当前 PDF AST 读取图片定义和所有实例');
+          }
+          if (['replaceText','setTextStyle','clearTextStyle','replaceTextWithFont','reflowTextBlock','setTextBlockGeometry']
+              .includes(String(operation.operation ?? operation.kind).replace(/^pdf\./u,''))) {
+            const target = record(operation.target, 'PDF 原生文字位置');
+            if (!target.documentId || !Number.isSafeInteger(target.revision) || !target.nodeId) {
+              throw new Error('请先读取当前 PDF 的原生文字目标');
+            }
+          }
+        }
       }
       const interaction = change.xlsxInteraction;
       if (entry.format === 'xlsx' && interaction && typeof interaction === 'object' && 'replace' in interaction
@@ -1671,8 +2079,26 @@ export class Documents {
           protectHistory = true;
       }
       applied = change;
-      const replay = result && typeof result === 'object' && 'replayCommand' in result
-        ? nativeDocumentCommand(result.replayCommand) : change;
+      if (entry.format==='pdf' && result && typeof result==='object') {
+        const record=result as Fields;
+        if(typeof record.rollback==='function') rollback=record.rollback as ()=>boolean;
+        pdfChange={changed:record.changed,revision:record.revision,previousRevision:record.previousRevision,
+          documentId:record.documentId,changes:record.changes,
+          changedNodeIds:record.changedNodeIds,affectedPages:record.affectedPages,...(record.pageRelations?{pageRelations:record.pageRelations}:{})};
+      }
+      let replay:Fields;
+      try {
+        replay = result && typeof result === 'object' && 'replayCommand' in result
+          ? nativeDocumentCommand(result.replayCommand) : change;
+        if (entry.format==='pdf') {
+          const operations=(Array.isArray(replay.commands) ? replay.commands : [replay]).map(item=>String(item.kind));
+          transaction={actor,operations,revision:entry.revision+1,...(request?{request}:{}),
+            ...(!protectHistory ? {replay:{version:1,digest:pdfReplayDigest(id,cursor,replay)}} : {})};
+        }
+      } catch(error) {
+        if (entry.format==='pdf' && !rollback?.()) { native.close(id); this.forgetLive(id); }
+        throw error;
+      }
       if (entry.format === 'pptx') {
         if (clean > cursor) clean = -1;
         pendingHistory ??= entry.history.slice(0, cursor);
@@ -1720,6 +2146,10 @@ export class Documents {
         if (verb !== 'undo' && verb !== 'redo') item.lineage = branchHistory(entry, cursor);
         item.history = next ? [] : history;
         if (selections) item.docxSelections=selections;
+        if (transaction) {
+          item.pdfTransactions=Array.from({length:cursor-1},(_,i)=>entry.pdfTransactions?.[i]??null);
+          item.pdfTransactions.push(transaction);
+        }
         item.recoveryBase = recoveryBase;
         if (entry.format==='xlsx') {
           item.xlsxJournal={version:1,baseline:recoveryBase,digest:this.xlsxDigest(id,recoveryBase,cursor,history)};
@@ -1733,8 +2163,10 @@ export class Documents {
         if (next) item.protectedHistory = next;
       });
     } catch (error) {
-      native.close(id);
-      this.engines.delete(id);
+      if (!rollback?.()) {
+        native.close(id);
+        this.forgetLive(id);
+      }
       if (recoveryBase !== entry.recoveryBase) this.releaseBase(recoveryBase);
       if (next && next !== sealed) this.credentials.remove(next.credential);
       throw error;
@@ -1760,6 +2192,7 @@ export class Documents {
       warnings:receipt?.warnings ?? [],
       origin: fromAgent ? 'agent' : 'editor', action: verb ?? 'apply',
     } };
+    if (pdfChange) return {...updated,pdfChange};
     return entry.format === 'pptx' && receipt ? { ...updated, receipt } : xlsxChange ? {...updated,xlsxChange} : updated;
   }
 
@@ -1995,8 +2428,14 @@ export class Documents {
           const permissions=settings.permissions;
           if (!protector || !(userPassword || ownerPassword) || !Array.isArray(permissions)
               || !permissions.every(value=>pdfAccessPermissions.includes(value))) throw new Error('请检查密码和 PDF 输出权限。');
-          bytes=Buffer.from(await protector.protectPdf(bytes,{userPassword,ownerPassword:ownerPassword || randomUUID(),
-            permissions:ownerPassword ? permissions as PdfAccessPermission[] : [...pdfAccessPermissions],encryptMetadata:true}));
+          const pdf = this.formatEngine('pdf');
+          if (!pdf) throw new Error('PDF 保护引擎不可用');
+          const pdfId = randomUUID();
+          try {
+            await pdf.open({id:pdfId,name:basename(target),bytes,history:[],cursor:0,cleanCursor:0},signal);
+            bytes=Buffer.from(await protector.protectPdf(pdfId,{userPassword,ownerPassword:ownerPassword || randomUUID(),
+              permissions:ownerPassword ? permissions as PdfAccessPermission[] : [...pdfAccessPermissions],encryptMetadata:true}));
+          } finally { pdf.close(pdfId) }
         }
       } else if (!(extension === '.webm' && bytes.subarray(0,4).toString('hex')==='1a45dfa3'
           && bytes.subarray(0,128).includes('webm') || extension === '.png' && bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'
@@ -2145,6 +2584,74 @@ export class Documents {
     return {path:target,name:basename(target),size:bytes.length,version:versionOf(bytes)};
   }
 
+  private async searchablePdfCopy(reader:PdfOutputReader,request:Fields,signal:AbortSignal) {
+    const pages=request.pages;
+    const languages=request.languages;
+    const {provider,id,verify}=reader;
+    if(!Array.isArray(pages) || !pages.length || pages.length>200 || new Set(pages).size!==pages.length
+      || pages.some(page=>!Number.isSafeInteger(page)||page<1) || !Array.isArray(languages)
+      || languages.length>1 || languages.some(value=>typeof value!=='string'||!value.trim())) {
+      throw new Error('请选择有效的页码和本机识别语言。');
+    }
+    const security=record(await provider.project(id,{view:'security',policy:true},signal));
+    if(security.encrypted || security.certification || security.legacyPageReorderOnly) {
+      throw new Error('受保护的 PDF 不能批量改写。');
+    }
+    const proposals=request.proposals;
+    if(!Array.isArray(proposals) || proposals.length!==pages.length
+      || proposals.some((proposal,i)=>!proposal || proposal.pageNumber!==pages[i])) {
+      throw new Error('请重新识别已选择的全部页面。');
+    }
+    verify();
+    let bytes:Uint8Array|undefined;
+    const result=record(await provider.project(id,{view:'ocr-layer-copy',proposals,languages,
+      publish:(data:Uint8Array)=>{bytes=data}},signal));
+    if(!bytes?.length)throw new Error('无法生成可搜索 PDF 副本。');
+    verify();
+    return {bytes,written:result.written};
+  }
+
+  async savePdfConversion(id:string, target:string, request:Fields, signal:AbortSignal) {
+    const entry=this.get(id);
+    const format=request.format;
+    if (entry.format!=='pdf' || (format!=='docx' && format!=='xlsx' && format!=='pptx' && format!=='pdf')
+      || (format==='pdf' && (request.replaceVersion!==undefined || request.copy!=='pdf-ocr-copy'))
+      || (format!=='pdf' && request.copy!=='pdf-office-conversion')
+      || extname(target).toLowerCase()!=='.'+format || target===entry.path) throw new Error('请选择匹配转换格式的独立输出文件。');
+    const current=()=>{
+      signal.throwIfAborted();
+      if(this.get(id).revision!==request.revision) throw new Error('PDF 已修改，请刷新文件并重新选择页码。');
+      if(!this.files.existsSync(target)) return;
+      const stat=this.files.statSync(target);
+      if(!stat.isFile()) throw new Error('输出位置不是普通文件。');
+      return {version:versionOf(this.files.readFileSync(target)),mode:stat.mode & 0o777};
+    };
+    const previous=current();
+    if(request.inspect===true) return {path:target,version:previous?.version};
+    const check=()=>{
+      const existing=current();
+      if(existing?.version!==request.replaceVersion || (existing && !request.replaceVersion)) {
+        throw new Error('输出文件已存在或已变更，请重新确认名称和覆盖策略。');
+      }
+      if(existing && this.store.read().documents?.some(d=>d.path===target && d.cursor!==d.cleanCursor)) {
+        throw new Error('输出文件有未保存的编辑，请另选文件名。');
+      }
+    };
+    check();
+    const context=this.context(request,signal);
+    const converted=format==='pdf'
+      ? await this.withPdfOutput(entry,'active',signal,reader=>this.searchablePdfCopy(reader,request,signal))
+      : await this.withPdfOutput(entry,'active',signal,reader=>
+        this.convertPdfOffice(entry,reader,format,request.pages,context,request.pdfCellMode,request.pdfLayout));
+    const {bytes}=converted;
+    // Publish only after the output reader has rechecked the source AST.
+    check();
+    if(previous) this.files.atomicWrite(target,bytes,previous.mode,check);
+    else this.files.atomicWriteNew(target,bytes);
+    return {path:target,name:basename(target),size:bytes.length,version:versionOf(Buffer.from(bytes)),
+      ...('written' in converted?{written:converted.written}:{})};
+  }
+
   async saveOfficeCopy(id: string, target: string, kind: 'word-backup' | 'word-reviewed' | 'word-conformance' | 'xlsx-backup' | 'pptx-backup',
     request: Fields, signal: AbortSignal) {
     const entry = this.get(id);
@@ -2239,11 +2746,13 @@ export class Documents {
       this.workbookSaves.set(id, tail);
       return result;
     }
-    return this.sessions.run(id, () => this.saveInSession(id, target, context, signal, replace, revision));
+    const execute = () => this.saveInSession(id, target, context, signal, replace, revision);
+    return entry.format === 'pdf' ? this.sessions.snapshot(id,execute) : this.sessions.run(id,execute);
   }
   private async saveInSession(id: string, target?: string, context?: ToolContext, signal = context?.signal,
     replace?: { path: string; version: string; revision: number }, revision?: unknown): Promise<ReturnType<Documents['view']>> {
     const entry = this.get(id);
+    if (entry.format === 'pdf' && revision !== undefined && revision !== entry.revision) throw new Error('当前文档版本已变化，请重新读取');
     if (entry.format === 'docx') {
       signal?.throwIfAborted();
       if (revision !== undefined && revision !== entry.revision) throw docxRevisionConflict(revision, entry.revision);
@@ -2311,16 +2820,29 @@ export class Documents {
         relocated.baseline!==undefined && !(relocated.baseline instanceof Uint8Array) ||
         !Array.isArray(relocated.history) || relocated.history.length!==this.historyLength(entry)))
       throw new Error('工作簿另存结果无效');
+    const session = this.engines.get(id)!;
+    const publication = this.pdfPublications.get(session);
+    const snapshotHistory = entry.format==='pdf' ? this.history(entry).slice(0,entry.cursor) : undefined;
     const output = unchanged ? undefined : relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, { saveId });
     const bytes = output && Buffer.from(output);
-    assertSaveRevision();
+    const latest = this.get(id);
+    if (snapshotHistory && (this.engines.get(id)!==session || this.pdfPublications.get(session)!==publication)) {
+      throw new Error('当前文档已变更，请重新保存');
+    }
+    // A later append leaves the serialized prefix valid. Replacing the source,
+    // switching engines, undoing the prefix or publishing another save does not.
+    if (snapshotHistory && latest.revision!==entry.revision) {
+      if (latest.cursor<=entry.cursor || historyNode(latest,entry.cursor)!==historyNode(entry) || latest.version!==entry.version || latest.path!==entry.path
+        || latest.mode!==entry.mode || !latest.recoveryBase || this.formatEngine(entry.format)!==engine
+        || !isDeepStrictEqual(snapshotHistory,this.history(latest).slice(0,entry.cursor))) {
+        throw new Error('当前文档已变更，请重新保存');
+      }
+    } else assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
         throw new Error('此 PDF 需要配套交叉引用文件，请保存到所选文件所在的目录。');
       }
-      if (!this.files.existsSync(companion.path) || versionOf(this.readPdfXrefCompanion(companion.path)) !== companion.hash) {
-        throw new Error('所选 PDF 交叉引用文件已变更，请重新打开 PDF 并选择文件。');
-      }
+      this.checkPdfCompanion(companion);
     }
     const found = this.files.existsSync(path);
     const current = historyFormat(entry.format) && (path === entry.path || replace) ? readWordVersion(path, this.files) : undefined;
@@ -2350,7 +2872,7 @@ export class Documents {
         const latest = readWordVersion(path, this.files);
         if (latest.state !== 'available' || latest.file.version !== (replace?.version ?? entry.version)) throw externalChange();
       }
-      if (entry.format !== 'docx') this.update(id, entry.revision, item => { item.pending = pending });
+      if (entry.format !== 'docx') this.update(id, latest.revision, item => { item.pending = pending });
     }
     catch (error) {
       if (wordBackup) this.wordBackups.settle(path, wordBackup, false);
@@ -2394,7 +2916,15 @@ export class Documents {
     try {
       if (path === entry.path || replace) {
         const mode = current?.state === 'available' ? current.mode : this.files.statSync(path).mode & 0o777;
-        this.files.atomicWrite(path, bytes, mode, entry.format === 'pptx' ? () => {
+        if (entry.format === 'pdf') {
+          // Another application can replace the source while the staged PDF
+          // is being written. Recheck after fsync, immediately before rename.
+          this.files.atomicWrite(path, bytes, mode, () => {
+            if (!this.files.existsSync(path) || versionOf(this.files.readFileSync(path)) !== entry.version)
+              throw externalChange();
+            for (const companion of entry.pdfXrefCompanions ?? []) this.checkPdfCompanion(companion);
+          });
+        } else this.files.atomicWrite(path, bytes, mode, entry.format === 'pptx' ? () => {
           // A large presentation can take time to stage. Recheck after fsync,
           // immediately before rename. Reading via get() would settle pending.
           const latest = this.store.read().documents?.find(item => item.id === id);
@@ -2422,7 +2952,10 @@ export class Documents {
       || this.formatEngine(entry.format) !== engine) throw externalChange();
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
     // XLSX saved to a new path reopens from the persisted cursor on the next access.
-    if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id, output, saveId);
+    if (entry.format==='pdf') {
+      this.pdfPublications.set(session,{});
+      engine.saved(id, entry.cursor, saveId);
+    } else if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id, output, saveId);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
@@ -2464,9 +2997,19 @@ export class Documents {
     this.signingDocument(id, revision);
     const bytes = await this.serialized(id);
     const targets = await this.pdfSigningEngine().pdfSigningTargets(bytes, signal);
-    this.signingDocument(id, revision);
+    const entry=this.signingDocument(id, revision);
     signal.throwIfAborted();
-    return targets;
+    return {...targets,source:{revision:entry.revision,dirty:entry.cursor!==entry.cleanCursor,
+      sha256:versionOf(Buffer.from(bytes)),size:bytes.byteLength}};
+  }
+
+  private async pdfSigningSource(id:string,args:Fields,signal:AbortSignal) {
+    const bytes=await this.serialized(id);
+    this.signingDocument(id,args.revision);
+    signal.throwIfAborted();
+    if (args.sourceSha256!==undefined && args.sourceSha256!==versionOf(Buffer.from(bytes)))
+      throw new Error('当前 PDF 与确认时的待签内容不同，请重新选择签名域。');
+    return bytes;
   }
 
   async importPdfSigningCertificate(args: Fields, context: ToolContext) {
@@ -2502,7 +3045,7 @@ export class Documents {
     const staticDocumentCheck = args.staticDocumentCheck;
     if (staticDocumentCheck !== undefined && typeof staticDocumentCheck !== 'boolean') throw new Error('PDF/SigQ 文档检查选项必须为布尔值');
     const fieldId = string(args.field, '签名域');
-    const bytes = await this.serialized(id);
+    const bytes = await this.pdfSigningSource(id,args,context.signal);
     const { pfx, fingerprint, credential } = this.certificates.open(identity);
     const plan: PdfSigningRequest = { fieldId, fingerprint, kind, ...(permission === 1 || permission === 2 || permission === 3 ? { permission } : {}),
       ...(reason ? { reason } : {}), ...(timestampAuthority ? { timestampAuthority } : {}),
@@ -2536,7 +3079,7 @@ export class Documents {
     if (extname(target).toLowerCase() !== '.pdf') throw new Error('请使用 .pdf 扩展名保存带文档时间戳的副本');
     if (this.files.existsSync(target)) throw new Error('目标已存在，请选择另一个文件名');
     const authority = string(args.timestampAuthority, '时间戳服务地址');
-    const bytes = await this.serialized(id);
+    const bytes = await this.pdfSigningSource(id,args,context.signal);
     const stamped = await this.pdfSigningEngine().appendPdfDocumentTimestamp(bytes, authority, context.signal);
     context.signal.throwIfAborted();
     this.signingDocument(id, args.revision);
@@ -2576,9 +3119,9 @@ export class Documents {
     } else if (args.method === undefined || args.method === 'password') {
       settings = { ...base, userPassword:documentPassword(args.userPassword), ownerPassword:documentPassword(args.ownerPassword) };
     } else throw new Error('PDF 保护方式无效');
-    const bytes = await this.serialized(id);
+    await this.engine(initial);
     context.signal.throwIfAborted();
-    const protectedCopy = await protector.protectPdf(bytes, settings);
+    const protectedCopy = await protector.protectPdf(id, settings);
     context.signal.throwIfAborted();
     const latest = this.get(id);
     if (latest.revision !== initial.revision || latest.version !== initial.version || latest.path !== initial.path
@@ -2635,7 +3178,7 @@ export class Documents {
   }
 
   async discard(id: string, revision?: unknown): Promise<{ closed: boolean }> {
-    if (this.get(id).format === 'xlsx')
+    if (this.get(id).format === 'xlsx' || this.get(id).format === 'pdf')
       return this.sessions.closeDocument(id, () => this.discardInSession(id, revision));
     return this.sessions.run(id, () => this.discardInSession(id, revision));
   }
@@ -2643,7 +3186,7 @@ export class Documents {
     const entry = this.get(id);
     if (revision !== undefined && revision !== entry.revision) throw new Error('文档已被另一个操作修改');
     await this.closeLive(id);
-    this.engines.delete(id);
+    this.forgetLive(id);
     this.originals.delete(id);
     this.pptxRequests.delete(id);
     this.presentationEditors.forget(id);
@@ -2680,6 +3223,7 @@ export class Documents {
     const record = this.engines.get(id);
     if (!record) return;
     await record.ready.catch(() => undefined);
+    record.pdfAccess?.close();
     if (record.provider === this.formatEngine(record.format)) record.provider.close(id);
   }
 
@@ -2688,12 +3232,15 @@ export class Documents {
     const document = (args: Record<string, unknown>, context: ToolContext): DocumentEntry => {
       const value = this.get(string(args.id, '文档会话 ID'));
       if (value.shared) {
-        const workbench = context.callId === undefined && !sessionOwner(context) && context.session.workspaceId;
-        if (!value.path || !(workbench || this.referenced(value.id, context))) {
-          throw new Error('请在当前 Agent 会话中打开此文件');
+        // Match the desktop's explicit selection. An Agent must have the document
+        // attached to its own session, not just know a path or another tab's ID.
+        const localEditor = context.callId === undefined && (value.format === 'pdf'
+          ? value.pdfEditorOwner === this.pdfEditorOwner(context) : !sessionOwner(context) && context.session.workspaceId);
+        if (!value.path || (!localEditor && !this.referenced(value.id, context))) {
+          throw new Error('请在当前 Agent 会话中打开或引用此文件');
         }
-        // A shared editor ID is not a capability. Check the reference and the actual file scope.
-        this.tools.path(context, value.path, { mode: 'read', workspaceOnly: true });
+        if (value.format === 'pdf') this.checkPdfEditorOwner(value,context);
+        this.tools.path(context, value.path, { mode:'read', workspaceOnly:true });
         return value;
       }
       if ((value.homeWorkspaceId !== context.homeWorkspaceId
@@ -2706,10 +3253,11 @@ export class Documents {
     const documentView = (value: DocumentEntry) => ({
       type: 'document' as const, resource: value.id, name: value.name, path: value.path,
     });
+    const pdfActor = (context:ToolContext) => JSON.stringify([context.session.workspaceId, context.homeWorkspaceId, context.session.id]);
     const target = (args: Fields, context: ToolContext) => {
       if ((args.id === undefined) === (args.path === undefined)) throw new Error('请选择文档会话 ID 或已保存文件的路径');
       if (args.path !== undefined) {
-        const path = this.tools.path(context, args.path, { mode: 'read' });
+        const path = this.documentReadPath(context,args.path);
         return { entry: undefined, path, view: { type: 'file' as const, resource: path, name: basename(path), path } };
       }
       if (context.session.goalChecker) throw new Error('目标检查请用 path 读取已保存的文件');
@@ -2745,8 +3293,34 @@ export class Documents {
         pdf: () => this.createPdf?.()?.createBlankPdf(),
       };
       if (!Object.hasOwn(templates, format)) throw new Error('请选择 DOCX、XLSX、PPTX 或 PDF 文件名');
-      return this.tools.plan(context, false, () => {
-        const raw = templates[format as keyof typeof templates]();
+      const fromTemplate = args.templatePath !== undefined;
+      const recovery = args.pdfRecovery;
+      if (recovery !== undefined && (recovery !== 'zero-offset' || !fromTemplate || format !== 'pdf'))
+        throw new Error('零偏移恢复需要 PDF 源件及独立的 PDF 副本路径。');
+      const preview = args.previewOnly === true;
+      if (args.previewOnly !== undefined && typeof args.previewOnly !== 'boolean') throw new Error('新建预演参数无效');
+      if (args.templateVersion !== undefined && !fromTemplate) throw new Error('请提供 PDF 模板路径');
+      if ((fromTemplate || preview) && format !== 'pdf') throw new Error('仅 PDF 支持模板或新建预演');
+      const templatePath = () => {
+        const path = this.tools.path(context, args.templatePath, { mode: 'read', workspaceOnly: true });
+        if (documentFormat(path) !== 'pdf') throw new Error('请使用 PDF 模板');
+        return path;
+      };
+      const template = fromTemplate ? templatePath() : undefined;
+      if (recovery && template===path) throw new Error('恢复只允许创建独立副本，不能覆盖源文件。');
+      if (recovery && !preview && !args.templateVersion) throw new Error('请先预演恢复副本，核对丢失风险并回传源文件版本。');
+      return this.tools.plan(context, preview, () => {
+        if (template !== undefined && templatePath() !== template) throw new Error('PDF 模板路径已变更');
+        const source = template !== undefined ? this.files.readFileSync(template) : undefined;
+        const templateVersion = source && versionOf(source);
+        if (args.templateVersion !== undefined && args.templateVersion !== templateVersion) throw new Error('PDF 模板版本已变更');
+        const created = fromTemplate || preview ? this.createPdf?.()?.createPdfFromTemplate(source, preview, recovery) : undefined;
+        if (preview) {
+          if (!created) throw new Error('PDF 引擎不可用');
+          const value = { path, templateVersion, structure: created.structure, ...(created.recovery ? {recovery:created.recovery} : {}) };
+          return { ok: true, text: JSON.stringify(value), value };
+        }
+        const raw = fromTemplate ? created?.bytes : templates[format as keyof typeof templates]();
         if (!raw) throw new Error('当前文档格式的引擎不可用');
         const bytes = Buffer.from(raw);
         this.files.atomicWriteNew(path, bytes, 0o644);
@@ -2754,8 +3328,11 @@ export class Documents {
           views: [{ type: 'file', resource: path, name: basename(path) }] };
       }, [{ kind: 'file', value: path }]);
     };
-    this.tools.register(tool('document_create', '按本地目标路径创建空白 DOCX、XLSX、PPTX 或 PDF。', {
-      path: text, pptxInitialSlides: { type: 'integer', enum: [0, 1], description: '仅 PPTX，默认一张空白页。选择 0 时保留主题、母版和版式，按需添加首张幻灯片。' },
+    this.tools.register(tool('document_create', '按本地目标路径新建 DOCX、XLSX、PPTX 或 PDF，不覆盖已有文件。PDF 可从工作区内已保存的模板生成。', {
+      path: text, templatePath: text, templateVersion: { type: 'string', description: '回传预演中的模板版本，拒绝过期模板。' },
+      pdfRecovery: { type:'string',enum:['zero-offset'], description:'显式隔离 PDF 经典表中的零偏移对象。先用 templatePath 和 previewOnly 预演并核对丢失风险，再传入 templateVersion 编译独立副本。' },
+      previewOnly: { type: 'boolean', description: '只检查 PDF 初始 AST 的根、页面、尺寸和资源，不写入文件。' },
+      pptxInitialSlides: { type: 'integer', enum: [0, 1], description: '仅 PPTX，默认一张空白页。选择 0 时保留主题、母版和版式，按需添加首张幻灯片。' },
     }, ['path'], createDocument));
     this.tools.register(tool('document_open', '打开实际 DOCX、XLSX、PPTX 或 PDF，返回文档会话 ID。', {
       path: text, resource: text,
@@ -2819,10 +3396,30 @@ export class Documents {
             checkBinding(latest);
             return { document: this.view(now), content };
           };
-          const content = entry ? entry.format === 'xlsx' ? await activeWorkbook()
+          const actor = pdfActor(context);
+          let transientPdf=false;
+          const pdfQuery = async (source: {id:string;version:string;path?:string;revision?:number;dirty?:boolean}, provider:DocumentEngine) => {
+            readRequest('pdf'); // Validate the selector against the actual file type.
+            const result=await readPdfSnapshot(source, actor, args, query => provider.project(source.id, query, context.signal));
+            transientPdf='protectedSource' in result && result.protectedSource===true;
+            return result;
+          };
+          const content = entry?.format === 'pdf'
+            ? await (async () => {
+              const current = document(args, context);
+              if (current.revision !== entry.revision) throw new Error('PDF 版本已变化，请重新读取');
+              const info = this.view(current);
+              const engine = await this.engine(current);
+              const checkBinding = this.sessions.guard(current, engine);
+              const result = await pdfQuery(info, engine);
+              checkBinding(document(args, context));
+              if (document(args, context).revision !== current.revision) throw new Error('PDF 读取期间版本已变化');
+              return { document:info, content:result };
+            })()
+            : entry ? entry.format === 'xlsx' ? await activeWorkbook()
             : await this.preview(entry.id, readRequest(entry.format), context.signal)
-            : await this.withSavedDocument(path!, context.signal, async ({ id, ...document }, provider) => ({
-              document: { ...document, source: 'disk', ...(document.format === 'pptx' ? {readSource:'saved'} : {}) }, content: document.format === 'xlsx'
+            : await this.withSavedDocument(this.documentReadPath(context,path!), context.signal, async ({ id, ...document }, provider) => ({
+              document: { ...document, source: 'disk', ...(document.format === 'pptx' ? {readSource:'saved'} : {}) }, content: document.format === 'pdf' ? await pdfQuery({id,...document},provider) : document.format === 'xlsx'
                 ? await readWorkbookAst(args, { id, ...document }, async request => {
                   const result = await provider.project(id, request, context.signal);
                   if (versionOf(this.files.readFileSync(path!)) !== document.version)
@@ -2840,7 +3437,7 @@ export class Documents {
           const result = metadata.format === 'docx' ? { ...response,
             source: wordReadSource(entry ? {id:entry.id,revision:Number(metadata.revision)}
               : {path:path!,version:String(metadata.version)}, 'document_read', (args.word as Fields | undefined)?.scope ?? 'overview') } : content;
-          return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
+          return { ok: true, text: JSON.stringify(result), value: result, views: [view], ...(transientPdf ? {transientPdf:true as const} : {}) };
         }),
       };
     }, true));
@@ -2849,19 +3446,41 @@ export class Documents {
       slideId: text, width: { type: 'integer', minimum: 1, maximum: 4096 }, height: { type: 'integer', minimum: 1, maximum: 4096 },
       compareSaved: { type: 'boolean', description: '对比当前 PPTX 与保存版本的同一页，返回高亮差异图。' },
       expectedRegion: pptxReadSelectorSchema.properties.region,
-      snapshot: { type: 'string', description: 'PPTX 可回传 document_read 的 content.snapshot，防止误取其他会话或版本的图像。' },
+      imageMode: {type:'string',enum:['encoded','decoded','placement','page'],
+        description:'PDF 原始编码流、固有尺寸解码图、实例所在可见区域（含页面内容）或页面。前三种从 document_read objects 取得 resourceId 传给 resource。'},
+      occurrenceId:{type:'string',description:'仅 placement 必填，取自同一快照中的图像实例。'},
+      rect:{type:'array',items:{type:'number'},description:'page 可选区域，显示页左下角为原点的 [左,下,右,上]，单位为点。'},
+      dpi:{type:'number',description:'placement 和 page 每英寸像素数，默认 144。'},
+      background:{type:'string',enum:['transparent','white']},
+      snapshot: { type: 'string', description: 'PPTX 可回传 document_read 的 content.snapshot，防止误取其他会话或版本的图像。PDF 指定 imageMode 或 resource 时须回传同版快照。' },
     }, [], (args, context) => {
       const { entry, path, view } = target(args, context);
       return { canRetry: true, execute: () => withTarget(view, async () => {
         const scope = args.resource === undefined ? 'page' : 'resource';
-        const rendered = entry ? { image: await this.image(entry.id, args, context), format: entry.format,
-          source: entry.format==='docx' && wordReadSource(entry, 'document_render',scope) }
-          : await this.withSavedDocument(path!, context.signal, async (document, provider) => ({
-            image: await this.renderImage(document, provider, args, context), format: document.format,
-            source: document.format==='docx' && wordReadSource(document, 'document_render',scope),
-          }));
-        return { ok: true, text: 'pptx' in rendered.image ? JSON.stringify(rendered.image.pptx) : rendered.image.name, resources: [rendered.image.id],
-          summary: { name: view.name, format: rendered.format, ...(rendered.source ? {source:rendered.source} : {}) }, views: [view] };
+        const render = async (source: {id:string;path?:string;name:string;format:Format;version:string;revision?:number;dirty?:boolean},
+          provider:DocumentEngine) => {
+          const identity = source.format === 'pdf' ? pdfSnapshotIdentity(source,pdfActor(context)) : undefined;
+          if (identity && (args.resource !== undefined || args.imageMode !== undefined || args.snapshot !== undefined) && args.snapshot !== identity.snapshot) {
+            throw new Error('请用当前 PDF 快照读取图像');
+          }
+          const check = () => {
+            context.signal.throwIfAborted();
+            if (entry && source.format === 'docx' && ((args.revision !== undefined && args.revision !== source.revision)
+                || this.get(source.id).revision !== source.revision)) throw new Error('文档版本已更改，请重新读取资源。');
+          };
+          check();
+          const image = await this.renderImage(source,provider,args,context,check);
+          check();
+          if (entry && identity && document(args,context).revision !== source.revision) throw new Error('PDF 渲染期间版本已变化');
+          return { image, format:source.format, identity, source:source.format==='docx' && wordReadSource(source.revision !== undefined ? {id:source.id,revision:source.revision} : {path:source.path!,version:source.version},'document_render',scope) };
+        };
+        const rendered = entry ? await render(this.view(document(args,context)),await this.engine(entry))
+          : await this.withSavedDocument(this.documentReadPath(context,path!),context.signal,render);
+        context.signal.throwIfAborted();
+        const published=rendered.image();
+        const detail='pdfImage' in published ? {pdfImage:published.pdfImage} : undefined;
+        return { ok: true, text: 'pptx' in published ? JSON.stringify(published.pptx) : detail?JSON.stringify({name:published.name,...detail}):published.name, resources: [published.id],
+          summary: { name: view.name, format: rendered.format, ...rendered.identity, ...(rendered.source ? {source:rendered.source}:{}), ...detail }, views: [view] };
       }) };
     }, true));
     const editDocument = (args: Record<string, unknown>, context: ToolContext) => {
@@ -2876,26 +3495,39 @@ export class Documents {
       if (args.checkQuality && args.command === undefined) throw new Error('检查编辑差异需要 PPTX 命令。');
       const command = args.command === undefined ? undefined : nativeDocumentCommand(args.command);
       const revision = args.revision;
-      if ((value.shared || value.format === 'xlsx' || context.callId !== undefined || command === undefined || revision !== undefined)
+      if ((value.shared || value.format === 'pdf' || value.format === 'xlsx' || context.callId !== undefined || command === undefined || revision !== undefined)
         && (!Number.isSafeInteger(revision) || Number(revision) < 0)) throw new Error('请提交当前文档 revision');
       const target = value.path ? this.tools.path(context, value.path, { mode: 'write' }) : undefined;
       const view = documentView(value);
       return this.tools.plan(context, false, () => withTarget(view, async () => {
+        if (value.format === 'pdf') document(args, context);
+        const sensitive=value.format==='pdf' && (value.password || value.protectedHistory || this.engines.get(value.id)?.pdfAccess?.protectedSource)
+          ? {transientPdf:true as const} : {};
+        if (args.previewOnly!==undefined && typeof args.previewOnly!=='boolean') throw new Error('编辑预演参数无效');
+        if (args.previewOnly===true) {
+          if (value.format!=='pdf' || command!==undefined) throw new Error('预演仅支持 PDF Editor 操作');
+          const result=await this.preview(value.id,{view:'pdf-edit-plan',edit:args.edit,page:args.previewPage,revision},context.signal);
+          document(args,context);
+          context.signal.throwIfAborted();
+          return {ok:true,text:JSON.stringify(result),value:result,views:[view],...sensitive};
+        }
         const result = direction!==undefined
           ? await this.command(value.id,{direction,revision,requestId:args.requestId},true,context.signal,sessionOwner(context))
           : command === undefined
-          ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision }, true)
+          ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision, requestId:args.requestId }, true)
           : await this.command(value.id, { command, revision, requestId: args.requestId, enterEdit: args.enterEdit, dryRun: args.dryRun, checkQuality: args.checkQuality }, true, context.signal, sessionOwner(context));
-        return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
+        return { ok: true, text: JSON.stringify(result), value: result, views: [view], ...sensitive };
       }), [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
     };
     this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
       id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
+      previewOnly:{type:'boolean',description:'PDF edit 可先生成候选 AST，返回影响页、节点、编译可行性与警告，不改变当前版本。'},
+      previewPage:{type:'integer',minimum:1,description:'预演时可选的候选页渲染页号。'},
       checkQuality: { type: 'boolean', description: '仅限 PPTX dryRun。比较当前与候选 AST 的整稿诊断，返回新增、消除和变化的问题，并实测最多 8 个变更页的文字排版。检查不完整时不推断问题已解决。' },
       dryRun: { type: 'boolean', description: '仅 PPTX。以相同权限和版本校验试运行命令或批处理，返回预计变化，不进入编辑、不修改历史。预检不能带 requestId。' },
       enterEdit: { type: 'boolean', description: 'PPTX 在阅读模式下修改时须明确选择进入编辑模式。仍要提供 revision 并通过文稿保护校验。' },
       direction: {type:'string',enum:['undo','redo'],description:'仅限 XLSX。撤销或重做最近一条文档操作，须核对当前 revision，不能同时提交 command。'},
-      requestId: { type: 'string', maxLength: 256, description: 'DOCX 或 PPTX、XLSX（最多 128 字符）写操作的幂等请求 ID。相同文档、版本和命令的重试返回原始回执。' },
+      requestId: { type: 'string', maxLength: 256, description: 'DOCX 或 PDF、PPTX、XLSX（最多 128 字符）写操作的幂等请求 ID。相同文档、版本和命令的重试返回原始回执。' },
       revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
     }, ['id', 'revision'], editDocument));
     this.tools.register(tool('document_save', '核对版本后写回本机原文件，或另存为同格式本地文件，并返回保存路径。', {
@@ -2909,8 +3541,9 @@ export class Documents {
       const view = target === value.path ? documentView(value)
         : { type: 'file' as const, resource: target, name: basename(target), path: target };
       return this.tools.plan(context, false, () => withTarget(view, async () => {
-        if (args.revision !== undefined && this.get(value.id).revision !== args.revision) throw new Error('当前文档版本已变化，请重新读取');
-        const result = await this.save(value.id, target, undefined, args.revision, context.signal);
+        const expected = args.revision ?? (value.format === 'pdf' ? value.revision : undefined);
+        if (expected !== undefined && document(args, context).revision !== expected) throw new Error('当前文档版本已变化，请重新读取');
+        const result = await this.save(value.id, target, undefined, expected, context.signal);
         return { ok: true, text: JSON.stringify(result), value: result,
           views: [{ type: 'document', resource: result.id, name: result.name, path: result.path }] };
       }), [{ kind: 'file', value: target }]);
@@ -3009,6 +3642,10 @@ export const documentOperations = {
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
+    if (args.copy === 'pdf-office-conversion' || args.copy === 'pdf-ocr-copy') {
+      const path=owner.tools.path(owner.context(args,signal),args.path);
+      return owner.savePdfConversion(id,path,args,signal);
+    }
     if(args.copy==='xlsx-worksheets'){
       if(args.password!==undefined)throw new Error('整表副本不支持同时设置文件密码。');
       const target=owner.tools.path(owner.context(args,signal),string(args.path,'保存路径'),{mode:'write'});

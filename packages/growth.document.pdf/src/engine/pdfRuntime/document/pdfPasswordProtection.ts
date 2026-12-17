@@ -4,6 +4,8 @@ import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { countPdfSignatures } from '../editing/pdfSignatureEditingPolicy.js';
 import { pdfDict, pdfName, pdfRef } from '../editing/pdfSessionMutationValues.js';
+import { createPdfDocumentAst } from './pdfDocumentAst.js';
+import { materializePdfDocumentAst } from './pdfDocumentCompiler.js';
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';
 import { writePdfWithFullCrossReference } from './pdfIncrementalUpdate.js';
 import { preparePdfPassword } from './pdfPasswordPreparation.js';
@@ -34,12 +36,29 @@ function officeOwnerPassword(owner: string, user: string) {
   } finally { preparedOwner.fill(0); preparedUser.fill(0) }
 }
 
-export function pdfProtectionSource(input: Uint8Array, currentPassword?: string) {
-  const source = parsePdfDocumentModel(Buffer.from(input), { ...pdfCryptographyOptions, ...(currentPassword !== undefined ? {password:currentPassword} : {}) });
-  if (source.security.integrity || source.security.extensionAlgorithms?.includes('AES-GCM'))
+export type ProtectionSource = Uint8Array | ReturnType<typeof createPdfDocumentAst>;
+
+export function pdfProtectionSource(input: ProtectionSource, currentPassword?: string) {
+  const authenticate=(bytes:Uint8Array)=>parsePdfDocumentModel(Buffer.from(bytes),{
+    ...pdfCryptographyOptions,...(currentPassword!==undefined?{password:currentPassword}:{}),
+  });
+  const tree=input instanceof Uint8Array
+    ? createPdfDocumentAst(authenticate(input),{repairPageTree:false}) : input;
+  if(tree.source.ending?.incompleteAt!==undefined) throw new Error('未完成的 PDF 修订只允许读取。');
+  const policy=tree.baseModel.security;
+  if (policy.integrity || policy.extensionAlgorithms?.includes('AES-GCM'))
     throw new Error('Changing protection would remove the PDF AES-GCM or document integrity protections.');
+  if(countPdfSignatures(tree.baseModel)) throw new Error('Changing encryption would invalidate a digital signature.');
+  // Verify the supplied current owner credential against the original security
+  // dictionary. Only the selected, immutable AST supplies the output content.
+  const credential=!(input instanceof Uint8Array) && tree.baseModel.trailer.entries.Encrypt!==undefined
+    ? authenticate(tree.baseModel.originalBytes).security.decryption : tree.baseModel.security.decryption;
+  if(tree.baseModel.trailer.entries.Encrypt!==undefined &&
+    (credential.status!=='authenticated' || credential.authenticatedAs!=='owner'))
+    throw new Error('The PDF owner password is required to change document protection.');
+  const source = materializePdfDocumentAst(tree);
   if (source.trailer.entries.Encrypt !== undefined && (!source.security.encrypted || source.security.filter !== 'Standard'
-    || source.security.decryption.status !== 'authenticated' || source.security.decryption.authenticatedAs !== 'owner')) throw new Error('The PDF owner password is required to change document protection.');
+    || source.security.decryption.status !== 'authenticated' || credential.status !== 'authenticated' || credential.authenticatedAs !== 'owner')) throw new Error('The PDF owner password is required to change document protection.');
   if (countPdfSignatures(source)) throw new Error('Changing encryption would invalidate a digital signature.');
   if (!isPdfRef(source.trailer.entries.Root) || source.getPages().length < 1) throw new Error('The PDF does not have a readable document and page tree.');
   return source;
@@ -101,7 +120,7 @@ export function writePdfAes256ProtectedCopy(source: ReturnType<typeof parsePdfDo
   return writePdfWithFullCrossReference(entries, {Root,...(isPdfRef(info) ? {Info:info} : {}),Encrypt:encryption, ID:[hex(id),hex(id)]});
 }
 
-export function protectPdfPassword(input: Uint8Array, plan: PdfPasswordProtectionSettings) {
+export function protectPdfPassword(input: ProtectionSource, plan: PdfPasswordProtectionSettings) {
   const source = pdfProtectionSource(input, plan.currentPassword);
   officeOwnerPassword(plan.ownerPassword, plan.userPassword);
   const permissions = pdfPermissionBits(plan.permissions);

@@ -9,6 +9,11 @@ export function parsePdfCffFont(data) {
         return null;
     }
     const glyphByName = new Map();
+    // Resolve exact charset entries before any suffix-stripped aliases.
+    // An early alternate (for example l.alt) must not shadow a later l.
+    parsed.glyphNames.forEach((name, index) => {
+        if (!glyphByName.has(name)) glyphByName.set(name, index);
+    });
     parsed.glyphNames.forEach((name, index) => {
         for (const alias of pdfCffGlyphNameAliases(name)) {
             if (!glyphByName.has(alias)) {

@@ -3,12 +3,13 @@ import { extractPdfOutputIntents } from './pdfOutputIntentStructure.js';
 import { pdfStructureRefKey, pdfStructureResolvedArray, pdfStructureResolvedDict, pdfStructureResolvedValue } from './pdfDocumentStructureHelpers.js';
 import { isPdfRef, isPdfStream } from '../syntax/pdfValues.js';
 import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
+import { pdfCmykLabTable } from '../color/pdfCmykClut.js';
 import { transformPdfIccColor } from '../color/pdfIccRuntime.js';
 
 const deviceSpaces = { GRAY:'DeviceGray', RGB:'DeviceRGB', CMYK:'DeviceCMYK' };
 const deviceChannels = { GRAY:1, RGB:3, CMYK:4 };
 
-export function selectPdfProofProfile(document, pageNumber, id, environmentBonds, external = false) {
+export function selectPdfProofProfile(document, pageNumber, id, environmentBonds) {
   const profile = extractPdfOutputIntents(document).find(item=>item.id===id && (!item.pageNumber || item.pageNumber===pageNumber));
   const destination = profile?.destinationOutputProfile;
   const color = destination?.colorSpace?.trim();
@@ -26,8 +27,9 @@ export function selectPdfProofProfile(document, pageNumber, id, environmentBonds
   const stream=pdfStructureResolvedValue(document,intent?.entries.DestOutputProfile);
   if (!isPdfStream(stream)) throw new Error('PDF output intent ICC stream is unavailable.');
   const bytes=decodePdfEmbeddedStreamData(document.objects,stream);
-  if (external) return {profile,bytes};
-  const convert=(values,intentName) => transformPdfIccColor(environmentBonds,bytes,components,values,intentName);
+  const table=components===4 && pdfCmykLabTable(bytes);
+  const convert=(values,intentName) => table && intentName==='RelativeColorimetric' ? table(values)
+    : transformPdfIccColor(environmentBonds,bytes,components,values,intentName) ?? (table ? table(values) : null);
   if (!convert(new Array(components).fill(0),'RelativeColorimetric')) {
     throw new Error('The selected ICC profile cannot be used for this color simulation.');
   }

@@ -1147,7 +1147,9 @@ export class Workbench {
       return;
     }
     const scoped = { path: localFile, localFile, workspaceId, readOnly: readOnly || file.readOnly, ...owner };
-    const files = Object.values(this.content.editors).flatMap(editor => editor.files);
+    const sessionPdf = file.kind==='document' && /\.pdf$/iu.test(localFile);
+    const files = Object.values(this.content.editors).flatMap(editor => editor.files)
+      .filter(tab=>!sessionPdf || toolOwnerKey(tab)===toolOwnerKey(owner));
     const alreadyOpen = files.find(tab => tab.localFile === localFile);
     const aliases = [...new Map(files.filter(tab => !tab.localFile && (tab.path === path || tab.path === localFile
       || tab.type === 'editor' && (tab.resource === path || tab.resource === localFile))).map(tab => [tabKey(tab), tab])).values()];
@@ -1506,6 +1508,12 @@ export class Workbench {
           this.render();
         }
       }, accepted });
+  }
+
+  pdfForm(anchor: Anchor, fields: Parameters<Workbench['form']>[1],
+    run: (form: Record<string,string>) => unknown | Promise<unknown>, accept = this.tr('confirm'),
+    onClose?:()=>void, prepare?:(form: HTMLFormElement)=>void) {
+    return this.form(anchor,fields,run,accept,form => { prepare?.(form); return onClose });
   }
 
   form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; disabled?:boolean; enabledWhen?: { id:string; value:string }; step?: string; min?:string; selectText?: boolean;
@@ -1985,7 +1993,28 @@ export class Workbench {
             if (event.key==='Enter' && event.target===dialog) { event.preventDefault(); save.click() }
             event.stopPropagation();
           });
-        } else buttons.append(cancel, discard, save);
+        } else {
+          buttons.append(cancel, discard);
+          const only=tabs.length===1 ? dirty[0] : undefined;
+          if(only?.document?.format==='pdf' && only.document.path) {
+            const original=only.document.path;
+            const name=only.tab.name.replace(/\.pdf$/iu,'')+'-copy.pdf';
+            const label=this.language.startsWith('zh')?'保存副本并关闭':'Save a copy and close';
+            buttons.append(button(label,()=>{
+              dismiss();
+              openPathPicker(this,{
+                kind:'save',title:label,accept:this.tr('save'),workspace:only.scope.workspace,name,path:original,
+                confirm:async ([path])=>{
+                  if(!path || path===original) throw new Error(this.language.startsWith('zh')?'请为 PDF 副本选择不同路径。':'Choose a different path for the PDF copy.');
+                  await this.api('document.save',{...only.scope,path});
+                },
+                accepted:()=>finish(false),
+              });
+            },undefined,'flat-button'));
+          }
+          buttons.append(save);
+        }
+
         dialog.append(element('strong', '', this.tr('unsavedChanges')), list, buttons);
       }
       dialog.addEventListener('cancel', event => { event.preventDefault(); cancelClose() });

@@ -28,13 +28,17 @@ export function derContents(contents: Buffer, tag = 0x30): Uint8Array<ArrayBuffe
   return Uint8Array.from(contents.subarray(0, end));
 }
 
-export function legacyPdfSignatureContents(contents: Buffer): Uint8Array<ArrayBuffer> | undefined {
+export function detachedPdfSignatureContents(contents: Buffer): Uint8Array<ArrayBuffer> | undefined {
   const der = derContents(contents);
   if (der || contents[0] !== 0x30 || contents[1] !== 0x80 || contents.length > 64 * 1024) return der;
-  // Adobe Reader Extensions emitted an indefinite-length outer CMS SEQUENCE in PDF 1.7.
+  // Both Reader Extensions and detached approval/certification signatures
+  // can use an indefinite-length CMS SEQUENCE. Decode the bounded envelope
+  // to find its exact end. Do not re-encode signed data or strip inner zeroes.
   const bytes = Uint8Array.from(contents);
   const envelope = fromBER(bytes, { maxDepth: 24, maxNodes: 2048 });
-  if (envelope.offset < 4 || !(envelope.result instanceof Sequence) || contents.subarray(envelope.offset).some(byte => byte !== 0)) return;
+  if (envelope.offset < 4 || !(envelope.result instanceof Sequence)
+      || contents.readUInt16BE(envelope.offset - 2) !== 0
+      || contents.subarray(envelope.offset).some(byte => byte !== 0)) return;
   return bytes.subarray(0, envelope.offset);
 }
 

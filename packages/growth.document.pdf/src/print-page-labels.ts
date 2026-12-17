@@ -1,4 +1,4 @@
-import { createPdfIncrementalUpdate, parsePdfDocumentModel } from './engine/pdfRuntime/document/pdfDocumentModel.js';
+import { applyPdfDocumentAstMutation, compilePdfDocumentAst, parsePdfDocumentAst } from './engine/pdfRuntime/document/pdfDocumentAst.js';
 import { pdfPageLabelNumberTree } from './engine/pdfRuntime/editing/pdfPageLabelEditing.js';
 import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
 import { isPdfRef } from './engine/pdfRuntime/syntax/pdfValues.js';
@@ -6,7 +6,8 @@ import { isPdfRef } from './engine/pdfRuntime/syntax/pdfValues.js';
 import type { PrintedPage } from '@mokrew/contracts/document-engine';
 
 export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[]): Uint8Array {
-  const pdf = parsePdfDocumentModel(Buffer.from(bytes));
+  const ast = parsePdfDocumentAst(bytes);
+  const pdf = ast.model;
   const pages = pdf.getPages();
   if (pages.length !== plan.length) throw new Error('The PDF does not match the print preview page count.');
   for (const [index, { label, width, height }] of plan.entries()) {
@@ -81,5 +82,5 @@ export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[])
     catalog.Outlines=tree.ref;
   }
   if(customLabels||withOutline)objects.push({ref:root,value:pdfDict(catalog)});
-  return objects.length?createPdfIncrementalUpdate(pdf,{objects,trailerEntries}):bytes;
+  return objects.length?compilePdfDocumentAst(applyPdfDocumentAstMutation(ast,{objects,trailerEntries})):bytes;
 }

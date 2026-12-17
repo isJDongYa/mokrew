@@ -26,6 +26,7 @@ function appendPdfOutlineGlyphs({ renderOps, font, decoded, textState, textMatri
         type: 'showGlyphRun',
         renderingMode: textState.renderingMode,
         glyphs: [],
+        ...(font.standardOutline ? {standardEm:font.cffFont.unitsPerEm} : {}),
     };
     const fontScaleMatrix = [
         textState.fontSize * (textState.horizontalScale / 100),
@@ -65,7 +66,7 @@ function appendPdfOutlineGlyphs({ renderOps, font, decoded, textState, textMatri
             const textRenderingMatrix = offsetX===0 && offsetY+textState.textRise===0 ? glyphTextMatrix
                 : multiplyMatrix(glyphTextMatrix,[1,0,0,1,offsetX,offsetY+textState.textRise]);
             const transform = multiplyMatrix(multiplyMatrix(textRenderingMatrix, fontScaleMatrix), fontMatrix);
-            traceOutline?.(index, path, transform, glyphOutline.sourceKey);
+            traceOutline?.(index, path, transform, glyphOutline.sourceKey, glyphOutline.glyphIndex);
             if (paints) {
                 const glyphIndex = addGlyphPathResource({
                     fontResourceId: font.resourceId ?? `pdf-font-name:${encodeURIComponent(font.resourceName)}`,

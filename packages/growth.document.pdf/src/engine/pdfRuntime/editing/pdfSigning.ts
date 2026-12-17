@@ -4,7 +4,8 @@ import { Attribute, ContentInfo, EncapsulatedContentInfo, GeneralName, GeneralNa
   IssuerSerial, SignedAndUnsignedAttributes, SignedData, SignerInfo } from 'pkijs';
 import type { PdfSigningRequest, PdfSigningTargets } from '@mokrew/contracts/document-engine';
 import type { NetworkEnvironment } from '@mokrew/contracts/environment';
-import { createPdfIncrementalUpdate, parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
+import { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
+import { applyPdfDocumentAstMutation, compilePdfDocumentAst, createPdfDocumentAst } from '../document/pdfDocumentAst.js';
 import { verifyPdfSignatureCms } from '../document/pdfSignatureCms.js';
 import { maxTimestampReply, signatureTimestampOid } from '../document/pdfSignatureTimestamp.js';
 import { requestPdfTimestamp } from './pdfTimestampAuthority.js';
@@ -165,18 +166,21 @@ export async function signPdf(source: Uint8Array, pfx: Uint8Array, password: str
     { ref: field.ref, value: pdfDict({ ...field.dictionary.entries, V: signatureRef }) },
   ];
   const flags = Number(form.entries.SigFlags ?? 0);
-  const catalog = { ...model.catalog.entries };
+  const declarations = staticQuality ? undefined : plan.signingExtensions;
+  const catalog = { ...model.catalog.entries, ...declarations };
   if ((flags | 3) !== flags) {
     const formValue = pdfDict({ ...form.entries, SigFlags: flags | 3 });
     if (formRef) objects.push({ ref: formRef, value: formValue });
     else catalog.AcroForm = formValue;
   }
   if (certification) catalog.Perms = pdfDict({ ...perms?.entries, DocMDP: signatureRef });
-  if (certification || catalog.AcroForm !== model.catalog.entries.AcroForm) {
+  if (certification || declarations || catalog.AcroForm !== model.catalog.entries.AcroForm) {
     objects.push({ ref: catalogRef, value: pdfDict(catalog) });
   }
 
-  const bytes: Buffer = createPdfIncrementalUpdate(model, { objects, trailerEntries: signingTrailerEntries(model) });
+  const base = createPdfDocumentAst(model, {repairPageTree:false});
+  const candidate = applyPdfDocumentAstMutation(base, { objects, trailerEntries: signingTrailerEntries(model) });
+  const bytes: Buffer = compilePdfDocumentAst(candidate);
   const signatureKey = pdfSignatureRefKey(signatureRef)!;
   const draftModel = parsePdfDocumentModel(bytes);
   if (staticQuality && !checkedStaticSigningRevision(draftModel, field.ref, signatureRef))

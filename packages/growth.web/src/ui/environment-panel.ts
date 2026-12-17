@@ -5,7 +5,7 @@ import { openPathPicker } from './path-picker.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
 
-const kinds: Record<ProgramKind, string> = { node: 'Node.js', shell: 'Shell', chrome: 'Chrome / Chromium', qpdf: 'QPDF', mutool:'MuPDF mutool', verapdf:'veraPDF' };
+const kinds: Record<ProgramKind, string> = { node: 'Node.js', shell: 'Shell', chrome: 'Chrome / Chromium', qpdf: 'QPDF', verapdf:'veraPDF' };
 const sources: Record<ProgramSource, Label> = {
   path: 'environmentSourcePath', system: 'environmentSourceSystem', environment: 'environmentSourceEnv',
   runtime: 'environmentSourceRuntime', manual: 'environmentSourceManual',
@@ -54,7 +54,7 @@ export function createEnvironmentPanel(app: Workbench, host: HTMLElement): Panel
     header.append(element('h3', '', kinds[kind]));
     const defaultScope = scope.value ? 'workspace' : 'runtime';
     const localDefault = preference?.scope === defaultScope;
-    const canSet = !scope.value || kind !== 'chrome' && kind !== 'qpdf' && kind !== 'mutool' && kind !== 'verapdf';
+    const canSet = !scope.value || kind !== 'chrome' && kind !== 'qpdf' && kind !== 'verapdf';
     if (canSet && localDefault) header.append(control(scope.value ? 'environmentInherit' : 'environmentAuto',
       () => { void save('default', kind, null) }, kind + '-auto'));
     header.append(control('environmentFindProgram', () => openPathPicker(app, {

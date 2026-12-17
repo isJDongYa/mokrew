@@ -79,12 +79,21 @@ function validatePosition(value, maximum) {
     }
 }
 
+function validateOutlineView(command) {
+    if (command.view === undefined) return;
+    const { x, y, zoom } = command.view ?? {};
+    if (command.pageNumber === undefined || ![x,y,zoom].every(Number.isFinite) || zoom<=0) {
+        throw new RangeError('PDF bookmark view requires a page, coordinates, and a positive zoom');
+    }
+}
+
 export function validatePdfOutlineCommand(model, command, pageCount, validatePageNumber) {
     const allowMissingRoot = command.kind === 'pdf.addOutlineItem' && command.parentOutlineId == null;
     const root = editableOutlineRootContext(model, allowMissingRoot);
     if (command.kind === 'pdf.addOutlineItem') {
         validateOutlineTitle(command.title);
         validatePageNumber(command.pageNumber, pageCount);
+        validateOutlineView(command);
         if (!root) {
             if (command.position !== undefined) validatePosition(command.position, 1);
             return;
@@ -97,6 +106,7 @@ export function validatePdfOutlineCommand(model, command, pageCount, validatePag
     const item = editableOutlineItemContext(model, command.outlineId);
     assertOutlineMember(model, item, root.rootRef);
     if (command.kind === 'pdf.updateOutlineItem') {
+        validateOutlineView(command);
         if (command.title === undefined && command.pageNumber === undefined) {
             throw new TypeError('PDF outline update must change title or pageNumber');
         }
@@ -259,6 +269,8 @@ function recomputeOutlineCounts(context) {
 
 export function writePdfOutlineCommand(context, command) {
     let rootRef = context.getRootRef();
+    const destination = page => command.view ? [page.pageRef,context.name('XYZ'),command.view.x,command.view.y,command.view.zoom]
+        : [page.pageRef,context.name('Fit')];
     if (command.kind === 'pdf.addOutlineItem') {
         if (!rootRef) rootRef = context.createRoot();
         const parentRef = command.parentOutlineId == null ? rootRef : parseOutlineRef(command.parentOutlineId);
@@ -268,7 +280,7 @@ export function writePdfOutlineCommand(context, command) {
         const itemRef = context.nextRef();
         context.replaceEntries(itemRef, {
             Title: command.title.trim(),
-            Dest: [page.pageRef, context.name('Fit')],
+            Dest: destination(page),
         });
         attachOutlineItem(context, itemRef, parentRef, command.position);
     }
@@ -281,7 +293,7 @@ export function writePdfOutlineCommand(context, command) {
         if (command.pageNumber !== undefined) {
             const page = context.virtualPages[command.pageNumber - 1];
             if (!page?.pageRef) throw new Error('PDF outline destination page is not an editable indirect object');
-            entries.Dest = [page.pageRef, context.name('Fit')];
+            entries.Dest = destination(page);
             delete entries.A;
         }
         context.replaceEntries(itemRef, entries);

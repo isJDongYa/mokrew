@@ -9,6 +9,7 @@ import { isPdfDict } from '../syntax/pdfValues.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { effectivePdfVersion } from './pdfDocumentHeader.js';
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';
+import type { ProtectionSource } from './pdfPasswordProtection.js';
 import { pdfCryptographyOptions, pdfPermissionBits, pdfProtectionSource, writePdfAes256ProtectedCopy } from './pdfPasswordProtection.js';
 
 const cipher = 'AESV3';
@@ -65,7 +66,7 @@ function recipientCertificate(bytes: Uint8Array) {
   return { certificate, fingerprint: material.fingerprint256 };
 }
 
-export async function protectPdfCertificates(input: Uint8Array, plan: PdfCertificateProtectionSettings) {
+export async function protectPdfCertificates(input: ProtectionSource, plan: PdfCertificateProtectionSettings) {
   const source = pdfProtectionSource(input, plan.currentPassword);
   if (!plan.certificates.length || plan.certificates.length > 32) throw new Error('Select one to 32 recipient certificates.');
   const certificates = [...new Map(plan.certificates.map(bytes => {

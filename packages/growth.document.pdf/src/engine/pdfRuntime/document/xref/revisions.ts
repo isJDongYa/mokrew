@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/xref/revisions.mjs
+import { parsePdfIndirectObjectAt } from '../../syntax/objectParser/pdfObjectParser.js';
+import { isPdfDict } from '../../syntax/pdfValues.js';
 import { pdfOffsetFromValue } from './parser.js';
 function entryKeysForRevision(sections) {
     const entries = new Map();
@@ -12,7 +14,31 @@ function entryKeysForRevision(sections) {
         .filter(({ entry }) => entry.kind === 'in-use' || entry.kind === 'compressed')
         .map(({ key }) => key);
 }
-export function buildPdfXrefRevisions(sections) {
+// Linearized PDFs link the first-page section forward to a main xref.
+// Verify the *original* length and closing startxref, including for files
+// later updated incrementally. A forward /Prev alone is not evidence.
+function linearizedBase(buffer,sections) {
+    if (!buffer || sections.length<2) return;
+    const front=sections.at(-2), main=sections.at(-1);
+    if (main.source.kind!=='previous' || main.source.fromOffset!==front.startOffset ||
+        front.startOffset>=main.startOffset || front.startOffset>1024 ||
+        main.trailer.entries.Prev!==undefined || front.trailer.entries.Prev!==main.startOffset)return;
+    const preamble=buffer.toString('latin1',0,front.startOffset);
+    const first=/\b\d+\s+\d+\s+obj\b/u.exec(preamble);
+    if (!first || !preamble.includes('/Linearized'))return;
+    let object;
+    try { object=parsePdfIndirectObjectAt(buffer,first.index); }
+    catch { return; }
+    if (!object || !isPdfDict(object.value))return;
+    const {Linearized,L,H,N,T}=object.value.entries;
+    if (typeof Linearized!=='number' || Math.floor(Linearized)!==1 || !Number.isSafeInteger(L) || L>buffer.length || L<=main.startOffset ||
+        !Array.isArray(H) || !(N>0) || !(T>=0&&T<L))return;
+    const end=buffer.toString('latin1',Math.max(main.startOffset,L-1024),L);
+    const footer=/[\r\n]startxref\s+(\d+)\s+%%EOF[\0\t\n\f\r ]*$/u.exec(end);
+    if (footer && Number(footer[1])===front.startOffset)return front;
+}
+export function buildPdfXrefRevisions(sections,buffer=undefined) {
+    const linearized=linearizedBase(buffer,sections);
     const revisions = [];
     let sectionIndex = 0;
     while (sectionIndex < sections.length) {
@@ -32,13 +58,17 @@ export function buildPdfXrefRevisions(sections) {
             revisionSections.push(nextSection);
             nextSectionIndex += 1;
         }
+        if (section===linearized) {
+            revisionSections.push(sections[nextSectionIndex++]);
+        }
         revisions.push({
             index: revisions.length,
             startOffset: section.startOffset,
-            previousOffset: pdfOffsetFromValue(section.trailer.entries.Prev),
+            previousOffset: section===linearized?null:pdfOffsetFromValue(section.trailer.entries.Prev),
+            ...(section===linearized?{linearized:true}:{}),
             trailer: section.trailer,
             sections: revisionSections,
-            entryKeys: entryKeysForRevision(revisionSections),
+            entryKeys: entryKeysForRevision(section===linearized ? revisionSections.slice().reverse() : revisionSections),
         });
         sectionIndex = nextSectionIndex;
     }
@@ -63,7 +93,7 @@ export function mergePdfXrefEntries(sections, revisions) {
     sections.forEach((section, sectionIndex) => sectionIndexes.set(section, sectionIndex));
     for (const revision of revisions) {
         const revisionEntries = new Map();
-        for (const section of revision.sections) {
+        for (const section of (revision.linearized ? revision.sections.slice().reverse() : revision.sections)) {
             const sectionIndex = sectionIndexes.get(section);
             if (typeof sectionIndex !== 'number') {
                 continue;

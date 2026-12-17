@@ -188,7 +188,7 @@ export function collectPdfImageUses(model, pages) {
     }
 
     let graph;
-    function assertOwner(target, maskParents) {
+    function assertOwner(target, maskParents, alternateParents) {
         graph ??= reverseGraph(model);
         const visiting = new Set();
         const checkedTables = new Set();
@@ -223,6 +223,20 @@ export function collectPdfImageUses(model, pages) {
             });
             return true;
         };
+        // An alternate belongs to every placement of every primary referencing
+        // it. A second path to the array, entry or stream must not escape review.
+        if (alternateParents) {
+            checkTables(target,(item,field)=>{
+                if (field!=='Image' || !isPdfDict(item)) return false;
+                checkTables(item,(array,index)=>{
+                    if (!Array.isArray(array) || !Number.isInteger(index)) return false;
+                    checkTables(array,(dict,property)=>property==='Alternates' && alternateParents.has(dict));
+                    return true;
+                });
+                return true;
+            });
+            return;
+        }
         checkTables(target,(owner,key) => maskParents ? maskParents.has(owner) && (key==='SMask' || key==='Mask') : tables(owner,key));
     }
 

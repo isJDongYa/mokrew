@@ -14,7 +14,11 @@ export async function checkPdfLegacyFormDesktop({openOffice,reopenSavedOffice,sa
   const picker='.path-picker[open]';
   const tabs=caption=>ribbon+'[role=tab][aria-label='+JSON.stringify(caption)+']';
   const button=caption=>'button[aria-label='+JSON.stringify(caption)+']:not(:disabled)';
-  const edit=()=>hit('enter native PDF editing',button('编辑'));
+  const edit=async()=>{
+    if((await host.runtime.dispatch('document.status',{id:await activeDocument()})).mode!=='edit')
+      await hit('enter native PDF editing','button.document-mode[aria-label="编辑"]');
+    await until(()=>evaluate('Boolean('+ui(tabs('编辑'))+')'),'the editing ribbon is mounted');
+  };
   const command=label=>hit('open native PDF control '+label,ribbon+button(label));
   const editTab=()=>hit('show Edit tools',tabs('编辑'));
   const formsTab=()=>hit('show form exchange tools',tabs('填写并签名'));
@@ -47,11 +51,19 @@ export async function checkPdfLegacyFormDesktop({openOffice,reopenSavedOffice,sa
     await waitForForm();
   };
   async function importData(file) {
+    const before=await fieldValues();
     await formsTab();
     await command('导入表单数据');
     await hit('select local form exchange '+file,picker+' .path-picker-row[data-path='+JSON.stringify(join(project,file))+']');
     await hit('confirm form exchange file',picker+' '+button('确认'));
-    await until(()=>evaluate('!'+ui(picker)),'close picker after native form data import');
+    await until(()=>evaluate('!'+ui(picker)),'close picker after native form data selection');
+    const preview='.pdf-form-import[open]:not(.pdf-annotation-import)';
+    await until(()=>evaluate(ui(preview)+'?.textContent.includes("quantity")'),'show matched fields before import');
+    assert.deepEqual(await fieldValues(),before);
+    await shot('form-import-preview-'+file.split('.').at(-1));
+    await hit('commit the reviewed form data',preview+' footer .primary-button:not(:disabled)');
+    await until(()=>evaluate('!'+ui(preview)),'close the confirmed form preview');
+    return before;
   }
 
   await resize(1600,1000);
@@ -63,8 +75,13 @@ export async function checkPdfLegacyFormDesktop({openOffice,reopenSavedOffice,sa
   await editTab();
   await inspect('[data-pdf-stored-calculations]',['表单计算的保存结果','cachedTotal','18.30'],'pdf-73-stored-calculation-before-exchange');
   for (const [extension,quantity,rate] of [['fdf','7','8.10'],['xfdf','11','9.25']]) {
-    await importData(files[extension]);
+    const previous=await importData(files[extension]);
     await until(async()=> (await fieldValues()).quantity===quantity,'apply '+extension+' form values');
+    await hit('undo '+extension+' as one native command','.office-quick-actions '+button('撤销'));
+    await until(async()=> (await fieldValues()).quantity===previous.quantity,'restore previous field set');
+    assert.deepEqual(await fieldValues(),previous);
+    await hit('redo '+extension+' as one native command','.office-quick-actions '+button('重做'));
+    await until(async()=> (await fieldValues()).quantity===quantity,'redo the full field set');
     await saveDocument();
     await reopenSavedOffice(files.fields,paper);
     assert.deepEqual(await fieldValues(),{quantity,rate,cachedTotal:'18.30'});

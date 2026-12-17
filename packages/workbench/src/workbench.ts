@@ -65,6 +65,9 @@ const area = (rect: Rect) => rect.width * rect.height;
 const xs = (rect: Rect) => rect.x + rect.width;
 const ys = (rect: Rect) => rect.y + rect.height;
 export function tabKey(tab: Tab): string {
+  if (tab.localFile && tab.type==='document' && /\.pdf$/iu.test(tab.localFile)) {
+    return JSON.stringify(['local-file', tab.localFile, toolOwnerKey(tab)]);
+  }
   if (tab.localFile) return JSON.stringify(['local-file', tab.localFile]);
   const key = [tab.type, tab.resource ?? '', tab.workspaceId ?? ''];
   const owner = toolOwnerKey(tab);

@@ -251,7 +251,8 @@ function groupCommands(group: OfficeGroup): HTMLElement[] {
 
 export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage: string, file: HTMLButtonElement, quick: HTMLElement[],
   pinFormat?: () => string | undefined, holdWordTarget?: () => () => void, wordActions?:WordQuickAction[],
-    sheetQuick: [string, HTMLButtonElement, boolean][] = [],focusSheet?:()=>void) {
+    sheetQuick: [string, HTMLButtonElement, boolean][] = [],focusSheet?:()=>void,
+    tabTransition?: {commit:(id:string)=>Promise<void>|undefined; refresh:()=>void}) {
   const head = element('div', 'office-ribbon-head');
   const actions = element('div', 'office-quick-actions');
   const pinnedActions = element('div', 'office-pinned-actions');
@@ -531,16 +532,21 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       const label = control.dataset.officeCommand!;
       const action = button(label, () => {
         if (wordRibbon && control.hasAttribute('data-word-preserve-tab')) { control.click(); return }
-        activate(tab.id);
+        activate(tab.id, false, () => {
         const group = groupViews[groupIndex];
-        if (group?.slot.inert || group?.slot.hasAttribute('data-word-condensed') && !control.offsetWidth) openGroup(group, overflow);
+        const currentGroup=available.find(entry=>entry.id===tab.id)?.groups[groupIndex];
+        const command=currentGroup && groupCommands(currentGroup).find(item=>pinId(tab,item)===id);
+        if (!(command instanceof HTMLButtonElement) || command.disabled) return;
+        if (group?.slot.inert || group?.slot.hasAttribute('data-word-condensed') && !command.offsetWidth) openGroup(group, overflow);
         else if (group?.slot.dataset.officeGroup === 'compact') openGroup(group, group.trigger);
-        control.click();
+        command.click();
+        });
       }, 'pin');
       action.dataset.officePinned = id;
       const art = control.querySelector('.icon,svg');
       if (art) action.replaceChildren(art.cloneNode(true));
       action.disabled = control.disabled;
+      if(pinFormat?.()==='pdf' && control.disabled && control.title)action.title=control.title;
       action.addEventListener('contextmenu', event => { event.preventDefault(); pinMenu(action, id) });
       return [action];
     }));
@@ -873,22 +879,29 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   const inlineQuery = input(searchLabel, '', 'search');
   inlineQuery.className = 'office-command-inline';
   inlineQuery.setAttribute('aria-expanded', 'false');
-  function runCommand(tabId:string,id:string):void {
-    const tab=available.find(entry=>entry.id===tabId);
-    if(!tab)return;
-    for(const [index,group] of tab.groups.entries()){
-      const target=groupCommands(group).find(control=>control.dataset.officeCommandId===id);
-      if(!target)continue;
-      if(target.matches(':disabled'))return;
-      app.popups.closeAll();
-      activate(tabId);
-      const view=groupViews[index];
-      if(view?.slot.inert)openGroup(view,overflow);
-      else if(view?.slot.dataset.officeGroup==='compact')openGroup(view,view.trigger);
-      target.focus({preventScroll:true});
-      if(target instanceof HTMLButtonElement)target.click();
-      return;
-    }
+  function runCommand(tabId: string, id: string): void {
+    const tab = available.find(entry => entry.id === tabId);
+    if (!tab) return;
+    const find = (group: OfficeGroup) => groupCommands(group).find(control => control.dataset.officeCommandId === id);
+    const control = tab.groups.map(find).find(Boolean);
+    if (!control || control.matches(':disabled')) return;
+    app.popups.closeAll();
+    // An edit can commit asynchronously during the tab change. Resolve the
+    // command on the freshly painted ribbon before opening its group.
+    activate(tabId, false, () => {
+      const groups = available.find(entry => entry.id === tabId)?.groups ?? [];
+      for (const [index, group] of groups.entries()) {
+        const target = find(group);
+        if (!target) continue;
+        if (target.matches(':disabled')) return;
+        const view = groupViews[index];
+        if (view?.slot.inert) openGroup(view, overflow);
+        else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
+        target.focus({ preventScroll: true });
+        if (target instanceof HTMLButtonElement) target.click();
+        return;
+      }
+    });
   }
   const showSearch = (anchor: HTMLElement, inline = false) => {
     const panel = element('div', 'menu office-command-search');
@@ -904,16 +917,17 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       results.replaceChildren(...matches.map(({ tab, candidate, group, index }) => {
         const command = candidate.dataset.officeCommand!;
         const item = button(command, () => {
-          const activeGroup = available.find(entry => entry.id === tab.id)?.groups[index];
-          const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
-          if (!target || target.matches(':disabled')) return;
           app.popups.closeAll();
-          activate(tab.id);
-          const view = groupViews[index];
-          if (view?.slot.inert) openGroup(view, overflow);
-          else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
-          target.focus({ preventScroll: true });
-          if (target instanceof HTMLButtonElement) target.click();
+          activate(tab.id,false,()=>{
+            const activeGroup = available.find(entry => entry.id === tab.id)?.groups[index];
+            const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
+            if (!target || target.matches(':disabled')) return;
+            const view = groupViews[index];
+            if (view?.slot.inert) openGroup(view, overflow);
+            else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
+            target.focus({ preventScroll: true });
+            if (target instanceof HTMLButtonElement) target.click();
+          });
         }, undefined, 'office-command-result');
         item.append(element('small', '', tab.caption + ' · ' + group.caption));
         item.disabled = candidate.matches(':disabled');
@@ -1116,25 +1130,39 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     tabButtons.get(current)?.focus({preventScroll: true});
   }, {signal: events.signal});
 
-  function activate(id: string, focus = false, fromTab = false): void {
-    const changed = current !== id;
-    if(isTemporary(id))temporary.add(id);
-    if(wordRibbon&&current==='draw'&&id!=='draw')temporary.delete('draw');
-    current = id;
-    const selected = activeTab();
-    if (!selected) return;
-    if (!selected.contextual && !isTemporary(id)) wordReturnTab = current;
-    if(wordRibbon)ribbon.dispatchEvent(new CustomEvent('word-tab-change',{detail:id}));
-    localStorage.setItem(storage + ':tab', selected.contextual || isTemporary(id) ? (pinFormat?.() === 'word' ? wordReturnTab : 'home') : current);
-    if (folded && wordRibbon && fromTab && (preferences?.auto()??true)) displayFold(true);
-    else if(folded&&pinFormat?.()==='sheet'){
-      body.hidden=false;
-      ribbon.setAttribute('data-temporary','');
-      collapse.setAttribute('aria-expanded','true');
-      fit();
-    }else setFolded(false);
-    if (changed) paint();
-    if (focus) tabButtons.get(id)?.focus({ preventScroll: true });
+  let activation=0;
+  function activate(id: string, focus = false, origin: boolean | (()=>void) = false): void {
+    const fromTab = origin === true;
+    const run = typeof origin === 'function' ? origin : undefined;
+    const requested=++activation;
+    const show=()=>{
+      const changed = current !== id;
+      if(isTemporary(id))temporary.add(id);
+      if(wordRibbon&&current==='draw'&&id!=='draw')temporary.delete('draw');
+      current = id;
+      const selected = activeTab();
+      if (!selected) return;
+      if (!selected.contextual && !isTemporary(id)) wordReturnTab = current;
+      if(wordRibbon)ribbon.dispatchEvent(new CustomEvent('word-tab-change',{detail:id}));
+      localStorage.setItem(storage + ':tab', selected.contextual || isTemporary(id) ? (pinFormat?.() === 'word' ? wordReturnTab : 'home') : current);
+      if (folded && wordRibbon && fromTab && (preferences?.auto()??true)) displayFold(true);
+      else if(folded&&pinFormat?.()==='sheet'){
+        body.hidden=false;
+        ribbon.setAttribute('data-temporary','');
+        collapse.setAttribute('aria-expanded','true');
+        fit();
+      }else setFolded(false);
+      if (changed) paint();
+      if (focus) tabButtons.get(id)?.focus({ preventScroll: true });
+      tabTransition?.refresh();
+      run?.();
+    };
+    const pending=id!==current ? tabTransition?.commit(id) : undefined;
+    if (!pending) show();
+    else app.act(async()=>{
+      await pending;
+      if (activation===requested && available.some(tab=>tab.id===id)) show();
+    });
   }
 
   tabs.addEventListener('keydown', event => {
@@ -1263,12 +1291,13 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
 
   setFolded(folded);
   return {
+    get selectedTab(){return current},
     update(next: OfficeTab[], sameWordRun=false, preferred?:string) {
       if (sameWordRun && refreshWordHome(next)) return;
       available = next;
       if (preferred && next.some(tab => tab.id === preferred)) {
         current = preferred;
-        setFolded(false);
+        if (pinFormat?.() !== 'pdf') setFolded(false);
       }
       const isWord = pinFormat?.() === 'word';
       // A split or reflow may complete while the command menu is already
@@ -1326,6 +1355,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     activeTab: () => current,
     dispose: () => {
       events.abort();
+      activation++;
       observer.disconnect();
       settings.dispose();
       groupPopup?.dismiss();

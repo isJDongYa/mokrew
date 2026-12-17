@@ -15,8 +15,9 @@ export type PdfComparison = {
   dimensionsChanged: boolean;
   hasText: boolean;
   changes: Change[];
+  alignment?: {index:number;pair:{changes:string[]};pairs:unknown[]};
 };
-type Read = (left: number, right: number, signal: AbortSignal) => Promise<PdfComparison>;
+type Read = (left: number, right: number, signal: AbortSignal, align:boolean, pairIndex?:number) => Promise<PdfComparison>;
 
 export function openPdfComparison(app: Workbench, start: number, read: Read) {
   const local = (zh: string, en: string) => officeLabel(app, [zh, en]);
@@ -42,7 +43,12 @@ export function openPdfComparison(app: Workbench, start: number, read: Read) {
     showDifference = !showDifference;
     paintPages();
   }, 'blend');
-  toolbar.append(previous, field(leftLabel, left), field(rightLabel, right), next, compare, difference);
+  let aligned=false;
+  const align=textButton(local('自动对齐','Align pages'),()=>app.act(async()=>{
+    aligned=!aligned;
+    await load();
+  }),'list-ordered');
+  toolbar.append(previous, field(leftLabel, left), field(rightLabel, right), next, compare, align, difference);
   const content = element('div', 'pdf-compare-content');
   const pages = element('div', 'pdf-compare-pages');
   const matches = element('aside', 'pdf-compare-changes');
@@ -57,10 +63,16 @@ export function openPdfComparison(app: Workbench, start: number, read: Read) {
 
   function syncControls() {
     const busy = Boolean(controller);
-    for (const control of [left, right, compare]) control.disabled = busy;
+    align.disabled=busy;
+    align.setAttribute('aria-pressed',String(aligned));
+    for (const control of [left, right, compare]) control.disabled = busy || aligned;
     previous.disabled = busy || !result || Number(left.value) <= 1 && Number(right.value) <= 1;
     const hasNext = (control: HTMLInputElement, total: number) => control.valueAsNumber > 0 && control.valueAsNumber < total;
     next.disabled = busy || !result || !hasNext(left, result.original.total) && !hasNext(right, result.comparison.total);
+    if(aligned) {
+      previous.disabled=busy||!result?.alignment||!result.alignment.index;
+      next.disabled=busy||!result?.alignment||result.alignment.index+1>=result.alignment.pairs.length;
+    }
     difference.disabled = busy || !result;
     difference.setAttribute('aria-pressed', String(showDifference));
     content.setAttribute('aria-busy', String(busy));
@@ -68,6 +80,11 @@ export function openPdfComparison(app: Workbench, start: number, read: Read) {
 
   function step(delta: number) {
     if (!result) return;
+    if(aligned&&result.alignment){
+      const index=result.alignment.index+delta;
+      app.act(()=>load(index));
+      return;
+    }
     const move = (control: HTMLInputElement, total: number) => {
       const number = control.valueAsNumber === 0 ? total + 1 : control.valueAsNumber;
       const page = Math.max(1, number + delta);
@@ -150,7 +167,7 @@ export function openPdfComparison(app: Workbench, start: number, read: Read) {
     }
   }
 
-  async function load() {
+  async function load(index?:number) {
     if (controller || !dialog.open) return;
     const l = left.valueAsNumber, r = right.valueAsNumber;
     if (![l, r].every(value => Number.isSafeInteger(value) && value >= 0) || l + r === 0
@@ -163,7 +180,7 @@ export function openPdfComparison(app: Workbench, start: number, read: Read) {
     status.textContent = local('正在比对页面', 'Comparing pages');
     syncControls();
     try {
-      result = await read(l, r, current.signal);
+      result = await read(l, r, current.signal,aligned,index);
       if (current.signal.aborted) return;
       left.value = String(result.original.page);
       right.value = String(result.comparison.page);
@@ -176,6 +193,15 @@ export function openPdfComparison(app: Workbench, start: number, read: Read) {
       status.textContent = local('变化像素 ', 'Changed pixels ')
         + new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 }).format(result.changedPixels / result.totalPixels)
         + (result.dimensionsChanged ? ' · ' + local('页面尺寸不同', 'Page dimensions differ') : '');
+      if(result.alignment){
+        const {index,pair,pairs}=result.alignment;
+        const captions:Record<string,string>={inserted:local('插入','Inserted'),deleted:local('删除','Deleted'),moved:local('调序','Moved'),
+          text:local('文字变化','Text changed'),objects:local('图形或版式变化','Graphics or layout changed'),
+          reencoded:local('重新编码','Re-encoded'),visual:local('画面差异','Visual difference'),
+          'render-environment':local('渲染环境差异','Rendering environment differs')};
+        status.textContent=(index+1)+' / '+pairs.length+' · '+
+          (pair.changes.map(key=>captions[key]??key).join(' · ')||local('本页相同','Same page'))+' · '+status.textContent;
+      }
     } catch (error) {
       if (!current.signal.aborted) status.textContent = error instanceof Error ? error.message : String(error);
     } finally {

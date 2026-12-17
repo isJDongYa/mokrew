@@ -17,6 +17,14 @@ export function validatePdfPageSurfaceCommand(command) {
     if (command.kind === 'pdf.addImageWatermark' && (!Number.isFinite(command.opacity) || command.opacity <= 0 || command.opacity > 1)) {
         throw new RangeError('PDF watermark opacity must be greater than zero and at most one');
     }
+    if (command.kind==='pdf.addImageWatermark') {
+        if ([command.positionX,command.positionY].some(value=>value!==undefined && (!Number.isFinite(value)||value<0||value>1))) {
+            throw new RangeError('PDF watermark page position must be from zero through one');
+        }
+        if (command.rotationDegrees!==undefined && (!Number.isFinite(command.rotationDegrees)||Math.abs(command.rotationDegrees)>180)) {
+            throw new RangeError('PDF watermark rotation must be within ±180 degrees');
+        }
+    }
     pdfImportedImage(command);
 }
 
@@ -91,7 +99,13 @@ export function writePdfPageSurfaces({ page, entries, background, watermarks, im
                 }) }),
             }));
             xObjects[key] = form;
-            programs.push(draw(key, matrix([1,0,0,1,left + (width - w) / 2,bottom + (height - h) / 2])));
+            const px=command.positionX ?? .5, py=command.positionY ?? .5;
+            const rotation=resolveValue(entries.Rotate) ?? page.rotation;
+            const [nx,ny]=rotation===90 ? [py,px] : rotation===180 ? [1-px,py] : rotation===270 ? [1-py,1-px] : [px,1-py];
+            const angle=command.rotationDegrees===undefined ? 0 : (rotation+command.rotationDegrees)*Math.PI/180;
+            const cos=Math.cos(angle),sin=Math.sin(angle);
+            const x=left+width*nx-(w*cos-h*sin)/2, y=bottom+height*ny-(w*sin+h*cos)/2;
+            programs.push(draw(key,matrix([cos,sin,-sin,cos,x,y])));
         }
         if (contents.length) {
             // Page contents form a single graphics program. Restore its entry state before drawing the overlay.

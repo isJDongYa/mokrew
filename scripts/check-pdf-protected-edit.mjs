@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {basename,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {test} from 'node:test';
@@ -86,9 +86,29 @@ test('owner-only PDF 2.0 AESV3 history retains encryption, passwords, policy and
       assert.throws(()=>format.editable(userId),/仅可预览/u);
       assert.equal((await format.project(userId,{view:'security'})).access.copy,false);
       await assert.rejects(format.project(userId,{view:'text'}),/不允许复制/u);
+      for (const scope of ['overview','text','search','fields','objects','object','content-stream','node',
+        'paragraphs','tables','annotations','outline','selection','attachments','diagnostics','compilation']) {
+        await assert.rejects(format.project(userId,{view:'pdf-agent-ast',selector:{scope,page:1,
+          objectNumber:1,nodeId:'pdf:object:1:0',query:'a'}}),/不允许读取文档内容/u);
+      }
+      for (const view of ['page-image','ocr','compare-pdf-page','scan-export','form-data','annotation-data']) {
+        await assert.rejects(format.project(userId,{view,page:1}),/不允许复制/u);
+      }
+      assert.throws(()=>format.apply(userId,{kind:'document.batch',commands:[
+        {kind:'pdf.insertBlankPage',position:1},{kind:'pdf.appendText',text:'denied',pageNumber:1,x:10,y:10}
+      ]}),/仅可预览/u);
       await format.open(sourceDocument(ownerId,bytes,owner));
       format.editable(ownerId);
       assert.equal((await format.project(ownerId,{view:'security'})).writable,true);
+      const summary=await format.project(ownerId,{view:'pdf-agent-ast',selector:{scope:'overview'}});
+      assert.equal(summary.documentId,ownerId);
+      assert.equal(summary.permissions.copy,true);
+      assert.equal(summary.capabilities.edit,true);
+      const rewrite=await format.project(ownerId,{view:'pdf-agent-ast',selector:{scope:'compilation',mode:'full'}});
+      assert.ok(!rewrite.canCompile && rewrite.blockers.some(reason=>reason.code==='encryption'));
+      const tree=await format.project(ownerId,{view:'pdf-agent-ast',selector:{scope:'text',page:1}});
+      assert.equal(tree.documentId,ownerId);
+      assert.ok(tree.items.length);
       assert.equal((await format.project(ownerId,{page:1})).pdfWritableProtected,true);
       assert.deepEqual(await format.serialize(ownerId,true),bytes);
       await assert.rejects(format.project(ownerId,{view:'page-copy',pageNumbers:[1]}),/unencrypted/u);
@@ -235,9 +255,12 @@ test('unencrypted cover page retains a real attached encrypted payload, descript
     const reopenedId = 'payload-reopened.pdf';
     await format.open(sourceDocument(reopenedId,saved));
     const after = await format.project(reopenedId,{page:1});
-    assert.deepEqual(after.attachments,snapshot.attachments);
+    const [reopened] = after.attachments;
+    assert.notEqual(reopened.resourceId,record.resourceId);
+    assert.deepEqual(after.attachments,[{...record,resourceId:reopened.resourceId}]);
     assert.deepEqual(after.catalogResources.collection,snapshot.catalogResources.collection);
-    assert.deepEqual((await format.asset(reopenedId,record.resourceId)).bytes,payloadBytes);
+    await assert.rejects(format.asset(reopenedId,record.resourceId),/附件引用已过期/u);
+    assert.deepEqual((await format.asset(reopenedId,reopened.resourceId)).bytes,payloadBytes);
     assert.equal(await raster(format,reopenedId,1),before);
     const poppler = referenceRaster(file,1);
     assert.equal(referenceRaster(destination,1),poppler);
@@ -265,6 +288,20 @@ test('protected workspace drafts use the encrypted vault and replay after restar
   const {storagePaths} = await import(pathToFileURL(join(tree,'node_modules/@mokrew/storage/dist/index.js')).href);
   const state = join(output,'runtime');
   const storage = storagePaths(state);
+  const audit=[];
+  const scanState=phase=>{
+    const files=readdirSync(state,{recursive:true,withFileTypes:true}).filter(file=>file.isFile());
+    for (const file of files) {
+      const data=readFileSync(join(file.parentPath,file.name));
+      for (const secret of [owner,user,secretText]) {
+        for (const bytes of [Buffer.from(secret),Buffer.from(secret,'utf16le'),Buffer.from(secret,'utf16le').swap16()]) {
+          assert.ok(!data.includes(bytes),phase+' leaked protected data in '+file.name);
+        }
+      }
+    }
+    assert.ok(files.length);
+    audit.push({phase,files:files.length,plainTextMatches:0});
+  };
   const work = join(output,'workspace');
   const path = join(work,'protected-edit-restart.pdf');
   mkdirSync(work,{recursive:true});
@@ -277,7 +314,51 @@ test('protected workspace drafts use the encrypted vault and replay after restar
     const item = await runtime.dispatch('document.open',{...scope,path,password:owner});
     const target = {...scope,id:item.id};
     await runtime.dispatch('document.mode',{...target,edit:true});
-    await runtime.dispatch('document.command',{...target,command:{kind:'pdf.appendText',text:secretText,pageNumber:1,x:35,y:86}});
+    const service=runtime.tree.startById('mokrew.documents');
+    const vault=service.credentials;
+    const before=await runtime.dispatch('document.status',target);
+    const original=readFileSync(path);
+    const read=async()=>{
+      let reply=await runtime.dispatch('tool.invoke',{workspace:workspace.id,name:'document_read',
+        input:{id:item.id,pdf:{scope:'text'}}});
+      if(reply.detailResource) reply=JSON.parse(runtime.resources.bytes(reply.detailResource));
+      assert.equal(reply.ok,true);
+      return JSON.parse(reply.text).content;
+    };
+    const initial=await read();
+    const command=()=>runtime.dispatch('document.command',{...target,command:{kind:'pdf.appendText',text:secretText,pageNumber:1,x:35,y:86}});
+    const listing=()=>readdirSync(join(storage.credentials,'entries')).sort();
+    const known=listing();
+    service.credentials=Object.create(vault,{put:{value(){throw new Error('Encrypted history vault unavailable')}}});
+    try { await assert.rejects(command(),/Encrypted history vault unavailable/); }
+    finally { service.credentials=vault; }
+    assert.deepEqual(await runtime.dispatch('document.status',target),before);
+    assert.deepEqual(await read(),initial);
+    assert.deepEqual(listing(),known);
+    assert.deepEqual(readFileSync(path),original);
+    assert.ok(!pageText((await runtime.dispatch('document.preview',{...target,page:1})).content.pages[0]).includes(secretText));
+    await command();
+    const liveText=await read();
+    assert.ok(liveText.items.some(i=>i.text===secretText));
+    assert.equal(liveText.protectedSource,true);
+    const render=async()=>{
+      const result=await runtime.dispatch('tool.invoke',{workspace:workspace.id,name:'document_render',
+        input:{id:item.id,page:1}});
+      assert.ok(result.ok,result.text);
+      const [resource]=result.resources;
+      assert.ok(resource);
+      assert.ok(!runtime.store.read().resources.some(asset=>asset.id===resource));
+      const bytes=runtime.resources.bytes(resource);
+      assert.equal(bytes.toString('ascii',1,4),'PNG');
+      const stream=runtime.resources.stream(resource,new AbortController().signal);
+      const chunks=[];
+      for await(const buffer of stream.body) chunks.push(buffer);
+      assert.deepEqual(Buffer.concat(chunks),bytes);
+      assert.throws(()=>runtime.resources.get(resource,{workspaceId:'elsewhere',sessionId:'other'}));
+      return resource;
+    };
+    const image=await render();
+    const priorResources=runtime.resources;
     const databasePath = join(storage.workspaces,workspace.id,'sessions.sqlite3');
     const database = new DatabaseSync(databasePath,{readOnly:true});
     let stored;
@@ -291,7 +372,10 @@ test('protected workspace drafts use the encrypted vault and replay after restar
     assert.equal(stored.protectedHistory.length,1);
     const credential = join(storage.credentials,'entries',stored.protectedHistory.credential);
     assert.ok(!readFileSync(credential).includes(Buffer.from(secretText)));
+    scanState('active');
     await runtime.close();
+    assert.throws(()=>priorResources.bytes(image));
+    scanState('closed');
     runtime = new RunningTree(state);
     const result = await runtime.dispatch('document.preview',{...target,page:1});
     assert.ok(pageText(result.content.pages[0]).includes(secretText));
@@ -303,8 +387,13 @@ test('protected workspace drafts use the encrypted vault and replay after restar
     assert.ok(!saved.includes(Buffer.from(secretText)));
     assert.doesNotThrow(()=>loadProtectedPdfForReading(saved,user));
     execFileSync(qpdf,['--password='+user,'--check',path],{stdio:'pipe'});
+    const imageAfterRestart=await render();
     await runtime.dispatch('document.discard',target);
+    assert.throws(()=>runtime.resources.bytes(imageAfterRestart));
     assert.equal(existsSync(credential),false);
+    await assert.rejects(read());
+    scanState('discarded');
+    writeFileSync(join(output,'protected-state.json'),JSON.stringify(audit));
   } finally { await runtime.close() }
 });
 

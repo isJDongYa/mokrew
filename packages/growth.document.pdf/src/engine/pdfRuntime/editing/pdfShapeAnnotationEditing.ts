@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfShapeAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
+import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextString.js';
 import { pdfPolygonArea } from '../document/pdfAnnotationMeasurement.js';
 import { pdfAnnotationPathCommands, readPdfAnnotationPath } from '../document/pdfAnnotationPath.js';
 import { appendPdfMeasurementCaption, pdfShapeMeasurement, validateAnnotationCalibration } from './pdfAnnotationMeasurementEditing.js';
@@ -17,6 +18,10 @@ export function validatePdfShapeAnnotationCommand(command, { update = false } = 
     if (command.fillColor !== undefined) validateRgb(command.fillColor, 'fillColor');
     if (command.opacity !== undefined && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) throw new RangeError('PDF shape annotation opacity must be from 0 through 1');
     if (command.borderStyle !== undefined && !['S', 'D'].includes(command.borderStyle)) throw new RangeError('PDF shape annotation border must be solid or dashed');
+    if (command.cloudIntensity !== undefined && (command.shapeType !== 'Polygon'
+        || !Number.isFinite(command.cloudIntensity) || command.cloudIntensity < 0 || command.cloudIntensity > 2)) {
+        throw new RangeError('PDF polygon cloud intensity must be from 0 through 2');
+    }
     if (command.lineEndings !== undefined && (!['Line', 'PolyLine'].includes(command.shapeType) || !Array.isArray(command.lineEndings)
         || command.lineEndings.length !== 2 || !command.lineEndings.every(ending => lineEndings.has(ending)))) {
         throw new RangeError('PDF line endings require two supported styles on a line or open polygon');
@@ -25,7 +30,8 @@ export function validatePdfShapeAnnotationCommand(command, { update = false } = 
     if (command.text !== undefined && typeof command.text !== 'string') throw new TypeError('PDF shape annotation text must be a string');
     if (update && command.geometry === undefined && command.width === undefined && command.color === undefined
         && command.fillColor === undefined && command.opacity === undefined && command.text === undefined
-        && command.lineEndings === undefined && command.borderStyle === undefined && command.calibration === undefined) throw new TypeError('PDF shape annotation update must change its geometry, appearance, or text');
+        && command.lineEndings === undefined && command.borderStyle === undefined && command.calibration === undefined
+        && command.cloudIntensity === undefined) throw new TypeError('PDF shape annotation update must change its geometry, appearance, or text');
 }
 
 export function pdfShapeAnnotationStyle(command, entries = {}, resolve = value=>value, allowPath = false) {
@@ -48,7 +54,11 @@ export function pdfShapeAnnotationStyle(command, entries = {}, resolve = value=>
         ? [...borderStyle.D] : border === 'D' ? [4, 3] : undefined;
     const endings = command.lineEndings ?? (Array.isArray(entries.LE) && entries.LE.length === 2 && entries.LE.every(item => isPdfName(item) && lineEndings.has(item.value))
         ? entries.LE.map(item => item.value) : undefined);
-    const pad = endings?.some(ending => ending !== 'None') ? Math.max(7, width * 4) + width / 2 : width / 2;
+    const effect = isPdfDict(resolve(entries.BE)) ? resolve(entries.BE).entries : {};
+    const cloud = shapeType === 'Polygon' && !path ? command.cloudIntensity
+        ?? (isPdfName(effect.S) && effect.S.value === 'C' && Number.isFinite(effect.I) ? Math.max(0,Math.min(2,effect.I)) : 0) : 0;
+    const radius = cloud ? 3 + cloud * 4 : 0;
+    const pad = endings?.some(ending => ending !== 'None') ? Math.max(7, width * 4) + width / 2 : width / 2 + radius;
     const measurement = pdfShapeMeasurement(command, entries, shapeType, geometry,resolve);
     const rect = ['Line', 'Polygon', 'PolyLine'].includes(shapeType) ? vertexRect(geometry, pad) : normalizedRect(geometry);
     if (measurement) {
@@ -61,8 +71,8 @@ export function pdfShapeAnnotationStyle(command, entries = {}, resolve = value=>
         fillColor: command.fillColor ?? rgb(entries.IC),
         opacity: command.opacity ?? (typeof entries.CA === 'number' ? entries.CA : 1),
         fillOpacity: command.opacity ?? (typeof entries.ca === 'number' ? entries.ca : undefined),
-        text: command.text ?? (typeof entries.Contents === 'string' ? entries.Contents : ''),
-        rect, measurement,
+        text: command.text ?? decodePdfTextString(entries.Contents) ?? '',
+        rect, measurement, cloud, radius, clearCloud:command.cloudIntensity===0,
     });
 }
 
@@ -85,6 +95,7 @@ export function createPdfShapeAnnotationAppearanceStream(style) {
         for (const command of pdfAnnotationPathCommands(style.path,left,bottom,formatNumber)) commands.push(command);
         commands.push(style.shapeType === 'Polygon' ? (style.fillColor ? 'b' : 's') : 'S');
     }
+    else if (style.cloud) appendCloudOutline(commands, style, left, bottom);
     else appendVertices(commands, style.geometry, left, bottom, style.shapeType === 'Polygon', Boolean(style.fillColor));
     if (style.endings?.some(ending => ending !== 'None')) {
         const first = style.path ? [...style.path[0],...style.path[1].slice(0,2)] : style.geometry.slice(0, 4);
@@ -114,6 +125,8 @@ export function writePdfShapeProperties(entries, style, previousBorder = entries
     Object.assign(entries, { Rect: style.rect, BS: pdfShapeBorderDictionary(style, previousBorder), C: style.color, CA: style.opacity });
     if (style.shapeType === 'Line') entries.L = style.geometry;
     if (['Polygon', 'PolyLine'].includes(style.shapeType) && !style.path) entries.Vertices = style.geometry;
+    if (style.cloud) entries.BE = dict({ S: name('C'), I: style.cloud });
+    else if (style.clearCloud) delete entries.BE;
     if (entries.ca !== undefined && style.fillOpacity !== undefined) entries.ca=style.fillOpacity;
     if (style.endings) entries.LE = style.endings.map(name);
     if (style.fillColor) entries.IC = style.fillColor;
@@ -123,7 +136,10 @@ export function writePdfShapeProperties(entries, style, previousBorder = entries
         entries.IT = name(style.shapeType+'Dimension');
         if (style.shapeType === 'Line') { entries.Cap = true; entries.CP = name('Top'); }
     }
-    if (style.text || style.measurement) entries.Contents = style.text || style.measurement.label;
+    if (style.text || style.measurement) {
+        const caption = style.text || style.measurement.label;
+        entries.Contents = /^[\x20-\x7e\r\n\t]*$/u.test(caption) ? caption : Buffer.from(encodePdfTextStringHex(caption),'hex').toString('latin1');
+    }
     else delete entries.Contents;
     return entries;
 }
@@ -173,6 +189,34 @@ function appendVertices(commands, vertices, left, bottom, closed, filled) {
     }
     if (closed) commands.push('h');
     commands.push(closed && filled ? 'B' : 'S');
+}
+
+function appendCloudOutline(commands, style, left, bottom) {
+    const vertices = [];
+    for (let index=0; index<style.geometry.length; index+=2) {
+        vertices.push({x:style.geometry[index]-left,y:style.geometry[index+1]-bottom});
+    }
+    const signedArea = vertices.reduce((sum,point,index)=>{
+        const next=vertices[(index+1)%vertices.length];
+        return sum+point.x*next.y-point.y*next.x;
+    },0);
+    commands.push(`${formatNumber(vertices[0].x)} ${formatNumber(vertices[0].y)} m`);
+    for (const [index,point] of vertices.entries()) {
+        const next=vertices[(index+1)%vertices.length];
+        const dx=next.x-point.x, dy=next.y-point.y;
+        const length=Math.hypot(dx,dy);
+        if (length<1e-6) continue;
+        const maxScallops=Math.max(1,Math.min(128,Math.floor(6144/vertices.length)));
+        const count=Math.min(maxScallops,Math.max(1,Math.ceil(length/(style.radius*2))));
+        const bulge=Math.sign(signedArea)*4/3*Math.min(style.radius,length/count/2);
+        const nx=dy*bulge/length, ny=-dx*bulge/length;
+        for (let scallop=0; scallop<count; scallop++) {
+            const x=point.x+dx*scallop/count, y=point.y+dy*scallop/count;
+            const endX=point.x+dx*(scallop+1)/count, endY=point.y+dy*(scallop+1)/count;
+            commands.push([x+nx,y+ny,endX+nx,endY+ny,endX,endY].map(formatNumber).join(' ')+' c');
+        }
+    }
+    commands.push('h',style.fillColor?'B':'S');
 }
 function validateShapeType(value) { if (!PDF_SHAPE_ANNOTATION_TYPES.includes(value)) throw new RangeError(`PDF shape annotation type must be one of ${PDF_SHAPE_ANNOTATION_TYPES.join(', ')}`); }
 function validateGeometry(value, shapeType) {

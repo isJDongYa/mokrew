@@ -176,8 +176,9 @@ function accessiblePage(main: HTMLElement, navigation: HTMLSelectElement, snapsh
 }
 
 export function showPdfAccessibleReading(app: Workbench, source: HTMLButtonElement, current: number, pageCount:number,
-  load: (page:number, signal:AbortSignal)=>Promise<Fields>, signal: AbortSignal) {
+  load: (page:number, signal:AbortSignal)=>Promise<Fields>, signal: AbortSignal, returnToPage:(page:number)=>void, restricted=false) {
   const local = (caption:Caption)=>officeLabel(app,caption);
+  const originalPage=current;
   const title=local(['辅助阅读','Accessible reading']);
   const dialog=element('dialog','pdf-accessible-reading');
   dialog.setAttribute('aria-modal','true');
@@ -190,6 +191,10 @@ export function showPdfAccessibleReading(app: Workbench, source: HTMLButtonEleme
   const quality=element('p','pdf-reading-quality');
   quality.setAttribute('role','status');
   const main=element('article','pdf-accessible-reading-content');
+  if (restricted) {
+    main.style.userSelect='none';
+    for (const type of ['copy','cut','dragstart','contextmenu']) main.addEventListener(type,event=>event.preventDefault(),true);
+  }
   const previous=button(local(['上一页','Previous page']),()=>void show(current-1),'chevron-left');
   const next=button(local(['下一页','Next page']),()=>void show(current+1),'chevron-right');
   const close=button(local(['关闭','Close']),()=>dialog.close(),'x');
@@ -249,7 +254,10 @@ export function showPdfAccessibleReading(app: Workbench, source: HTMLButtonEleme
     pending?.abort();
     dialog.remove();
     signal.removeEventListener('abort',remove);
-    if (!signal.aborted) source.focus();
+    if (!signal.aborted) {
+      if (current!==originalPage) returnToPage(current);
+      source.focus({preventScroll:true});
+    }
   };
   dialog.addEventListener('close',remove,{once:true});
   signal.addEventListener('abort',remove,{once:true});

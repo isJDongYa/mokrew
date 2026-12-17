@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { extractPdfAcroFormFields } from '../document/pdfAcroformStructure.js';
+import { effectivePdfVersion } from '../document/pdfDocumentHeader.js';
 import { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
 import type { PdfDocumentModel } from '../document/pdfDocumentModel.js';
 import { pdfStructureStringValue } from '../document/pdfDocumentStructureHelpers.js';
@@ -11,7 +12,7 @@ import { parseRefSnapshot } from './pdfEditingValidation.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { parsePdfSigningSeed } from './pdfSigningSeed.js';
 import type { PdfSigningSeed } from './pdfSigningSeed.js';
-import { pdfDict } from './pdfSessionMutationValues.js';
+import { pdfDict, pdfName } from './pdfSessionMutationValues.js';
 
 type Ref = { kind: 'ref'; objectNumber: number; generationNumber: number };
 type Dictionary = { kind: 'dict'; entries: Record<string, unknown> };
@@ -38,6 +39,7 @@ type SigningPlan = {
   perms?: Dictionary;
   fields: SignatureField[];
   canCertify: boolean;
+  signingExtensions?: Dictionary['entries'];
 };
 
 class SigningPolicyError extends Error {}
@@ -48,6 +50,31 @@ const dictionary = (model: PdfDocumentModel, value: unknown): Dictionary | undef
   return isPdfDict(resolved) ? resolved as Dictionary : undefined;
 };
 const reference = (value: unknown): Ref | undefined => isPdfRef(value) ? value as Ref : undefined;
+
+// A first CAdES signature may introduce its version and extension declaration
+// in the same incremental catalog update as DocMDP. A later signature must
+// leave the already signed catalog and its extension profiles alone.
+function signingExtensions(model: PdfDocumentModel, signed: boolean): Dictionary['entries'] | undefined {
+  const version=effectivePdfVersion(model);
+  if (version==='2.0') return;
+  if (!/^1\.[0-7]$/u.test(version)) return unavailable('无法确认 PDF 版本，已停止签署。');
+  const current=model.catalog.entries.Extensions;
+  const groups=dictionary(model,current);
+  const raw=groups?.entries.ESIC;
+  const esic=dictionary(model,raw);
+  const level=esic?.entries.ExtensionLevel;
+  if ((current!==undefined && !groups) || (raw!==undefined && (!esic ||
+      pdfNameValue(esic.entries.BaseVersion)!=='1.7' || (level!==1 && level!==2)))) {
+    return unavailable('原文档已有无法兼容的签名扩展声明，已保留原件并停止签署。');
+  }
+  if (version==='1.7' && level===2) return;
+  if (signed) return unavailable('现有签署版本缺少所需的签名扩展声明，不能在追加签名时改写目录。');
+  return {
+    ...(version!=='1.7' ? {Version:pdfName('1.7')} : {}),
+    ...(level!==2 ? {Extensions:pdfDict({...groups?.entries,
+      ESIC:pdfDict({...esic?.entries,BaseVersion:pdfName('1.7'),ExtensionLevel:2})})} : {}),
+  };
+}
 
 function forms(model: PdfDocumentModel): FormField[] {
   return extractPdfAcroFormFields(model) as FormField[];
@@ -321,7 +348,8 @@ export async function pdfSigningPlan(source: Uint8Array, signal?: AbortSignal): 
     return [{ id: field.id, label: field.alternateName || field.name || field.id, ref: key, dictionary: native, lock, seed }];
   });
   if (!fields.length) return unavailable(unsupportedSeed ?? 'No writable unsigned signature field is available under the PDF signing policy.');
-  return { model, catalogRef, formRef, form, perms, fields, canCertify: !history.signed && fields.some(field=>field.seed?.policy!==0) };
+  return { model, catalogRef, formRef, form, perms, fields, signingExtensions:signingExtensions(model,history.signed),
+    canCertify: !history.signed && fields.some(field=>field.seed?.policy!==0) };
 }
 
 export function signingPolicyReason(error: unknown): string {

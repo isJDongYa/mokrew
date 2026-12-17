@@ -2,7 +2,9 @@ import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 import { fileURLToPath } from 'node:url';
 
 type Box = [number, number, number, number];
-export type OcrLine = { text: string; rect: Box; confidence: number };
+export type OcrWord = { start: number; end: number; rect: Box };
+export type OcrDescriptor={revision:number;system:string};
+export type OcrLine = { alternatives?:{text:string;confidence:number}[]; text: string; rect: Box; confidence: number; words?: OcrWord[] };
 
 export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (path: string) => boolean) {
   if (process.platform !== 'darwin') return {
@@ -42,22 +44,50 @@ export function imageRecognition(spawn: ProcessEnvironment['spawn'], exists: (pa
       const values = await run(['languages'], undefined, signal);
       return { available, languages: Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string') : [] };
     },
-    async recognize(bytes: Uint8Array, languages: unknown, region: Box, signal?: AbortSignal): Promise<OcrLine[]> {
+    async recognize(bytes: Uint8Array, languages: unknown, region: Box, signal?: AbortSignal,
+      wordGeometry = false, report?:(info:OcrDescriptor)=>void): Promise<OcrLine[]> {
       if (!Array.isArray(languages) || languages.length > 4 || languages.some(language => typeof language !== 'string' || !/^[a-z]{2,3}(?:-[A-Za-z]{2,8})?$/u.test(language))) {
         throw new TypeError('Select valid OCR recognition languages');
       }
-      const values = await run(['recognize', ...languages], bytes, signal);
+      const response = await run(['recognize', ...(wordGeometry ? ['--word-geometry'] : []), ...languages], bytes, signal);
+      const info=response as OcrDescriptor & {lines:unknown};
+      if(wordGeometry) {
+        if(!info || !Number.isSafeInteger(info.revision) || info.revision<1 || typeof info.system!=='string')
+          throw new Error('The local OCR component did not identify its revision');
+        report?.({revision:info.revision,system:info.system});
+      }
+      const values=wordGeometry ? info.lines : response;
       if (!Array.isArray(values)) throw new TypeError('The recognition service returned invalid OCR geometry');
       const [x0, y0, x1, y1] = region;
       const clamp = (n: number) => Math.max(0, Math.min(1, n));
+      function mapBox(value: unknown): Box | undefined {
+        if (!Array.isArray(value) || value.length!==4 || !value.every(Number.isFinite)) return;
+        const [left,bottom,right,top]=value.map(clamp) as Box;
+        if (right<=left || top<=bottom) return;
+        return [x0+left*(x1-x0),y0+bottom*(y1-y0),x0+right*(x1-x0),y0+top*(y1-y0)];
+      }
       const lines: OcrLine[] = [];
       for (const item of values) {
-        if (!item || typeof item.text !== 'string' || !item.text.trim() || !Array.isArray(item.rect) || item.rect.length !== 4
-          || !item.rect.every(Number.isFinite) || !Number.isFinite(item.confidence)) continue;
-        const [left, bottom, right, top] = (item.rect as number[]).map(clamp);
-        if (right! <= left! || top! <= bottom!) continue;
-        const rect: Box = [x0 + left! * (x1-x0), y0 + bottom! * (y1-y0), x0 + right! * (x1-x0), y0 + top! * (y1-y0)];
-        lines.push({ text: item.text.replace(/[\x00-\x1f\x7f]/gu, ' ').trim(), confidence: clamp(item.confidence), rect });
+        if (!item || typeof item.text!=='string' || !Number.isFinite(item.confidence)) continue;
+        const rect=mapBox(item.rect);
+        const value=item.text.replace(/[\x00-\x1f\x7f]/gu,' ');
+        const text=value.trim(), offset=value.length-value.trimStart().length;
+        if (!rect || !text) continue;
+        const words:OcrWord[]=[];
+        if (wordGeometry && Array.isArray(item.words)) for (const word of item.words) {
+          if (!word || !Number.isSafeInteger(word.start) || !Number.isSafeInteger(word.end)) continue;
+          const start=word.start-offset,end=word.end-offset;
+          if (start<(words.at(-1)?.end ?? 0) || end<=start || end>text.length) continue;
+          const bounds=mapBox(word.rect);
+          if (bounds) words.push({start,end,rect:bounds});
+        }
+        const alternatives=wordGeometry && Array.isArray(item.alternatives) ?
+          item.alternatives.slice(0,2).filter((alternative:unknown):alternative is {text:string;confidence:number}=>{
+            const v=alternative as {text?:unknown;confidence?:number};
+            return !!v && typeof v.text==='string' && v.text.length<=4096 && Number.isFinite(v.confidence);
+          }):[];
+        lines.push({text,confidence:clamp(item.confidence),rect,...(words.length ? {words} : {}),
+          ...(alternatives.length ? {alternatives}: {})});
       }
       return lines;
     },

@@ -3,8 +3,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {FileEnvironment,ProcessEnvironment} from '@mokrew/contracts/environment';
 import type {managedPrograms} from '@mokrew/contracts/domain';
-import {parsePdfDocumentModel} from './engine/pdfRuntime/document/pdfDocumentModel.js';
-import {createPdfIncrementalUpdate} from './engine/pdfRuntime/document/pdfIncrementalUpdate.js';
+import {applyPdfDocumentAstMutation,compilePdfDocumentAst,parsePdfDocumentAst} from './engine/pdfRuntime/document/pdfDocumentAst.js';
+type PdfTree=ReturnType<typeof parsePdfDocumentAst>;
 import {writePdfa4Identification,readPdfXmpPacket} from './engine/pdfRuntime/document/pdfXmpPacket.js';
 import {countPdfSignatures} from './engine/pdfRuntime/editing/pdfSignatureEditingPolicy.js';
 import {maxPdfObjectNumber,pdfDict,pdfName,pdfRef,pdfStream} from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
@@ -25,9 +25,11 @@ function profile(input:unknown):Flavor {
   return input as Flavor;
 }
 
-export function pdfA4ConformanceCandidate(input:Uint8Array,selected:Flavor) {
-  if(!input.byteLength||input.byteLength>inputLimit) throw new RangeError('PDF/A 验证支持最大 128 MB 的 PDF。');
-  const source=parsePdfDocumentModel(Buffer.from(input));
+export function pdfA4ConformanceCandidate(input:Uint8Array|PdfTree,selected:Flavor) {
+  const size=input instanceof Uint8Array ? input.byteLength : input.baseModel.originalBytes.byteLength;
+  if(!size||size>inputLimit) throw new RangeError('PDF/A 验证支持最大 128 MB 的 PDF。');
+  const ast=input instanceof Uint8Array ? parsePdfDocumentAst(input) : input;
+  const source=ast.model;
   const root=source.trailer.entries.Root;
   if(!isPdfRef(root)||source.trailer.entries.Encrypt!==undefined||countPdfSignatures(source)) {
     throw new Error('请使用可读取且未签名的 PDF 生成归档副本。');
@@ -38,15 +40,15 @@ export function pdfA4ConformanceCandidate(input:Uint8Array,selected:Flavor) {
   const packet=old?decodePdfStreamData(old.data,old.dict):undefined;
   const declarations=packet?readPdfXmpPacket(packet).declarations:[];
   if(declarations.some(value=>value.label==='PDF/A-'+selected&&'revision' in value&&value.revision==='2020')) {
-    return Buffer.from(input);
+    return compilePdfDocumentAst(ast);
   }
   const metadata=pdfRef(maxPdfObjectNumber(source)+1);
   const entries={...old?.dict.entries,Type:pdfName('Metadata'),Subtype:pdfName('XML')};
   for(const key of ['Filter','DecodeParms','DL','Length']) delete entries[key];
-  return createPdfIncrementalUpdate(source,{objects:[
+  return compilePdfDocumentAst(applyPdfDocumentAstMutation(ast,{objects:[
     {ref:metadata,value:pdfStream(writePdfa4Identification(packet,selected),entries)},
     {ref:root,value:pdfDict({...catalog,Metadata:metadata})},
-  ]});
+  ]}));
 }
 
 function run(openPipe:ProcessEnvironment['openPipe'],program:string,selected:Flavor,input:string,folder:string,signal:AbortSignal):Promise<unknown> {
@@ -115,11 +117,12 @@ export function pdfConformanceCopy(files:Files,openPipe:ProcessEnvironment['open
       const tool=await choose(signal);
       return {available:!!tool,version:tool?.version,profiles:flavors};
     },
-    async copy(source:Uint8Array,requested:unknown,signal:AbortSignal) {
+    async copy(source:Uint8Array|PdfTree,requested:unknown,signal:AbortSignal) {
       const selected=profile(requested);
       const tool=await choose(signal);
       if(!tool) throw new Error('PDF/A 副本验证需要在管理中心识别 veraPDF。');
       const bytes=pdfA4ConformanceCandidate(source,selected);
+      if (bytes.length>inputLimit) throw new RangeError('PDF/A 验证支持最大 128 MB 的 PDF。');
       signal.throwIfAborted();
       const folder=join(temporaryRoot,randomUUID());
       const stop=programs.track('verapdf',tool);

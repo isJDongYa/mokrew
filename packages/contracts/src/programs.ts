@@ -1,4 +1,4 @@
-export const programKinds = ['node', 'shell', 'chrome', 'qpdf', 'mutool', 'verapdf'] as const;
+export const programKinds = ['node', 'shell', 'chrome', 'qpdf', 'verapdf'] as const;
 export type ProgramKind = typeof programKinds[number];
 export type EnvironmentRole = ProgramKind | 'extensionNode';
 export type ProgramSource = 'path' | 'system' | 'environment' | 'runtime' | 'manual';
@@ -20,10 +20,6 @@ export function programSupports(role: EnvironmentRole, program: ProgramProbe): b
   if (role === 'qpdf') {
     const [major=0, minor=0, patch=0] = (program.version ?? '').split('.').map(Number);
     return major > 12 || major === 12 && (minor > 4 || minor === 4 && patch >= 2);
-  }
-  if (role === 'mutool') {
-    const [major=0, minor=0, patch=0]=(program.version ?? '').split('.').map(Number);
-    return major>1 || major===1 && (minor>26 || minor===26 && patch>=1);
   }
   if (role === 'verapdf') {
     const [major=0, minor=0, patch=0] = (program.version ?? '').split('.').map(Number);

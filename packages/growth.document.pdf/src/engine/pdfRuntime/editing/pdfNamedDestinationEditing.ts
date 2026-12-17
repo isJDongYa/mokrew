@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfNamedDestinationEditing.mjs
-import { collectPdfNameTree, pdfStructureResolvedDict } from '../document/pdfDocumentStructureHelpers.js';
+import { decodePdfTextString } from '../syntax/pdfTextString.js';
+import { editPdfNameTree, pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 import { collectPdfNamedDestinationContexts } from '../document/pdfDestinationStructure.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { validateCurrentPageNumber } from './pdfPageSequence.js';
@@ -43,7 +44,7 @@ function normalizedDestinationView(command, current) {
 }
 
 function valueMatchesName(value, target) {
-    return typeof value === 'string' ? value === target : isPdfName(value) && value.value === target;
+    return typeof value === 'string' ? decodePdfTextString(value) === target : isPdfName(value) && value.value === target;
 }
 
 function valueReferencesName(value, target, path, references, visited) {
@@ -176,12 +177,6 @@ function rewriteReferences({ model, objects, addObject }, from, to) {
     }
 }
 
-function without(entries, ...keys) {
-    const result = { ...entries };
-    for (const key of keys) delete result[key];
-    return result;
-}
-
 export function writePdfNamedDestinations({ model, commands, pages, catalogRef, objects, addObject, replaceEntries, nextRef, dict }) {
     const edits = commands.filter(({ kind }) => [
         'pdf.addNamedDestination', 'pdf.updateNamedDestination', 'pdf.deleteNamedDestination',
@@ -210,11 +205,12 @@ export function writePdfNamedDestinations({ model, commands, pages, catalogRef, 
         entries[index] = {
             ...current,
             name: nextName,
+            rawName: nextName === current.name ? current.rawName : pdfNameTreeTextKey(nextName),
             pageNumber: command.pageNumber ?? current.pageNumber,
             ...view,
             edited: true,
         };
-        if (nextName !== current.name) renames.push([current.name, nextName]);
+        if (nextName !== current.name) renames.push([current.name, entries[index].rawName]);
     }
     for (const [from, to] of renames) rewriteReferences({ model, objects, addObject }, from, to);
 
@@ -240,15 +236,14 @@ export function writePdfNamedDestinations({ model, commands, pages, catalogRef, 
     const namesValue = catalogEntries.Names;
     const names = { ...(pendingDict(model, objects, namesValue)?.entries ?? {}) };
     const destsValue = names.Dests;
-    const nameTreeEntries = entries.filter(({ source }) => source === 'name-tree')
-        .sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    const nameTreeEntries = entries.filter(({ source }) => source === 'name-tree');
     if (nameTreeEntries.length === 0) delete names.Dests;
     else {
-        const dests = without(pendingDict(model, objects, destsValue)?.entries ?? {}, 'Kids', 'Limits');
-        dests.Names = nameTreeEntries.flatMap((entry) => [
-            entry.name,
-            entry.edited || !entry.entryValue ? destinationArray(entry, pages, entry.name) : entry.entryValue,
-        ]);
+        const dests = editPdfNameTree({resolve:value=>pendingValue(model,objects,value),replaceEntries,nextRef},
+            destsValue,nameTreeEntries.map(entry=>({
+                name:entry.rawName ?? pdfNameTreeTextKey(entry.name),
+                value:entry.edited || !entry.entryValue ? destinationArray(entry,pages,entry.name) : entry.entryValue,
+            })));
         if (isPdfRef(destsValue)) {
             replaceEntries(destsValue, dests);
             names.Dests = destsValue;

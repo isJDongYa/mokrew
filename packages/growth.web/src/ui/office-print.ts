@@ -69,12 +69,12 @@ const wordPrintCss = `
   .word-print-output .office-slide-print-paper { margin: 0; box-shadow: none }
 `;
 
-function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], word: boolean, slides = false): string {
+function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], preserveSize: boolean, slides = false): string {
   const paperSizes = new Map<string, string>();
   const doc = target.ownerDocument;
   for (const page of pages) {
-    const width = Math.max(72, word ? page.width : Math.round(page.width));
-    const height = Math.max(72, word ? page.height : Math.round(page.height));
+    const width = Math.max(72, preserveSize ? page.width : Math.round(page.width));
+    const height = Math.max(72, preserveSize ? page.height : Math.round(page.height));
     const size = `${width}px ${height}px`;
     const identifier = paperSizes.get(size) ?? `sheet${paperSizes.size + 1}`;
     paperSizes.set(size, identifier);
@@ -285,8 +285,19 @@ export async function exportSlidePrintPdf(name: string, pages: readonly Printabl
 
 export async function exportPdfPrintLayout(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
   if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('PDF print layout is unavailable.');
-  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'pdf');
-  if (!signal.aborted) downloadPrintedFile(name.replace(/\.pdf$/iu, '') + '-print.pdf', 'application/pdf', new Uint8Array(bytes));
+  const start = performance.now();
+  const bytes = await withPrintPages(name, pages, signal, async () => {
+    const mounted = performance.now();
+    performance.measure('mokrew.pdf.print.mount', { start, end: mounted, detail: { pages: pages.length } });
+    signal.throwIfAborted();
+    const data = await window.mokrew!.wordPrintPdf();
+    performance.measure('mokrew.pdf.print.encode', { start: mounted, detail: { bytes: data.byteLength } });
+    return data;
+  }, 'pdf');
+  if (signal.aborted) return;
+  const publish = performance.now();
+  downloadPrintedFile(name.replace(/\.pdf$/iu, '') + '-print.pdf', 'application/pdf', new Uint8Array(bytes));
+  performance.measure('mokrew.pdf.print.publish', { start: publish, detail: { bytes: bytes.byteLength } });
 }
 
 export async function exportSheetSelectionImage(name: string, range: string, page: PrintablePage, signal: AbortSignal,
@@ -325,7 +336,7 @@ export async function exportWordPrintImages(name: string, pages: readonly (Print
 }
 
 export async function printOfficePages(name: string, pages: readonly PrintablePage[], fonts: readonly FontFace[] = [],
-  format?: 'word' | 'slide'): Promise<void> {
+  format?: 'word' | 'slide' | 'pdf'): Promise<void> {
   if (!pages.length) return;
   const frame = element('iframe', 'office-print-frame');
   frame.tabIndex = -1;
@@ -352,7 +363,8 @@ export async function printOfficePages(name: string, pages: readonly PrintablePa
   }
   for (const face of fonts) target.fonts.add(face);
   const stylesheet = target.createElement('style');
-  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word, format === 'slide');
+  // A fractional PDF page rounded down here can overflow onto a blank sheet.
+  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word || format === 'pdf', format === 'slide');
   target.head.append(stylesheet);
   const dispose = () => frame.remove();
   window.addEventListener('afterprint', dispose, { once: true });

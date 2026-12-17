@@ -348,7 +348,7 @@ export class Popups {
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
     caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement; preserveFocus?: boolean; onClose?: () => void;
-    word?: boolean; minWidth?: number; restoreFocus?: HTMLElement; hoverMenu?: boolean;
+    word?: boolean; initialFocus?:number; minWidth?: number; restoreFocus?: HTMLElement; hoverMenu?: boolean;
   } = {}): () => void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
     if (options.word || (anchor instanceof HTMLElement && anchor.closest('[data-word-menu], [data-word-ribbon], .document-pane[data-office-format="docx"]'))) {
@@ -504,6 +504,13 @@ export class Popups {
       panel.append(entry);
     }
     panel.addEventListener('keydown', event => {
+      if (options.initialFocus!==undefined && (event.key==='Enter' || event.key===' ')) {
+        event.preventDefault();
+        event.stopPropagation();
+        const target=document.activeElement;
+        if (target instanceof HTMLButtonElement && panel.contains(target)) target.click();
+        return;
+      }
       if (event.key === 'ArrowRight' && (document.activeElement as HTMLElement)?.getAttribute('aria-haspopup') === 'menu') {
         event.preventDefault();
         (document.activeElement as HTMLElement).click();
@@ -523,7 +530,8 @@ export class Popups {
     if (options.toolbar) body.append(options.toolbar,panel);
     options.restoreFocus?.focus({ preventScroll: true });
     return this.present(anchor, body, { replace: !options.nested, side: options.nested ? 'right' : 'bottom',
-      initialFocus: options.toolbar ? panel.querySelector<HTMLElement>('button:not(:disabled)') ?? undefined : undefined,
+      initialFocus: options.initialFocus !== undefined ? panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')[options.initialFocus]
+        : options.toolbar ? panel.querySelector<HTMLElement>('button:not(:disabled)') ?? undefined : undefined,
       hoverMenu: options.hoverMenu, preserveFocus: options.preserveFocus, onClose: () => {
         window.clearTimeout(hoverTimer); window.clearTimeout(timer);
         previewing?.(false); options.onClose?.();

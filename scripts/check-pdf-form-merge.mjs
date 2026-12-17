@@ -24,7 +24,19 @@ test('PDF-E119 merges duplicate qualified AcroForm names and keeps native widget
   const path = file => join(corpus,file);
   const editor = createPdf2DocumentSession(destination,readFileSync(path(destination)));
   const bytes = readFileSync(path(source));
-  editor.apply({kind:'pdf.importPages',dataBase64:bytes.toString('base64')});
+  function applyAndCheckHistory(session,edit){
+    const before=session.ast(),input=session.serialize();
+    session.apply(edit);
+    const after=session.ast(),updated=session.serialize();
+    assert.notEqual(before,after);
+    assert.ok(session.undo());
+    assert.equal(session.ast(),before);
+    assert.deepEqual(session.serialize(),input);
+    assert.ok(session.redo());
+    assert.equal(session.ast(),after);
+    assert.deepEqual(session.serialize(),updated);
+  }
+  applyAndCheckHistory(editor,{kind:'pdf.importPages',dataBase64:bytes.toString('base64')});
   mkdirSync(output,{recursive:true});
   const saved=join(output,'pdf-89-merged-independent-acroforms.pdf');
   writeFileSync(saved,editor.serialize());
@@ -52,7 +64,7 @@ test('PDF-E119 merges duplicate qualified AcroForm names and keeps native widget
   assert.deepEqual(raster(saved,2),raster(path(source),1));
 
   const formEditor=createPdf2DocumentSession(destination,readFileSync(saved));
-  formEditor.apply({kind:'pdf.setFormFieldValue',fieldName:imported,value:'NEW-IMPORTED-VALUE'});
+  applyAndCheckHistory(formEditor,{kind:'pdf.setFormFieldValue',fieldName:imported,value:'NEW-IMPORTED-VALUE'});
   const edited=join(output,'pdf-89-imported-field-edited.pdf');
   writeFileSync(edited,formEditor.serialize());
   assert.notDeepEqual(raster(edited,2),raster(saved,2));
@@ -60,7 +72,7 @@ test('PDF-E119 merges duplicate qualified AcroForm names and keeps native widget
   const afterField=extractPdfAcroFormFields(parsePdfDocumentModel(readFileSync(edited))).find(field=>field.name===imported);
   assert.equal(afterField.value,'NEW-IMPORTED-VALUE');
   const resetEditor=createPdf2DocumentSession(destination,readFileSync(edited));
-  resetEditor.apply({kind:'pdf.executeFormAction',fieldName:'ClearCode (2)',widgetId:importedReset.id});
+  applyAndCheckHistory(resetEditor,{kind:'pdf.executeFormAction',fieldName:'ClearCode (2)',widgetId:importedReset.id});
   const reset=join(output,'pdf-89-imported-action-reopened.pdf');
   writeFileSync(reset,resetEditor.serialize());
   const reopened=extractPdfAcroFormFields(parsePdfDocumentModel(readFileSync(reset)));

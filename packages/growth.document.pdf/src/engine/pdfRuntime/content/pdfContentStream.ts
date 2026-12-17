@@ -141,6 +141,7 @@ export function parsePdfContentStreamAst(data, compatibilityDepth = 0) {
     const nodes = [];
     const operands = [];
     let operandStart = null;
+    let operandEnd = 0;
     while (!parser.eof()) {
         const tokenStart = parser.position();
         const value = parser.readValue();
@@ -179,9 +180,11 @@ export function parsePdfContentStreamAst(data, compatibilityDepth = 0) {
                 operandStart = tokenStart;
             }
             operands.push(value);
+            operandEnd = parser.position();
         }
     }
-    return { kind: 'content-stream', sourceLength: text.length, nodes, trailingOperandCount: operands.length, compatibilityDepth };
+    return { kind: 'content-stream', sourceLength: text.length, nodes, trailingOperandCount: operands.length, compatibilityDepth,
+        ...(operands.length && operandStart!==null ? { trailingOperands: operands, trailingSpan: { start: operandStart, end: operandEnd } } : {}) };
 }
 function escapePdfLiteralString(value) {
     return value

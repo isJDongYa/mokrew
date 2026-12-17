@@ -6,7 +6,7 @@ import {
   id_InhibitAnyPolicy, id_KeyUsage, id_NameConstraints, id_PolicyConstraints, id_PolicyMappings, id_SubjectAltName,
 } from 'pkijs';
 import type { SignerInfo } from 'pkijs';
-import { certificateBinding, derContents, digestNames, legacyPdfSignatureContents, oneAttribute, platformTrustAnchors, signerCertificates } from './pdfSignatureAsn1.js';
+import { certificateBinding, derContents, digestNames, detachedPdfSignatureContents, oneAttribute, platformTrustAnchors, signerCertificates } from './pdfSignatureAsn1.js';
 import { signatureTimestampOid, verifyTimestampToken } from './pdfSignatureTimestamp.js';
 import type { PdfTimestampReport, PdfTimestampValidationIdentity } from './pdfSignatureTimestamp.js';
 
@@ -197,14 +197,14 @@ async function signatureTimestamp(signer: SignerInfo, trustAnchors?: readonly st
 
 export async function verifyPdfSignatureCms(
   contents: Buffer, parts: readonly Buffer[], subFilter: string | undefined, trustAnchors?: readonly string[], signers?: ValidationSigners,
-  options: { legacyUsageRights?: boolean; legacyCertificates?: unknown } = {},
+  options: { legacyCertificates?: unknown } = {},
 ): Promise<Report> {
   const scheme = pdfSignatureScheme(subFilter);
   if (scheme === 'unknown') return { integrity: 'unsupported' };
   try {
     if (subFilter === 'adbe.x509.rsa_sha1')
       return await verifyLegacyRsaSignature(contents, parts, options.legacyCertificates, trustAnchors, signers);
-    const encoded = options.legacyUsageRights && scheme === 'cms-detached' ? legacyPdfSignatureContents(contents) : derContents(contents);
+    const encoded = scheme === 'cms-detached' ? detachedPdfSignatureContents(contents) : derContents(contents);
     if (!encoded) return { integrity: 'invalid' };
     const envelope = ContentInfo.fromBER(encoded);
     if (scheme === 'timestamp') {

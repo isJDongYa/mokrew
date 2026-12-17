@@ -6,7 +6,8 @@ import { height, objectPickFixture, picks, width } from './pdf-object-picks-fixt
 export const pdfObjectPickFixtures=[objectPickFixture];
 
 export async function checkPdfObjectPicksDesktop(context) {
-  const {activeDocument,call,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}=context;
+  const {activeDocument,call,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,
+    savedChecklistSamples,shot,ui,until,valueOf,waitForForm}=context;
   const stage='.pdf-stage[data-page="1"]:not([hidden])';
   const canvas=stage+' canvas.pdf-page';
   const selection='.pdf-selection-status';
@@ -54,6 +55,17 @@ export async function checkPdfObjectPicksDesktop(context) {
     assert.equal(page.formHits.length,expected);
   }
   const highlights=() => evaluate(`[...document.querySelectorAll(${JSON.stringify(stage+' .pdf-object-selection')})].map(item=>item.dataset.kind)`);
+  const tab=label=>hit(label,'.document-ribbon [role=tab][aria-label='+JSON.stringify(label)+']');
+  const toolbar=label=>hit(label,'.document-ribbon button[aria-label='+JSON.stringify(label)+']:enabled');
+  const history=label=>hit(label,'.office-quick-actions button[aria-label='+JSON.stringify(label)+']:enabled');
+  const row=key=>'.pdf-object-panel [data-pdf-object-key='+JSON.stringify(key)+']';
+  async function property(label, values) {
+    await tab('图片格式');
+    await toolbar(label);
+    for (const [caption,value] of values) await valueOf('.form-popover input[aria-label='+JSON.stringify(caption)+']',value);
+    await hit('apply the selected instance property','.form-popover button[type="submit"]');
+    await waitForForm();
+  }
   async function arrow(key,label) {
     for(const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key,code:key,modifiers:1});
     await caption(label);
@@ -89,7 +101,36 @@ export async function checkPdfObjectPicksDesktop(context) {
   await arrow('ArrowRight','自由路径');
   await until(()=>evaluate(`${ui(selection)}.dataset.pathSource===${JSON.stringify(first)}`),'return to the first graphic');
   await arrow('ArrowRight','复用图形');
-  await hit('apply native deletion to the keyboard-selected Form','button[aria-label="删除选中图形"]:not(:disabled)');
+  await arrow('ArrowRight','图片');
+  await property('图片位置与尺寸',[['X','32'],['Y','176']]);
+  await colors([[picks.path[0],picks.path[1],picks.image[2]]]);
+  await click(picks.path);
+  await caption('图片');
+  await tab('编辑');
+  await toolbar('页面对象');
+  const imageKey=await until(()=>evaluate(`${ui('.pdf-object-panel .pdf-object-row[aria-current=true]')}?.dataset.pdfObjectKey`),
+    'record the identity of the opaque image drawn above the native path');
+  await property('图片不透明度',[['不透明度（%）','0']]);
+  await colors([picks.path]);
+  await until(()=>evaluate(`${ui(row(imageKey))}?.textContent.includes('完全透明')`),'keep the transparent source in the object pane');
+  await click(picks.path);
+  await caption('自由路径');
+  assert.equal(await evaluate(`${ui(selection)}.dataset.pathSource`),first);
+  await hit('select the same fully transparent occurrence by its stable ID',row(imageKey));
+  await caption('图片');
+  assert.equal(await evaluate(`${ui(row(imageKey))}?.getAttribute('aria-current')`),'true');
+  await shot('checklist-pdf-86-transparent-object-through-panel');
+  await property('图片不透明度',[['不透明度（%）','100']]);
+  await colors([[picks.path[0],picks.path[1],picks.image[2]]]);
+  await history('撤销');
+  await colors([picks.path]);
+  await history('撤销');
+  await history('撤销');
+  await colors(Object.values(picks));
+  await click(picks.form);
+  await caption('复用图形');
+  await tab('编辑');
+  await toolbar('删除选中图形');
   await colors([picks.path,[...picks.form.slice(0,2),white],picks.image,picks.distant]);
   await saveDocument();
   const saved=readFileSync(source);

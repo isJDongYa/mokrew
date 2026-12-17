@@ -15,7 +15,9 @@ const permissionText: Record<PdfFontEmbeddingPermission, Caption> = {
 };
 let previewId = 0;
 
-export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initial: string, target: Fields): void {
+export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initial: string, target: Fields,original:string,
+  measure?: (edit:Fields,signal:AbortSignal)=>Promise<{width:number;available:number;fits:boolean}>,
+  inline?:{signal:AbortSignal;restore:()=>void}): void {
   const label = tools.label.bind(tools);
   const title = label(['用替换字体编辑', 'Edit with a replacement font']);
   const dialog = element('dialog', 'pdf-scan-preview pdf-embedded-font');
@@ -27,24 +29,47 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
   const allowed = canEmbedEditablePdfFont(permission);
   const status = element('p', 'muted', file.name + ' · ' + label(permissionText[permission]));
   status.setAttribute('role', 'status');
+  const source=element('p','muted',[label(['原字体','Original font']),original || label(['未知','Unknown']),
+    label(['仅替换所选原生文字','Replaces the selected native text'])].join(' · '));
+  const width=element('p','pdf-replacement-font-width muted');
+  width.setAttribute('aria-live','polite');
   const editor = element('textarea', 'pdf-embedded-font-input');
   const editLabel = label(['替换文字', 'Replacement text']);
   editor.rows = 2;
+  editor.dir = 'auto';
   editor.maxLength = 4000;
   editor.value = initial;
   editor.disabled = !allowed;
   const preview = element('output', 'pdf-embedded-font-preview', initial);
+  preview.dir = 'auto';
   preview.setAttribute('aria-label', label(['替换字体预览', 'Replacement font preview']));
   const footer = element('footer', 'pdf-clean-copy-footer');
   let composing = false, loaded = false, pending = false, closed = false;
   let face: FontFace | undefined;
+  let measuring:AbortController|undefined, delay=0, fits=!measure;
+  const missing=element('input','pdf-only-missing');
+  const extend=element('input','pdf-extend-line');
+  missing.type=extend.type='checkbox';
+  const subset=field(label(['只为缺字使用同款本机字体','Use this local face for missing glyphs only']),missing);
+  const grow=field(label(['允许向行尾空白处延长','Allow expansion into free space at the end of the line']),extend);
+  grow.hidden=true;
+  missing.disabled=!allowed;
+  missing.addEventListener('change',()=>{
+    grow.hidden=!missing.checked;
+    extend.checked=false;
+    refreshMetrics();
+  });
+  extend.addEventListener('change',refreshMetrics);
+  const replacement=()=>({...target,operation:'replaceTextWithFont',
+    replacement:{text:editor.value,fontBase64:file.base64,fitOriginal:Boolean(measure),
+      ...(missing.checked ? {missingOnly:true,extendLine:extend.checked} : {})}});
   const apply = textButton(label(['应用替换字体', 'Apply replacement font']), () => {
     if (apply.disabled || composing || pending) return;
     pending = true;
     refresh();
     tools.app.act(async () => {
       try {
-        await tools.dispatch({ ...target, operation:'replaceTextWithFont', replacement:{text:editor.value, fontBase64:file.base64} });
+        await tools.dispatch(replacement());
         dialog.close();
       } finally {
         pending = false;
@@ -54,19 +79,50 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
   }, 'check', 'primary-button');
   function refresh(): void {
     preview.value = editor.value;
-    apply.disabled = !loaded || pending || composing || !editor.value.trim();
+    apply.disabled = !loaded || pending || composing || !editor.value.trim() || !fits;
   }
-  editor.addEventListener('input', refresh);
+  function refreshMetrics():void {
+    window.clearTimeout(delay);
+    measuring?.abort();
+    fits=!measure;
+    refresh();
+    if (!measure || !loaded || composing || !editor.value.trim()) { width.textContent=''; return }
+    const controller=measuring=new AbortController();
+    width.textContent=label(['正在核对替代字形…','Checking the replacement glyphs…']);
+    delay=window.setTimeout(()=>{
+      void measure(replacement(),controller.signal).then(result=>{
+        if (controller.signal.aborted) return;
+        fits=result.fits;
+        width.dataset.fits=String(fits);
+        const sizes=Number(result.width.toFixed(2))+' / '+Number(result.available.toFixed(2))+' pt';
+        width.textContent=sizes+(fits ? extend.checked && result.width>result.available+.01
+          ? ' · '+label(['已核对行尾空间','Line-end clearance checked']) : '' : ' · '+label(['超出原选区宽度，请缩短替换文字或扩大选区。',
+          'The replacement exceeds the original width. Shorten it or select a wider range.']));
+        refresh();
+      }).catch(error=>{
+        if (controller.signal.aborted) return;
+        width.dataset.fits='false';
+        width.textContent=error instanceof Error ? error.message : String(error);
+      });
+    },140);
+  }
+  editor.addEventListener('input', refreshMetrics);
   editor.addEventListener('compositionstart', () => { composing = true; refresh(); });
-  editor.addEventListener('compositionend', () => { composing = false; refresh(); });
+  editor.addEventListener('compositionend', () => { composing = false; refreshMetrics(); });
   dialog.addEventListener('cancel', event => { if (composing || pending) event.preventDefault(); });
+  const closeOnAbort=()=>dialog.close();
+  inline?.signal.addEventListener('abort',closeOnAbort,{once:true});
   dialog.addEventListener('close', () => {
+    inline?.signal.removeEventListener('abort',closeOnAbort);
+    if(inline && !inline.signal.aborted)inline.restore();
     closed = true;
+    window.clearTimeout(delay);
+    measuring?.abort();
     if (face) document.fonts.delete(face);
     dialog.remove();
   }, { once: true });
   footer.append(apply);
-  dialog.append(header, status, field(editLabel, editor), preview, footer);
+  dialog.append(header, source,status,field(editLabel, editor),...(measure?[subset,grow]:[]),preview,width,footer);
   refresh();
   document.body.append(dialog);
   dialog.showModal();
@@ -80,7 +136,7 @@ export function showPdfEmbeddedFont(tools: OfficeTools, file: OfficeFile, initia
     document.fonts.add(font);
     preview.style.fontFamily = family;
     loaded = true;
-    refresh();
+    refreshMetrics();
   }, () => {
     if (!closed) status.textContent = label(['无法读取字体预览', 'The font preview could not be loaded']);
   });

@@ -24,10 +24,16 @@ function appendPdfImageMask(context, stream, encoding) {
     context.renderOps.push(command);
     return true;
 }
+function imageOccurrenceId(pageNumber, target) {
+    const anchor = target.nodeId ?? [target.streamObjectNumber,target.streamGenerationNumber,target.transformOperatorIndex].join(':');
+    return `pdf-image-occurrence:${pageNumber}:${anchor}`;
+}
 function appendPdfImage(context,name,stream,ref,{alternate=false}={}) {
     const edit = alternate ? undefined : context.currentImageEditContext?.(name);
-    const occurrenceId = edit
-        ? `pdf-image-occurrence:${context.pageNumber}:${edit.target.streamObjectNumber}:${edit.target.streamGenerationNumber}:${edit.target.operatorIndex}`
+    const nested = !alternate && !edit ? context.nestedImage?.(ref,name) : undefined;
+    const occurrenceId = nested ? ['pdf-image-occurrence',context.pageNumber,nested.formPath.calls[0].streamIndex,
+        ...nested.formPath.calls.map(call=>call.nodeId),nested.formPath.leaf.nodeId].join('/')
+        : edit ? imageOccurrenceId(context.pageNumber, edit.target)
         : `pdf-image-occurrence:${context.pageNumber}:render:${context.images.size}`;
     const image = createPdfImageResourceSnapshot({
         filePath: context.filePath,
@@ -43,16 +49,29 @@ function appendPdfImage(context,name,stream,ref,{alternate=false}={}) {
         edit,
         occurrenceId,
     });
+    if (nested) Object.assign(image,nested);
+    if (!alternate && ref && context.astSelection && Number.isInteger(context.streamIndex)) {
+        const path = nested?.formPath.calls.map(edge=>edge.nodeId) ?? [];
+        image.definition = {objectNumber:ref.objectNumber,generationNumber:ref.generationNumber};
+        image.instanceKey = [context.pageNumber,context.streamIndex,...path,context.astSelection.nodeId].join('/');
+    }
     image.inPageResources = !alternate && context.resourceStack.length === 1;
     if (context.astSelection) image.astSelection = context.astSelection;
     const paintOrder = context.currentPaintOrder?.();
     if (paintOrder !== undefined) image.paintOrder = paintOrder;
-    context.images.set(occurrenceId, image);
+    const hitClips=context.currentImageClips?.();
+    if (hitClips===null || hitClips?.length) image.hitClips=hitClips;
+    if (context.images.has(occurrenceId) && image.instanceKey) image.occurrenceId = image.instanceKey;
+    const layerSources=context.optionalContent?.sources?.(stream.dict.entries.OC,context.currentResources());
+    if (layerSources) image.layerSources=layerSources;
+    context.images.set(image.occurrenceId, image);
     return image;
 }
 function appendPdfForm(context, stream, name, ref) {
     if (context.resourceStack.length > 16) {
-        return;
+        const at = ref ? ref.objectNumber+' '+ref.generationNumber+' R' : '/'+name;
+        throw Object.assign(new RangeError('PDF Form depth limit at '+at),
+            {code:'PDF_CONTENT_LIMIT',stage:'form',at,metric:'depth',limit:16});
     }
     const formMatrix = numberArray(stream.dict.entries.Matrix);
     const previousGraphicsState = snapshotPdfGraphicsState(context.graphicsState);
@@ -96,7 +115,7 @@ function appendPdfForm(context, stream, name, ref) {
         name,
         ownsResources: Boolean(ownResources),
         ...(ref ? { objectNumber: ref.objectNumber, generationNumber: ref.generationNumber } : {}),
-    }, ref);
+    }, ref, context.formInvocation?.(ref,name,stream,formBBox,context.graphicsState.ctm));
     context.resourceStack.pop();
     if (transparencyGroup) {
         context.renderOps.push({ type: 'endTransparencyGroup' });
@@ -178,7 +197,10 @@ function appendPdfXObject(context, name) {
         const bbox=numberArray(entries.BBox);
         if (nameValue(entries.Subtype2)==='PS' && isPdfRef(entries.PS)
             && bbox?.length===4 && bbox.every(value=>value===0)) return;
-        appendPdfForm(context, stream, name, xObjectRef);
+        if (entries.OC===undefined) return appendPdfForm(context, stream, name, xObjectRef);
+        context.optionalContent.beginMarkedContent([undefined,entries.OC],context.currentResources());
+        try { appendPdfForm(context, stream, name, xObjectRef); }
+        finally { context.optionalContent.endMarkedContent(); }
     }
 }
 function appendPdfDirectShading(context, name) {
@@ -198,10 +220,14 @@ export function appendPdfInlineImage(context, dict, data) {
     const edit = context.currentImageEditContext?.(pdfInlineImageEditName);
     if (!edit) return;
     const resourceId = pdfInlineImageResourceId(context.pageNumber, edit.target);
-    const occurrenceId = `pdf-image-occurrence:${context.pageNumber}:${edit.target.streamObjectNumber}:${edit.target.streamGenerationNumber}:${edit.target.operatorIndex}`;
+    const occurrenceId = imageOccurrenceId(context.pageNumber, edit.target);
+    const hitClips=context.currentImageClips?.();
+    const layerSources=context.optionalContent?.sources?.();
     context.images.set(occurrenceId, {
+        ...(layerSources?{layerSources}:{}),
         resourceId,
         occurrenceId,
+        ...(hitClips===null || hitClips?.length ? {hitClips} : {}),
         name: pdfInlineImageEditName,
         pageNumber: context.pageNumber,
         width: command.width,

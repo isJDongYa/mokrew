@@ -5,13 +5,24 @@ import { isPdfDict, isPdfName } from '../syntax/pdfValues.js';
 import { resolvePdfValue } from '../syntax/pdfValueAccessors.js';
 import { decodePdfTextString } from '../syntax/pdfTextString.js';
 
+function markedProperties(property, resourceDictionary, objects) {
+    const named = isPdfName(property);
+    const resources = named && resolvePdfValue(objects, resourceDictionary?.entries?.Properties);
+    return named && isPdfDict(resources)
+        ? resolvePdfValue(objects, resources.entries[property.value]) : property;
+}
+
+export function pdfMarkedContentLanguage(operands,resourceDictionary,objects) {
+    const dictionary=markedProperties(operands[1],resourceDictionary,objects);
+    const value=isPdfDict(dictionary) ? resolvePdfValue(objects,dictionary.entries.Lang) : undefined;
+    return typeof value==='string' ? decodePdfTextString(value) : undefined;
+}
+
 function snapshotMarkedContent(operation, resourceDictionary, objects) {
     if (operation.category !== 'marked-content' || !isPdfName(operation.operands[0])) return undefined;
     const [tag, property] = operation.operands;
     const named = isPdfName(property);
-    const resources = named && resolvePdfValue(objects, resourceDictionary?.entries?.Properties);
-    const dictionary = named && isPdfDict(resources)
-        ? resolvePdfValue(objects, resources.entries[property.value]) : property;
+    const dictionary=markedProperties(property,resourceDictionary,objects);
     const rawActualText=isPdfDict(dictionary) ? resolvePdfValue(objects,dictionary.entries.ActualText) : undefined;
     return {
         tag: tag.value,
@@ -31,6 +42,8 @@ export function createPdfContentOperationSnapshot(operation, scope, resourceDict
         category: operation.category,
         supported: operation.supported,
         sourceSpan: { ...operation.sourceSpan },
+        ...(operation.operandSources ? {operandSources:operation.operandSources} : {}),
+        ...(operation.fragments ? {fragments:operation.fragments} : {}),
         ...(scope ? { scope } : {}),
         ...(markedContent ? { markedContent } : {}),
         ...(operation.operandError ? { operandError: operation.operandError } : {}),

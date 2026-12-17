@@ -219,12 +219,62 @@ export function pdfHelveticaWinAnsiWidths(encodingGlyphNames) {
     return [...printable,...HELVETICA_EXTENDED_WIN_ANSI_WIDTHS];
 }
 
+// Standard Type 1 advances in thousandths of an em, independent of the
+// chosen outline font. Only the differences from regular Helvetica are listed.
+const HELVETICA_BOLD_WIDTHS = {
+    ...HELVETICA_WIDTHS,
+    A: 722,
+    B: 722,
+    J: 556,
+    K: 722,
+    L: 611,
+    ampersand: 722,
+    asciicircum: 584,
+    at: 975,
+    b: 611,
+    bar: 280,
+    braceleft: 389,
+    braceright: 389,
+    bracketleft: 333,
+    bracketright: 333,
+    c: 556,
+    colon: 333,
+    d: 611,
+    exclam: 333,
+    f: 333,
+    g: 611,
+    h: 611,
+    i: 278,
+    j: 278,
+    k: 556,
+    l: 278,
+    m: 889,
+    n: 611,
+    o: 611,
+    p: 611,
+    q: 611,
+    question: 611,
+    quotedbl: 474,
+    quoteleft: 278,
+    quoteright: 278,
+    r: 389,
+    s: 556,
+    semicolon: 333,
+    t: 333,
+    u: 611,
+    v: 556,
+    w: 778,
+    x: 556,
+    y: 556,
+};
 const STANDARD_TYPE1_WIDTHS = {
     Courier: 600,
     'Courier-Bold': 600,
     'Courier-BoldOblique': 600,
     'Courier-Oblique': 600,
     Helvetica: HELVETICA_WIDTHS,
+    'Helvetica-Bold': HELVETICA_BOLD_WIDTHS,
+    'Helvetica-BoldOblique': HELVETICA_BOLD_WIDTHS,
     'Helvetica-Oblique': HELVETICA_WIDTHS,
     'Times-Roman': TIMES_ROMAN_WIDTHS,
 };
@@ -288,11 +338,24 @@ export function pdfGlyphWidth(font, code, decoded) {
         return cidWidth;
     }
     const width = font.widths[code - font.firstChar];
+    // Type 3 widths are expressed in the glyph coordinate system. Only
+    // the displacement component of FontMatrix participates in advancing.
+    if (font.subtype === 'Type3') {
+        const scale = font.type3FontMatrix?.[0] ?? .001;
+        return (Number.isFinite(width) ? width : font.defaultWidth) * (scale * 1000);
+    }
     if (typeof width === 'number' && Number.isFinite(width)) {
         return width;
     }
     const standard = standardType1Width(font, code);
     if (standard !== null) return standard;
+    if (font.standardOutline && font.cffFont?.advanceWidth) {
+        const name = font.encodingGlyphNames.get(code);
+        const index = (name && font.cffFont.glyphIndexForGlyphName(name))
+            ?? (decoded ? font.cffFont.glyphIndexForCodePoint(decoded.codePointAt(0)) : null);
+        const advance = font.cffFont.advanceWidth(index);
+        if (advance !== null) return advance * 1000 / font.cffFont.unitsPerEm;
+    }
     if (font.subtype === 'Type1' && font.fontSource === 'standard-font' && decoded && font.trueTypeFont) {
         const glyph = font.trueTypeFont.glyphIndexForCodePoint(decoded.codePointAt(0));
         const advance = glyph === null ? null : font.trueTypeFont.advanceWidth(glyph);

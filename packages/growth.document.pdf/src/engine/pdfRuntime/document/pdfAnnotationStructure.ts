@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { describePdfDate } from '../syntax/pdfDate.js';
 import { readPdfAnnotationPath, supportsPdfAnnotationPath } from './pdfAnnotationPath.js';
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationStructure.mjs
 import { pdfBooleanValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
@@ -105,6 +106,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
         ...(typeof context.pageNumber === 'number' ? { pageNumber: context.pageNumber } : {}),
         ...(pageRef ? { pageRef: refSnapshot(pageRef) } : {}),
         subtype,
+        dictionaryKeys:Object.keys(annotation.entries).sort(),
         ...(annotationRef ? { canHaveReplies: true } : {}),
         ...(pdfAnnotationCanHavePopup(subtype) ? { canHavePopup: true } : {}),
     };
@@ -203,6 +205,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     if (name) {
         annotationSnapshot.name = name;
     }
+    annotationSnapshot.reviewDate = describePdfDate(modifiedAt ?? createdAt);
     if (modifiedAt) {
         annotationSnapshot.modifiedAt = modifiedAt;
     }
@@ -278,7 +281,14 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
         annotationSnapshot.defaultAppearance = defaultAppearance;
     }
     if (defaultStyle) annotationSnapshot.defaultStyle = defaultStyle;
-    if (callout) annotationSnapshot.callout = callout;
+    if (callout) {
+        annotationSnapshot.callout = callout;
+        const differences = pdfNumberArray(get('RD'));
+        if (rect && differences?.length===4 && differences.every(value=>value>=0)) {
+            const box = rect.map((value,index)=>value+(index<2 ? differences[index] : -differences[index]));
+            if (box[2]>box[0] && box[3]>box[1]) annotationSnapshot.calloutBox=box;
+        }
+    }
     if (padding) annotationSnapshot.padding = padding;
     if (intent) annotationSnapshot.intent = intent;
     if (richText) annotationSnapshot.richText = richText;

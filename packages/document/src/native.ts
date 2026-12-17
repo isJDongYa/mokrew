@@ -10,6 +10,7 @@ export type NativeSession = {
   compare?(selector: DocumentFields, saved: boolean, other: NativeSession, signal: AbortSignal): unknown;
   preflight?(command: DocumentFields, options?: { signal?: AbortSignal; checkQuality?: boolean }): unknown;
   apply(command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown;
+  applyDerived?(command: DocumentFields): unknown;
   replay?(command: DocumentFields): unknown;
   historyInfo?(): { undo: number; redo: number; discarded: number };
   undo(): boolean;
@@ -116,7 +117,7 @@ export class NativeFormat implements DocumentEngine {
     }
   }
   private readonly live = new Map<string, LiveDocument>();
-  private get(id: string): LiveDocument {
+  protected get(id: string): LiveDocument {
     const value = this.live.get(id);
     if (!value) throw new Error('格式引擎中文档未打开');
     return value;
@@ -142,7 +143,7 @@ export class NativeFormat implements DocumentEngine {
   apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown {
     const native = this.requireNative(id);
     native.assertEditable?.();
-    const result = this.format === 'docx' ? native.apply(command, context) : native.apply(command);
+    const result = this.format === 'docx' ? native.apply(command, context) : this.format==='pdf' && native.applyDerived ? native.applyDerived(command) : native.apply(command);
     if (this.format==='xlsx' && result && typeof result==='object' && 'changed' in result && result.changed)
       delete this.get(id).deferredRedo;
     return result;
@@ -252,7 +253,7 @@ export class NativeFormat implements DocumentEngine {
       throw Object.assign(new Error('保存回执已过期或不属于此文档'), { code: 'DOCUMENT_STALE_SAVE' });
     }
     const prior = supplied && this.receipts.get(supplied);
-    live.native?.acceptSaved(saveId !== undefined ? publication?.receipt : prior?.id === id ? prior.revision : undefined);
+    live.native?.acceptSaved(this.format === 'pdf' && typeof legacy === 'number' ? legacy : saveId !== undefined ? publication?.receipt : prior?.id === id ? prior.revision : undefined);
     this.publications.delete(live);
     if (supplied) this.receipts.delete(supplied);
   }

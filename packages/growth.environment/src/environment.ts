@@ -10,7 +10,7 @@ import type { Store } from '@mokrew/storage';
 type Inventory = { expires: number; candidates: Promise<EnvironmentCandidate[]> };
 const blank = (): EnvironmentPreferences => ({ revision: 0, registrations: [], defaults: {}, workspaces: {} });
 const kindOf = (role: EnvironmentRole): ProgramKind => role === 'extensionNode' ? 'node' : role;
-const programName = { node: 'Node.js', shell: 'Shell', chrome: 'Chrome', qpdf: 'QPDF', mutool:'MuPDF mutool', verapdf:'veraPDF' };
+const programName = { node: 'Node.js', shell: 'Shell', chrome: 'Chrome', qpdf: 'QPDF', verapdf:'veraPDF' };
 const keyOf = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;
 
 export class Environment {
@@ -86,12 +86,11 @@ export class Environment {
     const find = (path?: string) => path && compatible.find(program => keyOf(program.path) === keyOf(path));
     return (workspaceId ? find(prefs.workspaces[workspaceId]?.[kind]) : undefined) || find(prefs.defaults[kind]) || compatible[0];
   }
-  async resolveProgram(role: 'extensionNode' | 'chrome' | 'qpdf' | 'mutool' | 'verapdf', signal: AbortSignal): Promise<EnvironmentCandidate> {
+  async resolveProgram(role: 'extensionNode' | 'chrome' | 'qpdf' | 'verapdf', signal: AbortSignal): Promise<EnvironmentCandidate> {
     const choice = await this.resolve(this.store.read().environment ?? blank(), role, undefined, signal);
     if (choice) return choice;
     if (role === 'extensionNode') throw new Error('扩展需要支持进程权限隔离的 Node.js 26 或更高版本，请在管理中心的环境页检查可用程序');
     if (role === 'qpdf') throw new Error('快速 Web 查看需要 QPDF 12.4.2 或更高版本，可在管理中心的环境页检查可用程序');
-    if (role === 'mutool') throw new Error('叠印模拟需要 MuPDF mutool 1.26.1 或更高版本，可在管理中心的环境页检查可用程序');
     if (role === 'verapdf') throw new Error('PDF/A 副本验证需要 veraPDF 1.30.4 或更高版本，可在管理中心的环境页检查可用程序');
     throw new Error('未找到可用的 Chrome，请在管理中心的环境页检查可用程序');
   }
@@ -143,7 +142,7 @@ export class Environment {
     const kind = programKinds.find(item => item === args.kind);
     if (!kind) throw new Error('程序类型无效');
     const workspace = this.scope(args);
-    if (action === 'default' && workspace && (kind === 'chrome' || kind === 'qpdf' || kind === 'mutool' || kind === 'verapdf')) throw new Error(programName[kind] + ' 的默认程序由整个运行端配置');
+    if (action === 'default' && workspace && (kind === 'chrome' || kind === 'qpdf' || kind === 'verapdf')) throw new Error(programName[kind] + ' 的默认程序由整个运行端配置');
     const current = this.store.read().environment ?? blank();
     const stale = () => new Error('环境清单已更新，请刷新后重试');
     if (args.revision !== undefined && args.revision !== current.revision) throw stale();

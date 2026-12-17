@@ -93,7 +93,8 @@ export function requestDocumentPassword<T>(app: Workbench, name: string, code: s
 }
 
 type Source = { name: string; path?: string; revision: number };
-type Protection = { encrypted: boolean; certificateEncrypted?: boolean; access?: PdfReadAccess };
+type Protection = { encrypted: boolean; certificateEncrypted?: boolean; access?: PdfReadAccess;
+  protection?:{restricted:Record<string,string>} };
 
 export function requestPdfCertificate<T>(app: Workbench, name: string, workspace: string | undefined,
   open: (path: string, password: string, signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
@@ -216,6 +217,9 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
   if (signal.aborted || document.querySelector('.pdf-protection-dialog[open]')) return;
   const local: Captioner = label => officeLabel(app, label);
   const { dialog, body } = protectionDialog(local, 'pdf-protection-dialog', ['PDF 保护设置', 'PDF protection settings'], source.name);
+  body.append(element('p','pdf-output-purpose',local(['设置打开凭据或限制后续编辑与打印。权限由阅读器执行，加密不会完成定稿、清理或脱敏。',
+    'Set access credentials or restrict editing and printing in supporting readers. Encryption does not finalize, clean or redact a document.'])
+    +' · '+source.name.replace(/\.pdf$/iu,'')+'-protected.pdf'));
   const form = element('form', 'pdf-signing-form');
   const status = element('p', 'muted');
   status.setAttribute('role', 'status');
@@ -226,6 +230,10 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
     const summary = element('p', 'muted', `${role} · ${cipher}`);
     summary.dataset.pdfCredentialRole = access.authenticatedAs;
     form.append(summary);
+    if (state.protection?.restricted.fill==='owner-required') {
+      form.append(element('p','muted',local(['文件允许填写表单。要保存加密表单的修改，请使用所有者权限重新打开。',
+        'This file allows form filling. Reopen with owner access to save changes to the encrypted form.'])));
+    }
   }
   if (state.certificateEncrypted) {
     const algorithm = state.access?.keyLengthBits === 128 ? 'AES-128' : 'AES-256';

@@ -1,11 +1,27 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/content/pdfTextShowing.mjs
-import { decodeAndMeasurePdfText, pdfTextRenderingModePaints, } from '../font/pdfTextRun.js';
-import { multiplyPdfMatrix as multiplyMatrix, pdfMatrixScale as textMatrixScale, } from '../geometry/pdfGeometry.js';
+import { decodeAndMeasurePdfText, pdfNativeTextEditRestriction, pdfTextRenderingModePaints, } from '../font/pdfTextRun.js';
+import { multiplyPdfMatrix as multiplyMatrix } from '../geometry/pdfGeometry.js';
 import { appendPdfFontGlyphs, } from './pdfGlyphPainting.js';
 import { outlinePdfGlyphHit } from './pdfGlyphHitGeometry.js';
+import { pdfGlyphBounds } from '../geometry/pdfGlyphBounds.js';
 import { lastPdfStringOperand } from './pdfOperatorHelpers.js';
 import { advancePdfTextMatrix, showNextPdfTextLine, } from './pdfTextOperations.js';
+function describeFont(font,decoded,state) {
+    const match=font.subtype==='Type3' ? 'type3' : font.fontSource ?? 'unresolved';
+    const glyphs=decoded.glyphs.map(glyph=>{
+        const gid=glyph.glyphIndex ?? glyph.cffGlyphIndex;
+        const advance=gid>0 && font.trueTypeFont ? font.trueTypeFont.advanceWidth(gid) : null;
+        const intrinsic=advance==null ? undefined : advance*state.fontSize*state.horizontalScale/(font.trueTypeFont.unitsPerEm*100);
+        return {code:glyph.sourceHex,gid,coverage:gid>0 ? 'mapped' : gid===0 ? 'missing' : 'unknown',
+            documentWidth:glyph.width,...(intrinsic!==undefined?{intrinsic,delta:intrinsic-glyph.width}:{})};
+    });
+    return {requested:font.displayName,matched:font.matchedFamily,match,sha256:font.fingerprint?.(),
+        fontResource:font.resourceId,subtype:font.subtype,cidSubtype:font.cidFontSubtype,program:font.program,ascent:font.ascent,descent:font.descent,
+        mapped:glyphs.filter(g=>g.coverage==='mapped').length,unmapped:glyphs.filter(g=>g.coverage==='missing').length,
+        unresolved:glyphs.filter(g=>g.coverage==='unknown').length,glyphs};
+}
+
 function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     if (!rawText) {
         return;
@@ -23,13 +39,27 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         ? textMatrix
         : multiplyMatrix(textMatrix, [1, 0, 0, 1, 0, textState.textRise]);
     const matrix = multiplyMatrix(context.graphicsState.ctm, renderTextMatrix);
-    const scale = textMatrixScale(matrix);
-    const width = decoded.vertical ? Math.max(0,...decoded.glyphs.map(glyph=>glyph.width))*scale : Math.max(0, decoded.advance * scale);
-    const height = Math.max(1, Math.abs(decoded.vertical ? decoded.advance : textState.fontSize) * scale);
+    // The two axes can have different lengths and need not be perpendicular.
+    // Keep the native matrix for painting. The selection basis advances in
+    // reading order, even when horizontal scale reverses the baseline.
+    const sx=Math.hypot(matrix[0],matrix[1]),sy=Math.hypot(matrix[2],matrix[3]);
+    const reverse=!decoded.vertical && decoded.advance<0;
+    const direction=reverse ? -1 : 1;
+    const transform=reverse ? [-matrix[0],-matrix[1],...matrix.slice(2)] : matrix;
+    const width = decoded.vertical ? decoded.glyphs.reduce((max,g)=>Math.max(max,Math.abs(g.width)),0)*sx : Math.abs(decoded.advance)*sx;
+    const height = Math.abs(decoded.vertical ? decoded.advance : textState.fontSize)*sy;
     const itemIndex = context.textItems.length;
+    const paintIndex = context.renderOps.length;
     const { span, operatorIndex, reference, astSelection } = context.textSource;
-    const editTarget = context.currentEditTarget?.(textOperandIndex);
+    const editTarget = font.program?.issue ? undefined : context.currentEditTarget?.(textOperandIndex);
     const paintMode = textState.renderingMode;
+    const restriction = pdfNativeTextEditRestriction(font, decoded, paintMode) ?? context.textRestriction;
+    let offset=0;
+    const compound=decoded.glyphs.some(glyph=>glyph.text.length>1) ? decoded.glyphs.flatMap(glyph=>{
+        const first=offset;
+        offset+=glyph.text.length;
+        return offset>first+1 ? [[first,offset]] : [];
+    }) : undefined;
     const editorPainted = [0,2,4,6].includes(paintMode) && context.graphicsState.fillAlpha > 0
         || [1,2,5,6].includes(paintMode) && context.graphicsState.strokeAlpha > 0;
     context.textItems.push({
@@ -40,19 +70,37 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
         height,
         fontName: font.renderFontName,
         fontSize: textState.fontSize,
-        transform: matrix,
+        transform,
+        ...(reverse ? {textTransform:matrix} : {}),
+        ...(textState.textRise ? {readingBaseline:[matrix[4]-matrix[2]*textState.textRise,matrix[5]-matrix[3]*textState.textRise]} : {}),
         paintsVisibleInk: editorPainted,
         glyphOutlineStatus: 'missing',
         fontSource: font.fontSource ?? undefined,
         fontSubstitution: font.fontSubstitution ?? undefined,
-        ...(decoded.vertical ? { writingMode:1 } : {}),
-        ...(font.subtype === 'Type0' ? { sourceCodes: decoded.glyphs.map(glyph=>({
+        ...(context.fontDiagnostics ? {fontDiagnostics:describeFont(font,decoded,textState)} : {}),
+        ...(restriction && !context.ocr ? { nativeEditRestriction:restriction } : {}),
+        ...(compound ? {compoundGlyphRanges:compound} : {}),
+        ...(decoded.vertical ? { writingMode:1,
+            verticalGlyphs: verticalGlyphSelection(matrix,decoded.glyphs,textState.fontSize,font.ascent,font.descent) } : {}),
+        ...(context.glyphDetails ? {glyphPositions:pdfGlyphPositions(matrix,decoded,textState.fontSize)} : {}),
+        ...(context.agentReading ? { renderingMode:paintMode, language:context.semanticTag?.language,
+            style:{color:context.graphicsState.fillColor, strokeColor:context.graphicsState.strokeColor, fontSize:textState.fontSize,
+                charSpacing:textState.charSpacing,wordSpacing:textState.wordSpacing,scale:textState.horizontalScale,rise:textState.textRise,
+                ...context.editorTextStyle}} : {}),
+        ...(font.subtype === 'Type0' || context.agentReading ? { sourceCodes: decoded.glyphs.map(glyph=>({
             hex:glyph.sourceHex, ...(glyph.cid!==undefined ? {cid:glyph.cid} : {}), unicodeMapped:glyph.unicodeMapped,
+            ...(context.glyphDetails ? {code:glyph.code,unicode:glyph.text,mapping:glyph.mapping,
+                ...(glyph.conflict?{conflict:true}:{}),...(glyph.glyphName?{glyphName:glyph.glyphName}:{}),
+                ...(font.subtype==='Type3'?{outlineSource:'Type3'}:{})} : {}),
         })) } : {}),
-        ...(context.textGeometry === true ? { advances: decoded.glyphs.map(glyph => [glyph.text, glyph.advance, glyph.width]) } : {}),
+        ...(compound || context.textGeometry === true || context.textGeometry==='hit' || context.textGeometry==='layout' ||
+            (!decoded.vertical && (reverse || matrix[0]<=0 || matrix[3]<=0 || Math.abs(matrix[1])+Math.abs(matrix[2])>.0001))
+            ? { advances: decoded.glyphs.map(glyph => [glyph.text, direction*glyph.advance, direction*glyph.width]),
+                ...(!decoded.vertical && font.markupBounds ? {markupBounds:font.markupBounds} : {}) } : {}),
         ...(context.semanticTag ? {semanticTag:context.semanticTag} : {}),
         ...context.ocr,
         contentSource: {
+            ...(context.textSource.appearance ? {kind:context.textSource.appearance} : {}),
             start: span.start,
             end: span.end,
             operatorIndex,
@@ -65,18 +113,46 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
             color:context.graphicsState.fillColor,
             opacity:context.graphicsState.fillAlpha,
             spacing:textState.charSpacing,
+            ...(textState.textRise!==0 ? {risePoints:textState.textRise} : {}),
             bold:/Bold/u.test(font.displayName ?? ''), italic:/Italic|Oblique/u.test(font.displayName ?? ''),
             ...context.editorTextStyle,
         } } : {}),
     });
     const hasVisibleGlyphs = decoded.glyphs.some((glyph) => glyph.text.trim().length > 0);
     const outlines = [];
-    const angled = matrix[0] <= 0 || matrix[3] <= 0 || Math.abs(matrix[1])+Math.abs(matrix[2])>.0001;
-    const glyphHits = context.textGeometry === 'hit' && !context.ocr && (font.subtype==='Type3' || angled) ? [] : undefined;
+    const angled = reverse || matrix[0] <= 0 || matrix[3] <= 0 || Math.abs(matrix[1])+Math.abs(matrix[2])>.0001;
+    const hitGeometry=context.textGeometry === 'hit' && !context.ocr && (font.subtype==='Type3' || angled);
+    const glyphHits = hitGeometry || context.inspectGlyphs && font.subtype==='Type3' ? [] : undefined;
     const fillOutline = textState.renderingMode===0 || textState.renderingMode===4;
-    const traceOutline = context.traceText || glyphHits && fillOutline ? (index, path, transform, sourceKey) => {
+    const clip=paintMode>=4 && context.collectTextClip;
+    let contributesToClip=false;
+    const traceOutline = context.traceText || context.glyphDetails || clip || glyphHits && fillOutline ? (index, path, transform, sourceKey, gid) => {
+        if (context.glyphDetails && context.textItems[itemIndex].sourceCodes)
+            Object.assign(context.textItems[itemIndex].sourceCodes[index],{outlineSource:sourceKey,gid});
+        if (context.measureInk) {
+            const glyph=context.textItems[itemIndex].glyphPositions[index];
+            const m=multiplyMatrix(context.graphicsState.ctm,transform);
+            let left=Infinity,bottom=Infinity,right=-Infinity,top=-Infinity;
+            // The control polygon bounds the complete Bézier, including any
+            // overhang outside the glyph advance and outside the font em.
+            for(const op of path) for(const suffix of op.type==='curveTo'?['1','2','3']:['']) {
+                const x=op['x'+suffix],y=op['y'+suffix];
+                if(!Number.isFinite(x) || !Number.isFinite(y))continue;
+                left=Math.min(left,x);right=Math.max(right,x);bottom=Math.min(bottom,y);top=Math.max(top,y);
+            }
+            if(left<right && bottom<top)glyph.ink={matrix:m,box:[left,bottom,right,top]};
+        }
         if (context.traceText) outlines[index] = { path, transform, sourceKey };
-        if (glyphHits && fillOutline) glyphHits[index]=outlinePdfGlyphHit(path,multiplyMatrix(context.graphicsState.ctm,transform));
+        if (paintMode>=4 && path.length)contributesToClip=true;
+        if (clip) clip(path,multiplyMatrix(context.graphicsState.ctm,transform));
+        if (context.inspectGlyphs || glyphHits && fillOutline) {
+            const paths=outlinePdfGlyphHit(path,multiplyMatrix(context.graphicsState.ctm,transform));
+            if (context.inspectGlyphs) {
+                const bounds=pdfGlyphBounds(paths);
+                if (bounds) context.textItems[itemIndex].glyphPositions[index].outlineBounds=bounds;
+            }
+            if (glyphHits && fillOutline)glyphHits[index]=paths;
+        }
     } : undefined;
     const paintOutlines = () => appendPdfFontGlyphs({
         renderOps: context.renderOps, font, decoded, textState, textMatrix,
@@ -94,7 +170,7 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     }
     else if (!pdfTextRenderingModePaints(textState.renderingMode)) {
         glyphOutlineStatus = 'not-painted';
-        if ((textState.renderingMode === 7 || context.traceText) && hasVisibleGlyphs) paintOutlines();
+        if ((textState.renderingMode === 7 || context.traceText || context.inspectGlyphs) && hasVisibleGlyphs) paintOutlines();
     }
     else if (!hasVisibleGlyphs) {
         glyphOutlineStatus = 'rendered';
@@ -102,14 +178,43 @@ function appendPdfTextItem(context, rawText, textOperandIndex = 0) {
     else if (paintOutlines()) {
         glyphOutlineStatus = 'rendered';
     }
+    if (context.inspectGlyphs && font.subtype==='Type3') {
+        glyphHits?.forEach((paths,index)=>{
+            const bounds=pdfGlyphBounds(paths);
+            if (bounds)context.textItems[itemIndex].glyphPositions[index].outlineBounds=bounds;
+        });
+    }
     context.textItems[itemIndex] = {
         ...context.textItems[itemIndex],
+        ...(context.slideObjects && context.renderOps.length===paintIndex+1 ? {paintIndex} : {}),
         glyphOutlineStatus,
-        ...(glyphHits && glyphOutlineStatus==='rendered' && decoded.glyphs.every((glyph,index)=>
+        ...(context.inspectGlyphs ? {textPaint:{fillAlpha:context.graphicsState.fillAlpha,
+            strokeAlpha:context.graphicsState.strokeAlpha,contributesToClip}} : {}),
+        ...(hitGeometry && glyphHits && glyphOutlineStatus==='rendered' && decoded.glyphs.every((glyph,index)=>
             !glyph.text.trim() || glyphHits[index]?.length) ? { glyphHitShapes: glyphHitSpans(decoded.glyphs,glyphHits) } : {}),
     };
     context.traceText?.({ rawText, decoded, textMatrix, textState, font, textOperandIndex, outlines });
     advancePdfTextMatrix(context.textOperationState, decoded.advance, decoded.vertical);
+}
+function verticalGlyphSelection([a,b,c,d,x,y], glyphs, size, ascent, descent) {
+    let position = 0;
+    let offset = 0;
+    const bounds = [];
+    for (const glyph of glyphs) {
+        const [left,origin] = glyph.origin;
+        const high = position + origin + Math.max(0,ascent)*Math.abs(size)/1000;
+        const low = position + origin + Math.min(0,descent)*Math.abs(size)/1000;
+        const end = offset + glyph.text.length;
+        if (end>offset && high>low && glyph.width) {
+            const right=left+glyph.width;
+            const points=[[left,high],[right,high],[right,low],[left,low]]
+                .flatMap(([u,v])=>[a*u+c*v+x,b*u+d*v+y]);
+            bounds.push({start:offset,end,points});
+        }
+        position+=glyph.advance;
+        offset=end;
+    }
+    return bounds;
 }
 function glyphHitSpans(glyphs, hits) {
     let offset=0;
@@ -158,4 +263,20 @@ export function applyPdfTextShowingOperator(context, operator, operands) {
         return true;
     }
     return false;
+}
+
+// Positions are in page points. Origin is the painted glyph origin, not
+// necessarily the cursor (W2 and DW2 can offset it in both directions).
+function pdfGlyphPositions([a,b,c,d,x,y],decoded,size) {
+    const point=(u,v)=>[a*u+c*v+x,b*u+d*v+y];
+    let cursor=0;
+    return decoded.glyphs.map(glyph=>{
+        const [dx,dy]=glyph.origin??[0,0];
+        const u=decoded.vertical?0:cursor,v=decoded.vertical?cursor:0;
+        cursor+=glyph.advance;
+        const end=decoded.vertical?point(0,cursor):point(cursor,0);
+        return {origin:point(u+dx,v+dy),baseline:point(u,v),endPoint:end,
+            widthEnd:point(u+dx+glyph.width,v+dy),emTop:point(u+dx,v+dy+size),
+            nativeAdvance:glyph.advance};
+    });
 }

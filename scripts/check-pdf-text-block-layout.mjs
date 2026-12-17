@@ -23,7 +23,14 @@ test('measure overflow, justify and reflow an isolated PDF block without moving 
     layout:{text:'NORTH DOCK EAST WEST SOUTH BAY',width:218,height:100,lineHeight:29,indent:16,align:'justify'}};
   const rejected={...command,layout:{...command.layout,height:26}};
   const session=createPdf2DocumentSession(source,before);
-  assert.equal(planPdfTextStyle(session.model,rejected,'layout').layout.overflow,true);
+  const overflow=planPdfTextStyle(session.model,rejected,'layout').layout;
+  assert.equal(overflow.overflow,true);
+  assert.ok(overflow.unfitted.length);
+  for(const part of overflow.unfitted){
+    const line=overflow.lines[part.line];
+    assert.equal(rejected.layout.text.slice(part.start,part.end),line.text);
+  }
+  console.log('Unfitted',JSON.stringify(overflow.unfitted));
   assert.throws(()=>session.apply(rejected),/超出了选定文字块/);
   assert.deepEqual(Buffer.from(session.serialize()),before);
   const plan=planPdfTextStyle(session.model,command,'layout').layout;

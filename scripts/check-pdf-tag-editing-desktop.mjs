@@ -30,7 +30,10 @@ export async function checkPdfTagEditingDesktop({openOffice, activeDocument, reo
     const color = await pixel(.68,.475);
     return color?.[3] === 255 && color[0] > color[1] && color[1] > color[2] ? color : false;
   },'paint the original orange decorative seal');
-  const edit = () => hit('switch PDF to editor',button('编辑') + '.document-mode');
+  const edit = async () => {
+    const {document}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1});
+    if (document.mode!=='edit') await hit('switch PDF to editor',button('编辑') + '.document-mode');
+  };
 
   await resize(1500,950);
   await openOffice(file,paper);

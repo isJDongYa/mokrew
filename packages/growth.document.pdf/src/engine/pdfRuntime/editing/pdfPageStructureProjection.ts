@@ -1,0 +1,196 @@
+import type { parsePdfDocumentModel } from '../document/pdfDocumentModel.js';
+import { collectPdfNumberTree } from '../document/pdfCatalogResources.js';
+import { collectPdfNameTree } from '../document/pdfDocumentStructureHelpers.js';
+import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
+import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
+import { pdfDict, pdfName, pdfRef } from './pdfSessionMutationValues.js';
+import { isDeepStrictEqual } from 'node:util';
+
+type Model=ReturnType<typeof parsePdfDocumentModel>;
+type Page=ReturnType<Model['getPages']>[number];
+type Entries=Record<string,unknown>;
+type Ref=ReturnType<typeof pdfRef>;
+type Dictionary=ReturnType<typeof pdfDict>;
+type Write=(ref:Ref,value:unknown)=>void;
+function key(ref:unknown) {
+    if(!isPdfRef(ref))throw new Error('结构标签的关联对象必须可定位。');
+    const r=ref as Ref;
+    return objectKey(r.objectNumber,r.generationNumber);
+}
+function dict(model:Model,ref:unknown) {
+    const value=model.resolve(ref);
+    if(!isPdfDict(value)) throw new Error('结构标签字典无效。');
+    return value as Dictionary;
+}
+function kids(model:Model,value:unknown):unknown[]{
+    const data=model.resolve(value);
+    return Array.isArray(data)?data:value===undefined?[]:[value];
+}
+function parentPairs(model:Model,root:Entries) {
+    const pairs=new Map<number,unknown>();
+    for(const {key,value} of collectPdfNumberTree(model,root.ParentTree).entries){
+        if(!Number.isSafeInteger(key)||key<0||pairs.has(key))throw new Error('结构父树包含重复或无效的键。');
+        pairs.set(key,value);
+    }
+    return pairs;
+}
+function idPairs(model:Model,root:Entries) {
+    const list=new Map<string,unknown>();
+    for(const entry of collectPdfNameTree(model,root.IDTree,true).entries){
+        if(list.has(entry.name))throw new Error('结构标签 ID 重复。');
+        list.set(entry.name,entry.value);
+    }
+    return list;
+}
+const parentTree=(pairs:Map<number,unknown>)=>pdfDict({Nums:[...pairs].sort(([a],[b])=>a-b).flat()});
+const idTree=(pairs:Map<string,unknown>)=>pdfDict({Names:[...pairs].sort(([a],[b])=>a<b?-1:a>b?1:0).flat()});
+
+// A page may also be referenced by a destination or a structure attribute.
+// Exempt only the standard /Pg owner edges handled by the tree walk below.
+export function isTagPageEdge(model:Model,edge:{fromKey:string;path:(string|number)[]}) {
+    const node=model.objects.get(edge.fromKey)?.value;
+    if(!isPdfDict(node)||edge.path.at(-1)!=='Pg')return false;
+    const role=pdfNameValue(node.entries.Type);
+    return ['StructElem','MCR','OBJR'].includes(role) && (edge.path.length===1||edge.path[0]==='K');
+}
+
+export function projectPageStructure(model:Model,removed:Page[]) {
+    const rootRef=model.catalog.entries.StructTreeRoot;
+    if(rootRef===undefined)return;
+    const root=dict(model,rootRef).entries;
+    const excluded=new Set(removed.map(p=>key(p.pageRef)));
+    const missing=new Set<number>();
+    for(const page of removed){
+        const id=model.resolve(page.dict.entries.StructParents);
+        if (Number.isSafeInteger(id))missing.add(id);
+        for(const annot of kids(model,page.dict.entries.Annots)){
+            const parent=model.resolve(model.resolve(annot)?.entries?.StructParent);
+            if (Number.isSafeInteger(parent))missing.add(parent);
+        }
+    }
+    const parents=parentPairs(model,root),ids=idPairs(model,root);
+    const changed=new Map<string,{ref:Ref;value:Dictionary}>();
+    const dropped=new Set<string>(),visited=new Set<string>();
+    function walk(raw:unknown,owner:unknown,depth:number):boolean {
+        if(depth>128 || visited.size>100000)throw new Error('结构标签树超出支持范围。');
+        const value=model.resolve(raw);
+        if(Number.isSafeInteger(value))return !isPdfRef(owner)||!excluded.has(key(owner));
+        const node=dict(model,raw).entries;
+        const page=node.Pg??owner;
+        const detached=isPdfRef(page)&&excluded.has(key(page));
+        if(['MCR','OBJR'].includes(pdfNameValue(node.Type)))return !detached;
+        const id=key(raw);
+        if(visited.has(id))throw new Error('结构标签包含循环或重复节点。');
+        visited.add(id);
+        const original=kids(model,node.K);
+        const retained=original.filter(k=>walk(k,page,depth+1));
+        if(!retained.length && (detached||original.length)){
+            dropped.add(id);
+            return false;
+        }
+        if (detached||retained.length!==original.length){
+            const entries:Entries={...node,K:retained};
+            if(detached)delete entries.Pg;
+            changed.set(id,{ref:raw as Ref,value:pdfDict(entries)});
+        }
+        return true;
+    }
+    const branches=kids(model,root.K).filter(raw=>walk(raw,undefined,0));
+    for(const k of missing)parents.delete(k);
+    for(const [id,ref] of ids)if(dropped.has(key(ref)))ids.delete(id);
+    for(const value of parents.values())for(const ref of kids(model,value)){
+        if(ref!=null && dropped.has(key(ref)))throw new Error('保留的结构父树仍引用待移除的结构元素。');
+    }
+    const entries:Entries={...root,K:branches,ParentTree:parentTree(parents)};
+    if(ids.size)entries.IDTree=idTree(ids);
+    else delete entries.IDTree;
+    return {rootRef:rootRef as Ref,entries,parents,ids,branches,changed,dropped};
+}
+
+export function removePageStructures(model:Model,removed:Page[],put:Write){
+    if (!removed.length || model.catalog.entries.StructTreeRoot===undefined)return;
+    const plan=projectPageStructure(model,removed)!;
+    for(const {ref,value} of plan.changed.values())put(ref,value);
+    put(plan.rootRef,pdfDict(plan.entries));
+}
+
+type Copy=(value:unknown)=>unknown;
+export function importPageStructures(model:Model,source:Model,position:number,pages:Map<string,Ref>,copies:Map<string,Ref>,next:()=>Ref) {
+    if(source.catalog.entries.StructTreeRoot===undefined)return;
+    const removed=source.getPages().filter((p:Page)=>!pages.has(key(p.pageRef)));
+    const incoming=projectPageStructure(source,removed)!;
+    if(!incoming.branches.length)return;
+    const prior=model.catalog.entries.StructTreeRoot;
+    const ref=prior===undefined?next():prior as Ref;
+    if(!isPdfRef(ref))throw new Error('目标结构根没有可写的对象引用。');
+    const original:Entries=prior===undefined?{}:dict(model,ref).entries;
+    const parents=parentPairs(model,original),ids=idPairs(model,original);
+    const keyMap=new Map<number,number>();
+    const ordinal=model.resolve(original.ParentTreeNextKey);
+    let cursor=Number.isSafeInteger(ordinal)&&ordinal>=0?ordinal:0;
+    for(const n of parents.keys())cursor=Math.max(cursor,n+1);
+    for(const n of incoming.parents.keys()){
+        if(!Number.isSafeInteger(cursor+1))throw new Error('结构父树已超出支持范围。');
+        keyMap.set(n,cursor++);
+    }
+    copies.set(key(incoming.rootRef),ref);
+    const aliases=new Map<string,string>();
+    for(const id of incoming.ids.keys()){
+        let alias=id;
+        for(let n=2;ids.has(alias)||alias!==id && incoming.ids.has(alias);n++)alias=id+'-'+n;
+        aliases.set(id,alias);
+        ids.set(alias,undefined);
+    }
+    function rewrite(entries:Entries){
+        const out={...entries};
+        for(const name of ['StructParents','StructParent'])if(out[name]!==undefined){
+            const updated=keyMap.get(source.resolve(out[name]));
+            if(updated===undefined)throw new Error('结构标签缺少父树映射。');
+            out[name]=updated;
+        }
+        if (pdfNameValue(source.resolve(out.Type))==='StructElem' && out.ID!==undefined){
+            const mapped=aliases.get(source.resolve(out.ID));
+            if(mapped===undefined)throw new Error('结构标签 ID 不在来源 ID 树中。');
+            out.ID=mapped;
+        }
+        if (pdfNameValue(source.resolve(out.O))==='Table' && out.Headers!==undefined){
+            out.Headers=kids(source,out.Headers).map(v=>{
+                const alias=aliases.get(source.resolve(v));
+                if(!alias)throw new Error('表头标签不在所选页面范围内。');
+                return alias;
+            });
+        }
+        return out;
+    }
+    function merge(catalog:Entries,copy:Copy,put:Write) {
+        const merged:Entries={...original,Type:pdfName('StructTreeRoot')};
+        const before=kids(model,original.K);
+        const imported=incoming.branches.map(item=>copy(item));
+        merged.K=position===1?[...imported,...before]:[...before,...imported];
+        for(const [n,value] of incoming.parents)parents.set(keyMap.get(n)!,copy(value));
+        merged.ParentTree=parentTree(parents);
+        merged.ParentTreeNextKey=cursor;
+        for(const [name,r] of incoming.ids)ids.set(aliases.get(name)!,copy(r));
+        if(ids.size)merged.IDTree=idTree(ids);
+        for(const name of ['RoleMap','ClassMap']){
+            const src=incoming.entries[name];
+            if(src===undefined)continue;
+            const mapping:Entries=original[name]===undefined?{}:{...dict(model,original[name]).entries};
+            for (const [k,v] of Object.entries(dict(source,src).entries)){
+                if(Object.hasOwn(mapping,k)){
+                    if(!isDeepStrictEqual(model.resolve(mapping[k]),source.resolve(v)))throw new Error('结构标签映射冲突 '+k);
+                } else mapping[k]=copy(v);
+            }
+            merged[name]=pdfDict(mapping);
+        }
+        for(const name of ['Namespaces','AF','PronunciationLexicon'])if(incoming.entries[name]!==undefined){
+            merged[name]=[...kids(model,original[name]),...kids(source,incoming.entries[name]).map(v=>copy(v))];
+        }
+        put(ref,pdfDict(merged));
+        catalog.StructTreeRoot=ref;
+        const priorInfo=model.resolve(catalog.MarkInfo);
+        catalog.MarkInfo=pdfDict({...isPdfDict(priorInfo)?priorInfo.entries:{},Marked:true});
+        if(catalog.Lang===undefined && source.catalog.entries.Lang!==undefined)catalog.Lang=copy(source.catalog.entries.Lang);
+    }
+    return {rewrite,merge,changed:incoming.changed,dropped:incoming.dropped};
+}

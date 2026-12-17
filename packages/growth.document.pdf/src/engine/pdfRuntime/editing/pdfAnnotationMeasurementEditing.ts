@@ -4,7 +4,7 @@ import { pdfDict as dict, pdfName as name } from './pdfSessionMutationValues.js'
 
 export function validateAnnotationCalibration(calibration, shapeType) {
     const { unit, unitPerPoint } = calibration ?? {};
-    if (!['Line', 'Polygon'].includes(shapeType) || typeof unit !== 'string' || !/^[a-z][a-z0-9-]{0,11}$/iu.test(unit)
+    if (!['Line', 'Polygon', 'PolyLine'].includes(shapeType) || typeof unit !== 'string' || !/^[a-z][a-z0-9-]{0,11}$/iu.test(unit)
         || !Number.isFinite(unitPerPoint) || unitPerPoint <= 0 || unitPerPoint > 1_000_000 || unitPerPoint < 0.000001) {
         throw new RangeError('PDF calibration requires a line or polygon, a unit abbreviation and a positive scale');
     }

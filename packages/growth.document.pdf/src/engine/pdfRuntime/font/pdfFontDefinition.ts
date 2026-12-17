@@ -1,5 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/font/pdfFontDefinition.mjs
+import { createHash } from 'node:crypto';
+import { decodePdfEmbeddedStreamData } from '../filters/pdfEmbeddedStreamData.js';
+import { pdfFontFileStreamForDescriptor } from './pdfFontDescriptors.js';
 import { pdfFontResourceId } from '../document/pdfResourceIds.js';
 import { pdfDictFromValue as dictFromValue, pdfDictValue as dictValue, pdfNameValue as nameValue, pdfNumberArray as numberArray, pdfNumericValue as numericValue, pdfStreamFromValue as streamFromValue, } from '../syntax/pdfValueAccessors.js';
 import { cffFontForDefinition, cidToGidMapForDefinition, embeddedFontForDefinition, trueTypeFontForDefinition, type1FontForDefinition, } from './pdfEmbeddedFonts.js';
@@ -33,7 +36,7 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
     const encodingMaps = fontDict
         ? buildPdfEncodingMaps(objects, fontDict)
         : { unicode: new Map(), glyphNames: new Map() };
-    const embeddedFont = embeddedFontForDefinition(objects, resourceName, fontDict, fontRef, baseFont);
+    const declaredFont = embeddedFontForDefinition(objects, resourceName, fontDict, fontRef, baseFont);
     const subtype = nameValue(dictValue(objects, fontDict, 'Subtype'));
     const descriptorFlags = numericValue(dictValue(objects, descriptor, 'Flags')) ?? 0;
     const cidFontSubtype = nameValue(dictValue(objects, descendant, 'Subtype'));
@@ -41,10 +44,24 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
     const registry=dictValue(objects,collection,'Registry');
     const ordering=dictValue(objects,collection,'Ordering');
     const cidUnicode=pdfAdobeCidUnicode(registry,ordering);
+    // A damaged font program need not invalidate ToUnicode, /Widths or the
+    // rest of the page. Never let a local face disguise a damaged source.
+    const slot=['FontFile2','FontFile','FontFile3'].find(key=>descriptor?.entries[key]!==undefined);
+    const raw=descriptor?.entries[slot];
+    const sourceRef=raw?.kind==='ref' ? [raw.objectNumber,raw.generationNumber] : undefined;
+    let unreadable=false;
+    const program=load=>{
+        try { return load(); }
+        catch(error) {
+            if(error?.name==='AbortError' || error?.code?.startsWith?.('PDF_PARSE_') || error?.metric)throw error;
+            unreadable=true;
+            return null;
+        }
+    };
     const embeddedTrueTypeFont = subtype === 'TrueType' || cidFontSubtype === 'CIDFontType2'
-        ? trueTypeFontForDefinition(objects, fontDict)
+        ? program(()=>trueTypeFontForDefinition(objects, fontDict))
         : null;
-    const embeddedCffFont = cffFontForDefinition(objects, fontDict);
+    const embeddedCffFont = program(()=>cffFontForDefinition(objects, fontDict));
     const type1Font = subtype === 'Type1' || subtype === 'MMType1' ? type1FontForDefinition(objects,fontDict) : null;
     if (type1Font && !fontDict?.entries.Encoding && type1Font.encoding.size) {
         for (const [code,name] of type1Font.encoding) {
@@ -53,12 +70,22 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
             if (unicode) encodingMaps.unicode.set(code,unicode);
         }
     }
-    const substitute = !embeddedFont && ((subtype === 'Type1' || subtype === 'TrueType') ? { descriptorFlags }
+    const hasEmbeddedOutlineFont = Boolean(embeddedTrueTypeFont || embeddedCffFont || type1Font);
+    const damaged=slot && !hasEmbeddedOutlineFont && subtype!=='Type3';
+    const embeddedFont=damaged?null:declaredFont;
+    const substitute = !slot && ((subtype === 'Type1' || subtype === 'TrueType') ? { descriptorFlags, base14: subtype === 'Type1' }
         : registry==='Adobe' && ordering==='Japan1' ? { ordering } : undefined);
     const systemFont = subtype !== 'Type3'
         ? resolvePdfSystemFont(baseFont, environmentBonds, undefined, substitute)
         : null;
-    const hasEmbeddedOutlineFont = Boolean(embeddedTrueTypeFont || embeddedCffFont || type1Font);
+    let programDigest;
+    const fingerprint = () => {
+        if (!hasEmbeddedOutlineFont) return systemFont?.sha256;
+        if (programDigest !== undefined) return programDigest;
+        const file=pdfFontFileStreamForDescriptor(objects,descriptor);
+        if (file) programDigest=createHash('sha256').update(decodePdfEmbeddedStreamData(objects,file.stream)).digest('hex');
+        return programDigest;
+    };
     const trueTypeFont = embeddedTrueTypeFont ?? (!hasEmbeddedOutlineFont ? systemFont?.trueTypeFont ?? null : null);
     const cffFont = embeddedCffFont ?? (!hasEmbeddedOutlineFont ? systemFont?.cffFont ?? null : null);
     const cidToGid = cidFontSubtype === 'CIDFontType2'
@@ -66,6 +93,9 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
         : null;
     return {
         resourceName,
+        ...(subtype==='Type0' && fontDict.entries.MokrewShaped===1 ? {shaped:true} : {}),
+        program:slot ? {slot,sourceRef,format:embeddedTrueTypeFont?'TrueType':embeddedCffFont?'CFF':type1Font?'Type1':undefined,
+            ...(damaged?{issue:unreadable?'unreadable-program':'invalid-or-unsupported-program'}:{})}:undefined,
         resourceId: embeddedFont?.resourceId ?? pdfFontResourceId(resourceName, fontRef),
         displayName: baseFont,
         renderFontName: embeddedFont?.fontFamily ?? baseFont,
@@ -73,6 +103,12 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
         widths,
         cidWidths,
         defaultWidth,
+        ascent: numericValue(dictValue(objects,descriptor,'Ascent')) ?? 800,
+        descent: numericValue(dictValue(objects,descriptor,'Descent')) ?? -200,
+        // Markup must cover descenders even when a standard font has no
+        // descriptor. Keep this fallback separate from caret and layout metrics.
+        markupBounds: [numericValue(dictValue(objects,descriptor,'Ascent')) ?? 800,
+            numericValue(dictValue(objects,descriptor,'Descent')) ?? -250],
         toUnicode,
         encoding: encodingMaps.unicode,
         encodingGlyphNames: encodingMaps.glyphNames,
@@ -95,6 +131,9 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
         type1Font,
         fallbackTrueTypeFont: hasEmbeddedOutlineFont ? systemFont?.trueTypeFont ?? null : null,
         fallbackCffFont: hasEmbeddedOutlineFont ? systemFont?.cffFont ?? null : null,
+        fingerprint,
+        standardOutline: !!systemFont?.packaged && !hasEmbeddedOutlineFont,
+        matchedFamily: hasEmbeddedOutlineFont ? baseFont : systemFont?.substituteName,
         fontSource: hasEmbeddedOutlineFont ? 'embedded' : systemFont?.source ?? null,
         fontSubstitution: !hasEmbeddedOutlineFont && systemFont?.source === 'system-substitute'
             ? { requestedName: systemFont.requestedName, substituteName: systemFont.substituteName }

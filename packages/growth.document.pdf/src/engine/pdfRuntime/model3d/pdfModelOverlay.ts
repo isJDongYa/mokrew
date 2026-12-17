@@ -1,16 +1,16 @@
-import {applyPdfMutationToDocumentModel} from '../document/pdfDocumentModel.js';
-import type {PdfDocumentModel} from '../document/pdfDocumentModel.js';
+import {applyPdfDocumentAstMutation, type createPdfDocumentAst} from '../document/pdfDocumentAst.js';
 import {maxPdfObjectNumber,pdfDict as dict,pdfName as name,pdfRef as ref,pdfStream as stream} from '../editing/pdfSessionMutationValues.js';
 import {serializePdfNumber} from '../document/pdfIncrementalUpdate.js';
 
-export function pdfModelOverlayDocument(model:PdfDocumentModel,overlayRef:string,width:number,height:number,scale:number) {
+export function pdfModelOverlayDocument(ast:ReturnType<typeof createPdfDocumentAst>,overlayRef:string,width:number,height:number,scale:number) {
+    const model=ast.model;
     const [objectNumber,generationNumber]=overlayRef.split(':').map(Number);
     const overlay={...ref(objectNumber!),generationNumber:generationNumber!};
     const last=maxPdfObjectNumber(model);
     const root=ref(last+1),pages=ref(last+2),page=ref(last+3),drawing=ref(last+4);
     const original=model.catalog.entries;
     const transform=[scale,0,0,scale,width/2,height/2].map(serializePdfNumber).join(' ');
-    return applyPdfMutationToDocumentModel(model,{trailerEntries:{Root:root},objects:[
+    return applyPdfDocumentAstMutation(ast,{trailerEntries:{Root:root},objects:[
         {ref:root,value:dict({Type:name('Catalog'),Pages:pages,OCProperties:original.OCProperties,
             OutputIntents:original.OutputIntents})},
         {ref:pages,value:dict({Type:name('Pages'),Kids:[page],Count:1})},

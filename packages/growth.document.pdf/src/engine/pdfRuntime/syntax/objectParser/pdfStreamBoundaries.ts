@@ -62,15 +62,15 @@ function skipSingleLineBreak(buffer, offset) {
     }
     return offset;
 }
-function resolveStreamLength(dict, options) {
+function resolveStreamLength(dict, options, streamKeywordOffset) {
     const lengthValue = dict.entries.Length;
     const length = typeof lengthValue === 'number'
         ? lengthValue
         : isPdfRef(lengthValue)
-            ? options.resolveStreamLength?.(lengthValue) ?? null
+            ? options.resolveStreamLength?.(lengthValue, streamKeywordOffset) ?? null
             : null;
     if (length === null || !Number.isSafeInteger(length) || length < 0) {
-        throw new Error('PDF stream Length must resolve to a non-negative integer');
+        throw new PdfSyntaxError('PDF stream Length must resolve to a non-negative integer',streamKeywordOffset);
     }
     return length;
 }
@@ -80,7 +80,7 @@ export function parsePdfStreamBoundary(buffer, streamKeywordOffset, dict, option
     }
     const streamKeywordEnd = streamKeywordOffset + 'stream'.length;
     const { lineBreak, dataStart } = readStreamLineBreak(buffer, streamKeywordEnd);
-    const declaredLength = resolveStreamLength(dict, options);
+    const declaredLength = resolveStreamLength(dict, options, streamKeywordOffset);
     const dataEnd = dataStart + declaredLength;
     if (dataEnd > buffer.length) {
         throw new PdfSyntaxError('PDF stream Length exceeds available bytes', buffer.length, 'unexpected-end');

@@ -95,12 +95,12 @@ export async function checkPdfCreationDesktop(context) {
   await toggleMax(true);
   await reopenSavedOffice(converted,canvas);
   assert.match((await previews()).pages[0].textItems.map(item=>item.text).join(''),/^$/u);
-  const painted = await evaluate(`(() => {
+  const painted = await until(() => evaluate(`(() => {
     const canvas=${ui(canvas)}, pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
     let count=0;
     for (let index=0;index<pixels.length;index+=16) if (pixels[index]<130) count++;
     return count;
-  })()`);
+  })()`), 'paint the reopened PDF from the saved image');
   assert.ok(painted>100);
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});

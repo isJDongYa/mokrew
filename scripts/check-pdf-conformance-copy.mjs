@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {spawn,spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {test} from 'node:test';
@@ -13,6 +13,7 @@ const validator=process.env.MOKREW_VERAPDF;
 assert.ok(validator&&existsSync(validator),'Set MOKREW_VERAPDF to the official local verifier');
 const imported=part=>import(pathToFileURL(join(packages,'growth.document.pdf/dist',part+'.js')).href);
 const [{create},{pdfConformanceCopy}]=await Promise.all([imported('format'),imported('pdf-conformance-copy')]);
+const {processes}=await import(pathToFileURL(join(packages,'sand.process/dist/processes.js')).href);
 const sources={
   '4':'comparison-96-unprofiled-archive-source.pdf',
   '4e':'comparison-53-verapdf-4e-annotation-pass.pdf',
@@ -43,11 +44,11 @@ print(dumps(profiles))
 test('PDF-E264 saves only copies that pass the full selected PDF/A profile after a native edit',async()=>{
   mkdirSync(output,{recursive:true});
   let usage=0;
-  const tool=pdfConformanceCopy({atomicWrite:writeFileSync,mkdirSync,rmSync},spawn,{
+  const tool=pdfConformanceCopy({atomicWrite:writeFileSync,mkdirSync,rmSync},processes.openPipe,{
     resolveProgram:async(kind)=>{assert.equal(kind,'verapdf');return {path:validator,version:'1.30.4',source:'manual'};},
     track:()=>{usage++;return ()=>usage--},
   });
-  const pdf=create({context:async()=>({createCanvas,DOMMatrix,Image})},{existsSync,readFileSync},{spawn},undefined,undefined,tool);
+  const pdf=create({context:async()=>({createCanvas,DOMMatrix,Image})},{existsSync,readFileSync},processes,undefined,tool);
   const openedView=async id=>pdf.project(id,{view:'workbench',page:1},signal);
   const render=async id=>Buffer.from((await pdf.render(id,1,signal)).bytes);
   for(const [profile,fixture] of Object.entries(sources)) {

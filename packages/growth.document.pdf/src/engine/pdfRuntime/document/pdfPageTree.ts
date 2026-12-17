@@ -46,10 +46,24 @@ function pageInheritance(ancestors, resources, mediaBox, cropBox, rotation) {
         },
     };
 }
-export function recoverPdfPageTree(objects, catalog) {
+function backEdge(owner,kids,index,target,empty = false) {
+    const objectRef = refKey(owner).replace(' ',':');
+    const targetRef = refKey(target).replace(' ',':');
+    const kidsRef = isPdfRef(kids) ? refKey(kids).replace(' ',':') : undefined;
+    const details = objectRef + ' /Kids[' + index + '] -> ' + targetRef;
+    return Object.assign(new Error('PDF Page Tree contains a cycle'
+        + (empty ? ' without any readable pages' : '') + ' at ' + details),
+        {code:'pdf-pages.back-edge',objectRef,index,targetRef,...(kidsRef ? {kidsRef} : {})});
+}
+export function recoverPdfPageTree(objects, catalog, strict = false) {
     const repairs = [];
-    const pages = collectPdfPages(objects, catalog, repairs);
-    if (repairs.length && !pages.length) throw new Error('PDF Page Tree contains a cycle without any readable pages');
+    const pages = collectPdfPages(objects, catalog, strict ? undefined : repairs);
+    if (repairs.length && !pages.length) {
+        const repair = repairs.find(item=>item.diagnostic.omitted.length);
+        const kids = referencedDict(objects,repair.ref).entries.Kids;
+        const index = repair.diagnostic.omitted[0].index;
+        throw backEdge(repair.ref,kids,index,resolvePdfValue(objects,kids)[index],true);
+    }
     return { pages, repairs };
 }
 export function collectPdfPages(objects, catalog, repairs) {
@@ -75,7 +89,7 @@ export function collectPdfPages(objects, catalog, repairs) {
         if (visitedCount > PAGE_TREE_NODE_LIMIT) throw new Error(`PDF Page Tree exceeds node limit ${PAGE_TREE_NODE_LIMIT}`);
         const type = isPdfName(node.entries.Type) ? node.entries.Type.value : undefined;
         if (type !== 'Page' && type !== 'Pages') throw new Error(`PDF Page Tree node has invalid Type: ${type ?? 'missing'}`);
-        if (parentRef ? !sameRef(node.entries.Parent, parentRef) : node.entries.Parent !== undefined) {
+        if (parentRef ? !sameRef(node.entries.Parent, parentRef) : pdfDictValue(objects, node, 'Parent') !== undefined) {
             assertAcyclicParents(objects, nodeRef);
             throw new Error(parentRef ? 'PDF Page Tree Parent does not match its containing Kids array'
                 : 'PDF Page Tree root must not have a Parent');
@@ -103,7 +117,10 @@ export function collectPdfPages(objects, catalog, repairs) {
             };
             const pageResources = resources ?? emptyResources;
             const pageMediaBox = mediaBox ?? defaultMediaBox;
-            const pageCropBox = cropBox ?? pageMediaBox;
+            const pageCropBox = cropBox ?? {value:pageMediaBox.value,
+                source:{...pageMediaBox.source,defaultFrom:'MediaBox'}};
+            const boxSource=key=>hasPdfDictEntry(node,key) && pdfNumberArray(pdfDictValue(objects,node,key))
+                ? {...source} : {...defaultPageAttributeSource(),defaultFrom:'CropBox'};
             const pageBleedBox = hasPdfDictEntry(node, 'BleedBox')
                 ? pdfNumberArray(pdfDictValue(objects, node, 'BleedBox')) ?? pageCropBox.value
                 : pageCropBox.value;
@@ -113,16 +130,17 @@ export function collectPdfPages(objects, catalog, repairs) {
             const pageArtBox = hasPdfDictEntry(node, 'ArtBox')
                 ? pdfNumberArray(pdfDictValue(objects, node, 'ArtBox')) ?? pageCropBox.value
                 : pageCropBox.value;
-            const directUserUnit = hasPdfDictEntry(node, 'UserUnit')
-                ? pdfNumericValue(pdfDictValue(objects, node, 'UserUnit'))
-                : null;
-            if (hasPdfDictEntry(node, 'UserUnit') && (directUserUnit === null || directUserUnit <= 0)) {
+            const unit = pdfDictValue(objects, node, 'UserUnit');
+            const directUserUnit = pdfNumericValue(unit);
+            if (unit !== undefined && (directUserUnit === null || directUserUnit <= 0)) {
                 throw new Error('PDF Page UserUnit must be a positive number');
             }
             const pageRotation = {
                 value: normalizePdfRotation(rotation?.value ?? 0),
                 source: rotation?.source ?? defaultPageAttributeSource(),
             };
+            const inheritance=pageInheritance(inherited.ancestors,pageResources,pageMediaBox,pageCropBox,pageRotation);
+            for (const key of ['BleedBox','TrimBox','ArtBox']) inheritance.attributes[key]=boxSource(key);
             pages.push({
                 pageNumber: pages.length + 1,
                 pageRef: nodeRef,
@@ -135,7 +153,7 @@ export function collectPdfPages(objects, catalog, repairs) {
                 artBox: pageArtBox,
                 userUnit: directUserUnit ?? 1,
                 rotation: pageRotation.value,
-                inheritance: pageInheritance(inherited.ancestors, pageResources, pageMediaBox, pageCropBox, pageRotation),
+                inheritance,
                 contents: collectPageContentStreams(objects, node),
             });
             visiting.delete(key);
@@ -150,7 +168,8 @@ export function collectPdfPages(objects, catalog, repairs) {
         let count = 0;
         for (const [index, kidRef] of kids.entries()) {
             if (!isPdfRef(kidRef)) throw new Error('PDF Page Tree Kids must contain indirect references');
-            if (repairs && visiting.has(refKey(kidRef))) {
+            if (visiting.has(refKey(kidRef))) {
+                if (!repairs) throw backEdge(nodeRef,node.entries.Kids,index,kidRef);
                 omitted.push({ index, targetRef: refKey(kidRef).replace(' ', ':') });
                 continue;
             }
@@ -168,7 +187,8 @@ export function collectPdfPages(objects, catalog, repairs) {
         if (repairs && (omitted.length || declaredCount !== count)) {
             repairs.push({
                 ref: nodeRef,
-                value: { kind: 'dict', entries: { ...node.entries, ...(omitted.length ? { Kids: includedKids } : {}), Count: count } },
+                value: { kind: 'dict', entries: { ...node.entries, ...(omitted.length ? { Kids: includedKids } : {}),
+                    ...(count !== declaredCount ? { Count: count } : {}) } },
                 diagnostic: { objectRef: key.replace(' ', ':'), omitted, declaredCount, recoveredCount: count },
             });
         }

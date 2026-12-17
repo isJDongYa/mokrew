@@ -7,12 +7,12 @@ function arraysEqual(left, right) {
     return left.length === right.length
         && left.every((value, index) => value === right[index]);
 }
-export function encodeOpaqueEightBitPdfImage(context, stream) {
+export function encodeOpaqueEightBitPdfImage(context, stream, resolved) {
     if (stream.dict.entries.Mask !== undefined
         || stream.dict.entries.SMask !== undefined) {
         return null;
     }
-    const pixels = resolvePdfImagePixels(context, stream);
+    const pixels = resolved ?? resolvePdfImagePixels(context, stream);
     if (!pixels
         || pixels.bitsPerComponent !== 8 || pixels.jpx?.alphaChannel!==undefined
         || (pixels.colorSpace.kind !== 'DeviceRGB'

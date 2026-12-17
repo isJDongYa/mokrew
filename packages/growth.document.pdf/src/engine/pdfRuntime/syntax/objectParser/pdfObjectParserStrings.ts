@@ -65,6 +65,9 @@ export function readPdfHexString(text, index, baseOffset = 0) {
     while (cursor < text.length && text[cursor] !== '>') {
         const char = text[cursor++];
         if (!isPdfWhitespace(char)) {
+            if (!/[0-9a-fA-F]/.test(char)) {
+                throw new PdfSyntaxError('PDF hex string contains non-hexadecimal data', baseOffset + cursor - 1);
+            }
             hex += char;
         }
     }
@@ -72,9 +75,6 @@ export function readPdfHexString(text, index, baseOffset = 0) {
         throw new PdfSyntaxError('PDF hex string must terminate with >', baseOffset + text.length, 'unexpected-end');
     }
     cursor += 1;
-    if (!/^[0-9a-fA-F]*$/.test(hex)) {
-        throw new Error('PDF hex string contains non-hexadecimal data');
-    }
     if (hex.length % 2 === 1) {
         hex += '0';
     }
@@ -108,6 +108,9 @@ export function readPdfNumber(text, index) {
         while (cursor < text.length && /\d/.test(text[cursor] ?? '')) {
             cursor += 1;
         }
+    }
+    if ((text[cursor]==='e' || text[cursor]==='E') && /^[+-]?\d/.test(text.slice(cursor+1,cursor+3))) {
+        throw new Error('Scientific notation is not a PDF numeric object');
     }
     const token = text.slice(index, cursor);
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(token)) {

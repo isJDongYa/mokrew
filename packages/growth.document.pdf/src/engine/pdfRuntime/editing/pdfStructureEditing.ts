@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { collectPdfNameTree } from '../document/pdfDocumentStructureHelpers.js';
+import { editPdfNameTree } from './pdfNameTreeEditing.js';
 import { isStandardPdfStructureRole } from '../document/pdfStructureRoles.js';
 import { extractPdfLogicalStructure } from '../document/pdfLogicalStructure.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
@@ -113,7 +114,6 @@ function editTableCellHeaders(model, command, structure) {
 
     const rootRef = model.catalog.entries.StructTreeRoot;
     const root = model.resolve(rootRef);
-    const oldTree = model.resolve(root.entries.IDTree);
     const entries = new Map(collectPdfNameTree(model,root.entries.IDTree).entries.map(entry => [entry.name,entry.value]));
     const identified = new Set(structure.elements.flatMap(element => {
         const id = element.ref && model.resolve(parseRefSnapshot(element.ref))?.entries.ID;
@@ -148,10 +148,11 @@ function editTableCellHeaders(model, command, structure) {
     if (dirtyTree) {
         if (!isPdfRef(rootRef)) throw new Error('PDF table header indexing requires an indirect structure tree');
         const ref = pdfRef(++objectNumber);
-        const tree = { ...(isPdfDict(oldTree) ? oldTree.entries : {}), Names:[...entries]
-            .sort(([left],[right]) => Buffer.from(left,'latin1').compare(Buffer.from(right,'latin1'))).flat() };
-        delete tree.Kids;
-        delete tree.Limits;
+        const tree = editPdfNameTree({
+            resolve:value=>model.resolve(value),
+            nextRef:()=>pdfRef(++objectNumber),
+            replaceEntries:(ref,entries)=>objects.push({ref,value:pdfDict(entries)}),
+        },root.entries.IDTree,[...entries].map(([name,value])=>({name,value})));
         objects.push({ ref, value:pdfDict(tree) },{ ref:rootRef, value:pdfDict({ ...root.entries, IDTree:ref }) });
     }
     return { objects };

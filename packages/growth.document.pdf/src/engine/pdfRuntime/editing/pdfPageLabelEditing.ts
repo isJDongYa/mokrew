@@ -24,6 +24,13 @@ export function updatedPdfPageLabelRanges(model, commands) {
     let pageCount = model.getPages().length;
     let ranges = new Map(extractPdfPageLabels(model).pageLabelRanges.map((range) => [range.pageNumber, range]));
     for (const command of commands) {
+        if (command.kind === 'pdf.duplicatePage' && command.preserveSourceLabel === true && ranges.size) {
+            const order = Array.from({ length: pageCount }, (_, index) => index + 1);
+            order.splice(command.position - 1, 0, command.pageNumber);
+            ranges = remapPdfPageLabelRanges(ranges, order, pageCount);
+            pageCount++;
+            continue;
+        }
         if (command.kind === 'pdf.insertBlankPage' || command.kind === 'pdf.duplicatePage') {
             ranges = transformPdfPageLabelRanges(ranges, (pageNumber) => pageNumber >= command.position ? pageNumber + 1 : pageNumber);
             pageCount += 1;

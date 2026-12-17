@@ -15,7 +15,10 @@ export function resolvePdfValue(objects, value, depth = 0) {
     return value;
 }
 export function pdfDictValue(objects, dict, key) {
-    return dict ? resolvePdfValue(objects, dict.entries[key]) : undefined;
+    // A null dictionary value is semantically absent. Keep the parsed
+    // entries and array positions intact for source inspection and writing.
+    if (!dict || !Object.hasOwn(dict.entries, key)) return undefined;
+    return resolvePdfValue(objects, dict.entries[key]) ?? undefined;
 }
 export function pdfBooleanValue(value) {
     return typeof value === 'boolean' ? value : null;

@@ -1,5 +1,6 @@
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { record } from '@mokrew/contracts/schema';
+import { crc32 } from 'node:zlib';
 import { zipSync } from 'fflate';
 import type { createPdfPreviewDocumentSourceFromModel } from './engine/pdfRuntime/pdfEngine.js';
 import { pdfPageUserSpaceTransform } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
@@ -78,7 +79,7 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
     const selected=typeof imageSelection==='string'
       ? editable.find(item=>item.image.resourceId===imageSelection)
       : editable.sort((a,b)=>b.area-a.area)[0];
-    if (!selected) throw new Error('No editable scan image was found on PDF page '+page);
+    if (!selected) throw new Error('第 '+page+' 页没有可单独校正的扫描图像。原生文字会保留。如需改变整页方向，请使用页面旋转。');
     const {image}=selected;
     const scope=options.ink==='none'?undefined:scopeInImage(region,view,image.transform);
     if (scope && images.filter(candidate => candidate.inPageResources && candidate.name === image.name
@@ -88,7 +89,16 @@ export async function scanCommands(source:ScanSource, canvas:CanvasEnvironment, 
     const original=await source.readOriginalImageResourceBuffer(image.resourceId);
     const input=await source.readImageResourceBuffer(image.resourceId);
     if (!input.mimeType.startsWith('image/')) throw new Error('The selected scan does not have a readable raster format');
-    const replacement=await adjustScan(await canvas.context(),input.buffer,options,scope,signal);
+    const ref=isPdfDict(table)?table.entries[image.name]:undefined;
+    const stream=resolvePdfValue(source.document.objects,ref);
+    const masked=!!(stream?.dict?.entries.Mask || stream?.dict?.entries.SMask);
+    const hidden=Array.isArray(view.textItems) && view.textItems.some(raw=>{
+      const item=record(raw);
+      return item.source==='ocr'||item.paintsVisibleInk===false||item.glyphOutlineStatus==='not-painted';
+    });
+    if(options.deskew && (masked || hidden))
+      throw new Error('图片已有蒙版或隐藏文字，单独纠偏会改变配准。请使用识别增强中的纠偏，或旋转整个页面。');
+    const replacement=await adjustScan(await canvas.context(),input.buffer,options,scope,signal,masked);
     originalBytes=original.storedBytes;
     outputBytes=replacement.bytes.byteLength;
     removed=replacement.removed;
@@ -122,7 +132,29 @@ function safeName(value: string) {
   name = name.replace(/^[\s.]+|[\s.]+$/gu, '') || 'PDF';
   return /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/iu.test(name) ? '_' + name : name;
 }
-export async function exportScanImages(source:ScanSource, request:Record<string,unknown>, raster:PageRaster,signal:AbortSignal) {
+// Canvas PNG encoders may emit a fixed 96 dpi. Preserve the chosen physical size in pHYs.
+export function pdfPngDensity(png:Buffer,dpi:number) {
+  const chunk=Buffer.alloc(21);
+  chunk.writeUInt32BE(9,0);
+  chunk.write('pHYs',4);
+  const metre=Math.round(dpi/.0254);
+  chunk.writeUInt32BE(metre,8);
+  chunk.writeUInt32BE(metre,12);
+  chunk[16]=1;
+  chunk.writeUInt32BE(crc32(chunk.subarray(4,17)),17);
+  const parts=[png.subarray(0,8)];
+  for (let offset=8;offset<png.length;) {
+    const type=png.toString('ascii',offset+4,offset+8);
+    const end=offset+12+png.readUInt32BE(offset);
+    if (type!=='pHYs') parts.push(png.subarray(offset,end));
+    if (type==='IHDR') parts.push(chunk);
+    offset=end;
+  }
+  return Buffer.concat(parts);
+}
+
+export async function exportScanImages(source:ScanSource, request:Record<string,unknown>, raster:PageRaster,signal:AbortSignal,
+  render?:(page:number)=>Promise<Uint8Array>) {
   const pages=request.pageNumbers;
   if (!Array.isArray(pages)||!pages.length||pages.length>200||pages.some(page=>!Number.isSafeInteger(page)||page<1||page>source.document.pages.length)) {
     throw new RangeError('Select valid pages to export PDF images');
@@ -137,18 +169,23 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
     let values:ImageFile[];
     if(request.mode==='original') {
       const {images}=await scanPage(source,page);
-      const unique=new Set(images.map(item=>item.resourceId));
+      const unique=new Set(images.filter(item=>request.resourceId===undefined || item.resourceId===request.resourceId).map(item=>item.resourceId));
+      if(request.resourceId!==undefined && (pages.length!==1||typeof request.resourceId!=='string'||unique.size!==1))
+        throw new Error('选中的图片已更改，请重新选择。');
+      if (!unique.size) throw new Error('第 '+page+' 页没有可提取的图片，未导出本批文件。');
       values=[];
       for (const id of unique) {
         if (index + values.length >= 4_000) throw new RangeError('The PDF export contains too many image files');
+        signal.throwIfAborted();
         const image=await source.readOriginalImageResourceBuffer(id);
+        signal.throwIfAborted();
         if (!extensions[image.mimeType]) throw new TypeError('The original image format cannot be exported from page '+page);
         total += image.buffer.byteLength;
         if (total > 96 * 1024 * 1024) throw new RangeError('The PDF image export is too large for a single download');
         values.push({mimeType:image.mimeType,bytes:image.buffer});
       }
     } else if (request.mode==='page') {
-      const bytes = await renderScanPage(source,page,raster,signal);
+      const bytes = render ? await render(page) : await renderScanPage(source,page,raster,signal);
       total += bytes.byteLength;
       if (total > 96 * 1024 * 1024) throw new RangeError('The PDF image export is too large for a single download');
       values = [{ mimeType: 'image/png', bytes }];
@@ -169,10 +206,12 @@ export async function exportScanImages(source:ScanSource, request:Record<string,
       fileType=file.mimeType;
     }
   }
+  signal.throwIfAborted();
   const names=Object.keys(files);
   if(!names.length) throw new Error('No images were found on the selected PDF pages');
   const first=names[0]!;
   const payload=names.length===1?files[first]!:zipSync(files,{level:0});
+  signal.throwIfAborted();
   return { name:names.length===1?first:name+'-images.zip', mimeType:names.length===1?fileType:'application/zip',
     base64:Buffer.from(payload).toString('base64'),entries:names };
 }

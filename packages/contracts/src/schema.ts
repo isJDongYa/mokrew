@@ -192,6 +192,8 @@ export interface ToolResult {
   value?: unknown;
   resources?: string[];
   views?: ResultView[];
+  /** Decrypted PDF content is transient and must not become a disk resource. */
+  transientPdf?: true;
   detailResource?: string;
   outputFiles?: ToolOutputFile[];
   page?: TextPage;

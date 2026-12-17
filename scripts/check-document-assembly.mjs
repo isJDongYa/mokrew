@@ -1,5 +1,6 @@
-// Run from the integration checkout after building it and the four input worktrees.
-// Arguments: sample directory, docx/xlsx/pptx/pdf/together/without-<format>,
+// Use <samples> unified to test the installed build directly, including the
+// four active engines and their shared document helpers. For separate builds,
+// pass the sample directory, docx/xlsx/pptx/pdf/together/without-<format>,
 // then the DOCX, XLSX, PPTX and PDF worktree roots (in that order).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -11,10 +12,11 @@ import { packageEvidence } from '../dist/tree/node_modules/@mokrew/growth/dist/m
 const fixtures = {docx:'D417.docx',xlsx:'X417.xlsx',pptx:'P417.pptx',pdf:'R417.pdf'};
 const formats = Object.keys(fixtures);
 const [samples,mode,...roots] = process.argv.slice(2);
-const trees = Object.fromEntries(formats.map((format,i)=>[format,realpathSync(roots[i])]));
+const unified = mode === 'unified';
+const trees = unified ? {} : Object.fromEntries(formats.map((format,i)=>[format,realpathSync(roots[i])]));
 const absent = mode.startsWith('without-') ? mode.slice(8) : undefined;
 const isolated = formats.includes(mode);
-assert.ok(isolated || mode==='together' || formats.includes(absent));
+assert.ok(unified || isolated || mode==='together' || formats.includes(absent));
 const base = isolated ? trees[mode] : realpathSync('.');
 const root = join(base,'tmp','arch07');
 mkdirSync(root,{recursive:true});
@@ -41,7 +43,10 @@ console.log(result);
 // helpers privately and verify their hashes together with the provider.
 // No edits to any installed release, package, entry point or production lock.
 function assemble() {
-  if (isolated) return directory(base);
+  if (isolated || unified) {
+    release(directory(base));
+    return directory(base);
+  }
   const dest = join(result,'assembly');
   const copy = (from,to)=>cpSync(from,to,{recursive:true,mode:constants.COPYFILE_FICLONE});
   copy(directory(base),dest);
@@ -333,7 +338,7 @@ try {
     if (absent) break;
   }
   assert.deepEqual(active(),Object.keys(handles).map(f=>'mokrew.document.'+f).sort());
-  if (mode==='together' && process.env.MOKREW_CHECK_DISPLAY_TARGET==='1') await checkDisplayIsolation(handles);
+  if ((unified || mode==='together') && process.env.MOKREW_CHECK_DISPLAY_TARGET==='1') await checkDisplayIsolation(handles);
   if (absent) {
     const other=selected[0], id=handles[other];
     const before=keys(await call(id,'status'));
@@ -380,7 +385,7 @@ try {
         await call(opened.id,'command',{revision:editing.revision,command:next.command(2)});
         await read(f,opened.id,'cold-edit',2);
       } else {
-        const readback=await agent('document_read',{id:opened.id,...(f==='xlsx'?{xlsx:{scope:'cell',sheetId:'workbook:sheet:1',cell:'A1'}}:{})});
+        const readback=await agent('document_read',{id:opened.id,...(f==='xlsx'?{xlsx:{scope:'cell',sheetId:'workbook:sheet:1',cell:'A1'}}:f==='pdf'?{pdf:{scope:'overview'}}:{})});
         write('cold-'+f,readback);
         if (f==='pdf') assert.equal(readback.content.pageCount,2);
         else assert.match(JSON.stringify(readback.content),f==='xlsx'?/4172/u:/Combined witness/u);

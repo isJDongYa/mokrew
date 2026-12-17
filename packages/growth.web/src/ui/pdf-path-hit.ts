@@ -6,27 +6,41 @@ const matrix=(value:unknown): Matrix|undefined=>Array.isArray(value) && value.le
 const cap:CanvasLineCap[]=['butt','round','square'];
 const join:CanvasLineJoin[]=['miter','round','bevel'];
 const record=(item:unknown)=>item && typeof item==='object' ? item as Fields : {};
-type LocalPath = { path:Path2D; rule:CanvasFillRule; transform:Matrix; bounds:[number,number,number,number] };
+export type PdfHitClip = { path:Path2D; rule:CanvasFillRule; transform:Matrix; bounds:[number,number,number,number]; points:number[] };
 type Stroke={width:number;cap:CanvasLineCap;join:CanvasLineJoin;miter:number;dash:number[];phase:number};
-export type PdfHitShape={ local:LocalPath; clips:LocalPath[]; fill:boolean; stroke?:Stroke; source:Fields };
+export type PdfHitShape={ local:PdfHitClip; clips:PdfHitClip[]; fill:boolean; stroke?:Stroke; source:Fields };
 
-function localPath(value:Fields,rule:unknown): LocalPath|undefined {
+function localPath(value:Fields,rule:unknown): PdfHitClip|undefined {
   const parsed=pdfHitPath({points:value.points,rule});
   const transform=matrix(value.matrix);
-  return parsed && transform ? {path:parsed.path,rule:parsed.rule,transform,bounds:parsed.bounds} : undefined;
+  return parsed && transform ? {path:parsed.path,rule:parsed.rule,transform,bounds:parsed.bounds,points:value.points as number[]} : undefined;
+}
+export function pdfHitClips(value:unknown): PdfHitClip[] | undefined {
+  if (!Array.isArray(value)) return;
+  const clips:PdfHitClip[]=[];
+  for (const raw of value) {
+    const clip=record(raw), parsed=localPath(clip,clip.rule);
+    if (!parsed) return;
+    clips.push(parsed);
+  }
+  return clips;
+}
+export function pdfPointInClips(context:CanvasRenderingContext2D,clips:PdfHitClip[],x:number,y:number): boolean {
+  context.save();
+  try {
+    return clips.every(clip=>{
+      context.setTransform(...clip.transform);
+      return context.isPointInPath(clip.path,x,y,clip.rule);
+    });
+  } finally { context.restore() }
 }
 export function pdfPathShapes(value:unknown): PdfHitShape[] {
   if (!Array.isArray(value)) return [];
   return value.toReversed().flatMap(candidate=>{
     const item=record(candidate);
     const path=localPath(item,item.fill);
-    if (!path || !Array.isArray(item.clips)) return [];
-    const clips:LocalPath[]=[];
-    for (const clip of item.clips) {
-      const parsed=localPath(record(clip),record(clip).rule);
-      if (!parsed) return [];
-      clips.push(parsed);
-    }
+    const clips=pdfHitClips(item.clips);
+    if (!path || !clips) return [];
     const line=record(item.stroke);
     const stroke=typeof line.width==='number' && Array.isArray(line.dash) && line.dash.every(Number.isFinite) ? {
       width:line.width,cap:cap[Number(line.cap)] ?? 'butt',join:join[Number(line.join)] ?? 'miter',
@@ -37,7 +51,7 @@ export function pdfPathShapes(value:unknown): PdfHitShape[] {
 }
 
 export function pdfPathAt(context:CanvasRenderingContext2D, shapes:PdfHitShape[], x:number,y:number, cssScale:number): Fields|undefined {
-  function inside(item:LocalPath) {
+  function inside(item:PdfHitClip) {
     context.setTransform(...item.transform);
     return context.isPointInPath(item.path,x,y,item.rule);
   }

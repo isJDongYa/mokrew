@@ -16,8 +16,7 @@ function clampUnit(value) {
 export function canDecodePdfImagePixels(context, stream) {
     return Boolean(resolvePdfImagePixelInfo(context, stream));
 }
-export function decodePdfImagePixels(context, stream) {
-    const resolved = resolvePdfImagePixels(context, stream);
+export function decodePdfImagePixels(context, stream, resolved = resolvePdfImagePixels(context, stream)) {
     if (!resolved) {
         throw new Error('PDF image stream cannot be decoded to pixels');
     }

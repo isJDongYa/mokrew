@@ -41,24 +41,28 @@ test('local previews are shared by canonical path without a durable copy, and ed
       await call('tool.invoke', { name: 'document_create', session: first.id, input: { path } });
       const one = await call('document.open', { path, session: first.id, editor: true });
       const two = await call('document.open', { path: 'original.' + format, session: second.id, editor: true });
-      assert.equal(two.id, one.id);
+      // PDF pins the working AST to the editor owner. Aliases within that
+      // owner share the AST, an unrelated chat must use a separate draft.
+      if (format === 'pdf') assert.notEqual(two.id, one.id);
+      else assert.equal(two.id, one.id);
       const caseAlias = join(project, 'Original.' + format);
       if (existsSync(caseAlias)) {
         const inspected = await call('tool.invoke', { name: 'file_inspect', session: second.id, input: { path: caseAlias } });
         assert.equal(inspected.value.path, path);
-        assert.equal((await call('document.open', { path: caseAlias, session: second.id, editor: true })).id, one.id);
+        assert.equal((await call('document.open', { path: caseAlias, session: second.id, editor: true })).id, two.id);
       }
       if (process.platform !== 'win32') {
         const alias = join(project, 'alias.' + format);
         symlinkSync(path, alias);
-        assert.equal((await call('document.open', { path: alias, session: second.id, editor: true })).id, one.id);
+        assert.equal((await call('document.open', { path: alias, session: second.id, editor: true })).id, two.id);
       }
-      await call('document.mode', { id: one.id, session: second.id, edit: true });
-      assert.equal((await call('document.status', { id: one.id, session: first.id })).mode, 'edit');
+      await call('document.mode', { id: two.id, session: second.id, edit: true });
+      assert.equal((await call('document.status', { id: two.id, session: second.id })).mode, 'edit');
+      assert.equal((await call('document.status', { id: one.id, session: first.id })).mode, format === 'pdf' ? 'read' : 'edit');
       const agent = await call('tool.invoke', { name: 'document_open', session: first.id, input: { path } });
       assert.notEqual(agent.value.id, one.id);
       assert.equal(agent.views[0].path, path);
-      await assert.rejects(call('tool.invoke', { name: 'document_read', session: first.id, input: { id: one.id } }), /Agent/);
+      await assert.rejects(call('tool.invoke', { name: 'document_read', session: first.id, input: { id: two.id } }), /Agent/);
     }
     assert.deepEqual(readdirSync(runtime().store.paths.documents), []);
     const picture = join(project, 'large-preview.png');

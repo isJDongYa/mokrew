@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfAnnotationReviewEditing.mjs
+import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 import { isPdfName } from '../syntax/pdfValues.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 import { pdfAnnotationCanHavePopup } from '../document/pdfAnnotationTypes.js';
@@ -40,11 +41,17 @@ export function updatePdfAnnotationReviewMetadataEntries(entries, command) {
 export function withPdfAnnotationTimestamps(command, clock) {
     if (!PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind)
         && !PDF_MARKUP_ANNOTATION_UPDATES.has(command.kind)) return command;
-    const timestamp = pdfDateString(clock?.now?.());
-    if (!timestamp) return command;
-    return PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind)
-        ? { ...command, createdAt: timestamp, modifiedAt: timestamp }
-        : { ...command, modifiedAt: timestamp };
+    const adding = PDF_MARKUP_ANNOTATION_ADDITIONS.has(command.kind);
+    const created = adding && command.createdAt !== undefined ? checkedPdfTimestamp(command.createdAt) : undefined;
+    const modified = command.modifiedAt !== undefined ? checkedPdfTimestamp(command.modifiedAt) : undefined;
+    const source = modified ?? created ?? pdfDateString(clock?.now?.());
+    if (!source) return command;
+    // Numeric UTC keeps the instant while allowing readers that require the
+    // offset fields to parse it. Imported dates and replay bypass this step.
+    const numericZone = value => value.replace(/Z$/u, "+00'00'");
+    const timestamp = numericZone(checkedPdfTimestamp(source));
+    return adding ? { ...command, createdAt:numericZone(created ?? source), modifiedAt:timestamp }
+        : { ...command, modifiedAt:timestamp };
 }
 
 export function pdfAnnotationTimestampEntries(command) {

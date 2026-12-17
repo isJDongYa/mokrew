@@ -52,6 +52,8 @@ const permissions: Record<number, Caption> = {
 };
 const certificationChangeLabels: Record<string, Caption> = {
   unchanged: ['签名后无文档内容变化', 'No document changes after signing'],
+  'approval-signatures': ['签名后仅追加了审批签名及对应签名域的值', 'Only approval signatures and their field values were added'],
+  'permitted-form-fill': ['签名后仅填写了允许的表单字段', 'Later changes are limited to permitted field values'],
   'permitted-annotations': ['签名后只改动了允许编辑的批注', 'Later changes are limited to permitted annotations'],
   'forbidden-annotations': ['签名后的批注修改超出认证允许范围', 'Later annotation changes exceed the certification permissions'],
   'forbidden-page-content': ['签名后的页面内容修改超出认证允许范围', 'Later page content changes exceed the certification permissions'],
@@ -132,6 +134,11 @@ export function showPdfSignatures(app: Workbench, subject: string, report: Field
         if (Array.isArray(actions)) row(properties, caption, actions.filter(action => typeof action === 'string').join(', '), 'rights-' + group);
       }
     }
+    const offline=signature.offlineVerification as Fields|undefined;
+    if (offline?.time==='missing') row(properties,['可信时间','Trusted time'],
+      local(['缺少可验证的时间证据，签名声明时间未经核实','No trusted time evidence. The declared time is unverified.']),'time-evidence');
+    if (offline?.revocationNow==='unknown' && !(signature.validationEvidence as Fields|undefined)?.current)
+      row(properties,['证书吊销状态','Certificate revocation'],local(['离线材料不足，状态未知','Unknown due to insufficient offline evidence']),'offline-revocation');
     if (signature.timestamp && typeof signature.timestamp === 'object') {
       const timestamp = signature.timestamp as Fields;
       const state = timestampLabels[stringValue(timestamp.status)];

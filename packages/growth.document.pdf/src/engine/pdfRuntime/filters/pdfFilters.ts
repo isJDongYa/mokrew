@@ -9,12 +9,8 @@ import { decodePdfJpxData } from '../codec/pdfJpx.js';
 import { decodePdfLzw } from './pdfLzwFilter.js';
 import { applyPdfPredictor } from './pdfPredictors.js';
 import { isPdfDict, isPdfName, isPdfStream, } from '../syntax/pdfValues.js';
-export const PDF_STREAM_DECODE_LIMITS = Object.freeze({
-    maxFilterCount: 16,
-    maxDecodedBytes: 256 * 1024 * 1024,
-    maxExpansionRatio: 1_000,
-    minimumExpansionBytes: 1024 * 1024,
-});
+import { PDF_STREAM_DECODE_LIMITS, pdfStreamOutputLimit } from './pdfStreamLimits.js';
+export { PDF_STREAM_DECODE_LIMITS };
 function numericFilterValue(value) {
     return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
@@ -178,14 +174,6 @@ function pdfStreamDecodeLimits(value = {}) {
         throw new TypeError('PDF stream minimumExpansionBytes resource budget must be a non-negative safe integer');
     }
     return limits;
-}
-
-function pdfStreamOutputLimit(encodedLength, limits) {
-    const ratioMaximum = Math.max(limits.minimumExpansionBytes, Math.floor(encodedLength * limits.maxExpansionRatio));
-    return {
-        maximum: Math.min(limits.maxDecodedBytes, ratioMaximum),
-        reason: limits.maxDecodedBytes <= ratioMaximum ? 'decoded bytes' : 'expansion ratio',
-    };
 }
 
 function assertPdfStreamOutputBudget(length, outputLimit, limits) {

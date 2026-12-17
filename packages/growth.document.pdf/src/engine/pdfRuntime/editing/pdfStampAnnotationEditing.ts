@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfStampAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfName } from '../syntax/pdfValues.js';
@@ -26,6 +27,13 @@ export function validatePdfStampAnnotationCommand(command, { update = false } = 
         throw new TypeError('PDF Stamp annotation text must be a string');
     }
     if (command.text !== undefined) validatePdfTextString(command.text);
+    if (!update && command.authorName !== undefined) {
+        if (typeof command.authorName !== 'string' || !command.authorName.trim()) throw new TypeError('PDF Stamp author must be a name');
+        validatePdfTextString(command.authorName);
+    }
+    if (!update) for (const value of [command.createdAt,command.modifiedAt]) {
+        if (value !== undefined) checkedPdfTimestamp(value);
+    }
     if (command.color !== undefined) validateRgb(command.color);
     if (command.opacity !== undefined && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) {
         throw new RangeError('PDF Stamp annotation opacity must be from 0 through 1');

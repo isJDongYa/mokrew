@@ -17,7 +17,7 @@ export type ConversationReference =
   | { kind: 'text'; path: string; workspaceId?: string; version: string; encoding?: string; draftVersion?: string;
       start: TextPoint; end: TextPoint; excerpt?: string }
   | { kind: 'document'; documentId: string; revision: number; version?: string; selectionVersion?: string; anchor: OfficeAnchor; name?: string;
-      path?: string; workspaceId?: string; resourceId?: string; excerpt?: string; savedSelection?: true }
+      path?: string; workspaceId?: string; resourceId?: string; excerpt?: string; savedSelection?: true; transientPdf?:true }
   | { kind: 'resource'; id: string; name?: string }
   | { kind: 'skill'; id: string; name?: string; content?: string; path?: string; version?: string; readOnly?: boolean };
 

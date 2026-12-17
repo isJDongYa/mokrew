@@ -89,12 +89,14 @@ export class FileTools {
         for await (const chunk of files.createReadStream(path, { end: 8191, signal: context.signal })) chunks.push(chunk as Buffer);
         context.signal.throwIfAborted();
         const suffix = extname(path).toLowerCase();
+        const detected=fileKind(path,Buffer.concat(chunks));
+        const pdf=detected.kind==='document' && detected.format==='pdf';
         const mime = mimeOf(path);
-        const av = (source || preview) && /^(audio|video)\//u.test(mime);
+        const av = !pdf && (source || preview) && /^(audio|video)\//u.test(mime);
         if (preview && av && stat.size > 64 * 1024 * 1024) throw new Error('此媒体超过本地预览上限，可在会话中按时间段读取');
-        const kind = av ? { kind: mime.startsWith('video/') ? 'video' : 'audio', mime }
+        const kind = pdf ? detected : av ? { kind: mime.startsWith('video/') ? 'video' : 'audio', mime }
           : source && suffix === '.svg' ? { kind: 'image' as const, mime: 'image/svg+xml' }
-          : fileKind(path, Buffer.concat(chunks));
+          : detected;
         const value: Record<string, unknown> = { ...kind, ...metadata };
         if (args.sha256 === true) {
           const hash = createHash('sha256');

@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { pdfStructureResolvedValue,pdfStructureStringValue } from './pdfDocumentStructureHelpers.js';
+import { pdfPageToUserTransform } from '../geometry/pdfPageGeometry.js';
 import { pdfNameValue,pdfNumberArray } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict } from '../syntax/pdfValues.js';
 
@@ -157,4 +158,56 @@ export function readPdfAnnotationMeasurement(measure, shapeType, geometry, resol
         ...(vertical ? {verticalUnit:vertical.unit,verticalUnitPerPoint:vertical.factor,verticalToHorizontal:scale.verticalToHorizontal} : {}),
         ...(formatted ? {formatted} : {}),
     };
+}
+
+// A viewport scale is expressed per default user-space unit. UserUnit only
+// converts the physical sheet measurement, never the viewport's declared units.
+export function measurePdfPagePath(document, page, request) {
+    const { measurePath: points, measureKind: kind = 'distance', space = 'page' } = request;
+    if (!['distance','perimeter','area'].includes(kind) || !['user','page'].includes(space)
+        || !Array.isArray(points) || points.length % 2 || points.length > 2048
+        || (kind === 'distance' ? points.length !== 4 : points.length < 6)
+        || !points.every(Number.isFinite)) throw new Error('PDF 测量需要有效的坐标和测量类型');
+    const [a,b,c,d,e,f] = space === 'page' ? pdfPageToUserTransform(page) : [1,0,0,1,0,0];
+    const geometry = [];
+    for (let i = 0; i < points.length; i += 2) {
+        const x = points[i], y = points[i+1];
+        geometry.push(a*x+c*y+e,b*x+d*y+f);
+    }
+    if (!geometry.every(Number.isFinite)) throw new RangeError('PDF 测量坐标超出范围');
+    const unit = page.userUnit || 1;
+    const closed = kind === 'perimeter' ? [...geometry,geometry[0],geometry[1]] : geometry;
+    let distance = 0;
+    for (let i=2;i<closed.length;i+=2) distance+=Math.hypot(closed[i]-closed[i-2],closed[i+1]-closed[i-1]);
+    const value = kind === 'area' ? pdfPolygonArea(geometry)*unit*unit : distance*unit;
+    if (!Number.isFinite(value)) throw new RangeError('PDF 测量值超出范围');
+    const result = {kind,userPath:geometry,paper:{value,unit:kind==='area'?'pt^2':'pt'}};
+    const frames = readPdfPageMeasurements(document,page.dict);
+    const matching = frames.flatMap(({box},index)=>{
+        for (let i=0;i<geometry.length;i+=2) {
+            if (geometry[i]<box[0] || geometry[i]>box[2] || geometry[i+1]<box[1] || geometry[i+1]>box[3]) return [];
+        }
+        return [index];
+    });
+    if (matching.length!==1) return {...result,reason:matching.length?'ambiguous-viewport':'no-single-viewport'};
+    const viewport = matching[0], {calibration,label,box} = frames[viewport];
+    const shape = kind==='area' ? 'Polygon' : kind==='distance' ? 'Line' : 'PolyLine';
+    const measured = readPdfAnnotationMeasurement(undefined,shape,closed,undefined,calibration);
+    if (!measured) return {...result,viewport,label,reason:'unsupported-calibration'};
+    const {units,origin=[box[0],box[1]]} = calibration;
+    const formats = kind==='area' ? units.area : units.distance;
+    const formatted = formatMeasuredValue(measured.value,formats);
+    const coordinates = [];
+    const coordinate = (v,group)=> {
+        const value = v*group[0].factor;
+        const display = formatMeasuredValue(Math.abs(value),group);
+        if (!Number.isFinite(value)) throw new RangeError('PDF 测量坐标超出范围');
+        return {value,unit:group[0].unit,...(display?{formatted:(value<0?'-':'')+display}:{})};
+    };
+    for (let i=0;i<geometry.length;i+=2) coordinates.push({
+        x:coordinate(geometry[i]-origin[0],units.horizontal),
+        y:coordinate(geometry[i+1]-origin[1],units.vertical??units.horizontal),
+    });
+    return {...result,viewport,label,box,origin,coordinates,
+        calibrated:{value:measured.value,unit:measured.unit,formatted,ratio:calibration.ratio}};
 }

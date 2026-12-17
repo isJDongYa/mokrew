@@ -45,7 +45,16 @@ export function pdfGlyphHitGeometry(value: unknown): PdfGlyphHit[] | undefined {
   return glyphs;
 }
 
+function contains([left,bottom,right,top]: Fill['bounds'],x:number,y:number) {
+  return x>=left && y>=bottom && x<=right && y<=top;
+}
+
+// A miss inside a glyph's contour bounds must stay a miss. Extending the
+// selection to the entire slanted strip would turn counters into ink.
+export function pdfInGlyphBounds(glyphs:PdfGlyphHit[],x:number,y:number) {
+  return glyphs.some(glyph=>glyph.fills.some(fill=>contains(fill.bounds,x,y)));
+}
+
 export function pdfGlyphAt(context: CanvasRenderingContext2D, glyphs: PdfGlyphHit[], x: number, y: number): PdfGlyphHit | undefined {
-  return glyphs.find(glyph=>glyph.fills.some(({path,bounds,rule})=>x>=bounds[0] && y>=bounds[1]
-    && x<=bounds[2] && y<=bounds[3] && context.isPointInPath(path,x,y,rule)));
+  return glyphs.find(glyph=>glyph.fills.some(({path,bounds,rule})=>contains(bounds,x,y) && context.isPointInPath(path,x,y,rule)));
 }

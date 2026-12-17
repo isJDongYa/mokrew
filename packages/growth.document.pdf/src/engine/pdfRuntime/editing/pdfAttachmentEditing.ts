@@ -6,6 +6,7 @@ import { decodePdfTextString, encodePdfTextStringHex } from '../syntax/pdfTextSt
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { validatePdfTextString } from './pdfEditingValidation.js';
 import { pdfDateString } from './pdfAnnotationReviewEditing.js';
+import { editPdfNameTree, pdfNameTreeTextKey } from './pdfNameTreeEditing.js';
 
 export const PDF_ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 
@@ -213,13 +214,14 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
                     ? { Subtype: name(command.contentType ?? 'application/octet-stream') } : {}),
                 Params: dict({ Size: bytes.byteLength, ModDate: command.modifiedAt }),
             }));
+            const filename = pdfNameTreeTextKey(command.filename);
             replaceEntries(fileSpecRef, {
-                Type: name('Filespec'), F: command.filename, UF: command.filename,
-                ...(command.description ? { Desc: command.description } : {}),
+                Type: name('Filespec'), F: filename, UF: filename,
+                ...(command.description ? { Desc: pdfNameTreeTextKey(command.description) } : {}),
                 ...(command.association ? { AFRelationship: name(command.association) } : {}),
                 EF: dict({ F: embeddedRef }),
             });
-            entries.push({ name: command.filename, value: fileSpecRef });
+            entries.push({ name: filename, value: fileSpecRef });
             namesChanged = true;
             if (command.association) associatedFiles.push(fileSpecRef);
             continue;
@@ -247,13 +249,13 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
         const fileSpecEntries = { ...(pendingDict(model, objects, fileSpecRef) ?? context.fileSpec).entries };
         const filename = command.filename ?? context.filename;
         fileSpecEntries.Type = name('Filespec');
-        if (command.filename !== undefined || !collection || index < 0) {
-            const filenameValue = collection && index >= 0 ? collectionTextBytes(filename) : filename;
+        if (command.filename !== undefined || fileSpecEntries.F == null && fileSpecEntries.UF == null) {
+            const filenameValue = collection && index >= 0 ? collectionTextBytes(filename) : pdfNameTreeTextKey(filename);
             fileSpecEntries.F = filenameValue;
             fileSpecEntries.UF = filenameValue;
         }
         if (command.description === null) delete fileSpecEntries.Desc;
-        else if (command.description !== undefined) fileSpecEntries.Desc = command.description;
+        else if (command.description !== undefined) fileSpecEntries.Desc = pdfNameTreeTextKey(command.description);
         if (command.association === null) {
             if (!context.associations?.some(claim => claim.scope !== 'document')) delete fileSpecEntries.AFRelationship;
             removeAssociatedFile(originalFileSpecValue);
@@ -310,7 +312,7 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
         if (index >= 0 && (command.filename !== undefined || !context.fileSpecRef)) {
             const previousKey = entries[index].name;
             const nextKey = command.filename === undefined ? previousKey : collection
-                ? renameCollectionAttachment(previousKey, filename, folderIds) : filename;
+                ? renameCollectionAttachment(previousKey, filename, folderIds) : pdfNameTreeTextKey(filename);
             if (collection && nextKey !== previousKey) {
                 if (entries.some((entry, entryIndex) => entryIndex !== index && entry.name === nextKey)) {
                     throw new Error(`PDF attachment already exists with filename: ${filename}`);
@@ -331,7 +333,6 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
         else catalogEntries.Collection = dict(collectionEntries);
     }
     if (namesChanged) {
-        entries.sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
         const namesDict = pendingDict(model, objects, namesValue);
         const namesEntries = { ...(namesDict?.entries ?? {}) };
         const embeddedValue = namesEntries.EmbeddedFiles;
@@ -339,8 +340,8 @@ export function writePdfAttachments({ model, commands, catalogRef, objects, addO
             delete namesEntries.EmbeddedFiles;
         }
         else {
-            const embeddedEntries = without(pendingDict(model, objects, embeddedValue)?.entries ?? {}, 'Kids', 'Limits');
-            embeddedEntries.Names = entries.flatMap(({ name: key, value }) => [key, value]);
+            const embeddedEntries = editPdfNameTree({resolve:value=>pendingValue(model,objects,value),replaceEntries,nextRef},
+                embeddedValue,entries);
             if (isPdfRef(embeddedValue)) {
                 replaceEntries(embeddedValue, embeddedEntries);
                 namesEntries.EmbeddedFiles = embeddedValue;

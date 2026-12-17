@@ -183,7 +183,7 @@ export class ToolKit {
     return prepared;
   }
   compactResult(result: ToolResult, context: ToolContext, toolName?: string): ToolResult {
-    if (result.page) return result;
+    if (result.page || result.transientPdf) return result;
     // Only a fresh, authorized projection of a specific live PPTX revision
     // can reuse its immutable detail file. Each tool call still runs in full.
     const value = result.value as { document?: Args; content?: Args } | undefined;

@@ -19,6 +19,10 @@
       "types": "./src/canvas/pdfCanvasDevice.ts",
       "default": "./dist/canvas/pdfCanvasDevice.js"
     },
+    "./canvas/pdfMarkupGeometry": {
+      "types": "./src/canvas/pdfMarkupGeometry.ts",
+      "default": "./dist/canvas/pdfMarkupGeometry.js"
+    },
     "./metadata/metadata": {
       "types": "./src/metadata/metadata.ts",
       "default": "./dist/metadata/metadata.js"

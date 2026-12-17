@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { constants, copyFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const file='pdf-87-native-replacement-font.pdf';
@@ -16,7 +16,7 @@ export async function checkPdfEmbeddedFontDesktop(context) {
     shot,ui,until,valueOf}=context;
   const location=join(project,file), before=readFileSync(location);
   const materials=join(mediaFixture,'__echoink_document_fixtures__','pdf','font-87');
-  for(const name of fonts) copyFileSync(join(materials,name),join(project,name));
+  for(const name of fonts) copyFileSync(join(materials,name),join(project,name),constants.COPYFILE_EXCL);
   const inspect=async()=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1})).content.pages[0];
   const select=async()=>{
     const selector='.pdf-stage[data-page="1"] [data-office-pdf-text]';
@@ -58,6 +58,19 @@ export async function checkPdfEmbeddedFontDesktop(context) {
   }
   await choose(fonts[0]);
   assert.match(await evaluate(ui(dialog+' [role=status]')+'.textContent'),/允许可编辑嵌入/);
+  assert.match(await evaluate(ui(dialog)+'.textContent'),/原字体.*仅替换所选原生文字/u);
+  const measurements=dialog+' .pdf-replacement-font-width';
+  const setReplacement=async text=>{
+    await valueOf(dialog+' textarea',text);
+    await evaluate(ui(dialog+' textarea')+'.dispatchEvent(new InputEvent("input",{bubbles:true}))');
+  };
+  await setReplacement('☃');
+  await until(()=>evaluate(ui(measurements)+'?.textContent.includes("U+2603")'),'identify the actual glyph missing from the replacement font');
+  assert.equal(await evaluate(ui(dialog+' '+button('应用替换字体'))+'.disabled'),true);
+  await setReplacement('中文'.repeat(16));
+  await until(()=>evaluate(ui(measurements)+'?.textContent.includes("超出原选区宽度")'),'measure the actual embedded face against the original width');
+  assert.equal(await evaluate(ui(dialog+' '+button('应用替换字体'))+'.disabled'),true);
+  await shot('pdf-replacement-font-native-width-overflow');
   await valueOf(dialog+' textarea','中文');
   await evaluate(ui(dialog+' textarea')+'.dispatchEvent(new InputEvent("input",{bubbles:true}))');
   await until(()=>evaluate(`(() => {
@@ -77,15 +90,28 @@ export async function checkPdfEmbeddedFontDesktop(context) {
   assert.equal(middle.fontSize,originalRun.fontSize);
   await saveDocument();
   assert.deepEqual(readFileSync(location).subarray(0,before.length),before);
+  // Remove only the test copies created above. Reopening cannot rely on the picker path.
+  for(const name of fonts)unlinkSync(join(project,name));
   await reopenSavedOffice(file,canvas);
   const reopened=await inspect();
   assert.deepEqual(reopened.textItems.map(({text,x,y})=>[text,x,y]),preview.textItems.map(({text,x,y})=>[text,x,y]));
   const bytes=readFileSync(location).toString('latin1');
   for(const key of ['/CIDFontType2','/Identity-H','/FontFile2','/CIDToGIDMap','/ToUnicode','<0001> <4E2D>','<0002> <6587>'])
     assert.ok(bytes.includes(key),key);
+  const copied=await until(()=>evaluate(`(()=>{
+    const span=[...document.querySelectorAll('.pdf-stage[data-page="1"] .pdf-text span')].find(run=>run.textContent==='中文');
+    if(!span)return;
+    const sel=getSelection();
+    sel.setBaseAndExtent(span.firstChild,0,span.firstChild,2);
+    const data=new DataTransfer(),event=new ClipboardEvent('copy',{bubbles:true,cancelable:true,clipboardData:data});
+    document.dispatchEvent(event);
+    return {handled:event.defaultPrevented,text:sel.toString(),copied:data.getData('text/plain')};
+  })()`),'copy text from the reopened CID font without the source TTF');
+  assert.deepEqual(copied,{handled:true,text:'中文',copied:'中文'});
   if(savedChecklistSamples){
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(location,join(savedChecklistSamples,'pdf-87-native-embedded-font-reopened.pdf'));
+    writeFileSync(join(savedChecklistSamples,'embedded-copy.json'),JSON.stringify(copied));
   }
   await shot('checklist-pdf-native-embedded-font-reopened');
   passed('PDF-E053','PDF-E054','PDF-E055');

@@ -139,7 +139,9 @@ async function verify() {
       dict:dict({...stored.dict.entries,F:file}),
     }}]});
     await open(id,invalid,{path:join(output,'relative-path-fixture',filename)});
-    await assert.rejects(engine.asset(id,attachment.resourceId),/has no embedded data/u);
+    await assert.rejects(engine.asset(id,attachment.resourceId),/附件引用已过期/u);
+    const current=(await engine.project(id,{page:1})).attachments[0];
+    await assert.rejects(engine.asset(id,current.resourceId),/has no embedded data/u);
   }
   const protectedFile=join(output,'harbor-survey-no-copy.pdf');
   const reader='fixture-survey-reader', owner='fixture-survey-owner';

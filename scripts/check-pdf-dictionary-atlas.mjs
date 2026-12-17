@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync,readFileSync,writeFileSync } from 'node:fs';
 import { join,resolve } from 'node:path';
@@ -19,7 +20,10 @@ test('read standard PDF dictionary samples on a painted engineering atlas and pr
   const original=await view(raw);
   assert.equal(original.pages.length,2);
   const visibility=original.optionalContent.groups[0];
-  assert.deepEqual(visibility.usage.creatorInfo,{creator:'mokrew synthetic fixture',subtype:'Technical'});
+  // The original test1 atlas predates the product rename. Pin the exception to its exact bytes.
+  const originalAtlas=createHash('sha256').update(raw).digest('hex')==='ddbc15f9474cd7dfa046b116abef8e3ccc7a2c7c23a15526db4289dd1a76de2c';
+  const creator=originalAtlas?'Echo Ink synthetic fixture':'mokrew synthetic fixture';
+  assert.deepEqual(visibility.usage.creatorInfo,{creator,subtype:'Technical'});
   assert.deepEqual(visibility.usage.language,{lang:'en-US',preferred:true});
   assert.deepEqual(visibility.usage.print,{subtype:'Technical',printState:'OFF'});
   assert.deepEqual(visibility.usage.export,{exportState:'ON'});

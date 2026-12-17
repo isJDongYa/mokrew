@@ -68,6 +68,7 @@ export function collectPdfNamedDestinationContexts(document) {
         contexts.push({
             id: `named-destination:${encodeURIComponent(name)}`,
             name,
+            rawName: entry.name,
             source: 'name-tree',
             nameTreeValue,
             entryValue: entry.value,

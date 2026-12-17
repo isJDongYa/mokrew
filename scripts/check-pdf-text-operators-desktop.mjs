@@ -38,6 +38,27 @@ export async function checkPdfTextOperatorsDesktop(context) {
   await openOffice(textFixture,paper(1));
   await verifyPixels(1,'native canvas text paint modes');
   await shot('checklist-pdf-40-native-text-paint-modes');
+  if(process.env.MOKREW_PDF_CORE_WITNESS==='1'){
+    const {createHash}=await import('node:crypto');
+    const hash=async()=>createHash('sha256').update(await evaluate(ui(paper(1))+'.toDataURL()')).digest('hex');
+    const before=await hash();
+    const find='.document-reading-controls:not([hidden]) input[type=search]';
+    const mark='.pdf-stage[data-page="1"] .pdf-active-search > i';
+    await evaluate(ui(find)+'.focus();'+ui(find)+'.select()');
+    await context.call('Input.insertText',{text:'Tr 7'});
+    for(const type of ['keyDown','keyUp'])await context.call('Input.dispatchKeyEvent',{type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await until(()=>evaluate('Boolean('+ui(mark)+') && getSelection().toString()==="Tr 7"'),'selected text on the clipping atlas');
+    const selected=await hash();
+    assert.equal(selected,before);
+    await verifyPixels(1,'selected atlas retains all eight text rendering modes');
+    await shot('pdf-k072-selected-clipping');
+    await hit('remove text selection','.pdf-find-navigation button[aria-label="清除 PDF 查找"]');
+    await until(()=>evaluate('!'+ui(mark)),'clear the active highlight');
+    const cleared=await hash();
+    assert.equal(cleared,before);
+    await verifyPixels(1,'cleared atlas retains clipping and hidden mode');
+    writeFileSync(join(savedChecklistSamples??project,'paper.json'),JSON.stringify({before,selected,cleared}));
+  }
   await go(2);
   await verifyPixels(2,'native canvas Type 3 and text geometry');
   const page = (await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:2})).content.pages[0];

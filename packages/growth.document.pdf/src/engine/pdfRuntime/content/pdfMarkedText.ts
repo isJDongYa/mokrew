@@ -1,4 +1,40 @@
 // @ts-nocheck
+import { pdfShapeMap } from './pdfShapedSpan.js';
+
+// ActualText by itself never grants editability. Only recognise a complete
+// native positioned span. The writer checks its raw instructions again.
+function attachShapedSpan(item,runs,properties) {
+    if(!properties || !runs.length)return;
+    const shape=pdfShapeMap(item.text,properties,runs.length);
+    const anchor=runs[0],target=anchor.editTarget;
+    if(!shape || !target || runs.some((run,i)=>run.nativeEditRestriction!=='shaped-cluster' ||
+        !run.paintsVisibleInk || run.fontName!==anchor.fontName || run.sourceCodes?.length!==1 ||
+        run.sourceCodes[0].cid!==i+1 || run.editTarget?.operatorIndex!==target.operatorIndex+2*i ||
+        run.editTarget.streamObjectNumber!==target.streamObjectNumber ||
+        run.editTarget.streamGenerationNumber!==target.streamGenerationNumber)) return;
+    const [a,b,c,d,x,y]=anchor.transform;
+    const [u,v]=shape.first;
+    item.x=x-a*u-c*v;
+    item.y=y-b*u-d*v;
+    item.width=shape.advance*Math.hypot(a,b);
+    item.height=anchor.height;
+    item.transform=[a,b,c,d,item.x,item.y];
+    item.shaped=true;
+    item.clusters=shape.clusters.map(cluster=>{
+        const {start,end,glyphStart,glyphEnd}=cluster;
+        const glyphs=runs.slice(glyphStart,glyphEnd).map(g=>({
+            origin:[g.x,g.y],width:g.width,code:g.sourceCodes[0].hex,
+        }));
+        return {...cluster,text:item.text.slice(start,end),glyphs};
+    });
+    item.compoundGlyphRanges=shape.clusters.filter(c=>c.end>c.start+1).map(c=>[c.start,c.end]);
+    item.nativeEditRestriction='shaped-cluster';
+    item.editTarget=target;
+    item.editorAppearance=anchor.editorAppearance;
+    if(anchor.style)item.style=anchor.style;
+    if(anchor.astSelection)item.astSelection={...anchor.astSelection,start:0,end:item.text.length};
+}
+
 const points=(a,b,c,d) => [[a,b],[c,b],[a,d],[c,d]];
 const transformed=(matrix,x,y)=>[matrix[0]*x+matrix[2]*y+matrix[4],matrix[1]*x+matrix[3]*y+matrix[5]];
 function expand(box,x,y){
@@ -23,7 +59,12 @@ export function substitutePdfTextItems(items, actualText, bounds, provenance) {
     }
     const [x,y,right,upper]=bounds ?? [0,0,1,1];
     const source=items[0];
+    // ActualText is a logical replacement, possibly for many glyph sequences.
+    // Retain the painted anchors without granting a single editable text target.
+    const nativeSources=items.flatMap(item=>item.nativeSources ??
+        (item.astSelection || item.contentSource ? [{selection:item.astSelection,origin:item.contentSource}] : []));
     return [{
+        ...(nativeSources.length ? {nativeSources} : {}),
         text:actualText,x,y,width:Math.max(1,right-x),height:Math.max(1,upper-y),
         fontName:source?.fontName??'',fontSize:source?.fontSize??12,
         transform:source?.transform ?? [1,0,0,1,x,y],
@@ -31,6 +72,8 @@ export function substitutePdfTextItems(items, actualText, bounds, provenance) {
         ...(source?.fontSource ? {fontSource: source.fontSource} : {}),
         ...(provenance ?? source?.semanticTag ? {semanticTag:provenance ?? source.semanticTag} : {}),
         actualText,
+        ...(source?.language !== undefined ? {language:source.language} : {}),
+        ...(items.length && items.every(item=>item.paintsVisibleInk===false) ? {paintsVisibleInk:false} : {}),
         ...(items.length ? {nativeText:items.map(item=>item.nativeText ?? item.text).join('')} : {}),
     }];
 }
@@ -38,7 +81,7 @@ export function createPdfMarkedTextState(){
     const stack=[];
     let floor=0;
     return {
-        begin(record,items,visible){
+        begin(record,items,visible,language){
             if(!record) return;
             const mark=record.markedContent;
             const scope=record.scope;
@@ -48,6 +91,9 @@ export function createPdfMarkedTextState(){
             stack.push({
                 point:items.length,items,visible,
                 actualText:mark?.actualText,
+                shape:mark?.tag==='Span' && mark?.properties?.MokrewShape===1 ? mark.properties : undefined,
+                language,
+                segments:0,
                 artifact:mark?.tag==='Artifact',
                 editorStyle:Array.isArray(mark?.properties?.EchoInkTypography) ? {
                     underline:mark.properties.Underline===true, strike:mark.properties.Strike===true,
@@ -66,11 +112,26 @@ export function createPdfMarkedTextState(){
             const tag=frame.mcid===undefined ? runs[0]?.semanticTag : {
                 mcid:frame.mcid,streamRef:frame.streamRef,local:frame.local,
             };
-            frame.items.splice(frame.point,runs.length,...substitutePdfTextItems(runs,frame.actualText,frame.bounds,tag));
+            const replacements=substitutePdfTextItems(runs,frame.actualText,frame.bounds,tag);
+            for (const item of replacements) {
+                if(frame.local)attachShapedSpan(item,runs,frame.shape);
+                const language=frame.language ?? stack.findLast(entry=>entry.language!==undefined)?.language;
+                if (language!==undefined) item.language=language;
+                if (!runs.length && frame.pathPaint) {
+                    item.vectorAlternative={nodeId:frame.paintNode,streamRef:frame.streamRef,segments:frame.segments,operatorIndex:frame.paintIndex};
+                }
+            }
+            frame.items.splice(frame.point,runs.length,...replacements);
         },
-        observe(operator,operands,matrix){
+        observe(operator,operands,matrix,operatorIndex,nodeId){
             const active=stack.filter(entry=>entry.visible && entry.actualText!==undefined);
             if(!active.length) return;
+            if (['l','v','c','y'].includes(operator)) for (const frame of active) frame.segments++;
+            if (['f','F','f*','B','B*','b','b*','S','s'].includes(operator)) for (const frame of active) {
+                frame.pathPaint=true;
+                frame.paintIndex=operatorIndex;
+                frame.paintNode=nodeId;
+            }
             for(const [x,y] of coordinatesOfPaint(operator,operands)){
                 const [u,v]=transformed(matrix,x,y);
                 for(const frame of active) frame.bounds=expand(frame.bounds,u,v);
@@ -79,8 +140,10 @@ export function createPdfMarkedTextState(){
         tag(){
             const artifact=stack.some(entry=>entry.artifact);
             const frame=stack.findLast(entry=>entry.mcid!==undefined);
-            if(!frame) return artifact ? {artifact} : undefined;
-            return {mcid:frame.mcid,streamRef:frame.streamRef,local:frame.local,...(artifact ? {artifact} : {})};
+            const language=stack.findLast(entry=>entry.language!==undefined)?.language;
+            if(!frame && !artifact && language===undefined) return undefined;
+            return {...(frame ? {mcid:frame.mcid,streamRef:frame.streamRef,local:frame.local} : {}),
+                ...(artifact ? {artifact} : {}),...(language!==undefined ? {language} : {})};
         },
         editorStyle(){
             return stack.findLast(entry=>entry.editorStyle)?.editorStyle;
