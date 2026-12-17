@@ -1,5 +1,6 @@
 import { SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { docxXmlPartLocations, type DocxXmlPart } from './xmlPart.js';
+import { docxPropertyView } from './propertyValues.js';
 import { freezeDocxTree } from './documentAst.js';
 import { docxReferenceProblems, type MissingDocxTarget, type ReferenceProblem } from './nativeReferences.js';
 
@@ -87,7 +88,9 @@ export function readDocxPackageView(ast: DocxPackageView, id: string | undefined
   if (!part) throw new Error(`当前 Word AST 中没有部件 ${id}`);
   const xml = ast.xmlParts.find(value => value.path === part.path);
   const diagnostics = ast.word?.partDiagnostics?.filter(issue=>issue.part===part.path);
+  const propertyValues = xml && docxPropertyView(xml,standard.profile,part.contentType,offset,limit);
   const detail = { ...describe(part), ...referenceReport(ast, part.path, xml),
+    ...(propertyValues ? {propertyValues}:{}),
     ...(diagnostics?.length ? { diagnostics } : {}),
     ...(ast.container?.propertyParts?.core===part.path ? {
       coreProperties:ast.container.properties?.core,coreDiagnostics:ast.container.coreDiagnostics ?? [],

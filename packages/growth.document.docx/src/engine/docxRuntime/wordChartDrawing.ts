@@ -46,7 +46,58 @@ export function chartDrawingLink(root:Element) {
   return {id:typeof id==='string'?id:'',type:relations+'/chartUserShapes'};
 }
 const objects=new Map([['sp','nvSpPr'],['pic','nvPicPr'],['cxnSp','nvCxnSpPr'],['grpSp','nvGrpSpPr'],['graphicFrame','nvGraphicFramePr']]);
+const objectKinds=new Map([
+  ['sp',{nonVisual:'cNvSpPr',contents:['spPr','style?','txBody?']}],
+  ['pic',{nonVisual:'cNvPicPr',contents:['blipFill','spPr','style?']}],
+  ['cxnSp',{nonVisual:'cNvCxnSpPr',contents:['spPr','style?']}],
+  ['grpSp',{nonVisual:'cNvGrpSpPr',contents:['grpSpPr']}],
+  ['graphicFrame',{nonVisual:'cNvGraphicFramePr',contents:['xfrm','a:graphic']}],
+]);
+function flag(shape:Element,key:string,fallback:boolean) {
+  const value=attr(shape,key)?.trim();
+  if(value===undefined)return fallback;
+  if(value==='true'||value==='1')return true;
+  if(value==='false'||value==='0')return false;
+  throw new Error('Invalid chart drawing '+key);
+}
+function matchShape(member:Element,namespace:string,depth=0) {
+  const {drawing,shapes}=family(namespace),kind=local(member)!;
+  const spec=objectKinds.get(kind);
+  if(!spec||depth>128||member.name.namespaceUri!==shapes)
+    throw new Error('Unexpected DOCX chart drawing child');
+  const [props,...body]=elements(member);
+  if(!props||props.name.namespaceUri!==shapes||local(props)!==objects.get(kind))
+    throw new Error('Invalid DOCX chart drawing properties');
+  const [descriptor,nonVisual,...rest]=elements(props);
+  if(!descriptor||!nonVisual||rest.length||descriptor.name.namespaceUri!==shapes||
+    nonVisual.name.namespaceUri!==shapes||local(descriptor)!=='cNvPr'||local(nonVisual)!==spec.nonVisual)
+    throw new Error('Invalid DOCX chart drawing non-visual properties');
+  let index=0;
+  for(const pattern of spec.contents){
+    const optional=pattern.endsWith('?'),name=pattern.replace(/\?$/u,'');
+    const current=body[index];
+    if(current&&local(current)===name.replace(/^a:/u,'')&&current.name.namespaceUri===(name.startsWith('a:')?drawing:shapes)){
+      if(name==='a:graphic'&&(!one(current,drawing,'graphicData')||elements(current).length!==1))
+        throw new Error('Invalid DOCX chart graphic data');
+      index++;
+    }else if(!optional)throw new Error('Missing DOCX chart drawing '+name);
+  }
+  if(kind==='grpSp'){
+    for(const child of body.slice(index))matchShape(child,namespace,depth+1);
+  }else if(index!==body.length)throw new Error('Unexpected DOCX chart drawing content');
+  const id=attr(descriptor,'id'),name=attr(descriptor,'name');
+  if(!id||!/^\+?\d+$/u.test(id.trim())||Number(id)>4294967295||name===undefined)
+    throw new Error('Invalid DOCX chart drawing identity');
+  const data=kind==='grpSp'?{childCount:body.length-index}:{
+    published:flag(member,'fPublished',false),
+    ...(kind==='sp'?{locksText:flag(member,'fLocksText',true),textLink:attr(member,'textlink')}:{}),
+    ...(kind==='pic'||attr(member,'macro')!==undefined?{macro:attr(member,'macro')??''}:{}),
+  };
+  return {descriptor,info:{id,name,kind,...data}};
+}
 function point(marker:Element|undefined,namespace:string) {
+  const axes=elements(marker);
+  if(axes.length!==2||local(axes[0])!=='x'||local(axes[1])!=='y')return;
   const value=(key:string) => {
     const children=one(marker,namespace,key)?.children;
     const first=children?.[0];
@@ -64,18 +115,23 @@ function parts(root:Element,namespace:string) {
   return elements(root).map(anchor=>{
     if (anchor.name.namespaceUri!==stride || !['relSizeAnchor','absSizeAnchor'].includes(anchor.name.localName))
       throw new Error('Unknown DOCX chart drawing anchor');
-    const from=point(one(anchor,stride,'from'),stride);
-    const to=point(one(anchor,stride,'to'),stride);
-    const ext=one(anchor,stride,'ext');
-    const width=Number(attr(ext,'cx')),height=Number(attr(ext,'cy'));
+    const [start,end,member,...remainder]=elements(anchor);
     const relative=local(anchor)==='relSizeAnchor';
-    const members=elements(anchor).filter(n=>n.name.namespaceUri===stride && objects.has(n.name.localName));
-    const member=members[0],kind=local(member);
-    const descriptor=kind ? one(one(member,stride,objects.get(kind)!),stride,'cNvPr') : undefined;
-    const id=attr(descriptor,'id'),name=attr(descriptor,'name');
-    if (!from || (relative ? !to : !(width>0 && height>0)) || !descriptor || !id || name===undefined || members.length!==1)
-      throw new Error('Invalid DOCX chart drawing member');
-    const info={id,name,kind,from,...(relative ? {to} : {extentEmu:{width,height}})};
+    if(!start||!end||!member||remainder.length||start.name.namespaceUri!==stride||end.name.namespaceUri!==stride||
+        local(start)!=='from'||local(end)!==(relative?'to':'ext'))
+      throw new Error('Invalid DOCX chart drawing anchor contents');
+    const from=point(start,stride),to=relative?point(end,stride):undefined;
+    const extent=(name:string)=>{
+      const v=attr(end,name)?.trim();
+      return v&&/^\+?\d+$/u.test(v)&&Number(v)<=27273042316900 ? Number(v) : NaN;
+    };
+    // The positive coordinate type includes zero. A collapsed extent is a
+    // valid saved state and must survive a name-only edit unchanged.
+    const width=extent('cx'),height=extent('cy');
+    if(!from||(relative?!to:!(width>=0&&height>=0)||elements(end).length>0))
+      throw new Error('Invalid DOCX chart drawing marker');
+    const {descriptor,info:properties}=matchShape(member,namespace);
+    const info={...properties,from,...(relative?{to}:{extentEmu:{width,height}})};
     return {info,descriptor,anchor};
   });
 }

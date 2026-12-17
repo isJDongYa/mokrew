@@ -4,7 +4,7 @@ import { internalDocxTarget } from '../opc/internalTarget.js';
 import { chartExChoiceSupport } from './wordChartEx.js';
 import { chartExNamespace } from '../wordChartDrawing.js';
 import { cacheNamespace } from '../fieldCache.js';
-import { readWordVmlAnchor, wordVmlWrap } from './wordVmlAnchor.js';
+import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnchor.js';
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part04.mjs
 import { resolveWordThemeColor } from './wordTheme.js';
@@ -769,6 +769,7 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
         drawingKind: group ? 'canvas' : textBox ? 'text-box' : 'shape',
         compatibilityMode: 'vml',
         placement,
+        ...optional('legacyBorders', readWordVmlBorders(shape)),
         ...optional('anchor', !coordinateSpace && placement === 'floating' ? readWordVmlAnchor(shape, style, vmlLengthPoints) : undefined),
         ...optional('shapeId', shapeId),
         ...optional('drawingId', shapeId),

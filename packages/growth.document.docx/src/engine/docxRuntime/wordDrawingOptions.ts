@@ -162,6 +162,9 @@ function effectTarget(container:Element,ref:Element,value:string) {
   return found;
 }
 
+// These models own WordprocessingDrawing children. The property payloads
+// below those children switch back to DrawingML.
+const wordContainers=new Set(['WPCanvas','WPGroup','WordShape','WPFrame','WPNonVisual','WPPart','WPTextBox','WPContinuation']);
 function collect(targets:Target[],namespace:string,inspect=false) {
   const fields:Binding[]=[];
   function visit(node:Element,type:string,key:string,depth:number,geometry?:Element,parent?:Element) {
@@ -208,7 +211,7 @@ function collect(targets:Target[],namespace:string,inspect=false) {
     for(const child of node.children) {
       if (child.kind!=='element')continue;
       const name=child.name.localName;
-      if (inspect && type.startsWith('WP') && name!=='graphic') {
+      if (inspect && wordContainers.has(type) && name!=='graphic') {
         const family=namespace===ns.strictDrawingml;
         const expected=name==='pic'?(family?ns.strictPicture:ns.picture):(family?ns.strictWordprocessingDrawing:ns.wordprocessingDrawing);
         if (child.name.namespaceUri!==expected)continue;

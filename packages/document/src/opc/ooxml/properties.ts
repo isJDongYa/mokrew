@@ -20,7 +20,7 @@ const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
 export const CUSTOM_PROPERTY_FORMAT_ID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
 const customTextTypes = new Set(['lpwstr', 'lpstr', 'bstr']);
 
-type PropertyDraftOptions = { model?: ReturnType<typeof parseOoxmlPackageModel>; xmlParts?: OoxmlPartDrafts };
+type PropertyDraftOptions = { model?: ReturnType<typeof parseOoxmlPackageModel>; xmlParts?: OoxmlPartDrafts; preserveUnnamedProperties?: boolean };
 
 export function applyOoxmlCustomPropertyCommand(entries, command: Record<string, unknown>, options?: PropertyDraftOptions) {
     const { name, mutation } = normalizeOoxmlCustomPropertyCommand(command);
@@ -48,7 +48,7 @@ function editableCustomValue(type: unknown, value: unknown): { type: string; val
     throw new TypeError('自定义属性值与选定类型不匹配');
 }
 
-export function updateOoxmlPackageProperties(entries, update, { model: currentModel, xmlParts }: PropertyDraftOptions = {}) {
+export function updateOoxmlPackageProperties(entries, update, { model: currentModel, xmlParts, preserveUnnamedProperties }: PropertyDraftOptions = {}) {
     const propertyEntries = {
         core: Object.entries(update.core ?? {}),
         extended: Object.entries(update.extended ?? {}),
@@ -95,7 +95,7 @@ export function updateOoxmlPackageProperties(entries, update, { model: currentMo
     if (update.extended && paths.extended && editExtendedProperties(entries, paths.extended, update.extended, xmlParts)) {
         changedParts.add(paths.extended);
     }
-    if (propertyEntries.custom.length && paths.custom && editCustomProperties(entries, paths.custom, propertyEntries.custom, xmlParts))
+    if (propertyEntries.custom.length && paths.custom && editCustomProperties(entries, paths.custom, propertyEntries.custom, xmlParts, preserveUnnamedProperties))
         changedParts.add(paths.custom);
     return Object.freeze({
         changed: changedParts.size > 0,
@@ -151,7 +151,7 @@ function editSimpleProperties(entries, partPath, rootNamespace, rootLocalName, u
     if (changed) writePropertyPart(entries, partPath, document, xmlParts);
     return changed;
 }
-function editCustomProperties(entries, partPath, update, xmlParts) {
+function editCustomProperties(entries, partPath, update, xmlParts, preserveUnnamedProperties = false) {
     const document = xmlParts ? xmlParts.read(partPath) : parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find(node => node.kind === 'element');
     const namespace = root?.name.namespaceUri;
@@ -162,14 +162,20 @@ function editCustomProperties(entries, partPath, update, xmlParts) {
     const properties = childOoxmlElements(root, namespace, 'property');
     const byName = new Map();
     let maxPropertyId = 1;
+    const reservedIds = preserveUnnamedProperties ? new Set<number>() : undefined;
     for (const property of properties) {
         const name = getOoxmlAttribute(property, undefined, 'name') ?? '';
         const propertyId = Number(getOoxmlAttribute(property, undefined, 'pid'));
+        if (Number.isSafeInteger(propertyId)) {
+            maxPropertyId = Math.max(maxPropertyId, propertyId);
+            reservedIds?.add(propertyId);
+        }
+        // A property can be addressed solely by its numeric pid. Reserve that
+        // identifier even when only the named properties can be edited.
+        if (!name && preserveUnnamedProperties && Number.isSafeInteger(propertyId)) continue;
         if (!name || byName.has(name))
             throw new Error(`Duplicate or invalid OOXML custom property: ${name}`);
         byName.set(name, property);
-        if (Number.isSafeInteger(propertyId))
-            maxPropertyId = Math.max(maxPropertyId, propertyId);
     }
     const valuePrefix = () => {
         const declaration = root.attributes.find(attribute => attribute.name.namespaceUri === XMLNS_NAMESPACE
@@ -212,7 +218,15 @@ function editCustomProperties(entries, partPath, update, xmlParts) {
             }
             continue;
         }
-        const propertyId = mutation.propertyId ?? maxPropertyId + 1;
+        let propertyId = mutation.propertyId ?? maxPropertyId + 1;
+        // CT_Property.pid is a signed int. Reuse an unoccupied positive id if
+        // the last authored property already holds the largest allowed value.
+        if (reservedIds && mutation.propertyId === undefined && propertyId > 2147483647) {
+            propertyId = 2;
+            while (reservedIds.has(propertyId)) propertyId++;
+            if (propertyId > 2147483647) throw new RangeError('No free custom property id');
+        }
+        reservedIds?.add(propertyId);
         maxPropertyId = Math.max(maxPropertyId, propertyId);
         const property = ooxmlElement(ooxmlName(root.name.prefix, 'property', namespace), [
             { name: ooxmlName('', 'fmtid', ''), value: CUSTOM_PROPERTY_FORMAT_ID },

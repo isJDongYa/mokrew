@@ -2,7 +2,10 @@
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/customXmlBinding.mjs
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
-const CUSTOM_XML_DATASTORE_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/customXml';
+const storeNamespaces = new Set([
+    'http://schemas.openxmlformats.org/officeDocument/2006/customXml',
+    'http://purl.oclc.org/ooxml/officeDocument/customXml',
+]);
 export function parseWordCustomXmlStores(pkg, readData = partPath => readWordCustomXmlPart(pkg, partPath)) {
     return pkg.parts()
         .filter((partPath) => /^customXml\/(?!itemProps)[^/]+\.xml$/iu.test(partPath))
@@ -16,12 +19,14 @@ export function parseWordCustomXmlStores(pkg, readData = partPath => readWordCus
             return [];
         const propertiesPartPath = [...parseRelationships(pkg, partPath).values()]
             .find(({ type, targetMode }) => targetMode !== 'External' && /\/customXmlProps$/u.test(type))?.target;
-        const propertiesDocument = propertiesPartPath && readWordCustomXmlPart(pkg, propertiesPartPath);
-        const properties = propertiesDocument && childOoxmlElements(propertiesDocument)[0];
+        const propertiesDocument = propertiesPartPath && pkg.hasPart(propertiesPartPath) && readData(propertiesPartPath);
+        const item = propertiesDocument && childOoxmlElements(propertiesDocument)[0];
+        const storeNamespace = item?.name.namespaceUri;
+        const properties = item?.name.localName === 'datastoreItem' && storeNamespaces.has(storeNamespace) ? item : undefined;
         const schemaUris = properties
-            ? descendants(properties, CUSTOM_XML_DATASTORE_NAMESPACE, 'schemaRef')
+            ? descendants(properties, storeNamespace, 'schemaRef')
                 .flatMap((schema) => {
-                const uri = getOoxmlAttribute(schema, CUSTOM_XML_DATASTORE_NAMESPACE, 'uri')
+                const uri = getOoxmlAttribute(schema, storeNamespace, 'uri')
                     ?? getOoxmlAttribute(schema, undefined, 'uri');
                 return uri ? [uri] : [];
             })
@@ -30,7 +35,7 @@ export function parseWordCustomXmlStores(pkg, readData = partPath => readWordCus
                 partPath,
                 ...(propertiesPartPath ? { propertiesPartPath } : {}),
                 ...(properties ? {
-                    storeItemId: getOoxmlAttribute(properties, CUSTOM_XML_DATASTORE_NAMESPACE, 'itemID')
+                    storeItemId: getOoxmlAttribute(properties, storeNamespace, 'itemID')
                         ?? getOoxmlAttribute(properties, undefined, 'itemID'),
                 } : {}),
                 schemaUris,

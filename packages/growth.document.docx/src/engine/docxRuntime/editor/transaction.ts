@@ -1,4 +1,5 @@
 import { checkDerivedPlan } from './derivedPlan.js';
+import { checkDocxPropertyTarget } from '../ast/propertyValues.js';
 import { editCoreProperty } from '../opc/coreProperties.js';
 import { anonymizeReviewers } from './reviewerPrivacy.js';
 import { DocxPartStore } from '../opc/partStore.js';
@@ -307,7 +308,9 @@ export function editDocxParts(
   } else if (command.kind === 'word.setCoreProperty') {
     editCoreProperty(entries,ast.container,partChanges,command);
   } else if (command.kind === 'word.setCustomProperty') {
-    applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges });
+    const path = (ast.container.propertyParts as {custom?:string}).custom;
+    checkDocxPropertyTarget(path?ast.xmlParts.find(part=>part.path===path):undefined,command as {name?:unknown;remove?:unknown;value?:unknown;valueType?:unknown});
+    applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges, preserveUnnamedProperties: true });
   } else {
     const main = ast.mainPart;
     const draft = createDocxXmlPartDraft(main);

@@ -4,6 +4,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { validateOoxmlSchema } from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/schemaValidation.js';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
+import { chartObjects } from './docx-chart-objects.mjs';
 import { chartPart, book } from './docx-chart-axis-cases.mjs';
 
 const layer='word/drawings/inspection-overlay.xml';
@@ -52,6 +53,7 @@ export async function chartDrawingCases({template,family,out,report,iso,otherPar
     {name:'body-chart-misplaced',ids:ids.ref,host:docXml.replace('uri="'+uri+'"','uri="'+main+'"'),issue:'chart-host',reject:true},
     {name:'body-chart-other-uri',ids:ids.ref,ref:'<q:chart xmlns:q="urn:review" r:id="inspection"/>',issue:'chart-namespace',reject:true},
   ];
+  examples.push(...chartObjects({svg,point,second,layer}));
   for (const sample of examples) {
     const {name,issue,invalid,operation}=sample;
     const host=sample.host??docXml.replace(ref,sample.ref??ref);
@@ -90,7 +92,8 @@ export async function chartDrawingCases({template,family,out,report,iso,otherPar
         const model=s.read({scope:'charts',id:'11'}).word.chart;
         assert.equal(model.title,changed&&sample.nextTitle?sample.nextTitle:'Valve pressure by batch');
         assert.equal(model.userShapes.relationshipId,'overlay');assert.equal(model.userShapes.partPath,layer);
-        if(sample.scene)assert.equal(model.userShapes.count,0);
+        if(sample.inspect)sample.inspect(model.userShapes,changed);
+        else if(sample.scene)assert.equal(model.userShapes.count,0);
         else {
           const [a,b]=model.userShapes.members;
           assert.equal(model.userShapes.count,2);

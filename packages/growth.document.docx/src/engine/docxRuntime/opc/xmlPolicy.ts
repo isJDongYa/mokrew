@@ -1,3 +1,4 @@
+import { projectDocxCustomProperties } from '../ast/propertyValues.js';
 import { createHash } from 'node:crypto';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { ooxmlContentTypeForPart, parseOoxmlPackageModel, resolveOoxmlOfficeDocumentPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -23,6 +24,7 @@ const bigEndian = Buffer.from(littleEndian).swap16();
 export function readDocxPackageModel(entries: DocxArchiveReader, readPart?: (path: string) => DocxXmlPart) {
   const model = parseOoxmlPackageModel(entries, {
     allowEquivalentDefaults: true,
+    projectCustomProperties: projectDocxCustomProperties,
     readXmlPart(path: string) {
       if (readPart) return readPart(path).tree;
       const bytes = entries.get(path);
