@@ -14,7 +14,7 @@ import {
     setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellReference } from './cellReference.js';
-import { activeGrid, usesAlternateGrid, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension } from './worksheetGridXml.js';
+import { activeGrid, usesAlternateGrid, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension, xlsxCellHasNoSemanticContent } from './worksheetGridXml.js';
 import { calculateXlsxWorkbook, requiresSpillRecalculation } from './formulaCalculation.js';
 import { inspectXlsxPackage } from './package.js';
 import { rebuildXlsxCalculationChain } from './calculationChain.js';
@@ -145,8 +145,10 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
         const active = usesAlternateGrid(root) ? activeGrid(root, namespace, false) : undefined;
         const sheetData = active?.originalData ?? firstOoxmlElement(root, namespace, 'sheetData');
         const results = new Map(updates.map(edit => [edit.reference, edit]));
+        let removed=false;
         for (const row of resolveXlsxRows(active?.data ?? sheetData, namespace)) {
-            for (const {element:view, address:reference} of resolveXlsxCells(row.element, row.index, namespace)) {
+            const rowCells=resolveXlsxCells(row.element, row.index, namespace);
+            for (const [index,{element:view, address:reference}] of rowCells.entries()) {
                 const cell = active?.original(view) ?? view;
                 const update = results.get(reference);
                 if (!update) continue;
@@ -164,6 +166,16 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
                 if (update.arrayFollower || formula) {
                     omittedSpill ||= requiresSpillRecalculation(update.result);
                     writeFormulaCache(view, namespace, update.result, update.arrayFollower, active);
+                    if (update.retireFollower && !formula && xlsxCellHasNoSemanticContent(cell)) {
+                        const parent = active ? physicalParent(active.original(row.element),cell) : row.element;
+                        const next = rowCells[index+1];
+                        // Positionless cells derive their column from the preceding
+                        // physical cell. Pin that address before dropping its neighbor.
+                        if (next && getOoxmlAttribute(next.element, undefined, 'r')===undefined)
+                            setOoxmlAttribute(active?.original(next.element) ?? next.element, ooxmlName('', 'r', ''), next.address);
+                        parent.children.splice(parent.children.indexOf(cell),1);
+                        removed=true;
+                    }
                 }
                 results.delete(reference);
             }
@@ -175,7 +187,7 @@ export function writeXlsxFormulaCaches(entries, workbook, edits) {
             const row = ensureXlsxRow(sheetData, namespace, address.row);
             writeFormulaCache(ensureXlsxCell(row, namespace, address), namespace, update.result, true);
         }
-        if (missing.length) updateXlsxWorksheetDimension(root, sheetData, namespace,
+        if (missing.length || removed) updateXlsxWorksheetDimension(root, sheetData, namespace,
             active && activeGrid(root, namespace, false));
         writeXlsxPartTree(entries, sheet.partPath, document);
     }

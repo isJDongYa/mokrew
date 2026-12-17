@@ -117,6 +117,7 @@ export function recalculateXlsxAst(ast, selection, options) {
     if(sheet.pages?.formulas===0 && !whatIfTables.has(sheetId) && !arraysBySheet.has(sheetId))continue;
     const cells = new Map();
     const ranges = new Map();
+    const vacated = new Set();
     let bindings;
     const whatIfEdits=whatIfTables.get(sheetId);
     const followerEdits = new Map([...(whatIfEdits ?? []),...(arraysBySheet.get(sheetId) ?? []).map(entry => [entry.reference, entry.result])]);
@@ -169,7 +170,15 @@ export function recalculateXlsxAst(ast, selection, options) {
         before:'array',after:'dynamicArray'}));
       const metadataOnly = restore && !changedRange && sameCache && !pending.has(key);
       if (restoreDynamic) dynamicMetadataPart = metadataCatalog.partPath;
+      // Retire only bare followers. Formatting, bindings, explicit blank cells and
+      // extensions remain independently owned after the dynamic result shrinks.
+      const retire = member && !member.membership && result.kind==='blank'
+        && cell.formulaMembership?.kind==='dynamicArray' && !cell.formula && cell.styleIndex===undefined
+        && !cell.styleDiagnostic && !cell.phonetic && !cell.metadata && !cell.preserveOnSpillClear
+        && cell.cellMetadataIndex===undefined && cell.valueMetadataIndex===undefined;
+      if(retire)vacated.add(cell.reference);
       pending.set(key, { sheetId, reference: cell.reference, result,
+        ...(retire ? {retireFollower:true} : {}),
         ...(normalize ? {dynamicUriEdit:metadata} : {}), ...(restoreDynamic ? {restoreDynamic:true} : {}),
         ...(metadataOnly ? {metadataOnly:true} : {}), ...(follower ? { arrayFollower: true } : {}),
         ...(savedRange ? { dynamicRange: savedRange } : {}) });
@@ -216,8 +225,14 @@ export function recalculateXlsxAst(ast, selection, options) {
           if (image) next.displayImage = image;
           else if (cell.displayImage?.derived) delete next.displayImage;
         }
-        if(member?.membership)next.formulaMembership=member.membership;
-        else if(member)delete next.formulaMembership;
+        if (member?.membership) {
+          next.formulaMembership=member.membership;
+          if (!cell.formulaMembership && cell.storageType!==undefined && !cell.content)
+            next.preserveOnSpillClear=true;
+        } else if (member) {
+          delete next.formulaMembership;
+          if (!content) delete next.formulaResultSource;
+        }
         return Object.freeze(next);
     };
     if (indices) {
@@ -225,9 +240,14 @@ export function recalculateXlsxAst(ast, selection, options) {
     } else {
       for (let i=0; i<originals.length; i++) originals[i] = update(originals[i]);
     }
-    const updated = Object.freeze(originals);
+    const updated = Object.freeze(vacated.size ? originals.filter(cell=>!vacated.has(cell.reference)) : originals);
+    let cellPresentations=sheet.cellPresentations;
+    if(vacated.size && cellPresentations){
+      cellPresentations=new Map(cellPresentations);
+      for(const ref of vacated)cellPresentations.delete(ref);
+    }
     inheritGroups(sheet.cells, updated);
-    worksheets.set(sheetId, Object.freeze({ ...sheet, meta:dirty(sheet.meta), cells:updated }));
+    worksheets.set(sheetId, Object.freeze({ ...sheet, meta:dirty(sheet.meta), cells:updated, cellPresentations }));
   }
   // The cache writer omits #SPILL! and requests recalculation in calcPr.
   // The workbook is part of this edit even for a standalone recalculate.
@@ -280,14 +300,14 @@ export function recalculateXlsxAst(ast, selection, options) {
     const rows = new Map(sheet.rows.map(row => [row.index, { ...row, cells: [...row.cells] }]));
     const existing = new Set();
     for (const row of rows.values()) {
-      row.cells = row.cells.map(cell => {
+      row.cells = row.cells.filter(cell=>!pending.get(sheet.id+'!'+cell.ref)?.retireFollower).map(cell => {
         if (!cells.has(cell.ref)) return cell;
         existing.add(cell.ref);
         return projectCell(cell, cells.get(cell.ref), model);
       });
     }
     for (const [ref, result] of cells) {
-      if (existing.has(ref)) continue;
+      if (existing.has(ref) || pending.get(sheet.id+'!'+ref)?.retireFollower) continue;
       const { row, column } = parseXlsxCellReference(ref);
       const current = rows.get(row) ?? { index: row, cells: [] };
       current.cells.push(projectCell({ ref, row, column }, result, model));

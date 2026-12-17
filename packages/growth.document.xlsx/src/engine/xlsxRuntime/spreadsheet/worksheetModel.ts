@@ -596,6 +596,12 @@ function parseRows(sheetData, stableSheetId, namespaceUri, sharedStringCount, dy
                 ...(displayImage ? { displayImage } : {}),
                 phonetic: booleanAttribute(cell.element, 'ph', false),
                 storageType: parsedContent.storageType,
+                // An array cache may occupy a cell carrying extension data. Preserve the
+                // author-owned shell when the calculated rectangle later contracts.
+                ...(cell.element.attributes.some(({name})=>name.namespaceUri && name.namespaceUri!==OOXML_NAMESPACE.xmlns ||
+                      !['r','s','t','cm','vm','ph'].includes(name.localName)) ||
+                    childOoxmlElements(cell.element).some(e=>e.name.namespaceUri!==namespaceUri ||
+                      !['v','f','is'].includes(e.name.localName)) ? {preserveOnSpillClear:true} : {}),
                 ...(content ? { content } : {}),
                 ...(parsedContent.formula ? { formula: parsedContent.formula } : {}),
             }));
