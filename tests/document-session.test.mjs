@@ -45,6 +45,11 @@ test('a save acknowledgement belongs to a live document and survives a copied ou
   const copy = await engine.serialize('a',false);
   assert.deepEqual(bytes,copy);
   assert.throws(() => engine.saved('b',bytes,'one'), {code:'DOCUMENT_STALE_SAVE'});
+  assert.throws(() => engine.saved('a',bytes.slice()), {code:'DOCUMENT_STALE_SAVE'});
+  const wrong = bytes.slice();
+  wrong[0] += 1;
+  assert.throws(() => engine.saved('a',wrong,'one'), {code:'DOCUMENT_STALE_SAVE'});
+  assert.deepEqual(accepted,[]);
   engine.saved('a',bytes.slice(),'one');
   assert.throws(() => engine.saved('a',bytes,'one'), {code:'DOCUMENT_STALE_SAVE'});
   await engine.serialize('a',false,{saveId:'two'});
