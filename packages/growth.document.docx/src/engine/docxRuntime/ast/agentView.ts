@@ -606,7 +606,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   }
   if (objectScope) return readDocxAgentObjects(word, objectScope, id as string | undefined, offset, limit);
   if (scope === 'overview') return {
-    ...pickProperties(word as Fields,['pageBackground','pageBackgroundTheme','pageBackgroundGradient']),
+    ...pickProperties(word as Fields,['pageBackground','pageBackgroundTheme','pageBackgroundGradient','pageBackgroundImage']),
     ...((word as Fields).themePalette?{themePalette:pickProperties((word as Fields).themePalette as Fields,['colorName','palette'])}:{}),
     firstEditablePosition:firstEditablePosition(word,request.reviewMode,signal),
     blockCount: word.blocks.length, trackChanges: word.trackChanges === true, revisionCount: word.revisions?.length ?? 0,

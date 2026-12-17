@@ -547,7 +547,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         deleteWordAltChunk(entries, partPath, context, command.altChunkId);
     }
     else if (command.kind === 'word.setPageBackground') {
-        patchWordPageBackground(context, command.color, command);
+        patchWordPageBackground(context, command.color, command, entries, partPath);
     }
     else if (command.kind === 'word.setSectionPageBorders') {
         patchWordSectionPageBorders(context, command);

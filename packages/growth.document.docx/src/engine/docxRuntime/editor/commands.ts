@@ -511,7 +511,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.setPageBackground') {
     const current = ast.word.pageBackground?.toUpperCase();
     const requested = typeof command.color === 'string' ? command.color.replace(/^#/u, '').toUpperCase() : undefined;
-    if (requested && current === requested && !ast.word.pageBackgroundTheme && !command.themeColor && !command.gradient && !ast.word.pageBackgroundGradient) return Object.freeze({ ...noChange(ast), skipWrite: true });
+    if (command.image === undefined && requested && current === requested && !ast.word.pageBackgroundTheme && !command.themeColor && !command.gradient && !ast.word.pageBackgroundGradient) return Object.freeze({ ...noChange(ast), skipWrite: true });
     return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
   }
   if (command.kind === 'word.setSectionPageBorders' || command.kind === 'word.setSectionLineNumbers') {

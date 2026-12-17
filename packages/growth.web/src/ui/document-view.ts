@@ -4205,6 +4205,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const current = frame && wordFloatingPlacement(frame);
       if (frame && current) wrapPreview.paint(frame, { x: current.x, y: current.y, wrap });
     },
+    previewWordBackground: color => {
+      documentRoot.classList.toggle('word-background-preview',!!color);
+      documentRoot.style.setProperty('--word-background-preview',color ?? '');
+    },
     previewWordParagraphSurface: (ids, format) => {
       documentRoot.querySelectorAll('.word-paragraph-surface-preview').forEach(node => node.remove());
       if (!format || !wordEditable()) return;

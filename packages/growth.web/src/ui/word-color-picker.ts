@@ -51,7 +51,8 @@ export function wordColorPicker(tools: OfficeTools, word: Fields, value: unknown
 
 export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknown,
   change: ((format: Fields) => void) | undefined, preview?: (color?: string) => void, holdTarget?: () => (() => void) | undefined,
-  surface?:'paragraph'|'cell'|'underline'|'table'|'edge'|'page', selectedTheme?:unknown) {
+  surface?:'paragraph'|'cell'|'underline'|'table'|'edge'|'page', selectedTheme?:unknown,
+  pageCommands?:(anchor:HTMLElement)=>HTMLElement) {
   const paint=surface==='paragraph'||surface==='table'||surface==='edge'||surface==='page';
   const storage = tools.app.storage(':word-'+(surface??'font')+'-color-history');
   const option:Caption=surface==='underline' ? ['下划线颜色','Underline color'] :
@@ -103,7 +104,7 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
       change?.({color,themeColor,...(tint?(surface?{tint}:{themeTint:tint}):{}),...(shade?(surface?{shade}:{themeShade:shade}):{})});
     }
     let marked = false;
-    function section(title: Caption, swatches: Swatch[]): void {
+    function section(title: Caption, swatches: Swatch[], parent:HTMLElement=panel): void {
       if (!swatches.length) return;
       const group = element('fieldset', 'word-palette-swatches');
       group.append(element('legend', '', tools.label(title)));
@@ -133,7 +134,7 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
         swatch.addEventListener('blur', () => preview?.());
         group.append(swatch);
       }
-      panel.append(group);
+      parent.append(group);
     }
     if(paint){
       const edge=surface==='edge';
@@ -148,17 +149,25 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
     }else section(['主题色', 'Theme colors'], surface?themes:fontTones);
     const standard=paint?standardColors.slice(2):surface?standardColors:[...standardColors.slice(2),...standardColors.slice(0,2)];
     section(['标准色', 'Standard colors'], standard.map(color => ({ color })));
-    if(surface==='page' && word.documentFamily!=='strict' && !word.pageBackgroundImage){
+    if(surface==='page' && word.documentFamily!=='strict'){
       const gradients=element('fieldset','word-palette-swatches');
       gradients.append(element('legend','',tools.label(['渐变填充','Gradient fill'])));
-      gradients.style.gridTemplateColumns='repeat(6,minmax(0,1fr))';
-      for(const [start,endColor,angle] of [['FCFAE4','F6D6BB',0],['E7F7FF','A8CBEA',45],['FFFFF6','CFE3BA',90],
-        ['FFF4EE','F6C4D9',135],['F9FAFF','CCCFEC',90],['FFFFFF','D9D9D9',0]] as const){
-        const name=tools.label(['渐变','Gradient'])+' #'+start+' → #'+endColor;
+      gradients.style.gridTemplateColumns='repeat(9,minmax(0,1fr))';
+      const colors = [
+        ['FCFAE4','F6D6BB',0],['E7F7FF','A8CBEA',45],['FFFFF6','CFE3BA',90],
+        ['FFF4EE','F6C4D9',135],['F9FAFF','CCCFEC',90],['FFFFFF','D9D9D9',0],
+        ['ECFFF9','93D4D0',45],['F9FAF2','FAE68C',90],['F4F3FE','B7A8D4',135],
+      ] as const;
+      for(let row=0;row<4;row++)for(const [start,endColor,base] of colors){
+        const angle=(base+row*45)%180;
+        const name=tools.label(['渐变','Gradient'])+' #'+start+' → #'+endColor+' '+angle+'°';
         const item=button(name,()=>{
           tools.app.popups.close();change?.({color:'#'+start,gradient:{endColor,angle}});
         },undefined,'word-palette-swatch');
-        item.title=name;item.textContent='';item.dataset.wordGradient=endColor;
+        item.title=name;item.textContent='';item.dataset.wordGradient=row===0?endColor:endColor+'-'+angle;
+        item.dataset.wordAngle=String(angle);item.dataset.wordGradientStart=start;item.dataset.wordGradientEnd=endColor;
+        const active = object(word.pageBackgroundGradient);
+        item.setAttribute('aria-pressed',String(current.toUpperCase()==='#'+start && active.endColor===endColor && active.angle===angle));
         item.style.background='linear-gradient('+(180-angle)+'deg,#'+start+',#'+endColor+')';
         gradients.append(item);
       }
@@ -166,6 +175,29 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
     }
     section(['最近使用', 'Recent colors'], recent);
     const actions = element('div', 'word-palette-actions');
+    if(surface==='page'){
+      const colors=element('div','word-extra-fills');
+      const more=button(tools.label(['更多填充色','Additional fills']),()=>{
+        colors.hidden=!colors.hidden;
+        more.setAttribute('aria-expanded',String(!colors.hidden));
+        if(!colors.hidden)colors.scrollIntoView({block:'nearest'});
+      });
+      more.setAttribute('aria-expanded','false');
+      const shades:Swatch[]=[];
+      for(const brightness of [92,80,68,56,44,32])for(let h=0;h<12;h++){
+        const light=brightness/100,a=.7*Math.min(light,1-light);
+        const hex=[0,8,4].map(n=>{
+          const k=(n+h)%12;
+          return Math.round(255*(light-a*Math.max(-1,Math.min(k-3,9-k,1)))).toString(16).padStart(2,'0');
+        }).join('');
+        shades.push({color:'#'+hex});
+      }
+      section(['色调','Hue'],shades,colors);
+      const extra=colors.firstElementChild as HTMLElement;
+      extra.style.gridTemplateColumns='repeat(12,minmax(0,1fr))';
+      colors.hidden=true;
+      actions.append(more,colors);
+    }
     if (surface==='underline') actions.append(button(tools.label(['自动','Automatic']),()=>pick('auto')));
     else if (surface==='cell') actions.append(button(tools.label(['无填充','No fill']),()=>pick(null)));
     else if(!surface)actions.append(button(tools.label(['自动', 'Automatic']), () => pick('auto')),
@@ -250,6 +282,10 @@ export function wordColorPalette(tools: OfficeTools, word: Fields, value: unknow
       });
       more.classList.add('word-more-colors-trigger');
       actions.append(more);
+    }
+    if(surface==='page' && pageCommands){
+      panel.classList.add('word-background-palette');
+      panel.append(pageCommands(anchor));
     }
     tools.app.popups.open(anchor.getBoundingClientRect(), panel, true, false, 'bottom', () => { preview?.(); restore?.() });
   }

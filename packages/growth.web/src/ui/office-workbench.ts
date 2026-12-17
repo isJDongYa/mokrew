@@ -25,6 +25,7 @@ export type OfficeView = {
       turn:(by:number)=>Fields|undefined;
     };
   };
+  previewWordBackground?: (color?: string) => void;
   previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
   readonly wordTypography?: WordTypography;
   previewWordFont?: (format?: Fields, paragraph?: boolean) => void;

@@ -5203,3 +5203,39 @@ dialog.word-diagram-editor {inline-size:min(620px,92vw);padding:20px}
   .word-print-preview[data-word-pdf-export] .word-print-settings { grid-area:4 / 1; padding:6px; flex-direction:row }
   .word-pdf-actions { flex:0 0 32% }
 }
+
+.document-body.word-background-preview .office-page {
+  background-color: var(--word-background-preview) !important;
+  background-image: none !important;
+}
+.document-body.word-background-preview .office-page > .word-page-background-image { visibility: hidden }
+.menu.word-background-palette { inline-size: min(276px,94vw); max-block-size: min(742px, 85vh); overflow: auto }
+.word-background-palette :is(.word-palette-actions,.word-background-commands,.word-background-other[open]) {
+  display: grid; grid-template-columns: minmax(0,1fr); align-items: stretch; gap: 2px;
+}
+.word-background-modes:not([hidden]),.word-watermark-insert:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr }
+.word-background-other > summary { cursor: pointer; padding: 5px 8px; list-style-position: inside }
+.word-background-other > summary:hover { background: var(--hover) }
+.word-background-split { display: grid; grid-template-columns: minmax(0,1fr) 32px }
+.word-background-sample {
+  display: grid; place-items: center; width: 110px; height: 104px; border: 1px solid #ccd2dc;
+  overflow: hidden; color: #374151; background: white; margin-inline: auto;
+}
+.word-watermark-text-sample { max-inline-size: 92px; font-size: 14px; font-weight: 650; overflow-wrap: anywhere }
+.menu.word-watermark-menu { inline-size: min(276px,94vw); padding: 9px; gap: 6px; max-block-size: min(488px,85vh) }
+.word-watermark-menu > strong { font-size: var(--ui-font-secondary) }
+.word-watermark-menu .word-create-watermark { color: var(--muted); gap: 6px; border: 1px dashed var(--line); justify-content: center }
+.word-create-watermark > span { font-size: 16px }
+.word-watermark-tiles {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); grid-auto-rows: 84px; min-height: 0;
+  overflow: auto; max-height: min(168px,27vh); overscroll-behavior: contain; gap: 6px; padding: 2px;
+}
+.word-watermark-tiles > button {
+  display: grid; place-items: center; padding: 2px; color: #7d8a96; border: 1px solid #c0cad4;
+  background: repeating-linear-gradient(0deg,#fff 0 8px,#f4f6f7 8px 9px); font-size: 12px;
+}
+.word-watermark-tiles > button:is(:hover,:focus-visible,[aria-pressed=true]) {
+  outline: 2px solid var(--focus); outline-offset: -2px; color: #364451; background: white;
+}
+.word-watermark-tiles > button span { white-space: normal; text-align: center }
+.word-watermark-commands { display: grid; gap: 2px; border-top: 1px solid var(--line); padding-top: 4px; flex: none }

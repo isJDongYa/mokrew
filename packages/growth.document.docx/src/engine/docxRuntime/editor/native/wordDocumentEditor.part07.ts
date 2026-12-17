@@ -1229,7 +1229,7 @@ function installVectorSource(entries, documentPartPath, context, command, blip, 
     ],[svgBlip]));
 }
 
-function addWordImagePart(entries, documentPartPath, context, command) {
+export function addWordImagePart(entries, documentPartPath, context, command) {
     const bytes = decodeImage(command.base64);
     if (!['image/png', 'image/jpeg', 'image/gif'].includes(command.mimeType)) {
         throw new TypeError('DOCX picture must be PNG, JPEG or GIF');
@@ -1312,7 +1312,7 @@ function addWordImage(entries, documentPartPath, context, command) {
 // An rId is local to its source part. Preserve it if any other picture,
 // fallback branch or unrecognized extension still uses it. The existing OPC
 // graph check then handles other rIds and references from other parts.
-function retireWordPictureReference(entries, documentPartPath, context, id) {
+export function retireWordPictureReference(entries, documentPartPath, context, id) {
     if (!id || !context.partChanges) return;
     const nodes = [context.root];
     while (nodes.length) {

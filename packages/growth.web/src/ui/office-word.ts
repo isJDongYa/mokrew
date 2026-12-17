@@ -36,6 +36,7 @@ import type { OfficeView, WordSelection } from './office-workbench.js';
 import { readWordFieldProfile, saveWordFieldProfile } from './word-field-profile.js';
 import { wordStyleControls, updateWordStyleFromSelection } from './word-style-controls.js';
 import { wordThemeTools } from './word-theme-tools.js';
+import { wordBackgroundCommands } from './word-background.js';
 import { wordWatermarkTools } from './word-watermark-tools.js';
 import { wordDrawTool } from './word-draw-tools.js';
 import { tableConversionPreview, wordInsertTablePicker, wordSortFields, wordTableRibbon, wordTableSeparators } from './word-table-tools.js';
@@ -1394,11 +1395,13 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   })),canDecorate && !across && !(end > start && paragraphId)?values=>section({margins:Object.fromEntries(Object.entries(values).map(([key,value])=>[key,Number(value)]))}):undefined);
   const marginSplit=element('div','word-margin-split');
   marginSplit.append(tools.primary(marginButton),pageControls.marginMenu);
+  const markTools=()=>wordWatermarkTools(view,activeSection,surfaceSection,canDecorate,records(word.sections));
   const paperDecorations = () => {
     const palette=wordColorPalette(tools,word,word.pageBackground?'#'+stringValue(word.pageBackground):undefined,
-      canDecorate?choice=>dispatch({kind:'word.setPageBackground',color:choice.color,...(choice.gradient?{gradient:choice.gradient}:{}),
+      canDecorate?choice=>dispatch({kind:'word.setPageBackground',color:choice.color,image:null,...(choice.gradient?{gradient:choice.gradient}:{}),
         ...(choice.themeColor?{themeColor:choice.themeColor,themeTint:choice.tint,themeShade:choice.shade}:{})}):undefined,
-      undefined,undefined,'page',word.pageBackgroundTheme);
+      view.previewWordBackground,undefined,'page',word.pageBackgroundTheme,
+      anchor=>wordBackgroundCommands(view,word,anchor,markTools().open));
     const gallery=tools.action(palette.option,'paint-bucket',palette.open,{disabled:!canDecorate});
     gallery.setAttribute('aria-haspopup','dialog');
     const color = tools.color(['页面颜色','Page color'], '#' + stringValue(word.pageBackground),
@@ -1408,7 +1411,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     return tools.group(['页面背景','Page background'],tools.primary(gallery),tools.rows([color,clear],
       wordPageBorderTools(tools,surfaceSection,sectionLayout,canDecorate)));
   };
-  const watermarks = () => tools.group(['水印','Watermark'], ...wordWatermarkTools(view,activeSection,surfaceSection,canDecorate));
+  const watermarks = () => tools.group(['水印','Watermark'], ...markTools().controls());
   const selectedShapes=view.wordObjects?.arrangement();
   const picture=selectedShapes && selectedShapes.count>1 ? undefined : target.picture;
   const locked=!!protection.enforcement||word.trackChanges===true;
