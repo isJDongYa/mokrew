@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {paragraphPlacement,startDocxReflow,reflowKeys,exactLineExtent,exactLineGrid,fragmentRoom} from '../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js';
+import {docxConstraintOrigins,docxLayoutProfiles,docxLineRules,docxOrphanLines,paragraphPlacement,startDocxReflow,reflowKeys,exactLineExtent,exactLineGrid,fragmentRoom} from '../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js';
 
 test('DOCX bands move a feasible keep chain before relaxing the rule on an empty page',()=>{
   const size={height:40,before:0,after:4};
@@ -69,4 +69,37 @@ test('exact pitch is converted back to the device grid for paragraph splits only
   assert.equal(fragmentRoom(-1,grid),-1);
   assert.equal(fragmentRoom(0,grid),0);
   assert.equal(fragmentRoom(80),80);
+});
+
+
+test('DOCX keeps document choices ahead of local layout defaults',()=>{
+  const {standard,desktop}=docxLayoutProfiles;
+  const extra={id:'proof',version:'1',orphanLines:1};
+  assert.equal(docxLineRules({}, {},'120',standard).overflowWrap,undefined);
+  assert.equal(docxLineRules({}, {},'120',desktop).overflowWrap,'anywhere');
+  assert.equal(docxLineRules({wordWrap:false},{},'120',desktop).overflowWrap,undefined);
+  assert.equal(docxLineRules({}, {lineWrapLikeWord6:false},'120',desktop).overflowWrap,undefined);
+  assert.equal(docxOrphanLines({widowControl:true},extra),2);
+  assert.equal(docxOrphanLines({},extra),1);
+  assert.equal(docxOrphanLines({widowControl:false},desktop),1);
+  assert.deepEqual(docxLineRules({},{},'汉字',standard),docxLineRules({},{},'汉字',extra));
+  assert.deepEqual(docxLineRules({}, {},'120',standard),docxLineRules({}, {},'120',extra));
+  const chain={block:{paragraphFormat:{keepWithNext:true}}};
+  assert.deepEqual(docxConstraintOrigins([chain,chain,{block:{}},chain,{...chain,before:'page'},chain]),[0,0,0,3,4,4]);
+});
+
+test('DOCX discards older checkpoints and scopes style changes to resolved consumers',()=>{
+  const cache={last:{environment:{},metrics:new Map(),flow:new Map()}};
+  const frame=(size,mode,font)=>{
+    const word={styleSheet:{styles:[{id:'heading',fontSize:size}]},blocks:[]};
+    const pass=startDocxReflow(cache,word,{mode,font});
+    pass.measure('head',JSON.stringify({fontSize:size}),()=>size);
+    pass.measure('plain','direct-12',()=>12);
+    return JSON.parse(pass.finish());
+  };
+  assert.equal(frame(12,'standard','a').reason,'schema');
+  assert.deepEqual(frame(18,'standard','a').measuredKeys,['head']);
+  assert.equal(frame(18,'desktop','a').measured,2);
+  assert.deepEqual(frame(18,'desktop','b').invalidatedBy,['font']);
+  assert.equal(frame(18,'desktop','a').measured,2);
 });

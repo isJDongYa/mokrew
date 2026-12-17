@@ -198,3 +198,71 @@ export async function checkClusterBoundary(ctx){
   for(let i=1;i<items.length;i++)await checkHistory('redo-'+i,'重做',items[i],1);
   await save(current);
 }
+
+export async function checkWordLayoutProfile(ctx){
+  const {d,log,edit,state,focus,save,checkHistory}=await exercise(ctx,'profile');
+  const {evaluate,hit,ui,until,shot,host,activeDocument}=ctx;
+  const readPaper=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),
+    view:'word-agent-ast',selector:{scope:'page',page:1,limit:80}})).content.word;
+  const start='ALPHA 417',short=start+'2'.repeat(22),long=short+'2'.repeat(11);
+  await state('start',start);
+  await focus(start.length);
+  await d.typing('2'.repeat(22));
+  const first=await state('short',short);
+  await edit(first,short.length,short.length,'2'.repeat(11));
+  const baseline=await state('wide',long);
+  assert.equal(baseline.layout.breaks,0);
+  const version=await d.status();
+  const root=host.runtime.tree.startById('mokrew.document.docx').get(await activeDocument()).native;
+  const ast=root.ast();
+  const bytes=hash(root.serialize());
+  const inspect=async(expected,source)=>{
+    const first=await until(async()=>{
+      const page=await readPaper().catch(()=>undefined);
+      if(page?.environment.includes('/'+expected+'/') && page.items[0]?.text===long)return page;
+    },'published profile '+expected);
+    const paper=await evaluate(`(()=>{
+      const p=${ui(target)},s=getComputedStyle(p);
+      return {wordBreak:s.wordBreak,overflowWrap:s.overflowWrap,source:p.dataset.wordBreakProfile,
+        report:JSON.parse(${ui(surface)}.dataset.wordReflow??'null')};
+    })()`);
+    const step=await state('profile-'+expected,long);
+    assert.equal(paper.source,source);
+    assert.equal(root.ast(),ast);
+    assert.equal(hash(root.serialize()),bytes);
+    const {cursor,revision}=await d.status();
+    assert.equal(cursor,version.cursor);assert.equal(revision,version.revision);
+    log('published-'+expected,{paper,first,cursor,revision,bytes});
+    return {first,paper,step};
+  };
+  const before=await inspect('standard');
+  const toggle=async()=>{
+    await hit('view tools','.document-ribbon [role=tab][aria-label="视图"]');
+    await hit('toggle line profile','.document-ribbon button[aria-label="兼容断行"]:enabled');
+  };
+  await toggle();
+  const targetMode=await inspect('desktop','consecutive-digits');
+  assert.ok(targetMode.paper.report.invalidatedBy.includes('layoutProfile'));
+  assert.notEqual(before.first.layoutId,targetMode.first.layoutId);
+  assert.equal(targetMode.paper.wordBreak,'normal');
+  assert.equal(targetMode.paper.overflowWrap,'anywhere');
+  assert.equal(targetMode.step.layout.lines.at(-1).end,long.length);
+  await shot('word-profile');
+  const old=before.first;
+  // A real delayed page and selection for the previous measurement environment.
+  await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'word-paper-positions',
+    revision:version.revision,serial:old.layoutSerial,environment:old.environment,
+    pages:[{label:old.label,spans:old.items.map(t=>({paragraphId:t.paragraphId,start:t.startOffset,end:t.endOffset}))}],
+    selection:{start:{paragraphId:old.items[0].paragraphId,offset:0},end:{paragraphId:old.items[0].paragraphId,offset:2}}});
+  const guarded=await readPaper();
+  assert.equal(guarded.layoutId,targetMode.first.layoutId);
+  log('late',{old:old.layoutSerial,live:guarded.layoutSerial,layoutId:guarded.layoutId});
+  await toggle();
+  const again=await inspect('standard');
+  assert.equal(again.first.layoutId,before.first.layoutId);
+  assert.deepEqual(again.step.layout.lines,baseline.layout.lines);
+  const drop=await checkHistory('undo','撤销',short,-1);
+  assert.equal(drop.layout.lines.length,1);
+  await checkHistory('redo','重做',long,1);
+  await save(long);
+}

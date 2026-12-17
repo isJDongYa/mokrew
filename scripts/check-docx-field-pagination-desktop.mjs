@@ -7,7 +7,10 @@ import { probe } from './check-docx-page-geometry-desktop.mjs';
 
 export { fieldPaginationFixtures };
 
-export async function checkDocxFieldPagination(context) {
+export async function checkDocxFieldDigits(context) {
+  return checkDocxFieldPagination(context,96);
+}
+export async function checkDocxFieldPagination(context, prefix = 0) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, activeDocument, waitForForm,
     resize, project, savedChecklistSamples, toggleMax, ui, host, valueOf } = context;
   const [name] = fieldPaginationFixtures;
@@ -24,10 +27,14 @@ export async function checkDocxFieldPagination(context) {
   const expectedTableRow = (word, title) => word.blocks.find(item => item.type === 'paragraph' && item.text.startsWith(title + '\t'));
   const field = (word, instruction) => word.fields.find(item => item.instruction === instruction);
 
+  if (prefix) {
+    const cover=Array.from({length:prefix},(_,i)=>'<w:p><w:r><w:t>Index '+(i+1)+'</w:t><w:br w:type="page"/></w:r></w:p>').join('');
+    paper.prepare(xml=>xml.replace('<w:body>','<w:body>'+cover).replace('<w:pgNumType w:start="8"','<w:pgNumType w:start="1"'));
+  }
   await resize(1720, 1020);
   await openOffice(name, '.office-page');
   const initial = await headingPage(firstHeading);
-  assert.equal(initial, '8');
+  assert.equal(initial, prefix?'97':'8');
   const titles=(await read()).blocks.filter(b=>b.outlineLevel===0).map(b=>b.text);
   assert.equal(titles.length,20);
   const tocPages=()=>evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(body)}),p=>({
@@ -35,6 +42,7 @@ export async function checkDocxFieldPagination(context) {
     entries:Array.from(p.querySelectorAll('p[data-paragraph]'),b=>[b.dataset.paragraph,b.textContent])
   }))`);
   const before=await tocPages();
+  if(prefix)assert.equal(before.length,99);
   assert.equal(before.filter(p=>p.entries.some(([,t])=>t.includes('Previous commissioning contents'))).length,1);
   const baseline=await status();
   const undoRedo=async(label,beforeEdit,afterEdit)=>{
@@ -66,7 +74,7 @@ export async function checkDocxFieldPagination(context) {
       assert.ok(drawn[target.physical-1].entries.some(([id,t])=>id===heading.id&&t.trim()===title),title);
       return {title,entry:entry.physical,target:target.physical,printed:target.label};
     });
-    assert.deepEqual([...new Set(rows.map(r=>r.entry))],[1,2]);
+    assert.deepEqual([...new Set(rows.map(r=>r.entry))],[prefix+1,prefix+2]);
     assert.equal(pages.length,before.length+1);
     assert.equal(field(doc,'NUMPAGES').result,String(pages.length));
     assert.equal(field(doc,'PAGEREF ArchiveTarget \\h').result,rows.find(r=>r.title===archiveHeading).printed);
@@ -103,7 +111,7 @@ export async function checkDocxFieldPagination(context) {
 
     await until(async () => {
       const label = await headingPage(firstHeading);
-      return label && label !== initial && Boolean(await evaluate(`document.querySelector(${JSON.stringify(body)})?.innerText.includes('Intake readings')`));
+      return label && label !== initial && Boolean(await evaluate(`document.querySelectorAll(${JSON.stringify(body)})[${prefix}]?.innerText.includes('Intake readings')`));
     }, 'Adding the actual contents rows shifts the earliest body heading onto a later page');
     const after = await headingPage(firstHeading);
     const delayed = await headingPage(archiveHeading);
@@ -114,6 +122,11 @@ export async function checkDocxFieldPagination(context) {
     assert.equal(await evaluate('document.querySelector(".tab[data-active=true] .tab-dirty").hidden'), false);
     const iterations = await evaluate('window.wordFieldLayoutPasses.filter(i => i.kind === "word.updateHeadingContents")');
     assert.ok(iterations.length >= 2 && iterations.length <= 4);
+    if(prefix){
+      assert.equal(iterations[0].count,99);
+      assert.equal(iterations.at(-1).count,100);
+      assert.equal(delayed.length,3);
+    }
     assert.equal((await status()).cursor,baseline.cursor+1);
     await undoRedo('contents',w=>!expectedTableRow(w,firstHeading)&&w.blocks.some(b=>b.text.includes('Previous commissioning contents')),
       w=>expectedTableRow(w,firstHeading)?.text===firstHeading+'\t'+after);

@@ -35,7 +35,7 @@ function pageMetrics(input:LayoutBox) {
 }
 
 type Page = { blank?:boolean; sectionPage?: number; sectionPages?:number; metrics?: LayoutBox; label: string; sectionId?:string; storyType?:string; width?:number; height?:number; spans: Span[] };
-type Layout = { key: string; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
+type Layout = { key: string; complete:boolean; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
 const layouts = new WeakMap<DocxReadAst, Layout>();
 // Undo can restore the very same immutable root at a newer revision. Keep
 // ordering even across an empty page list so a late callback cannot revive it.
@@ -45,6 +45,7 @@ const latest = new WeakMap<DocxReadAst, {key:string; serial:number; revision?:nu
 // rendered fragments. Dereference every fragment against the pinned AST on read.
 export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<string, unknown>) {
   const pages = input.pages as Page[];
+  const complete = input.complete!==false;
   const selection = input.selection as Range | undefined;
   const environment = input.environment;
   const serial = Number(input.serial);
@@ -82,12 +83,12 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
     page.sectionPage=(counts.get(page.sectionId) ?? 0)+1;
     counts.set(page.sectionId,page.sectionPage);
   }
-  for (const page of normalized) if (page.sectionId)page.sectionPages=counts.get(page.sectionId);
-  const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, normalized])));
+  if (complete) for (const page of normalized) if (page.sectionId)page.sectionPages=counts.get(page.sectionId);
+  const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, normalized, complete])));
   const point = ({paragraphId,offset}:Point) => Object.freeze({paragraphId,offset});
   const range = selection && Object.freeze({start:point(selection.start),end:point(selection.end),backward:!!selection.backward});
   latest.set(ast, { key, serial, revision });
-  layouts.set(ast, { key, pages: normalized, environment, fingerprint, serial,
+  layouts.set(ast, { key, complete, pages: normalized, environment, fingerprint, serial,
     ...(range ? { selection:range } : {}) });
 }
 
@@ -132,6 +133,9 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
   const selection = layout.selection;
   const selected = scope === 'selection';
   if (selected && !selection) throw new Error('当前纸面没有可读取的选区');
+  if (!layout.complete && !selected && Number.isSafeInteger(page) && page>layout.pages.length)
+    throw Object.assign(new Error('文稿仍在分页，请稍后重试。'),
+      {code:'docx-pagination-pending',retryable:true,laidOutPages:layout.pages.length});
   if (!selected && (!Number.isSafeInteger(page) || page < 1 || page > layout.pages.length))
     throw Object.assign(new RangeError('Word 物理页码超出范围'),{code:'docx-page-out-of-range'});
   const pages = selected ? layout.pages : [layout.pages[page - 1]!];
@@ -179,7 +183,8 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
     }
   }
   if (selected && nextOffset === undefined && !finished) throw new Error('Word 选区锚点已失效');
-  return { offset, items, nextOffset, pageCount: layout.pages.length, environment: layout.environment,
+  return { offset, items, nextOffset, paginationComplete:layout.complete, laidOutPages:layout.pages.length,
+    ...(layout.complete?{pageCount:layout.pages.length}:{}), environment: layout.environment,
     layoutId: layout.fingerprint, layoutSerial:layout.serial, offsetUnit: 'utf-16', interval: 'half-open',
     ...(selected ? { backward: !!selection?.backward, start:selection?.start, end:selection?.end } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
       sectionPage:pages[0]!.sectionPage, sectionPages:pages[0]!.sectionPages, blank:pages[0]!.blank===true,

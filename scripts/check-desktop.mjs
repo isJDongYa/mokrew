@@ -1359,6 +1359,24 @@ try {
     } : docxBatch === '45' ? {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
+      ...(process.env.MOKREW_DOCX_SCENARIO==='resumeTables' ? {
+        resumeTables: ['./check-docx-resume-desktop.mjs','resumeFiles','checkResumeTables'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='resumeChain' ? {
+        resumeChain: ['./check-docx-resume-desktop.mjs','resumeFiles','checkResumeChain'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='fieldDigits' ? {
+        fieldDigits: ['./check-docx-field-pagination-desktop.mjs','fieldPaginationFixtures','checkDocxFieldDigits'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='resumeStyles' ? {
+        resumeStyles: ['./check-docx-resume-desktop.mjs','resumeStyleFiles','checkResumeStyles'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='wordProgress' ? {
+        wordProgress: ['./check-docx-progress-desktop.mjs','progressFiles','checkWordProgress'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='wordProfile' ? {
+        wordProfile: ['./check-docx-boundaries-desktop.mjs','boundaryFiles','checkWordLayoutProfile'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='wordBoundary' ? {
         wordBoundary: ['./check-docx-boundaries-desktop.mjs','boundaryFiles','checkWordBoundary'],
       } : {}),

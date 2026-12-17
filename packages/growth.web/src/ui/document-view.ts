@@ -5,6 +5,7 @@ import { openSheetSolver, type SheetSolverPlan } from './sheet-solver.js';
 import { openSheetWhatIf } from './sheet-what-if.js';
 import { openSheetFormulaGroup } from './sheet-formula-group.js';
 import type { WorkbookXmlMap, WorkbookXmlValueCommand } from '@mokrew/contracts/spreadsheet-package';
+import { initialDocxExtent, docxLineRules, docxLayoutProfiles, type DocxLayoutProfile } from '@mokrew/document/docx/reflow';
 import { mapWordPoint, mapWordComposition, type WordPositionChange } from '@mokrew/document/docx/positions';
 import { wordLogicalRevisions, wordRevisionMembers, type WordRevisionRange } from '@mokrew/document/docx/revision-selection';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
@@ -649,17 +650,36 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let wordPapers: HTMLElement[] = [];
   let editableWordFragments: ReadonlyMap<string,HTMLElement[]> | undefined;
   const wordReflowCache = {};
+  let wordLayoutProfile:DocxLayoutProfile = docxLayoutProfiles.standard;
   let fontEpoch=0;
+  // The first read-only pass may end at an authored page boundary. A jump,
+  // printing and idle continuation all consume the same pending pass, once.
+  let firstWordPass=true;
+  let wordPrefix:{revision:number;pages:number;resume:(reason:'idle'|'jump'|'print')=>void}|undefined;
+  let resumeCause:'idle'|'jump'|'print'|undefined;
   let paperPositionsTimer = 0;
   let paperPositionGeneration = 0;
   // Never send DOM text to the document engine. Only publish fragment addresses
   // after the view has settled. A new revision invalidates the prior layout.
+  function nextPaperSerial() {
+    return lastWordLayoutSerial = Math.max(lastWordLayoutSerial + 1,
+      Math.round((performance.timeOrigin + performance.now()) * 1000));
+  }
+  // Invalidate published addresses before changing a derived environment.
+  // An older in-flight measurement is ordered before this empty report.
+  function clearPaperPositions() {
+    ++paperPositionGeneration;
+    window.clearTimeout(paperPositionsTimer);
+    if (document?.format !== 'docx') return;
+    void get({view:'word-paper-positions',revision:document.revision,serial:nextPaperSerial(),
+      environment:'pending',pages:[]}).catch(()=>{ /* A closed view needs no refresh. */ });
+  }
   function schedulePaperPositions() {
     if (disposed || document?.format !== 'docx') return;
     const revision = document.revision;
     const generation = ++paperPositionGeneration;
-    const serial = lastWordLayoutSerial = Math.max(lastWordLayoutSerial + 1,
-      Math.round((performance.timeOrigin + performance.now()) * 1000));
+    const pending = wordPrefix;
+    const serial = nextPaperSerial();
     window.clearTimeout(paperPositionsTimer);
     paperPositionsTimer = window.setTimeout(() => {
       if (disposed || generation !== paperPositionGeneration || document?.revision !== revision
@@ -682,13 +702,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),
         })),
       }));
-      void get({ view: 'word-paper-positions', revision, serial,
-        environment: [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, wordFontMetricsId(wordTypography)].join('/'),
+      void get({ view: 'word-paper-positions', revision, serial, complete:!pending,
+        environment: [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, window.devicePixelRatio, wordLayoutProfile.id, wordLayoutProfile.version, wordFontMetricsId(wordTypography)].join('/'),
         pages, selection: wordPaperSelection(documentRoot) }).catch(error => {
           if (!disposed && generation === paperPositionGeneration && document?.revision === revision
             && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
+        }).finally(()=>{
+          if (pending && wordPrefix===pending) window.requestIdleCallback(()=>pending.resume('idle'),{timeout:300});
         });
-    }, 140);
+    }, pending ? 0 : 140);
   }
   function updateReadingSelection() {
     if (document?.format === 'docx' && !wordEditable()) schedulePaperPositions();
@@ -715,7 +737,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   // the caret can be on the next sheet while the previous footer is visible.
   let wordCaretPage: { index: number; scrollTop: number } | undefined;
   function paintWordPageStatus(): void {
-    const label = local(['第 ', 'Page ']) + (wordCaretPage?.index ?? wordPage) + ' / ' + wordPapers.length;
+    const label = local(['第 ', 'Page ']) + (wordCaretPage?.index ?? wordPage) + ' / ' +
+      (wordPrefix ? local(['排版中，已排 ', 'Paginating, laid out '])+wordPrefix.pages : wordPapers.length);
     if (wordPageStatus.textContent !== label) wordPageStatus.textContent = label;
   }
   let wordSection: string | undefined;
@@ -2030,6 +2053,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const before=wordFontMetricsId(wordTypography);
     if (before===wordFontMetricsId(wordTypography,true)) return;
+    clearPaperPositions();
     wordTypography.availability.clear();
     fontEpoch++;
     content();
@@ -3324,6 +3348,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   };
   const wordWebLayout = button(local(['网页布局', 'Web layout']), () => setWordLayout('web'), 'globe');
   const wordOutlineLayout = button(local(['大纲视图', 'Outline view']), () => setWordLayout('outline'), 'list-tree');
+  const toggleWordBreakRules = () => {
+    if (document?.format !== 'docx' || paperInput.composing || wordStoryEdit) return;
+    const range = visibleWordTextRange();
+    wordViewportToRestore = wordViewportAnchor();
+    clearPaperPositions();
+    wordLayoutProfile = wordLayoutProfile===docxLayoutProfiles.standard ? docxLayoutProfiles.desktop : docxLayoutProfiles.standard;
+    controls();
+    content();
+    if (range) placeWordRange?.(range, true);
+    schedulePaperPositions();
+  };
   const wordTone = button(local(['护眼色', 'Paper tint']), () => {
     wordPaperTone = !wordPaperTone;
     localStorage.setItem(wordToneKey, wordPaperTone ? 'warm' : 'original');
@@ -5024,7 +5059,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             {pressed:outlineTools.enabled(),disabled:!!wordStoryEdit})),
           tools.primary(tools.action(['网页布局','Web layout'],'globe',()=>switchWordEditLayout('web'),
             {pressed:wordWebEditing,disabled:!!wordStoryEdit})),
-          tools.action(['护眼模式','Paper tint'],'sun',()=>{wordTone.click();syncRibbon()},{pressed:wordPaperTone}));
+          tools.action(['护眼模式','Paper tint'],'sun',()=>{wordTone.click();syncRibbon()},{pressed:wordPaperTone}),
+          tools.action(['兼容断行','Compatible line breaks'],'wrap-text',toggleWordBreakRules,
+            {pressed:wordLayoutProfile===docxLayoutProfiles.desktop,disabled:!!wordStoryEdit||wordWebEditing||outlineTools.enabled()}));
       }
       if (wordEditable() && viewTab) {
         const zoom=tools.group(['缩放','Zoom'],...wordZoomTools(tools,wordStatusTools));
@@ -6789,6 +6826,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const settings = obj(word.settings);
     const flags = obj(settings.flags);
     const reverseFold = flags.bookFoldRevPrinting === true;
+    if (!merged) wordPrefix?.resume('print');
     const useVisiblePages = !merged && !foldedPaperHeadings.size && wordPapers.length;
     const stream = useVisiblePages ? wordWindow : undefined;
     const currentMode = wordReview.projection;
@@ -7558,10 +7596,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return node;
     }, !printing && wordEditable(), floats, mark =>
       renderWordWatermark(mark, resource => deferredImages ? wordPageImage(resource) : pic(resource)), pictureUrl, hiddenBlocks,
-      !printing && viewport===documentRoot && wordEditable() ? {cache:wordReflowCache,
-        view:{viewId:id,markup,reviewMode:wordReview.projection,wordLayout,wordFieldCodes,wordIndexMarks,deferredImages,showHidden:show('marks'),
+      !printing && viewport===documentRoot ? {cache:wordReflowCache,
+        view:{viewId:id,editable:wordEditable(),markup,reviewMode:wordReview.projection,wordLayout,wordFieldCodes,wordIndexMarks,deferredImages,showHidden:show('marks'),
           pixelRatio:window.devicePixelRatio,locale:navigator.language,workbenchTheme:window.document.documentElement.dataset.theme,
-          fontEpoch,fontFamilies:[...(wordTypography?.families??[])]}} : undefined);
+          fontEpoch,fontFiles:wordTypography?.fontKey,fontFamilies:[...(wordTypography?.families??[])]}} : undefined,
+      wordLayoutProfile);
     for (const page of pages) addWordPageBackground(page, word);
     return pages;
   }
@@ -7885,14 +7924,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (style.suppressAutoHyphens === true || obj(obj(word.settings).flags).autoHyphenation === false) paragraph.style.hyphens = 'manual';
       else if (obj(obj(word.settings).flags).autoHyphenation === true) paragraph.style.hyphens = 'auto';
       paragraph.lang = text(obj(word.defaultLanguage).language);
-      if (style.kinsoku !== false && /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text(block.text))) {
+      const lineRules=docxLineRules(style,compatibility,text(block.text),wordLayoutProfile);
+      if (lineRules.eastAsian) {
         const language = list(block.runs).find(run => typeof run.eastAsiaLanguage === 'string')?.eastAsiaLanguage;
         paragraph.lang = text(language || obj(word.defaultLanguage).eastAsia) || paragraph.lang || 'zh';
-        paragraph.style.lineBreak = 'strict';
-        paragraph.style.overflowWrap = 'normal';
       }
-      if (style.kinsoku === false) paragraph.style.lineBreak = 'loose';
-      if (typeof style.wordWrap === 'boolean') paragraph.style.wordBreak = style.wordWrap ? 'break-all' : 'normal';
+      if (lineRules.lineBreak) paragraph.style.lineBreak = lineRules.lineBreak;
+      if (lineRules.overflowWrap) paragraph.style.overflowWrap = lineRules.overflowWrap;
+      if (lineRules.wordBreak) paragraph.style.wordBreak = lineRules.wordBreak;
+      if (lineRules.source!=='standard') paragraph.dataset.wordBreakProfile = lineRules.source;
       if (typeof style.topLinePunctuation === 'boolean') paragraph.style.setProperty('text-spacing-trim',style.topLinePunctuation ? 'trim-start' : 'space-all');
       else if (word.characterSpacingControl==='doNotCompress') paragraph.style.setProperty('text-spacing-trim','space-all');
       else if (word.characterSpacingControl==='compressPunctuation' || word.characterSpacingControl==='compressPunctuationAndJapaneseKana')
@@ -7911,12 +7951,6 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (compatibility.spacingInWholePoints)
           paragraph.style.lineHeight=Math.max(1,Math.round(sizePt*scale*(compatibility.noLeading?1:1.2)))+'pt';
       }
-      if (style.kinsoku===undefined) {
-        if (compatibility.doNotUseEastAsianBreakRules) paragraph.style.lineBreak='auto';
-        else if (compatibility.doNotWrapTextWithPunct || compatibility.applyBreakingRules) paragraph.style.lineBreak='strict';
-        else if (compatibility.useWord97LineBreakRules) paragraph.style.lineBreak='normal';
-      }
-      if (compatibility.lineWrapLikeWord6 && style.wordWrap===undefined) paragraph.style.overflowWrap='anywhere';
       if (compatibility.doNotWrapTextWithPunct && style.overflowPunctuation===undefined)
         paragraph.style.setProperty('hanging-punctuation','none');
       prepareWordParagraphSurface(paragraph, style);
@@ -12701,6 +12735,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordPictures.clear();
     wordGraphics.clear();
     wordPapers = [];
+    wordPrefix = undefined;
     wordCaretPage = undefined;
     editableWordFragments = undefined;
     wordWindow = undefined;
@@ -12803,8 +12838,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const previousCells = wordTarget.cellRange;
         const foldRanges = flowMode ? undefined : wordPaperHeadingRanges(word);
         const foldedBlocks = foldRanges && foldedPaperHeadings.size ? hiddenWordPaperBlocks(foldRanges, foldedPaperHeadings) : undefined;
+        const boundary=firstWordPass && !editable && !flowMode && wordPage===1 && !foldedBlocks
+          ? initialDocxExtent(word) : undefined;
+        firstWordPass=false;
+        const limited=boundary===undefined?word:{...word,blocks:list(word.blocks).slice(0,boundary),
+          sections:list(word.sections).map(section=>({...section,endBlockIndex:boundary}))};
         const pages = flowMode ? [renderWordFlow(word, flowMode)]
-          : renderWordPapers(word, documentRoot, wordReview.mode === 'markup', false, !editable, foldedBlocks);
+          : renderWordPapers(limited, documentRoot, wordReview.mode === 'markup', false, !editable, foldedBlocks);
+        if (boundary!==undefined) {
+          const revision=document.revision;
+          const resume=(reason:'idle'|'jump'|'print')=>{
+            if (controller.signal.aborted || disposed || document?.revision!==revision || wordPrefix?.resume!==resume) return;
+            wordPrefix=undefined;
+            resumeCause=reason;
+            content();
+          };
+          wordPrefix={revision,pages:pages.length,resume};
+          pages[0]!.dataset.wordLaidOutBlocks=String(boundary);
+          // A blocked transport must not prevent local navigation.
+          const fallback=window.setTimeout(()=>resume('idle'),1000);
+          controller.signal.addEventListener('abort',()=>window.clearTimeout(fallback),{once:true});
+        } else if (resumeCause) {
+          if (pages[0]) pages[0].dataset.wordResumed=resumeCause;
+          resumeCause=undefined;
+        }
         if (foldRanges?.size) mountWordPaperFolds(pages, foldRanges, foldedPaperHeadings, local, (heading, node) => {
           if (paperInput.composing || !node.isConnected) return;
           const range = currentWordRange();
@@ -12868,6 +12925,24 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         setWordBodyCount(countWordBody(word));
         openPage = pagesView?.jump;
+        if (wordPrefix && pagesView) {
+          const pending=wordPrefix;
+          const jump=(target:number)=>{
+            if (target<=pages.length) return pagesView.jump(target);
+            pending.resume('jump');
+            if (openPage!==jump) openPage?.(target);
+          };
+          openPage=jump;
+          const indicator=pageTools.querySelector<HTMLElement>('.pdf-total');
+          if (indicator) indicator.textContent='/ …';
+          const field=pageTools.querySelector<HTMLInputElement>('input[type=number]');
+          field?.removeAttribute('max');
+          field?.addEventListener('change',event=>{
+            if (!(Number(field.value)>pages.length))return;
+            event.stopImmediatePropagation();
+            jump(Number(field.value));
+          },{capture:true,signal:controller.signal});
+        }
         const tableAtRuler = () => {
           const id = text(wordTarget.table?.id);
           if (!id) return;

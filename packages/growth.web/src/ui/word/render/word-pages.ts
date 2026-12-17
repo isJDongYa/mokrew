@@ -1,4 +1,4 @@
-import { exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
+import { docxOrphanLines, docxConstraintOrigins, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
 import { pageNumberText } from '../../word-page-number.js';
 import { startWordReflow, type WordReflowCache, type WordReflowPass } from './word-reflow.js';
 import { recordWordBreak, recordWordPageUsage, wordDeviceScale } from './word-page-metrics.js';
@@ -237,12 +237,12 @@ function repaintFootnoteLabels(papers: readonly Paper[], labels: ReadonlyMap<str
 export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories = false,
   frames = new Map<string, WordFloatingFrame>(), watermark?: (mark: Fields) => HTMLElement | undefined,
   borderImage?: (resource: string) => Promise<string>, hiddenBlocks?: ReadonlySet<number>,
-  reflow?:{cache:WordReflowCache;view:Fields}): HTMLElement[] {
+  reflow?:{cache:WordReflowCache;view:Fields}, profile?:DocxLayoutProfile): HTMLElement[] {
   let active:WordReflowPass|undefined;
   const layout = (floating:readonly WordFloatingPlacement[],labels:ReadonlyMap<string,string>) => {
     active=reflow && document.fonts.status==='loaded'
-      ? startWordReflow(reflow.cache,word,{...reflow.view,noteLabels:[...labels],folded:hiddenBlocks && [...hiddenBlocks]}) : undefined;
-    return layoutWordPages(word,viewport,render,editStories,floating,watermark,labels,hiddenBlocks,active);
+      ? startWordReflow(reflow.cache,word,{...reflow.view,noteLabels:[...labels],folded:hiddenBlocks && [...hiddenBlocks],layoutProfile:profile}) : undefined;
+    return layoutWordPages(word,viewport,render,editStories,floating,watermark,labels,hiddenBlocks,active,profile);
   };
   let footnoteLabels = new Map<string, string>() as ReadonlyMap<string, string>;
   function compose(floating: readonly WordFloatingPlacement[]): Paper[] {
@@ -284,7 +284,7 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
 
 function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories: boolean,
   floating: readonly WordFloatingPlacement[], watermark: ((mark: Fields) => HTMLElement | undefined) | undefined,
-  footnoteLabels: ReadonlyMap<string, string>, hiddenBlocks?: ReadonlySet<number>, reflow?:WordReflowPass): WordPageLayout {
+  footnoteLabels: ReadonlyMap<string, string>, hiddenBlocks?: ReadonlySet<number>, reflow?:WordReflowPass,profile?:DocxLayoutProfile): WordPageLayout {
   const deviceScale = wordDeviceScale();
   const blocks = items(word.blocks);
   const originalSections = items(word.sections);
@@ -567,11 +567,23 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin],[data-word-scale]') ? undefined
         : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent]));
     const remeasured = new Set<number>();
+    const origins = pass && docxConstraintOrigins(flow);
+    const dependencies = new Map<number,number[]>();
     const measured = [...widths].map(width => {
       probeBody.style.width = width + 'px';
       return [width, flow.map(({ node },index) => {
+        let observed=false;
         const read = () => {
-          if (pass) remeasured.add(index);
+          observed=true;
+          if (pass && !remeasured.has(index)) {
+            remeasured.add(index);
+            const origin=origins![index]!;
+            if (origin < index) {
+              const group=dependencies.get(origin)??[];
+              group.push(index);
+              dependencies.set(origin,group);
+            }
+          }
           layoutWordTabs(node);
           const rows = node instanceof HTMLTableElement ? [...node.rows] : [];
           const heights = rows.map(row => row.getBoundingClientRect().height);
@@ -580,7 +592,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             ...(rows.length ? { tableStart: wordTableStartHeight(rows, heights) } : {}),
             tableGeometry: node instanceof HTMLTableElement ? wordTableGeometry(node) : undefined };
         };
-        return pass ? pass.measure(sectionIndex+'/'+width+'/'+identities![index],sources?.[index],read) : read();
+        const result = pass ? pass.measure(sectionIndex+'/'+width+'/'+identities![index],sources?.[index],read) : read();
+        if (result.rows.length) pass?.rowCount(result.rows.length,observed);
+        return result;
       })] as const;
     });
     const measurements = new Map(measured);
@@ -754,7 +768,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     }
     function placeParagraph(index: number, block: Fields, node: HTMLElement): void {
       const style = object(block.paragraphFormat);
-      const minimumLines = style.widowControl === false ? 1 : 2;
+      const minimumLines = docxOrphanLines(style,profile);
       let split = false;
       for (;;) {
         if (!split) restoreWordTabs(node, measure(index).tabs);
@@ -852,6 +866,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     for (const [index, { block, before, node }] of flow.entries()) {
       if (before && (used > 0 || tallest > 0 || offset > 0)) advance(before);
       if (node.tagName === 'P') {
+        for (const source of dependencies.get(index)??[]) {
+          pass!.dependency(pages.length,identities![index]!,identities![source]!,source-index+1);
+        }
         // Keep chains depend on the following block. Split, wrapped and
         // note-bearing paragraphs always go through the full fitting path.
         const independent = object(block.paragraphFormat).keepWithNext !== true && sources?.[index];
@@ -982,6 +999,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
           if (mustBreak && !canAdvance && !individual && end > repeat &&
               expandWordTableMerges(group, rowIndex === 0 ? repeat : 0)) {
             for (const row of group) expanded.add(row);
+            pass?.splitRow();
             decision('merge-split', group[0]!, total + repeated);
             continue rowGroups;
           }
@@ -1006,6 +1024,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
                 fragment.append(header);
               }
               decision(last.dataset.wordCanSplit === 'false' ? 'cant-split-relaxed' : 'row-split',last,total);
+              pass?.splitRow();
               fragment.append(split.take());
               used += headerPrefix + split.height;
               addNotes(partNotes);

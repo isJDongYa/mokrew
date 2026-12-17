@@ -1,3 +1,4 @@
+import { sha256Hex } from '@mokrew/document/metadata/sha256';
 type FontFields = Record<string, unknown>;
 type FontAsset = { base64: string };
 export type WordFontPart = { family: string; path: string; style: string; weight: string };
@@ -355,16 +356,17 @@ export function wordFontMetricsId(typography?:WordTypography, refresh=false) {
   if (!refresh && previous?.count===typography.used.size)return previous.id;
   const ctx=document.createElement('canvas').getContext('2d');
   if(!ctx)return '';
-  let hash=2166136261;
+  // Font programs can differ while all the probe glyphs have identical
+  // metrics. Include the immutable source identities supplied by the parser.
+  const keys:unknown[]=[typography.fontKey??typography.parts, typography.failedFaces];
   for(const name of Array.from(typography.used).sort()) {
     for(const variant of ['normal','bold','italic','italic bold']){
       ctx.font=variant+' 32px '+wordFontFamily(name,typography);
       const m=ctx.measureText('Mwi1文、𠮷あ한عא∫👩‍💻');
-      const record=[name,variant,m.width,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent].join('/');
-      for(let i=0;i<record.length;i++)hash=Math.imul(hash^record.charCodeAt(i),16777619);
+      keys.push([name,variant,m.width,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent]);
     }
   }
-  const id=(hash>>>0).toString(16);
+  const id=sha256Hex(JSON.stringify(keys));
   if (refresh && previous?.id!==id) tableLineMetrics.delete(typography);
   measurements.set(typography,{count:typography.used.size,id});
   return id;

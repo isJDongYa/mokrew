@@ -1,3 +1,5 @@
+export { initialDocxExtent, docxLayoutTarget, docxLayoutProfiles, docxLineRules, docxOrphanLines, docxConstraintOrigins, type DocxLayoutProfile } from './layout-profile.js';
+
 // Format-specific pagination rules. The device supplies measured line boxes,
 // note extents and column geometry, never a second editable paragraph model.
 type Fields = Record<string,unknown>;
@@ -77,7 +79,10 @@ function intervals(pages:Iterable<number>) {
 }
 
 type Step = { input:string; advances:('page'|'column')[]; used:number; trailing:number };
-type Snapshot<Metrics> = { environment:Record<string,string>; metrics:Map<string,{input:string;value:Metrics}>; flow:Map<string,Step> };
+// A cache without the current format version cannot prove that it stored
+// every pagination dependency (notably continuation notes and numbering).
+const cacheSchema = 2;
+type Snapshot<Metrics> = { schema:number; environment:Record<string,string>; metrics:Map<string,{input:string;value:Metrics}>; flow:Map<string,Step> };
 
 // Caches live for one desktop document view. Values are measurements and
 // placement decisions, never DOM nodes, closures, document references or HTML.
@@ -91,7 +96,12 @@ export function startDocxReflow<Metrics>(owner:DocxPaginationCache<Metrics>, wor
   const reusedPages = new Set<number>();
   // schemaFamilies counts XML elements. Splitting a run changes these
   // diagnostics without changing any other paragraph's layout inputs.
-  const {blocks:_blocks,stories:_stories,outline:_outline,schemaFamilies:_schemaFamilies,...settings}=word;
+  // The engine has resolved paragraph, character and table inheritance
+  // into each block. Editing a style must not evict unrelated measurements.
+  // Document defaults still influence blocks that lack explicit properties.
+  const {blocks:_blocks,stories:_stories,outline:_outline,schemaFamilies:_schemaFamilies,
+    styleSheet,styles:_styles,styleCompanions:_companions,...settings}=word;
+  settings.styleDefaults=(styleSheet as Fields|undefined)?.documentDefaults;
   // Block offsets are recomputed when the flow is sliced. Section identity
   // and all of its layout properties still participate in the environment.
   if (Array.isArray(settings.sections)) settings.sections=settings.sections.map(section=>{
@@ -100,12 +110,15 @@ export function startDocxReflow<Metrics>(owner:DocxPaginationCache<Metrics>, wor
     return properties;
   });
   const environment=Object.fromEntries(Object.entries({...settings,...view}).map(([k,v])=>[k,JSON.stringify(v)]));
-  const last=owner.last?.environment;
+  const last=owner.last?.schema===cacheSchema ? owner.last.environment : undefined;
   const invalidatedBy=last?[...new Set([...Object.keys(environment),...Object.keys(last)])].filter(k=>environment[k]!==last[k]):[];
-  const reason=!owner.last?'cold':invalidatedBy.length?'environment':'match';
+  const reason=!owner.last?'cold':!last?'schema':invalidatedBy.length?'environment':'match';
   const previous=reason==='match'?owner.last:undefined;
-  const current:Snapshot<Metrics>={environment,metrics:new Map(),flow:new Map()};
-  const stats={reason,invalidatedBy,measured:0,reused:0,planned:0,restored:0,restoredRows:0,
+  const current:Snapshot<Metrics>={schema:cacheSchema,environment,metrics:new Map(),flow:new Map()};
+  const rows={measured:0,reused:0,split:0};
+  const measuredKeys:string[]=[];
+  const dependencies:{source:string;start:string;length:number;page:number}[]=[];
+  const stats={reason,rows,dependencies,measuredKeys,invalidatedBy,measured:0,reused:0,planned:0,restored:0,restoredRows:0,
     firstAffected:0,lastAffected:0,restoredAfter:0,splitFallbacks:0};
   const changed=(page:number)=>{
     dirtyPages.add(page);
@@ -114,6 +127,15 @@ export function startDocxReflow<Metrics>(owner:DocxPaginationCache<Metrics>, wor
     stats.restoredAfter=0;
   };
   return {
+    dependency(page:number,start:string,source:string,length:number) {
+      changed(page);
+      if (dependencies.length<64) dependencies.push({source,start,length,page});
+    },
+    rowCount(count:number,measured:boolean) {
+      if (measured) rows.measured+=count;
+      else rows.reused+=count;
+    },
+    splitRow() { rows.split++ },
     replan(page:number) { ++stats.planned; changed(page) },
     measure(key:string,input:string|undefined,read:()=>Metrics) {
       const cached=previous?.metrics.get(key);
@@ -124,6 +146,7 @@ export function startDocxReflow<Metrics>(owner:DocxPaginationCache<Metrics>, wor
       }
       const value=read();
       ++stats.measured;
+      if (measuredKeys.length<128) measuredKeys.push(key);
       if (input) current.metrics.set(key,{input,value});
       return value;
     },

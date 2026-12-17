@@ -1,3 +1,4 @@
+import { docxLayoutTarget, docxLayoutProfiles } from '@mokrew/document/docx/reflow';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
 import type { WordConformance, WordConversion, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
@@ -29,9 +30,13 @@ type WordSession = Omit<NativeSession, 'ast'> & {
 export function create(device?: DocumentDevice) {
   return new NativeFormat('docx', {
     device,
-    policy: () => [
+    policy: target => [
       {rule:'pagination',behavior:'section-and-paragraph-constraints',basis:'document'},
       {rule:'keep-lines',behavior:'relax-only-if-taller-than-empty-page',basis:'standard'},
+      {rule:'word-wrap',behavior:'explicit-paragraph-before-legacy-default',basis:'document'},
+      docxLayoutTarget(target)===docxLayoutProfiles.desktop
+        ? {rule:'implicit-digits',behavior:'whole-word-then-emergency-split',basis:'observed',evidence:'DOCX-07-ST-05/06'}
+        : {rule:'implicit-digits',behavior:'language-line-break',basis:'standard'},
     ],
     originalIfUnchanged: true,
     async projection({ native, source }, request, signal) {
