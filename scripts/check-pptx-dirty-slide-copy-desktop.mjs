@@ -20,7 +20,9 @@ export async function checkPptxDirtySlideCopyDesktop(context) {
     const digest = createHash('sha256').update(readFileSync(input)).digest('hex');
     console.log('Opening saved native copy ' + output + ' SHA-256 ' + digest);
     await openOffice(fixture, '.slide-surface');
-    await hit('enter the reopened presentation editor', 'button.document-mode[aria-label="编辑"]');
+    const editing=async()=>(await host.runtime.dispatch('document.status',{id:await activeDocument()})).mode==='edit';
+    if (!await editing()) await hit('enter the reopened presentation editor', 'button.document-mode[aria-label="编辑"]');
+    await until(editing,'reopened presentation is editable');
   };
   const view = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
   const page = number => '.document-body .slide-surface[data-document-page="' + number + '"]:not([hidden])';

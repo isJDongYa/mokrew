@@ -2302,7 +2302,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const editTable = document?.format === 'pptx' && (tableChange(native) || native.kind === 'document.batch' && list(native.commands).some(tableChange));
     const editAction = native.kind === 'presentation.setShapeAction' || native.kind === 'document.batch'
       && list(native.commands).some(item=>item.kind === 'presentation.setShapeAction');
-    if (cellId || characterFormat || (paragraphFormat || objectFormat) && editor || (editTable || editAction) && currentSlideInlineEditor()
+    const deletingShape = native.kind === 'presentation.deleteShape' || native.kind === 'document.batch'
+      && list(native.commands).some(item => item.kind === 'presentation.deleteShape');
+    if (deletingShape) await settleSlideDeletion();
+    else if (cellId || characterFormat || (paragraphFormat || objectFormat) && editor || (editTable || editAction) && currentSlideInlineEditor()
       || native.kind === 'presentation.setCustomProperty') {
       await commitInput(true);
     }
@@ -3762,9 +3765,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await deleteSlideObjects(item.id, ids);
   }
 
+  // A ribbon click can keep the caret in an about-to-be-deleted shape.
+  // Finish the edit before taking the deletion revision. Otherwise the
+  // draft guard keeps the previous surface mounted after the AST changes.
+  async function settleSlideDeletion(): Promise<void> {
+    const editor = currentSlideInlineEditor();
+    if (editor?.composing()) throw new Error(local(['请先完成文字输入', 'Finish composing text before deleting an object']));
+    if (editor || slideTextWrites.size) await flushSlideEdits();
+    else await pendingMutation;
+  }
+
   async function deleteSlideObjects(slideId: unknown, ids: readonly string[]): Promise<void> {
     if (!ids.length) return;
-    await pendingMutation;
+    await settleSlideDeletion();
     if (document?.format !== 'pptx' || document.mode !== 'edit') return;
     const page = list(obj(snapshot.presentation).slides).find(page => page.id === slideId);
     const removed = new Set(ids);
