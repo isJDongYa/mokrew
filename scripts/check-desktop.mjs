@@ -552,6 +552,9 @@ try {
       lifecycle: ['./check-pptx-lifecycle-desktop.mjs', 'pptxLifecycleFixtures', 'checkPptxLifecycleDesktop'],
       slideRoster: ['./check-pptx-slide-roster-desktop.mjs', 'pptxSlideRosterFixtures', 'checkPptxSlideRosterDesktop'],
       astRender: ['./check-pptx-ast-render-desktop.mjs', 'pptxAstRenderFixtures', 'checkPptxAstRenderDesktop'],
+      ...(process.env.MOKREW_PPTX_SCENARIO==='textFitRevisions' ? {
+        textFitRevisions: ['./check-pptx-fit-desktop.mjs','fitFixtures','checkFitRevisions'],
+      } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='session417' ? {
         session417: ['./check-pptx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
