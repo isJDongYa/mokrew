@@ -1359,6 +1359,12 @@ try {
     } : docxBatch === '45' ? {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
+      ...(process.env.MOKREW_DOCX_SCENARIO==='wordBoundary' ? {
+        wordBoundary: ['./check-docx-boundaries-desktop.mjs','boundaryFiles','checkWordBoundary'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='clusterBoundary' ? {
+        clusterBoundary: ['./check-docx-boundaries-desktop.mjs','boundaryFiles','checkClusterBoundary'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='relayRevision' ? {
         relayRevision: ['./check-docx-relay-revisions-desktop.mjs','relayFiles','checkRelayDesktop'],
       } : {}),
