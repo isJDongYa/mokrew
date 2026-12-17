@@ -86,6 +86,7 @@ for(const strict of [false,true]){
       for(const invalid of [{categoriesFormula:'Missing!C2:C5'},{valuesFormula:'[book]Data!B2:B5'},
         {valuesFormula:area('D',2,4)},{categoriesFormula:'Other!A1:B2'},{seriesNameFormula:'Other!C1:C2'},{seriesName:'Literal'}])
         reject(s,{...op,...invalid},/worksheet|点数|标题单元格/u);
+      reject(s,command(s,'updateChartSeries',{seriesIndex:0,valuesFormula:area('D',2,4)}),/点数/u);
       const change=s.apply({kind:'document.batch',commands:[set('C3',0),set('D1','Revised'),
         {kind:'sheet.setCell',sheet:second,cell:'D5',value:null,formula:{kind:'normal',text:'B5*3'}},set('B5',22)]});
       assert.ok(change.changedParts.includes(drawing(s).chartPartPath));

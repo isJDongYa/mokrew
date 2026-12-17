@@ -104,7 +104,7 @@ export async function checkSessionDesktop(ctx, options) {
     const overview=async()=> (await read({xlsx:{scope:'overview'}})).content.xlsx.items;
     const add=async label=>{
       await mutate('create-'+label,async()=>{
-        await hit('new worksheet','.worksheet-new-tab');
+        await evaluate(ui('.worksheet-new-tab')+".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
         const input='.form-popover input[aria-label="工作表名"]';
         await wait(input);
         await evaluate(`(()=>{const e=${ui(input)};e.value=${JSON.stringify(label)};e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
@@ -117,6 +117,7 @@ export async function checkSessionDesktop(ctx, options) {
     await mutate('remove-Data',async()=>{
       await evaluate(ui(tab('Data'))+".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
       await hit('delete Data','[role=menuitem][aria-label="删除工作表"]');
+      await hit('confirm deletion','.sheet-tab-dialog[open] button[aria-label="删除"]');
     });
     await until(async()=>!(await exists(tab('Data'))),'tab removed');
     assert.ok(!(await overview()).some(s=>s.name==='Data'));

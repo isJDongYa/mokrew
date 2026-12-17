@@ -347,7 +347,7 @@ export async function viewSingle(context){
   await check(1);await t.shot('single');await check(2);await check(1);
   await t.view('多页');const spread=await sheets(context,t,'spread');
   assert.equal(spread.pages.length,2);assert.ok(spread.pages[1].x>spread.pages[0].x);
-  const cover='.page-mode-controls '+button('独立封面');await t.click(cover);
+  const cover='.page-mode-controls '+button('独立封面');await clickWordRibbon(context,cover);await t.idle();
   const front=await sheets(context,t,'cover');assert.deepEqual(front.pages.map(p=>p.number),[1]);await t.shot('cover');
   await t.number(2);const pair=await sheets(context,t,'book');assert.deepEqual(pair.pages.map(p=>p.number),[2,3]);await t.shot('pair');
   await context.resize(680,800);await t.idle();const narrow=await sheets(context,t,'narrow');

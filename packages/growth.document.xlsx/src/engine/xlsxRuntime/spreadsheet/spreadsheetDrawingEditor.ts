@@ -713,7 +713,13 @@ export function applyXlsxUpdateChartSeriesEdit(entries, edit) {
         const read=chartReferenceReader(entries,context);
         const labels=categories||categoriesFormula!==undefined?chartVector(read,categoriesFormula):undefined;
         const numbers=chartVector(read,valuesFormula);
-        if(labels&&labels.length!==numbers.length)throw new Error('图表分类与数值的点数必须一致。');
+        // A category chart has independent label and value references. An
+        // endpoint drag changes just one of them. Explicit pairs and XY data
+        // must still identify corresponding points.
+        const paired = categoryKey === 'xVal' ||
+            (edit.categoriesFormula !== undefined && edit.valuesFormula !== undefined);
+        if (paired && labels && labels.length !== numbers.length)
+            throw new Error('图表分类与数值的点数必须一致。');
         function rebind(owner,kind,formula,next){
             const prior=wrapped(owner,kind);
             if(!prior)throw new Error('图表系列没有可更新的单一区域引用。');

@@ -54,7 +54,7 @@ export async function checkXlsxChartParts({activeDocument,call,evaluate,gridValu
   await wait(field,'editable grid ready');
   await pressEnter(field,'E3');
   await hit('open the Insert ribbon','.document-ribbon [data-office-tab=insert]');
-  await hit('insert a genuine source chart',command('插入图表'));
+  await hit('insert a genuine source chart',command('按公式插入图表'));
   for (const [label,value] of [['图表类型','bar'],['标题',title],['类别区域',categorySource(sheet,'bar')],['数值区域',valueSource(sheet)],
     ['系列名称','Observed shipments'],['显示图例','yes']]) {
     await valueOf('.form-popover [aria-label='+JSON.stringify(label)+']',value);
@@ -78,7 +78,7 @@ export async function checkXlsxChartParts({activeDocument,call,evaluate,gridValu
   const y=await evaluate(`(() => {
     const image=${ui(canvas)},ctx=image.getContext('2d'),data=ctx.getImageData(${x},45,1,208).data;
     const blue=[];
-    for(let y=0;y<208;y++) if(data[y*4]===66&&data[y*4+1]===121&&data[y*4+2]===181) blue.push(y+45);
+    for(let y=0;y<208;y++) if(data[y*4]===21&&data[y*4+1]===96&&data[y*4+2]===130) blue.push(y+45);
     return blue[Math.floor(blue.length/2)];
   })()`);
   assert.ok(y>45);
@@ -260,7 +260,9 @@ export async function checkXlsxChartAuthoring(context) {
       const width = plot.width, height = plot.height;
       const context = plot.getContext('2d'), data = context.getImageData(0, 0, width, height).data;
       const pixel = (x, y) => [...data.subarray((y*width+x)*4,(y*width+x)*4+3)].join(',');
-      const palette = ['66,121,181','210,118,69','64,131,112','138,99,161'];
+      // Accent 1–4 in this workbook's xl/theme/theme1.xml. The area fill
+      // below uses 35% of accent 1 over the white plot background.
+      const palette = ['21,96,130','233,113,50','25,107,36','15,158,213'];
       const colors = [0,0,0,0], horizontal = new Array(width).fill(0), vertical = new Array(height).fill(0);
       let fill = 0;
       for (let y = 40; y < height - 44; y++) for (let x = 40; x < width - 15; x++) {
@@ -268,7 +270,7 @@ export async function checkXlsxChartAuthoring(context) {
         if (index >= 0) colors[index]++;
         if (index === 0) { horizontal[x]++; vertical[y]++; }
         const [r,g,b] = color.split(',').map(Number);
-        if (r >= 185 && r <= 192 && g >= 204 && g <= 211 && b >= 226 && b <= 232) fill++;
+        if (r >= 171 && r <= 175 && g >= 197 && g <= 201 && b >= 209 && b <= 213) fill++;
       }
       const segments = (bins, min) => bins.reduce((count, amount, index) =>
         count + (amount > min && (index === 0 || bins[index - 1] <= min) ? 1 : 0), 0);
@@ -303,16 +305,29 @@ export async function checkXlsxChartAuthoring(context) {
         assert.ok(blue > 250 && pixels.fill > 20000, JSON.stringify(pixels));
         break;
       case 'scatter':
-        assert.deepEqual(pixels.scatter.slice(0, 4), Array(4).fill('66,121,181'));
-        assert.notEqual(pixels.scatter[4], '66,121,181');
+        assert.deepEqual(pixels.scatter.slice(0, 4), Array(4).fill('21,96,130'));
+        assert.notEqual(pixels.scatter[4], '21,96,130');
         break;
       default: assert.fail(type);
     }
   }
+  async function chartCommand(name) {
+    const command = ribbon(name);
+    await until(() => evaluate('Boolean(' + ui(command) + ')'), 'available command ' + name);
+    const group = await evaluate('(() => {const slot=' + ui(command) + '.closest(".office-group-slot");' +
+      'return {mode:slot.dataset.officeGroup, label:slot.querySelector(".office-group-trigger").ariaLabel}})()');
+    const label = '[aria-label=' + JSON.stringify(group.label) + ']';
+    if (group.mode === 'compact') await hit('show group ' + name, '.document-ribbon .office-group-trigger' + label);
+    if (group.mode === 'hidden') {
+      await hit('show more groups', '.document-ribbon .office-group-overflow');
+      await hit('show group ' + name, '[role=menuitem]' + label);
+    }
+    await hit(name, group.mode === 'inline' ? command : '.office-group-popup button[aria-label=' + JSON.stringify(name) + ']:not(:disabled)');
+  }
   async function openSeries(title) {
     await hit('select the real chart object ' + title, chartNode(title));
     await hit('open Chart Format', '.document-ribbon [role=tab][aria-label="图表格式"]');
-    await hit('open the native series data form', ribbon('编辑系列'));
+    await chartCommand('编辑系列');
     await until(() => evaluate('Boolean(' + ui(form('系列名称')) + ')'), 'show current chart series property values');
   }
 
@@ -326,7 +341,7 @@ export async function checkXlsxChartAuthoring(context) {
     await switchTo(sheet);
     await select('E3');
     await hit('open the Insert ribbon for ' + sheet, insert);
-    await hit('open Insert Chart', ribbon('插入图表'));
+    await hit('open Insert Chart', ribbon('按公式插入图表'));
     await until(() => evaluate('Boolean(' + ui(form('标题')) + ')'), 'show the chart type and data form');
     await valueOf(form('图表类型'), type);
     await valueOf(form('标题'), title);
@@ -350,13 +365,15 @@ export async function checkXlsxChartAuthoring(context) {
   const edited = await chartPixels('Shipment columns');
   verifyChart('bar', edited, true);
   assert.equal(edited.legend, revisedSeriesName);
-  assert.equal(edited.legendKey, '66,121,181');
+  assert.equal(edited.legendKey, '21,96,130');
   await shot('xlsx-74-revised-series-and-name');
 
   await switchTo('Pivot case');
   await select('B4');
   await hit('open Insert tools for the active PivotTable', insert);
-  await hit('create a chart owned by the active PivotTable', ribbon('透视图'));
+  // The selected cell paints before the contextual PivotTable commands.
+  await until(() => evaluate('Boolean(' + ui(ribbon('透视表详情')) + ')'), 'active cell belongs to the existing report');
+  await chartCommand('透视图');
   await until(() => evaluate('Boolean(' + ui(form('标题')) + ')'), 'show PivotChart title control');
   await valueOf(form('标题'), pivotTitle);
   await hit('write the native PivotChart and chart format relationship', '.form-popover button[type=submit]');
@@ -365,7 +382,8 @@ export async function checkXlsxChartAuthoring(context) {
   assert.equal(pivot.columnCount, 4);
   assert.ok(pivot.heights.slice(0, 3).every(height => height > pivot.heights[3]), JSON.stringify(pivot));
   await select('B4');
-  await hit('inspect the actual report connection', ribbon('透视表详情'));
+  await hit('open Insert report tools', insert);
+  await chartCommand('透视表详情');
   await until(() => evaluate(ui('.sheet-pivot-details .sheet-pivot-charts') + '?.textContent.includes("Pivot case!ShipmentTotals")'), 'paint the new chart-to-report link');
   await shot('xlsx-74-created-pivot-chart');
   await click('.sheet-pivot-details header button');
