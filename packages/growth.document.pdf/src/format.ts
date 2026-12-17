@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { record } from '@mokrew/contracts/schema';
 import type { CanvasEnvironment, FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { replacePdfImageUrls } from '@mokrew/document/canvas/images';
-import { NativeFormat, resourceUrl } from '@mokrew/document/native';
+import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/native';
 import { protectPdfPassword } from './engine/pdfRuntime/document/pdfPasswordProtection.js';
 import { protectPdfCertificates } from './engine/pdfRuntime/document/pdfPublicKeyProtection.js';
 import type { PdfProtectionSettings } from '@mokrew/contracts/document-engine';
@@ -134,6 +134,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     return { canvas, page, createCanvas, width: page.width, height: page.height };
   }
   return Object.assign(new PdfFormat({
+    device: drawing instanceof DocumentDevice ? drawing : undefined,
     policy: target => [
       {rule:'coordinates',behavior:'page-user-space',basis:'document'},
       {rule:'appearance',behavior:target.purpose === 'print' ? 'print-flags' : 'view-flags',basis:'standard'},

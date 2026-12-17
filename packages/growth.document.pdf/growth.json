@@ -89,6 +89,7 @@
       }
     },
     {
+      "optional": true,
       "trait": {
         "id": "sand.canvas",
         "version": 1,

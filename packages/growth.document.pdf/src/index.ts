@@ -1,3 +1,4 @@
+import { DocumentDevice } from '@mokrew/document/native';
 import { create } from './format.js';
 import { scanComposer } from './scan-compose.js';
 import { createBlankPdf, createPdfFromTemplate } from './blank-pdf.js';
@@ -15,7 +16,8 @@ import { pdfConformanceCopy } from './pdf-conformance-copy.js';
 
 export function start(wiring: Wiring, { store }: GrowthContext) {
   const temporary = join(store.paths.tmp, 'pdf');
-  const canvas = wiring.use(canvasSand);
+  const canvas = new DocumentDevice(wiring.optional(canvasSand), 'PDF 页面光栅化',
+    request => ['ocr', 'compare-pdf', 'pdf-image-export'].includes(String(request.view)));
   const network = wiring.use(net);
   const files=wiring.use({...file,operations:['existsSync','readFileSync','mkdirSync','atomicWrite','rmSync']});
   const processes=wiring.use({...processSand,operations:['spawn','openPipe']});
