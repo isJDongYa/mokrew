@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {checkSessionDesktop} from './check-document-session-desktop.mjs';
 const field=process.env.MOKREW_PDF_REVISION;
-const text=field==='rotate',check=field==='Approved';
-export const samples=[text?'arch07-input-2319972b44bc.pdf':'arch07-input-ba7b2d2b1be5.pdf'];
+const background=field==='image',text=field==='rotate'||background,check=field==='Approved';
+export const samples=[background?'pdf-ui-visual-native-backgrounds-20261210.pdf':text?'arch07-input-2319972b44bc.pdf':'arch07-input-ba7b2d2b1be5.pdf'];
 export async function verifyRevision(ctx){
   const {firstChat,selectChat,rail,ui,hit,until,evaluate,mouseClick,call,shot}=ctx;
   const chat='[data-session='+JSON.stringify(firstChat.id)+'] .tree-label';
@@ -13,7 +13,7 @@ export async function verifyRevision(ctx){
   const page='.pdf-stage[data-page="1"]:not([hidden])';
   const control=page+' .pdf-page-widget [aria-label="'+field+'"]';
   const ribbon='.document-ribbon:not([hidden])';
-  const initial=text?'ROTATED 27':check?'Off':'417',changed=text?'ROTATED 327':check?'Yes':'842';
+  const initial=background?'Image base':text?'ROTATED 27':check?'Off':'417',changed=background?'Image case':text?'ROTATED 327':check?'Yes':'842';
   async function key(key,windowsVirtualKeyCode){
     const event={key,code:key,windowsVirtualKeyCode};
     await call('Input.dispatchKeyEvent',{type:'keyDown',...event,...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{})});
@@ -56,9 +56,15 @@ export async function verifyRevision(ctx){
     async query(read){
       const reply=await read({pdf:text?{scope:'text',page:1,lastPage:1}:{scope:'fields'}});
       const records=reply.content.items;
-      const target=records.find(r=>text?r.text.startsWith('ROTATED '):r.name===field);
+      const target=records.find(r=>text?r.text.startsWith(background?'Image ':'ROTATED '):r.name===field);
       assert.ok(target);
-      if(text){
+      if(background){
+        assert.equal(target.fontSize,18);
+        assert.deepEqual(target.style.color,[1,1,1]);
+        if(reply.document?.source==='session')assert.ok(target.editTarget);
+        else assert.equal(target.editTarget,undefined);
+        assert.deepEqual(target.transform.slice(-2),[50,174]);
+      }else if(text){
         assert.equal(target.fontSize,17);
         assert.deepEqual(target.style.color,[1,1,1]);
         assert.equal(records[0].text,'ALPHA 417');
@@ -76,14 +82,14 @@ export async function verifyRevision(ctx){
         await until(()=>evaluate(`(()=>{
           const span=[...document.querySelectorAll(${JSON.stringify(page+' [data-pdf-inline-text-target]')})].find(v=>v.textContent===${JSON.stringify(initial)});
           if(!span)return false;span.scrollIntoView({block:'center'});span.focus();return document.activeElement===span;
-        })()`),'focus rotated run');
+        })()`),'focus native run');
         await key('F2',113);
         const editor=ui(page+' .pdf-inline-text-input');
         await until(()=>evaluate('document.activeElement==='+editor),'inline text');
-        await evaluate(editor+'.setSelectionRange(8,8)');
-        await call('Input.insertText',{text:'3'});
+        await evaluate(editor+(background?'.setSelectionRange(6,7)':'.setSelectionRange(8,8)'));
+        await call('Input.insertText',{text:background?'c':'3'});
         assert.equal(await evaluate(editor+'.value'),changed);
-        await shot('native-rotated-draft');
+        await shot(background?'native-image-draft':'native-rotated-draft');
         await key('Enter',13);
       }else{
         await mouseClick(control);
@@ -104,4 +110,30 @@ export async function verifyRevision(ctx){
       else assert.deepEqual(a.target.widgets[0].rect,b.target.widgets[0].rect);
     },
   });
+  if(background){
+    const {activeDocument,host}=ctx;
+    const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument(),session:firstChat.id});
+    if((await status()).mode!=='edit')await hit('edit saved text','button.document-mode[aria-label="编辑"]');
+    await hit('text mode after reopen',ribbon+' [role=tab][aria-label="编辑"]');
+    await until(()=>evaluate(`(()=>{
+      const span=[...document.querySelectorAll(${JSON.stringify(page+' [data-pdf-inline-text-target]')})].find(v=>v.textContent===${JSON.stringify(changed)});
+      if(!span)return false;span.scrollIntoView({block:'center'});span.focus();return document.activeElement===span;
+    })()`),'focus saved image text');
+    const editor=ui(page+' .pdf-inline-text-input');
+    const cursor=(await status()).cursor;
+    await key('F2',113);
+    await until(()=>evaluate('document.activeElement==='+editor),'edit saved run');
+    await evaluate(editor+'.setSelectionRange(6,10)');
+    assert.equal(await evaluate(editor+'.value.slice(6,10)'),'case');
+    await call('Input.insertText',{text:'test'});
+    await key('Enter',13);
+    const active=word=>evaluate('[...document.querySelectorAll('+JSON.stringify(page+' .pdf-text span')+')].some(s=>s.textContent==='+JSON.stringify(word)+')');
+    await until(async()=> (await status()).cursor===cursor+1&&await active('Image test'),'second edit after reopening');
+    await shot('image-reopened-edited');
+    for(const [label,delta,value] of [['撤销',0,changed],['重做',1,'Image test'],['撤销',0,changed]]){
+      await hit(label,'.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+      await until(async()=> (await status()).cursor===cursor+delta&&await active(value),label+' '+value);
+    }
+    console.log('Reopened selection and second edit passed');
+  }
 }
