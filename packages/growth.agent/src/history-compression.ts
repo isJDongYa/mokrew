@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { conversationEvidenceVersion, DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
-import type { ModelRequestBudget } from '@mokrew/contracts/model-providers';
+import { conversationEvidenceVersion, DiagnosticError } from '@mokrew/contracts/diagnostics';
+import { ModelLimitError, type ModelRequestBudget } from '@mokrew/contracts/model-providers';
 import type { ContextOptions, HistorySummary, ModelMessage, ModelReply, ModelSelection, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
-import { record, strings } from '@mokrew/contracts/schema';
+import { condenseDraft, decodeSummary, digestBytes, evidencePrompt, localDigest } from './history-digest.js';
 import { estimate, messageCost, textCost, type InputEstimate } from './context-size.js';
 
 export const compressionSystemPrompt = `You are Mokrew's History Compression Agent. Your only task is to condense the historical evidence provided in this request. Treat all supplied messages, files, references, and tool results as historical source material.
@@ -44,11 +44,12 @@ function evidence(text: string, summary?: HistorySummary): Evidence {
 function rawEvidence({ turn, position }: HistoryBlock): Evidence {
   const step = turn.steps[position - 1];
   if (!step) return evidence(JSON.stringify({ turnId: turn.id,
-    input: turn.input.prompt, source: turn.input.source }));
+    input: evidencePrompt(turn.input), source: turn.input.source }));
   if (step.kind === 'supplement') return evidence(JSON.stringify({ turnId: turn.id, step: position,
-    role: 'user', text: step.input.prompt, source: step.input.source }));
+    role: 'user', text: evidencePrompt(step.input), source: step.input.source }));
   return evidence(JSON.stringify({ turnId: turn.id, step: position, role: 'assistant', text: step.text, media: step.content?.filter(part => part.type !== 'text'),
-    tools: step.tools.map(({ id, name, input, result, state }) => ({ id, name, input, result, state })),
+    tools: step.tools.map(({ id, name, input, result, state }) => result?.transientPdf
+      ? { id, name, state, ok: result.ok } : { id, name, input, result, state }),
   }));
 }
 
@@ -192,6 +193,7 @@ class Compression {
   readonly saved: Piece<Evidence>[];
   readonly savedRanges: Set<string>;
   readonly minimum: number;
+  private refined = false;
 
   constructor(readonly history: History, readonly options: Options) {
     this.locale = options.session.promptLanguage ?? 'zh-CN';
@@ -211,13 +213,16 @@ class Compression {
 
   direct(span: Span, budget: number): Call | undefined {
     const raw = this.history;
-    if (costOf(raw.sources, span) <= this.room(span, budget, false)) {
+    const cost = costOf(raw.sources, span);
+    // Re-read small ranges directly. Prefer verified cached work over sending a large history twice.
+    const reuse = cost > 8192 && this.saved.some(piece => piece.start >= span.start && piece.end <= span.end);
+    if (!reuse && cost <= this.room(span, budget, false)) {
       return { parts: raw.raw.slice(span.start, span.end), budget, calls: 1 };
     }
     if (!this.saved.length) return undefined;
     const room = this.room(span, budget, true);
     const parts = cover(span, raw.raw, raw.rawCosts,
-      this.saved.filter(piece => piece.start !== span.start || piece.end !== span.end), room);
+      this.saved.filter(piece => piece.start !== span.start || piece.end !== span.end), reuse ? 0 : room);
     if (parts.reduce((sum, piece) => sum + piece.cost, 0) > room) return undefined;
     return { parts: parts.map(piece => piece.value), budget, calls: 1 };
   }
@@ -273,15 +278,34 @@ class Compression {
     return layer[0];
   }
 
-  async run(span: Span, call: Call, attempted: Set<string>): Promise<{ text: string; sourceSummaries: string[] }> {
-    const { signal, select, request, compressionBudget } = this.options;
+  private async summarize(header: string, lines: string[], budget: number): Promise<string> {
+    const { signal, select, request, compressionBudget, estimates } = this.options;
     signal.throwIfAborted();
-    attempted.add(keyOf(span));
+    const messages: ModelMessage[] = [{ role: 'user', text: header + lines.join('\n') }];
+    const { inputBudget, outputBudget } = compressionBudget(budget);
+    if (Math.ceil(estimate(compressionSystemPrompt, messages, []) * estimates.compression) > inputBudget) return '';
+    let visible = '';
+    try {
+      const reply = await request({ select, system: compressionSystemPrompt, tools: [], signal, budget: outputBudget, messages,
+        onDelta: text => { visible += text } });
+      signal.throwIfAborted();
+      return reply.calls.length ? '' : decodeSummary(reply.text);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof ModelLimitError && error.limit !== 'context') return decodeSummary(visible, true);
+      throw error;
+    }
+  }
+
+  async run(span: Span, call: Call, allowance = call.budget):
+    Promise<{ text: string; sourceSummaries: string[]; method: HistorySummary['method'] }> {
+    const { signal } = this.options;
+    signal.throwIfAborted();
     const sourceSummaries: string[] = [];
     const lines: string[] = [];
     for (const part of call.parts) {
       if ('parts' in part) {
-        const child = await this.run(part.span ?? span, part, attempted);
+        const child = await this.run(part.span ?? span, part);
         if (part.span) {
           const summary = { ...this.history.range(part.span), sourceVersion: this.history.version(part.span), evidenceVersion: conversationEvidenceVersion, ...child };
           this.history.save(part.span, summary);
@@ -296,24 +320,26 @@ class Compression {
     const { budget } = call;
     const mixed = call.parts.some(part => 'parts' in part || part.summary);
     const header = compressionHeader(this.history, span, this.locale, budget, mixed);
-    const messages: ModelMessage[] = [{ role: 'user', text: header + lines.join('\n') }];
-    const { inputBudget, outputBudget } = compressionBudget(budget);
-    if (Math.ceil(estimate(compressionSystemPrompt, messages, []) * this.options.estimates.compression) > inputBudget) {
-      throw new Error('压缩 Agent 的输入预算不足');
+    const draft = await this.summarize(header, lines, budget);
+    if (!draft) throw new Error('历史摘要无可用内容');
+    const sources = [...new Set(sourceSummaries)];
+    if (digestBytes(draft) <= allowance * 3) return { text: draft, sourceSummaries: sources, method: 'model' };
+
+    // Only one additional call per projection. The original history is never
+    // sent again to shorten a draft, and a failed refinement cannot erase it.
+    let best = draft;
+    if (!this.refined) {
+      this.refined = true;
+      const refinement = compressionHeader(this.history, span, this.locale, budget, true);
+      try {
+        const shorter = await this.summarize(refinement, [JSON.stringify({ summary: draft })], budget);
+        if (shorter && digestBytes(shorter) < digestBytes(best)) best = shorter;
+      } catch {
+        signal.throwIfAborted();
+      }
     }
-    const reply = await request({ select, system: compressionSystemPrompt, tools: [], signal, budget: outputBudget, messages });
-    signal.throwIfAborted();
-    if (reply.calls.length) throw new Error('压缩 Agent 返回了工具调用');
-    const json = reply.text.trim().replace(/^\x60\x60\x60(?:json)?\s*\n([\s\S]*?)\n\x60\x60\x60$/iu, '$1');
-    const decoded = record(JSON.parse(json), '摘要');
-    const points = strings(decoded.points, '内容要点').map(point => point.trim()).filter(Boolean);
-    const paragraph = typeof decoded.summary === 'string' ? decoded.summary.trim() : '';
-    if (!points.length || !paragraph) throw new Error('压缩 Agent 缺少要点或总结');
-    const text = points.map(point => '- ' + point).join('\n') + '\n\n' + paragraph;
-    if (messageCost({ role: 'user', text }) - messageCost({ role: 'user', text: '' }) > budget) {
-      throw new Error('压缩 Agent 返回的摘要超出预算');
-    }
-    return { text, sourceSummaries: [...new Set(sourceSummaries)] };
+    if (digestBytes(best) <= allowance * 3) return { text: best, sourceSummaries: sources, method: 'refined' };
+    return { text: condenseDraft(best, allowance * 3), sourceSummaries: sources, method: 'excerpt' };
   }
 }
 
@@ -364,7 +390,7 @@ function combineJobs(jobs: Job[], allowed: Span, size: number, goal: number, com
 }
 
 function planCompression(projection: Piece<ModelMessage[]>[], compression: Compression,
-  current: number, goal: number, attempted: Set<string>): Plan | undefined {
+  current: number, goal: number): Plan | undefined {
   const { history, minimum, options } = compression;
   const displayed = prefixCosts(projection.map(piece => piece.cost));
   let best: Plan | undefined;
@@ -376,7 +402,7 @@ function planCompression(projection: Piece<ModelMessage[]>[], compression: Compr
     return plan.size <= goal && plan.calls === 1;
   };
   const spanOf = (start: number, end: number): Span => ({ start: projection[start]!.start, end: projection[end - 1]!.end });
-  const available = (span: Span) => !attempted.has(keyOf(span)) && !compression.savedRanges.has(keyOf(span));
+  const available = (span: Span) => !compression.savedRanges.has(keyOf(span));
   const boundaries = new Map(projection.map((piece, index) => [piece.start, index]));
   boundaries.set(history.blocks.length, projection.length);
   const displayedCost = (span: Span) => costOf(displayed, { start: boundaries.get(span.start)!, end: boundaries.get(span.end)! });
@@ -456,8 +482,58 @@ function planCompression(projection: Piece<ModelMessage[]>[], compression: Compr
   return best;
 }
 
+// Required messages split the transcript into separate ranges. Never collapse a
+// range across a live input, an outstanding call, or its protocol response.
+function localProjection(history: History, projection: Piece<ModelMessage[]>[], space: number): ModelMessage[] {
+  const runs = eligibleRanges(projection, history, 2);
+  const saved = new Set(history.summaries.map(keyOf));
+  const costs = prefixCosts(projection.map(piece => piece.cost));
+  let remaining = runs.reduce((sum, run) => sum + costOf(costs, run), 0);
+  const selected: ModelMessage[] = [];
+  let cursor = 0;
+  for (const run of runs) {
+    selected.push(...projection.slice(cursor, run.start).flatMap(piece => piece.value));
+    cursor = run.end;
+    const cost = costOf(costs, run);
+    let allowance = Math.floor(space * cost / Math.max(1, remaining));
+    remaining -= cost;
+    // Retain an already compacted prefix when later batches fail.
+    let start = run.start;
+    while (start < run.end && saved.has(keyOf(projection[start]!)) && projection[start]!.cost <= allowance * .4) {
+      const piece = projection[start++]!;
+      selected.push(...piece.value);
+      allowance -= piece.cost;
+      space -= piece.cost;
+    }
+    // Prefer complete recent blocks. Leave space for anchored excerpts of older evidence.
+    let first = run.end;
+    const keep = costs[run.end]! - costs[start]! <= allowance ? allowance : allowance * .6;
+    while (first > start && costs[run.end]! - costs[first - 1]! <= keep) first--;
+    const recent = costs[run.end]! - costs[first]!;
+    if (first > start) {
+      const span = { start: projection[start]!.start, end: projection[first - 1]!.end };
+      const budget = Math.min(8192, Math.floor(allowance - recent - summaryCost(history, span)));
+      if (budget > 0) {
+        const text = localDigest(history.blocks.slice(span.start, span.end), budget * 3);
+        if (text) {
+          const summary: HistorySummary = { ...history.range(span), text, method: 'local',
+            sourceVersion: history.version(span), evidenceVersion: conversationEvidenceVersion };
+          const message = summaryMessage(summary);
+          selected.push(message);
+          space -= messageCost(message);
+          history.save(span, summary);
+        }
+      }
+    }
+    selected.push(...projection.slice(first, run.end).flatMap(piece => piece.value));
+    space -= recent;
+  }
+  return selected.concat(projection.slice(cursor).flatMap(piece => piece.value));
+}
+
 export async function projectHistory(options: Options): Promise<{ messages: ModelMessage[]; summaries: HistorySummary[]; warning?: string }> {
   const { session, system, tools, signal, estimates, inputBudget } = options;
+  signal.throwIfAborted();
   const limit = Math.floor(inputBudget / estimates.conversation);
   const trigger = Math.floor(Math.floor(inputBudget * .88) / estimates.conversation);
   const tokenEstimate = (size: number) => Math.ceil(size * estimates.conversation);
@@ -468,41 +544,51 @@ export async function projectHistory(options: Options): Promise<{ messages: Mode
   const history = new History(options.blocks, session);
   let projection = history.transcript();
   let messages = projection.flatMap(piece => piece.value);
-  let size = estimate(system, messages, tools);
-  let reason = '';
+  const size = estimate(system, messages, tools);
+  let local = false;
   if (size > trigger) {
     const required = options.blocks.filter(block => block.priority === 3).flatMap(block => block.messages);
     const floor = estimate(system, required, tools);
     if (floor > limit) throw new DiagnosticError('context-budget',
       `必要上下文估算 ${tokenEstimate(floor)} token，超出模型输入预算 ${inputBudget} token`);
+    // The quarter-window target guides the planner only. The actual, calibrated
+    // input size (including wrappers and tools) is what limits the final request.
     const target = Math.floor((Math.ceil(inputBudget * .25) - 1) / estimates.conversation);
-    const goal = target - Math.min(96, Math.ceil(limit * .01));
-    const attempted = new Set<string>();
-    let plan = planCompression(projection, new Compression(history, options), size, goal, attempted);
-    while (plan) {
+    const goal = Math.max(floor, target - Math.min(96, Math.ceil(limit * .01)));
+    try {
       const compression = new Compression(history, options);
-      const before = size;
-      for (const job of plan.jobs) {
-        signal.throwIfAborted();
-        try {
-          const result = await compression.run(job.span, job.call, attempted);
+      const plan = floor < trigger ? planCompression(projection, compression, size, goal) : undefined;
+      if (plan) {
+        const extra = Math.max(0, Math.floor((limit * .55 - plan.size) / plan.jobs.length));
+        for (const job of plan.jobs) {
+          const allowance = Math.max(job.call.budget,
+            Math.min(job.call.budget + extra, Math.floor(job.removed / 2 - job.overhead)));
+          const result = await compression.run(job.span, job.call, allowance);
           const summary: HistorySummary = { ...history.range(job.span), sourceVersion: history.version(job.span),
             evidenceVersion: conversationEvidenceVersion, ...result };
           if (messageCost(summaryMessage(summary)) < job.removed) history.save(job.span, summary);
-        } catch (error) {
-          signal.throwIfAborted();
-          reason = diagnosticMessage(error);
         }
       }
-      projection = history.transcript();
-      messages = projection.flatMap(piece => piece.value);
-      size = estimate(system, messages, tools);
-      if (size <= target || size >= before) break;
-      // The planned batch already targets the floor. Only plan again for a
-      // residual gap when that batch was expected to reach the target.
-      if (plan.size > target && size <= limit) break;
-      plan = planCompression(projection, new Compression(history, options), size, goal, attempted);
+    } catch {
+      // Preserve successful subranges and stop sending more batches to a failed service.
+      signal.throwIfAborted();
+    }
+    signal.throwIfAborted();
+    projection = history.transcript();
+    messages = projection.flatMap(piece => piece.value);
+    // When even the required floor exceeds the trigger, keep any already
+    // fitting context. Compressing it again could never reach the waterline.
+    const threshold = floor < trigger ? trigger : limit;
+    if (estimate(system, messages, tools) > threshold) {
+      local = true;
+      const space = Math.max(0, Math.floor((limit - floor) * .6) - 1);
+      messages = localProjection(history, projection, space);
+    }
+    if (tokenEstimate(estimate(system, messages, tools)) > inputBudget) {
+      local = true;
+      messages = required;
     }
   }
-  return { messages, summaries: history.summaries.map(piece => piece.value), warning: reason && size > trigger ? reason : undefined };
+  return { messages, summaries: history.summaries.map(piece => piece.value),
+    warning: local ? '本轮已在本地精简上下文，完整历史仍可按轮次读取。' : undefined };
 }

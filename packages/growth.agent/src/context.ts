@@ -57,7 +57,7 @@ export class ContextBuilder {
       for (const [step, item] of turn.steps.entries()) {
         const position = step + 1;
         if (item.kind === 'supplement') {
-          result.push({ turn, position, priority: item.input === current.input ? 3 : priority, messages: [userMessage(item.input)] });
+          result.push({ turn, position, priority: live || item.input === current.input ? 3 : priority, messages: [userMessage(item.input)] });
           continue;
         }
         const required = live && ((step === latestAssistant && item.tools.length > 0) || item.tools.some(call => call.state !== 'done'));
@@ -177,14 +177,9 @@ export class ContextBuilder {
       mode: sessionPermissionMode(session) };
     const { model } = target;
     const sizeOf = (messages: ModelMessage[]) => Math.ceil(estimate(system, messages, tools) * estimates.conversation);
-    const requestBudget = (messages: ModelMessage[], outputTokens: number | undefined, compressionFailure?: string) => {
+    const requestBudget = (messages: ModelMessage[], outputTokens?: number) => {
       const inputTokens = sizeOf(messages);
-      try {
-        return { estimate: inputTokens, ...target.budget({ inputTokens, outputTokens }) };
-      } catch (error) {
-        if (!compressionFailure || !(error instanceof DiagnosticError) || error.code !== 'context-budget') throw error;
-        throw new DiagnosticError(error.code, error.message + '。摘要失败，' + compressionFailure);
-      }
+      return { estimate: inputTokens, ...target.budget({ inputTokens, outputTokens }) };
     };
     if (session.goalChecker && active) {
       const messages = this.history({ ...session, turns: [active] }, select, { ...current, input: undefined }, false, () => {})
@@ -207,13 +202,15 @@ export class ContextBuilder {
     const required = blocks.filter(block => block.priority === 3).flatMap(block => block.messages);
     const { inputBudget, outputBudget } = requestBudget(required, output);
     const { messages, summaries, warning } = await projectHistory({ session, select, signal, system, tools, blocks,
-      inputBudget, compressionBudget: summaryTokens => target.budget({ summaryTokens }),
-      outputLimit: Math.min(outputBudget, 1500), request: summarize, estimates });
+      inputBudget, outputLimit: Math.min(outputBudget, Math.max(512, Math.min(8192, Math.floor(inputBudget / 32)))),
+      // The requested prose length, JSON envelope and provider thinking share different limits.
+      compressionBudget: tokens => target.budget({ summaryTokens: Math.ceil(tokens * 1.25) + 32,
+        adaptiveThinkingTokens: Math.min(8192, Math.max(1024, tokens)) }),
+      request: summarize, estimates });
     const warnings: Omit<DiagnosticNotice, 'scope'>[] = [];
     if (withheldImage) warnings.push({ code: 'tool-image-unavailable', level: 'warning', action: 'configure-model',
       message: '工具已生成图像。当前模型不支持图像，可在工具详情查看。' });
-    if (warning) warnings.push({ code: 'history-compression', level: 'warning',
-      message: '本轮沿用可用历史，未能完成压缩 · ' + warning });
-    return { system, messages, ...requestBudget(messages, outputBudget, warning), summaries, warnings };
+    if (warning) warnings.push({ code: 'history-compression', level: 'info', message: warning });
+    return { system, messages, ...requestBudget(messages, outputBudget), summaries, warnings };
   }
 }

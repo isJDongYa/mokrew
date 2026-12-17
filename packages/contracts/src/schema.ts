@@ -364,6 +364,8 @@ export interface HistorySummary {
   sourceVersion: string;
   evidenceVersion?: number;
   sourceSummaries?: string[];
+  /** How this derived view was produced. Absent on earlier summaries. */
+  method?: 'model' | 'refined' | 'excerpt' | 'local';
   text: string;
 }
 

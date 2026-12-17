@@ -9,6 +9,7 @@ import type { ToolContext } from '@mokrew/contracts/tool';
 import { calibrate, estimate, type InputEstimate } from './context-size.js';
 import { requestModelAttempt } from './model-attempt.js';
 
+const compressionDeadlineMs = 90_000;
 const titleOutputTokens = 64;
 const titleThinkingTokens = 1024;
 
@@ -35,6 +36,7 @@ export class Agent {
     const estimates = this.inputEstimates.get(key) ?? { conversation: 1, compression: 1 };
     this.inputEstimates.set(key, estimates);
     let session = readSession();
+    let compressionSignal: AbortSignal | undefined;
     let outputTokens = output.budget;
     let recovery: { error: ModelLimitError; context: boolean; input: number; output: number; factor: number } | undefined;
     for (;;) {
@@ -45,9 +47,12 @@ export class Agent {
       const { tools, bindings } = target.model.media?.tools === false ? { tools: [], bindings: new Map<string, string>() }
         : await this.catalogue.requestCatalogue({ mode, session, entry, inputBudget }, signal);
       const context = await this.context.build(session, selection, target, tools, signal, async options => {
+        // All batches, including any refinement, share one deadline. A stalled
+        // compressor must not abort the user's request or replay a large payload.
+        compressionSignal ??= AbortSignal.any([signal, AbortSignal.timeout(compressionDeadlineMs)]);
         const reply = await requestModelAttempt(target.request, {
-          ...options, onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: 'compression' })),
-        });
+          ...options, signal: compressionSignal, onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: 'compression' })),
+        }, undefined, { retryTransient: false });
         if (reply.usage?.input !== undefined) {
           estimates.compression = calibrate(estimates.compression, estimate(options.system, options.messages, options.tools), reply.usage.input);
         }

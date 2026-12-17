@@ -4016,9 +4016,13 @@ test('Agent reads an externalized read-only tool result through file_read on dem
   writeFileSync(join(folder, 'wide.txt'), source);
   const pages = [];
   const budgets = [];
-  let resource;
+  let resource, compressions = 0, summarized = false;
   const url = await fakeProvider(t, body => {
-    if (!body.tools) return text('The test summarizer did not return structured output.');
+    if (!body.tools) {
+      compressions++;
+      return text('{}');
+    }
+    summarized ||= body.messages.some(message => message.content?.startsWith('[HISTORY SUMMARY '));
     budgets.push(body.max_completion_tokens);
     const last = body.messages.at(-1);
     assert.ok(body.tools.some(tool => tool.function.name === 'file_read'));
@@ -4045,7 +4049,10 @@ test('Agent reads an externalized read-only tool result through file_read on dem
   assert.equal(receipt.state, 'complete', diagnostic?.message ?? 'Externalized result read did not complete');
   assert.equal(turn.steps.at(-1).text, 'Read the complete result.');
   assert.ok(pages.length > 1);
-  assert.ok(budgets.at(-1) < budgets[0]);
+  assert.equal(compressions, 1);
+  assert.ok(summarized);
+  assert.ok(turn.estimate <= turn.inputBudget);
+  assert.equal(budgets.at(-1), budgets[0], 'local compression preserves room for the original reply budget');
 });
 
 test('large command stdout and stderr are retained before a failing result is returned', async t => {

@@ -2,10 +2,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { DiagnosticError } from '@mokrew/contracts/diagnostics';
 import type { ContextOptions, ModelReply } from '@mokrew/contracts/schema';
 
-const defaults = { firstResponse: 120_000, streamIdle: 90_000, total: 600_000, retryDelay: 600, maximumRetryWait: 15_000 };
+const defaults = { retryTransient: true, firstResponse: 120_000, streamIdle: 90_000, total: 600_000, retryDelay: 600, maximumRetryWait: 15_000 };
 
 export async function requestModelAttempt(request: (options: ContextOptions) => Promise<ModelReply>, options: ContextOptions,
-  onRetry?: (code: string, delayMs: number) => void, policy = defaults): Promise<ModelReply> {
+  onRetry?: (code: string, delayMs: number) => void, overrides?: Partial<typeof defaults>): Promise<ModelReply> {
+  const policy = { ...defaults, ...overrides };
   for (let attempt = 0; ; attempt++) {
     options.signal.throwIfAborted();
     const budget = new AbortController();
@@ -30,7 +31,7 @@ export async function requestModelAttempt(request: (options: ContextOptions) => 
     } catch (error) {
       options.signal.throwIfAborted();
       const failure = budget.signal.reason ?? error;
-      if (attempt || output || !(failure instanceof DiagnosticError) || !failure.transient) throw failure;
+      if (!policy.retryTransient || attempt || output || !(failure instanceof DiagnosticError) || !failure.transient) throw failure;
       retryAfter = failure.retryAfterMs ?? policy.retryDelay;
       if (retryAfter > policy.maximumRetryWait) throw failure;
       onRetry?.(failure.code, retryAfter);

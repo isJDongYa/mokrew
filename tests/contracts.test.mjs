@@ -1095,7 +1095,11 @@ test('history plans past the 88% waterline and uses one raw or mixed request to 
   assert.equal(narrow.estimate + narrow.outputBudget + Math.ceil(model.contextWindow * .03), model.contextWindow);
   const tooLarge = turn(0, true, 15000);
   await assert.rejects(builder.build({ ...session, turns: [tooLarge], activeTurnId: 'turn-0' }, selected, target, [], signal, summarize), /超出模型输入预算/);
-  await assert.rejects(builder.build(sessionOf(15), selected, target, [], signal, async () => ({ text: 'invalid output', calls: [] })), /摘要失败/);
+  const recovered = await builder.build(sessionOf(15), selected, target, [], signal, async () => ({ text: 'invalid output', calls: [] }));
+  assert.ok(recovered.estimate <= recovered.inputBudget);
+  assert.equal(recovered.warnings[0].level, 'info');
+  assert.ok(recovered.summaries.some(item => item.method === 'local'));
+  assert.match(recovered.messages.at(-1).text, /^marker-14/);
   assert.equal(session.turns[0].input.text, 'marker-0');
 
   let live = session;
