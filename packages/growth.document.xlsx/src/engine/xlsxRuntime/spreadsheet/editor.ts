@@ -47,7 +47,7 @@ export function applyXlsxWorksheetEdit(entries, edit, nativeMetadata, validated 
     const sheetData = active?.originalData ?? ensureSheetData(root, namespace);
     if (model && model.cells.some(c=>c.formula?.kind==='shared' && c.formula.role==='master')) {
         const targets=new Set(mutations.map(change=>formatXlsxCellReference(change.reference)));
-        expandXlsxSharedFollowers(sheetData,namespace,model,targets,active);
+        expandXlsxSharedFollowers(sheetData,namespace,model,targets,active,edit.formula?.sharedIndex);
     }
     let changedCoordinates = false;
     if (validated && !compatible && !nativeMetadata) {

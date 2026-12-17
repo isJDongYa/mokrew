@@ -75,8 +75,8 @@ export function applyXlsxWorksheetTypedCellEdit(entries, edit, nativeMetadata) {
     const row = ensureXlsxRow(sheetData, inspection.profile.spreadsheetml, reference.row);
     const cell = ensureXlsxCell(row, inspection.profile.spreadsheetml, reference);
     const existingCell = existingModel.cells.find(({ reference: candidate }) => candidate === edit.cell);
-    if (existingCell?.formula?.kind === 'shared' && existingCell.formula.role === 'master') {
-        expandXlsxSharedFollowers(sheetData,inspection.profile.spreadsheetml,existingModel,new Set([edit.cell]));
+    if (existingCell?.formula?.kind === 'shared') {
+        expandXlsxSharedFollowers(sheetData,inspection.profile.spreadsheetml,existingModel,new Set([edit.cell]),undefined,edit.formula?.sharedIndex);
     }
     if (edit.formula?.kind === 'dynamicArray') {
         const metadata = ensureXlsxDynamicArrayMetadata(entries, inspection);

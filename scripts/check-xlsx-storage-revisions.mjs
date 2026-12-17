@@ -125,15 +125,26 @@ test('row',()=>run('rich-pair','row',set('C3',27),['A1','A2','C3'],(before,after
   assert.equal(before.C3.value,12);assert.equal(after.C3.value,27);assert.equal(after.C3.styleIndex,1);
   for(const revision of [old,fresh]){
     const sh=sheet(revision);
-    for(const modify of [()=>revision.worksheets.delete(sheetId),()=>revision.worksheets.set(sheetId,{}),()=>sh.cells.pop(),
+    const entries=[...revision.worksheets],rows=[...sh.layout.rows];
+    let collection;
+    revision.worksheets.forEach((item,key,container)=>{
+      assert.equal(item,sh);assert.equal(key,sheetId);collection=container;
+    });
+    assert.equal(collection,revision.worksheets);
+    for(const modify of [()=>Map.prototype.set.call(revision.worksheets,'injected',{}),
+       ()=>Map.prototype.delete.call(collection,sheetId),()=>Map.prototype.clear.call(sh.layout.rows),
+       ()=>Map.prototype.set.call(sh.cellPresentations,'C3',{}),()=>revision.worksheets.delete(sheetId),()=>revision.worksheets.set(sheetId,{}),()=>sh.cells.pop(),
        ()=>{sh.cells[2].content.value=0},()=>{revision.workbook.sheets[0].name='overwritten'}])assert.throws(modify,TypeError);
+    assert.deepEqual([...revision.worksheets],entries);
+    assert.deepEqual([...sh.layout.rows],rows);
   }
+  assert.throws(()=>change.changedParts.pop(),TypeError);
   const agent=query(s,'A2');
   try{agent.sharedString.index=19}catch(error){assert.ok(error instanceof TypeError)}
   assert.equal(query(s,'A2').sharedString.index,0);
   assert.equal(sheet(old).cells[2].content.value,12);assert.equal(sheet(fresh).cells[2].content.value,27);
   assert.equal(s.ast(),fresh);assert.ok(Object.isFrozen(change));
-  return {rejected:10,detachedAgent:true};
+  return {rejected:19,detachedAgent:true};
 },(source,parts,mode)=>{
   const changed=Object.keys(source).filter(k=>!parts[k]||hash(source[k])!==hash(parts[k]));
   const xml=strFromU8(parts[data]);

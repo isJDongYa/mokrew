@@ -311,8 +311,10 @@ function openSession(filePath,originalBytes,options) {
     }
     return previous;
   }
-  const mutate = (command, { derived = false, savedSheetIdCeiling = 0, savedObjectSeed, replaying = false, planOnly = false, candidate, actor = 'local', approved = false } = {}) => {
+  const mutate = (command, { derived = false, savedSheetIdCeiling = 0, savedObjectSeed, replaying = false, planOnly = false, candidate, actor = 'local', approved = false, signal } = {}) => {
     checkRevision();
+    const operationSignal = signal && options.signal ? AbortSignal.any([signal,options.signal]) : signal ?? options.signal;
+    operationSignal?.throwIfAborted();
     checkXlsxProtocol(command);
     if(!replaying&&!planOnly) restoringHistory=false;
     const generation = validationGeneration;
@@ -337,8 +339,9 @@ function openSession(filePath,originalBytes,options) {
     const calculation=candidate?.calculation ?? createCalculationRecord();
     const transaction = candidate?.transaction ?? applyXlsxTransaction({
       ...before, ast: baseAst,
-    }, command, { filePath, options:{...options,cellLocator,authorizeUnlock,traceCalculation:calculation.record}, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
+    }, command, { filePath, options:{...options,signal:operationSignal,cellLocator,authorizeUnlock,traceCalculation:calculation.record}, validationGeneration, calculateFeed, allocateObjectIdentity: objectIdentities.allocate,
       replaying, planValidation:planOnly });
+    operationSignal?.throwIfAborted();
     checkRevision({id:sessionId,generation});
     const { working, result: change, validationIssues } = transaction;
     if (planOnly) {
@@ -717,9 +720,9 @@ function openSession(filePath,originalBytes,options) {
         expiredHandles.get(handle) ?? {reason:'unknown-or-expired',generation:validationGeneration}) };
       return address && { ...address,generation:validationGeneration };
     },
-    prepare(command, expected) {
+    prepare(command, expected, signal) {
       checkRevision(expected);
-      return mutate(structuredClone(command), {planOnly:true});
+      return mutate(structuredClone(command), {planOnly:true,signal});
     },
     cancel(token) {
       if (!pending || token !== pending.token) return false;
@@ -757,17 +760,17 @@ function openSession(filePath,originalBytes,options) {
       return {generation,direction:publication.direction,section,offset,total:items.length,items:page,
         ...(offset+limit<items.length && {nextOffset:offset+limit})};
     },
-    apply(command, expected) {
+    apply(command, expected, signal) {
       checkRevision(expected);
       const input = structuredClone(command);
       if (pending && input.validationApproval?.plan===pending.token &&
           validationFingerprint(input)===validationFingerprint(pending.command) &&
           input.revisionIdentity===undefined && pending.command.revisionIdentity===undefined) {
-        return mutate(input,{candidate:pending,approved:true});
+        return mutate(input,{candidate:pending,approved:true,signal});
       }
       if (input.validationApproval?.plan && input.revisionIdentity===undefined)
         throw Object.assign(new Error('The spreadsheet changed before the data validation warning was accepted'),{code:'XLSX_STALE_PLAN'});
-      return mutate(input);
+      return mutate(input,{signal});
     },
     replay(input) {
       const command = structuredClone(input);

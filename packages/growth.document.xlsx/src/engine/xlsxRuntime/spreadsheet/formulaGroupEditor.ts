@@ -88,26 +88,83 @@ function materializeMember(node,cell) {
   node.children=[{kind:'text',value:text}];
 }
 
-export function expandXlsxSharedFollowers(grid,ns,sheet,targets,active) {
+// Removing a follower in a linear shared group divides its editable range.
+// Work on the transaction's part tree. Unrelated and two-dimensional groups
+// retain their original ranges, including any pre-existing independent cells.
+function splitLinearGroups(groups,targets,reserved) {
+  const affected=new Set(),used=new Set([reserved]);
+  const patches=new Map();
+  for(const {reference,formula} of groups){
+    if(formula.kind!=='shared')continue;
+    used.add(formula.sharedIndex);
+    if(formula.role==='follower' && targets.has(reference) && !targets.has(formula.masterCell))
+      affected.add(formula.sharedIndex);
+  }
+  if(!affected.size)return patches;
+  let next=0;
+  const allocate=()=>{while(used.has(next))next++;return next++};
+  const members=Map.groupBy(groups.filter(c=>c.formula.kind==='shared' && affected.has(c.formula.sharedIndex)),
+    c=>c.formula.sharedIndex);
+  for(const [index,cells] of members){
+    const master=cells.find(c=>c.formula.role==='master');
+    if(!master)continue;
+    const {start,end,startCell}=master.formula.range;
+    if(startCell!==master.reference || start.row!==end.row && start.column!==end.column)continue;
+    const axis=start.row===end.row?'column':'row';
+    const runs=[];
+    for(const cell of cells){
+      if(targets.has(cell.reference))continue;
+      const prior=runs.at(-1);
+      if(prior && prior.at(-1)[axis]+1===cell[axis])prior.push(cell);
+      else runs.push([cell]);
+    }
+    for(const run of runs){
+      const first=run[0],last=run.at(-1);
+      const id=first===master?index:allocate();
+      for(const cell of run){
+        patches.set(cell.reference,node=>{
+          if(!node || getOoxmlAttribute(node,'','t')!=='shared' ||
+            Number(getOoxmlAttribute(node,'','si'))!==index)throw Error('无法定位共享公式成员 '+cell.reference);
+          const attr=(key,value)=>setOoxmlAttribute(node,ooxmlName('',key,''),value);
+          if(cell===first && cell!==master)materializeMember(node,cell);
+          if(first===last){
+            for(const key of ['t','si','ref'])attr(key,undefined);
+          }else{
+            attr('t','shared');attr('si',String(id));
+            if(cell===first)attr('ref',first.reference+':'+last.reference);
+          }
+        });
+      }
+    }
+  }
+  return patches;
+}
+
+export function expandXlsxSharedFollowers(grid,ns,sheet,targets,active,reserved) {
   const groups=groupedFormulas(sheet.cells);
   const removed=new Set(groups.filter(cell=>cell.formula.kind==='shared' && cell.formula.role==='master' &&
     targets.has(cell.reference)).map(cell=>cell.formula.sharedIndex));
-  if(!removed.size) return;
-  const pending=new Map(groups.filter(cell=>cell.formula.kind==='shared' && cell.formula.role==='follower' &&
-    removed.has(cell.formula.sharedIndex) && !targets.has(cell.reference)).map(cell=>[cell.reference,cell]));
+  const pending=splitLinearGroups(groups,targets,reserved);
+  for(const cell of groups){
+    if(cell.formula.kind==='shared' && cell.formula.role==='follower' &&
+        removed.has(cell.formula.sharedIndex) && !targets.has(cell.reference))
+      pending.set(cell.reference,node=>materializeMember(node,cell));
+  }
+  if(!pending.size)return;
   if(active) {
-    for(const cell of pending.values()) {
+    for(const [address,patch] of pending) {
+      const cell=parseXlsxCellReference(address);
       const node=active.columns.get(cell.row)?.get(cell.column);
-      materializeMember(node && firstOoxmlElement(node,ns,'f'),cell);
+      patch(node && firstOoxmlElement(node,ns,'f'));
     }
     return;
   }
   for(const {index,element:row} of resolveXlsxRows(grid,ns)) {
     if(!pending.size) return;
     for(const {address,element} of resolveXlsxCells(row,index,ns)) {
-      const cell=pending.get(address);
-      if(!cell) continue;
-      materializeMember(firstOoxmlElement(element,ns,'f'),cell);
+      const patch=pending.get(address);
+      if(!patch) continue;
+      patch(firstOoxmlElement(element,ns,'f'));
       pending.delete(address);
     }
   }
