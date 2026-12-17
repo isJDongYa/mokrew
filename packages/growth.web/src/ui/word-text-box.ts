@@ -1,3 +1,4 @@
+import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { paintWordEastAsianLayout } from './word/render/word-typography-layout.js';
 import { element } from './dom.js';
 import { wordSplitButton } from './word-split-button.js';
@@ -272,6 +273,9 @@ export function wordTextBoxRibbon(view: OfficeView, drawing: Fields, candidates:
     ...(['horz','eaVert'] as const).map(direction=>tools.command(direction==='horz'?['横排文字','Horizontal text']:['竖排文字','Vertical text'],
       direction==='horz'?'align-left':'columns-3',readOnly||!drawingId||linked(drawing)
         ?undefined:{kind:'word.setTextBoxDirection',drawingId,direction},{pressed:direction==='horz'?object(drawing.box).direction==='horz':object(drawing.box).direction!=='horz'})),
+    tools.action(directionTitle,'text-cursor',owner=>wordDirectionDialog(tools,owner,'box',stringValue(object(drawing.box).direction)||'horz',
+      [['horz',['横排文字','Horizontal text']],['eaVert',['竖排文字','Vertical text']]],
+      direction=>({kind:'word.setTextBoxDirection',drawingId,direction})),{disabled:readOnly||!drawingId||!!linked(drawing)}),
     tools.form(['链接到空文本框', 'Link to an empty text box'], 'link-2', [
       { id: 'target', label: ['目标文本框', 'Destination text box'], options: empty, value: empty[0]?.[0] },
     ], readOnly || !drawingId || object(drawing.box).continuation || !empty.length ? undefined : values => ({

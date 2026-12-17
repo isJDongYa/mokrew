@@ -4294,6 +4294,9 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .word-settings-error:empty { display:none }
 .word-settings-preview { box-sizing:border-box; border:1px solid var(--line); background:var(--canvas); padding:12px;
   max-height:140px; overflow:auto; overflow-wrap:anywhere; border-radius:6px }
+.word-settings-preview:has(.word-direction-scope) { display:flex; align-items:center; gap:16px }
+.word-direction-scope { font-size:12px; color:var(--muted) }
+.word-direction-example { margin:auto; font-size:15px; line-height:1.7; white-space:nowrap }
 .word-settings.word-paragraph-settings { width:min(598px,94vw); padding:13px 16px 16px; max-height:94vh; container-type:inline-size }
 .word-paragraph-settings form { gap:10px }
 .word-paragraph-settings h2 { font-size:14px; text-align:center }

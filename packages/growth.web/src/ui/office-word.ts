@@ -1,3 +1,4 @@
+import { pageDirectionMenu } from './word-direction.js';
 import { stopWordProtection, wordRestrictionInfo } from './word-edit-restrictions.js';
 import { wordCoverGallery } from './word-cover-gallery.js';
 import { wordSplitButton as split } from './word-split-button.js';
@@ -1682,12 +1683,9 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
           {...tools.item(['横向','Landscape'],section({orientation:'landscape'})),icon:'rectangle-horizontal',checked:landscape},
         ]:[])),
         tools.primary(sizeMenu),tools.primary(pageControls.columns),
-        tools.primary(tools.menu(['文字方向','Text direction'],'text-cursor',canChangePaper && !target.table && !target.textBox && !target.nestedTextRange && !protection.enforcement?
-          ([['lrTb',['横排','Horizontal']],['tbRl',['竖排','Vertical']],['tbRlV',['竖排（西文直立）','Vertical upright']],
-            ['btLr',['将所有文字旋转 270°','Rotate text 270°']],['tbLrV',['竖排（从左向右）','Vertical left to right']],
-            ['lrTbV',['中文字符逆时针旋转 90°','Rotate East Asian characters counterclockwise 90°']]] as const)
-            .map(([value,title])=>({...tools.item(title,section({textDirection:value})),
-              ...(value==='tbRl'?{shortcut:tools.label(['所有文字顺时针旋转 90°','Rotate all text clockwise 90°'])}:{}),checked:(sectionLayout.textDirection??'lrTb')===value})):[]))),
+        tools.primary(pageDirectionMenu(tools,stringValue(sectionLayout.textDirection)||'lrTb',
+          canDecorate && !target.table && !target.textBox && !target.nestedTextRange
+            ? textDirection=>section({textDirection}):undefined,view.holdWordColorTarget))),
       tools.group(['页面外观','Page appearance'],
         tools.action(['页面边框','Page borders'],'square',anchor=>openWordBorders(tools,anchor,sections,
           surfaceSection,sectionLayout,properties,paragraphId && permitted ? paragraphCommand : undefined,object(object(word.settings).flags)),{disabled:!canDecorate}),

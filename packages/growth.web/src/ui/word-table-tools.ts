@@ -1,3 +1,4 @@
+import { directionTitle,wordDirectionDialog } from './word-direction.js';
 import { changes, flag, openWordSettings, opt } from './word-settings.js';
 import { wordColorPicker, wordShadingColor } from './word-color-picker.js';
 import { tableFormPreview, tableProperties, tableSizeControls } from './word-table-settings.js';
@@ -676,6 +677,9 @@ export function wordTableRibbon(tools: OfficeTools, target: WordSelection, readO
         // Removing direct shading lets the table style paint banded rows again.
         shading: fields.mode === 'none' ? null : { pattern: 'clear', fill: fields.color },
       })}) : undefined),
+      tools.action(directionTitle,'text-cursor',owner=>wordDirectionDialog(tools,owner,'cell',direction,directions,
+        textDirection=>changes(propertiesForCells({textDirection})),target.cellRange?undefined:holdTarget?.()),
+        {disabled:!layout||target.webLayout||!cells.length}),
       tools.select(['单元格文字方向', 'Cell text direction'], direction,
         direction ? directions : [['',['混合','Mixed']],...directions], layout && !target.webLayout && cells.length ? value => {
         if(value) tools.app.act(() => tools.dispatch({kind:'document.batch',commands:propertiesForCells({textDirection:value})}));
