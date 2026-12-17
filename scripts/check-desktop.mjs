@@ -1386,6 +1386,15 @@ try {
       ...(process.env.MOKREW_DOCX_SCENARIO==='parallelOutput' ? {
         parallelOutput: ['./check-docx-progress-desktop.mjs','progressFiles','checkWordParallelOutput'],
       } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='sourceChanges' ? {
+        sourceChanges: ['./check-docx-source-changes-desktop.mjs','edgeSourceFiles','checkSourceChanges'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='permissionEdges' ? {
+        permissionEdges: ['./check-docx-source-changes-desktop.mjs','edgePermissionFiles','checkPermissionEdges'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='ownerImages' ? {
+        ownerImages: ['./check-docx-source-changes-desktop.mjs','edgeImageFiles','checkOwnerImages'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='fieldDigits' ? {
         fieldDigits: ['./check-docx-field-pagination-desktop.mjs','fieldPaginationFixtures','checkDocxFieldDigits'],
       } : {}),
