@@ -69,3 +69,40 @@ test('range move rejects invalid destinations and protection without modifying e
     assert.equal(session.state().revision, 1);
   }
 });
+
+test('U-B03 cut moves a table data cell while preserving structural rows and the table definition', () => {
+  const path = join(fixtureDir,'xlsx-04-tables-validation-review.xlsx');
+  const bytes = readFileSync(path);
+  const session = createXlsxDocumentSession(path,bytes);
+  const definition = book => [...book.ast().worksheets.values()][0].tables;
+  const before = definition(session);
+  assert.equal(before[0].range,'A3:F21');
+  const change = (range,destinationCell) => ({kind:'sheet.moveRange',sourceSheetId:source,destinationSheetId:source,range,destinationCell});
+  for (const [range,to] of [['A3:B3','I4'],['B5:C5','F7'],['G4:H4','A3'],['F4:G4','J4']]) {
+    assert.throws(()=>session.apply(change(range,to)),/表格数据区/u);
+    assert.deepEqual(session.serialize(),bytes);
+  }
+  const verify = book => {
+    assert.equal(book.state().legacyFallbackCount,0);
+    assert.equal(book.state().nativeAst,true);
+    assert.ok(!cell(book,source,'C5')?.occupied);
+    assert.equal(cell(book,source,'H4').rawValue,'17.6');
+    assert.equal(cell(book,source,'C4').rawValue,'17');
+    assert.deepEqual(definition(book),before);
+  };
+  session.apply(change('C5:C5','H4'));
+  verify(session);
+  session.undo();
+  assert.deepEqual(session.serialize(),bytes);
+  session.redo();
+  verify(session);
+  const saved=session.save();
+  const reopened=createXlsxDocumentSession(path,saved);
+  verify(reopened);
+  reopened.apply(change('H4:H4','C5'));
+  assert.equal(cell(reopened,source,'C5').rawValue,'17.6');
+  assert.ok(!cell(reopened,source,'H4')?.occupied);
+  assert.deepEqual(definition(reopened),before);
+  mkdirSync(output,{recursive:true});
+  writeFileSync(join(output,'xlsx-04-cut-table-cell.xlsx'),saved);
+});

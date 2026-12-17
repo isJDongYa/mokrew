@@ -60,10 +60,23 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     const spill = sheet.cells.find((cell: { formula?: { kind: string; range?: ReturnType<typeof parseXlsxCellRangeReference> } }) =>
       cell.formula?.kind === 'dynamicArray' && cell.formula.range && overlaps(bounds, cell.formula.range));
     if (spill) throw new Error('剪切选区不能与动态数组的溢出区域相交。');
-    const ranges = [...sheet.mergedRanges.map((item:{reference:string}) => item.reference), ...sheet.tables.map((item: {range:string}) => item.range)];
-    for (const reference of ranges) {
-      if (overlaps(bounds, parseXlsxCellRangeReference(reference))) {
-        throw new Error('剪切选区不能与合并单元格或表格相交。');
+    for (const merge of sheet.mergedRanges) {
+      if (overlaps(bounds,parseXlsxCellRangeReference(merge.reference))) {
+        throw new Error('剪切选区不能与合并单元格相交。');
+      }
+    }
+    // Moving the contents of ordinary data cells does not resize the table.
+    // Keep structural rows and columns owned by the table editor.
+    for (const table of sheet.tables) {
+      const area = parseXlsxCellRangeReference(table.range);
+      if (!overlaps(bounds,area)) continue;
+      const insideBody = bounds.start.row >= area.start.row + table.headerRowCount
+        && bounds.end.row <= area.end.row - table.totalsRowCount
+        && bounds.start.column >= area.start.column && bounds.end.column <= area.end.column;
+      const columns = table.columns.slice(bounds.start.column-area.start.column,bounds.end.column-area.start.column+1);
+      if (!insideBody || columns.length!==width || columns.some((column:{calculatedColumnFormula?:unknown;xmlColumn?:unknown})=>
+        column.calculatedColumnFormula || column.xmlColumn)) {
+        throw new Error('剪切仅支持表格数据区内的普通单元格。请避开表头、合计行、计算列、映射列和跨表格边界的选区。');
       }
     }
     sheets.push(entry);
