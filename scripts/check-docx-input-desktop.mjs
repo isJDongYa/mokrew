@@ -29,14 +29,13 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
   const select = (selector, start, end = start) => evaluate(`(() => {
     const node = ${q(selector)};
     const text = node.firstElementChild.firstChild;
-    node.focus({preventScroll:true});
+    node.closest('[data-word-paper-editor]').focus({preventScroll:true});
     getSelection().setBaseAndExtent(text,${start},text,${end});
     node.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}));
   })()`);
   const start = async (selector, index) => {
     await select(selector, index);
-    await key('F2');
-    await observe(selector + ' .document-inline-input');
+    await until(()=>evaluate(q(selector)+'.contains(getSelection().focusNode) && '+q(selector)+'.isContentEditable'),'live paper caret');
   };
 
   await resize(1536,960);
@@ -46,7 +45,12 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
   await start(paragraph(2),0);
   const mac = await evaluate('navigator.platform.startsWith("Mac")');
   await key('ArrowRight',mac ? 1 : 2);
-  const position = await evaluate(q(editingInput) + '.selectionStart');
+  const position = await evaluate(`(()=>{
+    const span=new Range(),selection=getSelection();
+    span.selectNodeContents(${q(paragraph(2))});
+    span.setEnd(selection.focusNode,selection.focusOffset);
+    return span.toString().length;
+  })()`);
   assert.ok(position === 5 || position === 6, 'word navigation reaches the adjacent native word boundary');
   await key('Escape');
 

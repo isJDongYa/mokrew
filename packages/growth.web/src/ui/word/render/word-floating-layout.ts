@@ -71,7 +71,7 @@ export function avoidWordOverlap(y:number, height:number, bottom:number, obstacl
 }
 
 export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewport: HTMLElement,
-  frames: ReadonlyMap<string, WordFloatingFrame>): WordFloatingPlacement[] {
+  frames: ReadonlyMap<string, WordFloatingFrame>, completed=0): WordFloatingPlacement[] {
   const resolved: WordFloatingPlacement[] = [];
   for (const [index, paper] of pages.entries()) {
     const origins = [...paper.node.querySelectorAll<HTMLElement>('[data-word-floating-origin]')];
@@ -85,7 +85,7 @@ export function floatingWordPlacements(pages: readonly WordFloatingPage[], viewp
       const localY = (y: number) => (y - page.top) / scale;
       const inner = { left: paper.margin.left, top: paper.margin.top, right: paper.width - paper.margin.right,
         bottom: paper.height - paper.margin.bottom };
-      const odd = index % 2 === 0;
+      const odd = (completed + index) % 2 === 0;
       const notes=paper.node.querySelector<HTMLElement>('.word-page-notes');
       const noteBounds=notes?.getBoundingClientRect();
       const occupied = new Set<string>();

@@ -93,6 +93,15 @@ export async function checkCrossPageSelection(ctx){
   await test.reopen();
   report.saved=copy.check();
   assert.notEqual(report.saved,report.input);
+  await drag();
+  report.reading=await until(async()=>{
+    const range=await test.read({scope:'selection'}).catch(()=>undefined);
+    return range?.items.length===3 && range;
+  },'fresh multi-page range while reading');
+  assert.equal(report.reading.items.map(item=>item.text).join('\n'),'line\nOther page\n1234');
+  assert.deepEqual(report.reading.items.map(item=>item.physical),[1,2,2]);
+  test.report('cross-page',report);
+  await shot('cross-table-reading');
   await mouseClick('button.document-mode[aria-label="编辑"]');
   await d.observe('.document-body[data-word-paper-editor]');
   await test.pages('cross-cold');

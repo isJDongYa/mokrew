@@ -152,14 +152,18 @@ export function planWordParagraphSplit(paragraph: HTMLElement, probe: HTMLElemen
     preview: part,
     take() {
       part.replaceChildren(prefixRange().extractContents());
-      paragraph.dataset.wordFragmentStart = String(continuation);
-      paragraph.removeAttribute('data-list-marker');
-      for (const name of ['hard-break-before', 'hard-break-paragraph', 'hard-break-ordinal', 'section-break-before']) {
-        paragraph.removeAttribute('data-word-' + name);
-      }
-      paragraph.style.marginTop = '0px';
-      paragraph.style.textIndent = '0px';
+      markWordContinuation(paragraph,continuation);
       return part;
     },
   };
+}
+
+export function markWordContinuation(paragraph:HTMLElement, continuation:number):void {
+  paragraph.dataset.wordFragmentStart = String(continuation);
+  paragraph.removeAttribute('data-list-marker');
+  for (const name of ['hard-break-before', 'hard-break-paragraph', 'hard-break-ordinal', 'section-break-before']) {
+    paragraph.removeAttribute('data-word-' + name);
+  }
+  paragraph.style.marginTop = '0px';
+  paragraph.style.textIndent = '0px';
 }

@@ -219,6 +219,7 @@ import { createSheetCompanion } from './sheet-companion.js';
 import type { SheetTrace } from './sheet-view.js';
 import type { Workbench } from './web.js';
 import { paintWordParagraphWidth, wordParagraphInsets } from './word/render/word-paragraph-width.js';
+import type { WordPageTransfer } from './word/render/word-continuation.js';
 import { wordPages, applyWordContextSpacing } from './word/render/word-pages.js';
 import { activateWordPaperControl, isWordFillControl } from './word-control-design.js';
 import { createWordMailMerge, type WordMailMerge } from './word-mail-merge.js';
@@ -659,7 +660,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   // The first read-only pass may end at an authored page boundary. A jump,
   // printing and idle continuation all consume the same pending pass, once.
   let firstWordPass=true;
-  let wordPrefix:{revision:number;pages:number;resume:(reason:'idle'|'jump'|'print')=>void}|undefined;
+  let wordPrefix:{revision:number;pages:number;resume:(reason:'idle'|'jump'|'print',target?:number)=>void}|undefined;
+  type ResumePapers={prefix:HTMLElement[];cursor:NonNullable<WordPageTransfer['resume']>;target?:number};
   let resumeCause:'idle'|'jump'|'print'|undefined;
   let paperPositionsTimer = 0;
   let paperPositionGeneration = 0;
@@ -708,7 +710,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }));
       void get({ view: 'word-paper-positions', revision, serial, complete:!pending,
         environment: [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, window.devicePixelRatio, wordLayoutProfile.id, wordLayoutProfile.version, wordFontMetricsId(wordTypography)].join('/'),
-        pages, selection: wordPaperSelection(documentRoot) }).catch(error => {
+        pages, selection: wordPaperSelection(documentRoot) ?? (!wordEditable() ? visibleWordTextRange() : undefined) }).catch(error => {
           if (!disposed && generation === paperPositionGeneration && document?.revision === revision
             && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
         }).finally(()=>{
@@ -7599,7 +7601,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function renderWordPapers(word: Fields, viewport: HTMLElement, markup: boolean, printing = false, deferredImages = false,
-    hiddenBlocks?: ReadonlySet<number>): HTMLElement[] {
+    hiddenBlocks?: ReadonlySet<number>, transfer?:WordPageTransfer): HTMLElement[] {
     for (const face of wordTypography?.faces ?? []) window.document.fonts.add(face);
     const floats = new Map<string, WordFloatingFrame>();
     const render: WordRender = { word, markup, printing, deferredImages, floats, textBoxFlows: wordTextBoxFlows(list(word.blocks)) };
@@ -7613,7 +7615,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         view:{viewId:id,editable:wordEditable(),markup,reviewMode:wordReview.projection,wordLayout,wordFieldCodes,wordIndexMarks,deferredImages,showHidden:show('marks'),
           pixelRatio:window.devicePixelRatio,locale:navigator.language,workbenchTheme:window.document.documentElement.dataset.theme,
           fontEpoch,fontFiles:wordTypography?.fontKey,fontFamilies:[...(wordTypography?.families??[])]}} : undefined,
-      wordLayoutProfile);
+      wordLayoutProfile,transfer);
     for (const page of pages) addWordPageBackground(page, word);
     return pages;
   }
@@ -11507,9 +11509,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
         const selection = window.getSelection();
         if (selection && wordPaperSelection(documentRoot)) {
-          // Chromium can leave the selection collapsed at the boundary of a freshly
-          // inserted run. Extend in visual order, preserving the original anchor.
-          selection.modify('extend', event.key === 'ArrowLeft' ? 'left' : 'right', 'character');
+          const direction=event.key === 'ArrowLeft' ? 'left' : 'right';
+          const {anchorNode,anchorOffset,focusNode,focusOffset}=selection;
+          if (anchorNode && focusNode && wordBodyParagraph(anchorNode)!==wordBodyParagraph(focusNode)) {
+            // Blink can reverse an existing backward range across editable
+            // blocks. Move only its active end and retain the user's anchor.
+            selection.collapse(focusNode,focusOffset);
+            selection.modify('move',direction,'character');
+            selection.setBaseAndExtent(anchorNode,anchorOffset,selection.focusNode??focusNode,
+              selection.focusNode?selection.focusOffset:focusOffset);
+          } else selection.modify('extend',direction,'character');
           event.preventDefault();
           return;
         }
@@ -12696,7 +12705,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     for (const id of groups.keys()) addLayer(id, pdfLayers);
   }
 
-  function content(): void {
+  function content(continued?: ResumePapers): void {
     if (slideViewport && slideViewport.mode === document?.mode) slideViewport.remember();
     slideViewport = undefined;
     const restoreSheetFocus = document?.format === 'xlsx' && document.mode === 'edit'
@@ -12852,30 +12861,58 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const previousCells = wordTarget.cellRange;
         const foldRanges = flowMode ? undefined : wordPaperHeadingRanges(word);
         const foldedBlocks = foldRanges && foldedPaperHeadings.size ? hiddenWordPaperBlocks(foldRanges, foldedPaperHeadings) : undefined;
-        const boundary=firstWordPass && !editable && !flowMode && wordPage===1 && !foldedBlocks
-          ? initialDocxExtent(word) : undefined;
+        const initial=firstWordPass && !editable && !flowMode && wordPage===1 && !foldedBlocks;
+        const boundary=initial ? initialDocxExtent(word) : undefined;
         firstWordPass=false;
         const limited=boundary===undefined?word:{...word,blocks:list(word.blocks).slice(0,boundary),
           sections:list(word.sections).map(section=>({...section,endBlockIndex:boundary}))};
         const loading = window.document.fonts.status==='loading';
-        const pages = flowMode ? [renderWordFlow(word, flowMode)]
-          : renderWordPapers(limited, documentRoot, wordReview.mode === 'markup', false, !editable, foldedBlocks);
-        if (boundary!==undefined) {
+        // A hard break can avoid measuring the tail entirely. A long flowing
+        // section has to be measured, but its placement can yield to navigation.
+        // Never publish the provisional prefix as a complete page count.
+        const yieldFlow=initial && boundary===undefined && !loading && !foldRanges?.size && list(word.blocks).length>=80
+          && list(word.sections).length===1 && !list(word.fields).length && !list(word.endnotes).length
+          && !list(word.revisions).length && !wordMailMerge?.previewing;
+        let cursor:WordPageTransfer['resume'];
+        const paint=(transfer?:WordPageTransfer)=>renderWordPapers(limited,documentRoot,wordReview.mode==='markup',
+          false,!editable,foldedBlocks,transfer);
+        const layout=()=>{
+          if (flowMode) return [renderWordFlow(word,flowMode)];
+          if (!yieldFlow && !continued) return paint();
+          const environment=()=>JSON.stringify([wordLayout,wordReview.mode,wordReview.projection,wordFieldCodes,wordIndexMarks,
+            show('marks'),fontEpoch,wordFontMetricsId(wordTypography),navigator.language]);
+          const after=continued ? continued.target : 3;
+          try {
+            const suffix=paint({revision:document!.revision,environment,
+              resume:continued?.cursor,after,pause:true,receive:state=>{ cursor=state }});
+            return continued ? [...continued.prefix,...suffix] : suffix;
+          } catch(error) {
+            if (!continued || obj(error).code!=='docx-checkpoint-stale') throw error;
+            // A changed device or font set requires a complete new layout.
+            return paint();
+          }
+        };
+        const pages=layout();
+        if (resumeCause) {
+          if (pages[0]) pages[0].dataset.wordResumed=resumeCause;
+          resumeCause=undefined;
+        }
+        if (boundary!==undefined || cursor) {
           const revision=document.revision;
-          const resume=(reason:'idle'|'jump'|'print')=>{
+          const resume=(reason:'idle'|'jump'|'print',target?:number)=>{
             if (controller.signal.aborted || disposed || document?.revision!==revision || wordPrefix?.resume!==resume) return;
             wordPrefix=undefined;
             resumeCause=reason;
-            content();
+            // For parked pages the owner is a detached fragment. Only keep
+            // mounted prefix papers when synchronously continuing this view.
+            const active=cursor && !wordWindow?.windowed && !measuredDuringFontLoad;
+            content(active ? {prefix:pages,cursor:cursor!,target:target && target<=100?target:undefined} : undefined);
           };
           wordPrefix={revision,pages:pages.length,resume};
-          pages[0]!.dataset.wordLaidOutBlocks=String(boundary);
+          pages[0]!.dataset.wordLaidOutBlocks=String(boundary??cursor?.state.next.block);
           // A blocked transport must not prevent local navigation.
           const fallback=window.setTimeout(()=>resume('idle'),1000);
           controller.signal.addEventListener('abort',()=>window.clearTimeout(fallback),{once:true});
-        } else if (resumeCause) {
-          if (pages[0]) pages[0].dataset.wordResumed=resumeCause;
-          resumeCause=undefined;
         }
         if (foldRanges?.size) mountWordPaperFolds(pages, foldRanges, foldedPaperHeadings, local, (heading, node) => {
           if (paperInput.composing || !node.isConnected) return;
@@ -12951,7 +12988,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const pending=wordPrefix;
           const jump=(target:number)=>{
             if (target<=pages.length) return pagesView.jump(target);
-            pending.resume('jump');
+            pending.resume('jump',target);
             if (openPage!==jump) openPage?.(target);
           };
           openPage=jump;

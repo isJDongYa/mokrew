@@ -12,7 +12,7 @@ const headers=['Check-A','Check-B'];
 const main='word/document.xml';
 const note='word/annotations/field-notes.xml';
 const lines='<w:snapToGrid w:val="0"/><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/>';
-function fixture(xml,parts,guards=false) {
+export function fixture(xml,parts,guards=false) {
   if (!guards) assert.match(strFromU8(parts[note]),/<w:footnote w:id="9">/u);
   let count=0;
   const p=(text,ref=false)=>'<w:p w14:paraId="AC'+String(++count).padStart(6,'0')+'"><w:pPr>'+lines+'</w:pPr>'+

@@ -1359,6 +1359,12 @@ try {
     } : docxBatch === '45' ? {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
+      ...(process.env.MOKREW_DOCX_SCENARIO==='pageCheckpoint' ? {
+        pageCheckpoint: ['./check-docx-continuation-desktop.mjs','checkpointFiles','checkPageCheckpoint'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='visibleBudget' ? {
+        visibleBudget: ['./check-docx-continuation-desktop.mjs','flowFiles','checkVisibleBudget'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='mergedPageFlow' ? {
         mergedPageFlow: ['./check-docx-table-page-flow-desktop.mjs','tablePageFlowFixtures','checkMergedPageFlow'],
       } : {}),

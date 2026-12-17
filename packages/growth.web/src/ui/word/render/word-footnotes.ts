@@ -61,13 +61,7 @@ export function fitWordFootnote(entry: HTMLElement, room: number, measure: Measu
   }
   if (!content.childNodes.length) return { rest: entry };
   if (!source.childNodes.length) return { part, height: measure(part) };
-  const continuation = document.createElement('span');
-  continuation.className = 'word-note-back';
-  continuation.textContent = label.textContent;
-  continuation.setAttribute('aria-hidden', 'true');
-  continuation.style.visibility = 'hidden';
-  label.replaceWith(continuation);
-  entry.dataset.wordFootnoteContinuation = '';
+  markWordFootnoteContinuation(entry);
   return { part, rest: entry, height: measure(part) };
 }
 
@@ -121,4 +115,15 @@ function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fi
   tail.style.textIndent = '0';
   tail.append(range.cloneContents());
   return [prefix, tail];
+}
+
+export function markWordFootnoteContinuation(entry:HTMLElement):void {
+  const label = entry.firstElementChild!;
+  const continuation = document.createElement('span');
+  continuation.className = 'word-note-back';
+  continuation.textContent = label.textContent;
+  continuation.setAttribute('aria-hidden', 'true');
+  continuation.style.visibility = 'hidden';
+  label.replaceWith(continuation);
+  entry.dataset.wordFootnoteContinuation = '';
 }

@@ -1,3 +1,4 @@
+import type {WordPageState} from './word-continuation.js';
 import { element } from '../../dom.js';
 import { numeric, object } from '../../office-ribbon.js';
 import type { Fields } from '../../office-ribbon.js';
@@ -161,10 +162,13 @@ function bodyColumns(paper: Paper, sections: Map<unknown, Fields>): TextColumns[
   return groups;
 }
 
-export function paintWordPageMargins(word: Fields, papers: readonly Paper[], viewport: HTMLElement, loadImage?: BorderImage): void {
+export function paintWordPageMargins(word: Fields, papers: readonly Paper[], viewport: HTMLElement, loadImage?: BorderImage,
+  resume?:WordPageState, checkpoint?:WordPageState): void {
   const sections = new Map((Array.isArray(word.sections) ? word.sections.map(object) : []).map(section => [section.id, section]));
-  const countedTables = new Set<string>();
-  let cursor: NumberScope | undefined;
+  const retained=resume?.numbering.lines;
+  const countedTables = new Set<string>(retained?.countedTables);
+  const section=retained && sections.get(retained.sectionId);
+  let cursor: NumberScope | undefined=section && retained ? {page:-1,section,next:retained.next} : undefined;
   const measure = element('div', 'word-measure');
   const measureLabels = [...sections.values()].some(section => numbering(section)) || papers.some(paper => numbering(paper.section));
   if (measureLabels) viewport.append(measure);
@@ -211,6 +215,9 @@ export function paintWordPageMargins(word: Fields, papers: readonly Paper[], vie
             rail.append(mark);
           }
         }
+      }
+      if(checkpoint && checkpoint.completed===(resume?.completed??0)+index+1 && cursor){
+        checkpoint.numbering.lines={sectionId:String(cursor.section.id),next:cursor.next,countedTables:[...countedTables]};
       }
       if (rail.childElementCount) paper.node.append(rail);
       paper.node.remove();

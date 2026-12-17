@@ -117,3 +117,28 @@ test('DOCX print packaging survives a save of the pinned node only',async()=>{
   const abort=new AbortController();
   await assert.rejects(finishWordPrint(source,abort.signal,async()=>{abort.abort();return saved},send),{name:'AbortError'});
 });
+
+test('DOCX serialized page checkpoints are detached and bound to the exact flow and environment',async()=>{
+  const {docxCheckpointIdentity,saveDocxPageCheckpoint,resumeDocxPageCheckpoint}=
+    await import('../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js');
+  const word={blocks:[{id:'body',text:'北门闸'}]};
+  const id=docxCheckpointIdentity(word,5,{font:'A',dpi:144});
+  const state={completed:3,section:0,sectionId:'sect',previousColumn:1,nextColumn:0,widths:[500,500],
+    next:{block:0,id:'body',offset:1},notes:[{id:'footnote:4',remaining:2,paragraph:'note',offset:9,continued:true}],
+    numbering:{nextLabel:42,owners:[['footnote:4',0]],labels:[['footnote:4','4']],assigned:['footnote:4'],pages:[['footnote:4',3]]},
+    wrap:[{page:0,id:'picture',outline:[{x:40,y:20}]}]};
+  const token=saveDocxPageCheckpoint(id,state);
+  const first=resumeDocxPageCheckpoint(id,JSON.parse(JSON.stringify(token)));
+  assert.deepEqual(first,state);
+  state.notes[0].offset++;
+  first.wrap[0].outline[0].x++;
+  assert.equal(token.state.notes[0].offset,9);
+  assert.equal(token.state.wrap[0].outline[0].x,40);
+  const stale={code:'docx-checkpoint-stale'};
+  for(const source of [docxCheckpointIdentity(word,6,{font:'A',dpi:144}),
+    docxCheckpointIdentity(word,5,{font:'B',dpi:144}),
+    docxCheckpointIdentity({...word,blocks:[{id:'body',text:'东门闸'}]},5,{font:'A',dpi:144})])
+    assert.throws(()=>resumeDocxPageCheckpoint(source,token),stale);
+  token.state.next.offset++;
+  assert.throws(()=>resumeDocxPageCheckpoint(id,token),stale);
+});

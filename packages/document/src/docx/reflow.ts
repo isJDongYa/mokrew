@@ -174,3 +174,6 @@ export function startDocxReflow<Metrics>(owner:DocxPaginationCache<Metrics>, wor
     },
   };
 }
+
+export { docxCheckpointIdentity, saveDocxPageCheckpoint, resumeDocxPageCheckpoint,
+  type DocxPageCheckpoint, type DocxPageCursor, type DocxRemainder, type DocxTableCursor } from './page-continuation.js';
