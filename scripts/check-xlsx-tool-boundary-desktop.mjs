@@ -5,7 +5,15 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 export const toolBoundaryFixtures=['xlsx-01-operations-workbook.xlsx'];
-export async function checkToolBoundary({project,host,activeDocument,evaluate,until,resize,openOffice,hit,ui,shot,call,passed}){
+const imageExclusions={
+  zh:['图片转 PDF','图片转为文档','图片转为 PPT','提取卡证','批量矫正','批量抠图','批量加文字','批量加水印','一键清晰','文本修复',
+    '人像 · 柔和','放大 2 倍','放大 4 倍','单图抠图','局部消除','定稿列表','JS 宏编辑器','宏录制','加载项商店','开发工具','XBM','XPM','ICO 格式'],
+  en:['Pictures to PDF','Convert images to a document','Convert images to slides','Extract card fields','Straighten pictures','Mask pictures',
+    'Add watermarks','Sharpen','Document contrast','Soften','Enlarge 2×','Enlarge 4×','Cut out picture','Remove a region',
+    'Finalized files','Macro editor','Record macro','Add-in store','Developer tools','XBM','XPM','ICO format'],
+};
+export async function checkImageBoundary(ctx){return checkToolBoundary({...ctx,imageScope:true})}
+export async function checkToolBoundary({project,host,activeDocument,evaluate,until,resize,openOffice,hit,ui,shot,call,passed,imageScope}){
   // Replace only the harness's disposable workspace copy, before opening it.
   const path=join(project,toolBoundaryFixtures[0]);
   const runtime=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
@@ -28,6 +36,7 @@ export async function checkToolBoundary({project,host,activeDocument,evaluate,un
     assert.equal(await evaluate('"sheetCapture" in window.mokrew'),false);
     const labels=await evaluate(`Array.from(document.querySelectorAll('.document-ribbon button,[role="menuitem"]')).flatMap(n=>[n.ariaLabel,n.innerText]).join(' ')`);
     assert.doesNotMatch(labels,/截屏|截图取字|区域截图|提取身份信息|Screen capture|Extract ID details|Capture text|Custom region/iu);
+    if(imageScope)for(const phrase of Object.values(imageExclusions).flat())assert.ok(!labels.includes(phrase),state+' contains '+phrase);
     console.log('Boundary',state);
   };
   if(await open('.worksheet-formula-editing'))await hit('read mode','.document-mode[aria-label="只读"]');
@@ -43,7 +52,7 @@ export async function checkToolBoundary({project,host,activeDocument,evaluate,un
   const search=async (lang,locked)=>{
     const zh=lang.startsWith('zh');
     const state=(zh?'zh':'en')+(locked?'-locked':'-blank');
-    const phrases=zh?['截屏','截图取字','区域截图','提取身份信息']:['Screen capture','Extract ID details','Capture text','Custom region','Hide window during capture'];
+    const phrases=imageScope?imageExclusions[zh?'zh':'en']:zh?['截屏','截图取字','区域截图','提取身份信息']:['Screen capture','Extract ID details','Capture text','Custom region','Hide window during capture'];
     await until(()=>open(field),'search field '+state);
     await check(state);
     await hit('search commands',field);
@@ -84,5 +93,5 @@ export async function checkToolBoundary({project,host,activeDocument,evaluate,un
   assert.equal(end.revision,start.revision);
   console.log('Unmodified',initial.revision,start.revision,end.revision);
   assert.deepEqual(readFileSync(path),bytes);
-  passed('X01','X02','X03','X04','X23');
+  if(!imageScope)passed('X01','X02','X03','X04','X23');
 }

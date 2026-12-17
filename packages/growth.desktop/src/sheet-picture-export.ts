@@ -3,8 +3,8 @@ import {join,extname} from 'node:path';
 
 type ExportFile={name:string;bytes:Uint8Array};
 const prefixes:Record<string,string>={
-  pdf:'255044462d',png:'89504e470d0a1a0a',gif:'47494638',jpg:'ffd8ff',jpeg:'ffd8ff',bmp:'424d',ico:'00000100',
-  xbm:'23646566696e6520',xpm:'2f2a2058504d202a2f',webp:'52494646',
+  png:'89504e470d0a1a0a',gif:'47494638',jpg:'ffd8ff',jpeg:'ffd8ff',bmp:'424d',
+  webp:'52494646',
 };
 const canonical=(name:string)=>name.normalize('NFC').toLowerCase();
 

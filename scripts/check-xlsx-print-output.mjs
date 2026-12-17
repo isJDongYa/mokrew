@@ -3,7 +3,7 @@ import {unzipSync} from 'fflate';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {existsSync,mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,readFileSync,rmSync,writeFileSync,mkdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -173,7 +173,19 @@ try {
   await run(plain+'fill("输出范围","selection")');
   assert.equal((await sizes()).height*3,full.height);
   console.log('V102/V106–108',Object.keys(batch),full,grey);
-  assert.deepEqual(stamp(),before);session.close();
+  assert.deepEqual(stamp(),before);
+  const output=process.env.MOKREW_CHECKLIST_SAVED;
+  if (output) {
+    mkdirSync(output,{recursive:true});
+    const files=await evaluate('saved');
+    writeFileSync(join(output,name),session.serialize());
+    for (const [i,{name,base64}] of files.entries()){
+      assert.ok(!/[\\/]/u.test(name));
+      writeFileSync(join(output,(i+1)+'-'+name),Buffer.from(base64,'base64'));
+    }
+    writeFileSync(join(output,'print-results.json'),JSON.stringify({originals,raster,normal,scan,full,grey,files:files.map(f=>f.name),before,after:stamp()},null,2));
+  }
+  session.close();
 
   // A single image crosses both manual page breaks. Sample the middle of
   // each visible quadrant in the actual paper surface rendered by Chromium.

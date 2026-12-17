@@ -4,32 +4,13 @@ import {records,type Fields,type OfficeTools} from './office-ribbon.js';
 import type {SheetSelection} from './office-workbench.js';
 
 export type SheetPicture={name:string;mime:string;base64:string};
-type Format='png'|'jpg'|'bmp'|'ico'|'xbm'|'xpm';
-const extensions:Record<string,string>={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp','image/bmp':'bmp','image/x-icon':'ico'};
+type Format='png'|'jpg'|'bmp';
+const extensions:Record<string,string>={'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp','image/bmp':'bmp'};
 const decode=(source:string)=>Uint8Array.from(atob(source),c=>c.charCodeAt(0));
 function imageBytes(canvas:HTMLCanvasElement,mime='image/png'){
   const url=canvas.toDataURL(mime,0.95);
   if(!url.startsWith('data:'+mime+';'))throw Error('Cannot encode image');
   return decode(url.split(',')[1]!);
-}
-function icon(source:CanvasImageSource,w:number,h:number){
-  const sizes=[16,24,32,48,64,72,80,96,128,256];
-  const frames=sizes.map(n=>{
-    const c=element('canvas');c.width=c.height=n;
-    const k=n/Math.max(w,h);
-    c.getContext('2d')!.drawImage(source,(n-w*k)/2,(n-h*k)/2,w*k,h*k);
-    return imageBytes(c);
-  });
-  let offset=6+frames.length*16;
-  const bytes=new Uint8Array(offset+frames.reduce((sum,b)=>sum+b.length,0)),d=new DataView(bytes.buffer);
-  d.setUint16(2,1,true);d.setUint16(4,frames.length,true);
-  frames.forEach((frame,i)=>{
-    const p=6+i*16;bytes[p]=bytes[p+1]=sizes[i]!%256;
-    d.setUint16(p+4,1,true);d.setUint16(p+6,32,true);
-    d.setUint32(p+8,frame.length,true);d.setUint32(p+12,offset,true);
-    bytes.set(frame,offset);offset+=frame.length;
-  });
-  return bytes;
 }
 function bitmap(data:Uint8ClampedArray,w:number,h:number){
   const stride=Math.ceil(w*3/4)*4,bytes=new Uint8Array(54+stride*h);
@@ -43,52 +24,22 @@ function bitmap(data:Uint8ClampedArray,w:number,h:number){
   }
   return bytes;
 }
-function textBitmap(type:'xbm'|'xpm',pixels:Uint8ClampedArray,w:number,h:number){
-  if(w*h>4_000_000)throw Error('XBM / XPM · 4000000 px');
-  const text=new TextEncoder();
-  if(type==='xbm'){
-    const bytes=new Uint8Array(h*Math.ceil(w/8));
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-      const p=(y*w+x)*4;
-      if(pixels[p]!*.299+pixels[p+1]!*.587+pixels[p+2]!*.114<128){
-        const idx=y*Math.ceil(w/8)+(x>>3);
-        bytes[idx]=bytes[idx]!|(1<<(x%8));
-      }
-    }
-    return text.encode('#define image_width '+w+'\n#define image_height '+h+'\nstatic unsigned char image_bits[] = {\n'+
-      Array.from(bytes,(b,i)=>(i&&i%12===0?'\n':'')+'0x'+b.toString(16).padStart(2,'0')).join(', ')+'};\n');
-  }
-  // A portable 12-bit palette uses three hexadecimal characters per pixel.
-  const colors=new Map<string,string>(),lines:string[]=[];
-  for(let y=0;y<h;y++){
-    let line='';
-    for(let x=0;x<w;x++){
-      const p=(y*w+x)*4;
-      const key=pixels[p+3]!<128?'___':(pixels[p]!>>4).toString(16)+(pixels[p+1]!>>4).toString(16)+(pixels[p+2]!>>4).toString(16);
-      if(!colors.has(key))colors.set(key,key==='___'?'None':'#'+key.split('').map(c=>c+c).join(''));
-      line+=key;
-    }
-    lines.push(line);
-  }
-  return text.encode('/* XPM */\nstatic char *image[] = {\n'+[w+' '+h+' '+colors.size+' 3',...[...colors].map(([k,v])=>k+' c '+v),...lines]
-    .map(s=>JSON.stringify(s)).join(',\n')+'};\n');
-}
 
 export async function encodeSheetPicture(source:SheetPicture,format:Format|'original'){
   const raw=decode(source.base64);
   if(format==='original')return raw;
+  if(!['png','jpg','bmp'].includes(format))throw new Error('Unsupported worksheet picture format');
   const img=await createImageBitmap(new Blob([raw],{type:source.mime}));
   const {width:w,height:h}=img;
   try{
     if(w*h>24_000_000)throw Error('Maximum image size 24 MP');
-    if(format==='ico')return icon(img,w,h);
     const canvas=element('canvas');canvas.width=w;canvas.height=h;
     const ctx=canvas.getContext('2d')!;
-    if(format==='jpg'||format==='bmp'||format==='xbm'){ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h)}
+    if(format==='jpg'||format==='bmp'){ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h)}
     ctx.drawImage(img,0,0);
     if(format==='png'||format==='jpg')return imageBytes(canvas,format==='png'?'image/png':'image/jpeg');
     const data=ctx.getImageData(0,0,w,h).data;
-    return format==='bmp'?bitmap(data,w,h):textBitmap(format,data,w,h);
+    return bitmap(data,w,h);
   }finally{img.close()}
 }
 
@@ -128,7 +79,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
       list=element('div','sheet-local-body'),status=element('div','muted'),footer=element('div','sheet-settings-actions');
     dialog.style.inlineSize='min(510px,94vw)';dialog.setAttribute('aria-label',captions[index]!);
     list.style.maxHeight='35vh';list.style.overflow='auto';
-    const format=selectField(t('导出格式','Format'),[['original',t('原格式','Original')],...['PNG','JPG','BMP','ICO','XBM','XPM'].map(v=>[v.toLowerCase(),v] as [string,string])],index===1?'png':'original');
+    const format=selectField(t('导出格式','Format'),[['original',t('原格式','Original')],...['PNG','JPG','BMP'].map(v=>[v.toLowerCase(),v] as [string,string])],index===1?'png':'original');
     const prefix=input(t('名称前缀','File prefix'),t('图片 ','Picture ')),first=input(t('起始序号','Start'),'1','number'),step=input(t('序列间隔','Step'),'1','number');
     first.min='0';step.min='1';
     const original=input(t('保留原名','Keep names'),'','checkbox');
@@ -169,7 +120,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
       let used=0;
       const names=new Set<string>(),ext=format.value;
       let conflict='';
-      const flat=['jpg','xbm','bmp'].includes(ext);
+      const flat=['jpg','bmp'].includes(ext);
       const keep=original.checked;
       prefix.disabled=first.disabled=step.disabled=keep;
       let invalid=!keep&&(!Number.isSafeInteger(first.valueAsNumber)||first.valueAsNumber<0||!Number.isSafeInteger(step.valueAsNumber)||step.valueAsNumber<1);
@@ -178,7 +129,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
         if(!e.box.checked){e.name.textContent='';continue}
         const n=first.valueAsNumber+step.valueAsNumber*used++;
         const suffix=ext==='original'?extensions[e.image.mime]:ext;
-        const base=keep?e.image.name.replace(/\.(?:png|jpe?g|bmp|webp|gif|ico)$/iu,''):prefix.value+n;
+        const base=keep?e.image.name.replace(/\.(?:png|jpe?g|bmp|webp|gif)$/iu,''):prefix.value+n;
         const name=base+'.'+(suffix??'?');
         const key=name.normalize('NFC').toLowerCase();
         e.name.textContent=name;
@@ -187,8 +138,7 @@ export function sheetPictureExport(tools:OfficeTools,selected:()=>SheetSelection
         if(name.trim()!==name||new TextEncoder().encode(name).length>240||/^(?:con|prn|nul|aux|lpt\d|com\d)\./iu.test(name))invalid=true;
         names.add(key);
       }
-      const detail=flat?t('透明区铺白','White background'):ext==='ico'?t('10 种尺寸，透明补边','10 sizes, transparent padding'):
-        ext==='xpm'?t('12 位色，透明阈值 50%','12-bit color, 50% alpha threshold'):t('保留透明度','Retain transparency');
+      const detail=flat?t('透明区铺白','White background'):t('保留透明度','Retain transparency');
       summary.style.overflowWrap='anywhere';
       summary.textContent=used+' / '+entries.length+' · '+(conflict?t('文件名重复','Duplicate file name')+' · '+conflict:
         invalid?t('请检查名称、格式和序号','Check names, format and sequence'):detail);

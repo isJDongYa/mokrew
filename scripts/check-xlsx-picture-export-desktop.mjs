@@ -16,8 +16,8 @@ async function run(){
   try{
     const exec=v=>window.webContents.executeJavaScript(v);
     const script=buildSync({stdin:{resolveDir:process.cwd(),contents:`
-      import {sheetPictureExport,encodeSheetPicture} from './packages/growth.web/src/ui/sheet-picture-export.ts';
-      import {imageEffect} from './packages/growth.web/src/ui/sheet-picture-effects.ts';
+      import {sheetPictureExport,encodeSheetPicture} from './dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-picture-export.js';
+      import {imageEffect} from './dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-picture-effects.js';
       const create=(w,h)=>{
         const c=document.createElement('canvas');c.width=w;c.height=h;
         const ctx=c.getContext('2d');
@@ -79,22 +79,32 @@ async function run(){
     for(const name of ['../other.png','a\\b.png','x.exe','.file.png','Other.jpg'])
       assert.throws(()=>checkPictureExport([{name,bytes:originals[0].bytes}]));
     await exec('d().close();pick(1)');
-    for(const format of ['png','jpg','ico','bmp','xbm','xpm']){
-      const bytes=Buffer.from(await exec('encode('+JSON.stringify(format)+')'));
-      checkPictureExport([{name:'test.'+format,bytes}]);
-      if(format==='ico'){
-        assert.equal(bytes.readUInt16LE(4),10);
-        assert.deepEqual(Array.from({length:10},(_,i)=>bytes[6+i*16]||256),[16,24,32,48,64,72,80,96,128,256]);
-        for(let i=0;i<10;i++){
-          const offset=bytes.readUInt32LE(18+i*16);
-          assert.equal(bytes.readUInt32BE(offset),0x89504e47);
-          assert.equal(bytes.readUInt32BE(offset+16),bytes[6+i*16]||256);
-        }
-      }
-      if(format==='bmp')assert.equal(bytes.readUInt32LE(2),bytes.length);
-      if(format==='xbm')assert.ok(bytes.toString().includes('image_width 30'));
-      if(format==='xpm')assert.ok(bytes.toString().includes('___ c None'));
+    assert.deepEqual(await exec('Array.from(d().querySelector("select").options,item=>item.value)'),['original','png','jpg','bmp']);
+    for(const [suffix,signature] of [['ico','00000100'],['xbm','23646566696e6520'],['xpm','2f2a2058504d202a2f'],['pdf','255044462d']]){
+      assert.throws(()=>checkPictureExport([{name:'image.'+suffix,bytes:Buffer.from(signature,'hex')}]),/格式/);
+      await assert.rejects(exec('encode('+JSON.stringify(suffix)+')'));
     }
+    const audit=[];
+    for(const format of ['original','png','jpg','bmp']){
+      const suffix=format==='original'?'png':format;
+      const folder=join(process.env.MOKREW_CHECKLIST_SAVED??root,format);mkdirSync(folder,{recursive:true});
+      await exec('set("导出格式",'+JSON.stringify(format)+')');
+      const items=await queue();
+      assert.deepEqual(items.map(f=>f.name),['图片 1.'+suffix,'图片 2.'+suffix]);
+      assert.deepEqual((await savePictureFiles(folder,items)).saved,items.map(i=>i.name));
+      assert.deepEqual((await savePictureFiles(folder,items)).conflicts,items.map(i=>i.name));
+      for(const [i,item] of items.entries()){
+        const bytes=readFileSync(join(folder,item.name));
+        assert.deepEqual(bytes,Buffer.from(item.bytes));
+        if(format==='original')assert.deepEqual(bytes,Buffer.from(originals[i].bytes));
+        if(format==='bmp')assert.equal(bytes.readUInt32LE(2),bytes.length);
+        const data=await exec('(async()=>{const blob=new Blob([Uint8Array.from('+JSON.stringify([...bytes])+')]);const bitmap=await createImageBitmap(blob);const c=document.createElement("canvas");c.width=bitmap.width;c.height=bitmap.height;const ctx=c.getContext("2d");ctx.drawImage(bitmap,0,0);return {width:c.width,height:c.height,alpha:ctx.getImageData(0,0,1,1).data[3]}})()');
+        assert.deepEqual([data.width,data.height],i?[120,64]:[30,16]);
+        assert.equal(data.alpha,['bmp','jpg'].includes(format)?255:0);
+        audit.push({format,name:item.name,header:bytes.subarray(0,8).toString('hex'),...data});
+      }
+    }
+    console.log('Original and re-encoded files',JSON.stringify(audit));
     await exec('d().close();pick(2)');
     await exec('set("名称前缀"," QAZ")');
     assert.equal(await exec('d().querySelector(".primary-button").disabled'),true);
@@ -105,14 +115,13 @@ async function run(){
     assert.deepEqual((await savePictureFiles(directory,names)).saved,['QAZ1.png','QAZ2.png']);
     await exec('d().querySelector("[aria-label=取消]").click()');
     assert.equal(readdirSync(directory).length,4);
-    for(const key of ['document','gray','sharpen','smooth','bright','warm','double','quad']){
-      const k=key==='double'?2:key==='quad'?4:1;
+    for(const key of ['gray','bright','warm']){
       const [width,height,changed,alpha]=await exec('effect('+JSON.stringify(key)+')');
-      assert.deepEqual([width,height],[120*k,64*k]);
-      if(key!=='smooth')assert.equal(changed,true,key);
+      assert.deepEqual([width,height],[120,64]);
+      assert.equal(changed,true,key);
       assert.equal(alpha,0);
     }
-    console.log('V081–083: two files, six formats, ten ICO sizes, duplicate path and sequence checks. Eight local filters verified.');
+    console.log('Worksheet exports preserve file types, dimensions and alpha. Duplicate files and retired formats rejected.');
   }finally{window.destroy()}
 }
 const timer=setTimeout(()=>app.exit(1),60000);

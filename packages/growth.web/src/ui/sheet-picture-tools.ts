@@ -3,18 +3,16 @@ import { button,element,field,input,type MenuAction } from './dom.js';
 import { records,stringValue,type Fields,type OfficeTools } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 import { decodePictureData,pictureBitmap } from './pptx-picture-batch.js';
-import { maskBrush,type Stroke } from './sheet-picture-mask.js';
 import { pictureBytes,processPicture,type Encoded,type ImageEffect,type PictureMode,
   type Result,type Settings,type Source } from './sheet-picture-processing.js';
 
 type Read=(query:Fields)=>Promise<Fields>;
-type Row={source:Source;box:HTMLInputElement;result?:Result;status:HTMLElement;strokes:Stroke[]};
+type Row={source:Source;box:HTMLInputElement;result?:Result;status:HTMLElement};
 const controls:readonly [PictureMode,string,string][]=[
   ['all','旋转所有图片','Rotate all pictures'],['quality','高质量压缩','High quality compression'],
   ['each','按单图体积压缩','Limit each picture'],['total','按所选图片总体积压缩','Limit total size'],
   ['compress','批量压缩体积','Compress pictures'],['resize','批量修改尺寸','Resize pictures'],
-  ['crop','批量裁剪','Crop pictures'],['correct','批量矫正','Straighten pictures'],['rotate','批量旋转','Rotate pictures'],
-  ['mask','批量抠图','Mask pictures'],['text','批量加文字','Add text'],['watermark','批量加水印','Add watermarks'],
+  ['crop','批量裁剪','Crop pictures'],['rotate','批量旋转','Rotate pictures'],
 ];
 const dimensions=(size:{width:number;height:number})=>size.width+' × '+size.height;
 const dataURL=(file:Encoded)=>'data:'+file.mime+';base64,'+file.base64;
@@ -25,8 +23,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
   save?:(images:(Encoded&{name:string})[])=>Promise<void>,drawingId?:string):MenuAction[]{
   const t=(zh:string,en:string)=>tools.label([zh,en]);
   const actions=controls.map(([mode,zh,en])=>action(mode,t(zh,en)));
-  return [...actions,...effects.map(effect=>action('effect',effect.label,effect)),
-    action('cutout',t('单图抠图','Cut out picture')),action('repair',t('局部消除','Remove a region'))];
+  return [...actions,...effects.map(effect=>action('effect',effect.label,effect))];
   function action(mode:PictureMode,label:string,effect?:ImageEffect):MenuAction{
     return {label,run:()=>tools.app.act(()=>open(mode,label,effect))};
   }
@@ -36,8 +33,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     const sheetId=selection.sheet;
     const {items,expected}=await read({view:'sheet-removable-objects',sheetId,ranges:['A1:XFD1048576'],floatingOnly:true});
     const compression=['quality','compress','each','total'].includes(initial);
-    const masking=initial==='mask'||initial==='cutout'||initial==='repair';
-    const single=initial==='cutout'||initial==='repair'||initial==='effect';
+    const single=initial==='effect';
     const pictures=records(items).filter(i=>i.category==='picture'&&!i.protected&&(!single||!drawingId||i.id===drawingId));
     if(!pictures.length||!expected)throw new Error(t('当前工作表没有可编辑的浮动图片','No editable floating pictures on this worksheet'));
     const ranges=(selection.ranges?.length?selection.ranges:[selection.range]).map(sheetRange);
@@ -64,7 +60,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     const selectedRows=()=>rows.filter(r=>r.box.checked);
     const rows:Row[]=[];
     let active:Row|undefined,busy=false,ticket=0,timer=0,ready=false;
-    let watermark:ImageBitmap|undefined,loadTicket=0,original=false;
+    let original=false;
     const compare=button(t('查看原图','View original'),()=>{
       toggleOriginal(!original);if(active)void paint(active);
     });
@@ -84,7 +80,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     dialog.oncancel=event=>{if(busy)event.preventDefault()};
     dialog.onclose=()=>{
       if(dialog.open)return;
-      ticket++;window.clearTimeout(timer);watermark?.close();for(const row of rows)row.source.bitmap.close();dialog.remove();
+      ticket++;window.clearTimeout(timer);for(const row of rows)row.source.bitmap.close();dialog.remove();
     };
     document.body.append(dialog);dialog.showModal();
     let pixels=0;
@@ -113,7 +109,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
         box.checked=compression&&drawingId?id===drawingId:
           single?!!inSelection(cell)&&!selectedRows().length:initial!=='rotate'||!!inSelection(cell);
         const image=element('img');image.width=46;image.height=36;image.style.objectFit='contain';image.src=dataURL(source);
-        const info=element('small','muted'),row:Row={source,box,status:info,strokes:[]};
+        const info=element('small','muted'),row:Row={source,box,status:info};
         const select=button(cell+' · '+name,()=>{
           active=row;
           if(single&&!row.box.checked){row.box.checked=true;refresh()}
@@ -134,9 +130,8 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     }
     active=selectedRows()[0]??rows[0]!;
     const {width:w,height:h}=active.source.bitmap;
-    const crop=initial==='crop'||initial==='correct';
+    const crop=initial==='crop';
     const turn=initial==='rotate'||initial==='all';
-    const watermarkMode=initial==='text'||initial==='watermark';
     const inputs=new Map<string,HTMLInputElement|HTMLSelectElement>();
     const append=(id:string,name:string,c:HTMLInputElement|HTMLSelectElement)=>{
       c.setAttribute('aria-label',name);controls.append(field(name,c));inputs.set(id,c);
@@ -156,18 +151,6 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
     const checked=(key:string)=>(inputs.get(key) as HTMLInputElement|undefined)?.checked??false;
     const n=(key:string,other=0)=>inputs.has(key)?Number(get(key)):other;
     const show=(key:string,visible:boolean)=>{inputs.get(key)!.parentElement!.hidden=!visible};
-    const imageInput=(name:string)=>{
-      const file=input(name,'','file');file.accept='image/png,image/jpeg';append('image',name,file);
-      file.onchange=async()=>{
-        const id=++loadTicket,picked=file.files?.[0];watermark?.close();watermark=undefined;refresh();
-        if(!picked)return;
-        try{
-          const bitmap=await pictureBitmap(new Uint8Array(await picked.arrayBuffer()),picked.type);
-          if(!dialog.open||id!==loadTicket){bitmap.close();return}
-          watermark=bitmap;refresh();
-        }catch(e){if(id===loadTicket)status.textContent=message(e)}
-      };
-    };
     let byHeight=false;
     if(compression){
       choose('mode',t('压缩方式','Compression'),[['compress',t('普通压缩','Standard')],['quality',t('高品质压缩','High quality')],
@@ -182,57 +165,16 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       check('xflip',t('水平翻转','Flip horizontally'),false);check('yflip',t('垂直翻转','Flip vertically'),false);
     }else if(initial==='resize'||crop){
       if(!crop)choose('method',t('尺寸模式','Size mode'),[['pixels',t('指定尺寸','Pixels')],['ratio',t('等比缩放','Percentage')]],'pixels');
-      number('width',t('宽度 (px)','Width (px)'),crop&&initial==='crop'?Math.max(1,Math.floor(.8*w)):w,1,8192);
-      number('height',t('高度 (px)','Height (px)'),crop&&initial==='crop'?Math.max(1,Math.floor(.8*h)):h,1,8192);
+      number('width',t('宽度 (px)','Width (px)'),crop?Math.max(1,Math.floor(.8*w)):w,1,8192);
+      number('height',t('高度 (px)','Height (px)'),crop?Math.max(1,Math.floor(.8*h)):h,1,8192);
       if(crop){
         number('x',t('水平位置 (%)','Horizontal (%)'),50,0,100);number('y',t('垂直位置 (%)','Vertical (%)'),50,0,100);
-        if(initial==='correct')number('degrees',t('校正角度 (°)','Correction (°)'),0,-90,90,.1);
       }else{
         check('lock',t('锁定比例','Lock aspect ratio'),true);
         number('scale',t('缩放 (%)','Scale (%)'),100,1,1000);
       }
-    }else if(masking){
-      const heal=initial==='repair';
-      choose('brushMode',t('选区工具','Selection tool'),[['brush',t('涂抹','Brush')],['eraser',t('橡皮','Eraser')],
-        ['rectangle',t('框选','Rectangle')],['lasso',t('圈选','Lasso')],['sample',t('点选相近颜色','Connected color')]],'brush');
-      number('brush',t('画笔大小 (px)','Brush size (px)'),20,1,4096);
-      controls.append(element('small','muted',heal?t('在图上标记要修补的区域，松开后按周围颜色预览。','Mark a region to preview local repair.'):
-        t('在预览图上涂抹以移除背景，棋盘格表示透明。','Paint on the preview to erase. The grid shows transparency.')),
-        button(t('撤销上一笔','Undo stroke'),()=>{active?.strokes.pop();refresh()}),
-        button(t('清除选区','Clear selection'),()=>{if(active)active.strokes=[];refresh()}));
-      if(!single)controls.append(button(t('同步蒙版到所选图片','Copy mask to selection'),()=>{
-        for(const r of selectedRows())r.strokes=structuredClone(active!.strokes);refresh();
-      }));
-      if(!heal){
-        choose('background',t('背景','Background'),[['transparent',t('透明','Transparent')],['solid',t('纯色','Solid')],
-          ['gradient',t('渐变','Gradient')],['image',t('自定义图片','Custom image')]],'transparent');
-        const color=t('背景颜色','Background color'),end=t('渐变结束色','End color');
-        append('color',color,input(color,'#ffffff','color'));append('end',end,input(end,'#3978dd','color'));
-        imageInput(t('选择背景图片','Choose background'));
-      }
-      maskBrush(preview,()=>{
-        if(!active||original||busy||!active.box.checked)return;
-        const {width,height}=active.source.bitmap;
-        ticket++;window.clearTimeout(timer);apply.disabled=output.disabled=true;
-        return {tool:get('brushMode') as Stroke['tool'],size:n('brush')/Math.min(width,height)};
-      },stroke=>{if(active&&stroke)active.strokes.push(stroke);refresh()});
     }else if(initial==='effect'){
       choose('preset',t('效果预设','Effect preset'),effects.map((e,i)=>[String(i),e.label]),String(effects.indexOf(effect!)));
-    }else if(watermarkMode){
-      if(initial==='text'){
-        const text=t('文字','Text');append('text',text,input(text,''));
-        choose('font',t('字体','Font'),[['sans-serif',t('无衬线','Sans-serif')],['serif',t('衬线','Serif')],['monospace',t('等宽','Monospace')],['Arial','Arial'],['PingFang SC','苹方']],'sans-serif');
-        number('size',t('字号 (px)','Font size (px)'),36,1,1000);
-        const color=t('颜色','Color');append('color',color,input(color,'#000000','color'));
-      }else{
-        imageInput(t('添加水印图片','Select watermark'));
-        number('scale',t('大小 (%)','Size (%)'),100,1,1000);
-      }
-      number('degrees',t('方向 (°)','Direction (°)'),-20,-360,360);
-      number('transparency',t('透明度 (%)','Transparency (%)'),0,0,100);
-      const positions=t('左上,上中,右上,左中,居中,右中,左下,下中,右下','Top left,Top,Top right,Left,Center,Right,Bottom left,Bottom,Bottom right').split(',');
-      choose('position',t('位置','Position'),[['tile',t('平铺','Tile')],...positions.map((p,i)=>[String(i),p]),['custom',t('自定义','Custom')]],'tile');
-      number('x',t('水平位置 (%)','Horizontal (%)'),50,0,100);number('y',t('垂直位置 (%)','Vertical (%)'),50,0,100);
     }
     controls.oninput=event=>{
       if(initial==='resize'&&checked('lock')){
@@ -267,15 +209,7 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
       const mode=(get('mode')||initial) as PictureMode;
       const limited=mode==='each'||mode==='total';
       if(compression){show('amount',limited);show('unit',limited)}
-      if(masking){
-        show('brush',['brush','eraser'].includes(get('brushMode')));
-        if(initial!=='repair'){
-          const bg=get('background');
-          show('color',bg==='solid'||bg==='gradient');show('end',bg==='gradient');show('image',bg==='image');
-        }
-      }
       if(initial==='resize')for(const k of ['width','height','lock','scale'])show(k,(k==='scale')===(get('method')==='ratio'));
-      if(watermarkMode){show('x',get('position')==='custom');show('y',get('position')==='custom')}
       const chosen=selectedRows();
       if(!chosen.length){preview.getContext('2d')!.clearRect(0,0,preview.width,preview.height);details.textContent='';status.textContent=t('请选择图片','Select pictures');return}
       if(active&&!active.box.checked)active=chosen[0];
@@ -293,9 +227,6 @@ export function sheetPictureTools(tools:OfficeTools,selected:()=>SheetSelection|
             width:n('width'),height:n('height'),byHeight,lock:checked('lock'),x:n('x',50)/100,y:n('y',50)/100,
             scale:initial==='resize'&&get('method')==='pixels'?0:n('scale',100)/100,
             quality:n('quality',95)/100,dpi:n('dpi',150),target,
-            text:get('text'),font:get('font'),color:get('color'),opacity:1-n('transparency')/100,
-            size:n('size'),position:get('position'),strokes:row.strokes,watermark,
-            background:{kind:get('background'),color:get('color'),end:get('end'),image:watermark},
             effect:effects[n('preset')]};
           try{
             const result=await processPicture(sheetId,row.source,settings);

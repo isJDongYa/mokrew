@@ -73,7 +73,7 @@ const main=async()=>{
           ctx.fillStyle='#142036';ctx.font='32px Arial';
           const samples={
             table:[['Key','Batch','Score'],['Zinc','A','3'],['River','B','8']],
-            card:[['Name: DEMO'],['Team: SAMPLE'],['ID: 00123456']],
+            names:[['姓名','编号'],['张三','0012']],
             text:[['First line'],['Second line']],second:[['Page Two'],['Final line']],
           };
           samples[id].forEach((row,r)=>row.forEach((v,c)=>ctx.fillText(v,25+c*225,55+r*64)));
@@ -82,7 +82,6 @@ const main=async()=>{
         const input=control('添加本机图片');input.files=files.files;input.dispatchEvent(new Event('change'));
         control('开始本机识别').click();
       };
-      window.pick=path=>{const el=document.querySelector('.path-picker-toolbar input');el.value=path;el.form.requestSubmit()};
     `},platform:'browser',bundle:true,write:false,format:'iife'}).outputFiles[0].text;
     const html=join(root,'test.html');
     writeFileSync(html,'<!doctype html><html lang="zh"><body><button>图片</button><div id="overlays"></div></body></html>');
@@ -124,17 +123,6 @@ const main=async()=>{
       await pump('control('+JSON.stringify(label)+').click()');
       assert.equal(await run('!!dialog()'),false,await run('dialog()?.querySelector("output").textContent'));
     };
-    const writeFile=async ext=>{
-      await pump('control("导出 '+ext.toUpperCase()+'").click()');
-      await pump('pick('+JSON.stringify(directory)+')');
-      await pump('document.querySelector(".path-picker-accept").click()');
-      assert.equal(await run('!!dialog()'),false,await run('document.querySelector(".path-picker-error")?.textContent'));
-      const path=join(directory,'识别结果.'+ext);
-      const output=await api('document.open',{path});
-      const result=(await api('document.preview',{id:output.id,view:'workbench'})).content;
-      await api('document.discard',{id:output.id});
-      return result;
-    };
     if(process.platform!=='darwin'){console.log('Skipped. Local Vision requires macOS.');return}
     await choose('图片提取文字',['text']);
     assert.match(await run('control("校对文字")?.value'),/First line/i);
@@ -142,18 +130,6 @@ const main=async()=>{
     assert.equal(await run('window.copied'),'Checked');
     assert.equal((await api('document.status',{id})).revision,initial.revision);
     await submit('确认插入');
-    await choose('图片转为文档',['text']);
-    await run('fill("校对文字","Opening\\nClosing")');
-    const before=(await api('document.status',{id})).revision;
-    const document=await writeFile('docx');
-    assert.deepEqual(document.word.blocks.map(b=>b.text),['Opening','Closing']);
-    await choose('图片转为 PPT',['text','second']);
-    await run('fill("校对文字","Editable page one");control("下一页").click()');
-    assert.match(await run('control("校对文字").value'),/Final line/i);
-    await run('fill("校对文字","Editable page two")');
-    const slides=(await writeFile('pptx')).presentation.slides;
-    assert.deepEqual(slides.map(s=>s.elements.map(item=>item.text)),[['Editable page one'],['Editable page two']]);
-    assert.equal((await api('document.status',{id})).revision,before);
     await choose('图片转为表格',['table']);
     assert.equal(await run('dialog().querySelectorAll("table tr").length'),3);
     assert.deepEqual(await run('[...dialog().querySelectorAll("table tr")].map(row=>[...row.querySelectorAll("input")].map(c=>c.value))'),
@@ -162,21 +138,11 @@ const main=async()=>{
     assert.equal(await run('dialog().querySelector("td").colSpan'),2);
     await run('fill("A2","0012");fill("新工作表名","OCR")');
     await submit('写入新工作表');
-    await choose('提取卡证',['table']);
-    assert.match(await run('dialog().querySelector("output").textContent'),/不支持该卡证类型/);
-    await run('control("取消").click()');
-    await choose('提取卡证',['card']);
-    assert.ok(await run('control("B1")?.readOnly'),await run('dialog().textContent'));
-    assert.ok(await run('control("B1").value.includes("*")'));
-    await run('control("遮蔽字段值").click();fill("A1","Display name");fill("B1","DEMO EXAMPLE");control("遮蔽字段值").click();fill("插入位置","I4")');
-    await submit('确认插入');
     await api('document.save',{id});
     const book=open(file,readFileSync(path));
     try{
       const read=(cell,sheetId=sheet)=>book.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell}}).xlsx.cell.value;
       assert.equal(read('G24'),'Checked');
-      assert.equal(read('I4'),'Display name');
-      assert.equal(read('J4'),'D***LE');
       const result=book.readWorkbookView({view:'workbench'}).workbook.sheets.find(s=>s.name==='OCR');
       assert.equal(result.merges[0].reference,'A1:B1');
       assert.equal(read('A2',result.id),'0012');
@@ -185,7 +151,7 @@ const main=async()=>{
       assert.equal(read('B3',result.id),'B');
       assert.equal(result.drawings.length,0);
     }finally{book.close()}
-    console.log('V-093–097 pass. Local Vision scans '+scans+', clipboard stub, DOCX paragraphs, editable PPTX slides, table merge, strings and numbers, unsupported card and masked synthetic fields.');
+    console.log('Local OCR and table import, clipboard isolation, merge and typed values checked. Scans',scans);
   }finally{window.destroy();await runtime.close()}
 };
 const timeout=setTimeout(()=>{console.error('Timed out waiting for local OCR validation');app.exit(1)},90000);

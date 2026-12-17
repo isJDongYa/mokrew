@@ -1,18 +1,15 @@
 import { zlibSync } from 'fflate';
 import { pictureSurface } from './pptx-picture-batch.js';
-import { applyPictureMask,type Background,type Stroke } from './sheet-picture-mask.js';
 import type { Fields } from './office-ribbon.js';
 
 export type ImageEffect={label:string;paint:(ctx:CanvasRenderingContext2D)=>void|Promise<void>};
 export type Encoded={mime:string;base64:string};
 export type Source=Encoded&{id:string;name:string;cell:string;bitmap:ImageBitmap;rotation:number};
-export type PictureMode='all'|'quality'|'each'|'total'|'compress'|'resize'|'crop'|'correct'|'rotate'|'mask'|'text'|'watermark'|'effect'|'cutout'|'repair';
+export type PictureMode='all'|'quality'|'each'|'total'|'compress'|'resize'|'crop'|'rotate'|'effect';
 export type Settings={
   mode:PictureMode;degrees:number;mirrorX:boolean;mirrorY:boolean;
   width:number;height:number;scale:number;lock:boolean;byHeight:boolean;x:number;y:number;
-  quality:number;dpi:number;target:number;
-  text:string;size:number;font:string;color:string;opacity:number;position:string;
-  watermark?:ImageBitmap;strokes?:Stroke[];background?:Background;effect?:ImageEffect;
+  quality:number;dpi:number;target:number;effect?:ImageEffect;
 };
 export type Result=Encoded&{width:number;height:number;bytes:number;commands:Fields[];met:boolean};
 export const pictureBytes=(encoded:Encoded)=>Math.floor(encoded.base64.replace(/=+$/u,'').length*3/4);
@@ -84,33 +81,6 @@ export function compress(src:Encoded&{bitmap:ImageBitmap},s:Pick<Settings,'targe
   }
   return best;
 }
-function overlay(ctx:CanvasRenderingContext2D,s:Settings){
-  const {width,height}=ctx.canvas;
-  const image=s.mode==='watermark'?s.watermark:undefined;
-  if(s.mode==='watermark'&&!image)throw new Error('请选择水印图片');
-  if(!image&&!s.text.trim())throw new Error('请输入文字');
-  ctx.fillStyle=s.color;ctx.globalAlpha=bound(s.opacity);
-  ctx.font=s.size+'px '+s.font;ctx.textBaseline='middle';ctx.textAlign='center';
-  const w=image?image.width*s.scale:ctx.measureText(s.text).width,h=image?image.height*s.scale:s.size;
-  const angle=s.degrees*Math.PI/180;
-  const draw=(x:number,y:number)=>{
-    ctx.save();ctx.translate(x,y);ctx.rotate(angle);
-    if(image)ctx.drawImage(image,-w/2,-h/2,w,h);
-    else ctx.fillText(s.text,0,0);
-    ctx.restore();
-  };
-  if(s.position==='tile'){
-    const dx=Math.max(16,w+Math.max(10,h*.5)),dy=Math.max(16,h*1.6);
-    if((width/dx+2)*(height/dy+2)>20000)throw new Error('平铺过密，请增大水印尺寸');
-    for(let y=(height/2)%dy;y<height+dy/2;y+=dy)
-      for(let x=(width/2)%dx;x<width+dx/2;x+=dx)draw(x,y);
-  }else if(s.position==='custom')draw(s.x*width,s.y*height);
-  else{
-    const i=Number(s.position),mx=Math.min(width/2,(Math.abs(w*Math.cos(angle))+Math.abs(h*Math.sin(angle)))/2),
-      my=Math.min(height/2,(Math.abs(w*Math.sin(angle))+Math.abs(h*Math.cos(angle)))/2);
-    draw(mx+(width-2*mx)*(i%3)/2,my+(height-2*my)*Math.floor(i/3)/2);
-  }
-}
 export async function processPicture(sheetId:string,src:Source,s:Settings):Promise<Result>{
   const {width:w,height:h}=src.bitmap;
   const commands:Fields[]=[];
@@ -141,19 +111,16 @@ export async function processPicture(sheetId:string,src:Source,s:Settings):Promi
     const scale=s.scale||(s.byHeight?s.height/h:s.width/w);
     ctx=surface(s.lock||s.scale?w*scale:s.width,s.lock||s.scale?h*scale:s.height);
     ctx.drawImage(src.bitmap,0,0,ctx.canvas.width,ctx.canvas.height);
-  }else if(s.mode==='crop'||s.mode==='correct'){
+  }else if(s.mode==='crop'){
     const width=Math.min(w,count(s.width)),height=Math.min(h,count(s.height));
     const x=Math.round((w-width)*bound(s.x)),y=Math.round((h-height)*bound(s.y));
-    ctx=surface(width,height);ctx.translate(width/2,height/2);
-    ctx.rotate(s.degrees*Math.PI/180);ctx.drawImage(src.bitmap,-x-width/2,-y-height/2);
-    if(s.mode==='crop')commands.push({kind:'sheet.setDrawingCrop',sheetId,drawingId:src.id,
+    ctx=surface(width,height);ctx.drawImage(src.bitmap,-x,-y);
+    commands.push({kind:'sheet.setDrawingCrop',sheetId,drawingId:src.id,
       crop:{left:x/w,top:y/h,right:(w-x-width)/w,bottom:(h-y-height)/h}});
   }else{
+    if(s.mode!=='effect'||!s.effect)throw new Error('Unsupported picture adjustment');
     ctx=surface(w,h);ctx.drawImage(src.bitmap,0,0);
-    if(s.mode==='text'||s.mode==='watermark')overlay(ctx,s);
-    else if(s.mode==='mask'||s.mode==='cutout'||s.mode==='repair')
-      applyPictureMask(ctx,s.strokes??[],s.mode==='repair',s.background);
-    else if(s.mode==='effect')await s.effect!.paint(ctx);
+    await s.effect.paint(ctx);
   }
   const output=encode(ctx);
   if(!['all','rotate','crop'].includes(s.mode))replace(output);

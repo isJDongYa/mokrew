@@ -73,7 +73,7 @@ function testPng(){
   return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),
     chunk('IDAT',deflateSync(Buffer.concat(Array(height).fill(line)))),chunk('IEND',Buffer.alloc(0))]);
 }
-if(process.env.XLSX_TEST_CHROME)test('V077–080, V084–091 and V113–118 browser previews, batch commands, save/reopen and undo',async()=>{
+if(process.env.XLSX_TEST_CHROME)test('Worksheet compression, resize, crop, rotation and color adjustments browser previews, batch commands, save/reopen and undo',async()=>{
   const s=fresh();
   const payload={snapshot:queue(s),images:[a,b].map(item=>raw(s,item.id)),sheetId};
   s.apply({kind:'sheet.setDrawingRotation',sheetId,drawingId:a.id,rotation:90});
@@ -83,7 +83,7 @@ if(process.env.XLSX_TEST_CHROME)test('V077–080, V084–091 and V113–118 brow
   const mixed=s.compile({mode:'full'}).bytes;
   s.close();
   const browser=await runBrowser(payload);
-  assert.equal(browser.length,23);
+  assert.equal(browser.length,12);
   const turned=browser.pop(),rotated=fresh();
   rotated.apply({kind:'sheet.setDrawingRotation',sheetId,drawingId:a.id,rotation:90});
   batch(rotated,turned.commands);
@@ -95,24 +95,29 @@ if(process.env.XLSX_TEST_CHROME)test('V077–080, V084–091 and V113–118 brow
   for(const [index,{commands,images}] of browser.entries()){
     const varied=[3,6].includes(index);
     const session=varied?open(file,mixed,options):fresh();
-    if(index>=12){
+    if(index>=8){
       session.apply({kind:'sheet.setDrawingCrop',sheetId,drawingId:a.id,crop:{left:.1,top:.1,right:.1,bottom:.1}});
       assert.equal(commands.length,1);assert.equal(commands[0].drawingId,a.id);
     }
     const before=drawings(session),selected=commands.filter(cmd=>cmd.drawingId===a.id);
     if(commands.length){
       batch(session,commands);
+      const changed=drawings(session);
+      session.undo();assert.deepEqual(drawings(session),before);
+      session.redo();assert.deepEqual(drawings(session),changed);
+      if(process.env.MOKREW_CHECKLIST_SAVED)writeFileSync(join(process.env.MOKREW_CHECKLIST_SAVED,'batch-'+index+'.xlsx'),session.serialize());
+      console.log('retained image mode',index,commands.map(c=>c.kind),changed[0].crop,changed[0].rotation);
       reopened(session,(saved,parts)=>{
         const after=drawings(saved);
         assert.deepEqual(after[2],before[2]);
         assert.deepEqual(after.map(x=>x.anchor),before.map(x=>x.anchor));
         assert.ok(parts['xl/media/station-reference-cell.png']);
-        if(index>=12){
+        if(index>=8){
           assert.deepEqual(after[0].crop,before[0].crop);assert.deepEqual(after[1],before[1]);
           assert.equal(raw(saved,b.id).base64,payload.images[1].base64);assert.ok(parts[a.media]);
         }
         if(index===0)assert.deepEqual(after.slice(0,2).map(i=>i.rotation),[270,270]);
-        if(index===8){assert.equal(after[0].rotation,90);assert.deepEqual(after[1],before[1])}
+        if(index===7){assert.equal(after[0].rotation,90);assert.deepEqual(after[1],before[1])}
         if(index===6){
           assert.ok(after[0].crop);assert.notDeepEqual(after[0].crop,after[1].crop);
           assert.equal(raw(saved,a.id).base64,payload.images[0].base64);
@@ -124,7 +129,7 @@ if(process.env.XLSX_TEST_CHROME)test('V077–080, V084–091 and V113–118 brow
         if(!commands.some(cmd=>cmd.drawingId===b.id))assert.deepEqual(raw(saved,b.id),(varied?payload.varied:payload).images[1]);
       });
       session.undo();assert.deepEqual(drawings(session),before);assert.equal(raw(session,a.id).base64,payload.images[0].base64);
-      if(index>=12)reopened(session,saved=>{
+      if(index>=8)reopened(session,saved=>{
         assert.deepEqual(drawings(saved),before);assert.equal(raw(saved,a.id).base64,payload.images[0].base64);
       });
     }else assert.ok([1,4].includes(index),'expected an actual edit for '+index);
@@ -205,25 +210,26 @@ async function run({snapshot,images,sheetId,varied,rotated}){
     const tool={app:{act:fn=>fn(),language:'zh-CN',tr:key=>key==='confirm'?'确认':'取消'},label:([name])=>name};
     let outputs,written;
     const effects=tools.sheetPictureEffects(tool);
-    const queue=tools.sheetPictureTools(tool,()=>({sheet:sheetId,range:index>=12?'G5':'D5'}),read,async c=>{written=c},
+    const queue=tools.sheetPictureTools(tool,()=>({sheet:sheetId,range:index>=8?'G5':'D5'}),read,async c=>{written=c},
       effects,async images=>{outputs=images},images[0].id);
-    const draw=(x,y,u=x,v=y)=>{
-      const canvas=d().querySelector('canvas'),rect=canvas.getBoundingClientRect();
-      canvas.setPointerCapture=()=>{};
-      for(const [type,px,py] of [['pointerdown',x,y],['pointermove',u,v],['pointerup',u,v]])
-        canvas.dispatchEvent(new PointerEvent(type,{pointerId:1,
-          clientX:rect.left+rect.width*px,clientY:rect.top+rect.height*py,bubbles:true}));
-    };
+    const labels=queue.map(item=>item.label);
+    check(JSON.stringify(labels)===JSON.stringify(['旋转所有图片','高质量压缩','按单图体积压缩','按所选图片总体积压缩',
+      '批量压缩体积','批量修改尺寸','批量裁剪','批量旋转','灰度','暖色调','提升亮度']),'batch tool order');
     const canvasValues=()=>d().querySelector('canvas').getContext('2d').getImageData(0,0,120,64).data;
-    await queue[13].run();await wait(160);
-    update('效果预设',2);await wait(160);
+    await queue[9].run();await wait(160);
+    update('效果预设',0);await wait(160);
     const gray=canvasValues();
     check(gray[0]===gray[1]&&gray[1]===gray[2],'grayscale');
     control('查看原图').click();check(canvasValues().every((x,i)=>x===original.values[i]),'compare source');
     control('查看结果').click();await wait(50);check(canvasValues()[0]===gray[0],'compare effect');
     control('取消').click();check(!written,'cancel effect');
-    await queue[21].run();await wait(150);
-    draw(.5,.25,.5,.75);await wait(170);control('取消').click();check(!written,'cancel repair');
+    for (const idx of [6,7]){
+      await queue[idx].run();await wait(170);
+      control('仅选区').click(); await wait(210);
+      check(d().querySelectorAll('input[type=checkbox][aria-label^="选择 "]:checked').length===1,'single image');
+      control('取消').click();
+      check(!written,'cancel selected image');
+    }
     for(index=0;index<queue.length;index++){
       outputs=written=undefined;
       await queue[index].run();await wait(130);
@@ -250,46 +256,14 @@ async function run({snapshot,images,sheetId,varied,rotated}){
       if(index===4)update('分辨率',72);
       if(index===5){update('宽度 (px)',60);check(control('高度 (px)').value==='32','ratio')}
       if(index===6){update('宽度 (px)',76);update('高度 (px)',40)}
-      if(index===7){update('校正角度 (°)',7);update('宽度 (px)',80);update('高度 (px)',50);control('仅选区').click()}
-      if(index===9){draw(.5,.5);control('同步蒙版到所选图片').click()}
-      if(index>=12)check(d().querySelectorAll('input[type=radio]').length===1,'single selection');
-      if(index===20){
-        update('选区工具','sample');draw(.8,.4);await wait(150);
-        const right=(32*120+92)*4;
-        check(canvasValues()[right+3]===0&&canvasValues()[3]===255,'transparent sampled background');
-        update('背景','solid');update('背景颜色','#123456');await wait(160);
-        check(canvasValues()[right]===18&&canvasValues()[right+3]===255,'solid background');
-        update('背景','image');
-        const transfer=new DataTransfer();
-        transfer.items.add(new File([file(varied.images[1])],'background.png',{type:'image/png'}));
-        const input=control('选择背景图片');input.files=transfer.files;input.dispatchEvent(new Event('change'));await wait(180);
-        check(canvasValues()[right]===148,'custom background');
-        update('背景','transparent');update('选区工具','eraser');draw(.8,.5);
-      }
-      if(index===21){
-        check(control('画笔大小 (px)').value==='20','brush size');
-        update('选区工具','rectangle');draw(.45,.25,.55,.75);await wait(160);
-        check(canvasValues().some((v,i)=>v!==original.values[i]),'rectangle repair');
-        control('撤销上一笔').click();await wait(160);
-        check(canvasValues().every((v,i)=>v===original.values[i]),'undo repair preview');
-        update('选区工具','brush');draw(.5,.15,.5,.85);await wait(160);
-        update('选区工具','eraser');update('画笔大小 (px)',10);draw(.5,.5);
-      }
-      if(index===10){update('文字','AB');update('字号 (px)',36);update('颜色','#000000');update('位置',4)}
-      if(index===11){
-        const transfer=new DataTransfer();
-        transfer.items.add(new File([file(images[0])],'mark.png',{type:'image/png'}));
-        const input=control('添加水印图片');input.files=transfer.files;input.dispatchEvent(new Event('change'));
-        update('大小 (%)',25);update('透明度 (%)',25);update('位置',4);
-      }
       await wait(240);
       check(!written,'unexpected writes during preview');
       check(!control('导出处理结果').disabled,'export disabled '+d().innerText);
       control('导出处理结果').click();await wait(15);
-      check(outputs?.length===(index>=12||[1,7,8].includes(index)?1:2),'wrong selection '+outputs?.length);
+      check(outputs?.length===(index>=8||[1,7].includes(index)?1:2),'wrong selection '+outputs?.length);
       check(!written,'export mutated document');
       const p=await pixels(outputs[0]);
-      if(index===0||index===8){
+      if(index===0||index===7){
         check(p.width===64&&p.height===120,'rotation');
         const start=index===0?119:0;
         for(let i=0;i<3;i++)check(p.values[i]===original.values[4*start+i],'rotation direction');
@@ -301,21 +275,7 @@ async function run({snapshot,images,sheetId,varied,rotated}){
         const q=await pixels(outputs[1]),before=await pixels(varied.images[1]);
         check(before.width===90&&before.height===80&&p.width===76&&p.height===40&&q.width===76&&q.height===40,'crop');
       }
-      if(index===7)check(p.width===80&&p.height===50,'correction');
-      if(index===9)check(p.values[(32*120+60)*4+3]===0&&p.values[3]===255,'transparent mask');
-      if(index>=10)check(p.values.some((x,i)=>x!==original.values[i]),'unchanged pixels');
-      if(index>=12&&index<20){
-        const n=index===18?2:index===19?4:1;
-        check(p.width===n*120&&p.height===n*64,'effect size');
-        check(p.values.every((v,i)=>i%4!==3||v===255),'opaque alpha');
-      }
-      if(index===20)check(p.values[(32*120+92)*4+3]===255&&p.values[(12*120+92)*4+3]===0,'cutout and eraser');
-      if(index===21){
-        const edge=(16*120+59)*4,untouched=(32*120+59)*4;
-        check(p.values[edge]!==original.values[edge]&&p.values[untouched]===original.values[untouched],'repair and eraser');
-        check(p.values[0]===original.values[0]&&p.values[3]===255,'repair boundary');
-      }
-      if(index===11)check(p.values[0]===original.values[0],'watermark moved to corner');
+      if(index>=8)check(p.width===120&&p.height===64&&p.values.some((x,i)=>x!==original.values[i]),'changed colors, stable dimensions');
       const commit=control('应用到所选图片');
       if(commit.disabled)control('取消').click();else commit.click();
       await wait(15);check(!d(),'non-closing dialog');
@@ -325,7 +285,7 @@ async function run({snapshot,images,sheetId,varied,rotated}){
     const save=tools.sheetPictureExport(tool,selection,read);
     const activeRead=async r=>r.view==='sheet-removable-objects'?rotated:read(r);
     const turn=tools.sheetPictureTools(tool,selection,activeRead,async c=>{written=c},effects,save.open);
-    written=undefined;await turn[8].run();await wait(220);
+    written=undefined;await turn[7].run();await wait(220);
     check(d().querySelector('canvas').width===120,'cumulative rotation dimensions');
     const preview=canvasValues();
     check(preview[0]===original.values[119*4],'cumulative rotation orientation');

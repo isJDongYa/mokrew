@@ -38,6 +38,7 @@ export async function checkLocalTools({resize,openOffice,hit,until,ui,call,host,
     assert.ok(active.overflow<=1,label+' has a horizontal scrollbar');
     assert.doesNotMatch(active.text,/会员|\bVIP\b/iu);
     for(const name of names)assert.ok(active.text.includes(name),label+' → '+name+' in '+active.text);
+    assert.doesNotMatch(active.text,/批量编辑|图片美化|批量矫正|批量抠图|批量加文字|批量加水印|图片转 ?PDF|图片转为文档|图片转为 PPT|提取卡证/iu);
   };
   const launch=async(label,item,expect=item)=>{
     await menu(label,[item]);
@@ -58,7 +59,7 @@ export async function checkLocalTools({resize,openOffice,hit,until,ui,call,host,
   await launch('批量插图','批量插图 · 嵌入单元格');
   await launch('批量插图','输出单元格为图片');
   await launch('图片导出','批量导出并改格式');
-  await launch('图片导出','图片转 PDF');
+  await launch('图片识别','图片转为表格');
   await launch('批量处理','旋转所有图片');
   await launch('便捷公式','条件判断');
   await launch('整表拆分与合并','按整表合并文档');
@@ -102,8 +103,8 @@ export async function checkLocalTools({resize,openOffice,hit,until,ui,call,host,
   await escape();
   await hit('select survey picture','.worksheet-drawing[data-drawing-name="Survey photo to replace"]');
   await hit('contextual tab','.document-ribbon [role=tab][aria-label="图片格式"]');
-  await menu('批量处理',['批量导出','批量调整','批量编辑','图片美化']);await escape();
-  await menu('图片转换',['图片转 PDF','图片转文字']);await escape();
+  await menu('批量处理',['批量导出','批量调整','图片颜色']);await escape();
+  await menu('图片识别',['图片提取文字','图片转为表格']);await escape();
   await hit('picture compression','.document-ribbon button[aria-label="图片压缩"]');
   await until(()=>visible('dialog[open] [aria-label="压缩方式"]'),'compression panel');
   assert.equal(await field('压缩方式'),'compress');

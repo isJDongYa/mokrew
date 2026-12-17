@@ -7,7 +7,7 @@ import { renderOfficeChart } from './office-chart.js';
 import { applySheetCell } from './sheet-cell.js';
 import type { Cell, SheetRows } from './sheet-cell.js';
 import type { Workbench } from './web.js';
-import { sheetTextFamily } from '@mokrew/document/xlsx/text-layout';
+import { sheetTextCanOverflow, sheetTextFamily } from '@mokrew/document/xlsx/text-layout';
 
 export type PrintRuns = Record<'left' | 'center' | 'right', { text?: string; name?: string; points?: number; color?: string;
   image?: { resourceId: string; width?: number; height?: number };
@@ -82,7 +82,7 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
     const row = element('tr');
     row.style.height = item.size + 'px';
     if (page.headings) row.append(element('th', '', String(item.index)));
-    for (const column of page.columns) {
+    for (const [position,column] of page.columns.entries()) {
       const portion = merges.find(({ merge }) => intersectsSheetMerge(merge, item.index, column.index, item.index, column.index));
       if (portion && (portion.rows[0]?.index !== item.index || portion.columns[0]?.index !== column.index)) continue;
       const cell = element('td');
@@ -94,6 +94,37 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
         width: portion?.columns.reduce((width, column) => width + column.size, 0) ?? column.size,
         height: portion?.rows.reduce((height, row) => height + row.size, 0) ?? item.size,
       }, page.scale);
+      // Paper cells are clipped separately. Let overflowing labels use only the
+      // blank columns on this page, stopping at the first occupied or merged cell.
+      if(!portion && model?.occupied && model.style?.horizontalMode!=='fill' && !model.cellImage &&
+          !model.conditionalFormatting?.visuals?.length && sheetTextCanOverflow(model)){
+        const holder=cell.querySelector<HTMLElement>('.worksheet-cell-content');
+        const text=holder?.querySelector<HTMLElement>('.worksheet-cell-text');
+        if(holder && text){
+          const width=parseFloat(text.style.width)*page.scale;
+          const origin=parseFloat(text.style.left)+(parseFloat(text.style.width)-width)/2;
+          const room=(step:number,needed:number)=>{
+            let span=0;
+            for(let i=position+step;span<needed && i>=0 && i<page.columns.length;i+=step){
+              const next=page.columns[i]!;
+              const neighbor=data.get(sheetColumn(next.index)+item.index);
+              if(neighbor?.occupied || neighbor?.cellImage || merges.some(({merge})=>
+                intersectsSheetMerge(merge,item.index,next.index,item.index,next.index)))break;
+              span+=next.size;
+            }
+            return span;
+          };
+          const left=room(page.rightToLeft?1:-1,-origin);
+          const right=room(page.rightToLeft?-1:1,origin+width-column.size);
+          if(left || right){
+            cell.style.overflow='visible';
+            Object.assign(holder.style,{left:-left+'px',right:-right+'px',zIndex:'1'});
+            text.style.left=parseFloat(text.style.left)+left+'px';
+            // Keep any overhang beneath floating objects drawn above the grid.
+            table.style.isolation='isolate';
+          }
+        }
+      }
       const asset = model?.cellImage && assets.get(model.cellImage.resourceId);
       if (asset && model?.cellImage) {
         const picture = element('img', 'worksheet-cell-image');

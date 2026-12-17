@@ -7,7 +7,6 @@ import {sheetDuplicates} from './sheet-duplicates.js';
 import {sheetPictureOcr} from './sheet-picture-ocr.js';
 import {sheetCompressCopy} from './sheet-compress-copy.js';
 import {sheetPdfImport} from './sheet-pdf-import.js';
-import {picturePdf} from './sheet-image-pdf.js';
 import {sheetPictureImport} from './sheet-picture-import.js';
 import {sheetPictureTools} from './sheet-picture-tools.js';
 import {sheetPictureEffects} from './sheet-picture-effects.js';
@@ -912,15 +911,13 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const pictureExport=sheetPictureExport(tools,selected,formulaTools.read);
   const pictureImports=sheetPictureImport(view,selected,formulaTools.read,rangeTools.batch,formulaTools.pick,formulaTools.pictureUrl,sheetName);
   const pictureOcr=sheetPictureOcr(view,selected,formulaTools.read,rangeTools.batch);
-  const imagePdf=picturePdf(view,selected,formulaTools.read);
   const imageEdits=sheetPictureTools(tools,selected,formulaTools.read,rangeTools.batch,sheetPictureEffects(tools),pictureExport.open,
     drawing?.kind==='image'?stringValue(drawing.id):undefined);
   const pictureEditMenu=()=>tools.menu(['批量处理','Batch pictures'],'images',[
     {label:tools.label(['批量导出','Export']),children:pictureExport.menus,run:()=>{}},
-    {label:tools.label(['批量调整','Adjust']),children:imageEdits.slice(4,9),run:()=>{}},
-    {label:tools.label(['批量编辑','Edit']),children:imageEdits.slice(9,12),run:()=>{}},
+    {label:tools.label(['批量调整','Adjust']),children:imageEdits.slice(4,8),run:()=>{}},
     ...imageEdits.slice(0,4),
-    {label:tools.label(['图片美化','Enhance pictures']),children:imageEdits.slice(12),run:()=>{}},
+    {label:tools.label(['图片颜色','Picture colors']),children:imageEdits.slice(8),run:()=>{}},
   ]);
   const objectRemoval=sheetObjectRemoval(tools,selected,formulaTools.read,rangeTools.batch);
   const clearPictures=sheetObjectRemoval(tools,selected,formulaTools.read,rangeTools.batch,'pictures-and-text');
@@ -1678,7 +1675,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       tools.group(['图片处理','Image tools'],
         tools.menu(['图片识别','Picture recognition'],'scan-text',pictureOcr),
         tools.menu(['批量插图','Insert pictures'],'image-plus',pictureImports),pictureEditMenu(),
-        tools.menu(['图片导出','Export images'],'image',[...pictureExport.menus,imagePdf])),
+        tools.menu(['图片导出','Export images'],'image',pictureExport.menus)),
       tools.group(['单元格工具','Cell tools'],
         tools.menu(['文本处理','Text tools'],'type',[advancedSplit,...rangeTools.textMenus]),
         tools.menu(['批量编辑','Batch edit'],'table-2',[...copyTools,fileLinks,diagonalHeader,...annotationActions,blankRows,objectRemoval]),
@@ -2024,8 +2021,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ...(picture ? [
         tools.action(['图片压缩','Compress pictures'],'image-down',()=>imageEdits[4]!.run?.(),{disabled:sheetProtected}),
         pictureEditMenu(),
-        tools.menu(['图片转换','Convert pictures'],'image',[imagePdf,
-          {label:tools.label(['图片转文字','Extract text']),children:pictureOcr,run:()=>{}}]),
+        tools.menu(['图片识别','Picture recognition'],'scan-text',pictureOcr),
         tools.action(['替换图片', 'Replace picture'], 'image', control =>
         view.file(['选择替换图片', 'Choose replacement picture'], control, ['png','jpeg','jpg','gif'], data =>
           tools.dispatch(command('replaceDrawingImage', { drawingId:id, mimeType:data.mime, dataBase64:data.base64 }))),
