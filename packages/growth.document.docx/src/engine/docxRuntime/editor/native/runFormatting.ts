@@ -79,6 +79,31 @@ function validLanguage(value) {
     catch { return false; }
 }
 
+// Direct run properties are singletons. Retaining a second declaration after
+// changing the first lets different consumers pick different effective values.
+// Inspect just the affected run, leaving opaque extension elements untouched.
+function unambiguousRunProperties(context, run, paragraphId, offset) {
+    const properties = childOoxmlElements(run).filter(node => isWord(node, 'rPr'));
+    const fail = suffix => {
+        const path = `${context.partPath}/${paragraphId}/run[offset=${offset}]/w:rPr${suffix}`;
+        throw new Error(`Duplicate DOCX run property at ${path}`);
+    };
+    if (properties.length > 1) fail('');
+    const direct = properties[0];
+    if (!direct) return;
+    const seen = new Set();
+    for (const { name } of childOoxmlElements(direct)) {
+        const { namespaceUri, localName } = name;
+        const prefix = namespaceUri === context.wordNamespace ? 'w'
+          : namespaceUri === word14 && effectOrder.includes(localName) ? 'w14' : undefined;
+        if (!prefix) continue;
+        const key = prefix + ':' + localName;
+        if (seen.has(key)) fail('/' + key);
+        seen.add(key);
+    }
+    return direct;
+}
+
 export function formatWordRunRange(context, paragraph, command, trackChanges) {
     const { startOffset, endOffset, format } = command;
     const fitId = format?.fitWidth>0 ? String(nextDocumentIdentifierBytes(4).readUInt32BE()) : undefined;
@@ -105,7 +130,7 @@ export function formatWordRunRange(context, paragraph, command, trackChanges) {
             const from = Math.max(0, startOffset - cursor);
             const to = Math.min(length, endOffset - cursor);
             cursor += length;
-            const direct = directWordChild(child, 'rPr');
+            const direct = unambiguousRunProperties(context, child, command.paragraphId, cursor - length);
             const updated = direct ? cloneOoxmlNode(direct) : wordElement(context, 'rPr');
             if (directWordChild(updated, 'rPrChange')) throw new Error('Resolve the existing DOCX format revision before editing this text');
             patchRunProperties(context, updated, format);
