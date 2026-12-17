@@ -285,6 +285,24 @@ async function checkDisplayIsolation(handles) {
       {rule:'master-text',behavior:'explicit-run-before-layout-and-master',basis:'document'});
   }
   write('slide-isolation',{before,samples,after:await observe()});
+  const wordTarget={...target,product:'desktop-word'};
+  const wordSamples=[];
+  for(const selected of [standard,wordTarget,{...wordTarget,version:'unmeasured'},
+    {...wordTarget,platform:'linux'},{...wordTarget,purpose:'compatible-copy'},standard]){
+    const providers={};
+    for(const format of formats){
+      const outcome=await engine(format).project(handles[format],{view:'document-policy',target:selected});
+      assert.deepEqual(outcome.target,selected);
+      providers[format]=outcome.decisions;
+      if(format!=='docx')assert.deepEqual(outcome.decisions,before[format].defaultPolicy.decisions);
+    }
+    wordSamples.push({selected,providers});
+    assert.deepEqual(await observe(),before);
+  }
+  assert.deepEqual(wordSamples.map(s=>s.providers.docx.find(d=>d.rule==='implicit-digits')?.basis),
+    ['standard','observed','standard','standard','standard','standard']);
+  assert.deepEqual(wordSamples[0],wordSamples.at(-1));
+  write('word-isolation',{before,samples:wordSamples,after:await observe()});
 }
 try {
   await boot('author');
