@@ -6,7 +6,7 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 
 const [format,kind='session417']=process.argv.slice(2);
-const device=kind==='device';
+const device=['device','identity'].includes(kind);
 const scenario=device?'session417':kind;
 const flow = scenario==='flow417';
 assert.ok(scenario==='session417' || (format==='docx' && flow));
@@ -14,14 +14,14 @@ assert.ok(['docx','xlsx','pptx','pdf'].includes(format));
 assert.ok(process.env.MOKREW_TEST1_DIR);
 const base=resolve(device?'tmp/phase2':'tmp/arch07');
 mkdirSync(base,{recursive:true});
-const run=mkdtempSync(join(base,device?'device-':'reading-'));
+const run=mkdtempSync(join(base,device?kind+'-':'reading-'));
 console.log(run);
 for(const part of ['scripts','files','screens','temp']) mkdirSync(join(run,part));
 symlinkSync(resolve('dist'),join(run,'dist'),'dir');
 const helper=flow?'check-docx-flow-desktop.mjs':'check-document-session-desktop.mjs';
 for (const file of readdirSync('scripts')) {
   const dest=join(run,'scripts',file);
-  if (file===helper) copyFileSync(fileURLToPath(new URL(device?'check-document-device-desktop.mjs':flow?'check-document-reflow-desktop.mjs':'check-document-read-desktop.mjs',import.meta.url)),dest);
+  if (file===helper) copyFileSync(fileURLToPath(new URL(device?'check-document-'+kind+'-desktop.mjs':flow?'check-document-reflow-desktop.mjs':'check-document-read-desktop.mjs',import.meta.url)),dest);
   else if (file==='check-desktop.mjs'||file==='check-'+format+'-session-desktop.mjs') copyFileSync(resolve('scripts',file),dest);
   else symlinkSync(resolve('scripts',file),dest);
 }
