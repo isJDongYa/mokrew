@@ -1359,6 +1359,9 @@ try {
     } : docxBatch === '45' ? {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
+      ...(process.env.MOKREW_DOCX_SCENARIO==='relayRevision' ? {
+        relayRevision: ['./check-docx-relay-revisions-desktop.mjs','relayFiles','checkRelayDesktop'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='noteRevision' ? {
         noteRevision: ['./check-docx-note-revision-desktop.mjs','noteFiles','checkAddNote'],
       } : {}),
