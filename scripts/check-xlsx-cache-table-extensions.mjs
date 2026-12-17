@@ -14,7 +14,7 @@ const runtime=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_module
 const load=path=>import(pathToFileURL(resolve(runtime,path+'.js')));
 const {createXlsxDocumentSession:open}=await load('session');
 const {validateXlsxPackageForSave:validate}=await load('spreadsheet/validation');
-const [fx=process.env.MOKREW_XLSX_FIXTURES,output,external=process.env.MOKREW_EXTERNAL_SLICER_DIR]=process.argv.slice(2);
+const [fx=process.env.MOKREW_XLSX_FIXTURES,output,slicerDir=process.env.MOKREW_EXTERNAL_SLICER_DIR]=process.argv.slice(2);
 const schemas=process.env.MOKREW_XLSX_SCHEMA_ROOT;
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const pack=z=>zipSync(z,{mtime:new Date(2026,11,16)});
@@ -176,8 +176,8 @@ for(const [file,hits] of Object.entries(byName))test('Original, AST, paged agent
   round(s,file,parts,u=>{verify(u);saved(u)},stable);
   summary.originals.push({file,sha256:hash(bytes),parts});
 });
-if(external)for(const file of ['M07-W-source.xlsx','M07-pivot.xlsx'])test('Archived slicer handoff / '+file,t=>{
-  const bytes=readFileSync(resolve(external,file)),z=unzipSync(bytes),s=copy(t,bytes);
+if(slicerDir)for(const file of ['M07-W-source.xlsx','M07-pivot.xlsx'])test('Archived slicer handoff / '+file,t=>{
+  const bytes=readFileSync(resolve(slicerDir,file)),z=unzipSync(bytes),s=copy(t,bytes);
   const [definition]=s.ast().workbook.advancedData.pivotCacheDefinitions;
   const path=definition.partPath;
   const verify=u=>{
