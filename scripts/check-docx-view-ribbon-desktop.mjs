@@ -786,3 +786,45 @@ export async function viewTone(context){
   });
   context.passed('UI-T284');
 }
+
+export async function checkLocalWindowSplit(context){
+  const t=await start(context,longBook[0],'local-window-split');
+  const {d}=t,{mousePoint,call}=context;
+  const options=async label=>{await t.view('拆分窗口选项');await t.click(item(label))};
+  for(const axis of ['horizontal','vertical']){
+    const horizontal=axis==='horizontal';
+    await scroll(context,body,0);await t.idle();
+    await options(horizontal?'水平拆分':'垂直拆分');
+    const bar='.word-split-bar[aria-orientation='+axis+']:not([hidden])';
+    await d.observe(bar);await d.observe(other+' p[data-paragraph]');await t.idle();
+    const from=await mousePoint(bar),before=await panes(context,t,axis+' open');
+    for(const [type,delta,buttons] of [['mousePressed',0,1],['mouseMoved',65,1],['mouseReleased',65,0]]){
+      await call('Input.dispatchMouseEvent',{type,x:from.x+(horizontal?0:delta),y:from.y+(horizontal?delta:0),button:'left',buttons,clickCount:1});
+    }
+    const key=horizontal?'height':'width';
+    const moved=await panes(context,t,axis+' drag');
+    assert.ok(moved[1][key]>before[1][key]+50 && moved[0][key]<before[0][key]-50);
+    await scroll(context,body,.62);await t.idle();
+    const active=await panes(context,t,axis+' independent');
+    assert.ok(active[0].top>1000 && Math.abs(active[1].top-moved[1].top)<3);
+    const anchor=async stage=>{
+      const point=await context.evaluate('('+function(selector){
+        const view=document.querySelector(selector),y=view.getBoundingClientRect().top+1;
+        const pages=[...view.querySelectorAll('.office-page')];
+        const index=pages.findIndex(p=>p.getBoundingClientRect().bottom>y);
+        const page=pages[index].getBoundingClientRect();
+        return {index,offset:(y-page.top)/page.height,height:page.height};
+      }+')('+q(body)+')');
+      t.log(axis+' '+stage,{point});return point;
+    };
+    const origin=await anchor('anchor');
+    await t.shot(axis);await options('取消拆分');await d.observe('.word-paired-view[hidden]');await t.idle();
+    const closed=await panes(context,t,axis+' closed');assert.equal(closed[1].height,0);
+    const restored=await anchor('restored');
+    assert.equal(restored.index,origin.index);
+    assert.ok(Math.abs(restored.offset-origin.offset)*restored.height<6);
+    if(restored.height===origin.height)assert.ok(Math.abs(closed[0].top-active[0].top)<2);
+    await t.noChange();
+  }
+  context.passed('DOCX-local-window-split');
+}

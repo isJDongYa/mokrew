@@ -1,3 +1,4 @@
+import { bindWordMenu } from './word-menu.js';
 import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -89,6 +90,7 @@ async function launch(): Promise<void> {
     }
     return owner;
   };
+  bindWordMenu(authorize,app.isPackaged?()=>{void installCli()}:undefined);
   const wordWindows=new Map<string,{owner:BrowserWindow;expires:number;child?:BrowserWindow;original?:Electron.Rectangle}>();
   ipcMain.handle('mokrew/word-window',(event,action:unknown,frame:unknown)=>{
     const owner=authorize(event);

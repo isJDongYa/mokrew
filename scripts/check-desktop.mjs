@@ -1270,6 +1270,12 @@ try {
       protectedCommands: ['./check-docx-protected-commands-desktop.mjs', 'protectedCommandFixtures', 'checkDocxProtectedCommands'],
       inspection: ['./check-docx-inspection-desktop.mjs', 'wordInspectionFixtures', 'checkDocxInspection'],
       assistance: ['./check-docx-review-assistance-desktop.mjs', 'reviewAssistanceFixtures', 'checkDocxReviewAssistance'],
+      toolbarPins: ['./check-docx-toolbar-actions-desktop.mjs','toolbarFiles','checkPins'],
+      toolbarBrush: ['./check-docx-painter-alignment-desktop.mjs','brushFixtures','checkPersistentPainter'],
+      localWindowSplit: ['./check-docx-view-ribbon-desktop.mjs','longBook','checkLocalWindowSplit'],
+      localCommandTargets: ['./check-docx-toolbar-actions-desktop.mjs','toolbarFiles','checkLocalCommandTargets'],
+      toolbarSearch: ['./check-docx-toolbar-actions-desktop.mjs','toolbarFiles','checkCommandSelection'],
+      nativeWordMenu: ['./check-docx-native-menu-desktop.mjs','fixtures','checkMenus'],
       localScope: ['./check-docx-local-scope-desktop.mjs', 'localScopeFixtures', 'checkDocxLocalScope'],
       localWriting: ['./check-docx-local-writing-desktop.mjs', 'localWritingFixtures', 'checkLocalWriting'],
       localTextTable: ['./check-docx-local-text-table-desktop.mjs', 'localTextTableFixtures', 'checkLocalTextTable'],
@@ -2242,7 +2248,8 @@ try {
   const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
   const docxPinyin = docxScenarioOnly && (['coreMacIme','paperImeProjection','nativeCompositionCommands'].includes(process.env.MOKREW_DOCX_SCENARIO)
     || (process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' && !!process.env.MOKREW_DOCX_MACOS_IME_HELPER
-      && ['t410Input','t411Commands','toolHandoff','nativeReplacement','nativeRegions','nativeModeReturn','paperMacIme','paperFontMacIme'].includes(process.env.MOKREW_DOCX_SCENARIO)));
+      && ['t410Input','t411Commands','t412Reflow','toolHandoff','nativeReplacement','nativeRegions','nativeModeReturn',
+        'nativeStyled','nativeZoom','nativeVertical','nativeReflow','paperMacIme','paperFontMacIme'].includes(process.env.MOKREW_DOCX_SCENARIO)));
   const visible = docxPinyin || process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme;
   const fixedDocxScale=docxScenarioOnly && ['corePaperUnits','coreFloatUnits'].includes(process.env.MOKREW_DOCX_SCENARIO);
   const renderScale=process.env.MOKREW_DOCX_RENDER_SCALE==='2'?2:1;
@@ -2255,6 +2262,9 @@ try {
     assert.ok(!bundled,'Print capture requires an isolated test launcher');
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.push(resolve('scripts/docx-capture-main.cjs'));
+  } else if (!bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'nativeWordMenu' && savedChecklistSamples) {
+    environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
+    args.push(resolve('scripts/docx-menu-driver.cjs'));
   } else if (!bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && savedChecklistSamples) {
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.push(resolve('scripts/docx-menu-inspection.cjs'));
@@ -2345,7 +2355,9 @@ try {
     const built = ['growth.document.docx/dist/engine/docxRuntime/session.js','growth.web/dist/ui/document-view.js',
       'growth.documents/dist/documents.js'].map(name=>join(tree,'node_modules/@mokrew',name));
     recordDocx('launch',{program, tree, pid:child.pid, driverPid:process.pid, profile, project,
-      input:docxPinyin?'macOS Pinyin via guarded native keyboard helper':'Electron CDP and workbench events, no physical keyboard or system IME',
+      input:docxPinyin?'macOS Pinyin via guarded native keyboard helper':
+        docxScenarioOnly&&process.env.MOKREW_DOCX_SCENARIO==='nativeWordMenu'?'macOS application menu via accessibility and guarded Command shortcuts':
+        'Electron CDP and workbench events, no physical keyboard or system IME',
       scenario:process.env.MOKREW_DOCX_SCENARIO, components:Object.fromEntries(built.filter(existsSync).map(p=>[p,sha256(p)]))});
   }
   const shot = async name => {

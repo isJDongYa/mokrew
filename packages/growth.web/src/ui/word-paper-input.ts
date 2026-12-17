@@ -60,6 +60,7 @@ export function bindWordPaperInput(root: HTMLElement, signal: AbortSignal, optio
   };
   const prepareHandoff = () => {
     if (composition) composition.handoff = phoneticPreedit();
+    return composition?.range;
   };
 
   function restoreComposition() {

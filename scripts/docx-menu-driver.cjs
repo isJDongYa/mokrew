@@ -1,0 +1,32 @@
+// Read the actual application menu installed for the isolated DOCX window.
+// Native actions are issued separately by the application's guarded AX driver.
+const { app, Menu, BrowserWindow }=require('electron');
+const assert=require('node:assert/strict');
+const {writeFileSync,renameSync}=require('node:fs');
+const {join}=require('node:path');
+const dir=process.env.MOKREW_CHECKLIST_SAVED;
+assert.equal(process.env.MOKREW_DOCX_SCENARIO_ONLY,'1');
+assert.equal(process.env.MOKREW_DOCX_SCENARIO,'nativeWordMenu');
+assert.equal(process.env.MOKREW_TEST_DESKTOP_VISIBLE,'1');
+assert.ok(dir);
+const path=name=>join(dir,'menu-'+name+'.json');
+function items(menu,ancestors=[]){
+  return menu?.items.flatMap(item=>item.submenu?
+    items(item.submenu,[...ancestors,item.label]):[{item,route:[...ancestors,item.label]}])??[];
+}
+let last='';
+app.on('browser-window-created',(_event,owner)=>{
+  owner.once('show',()=>{app.focus({steal:true});owner.focus()});
+  const poll=setInterval(()=>{
+    if(owner.isDestroyed()||BrowserWindow.getFocusedWindow()!==owner)return;
+    const list=items(Menu.getApplicationMenu());
+    const payload=JSON.stringify(list.filter(({item})=>item.label).map(({item,route})=>({
+      route,accelerator:item.accelerator,checked:item.checked,enabled:item.enabled,visible:item.visible,role:item.role,
+    })));
+    if(payload!==last){
+      writeFileSync(path('swap'),payload);renameSync(path('swap'),path('items'));last=payload;
+    }
+  },80);
+  owner.once('closed',()=>clearInterval(poll));
+});
+import(process.env.MOKREW_TEST_CAPTURE_ENTRY).catch(error=>{console.error(error);app.exit(1)});

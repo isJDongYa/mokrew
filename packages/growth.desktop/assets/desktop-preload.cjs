@@ -8,6 +8,14 @@ contextBridge.exposeInMainWorld('mokrew', {
   onLocalFiles: handler => { ipcRenderer.on('mokrew/local-files-pending', () => handler()) },
   nextLocalFile: () => ipcRenderer.invoke('mokrew/next-local-file'),
   completeLocalFile: path => ipcRenderer.invoke('mokrew/complete-local-file', path),
+  ...(process.platform === 'darwin' ? {
+    publishWordMenu: (token,version,rows) => ipcRenderer.invoke('mokrew/word-menu',token,version,rows),
+    onWordMenu: handler => {
+      const listener=(_event,token,version,index)=>handler(token,version,index);
+      ipcRenderer.on('mokrew/word-menu-command',listener);
+      return ()=>ipcRenderer.removeListener('mokrew/word-menu-command',listener);
+    },
+  } : {}),
   wordDictionaries: () => ipcRenderer.invoke('mokrew/word-dictionaries'),
   wordSuggestions: async (word, language) => {
     if (typeof word !== 'string' || word.length > 128 || !/^\p{L}[\p{L}\p{M}\p{N}'’\-]*$/u.test(word)) return [];

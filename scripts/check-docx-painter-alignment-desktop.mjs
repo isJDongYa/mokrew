@@ -3,11 +3,14 @@ import { localDocxDriver } from './check-docx-visual-desktop.mjs';
 
 export const painterAlignmentFixtures = ['docx-04-multilingual-formatting.docx','docx-21-valve-handover-table-layout.docx'];
 
-export async function checkDocxPainterAlignment(context) {
+export const brushFixtures=['docx-01-operations-handbook.docx',painterAlignmentFixtures[1]];
+export const checkPersistentPainter = context=>checkDocxPainterAlignment(context,true);
+
+export async function checkDocxPainterAlignment(context,onlyPersistent=false) {
   const { passed, resize, until, shot, saveDocument, reopenSavedOffice, mouseClick, mousePoint, evaluate, call } = context;
   const { scenario, word, line, select, clickGlyph, observe, record, roundtrip, press, status } = localDocxDriver(context);
   await resize(1900, 980);
-  const [name,other] = painterAlignmentFixtures;
+  const [name,other] = onlyPersistent?brushFixtures:painterAlignmentFixtures;
   const ribbon = '.document-ribbon:not([hidden])';
   const brush = ribbon + ' button[aria-label="格式刷"]';
   const home = ribbon + ' [data-office-tab=home]';
@@ -27,34 +30,36 @@ export async function checkDocxPainterAlignment(context) {
     } else await mouseClick(brush);
     assert.equal(await mode(), persistent?'persistent':'once');
   }
-  await scenario(name);
-  const before = await word();
-  const title = before.blocks[0], initial = second(before);
-  const isOriginal = w => second(w).runs[0].fontSize===initial.runs[0].fontSize;
-  const partial = w => second(w).runs[0].text===initial.text.slice(0,2)
-    && second(w).runs[0].fontSize===title.runs[0].fontSize
-    && second(w).runs[1]?.fontSize===initial.runs[0].fontSize && !second(w).directParagraphFormat.styleId;
-  const full = w => second(w).text===initial.text && second(w).directParagraphFormat.styleId===title.directParagraphFormat.styleId
-    && second(w).runs.every(run=>run.fontSize===title.runs[0].fontSize);
-  await arm();
-  await select(target,target,0,2);
-  await until(async()=>partial(await word()),'only two selected characters receive the sampled title size');
-  assert.equal(await mode(),null);
-  await shot('docx-t019-run');
-  await roundtrip(isOriginal,partial);
-  await arm();
-  await clickGlyph(target,4);
-  await until(async()=>full(await word()),'whole target acquires the source paragraph style');
-  await until(()=>evaluate('getSelection().toString().trim()==='+JSON.stringify(initial.text.trim())),'highlight painted paragraph');
-  assert.equal(await mode(),null);
-  await roundtrip(partial,full);
-  await saveDocument();
-  await reopenSavedOffice(name,target);
-  assert.ok(full(await word()));
-  await shot('docx-t019-reopened');
-  record('docx-t019-painter',name,{title:title.id,target:initial.id,style:second(await word()).directParagraphFormat});
+  if(!onlyPersistent){
+    await scenario(name);
+    const before = await word();
+    const title = before.blocks[0], initial = second(before);
+    const isOriginal = w => second(w).runs[0].fontSize===initial.runs[0].fontSize;
+    const partial = w => second(w).runs[0].text===initial.text.slice(0,2)
+      && second(w).runs[0].fontSize===title.runs[0].fontSize
+      && second(w).runs[1]?.fontSize===initial.runs[0].fontSize && !second(w).directParagraphFormat.styleId;
+    const full = w => second(w).text===initial.text && second(w).directParagraphFormat.styleId===title.directParagraphFormat.styleId
+      && second(w).runs.every(run=>run.fontSize===title.runs[0].fontSize);
+    await arm();
+    await select(target,target,0,2);
+    await until(async()=>partial(await word()),'only two selected characters receive the sampled title size');
+    assert.equal(await mode(),null);
+    await shot('docx-t019-run');
+    await roundtrip(isOriginal,partial);
+    await arm();
+    await clickGlyph(target,4);
+    await until(async()=>full(await word()),'whole target acquires the source paragraph style');
+    await until(()=>evaluate('getSelection().toString().trim()==='+JSON.stringify(initial.text.trim())),'highlight painted paragraph');
+    assert.equal(await mode(),null);
+    await roundtrip(partial,full);
+    await saveDocument();
+    await reopenSavedOffice(name,target);
+    assert.ok(full(await word()));
+    await shot('docx-t019-reopened');
+    record('docx-t019-painter',name,{title:title.id,target:initial.id,style:second(await word()).directParagraphFormat});
 
-  await context.toggleMax(false);
+    await context.toggleMax(false);
+  }
   await scenario(other);
   const cell = line('E0000025');
   const entry = w => w.blocks.filter(b=>b.type==='table').at(-1).rows[1].cells[0].blocks[0];
@@ -84,8 +89,26 @@ export async function checkDocxPainterAlignment(context) {
   assert.equal(entry(saved).text,entry(original).text);
   assert.equal(await mode(),null);
   await shot('docx-t020-reopened');
-  record('docx-t020-painter',other,{cell:entry(saved).id,size,exits:['Escape','insert']});
-  passed('DOCX-T019-run-and-paragraph','DOCX-T020-body-and-table');
+  const exits=['Escape','insert'];
+  if(onlyPersistent){
+    if(await evaluate(`Boolean(document.querySelector('button.document-mode[aria-label="编辑"]'))`))await mouseClick('button.document-mode[aria-label="编辑"]');
+    await observe(home);
+    await arm(true);
+    await context.toggleMax(false);
+    await scenario(name);
+    assert.equal(await mode(),null);
+    const prior=await status(),style=second(await word()).directParagraphFormat;
+    await clickGlyph(target,3);
+    await select(target,target,0,3);
+    await shot('t020-other-document');
+    assert.deepEqual(second(await word()).directParagraphFormat,style);
+    assert.equal((await status()).cursor,prior.cursor);
+    assert.equal((await status()).dirty,false);
+    exits.push(name);
+  }
+  record('docx-t020-painter',other,{cell:entry(saved).id,size,exits});
+  if(onlyPersistent)passed('UI-T020');
+  else passed('DOCX-T019-run-and-paragraph','DOCX-T020-body-and-table');
 }
 
 export const paintOptionFixtures = ['docx-38-intake-typography-log.docx'];

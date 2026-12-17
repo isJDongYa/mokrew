@@ -229,10 +229,10 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   }
   let pinStorage: string | undefined;
   let pinned: string[] = [];
-  function readPins(): void {
+  function readPins(force=false): void {
     const format = pinFormat?.();
     const storage = format ? app.storage(':' + format + '-pinned-ribbon') : undefined;
-    if (storage === pinStorage) return;
+    if (!force && storage === pinStorage) return;
     pinStorage = storage;
     pinned = [];
     if (!storage) return;
@@ -269,6 +269,15 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
   const preferences=wordActions && wordQuickAccess(app,ribbon,pinnedActions,wordActions,()=>folded,setFolded,fit,holdWordTarget);
   let peek = false;
   const events = new AbortController();
+  window.addEventListener('storage',event=>{
+    if(!wordRibbon||event.storageArea!==localStorage)return;
+    if(event.key===null||event.key===pinStorage){
+      readPins(true);
+      renderPins();
+      fit();
+    }
+    if(event.key===null||event.key===app.storage(':word-quick-toolbar'))preferences?.load();
+  },{signal:events.signal});
   let groupViews: RibbonGroup[] = [];
   let groupPopup: { panel: HTMLElement; anchor: HTMLButtonElement; view: RibbonGroup } | undefined;
   const tabButtons = new Map<string, HTMLButtonElement>();
@@ -345,8 +354,42 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
     })));
   }, 'chevron-down', 'office-tab-overflow');
   allTabs.setAttribute('aria-haspopup', 'menu');
+  function executeCommand(tabId:string,index:number,command:string) {
+    const activeGroup = available.find(entry => entry.id === tabId)?.groups[index];
+    const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
+    if (!target || target.matches(':disabled')) return;
+    app.popups.closeAll();
+    if (wordRibbon && target instanceof HTMLButtonElement && target.hasAttribute('data-word-preserve-tab')) {
+      target.click();
+      return;
+    }
+    activate(tabId);
+    const view = groupViews[index];
+    if (view?.slot.inert || view?.slot.hasAttribute('data-word-condensed') && !target.offsetWidth) openGroup(view, overflow);
+    else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
+    target.focus({ preventScroll: true });
+    if (target instanceof HTMLButtonElement) target.click();
+  }
+  function wordMenuCommands(){
+    const homeEdit=new Set(['Cut','Copy','Paste','Undo','Redo','Delete','Select all','Find','Replace text','Go to','Paste special','Select']);
+    return available.flatMap(tab=>tab.groups.flatMap((group,index)=>{
+      const buttons=groupCommands(group).filter(control=>control instanceof HTMLButtonElement);
+      return buttons.map(target=>{
+        const label=target.dataset.officeCommand!;
+        const caption=target.dataset.officeCommandId;
+        const tabId=tab.id;
+        const section=tabId==='home'?officeLabel(app,homeEdit.has(caption??'')?['编辑','Edit']:['格式','Format']):
+          tabId==='table'||tabId==='table-style'?officeLabel(app,['表格','Table']):
+          tabId==='view'?officeLabel(app,['视图','View']):tab.caption;
+        return {section,group:group.caption,label,disabled:target.matches(':disabled'),
+          checked:target.hasAttribute('aria-pressed')?target.getAttribute('aria-pressed')==='true':undefined,
+          run:()=>executeCommand(tabId,index,label)};
+      });
+    }));
+  }
   let openWordSearch: { panel: HTMLElement; refresh():void } | undefined;
   const search = button(officeLabel(app, ['查找命令', 'Find commands']), event => {
+    const restore=wordRibbon?holdWordTarget?.():undefined;
     const panel = element('div', 'menu office-command-search');
     const query = input(officeLabel(app, ['查找命令', 'Find commands']), '', 'search');
     const results = element('div', 'office-command-results');
@@ -374,26 +417,13 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       results.replaceChildren(...matches.map(({ tab, candidate, group, index }, itemIndex) => {
         const command = candidate.dataset.officeCommand!;
         const item = button(command, () => {
-          const activeGroup = available.find(entry => entry.id === tab.id)?.groups[index];
-          const target = activeGroup && groupCommands(activeGroup).find(control => control.dataset.officeCommand === command);
-          if (!target || target.matches(':disabled')) return;
-          app.popups.closeAll();
-          if (wordRibbon && target instanceof HTMLButtonElement && target.hasAttribute('data-word-preserve-tab')) {
-            target.click();
-            return;
-          }
-          activate(tab.id);
-          const view = groupViews[index];
-          if (view?.slot.inert || view?.slot.hasAttribute('data-word-condensed') && !target.offsetWidth) openGroup(view, overflow);
-          else if (view?.slot.dataset.officeGroup === 'compact') openGroup(view, view.trigger);
-          target.focus({ preventScroll: true });
-          if (target instanceof HTMLButtonElement) target.click();
+          executeCommand(tab.id,index,command);
         }, undefined, 'office-command-result');
         item.append(element('small', '', tab.caption + ' · ' + group.caption));
         item.disabled = candidate.matches(':disabled');
         if (wordRibbon) {
           item.id = results.id + '-' + itemIndex;
-          const hint = candidate.dataset.hint ?? candidate.title;
+          const hint = candidate.getAttribute('aria-description') || candidate.dataset.hint || candidate.title;
           if (item.disabled && hint && hint !== command) {
             item.append(element('small','',hint));
             item.setAttribute('aria-description',candidate.getAttribute('aria-description') || hint);
@@ -403,6 +433,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       }));
       if (wordRibbon && phrase) {
         const contexts: [Caption, Caption][] = [
+          [['段落设置','Paragraph settings'],['先将光标置于可编辑段落','Place the caret in an editable paragraph first']],
           [['表格属性','Table properties'],['先单击表格内的单元格','Click inside a table first']],
           [['裁剪图片','Crop picture'],['先选择图片','Select a picture first']],
         ];
@@ -411,6 +442,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
           if (!label.toLocaleLowerCase().includes(phrase) || matches.some(m=>m.candidate.dataset.officeCommand===label)) continue;
           const item = button(label,()=>{},undefined,'office-command-result');
           item.disabled = true;
+          item.setAttribute('aria-description',officeLabel(app,hint));
           item.append(element('small','',officeLabel(app,hint)));
           results.append(item);
         }
@@ -443,10 +475,23 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       }
     });
     searchControls();
-    app.popups.open(event.currentTarget as HTMLElement, panel);
+    app.popups.open(event.currentTarget as HTMLElement,panel,true,false,'bottom',restore?()=>{
+      if(openWordSearch?.panel===panel)openWordSearch=undefined;
+      // Escape returns focus to the launcher after the popup's cleanup.
+      // A command that has already opened a dialog owns its own focus.
+      queueMicrotask(()=>{
+        const active=document.activeElement;
+        if(active===search||active===document.body||active?.matches('[data-word-paper-editor]'))restore();
+      });
+    }:undefined);
     if (wordRibbon) openWordSearch = { panel, refresh:searchControls };
     query.focus();
   }, 'search');
+  // Preserve a backward paper selection until the search captures it. Native
+  // pointer focus on the launcher can collapse the selection before click.
+  search.addEventListener('pointerdown',event=>{
+    if(wordRibbon&&event.button===0)event.preventDefault();
+  },{signal:events.signal});
   search.classList.add('office-command-launcher');
   const collapse = button(officeLabel(app, ['折叠功能区', 'Collapse ribbon']), () => setFolded(!folded), 'chevron-up');
   head.append(file, tabs, allTabs, actions, search, collapse);
@@ -744,6 +789,7 @@ export function createOfficeRibbon(app: Workbench, ribbon: HTMLElement, storage:
       paint();
     },
     activate,
+    wordMenuCommands,
     closeTransient(id:string){temporary.delete(id)},
     snapshot:()=>({current,folded}),
     restore:(state:{current:string;folded:boolean})=>{

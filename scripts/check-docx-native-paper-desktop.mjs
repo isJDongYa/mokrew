@@ -102,11 +102,13 @@ export async function checkModeReturn(c){
   await d.native(async send=>{
     const rec=await d.probe(send,body,'e011-exit');
     await c.evaluate('(()=>{for(const type of ["mousemove","pointerdown","mousedown","click"]) document.addEventListener(type,e=>testWordInput.push({type,at:performance.now(),target:e.target.closest("button")?.ariaLabel}),{signal:paperEvents.signal,capture:true});})()');
-    if(process.env.MOKREW_DOCX_NATIVE_POINTER==='1'){
-      const {x,y}=await c.mousePoint(control('只读'));
+    const changeMode=async name=>{
+      if(process.env.MOKREW_DOCX_NATIVE_POINTER!=='1')return c.mouseClick(control(name));
+      const {x,y}=await c.mousePoint(control(name));
       const frame=rec.windows.filter(w=>w.target).sort((a,b)=>b.bounds.Height-a.bounds.Height)[0].bounds;
       await send('click:'+Math.round(frame.X+x)+':'+Math.round(frame.Y+rec.ink.outerHeight-rec.ink.innerHeight+y));
-    }else await c.mouseClick(control('只读'));
+    };
+    await changeMode('只读');
     await d.observe('.document-reading-controls:not([hidden])');
     d.record('e011-dispatch',null,{before,text:await d.text(body),events:await d.trace(),after:await d.status().then(s=>[s.cursor,s.revision,s.dirty])});
     await d.expect(body,before);
@@ -120,11 +122,16 @@ export async function checkModeReturn(c){
     assert.ok(!rec.reader.some(w=>w.bounds.Width>100&&w.bounds.Height>10&&w.bounds.Height<200),q(rec.reader));
     assert.equal((await d.status()).cursor,rec.cursor);
     await c.shot('e011-reader');
-    await c.mouseClick(control('编辑'));await d.observe(paper);
+    await changeMode('编辑');await d.observe(paper);
     await c.until(async()=>{const cur=await d.cursor();return cur?.id===start.id && cur.offset===start.offset},'same insertion point');
-    await d.clickGlyph(body,start.offset);
+    // Do not click again or introduce a pause. The restored caret must work
+    // on the first keyboard event after the mode change.
     const second=await d.probe(send,body,'e011-resume');
     assert.equal(await d.end(send,body,second,'confirmFirst'),'中文');
+    assert.equal(second.trace.find(e=>e.type==='compositionupdate'&&e.isTrusted)?.data,'z');
+    assert.equal(second.cursor,rec.cursor);
+    assert.equal(second.previous,before);
+    second.restored=start;
   });
   const after=before.slice(0,start.offset)+'中文'+before.slice(start.offset);
   await d.history(body,before,after);

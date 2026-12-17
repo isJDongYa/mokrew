@@ -62,6 +62,8 @@ declare global {
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string): Promise<void>;
+    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null][]):Promise<void>;
+    onWordMenu?(handler:(token:string,version:number,index:number)=>void):()=>void;
     wordDictionaries?(): Promise<string[]>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
     checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
@@ -1760,6 +1762,24 @@ export class Workbench {
       const saved=await this.api<OpenDocument>('document.save',{...scope,revision:doc.revision});
       this.markTabDirty(tab,saved.dirty);
     }
+  }
+  wordFileCommands(tab:Tab):MenuAction[] {
+    const files=this.editorTabs(tab)?.files.filter(wordTab)??[];
+    if(!files.includes(tab))return [];
+    const closable=files.filter(file=>!pinnedWordTab(file));
+    return [
+      {label:this.tr('close'),disabled:pinnedWordTab(tab),run:()=>this.closeTabs([tab])},
+      {label:this.language==='en'?'Close all documents':'关闭所有文档',disabled:!closable.length,
+        run:()=>this.closeTabs(closable)},
+      {label:this.language==='en'?'Save all documents':'保存所有文档',run:()=>this.act(async()=>{
+        // A draft opens a picker. Leave it active instead of stacking pickers.
+        for(const file of [...files].sort((a,b)=>Number(!!b.path)-Number(!!a.path))){
+          if(!this.editorTabs(tab)?.files.includes(file))continue;
+          await this.saveWordTab(file,false);
+          if(!file.path)break;
+        }
+      })},
+    ];
   }
   private toggleWordPin(tab: WordFileTab): void {
     if (!wordTab(tab) || !this.editorTabs(tab)?.files.includes(tab)) return;

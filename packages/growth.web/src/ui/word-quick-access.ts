@@ -20,6 +20,7 @@ export function wordQuickAccess(app:Workbench, ribbon:HTMLElement, firstPin:HTML
   const lastPositions=new Map<string,number>();
   function read() {
     state=fresh();
+    lastPositions.clear();
     try {
       const data:Partial<Preferences>=JSON.parse(localStorage.getItem(storage)??'{}');
       if(Array.isArray(data.order))state.order=[...new Set(data.order.filter(known))];

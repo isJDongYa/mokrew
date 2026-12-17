@@ -16,6 +16,7 @@ import type { Tab } from '@mokrew/workbench/workbench';
 import { button, cursor, element, icon, input, updateIconButton, type MenuAction } from './dom.js';
 import { invoke } from './panels.js';
 import { openWordDocument, rememberWordDocument, wordRecentDocuments } from './word-open-document.js';
+import { wordNativeMenu, type WordMenuEntry } from './word-native-menu.js';
 import { openWordFileMenu, type WordFileAction } from './word-file-menu.js';
 import { openPathPicker } from './path-picker.js';
 import { patchWordProjection } from './word/word-paragraph-update.js';
@@ -1945,7 +1946,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (wordFinal() && document?.mode==='read') {finalPrompt(false);return}
     app.act(switchDocumentMode);
   },'eye','document-mode');
+  let wordModeHandoff:typeof wordModeSelection;
+  mode.addEventListener('blur',()=>{wordModeHandoff=undefined});
+  mode.addEventListener('pointercancel',()=>{wordModeHandoff=undefined});
   async function switchDocumentMode() {
+    const handoff=wordModeHandoff;
+    wordModeHandoff=undefined;
     if (!document || switchingMode || tab.readOnly) return;
     switchingMode = true;
     mode.setAttribute('aria-busy', 'true');
@@ -1959,7 +1965,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (document.format === 'docx') {
         if (edit) wordEditAnchor = wordViewportAnchor();
         else {
-          const range = wordStoryEdit?.bodyRange ?? unfinished ?? wordPaperSelection(documentRoot) ?? currentWordRange();
+          const range = wordStoryEdit?.bodyRange ?? unfinished
+            ?? (handoff?.revision===document.revision ? handoff.range : undefined)
+            ?? wordPaperSelection(documentRoot) ?? currentWordRange();
           wordModeSelection = range && { revision: document.revision, range };
           wordViewportToRestore = wordEditAnchor;
           wordStoryEdit = undefined;
@@ -1983,9 +1991,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         slideViewport?.remember();
         if (!edit) slideEditorSelection = slideNativeSelection();
       }
+      // A successful mode transition advances the session revision even
+      // without changing the AST. Bind the saved range to the source revision
+      // and carry it through only this authorized transition.
+      const wordModeRevision = document.format==='docx' ? document.revision : undefined;
       let updated: View | undefined;
       try {
-        updated = await app.api<View>('document.mode', { ...scope, edit });
+        updated = await app.api<View>('document.mode', {
+          ...scope, edit, ...(wordModeRevision!==undefined?{revision:wordModeRevision}:{}),
+        });
       } catch (error) {
         if (!edit || document.format !== 'pptx' || !(error instanceof Error)
           || !('code' in error) || error.code !== pptxModifyPasswordRequiredCode) throw error;
@@ -1995,8 +2009,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           viewEvents.signal);
       }
       if (!updated || disposed) return;
-      if (updated.format === 'docx' && edit && wordModeSelection?.revision === updated.revision) {
-        wordHistorySelection = wordModeSelection.range;
+      if (updated.format === 'docx' && wordModeSelection) {
+        if (wordModeSelection.revision !== wordModeRevision) wordModeSelection=undefined;
+        else {
+          wordModeSelection={revision:updated.revision,range:wordModeSelection.range};
+          if(edit)wordHistorySelection=wordModeSelection.range;
+        }
       }
       document = updated;
       app.rememberEditorMode(updated.format, updated.mode);
@@ -2005,7 +2023,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         if (pdfRestoreLocation) pdf = pdfRestoreLocation.page;
         pdfTarget = restorePdfTarget?.page === pdf ? restorePdfTarget : { page: pdf };
       }
-      await load();
+      // Re-establish the macOS text client as soon as editing is authorized.
+      // Waiting for the rebuilt pages to claim focus can make AppKit consume
+      // the first key without sending marked text. The paper root survives
+      // page replacement. Restore only a selection from this exact revision.
+      const resumeWordInput = updated.format==='docx' && edit && wordEditable()
+        && wordModeSelection?.revision===updated.revision && /^Mac/u.test(navigator.platform)
+        && window.document.activeElement===mode && documentRoot.isConnected;
+      if(resumeWordInput) {
+        documentRoot.spellcheck=false;
+        documentRoot.contentEditable='true';
+        documentRoot.focus({preventScroll:true});
+        if(wordHistorySelection)placeWordRange?.(wordHistorySelection,false);
+      }
+      try { await load() }
+      finally {
+        if(resumeWordInput&&!documentRoot.hasAttribute('data-word-paper-editor')) {
+          documentRoot.removeAttribute('contenteditable');
+          documentRoot.removeAttribute('spellcheck');
+        }
+      }
       if (document.format === 'pptx' && edit && slideEditorSelection) restoreSlideNativeSelection(slideEditorSelection);
     } finally {
       switchingMode = false;
@@ -2014,7 +2051,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   mode.addEventListener('pointerdown', event => {
     if (document?.format === 'docx' && document.mode === 'edit') {
-      if (event.button===0) paperInput.prepareHandoff();
+      if (event.button===0) {
+        const range=paperInput.prepareHandoff();
+        // Blur may finish the composition before click. Keep the preedit's
+        // original selection, not the collapsed range left by the button.
+        wordModeHandoff=range&&{revision:document.revision,range};
+        // Explicitly release the platform input context before replacing the
+        // editable page. Cancelling the DOM preedit alone leaves its panel open.
+        if (paperInput.composing) mode.focus({ preventScroll:true });
+      }
       event.preventDefault();
     }
   });
@@ -2748,11 +2793,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       ? () => ribbon.querySelector<HTMLButtonElement>('[data-office-tab="review"]')?.click() : undefined));
   const wordVersions = (page: WordVersionPage) => wordSourceAction((source, signal) =>
     openOfficeFileVersions(app, scope, source, signal, openWordVersionCopy, 'docx', showWordDiskComparison, page));
-  const fileMenu = button(local(['文件', 'File']), event => {
-    if (!document) return;
+  function fileCommands():WordFileAction[] {
+    if(!document)return [];
     const item = document;
     const wordSeal = item.format === 'docx' ? list(obj(snapshot.wordPackage).signatures) : [];
-    const actions: WordFileAction[] = [
+    return [
       ...(wordSeal.length ? [{
         label: local(['原始签名', 'Original signature']) + ' · ' + wordSeal.map(wordSignatureStatus).join(' · '),
         icon: 'shield-check', disabled: true, disabledReason: local(['原始签名仅供查看', 'The original signature is read-only']), run: () => undefined,
@@ -2907,6 +2952,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       ...(item.format === 'pdf' ? [{ label: local(['导出全文纯文本', 'Export full text']), icon: 'file-text', run: () => app.act(() => exportPdf('text')) }] : []),
       { label: local(['文档属性', 'Document properties']), icon: 'info', separated: true, run: () => { display.properties = true; syncDisplay(); renderInspector(); syncRibbon() } },
     ];
+  }
+  const fileMenu = button(local(['文件', 'File']), event => {
+    if(!document)return;
+    const item=document;
+    const actions=fileCommands();
     const anchor = event.currentTarget as HTMLElement;
     if (item.format === 'docx') {
       const extension=text(obj(snapshot.wordPackage).expectedExtension);
@@ -2949,6 +2999,39 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         {id:'redo',control:redo,label:local(['恢复','Redo']),standard:true},
         {id:'save-as',control:wordQuickSaveAs},
       ]);
+  function systemWordCommands():WordMenuEntry[] {
+    if(!document||document.format!=='docx')return [];
+    const files=local(['文件','File']),edit=local(['编辑','Edit']);
+    const undoable=document.mode==='edit'&&document.canUndo;
+    const redoable=document.mode==='edit'&&document.canRedo;
+    const entries:WordMenuEntry[]=[
+      ...fileCommands().filter(action=>action.fileCommand||action.icon==='info').map(action=>({...action,section:files})),
+      ...app.wordFileCommands(tab).map(action=>({...action,section:files})),
+      {section:files,label:local(['设置…','Settings…']),run:()=>app.openManagement('settings')},
+      {section:edit,label:undoable?app.tr('undo'):local(['无法撤销','Cannot undo']),disabled:!undoable,run:()=>undo.click()},
+      {section:edit,label:redoable?app.tr('redo'):local(['无法重做','Cannot redo']),disabled:!redoable,run:()=>redo.click()},
+    ];
+    if(document.mode==='edit')entries.push(...officeRibbon.wordMenuCommands());
+    const keys=new Set<string>();
+    return entries.filter(e=>{
+      const key=JSON.stringify([e.section,e.group,e.label]);
+      if(!e.label||keys.has(key))return false;
+      keys.add(key);return true;
+    });
+  }
+  let scheduleWordMenu:(()=>void)|undefined;
+  function publishWordCommands(){
+    scheduleWordMenu??=wordNativeMenu(viewEvents.signal,()=>!disposed&&host.isConnected&&document?.format==='docx'&&
+      app.activeEditorFile()?.resource===tab.resource,systemWordCommands,async()=>{
+        if(paperInput.composing&&!await paperInput.finish())return false;
+        await pendingMutation;
+        if(disposed||document?.format!=='docx')return false;
+        app.popups.closeAll();
+        flushWordRibbon();
+        return true;
+      });
+    scheduleWordMenu();
+  }
   const tools = new OfficeTools(app, native => {
     if (document?.format === 'pdf') return applyCommand({ edit: native });
     if (native.kind === 'word.insertLineBreak') {
@@ -4565,6 +4648,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
 
   function syncRibbon(sameWordRun=false): void {
+    if(document?.format==='docx')publishWordCommands();
     if (document?.format!=='docx' || !wordEditable()) stylesPane.close();
     if (!document || document.mode !== 'edit') { paragraphLayout.update(); wordReview.hidePane(); return }
     undo.disabled = !document.canUndo;

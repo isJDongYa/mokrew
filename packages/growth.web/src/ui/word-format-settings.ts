@@ -555,7 +555,9 @@ export function wordParagraphSettings(view:OfficeView, paragraphs:Fields[],
     },view.holdWordColorTarget?.(),undefined,undefined,windows);
     arrangeParagraphSettings(dialog,tools);
   };
-  return wordLauncher(tools,title,pairedView?.paragraphSettings(open,paragraphs.length>0) ?? (anchor=>open(anchor)),paragraphs.length>0);
+  const launcher=wordLauncher(tools,title,pairedView?.paragraphSettings(open,paragraphs.length>0) ?? (anchor=>open(anchor)),paragraphs.length>0);
+  if(launcher.disabled)launcher.setAttribute('aria-description',tools.label(['先将光标置于可编辑段落','Place the caret in an editable paragraph first']));
+  return launcher;
 }
 
 // A CSS text stroke accepts one color. Mask a vertical gradient with the
