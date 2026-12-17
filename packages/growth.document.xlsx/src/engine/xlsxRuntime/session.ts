@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
+import { WorkbookDisplayWindow } from './render/workbookTarget.js';
 import { sheetAddress } from '@mokrew/document/sheet-layout';
 import { cellAccess,workbookIsFinal } from './ast/protectionView.js';
 import { changesWorkbookStructure,protectedSheetCommand } from './spreadsheet/protection.js';
@@ -25,7 +26,7 @@ import { lookupCell, advanceHandles } from './editor/handles.js';
 import { scalarFailure, validateScalarInput } from './editor/workbook.js';
 import { projectWorksheetBranches } from './ast/worksheetBranches.js';
 import { checkDisplayImageDependencies,checkPortableBranches,compatibilityPage,planCompatibility,sameCopyResult } from './ast/compatibility.js';
-import { analyzeFormulaCompatibility } from './spreadsheet/formulaCompatibility.js';
+import { analyzeFormulaCompatibility,formulaProfile } from './spreadsheet/formulaCompatibility.js';
 import { historyBudget, historyCharge } from './ast/historyBudget.js';
 import { createCalculationRecord, changeLog } from './ast/sessionRecords.js';
 import { openXlsxPackage } from './parser/package.js';
@@ -162,6 +163,7 @@ function openSession(filePath,originalBytes,options) {
   let cleanCursor = 0;
   let validationGeneration = 0;
   let environmentRevision = 0;
+  const displayWindow=new WorkbookDisplayWindow();
   // Keep raw provider references and document paths out of the read protocol.
   // Same revision does not imply the same calculation inputs (e.g. INFO or RTD).
   let providerRevision = 0, lastProvider = options.formulaEnvironment?.rtd;
@@ -1172,7 +1174,8 @@ function openSession(filePath,originalBytes,options) {
       const view=request.view==='print'||request.view==='camera' ? printWorkbook(live) : live;
       if(request.view==='print')request.signal?.throwIfAborted();
       const projected=readWorkbookView(view, request, options.layoutMetrics,
-        live === documentAst ? options.formulaEnvironment ?? { documentPath: filePath } : feedEnvironment(rtd));
+        live === documentAst ? options.formulaEnvironment ?? { documentPath: filePath } : feedEnvironment(rtd),
+        displayWindow,[validationGeneration,environmentRevision,providerRevision]);
       if(request.view==='print'||request.view==='camera'){
         request.signal?.throwIfAborted();
         checkRevision(request.expected);
@@ -1181,12 +1184,19 @@ function openSession(filePath,originalBytes,options) {
       if(request.view==='grid' && projected.rows) {
         const sheet=live.worksheets.get(request.sheet);
         if(sheet) {
+          const shadowed=projected.window?.functions===formulaProfile
+            ? new Set(live.workbook.definedNames.filter(name=>!name.scope?.sheetId||name.scope.sheetId===request.sheet)
+              .map(name=>name.name.toUpperCase())) : undefined;
           return {...projected,rows:projected.rows.map(row=>({...row,cells:row.cells.map(c=>{
             if(!c.formula) return c;
             const source=summaryCell(sheet.cells,c);
             if(!source)return c;
             const manual=live.workbook.calculation?.mode==='manual' && live.workbook.calculation.calculationCompleted===false;
-            const issues=source.formula?.text && analyzeFormulaCompatibility(source.formula.text).issues;
+            // The legacy workbench still requests the built-in warnings. An
+            // explicit standard or unknown target must not inherit them.
+            const warn=!projected.window || projected.window.functions===formulaProfile;
+            const issues=warn && source.formula?.text && analyzeFormulaCompatibility(source.formula.text,projected.window?.target.language,
+              shadowed).issues;
             return {...c,...(manual&&!c.calculationIssue&&calculationStatus(live,sheet,source,options.formulaEnvironment)),
               ...(issues?.length&&{compatibility:issues})};
           })}))};
@@ -1266,6 +1276,7 @@ function openSession(filePath,originalBytes,options) {
       return new Map(Array.from(materializedEntries(), ([part, bytes]) => [part, Buffer.from(bytes)]));
     },
     close() {
+      displayWindow.clear();
       approvalKey.fill(0);
       pending = undefined;
       handles = new Map();

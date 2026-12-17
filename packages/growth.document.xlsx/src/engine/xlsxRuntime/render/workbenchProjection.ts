@@ -1,3 +1,4 @@
+import type { WorkbookDisplayWindow } from './workbookTarget.js';
 import { resolveChartExclusions } from '../spreadsheet/chartFilter.js';
 import { chartUnionValues } from '../ast/chartSources.js';
 import { cellAt } from '../ast/gridIndex.js';
@@ -506,7 +507,7 @@ function workbookFormulaProjection(ast: WorkbookAst, formulaEnvironment?: XlsxFo
 }
 
 export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metrics?: unknown,
-  formulaEnvironment?: XlsxFormulaEnvironment): unknown {
+  formulaEnvironment?: XlsxFormulaEnvironment, display?: WorkbookDisplayWindow, revision:readonly number[]=[]): unknown {
   if (request.view === 'auto-sum-plan' || request.view === 'formula-preview') {
     const sheet=String(request.sheet);
     const model=ast.worksheets.get(sheet);
@@ -928,7 +929,8 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
     ? compareGridRows(rows,peer.rows,rowStart,rowEnd,columnStart,columnEnd) : [];
   const pagination = request.includePageBreaks===true ? view.print() : undefined;
   const pageWindow = {top:rowStart,bottom:rowEnd,left:columnStart,right:columnEnd};
-  return { ...(request.measured===true && {scanned,returned}), rows: appendBlankFormats(rows, view.ranges, rowStart, rowEnd, columnStart, columnEnd, returned + mergeAnchors.length),
+  const window=request.view==='grid' && display?.project(request.target,revision,view.axes,view.outline.view,pageWindow,ast.workbook.calculation);
+  return { ...(window && {window}), ...(request.measured===true && {scanned,returned}), rows: appendBlankFormats(rows, view.ranges, rowStart, rowEnd, columnStart, columnEnd, returned + mergeAnchors.length),
     ...(differences.length ? { differences } : {}),
     ...(mergeAnchors.length ? { mergeAnchors } : {}), ...(textNeighbors.length ? { textNeighbors } : {}),
     ...(pagination ? {pageBreaks:pagination.boundaries(pageWindow),printPages:pagination.pageRegions(pageWindow)} : {}),

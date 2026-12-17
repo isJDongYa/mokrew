@@ -3,7 +3,8 @@ import { parseXlsxFormula, serializeXlsxFormula, visitXlsxFormula } from './form
 
 // This is an observed input profile. Absence from it does not certify a function.
 // No provider lookup, lexical search and replace, or stored result substitution.
-export const formulaProfile='spreadsheet-compatibility-v1';
+import { formulaProfile } from './formulaProfile.js';
+export { formulaProfile } from './formulaProfile.js';
 const unresolved=new Set((
   'BETA.DIST BETA.INV CEILING.PRECISE CHISQ.DIST.RT CHISQ.INV.RT CHISQ.TEST COMBINA CONFIDENCE.NORM CONFIDENCE.T '+
   'ECMA.CEILING EFFECT ERF.PRECISE ERFC.PRECISE EXPON.DIST F.DIST F.DIST.RT F.INV F.INV.RT F.TEST '+

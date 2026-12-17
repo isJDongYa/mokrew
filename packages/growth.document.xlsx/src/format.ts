@@ -1,3 +1,4 @@
+import { workbookPolicy } from './engine/xlsxRuntime/render/workbookTarget.js';
 import { readFileSync } from 'node:fs';
 import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/native';
 import { hasLegacySpreadsheetBof, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
@@ -20,11 +21,7 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
     request => ['grid', 'drawing-hit', 'selection-locate', 'print', 'print-band-preview', 'camera'].includes(String(request.view)));
   return new NativeFormat('xlsx', {
     device,
-    policy: target => [
-      {rule:'date-epoch',behavior:'workbook-date-system',basis:'document'},
-      {rule:'calculation',behavior:'workbook-calculation-mode',basis:'document'},
-      {rule:'grid',behavior:target.purpose === 'print' ? 'print-bands' : 'worksheet-view',basis:'standard'},
-    ],
+    policy: workbookPolicy,
     originalIfUnchanged: true,
     async open({ id, name, path, bytes, password, isolatedRead }) {
       const compound = inspectOfficeCompoundContainer(bytes);
