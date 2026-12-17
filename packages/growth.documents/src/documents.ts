@@ -201,6 +201,7 @@ export class Documents {
   private readonly wordBackups: WordFileBackups;
   private readonly sessions = new DocumentSessions<{ format: Format; provider: DocumentEngine; path?: string; ready: Promise<void> }>(format => this.formatEngine(format));
   private readonly engines = this.sessions.bindings;
+  private readonly workbookSaves = new Map<string, Promise<void>>();
   private readonly originals = new Map<string, Buffer>();
   private readonly sourceStamps = new Map<string, string>();
 
@@ -1191,7 +1192,28 @@ export class Documents {
     return { path: target, name: basename(target), size: bytes.length, version: versionOf(bytes) };
   }
 
-  async save(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
+  async save(id: string, target?: string, context?: ToolContext, revision?: unknown): Promise<ReturnType<Documents['view']>> {
+    const entry = this.get(id);
+    if (entry.format === 'xlsx') {
+      // Admit every save before waiting so closing the last view drains the
+      // whole queue. Only saves compete for the binding's single receipt.
+      const previous = this.workbookSaves.get(id);
+      const execute = async () => {
+        if (previous) await previous;
+        const live = this.get(id);
+        if (live.revision !== entry.revision || live.path !== entry.path ||
+            (revision !== undefined && revision !== live.revision))
+          throw Object.assign(new Error('当前文档已变更，请重新保存'), { code: 'XLSX_STALE_REVISION' });
+        return this.saveInSession(id, target, context);
+      };
+      // An explicit revision owns its place in the editing history. A caller
+      // without one can lose an optimistic compilation to a newer author edit.
+      const result = revision === undefined ? this.sessions.snapshot(id, execute) : this.sessions.run(id, execute);
+      const release = () => { if (this.workbookSaves.get(id) === tail) this.workbookSaves.delete(id) };
+      const tail = result.then(release, release);
+      this.workbookSaves.set(id, tail);
+      return result;
+    }
     return this.sessions.run(id, () => this.saveInSession(id, target, context));
   }
   private async saveInSession(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
@@ -1447,6 +1469,8 @@ export class Documents {
     return this.resources.describe(asset.id);
   }
   async discard(id: string, revision?: unknown): Promise<{ closed: boolean }> {
+    if (this.get(id).format === 'xlsx')
+      return this.sessions.closeDocument(id, () => this.discardInSession(id, revision));
     return this.sessions.run(id, () => this.discardInSession(id, revision));
   }
   private async discardInSession(id: string, revision?: unknown): Promise<{ closed: boolean }> {
@@ -1614,7 +1638,7 @@ export class Documents {
         : { type: 'file' as const, resource: target, name: basename(target), path: target };
       return this.tools.plan(context, false, () => withTarget(view, async () => {
         if (args.revision !== undefined && this.get(value.id).revision !== args.revision) throw new Error('当前文档版本已变化，请重新读取');
-        const result = await this.save(value.id, target);
+        const result = await this.save(value.id, target, undefined, args.revision);
         return { ok: true, text: JSON.stringify(result), value: result,
           views: [{ type: 'document', resource: result.id, name: result.name, path: result.path }] };
       }), [{ kind: 'file', value: target }]);
@@ -1670,7 +1694,7 @@ export const documentOperations = {
       return owner.saveProtectedOfficeCopy(id, path, documentPassword(args.password), args.revision, signal);
     }
     const context = owner.context(args, signal);
-    return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context);
+    return owner.save(id, args.path === undefined ? undefined : string(args.path, '保存路径'), context, args.revision);
   },
   'document.download': (owner, args, signal) => owner.download(documentId(owner, args, signal)),
   'document.discard': (owner, args, signal) => owner.discard(documentId(owner, args, signal), args.revision),
