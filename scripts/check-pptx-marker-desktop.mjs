@@ -1,9 +1,12 @@
+import {chooseTextTool} from './pptx-selected-text-controls.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync as read,writeFileSync as write,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {commitSlideText,selectSlideText} from './check-pptx-text-input.mjs';
-const trial=process.env.MOKREW_PPTX_417_EDIT;
+const setting=process.env.MOKREW_PPTX_417_EDIT;
+const fit=setting?.startsWith('fit-');
+const trial=fit?setting.slice(4):setting;
 const name=trial==='conflict'?'arch07-ambiguous-8b58813103a8.pptx':'arch07-P417-8c10f25f.pptx';
 export const markerFixtures=[name];
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -14,7 +17,7 @@ export async function checkMarker(ctx){
   const title=ui(surface+' [data-slide-text-object="slide:2"]');
   const editor=ui(shape+' [data-slide-inline-editor]');
   const path=join(project,name),digest=()=>sha(read(path));
-  const run={trial,name,original:digest(),build:sha(read(join(tree,'tree-lock.json'))),events:[]};
+  const run={trial,fit,name,original:digest(),build:sha(read(join(tree,'tree-lock.json'))),events:[]};
   await resize(1620,970);
   await openOffice(name,surface);
   let id=await activeDocument();
@@ -56,6 +59,11 @@ export async function checkMarker(ctx){
   }else if(trial!=='open'){
     await hit('edit title','button.document-mode[aria-label="编辑"]');
     await until(()=>evaluate('Boolean('+ui(shape)+')'),'mounted title shape');
+    if(fit){
+      await ctx.mouseClick(shape);
+      await hit('home tools','.document-ribbon [role=tab][aria-label="开始"]');
+      await chooseTextTool(ctx,'编辑后核对框尺寸');
+    }
     await evaluate(ui(shape)+'.focus({preventScroll:true})');
     for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'F2',code:'F2',windowsVirtualKeyCode:113});
     await until(()=>evaluate('document.activeElement==='+editor),'inline title editor');
@@ -68,8 +76,24 @@ export async function checkMarker(ctx){
       await until(()=>evaluate(editor+'?.textContent.trim()==="ALPHA 4172"'),'input visible before commit');
       assert.equal(session().ast(),root);
       await commitSlideText(ctx);
+      if(fit){
+        const prompt='dialog.slide-text-fit-dialog[open]';
+        await until(()=>evaluate('Boolean('+ui(prompt)+')'),'review measured size');
+        run.message=await evaluate(ui(prompt)+'.innerText');
+        assert.equal(session().ast(),root);
+        assert.equal((await status()).cursor,before.cursor);
+        assert.equal(digest(),before.digest);
+        await shot('proposed-frame');
+        await hit('commit frame and text',prompt+' button[aria-label="调整并提交"]');
+      }
       await until(async()=>(await status()).cursor===before.cursor+1,'one new history item');
       const changed=await snapshot('input','ALPHA 4172');
+      if(fit){
+        assert.ok(changed.bounds.width<before.bounds.width && changed.bounds.height<before.bounds.height);
+        assert.equal(changed.bounds.x,before.bounds.x);
+        assert.equal(changed.bounds.y,before.bounds.y);
+        assert.match(run.message,/25.40 × 2.54.*→/u);
+      }
       assert.equal(changed.digest,before.digest);
       assert.equal(changed.dirty,true);
       if(trial==='undo'){
@@ -78,6 +102,18 @@ export async function checkMarker(ctx){
         const undo=await snapshot('undo','ALPHA 417');
         assert.deepEqual(undo.bounds,before.bounds);
         assert.equal(undo.dirty,false);
+        if(fit){
+          await hit('redo frame and text','.office-quick-actions button[aria-label="重做"]:enabled');
+          await until(async()=>(await status()).cursor===before.cursor+1,'restored transaction');
+          const restored=await snapshot('redo','ALPHA 4172');
+          assert.deepEqual(restored.bounds,changed.bounds);
+          await saveDocument();
+          copyFileSync(path,join(savedChecklistSamples,name));
+          await reopenSavedOffice(name,surface);
+          const old=id;id=await activeDocument();assert.notEqual(id,old);
+          const cold=await snapshot('reopen','ALPHA 4172');
+          assert.deepEqual(cold.bounds,changed.bounds);
+        }
       }else{
         await saveDocument();
         copyFileSync(path,join(savedChecklistSamples,name));

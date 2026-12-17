@@ -247,6 +247,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     text: boolean; pages: boolean; canCutPages: boolean },
   canvas: { draw: (tool: SlideDrawingTool) => void; drawing?: SlideDrawingTool;
     inkSettings: (anchor: HTMLElement) => void;
+    fitAfterEdit?: {selected:boolean;toggle:()=>void};
     tablePen?: TablePen;
     updateTablePen: (pen: TablePen) => void;
     tableTool?: SlideTableTool['kind']; startTableTool: (tool: SlideTableTool) => void;
@@ -685,6 +686,9 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     rightToLeftColumns: values.order === 'rtl' })! : undefined, 'position');
   const textDirection = tools.select(['文字方向', 'Text direction'], stringValue(textBoxProperties.vertical) || 'horizontal', textDirections,
     hasTextBody ? vertical => runCommand(changeTextBox({ vertical })) : undefined);
+  const fitAfterEdit=hasTextBody && textBoxProperties.overflow==='shape-autofit' && canvas.fitAfterEdit
+    ? tools.action(['编辑后核对框尺寸','Review frame size after editing'],'scaling',canvas.fitAfterEdit.toggle,
+      {pressed:canvas.fitAfterEdit.selected}) : undefined;
   const textAutofit = tools.select(['文字自适应', 'Text autofit'], stringValue(textBoxProperties.overflow) || 'none', slideTextAutofits,
     hasTextBody ? overflow => runCommand(changeTextBox({ overflow })) : undefined);
   for (const control of [textInsets, textIndent, paragraphSpacing, paragraphNumbering, paragraphBullets, textColumns]) {
@@ -784,6 +788,15 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     return selected;
   });
   const textLink = sharedValue(linkedRuns, run => stringValue(object(run.hyperlink).target));
+  const selectedContent=linkRange ? paragraphs.map(p=>records(p.runs).map(r=>stringValue(r.text)).join(''))
+    .join('\n').slice(linkRange.start,linkRange.end) : '';
+  const replaceSelection = linkRange && hasTextBody && !hasMath && selectedParagraphs.length===1
+    && linkedRuns.length && linkedRuns.every(r=>!r.hoverAction && !r.field && !r.fieldId && !r.fieldType && !r.break)
+    ? tools.form(['替换所选文字','Replace selected text'],'replace',[
+        field('replacement',['替换为（留空删除）','Replace with (blank deletes)'],selectedContent),
+      ], values=>shapeCommand('replaceTextRange',{range:linkRange,expected:selectedContent,
+        expectedLinks:linkedRuns.map(r=>object(r.hyperlink).relationshipId??null),text:values.replacement??''})!,
+      'position',canvas.formatting) : undefined;
   const objectLink = () => tools.form(['对象超链接', 'Object hyperlink'], 'link', [
     field('target',['对象的网址或本机文件','Web address or local file'],clickAction.kind==='external'?stringValue(clickAction.target)
       : object(clickAction.actionSetting).kind==='file'?stringValue(clickAction.relationshipTarget):''),
@@ -1942,7 +1955,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
       ])),
       tools.group(['段落设置', 'Paragraph settings'], paragraphNumbering, paragraphBullets, removeBullet, baselineAlignment, paragraphLevel, paragraphGaps),
       tools.group(['字符', 'Characters'], tools.rows([fontStyle], [characterSpacing])),
-      tools.group(['文本框', 'Text box'], tools.rows([textInsets, textColumns, verticalAlign], [textDirection, textAutofit])),
+      tools.group(['文本框', 'Text box'], tools.rows([textInsets, textColumns, verticalAlign], [textDirection, textAutofit]),...(fitAfterEdit?[fitAfterEdit]:[])),
       objectStyle(),
       arrangement(),
       tools.group(['编辑', 'Editing'], tools.action(['替换文字', 'Replace text'], 'replace', canvas.replaceText)),
@@ -2048,7 +2061,7 @@ export function slidesRibbon(view: OfficeView, presentation: Fields, target: Sli
     tools.tab('insert', ['插入', 'Insert'],
       tools.group(['幻灯片', 'Slides'], newSlideControl(),
         currentSlideAction(['复制幻灯片', 'Duplicate slide'], 'copy', 'duplicateSlide', !slideId)),
-      tools.group(['批注与链接', 'Comments and links'], comments.create(), link, actionSettings),
+      tools.group(['批注与链接', 'Comments and links'], comments.create(), link, ...(replaceSelection?[replaceSelection]:[]), actionSettings),
       tools.group(['二维码', 'QR code'], tools.action(['插入二维码', 'Insert QR code'], 'qr-code', canvas.insertQr, { disabled: !slideId })),
       tools.group(['图示', 'SmartArt'],
         slideDiagramPicker(tools,!!slideId,canConvertPictures?target.shapes:[],object(object(slide?.theme).colors),(layout,labels)=>{

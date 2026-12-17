@@ -4638,3 +4638,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   .menu-with-toolbar > .pptx-recent-files { grid-area: 2 / 1; max-block-size: 22vh }
   .menu-with-toolbar > .pptx-recent-files + .menu { max-block-size: 52vh }
 }
+
+.slide-text-fit-dialog {
+  padding:20px; border:1px solid var(--border); border-radius:10px;
+  max-width:min(420px,92vw); color:var(--text); background:var(--chrome);
+}
+.slide-text-fit-dialog p { margin:12px 0; font-variant-numeric:tabular-nums }
+.slide-text-fit-dialog .office-row { justify-content:flex-end; gap:8px; margin-top:18px }

@@ -20,7 +20,7 @@ import { pptxTextLinks } from './textHyperlinks.js';
 import { preparePptxTextPictures } from './textPictureAssets.js';
 import { editPptxMathSlot } from './math.js';
 
-const pptxTextRangeCommands = new Set(['presentation.setTextHyperlink', 'presentation.formatTextRange', 'presentation.insertTextToken',
+const pptxTextRangeCommands = new Set(['presentation.replaceTextRange', 'presentation.setTextHyperlink', 'presentation.formatTextRange', 'presentation.insertTextToken',
   'presentation.clearTextFormatting', 'presentation.setTextBoxProperties', 'presentation.setParagraphProperties',
   'presentation.setMathSlot', 'presentation.setShapeTextCharacters']);
 export const pptxCellTextRangeCommands = new Set(['presentation.formatTextRange', 'presentation.clearTextFormatting',
@@ -133,6 +133,50 @@ function runSlice(run, text) {
   const slice = cloneOoxmlNode(run);
   setElementText(firstChild(slice, 't'), text);
   return slice;
+}
+
+// An explicit replacement is distinct from typing into a protected run. Only
+// touch ordinary text in a single paragraph, retaining the native markup of
+// both ends. A mixed selection must not turn new plain text into a link.
+function replaceTextRange(map, range, command, profile) {
+  if (!command.range || range.start===range.end || typeof command.text!=='string'
+      || /[\r\n\v]/u.test(command.text) || command.expected!==map.text.slice(range.start,range.end))
+    throw new RangeError('Select the current text within one PPTX paragraph');
+  assertPptxUnicode(command.text);
+  const row=map.paragraphs.find(p=>range.start>=p.start && range.end<=p.end);
+  if (!row) throw new RangeError('PPTX replacement cannot cross paragraph boundaries');
+  const selected=row.runs.filter(run=>run.end>range.start && run.start<range.end);
+  const first=selected[0], last=selected.at(-1);
+  const links=selected.map(({node})=>{
+    const props=firstChild(node,'rPr');
+    const click=firstChild(props,'hlinkClick');
+    if (node.name.localName!=='r' || !firstChild(node,'t') || firstChild(props,'hlinkMouseOver')
+        || firstChild(props,'extLst') || elementChildren(node).some(child=>child.name.namespaceUri!==profile.drawingml
+          || !['rPr','t'].includes(child.name.localName)) || (click && (elementChildren(click).length
+          || attribute(click,'action') && attribute(click,'action')!=='ppaction://hlinksldjump')))
+      throw new Error('The selected PPTX range contains a field, break or protected action');
+    if (!click) return null;
+    const id=click.attributes.find(a=>a.name.localName==='id' && a.name.namespaceUri===profile.relationshipAttributes)?.value;
+    if (!id) throw new Error('Cannot resolve the selected PPTX hyperlink');
+    return id;
+  });
+  if (!isDeepStrictEqual(command.expectedLinks,links)) throw new Error('The selected PPTX text links have changed');
+  const native=row.paragraph.children;
+  const from=native.indexOf(first.node), to=native.indexOf(last.node);
+  if (native.slice(from,to+1).some(child=>child.kind==='element' && !selected.some(run=>run.node===child)))
+    throw new Error('PPTX selection contains protected markup');
+  if (command.expected===command.text) return;
+  const replacement=[];
+  if (range.start>first.start) replacement.push(runSlice(first.node,first.content.slice(0,range.start-first.start)));
+  if (command.text) {
+    const inserted=runSlice(first.node,command.text);
+    const props=firstChild(inserted,'rPr');
+    if (props && !links.every(id=>id===links[0]))
+      props.children=props.children.filter(child=>child.name?.localName!=='hlinkClick');
+    replacement.push(inserted);
+  }
+  if (range.end<last.end) replacement.push(runSlice(last.node,last.content.slice(range.end-last.start)));
+  native.splice(from,to-from+1,...replacement);
 }
 
 function applyToRuns(map, range, patch, { breaks = false } = {}) {
@@ -812,6 +856,12 @@ function mutatePptxTextMarkup(body, context, command, formatting, preparedBullet
   }
   const map = boxChange ? undefined : textMap(body, profile);
   const range = boxChange || (paragraphChange && command.range === undefined) ? undefined : checkedRange(command.range, map, insertion);
+  if (command.kind==='presentation.replaceTextRange') {
+    if (elementChildren(body).some(node=>node.name.localName==='AlternateContent') ||
+        map.paragraphs.some(p=>elementChildren(p.paragraph).some(child=>child.name.localName==='AlternateContent')))
+      throw new Error('The PPTX selection contains alternate markup');
+    return replaceTextRange(map,range,command,profile);
+  }
   return boxChange ? setTextBoxProperties(body, command.properties, profile)
     : paragraphChange ? setParagraphProperties(map, range, command.properties, profile, preparedBullet)
       : insertion ? insertToken(map, range, command, context)

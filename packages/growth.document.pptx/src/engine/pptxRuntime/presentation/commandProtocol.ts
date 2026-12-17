@@ -45,7 +45,7 @@ const groups: Readonly<Record<string, readonly string[]>> = {
     'distributeTableRows', 'duplicateTableRow', 'insertTableColumn', 'insertTableRow', 'mergeTableCells', 'moveTableRow', 'setTableColumnWidth',
     'setTableRowHeight', 'setTableTrackSizes', 'splitTableCell'],
   'table-style': ['clearTableDirectStyle', 'setTableStyle'],
-  'text': ['clearTextFormatting', 'formatTextRange', 'insertMath', 'insertTextToken', 'replaceTextMatch',
+  'text': ['clearTextFormatting', 'formatTextRange', 'insertMath', 'insertTextToken', 'replaceTextMatch', 'replaceTextRange',
     'setMathSlot', 'setParagraphProperties', 'setShapeTextCharacters', 'setTextHyperlink', 'setTextBoxProperties'],
 };
 

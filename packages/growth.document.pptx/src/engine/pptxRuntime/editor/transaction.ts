@@ -124,7 +124,7 @@ function resolveCellKeys(ast, command) {
 // current candidate so a preceding lock change in a batch takes effect now.
 const textChanges = new Set([
   'setShapeText', 'setShapeTextCharacters', 'setTableCellText', 'setTableCellCharacters',
-  'pasteTableRange', 'replaceTextMatch', 'formatTextRange', 'clearTextFormatting',
+  'pasteTableRange', 'replaceTextMatch', 'replaceTextRange', 'formatTextRange', 'clearTextFormatting',
   'insertMath', 'setMathSlot', 'insertTextToken', 'setTextHyperlink', 'setParagraphProperties',
 ].map(name => 'presentation.' + name));
 

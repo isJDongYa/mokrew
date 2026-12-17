@@ -114,9 +114,10 @@ const matches = (a: TextBox, b: Props) => !a.inherited && (b.shapeId === undefin
 
 // AutoFit grows a text frame in its own coordinate space. Keep the anchored
 // baseline edge fixed in its parent, then check all four page-space corners.
-function resizeProposal(box: TextBox, slide: Props, page: Props) {
+function resizeProposal(box: TextBox, slide: Props, page: Props, afterEdit = false) {
   if (!box.measured || box.inherited || box.cellId || box.rotated || box.limitations.length ||
-    box.expansion.amount <= 0 || box.expansion.axis !== 'y') return;
+    box.fit!=='shape-autofit' || box.columns!==1 || box.expansion.axis !== 'y') return;
+  if (afterEdit && (!box.fonts.length || box.fonts.some(face=>face.fallback || !face.digest))) return;
   let siblings = slide.elements, frame = pageFrame;
   for (const id of box.groupPath) {
     const group = siblings?.find((node: Props) => node.id === id);
@@ -129,10 +130,16 @@ function resizeProposal(box: TextBox, slide: Props, page: Props) {
   if (!shape?.bounds || shape.geometry?.preset !== 'rect' || shape.locks?.noResize ||
     shape.locks?.noSelect || shape.locks?.noChangeAspect) return;
   const original = shape.bounds;
-  const bounds = { ...original, height: original.height + box.expansion.amount };
+  const natural = afterEdit && shape.textBody?.properties.wrap==='none';
+  if (!natural && box.expansion.amount <= 0) return;
+  const bounds = natural ? { ...original, width:box.requiredWidth, height:box.requiredHeight }
+    : { ...original, height: original.height + box.expansion.amount };
+  if (bounds.width<=0 || bounds.height<=0 || (bounds.width===original.width && bounds.height===original.height)) return;
   const factor = box.anchor === 'middle' ? 0.5 : box.anchor === 'bottom' ? 1 : 0;
-  const before = pointInParent(shape, { x: original.width / 2, y: original.height * factor });
-  const after = pointInParent({ ...shape, bounds }, { x: bounds.width / 2, y: bounds.height * factor });
+  const align = shape.textBody?.paragraphs[0]?.alignment;
+  const horizontal = !natural || align==='center' ? 0.5 : align==='right' ? 1 : 0;
+  const before = pointInParent(shape, { x: original.width * horizontal, y: original.height * factor });
+  const after = pointInParent({ ...shape, bounds }, { x: bounds.width * horizontal, y: bounds.height * factor });
   bounds.x = Math.round(original.x + before.x - after.x);
   bounds.y = Math.round(original.y + before.y - after.y);
   if (shape.locks?.noMove && (original.x !== bounds.x || original.y !== bounds.y)) return;
@@ -142,6 +149,24 @@ function resizeProposal(box: TextBox, slide: Props, page: Props) {
     if (!point || point.x < 0 || point.x > page.width || point.y < 0 || point.y > page.height) return;
   }
   return { kind: 'presentation.setShapeTransform', slideId: slide.id, shapeId: box.shapeId, bounds };
+}
+
+// The caller measures the candidate AST. Merely opening the presentation or
+// moving the caret cannot produce a persistent transform.
+export function candidateTextFit(source:Source, target:{slideId:string;shapeId:string}, signal?:AbortSignal) {
+  const {slide}=selectPptxPage(source.ast.presentation,{slideId:target.slideId});
+  const raster=renderPage(source,slide,{width:640},signal);
+  const matching=raster.boxes.filter(box=>!box.inherited && !box.cellId && box.shapeId===target.shapeId);
+  const box=matching[0];
+  if (matching.length!==1 || !box || box.fit!=='shape-autofit') return;
+  const resize=resizeProposal(box,slide,raster.page,true);
+  let scope=slide.elements;
+  for (const id of box.groupPath) scope=scope.find((s:Props)=>s.id===id)?.children??[];
+  const original=scope.find((s:Props)=>s.id===box.shapeId)?.bounds;
+  return {original,resize,groupPath:box.groupPath,anchor:box.anchor,
+    fontIds:box.fonts.map(f=>f.digest),temporary:box.fonts.some(f=>f.fallback || !f.digest),
+    lineCount:box.lineCount,overflow:box.overflow,clipped:box.clippedRanges,
+    lines:box.lines.slice(0,256).map(({start,end,bounds,baseline})=>({start,end,bounds,baseline}))};
 }
 
 function summarize(box: TextBox, slide: Props, page: Props, before?: Raster) {
@@ -253,7 +278,11 @@ export function compareLayout(before: Source, after: Source, affected: string[],
         const alternatives = !box.measured ? ['manual-review'] : !overflow ? [] :
           box.cellId ? ['adjust-row-heights', 'split-content'] : ['shorten-text', 'enlarge-frame', 'continue-on-next-slide'];
         total++;
-        if (changes.length < 100) changes.push({ slideId: id, before: old, after: value, alternatives });
+        if (changes.length < 100) {
+          const slide=after.ast.presentation.slides.find((page:Props)=>page.id===id);
+          const resize=slide && resizeProposal(box,slide,next.page,true);
+          changes.push({ slideId: id, before: old, after: value, alternatives, ...(resize?{resize}:{}) });
+        }
       }
     } catch {
       signal?.throwIfAborted();

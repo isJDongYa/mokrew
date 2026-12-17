@@ -563,5 +563,6 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
     ...(stepped ? { uncontainedRanges: ranges(outside), fitAttempts: attempts } : {}),
     clippedRanges: ranges(glyphs.filter(g => g.clipped)), overflow: { x: maxWidth <= width + allowance ? 0 : Math.ceil((maxWidth - width) * EMU),
       y: usedHeight <= grownHeight + allowance ? 0 : Math.ceil((usedHeight - grownHeight) * EMU) }, requiredHeight: Math.ceil((usedHeight + top + bottom) * EMU),
+    requiredWidth: Math.ceil((maxWidth + left + right) * EMU),
     rotated: !!turned || !!p.rotation };
 }

@@ -166,3 +166,54 @@ for (const [label, kind, fields, expected] of cases) {
     } finally { doc.close() }
   });
 }
+
+test('Explicit text fit measures the candidate and commits the anchored transform and connectors together',async()=>{
+  mkdirSync(output,{recursive:true});
+  const results=[];
+  for(const anchor of ['top','middle','bottom']){
+    const doc=open(),address={slideId:'258',shapeId:'72'};
+    try {
+      doc.apply({kind:'presentation.setTextBoxProperties',...address,properties:{overflow:'shape-autofit',anchor,wrap:'square'}});
+      const getText=d=>slide(d).elements.find(e=>e.id==='79').children.find(e=>e.id==='78').children.find(e=>e.id==='72').text;
+      const initial=inspect(doc),text=getText(doc),state=doc.state(),ast=doc.ast();
+      const value='North station control 417 health';
+      const edit=fontFamily=>({kind:'presentation.setShapeText',...address,
+        paragraphs:[{runs:[{text:value,fontSize:23,fontFamily}]}]});
+      const view='presentation-text-fit';
+      const temporary=doc.preview({view,command:edit('Unavailable Test Face 20261217')});
+      assert.ok(temporary.proposed.temporary && !temporary.combined);
+      const plan=doc.preview({view,command:edit('Arial')});
+      assert.deepEqual(plan.proposed.groupPath,['79','78']);
+      assert.equal(plan.proposed.anchor,anchor);
+      assert.equal(plan.combined.commands.length,2);
+      assert.equal(plan.verified.lineCount,plan.proposed.lineCount);
+      assert.equal(plan.verified.clipped.length,0);
+      assert.equal(doc.ast(),ast);
+      assert.deepEqual(doc.state(),state);
+      const snapshot=()=>assert.equal(getText(doc),value);
+      doc.apply(plan.combined,{baseRevision:plan.revision});
+      const changed=inspect(doc);
+      snapshot();
+      assert.deepEqual(changed['72'].bounds,plan.proposed.resize.bounds);
+      const before=initial['72'].bounds,after=changed['72'].bounds;
+      assert.ok(before.height<after.height);
+      const factor={top:0,middle:.5,bottom:1}[anchor];
+      assert.ok(Math.abs(before.y+factor*before.height-after.y-factor*after.height)<=.5);
+      if(anchor!=='middle')for(const id of ['73','77'])assert.notDeepEqual(changed[id],initial[id]);
+      assert.throws(()=>doc.apply(plan.combined,{baseRevision:plan.revision}),/stale/u);
+      assert.ok(doc.undo());
+      assert.deepEqual(inspect(doc),initial);assert.equal(getText(doc),text);
+      assert.ok(doc.redo());assert.deepEqual(inspect(doc),changed);snapshot();
+      const file='anchor-'+anchor+'.pptx';
+      writeFileSync(join(output,file),doc.serialize());
+      const cold=open(readFileSync(join(output,file)));
+      try {
+        assert.equal(getText(cold),value);assert.deepEqual(inspect(cold),changed);
+        const verification=await cold.validateSchema({});
+        assert.equal(verification.invalidParts,0);
+        results.push({anchor,name,file,temporary,plan,initial,changed,invalid:verification.invalidParts});
+      } finally {cold.close()}
+    } finally {doc.close()}
+  }
+  writeFileSync(join(output,'frames.json'),JSON.stringify(results,null,2));
+});

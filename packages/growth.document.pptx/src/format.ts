@@ -73,7 +73,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       if (request.view === 'presentation-schema-validation') return presentation?.validateSchema(request, signal);
       if (request.view === 'presentation-timing-structure') return native?.preview?.(request);
       if (request.view === 'presentation-import-source' || request.view === 'presentation-theme-preview') return native?.preview?.(request);
-      if (request.view === 'presentation-playback') return native?.preview?.({ ...request, signal });
+      if (request.view === 'presentation-playback' || request.view === 'presentation-text-fit') return native?.preview?.({ ...request, signal });
       if (request.view === 'presentation-revision' || request.view === 'search') return native?.preview?.(request);
       if (request.view === 'screenshot-ocr') {
         if (!ocr) throw new Error('Local image recognition is unavailable');

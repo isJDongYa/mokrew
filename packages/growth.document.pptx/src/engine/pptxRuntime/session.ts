@@ -23,7 +23,7 @@ import { createPptxExportQueue } from './render/exportQueue.js';
 import { slideRenderOptions } from './render/fitPolicy.js';
 import { createPptxPageCache } from './render/pageCache.js';
 import { resetPptxFontIndex } from './render/localFonts.js';
-import { compareLayout, inspectPage } from './render/pageInspection.js';
+import { candidateTextFit, compareLayout, inspectPage } from './render/pageInspection.js';
 import { searchPptxPresentation } from './render/searchProjection.js';
 import { editPlan } from './editor/editPlan.js';
 import { drawingRevisionJournal } from './ast/drawingRevision.js';
@@ -314,6 +314,28 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     if (!documentAst) throw new Error('PPTX session is closed');
     if (documentAst.identityConflicts?.length && ['shape-clipboard', 'slide-clipboard'].includes(previewOptions.view)) {
       throw new Error(documentAst.identityConflicts[0].message);
+    }
+    if (previewOptions.view==='presentation-text-fit') {
+      assertEditable();
+      const {command,signal}=previewOptions;
+      if (!['presentation.setShapeTextCharacters','presentation.setShapeText','presentation.replaceTextRange'].includes(command?.kind))
+        throw new Error('请选择单个文本框的文字修改。');
+      const before=snapshot();
+      const tryEdit=edit=>applyPptxTransaction(before,edit,{...options,signal,dryRun:true},revision);
+      const draft=tryEdit(command);
+      const measure=candidate=>candidateTextFit({ast:candidate.ast,entries:candidate.sourceEntries,
+        snapshot:sessionId+'@'+revision},command,signal);
+      const proposed=draft.result.changed && measure(draft);
+      if (!proposed?.resize) return {revision,proposed};
+      // Re-run from the committed snapshot, including all normal transform,
+      // group, connection and lock checks. Neither candidate is published.
+      const combined={kind:'document.batch',commands:[command,proposed.resize]};
+      const verified=measure(tryEdit(combined));
+      signal?.throwIfAborted();
+      if (!verified || verified.temporary || verified.clipped.length || verified.overflow.x || verified.overflow.y ||
+          verified.lineCount!==proposed.lineCount || verified.lines.some((line,i)=>line.end!==proposed.lines[i]?.end) ||
+          verified.fontIds.some((digest,i)=>digest!==proposed.fontIds[i])) return {revision,proposed};
+      return {revision,proposed,verified,combined};
     }
     if (previewOptions.view === 'presentation-playback') {
       const { action, token, resource, snapshot: requested } = previewOptions;

@@ -119,6 +119,7 @@ import { chartElementKey, type ChartElement } from './slide-chart-scene.js';
 import { openSlideChartTool, type SlideChartTool } from './slide-chart-tools.js';
 import { startSlidePictureCrop } from './slide-picture-crop.js';
 import { mountSlideRulers } from './slide-ruler.js';
+import { confirmSlideTextFit } from './slide-text-fit-confirm.js';
 import { configureSlideTextBox, fitSlideTextBox, observeSlideTextLayout, slideNumberLabel } from './slide-text-layout.js';
 import { copySlideTextRange, editSlideInline, formatSlideTextSelection, replaceSlideText, sameSlideTextFormatting, slideAuthoredParagraphs, slideCharacterEdits, slideEditableParagraphs, slideInlineSelection, slideRunIsProtected,
   slideTextNeedsNativeEdit, type SlideInlineDraft, type SlideInlineEditor, type SlideTextEntry } from './slide-inline-text.js';
@@ -740,6 +741,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let slidePathTarget: { slideId: unknown; shapeId: string; selection?: SlidePathFocus } | undefined;
   let slidePathControls: AbortController | undefined;
   let slideTextRange: SlideTextRange | undefined;
+  let reviewSlideFit: { slideId:string; shapeId:string; revision:number } | undefined;
+  const reviewingFit=(slideId:unknown,shapeId:unknown)=>!!reviewSlideFit && reviewSlideFit.revision===document?.revision
+    && reviewSlideFit.slideId===slideId && reviewSlideFit.shapeId===shapeId;
   let foundSlideText: SlideFindAddress | undefined;
   let slideFormattingInput: { field: HTMLInputElement; valid: () => boolean } | undefined;
   let slideFormattingPopup: { dismiss: () => void; valid: () => boolean } | undefined;
@@ -974,7 +978,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       const guardedNote = document.format === 'pptx' && mutation.kind === 'presentation.setNotesText'
         && Array.isArray(mutation.expectedParagraphTexts);
-      const usesCommittedRange = ['presentation.formatTextRange', 'presentation.setTextHyperlink', 'presentation.setShapeTextCharacters', 'presentation.insertTextToken',
+      const usesCommittedRange = ['presentation.formatTextRange', 'presentation.setTextHyperlink', 'presentation.replaceTextRange', 'presentation.setShapeTextCharacters', 'presentation.insertTextToken',
         'presentation.clearTextFormatting', 'presentation.setParagraphProperties', 'presentation.setTextBoxProperties'].includes(text(mutation.kind))
         || guardedNote;
       const usesCurrentGeometry = mutation.kind === 'presentation.nudgeShapes'
@@ -1066,9 +1070,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       else if (movedSheetCursor && mutation.kind === 'workbook.moveSheet') sheetHistoryAnchor = beforeSheet;
       if (movedWordCursor && data.direction === 'undo') wordHistorySelection = wordSelectionHistory.get(previousCursor)?.before;
       if (movedWordCursor && data.direction === 'redo') wordHistorySelection = wordSelectionHistory.get(update.cursor)?.after;
-      if (mutation.kind === 'presentation.insertTextToken' && slideTextRange && slideTextRange.shapeId === mutation.shapeId
+      if ((mutation.kind === 'presentation.insertTextToken' || mutation.kind==='presentation.replaceTextRange') && slideTextRange && slideTextRange.shapeId === mutation.shapeId
         && slideTextRange.slideId === mutation.slideId) {
-        const start = number(obj(mutation.range).start) + text(obj(mutation.token).text).length;
+        const start = number(obj(mutation.range).start) + text(mutation.kind==='presentation.replaceTextRange'?mutation.text:obj(mutation.token).text).length;
         slideTextRange = { ...slideTextRange, start, end: start };
       }
       if (document.format === 'pdf') {
@@ -2267,7 +2271,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }
     const token = native.kind==='presentation.insertTextToken' && obj(native.token).kind==='symbol';
     const characterFormat = token || ['presentation.formatTextRange', 'presentation.clearTextFormatting',
-      'presentation.setTextHyperlink', 'presentation.setShapeTextCharacters'].includes(text(native.kind));
+      'presentation.setTextHyperlink', 'presentation.replaceTextRange', 'presentation.setShapeTextCharacters'].includes(text(native.kind));
     const paragraphFormat = native.kind === 'presentation.setParagraphProperties';
     const objectFormat = ['presentation.addAnimation','presentation.setShapeTransform','presentation.setShapeStyle',
       'presentation.setShapeEffect','presentation.setShapePictureFill','presentation.setObject3d'].includes(text(native.kind));
@@ -2317,8 +2321,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const target = restoreCell ? activeSlideCell() : shape;
     const active = window.document.activeElement;
     if (target?.isConnected && (active === target || active === focus || active === window.document.body)) {
-      const offset=range.start+text(obj(native.token).text).length;
-      (restoreCell ? slideCellEditors : slideTextEditors).get(target)?.(token?{start:offset,end:offset}:range);
+      const replaced=native.kind==='presentation.replaceTextRange';
+      const offset=replaced?number(obj(native.range).start)+text(native.text).length:range.start+text(obj(native.token).text).length;
+      (restoreCell ? slideCellEditors : slideTextEditors).get(target)?.(token||replaced?{start:offset,end:offset}:range);
     }
   });
   function show(area: OfficeDisplay): boolean {
@@ -4569,6 +4574,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               setSlidePathTarget(slidePathTarget?.slideId === current.id && slidePathTarget?.shapeId === id ? undefined : id);
               syncRibbon();
             },
+            fitAfterEdit:shapes.length===1 && !slideMasterSelection ? {
+              selected:reviewingFit(current.id,shapes[0]?.id),
+              toggle:()=>{
+                if(!document)return;
+                reviewSlideFit=reviewingFit(current.id,shapes[0]?.id)?undefined:
+                  {slideId:text(current.id),shapeId:text(shapes[0]?.id),revision:document.revision};
+                syncRibbon();
+              },
+            }:undefined,
             inkSettings: anchor => {
               const highlighter = drawingTool?.kind === 'inkHighlighter';
               const surface = currentSlideSurface();
@@ -11619,12 +11633,22 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             }
             return;
           }
-          if (!protectedText && !sameSlideTextFormatting(paragraphs, edited)) {
-            await applyCommand({ slideTextSource, command: { kind: 'presentation.setShapeText', slideId, shapeId, paragraphs: slideAuthoredParagraphs(edited) } });
-            return;
+          const formatted=!protectedText && !sameSlideTextFormatting(paragraphs,edited);
+          const replacements=formatted?[]:slideCharacterEdits(inlineParagraphs,edited);
+          if(!formatted && !replacements.length)return;
+          let command:Fields=formatted
+            ? {kind:'presentation.setShapeText',slideId,shapeId,paragraphs:slideAuthoredParagraphs(edited)}
+            : {kind:'presentation.setShapeTextCharacters',slideId,shapeId,replacements};
+          if(reviewingFit(slideId,shapeId) && document && request) {
+            const revision=document.revision,signal=request.signal;
+            const plan=await get({view:'presentation-text-fit',command,revision},signal);
+            const choice=await confirmSlideTextFit(app,plan.content,signal);
+            if(choice==='cancel')throw new Error(local(['保留了本次文字草稿。','The text draft was retained.']));
+            if(plan.document.revision!==revision || document?.revision!==revision)throw new Error(local(['文本框已变化，请重新核对。','Review the updated text frame.']));
+            if(choice==='adjust')command=obj(plan.content.combined);
+            reviewSlideFit=undefined;
           }
-          const replacements = slideCharacterEdits(inlineParagraphs, edited);
-          if (replacements.length) await applyCommand({ slideTextSource, command: { kind: 'presentation.setShapeTextCharacters', slideId, shapeId, replacements } });
+          await applyCommand({slideTextSource,command});
         };
         const select = ({ start, end }: { start: number; end: number }, showToolbar = true) => selectSlideTextRange(surface,
           { slideId, shapeId, start, end }, () => node.querySelector<HTMLElement>('[data-slide-inline-editor], .document-inline-input'), showToolbar);
