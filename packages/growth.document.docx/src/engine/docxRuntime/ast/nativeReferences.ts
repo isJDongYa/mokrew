@@ -7,7 +7,7 @@ type Tag = {namespaceUri:string; localName:string};
 type Tree = {name?:Tag; attributes?: readonly {name:Tag; value:string}[]; children?:readonly Tree[]};
 type Markers = Map<string, {starts:number; ends:number; missing:number; refs:number}>;
 type NativeIndex = {
-  references: {id:string; owner:string; expected?:string}[];
+  references: {id:string; owner:string; expected?:string; absent?:boolean}[];
   markers: Markers;
   commentRanges: Markers;
 };
@@ -24,24 +24,37 @@ const wordLinks = new Map([
   ['embedItalic','font'], ['embedBoldItalic','font'],
 ]);
 const diagramLinks = new Map([['dm','diagramData'], ['lo','diagramLayout'], ['qs','diagramQuickStyle'], ['cs','diagramColors']]);
-function relationshipKind(tag:Tag, attribute:string, word:boolean) {
+const diagram=(uri:string)=>uri===ns.diagram||uri==='http://purl.oclc.org/ooxml/drawingml/diagram';
+const drawing=(uri:string)=>uri===ns.drawingml||uri===ns.strictDrawingml;
+const edges=new Map([['top',['id','topLeft','topRight']],['bottom',['id','bottomLeft','bottomRight']],
+  ['left',['id']],['right',['id']]]);
+const sounds=new Map([['audioFile','audio'],['videoFile','video'],['quickTimeFile','video'],['wavAudioFile','audio'],['snd','audio']]);
+function relationshipKind(tag:Tag, attribute:string, word:boolean,parent?:Tag) {
   const {namespaceUri:uri,localName:local} = tag;
+  if(word&&parent?.namespaceUri===uri&&parent.localName==='pgBorders'&&edges.get(local)?.includes(attribute))return 'image';
   if (word && attribute === 'id') return wordLinks.get(local);
   if (uri === ns.drawingml || uri === ns.strictDrawingml) {
-    if (local === 'blip') return 'image';
+    if (local === 'blip' && (attribute==='link'||attribute==='embed')) return 'image';
+    if(attribute==='link'||attribute==='embed')return sounds.get(local);
     if (local === 'hlinkClick' || local === 'hlinkHover') return 'hyperlink';
   }
   if (uri === ns.drawingSvg && local === 'svgBlip') return 'image';
-  if (uri === ns.vml && (local === 'imagedata' || local === 'fill')) return 'image';
+  if(uri===ns.vml) {
+    if(local==='imagedata'&&attribute==='href')return 'hyperlink';
+    if(local==='imagedata'&&(attribute==='id'||attribute==='pict')||local==='fill'&&attribute==='id')return 'image';
+  }
   if ((uri === ns.chart || uri === ns.strictChart) && local === 'chart') return 'chart';
-  if (uri === ns.diagram && local === 'relIds') return diagramLinks.get(attribute);
+  if(diagram(uri)) {
+    if(local==='relIds')return diagramLinks.get(attribute);
+    if(local==='shape'&&attribute==='blip')return 'image';
+  }
 }
 
 function nativeIndex(part:DocxXmlPart) {
   const cached = byPart.get(part);
   if (cached) return cached;
   const index:NativeIndex = {references:[], markers:new Map(), commentRanges:new Map()};
-  function visit(node:Tree) {
+  function visit(node:Tree,parent?:Tag) {
     const tag = node.name;
     if (tag) {
       const local = tag.localName;
@@ -57,14 +70,21 @@ function nativeIndex(part:DocxXmlPart) {
         else ++counts.ends;
         markers.set(id,counts);
       }
+      const required=diagram(tag.namespaceUri)&&local==='relIds'?[...diagramLinks.keys()]
+        :drawing(tag.namespaceUri)&&sounds.has(local)?[local==='snd'||local==='wavAudioFile'?'embed':'link']
+        :word&&['headerReference','footerReference','attachedTemplate','subDoc'].includes(local)?['id']:[];
+      for(const attribute of required){
+        if(!node.attributes?.some(a=>a.name.localName===attribute&&(a.name.namespaceUri===ns.relationshipAttributes||a.name.namespaceUri===ns.strictRelationshipAttributes)))
+          index.references.push({id:'',owner:local+'/@'+attribute,expected:relationshipKind(tag,attribute,word,parent),absent:true});
+      }
       for (const {name,value} of node.attributes ?? []) {
         if (name.namespaceUri !== ns.relationshipAttributes && name.namespaceUri !== ns.strictRelationshipAttributes) continue;
-        const expected = relationshipKind(tag, name.localName, word);
+        const expected = relationshipKind(tag, name.localName, word,parent);
         if (!expected && !['id','embed','link'].includes(name.localName)) continue;
         index.references.push({id:value,owner:local + '/@' + name.localName,expected});
       }
     }
-    for (const child of node.children ?? []) visit(child);
+    for (const child of node.children ?? []) visit(child,tag);
   }
   visit(part.tree);
   if (Object.isFrozen(part)) byPart.set(part,index);
@@ -83,7 +103,8 @@ export function docxReferenceProblems(parts: Iterable<DocxXmlPart>, sets:readonl
     };
     const links = relationships.get(part.path);
     const {references,markers,commentRanges} = nativeIndex(part);
-    for (const {id,owner,expected} of references) {
+    for (const {id,owner,expected,absent} of references) {
+      if(absent){add('missing-relationship-id','',owner);continue}
       const type = links?.get(id);
       if (!type) add('missing-relationship',id,owner);
       else if (expected && type !== ns.relationshipAttributes + '/' + expected
@@ -117,4 +138,22 @@ export function assertDocxReferences(parts:Iterable<DocxXmlPart>, sets:readonly 
   const known = new Map(original.map(problem => [key(problem),problem.count]));
   const issue = docxReferenceProblems(parts,sets,registry).find(problem => problem.count > (known.get(key(problem)) ?? 0));
   if (issue) throw new Error(`DOCX ${issue.kind} in ${issue.part} at ${issue.owner}#${issue.id}`);
+}
+
+// Each address is local to its source. Do not resolve a header's identifier
+// against the main part, even if both tables happen to use the same string.
+export function docxRelationshipFields(part:DocxXmlPart,sets:readonly LinkSet[],offset:number,limit:number) {
+  const {references}=nativeIndex(part);
+  if(!references.length)return;
+  const source=sets.find(item=>item.sourcePart===part.path);
+  const links=new Map(source?.relationships.map(link=>[link.id,link.type]));
+  const end=Math.min(offset+limit,references.length);
+  const items=references.slice(offset,end).map(({id,owner,expected,absent})=>{
+    const type=absent?undefined:links.get(id);
+    const state=absent?'absent':!type?'unresolved':!expected?'bound':
+      [ns.relationshipAttributes,ns.strictRelationshipAttributes].some(base=>type===base+'/'+expected)?'bound':'wrong-type';
+    return {owner,id:absent?undefined:id,expected,type,state};
+  });
+  return {sourcePart:part.path,relationshipPart:source?.relationshipPart,offset,total:references.length,
+    nextOffset:end<references.length?end:undefined,items};
 }

@@ -1,6 +1,7 @@
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { NativeElement as Element } from './editor/native/wordNodes.js';
+import { docxSharedValue } from './ast/sharedValues.js';
 import { drawingTypes, drawingKeywords, type DrawingField } from './wordDrawingTypes.js';
 
 const min=-2147483648, max=2147483647;
@@ -38,10 +39,7 @@ function typedValue(type:string,raw:string,strict:boolean) {
   const bound=percentBounds.get(type);
   if (bound) {
     if (!strict && integer(value,bound)) return true;
-    if (type==='PositivePercentage') return /^\d+(?:\.\d+)?%$/u.test(raw);
-    if (type==='FixedPercentage') return /^-?(?:100|\d\d?)(?:\.\d\d?)?%$/u.test(raw);
-    if (type==='PositiveFixedPercentage') return /^(?:100|\d\d?)(?:\.\d\d?)?%$/u.test(raw);
-    return /^-?\d+(?:\.\d+)?%$/u.test(raw);
+    return docxSharedValue(['PositivePercentage','FixedPercentage','PositiveFixedPercentage'].includes(type)?type:'Percentage',raw,strict);
   }
   switch (type) {
     case 'unsignedShort':return integer(value,[0,65535]);
@@ -52,11 +50,8 @@ function typedValue(type:string,raw:string,strict:boolean) {
       if (/^[+-]?\d+$/u.test(value)) return integer(value,limits.get(type==='AdjAngle'?'Angle':'Coordinate')!);
       return type==='AdjCoordinate' && measure.test(value) || value.length>0;
     case 'TextBulletSizePercent': return /^0*(?:2[5-9]|[3-9]\d|[1-3]\d\d|400)%$/u.test(raw);
-    case 'ST_OnOff': return (!strict && ['on','off'].includes(raw)) || ['1','0','true','false'].includes(value);
+    case 'ST_OnOff':case 'ST_Panose':case 'ST_HexColorRGB':case 'ST_Guid':return docxSharedValue(type.slice(3),raw,strict);
     case 'boolean': return ['1','0','true','false'].includes(value);
-    case 'ST_Panose': return /^[a-fA-F0-9]{20}$/u.test(value);
-    case 'ST_HexColorRGB': return /^[a-fA-F0-9]{6}$/u.test(value);
-    case 'ST_Guid':return /^\{[0-9A-F]{8}-(?:[0-9A-F]{4}-){3}[0-9A-F]{12}\}$/u.test(value);
     case 'string':case 'ST_Lang':case 'TextTypeface':return true;
     default:return false;
   }

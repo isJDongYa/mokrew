@@ -1,8 +1,10 @@
 import { SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { docxXmlPartLocations, type DocxXmlPart } from './xmlPart.js';
+import { docxSharedValues } from './sharedValues.js';
+import { docxPictureFields } from './pictureFields.js';
 import { docxPropertyView } from './propertyValues.js';
 import { freezeDocxTree } from './documentAst.js';
-import { docxReferenceProblems, type MissingDocxTarget, type ReferenceProblem } from './nativeReferences.js';
+import { docxRelationshipFields, docxReferenceProblems, type MissingDocxTarget, type ReferenceProblem } from './nativeReferences.js';
 
 const knownNamespaces: ReadonlySet<string> = SUPPORTED_DOCX_NAMESPACES;
 const standardParts = freezeDocxTree([
@@ -88,9 +90,15 @@ export function readDocxPackageView(ast: DocxPackageView, id: string | undefined
   if (!part) throw new Error(`当前 Word AST 中没有部件 ${id}`);
   const xml = ast.xmlParts.find(value => value.path === part.path);
   const diagnostics = ast.word?.partDiagnostics?.filter(issue=>issue.part===part.path);
+  const sharedValues=xml&&docxSharedValues(xml,standard.profile,offset,limit);
+  const pictureFields=xml&&docxPictureFields(xml,offset,limit);
   const propertyValues = xml && docxPropertyView(xml,standard.profile,part.contentType,offset,limit);
+  const relationshipFields=xml&&ast.container&&docxRelationshipFields(xml,ast.container.relationshipSets,offset,limit);
   const detail = { ...describe(part), ...referenceReport(ast, part.path, xml),
+    ...(sharedValues?{sharedValues}:{}),
+    ...(pictureFields?{pictureFields}:{}),
     ...(propertyValues ? {propertyValues}:{}),
+    ...(relationshipFields?{relationshipFields}:{}),
     ...(diagnostics?.length ? { diagnostics } : {}),
     ...(ast.container?.propertyParts?.core===part.path ? {
       coreProperties:ast.container.properties?.core,coreDiagnostics:ast.container.coreDiagnostics ?? [],
