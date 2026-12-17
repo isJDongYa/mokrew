@@ -162,3 +162,75 @@ export function sheetTextCanOverflow(cell: { value?: unknown; style?: SheetTextS
   return cell.textKind === 'text' && typeof cell.value === 'string' && !!cell.value && !/[\r\n]/u.test(cell.value)
     && cell.style?.whiteSpace !== 'pre-wrap' && !cell.style?.shrinkToFit && !cell.style?.textRotation;
 }
+
+type CellTextStyle = SheetTextStyle & {
+  bold?:boolean; wrapText?:boolean; horizontalMode?:string; horizontal?:string;
+  numberFormat?:string; conditionalUnderline?:string; conditionalStrike?:boolean;
+};
+type CellTextInput<T extends CellTextStyle=CellTextStyle> = {
+  value?:unknown;rawValue?:unknown;textKind?:string;richText?:SheetRichText;
+  style?:T;conditionalFormatting?:{style?:T};
+};
+
+export function sheetCellTextStyle<T extends CellTextStyle>(cell: CellTextInput<T>): Partial<T> {
+  const style = cell.style;
+  const overlay = cell.conditionalFormatting?.style;
+  const combined = { ...style, ...(style?.bold ? { fontWeight: 700 } : {}),
+    ...(style?.wrapText ? { whiteSpace: 'pre-wrap' } : {}), ...overlay };
+  if (overlay?.conditionalUnderline !== undefined || overlay?.conditionalStrike !== undefined) {
+    const underline = overlay.conditionalUnderline === undefined ? combined.textDecoration?.includes('underline') : overlay.conditionalUnderline !== 'none';
+    const strike = overlay.conditionalStrike ?? combined.textDecoration?.includes('line-through');
+    combined.textDecoration = [underline ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';
+  }
+  return combined as Partial<T>;
+}
+
+export function sheetCellAlignment(cell: CellTextInput): 'left' | 'center' | 'right' {
+  const style = sheetCellTextStyle(cell);
+  if(style.horizontalMode==='fill')return 'left';
+  const horizontal = style.textAlign ?? style.horizontal;
+  if (horizontal === 'left' || horizontal === 'center' || horizontal === 'right') return horizontal;
+  if (cell.textKind === 'boolean' || cell.textKind === 'error') return 'center';
+  if (cell.textKind === 'number' || cell.textKind === 'date' || cell.style?.readingOrder === 2) return 'right';
+  return 'left';
+}
+
+function compactSheetNumber(value: number, width: number, style: CellTextStyle, measure: SheetTextMeasure): string | undefined {
+  for (let digits = 6; digits >= 0; digits -= 1) {
+    const rounded = String(Number(value.toPrecision(digits + 1)));
+    if (rounded !== '0' && measure(rounded, style).width <= width) return rounded;
+    const scientific = value.toExponential(digits).replace(/e([+-])(\d+)$/u, (_matched, sign, exponent) => `E${sign}${exponent.padStart(2, '0')}`);
+    if (measure(scientific, style).width <= width) return scientific;
+  }
+  return undefined;
+}
+
+
+// The renderer supplies available space and device measurements. The workbook
+// chooses text and overflow without altering the raw value or formula cache.
+export function sheetCellPresentation(cell:CellTextInput,width:number,measure:SheetTextMeasure) {
+  const style=sheetCellTextStyle(cell);
+  const text=String(cell.value??'');
+  const layout=sheetTextLayout(text,style,cell.richText,width,measure);
+  const available=width-2*sheetTextPadding.horizontal-layout.indent;
+  const substituted=(value:string,kind:'fill'|'compact'|'width-overflow')=>({
+    value,kind,layout:sheetTextLayout(value,style,undefined,width,measure),
+  });
+  if (style.horizontalMode==='fill' && layout.boxWidth>0 && layout.angle===0 && layout.boxWidth*2<=available) {
+    const repeats=Math.min(Math.floor(available/layout.boxWidth),Math.floor(32767/Math.max(1,text.length)));
+    return substituted(text.repeat(Math.max(1,repeats)),'fill');
+  }
+  const numeric=cell.textKind==='number'||cell.textKind==='date';
+  if (numeric && layout.angle===0 && style.whiteSpace!=='pre-wrap' && layout.boxWidth>available+.25) {
+    const source=Number(cell.rawValue);
+    // General numbers can use the leading margin up to the gridline. Keep
+    // the trailing inset and any explicit indent intact.
+    const numericWidth=available+(sheetCellAlignment(cell)==='right'?sheetTextPadding.horizontal-1:0);
+    const compact=style.numberFormat?.toLocaleLowerCase('und')==='general' && Number.isFinite(source)
+      ? compactSheetNumber(source,numericWidth,style,measure):undefined;
+    if (compact) return substituted(compact,'compact');
+    const marker=Math.max(1,measure('#',style).width);
+    return substituted('#'.repeat(Math.max(1,Math.floor(available/marker))),'width-overflow');
+  }
+  return {value:text,kind:'original' as const,layout};
+}

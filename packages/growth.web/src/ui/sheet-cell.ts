@@ -1,5 +1,5 @@
 import { sheetConditionalIcon } from './sheet-conditional-icons.js';
-import { sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
+import { sheetCellAlignment, sheetCellPresentation, sheetCellTextStyle as textStyle, sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
 import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle } from '@mokrew/document/xlsx/text-layout';
 
 type CellStyle = SheetTextStyle & {
@@ -56,19 +56,6 @@ export function layoutSheetCell(document: Document, cell: Cell, width: number) {
   return sheetTextLayout(scalar(cell.value), textStyle(cell), cell.richText, width, browserMeasure(document));
 }
 
-function textStyle(cell: Cell): CellStyle {
-  const style = cell.style;
-  const overlay = cell.conditionalFormatting?.style;
-  const combined = { ...style, ...(style?.bold ? { fontWeight: 700 } : {}),
-    ...(style?.wrapText ? { whiteSpace: 'pre-wrap' } : {}), ...overlay };
-  if (overlay?.conditionalUnderline !== undefined || overlay?.conditionalStrike !== undefined) {
-    const underline = overlay.conditionalUnderline === undefined ? combined.textDecoration?.includes('underline') : overlay.conditionalUnderline !== 'none';
-    const strike = overlay.conditionalStrike ?? combined.textDecoration?.includes('line-through');
-    combined.textDecoration = [underline ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';
-  }
-  return combined;
-}
-
 export function sheetBorderWidth(cell: Cell | undefined, side: SheetBorderSide): number {
   return Number.parseFloat(cell?.conditionalFormatting?.style?.[side] ?? cell?.style?.[side] ?? '') || 0;
 }
@@ -86,15 +73,7 @@ function font(node: HTMLElement, style: SheetTextStyle) {
   }
 }
 
-export function sheetCellAlignment(cell: Cell): 'left' | 'center' | 'right' {
-  const style = textStyle(cell);
-  if(style.horizontalMode==='fill')return 'left';
-  const horizontal = style.textAlign ?? style.horizontal;
-  if (horizontal === 'left' || horizontal === 'center' || horizontal === 'right') return horizontal;
-  if (cell.textKind === 'boolean' || cell.textKind === 'error') return 'center';
-  if (cell.textKind === 'number' || cell.textKind === 'date' || cell.style?.readingOrder === 2) return 'right';
-  return 'left';
-}
+export { sheetCellAlignment };
 
 export function sheetTextLeft(cell: Cell, layout: SheetTextLayout, width: number) {
   const alignment = sheetCellAlignment(cell);
@@ -256,40 +235,12 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
       return;
     }
     const natural = { width: Math.max(1, size.width / pageScale - inset), height: size.height / pageScale };
-    const layout = layoutSheetCell(td.ownerDocument, cell, natural.width);
+    const {value,kind,layout}=sheetCellPresentation(cell,natural.width,browserMeasure(td.ownerDocument));
     if (cell.textKind === 'error' && !cell.cellImage) td.dataset.cellDisplay = 'error';
-    const isNumber = cell.textKind === 'number' || cell.textKind === 'date';
-    const available = natural.width - 2 * sheetTextPadding.horizontal - layout.indent;
-    if(style.horizontalMode==='fill'&&layout.boxWidth>0&&layout.angle===0&&layout.boxWidth*2<=available){
-      const repeats=Math.min(Math.floor(available/layout.boxWidth),Math.floor(32767/Math.max(1,String(cell.value).length)));
-      const filled={...cell,richText:undefined,value:String(cell.value).repeat(Math.max(1,repeats))};
-      paintSheetText(content,filled,natural,layoutSheetCell(td.ownerDocument,filled,natural.width),inset,pageScale);
-      td.dataset.cellDisplay='fill';
-    } else if (isNumber && layout.angle === 0 && style.whiteSpace !== 'pre-wrap' && layout.boxWidth > available + .25) {
-      const measure = browserMeasure(td.ownerDocument);
-      const source = Number(cell.rawValue);
-      // Right-aligned General numbers can use the leading margin up to
-      // the gridline. Keep the trailing inset and any explicit indent intact.
-      const numericWidth = available + (sheetCellAlignment(cell) === 'right' ? sheetTextPadding.horizontal - 1 : 0);
-      const compact = style.numberFormat?.toLocaleLowerCase('und') === 'general' && Number.isFinite(source)
-        ? compactSheetNumber(source, numericWidth, style, measure) : undefined;
-      const markerWidth = Math.max(1, measure('#', style).width);
-      const value = compact ?? '#'.repeat(Math.max(1, Math.floor(available / markerWidth)));
-      if (!compact) td.dataset.cellDisplay = 'width-overflow';
-      const presentation = { ...cell, richText: undefined, value };
-      paintSheetText(content, presentation, natural, layoutSheetCell(td.ownerDocument, presentation, natural.width), inset, pageScale);
-    } else paintSheetText(content, cell, natural, layout, inset, pageScale);
+    if (kind==='fill' || kind==='width-overflow') td.dataset.cellDisplay=kind;
+    const presentation=kind==='original' ? cell : {...cell,richText:undefined,value};
+    paintSheetText(content,presentation,natural,layout,inset,pageScale);
   }
-}
-
-function compactSheetNumber(value: number, width: number, style: CellStyle, measure: SheetTextMeasure): string | undefined {
-  for (let digits = 6; digits >= 0; digits -= 1) {
-    const rounded = String(Number(value.toPrecision(digits + 1)));
-    if (rounded !== '0' && measure(rounded, style).width <= width) return rounded;
-    const scientific = value.toExponential(digits).replace(/e([+-])(\d+)$/u, (_matched, sign, exponent) => `E${sign}${exponent.padStart(2, '0')}`);
-    if (measure(scientific, style).width <= width) return scientific;
-  }
-  return undefined;
 }
 
 function paintDiagonal(td: HTMLTableCellElement, size: SheetCellSize, border: NonNullable<CellStyle['diagonalBorder']>, scale: number) {
