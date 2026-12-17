@@ -145,6 +145,69 @@ function suggestionGroup(model, page, annotation) {
     }));
 }
 
+// Bind only reciprocal, same-page popup pairs. Every inbound edge must be
+// either a page-list entry or an exact relationship we remove in this edit.
+function deletionGroup(model, page, annotation) {
+    const pageKey = pageObjectKey(page);
+    const list = page.dict.entries.Annots;
+    const indirect = isPdfRef(list);
+    const keyOf = value => objectKey(value.objectNumber, value.generationNumber);
+    const owner = indirect ? keyOf(list) : pageKey;
+    const incoming = key => model.objectReferences.incoming.get(key) ?? [];
+    const blocked = () => { throw new Error('PDF annotation deletion is blocked because the annotation has references outside its page'); };
+    if (indirect && incoming(owner).some(edge => edge.fromKey !== pageKey ||
+        edge.path.length !== 1 || edge.path[0] !== 'Annots')) blocked();
+    const writable = value => writablePdfAnnotationContext(model, page, {
+        kind:'pdf.deleteAnnotation', annotationId:value.objectNumber + ':' + value.generationNumber,
+    });
+    const members = suggestionGroup(model, page, annotation);
+    const links = new Map();
+    const link = (from, field, to) => {
+        const edges = links.get(to.key) ?? [];
+        edges.push({ fromKey: from.key, field });
+        links.set(to.key, edges);
+    };
+    if (members.length === 2) link(members[1], 'IRT', members[0]);
+    for (const parent of [...members]) {
+        const entries = parent.object.value.entries;
+        if (entries.Subtype?.value === 'Popup') {
+            // Selecting just the window preserves the annotation and clears
+            // its /Popup pointer. The parent must allow that change.
+            if (isPdfRef(entries.Parent)) {
+                const source = writable(entries.Parent);
+                if (sameRef(source.object.value.entries.Popup, parent.ref)) link(source, 'Popup', parent);
+            }
+            continue;
+        }
+        if (entries.Popup == null) continue;
+        if (!isPdfRef(entries.Popup)) blocked();
+        const popup = writable(entries.Popup);
+        const window = popup.object.value.entries;
+        if (window.Subtype?.value !== 'Popup' || !sameRef(window.Parent, parent.ref)
+            || members.some(item => item.key === popup.key)) blocked();
+        members.push(popup);
+        link(parent, 'Popup', popup);
+        link(popup, 'Parent', parent);
+    }
+    for (const member of members) {
+        const location = member.object.value.entries.P;
+        if (location != null && !sameRef(location, page.pageRef)) blocked();
+        let occurrences = 0;
+        for (const edge of incoming(member.key)) {
+            const { fromKey, path } = edge;
+            if (fromKey === owner && (indirect ? path.length === 1 : path.length === 2 && path[0] === 'Annots')
+                && /^\d+$/u.test(path.at(-1))) {
+                occurrences++;
+                continue;
+            }
+            if (path.length !== 1 || !links.get(member.key)?.some(link =>
+                link.fromKey === fromKey && link.field === path[0])) blocked();
+        }
+        if (occurrences !== 1) blocked();
+    }
+    return members;
+}
+
 function validatePdfCommand(model, command) {
     if (!command || typeof command.kind !== 'string') {
         throw new TypeError('PDF edit command requires a kind');
@@ -460,18 +523,7 @@ function validatePdfCommand(model, command) {
         const page = currentPages[command.pageNumber - 1];
         const annotation = writablePdfAnnotationContext(model, page, command);
         if (command.kind === 'pdf.deleteAnnotation') {
-            const pageKey = pageObjectKey(page);
-            const parentRef = annotation.object.value.entries.Parent;
-            const popup = isPdfName(annotation.object.value.entries.Subtype) && annotation.object.value.entries.Subtype.value === 'Popup';
-            const parentKey = popup && isPdfRef(parentRef) ? objectKey(parentRef.objectNumber, parentRef.generationNumber) : undefined;
-            const group = suggestionGroup(model, page, annotation);
-            for (const member of group) {
-                const childKey = member === group[0] ? group[1]?.key : undefined;
-                if ((model.objectReferences.incoming.get(member.key) ?? []).some(({ fromKey }) =>
-                    fromKey !== pageKey && fromKey !== parentKey && fromKey !== childKey)) {
-                    throw new Error('PDF annotation deletion is blocked because the annotation has references outside its page');
-                }
-            }
+            deletionGroup(model, page, annotation);
             return;
         }
         if (!isPdfName(annotation.object.value.entries.Subtype)
@@ -847,7 +899,7 @@ function planPdfMutation(model, commands, environmentBonds) {
             const annotation = existingAnnotationContext(model, page, command.annotationId);
             const key = pageObjectKey(page);
             const deleted = annotationDeletes.get(key) ?? new Set();
-            for (const member of suggestionGroup(model, page, annotation)) {
+            for (const member of deletionGroup(model, page, annotation)) {
                 deleted.add(member.key);
                 annotationUpdates.delete(member.key);
                 annotationStates.delete(member.key);

@@ -110,7 +110,14 @@ export async function checkPdfCorePaperDesktop(ctx){
     writeFileSync(join(dest,'paper.json'),JSON.stringify({source,sha:sha(original),results},null,2));
     assert.deepEqual(hashes,results[0].hashes);
   }
+  // Settings may open a side panel. Compare at the same device scale
+  // so a fit-width resize cannot masquerade as recolouring the PDF.
+  const fixZoom=async()=>{
+    await valueOf(reader+' input[data-zoom]','100');
+    await until(()=>evaluate(ui('.pdf-zoom-status')+'?.textContent==="100%"'),'use the same scale in both themes');
+  };
   const originalTheme=await theme();
+  await fixZoom();
   await valueOf(reader+' input[type=number]','2');
   await ready();
   await capture('clean-'+originalTheme,false);
@@ -118,6 +125,7 @@ export async function checkPdfCorePaperDesktop(ctx){
   await capture('selected-'+originalTheme,true);
   const other=originalTheme==='light'?'dark':'light';
   await change(other);
+  await fixZoom();
   await select();
   await capture('selected-'+other,true);
   assert.notEqual(results[1].screen.theme,results[2].screen.theme);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -27,6 +27,18 @@ export async function checkPdfModeRoutingDesktop(context) {
   const original = readFileSync(source);
   const status = async () => host.runtime.dispatch('document.status', { id: await activeDocument() });
   const fields = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), page: 1 })).content.formFields;
+  const events=[];
+  async function record(receiver,expectedCursor) {
+    const {revision,cursor,historyNode,dirty}=await status();
+    const {content}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:1});
+    const focus=await evaluate('({active:document.activeElement?.getAttribute("aria-label"),tool:document.querySelector(".pdf-document")?.dataset.pdfTool})');
+    const source=content.pages[0];
+    const target=content.formFields.find(item=>item.name==='overlap');
+    events.push({receiver,revision,cursor,historyNode,dirty,focus,ast:content.astRevision,
+      field:target.value,rect:target.widgets[0].rect,annotations:source.annotations.map(a=>a.id),text:source.textItems.map(t=>t.text)});
+    if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'routing.json'),JSON.stringify(events,null,2)+'\n');
+    assert.equal(cursor,expectedCursor);
+  }
   async function atOverlap(expected,rotation=0) {
     await evaluate(ui(page(1)) + '?.scrollIntoView({block:"center",inline:"nearest"})');
     const [left,top]=paperPoint(94,235,rotation);
@@ -110,6 +122,7 @@ export async function checkPdfModeRoutingDesktop(context) {
   await hit('clear the themed search match','.pdf-find-navigation button[aria-label="清除 PDF 查找"]');
   if (await evaluate('document.documentElement.dataset.theme')!==openingTheme) await theme(openingTheme);
   await atOverlap('.pdf-internal-link');
+  await record('link',0);
   await until(() => evaluate('Boolean(' + ui(canvas(2)) + ') && ' + ui('.pdf-page-status') + '?.textContent.startsWith("2 / 2")'),
     'reading the overlap follows its internal link');
   await valueOf('.document-reading-controls input[aria-label="页码"]', '1');
@@ -121,12 +134,14 @@ export async function checkPdfModeRoutingDesktop(context) {
   await until(() => evaluate('Boolean(' + ui(page(1) + ' [data-pdf-inline-text-target]') + ')'), 'mount native text hit geometry');
   await atOverlap('[data-pdf-inline-text-target]');
   await picked('原生文字');
+  await record('text',0);
   await shot('pdf-overlap-content');
 
   await hit('open the review tools', tab('批注'));
   await tool('annotation');
   await atOverlap();
   await picked('批注');
+  await record('annotation',0);
   assert.equal(await evaluate('Boolean(' + ui('.pdf-selected-annotation') + ')'), true);
   assert.equal(await evaluate('Boolean(' + ui('.pdf-text .office-active-object') + ')'), false);
   await hit('open the actual annotation pane',command('批注列表'));
@@ -143,6 +158,7 @@ export async function checkPdfModeRoutingDesktop(context) {
   await tool('form');
   await atOverlap();
   await picked('表单字段');
+  await record('design',0);
   const designLabel='.pdf-widget-transform-label[data-field-name="overlap"][data-field-type="Tx"]';
   await until(()=>evaluate(ui(designLabel)+'?.textContent.includes("文本")'), 'label the actual Widget name and type on the page');
   assert.equal(await field('overlap','Original'), true);
@@ -153,6 +169,7 @@ export async function checkPdfModeRoutingDesktop(context) {
   const first = widget(1, 'Overlapping text field');
   const second = widget(2, 'Second page field');
   await focused(first);
+  await record('fill',0);
   assert.equal(await evaluate('Boolean('+ui(designLabel)+')'),false);
   await atOverlap(first);
   await focused(first);
@@ -181,6 +198,7 @@ export async function checkPdfModeRoutingDesktop(context) {
   await call('Input.insertText', { text:'Verified in the widget' });
   assert.equal((await status()).cursor, 0, 'typing in the field is local until it is confirmed');
   await shot('pdf-overlap-form-input');
+  await record('draft',0);
   await pressTab();
   await until(() => field('overlap','Verified in the widget'), 'Tab confirms the correct native widget value');
   await focused(second);
@@ -189,6 +207,7 @@ export async function checkPdfModeRoutingDesktop(context) {
   assert.equal(await activeDocument(), id);
   assert.deepEqual(readFileSync(source), original);
   await shot('pdf-overlap-field-next-page');
+  await record('confirmed',1);
   await undo();
   await until(() => field('overlap','Original'), 'restore the native field value');
   await redo();
@@ -199,6 +218,7 @@ export async function checkPdfModeRoutingDesktop(context) {
   assert.equal(await field('overlap','Verified in the widget'), true);
   assert.equal(await field('next','Next value'), true);
   await shot('pdf-overlap-form-reopened');
+  await record('reopened',0);
 
   await hit('return to the form designer', 'button.document-mode[aria-label="编辑"]');
   await hit('show both form modes', tab('填写并签名'));
@@ -245,6 +265,7 @@ export async function checkPdfModeRoutingDesktop(context) {
   await waitRect(grownRect, 'resize only the corner opposite the fixed origin');
   assert.equal(await field('overlap','Verified in the widget'), true);
   await shot('pdf-overlap-form-geometry');
+  await record('transformed',2);
   await undo();
   await waitRect(movedRect, 'undo the native field resize');
   await undo();
@@ -259,6 +280,7 @@ export async function checkPdfModeRoutingDesktop(context) {
   await waitRect(grownRect, 'reopen the saved field position and size');
   assert.equal(await field('overlap','Verified in the widget'), true);
   await shot('pdf-overlap-form-geometry-reopened');
+  await record('transformed-cold',0);
   await hit('edit the reopened copy for the pending-mark themes','button.document-mode[aria-label="编辑"]');
   await until(()=>evaluate('Boolean('+ui('button.document-mode[aria-label="只读"]:not([aria-busy])')+')'),'wait for the editable revision before arming a protection tool');
   await hit('fit the reopened editable page','button[aria-label="适应整页"]');
