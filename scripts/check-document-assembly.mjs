@@ -236,6 +236,26 @@ async function checkDisplayIsolation(handles) {
   assert.deepEqual(windows.map(w=>w.functions),['standard','standard','spreadsheet-compatibility-v1','spreadsheet-compatibility-v1','standard']);
   assert.deepEqual(windows[0],windows.at(-1));
   write('display-isolation',{before,windows,after:await observe()});
+  const reader={...target,product:'desktop-pdf'};
+  const tile={x:71,y:128,width:412,height:136};
+  const tiles=[];
+  for(const t of [standard,standard,reader,reader,standard]){
+    const view=await engine('pdf').project(handles.pdf,{view:'pdf-display-tile',page:1,scale:1.5,tile,target:t});
+    const {bytes,...metadata}=view;
+    assert.deepEqual(view.target,t);
+    assert.deepEqual(view.extent,tile);
+    assert.equal(view.revision,roots.pdf.revision);
+    assert.equal(Buffer.from(bytes.subarray(1,4)).toString(),'PNG');
+    tiles.push({...metadata,sha:createHash('sha256').update(bytes).digest('hex')});
+    assert.deepEqual(await observe(),before);
+  }
+  assert.deepEqual(tiles.map(v=>v.cacheHit),[false,true,false,true,false]);
+  assert.deepEqual(tiles[0],tiles.at(-1));
+  for (const v of tiles){
+    assert.deepEqual(v.transforms,tiles[0].transforms);
+    assert.equal(v.sha,tiles[0].sha);
+  }
+  write('pdf-isolation',{before,tiles,after:await observe()});
 }
 try {
   await boot('author');
