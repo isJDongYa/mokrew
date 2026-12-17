@@ -1,3 +1,4 @@
+import {askMerge,mergePreference,mergeSettings} from './sheet-merge-actions.js';
 import {tableStyleTools} from './sheet-table-styles.js';
 import {cancelHeaderFreeze,queueHeaderFreeze} from './sheet-freeze.js';
 import {sheetOutlineActions} from './sheet-outline-tools.js';
@@ -632,18 +633,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   };
   const canMerge = (selection: SheetSelection | undefined) => selection?.range.includes(':')
     && (selection.ranges?.length ?? 1) === 1 && !selectionMerges(selection).length;
-  const modeKey=palette.storage+':merge-mode';
-  const mergeDefaults=[
-    ['center',['合并居中','Merge and center']],['all',['合并单元格','Merge cells']],
-    ['rows',['跨列逐行合并','Merge across rows']],['join',['合并内容','Merge contents']],
-    ['equal',['合并相同单元格','Merge equal cells']],
-  ] as const;
-  const defaultMode=()=>mergeDefaults.find(([id])=>id===localStorage.getItem(modeKey))??mergeDefaults[0]!;
-  const mergeControl = tools.action(['合并单元格', 'Merge cells'], 'merge', anchor => {
-    const selection = selected();
-    if (selection && canMerge(selection)) tools.app.act(() => view.sheetMerge(anchor,selection,defaultMode()[0]));
-  }, { disabled: !canMerge(target) });
-  mergeControl.dataset.hint=tools.label(defaultMode()[1]);
+  const merged=selectionMerges(target);
+  const mergeControl=tools.action(['合并单元格','Merge cells'],'merge',anchor=>{
+    const item=selected();
+    if(!item)return;
+    if(selectionMerges(item).length){unmerge(true);return}
+    if(canMerge(item))tools.app.act(()=>view.sheetMerge(anchor,item,'center'));
+  },{disabled:!canMerge(target)&&!merged.length,pressed:!!merged.length});
+  mergeControl.dataset.hint=tools.label(merged.length?['取消合并','Unmerge cells']:['合并居中','Merge and center']);
   const mergeArea=sheetRange(range);
   const blockedTable=records(sheet.tables).find(entry=>{
     const b=sheetRange(stringValue(entry.range));
@@ -654,33 +651,67 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     const selection=selected();
     if(!selection)return;
     const position=anchor.getBoundingClientRect();
-    const defaults=mergeDefaults.map(([id,caption])=>({
-      label:tools.label(caption),checked:defaultMode()[0]===id,run:()=>{
-        localStorage.setItem(modeKey,id);mergeControl.dataset.hint=tools.label(caption);
-      },
-    }));
+    const bounds=sheetRange(selection.range);
+    const single=bounds&&bounds.start.column===bounds.end.column;
+    const parts=selectionMerges(selection);
+    const item=(variant:'center'|'all'|'equal'|'rows'|'join',caption:Caption)=>({
+      label:tools.label(caption),disabled:!canMerge(selection),
+      run:()=>tools.app.act(()=>view.sheetMerge(anchor,selection,variant)),
+    });
     tools.app.popups.menu(position,[
-      ...mergeDefaults.map(([variant,caption])=>({
-        label:tools.label(caption),disabled:!canMerge(selection)||variant==='rows'&&mergeArea?.start.column===mergeArea?.end.column,
-        run:()=>tools.app.act(()=>view.sheetMerge(anchor,selection,variant)),
-      })),
-      {label:tools.label(['取消合并','Unmerge cells']),disabled:!selectionMerges(selection).length,run:unmerge},
-      {label:tools.label(['默认合并方式','Default merge action']),children:defaults,run:()=>{}},
+      ...(parts.length?[{label:tools.label(['取消合并','Unmerge cells']),run:()=>unmerge()}]:[
+        item('center',['合并居中','Merge and center']),item('all',['合并单元格','Merge cells']),
+        ...(single?[item('equal',['合并相同单元格','Merge equal cells'])]:[]),
+        item('join',['合并内容','Merge contents']),
+        ...(!single?[
+          item('rows',['按行合并','Merge across rows']),
+          {...tools.item(['跨列居中','Center across selection'],styleCommand({alignment:{horizontal:'centerContinuous'}})),separated:true},
+        ]:[]),
+      ]),
+      {label:tools.label(['设置默认合并方式…','Default merge actions…']),separated:true,run:()=>mergeSettings(tools.app)},
     ]);
   },{disabled:!target||!canMerge(target)&&!selectionMerges(target).length,compact:true});
   if(blockedTable)for(const control of [mergeArrow,mergeControl]){
     control.setAttribute('disabled','');
     control.title=control.dataset.hint=tools.label(['不能合并表格内的单元格 · ','Cannot merge cells in a table · '])+stringValue(blockedTable.name);
   }
-  const unmerge = () => {
-    const selection = selected();
-    if (!selection) return;
-    const commands = selectionMerges(selection).map(merge => command('unmergeCells', {
-      sheetId: selection.sheet,
-      range: stringValue(merge.reference) || sheetColumn(numeric(merge.startColumn)) + numeric(merge.startRow)
-        + ':' + sheetColumn(numeric(merge.endColumn)) + numeric(merge.endRow),
+  const unmerge=(interactive=false)=>{
+    const selection=selected();
+    if(!selection)return;
+    const sheetId=selection.sheet;
+    const commands:Fields[]=selectionMerges(selection).map(merge=>command('unmergeCells',{
+      sheetId,range:stringValue(merge.reference)||sheetColumn(numeric(merge.startColumn))+numeric(merge.startRow)
+        +':'+sheetColumn(numeric(merge.endColumn))+numeric(merge.endRow),
     }));
-    dispatch(commands.length > 1 ? { kind: 'document.batch', commands } : commands[0]);
+    if(!commands.length)return;
+    const bounds=commands.length===1?sheetRange(stringValue(commands[0]?.range)):undefined;
+    const apply=(fill:boolean)=>{
+      const current=selected();
+      if(current?.sheet!==sheetId||selection.range!==current.range)return;
+      const edits:Fields[]=[...commands];
+      if(fill&&bounds){
+        const {start,end}=bounds;
+        const col=sheetColumn(start.column);
+        const size=end.row-start.row+1;
+        for(let count=1;count<size;count*=2){
+          const first=col+start.row;
+          const rows=Math.min(size-count,count);
+          edits.push({kind:'sheet.copyRange',sourceSheetId:sheetId,destinationSheetId:sheetId,paste:'formulas',
+            range:rows===1?first:first+':'+col+(start.row+rows-1),destinationCell:col+(start.row+count)});
+        }
+      }
+      dispatch(edits.length>1?{kind:'document.batch',commands:edits}:edits[0]);
+    };
+    if(interactive&&bounds&&bounds.start.column===bounds.end.column&&selection.value){
+      const pref=mergePreference(tools.app,'split');
+      if(pref==='ask'){
+        askMerge(tools.app,'split',stringValue(commands[0]?.range)+' · '+tools.label(['拆分合并单元格','Unmerge cells']),
+          tools.label(['常规拆分','Unmerge']),tools.label(['拆分并填充内容','Unmerge and fill']),apply);
+        return;
+      }
+      apply(pref==='fill');return;
+    }
+    apply(false);
   };
   const tables = records(sheet.tables);
   const table = tables.find(entry => {
@@ -1187,7 +1218,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ], [
         ...horizontalAlignment,
         splitTool(mergeControl,mergeArrow),
-        tools.action(['取消合并', 'Unmerge cells'], 'split', unmerge, { disabled: !selectionMerges(target).length }),
+        tools.action(['取消合并', 'Unmerge cells'], 'split', () => unmerge(), { disabled: !selectionMerges(target).length }),
       ])),
       tools.group(['数字与样式', 'Numbers and styles'], tools.rows([
         numberSelector(),

@@ -214,10 +214,10 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     await verifyRange(field,'B5:D6','D5');
     const beforeMerge = await status();
     const mergeButton = ribbon('合并单元格');
-    const safe = option('其他单元格为空时合并');
+    const joinContents = option('合并内容');
     const keep = option('保留左上格并清空其他内容');
     await hit('open merge rules for the populated region', mergeButton);
-    await until(() => evaluate(`Boolean(${ui(safe)} && ${ui(keep)})`), 'both merge rules are shown');
+    await until(() => evaluate(`Boolean(${ui(joinContents)} && ${ui(keep)})`), 'both merge rules are shown');
     await key('Escape',27);
     await until(() => evaluate(`!${ui(keep)}`), 'Escape closes the rule menu without a revision');
     assert.equal((await status()).cursor, beforeMerge.cursor);
@@ -226,7 +226,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     const description = '[role=menu] .menu-label';
     await until(() => evaluate(`${ui(description)}?.textContent.includes('B5:D6 · 保留 B5')
       && ${ui(description)}?.textContent.includes('C5 11')
-      && ${ui(description)}?.textContent.includes('D5 =C5+3') && ${ui(description)}?.textContent.includes('含 1 个隐藏行') && ${ui(safe)}?.disabled`),
+      && ${ui(description)}?.textContent.includes('D5 =C5+3') && ${ui(description)}?.textContent.includes('含 1 个隐藏行') && ${ui(joinContents)}?.getAttribute('aria-pressed')==='true' && ${ui(keep)}?.getAttribute('aria-pressed')==='false'`),
       'the exact anchor and covered values and formula are disclosed before confirmation');
     await shot('xlsx-visual-113-merge-content-confirmation');
     await hit('cancel the proposed content-removing merge',option('取消'));
@@ -234,6 +234,9 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     assert.deepEqual(await readArea(),original);
     await hit('reopen the content-removing merge',mergeButton);
     await hit('select the upper-left retention rule', keep);
+    assert.equal((await status()).revision,beforeMerge.revision);
+    assert.deepEqual(await readArea(),original);
+    await hit('confirm clearing the covered contents',option('确定'));
     await span('B5', '74', 1, 3);
     assert.equal((await status()).cursor,beforeMerge.cursor+1);
     assert.equal(await evaluate(`Boolean(${ui(cell('C5'))} || ${ui(cell('D5'))})`), false);
@@ -353,6 +356,7 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     await go('B5:D6');
     await hit('show the metadata merge policy', ribbon('合并单元格'));
     await hit('keep the rich upper-left cell', '[role=menuitem][aria-label="保留左上格并清空其他内容"]');
+    await hit('confirm keeping the rich upper-left cell', '[role=menuitem][aria-label="确定"]');
     await span('B5', 'Anchor clearance', 2, 3);
     await gridValue('Audit', 'B5', '0');
     await gridValue('Audit', 'B6', '0');

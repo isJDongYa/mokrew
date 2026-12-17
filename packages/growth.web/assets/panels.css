@@ -5810,3 +5810,20 @@ body:has(.sheet-table-resize-dialog) :is(.worksheet-table-boundary,.worksheet-ta
 .sheet-invalid-number { display:grid; inline-size:292px; justify-items:end; gap:14px; padding:15px }
 .sheet-invalid-number p { justify-self:start; margin:0 }
 .sheet-invalid-number button { min-inline-size:68px }
+.sheet-merge-settings { inline-size:min(470px,90vw); border:1px solid var(--line); color:var(--text); background:var(--panel); border-radius:10px; padding:18px }
+.sheet-merge-settings::backdrop { background:#1116 }
+.sheet-merge-settings > form { display:grid; gap:12px }
+.sheet-merge-settings .field { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) minmax(0,1.1fr); gap:8px }
+.sheet-merge-settings select { min-width:0 }
+.menu.sheet-merge-confirm { inline-size:min(490px,94vw); padding:14px; display:grid; gap:12px }
+.menu.sheet-merge-confirm > .menu-label { white-space:normal; overflow-wrap:anywhere; color:inherit; line-height:1.5 }
+.sheet-merge-cards { display:grid; grid-template-columns:1fr 1fr; gap:10px }
+.sheet-merge-cards > button { padding:10px; min-width:0; display:grid; gap:7px; justify-items:center; white-space:normal; border:2px solid var(--line); background:transparent; color:inherit; border-radius:7px }
+.sheet-merge-cards > button[aria-pressed=true] { border-color:var(--accent); background:var(--hover) }
+.sheet-merge-example { display:flex; gap:10px; align-items:center }
+.sheet-merge-example-cells { display:grid; height:76px; min-width:48px; border:1px solid var(--line); color:var(--accent); text-align:center }
+.sheet-merge-example-cells > span { display:grid; align-content:center; white-space:pre }
+.sheet-merge-example-cells.is-split > span+span { border-top:1px solid var(--line) }
+.sheet-merge-confirm .actions,.sheet-merge-settings .actions { display:flex; gap:10px; justify-content:end; align-items:center }
+.sheet-merge-confirm .actions .field { margin-right:auto; display:flex; align-items:center; flex-direction:row-reverse; gap:6px }
+.sheet-merge-confirm .actions .field input { min-inline-size:0; inline-size:16px }

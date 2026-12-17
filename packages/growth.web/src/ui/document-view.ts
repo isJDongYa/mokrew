@@ -1,3 +1,4 @@
+import {askMerge,mergePreference} from './sheet-merge-actions.js';
 import {bindSheetWindow,nativeSheetGroup,notifySheetRevision} from './sheet-window-state.js';
 import {worksheetZoomEdits} from './sheet-zoom-state.js';
 import {calculationDescription} from './sheet-function-catalog.js';
@@ -7117,16 +7118,29 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const current = () => document?.id === documentId && document.revision === revision && document.mode === 'edit'
       && sheetTarget?.sheet === selection.sheet && sheetTarget.range === selection.range && (sheetTarget.ranges?.length ?? 1) === 1;
     if (!current()) return;
-    const { document: projected, content } = await get({ view:'selection-merge',sheet:selection.sheet,range:selection.range,variant },request?.signal);
+    const { document: projected, content } = await get({ view:'selection-merge',sheet:selection.sheet,range:selection.range,variant,layout:'lines',
+      checkBelow:variant==='equal'&&mergePreference(app,'continue')==='ask' },request?.signal);
     if (!current() || projected.revision !== revision) return;
     const range = text(content.range);
     const keep = text(content.anchor);
     if(variant==='join'||variant==='equal'){
       const spans=variant==='join'?[range]:Array.isArray(content.spans)?content.spans.filter((ref):ref is string=>typeof ref==='string'):[];
       if(!spans.length)throw new Error(local(['没有相邻的相同值','No adjacent equal values']));
-      const commands:Fields[]=spans.map(reference=>({kind:'sheet.mergeCells',sheetId:selection.sheet,range:reference,discardCoveredContent:true}));
-      if(variant==='join'&&content.count)commands.push({kind:'sheet.setCell',sheet:selection.sheet,cell:keep,value:text(content.joined)});
-      return tools.dispatch({kind:'document.batch',commands});
+      const apply=async(extend:boolean)=>{
+        if(!current())return;
+        const commands:Fields[]=spans.map((reference,index)=>({kind:'sheet.mergeCells',sheetId:selection.sheet,
+          range:extend&&index===spans.length-1?text(content.extended):reference,discardCoveredContent:true}));
+        if(variant==='join'&&content.count)commands.push(
+          {kind:'sheet.setCell',sheet:selection.sheet,cell:keep,value:text(content.joined)},
+          {kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,style:{alignment:{wrapText:true,vertical:'top'}}});
+        await tools.dispatch({kind:'document.batch',commands});
+      };
+      if(variant==='equal'&&content.extended){
+        askMerge(app,'continue',local(['下方还有相同的值','More matching cells below'])+' · '+text(content.extended),
+          local(['仅合并选区','Selection only']),local(['一并合并','Include matching cells']),value=>app.act(()=>apply(value)),false);
+        return;
+      }
+      return apply(false);
     }
     const count = number(content.count);
     const hiddenRows = number(content.hiddenRows);
@@ -7152,13 +7166,26 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       return tools.dispatch({kind:'document.batch',commands});
     };
     if(!count)return merge(false);
-    app.popups.menu(position,[
-      { label:local(['其他单元格为空时合并','Merge only when other cells are empty']),icon:'merge',disabled:count>0,
-        run:() => app.act(() => merge(false)) },
-      ...(count ? [{ label:variant==='rows'?local(['保留各行首格并清空其余内容','Keep each first cell and clear the rest']):local(['保留左上格并清空其他内容','Keep top-left and clear other content']), icon:'merge',danger:true,
-        run:() => app.act(() => merge(true)) }] : []),
-      { label:app.tr('cancel'),icon:'x',run:() => {} },
-    ],{caption:caption.join(' · ')});
+    if(variant==='rows'){
+      app.popups.menu(position,[
+        {label:local(['保留各行首格并清空其余内容','Keep each first cell and clear the rest']),danger:true,run:()=>app.act(()=>merge(true))},
+        {label:app.tr('cancel'),run:()=>{}},
+      ],{caption:caption.join(' · ')});
+      return;
+    }
+    const bounds=sheetRange(range)!;
+    const single=bounds.start.column===bounds.end.column;
+    const key=single?'column':'columns';
+    const pref=mergePreference(app,key);
+    const alternate=single?'equal':'join';
+    const decide=(useAlternate:boolean)=>{
+      if(!current())return;
+      if(useAlternate)app.act(()=>openSheetMerge(anchor,selection,alternate));
+      else app.act(()=>merge(true));
+    };
+    if(pref==='normal'||pref===alternate){decide(pref===alternate);return}
+    askMerge(app,key,caption.join(' · '),local(['保留左上格并清空其他内容','Keep top-left and clear other content']),
+      single?local(['合并相同单元格','Merge equal cells']):local(['合并内容','Merge contents']),decide);
   }
   async function applySheetPainter(selection: SheetSelection): Promise<void> {
     const source = sheetPainter;

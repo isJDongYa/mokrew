@@ -770,7 +770,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
         return {ref:cell.reference,row:cell.row,column:cell.column,key,value};
       }).sort((a,b)=>a.row-b.row||a.column-b.column);
       if(request.variant==='join'){
-        const joined=source.map(c=>c.value).filter(Boolean).join('');
+        const joined=source.map(c=>c.value).filter(Boolean).join(request.layout==='lines'?'\n':'');
         if(joined.length>32767)throw new Error('合并后的文字超过单元格长度限制。');
         return {range:range.reference,anchor:range.startCell,joined,count:source.length};
       }
@@ -787,6 +787,27 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
           last=next;i++;
         }
         if(last!==first)spans.push(first.ref+':'+last.ref);
+      }
+      if(request.checkBelow===true&&vertical&&range.start.column===range.end.column&&spans.length){
+        const last=source.at(-1)!;
+        const finalSpan=spans.at(-1)!;
+        if(last.row===range.end.row&&finalSpan.endsWith(':'+last.ref)){
+          let end=last.row;
+          while(end<1048576){
+            const neighbor=view.byIndex.get(end+1)?.cells.find(c=>c.column===last.column);
+            if(!neighbor||!neighbor.value)break;
+            const key=JSON.stringify([typeof neighbor.rawValue,neighbor.rawValue??String(neighbor.value),neighbor.formula??null]);
+            if(key!==last.key)break;
+            end++;
+          }
+          if(end!==last.row){
+            const extended=finalSpan.split(':')[0]+':'+last.ref.replace(/[0-9]+$/u,String(end));
+            try{
+              describeXlsxMergeRange(model,extended);
+              return {range:range.reference,spans,extended};
+            }catch{ /* Do not suggest extending into a protected structure. */ }
+          }
+        }
       }
       return {range:range.reference,spans};
     }

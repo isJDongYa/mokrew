@@ -1545,6 +1545,32 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       digits.slice(0,point)+'.'+digits.slice(point);
     return match[1]+value.replace(/^0+(?=\d)/u,'')+'%';
   }
+  function selectedMerge(rectangles:readonly SelectionRange[]){
+    const currentMerge=rectangles.length===1?mergeAt(active):undefined;
+    if(!currentMerge)return;
+    const {start,end}=rectangles[0]!;
+    return start.row>=currentMerge.startRow&&start.column>=currentMerge.startColumn&&
+      end.row<=currentMerge.endRow&&end.column<=currentMerge.endColumn?currentMerge:undefined;
+  }
+  function highlightHeadings(rectangles:readonly SelectionRange[],exactMerge:SheetMerge|undefined){
+    const highlighted=sortPreview?[sortPreview]:rectangles;
+    for (const pane of panes) {
+      pane.frame.toggleAttribute('data-active-pane', pane === activePane);
+      pane.corner.setAttribute('aria-pressed', String(selectedRanges.length === 1 && selectedRanges[0] === 'A1:XFD1048576'));
+      for (const heading of pane.rowHeads.children) {
+        const row = Number((heading as HTMLElement).dataset.index);
+        heading.toggleAttribute('data-active-heading', exactMerge?row>=exactMerge.startRow&&row<=exactMerge.endRow:row===active.row);
+        heading.toggleAttribute('data-selected-heading', highlighted.some(({ start, end }) =>
+          row >= start.row && row <= end.row && start.column === 1 && end.column === sheetLimits.columns));
+      }
+      for (const heading of pane.columnHeads.children) {
+        const column = Number((heading as HTMLElement).dataset.index);
+        heading.toggleAttribute('data-active-heading', exactMerge?column>=exactMerge.startColumn&&column<=exactMerge.endColumn:column===active.column);
+        heading.toggleAttribute('data-selected-heading', highlighted.some(({ start, end }) =>
+          column >= start.column && column <= end.column && start.row === 1 && end.row === sheetLimits.rows));
+      }
+    }
+  }
   function updateFormula(): void {
     const id = address(active);
     const spill = currentSpill();
@@ -1565,6 +1591,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       pickRange(prefix+range);
     }
     if (visibleSelection && !activeVisibleRange()) visibleSelection = undefined;
+    const exactMerge=selectedMerge(rectangles);
     const matchingTable=rectangles.length===1 && !useR1C1 && current?.sheet.tables?.find(table=>table.range===range);
     const matchingName=rectangles.length===1&&!useR1C1&&namedRanges.find(named=>uniqueName(named)&&
       named.sheet===current?.sheet.id&&named.start===address(from)&&(named.end??named.start)===address(to));
@@ -1573,7 +1600,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (document.activeElement !== nameBox) nameBox.value = editingFunction && entry && entry.sheetId===current?.sheet.id
       ? (/^=([A-Z][A-Z0-9._]*)/iu.exec(entry.input.value)?.[1]?.toUpperCase()??label('函数','Function'))
       : entry && entry.sheetId !== current?.sheet.id
-      ? showSourceAddress(entry) : navigatedWithin === active ? (useR1C1 ? r1c1Address(active) : id) : useR1C1 ? rectangles.map(({start,end})=>{
+      ? showSourceAddress(entry) : exactMerge || navigatedWithin === active ? (useR1C1 ? r1c1Address(active) : id) : useR1C1 ? rectangles.map(({start,end})=>{
       const first = r1c1Address(start), last = r1c1Address(end);
       return first===last ? first : first+':'+last;
     }).join(',') : matchingName?matchingName.name:matchingTable?matchingTable.displayName:selectedRanges.join(',');
@@ -1635,22 +1662,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     // the actual anchor, focus and selection unchanged until it closes.
     const highlighted=sortPreview?[sortPreview]:rectangles;
     const tableBounds = tableResize?.target ?? table?.bounds;
-    for (const pane of panes) {
-      pane.frame.toggleAttribute('data-active-pane', pane === activePane);
-      pane.corner.setAttribute('aria-pressed', String(selectedRanges.length === 1 && selectedRanges[0] === 'A1:XFD1048576'));
-      for (const heading of pane.rowHeads.children) {
-        const row = Number((heading as HTMLElement).dataset.index);
-        heading.toggleAttribute('data-active-heading', row === active.row);
-        heading.toggleAttribute('data-selected-heading', highlighted.some(({ start, end }) =>
-          row >= start.row && row <= end.row && start.column === 1 && end.column === sheetLimits.columns));
-      }
-      for (const heading of pane.columnHeads.children) {
-        const column = Number((heading as HTMLElement).dataset.index);
-        heading.toggleAttribute('data-active-heading', column === active.column);
-        heading.toggleAttribute('data-selected-heading', highlighted.some(({ start, end }) =>
-          column >= start.column && column <= end.column && start.row === 1 && end.row === sheetLimits.rows));
-      }
-    }
+    highlightHeadings(rectangles,exactMerge);
     for (const pane of panes) for (const node of pane.surface.querySelectorAll<HTMLTableCellElement>('td[data-cell]')) {
       const row = Number(node.dataset.row);
       const column = Number(node.dataset.column);
@@ -3825,7 +3837,13 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const reference = address(active);
     const retained = keepActive ? cells.get(reference) : undefined;
     const key = JSON.stringify([sheet,compareSheet,liveRowHeadingWidth,ranges,keepActive ? reference : '']);
-    if (key === lastWindow) { for (const pane of panes) positionTables(pane); positionCellInput(); return }
+    if (key === lastWindow) {
+      // The visible cell window was reused, but windowsFor rebuilt the heading strips.
+      const areas=selectionAreas();
+      highlightHeadings(areas,selectedMerge(areas));
+      for (const pane of panes) positionTables(pane);
+      positionCellInput();return;
+    }
     lastWindow = key;
     windowRequest?.abort();
     const controller = new AbortController();
