@@ -4645,3 +4645,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 }
 .slide-text-fit-dialog p { margin:12px 0; font-variant-numeric:tabular-nums }
 .slide-text-fit-dialog .office-row { justify-content:flex-end; gap:8px; margin-top:18px }
+
+.slide-text-box[data-slide-text-owner="engine"] { position: relative }
+.slide-text-box[data-slide-text-owner="engine"] > .slide-text-paragraph { position: static }
+.slide-text-box[data-slide-text-owner="engine"] [data-slide-line] {
+  position: absolute; white-space: pre; width: max-content; transform-origin: left center;
+  margin: 0; padding: 0; text-indent: 0; text-align: left; line-height: 1
+}

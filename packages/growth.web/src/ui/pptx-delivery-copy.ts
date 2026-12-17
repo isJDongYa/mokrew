@@ -6,7 +6,7 @@ import type { Workbench } from './web.js';
 type Plan = {
   confirmation: string; blockers: string[];
   impact: { comments: number; notes: number; hiddenSlides: string[]; personalProperties: string[];
-    croppedImages: number; retainedSharedPictures: string[]; externalLinks: number; conventionalPaths: string[] };
+    croppedImages: number; retainedSharedPictures: string[]; externalLinks: number; conventionalPaths: string[]; fixedText?: string[] };
 };
 type Export = { name: string; mime: string; base64: string };
 
@@ -29,6 +29,7 @@ export function openSlideDeliveryCopy(app: Workbench, scope: { id: string; works
     ['personalProperties','作者、最后修改者、打印时间、公司、经理和超链接基址','Author, last editor, last printed, company, manager and hyperlink base'],
     ['croppedImages','裁剪框外的图片像素','Pixels outside the crop area'],
     ['externalLinks','外部超链接（不访问链接）','External hyperlinks (no network access)'],
+    ['fixedText','固定自适应文字字号（副本中的这些文本框将不再自动缩字）','Fix measured font sizes and disable automatic shrinking in the affected text boxes'],
     ['conventionalPaths','规范包内路径（兼容其他演示软件）','Use conventional package paths for compatibility'],
   ] as const;
   const status = element('p','');

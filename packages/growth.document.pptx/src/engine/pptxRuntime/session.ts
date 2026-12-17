@@ -23,6 +23,7 @@ import { createPptxExportQueue } from './render/exportQueue.js';
 import { slideRenderOptions } from './render/fitPolicy.js';
 import { createPptxPageCache } from './render/pageCache.js';
 import { resetPptxFontIndex } from './render/localFonts.js';
+import { createFrameProjection } from './render/authorFrames.js';
 import { candidateTextFit, compareLayout, inspectPage } from './render/pageInspection.js';
 import { searchPptxPresentation } from './render/searchProjection.js';
 import { editPlan } from './editor/editPlan.js';
@@ -100,6 +101,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   let documentAst = freezePptxSnapshot(initialAst);
   const slideImportPreviews = new Map();
   const playbackSources = new Map();
+  const authorFrames = createFrameProjection();
   const drawings = options.drawingClipboard ?? new PptxDrawingClipboard();
   const clipboard = options.slideClipboard ?? new PptxSlideClipboard();
   let branchIdentityAst;
@@ -315,6 +317,17 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     if (documentAst.identityConflicts?.length && ['shape-clipboard', 'slide-clipboard'].includes(previewOptions.view)) {
       throw new Error(documentAst.identityConflicts[0].message);
     }
+    if (previewOptions.view==='presentation-frame-resize') {
+      assertEditable();
+      const {command,signal}=previewOptions;
+      if (command?.kind!=='presentation.setShapeTransform' || !command.bounds) throw new TypeError('请选择一个文字框。');
+      const candidate=applyPptxTransaction(snapshot(),command,{...options,signal,dryRun:true},revision);
+      const source={ast:candidate.ast,entries:candidate.sourceEntries,snapshot:sessionId+'@'+revision};
+      const page=createFrameProjection()(source,candidate.ast.presentation,command)
+        .slides.find(slide=>slide.id===command.slideId);
+      signal?.throwIfAborted();
+      return {revision,frame:page?.textFrames?.[command.shapeId]};
+    }
     if (previewOptions.view==='presentation-text-fit') {
       assertEditable();
       const {command,signal}=previewOptions;
@@ -468,6 +481,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       const current = { ast: documentAst, entries: sourceEntries, snapshot };
       const saved = { ast: savedAst, entries: sourceEntries, snapshot: savedRevision === 0 ? 'source@' + sourceDigest : sessionId + '@' + savedRevision };
       if (!requestedSelector || typeof requestedSelector !== 'object' || Array.isArray(requestedSelector)) throw new TypeError('PPTX 选择器无效。');
+      if (requestedSelector.scope!=='playback' && ['timeMs','history'].some(key=>Object.hasOwn(requestedSelector,key)))
+        throw new TypeError('时刻和触发历史只能用于放映状态查询。');
       if (Object.hasOwn(requestedSelector,'fitSteps') || Object.hasOwn(requestedSelector,'renderTarget'))
         throw new TypeError('请选择渲染目标，不能直接设置内部排版参数。');
       const selector = previewOptions.target === undefined ? requestedSelector :
@@ -628,7 +643,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       }
       assertEditable();
       const draft = snapshot();
-      const plan = planDeliveryCopy(draft, sessionId + '@' + revision, previewOptions.selection);
+      const plan = planDeliveryCopy(draft, sessionId + '@' + revision, previewOptions.selection, previewOptions.signal);
       if (previewOptions.view === 'presentation-delivery-plan') return plan.preview;
       if (plan.preview.confirmation !== previewOptions.confirmation) throw new Error('文稿或清理范围已变化，请重新检查交付影响。');
       const candidate = prepareDeliveryCopy(draft, plan, previewOptions.signal);
@@ -678,7 +693,10 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       return previewPptxDependencies(documentAst,sourceEntries,filePath,previewOptions);
     }
     const verifier = documentAst.modifyVerifier?.kind;
-    return { ...projectPptxPresentationAst({ ast: documentAst, filePath, revision, resourceUrlBuilder: previewOptions.resourceUrlBuilder }),
+    const projected=projectPptxPresentationAst({ ast: documentAst, filePath, revision, resourceUrlBuilder: previewOptions.resourceUrlBuilder });
+    const presentation=previewOptions.authorFrames ? authorFrames({ast:documentAst,entries:sourceEntries,
+      snapshot:sessionId+'@'+revision},projected.presentation) : projected.presentation;
+    return { ...projected, presentation,
       ...(verifier === 'hash' || verifier === 'unsupported' ? { modificationProtection: verifier } : {}),
       snapshot: sessionId + '@' + revision };
   };

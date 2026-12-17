@@ -100,7 +100,13 @@ const pptxReadSelectorSchema = {
   type: 'object',
   description: '按需读取 PPTX 的当前 AST。形状和单页使用幻灯片 ID 或页码。公式子式、表格、文本、图表数据、图示、单页批注、母版和版式可翻页读取。template 查询版式槽位和匹配状态，capabilities 查询对象限制，quality 检查页面，styles 按非空文字段统计字体、字号和颜色。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d', 'diagram', 'search', 'quality', 'region', 'capabilities', 'template', 'styles', 'layout', 'comparison', 'delivery', 'plan'] },
+    scope: { type: 'string', enum: ['overview', 'slides', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'playback', 'comments', 'resources', 'auxiliary-master', 'master', 'model3d', 'diagram', 'search', 'quality', 'region', 'capabilities', 'template', 'styles', 'layout', 'comparison', 'delivery', 'plan'] },
+    timeMs: { type: 'integer', minimum: 0, maximum: 86400000, description: '仅 playback。相对本次进入该页的毫秒数，扣除暂停时间。' },
+    history: { type: 'array', maxItems: 512, description: 'playback 需要当前 snapshot、时刻与本次进入该页后的所有触发事件。无操作时传空数组。其他读取范围返回作者设计。',
+      items: { type: 'object', additionalProperties: false, required: ['type','atMs'], properties: {
+        type: { type: 'string', enum: ['click','shapeClick','mediaBookmark'] }, atMs: { type: 'integer', minimum: 0 },
+        shapeId: { type: 'string' }, bookmark: { type: 'string' },
+      } } },
     action: { type: 'string', enum: ['fill-template', 'split-table', 'split-text', 'title-styles', 'role-styles'],
       description: 'plan 需要已打开文稿的 snapshot。只返回经过预检的方案，确认后将 command 和当前文稿 revision 交给 document_edit。' },
     pages: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', required: ['bindings'], additionalProperties: false, properties: {

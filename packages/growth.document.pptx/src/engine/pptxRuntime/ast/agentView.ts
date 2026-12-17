@@ -1,3 +1,4 @@
+import { playbackVisibility } from './agentPlayback.js';
 import { chartSharing } from './chartSharing.js';
 import type { CustomXmlItem } from './customXml.js';
 import { extendedType } from './extendedProperties.js';
@@ -805,7 +806,7 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   if (scope === 'styles' && options.page === undefined && options.slideId === undefined && fallbackPage === undefined) {
     return result(inspectTextStyles(presentation, undefined, offset, limit));
   }
-  if (!['region', 'quality', 'styles', 'capabilities', 'template', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'comments', 'model3d', 'diagram'].includes(String(scope))) {
+  if (!['region', 'quality', 'styles', 'capabilities', 'template', 'slide', 'shape', 'text', 'math', 'table', 'chart', 'notes', 'timing', 'playback', 'comments', 'model3d', 'diagram'].includes(String(scope))) {
     throw new TypeError('不支持的 PPTX AST 查询范围。');
   }
   const { slide, position, requestedSlideId } = selectPptxPage(presentation, options, fallbackPage);
@@ -817,6 +818,13 @@ export function readPptxAgentView(input: unknown, selector?: unknown, fallbackPa
   if (scope === 'styles') return result(inspectTextStyles(presentation, position, offset, limit));
   if (scope === 'quality') return result(inspectPptxQuality(presentation, ast.resourcePaths, position, offset, limit, options.issueKind));
   const info = slideSummary(slide, position);
+  if (scope === 'playback') {
+    if (typeof options.snapshot !== 'string' || !options.snapshot)
+      throw new TypeError('查询放映状态前，请提供本次读取的文稿快照。');
+    const { items, ...clock } = playbackVisibility(slide, options, presentation.showProperties?.showAnimation !== false);
+    return result({ slide: info, basis: 'playback-events', ...clock,
+      shapes: window(items, offset, limit, item => item) });
+  }
   if (scope === 'template') {
     const layout = options.layoutPartPath === undefined ? undefined : identifier(options.layoutPartPath, '需要有效的版式路径。');
     const master = options.masterPartPath === undefined ? undefined : identifier(options.masterPartPath, '需要有效的母版路径。');

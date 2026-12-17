@@ -11611,7 +11611,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           resize => tools.dispatch(shape.type === 'table' ? slideTableResizeCommand(item, shape, resize.bounds) : {
             kind: 'presentation.setShapeTransform', slideId: item.id, shapeId: shape.id, ...resize,
           }), shape.type === 'table' ? { minimum: () => slideTableResizeMinimum(node, shape),
-            label: ['按比例分配行列，文字保持原字号', 'Scale rows and columns proportionally and keep the text size'] } : undefined);
+            label: ['按比例分配行列，文字保持原字号', 'Scale rows and columns proportionally and keep the text size'] } : undefined,
+          source==='slide' && typeof shape.id==='string' && obj(item.textFrames)[shape.id] ? async (bounds,signal)=>{
+            const revision=document?.revision;
+            const plan=await get({view:'presentation-frame-resize',revision,
+              command:{kind:'presentation.setShapeTransform',slideId:item.id,shapeId:shape.id,bounds}},signal);
+            if (document?.revision===revision && plan.document.revision===revision) return plan.content.frame;
+          } : undefined);
       }
       if (canEditText && typeof item.id === 'string' && typeof shape.id === 'string') {
         const slideId = item.id, shapeId = shape.id;
@@ -11735,7 +11741,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           if (indicator) indicator.hidden = !clipped;
         } : undefined;
-        fitSlideTextBox(textBox, node, layout, textFlow, showClipping, request?.signal, paragraphTabs);
+        fitSlideTextBox(textBox, node, layout, textFlow, showClipping, request?.signal, paragraphTabs,
+          source==='slide' && typeof shape.id==='string' ? obj(item.textFrames)[shape.id] : undefined,shapeText);
       }
       return node;
     };

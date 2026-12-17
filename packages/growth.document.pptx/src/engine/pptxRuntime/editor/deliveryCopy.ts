@@ -1,3 +1,4 @@
+import { planFixedText, verifyFixedText } from './fixedTextCopy.js';
 import { planConventionalPaths } from '../ast/conventionalPaths.js';
 import { deliveryChoices as choices, type DeliveryPolicy } from '../ast/deliveryCopy.js';
 import { pptxDependencyUsage } from '../ast/dependencies.js';
@@ -10,7 +11,7 @@ type Fields = Readonly<Record<string, any>>;
 type Draft = { ast: Fields; sourceEntries: ReadonlyMap<string, Uint8Array>; revision: number };
 type Picture = { slideId: string; shapeId: string; source: string; mime: string; crop: Fields; shared: boolean };
 
-export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unknown) {
+export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unknown, signal?: AbortSignal) {
   if (!Array.isArray(selection) || !selection.length || selection.some(k => !choices.includes(k))
     || new Set(selection).size !== selection.length) throw new TypeError('请选择交付副本的处理范围。');
   const { presentation: deck, source } = draft.ast;
@@ -58,14 +59,18 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
   }
   if (policy.hiddenSlides && hiddenSlides.length === deck.slides.length) blockers.push('至少需要保留一页。');
   if (policy.croppedImages && pictures.length > 64) blockers.push('裁剪对象超过单份副本的处理上限。');
+  const fixed = policy.fixedText ? planFixedText(draft,snapshot,policy.hiddenSlides,signal) : undefined;
+  if (fixed) blockers.push(...fixed.blockers);
   const properties = deck.package.properties;
   const personalProperties = ['creator','lastModifiedBy','lastPrinted'].filter(k=>properties.core?.[k] !== undefined)
     .concat(['Company','Manager','HyperlinkBase'].filter(k=>properties.extended?.[k] !== undefined));
-  const impact = { comments, notes, hiddenSlides, personalProperties, externalLinks, croppedImages: pictures.length,
+  const impact = {
+    ...(fixed ? {fixedText:fixed.changes.map(c=>'P'+c.page+' / '+c.shapeId+' → '+[...new Set(c.sizes)].join(', ')+' pt')} : {}),
+    comments, notes, hiddenSlides, personalProperties, externalLinks, croppedImages: pictures.length,
     ...(paths ? { conventionalPaths: paths.moves.map(move => move.from + " → " + move.to) } : {}),
     retainedSharedPictures: [...new Set(pictures.filter(p=>p.shared).map(p=>p.source))] };
-  const confirmation = sha256Hex(JSON.stringify({ snapshot, policy, impact }));
-  return { policy, pictures, preview: { snapshot, confirmation, impact, blockers, revision: draft.revision } };
+  const confirmation = sha256Hex(JSON.stringify({ snapshot, policy, impact, measured:fixed?.changes }));
+  return { policy, pictures, fixed, preview: { snapshot, confirmation, impact, blockers, revision: draft.revision } };
 }
 
 // Build an isolated candidate with the same locked-target and relationship
@@ -73,7 +78,7 @@ export function planDeliveryCopy(draft: Draft, snapshot: string, selection: unkn
 export function prepareDeliveryCopy(draft: Draft, plan: ReturnType<typeof planDeliveryCopy>, signal?: AbortSignal) {
   const { policy, pictures, preview } = plan;
   if (preview.blockers.length) throw new Error(preview.blockers.join('、'));
-  const commands: Fields[] = [];
+  const commands: Fields[] = [...(plan.fixed?.commands ?? [])];
   if (policy.hiddenSlides) for (const slideId of preview.impact.hiddenSlides) commands.push({ kind: 'presentation.deleteSlide', slideId });
   let budget = 64 * 1024 * 1024;
   if (policy.croppedImages) for (const { slideId, shapeId, source, mime, crop } of pictures) {
@@ -94,5 +99,6 @@ export function prepareDeliveryCopy(draft: Draft, plan: ReturnType<typeof planDe
       { kind: 'presentation.setImageCrop', slideId, shapeId, crop: { left: 0, top: 0, right: 0, bottom: 0 } });
   }
   const candidate = commands.length ? applyPptxTransaction(draft, { kind: 'document.batch', commands }, { signal }, draft.revision) : draft;
+  if (plan.fixed) verifyFixedText(candidate,plan.fixed.changes,preview.snapshot,signal);
   return { ...candidate, ast: Object.freeze({ ...candidate.ast, deliveryCopy: policy }) };
 }

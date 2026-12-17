@@ -126,12 +126,12 @@ async function setup(ctx,label){
     const redone=await read();
     append('history',{undone,redone});
   };
-  return {g,id,key,start,end,change,read,reopen,history,frame,append,shot};
+  return {g,invoke,id,key,start,end,change,read,reopen,history,frame,append,shot};
 }
 
 export async function checkShowRevision(ctx){
   const {hit,until,evaluate,ui}=ctx;
-  const {start,key,change,read,reopen,history,frame,end,append,shot}=await setup(ctx,'frozen');
+  const {invoke,start,key,change,read,reopen,history,frame,end,append,shot}=await setup(ctx,'frozen');
   const opened=await read();
   const source=await start(opened.snapshot);
   append('opened',{opened,source});
@@ -140,7 +140,17 @@ export async function checkShowRevision(ctx){
     {kind:'presentation.replaceText',slideId:'257',search:'Service archive',replacement:'New archive 417'},
     {kind:'presentation.replaceImage',slideId:'257',shapeId:'5',imageResourceId:'ppt/media/image5.png'},
   ]);
-  assert.ok(live.shapes.some(n=>n.text==='New inspection 417'));
+  const title=live.shapes.find(n=>n.text==='New inspection 417');
+  assert.ok(title);
+  const designs=[];
+  for (const scope of ['shape','text']) {
+    const answer=await invoke('document_read',{pptx:{scope,slideId:'256',shapeId:title.shapeId,snapshot:live.snapshot,detail:true}});
+    assert.equal(answer.content.snapshot,live.snapshot);
+    assert.equal(answer.content.pptx.shape.text,title.text);
+    if(scope==='text')assert.equal(answer.content.pptx.paragraphs.items[0].text,title.text);
+    designs.push(answer.content);
+  }
+  append('designs',{live,designs});
   assert.deepEqual(await frame('256',opened.snapshot),source);
   await key('ArrowRight',39);
   const next=await frame('257',opened.snapshot);
@@ -180,7 +190,7 @@ export async function checkShowRevision(ctx){
 // so independent runs can be compared at the same time within the last cue.
 export async function checkShowClicks(ctx){
   const {activeDocument,host,until,evaluate,ui}=ctx;
-  const {g,change,read,history,reopen,append,shot,start,end}=await setup(ctx,'clicks');
+  const {g,invoke,change,read,history,reopen,append,shot,start,end}=await setup(ctx,'clicks');
   const commands=[['2','fade'],['4','fade'],['3','spin']].map(([shapeId,preset])=>({
     kind:'presentation.addAnimation',slideId:'256',shapeId,preset,durationMs:4000,trigger:'onClick',
   }));
@@ -221,6 +231,23 @@ export async function checkShowClicks(ctx){
     assert.equal(first.shapes[1].opacity,0);
     await shot(name+'-second');
     const events=[{type:'entry'},{type:'click',target:'2'},{type:'click',target:'4'}];
+    const observations=[];
+    for (const count of [0,1,2]) {
+      const history=Array.from({length:count},()=>({type:'click',atMs:0}));
+      const snapshot=base.snapshot;
+      const answer=await invoke('document_read',{pptx:{scope:'playback',slideId:'256',snapshot,timeMs:1000,history}});
+      assert.equal(answer.content.snapshot,snapshot);
+      const frame=answer.content.pptx;
+      assert.equal(frame.timeMs,1000);
+      assert.equal(frame.basis,'playback-events');
+      assert.deepEqual(frame.history,history);
+      const states=['2','4'].map(id=>frame.shapes.items.find(item=>item.shapeId===id).state);
+      const expected=[zero,first,second][count].shapes.slice(0,2).map(shape=>
+        shape.opacity===0?'hidden':shape.opacity===1?'visible':'entering');
+      assert.deepEqual(states,expected);
+      observations.push(frame);
+    }
+    append(name+'-agent',{observations});
     append(name,{events,time:1000,zero,first,second});
     return {zero,first,second};
   };

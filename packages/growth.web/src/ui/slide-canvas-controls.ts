@@ -436,7 +436,8 @@ const slideAspectLocked = (shape: Fields) => object(shape.locks).noChangeAspect 
 
 export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surface: HTMLElement, shape: Fields,
   signal: AbortSignal, commit: (resize: SlideResize) => Promise<void>,
-  policy?: { minimum: () => { width: number; height: number }; label: Caption }): (() => void) | undefined {
+  policy?: { minimum: () => { width: number; height: number }; label: Caption },
+  measure?: (bounds:Bounds,signal:AbortSignal)=>Promise<unknown>): (() => void) | undefined {
   const locks = object(shape.locks);
   const before = slideShapeBounds(shape);
   if (locks.noResize || locks.noMove || !(before.width > 0 && before.height > 0)) return;
@@ -567,6 +568,7 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
           crossX, crossY, limited,
         };
       };
+      let measuring:AbortController|undefined;
       const paint = (next: ReturnType<typeof resize>) => {
         const { bounds, crossX, crossY } = next;
         node.style.left = parseFloat(initialStyle[0]!) + toPercent(bounds.x - before.x, 0) + '%';
@@ -579,6 +581,7 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
       const restore = () => {
         [node.style.left, node.style.top, node.style.width, node.style.height] = initialStyle as [string, string, string, string];
         node.style.transform = initialTransform;
+        if (measure) textBox?.dispatchEvent(new CustomEvent('slide-resize-frame'));
         reflow();
       };
       // A resize grip may lose pending capture before Chromium dispatches
@@ -593,14 +596,26 @@ export function mountSlideResizeHandles(app: Workbench, node: HTMLElement, surfa
         preview(() => {
           paint(next);
           const { width, height } = next.bounds;
+          const display=()=>{
           const labels = [points.format(width / emuPerPoint) + ' × ' + points.format(height / emuPerPoint) + ' pt'];
           if (next.limited) labels.push(officeLabel(app, ['最小尺寸', 'Minimum size']));
           if (policy) labels.push(officeLabel(app, policy.label));
           if (textPolicy) labels.push(textPolicy);
           if (textBox?.hasAttribute('data-slide-text-clipped')) labels.push(officeLabel(app, ['文本被裁切', 'Text clipped']));
           readout.show(labels.join(' · '), event, next.limited);
+          };
+          if (!measure || !textBox) return display();
+          measuring?.abort();
+          measuring=new AbortController();
+          const sample=AbortSignal.any([signal,measuring.signal]);
+          void measure(next.bounds,sample).then(frame=>{
+            if (sample.aborted) return;
+            if (frame) textBox.dispatchEvent(new CustomEvent('slide-resize-frame',{detail:frame}));
+            display();
+          },()=>{ if (!sample.aborted) display() });
         });
       }, event => {
+        measuring?.abort();
         if (dropped()) event = undefined;
         if (handle.hasPointerCapture(start.pointerId)) handle.releasePointerCapture(start.pointerId);
         readout.remove();
