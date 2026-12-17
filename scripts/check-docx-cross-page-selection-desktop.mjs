@@ -95,6 +95,11 @@ export async function checkCrossPageSelection(ctx){
   assert.notEqual(report.saved,report.input);
   await mouseClick('button.document-mode[aria-label="编辑"]');
   await d.observe('.document-body[data-word-paper-editor]');
+  await test.pages('cross-cold');
+  // The reopened editor can restore a paragraph selection. Start the new
+  // drag outside it so the browser does not drag the selected text itself.
+  await d.clickGlyph('.document-body p[data-paragraph="word:para:BA000004"]',2);
+  await until(async()=>(await d.cursor())?.id==='word:para:BA000004','collapsed before fresh drag');
   await drag();await current('reopen',true);
   await shot('cross-table-reopened');
   passed('DOCX-07-OUT-01');
