@@ -555,6 +555,9 @@ try {
       ...(process.env.MOKREW_PPTX_SCENARIO==='textFitRevisions' ? {
         textFitRevisions: ['./check-pptx-fit-desktop.mjs','fitFixtures','checkFitRevisions'],
       } : {}),
+      ...(process.env.MOKREW_PPTX_SCENARIO==='markerStages' ? {
+        markerStages: ['./check-pptx-marker-desktop.mjs','markerFixtures','checkMarker'],
+      } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='session417' ? {
         session417: ['./check-pptx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
