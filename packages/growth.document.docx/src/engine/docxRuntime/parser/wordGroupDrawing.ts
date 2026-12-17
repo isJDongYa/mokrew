@@ -25,7 +25,7 @@ type Picture = Transform & Resource & { kind: 'picture'; modelId?: string; crop?
 type Group = Transform & { kind: 'group'; modelId?: string; padding: Rect; items: Node[] };
 type GraphicalContent = Transform & { kind: 'chart' | 'ink'; modelId?: string; partPath: string; model: unknown };
 type Node = Shape | Picture | Group | GraphicalContent;
-type DrawingGroup = { kind: 'locked-canvas' | 'shape-group'; viewport: Rect; items: Group[]; unsupported: string[];
+type DrawingGroup = { kind: 'locked-canvas' | 'word-canvas' | 'shape-group'; fill?:string; viewport: Rect; items: Group[]; unsupported: string[];
   drawingOptions?:ReturnType<typeof groupDrawingOptions> };
 
 const wordGroup = ns.wordprocessingGroup;
@@ -76,11 +76,13 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
   const data = child(graphic, 'graphicData');
   const uri = attr(data, 'uri');
   if (!uri) return;
+  const canvas=uri===ns.wordprocessingCanvas;
   const root = children(data).find(item => item.name.namespaceUri === uri && (
-    drawingParts.has(uri) && ['wgp','wpc','wsp'].includes(item.name.localName) || canvases.has(uri) && item.name.localName === 'lockedCanvas' || uri === wordGroup && item.name.localName === 'wgp'
+    canvas && item.name.localName === 'wpc' || drawingParts.has(uri) && ['wgp','wpc','wsp'].includes(item.name.localName) || canvases.has(uri) && item.name.localName === 'lockedCanvas' || uri === wordGroup && item.name.localName === 'wgp'
       || main.has(uri) && item.name.localName === 'grpSp'));
   if (!root) return;
   const standard=drawingParts.has(uri);
+  if (canvas && (graphic?.name.namespaceUri!==data?.name.namespaceUri||children(data).length!==1)) return;
   if (standard) {
     const family=uri===ns.strictWordprocessingDrawing?ns.strictDrawingml:ns.drawingml;
     if(graphic?.name.namespaceUri!==family||data?.name.namespaceUri!==family||children(data).length!==1)return;
@@ -96,7 +98,8 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
   let budget = 2_000;
 
   function readGroup(source: XmlElement, level: number, missing?: Rect): Group {
-    const properties = child(source, 'grpSpPr');
+    const canvasRoot=canvas && source===root;
+    const properties = canvasRoot ? undefined : child(source, 'grpSpPr');
     const sourceTransform = child(properties, 'xfrm');
     const native = transform(sourceTransform);
     const box = native.width && native.height ? native : { ...native, ...missing };
@@ -108,18 +111,33 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
     const standalone=standard && source===root && source.name.localName==='wsp';
     for (const item of standalone?[source]:children(source)) {
       const { localName, namespaceUri } = item.name;
-      if (nonvisual.has(localName)||standard&&namespaceUri===uri&&['whole','bg'].includes(localName)) continue;
+      if (canvasRoot) {
+        if (namespaceUri===uri && ['whole','bg','extLst'].includes(localName)) continue;
+        if (!(namespaceUri===wordGroup && localName==='wgp' ||
+            namespaceUri===ns.wordprocessingShape && localName==='wsp' ||
+            picture.has(namespaceUri) && localName==='pic' ||
+            namespaceUri===ns.word2010 && localName==='contentPart' ||
+            namespaceUri===uri && localName==='graphicFrame')) {
+          issues.add(localName);
+          continue;
+        }
+      } else if (nonvisual.has(localName)||standard&&namespaceUri===uri&&['whole','bg'].includes(localName)) continue;
       if (--budget < 0 || level > 24) {
         issues.add(localName);
         break;
       }
-      if (localName === 'grpSp' && (namespaceUri === wordGroup || main.has(namespaceUri)) ||
+      if (canvasRoot && namespaceUri===wordGroup && localName==='wgp' ||
+          localName === 'grpSp' && (namespaceUri === wordGroup || main.has(namespaceUri)) ||
           standard&&namespaceUri===uri&&['wgp','grpSp'].includes(localName)) {
         items.push(readGroup(item, level + 1));
         continue;
       }
       if (localName === 'contentPart' || localName === 'graphicFrame') {
         const ink = localName === 'contentPart';
+        if (ink && ![ns.word2010,ns.wordprocessingDrawing,ns.strictWordprocessingDrawing].some(n=>n===namespaceUri)) {
+          issues.add(localName);
+          continue;
+        }
         const graphic = child(child(item, 'graphic'), 'graphicData');
         const chart = children(graphic).find(node => node.name.localName === 'chart'
           && (node.name.namespaceUri === ns.chart || node.name.namespaceUri === ns.strictChart));
@@ -162,6 +180,7 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
   }
   const tree = readGroup(root, 0, frame);
   const viewport = { x:tree.x, y:tree.y, width:tree.width, height:tree.height };
-  return { kind:locked ? 'locked-canvas' : 'shape-group', viewport, items:[tree], unsupported:[...issues],
+  const fill=canvas ? paint(children(root).find(item=>item.name.namespaceUri===uri && item.name.localName==='bg'), theme) : undefined;
+  return { kind:locked ? 'locked-canvas' : canvas ? 'word-canvas' : 'shape-group', ...(fill?{fill}:{}), viewport, items:[tree], unsupported:[...issues],
     ...(locked||standard?{drawingOptions:groupDrawingOptions(root as Parameters<typeof groupDrawingOptions>[0])}:{}) };
 }

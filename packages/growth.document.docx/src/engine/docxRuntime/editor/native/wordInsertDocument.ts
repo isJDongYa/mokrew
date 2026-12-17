@@ -1,10 +1,11 @@
 // @ts-nocheck
-import { reidentifyWordDrawing } from './wordNativeVersions.js';
+import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { checkWordReferenceCycle } from '../wordLinkedEdits.js';
 import { newWordPart } from './wordNodes.js';
 import {posix} from 'node:path';
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
+import {parseInkMl} from '@mokrew/document/opc/ooxml/ink-ml';
 import {readOoxmlArchive} from '@mokrew/document/opc/opc/package';
 import {resolveOoxmlInternalRelationshipTarget} from '@mokrew/document/opc/ooxml/packageModel';
 import {OOXML_NAMESPACE, ooxmlName, childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/index';
@@ -46,6 +47,19 @@ function clone(node,owner) {
   const copy=cloneOoxmlNode(node);
   for (const attr of owner.attributes) if (attr.name.namespaceUri===xmlns&&
       !copy.attributes.some(a=>a.name.namespaceUri===xmlns&&a.name.localName===attr.name.localName)) copy.attributes.push({...attr});
+  // A prefix declared ignorable on the donor's root still scopes a picture
+  // extension after importing into a document with a different root.
+  const mc=OOXML_NAMESPACE.markupCompatibility;
+  const inherited=owner.attributes.find(a=>a.name.namespaceUri===mc&&a.name.localName==='Ignorable');
+  if (inherited) {
+    const local=copy.attributes.find(a=>a.name.namespaceUri===mc&&a.name.localName==='Ignorable');
+    const valid=inherited.value.split(/\s+/u).filter(prefix=>{
+      const binding=a=>a.name.namespaceUri===xmlns&&a.name.localName===prefix;
+      return owner.attributes.find(binding)?.value===copy.attributes.find(binding)?.value;
+    });
+    if(local)local.value=[...new Set([...local.value.split(/\s+/u),...valid])].join(' ');
+    else if(valid.length)copy.attributes.push({...inherited,value:valid.join(' ')});
+  }
   return copy;
 }
 
@@ -148,12 +162,23 @@ export function insertWordDocument(entries,dest,context,command) {
     all.splice(next<0?all.length:next,0,copy);
     return id;
   }
-  function relationship(owner,target,old) {
-    const key=owner+'#'+old;
+  function relationship(owner,target,old,node,attribute) {
+    const ink=node.name.namespaceUri===OOXML_NAMESPACE.word2010 && node.name.localName==='contentPart' && attribute==='id';
+    const key=owner+'#'+old+(ink?'#ink':'');
     if (relationIds.has(key)) return relationIds.get(key);
     const relation=relationships.get(owner)?.find(item=>item.id===old);
     let address;
-    if (relation?.type===rel+'/image'&&relation.targetMode!=='External') {
+    if (ink) {
+      const media=relation?.type===rel+'/customXml' && relation.targetMode!=='External' && relation.resolvedTarget;
+      const mime=media && pkg.parts.find(p=>p.path===media)?.contentType;
+      const data=media && donorParts.get(media);
+      if (!data || mime?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml' || relationships.get(media)?.length || !parseInkMl(data,media))
+        throw new Error('原稿墨迹部件关系无效或包含无法复制的关联数据');
+      const file=uniquePartPath(entries,'customXml','ink-'+randomWordId()+'.xml');
+      draft.write(file,cloneOoxmlNode(data));
+      ensureContentTypeOverride(entries,'/'+file,mime,draft);
+      address=posix.relative(posix.dirname(target),file);
+    } else if (relation?.type===rel+'/image'&&relation.targetMode!=='External') {
       const media=resolveOoxmlInternalRelationshipTarget(owner,relation.target);
       const mime=pkg.parts.find(p=>p.path===media)?.contentType;
       if (!mime?.startsWith('image/')||!archive.has(media)) throw new Error('原稿图片关系不完整');
@@ -206,7 +231,7 @@ export function insertWordDocument(entries,dest,context,command) {
       if (kind==='pPr') node.children=node.children.filter(child=>child.kind!=='element'||!isWord(child,'sectPr'));
     }
     for (const attr of node.attributes) {
-      if (attr.name.namespaceUri===rel) attr.value=relationship(owner,target,attr.value);
+      if (attr.name.namespaceUri===rel) attr.value=relationship(owner,target,attr.value,node,attr.name.localName);
       if (node.name.localName==='docPr'&&attr.name.localName==='id') {
         attr.value=nextNumericId(drawingIds,1);drawingIds.add(attr.value);
       }
@@ -233,6 +258,7 @@ export function insertWordDocument(entries,dest,context,command) {
     walk(copy,src,dest);
     return copy;
   });
+  remapCopiedDrawingExtensions(imported);
   if (stagedStyles.length) {
     const {destination}=parts.get('styles');
     const existing=new Map(children(destination,'style').map(s=>[read(s,'styleId'),s]));

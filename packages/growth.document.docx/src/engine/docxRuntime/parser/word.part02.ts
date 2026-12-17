@@ -499,12 +499,19 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
     const horizontalOffset = drawingPositionOffset(placementContainer, 'positionH');
     const verticalOffset = drawingPositionOffset(placementContainer, 'positionV');
     const rotation = drawingRotation(run);
+    const inkTarget=id=>{
+        const rel=relationships.get(id);
+        if (rel?.type!==OOXML_NAMESPACE.relationshipAttributes+'/customXml'&&rel?.type!==OOXML_NAMESPACE.strictRelationshipAttributes+'/customXml')return;
+        const target=internalDocxTarget(rel);
+        if (target && context.pkg.partTypes && context.pkg.partTypes.get(target)?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml') return;
+        return target;
+    };
     const group = placementContainer && readWordDrawingGroup(placementContainer, { width, height }, id => {
         const target = internalDocxTarget(relationships.get(id));
         const resourceId = target && context.addResource(target);
         return resourceId ? { resourceId, relationshipId: id } : undefined;
     }, (kind, id) => {
-        const partPath = internalDocxTarget(relationships.get(id));
+        const partPath = kind==='ink'?inkTarget(id):internalDocxTarget(relationships.get(id));
         if (!partPath || !context.pkg.hasPart(partPath)) return;
         const model = kind === 'ink' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath);
         return model ? { partPath, model } : undefined;
@@ -528,8 +535,10 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         group,
     }];
     for (const contentPart of descendantsByLocalName(run, 'contentPart')) {
+        if (![OOXML_NAMESPACE.word2010, OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE.strictWordprocessingDrawing,
+            OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml].includes(contentPart.name.namespaceUri)) continue;
         const relationshipId = relationshipAttribute(contentPart, 'id');
-        const partPath = relationshipId ? internalDocxTarget(relationships.get(relationshipId)) : undefined;
+        const partPath = relationshipId ? inkTarget(relationshipId) : undefined;
         if (!partPath || !context.pkg.hasPart(partPath))
             continue;
         const ink = parseWordInkContent(context.pkg, partPath);

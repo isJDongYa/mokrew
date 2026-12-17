@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { reidentifyWordDrawing } from './wordNativeVersions.js';
+import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { wordControlBinding } from '../../wordControlBinding.js';
 import {writeLocalWordDiagram} from './wordDocumentEditor.part08.js';
 import { wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
@@ -1331,6 +1331,7 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
         setOoxmlAttribute(n,attr.name,String(next++));
     }
     visit(clone,reidentifyWordDrawing);
+    remapCopiedDrawingExtensions([clone]);
     const sourceIndex = repeating.content.children.indexOf(sourceItem);
     repeating.content.children.splice(sourceIndex + (command.position === 'after' ? 1 : 0), 0, clone);
     if (resolved) {

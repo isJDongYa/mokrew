@@ -137,6 +137,11 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
   const frame = element('span', 'word-diagram word-shape-group');
   frame.dataset.wordShapeGroup = stringValue(drawing.drawingId ?? drawing.id);
   if (group.kind === 'locked-canvas') frame.dataset.wordLockedCanvas = '';
+  if (group.kind === 'word-canvas') {
+    frame.dataset.wordCanvas = '';
+    frame.style.overflow = 'hidden';
+    frame.style.backgroundColor = stringValue(group.fill);
+  }
   frame.style.width = (numeric(drawing.width) || 180) + 'pt';
   frame.style.height = (numeric(drawing.height) || 100) + 'pt';
   frame.setAttribute('role', 'img');
@@ -144,7 +149,7 @@ export function renderWordShapeGroup(drawing: Fields, label: string, picture: (i
   if (viewport.width > 0 && viewport.height > 0) {
     const items=records(group.items);
     const layers=surfaces(items,viewport,viewport.width,picture);
-    if (group.kind!=='locked-canvas' && layers.length===1 && items[0]?.kind==='group') {
+    if (group.kind==='shape-group' && layers.length===1 && items[0]?.kind==='group') {
       const members=records(items[0].items);
       for (const node of layers[0]!.querySelectorAll<HTMLElement>(':scope > [data-diagram-model]')) {
         const member=members.find(m=>m.modelId===node.dataset.diagramModel);

@@ -8377,7 +8377,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const diagramDrawing = image.drawingKind === 'diagram';
         const textBoxDrawing = image.drawingKind === 'text-box' && Boolean(image.box);
         const inkDrawing = image.drawingKind === 'ink';
-        const groupDrawing = image.drawingKind === 'locked-canvas' || image.drawingKind === 'shape-group';
+        const groupDrawing = image.drawingKind === 'word-canvas' || image.drawingKind === 'locked-canvas' || image.drawingKind === 'shape-group';
         const nativeShape = image.drawingKind === 'shape' && Boolean(obj(image.geometryDetail).kind);
         const legacyDrawing = image.compatibilityMode === 'vml';
         const legacyShape = legacyDrawing && image.drawingKind === 'shape';
@@ -8412,7 +8412,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             } : undefined)
           : inkDrawing ? renderWordInk(image, local(['墨迹', 'Ink']))
           : groupDrawing ? renderWordShapeGroup(image, local(image.drawingKind === 'locked-canvas'
-            ? ['锁定画布', 'Locked canvas'] : ['图形组', 'Drawing group']), picture)
+            ? ['锁定画布', 'Locked canvas'] : image.drawingKind === 'word-canvas'
+              ? ['绘图画布', 'Drawing canvas'] : ['图形组', 'Drawing group']), picture)
           : nativeShape ? renderWordShape(image, local(['形状', 'Shape']), !story && !printing && wordEditable(),
             canEditGraphic && request?.signal && word.trackChanges !== true && obj(obj(word.settings).documentProtection).enforcement !== true ? {
               signal: request.signal, label: index => local(['调整形状 ' + index, 'Adjust shape ' + index]),

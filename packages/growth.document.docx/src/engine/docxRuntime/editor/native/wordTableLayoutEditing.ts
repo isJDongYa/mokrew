@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { reidentifyWordDrawing } from './wordNativeVersions.js';
+import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { wordTableRowGrid, wordTableCellSpan } from '../../wordTableGrid.js';
 import { wordMeasure } from '../../parser/wordSchemaValues.js';
@@ -180,7 +180,7 @@ function copyTableBandNodes(context, items, from, to, wholeTable = false) {
     used.add(value);
     return value;
   };
-  return items.map(item => {
+  const copies=items.map(item => {
     const node = cloneOoxmlNode(item);
     const assign = copy => {
       if (uniqueBandElements.has(copy.name.localName) && !(wholeTable && isWord(copy, 'drawing')))
@@ -203,6 +203,8 @@ function copyTableBandNodes(context, items, from, to, wholeTable = false) {
     visit(node, assign);
     return node;
   });
+  if (wholeTable) remapCopiedDrawingExtensions(copies);
+  return copies;
 }
 
 function positionTable(context, table, position) {
