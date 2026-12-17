@@ -115,6 +115,7 @@ export function showPdfRedactionPreview(app: Workbench, result: Appearance, sign
 
 export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], selected: Pick<PdfRedactionMark, 'page' | 'annotationId'>,
   source: {name:string;revision:number;filename:string;hasLayers?:boolean}, signal: AbortSignal,
+  inspect: (markIds:string[], signal:AbortSignal)=>Promise<Fields[]>,
   download: (markIds: string[], signal:AbortSignal) => Promise<void>,locate?:(mark:PdfRedactionMark)=>void) {
   const local = (zh: string, en: string) => officeLabel(app, [zh,en]);
   const title = local('导出脱敏副本', 'Export redacted copy');
@@ -161,17 +162,78 @@ export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], s
   content.append(error);
   const clearError = () => { error.textContent = ''; error.hidden = true; };
   const footer = element('footer', 'pdf-clean-copy-footer');
-  const save = textButton(local('下载脱敏副本', 'Download redacted copy'), async () => {
-    save.disabled = true;
-    fields.disabled = true;
+  const summary=element('section','pdf-redaction-areas');
+  summary.hidden=true;
+  summary.setAttribute('aria-live','polite');
+  content.append(summary);
+  const caption=local('下载脱敏副本','Download redacted copy');
+  const review=textButton(local('核对所选范围','Check selected areas'),()=>void run(false),'search');
+  const save=textButton(caption,()=>void run(true),'download','primary-button');
+  const whole=textButton(local('确认移除完整字形','Remove whole glyphs'),()=>void run(true,true),'download','primary-button');
+  let checked:string|undefined;
+  const reset=()=>{
+    clearError();
+    checked=undefined;
+    summary.replaceChildren();
+    summary.hidden=true;
+    whole.hidden=true;
+    save.hidden=false;
+    review.disabled=save.disabled=!options.some(option=>option.checked);
+  };
+  function describe(rows:Fields[],ids:string[]){
+    const owners=new Map(marks.filter(m=>ids.includes(m.id)).map(m=>[m.id,m]));
+    if(!rows.length || !rows.every(r=>owners.has(stringValue(r.id))) ||
+       !ids.every(id=>rows.some(r=>r.id===id)))throw new Error(local('所选范围已变更，请重新核对。','Review the changed selection.'));
+    const joined=rows.some(row=>numeric(row.wholeGlyphHits)>0);
+    summary.replaceChildren();
+    if(joined)summary.append(element('p','',local(
+      '所选范围触及连字。无法单独移除连字中的一个字符，确认后会移除完整字形并下载副本。',
+      'The selection touches a ligature. Its letters cannot be separated. Confirm to remove the entire glyph and download the copy.')));
+    for (const r of rows){
+      const mark=owners.get(stringValue(r.id))!;
+      const group=element('fieldset');
+      const label=local('第 '+mark.page+' 页 · 标记 '+mark.index+' · 区域 '+numeric(r.area),
+        'Page '+mark.page+' · Mark '+mark.index+' · Area '+numeric(r.area));
+      group.append(element('legend','',label));
+      const pairs=element('dl','pdf-redaction-transfer');
+      const line=(name:string,value:string)=>pairs.append(element('dt','',name),element('dd','',value));
+      const numbers=(...keys:string[])=>keys.map(k=>numeric(r[k])).join(' / ');
+      line(local('文字字形 / 不可见 / 连字','Glyphs / nonpainting / ligatures'),numbers('glyphHits','invisibleGlyphHits','wholeGlyphHits'));
+      line(local('路径 / 图片 / 蒙版','Paths / images / masks'),numbers('pathPaints','imagePaints','imageMasks'));
+      line(local('替代图 / 替代文字 / OCR 行','Alternates / text aliases / OCR lines'),numbers('alternateImages','semanticAliases','ocrBlocks'));
+      line(local('待移除标记 / 其他批注','Marks to remove / other annotations'),numbers('selectedAnnotations','otherAnnotations'));
+      line(local('图层','Layers'),r.hiddenByDefault===true?local('包含默认隐藏内容','Includes hidden content'):
+        r.optionalContent===true?local('涉及可选内容','Optional content'):local('无可选内容','No optional content'));
+      group.append(pairs);
+      summary.append(group);
+    }
+    summary.hidden=false;
+    summary.scrollIntoView({block:'nearest'});
+    whole.hidden=!joined;
+    save.hidden=joined;
+    checked=JSON.stringify(ids);
+  }
+  async function run(output:boolean,confirm=false) {
+    if(operation.aborted || fields.disabled)return;
+    const ids=options.filter(option => option.checked).map(option => option.value);
+    if(!ids.length)return;
+    save.disabled=review.disabled=whole.disabled=fields.disabled=true;
     clearError();
     try {
-      await download(options.filter(option => option.checked).map(option => option.value),operation);
+      if(checked!==JSON.stringify(ids)){
+        const rows=await inspect(ids,operation);
+        if(operation.aborted || !dialog.open)return;
+        describe(rows,ids);
+      }
+      if(!output || (!whole.hidden && !confirm))return;
+      await download(ids,operation);
       if (!operation.aborted) dialog.close();
     } catch (cause) {
       if (operation.aborted) return;
       const message = cause instanceof Error ? cause.message : String(cause);
       const knownMessages = [
+        ['cannot be safely removed', '该区域包含无法安全移除的内容，未生成副本。'],
+        ['intersects a PDF annotation', '该区域与其他批注相交，未生成副本。'],
         ['intersects a graphic or image', '标记碰到了无法直接处理的图形或图像，请调整范围。'],
         ['Select the complete OCR line', '请选中整行 OCR 文字后再导出。'],
         ['shares its PDF content stream', '所选页面与其他页面共用内容流，无法在该范围内单独脱敏。'],
@@ -192,16 +254,13 @@ export function showPdfRedactedCopy(app: Workbench, marks: PdfRedactionMark[], s
       }
       error.hidden = false;
     } finally {
-      fields.disabled = false;
-      save.disabled = !options.some(option => option.checked);
+      fields.disabled=false;
+      review.disabled=save.disabled=whole.disabled=!options.some(option=>option.checked);
     }
-  }, 'download', 'primary-button');
-  save.disabled = !options.some(option => option.checked);
-  fields.addEventListener('change', () => {
-    clearError();
-    save.disabled = !options.some(option => option.checked);
-  });
-  footer.append(save);
+  }
+  reset();
+  fields.addEventListener('change',reset);
+  footer.append(review,save,whole);
   dialog.append(header, content, footer);
   const close = () => { controller.abort(); dialog.remove() };
   dialog.addEventListener('cancel', () => controller.abort(), { once:true });

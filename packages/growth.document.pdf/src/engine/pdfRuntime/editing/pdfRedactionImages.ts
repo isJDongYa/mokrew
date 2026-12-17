@@ -316,8 +316,22 @@ export function preparePdfImageRedaction(model, pages, marksByPage) {
         assertOwner(target,parents);
         update(ref,target,group,kind,sizes);
     }
+    const byRegion=new Map();
+    // Count resources once per polygon even if the same soft mask is
+    // referenced by both the screen image and a print alternative.
+    for (const [field,resources] of [['imageMasks',masks],['alternateImages',alternatives]]) {
+        for (const {group} of resources.values()) {
+            const ids=new Set(group.flatMap(use=>use.selections.filter(s=>s.hit).map(s=>s.id)));
+            for (const id of ids) {
+                const counts=byRegion.get(id) ?? {imageMasks:0,alternateImages:0};
+                counts[field]++;
+                byRegion.set(id,counts);
+            }
+        }
+    }
     return {
         changes, images, masks:masks.size, alternates:alternatives.size,
+        details(id) { return byRegion.get(id); },
         matches(page,ref,ctm) {
             const group=verified.get(key(ref));
             if (!group) return undefined;

@@ -169,6 +169,9 @@ export function decodeAndMeasurePdfText(value, font, state) {
     }
     return { text, advance, glyphs, vertical };
 }
+export function isPdfLigature(glyph) {
+    return Array.from(glyph.text).length > 1 || /[\uFB00-\uFB06]/u.test(glyph.text);
+}
 export function pdfNativeTextEditRestriction(font, decoded, mode) {
     if(font.program?.issue) return 'unreadable-font-program';
     if (mode >= 4) return 'text-clip';
@@ -181,7 +184,7 @@ export function pdfNativeTextEditRestriction(font, decoded, mode) {
     if (font.subtype === 'Type3') return 'type3';
     if (decoded.glyphs.some(glyph => glyph.conflict)) return 'conflicting-map';
     if (decoded.glyphs.some(glyph => !glyph.unicodeMapped)) return 'unmapped';
-    if (decoded.glyphs.some(glyph => Array.from(glyph.text).length > 1 || /[\uFB00-\uFB06]/u.test(glyph.text))) {
+    if (decoded.glyphs.some(isPdfLigature)) {
         return 'ligature';
     }
 }

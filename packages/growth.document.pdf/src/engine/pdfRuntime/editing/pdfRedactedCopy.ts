@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { createHash } from 'node:crypto';
+import { isPdfLigature } from '../font/pdfTextRun.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
 import { applyPdfDocumentAstMutation, createPdfAuthoredContentStreamAst, createPdfDocumentAst, readPdfAstContentStream,
     replacePdfContentStreamAstNodes, PDF_DOCUMENT_AST_KIND } from '../document/pdfDocumentAst.js';
@@ -14,6 +15,7 @@ import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
 import { isPdfDict, isPdfName, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
 import { verifyNativePdfOcrBounds } from './pdfRedactionOcr.js';
 import { createPdfPathRedactionPlanner } from './pdfRedactionPaths.js';
+import { createPdfOptionalContentVisibilityContext } from '../content/pdfOptionalContentVisibility.js';
 import { preparePdfImageRedaction } from './pdfRedactionImages.js';
 import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { maxPdfObjectNumber, pdfDict, pdfRef, pdfStream, resolvePdfArray } from './pdfSessionMutationValues.js';
@@ -70,7 +72,7 @@ function assertExclusive(model, page, ref) {
         || owner !== direct && !matching(owner,direct,'Contents')) throw new Error('The selected page shares its PDF content stream. No copy was created.');
 }
 
-function glyphReplacements(run, groups) {
+function glyphReplacements(run, groups, selectedGroup) {
     const { decoded, font, rawText, outlines, ctm, textState } = run;
     const { renderingMode, fontSize, charSpacing, wordSpacing, horizontalScale } = textState;
     const scale = fontSize * horizontalScale / 100;
@@ -97,7 +99,11 @@ function glyphReplacements(run, groups) {
         const hits = positions.flatMap((polygon,index) => polygon && overlaps(polygon,region) ? [index] : []);
         if (!hits.length) continue;
         group.hits += hits.length;
-        if (group.effects) group.effects[renderingMode === 3 ? 'invisibleGlyphHits' : 'glyphHits'] += hits.length;
+        if (group.effects) {
+            group.effects[renderingMode === 3 ? 'invisibleGlyphHits' : 'glyphHits'] += hits.length;
+            group.effects.wholeGlyphHits += hits.filter(i => isPdfLigature(glyphs[i])).length;
+            selectedGroup?.(group);
+        }
         for (const index of hits) selected.add(index);
         for (let index = hits[0]+1; index < hits.at(-1); index += 1) {
             if (!positions[index]) selected.add(index);
@@ -161,23 +167,30 @@ function structureAliases(model, targets) {
     const affected = new Set();
     if (!targets.size) return affected;
     const active = new Set();
+    // Propagate the region identities up the structure tree. One semantic
+    // alias can describe several MCIDs, possibly from different pages.
     const visit = (raw, page, depth = 0) => {
         if (depth > 128) throw new Error(failure);
         const value = model.resolve(raw);
-        if (Number.isSafeInteger(value)) return targets.get(page)?.has(value) ?? false;
-        if (!isPdfDict(value) && !Array.isArray(value)) return false;
+        if (Number.isSafeInteger(value)) return targets.get(page)?.get(value);
+        if (!isPdfDict(value) && !Array.isArray(value)) return;
         if (active.has(value)) throw new Error(failure);
         active.add(value);
-        let hit;
+        const hit = new Set();
+        const merge = groups => { for (const group of groups ?? []) hit.add(group); };
         if (Array.isArray(value)) {
-            hit = value.map(child => visit(child,page,depth+1)).some(Boolean);
+            for (const child of value) merge(visit(child,page,depth+1));
         } else {
             const entries = value.entries;
             const location = refKey(entries.Pg) || page;
-            const content = targets.get(location);
-            if (content?.has(entries.MCID) && entries.Stm) throw new Error(failure);
-            hit = Boolean(content?.has(entries.MCID)) || visit(entries.K,location,depth+1);
-            if (hit && Object.keys(entries).some(key => textAliases.has(key))) affected.add(value);
+            const content = targets.get(location)?.get(entries.MCID);
+            if (content && entries.Stm) throw new Error(failure);
+            merge(content);
+            merge(visit(entries.K,location,depth+1));
+            if (hit.size && Object.keys(entries).some(key => textAliases.has(key))) {
+                affected.add(value);
+                for (const group of hit) group.aliases.add(value);
+            }
         }
         active.delete(value);
         return hit;
@@ -214,7 +227,8 @@ function scrubStructureAliases(value, aliases) {
 
 function analyzePage(model, document, page, marks, environmentBonds, canvas, imagePlan) {
     const pageMatrix = pdfPageUserSpaceTransform(page);
-    const groups = marks.map(mark => {
+    const layers = createPdfOptionalContentVisibilityContext(document,{usage:'View'});
+    const groups = marks.flatMap(mark => {
         const read = key => model.resolve(mark.annotation.entries[key]);
         if (read('RO') || read('OverlayText') || ((read('F') ?? 0) & (64 | 128))) throw new Error('This PDF redaction mark has a custom appearance or is locked');
         const color = read('IC');
@@ -222,8 +236,13 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
             throw new Error('Invalid PDF redaction fill color');
         }
         const polygons = pdfRedactionPolygons(mark.rect,read('QuadPoints'));
-        return { id:mark.id, polygons, regions:polygons.map(polygon => polygon.map(p => point(pageMatrix,p))), fill:color, hits:0,
-            effects:{glyphHits:0,invisibleGlyphHits:0,pathPaints:0,imagePaints:0,ocrBlocks:0} };
+        return polygons.map((polygon,index) => {
+            const key=mark.id+'#'+index;
+            return { id:mark.id, key, area:index+1, polygons:[polygon], regions:[polygon.map(p => point(pageMatrix,p))],
+                fill:color, hits:0, aliases:new Set(), effects:{glyphHits:0,invisibleGlyphHits:0,wholeGlyphHits:0,
+                    pathPaints:0,imagePaints:0,ocrBlocks:0,selectedAnnotations:1,otherAnnotations:0,
+                    optionalContent:false,hiddenByDefault:false,...imagePlan?.details(key)} };
+        });
     });
     const regions = groups.flatMap(group => group.regions);
     const selected = new Set(marks.map(mark => mark.annotation));
@@ -237,7 +256,7 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
     }
     const targetStreams = new Map();
     const removedOcr = new Set();
-    const changedMcids = new Set();
+    const changedMcids = new Map();
     const tags = [];
     const target = stream => {
         if (!stream) throw new Error(failure);
@@ -253,13 +272,24 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
     let textOpen = false;
     const planner = createPdfPathRedactionPlanner(groups,canvas);
     const verifiedPaints = new Set();
-    const noteTaggedContent = () => {
+    const noteTaggedContent = group => {
         for (const tag of tags) {
             if (isPdfName(tag.property)) throw new Error(failure);
             const entries = tag.property?.entries ?? {};
             if (!tag.source && (Number.isSafeInteger(entries.MCID) || Object.keys(entries).some(key => textAliases.has(key)))) throw new Error(failure);
-            if (Number.isSafeInteger(entries.MCID)) changedMcids.add(entries.MCID);
-            if (Object.keys(entries).some(key => textAliases.has(key))) target(tag.source).aliases.add(tag.index);
+            if (tag.optional) {
+                group.effects.optionalContent=true;
+                if (tag.hidden) group.effects.hiddenByDefault=true;
+            }
+            if (Number.isSafeInteger(entries.MCID)) {
+                const owners=changedMcids.get(entries.MCID) ?? new Set();
+                owners.add(group);
+                changedMcids.set(entries.MCID,owners);
+            }
+            if (Object.keys(entries).some(key => textAliases.has(key))) {
+                target(tag.source).aliases.add(tag.index);
+                group.aliases.add(tag);
+            }
         }
     };
     const analysis = {
@@ -327,7 +357,8 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
                     if (textOpen || !isPdfDict(layer) || !['OCG','OCMD'].includes(pdfNameValue(layer.entries.Type))
                         || Object.keys(layer.entries).some(key=>textAliases.has(key))) throw new Error(failure);
                 }
-                tags.push({ source,index,property:optional ? undefined : property, optional, depth:0 });
+                tags.push({ source,index,property:optional ? undefined : property, optional,
+                    hidden:optional && !layers.isOptionalContentVisible(property,resources), depth:0 });
             } else if (op === 'EMC') {
                 if (!tags.length) throw new Error(failure);
                 const tag=tags.pop();
@@ -338,8 +369,11 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
             const cut = planner?.observe(node,source,index,graphics,path);
             if (cut?.hits.size) {
                 for (const edit of cut.edits) target(edit.source).paths.push(edit);
-                for (const group of cut.hits) { group.hits++; group.effects.pathPaints++; }
-                noteTaggedContent();
+                for (const group of cut.hits) {
+                    group.hits++;
+                    group.effects.pathPaints++;
+                    noteTaggedContent(group);
+                }
                 paths += 1;
             }
         },
@@ -348,11 +382,19 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
             const marks = imagePlan?.matches(page,ref,ctm);
             if (!marks) return;
             verifiedPaints.add(operation);
-            for (const group of groups) if (marks.has(group.id)) { group.hits++; group.effects.imagePaints++; }
-            if (marks.size) noteTaggedContent();
+            const layer=model.resolve(ref)?.dict?.entries.OC;
+            for (const group of groups) if (marks.has(group.key)) {
+                group.hits++;
+                group.effects.imagePaints++;
+                if (layer!==undefined) {
+                    group.effects.optionalContent=true;
+                    if (!layers.isOptionalContentVisible(layer,page.resources)) group.effects.hiddenByDefault=true;
+                }
+                noteTaggedContent(group);
+            }
         },
         text(run) {
-            const match = glyphReplacements(run,groups);
+            const match = glyphReplacements(run,groups,noteTaggedContent);
             if (!match) return;
             const state = target(run.stream);
             const nodeEdits = state.edits.get(run.operatorIndex) ?? new Map();
@@ -360,14 +402,14 @@ function analyzePage(model, document, page, marks, environmentBonds, canvas, ima
             nodeEdits.set(run.textOperandIndex,match.replacement);
             state.edits.set(run.operatorIndex,nodeEdits);
             glyphs += match.count;
-            noteTaggedContent();
         },
     };
     const interpretation = interpretPdfPage('redaction.pdf',document,page,undefined,environmentBonds,undefined,undefined,analysis);
     if (tags.length || textOpen || interpretation.diagnostics.some(diagnostic => diagnostic.severity === 'error')) throw new Error(failure);
     for (const operation of planner?.verifiedPaints ?? []) verifiedPaints.add(operation);
     assertNonTextDisjoint(interpretation.renderOps,regions,verifiedPaints);
-    if (groups.some(group => !group.hits)) throw new Error(planner ? 'Every selected mark must intersect text or a supported path or image.' : 'Every selected mark must intersect text.');
+    const reached = new Set(groups.filter(group=>group.hits).map(group=>group.id));
+    if (marks.some(mark => !reached.has(mark.id))) throw new Error(planner ? 'Every selected mark must intersect text or a supported path or image.' : 'Every selected mark must intersect text.');
     return { groups, targetStreams, removedOcr, changedMcids, glyphs, paths };
 }
 
@@ -393,7 +435,8 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
     }
     const document = createParsedPdfDocumentFromModel(model);
     const imagePlan = canvas && preparePdfImageRedaction(model,document.pages,new Map([...byPage].map(([number,marks])=>[number,
-        marks.map(mark=>({ id:mark.id,polygons:pdfRedactionPolygons(mark.rect,model.resolve(mark.annotation.entries.QuadPoints)) }))])));
+        marks.flatMap(mark=>pdfRedactionPolygons(mark.rect,model.resolve(mark.annotation.entries.QuadPoints))
+            .map((polygon,index)=>({id:mark.id+'#'+index,polygons:[polygon]})))])));
     const changes = [...imagePlan?.changes ?? []];
     const staleThumbnails = new Set();
     const contentStreams = [];
@@ -412,7 +455,7 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
     for (const [pageNumber,marks] of byPage) {
         const page = document.pages[pageNumber-1];
         const result = analyzePage(model,document,page,marks,environmentBonds,canvas,imagePlan);
-        coverage.push(...result.groups.map(({id,effects})=>({page:pageNumber,id,...effects})));
+        coverage.push(...result.groups.map(group=>({page:pageNumber,group})));
         glyphs += result.glyphs;
         paths += result.paths;
         ocrBlocks += result.removedOcr.size;
@@ -484,7 +527,10 @@ export function planPdfContentRedaction(source, request, environmentBonds, canva
         report: { glyphs, ocrBlocks, paths, images: imagePlan?.images ?? 0, imageMasks: imagePlan?.masks ?? 0,
             ...(imagePlan?.alternates ? {alternateImages:imagePlan.alternates} : {}),
             ...(staleThumbnails.size ? {removedThumbnails:staleThumbnails.size} : {}),
-            marks: request.markIds.length, coverage,
+            marks: request.markIds.length, coverage:coverage.map(({page,group})=>({
+                page,id:group.id,area:group.area,polygon:group.polygons[0],imageMasks:0,alternateImages:0,
+                ...group.effects,semanticAliases:group.aliases.size,
+            })),
             scope: {
                 kind:'selected-regions', included:['visible-and-hidden-text','optional-content','semantic-aliases','ocr-lines',
                     ...(imagePlan?.alternates ? ['alternate-images'] : []),

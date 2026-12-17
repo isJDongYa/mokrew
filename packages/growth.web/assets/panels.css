@@ -2431,7 +2431,11 @@ figure.pdf-geometry-preview figcaption { margin-block-start: 4px }
 .pdf-clean-copy .pdf-clean-copy-footer > button, .pdf-text-redaction .pdf-clean-copy-footer > button {
   inline-size: auto; white-space: nowrap; flex: 0 0 auto; gap: 6px
 }
-.pdf-text-redaction .pdf-clean-copy-footer { justify-content: flex-end }
+.pdf-text-redaction .pdf-clean-copy-footer { justify-content: flex-end; flex-wrap: wrap }
+.pdf-text-redaction .pdf-clean-copy-footer button[hidden] { display: none }
+.pdf-redaction-areas fieldset { margin: 6px 0; min-width: 0; padding: 6px 10px; border: 1px solid var(--line) }
+.pdf-redaction-areas .pdf-redaction-transfer { grid-template-columns: minmax(0,1fr) auto; overflow-wrap: anywhere }
+.pdf-redaction-areas dd { font-variant-numeric: tabular-nums }
 .pdf-redaction-transfer { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 4px 12px; margin: 0; }
 .pdf-redaction-transfer dt { color: var(--muted); }
 .pdf-redaction-transfer dd { margin: 0; overflow-wrap: anywhere; }

@@ -3900,9 +3900,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const filename = safeFilename(original.document.name.replace(/\.pdf$/iu, ''), 'document') + '-redacted.pdf';
           showPdfRedactedCopy(app, marks, { page, annotationId },
             {name:original.document.name,revision:original.document.revision,filename,hasLayers}, signal, async (markIds,cancel) => {
+            const result=await get({view:'redaction-plan',markIds},cancel);
+            cancel.throwIfAborted();
+            if(result.document.id!==original.document.id || result.document.revision!==original.document.revision ||
+                result.content.stage!=='planned')throw new Error(local(['请重新选择 PDF 遮盖标记','Choose the PDF redaction marks again']));
+            return list(result.content.coverage);
+          },async (markIds,cancel)=>{
             const result = await get({ view: 'content-redacted-copy', markIds }, cancel);
             cancel.throwIfAborted();
-            if (original.document.revision !== result.document.revision) {
+            if (original.document.id !== result.document.id || original.document.revision !== result.document.revision) {
               throw new Error(local(['请重新选择 PDF 遮盖标记', 'Choose the PDF redaction marks again']));
             }
             const bytes = Uint8Array.from(atob(text(result.content.base64)), char => char.charCodeAt(0));
