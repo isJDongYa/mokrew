@@ -561,6 +561,9 @@ try {
       ...(process.env.MOKREW_PPTX_SCENARIO==='sceneRevisions' ? {
         sceneRevisions: ['./check-pptx-scene-revisions-desktop.mjs','sceneSamples','checkSceneRevisions'],
       } : {}),
+      ...(process.env.MOKREW_PPTX_SCENARIO==='ownerRevisions' ? {
+        ownerRevisions:['./check-pptx-owner-revisions-desktop.mjs','ownerSamples','ownerDesktop'],
+      } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='markerStages' ? {
         markerStages: ['./check-pptx-marker-desktop.mjs','markerFixtures','checkMarker'],
       } : {}),
@@ -839,6 +842,7 @@ try {
         copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'pptx', name), join(project, basename(name)));
       }
       pptxScenarios.push(module[checkExport]);
+      if (scenario==='ownerRevisions') module.prepareOwnerCopies(project);
       if (scenario==='uiBenchmark') module.prepareUiPerformance(project);
       if (scenario==='externalWaveReview') module.prepareExternalWaveReview(project);
       if (scenario==='externalWaveEnd') module.prepareExternalWaveEnd(project);
