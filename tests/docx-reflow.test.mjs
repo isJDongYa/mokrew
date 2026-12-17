@@ -103,3 +103,17 @@ test('DOCX discards older checkpoints and scopes style changes to resolved consu
   assert.deepEqual(frame(18,'desktop','b').invalidatedBy,['font']);
   assert.equal(frame(18,'desktop','a').measured,2);
 });
+
+test('DOCX print packaging survives a save of the pinned node only',async()=>{
+  const {finishWordPrint}=await import('../dist/tree/node_modules/@mokrew/growth.web/dist/ui/word-print-snapshot.js');
+  const signal=new AbortController().signal;
+  const source={id:'doc',path:'/project/test.docx',revision:7,dirty:true,binding:'A',historyNode:'N'};
+  const saved={...source,revision:8,dirty:false,savedNode:'N'};
+  const send=async rev=>{if(rev===7)throw new Error('stale');return rev};
+  assert.equal(await finishWordPrint(source,signal,async()=>saved,send),8);
+  for(const change of [{binding:'B'},{historyNode:'edited'},{savedNode:'edited'},{dirty:true},{revision:9},{id:'other'},{path:'copy'}]){
+    await assert.rejects(finishWordPrint(source,signal,async()=>({...saved,...change}),send),/stale/u);
+  }
+  const abort=new AbortController();
+  await assert.rejects(finishWordPrint(source,abort.signal,async()=>{abort.abort();return saved},send),{name:'AbortError'});
+});

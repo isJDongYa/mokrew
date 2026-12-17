@@ -39,16 +39,41 @@ const emphasis = [
 
 export type WordFormatRange = { paragraph?: Fields; start: number; end: number };
 
+// Table cells are part of the body story. Enumerate their paragraphs once
+// in logical order, regardless of how many page fragments show the header.
+// Other stories keep their own address space and must not enter this range.
+function bodyTextRange(blocks: Fields[], range: WordRevisionRange) {
+  const paragraphs:Fields[]=[];
+  let collecting=false, complete=false;
+  function visit(items: Fields[]) {
+    for (const block of items) {
+      if (complete) return;
+      if (block.type==='table') {
+        for (const row of records(block.rows)) for (const cell of records(row.cells)) {
+          if (complete) return;
+          visit(records(cell.blocks));
+        }
+      } else if (block.type==='paragraph') {
+        if (block.id===range.start.paragraphId) collecting=true;
+        if (!collecting) continue;
+        complete=block.id===range.end.paragraphId;
+        if (!complete || range.end.offset>0) paragraphs.push(block);
+      }
+    }
+  }
+  visit(blocks);
+  return complete ? paragraphs : [];
+}
+
 // Use the same logical text and paragraph boundaries in the ribbon and side panel.
 // An end point at offset zero does not include the next paragraph.
 export function wordFormattingTarget(bodyBlocks: Fields[], paragraph: Fields | undefined,
   range: WordRevisionRange | undefined, start: number, end: number) {
   const from = range && bodyBlocks.findIndex(block => block.id === range.start.paragraphId);
   const to = range && bodyBlocks.findIndex(block => block.id === range.end.paragraphId);
-  const aligned = from !== undefined && to !== undefined && from >= 0 && to > from
-    ? bodyBlocks.slice(from, to + (range?.end.offset ? 1 : 0)).filter(block => block.type === 'paragraph')
-    : paragraph ? [paragraph] : [];
   const across = range && range.start.paragraphId !== range.end.paragraphId;
+  // Preserve top-level indices for structural commands such as table conversion.
+  const aligned = across ? bodyTextRange(bodyBlocks,range) : paragraph ? [paragraph] : [];
   const parts = across ? aligned.map(block => ({ paragraph: block,
     start: block.id === range.start.paragraphId ? range.start.offset : 0,
     end: block.id === range.end.paragraphId ? range.end.offset : stringValue(block.text).length,

@@ -129,3 +129,126 @@ export async function checkWordProgress(ctx){
  assert.equal(report.final.dirty,false);
  assert.equal(report.disk,report.source);
 }
+
+export async function checkWordParallelOutput(ctx){
+ const {evaluate,until,tree,project,shot,activeDocument,host,hit,savedChecklistSamples}=ctx;
+ const {localDocxDriver}=await import('./check-docx-visual-desktop.mjs');
+ const {unzipSync,strFromU8}=await import('fflate');
+ const [name]=progressFiles,test=probe(ctx,name),d=localDocxDriver(ctx);
+ const raw=()=>readFileSync(join(project,name));
+ const report={name,source:hash(raw()),build:hash(readFileSync(join(tree,'tree-lock.json'))),events:[]};
+ const record=()=>test.report('parallel',report);
+ const id='word:para:E0000000',key=paper+' p[data-paragraph="'+id+'"]';
+ await test.open();
+ const state=async(label)=>{
+   const value=await d.status();
+   const {text}=await test.read({scope:'paragraph',id});
+   const event={label,text,id:value.id,path:value.path,cursor:value.cursor,revision:value.revision,history:value.historyNode,binding:value.binding,savedNode:value.savedNode,
+     ast:value.astRevision,dirty:value.dirty,disk:hash(raw())};
+   report.events.push(event);record();return event;
+ };
+ const initial=await state('initial');
+ assert.equal(initial.text,'ALPHA 417');
+ const first='ALPHA 417 OPEN',next='ALPHA 417 SAVED';
+ const edit=(from,to)=>test.edit({kind:'word.editTextSelection',paragraphId:id,startOffset:initial.text.length,endOffset:from.length,
+   text:to.slice(initial.text.length)});
+ await edit(initial.text,first);
+ await d.expect(key,first);
+ const changed=await state('source');
+ assert.ok(changed.dirty&&changed.disk===report.source);
+ await d.history('撤销');await d.expect(key,initial.text);
+ assert.equal((await state('undo')).cursor,initial.cursor);
+ await d.history('重做');await d.expect(key,first);
+ const pinned=await state('pinned');
+ await evaluate(`(()=>{
+   const original=window.fetch,download=HTMLAnchorElement.prototype.click,url=URL.createObjectURL,reports=window.outputs={},pdfs=new Map();
+   URL.createObjectURL=function(blob){
+     const id=url.call(this,blob);if(blob.type==='application/pdf')pdfs.set(id,blob);return id;
+   };
+   HTMLAnchorElement.prototype.click=function(){
+     if(!this.download||!pdfs.has(this.href))return download.call(this);
+     reports.name=this.download;
+     const reader=new FileReader();
+     reader.onload=()=>{reports.data=String(reader.result).split(',',2)[1]};
+     reader.readAsDataURL(pdfs.get(this.href));
+   };
+   window.fetch=async function(url,opts){
+     if(url!=='/api/action'||typeof opts?.body!=='string')return original.call(this,url,opts);
+     const {action,args}=JSON.parse(opts.body);
+     if(action!=='document.preview'||args.view!=='word-print-pdf')return original.call(this,url,opts);
+     if(!reports.pin){
+       reports.pin={id:args.id,revision:args.revision,count:args.plan.length};
+       reports.attempts=[];
+       await new Promise(done=>reports.release=done);
+     }
+     const reply=await original.call(this,url,opts);
+     reports.attempts.push({status:reply.status,revision:args.revision,bytes:args.base64.length,count:args.plan.length});
+     reports.status=reply.status;
+     if(!reply.ok)reports.error=await reply.clone().text();
+     return reply;
+   };
+   reports.restore=()=>{reports.release?.();URL.createObjectURL=url;HTMLAnchorElement.prototype.click=download;window.fetch=original};
+ })()`);
+ try{
+   await hit('open print preview','.document-ribbon button[aria-label="打印预览"]:enabled, .office-quick-actions button[aria-label="打印预览"]:enabled');
+   await until(()=>evaluate('Boolean(document.querySelector("'+dialog+' .word-print-paper"))'),'paper preview');
+   await shot('parallel-preview');
+   await hit('create print PDF',dialog+' [data-word-print-export-pdf]:not(:disabled)');
+   report.pin=await until(()=>evaluate('outputs.pin'),'print before packaging',60000);
+   assert.equal(report.pin.revision,pinned.revision);
+   assert.equal(report.pin.id,pinned.id);
+   const documentId=await activeDocument();
+   await host.runtime.dispatch('document.save',{id:documentId,revision:pinned.revision});
+   const saved=await state('ordinary-save');
+   assert.equal(saved.history,pinned.history);
+   assert.ok(!saved.dirty&&saved.disk!==report.source);
+   assert.equal(saved.path,initial.path);
+   assert.equal(saved.cursor,pinned.cursor);
+   const ordinary=raw();
+   writeFileSync(join(savedChecklistSamples,'ordinary.docx'),ordinary);
+   assert.ok(strFromU8(unzipSync(ordinary)['word/document.xml']).includes(' OPEN'));
+   await evaluate('outputs.release()');
+   await until(()=>evaluate('outputs.status===200'),'finish packaging',20000).catch(async e=>{
+     report.attempts=await evaluate('outputs.attempts');report.error=await evaluate('outputs.error');record();throw e;
+   });
+   report.attempts=await evaluate('outputs.attempts');
+   assert.deepEqual(report.attempts.map(t=>t.revision),[pinned.revision,saved.revision]);
+   assert.equal(report.attempts[0].bytes,report.attempts[1].bytes);
+   assert.equal(saved.history,saved.savedNode);
+   await until(()=>evaluate('Boolean(outputs.data)'),'download ready',30000);
+   report.download=await evaluate('outputs.name');
+   const bytes=Buffer.from(await evaluate('outputs.data'),'base64');
+   report.printHash=hash(bytes);
+   writeFileSync(join(savedChecklistSamples,'parallel.pdf'),bytes);
+   assert.notEqual(report.printHash,saved.disk);
+   assert.match(report.download,/\.pdf$/iu);
+   const check=getDocument({data:new Uint8Array(bytes),verbosity:0,isEvalSupported:false});
+   try{
+     const pdf=await check.promise;
+     report.count=pdf.numPages;
+     assert.equal(report.count,report.pin.count);
+     const sheet=await pdf.getPage(1);
+     report.start=(await sheet.getTextContent()).items.map(v=>v.str).join('').slice(0,136);
+     assert.match(report.start.replace(/\s/gu,''),/ALPHA417OPEN/u);
+   }finally{await check.destroy()}
+   await hit('close preview',dialog+' button[aria-label="关闭"]');
+   const completed=await state('after-print');
+   assert.deepEqual(completed,{...saved,label:'after-print'});
+   await d.history('撤销');await d.expect(key,initial.text);
+   assert.equal((await state('undo-after-save')).cursor,initial.cursor);
+   await d.history('重做');await d.expect(key,first);
+   assert.equal((await state('redo-after-save')).history,pinned.history);
+   await edit(first,next);await d.expect(key,next);await state('newer');
+   await d.history('撤销');await d.expect(key,first);
+   await d.history('重做');await d.expect(key,next);
+   await test.reopen();
+   const final=await state('reopened');
+   assert.equal(final.text,next);
+   assert.equal(final.path,initial.path);
+   assert.notEqual(final.disk,saved.disk);
+   await shot('parallel-reopened');
+   assert.equal(hash(readFileSync(join(savedChecklistSamples,'parallel.pdf'))),report.printHash);
+   record();
+ }finally{await evaluate('outputs.restore()')}
+ ctx.passed('DOCX-07-SV-02');
+}

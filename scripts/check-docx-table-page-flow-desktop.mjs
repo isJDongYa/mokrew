@@ -205,6 +205,16 @@ export async function checkTablePageFlow(context) {
   const reopened=await snapshot();
   test.report('flow-reopened',reopened);
   verify(reopened,await test.pages('flow-reopened-metrics'),'reopened');
+  const logical=await test.read({scope:'table',id:source.id,limit:20});
+  assert.equal(logical.items.length,6);
+  assert.equal(new Set(logical.items.map(r=>r.id)).size,6);
+  const repeated=logical.items.filter(r=>r.repeatHeader);
+  assert.deepEqual(repeated.map(r=>r.id),unchanged.map(h=>h.id));
+  for(const [i,head]of repeated.entries()){
+    assert.deepEqual(head.cells[0].paragraphIds,[ids[i]]);
+    assert.equal((await test.read({scope:'paragraph',id:ids[i]})).text,expected.get(ids[i]));
+  }
+  data.headers=logical.items;
   const saved=parts();
   data.saved=copy.check();
   assert.notEqual(data.saved,input);
@@ -250,4 +260,89 @@ export async function checkTablePageFlow(context) {
     headerOnlyRows:only.length,headerOnlyPages:only.map(i=>i.physical),mergedSpans:spans,guardDecisions};
   test.report('table-page-flow',data);
   passed('DOCX-TB-08','DOCX-FL-29','DOCX-FL-30');
+}
+
+// A two-track master spans both a page boundary and a later vertical
+// continuation. Its text cursor must advance independently of the right track.
+export async function checkMergedPageFlow(context) {
+  const {project,until,evaluate,shot,passed,tree}=context;
+  const [name]=tablePageFlowFixtures;
+  const copy=assertTestCopy(project,name),test=probe(context,name);
+  const d=localDocxDriver(context);
+  test.prepare((xml,parts)=>fixture(xml,parts)
+    .replace('<w:gridCol w:w="1800"/>','<w:gridCol w:w="900"/><w:gridCol w:w="900"/>')
+    .replaceAll('<w:tcW w:w="1800" w:type="dxa"/>','$&<w:gridSpan w:val="2"/>'));
+  const result={name,source:copy.hash,input:copy.check(),build:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(),stages:[]};
+  const original='Merged';
+  const added=Array.from({length:36},(_,i)=>' '+String(i+1).padStart(2,'0')+' 簇').join('');
+  const expanded=original+added;
+  await test.open();
+  const {id,rows}=(await d.word()).blocks[0];
+  const [master]=rows[3].cells;
+  const paragraphId=master.blocks[0].id;
+  const target='[data-paragraph="'+paragraphId+'"]';
+  const inspectState=async(label,value)=>{
+    await until(async()=>(await evaluate('Array.from(document.querySelectorAll(".document-body '+target.replaceAll('"','\\"')+'"),p=>p.textContent).join("")'))===value,'paint '+label);
+    const pages=await test.pages('merged-'+label);
+    const read=await test.read({scope:'table',id,limit:20});
+    const author=await test.read({scope:'paragraph',id:paragraphId,limit:500});
+    const tracks=await evaluate(`Array.from(document.querySelectorAll('.document-body tr[data-word-row="${rows[3].id}"]'),r=>({
+      page:Number(r.closest('[data-document-page]').dataset.documentPage),fragment:r.dataset.wordRowFragment,
+      cells:Array.from(r.cells,c=>({id:c.dataset.wordCell,col:Number(c.dataset.wordColumn),span:c.colSpan,
+        items:Array.from(c.querySelectorAll('p[data-paragraph]'),p=>p.textContent)}))}))`);
+    const progress=pages.flatMap(p=>p.items.filter(i=>i.rowId===rows[3].id));
+    const fragments=progress.filter(i=>i.paragraphId===paragraphId);
+    const {cursor,revision,dirty}=await d.status();
+    const stage={label,cursor,revision,dirty,tracks,fragments,table:read.items};
+    result.stages.push(stage);test.report('merged-flow',result);
+    assert.equal(author.text,value);
+    assert.equal(read.items.length,6);
+    assert.ok(!read.gridIssues);
+    assert.ok(read.items.every(r=>r.cells[0].colSpan===2&&r.cells.length===3));
+    assert.equal(read.items[3].cells[0].rowSpan,2);
+    assert.equal(read.items[4].cells[0].masterCellId,master.id);
+    assert.deepEqual(read.items.map(row=>row.repeatHeader),[true,true,false,false,false,false]);
+    assert.ok(tracks.length>=3);
+    assert.ok(tracks.slice(1).every(r=>r.fragment==='continuation'));
+    for(const row of tracks) {
+      assert.deepEqual(row.cells.map(c=>c.id),rows[3].cells.map(c=>c.id));
+      assert.deepEqual(row.cells.map(c=>[c.col,c.span]),[[0,2],[2,1],[3,1]]);
+    }
+    assert.equal(tracks.flatMap(t=>t.cells[0].items).join(''),value);
+    assert.deepEqual(progress.filter(i=>i.cellId===rows[3].cells[2].id).map(i=>i.text),labels);
+    assert.deepEqual(tracks.flatMap(t=>t.cells[1].items),['Inset','Nested-1','Nested-2','Inset-end']);
+    assert.equal(fragments.map(i=>i.text).join(''),value);
+    if(value!==original){
+      assert.ok(fragments.length>1);
+      assert.ok(fragments.length<tracks.length);
+      assert.ok(tracks.at(-1).cells[0].items.length===0&&tracks.at(-1).cells[2].items.length>0);
+    }
+    return stage;
+  };
+  const initial=await inspectState('initial',original);
+  const replace=(from,to)=>test.edit({kind:'word.editTextSelection',paragraphId,startOffset:original.length,endOffset:from.length,text:to.slice(original.length)});
+  await replace(original,expanded);
+  const changed=await inspectState('expanded',expanded);
+  assert.equal(changed.cursor,initial.cursor+1);
+  await shot('both-tracks-advanced');
+  await d.history('撤销');
+  assert.deepEqual((await inspectState('undo',original)).tracks,initial.tracks);
+  await d.history('重做');
+  assert.deepEqual((await inspectState('redo',expanded)).tracks,changed.tracks);
+  await test.reopen();
+  const cold=await inspectState('reopened',expanded);
+  assert.deepEqual(cold.tracks,changed.tracks);
+  await shot('both-tracks-reopened');
+  result.saved=copy.check();
+  const xml=strFromU8(unzipSync(readFileSync(join(project,name)))[main]);
+  assert.equal((xml.match(/<w:gridSpan w:val="2"/gu)||[]).length,6);
+  assert.equal((xml.match(/<w:vMerge[\s/]/gu)||[]).length,2);
+  await context.mouseClick('button.document-mode[aria-label="编辑"]');
+  await d.observe('.document-body[data-word-paper-editor]');
+  await replace(expanded,original);
+  assert.deepEqual((await inspectState('shortened',original)).tracks,initial.tracks);
+  await d.history('撤销');
+  assert.deepEqual((await inspectState('restored',expanded)).tracks,changed.tracks);
+  test.report('merged-flow',result);
+  passed('DOCX-07-FL-02');
 }

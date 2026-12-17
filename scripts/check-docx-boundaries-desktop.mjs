@@ -263,6 +263,19 @@ export async function checkWordLayoutProfile(ctx){
   assert.deepEqual(again.step.layout.lines,baseline.layout.lines);
   const drop=await checkHistory('undo','撤销',short,-1);
   assert.equal(drop.layout.lines.length,1);
-  await checkHistory('redo','重做',long,1);
+  const restored=await checkHistory('redo','重做',long,1);
+  assert.deepEqual(restored.layout.lines,baseline.layout.lines);
+  await edit(restored,short.length,long.length,'');
+  const deleted=await state('delete-tail',short);
+  assert.equal(deleted.layout.lines.length,1);
+  assert.deepEqual(deleted.layout.lines,first.layout.lines);
+  await shot('rejoined-after-tail-delete');
+  await checkHistory('undo-tail','撤销',long,-1);
+  const redone=await checkHistory('redo-tail','重做',short,1);
+  await edit(redone,short.length,short.length,long.slice(short.length));
+  const expanded=await state('extend-again',long);
+  assert.deepEqual(expanded.layout.lines,baseline.layout.lines);
+  await checkHistory('undo-extend','撤销',short,-1);
+  await checkHistory('redo-extend','重做',long,1);
   await save(long);
 }

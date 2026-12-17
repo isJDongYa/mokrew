@@ -229,6 +229,7 @@ import { wordRulers } from './word-ruler.js';
 import { wordInspectorNumber } from './word-inspector-number.js';
 import { wordHeadingTree, type WordHeading } from './word-heading-tree.js';
 import { hiddenWordPaperBlocks, mountWordPaperFolds, wordPaperHeadingRanges } from './word-paper-fold.js';
+import { finishWordPrint } from './word-print-snapshot.js';
 import { openWordPrintPreview, wordPrintSelection } from './word-print-view.js';
 import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
@@ -652,6 +653,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   const wordReflowCache = {};
   let wordLayoutProfile:DocxLayoutProfile = docxLayoutProfiles.standard;
   let fontEpoch=0;
+  // A measurement made during a load is provisional. Identical advances
+  // for a probe string do not prove the same breaks in notes or table rows.
+  let measuredDuringFontLoad=false;
   // The first read-only pass may end at an authored page boundary. A jump,
   // printing and idle continuation all consume the same pending pass, once.
   let firstWordPass=true;
@@ -682,7 +686,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const serial = nextPaperSerial();
     window.clearTimeout(paperPositionsTimer);
     paperPositionsTimer = window.setTimeout(() => {
-      if (disposed || generation !== paperPositionGeneration || document?.revision !== revision
+      if (disposed || measuredDuringFontLoad || generation !== paperPositionGeneration || document?.revision !== revision
         || paperInput.composing || !documentRoot.isConnected || wordMailMerge?.previewing) return;
       // A virtualized page may have parked its children in a DocumentFragment.
       // Off-screen content has the same AST addresses without forcing a mount.
@@ -2051,8 +2055,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       documentRoot.addEventListener('compositionend',refreshWordFontMetrics,{once:true,signal:viewEvents.signal});
       return;
     }
+    if (window.document.fonts.status!=='loaded') return;
     const before=wordFontMetricsId(wordTypography);
-    if (before===wordFontMetricsId(wordTypography,true)) return;
+    if (before===wordFontMetricsId(wordTypography,true) && !measuredDuringFontLoad) return;
+    // Replace a provisional prefix with a fresh prefix at the same revision.
+    // Do not promote it to a full layout on a font notification alone.
+    if (wordPrefix) firstWordPass=true;
     clearPaperPositions();
     wordTypography.availability.clear();
     fontEpoch++;
@@ -6838,6 +6846,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const caretPage = focus?.checkVisibility() && focus.getBoundingClientRect().bottom > documentRoot.getBoundingClientRect().top
       && focus.getBoundingClientRect().top < documentRoot.getBoundingClientRect().bottom
       ? Number(focus.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) : undefined;
+    const output = <T>(view: 'word-print-pdf'|'word-print-images', base64: string, plan: unknown, signal: AbortSignal) =>
+      finishWordPrint(item, signal, () => app.api<View>('document.status', scope, signal),
+        revision => app.api<{content:T}>('document.preview', {...scope, view, revision, base64, plan}, signal));
     const dialog = openWordPrintPreview(app, {
       directPrint, quickPrint:mode==='quick', selectionAvailable:Boolean(selectedWord), sectionIds:list(word.sections).map(s=>text(s.id)),
       fieldsAvailable:!merged && !hasRevisions && list(word.fields).some(f=>!f.locked),
@@ -6850,15 +6861,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       binding: reverseFold ? 'right' : 'left',
       pagesPerBooklet: number(obj(settings.values).bookFoldPrintingSheets),
       finalize: async (base64, plan, signal) => {
-        const result = await app.api<{ content: { base64: string } }>('document.preview', {
-          ...scope, view: 'word-print-pdf', revision: item.revision, base64, plan,
-        }, signal);
+        const result = await output<{base64:string}>('word-print-pdf', base64, plan, signal);
         return result.content.base64;
       },
       images: async (base64, plan, signal) => {
-        const result = await app.api<{ content: { images: import('./office-print.js').PrintedWordImage[] } }>('document.preview', {
-          ...scope, view: 'word-print-images', revision: item.revision, base64, plan,
-        }, signal);
+        const result = await output<{images:import('./office-print.js').PrintedWordImage[]}>('word-print-images', base64, plan, signal);
         return result.content.images;
       },
       read: async (markup, signal, output) => {
@@ -7574,7 +7581,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!result) {
       const pass = failure?.passes.at(-1);
       const rounds = failure?.passes.length;
-      const ids = [...(pass?.fields ?? []), ...(pass?.paragraphs ?? [])].slice(0,3).join(', ');
+      // Rebuilding the contents replaces its generated paragraphs. Report
+      // the source field, not just the first headings displaced by the loop.
+      const sourceIds = rebuild ? list(word.fields)
+        .filter(field => contentsRows.has(text(field.paragraphId)) && /^TOC(?:\s|$)/iu.test(text(field.instruction)))
+        .map(field => text(field.id)) : [];
+      const ids = [...new Set([...sourceIds, text(command.tableId), ...(pass?.fields ?? []),
+        ...(pass?.paragraphs ?? [])].filter(Boolean))].slice(0,3).join(', ');
       const cause = failure?.status === 'cycle'
         ? local(['分页出现周期为 ' + failure.cycleLength + ' 的循环', 'Page layout repeated every ' + failure.cycleLength + ' passes'])
         : local(['分页尚未稳定', 'Pagination did not stabilize']);
@@ -12735,6 +12748,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     wordPictures.clear();
     wordGraphics.clear();
     wordPapers = [];
+    measuredDuringFontLoad=false;
     wordPrefix = undefined;
     wordCaretPage = undefined;
     editableWordFragments = undefined;
@@ -12843,6 +12857,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         firstWordPass=false;
         const limited=boundary===undefined?word:{...word,blocks:list(word.blocks).slice(0,boundary),
           sections:list(word.sections).map(section=>({...section,endBlockIndex:boundary}))};
+        const loading = window.document.fonts.status==='loading';
         const pages = flowMode ? [renderWordFlow(word, flowMode)]
           : renderWordPapers(limited, documentRoot, wordReview.mode === 'markup', false, !editable, foldedBlocks);
         if (boundary!==undefined) {
@@ -12877,6 +12892,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
         });
         wordPapers = flowMode ? [] : pages;
+        if (!flowMode && (loading || window.document.fonts.status==='loading')) {
+          measuredDuringFontLoad=true;
+          clearPaperPositions();
+          void window.document.fonts.ready.then(()=>{
+            if (!controller.signal.aborted && measuredDuringFontLoad && wordPapers===pages) refreshWordFontMetrics();
+          });
+        }
         schedulePaperPositions();
         mountWordNoteParagraphs(pages, word);
         const noteTarget = wordReadingOrder(pages, id, local, wordEditable());

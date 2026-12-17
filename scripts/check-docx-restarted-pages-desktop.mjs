@@ -61,3 +61,55 @@ export async function checkRestartedPages(ctx){
   assert.equal((await status()).dirty,false);
   await shot('restarted-reopened');
 }
+
+export async function checkNumberInvalidation(ctx){
+  const {tree,project,until,evaluate,shot,passed}=ctx;
+  const [name]=numberFixtures,file=join(project,name);
+  const digest=()=>createHash('sha256').update(readFileSync(file)).digest('hex');
+  const test=probe(ctx,name);
+  const output={name,build:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(),source:digest(),events:[]};
+  const sect='<w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="9000" w:h="7600"/><w:pgMar w:left="720" w:top="720" w:bottom="720" w:right="720"/><w:pgNumType w:fmt="decimal" w:start="1"/></w:sectPr>';
+  const p=(text,pr='')=>'<w:p><w:pPr>'+pr+'</w:pPr><w:r><w:t>'+text+'</w:t></w:r></w:p>';
+  const body=p('A')+p('First section ends',sect)+Array.from({length:6},(_,i)=>
+    p('Opening '+(i+1),i?'<w:pageBreakBefore/>':'')+p('Still paragraph '+(i+1))).join('')+sect;
+  test.prepare(xml=>xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+body+'</w:body>'));
+  output.input=digest();
+  await test.open();
+  const status=async()=>ctx.host.runtime.dispatch('document.status',{id:await ctx.activeDocument()});
+  const take=async(label,start)=>{
+    const expected=['1',...Array.from({length:6},(_,i)=>String(i+start))];
+    await until(()=>evaluate('Array.from(document.querySelectorAll(".document-body [data-document-page]"),p=>p.dataset.pageLabel).join("/")==="'+expected.join('/')+'"'),'display folios '+label);
+    const pages=await test.pages('folios-'+label);
+    const {revision,cursor,dirty}=await status();
+    const stats=await evaluate('JSON.parse(document.querySelector(".document-body [data-document-page]").dataset.wordReflow||"null")');
+    const v={label,revision,cursor,dirty,stats,disk:digest(),layoutId:pages[0].layoutId,labels:pages.map(p=>p.label),
+      heads:pages.map(p=>p.items[0].paragraphId),pages:pages.map(p=>({section:p.sectionId,items:p.items.map(i=>[i.paragraphId,i.text,i.startOffset,i.endOffset])}))};
+    output.events.push(v);
+    test.report('folios',output);
+    assert.deepEqual(v.labels,expected);
+    const first=output.events[0];
+    assert.deepEqual(v.heads,first.heads);
+    assert.deepEqual(v.pages,first.pages);
+    if(!['base','cold'].includes(label)){
+      assert.equal(stats.reason,'environment');
+      assert.ok(stats.invalidatedBy.includes('sections'));
+      for(const key of ['restored','restoredAfter','restoredRows','reused'])assert.equal(stats[key],0,key);
+    }
+    return v;
+  };
+  const baseline=await take('base',1);
+  const edit=pageNumberStart=>test.edit({kind:'word.setSectionLayout',sectionId:baseline.pages[1].section,pageNumberStart});
+  await edit(98);
+  const changed=await take('changed',98);
+  assert.notEqual(changed.layoutId,baseline.layoutId);
+  await shot('folios-new-section');
+  await test.history('撤销');
+  assert.equal((await take('undo',1)).layoutId,baseline.layoutId);
+  await test.history('重做');
+  assert.equal((await take('redo',98)).layoutId,changed.layoutId);
+  await test.reopen();
+  const cold=await take('cold',98);
+  assert.ok(cold.disk!==output.input&&!cold.dirty);
+  await shot('folios-cold');
+  passed('DOCX-07-PG-13');
+}

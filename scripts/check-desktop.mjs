@@ -1359,11 +1359,32 @@ try {
     } : docxBatch === '45' ? {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
+      ...(process.env.MOKREW_DOCX_SCENARIO==='mergedPageFlow' ? {
+        mergedPageFlow: ['./check-docx-table-page-flow-desktop.mjs','tablePageFlowFixtures','checkMergedPageFlow'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='resumeTables' ? {
         resumeTables: ['./check-docx-resume-desktop.mjs','resumeFiles','checkResumeTables'],
       } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='resumeChain' ? {
         resumeChain: ['./check-docx-resume-desktop.mjs','resumeFiles','checkResumeChain'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='fieldFeedback' ? {
+        fieldFeedback: ['./check-docx-field-feedback-desktop.mjs','fieldPaginationFixtures','checkWordFieldFeedback'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='numberInvalidation' ? {
+        numberInvalidation: ['./check-docx-restarted-pages-desktop.mjs','numberFixtures','checkNumberInvalidation'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='fontTasks' ? {
+        fontTasks: ['./check-docx-font-tasks-desktop.mjs','fontTaskFiles','checkFontTasks'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='crossPageSelection' ? {
+        crossPageSelection: ['./check-docx-cross-page-selection-desktop.mjs','crossPageFiles','checkCrossPageSelection'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='storyAddresses' ? {
+        storyAddresses: ['./check-docx-story-addresses-desktop.mjs','storyAddressFiles','checkStoryAddresses'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='parallelOutput' ? {
+        parallelOutput: ['./check-docx-progress-desktop.mjs','progressFiles','checkWordParallelOutput'],
       } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='fieldDigits' ? {
         fieldDigits: ['./check-docx-field-pagination-desktop.mjs','fieldPaginationFixtures','checkDocxFieldDigits'],
