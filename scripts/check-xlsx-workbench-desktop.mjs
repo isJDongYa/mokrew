@@ -429,7 +429,7 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
     field.value = 'Pending';
     field.dispatchEvent(new Event('input',{bubbles:true}));
   })()`);
-  await hit('run the native worksheet search',find + ' button[aria-label="查找匹配项"]');
+  await hit('run the native worksheet search',find + ' button[aria-label="查找全部"]');
   await wait(find + ' [data-sheet-find-cell="B5"]','the narrow overflow Find actually reads a native cell');
   await shot('xlsx-46-narrow-overflow-executed');
   await mouseClick(find+' button[aria-label="关闭"]');

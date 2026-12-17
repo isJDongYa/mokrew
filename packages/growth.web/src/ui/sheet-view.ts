@@ -2459,7 +2459,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       apply(result);
     });
   }
-  function selectCellsByCondition(mode:string,valueType=''): void {
+  function selectCellsByCondition(mode:string,valueTypes:string[]=[]): void {
     const source = selectionAnchor();
     if (options.signal.aborted || !source || !current || entry || writing || composing || !selectedRanges.length) return;
     const single = selectedRanges[0];
@@ -2509,7 +2509,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           return area && selectionContains(area,target.start.row,target.start.column);
         });
       })});
-    } else requestNavigation({view:'selection-locate',ranges,mode,valueType,basis:address(active)},select,false);
+    } else requestNavigation({view:'selection-locate',ranges,mode,valueTypes,basis:address(active)},select,false);
   }
   function selectDataRegion(): void {
     if (selectedRanges.length === 1 && selectedRanges[0] === 'A1:XFD1048576') return;

@@ -270,7 +270,7 @@ export async function checkLocalNavigation({activeDocument,project,host,evaluate
       const action=label=>box+' button[aria-label="'+label+'"]';
       await wait(box);
       await hit('go to special',action('定位条件'));
-      await fill(box+' select[aria-label="定位条件"]',mode);
+      await hit('select structural condition',box+' input[name="locate-condition"][value="'+mode+'"]');
       await hit('apply structural condition',action('定位'));
       await frames();
     };

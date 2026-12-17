@@ -313,7 +313,7 @@ export async function checkXlsxReview({ openOffice, reopenSavedOffice, readable,
       control.value = ${JSON.stringify(text)};
       control.dispatchEvent(new Event('input', { bubbles: true }));
     })()`);
-    await hit('search the saved native review entries', search + ' button[aria-label="查找匹配项"]:not(:disabled)');
+    await hit('search the saved native review entries', search + ' button[aria-label="查找全部"]:not(:disabled)');
     const match = search + ' [data-sheet-find-cell=' + JSON.stringify(reference) + ']';
     await until(() => evaluate(`${ui(search + ' .sheet-find-status')}?.dataset.sheetFindCount === '1'
       && ${ui(match + ' .sheet-find-before')}?.textContent.includes(${JSON.stringify(text)})`), 'find the saved ' + label);

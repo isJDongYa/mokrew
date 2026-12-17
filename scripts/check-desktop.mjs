@@ -398,6 +398,8 @@ try {
       clipboardPicture: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardPicture'],
       painterOptions: ['./check-xlsx-painter-options-desktop.mjs','painterFixtures','checkPainterOptions'],
       tabTransfer: ['./check-xlsx-worksheet-transfer-desktop.mjs','xlsxWorksheetTransferFixtures','checkTabTransfer'],
+      searchControls: ['./check-xlsx-search-tabs-desktop.mjs','searchFixtures','checkSearchControls'],
+      searchScope: ['./check-xlsx-search-tabs-desktop.mjs','searchFixtures','checkSearchScope'],
       stylesNamed: ['./check-xlsx-style-coordination-desktop.mjs','styleFixtures','checkStylesNamed'],
       stylesTables: ['./check-xlsx-style-coordination-desktop.mjs','styleFixtures','checkStylesTables'],
       rulesHighlights: ['./check-xlsx-conditional-menu-desktop.mjs','ruleFixtures','checkRulesHighlights'],

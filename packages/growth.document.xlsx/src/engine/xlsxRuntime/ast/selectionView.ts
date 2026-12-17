@@ -318,8 +318,10 @@ export function summarizeXlsxSelectionStyles(sheet: StyleSheet, request: Documen
 
 export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, request: DocumentFields) {
   const mode = request.mode;
-  if (!['constants','formulas','blanks','visible','different-row','different-column'].includes(String(mode))) throw new RangeError('Invalid worksheet selection condition');
+  if (!['data','constants','formulas','blanks','visible','different-row','different-column'].includes(String(mode))) throw new RangeError('Invalid worksheet selection condition');
   const result: Range[] = [];
+  const types=Array.isArray(request.valueTypes)?request.valueTypes:request.valueType?[request.valueType]:[];
+  if(types.some(type=>!['number','text','boolean','error'].includes(type)))throw new RangeError('Invalid selection value type');
   const different=mode==='different-row'||mode==='different-column';
   const origin=typeof request.basis==='string'?sheetAddress(request.basis):undefined;
   const values=new Map<string,Value>();
@@ -366,8 +368,8 @@ export function locateXlsxSelection(rows: readonly Row[], axes: SheetAxes, reque
       if (index<start.row) continue;
       if (index>end.row || result.length>64) break;
       const columns = cells.filter(cell=>cell.column>=start.column && cell.column<=end.column && occupied(cell)
-        && (mode==='blanks' || (mode==='formulas')===Boolean(cell.formula) &&
-          (!request.valueType || request.valueType===(cell.textKind==='date'?'number':cell.textKind)))).map(cell=>cell.column).sort((a,b)=>a-b);
+        && (mode==='blanks' || (mode==='data'||(mode==='formulas')===Boolean(cell.formula)) &&
+          (!types.length || types.includes(cell.textKind==='date'?'number':cell.textKind)))).map(cell=>cell.column).sort((a,b)=>a-b);
       if (mode==='blanks') {
         add(previousRow,index-1,start.column,end.column);
         let first = start.column;

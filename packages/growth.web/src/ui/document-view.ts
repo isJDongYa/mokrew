@@ -1311,9 +1311,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (document.format === 'pdf' && !event.altKey && !event.shiftKey && (key === 'f' || key==='h')) {
       event.preventDefault();
       if (key==='h') startPdfFindReplace(); else searchForm(ribbon);
-    } else if (document.format === 'xlsx' && !event.altKey && !event.shiftKey && (key === 'f' || key === 'h')) {
+    } else if (document.format === 'xlsx' && !event.altKey && !event.shiftKey && (key === 'f' || key === 'h' || (key === 'g' && !textInput))) {
       event.preventDefault();
-      openSheetSearch(key === 'h');
+      openSheetSearch(key === 'h',undefined,key==='g');
     } else if (document.format==='xlsx' && sheetTarget && !event.altKey && !event.shiftKey && !textInput &&
         (key==='d'||key==='r') && target?.closest('.worksheet-grid')) {
       event.preventDefault();
@@ -2407,7 +2407,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     dialog.addEventListener('close', () => observer.disconnect(), { once: true });
     place();
   }
-  function openSheetSearch(replace: boolean,restored?:SheetFindSnapshot): void {
+  function openSheetSearch(replace: boolean,restored?:SheetFindSnapshot,special=false): void {
     if (document?.format !== 'xlsx' || document.mode !== 'edit') return;
     sheetSearchDialog?.close();
     const controller = openSheetFindReplace(app,host,replace,{
@@ -2446,6 +2446,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       },
     },restored && restored.revision!==document.revision ? {...restored,revision:-1,matches:[],selected:undefined,truncated:false} : restored);
     sheetSearchDialog = controller;
+    if(special)controller.goToSpecial();
     const {dialog}=controller;
     const place = () => {
       if (!dialog.open) return;
@@ -3135,6 +3136,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             },
             insert:(category,name)=>sheetView?.insertFunction(category,name),sum:fn=>sheetView?.autoSum(fn),names:anchor=>sheetView?.pickName(anchor),symbol:s=>sheetView?.insertSymbol(s),locate:(id,ref)=>sheetView?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>sheetView?.pickLocalRange(change),
             drawingGrid:()=>sheetView?.drawingGrid(),
+            goTo:()=>openSheetSearch(false,undefined,true),
             special:mode=>sheetView?.selectCellsByCondition(mode),
             reviewVisibility:toggle=>sheetView?.reviewVisibility(toggle)??false,
             groupedSheets:()=>sheetView?.groupedSheets()??[],openSheetMenu:a=>sheetView?.openSheetMenu(a),

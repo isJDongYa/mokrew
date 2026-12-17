@@ -164,7 +164,7 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await set('范围','workbook');
   await clickFlag('区分大小写');
   await clickFlag('匹配整个单元格');
-  await click('查找匹配项');
+  await click('查找全部');
   await results(4);
   await wait(entry('A860',other),'offscreen second-sheet value found from the editor');
   assert.equal(await evaluate('Boolean(' + ui(cell('A860')) + ')'), false);
@@ -183,7 +183,7 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await click('选项');
   await set('查找对象','formula');
   await set('查找内容','SUM(B3,2)');
-  await click('查找匹配项');
+  await click('查找全部');
   await results(1);
   await wait(entry('C3'),'match formula syntax instead of numeric result');
   assert.equal(await evaluate(ui(entry('C3') + ' .sheet-find-before') + '.textContent'), '=SUM(B3,2)');
@@ -192,7 +192,7 @@ export async function checkXlsxFindReplace({openOffice,reopenSavedOffice,saveDoc
   await set('查找内容','');
   await clickFlag('匹配示例格式');
   await wait(field('示例单元格'),'cell format criterion is exposed');
-  await click('查找匹配项');
+  await click('查找全部');
   await results(2);
   await wait(entry('A2'),'sample style matched in A2');
   await wait(entry('A3'),'same native style matched in A3');

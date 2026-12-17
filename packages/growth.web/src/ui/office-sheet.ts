@@ -138,7 +138,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>,
   painter: { mode?: 'once'|'persistent'; toggle(selection: SheetSelection,persistent?: boolean): void },
   cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{previewSort:(range:string)=>(()=>void)|undefined;sort:(fields:Fields,undoRange?:string)=>Promise<void>;insert:(category?:string,name?:string)=>void;names:(anchor:HTMLElement)=>void;sum:(fn?:string)=>void;pick:RangePicker;symbol:(value:string)=>void;locate:(id:string,ref:string)=>void;
-    special:(mode:string)=>void;reviewVisibility:(toggle?:boolean)=>boolean; groupedSheets:()=>string[]; openSheetMenu:(a:HTMLElement)=>void;
+    goTo:()=>void;special:(mode:string)=>void;reviewVisibility:(toggle?:boolean)=>boolean; groupedSheets:()=>string[]; openSheetMenu:(a:HTMLElement)=>void;
     viewMode:(mode:'breaks'|'lines'|'print')=>void;showLines:()=>boolean;
     drawingGrid:()=>HTMLElement|undefined;read:(fields:Fields)=>Promise<Fields>;pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>}, bindFilter:(toggle:()=>void)=>void): OfficeTab[] {
   const tools = view.tools;
@@ -1170,13 +1170,9 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
           ? command('deleteCells', { range,direction:'up' }) : undefined),
       ]);
   const findTools=()=>menuSplit(tools.menu(['查找','Find'],'search',[
-    {label:tools.label(['查找','Find']),run:()=>view.search()},
-    {label:tools.label(['替换','Replace']),run:()=>view.search(true)},
-    {label:tools.label(['定位','Go to']),run:()=>{},children:[
-      ...([['region','当前数据区域','Current region'],['comments','批注和备注','Comments and notes'],['merges','合并单元格','Merged cells'],
-        ['formulas','公式','Formulas'],['constants','常量','Constants'],['blanks','空白单元格','Blank cells'],
-        ['visible','仅选可见单元格','Visible cells only'],['last','最后一个使用的单元格','Last used cell']] as const)
-        .map(([mode,zh,en])=>({label:tools.label([zh,en]),run:()=>formulaTools.special(mode)}))]},
+    {label:tools.label(['查找','Find']),shortcut:'⌘F',run:()=>view.search()},
+    {label:tools.label(['替换','Replace']),shortcut:'⌃H',run:()=>view.search(true)},
+    {label:tools.label(['定位','Go to']),shortcut:'⌘G',run:formulaTools.goTo},
     {label:tools.label(['选择对象','Select objects']),run:()=>formulaTools.special('objects')},
     {label:tools.label(['选择窗格','Selection pane']),run:()=>openSelectionPane(tools,sheet,formulaTools.drawingGrid,sheetProtected,view.pageTools)},
   ],false,'position'), ['查找与选择','Find and select']);

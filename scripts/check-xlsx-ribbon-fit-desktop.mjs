@@ -134,9 +134,10 @@ export async function checkRibbonFit({resize, openOffice, activeDocument, evalua
   await invoke(group('alignment'));
   await mousePoint(panel+button('右对齐'));await escape();
   await invoke(group('data'));await invoke(panel+button('查找与选择'));await invoke(item('定位'));
-  await wait(item('最后一个使用的单元格'));await inspect();
+  const lastCell='.sheet-find-dialog[open] input[value="last"]';
+  await wait(lastCell);await inspect();
   await shot('xlsx-fit-find');
-  await invoke(item('最后一个使用的单元格'));await gone('[role=menu]');
+  await invoke(lastCell);await invoke('.sheet-find-dialog[open]'+button('定位'));await gone('.sheet-find-dialog[open]');
   await select('H4');
   await invoke(tool('边框预设'));
   await invoke(item('线条颜色'));await inspect();
