@@ -628,7 +628,7 @@ export async function checkDocxCoreDependencies(context){
 
 export const checkDocxSystemPinyin=context=>checkDocxCoreComposition({...context,macIme:true});
 
-export async function checkDocxCoreComposition({desktopPid,macIme=false,host,workspace,project,openOffice,activeDocument,hit,evaluate,until,call,resize,
+export async function checkDocxCoreComposition({mouseClick,desktopPid,macIme=false,host,workspace,project,openOffice,activeDocument,hit,evaluate,until,call,resize,
   saveDocument,reopenSavedOffice,shot,savedChecklistSamples,passed}){
   const [name]=historyFixtures,path=join(project,name),source=readFileSync(path),baseline=open(path,source);
   const block=baseline.ast().word.blocks.find(b=>b.text?.startsWith('普通文字'));
@@ -759,6 +759,50 @@ export async function checkDocxCoreComposition({desktopPid,macIme=false,host,wor
     passed('DOCX-K-096');
     return;
   }
+  const focusProbe=()=>evaluate(`(()=>{
+    const p=${para},r=new Range();r.selectNodeContents(p);
+    const selection=getSelection(),marked=CSS.highlights.get('word-ime-marked');
+    // Adjacent runs on a single baseline may have different typeface ascents.
+    const bands=[];
+    for(const box of [...r.getClientRects()].filter(v=>v.width>0 && v.height>0).sort((a,b)=>a.y-b.y)){
+      const center=(box.top+box.bottom)/2;
+      if(!bands.some(b=>center>=b.top&&center<b.bottom))bands.push({top:box.top,bottom:box.bottom});
+    }
+    return {text:p.textContent,lines:bands.length,bands,
+      height:p.getBoundingClientRect().height,marked:[...(marked??[])].map(v=>v.toString()),
+      range:selection.toString(),focus:document.activeElement?.getAttribute('aria-label')};
+  })()`);
+  await select(2);
+  const idle=await focusProbe();
+  await evaluate(`(()=>{
+    window.imeJournal=[];
+    for (const type of ['compositionstart','compositionupdate','compositionend','beforeinput','input','focusout','focusin'])
+      document.addEventListener(type,event=>window.imeJournal.push({type,data:event.data,trusted:event.isTrusted,composing:event.isComposing,
+        inputType:event.inputType,control:event.target.getAttribute?.('aria-label')}),true);
+  })()`);
+  const syllables='zhong wen '.repeat(21).trim();
+  await call('Input.imeSetComposition',{text:syllables,selectionStart:6,selectionEnd:9});
+  await until(()=>evaluate(para+'.textContent.includes("zhong wen")'),'preedit on paper');
+  const pending=await focusProbe();
+  console.log('pending lines',idle.lines,pending.lines,pending.range);
+  assert.ok(pending.height>idle.height && pending.lines>idle.lines);
+  assert.equal(pending.range,'wen');
+  assert.equal((await read('pending-wrap',block.text,first.revision)).cursor,first.cursor);
+  await shot('docx-composition-pending-wrap');
+  await mouseClick('.document-ribbon input[aria-label="字号"]');
+  await until(()=>evaluate('document.activeElement?.getAttribute("aria-label")==="输入字号"'),'focus moved to font-size control');
+  await waitPaper(block.text);
+  const cancelled=await focusProbe();
+  const events=await evaluate('window.imeJournal');
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'focus-cancel.json'),JSON.stringify({name,idle,pending,cancelled,events},null,2));
+  assert.ok(events.some(e=>e.type==='compositionstart'&&e.trusted));
+  assert.ok(events.some(e=>e.type==='compositionend'));
+  assert.equal(cancelled.height,idle.height);assert.equal(cancelled.lines,idle.lines);
+  assert.deepEqual(cancelled.marked,[]);assert.equal(cancelled.range,'');
+  assert.equal((await read('focus-cancel',block.text,first.revision)).cursor,first.cursor);
+  assert.deepEqual(readFileSync(path),source);
+  await shot('docx-composition-focus-cancel');
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await select(2);
   await marked('lin');await marked('linshi');
   assert.equal((await read('candidate-only',block.text,first.revision)).cursor,first.cursor);
