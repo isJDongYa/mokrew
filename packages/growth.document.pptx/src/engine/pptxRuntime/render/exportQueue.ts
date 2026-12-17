@@ -4,7 +4,8 @@ import type { Source } from './pageRaster.js';
 
 type Cache = ReturnType<typeof createPptxPageCache>;
 type Output = ReturnType<Cache['render']> & { revision: number; snapshot: string };
-type Request = { snapshot: string; slideIds: string[]; width: number; signal?: AbortSignal };
+import { slideRenderOptions } from './fitPolicy.js';
+type Request = { target?: unknown; snapshot: string; slideIds: string[]; width: number; signal?: AbortSignal };
 
 // Exporters own a read-only version. Foreground edits, page selection and
 // inspection do not enter this queue. One page per turn, with backpressure
@@ -22,6 +23,7 @@ export function createPptxExportQueue(cache: Cache) {
         request.slideIds.some(id => typeof id !== 'string' || !id) || typeof write !== 'function')
       throw new TypeError('需要提供有效的导出页面和接收端。');
     const ids = [...request.slideIds], width = request.width;
+    const renderOptions = slideRenderOptions(request.target);
     const available = new Set(source.ast.presentation.slides.map((page: { id: string }) => page.id));
     if (ids.some(id => !available.has(id))) throw new Error('找不到要导出的幻灯片。');
     running++;
@@ -29,7 +31,7 @@ export function createPptxExportQueue(cache: Cache) {
       for (const slideId of ids) {
         await setImmediate(undefined, { signal });
         signal.throwIfAborted();
-        const page = await cache.renderAsync(source, source, { slideId, width, output: 'print' }, signal);
+        const page = await cache.renderAsync(source, source, { slideId, width, output: 'print', ...renderOptions }, signal);
         signal.throwIfAborted();
         const pending = write({ ...page, revision, snapshot: source.snapshot }, signal);
         if (pending) {

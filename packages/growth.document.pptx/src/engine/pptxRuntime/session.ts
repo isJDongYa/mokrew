@@ -20,6 +20,7 @@ import { agentPageReview } from './ast/agentPageReview.js';
 import { projectPptxDeliveryFormat } from './ast/deliveryFormat.js';
 import { deliveryReport } from './render/delivery.js';
 import { createPptxExportQueue } from './render/exportQueue.js';
+import { slideRenderOptions } from './render/fitPolicy.js';
 import { createPptxPageCache } from './render/pageCache.js';
 import { resetPptxFontIndex } from './render/localFonts.js';
 import { compareLayout, inspectPage } from './render/pageInspection.js';
@@ -418,10 +419,14 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         throw new Error('PPTX 分页续读必须携带首次读取的快照 snapshot。');
       }
       if (expected !== undefined && expected !== snapshot) throw new Error('PPTX 快照版本已变更，请从第一页重新读取。');
-      const { selector = {}, signal } = previewOptions;
+      const { selector: requestedSelector = {}, signal } = previewOptions;
       const current = { ast: documentAst, entries: sourceEntries, snapshot };
       const saved = { ast: savedAst, entries: sourceEntries, snapshot: savedRevision === 0 ? 'source@' + sourceDigest : sessionId + '@' + savedRevision };
-      if (!selector || typeof selector !== 'object' || Array.isArray(selector)) throw new TypeError('PPTX 选择器无效。');
+      if (!requestedSelector || typeof requestedSelector !== 'object' || Array.isArray(requestedSelector)) throw new TypeError('PPTX 选择器无效。');
+      if (Object.hasOwn(requestedSelector,'fitSteps') || Object.hasOwn(requestedSelector,'renderTarget'))
+        throw new TypeError('请选择渲染目标，不能直接设置内部排版参数。');
+      const selector = previewOptions.target === undefined ? requestedSelector :
+        { ...requestedSelector, ...slideRenderOptions(previewOptions.target) };
       if (selector.compareSaved === true && (selector.baselineSnapshot !== undefined || selector.offset > 0)
         && selector.baselineSnapshot !== saved.snapshot) throw new Error('保存版本快照已变化，请重新读取。');
       if (['view','password','access','agentAccess','part','partPath','rawXml','includeBytes'].some(key=>Object.hasOwn(selector,key))) {
@@ -606,10 +611,10 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       };
       if (previewOptions.deferred) {
         let result;
-        return session.exportPages({ snapshot: version, slideIds: [slideId], width: pixels, signal: previewOptions.signal },
+        return session.exportPages({ snapshot: version, slideIds: [slideId], width: pixels, signal: previewOptions.signal, target: previewOptions.target },
           page => { result = page }).then(() => publish(result));
       }
-      return publish(pageCache.render(source, source, { slideId, output: 'print', width: pixels }, previewOptions.signal));
+      return publish(pageCache.render(source, source, { slideId, output: 'print', width: pixels, ...slideRenderOptions(previewOptions.target) }, previewOptions.signal));
     }
     if (previewOptions.view === 'presentation-export-pictures') {
       return { ...exportPptxPictureSelection(documentAst, sourceEntries, previewOptions), revision };

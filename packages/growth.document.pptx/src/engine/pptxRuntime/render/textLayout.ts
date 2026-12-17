@@ -30,7 +30,7 @@ export const EMU = 12700;
 export type Props = Readonly<Record<string, any>>;
 export type Point = { x: number; y: number };
 export type Frame = { x: number; y: number; width: number; height: number };
-export type LayoutPage = { frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
+export type LayoutPage = { fitSteps?: boolean; frame:DrawingFrame; width: number; height: number; sx: number; sy: number; theme: Props; remaining: number; typefaces: PageFonts };
 type Piece = { pictureBullet?:string; math?: ReturnType<typeof layoutMath>; mathId?: string; text: string; start: number; end: number; font: string; size: number; color: string; width: number;
   shift: number; tracking: number; kerning: 'none' | 'normal' | 'auto'; index: number; gap?: number;
   ascent: number; descent: number; rtl: boolean; underline: boolean; strike: boolean };
@@ -182,6 +182,10 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   const width = turned ? allWidth : Math.max(0, (allWidth - (columns - 1) * gutter) / columns);
   const height = turned ? Math.max(0, (allHeight - (columns - 1) * gutter) / columns) : allHeight;
   const toPage = localToPage(page.frame,origin,angle,EMU,{x:-w/2+left,y:-h/2+top});
+  // A line is measured in points. Allow one twip in this profile,
+  // avoiding spurious wraps from fractional advances at an exact boundary.
+  const stepped = page.fitSteps === true && p.overflow === 'text-autofit';
+  const allowance = stepped ? .05 : 0;
   const baseLimitations = [...limitations];
   function flow(scale: number) {
     const limitations = new Set(baseLimitations);
@@ -377,7 +381,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           part.width = Math.max(0, advance);
         }
         const space = !part.text.trim() && !nonBreaking.test(part.text);
-        if (wrap && pieces.length && !space && used + span[i]! > width - startX - endMargin
+        if (wrap && pieces.length && !space && used + span[i]! > width + allowance - startX - endMargin
             && !breakForbidden(tokens,i,para,language) && !(para.hangingPunctuation && cannotStart.test(part.text))) finish(true);
         if (space && part.text !== '\t' && wrap && used + part.width > width - startX - endMargin) part.width = 0;
         pieces.push(part);
@@ -404,9 +408,16 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
     return { limitations, fonts, lines, extents, scale, maxWidth, usedHeight: Math.max(...extents) };
   }
 
-  const fit = p.overflow === 'text-autofit' ? solvePptxTextFit(initialScale, flow,
-    candidate => candidate.maxWidth <= width + 1e-6 && candidate.usedHeight <= height + 1e-6,
-    columns > 1 || !!turned) : undefined;
+  const attempts:{scale:number; lineCount:number; maxWidth:number; usedHeight:number; lineEnds:number[]}[] = [];
+  const measureStep = (ratio:number) => {
+    const trial=flow(ratio);
+    attempts.push({scale:ratio, lineCount:trial.lines.length, maxWidth:trial.maxWidth, usedHeight:trial.usedHeight,
+      lineEnds:trial.lines.slice(0,256).map(line=>line.pieces.at(-1)?.end ?? 0)});
+    return trial;
+  };
+  const fit = p.overflow === 'text-autofit' ? solvePptxTextFit(initialScale, stepped ? measureStep : flow,
+    candidate => candidate.maxWidth <= width + allowance + 1e-6 && candidate.usedHeight <= height + allowance + 1e-6,
+    columns > 1 || !!turned, stepped) : undefined;
   const result = fit?.layout ?? flow(initialScale);
   for (const item of result.limitations) limitations.add(item);
   const { lines, fonts, scale, maxWidth, usedHeight } = result;
@@ -442,6 +453,7 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
   const fontRanges: { start: number; end: number; font: number; direction:string }[] = [];
+  const outside: Glyph[] = [];
   const boxes = lines.map(line => {
     let x = line.rtl ? line.x + line.width : line.x;
     const y = line.y, baseline = y + line.ascent;
@@ -533,6 +545,8 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
           toPage({x:leftEdge,y:topEdge,width:rightEdge-leftEdge,height:bottomEdge-topEdge});
         glyphs.push({ start: piece.start + index, end: piece.start + end, polygon, visible, clipped,
           ...(atom?{glyphIds:atom.glyphIds,family:atom.family}:{}) });
+        if (stepped && (box.x < -allowance || box.y < -allowance || box.x+box.width > allWidth+allowance ||
+            box.y+box.height > visualHeight+allowance)) outside.push(glyphs.at(-1)!);
         last = right;
       }
       if (!line.rtl) x += piece.width + (piece.gap ?? 0);
@@ -546,7 +560,8 @@ function layoutInContext(ctx: SKRSContext2D, page: LayoutPage, frame: Frame, bod
     fit: p.overflow ?? 'none', initialScale, fitProbes: fit?.probes, fitExhausted: fit?.exhausted, lineSpaceReduction: p.lineSpaceReduction ?? 0,
     expansion: { axis: turned ? 'x' : 'y', amount: Math.ceil((grownHeight - height) * EMU) },
     limitations: [...limitations], measured: !limitations.has('metrics-unavailable') && !limitations.has('unresolved-font'),
-    clippedRanges: ranges(glyphs.filter(g => g.clipped)), overflow: { x: Math.max(0, Math.ceil((maxWidth - width) * EMU)),
-      y: Math.max(0, Math.ceil((usedHeight - grownHeight) * EMU)) }, requiredHeight: Math.ceil((usedHeight + top + bottom) * EMU),
+    ...(stepped ? { uncontainedRanges: ranges(outside), fitAttempts: attempts } : {}),
+    clippedRanges: ranges(glyphs.filter(g => g.clipped)), overflow: { x: maxWidth <= width + allowance ? 0 : Math.ceil((maxWidth - width) * EMU),
+      y: usedHeight <= grownHeight + allowance ? 0 : Math.ceil((usedHeight - grownHeight) * EMU) }, requiredHeight: Math.ceil((usedHeight + top + bottom) * EMU),
     rotated: !!turned || !!p.rotation };
 }

@@ -1,5 +1,6 @@
 import { PptxDrawingClipboard } from './engine/pptxRuntime/drawingClipboard.js';
 import { PptxSlideClipboard } from './engine/pptxRuntime/slideClipboard.js';
+import { steppedFit } from './engine/pptxRuntime/render/fitPolicy.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
@@ -19,9 +20,10 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
   const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
   return new NativeFormat('pptx', {
     device,
-    policy: () => [
+    policy: target => [
       {rule:'typeface',behavior:'theme-and-script',basis:'document'},
-      {rule:'normal-autofit',behavior:'measure-and-reflow',basis:'standard'},
+      steppedFit(target) ? {rule:'normal-autofit',behavior:'measured-steps',basis:'observed',
+        evidence:'PPTX-07-FIT-03/04/06'} : {rule:'normal-autofit',behavior:'measure-and-reflow',basis:'standard'},
       {rule:'shape-autofit',behavior:'report-required-extent',basis:'standard'},
     ],
     originalIfUnchanged: true,
