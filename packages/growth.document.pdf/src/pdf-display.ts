@@ -15,6 +15,46 @@ export function pdfPolicy(target:Readonly<DocumentTarget>):readonly TargetDecisi
     {rule:'writer',behavior:'revision-and-permission-preflight',basis:'standard'},
   ];
 }
+// Local, independently verified display overrides. Match all target axes.
+// Descriptors are installed by the format owner, never by an open document
+// or a preview request. Do not override embedded programs or write policy.
+export type PdfDisplayProfile = Readonly<{
+  target: DocumentTarget;
+  evidence: string;
+  missingFont?: 'reject-substitution';
+  transparency?: 'compose-page';
+  output?: 'transparent-paper';
+}>;
+
+export function pdfDisplayProfiles(profiles: readonly PdfDisplayProfile[]) {
+  const rules = new Map<string, PdfDisplayProfile>();
+  for (const entry of profiles) {
+    const target=documentTarget(entry.target);
+    const key=JSON.stringify(target);
+    if (target.purpose!=='display' || target.product==='standard' || !entry.evidence?.trim() || rules.has(key)
+      || entry.missingFont && entry.missingFont!=='reject-substitution'
+      || entry.transparency && entry.transparency!=='compose-page'
+      || entry.output && entry.output!=='transparent-paper')
+      throw new TypeError('PDF 显示目标规则无效');
+    rules.set(key,Object.freeze({...entry,target}));
+  }
+  const resolve=(target:Readonly<DocumentTarget>)=>rules.get(JSON.stringify(documentTarget(target)));
+  function policy(target:Readonly<DocumentTarget>) {
+    const profile=resolve(target);
+    const defaults=pdfPolicy(target);
+    if (!profile) return defaults;
+    const decisions=defaults.slice();
+    for (const [rule,behavior] of [['missing-font',profile.missingFont],['transparency',profile.transparency],
+      ['output',profile.output]] as const) {
+      if (!behavior) continue;
+      const index=decisions.findIndex(r=>r.rule===rule);
+      decisions[index===-1?decisions.length:index]={rule,behavior,basis:'observed',evidence:profile.evidence};
+    }
+    return decisions;
+  }
+  return {resolve,policy};
+}
+
 export type Tile={x:number;y:number;width:number;height:number};
 type TileContent={
   transforms:ReturnType<typeof pdfPageSurfaceTransforms>;bytes:Uint8Array;
@@ -35,12 +75,15 @@ export function displayRequest(request:DocumentFields,pages:number) {
     throw new RangeError('PDF 图块超出绘制范围');
   return {target,page,scale,tile:{x:box.x,y:box.y,width:box.width,height:box.height}};
 }
-export function displayGeometry(page:DocumentFields,bitmap:{width:number;height:number},tile:Tile,scale:number) {
+export function displayGeometry(page:DocumentFields,bitmap:{width:number;height:number},tile:Tile,scale:number,profile?:PdfDisplayProfile) {
   const {x,y,width,height}=tile;
   if(!Number.isSafeInteger(bitmap.width)||!Number.isSafeInteger(bitmap.height)
       ||x+width>bitmap.width||y+height>bitmap.height)throw new RangeError('PDF 图块超出页面');
   const transforms=pdfPageSurfaceTransforms(page,Number(page.width)*scale,Number(page.height)*scale,undefined,-x,-y);
-  const composite=Array.isArray(page.renderOps)&&page.renderOps.some(op=>op?.type==='beginTransparencyGroup'||op?.type==='setSoftMask');
+  if (profile?.missingFont && Array.isArray(page.textItems)
+    && page.textItems.some(item=>item?.fontSource==='system-substitute'))
+    throw new Error('当前 PDF 显示目标不允许替代字体。');
+  const composite=profile?.transparency==='compose-page'||Array.isArray(page.renderOps)&&page.renderOps.some(op=>op?.type==='beginTransparencyGroup'||op?.type==='setSoftMask');
   const complete=x===0&&y===0&&width===bitmap.width&&height===bitmap.height;
   // Keep backdrop-dependent operations together. Never silently render an
   // oversized backdrop as an independent partial surface.

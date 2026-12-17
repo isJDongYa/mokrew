@@ -40,11 +40,15 @@ export function pdfTileReplayBounds(commands:readonly Command[], bitmap:Pick<Ext
   if (tile.width===width && tile.height===height || !needsContinuousCoverage(commands)) return tile;
   // Use a common device origin for pages inside the ordinary single-surface
   // budget. Never grow a huge zoomed page to full size just to read a tile.
-  if (width<=4096 && height<=4096 && width*height<=4_194_304) return {x:0,y:0,width,height};
+  const maxAxis=4096, maxPixels=8_388_608;
+  if (width<=maxAxis && height<=maxAxis && width*height<=maxPixels) return {x:0,y:0,width,height};
   // Keep the device clip away from the delivered edge on larger viewports.
-  const margin=128;
+  // Spend spare space on the longest strokes, keeping the enlarged surface
+  // within the same budget even when both dimensions are near their maxima.
+  const margin=Math.min(1024,Math.floor((maxAxis-Math.max(tile.width,tile.height))/2),
+    Math.floor((Math.sqrt((tile.width-tile.height)**2+4*maxPixels)-tile.width-tile.height)/4));
+  if (margin<=0) return tile;
   const x=Math.max(0,tile.x-margin),y=Math.max(0,tile.y-margin);
   const right=Math.min(width,tile.x+tile.width+margin),bottom=Math.min(height,tile.y+tile.height+margin);
-  if (right-x>4096 || bottom-y>4096 || (right-x)*(bottom-y)>8_388_608) return tile;
   return {x,y,width:right-x,height:bottom-y};
 }

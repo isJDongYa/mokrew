@@ -1,4 +1,4 @@
-import { displayGeometry,displayRequest,PdfDisplayCache,pdfPolicy,type Tile } from './pdf-display.js';
+import { displayGeometry,displayRequest,PdfDisplayCache,pdfDisplayProfiles,type PdfDisplayProfile,type Tile } from './pdf-display.js';
 import { pdfTextImpact } from './engine/pdfRuntime/editing/pdfTextClearance.js';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
@@ -72,7 +72,8 @@ class PdfFormat extends NativeFormat {
 
 export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 'existsSync' | 'readFileSync'>,
   processes: Pick<ProcessEnvironment, 'spawn'>, fastWeb?:ReturnType<typeof pdfFastWebCopy>,
-  conformance?:ReturnType<typeof pdfConformanceCopy>) {
+  conformance?:ReturnType<typeof pdfConformanceCopy>, profiles:readonly PdfDisplayProfile[]=[]) {
+  const displayProfiles=pdfDisplayProfiles(profiles);
   const moduleResolver = { createRequire };
   const engineOptions = { environmentBonds: {
     requireById: (id: string) => {
@@ -137,7 +138,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
   }
   return Object.assign(new PdfFormat({
     device: drawing instanceof DocumentDevice ? drawing : undefined,
-    policy: pdfPolicy,
+    policy: displayProfiles.policy,
     originalIfUnchanged: true,
     async open(source) {
       const { name, bytes, password, pdfRecipient, pdfExternalXrefFiles } = source;
@@ -568,6 +569,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if(!policy.actions.agentRead || access?.copy===false)throw new Error('当前 PDF 的用户权限不允许导出图块。');
         const desired=displayRequest(request,readingTree.pages.length);
         const {page,scale,tile}=desired;
+        const profile=displayProfiles.resolve(desired.target);
         const cancel=signal??new AbortController().signal;
         const key=JSON.stringify([desired,optionsForRead.layers]);
         const verify=()=>{
@@ -579,13 +581,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           const paper=record(preview.pages[0],'PDF 页面');
           const {resolvePdfCanvasBitmapSize,pdfTileReplayBounds}=await import('@mokrew/document/canvas/pdfCanvasDevice');
           const bitmap=resolvePdfCanvasBitmapSize(paper,scale);
-          const geometry=displayGeometry(paper,bitmap,tile,scale);
+          const geometry=displayGeometry(paper,bitmap,tile,scale,profile);
           const bounds=pdfTileReplayBounds(Array.isArray(paper.renderOps)?paper.renderOps:[],bitmap,tile);
           if(bounds.width===bitmap.width && bounds.height===bitmap.height)geometry.composition='page';
           const rendered=await raster(preview,async id=>{
             const image=await document.readImageResourceBuffer(id);
             return {bytes:image.buffer,mimeType:image.mimeType};
-          },cancel,Infinity,scale,true,geometry.composition==='tile'?tile:undefined);
+          },cancel,Infinity,scale,profile?.output!=='transparent-paper',geometry.composition==='tile'?tile:undefined);
           let canvas=rendered.canvas;
           if(geometry.composition==='page' && (canvas.width!==tile.width||canvas.height!==tile.height)){
             canvas=rendered.createCanvas(tile.width,tile.height);
