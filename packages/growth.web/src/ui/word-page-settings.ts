@@ -2,6 +2,17 @@ import {type OfficeView} from './office-workbench.js';
 import { numeric, object, records, stringValue, type Caption, type Fields } from './office-ribbon.js';
 import { cm, pts, changes, flag, openWordSettings, opt, unit, wordCentimeters, wordLauncher, type Field, type Values } from './word-settings.js';
 
+// Centimeters, short edge first. The menu and page setup dialog use the same
+// list so a named size survives rotation and the twip round trip.
+export const wordPaperSizes: readonly (readonly [Caption, number, number])[] = [
+  [['A4','A4'],21,29.7], [['A3','A3'],29.7,42], [['A5','A5'],14.8,21],
+  [['B5 (JIS)','B5 (JIS)'],18.2,25.7], [['Letter','Letter'],21.59,27.94], [['Legal','Legal'],21.59,35.56],
+  [['8开','8K'],26,36.8], [['16开','16K'],18.4,26], [['大16开','Large 16K'],21,28.5],
+  [['32开','32K'],13,18.4], [['大32开','Large 32K'],14,20.3],
+  [['3号信封','Envelope No. 3'],12.5,17.6], [['5号信封','Envelope No. 5'],11,22],
+  [['6号信封','Envelope No. 6'],12,23], [['7号信封','Envelope No. 7'],16.2,22.9], [['9号信封','Envelope No. 9'],22.9,32.4],
+];
+
 const sides = [
   ['top',['上（厘米）','Top (cm)']],['bottom',['下（厘米）','Bottom (cm)']],
   ['left',['左（厘米）','Left (cm)']],['right',['右（厘米）','Right (cm)']],
@@ -135,8 +146,8 @@ export function wordPageControls(view:OfficeView, sections:Fields[], id:string, 
       const {tall,m,gutter,top}=measure(draft);
       return tall-numeric(m.top)-numeric(m.bottom)-(top?gutter:0);
     };
-    const pageSizes=opt(['custom','自定义','Custom'],['21/29.7','A4','A4'],['29.7/42','A3','A3'],
-      ['14.8/21','A5','A5'],['18.2/25.7','B5 (JIS)','B5 (JIS)'],['21.59/27.94','Letter','Letter'],['21.59/35.56','Legal','Legal']);
+    const pageSizes=[...opt(['custom','自定义','Custom']),
+      ...wordPaperSizes.map(([caption,w,h])=>[w+'/'+h,caption] as const)];
     const paperSize=(w:number,h:number)=>pageSizes.find(([value])=>{
       const [small,large]=value.split('/').map(Number);
       return Math.abs(Math.min(w,h)-small!)<.02 && Math.abs(Math.max(w,h)-large!)<.02;

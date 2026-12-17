@@ -129,7 +129,13 @@ export async function order(c){
   await d.button('选择窗格');await active('2');
   assert.equal(await clickAt(.34),'3');await active('3');
   assert.equal(await clickAt(.12),'2');await active('2');
-  await d.clickGlyph('.document-body p[data-paragraph="word:para:E0000001"]',3);await d.idle();
+  const gap=await c.evaluate('('+function(){
+    const b=document.querySelector('.document-body').getBoundingClientRect(),y=(b.top+b.bottom)/2;
+    for(let x=b.left+12;x<b.right-18;x+=12)if(document.elementFromPoint(x,y)?.matches('.document-body'))return {x,y};
+  }+')()');
+  assert.ok(gap,'blank workspace beside paper');
+  for(const type of ['mousePressed','mouseReleased'])await c.call('Input.dispatchMouseEvent',{...gap,type,button:'left',clickCount:1});
+  await d.idle();d.note('blank',{gap,rows:await c.evaluate('[...document.querySelectorAll(".word-object-pane [data-word-object-active=true]")].map(n=>n.dataset.wordObject)')});
   assert.equal(await c.evaluate('document.querySelectorAll(".word-object-pane [data-word-object-active=true],.document-body [data-word-picture][data-selected]").length'),0);
   d.note('deselected',{id:'2'});await c.shot('picture-order-deselected');
   for(const [i,[label,expected,colors]]of [

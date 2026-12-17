@@ -18,7 +18,7 @@ import type { Caption, Fields, OfficeOption, OfficeTab } from './office-ribbon.j
 import { alignments, officeViewTools } from './office-workbench.js';
 import { wordInsertField,wordSymbolAndDate } from './word-insert-tools.js';
 import { wordNoteTools } from './word-note-tools.js';
-import { openWordSettings, wordLauncher } from './word-settings.js';
+import { openWordSettings, pts, wordLauncher } from './word-settings.js';
 import { wordTextTools } from './word-text-tools.js';
 import { wordSizeLimit } from './word-font-combo.js';
 import { wordTextIndent } from './word/render/word-paragraph-width.js';
@@ -27,7 +27,7 @@ import { sourceTools,wordContentsDialog,wordCrossReference,wordCaptionDialog } f
 import { equationLibrary } from './word-equation-library.js';
 import { wordMathGallery, wordMathSymbols } from './word-equation-tools.js';
 import { wordListGallery } from './word-list-tools.js';
-import { wordPageControls } from './word-page-settings.js';
+import { wordPageControls, wordPaperSizes } from './word-page-settings.js';
 import { tableFormulaGroup, wordTableStyleTab } from './word-table-settings.js';
 import { wordStyleStrip } from './word-paragraph-layout.js';
 import { isWordTextEditable, wordFormattingTarget, wordRangeAllowed, wordFontControls, wordParagraphStyleGallery, wordParagraphStyles, wordRunFormatting } from './word-format-controls.js';
@@ -173,12 +173,10 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const blanksSuppressed=blanks.length>0 && blanks.every(p=>object(p.paragraphFormat).suppressLineNumbers===true);
   const landscape = sectionLayout.orientation === 'landscape' || (!sectionLayout.orientation && numeric(sectionLayout.width)>numeric(sectionLayout.height));
   const mm=(pt:number)=>Number((pt*25.4/72).toFixed(1));
-  const paperItems = ([
-    ['A4',595.3,841.9], ['A3',841.9,1190.6], ['A5',419.55,595.3], ['B5 (JIS)',515.9,728.5],
-    ['Letter',612,792], ['Legal',612,1008],
-  ] as const).map(([name,short,long]) => {
+  const paperItems = wordPaperSizes.map(([name,width,height]) => {
+    const short = pts(width), long = pts(height);
     const pageWidth = landscape ? long : short, pageHeight = landscape ? short : long;
-    return { ...tools.item([name,name],section({pageWidth,pageHeight})),shortcut:mm(pageWidth)+' × '+mm(pageHeight)+' mm',
+    return { ...tools.item(name,section({pageWidth,pageHeight})),shortcut:mm(pageWidth)+' × '+mm(pageHeight)+' mm',
       checked: Math.abs(numeric(sectionLayout.width)-pageWidth)<.6 && Math.abs(numeric(sectionLayout.height)-pageHeight)<.6 };
   });
   const following = sectionIndex < 0 ? undefined : sections[sectionIndex + 1];

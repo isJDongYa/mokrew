@@ -1943,6 +1943,12 @@
   background-color: var(--word-screen-paper, var(--word-paper-bg));
   box-shadow: 0 0 0 1px var(--word-paper-edge), var(--word-paper-shadow);
 }
+/* A fixed-size inline picture may be wider than a newly selected sheet.
+   Keep its file dimensions, but paint and hit-test it within the paper.
+   Selected objects need room for their editing handles. */
+.document-pane[data-office-format="docx"] .document-body .office-page:has(.word-picture:not([data-word-floating-anchor])):not(:has([data-selected])) {
+  overflow-x: clip;
+}
 .office-workspace[data-word-paper-tone="warm"] { --word-screen-paper: #f5ebcf }
 .word-flow { margin: 0; padding: clamp(12px, 2cqw, 24px); min-inline-size: 0; inline-size: 100%; min-block-size: 100%; box-shadow: none }
 .word-flow-notes { border-block-start: 1px solid #9f998b; margin-block-start: 24px; padding-block-start: 12px }
