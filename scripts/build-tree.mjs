@@ -5,6 +5,7 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSync, transformSync } from 'esbuild';
 import ts from 'typescript';
+import { bundleDocumentSkill } from './bundle-document-skill.mjs';
 import { nativeTarget } from './native-target.mjs';
 
 const target = nativeTarget();
@@ -281,6 +282,7 @@ try {
     for (const part of ['package.json', 'dist', 'assets', 'skills', ...kinds.map(kind => kind + '.json')]) {
       if (existsSync(join(directory, part))) cpSync(join(directory, part), join(destination, part), { recursive: true });
     }
+    if (name === '@mokrew/growth.skills') await bundleDocumentSkill(destination, packageNames, compiled);
     if (name === '@mokrew/growth.web') {
       bundleFileIcons(destination);
       bundleMermaid(destination);

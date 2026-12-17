@@ -1,0 +1,19 @@
+# DOCX · 编辑配方
+
+以下对象放入 `document_edit.command`。外层传活动 id 和当前 revision，先读范围再提交。ID 来自当前文档。每次提交后重读，结构变动可能令旧节点失效。
+
+## 文字与排版
+
+- `{"kind":"word.editTextSelection","paragraphId":"P","startOffset":3,"endOffset":3,"text":"补充"}` 在折叠位置插入。替换用非空范围，删除用空字符串。只修改目标片段，避免用整段覆盖混排的 runs。已知完整正文段落时可带同次 paragraph 返回的 nodeRef。
+- `{"kind":"word.setRunFormat","paragraphId":"P","startOffset":0,"endOffset":2,"format":{"bold":true,"italic":true}}` 仅传要改的属性。用 `paragraph` 的 explainFormat 复核直接格式与继承来源。跨多段分别计算边界。
+- `{"kind":"word.setParagraphFormat","paragraphId":"P","paragraphFormat":{"alignment":"right"}}` 修改段落对齐。先查 `styles` 区分修改局部段落与整个样式，主题或样式变更后核对所有使用者。
+- `{"kind":"word.insertParagraph","afterParagraphId":"P","text":"下一段"}` 插入正文。用 body 定位新段。分页符、分节、页眉继承和段落分页属性分别处理，不能靠重复换行模拟。
+
+## 表格和批处理
+
+1. `{"kind":"word.insertTable","rows":2,"columns":3,"afterParagraphId":"P"}`。复读 body 取 tableId。`{"scope":"table","id":"T","column":2,"limit":20}` 可查与指定逻辑列相交的行，column 从 1 开始。用 `cell` 加单元格 id 读段落和嵌套结构。
+2. 调 `word.setTableCellProperties` 传 tableId、cellId、`properties:{"verticalAlign":"center"}`。改单元格内文字用所属段落和真实选区，先核对行、单元格及合并范围。
+3. `{"kind":"word.mergeTableCells","tableId":"T","startCellId":"A","endCellId":"B"}` 只在确认内容处理方式后执行。重读表格的 column、colSpan、跨行关系和主单元格。不能继续写已合并掉的 ID。
+4. 多个独立变更可用 `{"kind":"document.batch","commands":[…]}`。逐项传完整命令。同段多次改字注意偏移变化，优先用一次 replaceFoundRanges。不要猜测前一操作将生成的节点 ID。提交后核对 change、实际 revision 和每个目标。
+
+[指南](guide.md) · [原生命令字段](../common/command.md) · [命令索引](commands.md)

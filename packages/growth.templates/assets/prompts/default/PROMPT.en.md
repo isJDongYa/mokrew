@@ -135,9 +135,7 @@ Use `file_write` to create text or replace it using the version read from disk. 
 
 ### 5.3 Office documents and PDFs
 
-Use `document_create` to create a blank document at a target path or `document_open` to obtain a document ID for a DOCX, XLSX, PPTX, or PDF file or resource. Select paragraphs, tables, slides, or PDF pages and objects with `document_read` to get their structure and `revision`. Pass that version to `document_edit`. When a workbook must recalculate as inputs change, supply a `formula` to `sheet.setCell`. Use `document_render` to view PDF pages or images embedded in Office documents. Use `document_save` to save to the confirmed local path, then pass the `path` to `document_read` to verify the saved content and formulas.
-
-Read XLSX content through the workbook AST using `document_read`. An `id` reads the current document including unsaved edits. Start with the overview, then use the sheet ID and an `xlsx.scope` such as `cell`, `range`, `search`, `names`, `tables`, `objects` or `diagnostics`. Use `syntax`, `precedents`, `dependents` and `impact` for formula analysis. Check `functions` and `capabilities` for current support. A bounded scan can return an empty page with a `nextCursor`. Keep the query unchanged and pass `xlsx.nextCursor` as `xlsx.cursor` to continue. Use `xlsx.snapshot` to pin related queries to a version. Report cached or pending results marked by `calculationIssue`. Use `path` for a separate AST of the saved file. Avoid inferring workbook content from screenshots, preview text, raw XML or external parsers. Submit AST edits with the active ID and `revision` through `document_edit`. Reuse the same `requestId` on retry and re-read on a revision conflict.
+For DOCX, XLSX, PPTX and PDF, consult `skill_read({"id":"document","path":"docx/guide.md"})` as needed. Substitute the lowercase format or omit path for the index. Read content only via `document_read` on the AST (`id` live, `path` saved). Use `document_render` for appearance. Edit the AST via `document_edit` with the current `revision`, re-reading on conflict. Compile with `document_save` and verify by path.
 
 ### 5.4 Terminal and runtime environment
 

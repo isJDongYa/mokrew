@@ -8,29 +8,42 @@ import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup
 import { DocumentSessions, astRequest } from '../dist/tree/node_modules/@mokrew/growth.documents/dist/document-session.js';
 import { NativeFormat } from '../dist/tree/node_modules/@mokrew/document/dist/native.js';
 
-test('small Agent catalogues keep all document AST selectors and edit constraints', async t => {
+test('document tools have one compact catalogue and enforce full AST contracts on the host', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-document-catalogue-')));
   const app = new RunningTree(join(root, 'state'));
   t.after(async () => {
     await app.close();
     rmSync(root, { recursive: true, force: true });
   });
-  const catalogue = async inputBudget => {
-    const { tools } = await app.tools.requestCatalogue({ mode: 'full', inputBudget }, new AbortController().signal);
-    return Object.fromEntries(tools.map(({ name, parameters }) => [name, parameters]));
+  const catalogue = async (inputBudget, mode = 'full') => {
+    const { tools } = await app.tools.requestCatalogue({ mode, inputBudget }, new AbortController().signal);
+    return tools.filter(item => item.name.startsWith('document_'));
   };
   const small = await catalogue(23_592);
-  const full = await catalogue(128_000);
-  for (const name of ['document_read', 'document_edit', 'document_render']) {
-    const withoutHelp = JSON.stringify(full[name], (key, value) =>
-      key === 'description' && typeof value === 'string' ? undefined : value);
-    assert.deepEqual(small[name], JSON.parse(withoutHelp));
-    assert.ok(Buffer.byteLength(withoutHelp) < Buffer.byteLength(JSON.stringify(full[name])));
-  }
+  assert.deepEqual(small, await catalogue(128_000));
+  assert.deepEqual(small, await catalogue(undefined, 'approval'));
+  assert.ok(Buffer.byteLength(JSON.stringify(small)) < 4096);
+  const fields = Object.fromEntries(small.map(item => [item.name, item.parameters]));
+  assert.deepEqual(Object.keys(fields).sort(), ['document_create','document_edit','document_open','document_read','document_render','document_save']);
+  const readonly = await catalogue(23_592, 'read-only');
+  assert.deepEqual(readonly, small.filter(item => ['document_read','document_render','document_open'].includes(item.name)));
+  assert.deepEqual(fields.document_edit.required, ['id', 'revision']);
+
+  const prepare = (name, args) => app.tools.prepare(name, args, {
+    session: { id: 'model', permissionMode: 'full' }, callId: 'test', signal: new AbortController().signal,
+  });
   for (const key of ['word', 'xlsx', 'pptx', 'pdf']) {
-    assert.ok(small.document_read.properties[key].properties.scope);
+    assert.deepEqual(fields.document_read.properties[key].properties.scope, { type: 'string' });
+    await assert.rejects(prepare('document_read', { id: 'doc', [key]: { scope: 'not-an-ast-scope' } }),
+      error => error.message.includes(key + '.scope'));
+    await assert.rejects(prepare('document_read', { path: 'a', [key]: { scope: 'overview', raw: true } }),
+      error => error.message.includes(key + '.raw'));
   }
-  assert.deepEqual(small.document_edit.required, ['id', 'revision']);
+  await assert.rejects(prepare('document_read', { path: 'a', pptx: { scope: 'text', range: { start: 0 } } }), /pptx\.range\.end/u);
+  await assert.rejects(prepare('document_edit', { id:'doc', revision:0, edit: { operation:'replaceText', flow:'none' } }), /edit\.flow/u);
+  await assert.rejects(prepare('document_edit', { id:'doc', revision:0, command: { kind:'sheet.setCell', formula:{} } }), /command\.formula\.kind/u);
+  await assert.rejects(prepare('document_render', { id:'doc', expectedRegion:{ x:0, y:0, width:20, height:10, other:1 } }), /expectedRegion\.other/u);
+  await assert.rejects(prepare('document_edit', { id:'doc', command: { kind:'word.insertParagraph' } }), /revision/u);
 });
 
 test('an expired callback cannot cross a rebind or a revision, closing drains writes per session', async () => {

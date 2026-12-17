@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix as path } from 'node:path';
 import { test } from 'node:test';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
 
@@ -66,4 +66,51 @@ test('global skill bundles open through the normal editor and constrain reads to
     await assert.rejects(tool('file_read', { path: alias }), /专用/u);
     assert.ok(!(await runtime.dispatch('skill.files', { id: 'global-package' })).some(entry => entry.name === 'secret.md'));
   }
+});
+
+test('the installed document skill links every format, selector and command reference through skill_read', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-document-skill-')));
+  const runtime = new RunningTree(join(root, 'state'));
+  t.after(async () => {
+    await runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const { documentContracts } = await import('../dist/tree/node_modules/@mokrew/growth.documents/dist/document-tools.js');
+  const skill = (await runtime.dispatch('skill.list')).find(item => item.id === 'document');
+  assert.equal(skill.scope, 'bundled');
+  const read = file => runtime.dispatch('tool.invoke', {
+    name: 'skill_read', input: { id: skill.id, ...(file === 'SKILL.md' ? {} : { path: file }) },
+  });
+  const visited = new Map();
+  const pending = new Set(['SKILL.md']);
+  for (const file of pending) {
+    const result = await read(file);
+    assert.equal(result.ok, true, file);
+    assert.equal(result.detailResource, undefined, file);
+    assert.ok(Buffer.byteLength(result.text) < 6400, file);
+    visited.set(file, result.text);
+    for (const [, link] of result.text.matchAll(/\]\(([^)]+\.md)\)/gu)) {
+      pending.add(path.join(path.dirname(file), link));
+    }
+  }
+  const files = readdirSync(join(skill.path, '..'), { recursive: true }).filter(file => file.endsWith('.md'));
+  assert.deepEqual([...visited.keys()].sort(), files.map(file => file.replaceAll('\\', '/')).sort());
+  assert.ok(Buffer.byteLength(visited.get('SKILL.md')) < 1800);
+  for (const format of ['docx','xlsx','pptx','pdf']) {
+    const guide = visited.get(format + '/guide.md');
+    const examples = [...guide.matchAll(/```json\n(.*?)\n```/gsu)].map(match => JSON.parse(match[1]));
+    assert.equal(examples.length, 2);
+    assert.ok(examples[1].command?.kind || examples[1].edit?.operation);
+    const selector = format === 'docx' ? 'word' : format;
+    const { properties } = documentContracts.document_read.properties[selector];
+    const reference = [...visited].filter(([key]) => key.startsWith(format + '/fields')).map(([, text]) => text).join('\n');
+    for (const key of [...Object.keys(properties), ...properties.scope.enum]) {
+      assert.ok(reference.includes(key), format + '.' + key);
+    }
+    const recipes = ['guide', 'edit', 'review', ...(format === 'pdf' ? ['inspect'] : [])]
+      .map(topic => visited.get(format + '/' + topic + '.md')).join('\n');
+    for (const scope of properties.scope.enum) assert.ok(recipes.includes(scope), format + '.' + scope);
+  }
+  assert.ok(![...visited.values()].some(text => text.includes('workbook.importWorksheet')));
+  await assert.rejects(read('../SKILL.md'));
 });

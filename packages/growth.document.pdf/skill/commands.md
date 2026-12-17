@@ -1,0 +1,45 @@
+# PDF · edit.operation
+
+根据 [指南](guide.md) 和 [编辑配方](edit.md) 使用当前 AST 的编辑建议、参数、坐标与权限。这里列出编辑器的操作名称，具体可用性取决于目标和认证策略。不要把内部写出计划当作可执行命令。批处理使用 `batch` 和 edits 数组。
+
+## 正文、识别和表格
+
+appendText clearTextStyle editOcrBlock reflowTextBlock replaceTableCellText replaceText replaceTextWithFont setTextBlockGeometry setTextStyle writeOcrEditableBlocks writeOcrTextLayer
+
+## 表单字段
+
+addFormField duplicateFormField executeFormAction importFormData resetForm setFormAction setFormFieldValue updateFormField
+
+## 批注和审核
+
+addCaretAnnotation addFileAttachmentAnnotation addFreeTextAnnotation addInkAnnotation addLinkAnnotation addPopupAnnotation addRedactAnnotation addReplyAnnotation addShapeAnnotation addStampAnnotation addTextAnnotation addTextMarkupAnnotation deleteAnnotation importAnnotations moveAnnotation setAnnotationFlags setAnnotationState setSignatureAppearance updateAnnotationReviewMetadata updateCaretAnnotation updateFileAttachmentAnnotation updateFreeTextAnnotation updateInkAnnotation updateLinkAnnotation updatePopupAnnotation updateRedactAnnotation updateShapeAnnotation updateStampAnnotation updateTextAnnotation updateTextMarkupAnnotation
+
+## 图像、路径和表单实例
+
+addImage addImageWatermark addReusableForm addVectorShape deleteFormInstance deleteImage deleteVectorPath detachFormInstance groupVectorShapes moveVectorShape orderVectorShape placeReusableForm replaceImage replaceImageDefinition replaceImageOccurrence setFormInstanceFill setImageCrop setImageOpacity setImagePlacement setVectorOutline setVectorVertices transformFormInstance transformVectorShape ungroupVectorShapes
+
+## 页面管理
+
+deletePage deletePageLabelRange duplicatePage importPages insertBlankPage keepPages movePage setPageBackground setPageGeometry setPageLabelRange setPagePresentation setPageTabOrder stitchPages transformPageContent writeContentsPage
+
+## 书签和目标
+
+addNamedDestination addOutlineItem deleteNamedDestination deleteOutlineItem moveOutlineItem setOutlineItemOpen updateNamedDestination updateOutlineItem
+
+## 附件和集合
+
+addAttachment deleteAttachment setAttachmentCollectionValues setAttachmentThumbnail setCollectionFolderThumbnail setCollectionFolderValues updateAttachment
+
+## 结构和标签
+
+setDocumentPartRanges setStructureElement setStructureOrder setStructureTableHeaders tagContent
+
+## 多媒体
+
+addEmbeddedMedia setClassic3dNodeVisibility setClassic3dPlacement setModelAnimationSpeed setModelMeasurementCaption setRichMediaInitialView
+
+## 文档属性和显示
+
+setCatalogMetadata setLegacyProcessCurve setMetadata setOpenView setProcessScreenOrigin setRequirementPenalty setViewerPreferences useDefaultProcessScreen
+
+预演和正式编辑分开核对。表单动作、签名、脱敏及外部资源的处理限制见 [审阅与输出](review.md)。

@@ -1,0 +1,24 @@
+# DOCX · command.kind
+
+下列名称需加 `word.` 前缀。先按 [指南](guide.md) 核对目标与权限，再按 [编辑配方](edit.md) 选择参数。控件、嵌入内容、跟踪修订、结构边界和保护可能限制当前操作。缺少参数或受支持的目标时不要猜测内部计划。
+
+- **文字和段落**　editTextSelection moveText setParagraph setParagraphs insertParagraph deleteParagraph mergeParagraph splitParagraph splitAtSelection joinParagraphs moveParagraphs moveChapter pasteParagraphs sortParagraphs replaceText replaceFoundRanges transformText insertSymbol updateSymbol deleteSymbol setHyperlinkTarget
+- **字符与样式**　setRunFormat setParagraphFormat createStyle updateStyle deleteStyle setDocumentTheme setPhoneticGuide addDropCap editList
+- **分页与分节**　insertHardBreak deleteHardBreak insertPageBreak setParagraphColumnBreak insertSectionBreak deleteSectionBreak deleteSection setSectionLayout setSectionLineNumbers setSectionPageBorders setPageBackground setLastRenderedPageBreaks insertCoverPage
+- **表格结构**　insertTable insertTableRow deleteTableRow insertTableColumn deleteTableColumn deleteLastTableBand deleteTable mergeTableCells splitTableCell splitTable reshapeTable reorderTableBand sortTableRows moveTable pasteTable convertTextToTable convertTableToText
+- **表格布局**　setTableProperties setTableRowProperties setTableCellProperties setTableBorderEdge setTableOuterBorders patchTableCellBorders autoFitTable resizeTable resizeTableColumn distributeTableRows distributeTableColumns positionTable
+- **图像和图形**　insertImage replaceImage setImageProperties moveImageAnchor shiftImageLayer insertShape insertWordArt updateDrawing deleteDrawing groupShapes ungroupShapes transformGroupMembers
+- **文本框**　insertTextBox editTextBoxParagraph setTextBoxText setTextBoxDirection linkTextBoxes
+- **图表和图解**　insertChart updateChart updateDiagram changeDiagramLevel insertDiagramNode refreshDiagramDrawing insertDiagram editLocalDiagram
+- **公式、墨迹和附件**　insertMath updateMath deleteMath editMathSlot writeMathLinear moveMath setMathFont toggleMathNumber insertInk updateInk insertFileAttachment replaceFileAttachment setEmbeddedObjectPreview
+- **常规域和书签**　insertBookmark renameBookmark deleteBookmark insertField updateField deleteField refreshFields selectAutoTextFieldEntry answerFieldPrompt setCustomProperty setCoreProperty
+- **目录及引文**　insertHeadingContents updateHeadingContents refreshReferencedContents insertCaption insertCaptionReference insertIndex markIndexEntry insertBibliography insertCitation updateBibliographySource setBibliographyStyle
+- **页眉页脚和水印**　setHeaderFooter deleteHeaderFooter editPageStory setSectionWatermark
+- **脚注与尾注**　insertNote editNoteRange updateNote deleteNote updateNoteSpecialStory convertEndnoteToFootnote convertFootnoteToEndnote
+- **修订和比较**　setTrackChanges replaceTextAsRevision resolveRevision resolveRevisions
+- **批注和任务记录**　anonymizeReviewers addComment updateComment deleteComment replyComment setCommentResolved createCommentTask updateCommentTask undoCommentTaskEvent
+- **控件和保护**　insertContentControl updateContentControl updateContentControlOptions setContentControlBinding insertRepeatingSectionItem deleteRepeatingSectionItem setDocumentProtection setEditableRange
+- **插入和数据引用**　insertDocumentContent materializeAltChunk deleteAltChunk refreshDatabaseField refreshLinkedField
+- **本地合并**　setMailMergeSource setMailMergeMappings setMailMergeRecipientIncluded
+
+比较合并使用服务命令 `word.mergeComparison`，需要授权的当前比较结果。多项操作用 `document.batch`。`document.removeDigitalSignatures` 只有明确授权移除签名时才可使用。不要自行提交派生写入计划。
