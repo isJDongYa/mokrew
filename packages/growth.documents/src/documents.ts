@@ -945,6 +945,24 @@ export class Documents {
       request={...request,sources};
     }
     const verify = this.sessions.guard(entry, provider);
+    if (entry.format==='pdf' && request.view==='clean-copy') {
+      const binding=this.engines.get(id);
+      const document=this.view(entry);
+      const ast=record(await provider.project(id,{view:'pdf-output-origin'},signal));
+      verify(this.get(id));
+      const content=record(await provider.project(id,request,signal));
+      signal?.throwIfAborted();
+      // The copy owns the captured revision. New edits can continue, but
+      // changing the binding or replacing the source invalidates the export.
+      const current=this.get(id);
+      this.sessions.guard(current,provider);
+      if (!binding || this.engines.get(id)!==binding || current.path!==entry.path || current.version!==entry.version
+          || !isDeepStrictEqual(content.origin,ast) || record(content.coverage).verified!==true) {
+        throw Object.assign(new Error('PDF 清理副本来源已变化，请重新选择清理项目'),{code:'DOCUMENT_STALE_RESULT'});
+      }
+      return {document,content,pdfOutput:{id:randomUUID(),purpose:'clean-copy',digest:content.digest,
+        origin:{kind:'active',version:entry.version,documentRevision:entry.revision,ast}}};
+    }
     const content = await provider.project(id, request, signal);
     verify(this.get(id));
     if (planning) {

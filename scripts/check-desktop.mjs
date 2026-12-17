@@ -464,6 +464,21 @@ try {
   const pdfScenarios = [];
   if (process.env.MOKREW_PDF_SCENARIO) {
     const modules = {
+      ...(process.env.MOKREW_PDF_SCENARIO==='releasedCopy' ? {
+        releasedCopy: ['./check-pdf-release-desktop.mjs','releaseFixtures','checkRelease'],
+      } : {}),
+      ...(process.env.MOKREW_PDF_SCENARIO==='copyChoices' ? {
+        copyChoices: ['./check-pdf-copy-choices-desktop.mjs','copyChoicesFixtures','checkCopyChoices'],
+      } : {}),
+      ...(process.env.MOKREW_PDF_SCENARIO==='printSave' ? {
+        printSave: ['./check-pdf-print-save-desktop.mjs','printSaveFixtures','checkPrintSave'],
+      } : {}),
+      ...(process.env.MOKREW_PDF_SCENARIO==='copyOrigin' ? {
+        copyOrigin: ['./check-pdf-copy-source-desktop.mjs','copyOriginFixtures','checkCopyOrigin'],
+      } : {}),
+      ...(process.env.MOKREW_PDF_SCENARIO==='organizedCopy' ? {
+        organizedCopy: ['./check-pdf-organized-copy-desktop.mjs','organizedFixtures','checkOrganizedCopy'],
+      } : {}),
       ...(process.env.MOKREW_PDF_SCENARIO==='linkedHighlight' ? {
         linkedHighlight: ['./check-pdf-markup-pairs-desktop.mjs','linkedSample','checkLinkedHighlight'],
       } : {}),
@@ -7637,13 +7652,15 @@ try {
       const preview = async page => (await host.runtime.dispatch('document.preview', { id, page })).content;
       const find = async (name, page = 1) => (await preview(page)).formFields.find(item => item.name === name);
       const menuItem = label => `[role=menuitem][aria-label="${label}"]`;
-      const setForm = values => evaluate(`(() => {
+      const setForm = values => until(() => evaluate(`(() => {
         const form = ${ui('.form-popover form')};
+        if (!form) return false;
         for (const [label, value] of Object.entries(${JSON.stringify(values)})) {
           form.querySelector('[aria-label="' + label + '"]').value = value;
         }
         form.requestSubmit();
-      })()`);
+        return true;
+      })()`), 'open and submit native PDF field properties '+Object.keys(values).join(', '));
       const point = async (x, y) => {
         await until(() => evaluate(`${ui(canvas(1))}?.width > 0`), 'the form design canvas is ready for placement');
         await evaluate(`(() => {
@@ -7685,6 +7702,9 @@ try {
       await until(() => evaluate(`${ui(canvas(2))}?.width > 0`), 'the selected page finishes rasterizing in edit mode');
       await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
       const edit = async (caption, fieldName, values) => {
+        const latest = (await preview(2)).astRevision.revision;
+        await until(() => evaluate(ui('.pdf-stage[data-page="2"]:not([hidden]) .pdf-surface')+
+          '?.dataset.pdfRevision==='+JSON.stringify(String(latest))), 'display current field revision before '+caption);
         await hit(caption, `button[aria-label="${caption}"]:not(:disabled)`);
         await hit('select the native field ' + fieldName, menuItem(fieldName));
         await setForm(values);

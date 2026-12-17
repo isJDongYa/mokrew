@@ -174,11 +174,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     },
     async projection({ source, native }, request, signal) {
       if (request.view === 'ocr-languages') return ocr.languages(signal);
+      // Bind the cleanup source before any asynchronous rendering preparation.
+      const cleanup = request.view==='clean-copy' ? native?.ast?.() as PdfAst | undefined : undefined;
       const pdf = await import('./engine/pdfRuntime/pdfEngine.js');
       const signedPdf = signedModels.get(source);
       const certifiedAnnotationsOnly = native && 'certifiedAnnotationsOnly' in native && native.certifiedAnnotationsOnly === true;
       const legacyPageReorderOnly = native && 'legacyPageReorderOnly' in native && native.legacyPageReorderOnly === true;
-      const ast = native?.ast?.() as PdfAst | undefined;
+      const ast = cleanup ?? native?.ast?.() as PdfAst | undefined;
       const model = ast?.model as PdfDocumentModel | undefined;
       const protectedPdf = model?.security.encrypted ? model : protectedModels.get(source);
       const access = protectedPdf ? summarizePdfAccess(protectedPdf) : undefined;
@@ -685,11 +687,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       if (request.view === 'page-copy') {
         if (access?.assemble === false || access?.copy === false) throw new Error('当前 PDF 权限不允许抽取页面。');
         if (!ast || protectedPdf) throw new Error('Open an unsigned and unencrypted PDF to extract its native pages');
-        const [{ previewPdfDocumentAstCommand }, { compilePdfDocumentAst }] = await Promise.all([
-          import('./engine/pdfRuntime/editing/pdfDocumentSession.js'), import('./engine/pdfRuntime/document/pdfDocumentAst.js'),
-        ]);
+        const { selectPdfCopyPages } = await import('./engine/pdfRuntime/editing/pdfPageCopy.js');
         signal?.throwIfAborted();
-        const selected = previewPdfDocumentAstCommand(ast, { kind:'pdf.keepPages', pageNumbers:request.pageNumbers });
+        const selected = selectPdfCopyPages(ast, request.pageNumbers);
         const bytes = compilePdfDocumentAst(selected, { mode:'full', preservePageTree:false });
         signal?.throwIfAborted();
         return { pages: selected.pages.length, base64: bytes.toString('base64') };
@@ -742,7 +742,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (request.view === 'clean-copy-options') return pdfCleanCopyOptions(original);
         signal?.throwIfAborted();
         const { bytes, ...report } = createPdfCleanCopy(original, request);
-        return { ...report, size: bytes.length, base64: bytes.toString('base64') };
+        const origin=ast && {documentId:ast.documentId,revision:ast.revision,pageCount:ast.pages.length};
+        return { ...report, origin, digest:createHash('sha256').update(bytes).digest('hex'),
+          size: bytes.length, base64: bytes.toString('base64') };
       }
       if (request.view==='form-data-import-preview') {
         if (!ast || certifiedAnnotationsOnly || access?.form===false) throw new Error('当前 PDF 不允许导入表单数据。');
