@@ -339,3 +339,64 @@ export async function checkKinsokuGrid(ctx){
   assert.deepEqual(view[0],view[4]);
   ctx.passed('DOCX-07-ST-07');
 }
+
+export async function checkFloatFeedback(ctx){
+  const api=sample(ctx,anchorFiles[0],'float-feedback');
+  const {test,capture}=api;
+  test.prepare(xml=>{
+    const drawing=xml.match(/<w:drawing>.*?<\/w:drawing>/su)[0]
+      .replaceAll(/dist([TB])="\d+"/gu,'dist$1="0"')
+      .replace(/<wp:wrapTight.*?<\/wp:wrapTight>/su,'<wp:wrapTopAndBottom/>')
+      .replaceAll(/cx="\d+" cy="\d+"/gu,'cx="914400" cy="508000"');
+    const para=(id,text,image='')=>'<w:p w14:paraId="1735000'+id+'"><w:pPr><w:keepLines/><w:snapToGrid w:val="0"/>'+
+      '<w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr><w:r>'+image+'<w:t>'+text+'</w:t></w:r></w:p>';
+    const blocks=para(1,'Intake')+para(2,'Spillway')+para(3,'Discharge')+para(4,'Return')+para(5,'Anchor inspection',drawing)+para(6,'Finish');
+    const section='<w:sectPr><w:pgSz w:w="8640" w:h="3720"/><w:pgMar w:top="600" w:bottom="600" w:left="720" w:right="720"/></w:sectPr>';
+    return xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+blocks+section+'</w:body>');
+  });
+  await api.start();
+  const wrap=type=>({kind:'word.setImageProperties',drawingId:'1',wrap:type});
+  const observed=[];
+  await exercise(ctx,api,[
+    {label:'free',command:wrap('none')},
+    {label:'attached',command:wrap('top-bottom')},
+  ],async(label,n)=>{
+    const active=n!==1;
+    const live=await ctx.until(async()=>{
+      const data=await ctx.evaluate(`(()=>{
+        const pic=document.querySelector('.document-body .word-floating-layer [data-word-picture="1"]');
+        if(!pic)return;
+        const p=document.querySelector('.document-body [data-paragraph="word:para:17350005"]');
+        const r=pic.getBoundingClientRect(),w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+        let glyph;
+        for(let t;t=w.nextNode();)if(t.data.includes('Anchor')){
+          const range=new Range();range.selectNodeContents(t);
+          glyph=range.getBoundingClientRect();break;
+        }
+        return {page:Number(pic.closest('.office-page').dataset.documentPage),
+          anchor:Number(p.closest('.office-page').dataset.documentPage),
+          status:pic.dataset.wordFloatResolution,period:pic.dataset.wordFloatPeriod,wrap:pic.dataset.wordWrap,
+          clearance:glyph&&Math.round(glyph.top-r.bottom)};
+      })()`);
+      return data?.wrap===(active?'top-bottom':'none')&&data;
+    },'paint '+label);
+    const lines=await test.pages('feedback-'+label);
+    const record={live,objects:lines.map(p=>p.metrics.objects),decisions:lines.map(p=>p.metrics.decisions),items:lines.map(p=>p.items.map(i=>i.text))};
+    await capture(label,record);
+    assert.equal(live.page,live.anchor);
+    assert.equal(live.page,active?2:1);
+    assert.deepEqual(record.items.flat(),['Intake','Spillway','Discharge','Return','Anchor inspection','Finish']);
+    const repeated=record.decisions.flat().filter(t=>t.reason==='float-anchor-cycle');
+    assert.equal(repeated.length,Number(active));
+    if(active){
+      assert.equal(live.period,'2');
+      assert.equal(live.status,'pinned');
+      assert.ok(live.clearance>=0);
+      assert.equal(repeated[0].nodeId,'1');
+    }
+    observed[n]=record;
+    return record;
+  });
+  assert.deepEqual(observed[0],observed[2]);
+  ctx.passed('DOCX-07-FL-08');
+}
