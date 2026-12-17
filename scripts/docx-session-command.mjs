@@ -44,6 +44,7 @@ const fixtures={
     "docx-43-east-canal-shift-register.docx",
     "9d0919499897"
   ],
+  "D082": ["docx-51-heading-contents.docx", "2eef563838e1"],
   "D083": [
     "docx-52-caption-note-register.docx",
     "c755eb38cba6"

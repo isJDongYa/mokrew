@@ -665,6 +665,7 @@ try {
       qrTocLevelTwo: ['./check-docx-contents-gallery-desktop.mjs','book','levelTwo'],
       qrTocLevelThree: ['./check-docx-contents-gallery-desktop.mjs','book','levelThree'],
       qrTocLevelBody: ['./check-docx-contents-gallery-desktop.mjs','book','levelBody'],
+      qrTocStyled: ['./check-docx-contents-styles-desktop.mjs','guide','updateStyled'],
       qrThemePreset: ['./check-docx-theme-gallery-desktop.mjs','theme','preset'],
       qrThemePalettes: ['./check-docx-theme-gallery-desktop.mjs','theme','palettes'],
       qrThemeFonts: ['./check-docx-theme-gallery-desktop.mjs','theme','fonts'],

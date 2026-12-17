@@ -113,7 +113,7 @@ async function scenario(context,key,name,projection=fingerprint,prepare){
     if(more){await click('button.document-mode[aria-label="编辑"]');await idle()}
     return {w,xml,paper};
   };
-  const finish=(...ids)=>{info.finishBuild=build();d.record(key,name,info);passed(...ids.map(id=>'UI-'+id))};
+  const finish=(...ids)=>{info.finishBuild=build();d.record(key,name,info);passed(...ids.map(id=>id.includes('-')?id:'UI-'+id))};
   await context.resize(1820,985);await d.scenario(name);await idle();
   const original=await word(),initial=await pageState();
   note('initial',{initial,sections:fingerprint(original).sections,blocks:original.blocks.map(p=>[p.type,p.text?.slice(0,27)])});

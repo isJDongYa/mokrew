@@ -2,6 +2,7 @@
 import { OOXML_NAMESPACE, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { markLinkedFieldRefresh } from './wordLinkedFieldNative.js';
 import { collectWordContentsGroups, contentsOwners, contentsTag } from '../../wordContentsGroups.js';
+import { contentsRun, contentsTitle, contentsParagraph, previousContentsRows } from './wordContentsFormatting.js';
 import { createRun } from './wordDocumentEditor.part06.js';
 import { activeWordElements, requireParagraph } from './wordDocumentEditor.part04.js';
 import { nextNumericId, createParagraph } from './wordDocumentEditor.part05.js';
@@ -53,11 +54,13 @@ export function writeWordHeadingContents(context, command) {
     };
 
     const leader = ['none','dot','hyphen','underscore','middleDot'].includes(command.leader) ? command.leader : 'dot';
+    const previous = previousContentsRows(group);
     const nodes = command.rows.map((row, index) => {
         const source = row.referenced ? undefined : requireParagraph(context, row.paragraphId);
         const name = source && nameFor(source);
         const pad = (row.level - 1) * 280;
-        const properties = wordElement(context, 'pPr', [], [
+        const prior = previous(name, row.text);
+        const defaults = wordElement(context, 'pPr', [], [
             wordValElement(context, 'pStyle', 'TOC' + row.level),
             ...(command.alignRight === false ? [] : [wordElement(context, 'tabs', [], [wordElement(context, 'tab', [
                 wordAttribute(context, 'val', 'right'), wordAttribute(context, 'leader', leader), wordAttribute(context, 'pos', String(command.tabStop)),
@@ -66,10 +69,11 @@ export function writeWordHeadingContents(context, command) {
             ...(pad ? [wordElement(context, 'ind', [wordAttribute(context, 'left', String(pad))])] : []),
             wordValElement(context, 'outlineLvl', '9'),
         ]);
-        const runs = [createRun(context, { text: row.text })];
+        const properties = contentsParagraph(context, defaults, prior, command.replaceTabs);
+        const runs = contentsTitle(context, row.text, prior);
         if (row.page !== undefined) {
             runs.push(createRun(context, { text: command.alignRight === false ? ' ' : '\t' }));
-            const value = createRun(context, { text: row.page });
+            const value = contentsRun(context, row.page, prior?.page);
             runs.push(name ? wordElement(context, 'fldSimple', [
                 wordAttribute(context, 'instr', 'PAGEREF ' + name + (command.hyperlinks ? ' \\h' : '')),
             ], [value]) : value);
@@ -151,7 +155,7 @@ function hasReplaceableContentsBoundary(group) {
     };
     if (!cleanEdge(group.start, group.begin, false) || !cleanEdge(group.end, group.close, true)) return false;
     const protectedNames = new Set(['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'ins', 'del', 'moveFrom', 'moveTo',
-        'sdt', 'drawing', 'pict', 'object', 'sectPr', 'footnoteReference', 'endnoteReference', 'commentReference']);
+        'sdt', 'drawing', 'pict', 'object', 'sectPr', 'rPrChange', 'pPrChange', 'footnoteReference', 'endnoteReference', 'commentReference']);
     return group.paragraphs.every(paragraph => [...protectedNames].every(name =>
         !findOoxmlElements(paragraph, paragraph.name.namespaceUri, name).length));
 }

@@ -1012,7 +1012,7 @@ function editWordHeadingContents(ast, command, filePath) {
       ...(target ? { reference: target.reference } : {}),
       contentsPage:inserting ? command.contentsPage : undefined, before:command.before===true,english:command.language==='en',
       sequenceEdits: nativeWordFieldEdits(sequenceWrites),
-      leader:optionsDraft?.leader ?? table?.leader, alignRight:optionsDraft?.alignRight ?? table?.alignRight,
+      replaceTabs:!!optionsDraft,leader:optionsDraft?.leader ?? table?.leader, alignRight:optionsDraft?.alignRight ?? table?.alignRight,
       startParagraphId: table?.startParagraphId, hyperlinks: options.hyperlinks }),
   });
 }
