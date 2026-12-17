@@ -1,6 +1,9 @@
 import { documentFormat } from '@mokrew/contracts/file-format';
 import type { DocumentTarget, DocumentCompileOptions, DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocument } from '@mokrew/contracts/document-engine';
 
+import type { DocumentDevice } from './canvas/documentDevice.js';
+export { DocumentDevice } from './canvas/documentDevice.js';
+
 export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
   compare?(selector: DocumentFields, saved: boolean, other: NativeSession, signal: AbortSignal): unknown;
@@ -40,6 +43,7 @@ export function documentTarget(input: unknown): Readonly<DocumentTarget> {
 }
 
 export type FormatDriver = {
+  device?: DocumentDevice;
   policy?(target: Readonly<DocumentTarget>): readonly TargetDecision[];
   open(source: OpenDocument, signal?: AbortSignal): Promise<NativeSession | undefined>;
   projection?(value: LiveDocument, request: DocumentFields, signal?: AbortSignal): Promise<unknown> | unknown;
@@ -150,8 +154,14 @@ export class NativeFormat implements DocumentEngine {
         throw new Error('目标差异需要实测依据');
       return { target, decisions, key: JSON.stringify([this.format, target, decisions]) };
     }
-    const result = this.driver.projection ? await this.driver.projection(value, request, signal)
+    const { device } = this.driver;
+    if (request.view === 'document-device') {
+      return { capability: device?.capability, available: device ? await device.available() : false };
+    }
+    const project = async () => this.driver.projection
+      ? this.driver.projection(value, request, signal)
       : value.native?.preview?.({ resourceUrlBuilder: resourceUrl });
+    const result = device?.required(request) ? await device.run(project, signal) : await project();
     signal?.throwIfAborted();
     verify?.(result);
     return result;
@@ -184,8 +194,10 @@ export class NativeFormat implements DocumentEngine {
   }
   render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset> {
     if (this.format === 'pptx') return this.project(id, { view: 'pptx-agent-page', selector: { page } }, signal) as Promise<DocumentAsset>;
-    if (!this.driver.render) throw new Error('请指定此文档中的图像资源 ID');
-    return this.driver.render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);
+    const { render, device } = this.driver;
+    if (!render) throw new Error('请指定此文档中的图像资源 ID');
+    const draw = () => render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);
+    return device ? device.run(draw, signal) : draw();
   }
   saved(id: string, legacy?: Uint8Array | number, saveId?: string): void {
     const live = this.get(id);
