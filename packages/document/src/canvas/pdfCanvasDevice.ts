@@ -8,6 +8,8 @@ import { standardGlyphPainter } from './pdfStandardGlyph.js';
 import { applyPdfMatrixToContext } from './canvasMatrix.js';
 import { paintPdfCanvasCommands } from './pdfCanvasCommandPainter.js';
 import { loadPdfImageResource } from './canvasImages.js';
+import { pdfTileReplayBounds } from './pdfTileReplay.js';
+export { pdfTileReplayBounds };
 export { PdfCanvasRenderError, pdfBlendModeToCanvasOperation, resolvePdfCanvasBitmapSize } from './canvasBasics.js';
 export async function renderPdfPageToCanvas({ canvas, page, renderResources, scale, devicePixelRatio = 1, signal, browserRuntime,
     rasterTile = undefined as { x:number; y:number; width:number; height:number } | undefined,
@@ -22,6 +24,30 @@ export async function renderPdfPageToCanvas({ canvas, page, renderResources, sca
         || rasterTile.x+rasterTile.width>pageBitmap.width || rasterTile.y+rasterTile.height>pageBitmap.height)) {
         throw new PdfCanvasRenderError('pdf-render-canvas.invalid-tile','PDF raster tile lies outside the destination bitmap.');
     }
+    if (rasterTile) {
+        const clip = pdfTileReplayBounds(page.renderOps, pageBitmap, rasterTile);
+        if (clip !== rasterTile) {
+            signal?.throwIfAborted();
+            const scratch = browserRuntime.document.createElement('canvas');
+            try {
+                await paintPdfRegion({canvas:scratch,page,renderResources,scale,devicePixelRatio,signal,
+                    browserRuntime,rasterTile:clip,sharedImageCache},scratch.getContext('2d'),pageBitmap);
+                signal?.throwIfAborted();
+                canvas.width=rasterTile.width;
+                canvas.height=rasterTile.height;
+                rootContext.drawImage(scratch, clip.x-rasterTile.x, clip.y-rasterTile.y);
+            } finally {
+                scratch.width=scratch.height=0;
+            }
+            return;
+        }
+    }
+    return paintPdfRegion({canvas,page,renderResources,scale,devicePixelRatio,signal,browserRuntime,rasterTile,
+        sharedImageCache},rootContext,pageBitmap);
+}
+
+async function paintPdfRegion({canvas,page,renderResources,scale,devicePixelRatio,signal,browserRuntime,rasterTile,
+    sharedImageCache},rootContext,pageBitmap) {
     const bitmapSize = rasterTile ? {width:rasterTile.width,height:rasterTile.height} : pageBitmap;
     canvas.width = bitmapSize.width;
     canvas.height = bitmapSize.height;

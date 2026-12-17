@@ -577,8 +577,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const result=await displayCache.read(source,readingTree,key,async()=>{
           const preview=await document.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
           const paper=record(preview.pages[0],'PDF 页面');
-          const {resolvePdfCanvasBitmapSize}=await import('@mokrew/document/canvas/pdfCanvasDevice');
-          const geometry=displayGeometry(paper,resolvePdfCanvasBitmapSize(paper,scale),tile,scale);
+          const {resolvePdfCanvasBitmapSize,pdfTileReplayBounds}=await import('@mokrew/document/canvas/pdfCanvasDevice');
+          const bitmap=resolvePdfCanvasBitmapSize(paper,scale);
+          const geometry=displayGeometry(paper,bitmap,tile,scale);
+          const bounds=pdfTileReplayBounds(Array.isArray(paper.renderOps)?paper.renderOps:[],bitmap,tile);
+          if(bounds.width===bitmap.width && bounds.height===bitmap.height)geometry.composition='page';
           const rendered=await raster(preview,async id=>{
             const image=await document.readImageResourceBuffer(id);
             return {bytes:image.buffer,mimeType:image.mimeType};
