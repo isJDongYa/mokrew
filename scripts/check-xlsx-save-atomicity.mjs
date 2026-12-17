@@ -9,7 +9,7 @@ const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const test1 = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const output = process.argv[3] && resolve(process.argv[3]);
 const load = path => import(pathToFileURL(join(tree, 'node_modules/@mokrew', path)));
-const [{ Documents }, { NativeFormat }, { Store, atomicWrite, atomicWriteNew }, { createXlsxDocumentSession }] = await Promise.all([
+const [{ Documents, documentOperations }, { NativeFormat }, { Store, atomicWrite, atomicWriteNew }, { createXlsxDocumentSession }] = await Promise.all([
   load('growth.documents/dist/documents.js'),
   load('document/dist/native.js'),
   load('storage/dist/index.js'),
@@ -41,7 +41,12 @@ async function casebook(run) {
   });
   const files = { ...fs, atomicWrite, atomicWriteNew };
   const context = { session: { id: 'workbench', workspaceId: 'xlsx-save' }, signal: new AbortController().signal };
-  const documents = new Documents(store, {}, { path: (_context, path) => path, register() {} }, files, {}, () => provider, () => context);
+  const tools = new Map();
+  const documents = new Documents(store, {}, {
+    path: (_context, path) => path,
+    register: tool => tools.set(tool.name, tool),
+    plan: (_context, _retry, execute) => ({ execute }),
+  }, files, {}, () => provider, () => context);
   const persisted = (file = path) => {
     const reopened = createXlsxDocumentSession(file, fs.readFileSync(file));
     const model = [...reopened.ast().worksheets.values()][0];
@@ -57,7 +62,12 @@ async function casebook(run) {
       fs.mkdirSync(output, { recursive: true });
       fs.copyFileSync(path, join(output, name));
     };
-    await run({ root, path, id, edit, save, persisted, saveEvidence, provider, files, documents, native: () => session });
+    const explicit = revision => documentOperations['document.save'](documents, { id, revision }, context.signal);
+    const agent = async revision => {
+      const request = await tools.get('document_save').prepare({ id, revision }, context);
+      return (await request.execute()).value;
+    };
+    await run({ root, path, id, edit, save, explicit, agent, persisted, saveEvidence, provider, files, documents, native: () => session });
   } finally {
     await documents.close();
     store.close();
@@ -250,5 +260,84 @@ test('XLSX refuses a queued Save As when the earlier publication already changed
     assert.equal(persisted(first).C3,903);
     assert.equal(fs.existsSync(second),false);
     assert.deepEqual(fs.readFileSync(path),initial);
+  });
+});
+
+for(const actor of ['explicit','agent'])test('XLSX '+actor+' revision is published before a later edit',async()=>{
+  await casebook(async controls=>{
+    const {id,path,documents,provider,edit,persisted}=controls;
+    await edit('C3',904);
+    const prior=await documents.status(id),original=fs.readFileSync(path);
+    const compile=provider.serialize.bind(provider);
+    const captured=Promise.withResolvers(),resume=Promise.withResolvers();
+    let count=0;
+    provider.serialize=async (...args)=>{
+      count++;
+      const output=await compile(...args);
+      captured.resolve();
+      await resume.promise;
+      return output;
+    };
+    await assert.rejects(controls[actor](prior.revision-1),/重新|更改/u);
+    assert.equal(count,0);
+    const published=controls[actor](prior.revision);
+    await progress(captured.promise,'explicit compilation');
+    const queued=edit('C4',905);
+    try{
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal((await documents.status(id)).revision,prior.revision);
+      assert.deepEqual(fs.readFileSync(path),original);
+    }finally{resume.resolve()}
+    const saved=await published;
+    await queued;
+    assert.equal(count,1);
+    assert.equal(saved.dirty,false);
+    assert.equal(saved.savedNode,prior.historyNode);
+    const final=await documents.status(id);
+    assert.equal(final.savedNode,saved.savedNode);
+    assert.notEqual(final.historyNode,final.savedNode);
+    assert.equal(final.dirty,true);
+    assert.equal(persisted().C3,904);
+    assert.notEqual(persisted().C4,905);
+  });
+});
+
+for(const order of [['explicit','save'],['save','explicit']])test('XLSX close drains '+order.join(' then ')+' without overlapping receipts',async()=>{
+  await casebook(async controls=>{
+    const {id,documents,edit,provider,persisted}=controls;
+    await edit('C3',906);
+    const {revision}=await documents.status(id);
+    const start=key=>key==='save'?controls.save():controls.explicit(revision);
+    const compile=provider.serialize.bind(provider);
+    const captured=[Promise.withResolvers(),Promise.withResolvers()];
+    const release=[Promise.withResolvers(),Promise.withResolvers()];
+    let count=0,closed=false;
+    provider.serialize=async (...args)=>{
+      const index=count++;
+      const bytes=await compile(...args);
+      captured[index].resolve();
+      await release[index].promise;
+      if(!index)throw new Error('first compilation failed');
+      return bytes;
+    };
+    const first=assert.rejects(start(order[0]),/first compilation failed/u);
+    try{
+      await progress(captured[0].promise,'first '+order[0]);
+      const second=start(order[1]);
+      const closing=documents.discard(id).then(r=>{closed=r.closed});
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(count,1);
+      assert.equal(closed,false);
+      release[0].resolve();
+      await first;
+      await progress(captured[1].promise,'next '+order[1]);
+      assert.equal(count,2);
+      assert.equal(closed,false);
+      release[1].resolve();
+      assert.equal((await second).dirty,false);
+      await closing;
+      assert.equal(closed,true);
+      assert.equal(persisted().C3,906);
+    }finally{for(const gate of release)gate.resolve()}
   });
 });
