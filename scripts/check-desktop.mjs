@@ -564,6 +564,9 @@ try {
       ...(process.env.MOKREW_PPTX_SCENARIO==='showClicks' ? {
         showClicks:['./check-pptx-playback-revisions-desktop.mjs','playbackSamples','checkShowClicks'],
       } : {}),
+      ...(process.env.MOKREW_PPTX_SCENARIO==='outputOrigins' ? {
+        outputOrigins:['./check-pptx-output-origins-desktop.mjs','playbackSamples','checkOutputOrigins'],
+      } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='showRevision' ? {
         showRevision:['./check-pptx-playback-revisions-desktop.mjs','playbackSamples','checkShowRevision'],
       } : {}),

@@ -11,7 +11,7 @@ export const reviewExtensionFixtures = [
 const digest = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 const panel = '.office-slide-comparison[open]';
 
-async function chooseLocal(context, path) {
+export async function chooseLocal(context, path) {
   const { evaluate, until, ui, project } = context;
   const picker = '.path-picker[open]';
   const address = ui(picker + ' .path-picker-toolbar input');
