@@ -1,5 +1,5 @@
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
-import type { NativeSession } from '@mokrew/document/native';
+import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
 import type { WordConformance, WordConversion, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { compareWordDocuments } from './engine/docxRuntime/wordComparison.js';
@@ -26,8 +26,9 @@ type WordSession = Omit<NativeSession, 'ast'> & {
   scheduleWordFieldLayout(command: unknown, resources: typeof resourceUrl, signal?: AbortSignal): Promise<unknown>;
 };
 
-export function create() {
+export function create(device?: DocumentDevice) {
   return new NativeFormat('docx', {
+    device,
     policy: () => [
       {rule:'pagination',behavior:'section-and-paragraph-constraints',basis:'document'},
       {rule:'keep-lines',behavior:'relax-only-if-taller-than-empty-page',basis:'standard'},

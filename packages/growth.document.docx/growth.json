@@ -30,7 +30,9 @@
     }
   ],
   "needs": [],
-  "environment": [],
+  "environment": [
+    { "optional": true, "trait": { "id": "sand.canvas", "version": 1, "interaction": "call", "operations": ["context"] } }
+  ],
   "dependencies": [],
   "optionalDependencies": [],
   "actions": []
