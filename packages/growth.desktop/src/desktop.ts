@@ -421,6 +421,17 @@ if (app.requestSingleInstanceLock({ files: launchFiles })) {
 async function shutdown(system = false): Promise<void> {
   if (closing || finished) return;
   closing = true;
+  const owner=BrowserWindow.getFocusedWindow();
+  if (!system && !headless && owner && (owner===window || owner===localFileWindow) && owner.isVisible()) {
+    try {
+      const proceed=await owner.webContents.executeJavaScript('window.confirmMokrewWordExit?.()');
+      if(proceed===false){closing=false;return}
+    } catch(error) {
+      closing=false;
+      process.stderr.write(errorText(error)+'\n');
+      return;
+    }
+  }
   if (!system && !headless && window && !window.isDestroyed() && await runtime?.exitAffectsOthers()) {
     const answer = await dialog.showMessageBox(window, { type: 'question', buttons: ['取消', '停止运行端并退出'],
       defaultId: 0, cancelId: 0, message: '退出桌面将停止它启动的运行端',

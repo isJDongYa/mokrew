@@ -14,6 +14,7 @@ export function wordEquationModes(label: string) {
     kind: 'word.writeMathLinear', ...draft.address, expected: draft.original, text: draft.value,
   });
   return {
+    get changed() { return [...drafts.values()].some(draft=>draft.value!==draft.original) },
     linear: (address: WordEquationAddress) => drafts.has(keyOf(address)),
     showLinear(address: WordEquationAddress, original: string): void {
       if (!draftOf(address)) drafts.set(keyOf(address), { address, original, value: original });

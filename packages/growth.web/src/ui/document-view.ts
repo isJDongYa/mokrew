@@ -2999,6 +2999,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         {id:'redo',control:redo,label:local(['恢复','Redo']),standard:true},
         {id:'save-as',control:wordQuickSaveAs},
       ]);
+  function showWordShortcuts(){
+    const root=documentRoot.ownerDocument;
+    const restore=wordPaperSelection(documentRoot)??visibleWordTextRange();
+    const revision=document?.revision;
+    const title=local(['快捷键操作','Keyboard shortcuts']);
+    const dialog=element('dialog','editor-close-dialog word-shortcuts');
+    dialog.setAttribute('aria-label',title);
+    const list=element('ul');
+    for(const [label,key] of [
+      [local(['新建','New']),'⌘N'],[local(['打开','Open']),'⌘O'],[app.tr('save'),'⌘S'],[app.tr('saveAs'),'⇧⌘S'],
+      [app.tr('undo'),'⌘Z'],[app.tr('redo'),'⌘Y'],[local(['设置','Settings']),'⌘,'],
+    ]){
+      const row=element('li','',label+'　');
+      row.append(element('kbd','',key));list.append(row);
+    }
+    dialog.append(element('strong','',title),element('p','','⌘ Command　⇧ Shift'),list,
+      button(app.tr('close'),()=>dialog.close(),undefined,'flat-button'));
+    dialog.addEventListener('keydown',e=>e.stopPropagation());
+    dialog.addEventListener('close',()=>{
+      dialog.remove();
+      if(restore&&document?.revision===revision&&!disposed&&wordEditable())placeWordRange?.(restore,true);
+    },{once:true});
+    root.body.append(dialog);dialog.showModal();
+  }
   function systemWordCommands():WordMenuEntry[] {
     if(!document||document.format!=='docx')return [];
     const files=local(['文件','File']),edit=local(['编辑','Edit']);
@@ -3007,7 +3031,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const entries:WordMenuEntry[]=[
       ...fileCommands().filter(action=>action.fileCommand||action.icon==='info').map(action=>({...action,section:files})),
       ...app.wordFileCommands(tab).map(action=>({...action,section:files})),
-      {section:files,label:local(['设置…','Settings…']),run:()=>app.openManagement('settings')},
+      {section:files,label:local(['设置…','Settings…']),run:()=>app.openWordSettings()},
+      {section:local(['帮助','Help']),label:local(['查找命令','Find command']),run:()=>{
+        host.querySelector<HTMLButtonElement>('.office-command-launcher')?.click();
+      }},
+      {section:local(['帮助','Help']),label:local(['快捷键操作','Keyboard shortcuts']),run:showWordShortcuts},
       {section:edit,label:undoable?app.tr('undo'):local(['无法撤销','Cannot undo']),disabled:!undoable,run:()=>undo.click()},
       {section:edit,label:redoable?app.tr('redo'):local(['无法重做','Cannot redo']),disabled:!redoable,run:()=>redo.click()},
     ];
@@ -14555,6 +14583,17 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   return {
     key: '', update: () => app.act(watch),
     preserveDockLayout: preserveWordDockLayout,
+    get pendingWordExit() {
+      if(document?.format!=='docx')return;
+      return async()=>{
+        await pendingMutation;
+        // A system composition must not be committed by stealing focus for
+        // an exit prompt. Keep the candidate and its input client intact.
+        if(paperInput.composing)return 'composing' as const;
+        if(equationModes.changed)return 'draft' as const;
+        return 'ready' as const;
+      };
+    },
     get preserveCloseSelection() {
       if (document?.format !== 'docx' || !wordEditable()) return;
       return () => {

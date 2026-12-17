@@ -6,7 +6,7 @@ const {writeFileSync,renameSync}=require('node:fs');
 const {join}=require('node:path');
 const dir=process.env.MOKREW_CHECKLIST_SAVED;
 assert.equal(process.env.MOKREW_DOCX_SCENARIO_ONLY,'1');
-assert.equal(process.env.MOKREW_DOCX_SCENARIO,'nativeWordMenu');
+assert.ok(['nativeWordMenu','nativeWordLifecycle','nativeWordFiles','nativeWordCreate'].includes(process.env.MOKREW_DOCX_SCENARIO));
 assert.equal(process.env.MOKREW_TEST_DESKTOP_VISIBLE,'1');
 assert.ok(dir);
 const path=name=>join(dir,'menu-'+name+'.json');

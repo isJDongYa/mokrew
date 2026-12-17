@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
+import {chmodSync,copyFileSync,existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
 import {localDocxDriver} from './check-docx-visual-desktop.mjs';
@@ -91,4 +91,193 @@ export async function checkMenus(c){
   assert.deepEqual(requests.blocked,[]);
   d.record('native-execution',null,{name,rows,original,updated,flags,restored,requests});
   c.passed('UI-N016','UI-N030','UI-N031');
+}
+
+export async function checkLifecycle(c){
+  const helper=process.env.MOKREW_DOCX_NATIVE_MENU_HELPER;
+  assert.ok(helper&&process.platform==='darwin'&&process.env.MOKREW_TEST_DESKTOP_VISIBLE==='1');
+  const d=localDocxDriver(c),[name]=fixtures;
+  const path=join(c.savedChecklistSamples,'menu-items.json'),rows=[];
+  const menus=()=>existsSync(path)?JSON.parse(readFileSync(path,'utf8')):[];
+  const active=()=>c.until(async()=>menus().some(m=>m.route.at(-1)==='撤销'&&m.enabled),'menu ready');
+  const line=d.line('E0000000');
+  const original=readFileSync(join(c.project,name));
+  await monitorLocalWriting(c.evaluate);await d.scenario(name);
+  await d.clickGlyph(line,2);await d.select(line,line,2,5,true);
+  await d.typing('巡检站');const value='北湾巡检站运行手册';await d.expect(line,value);
+  await d.select(line,line,2,5,true);
+  await active();
+  const snapshot=async()=>{
+    const {id,revision,dirty,cursor}=await d.status();
+    const selection=await c.evaluate('({text:getSelection().toString(),direction:getSelection().direction,paper:!!document.activeElement.closest(".document-body")})');
+    return {id,revision,dirty,cursor,selection};
+  };
+  const before=await snapshot();assert.ok(before.dirty);
+  assert.deepEqual(before.selection,{text:'巡检站',direction:'backward',paper:true});
+  const initial=menus();
+  d.record('lifecycle-menu',null,initial);
+  const emit=(command,data)=>{rows.push({command,...data});d.record('lifecycle',null,rows)};
+  const check=async command=>{
+    await active();const after=await snapshot();emit(command,{before,after});assert.deepEqual(after,before);
+    await d.expect(line,value);assert.deepEqual(readFileSync(join(c.project,name)),original);
+  };
+  const restored=await useMacInput(helper,c.desktopPid,async send=>{
+    const esc=async()=>send('cancel');
+    const close=async selector=>c.until(()=>c.evaluate('!document.querySelector('+JSON.stringify(selector)+')'),'dismiss '+selector);
+    const preferences=[];
+    for(const command of ['menuSettings','shortcutSettings']){
+      await active();assert.equal(menus().find(m=>m.route.at(-1)==='设置…')?.accelerator,'Command+,');
+      await send(command);
+      const selector='.management-settings .settings-tabs';
+      await d.observe(selector);await c.shot(command);
+      const labels=await c.evaluate('Array.from(document.querySelectorAll(".settings-tabs button")).map(el=>el.textContent)');
+      const general=await c.evaluate('(()=>{const options=document.querySelector(".management-settings .theme-options");return {themes:[...options.querySelectorAll("button")].map(b=>b.ariaLabel),current:options.querySelector("[aria-pressed=true]").ariaLabel,language:document.querySelector(".management-settings select").value}})()');
+      assert.equal(general.themes.length,2);assert.ok(general.language&&general.current);
+      assert.ok(labels.includes('常规'));preferences.push({labels,general});emit(command,{labels,general});
+      await c.mouseClick('.management-settings .theme-options button[aria-pressed=false]');
+      await d.observe('.management-settings [data-management-focus=preferences-save]:enabled');
+      await esc();await close(selector);await check(command);
+    }
+    assert.deepEqual(preferences[0],preferences[1]);
+    await send('menuHelp');const help='dialog.word-shortcuts[open]';await d.observe(help);
+    const text=await d.text(help);assert.match(text,/⌘ Command/);assert.match(text,/⇧ Shift/);
+    assert.match(text,/⌘S/);assert.match(text,/⌘Z/);emit('help',{text});
+    await c.shot('keyboard-shortcuts');await esc();await close(help);await check('menuHelp');
+    await send('menuSearch');const search='.office-command-search';await d.observe(search+' input');
+    await d.typing('页码');const match=search+' button[aria-label*="页码"]';await d.observe(match);
+    const query=await c.evaluate('Array.from(document.querySelectorAll(".office-command-search button")).map(el=>({path:el.innerText,enabled:!el.disabled}))');
+    assert.ok(query.some(e=>e.path.includes('页码')&&e.path.includes('·')&&e.enabled));
+    await d.press('ArrowDown','ArrowDown',40);
+    const target=()=>c.evaluate('(()=>{const id=document.activeElement.getAttribute("aria-activedescendant"),option=id&&document.getElementById(id);return {id,label:option?.innerText,active:option?.hasAttribute("data-command-active")}})()');
+    const focus=await target();assert.ok(focus.active);assert.equal(focus.label,query[0].path);
+    await d.press('ArrowDown','ArrowDown',40);
+    const next=await target();assert.ok(next.active);assert.equal(next.label,query[1].path);assert.notEqual(next.id,focus.id);
+    emit('menuSearch',{query,focus,next});await c.shot('keyboard-search');await esc();await close(search);await check('menuSearch');
+    for(const command of ['menuHide','shortcutHide']){
+      await send(command);
+      await c.until(()=>c.evaluate('document.hasFocus()'),'same test application focus restored');
+      await check(command);
+    }
+    await send('menuQuit');
+    const prompt='dialog[data-word-exit][open]';await d.observe(prompt);
+    const question=await d.text(prompt);
+    assert.ok(question.includes(name)&&question.includes('取消')&&question.includes('不保存'));
+    await c.shot('cancel-exit');emit('quit',{question});
+    await c.mouseClick(prompt+' button[aria-label="取消"]');await close(prompt);await check('menuQuit');
+    await send('shortcutUndo');await d.expect(line,'北湾观测站运行手册');
+    await send('shortcutRedo');await d.expect(line,value);
+    await send('shortcutSave');await c.until(async()=>!(await d.status()).dirty,'saved after cancelled exit');
+  });
+  await c.reopenSavedOffice(name,line);await d.expect(line,value);await c.shot('lifecycle-reopened');
+  const monitor=await c.evaluate('(()=>{const {actions,blocked,restore}=window.docxLocalWriting;restore();return {actions,blocked}})()');
+  assert.deepEqual(monitor.blocked,[]);
+  d.record('lifecycle-result',name,{rows,restored,monitor});
+  c.passed('UI-N004','UI-N007','UI-N010','UI-N143','UI-N144');
+}
+
+export async function checkFiles(c){
+  const helper=process.env.MOKREW_DOCX_NATIVE_MENU_HELPER;
+  assert.ok(helper&&process.platform==='darwin'&&process.env.MOKREW_TEST_DESKTOP_VISIBLE==='1');
+  const d=localDocxDriver(c),[name]=fixtures,source=join(c.project,name);
+  const bytes=readFileSync(source),dir=join(c.project,'待重试');
+  mkdirSync(dir);
+  const files=[join(dir,'甲.docx'),join(c.project,'乙.docx')],names=['甲.docx','乙.docx'];
+  for(const file of files){copyFileSync(source,file);assert.notEqual(statSync(file).ino,statSync(source).ino)}
+  const menu=join(c.savedChecklistSamples,'menu-items.json'),events=[];
+  const log=(stage,extra={})=>{events.push({stage,...extra});d.record('native-files',null,events)};
+  const invoke=async(send,command,title)=>{
+    await c.until(async()=>existsSync(menu)&&JSON.parse(readFileSync(menu,'utf8')).some(m=>m.route[1]===title&&m.enabled),title+' native');
+    log(command);await send(command);
+  };
+  const tabs=()=>c.evaluate('Array.from(document.querySelectorAll(".tab[data-document-id]"),t=>({id:t.dataset.documentId,name:t.querySelector("button.title").ariaLabel,dirty:!!t.querySelector(".tab-dirty:not([hidden])"),active:t.dataset.active==="true"}))');
+  const disk=i=>strFromU8(unzipSync(readFileSync(files[i]))['word/document.xml']);
+  const visible=selector=>c.evaluate('!!document.querySelector('+JSON.stringify(selector)+')?.offsetWidth');
+  const line=d.line('E0000000'),id=[],original='北湾观测站运行手册',expected=[original,original];
+  const open=async i=>{
+    if(id[i]){
+      assert.ok(!(await tabs()).some(t=>t.id===id[i]));
+      const current=await c.host.runtime.dispatch('document.status',{id:id[i]});
+      assert.equal(current.dirty,false);
+      assert.ok(disk(i).includes(expected[i].slice(2,5)));
+      // Release only the clean session after the menu close, as in reopenSavedOffice.
+      await c.host.runtime.dispatch('document.discard',{id:id[i],revision:current.revision});
+      log('release saved',{id:id[i],name:names[i],revision:current.revision});
+    }
+    const row='.file-row[data-path='+JSON.stringify(files[i])+']';
+    await c.toggleMax(false);
+    if(!await visible('.file-list'))await c.mouseClick('#activity [data-rail-view=files]');
+    await c.evaluate('document.querySelector("[aria-label=文件工作区]").dispatchEvent(new Event("change",{bubbles:true}));true');
+    if(i===0&&!await visible(row))await c.hit('show target folder','.file-row[aria-label="待重试"]');
+    await c.hit('open '+names[i]+' from file tree',row);
+    await c.until(async()=>await visible(line)&&(await d.status()).path===files[i],'target '+names[i]);
+    const fresh=await c.activeDocument();if(id[i])assert.notEqual(fresh,id[i]);id[i]=fresh;
+    if(await visible('button.document-mode[aria-label="编辑"]'))await c.mouseClick('button.document-mode[aria-label="编辑"]');
+    await d.observe('.document-ribbon:not([hidden])');await d.expect(line,expected[i]);await d.clickGlyph(line,1);
+    log('file-tree',{name:names[i],id:fresh,value:expected[i]});
+  };
+  const activate=async i=>{
+    await c.mouseClick('.tab button.title[aria-label="'+names[i]+'"]');
+    await c.until(async()=>(await d.status()).id===id[i],'active tab '+i);
+    await d.expect(line,expected[i]);await d.clickGlyph(line,1);
+  };
+  const edit=async(i,tag)=>{
+    const old=expected[i];expected[i]='北湾'+tag+'运行手册';
+    await d.select(line,line,2,5,true);await d.typing(tag);await d.expect(line,expected[i]);
+    await d.roundtrip(w=>w.blocks[0].text===old,w=>w.blocks[0].text===expected[i]);
+    assert.equal((await d.status()).dirty,true);await d.select(line,line,2,5,true);
+    log('edited',{i,old,tag,undoRedo:true});
+  };
+  const expectTabs=async (stage,indices,dirty)=>{
+    const current=await c.until(async()=>{
+      const list=await tabs();
+      return list.length===indices.length&&indices.every((i,n)=>list[n].id===id[i]&&list[n].dirty===dirty.includes(i))?list:false;
+    },stage);
+    log(stage,{tabs:current});return current;
+  };
+  const modal='dialog.editor-close-dialog[open][data-word-close]';
+  const reply=async(i,label)=>{
+    await c.until(async()=>await visible(modal)&&(await d.text(modal+' li'))===names[i],'prompt '+i);
+    log('prompt',{name:names[i],label,tabs:await tabs()});
+    await c.mouseClick(modal+' button[aria-label="'+label+'"]');
+    await c.until(async()=>!await visible(modal)||(await d.text(modal+' li'))!==names[i],'answer '+label);
+  };
+  await c.resize(1780,990);await open(0);await edit(0,'甲首稿');await open(1);await edit(1,'乙首稿');
+  await expectTabs('initial',[0,1],[0,1]);
+  const restored=await useMacInput(helper,c.desktopPid,async send=>{
+    const saveAll=()=>invoke(send,'menuSaveAll','保存所有文档');
+    const closeAll=()=>invoke(send,'menuCloseAll','关闭所有文档');
+    await saveAll();await expectTabs('both saved',[0,1],[]);
+    assert.ok(disk(0).includes('甲首稿')&&disk(1).includes('乙首稿'));
+    await activate(0);await edit(0,'甲次稿');await activate(1);await edit(1,'乙次稿');
+    const mode=statSync(dir).mode&0o777,fileMode=statSync(files[0]).mode&0o777;
+    try{
+      chmodSync(dir,0o555);chmodSync(files[0],0o444);
+      assert.throws(()=>writeFileSync(join(dir,'probe'),'x',{flag:'wx'}),e=>e.code==='EACCES'||e.code==='EPERM');
+      await saveAll();await expectTabs('first target read only',[0,1],[0]);
+      assert.ok(disk(0).includes('甲首稿')&&!disk(0).includes('甲次稿')&&disk(1).includes('乙次稿'));
+      await c.shot('native-save-all-retry');
+    }finally{chmodSync(dir,mode);chmodSync(files[0],fileMode)}
+    await saveAll();await expectTabs('retry saved',[0,1],[]);assert.ok(disk(0).includes('甲次稿'));
+    await edit(1,'乙三稿');await invoke(send,'menuClose','关闭');await reply(1,'取消');
+    await expectTabs('cancel close',[0,1],[1]);await d.expect(line,expected[1]);
+    const state=await c.evaluate('({selection:getSelection().toString(),direction:getSelection().direction,paper:!!document.activeElement.closest(".document-body")})');
+    log('cancel selection',state);assert.deepEqual(state,{selection:'乙三稿',direction:'backward',paper:true});
+    await invoke(send,'shortcutClose','关闭');await reply(1,'保存');
+    await expectTabs('close saved one',[0],[]);assert.ok(disk(1).includes('乙三稿'));
+    await activate(0);await edit(0,'甲四稿');await open(1);await edit(1,'乙四稿');
+    await closeAll();await reply(0,'取消');await expectTabs('cancel first',[0,1],[0,1]);
+    await closeAll();await reply(0,'保存');await reply(1,'取消');await expectTabs('cancel second',[1],[1]);
+    assert.ok(disk(0).includes('甲四稿')&&disk(1).includes('乙三稿'));
+    await d.expect(line,expected[1]);await c.shot('native-close-all-partial');
+    await closeAll();await reply(1,'保存');await expectTabs('all saved',[],[]);
+    assert.ok(disk(1).includes('乙四稿'));
+  });
+  for(const i of [0,1]){
+    await open(i);assert.equal((await d.status()).dirty,false);
+    copyFileSync(files[i],join(c.savedChecklistSamples,names[i]));
+    await c.shot('native-files-reopened-'+i);
+  }
+  assert.deepEqual(readFileSync(source),bytes);
+  d.record('native-files-result',null,{restored,events,names,expected});
+  c.passed('UI-N014','UI-N015','UI-N017');
 }

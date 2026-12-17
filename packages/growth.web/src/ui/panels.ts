@@ -20,6 +20,7 @@ export interface Panel {
   headerAction?: HTMLButtonElement;
   update?: () => void;
   preserveDockLayout?: () => (() => void) | undefined;
+  pendingWordExit?: () => Promise<'ready'|'draft'|'composing'>;
   preserveCloseSelection?: () => (() => void) | undefined;
   saveWordTab?: (asCopy: boolean) => void;
   flushEdits?: () => Promise<void>;

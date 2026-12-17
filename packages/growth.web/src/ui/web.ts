@@ -45,7 +45,7 @@ import type { WordPrintSettings } from './office-print.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
-  interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
+  interface Window { confirmMokrewWordExit?: () => Promise<boolean>; flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
     connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string }>;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
@@ -218,6 +218,7 @@ export class Workbench {
   private preview?: HTMLElement;
   private management?: ReturnType<typeof createManagement>;
   private managementReturn?: HTMLElement;
+  private restoreWordSettings?: () => void;
   private terminalShow = 0;
   private terminalPair?: string;
   private compact = false;
@@ -1512,6 +1513,11 @@ export class Workbench {
     if (fonts.conversationSize !== previous.conversationSize) document.dispatchEvent(new Event(readingSizeChanged));
     this.management?.update();
   }
+  openWordSettings(): void {
+    if (this.management) return;
+    this.restoreWordSettings=this.windows.get('editor')?.panel.preserveCloseSelection?.();
+    this.openManagement('settings');
+  }
   openManagement(page: ManagementPage = 'home', section?: SettingsSection): void {
     if (!this.management) {
       this.managementReturn = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -1532,6 +1538,9 @@ export class Workbench {
     this.managementReturn = undefined;
     if (saved?.isConnected) saved.focus({ preventScroll: true });
     else this.account.railButton().focus({ preventScroll: true });
+    const restore=this.restoreWordSettings;
+    this.restoreWordSettings=undefined;
+    restore?.();
   }
   windowLabel(window: WindowKind): string {
     return this.tr(windowEntries.find(item => item.id === window)!.label);
@@ -1763,6 +1772,60 @@ export class Workbench {
       this.markTabDirty(tab,saved.dirty);
     }
   }
+  // An application quit does not close individual tabs. Keep the session and
+  // other views intact until the user has decided about this window's drafts.
+  async confirmWordExit():Promise<boolean> {
+    const editor=this.windows.get('editor');
+    if(!editor?.body.isConnected || !editor.body.getClientRects().length)return true;
+    const keys=new Set([...board.querySelectorAll<HTMLElement>('.tab[data-file-tab]')].filter(el=>el.getClientRects().length).map(el=>el.dataset.tabKey));
+    const tabs=this.editorTabs()?.files.filter(tab=>wordTab(tab)&&keys.has(tabKey(tab)))??[];
+    if(!tabs.length)return true;
+    const active=tabs.some(tab=>tabKey(tab)===editor.panel.key);
+    const focus=document.activeElement;
+    const control=active&&focus instanceof HTMLInputElement&&editor.body.contains(focus)?focus:undefined;
+    const restore=control?()=>control.focus({preventScroll:true}):active?editor.panel.preserveCloseSelection?.():undefined;
+    try {
+      const pending=active?await editor.panel.pendingWordExit?.():undefined;
+      if(pending==='composing')return false;
+      const status=(tab:Tab)=>this.api<OpenDocument & {revision:number}>('document.status',this.documentScope(tab));
+      const states=await Promise.all(tabs.map(async tab=>({tab,doc:await status(tab)})));
+      const dirty=states.filter(({doc,tab})=>doc.format==='docx'&&
+        (doc.dirty||pending==='draft'&&tabKey(tab)===editor.panel.key));
+      if(!dirty.length)return true;
+      if(document.querySelector('dialog[open]'))return false;
+      const answer=await new Promise<'cancel'|'discard'|'save'>(resolve=>{
+        const dialog=element('dialog','editor-close-dialog word-close-dialog');
+        dialog.dataset.wordExit='';
+        dialog.setAttribute('aria-label',this.tr('unsavedChanges'));
+        const list=element('ul');
+        for(const {tab} of dirty)list.append(element('li','',tab.name));
+        const choose=(choice:'cancel'|'discard'|'save')=>{dialog.close();dialog.remove();resolve(choice)};
+        const actions=element('div','actions');
+        const cancel=button(this.tr('cancel'),()=>choose('cancel'),undefined,'flat-button');
+        const discard=button(this.language==='en'?"Don't Save":'不保存',()=>choose('discard'),undefined,'flat-button');
+        const save=button(this.tr('save'),()=>choose('save'),undefined,'primary-button');
+        actions.append(discard,cancel,save);
+        dialog.addEventListener('cancel',e=>{e.preventDefault();choose('cancel')});
+        dialog.addEventListener('keydown',e=>e.stopPropagation());
+        dialog.append(element('strong','',this.tr('unsavedChanges')),list,actions);
+        document.body.append(dialog);dialog.showModal();cancel.focus();
+      });
+      if(answer==='cancel'){restore?.();return false}
+      if(this.windows.get('editor')!==editor)return false;
+      for(const {tab,doc} of dirty) {
+        if(!this.editorTabs()?.files.includes(tab))return false;
+        const current=await status(tab);
+        if(current.revision!==doc.revision || current.id!==doc.id)return false;
+        if(answer==='save'){
+          await this.saveWordTab(tab,false);
+          // A draft opens Save As. Return control to the picker. A failed or
+          // cancelled save may never turn into permission to close the app.
+          if(document.querySelector('dialog[open]') || (await status(tab)).dirty)return false;
+        }
+      }
+      return true;
+    }catch(error){this.report(error);restore?.();return false}
+  }
   wordFileCommands(tab:Tab):MenuAction[] {
     const files=this.editorTabs(tab)?.files.filter(wordTab)??[];
     if(!files.includes(tab))return [];
@@ -1773,11 +1836,14 @@ export class Workbench {
         run:()=>this.closeTabs(closable)},
       {label:this.language==='en'?'Save all documents':'保存所有文档',run:()=>this.act(async()=>{
         // A draft opens a picker. Leave it active instead of stacking pickers.
+        const failed:string[]=[];
         for(const file of [...files].sort((a,b)=>Number(!!b.path)-Number(!!a.path))){
           if(!this.editorTabs(tab)?.files.includes(file))continue;
-          await this.saveWordTab(file,false);
-          if(!file.path)break;
+          try {await this.saveWordTab(file,false)}
+          catch(error) {failed.push(file.name+' · '+errorText(error))}
+          if(!file.path || document.querySelector('dialog[open]'))break;
         }
+        if(failed.length)throw new Error(failed.join('\n'));
       })},
     ];
   }
@@ -2156,5 +2222,6 @@ if (standalone) {
 } else {
   const workbench = new Workbench();
   window.flushMokrewWorkbench = () => workbench.flushWorkbench();
+  window.confirmMokrewWordExit = () => workbench.confirmWordExit();
   workbench.connect();
 }

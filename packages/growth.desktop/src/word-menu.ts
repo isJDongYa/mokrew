@@ -7,6 +7,11 @@ type MenuOwner = { token:string; version:number; menu:Menu };
 // shortcuts in the active menu only. Never register application-wide hotkeys.
 function accelerator(section:string,label:string):string|undefined {
   if(section==='文件'||section==='File'){
+    if(label==='设置…'||label==='Settings…')return 'Command+,';
+    if(label==='新建…'||label==='New…')return 'Command+N';
+    if(label==='打开'||label==='Open')return 'Command+O';
+    if(label==='关闭'||label==='Close')return 'Command+W';
+    if(label==='打印'||label==='Print')return 'Command+P';
     if(label==='保存'||label==='Save')return 'Command+S';
     if(label==='另存为'||label==='Save as'||label==='Save As')return 'Command+Shift+S';
   }
@@ -76,17 +81,25 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
           owner.webContents.send('mokrew/word-menu-command',token,version,index);
         }});
       });
-      const template:MenuItemConstructorOptions[]=[{role:'appMenu'}];
+      const application:MenuItemConstructorOptions[]=[{role:'about'},{type:'separator'}];
+      const template:MenuItemConstructorOptions[]=[{role:'appMenu',submenu:application}];
+      let help:MenuItemConstructorOptions|undefined;
       for(const [label,contents] of sections) {
         const submenu:MenuItemConstructorOptions[]=[];
         for(const [group,entries] of contents) {
-          if(!group)submenu.push(...entries);
+          if(!group){
+            for(const item of entries){
+              if(item.accelerator==='Command+,')application.push(item,{type:'separator'});
+              else submenu.push(item);
+            }
+          }
           else submenu.push({label:group,submenu:entries});
         }
         if(label==='编辑'||label==='Edit') {
           submenu.push({type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'});
         }
-        template.push({label,submenu});
+        if(label==='帮助'||label==='Help')help={role:'help',label,submenu};
+        else template.push({label,submenu});
       }
       if(installCli){
         const tools=template.find(item=>item.label==='工具'||item.label==='Tools');
@@ -94,7 +107,9 @@ export function bindWordMenu(authorize:(event:IpcMainInvokeEvent)=>BrowserWindow
         if(tools&&Array.isArray(tools.submenu))tools.submenu.push({type:'separator'},cli);
         else template.push({label:'工具',submenu:[cli]});
       }
-      template.push({role:'windowMenu'},{role:'help'});
+      application.push({role:'services'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},
+        {type:'separator'},{role:'quit'});
+      template.push({role:'windowMenu'},help??{role:'help'});
       menus.set(owner,{token,version,menu:Menu.buildFromTemplate(template)});
     }
     if(owner.isFocused())select(owner);

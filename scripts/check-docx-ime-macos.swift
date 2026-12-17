@@ -153,6 +153,47 @@ func run() throws {
                 event.post(tap:.cghidEventTap)
                 RunLoop.current.run(until: Date(timeIntervalSinceNow:0.06))
             }
+        case "menuClose":
+            try pressMenu(["文件", "关闭"], app: app)
+        case "menuCloseAll":
+            try pressMenu(["文件", "关闭所有文档"], app: app)
+        case "menuSaveAll":
+            try pressMenu(["文件", "保存所有文档"], app: app)
+        case "menuSaveAs":
+            try pressMenu(["文件", "另存为"], app: app)
+        case "menuNew":
+            try pressMenu(["文件", "新建…"], app: app)
+        case "menuOpen":
+            try pressMenu(["文件", "打开"], app: app)
+        case "shortcutClose":
+            try postKey(13, target: app, flags: .maskCommand)
+        case "shortcutNew":
+            try postKey(45, target: app, flags: .maskCommand)
+        case "shortcutOpen":
+            try postKey(31, target: app, flags: .maskCommand)
+        case "menuSettings":
+            try pressMenu(["Electron", "设置…"], app: app)
+        case "shortcutSettings":
+            try postKey(43, target: app, flags: .maskCommand)
+        case "menuHelp":
+            try pressMenu(["帮助", "快捷键操作"], app: app)
+        case "menuSearch":
+            try pressMenu(["帮助", "查找命令"], app: app)
+        case "menuHide", "shortcutHide":
+            if command == "menuHide" {
+                try pressMenu(["Electron", "Hide Electron"], app: app)
+            } else {
+                try postKey(4, target: app, flags: .maskCommand)
+            }
+            for _ in 0..<40 where !app.isHidden {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+            }
+            guard app.isHidden, !foreground(app) else { throw InputTestError.unavailable }
+            _ = app.unhide()
+            try focus(app)
+            guard !app.isHidden else { throw InputTestError.focus }
+        case "menuQuit":
+            try pressMenu(["Electron", "Quit Electron"], app: app)
         case "menuUndo":
             try pressMenu(["编辑", "撤销"], app: app)
         case "menuRedo":

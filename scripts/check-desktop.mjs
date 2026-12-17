@@ -1275,6 +1275,8 @@ try {
       localWindowSplit: ['./check-docx-view-ribbon-desktop.mjs','longBook','checkLocalWindowSplit'],
       localCommandTargets: ['./check-docx-toolbar-actions-desktop.mjs','toolbarFiles','checkLocalCommandTargets'],
       toolbarSearch: ['./check-docx-toolbar-actions-desktop.mjs','toolbarFiles','checkCommandSelection'],
+      nativeWordFiles: ['./check-docx-native-menu-desktop.mjs','fixtures','checkFiles'],
+      nativeWordLifecycle: ['./check-docx-native-menu-desktop.mjs','fixtures','checkLifecycle'],
       nativeWordMenu: ['./check-docx-native-menu-desktop.mjs','fixtures','checkMenus'],
       localScope: ['./check-docx-local-scope-desktop.mjs', 'localScopeFixtures', 'checkDocxLocalScope'],
       localWriting: ['./check-docx-local-writing-desktop.mjs', 'localWritingFixtures', 'checkLocalWriting'],
@@ -2262,7 +2264,7 @@ try {
     assert.ok(!bundled,'Print capture requires an isolated test launcher');
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.push(resolve('scripts/docx-capture-main.cjs'));
-  } else if (!bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'nativeWordMenu' && savedChecklistSamples) {
+  } else if (!bundled && docxScenarioOnly && ['nativeWordMenu','nativeWordLifecycle','nativeWordFiles','nativeWordCreate'].includes(process.env.MOKREW_DOCX_SCENARIO) && savedChecklistSamples) {
     environment.MOKREW_TEST_CAPTURE_ENTRY=pathToFileURL(join(tree,'desktop.js')).href;
     args.push(resolve('scripts/docx-menu-driver.cjs'));
   } else if (!bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && savedChecklistSamples) {
@@ -2356,7 +2358,7 @@ try {
       'growth.documents/dist/documents.js'].map(name=>join(tree,'node_modules/@mokrew',name));
     recordDocx('launch',{program, tree, pid:child.pid, driverPid:process.pid, profile, project,
       input:docxPinyin?'macOS Pinyin via guarded native keyboard helper':
-        docxScenarioOnly&&process.env.MOKREW_DOCX_SCENARIO==='nativeWordMenu'?'macOS application menu via accessibility and guarded Command shortcuts':
+        docxScenarioOnly&&['nativeWordMenu','nativeWordLifecycle','nativeWordFiles','nativeWordCreate'].includes(process.env.MOKREW_DOCX_SCENARIO)?'macOS application menu via accessibility and guarded Command shortcuts':
         'Electron CDP and workbench events, no physical keyboard or system IME',
       scenario:process.env.MOKREW_DOCX_SCENARIO, components:Object.fromEntries(built.filter(existsSync).map(p=>[p,sha256(p)]))});
   }
