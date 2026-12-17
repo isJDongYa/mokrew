@@ -150,3 +150,95 @@ export async function checkLockedViews(ctx){
   await shot('reopened-locked');
   passed('DOCX-07-FD-10');
 }
+
+export const threadFiles=['docx-27-spillway-relay-comment-threads.docx'];
+
+export async function checkThreadSections(ctx){
+  const {test,d,start,reopen,capture}=sample(ctx,threadFiles[0],'thread-sections');
+  test.prepare(xml=>{
+    const section=xml.match(/<w:sectPr\b[^>]*>[\s\S]*?<\/w:sectPr>/u)[0];
+    const cut='<w:p w14:paraId="27000109">';
+    return xml.replace(cut,'<w:p w14:paraId="27AF2712"><w:pPr>'+section+'</w:pPr></w:p>'+cut);
+  });
+  await start();
+  const initial=await d.word();
+  const identities=comments=>comments.map(({id,author,text,replyToCommentId,durableId,commentParagraphId})=>({
+    id,author,text,replyToCommentId,durableId,commentParagraphId,
+  })).sort((a,b)=>Number(a.id)-Number(b.id));
+  assert.equal(initial.sections.length,2);
+  const baselines=identities(initial.comments);
+  assert.equal(new Set(baselines.map(c=>c.author)).size,5);
+  const reply=commentId=>({kind:'word.replyComment',commentId,author:'Dara Voss',
+    date:'2026-12-17T02:18:00Z',text:'Seal checked / '+commentId});
+  const thread=async(label,n,mode='markup')=>{
+    const state=await ctx.until(async()=>{
+      const current=await d.word();
+      const status=await d.status();
+      return (label==='cold'||status.cursor===n)&&current.comments.length===baselines.length+Math.min(n,2)
+        &&Boolean(current.trackChanges)===(n>=3)&&current;
+    },'review transaction '+label);
+    const ids=identities(state.comments);
+    assert.equal(new Set(ids.map(c=>c.id)).size,ids.length);
+    assert.equal(new Set(ids.map(c=>c.durableId)).size,ids.length);
+    assert.deepEqual(ids.filter(c=>baselines.some(i=>i.id===c.id)),baselines);
+    const values=[];
+    for(const [index,id]of ['42','90'].entries()){
+      const detail=await test.read({scope:'comments',id,reviewMode:mode});
+      const source=state.comments.find(c=>c.id===id);
+      const p=await test.read({scope:'paragraph',id:source.startParagraphId,reviewMode:mode});
+      assert.equal(p.sectionId,'word:section:'+index);
+      const answer=detail.items.filter(c=>c.text==='Seal checked / '+id);
+      assert.equal(answer.length,Number(n>index));
+      if(answer.length){
+        const [a]=answer;
+        assert.equal(a.author,'Dara Voss');
+        assert.equal(a.replyToCommentId,id);
+        assert.equal(a.startParagraphId,source.startParagraphId);
+        assert.equal(a.endParagraphId,source.endParagraphId);
+      }
+      values.push({section:p.sectionId,parent:id,replies:identities(detail.items)});
+    }
+    const live=await ctx.until(async()=>{
+      const paper=await ctx.evaluate(`(()=>{
+        const root=document.querySelector('.document-body');
+        return {mode:root.dataset.wordReviewMode,marks:root.querySelectorAll('[data-word-revision-visible="true"]').length};
+      })()`);
+      return paper.mode===mode&&paper.marks===(mode==='markup'&&n===4?2:0)&&paper;
+    },'visible revision count '+label);
+    const record={ids,values,live};
+    await capture(label,record);
+    assert.equal(live.mode,mode);
+    return {ids,values};
+  };
+  let previous=await thread('initial',0);
+  const edits=[
+    reply('42'),reply('90'),{kind:'word.setTrackChanges',enabled:true},
+    {kind:'word.replaceTextAsRevision',paragraphId:'word:para:2700010B',startOffset:0,endOffset:7,
+      text:'Confirm',expected:'Observe',revisionAuthor:'Dara Voss',revisionDate:'2026-12-17T02:21:00Z'},
+  ];
+  for(const [i,command]of edits.entries()){
+    await test.edit(command);
+    await test.pages('thread-'+i);
+    const next=await thread('change-'+i,i+1);
+    await d.history('撤销');
+    assert.deepEqual(await thread('undo-'+i,i),previous);
+    await d.history('重做');
+    assert.deepEqual(await thread('redo-'+i,i+1),next);
+    previous=next;
+  }
+  await ctx.mouseClick('.document-ribbon:not([hidden]) [role=tab][aria-label="审阅"]');
+  for(const [mode,label]of [['final','最终稿'],['markup','标记视图']]){
+    await ctx.mouseClick('.document-ribbon:not([hidden]) button[aria-label="修订显示"]');
+    const menu='[role=menuitem][aria-label="'+label+'"]';
+    await d.observe(menu);
+    await ctx.mouseClick(menu);
+    await d.observe('.document-body[data-word-review-mode="'+mode+'"]');
+    assert.deepEqual(await thread(mode,4,mode),previous);
+    await ctx.shot('threads-'+mode);
+  }
+  const xml=await reopen();
+  assert.ok(xml.includes('<w:ins ')&&xml.includes('Confirm'));
+  assert.deepEqual(await thread('cold',4),previous);
+  await ctx.shot('threads-reopened');
+  ctx.passed('DOCX-07-AD-04');
+}

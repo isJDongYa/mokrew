@@ -265,3 +265,77 @@ export async function checkAnchorContour(ctx){
   assert.deepEqual(geometry[1],geometry[3]);
   ctx.passed('DOCX-07-FL-07');
 }
+
+export const kinsokuFiles=['docx-53-cedar-well-east-asian-typography.docx'];
+
+function measureLineBreaks(selector){
+  const p=document.querySelector(selector);
+  if(!p)return;
+  const scale=p.closest('.office-page').getBoundingClientRect().width/p.closest('.office-page').offsetWidth;
+  const box=p.getBoundingClientRect(),width=n=>Math.round(n/scale*100)/100;
+  const walk=document.createTreeWalker(p,NodeFilter.SHOW_TEXT),range=new Range();
+  const rows=[];
+  for(let t;t=walk.nextNode();){
+    for(let i=0;i<t.length;i++){
+      range.setStart(t,i);
+      range.setEnd(t,i+1);
+      const r=range.getBoundingClientRect();
+      const top=width(r.top-box.top);
+      if(!rows.length||Math.abs(top-rows.at(-1).top)>3)rows.push({top,text:''});
+      const row=rows.at(-1);
+      row.text+=t.data[i];
+      row.right=width(r.right-box.left);
+    }
+  }
+  return {rows,width:width(box.width),spacing:parseFloat(getComputedStyle(p.querySelector('.word-run')).letterSpacing)||0,
+    hanging:Boolean(p.querySelector('.word-hanging-punctuation')),lineBreak:getComputedStyle(p).lineBreak};
+}
+
+export async function checkKinsokuGrid(ctx){
+  const api=sample(ctx,kinsokuFiles[0],'grid-punctuation');
+  const {d,test,capture,start}=api;
+  const text='甲乙丙丁。戊己庚辛';
+  const paragraphText='<w:p><w:pPr><w:kinsoku/><w:overflowPunct w:val="0"/><w:snapToGrid/>'+
+    '<w:ind w:right="6180"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="PingFang SC" w:eastAsia="PingFang SC" w:hAnsi="PingFang SC"/>'+
+    '<w:sz w:val="24"/><w:lang w:val="zh-CN" w:eastAsia="zh-CN"/></w:rPr><w:t>'+text+'</w:t></w:r></w:p>';
+  const section='<w:sectPr><w:pgSz w:w="8640" w:h="10000"/><w:pgMar w:top="600" w:bottom="600" w:left="720" w:right="720"/></w:sectPr>';
+  test.prepare(xml=>xml.replace(/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+paragraphText+section+'</w:body>'));
+  await start();
+  const word=await d.word();
+  const id=word.blocks[0].id,sectionId=word.sections[0].id;
+  const settings={type:'linesAndChars',linePitch:24,characterSpace:8192};
+  const punctuation=overflowPunctuation=>({kind:'word.setParagraphFormat',paragraphId:id,paragraphFormat:{overflowPunctuation}});
+  const toggle=grid=>({kind:'word.setSectionLayout',sectionId,grid});
+  const view=[];
+  await exercise(ctx,api,[
+    {label:'hang',command:punctuation(true)},
+    {label:'grid',command:toggle(settings)},
+    {label:'no-hang',command:punctuation(false)},
+    {label:'clear',command:toggle(null)},
+  ],async(label,n)=>{
+    const hanging=n===1||n===2,grid=n===2||n===3;
+    const value=await ctx.until(async()=>{
+      const v=await ctx.evaluate('('+measureLineBreaks.toString()+')('+JSON.stringify(paragraph(id))+')');
+      return v?.hanging===hanging&&(v.spacing>0)===grid&&v;
+    },label+' painted grid and punctuation');
+    const p=await test.read({scope:'paragraph',id});
+    const {grid:layout}=(await d.word()).sections[0].pageLayout;
+    await capture(label,{value,layout,format:p.paragraphFormat,sources:p.formatSources});
+    assert.equal(p.text,text);
+    assert.equal(p.paragraphFormat.kinsoku,true);
+    assert.equal(p.paragraphFormat.overflowPunctuation,hanging);
+    assert.equal(value.rows.map(r=>r.text).join(''),text);
+    assert.ok(value.rows.every(r=>!r.text.startsWith('。')));
+    assert.ok(Math.abs(value.width-(grid?Math.floor(51/14)*14*4/3:68))<.25);
+    assert.ok(Math.abs(value.spacing-(grid?8/3:0))<.01);
+    if(grid)assert.deepEqual(layout,settings);
+    view[n]=value;
+    return value;
+  });
+  assert.deepEqual(view[0].rows.map(r=>r.text),['甲乙丙','丁。戊己','庚辛']);
+  assert.equal(view[1].rows[0].text,'甲乙丙丁。');
+  assert.ok(view[1].rows[0].right>view[1].width);
+  assert.ok(view[2].rows[0].right<view[2].width);
+  assert.deepEqual(view[0],view[4]);
+  ctx.passed('DOCX-07-ST-07');
+}

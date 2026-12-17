@@ -1362,11 +1362,17 @@ try {
       ...(process.env.MOKREW_DOCX_SCENARIO==='offlineFields' ? {
         offlineFields: ['./check-docx-field-views-desktop.mjs','offlineFiles','checkOfflineFields'],
       } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='threadSections' ? {
+        threadSections: ['./check-docx-field-views-desktop.mjs','threadFiles','checkThreadSections'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='lockedViews' ? {
         lockedViews: ['./check-docx-field-views-desktop.mjs','lockedFiles','checkLockedViews'],
       } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='paritySheets' ? {
         paritySheets: ['./check-docx-print-parity-desktop.mjs','parityFiles','checkParitySheets'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='kinsokuGrid' ? {
+        kinsokuGrid: ['./check-docx-text-breaks-desktop.mjs','kinsokuFiles','checkKinsokuGrid'],
       } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='tabLine' ? {
         tabLine: ['./check-docx-text-breaks-desktop.mjs','tabAlignmentFiles','checkTabLine'],
