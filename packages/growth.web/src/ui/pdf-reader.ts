@@ -615,6 +615,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   let scrollOrigin: PdfViewLocation | undefined;
   let focusOrigin: PdfViewLocation | undefined;
   const autoScroll = button(local(['自动滚动', 'Auto-scroll']), () => {
+    if (canScroll()) advanceScroll();
     scrollOrigin = scrolling ? undefined : location();
     scrolling = !scrolling;
     syncPlayback();
@@ -622,6 +623,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   const scrollRate = button(local(['滚动速度', 'Scroll speed']), event => {
     app.popups.menu(event.currentTarget as HTMLElement, speeds.map(speed => ({
       label: `${speed} ${local(['像素/秒', 'px/s'])}`, ...(speed === scrollSpeed ? { icon: 'check' } : {}), run: () => {
+        if (canScroll()) advanceScroll();
         scrollSpeed = speed;
         localStorage.setItem(speedKey, String(speed));
       },
@@ -964,7 +966,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     autoScroll.setAttribute('aria-pressed', String(scrolling));
     if (canScroll()) {
       if (!scrollFrame) {
-        scrollTime = 0;
+        scrollTime = performance.now();
         scrollRemainder = 0;
         scrollFrame = requestAnimationFrame(scroll);
       }
@@ -973,14 +975,21 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       scrollFrame = 0;
     }
   }
-  function scroll(now: number): void {
-    scrollFrame = 0;
-    if (!canScroll()) return;
-    if (scrollTime) scrollRemainder += scrollSpeed * Math.min(50, now - scrollTime) / 1000;
+  // Returning from fullscreen can suspend animation frames even while the
+  // viewport is visible. Integrate visible time up to a pause or speed change.
+  // syncPlayback resets the clock after hidden intervals.
+  function advanceScroll(): void {
+    const now = performance.now();
+    scrollRemainder += scrollSpeed * Math.min(500, now - scrollTime) / 1000;
     scrollTime = now;
     const movement = Math.floor(scrollRemainder);
     scrollRemainder -= movement;
-    viewport.scrollTop += movement;
+    if (movement) viewport.scrollTop += movement;
+  }
+  function scroll(): void {
+    scrollFrame = 0;
+    if (!canScroll()) return;
+    advanceScroll();
     if (viewport.scrollTop >= viewport.scrollHeight - viewport.clientHeight - 1) {
       scrolling = false;
       scrollOrigin = undefined;

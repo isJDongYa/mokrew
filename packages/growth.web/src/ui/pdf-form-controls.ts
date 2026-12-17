@@ -152,7 +152,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
     });
   }
   function validateDraft(): boolean {
-    if (!widget || !editable) return true;
+    if (!editable) return true;
     const next=selected();
     const message=issueFor(next);
     if (!message || !control.validity.badInput && JSON.stringify(next)===JSON.stringify(confirmed)) return true;
@@ -241,15 +241,19 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
   });
   control.addEventListener('change', () => { if (validateDraft()) app.act(commit) });
   control.addEventListener('input', () => report(selected()));
-  if (widget) control.addEventListener('keydown',event=>{
+  control.addEventListener('keydown',event=>{
     if (!(event instanceof KeyboardEvent) || event.isComposing || event.key!=='Escape' || pending
       || JSON.stringify(selected())===JSON.stringify(confirmed) && !control.validity.badInput) return;
     event.preventDefault();
     event.stopPropagation();
     showValue(confirmed);
   });
-  const clear = clearable && !widget ? button(local('清空 ' + name, 'Clear ' + name), () => app.act(() => change(
-    item.type === 'Btn' ? 'Off' : choice ? flags & (1 << 21) ? [] : null : '')), 'eraser') : undefined;
+  const clear = clearable && !widget ? button(local('清空 ' + name, 'Clear ' + name), () => {
+    const next = item.type === 'Btn' ? 'Off' : choice ? flags & (1 << 21) ? [] : null : '';
+    showValue(next);
+    if (validateDraft()) app.act(() => change(next));
+    else control.focus({preventScroll:true});
+  }, 'eraser') : undefined;
   return { name, control, issue, clear, commit, validateDraft };
 }
 

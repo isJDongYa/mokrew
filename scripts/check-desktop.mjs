@@ -7391,9 +7391,22 @@ try {
     const scrollFor = async duration => {
       const start = await scrollTop();
       await click(scrollButton);
+      await evaluate(`(() => {
+        const area = ${ui('.document-body')}, button = ${ui(scrollButton)};
+        const samples = window.pdfScrollSamples = [];
+        function sample(now) {
+          if (window.pdfScrollSamples !== samples) return;
+          samples.push([now, area.scrollTop, document.visibilityState, button.getAttribute('aria-pressed')]);
+          if (samples.length < 180) requestAnimationFrame(sample);
+        }
+        sample(performance.now());
+      })()`);
       await delay(duration);
       await click(scrollButton);
-      return (await scrollTop()) - start;
+      const distance = (await scrollTop()) - start;
+      const samples = await evaluate('(() => {const frames=window.pdfScrollSamples;delete window.pdfScrollSamples;return frames})()');
+      console.log('PDF auto-scroll',JSON.stringify({start,distance,samples}));
+      return distance;
     };
     const slowPixels = await scrollFor(450);
     assert.ok(slowPixels >= 5 && slowPixels <= 28, 'the 30 px/s continuous rhythm carries through fullscreen');
@@ -7550,18 +7563,32 @@ try {
       await evaluate(`${ui(memo)}.dispatchEvent(new Event('change', { bubbles: true })); ${ui(memo)}.blur();`);
       await until(() => equals('inspection.memo', '123456789012'), 'the limited value reaches the native field');
       passed('PDF-E173');
+      // A required field may have an invalid draft, but never a committed empty value.
+      const committed = async () => {
+        const {revision,cursor,historyNode,savedNode} = await host.runtime.dispatch('document.status',{id});
+        return {revision,cursor,historyNode,savedNode,bytes:readFileSync(join(project,name))};
+      };
+      const limited = await committed();
       await hit('clear the real required memo', 'button[aria-label="清空 inspection.memo"]');
-      await until(() => equals('inspection.memo', ''), 'clear writes an empty text field');
-      await until(()=>evaluate(`${ui(memo)}?.getAttribute('aria-invalid') === 'true'
-        && !${ui(memo)}.closest('.office-form-row').querySelector('.office-form-error').hidden`),'show the required memo error in the reloaded form');
+      await until(()=>evaluate(`${ui(memo)}?.value === '' && ${ui(memo)}.getAttribute('aria-invalid') === 'true'
+        && !${ui(memo)}.closest('.office-form-row').querySelector('.office-form-error').hidden`),'empty required draft has an inline error');
+      assert.ok(await equals('inspection.memo','123456789012'));
+      assert.deepEqual(await committed(),limited);
+      await shot('required-memo-draft');
       await valueOf(memo, 'Bay 12\nOK');
       await until(() => equals('inspection.memo', 'Bay 12\nOK'), 'replace empty value with a valid memo');
       await until(()=>evaluate(`${ui(memo)}?.getAttribute('aria-invalid') === 'false'
         && ${ui(memo)}.closest('.office-form-row').querySelector('.office-form-error').hidden`),'retire the required memo error after the valid revision');
       passed('PDF-E172');
+      const valid = await committed();
       await click(checked);
-      await until(() => equals('reviewed', 'Off'), 'checkbox stores its off appearance state');
-      assert.equal(await evaluate(ui(checked) + '.checked'), false);
+      await until(() => evaluate(`!${ui(checked)}.checked && ${ui(checked)}.getAttribute('aria-invalid') === 'true'`),
+        'required checkbox keeps Off as an invalid draft');
+      assert.ok(await equals('reviewed','Yes'));
+      assert.deepEqual(await committed(),valid);
+      await click(checked);
+      assert.ok(await evaluate(`${ui(checked)}.checked && ${ui(checked)}.getAttribute('aria-invalid') === 'false'`));
+      assert.deepEqual(await committed(),valid);
       passed('PDF-E169');
       await valueOf(choice, 'R');
       await until(() => equals('status', 'R'), 'choice stores its declared export value');
@@ -7600,6 +7627,7 @@ try {
         form.requestSubmit();
       })()`);
       const point = async (x, y) => {
+        await until(() => evaluate(`${ui(canvas(1))}?.width > 0`), 'the form design canvas is ready for placement');
         await evaluate(`(() => {
           const page = ${ui(canvas(1))};
           const rect = page.getBoundingClientRect();
@@ -8604,7 +8632,7 @@ try {
       await click('button.document-mode[aria-label="编辑"]');
       await home();
       await hit('fit the original PDF page to the viewport', control('适应整页'));
-      const id = await activeDocument();
+      let id = await activeDocument();
       const status = () => host.runtime.dispatch('document.status', { id });
       const projectPage = async page => (await host.runtime.dispatch('document.preview', { id, page })).content;
       const marks = async page => (await projectPage(page)).pages[0].annotations.filter(item => item.subtype === 'Redact');
@@ -8683,7 +8711,11 @@ try {
         return structuredClone({cursor:entry.cursor,cleanCursor:entry.cleanCursor,revision:entry.revision,
           version:entry.version,path:entry.path,history:documentService.history(entry),content,annotations});
       };
+      const digest=(await import('node:crypto')).createHash;
+      const hash=v=>digest('sha256').update(v).digest('hex');
       const beforeAppearance=await committed();
+      const pdfEngine=host.runtime.tree.startById('mokrew.document.pdf');
+      const frozen=pdfEngine.get(id).native.ast();
       await hit('preview redaction on the temporary rendered page', control('预览遮盖外观')).catch(async error => {
         const state = await evaluate(`({
           status: ${ui('.pdf-selection-status')}?.textContent,
@@ -8713,7 +8745,12 @@ try {
       await shot('checklist-pdf-redaction-appearance');
       await hit('close the temporary preview', dialog + ' ' + control('关闭预览'));
       await until(()=>evaluate('!'+ui(dialog)), 'temporary redaction view is dismissed');
-      assert.deepEqual(await committed(),beforeAppearance);
+      const afterAppearance=await committed();
+      assert.deepEqual(afterAppearance,beforeAppearance);
+      assert.equal(pdfEngine.get(id).native.ast(),frozen);
+      const proof={source:hash(original),before:hash(JSON.stringify(beforeAppearance)),after:hash(JSON.stringify(afterAppearance)),
+        sameRoot:true,cursor:beforeAppearance.cursor,clean:beforeAppearance.cleanCursor,revision:beforeAppearance.revision,
+        beforeDisk:hash(original),afterDisk:hash(readFileSync(join(project,name))),pixels,steps:[]};
       assert.deepEqual(readFileSync(join(project,name)),original);
       console.log('Verified PDF-K-192 dismissed redaction preview preserves current text and annotation AST, both cursors, history, source path and bytes.');
       passed('PDF-E223');
@@ -8754,6 +8791,43 @@ try {
       const searchable = (await host.runtime.dispatch('document.preview',{ id, view:'search', query:'ROTATED BOUNDARY DELTA-25' })).content.matches;
       assert.deepEqual(searchable.map(match => match.page),[3]);
       if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS,'pdf-25-desktop-marks.pdf'), saved);
+      await reopenSavedOffice(name,surface(1));
+      id = await activeDocument();
+      await hit('edit the reopened mark copy','button.document-mode[aria-label="编辑"]');
+      await home();
+      await hit('fit the reopened page',control('适应整页'));
+      await protect();
+      const cold=async(phase,count)=>{
+        await until(async()=>(await marks(1)).length===count,phase);
+        const list=await marks(1);
+        const target=list.find(mark=>near(mark.rect,[68,292,176,363]));
+        assert.equal(Boolean(target),count===2);
+        assert.equal(list.filter(mark=>mark.quadPoints).length,1);
+        assert.equal((await marks(2)).length,3);
+        const entry=documentService.get(id);
+        const provider=await documentService.engine(entry);
+        const material=await provider.project(id,{view:'pdf-agent-ast',selector:{scope:'text',page:1}});
+        const lines=material.items.map(v=>v.text);
+        assert.ok(lines.includes('HARBOR PRIVATE ALPHA'));
+        if (proof.steps.length) assert.deepEqual(lines,proof.steps[0].lines);
+        assert.deepEqual(readFileSync(join(project,name)),saved);
+        proof.steps.push({phase,id,revision:entry.revision,cursor:entry.cursor,clean:entry.cleanCursor,lines,
+          bytes:hash(saved),marks:list.map(m=>m.id)});
+      };
+      await cold('reopened',2);
+      await ready(1);
+      await choose(1,115,326);
+      await hit('withdraw one mark after cold reopen',control('撤回遮盖标记'));
+      await cold('withdraw',1);
+      await hit('restore the reopened mark',control('撤销'));
+      await cold('undo',2);
+      await hit('redo cold withdrawal',control('重做'));
+      await cold('redo',1);
+      assert.deepEqual(proof.steps[0].marks,proof.steps[2].marks);
+      assert.deepEqual(proof.steps[1].marks,proof.steps[3].marks);
+      if(process.env.MOKREW_TEST_SCREENSHOTS)writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS,'marks.json'),JSON.stringify(proof,null,2));
+      await hit('restore saved state',control('撤销'));
+      await until(async()=>!(await status()).dirty,'restore the saved mark set');
       passed('PDF-E225');
       await toggleMax(false);
       await resize(1280, 900);
