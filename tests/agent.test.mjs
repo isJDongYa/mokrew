@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as spawnTerminal } from 'node-pty';
+import { tuiScreen } from '../scripts/tui-screen.mjs';
 import { toolResultMime } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
 import { pendingQuestions } from '../dist/tree/node_modules/@mokrew/contracts/dist/questions.js';
 import { QuestionForms } from '../dist/tree/node_modules/@mokrew/workbench/dist/question-ui.js';
@@ -2156,6 +2157,53 @@ test('CLI que and ans aliases share question numbers, interactive answers and JS
   assert.match(replies[1], /Question 3.*Third answer/u);
 });
 
+test('CLI refreshes one transient line in a narrow terminal and leaves only the reply', { timeout: 40_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-status-'));
+  const host = await Host.open(join(folder, 'data'));
+  const resume = Promise.withResolvers();
+  t.after(async () => {
+    resume.resolve();
+    await host.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  await choose(host.runtime, await fakeProvider(t, body => {
+    if (body.messages.at(-1).role === 'tool') return text('Finished.');
+    return async response => {
+      response.setHeader('content-type', 'text/event-stream');
+      const send = frame => response.write('data: ' + JSON.stringify(frame) + '\n\n');
+      send({ choices: [{ delta: { reasoning_content: 'Private fixture thought' } }] });
+      await resume.promise;
+      for (const frame of called('terminal_run', { command: 'echo hidden-result' })) send(frame);
+      response.end('data: [DONE]\n\n');
+    };
+  }));
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'status-test' };
+  const { command } = makeCli(env);
+  const workspace = (await command('ws', 'add', folder)).id;
+  await command('ws', 'use', workspace);
+  const session = await host.runtime.dispatch('session.new', { name: 'Narrow terminal', workspace, permissionMode: 'full' });
+  await command('ss', 'use', session.id);
+  await command('msg', 'Start');
+  const terminal = startTerminal(env, 'msg', 'send');
+  const screen = tuiScreen(terminal.child, 110, 24);
+  t.after(() => { screen.dispose(); terminal.close() });
+  screen.resize(32, 12);
+  await screen.wait(value => value.includes('思考中'), 'thinking');
+  const first = screen.text().trim();
+  assert.match(first, /^思考中 · 用时 \d+ 秒$/u);
+  await screen.wait(value => value.trim() !== first && value.includes('思考中'), 'elapsed time advances');
+  assert.equal(screen.lines().filter(Boolean).length, 1);
+  resume.resolve();
+  await screen.wait(value => value.trim() === 'Finished.', 'status cleared');
+  assert.equal((await terminal.done).exitCode, 0);
+  assert.equal(screen.text().trim(), 'Finished.');
+  assert.doesNotMatch(terminal.output(), /Private fixture thought|hidden-result|退出 0/u);
+  const [detail] = await command('ss', 'ct', '--full');
+  assert.equal(detail.steps[0].reasoning, 'Private fixture thought');
+  assert.match(detail.tools[0].output, /hidden-result/u);
+});
+
 test('interactive CLI reviews approvals in place, resumes replies and preserves script mode', { timeout: 90_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-prompt-'));
   const project = join(folder, 'reports');
@@ -3821,8 +3869,11 @@ test('CLI follows a full conversation across provider test, edit, steer, search,
   assert.equal(detail.steps.at(-1).text, 'Verified terminal output');
   assert.match(detail.tools[0].output, /cli-host/u);
   const content = await start('ss', 'ct').done;
-  assert.match(content, /退出 0/u);
-  assert.doesNotMatch(content, /退出 0 · 退出码 0/u);
+  for (const transcript of [content, await start('ss', 'ct', '--full', '--tools').done]) {
+    assert.match(transcript, /Verified terminal output/u);
+    assert.match(transcript, /Checking/u);
+    assert.doesNotMatch(transcript, /cli-host|退出 0|退出码|用量|terminal_run|思考/u);
+  }
   const pending = await runtime.dispatch('message.send', { session: empty.id, text: 'hold' });
   await started.promise;
   const next = await runtime.dispatch('message.send', { session: empty.id, text: 'queued' });

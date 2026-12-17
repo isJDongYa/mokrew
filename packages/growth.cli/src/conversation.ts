@@ -3,9 +3,10 @@ import type { ApprovalTarget, Receipt, Session, SessionGoal, ToolAuthorization, 
 import type { LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { checkingGoal, sessionPermissionMode } from '@mokrew/contracts/schema';
-import { sessionInputs, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { executionElapsed, executionLabel } from '@mokrew/workbench/tool-ui';
+import { sessionInputs, terminalReply, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
-import { say, type Snapshot } from '@mokrew/workbench/workbench-ui';
+import { say, type Label, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted, type Client } from '@mokrew/tree/transport';
 import { ApprovalPrompt } from './approval-prompt.js';
 import { pendingQuestions } from '@mokrew/contracts/questions';
@@ -28,7 +29,7 @@ interface Progress {
   status?: Turn['status'];
   stage?: Turn['stage'];
   startedAt?: string;
-  finished?: { index: number; name: string; ok: boolean; code?: number; status?: string }[];
+  thinking?: boolean;
   toolName?: string;
   reviewId?: string;
   questionIds?: string[];
@@ -101,13 +102,15 @@ export function safeTerminal(text: string): string {
   return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/gu, '');
 }
 
-function progressLine(update: Progress) {
-  if (update.goal?.checkingTurnId) return '正在检查目标';
+const tr = (key: Label, args?: Record<string, string | number>) => say('zh-CN', key, args);
+
+function progressLine(update: Progress): string {
   if (update.diagnostic?.code === 'model-retrying') return update.diagnostic.message;
-  if (update.status === 'stopping') return '正在停止';
-  if (update.receipt.state === 'queued') return '排队中';
-  if (update.stage === 'tools') return update.toolName ? '正在执行 ' + update.toolName : '正在处理工具调用';
-  return '正在生成回复';
+  return executionLabel({ ...update, checking: !!update.goal?.checkingTurnId, queued: update.receipt.state === 'queued' }, tr);
+}
+
+function deliveredReply(turn?: Turn): string {
+  return turn?.steps.map(step => step.kind === 'assistant' ? terminalReply(step) : '').filter(Boolean).join('\n\n') ?? '';
 }
 
 export function interactiveTerminal(json: boolean) {
@@ -139,11 +142,6 @@ function liveDisplay(controller: AbortController, json: boolean) {
   };
   return {
     keyboard,
-    tool(line: string) {
-      if (!terminal) return;
-      clear();
-      output.write(safeTerminal(line) + '\n');
-    },
     get prompt() { return prompt },
     question(text: string) {
       clear();
@@ -160,11 +158,19 @@ function liveDisplay(controller: AbortController, json: boolean) {
     },
     show(phase: string) {
       if (!terminal) return;
-      const label = safeTerminal(phase);
+      const label = safeTerminal(phase).replace(/\s+/gu, ' ');
       const hint = keyboard ? ' · Esc / Ctrl+C 退出等待' : '';
-      const width = Math.max((output.columns ?? 80) - 1, 1);
-      // Reserve two columns per code point to keep the status on a single terminal line.
-      const line = Array.from(label + hint).slice(0, Math.floor(width / 2) || 1).join('');
+      // Drop the whole keyboard hint before shortening the activity. Leave the last
+      // column free so an auto-wrapping terminal never keeps a stale second row.
+      let available = Math.max((output.columns ?? 80) - 1, 1);
+      let line = '';
+      for (const char of label) {
+        const cells = char.charCodeAt(0) < 128 ? 1 : 2;
+        if (cells > available) break;
+        line += char;
+        available -= cells;
+      }
+      if (line === label && hint.replace(/[^\x00-\x7f]/gu, '  ').length <= available) line += hint;
       if (line === current) return;
       output.write('\r\x1b[2K' + line);
       current = line;
@@ -209,22 +215,12 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
     display.show(receipt.state === 'queued' ? '排队中' : '正在生成回复');
     const args = { id: receipt.requestId, goalId };
     const announced = new Set<string>();
-    const shown = new Map<string, string>();
     for (;;) {
       const progress = await read<Progress>('message.observe', args);
       const { state, requestId } = progress.receipt;
       const waiting = progress.status === 'waiting' || progress.blocked;
       const reviewKey = progress.reviewId ?? (waiting || progress.toolName === 'external_terminal_connect' ? requestId : undefined);
       if (display.prompt && display.prompt.key !== reviewKey) display.finish();
-      if (!json && !display.prompt) {
-        for (const item of progress.finished ?? []) {
-          const key = requestId + ':' + item.index;
-          const status = item.status === 'running' ? '后台运行' : item.ok ? '完成' : '失败';
-          const line = [item.name, status, typeof item.code === 'number' ? '退出码 ' + item.code : ''].filter(Boolean).join(' · ');
-          if (shown.get(key) !== line) display.tool('  ' + (item.index + 1) + '. ' + line);
-          shown.set(key, line);
-        }
-      }
       if (!json && !display.prompt && progress.questionIds?.some(id => !announced.has(id))) {
         const snapshot = await read<Snapshot>('runtime.snapshot', {});
         const batches = pendingQuestions(snapshot.sessions.find(item => item.id === receipt.sessionId));
@@ -243,7 +239,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
           const reply = replyText(turn);
           const label = { complete: '已完成', partial: '部分完成', paused: '已暂停', blocked: '已阻塞' }[goal.status];
           return { data: { ...progress.receipt, state: goal.status, goal, reply, diagnostic: progress.diagnostic },
-            text: ['目标 · ' + label, goal.reason, progress.diagnostic?.message, reply].filter(Boolean).join('\n'),
+            text: ['目标 · ' + label, goal.reason, progress.diagnostic?.message, deliveredReply(turn)].filter(Boolean).join('\n'),
             exit: goal.status === 'complete' ? 0 : 1 };
         }
       }
@@ -255,7 +251,7 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         const detail = { ...result.receipt, reply, diagnostic, outcome };
         if (state === 'failed') return { data: detail, notice: diagnostic?.message ?? outcome ?? '轮次失败', exit: 1 };
         if (state === 'cancelled') return { data: detail, notice: outcome ?? '轮次已停止' };
-        return { data: detail, text: reply };
+        return { data: detail, text: deliveredReply(result.turn) };
       }
       if (!display.keyboard && reviewKey || progress.toolName?.startsWith('mcp_') || progress.toolName === 'subtask_wait') {
         const snapshot = await read<Snapshot>('runtime.snapshot', {});
@@ -295,8 +291,8 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
         return { data: { ...progress.receipt, state: 'waiting' },
           notice: '等待授权。运行 mokrew approval pending 或 mk ap pend 查看请求，处理后用 mk ss wait 继续等待。' };
       }
-      const elapsed = progress.startedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(progress.startedAt)) / 1000)) : 0;
-      display.show(progressLine(progress) + (elapsed ? ' · ' + elapsed + ' 秒' : ''));
+      const elapsed = executionElapsed(progress.startedAt, undefined, tr);
+      display.show([progressLine(progress), elapsed].filter(Boolean).join(' · '));
       await delay(300, undefined, { signal });
     }
   } catch (error) {

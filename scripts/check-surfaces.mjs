@@ -1807,7 +1807,7 @@ try {
         input.push(['file_read', { path: 'missing-conversation-fixture.txt' }]);
         for (const path of ['.', 'src', 'tool-fixtures', '.']) input.push(['file_list', { path }]);
       }
-      // Each tool belongs to a separate model request. Only the third one starts a new group.
+      // Each tool belongs to a separate model request. The third adds reasoning between calls in the same turn.
       const part = userText === groupedToolInput ? 1 : latest.tool_call_id === 'group-1' ? 2 : latest.tool_call_id === 'group-2' ? 3 : 0;
       if (part) input.push(['file_list', { path: part === 2 ? 'src' : '.' }]);
       if (userText === riskFixture) input.push(['terminal_run', { command: riskCommand }]);
@@ -1975,6 +1975,14 @@ try {
   assert.equal(await evaluate('document.querySelectorAll(".terminal-tab").length'), 0);
   await checkWindowHeaders(evaluate);
   await openChat();
+  const activityButton = `document.querySelector('.turn:last-child .activity-toggle')`;
+  const openActivity = async () => {
+    await until(() => evaluate(`Boolean(${activityButton})`), 'one activity control');
+    await evaluate(`if (${activityButton}.getAttribute('aria-expanded') === 'false') ${activityButton}.click()`);
+  };
+  await until(() => evaluate(`${activityButton}?.textContent.includes('10 actions') && !document.querySelector('.toolrow')`),
+    'all ten calls share one collapsed entry');
+  await openActivity();
   const commandCard = `document.querySelector('.terminal-execution[data-call="surface-call-0"]')`;
   await until(() => evaluate(`Boolean(${commandCard}?.dataset.state === 'running')`), 'full mode runs the command directly');
   assert.ok(await evaluate('!document.querySelector(".review-actions")'));
@@ -1985,7 +1993,7 @@ try {
     const create = list.querySelector('[data-call="surface-call-1"]');
     const read = list.querySelector('[data-call="surface-call-3"]');
     const paper = getComputedStyle(read);
-    return list.querySelector('.tool-history-toggle').hidden
+    return !list.querySelector('.tool-history-toggle')
       && list.querySelectorAll(':scope > .toolrow:not([hidden])').length === 10
       && !list.closest('.turn').querySelector('.assistant-author')
       && create.querySelector('.tool-name').textContent === 'Create file'
@@ -2233,23 +2241,12 @@ try {
   })()`), 'the terminal keeps expansion and displays stdout, stderr and exit status');
   const eventList = `${commandCard}.closest('.tool-event-list')`;
   const visibleCalls = `[...${eventList}.querySelectorAll(':scope > .toolrow:not([hidden])')].map(row => row.dataset.call)`;
-  const earlier = `${eventList}.querySelector('.tool-history-toggle')`;
-  assert.deepEqual(await evaluate(visibleCalls), [0, 7, 8, 9].map(index => 'surface-call-' + index),
-    'earlier successes fold without hiding the inspected terminal or the last three actions');
-  assert.equal(await evaluate(`${earlier}.textContent`), 'Show earlier actions (6)');
-  await evaluate(`${earlier}.click()`);
-  assert.equal(await evaluate(`${earlier}.getAttribute('aria-expanded')`), 'true');
   assert.deepEqual(await evaluate(visibleCalls), Array.from({ length: 10 }, (_, i) => 'surface-call-' + i));
-  await evaluate(`${earlier}.click()`);
-  assert.equal(await evaluate(`${commandCard}.hidden || ${commandCard}.querySelector('.tool-body').hidden`), false);
-  await evaluate(`(() => {
-    const disclosure = ${commandCard}.querySelector('.tool-disclosure');
-    disclosure.focus();
-    disclosure.click();
-  })()`);
-  assert.ok(await evaluate(`${commandCard}.hidden && document.activeElement === ${earlier}
-    && ${earlier}.textContent === 'Show earlier actions (7)'`), 'closing a retained row updates history and preserves keyboard focus');
-  await evaluate(`${earlier}.click()`);
+  assert.equal(await evaluate(`${activityButton}.getAttribute('aria-expanded')`), 'true');
+  await evaluate(`${activityButton}.click()`);
+  assert.ok(await evaluate(`!${commandCard} && !document.querySelector('.assistant-thought')`));
+  await openActivity();
+  assert.ok(await evaluate(`${commandCard}.querySelector('.tool-body').hidden`), 'opening history does not load detail bodies');
   const readTool = `document.querySelector('.toolrow[data-call="surface-call-3"]')`;
   await until(() => evaluate(`${readTool}?.querySelector('.tool-file-link')?.title.endsWith('/reading-preview.md')`), 'file read links to the resolved editor file');
   assert.ok(await evaluate(`(() => {
@@ -2268,15 +2265,15 @@ try {
   await evaluate(`${readTool}.querySelector('.tool-operation-icon').click()`);
   assert.equal(await evaluate(`${readTool}.querySelector('.tool-body').hidden`), true);
   await evaluate(`${readTool}.querySelector('.tool-summary').click()`);
-  assert.equal(await evaluate(`${readTool}.querySelector('.tool-disclosure').getAttribute('aria-expanded')`), 'true');
+  assert.equal(await evaluate(`${readTool}.querySelector('.tool-disclosure').getAttribute('aria-pressed')`), 'true');
   await shot('conversation-execution');
   const footer = 'document.querySelector(".turn:last-child .turn-actions")';
   await until(() => evaluate(`${footer}?.querySelectorAll('button').length === 2`), 'one copy row follows the whole answer');
   assert.equal(await evaluate('document.querySelector(".response .message-actions")'), null);
   await evaluate(`${footer}.querySelector('[aria-label="Copy turn as plain text"]').click()`);
   const copiedText = await evaluate('navigator.clipboard.readText()');
-  assert.match(copiedText, /Review complete[\s\S]*Preview hit[\s\S]*Fixture complete/);
-  assert.doesNotMatch(copiedText, /### Review complete|\x60{3}|Check the execution before composing the answer|raw terminal/);
+  assert.match(copiedText, /Review complete[\s\S]*Fixture complete/);
+  assert.doesNotMatch(copiedText, /### Review complete|\x60{3}|Check the execution before composing the answer|raw terminal|Preview hit/);
   await evaluate(`${footer}.querySelector('[aria-label="Copy turn as Markdown"]').click()`);
   assert.match(await evaluate('navigator.clipboard.readText()'), /### Review complete[\s\S]*Fixture complete/);
 
@@ -2335,10 +2332,13 @@ try {
   await evaluate(`${callRow(7)}.querySelector('.tool-disclosure').click()`);
   assert.match(await evaluate(`${callRow(7)}.querySelector('.tool-result .tool-fields').textContent`), /sample1\.docx.*DOCX/u);
   assert.equal(await evaluate(`${callRow(8)}.querySelector('.tool-file-link').textContent`), 'Fixture child');
+  assert.equal(await evaluate(`document.querySelectorAll('.toolrow[data-expanded]').length`), 1);
+  await evaluate(`${callRow(4)}.querySelector('.tool-disclosure').click()`);
   await evaluate(`${callRow(4)}.querySelectorAll('.search-hit')[1].click()`);
   await until(() => evaluate(`document.querySelector(".editor-position")?.textContent === "Ln 2, Col ${hitPrefix.length + 1}"`),
     'an expanded conversation search result opens its file at the actual match');
   await openChat();
+  await openActivity();
   await evaluate(`${callRow(9)}.querySelector('.tool-disclosure').click()`);
   assert.deepEqual(await evaluate(`(() => {
     const row = ${callRow(9)};
@@ -2429,23 +2429,18 @@ try {
   const viewed = await runtime.dispatch('session.show', { id: queued.sessionId });
   assert.equal(viewed.turns.filter(turn => turn.input.text === retryText).length, 1);
   const retryTurn = viewed.turns.find(turn => turn.input.text === retryText);
-  const activeThought = `document.querySelector('.turn[data-turn="${retryTurn.id}"] .assistant-thought')`;
-  await until(() => evaluate(`(() => {
-    const thought = ${activeThought};
-    const viewport = thought?.querySelector('.assistant-thought-viewport');
-    const line = thought?.querySelector('.assistant-thought-preview');
-    return thought?.hasAttribute('data-live') && !thought.hasAttribute('data-expanded') && viewport.hidden
-      && line.textContent.startsWith('…') && line.textContent.endsWith('in-progress response.')
-      && line.scrollWidth <= line.clientWidth && line.clientHeight < 32
-      && thought.querySelector('.assistant-thought-expand').getAttribute('aria-expanded') === 'false'
-      && viewport.textContent === ${JSON.stringify(liveReasoning)} && !thought.parentElement.querySelector('.response');
-  })()`), 'model reasoning is visible in the compact tail-following preview before the first answer chunk');
-  const toggleThought = () => evaluate(`${activeThought}.querySelector('.assistant-thought-expand').click()`);
+  const activeThought = `document.querySelector('.turn[data-turn="${retryTurn.id}"] .turn-activity')`;
+  await until(() => evaluate(`${activeThought}?.hasAttribute('data-live')
+    && ${activeThought}.querySelector('.activity-toggle').getAttribute('aria-expanded') === 'false'
+    && !${activeThought}.querySelector('.assistant-thought') && !${activeThought}.parentElement.querySelector('.response')`),
+    'reasoning is collected behind one activity control');
+  const toggleThought = () => evaluate(`${activeThought}.querySelector('.activity-toggle').click()`);
   await evaluate(`window.streamedThought = ${activeThought}`);
   await toggleThought();
+  assert.equal(await evaluate(`${activeThought}.querySelector('.assistant-thought-viewport').textContent`), liveReasoning);
   await until(() => evaluate(`(() => {
     const view = window.streamedThought.querySelector('.assistant-thought-viewport');
-    return window.streamedThought.hasAttribute('data-expanded') && view.clientHeight === 240
+    return !window.streamedThought.querySelector('.tool-event-list').hidden && view.clientHeight === 240
       && view.scrollTop > 0 && view.scrollHeight - view.scrollTop - view.clientHeight < 2;
   })()`), 'expanded reasoning follows the live tail');
   await evaluate(`new Promise(resolve => {
@@ -2457,13 +2452,13 @@ try {
   await until(() => evaluate(`(() => {
     const panel = window.streamedThought;
     const viewport = panel.querySelector('.assistant-thought-viewport');
-    return panel.isConnected && panel.hasAttribute('data-expanded') && viewport.clientHeight === 240
+    return panel.isConnected && !panel.querySelector('.tool-event-list').hidden && viewport.clientHeight === 240
       && viewport.scrollTop === 0 && viewport.textContent === ${JSON.stringify(liveReasoning + lastReasoning)};
   })()`), 'streaming preserves the reading position when the user scrolls up');
   await toggleThought();
-  await until(() => evaluate(`window.streamedThought.querySelector('.assistant-thought-preview').textContent.endsWith('answer. 👩🏽‍💻')
-    && !window.streamedThought.hasAttribute('data-live')`), 'the single line shows the final grapheme once the answer starts');
+  assert.ok(await evaluate(`!window.streamedThought.querySelector('.assistant-thought')`));
   await toggleThought();
+  assert.ok(await evaluate(`window.streamedThought.querySelector('.assistant-thought-viewport').textContent.endsWith('answer. 👩🏽‍💻')`));
   const borderAnimation = `getComputedStyle(document.querySelector('.composer-edge'), '::before').animationName`;
   assert.equal(await evaluate(borderAnimation), 'composer-sweep');
   await shot('composer-running');
@@ -2476,7 +2471,7 @@ try {
   await evaluate('window.streamedReply = document.querySelector(".stream")');
   finishComposerReply();
   await until(() => evaluate('!document.querySelector(".stream") && window.streamedReply.isConnected'), 'final reply retains its rendered Markdown');
-  assert.ok(await evaluate(`window.streamedThought === ${activeThought} && window.streamedThought.hasAttribute('data-expanded')
+  assert.ok(await evaluate(`window.streamedThought === ${activeThought} && !window.streamedThought.querySelector('.tool-event-list').hidden
     && !window.streamedThought.hasAttribute('data-live') && window.streamedThought.nextElementSibling === window.streamedReply`));
   const finalChat = await runtime.dispatch('session.show', { id: queued.sessionId });
   const finalStep = finalChat.turns.find(turn => turn.id === retryTurn.id).steps.at(-1);
@@ -2494,15 +2489,12 @@ try {
   });
   await openChat(first.id);
   await openChat(queued.sessionId);
-  await until(() => evaluate(`${activeThought}?.querySelector('.assistant-thought-viewport').hidden
-    && ${activeThought}.querySelector('.assistant-thought-preview').textContent.endsWith('answer. 👩🏽‍💻')
-    && ${activeThought}.querySelector('.assistant-thought-label').textContent === 'Thought'
-    && !${activeThought}.hasAttribute('data-expanded') && ${activeThought} !== window.streamedThought`),
-    'reopened conversations show readable reasoning from older stored continuations');
-  await until(() => evaluate(`!${activeThought}?.querySelector('.assistant-thought-expand').hidden`), 'the historical preview can expand');
+  await until(() => evaluate(`${activeThought}?.querySelector('.tool-event-list').hidden
+    && !${activeThought}.querySelector('.assistant-thought') && ${activeThought} !== window.streamedThought`),
+    'reopened history defaults to one folded entry, including older stored continuations');
   await toggleThought();
   assert.equal(await evaluate(`${activeThought}.querySelector('.assistant-thought-viewport').textContent`), liveReasoning + lastReasoning);
-  console.log('Model reasoning streams in a compact preview, preserves expansion and reading position, and reopens from history');
+  console.log('One activity control preserves the reading position and recovers stored reasoning');
   console.log('Composer attachments, model menu, status motion and idempotent retry verified');
 
   await resize(1280, 900);
@@ -2723,15 +2715,16 @@ try {
   'the completed turn clears both the inline retry and its diagnostic');
   assert.equal(modelDirectoryLookups, 0);
   await sendFromComposer(groupedToolInput);
-  await until(() => evaluate(`(() => {
+  await until(() => evaluate(`${activityButton}?.textContent.includes('3 actions')
+    && document.querySelector('.turn:last-child .response')?.textContent === 'Fixture complete'`),
+    'one compact entry spans multiple requests in a turn');
+  await openActivity();
+  assert.ok(await evaluate(`(() => {
     const turn = document.querySelector('.turn:last-child');
-    const groups = turn.querySelectorAll('.tool-event-list');
-    return groups.length === 2 && groups[0].querySelectorAll('.toolrow').length === 2
-      && groups[1].querySelectorAll('.toolrow').length === 1
-      && groups[0].nextElementSibling.matches('.assistant-thought')
-      && [...groups].every(group => group.querySelector('.tool-history-toggle').hidden && !group.querySelector('.toolrow[hidden]'))
-      && turn.querySelector('.response')?.textContent === 'Fixture complete';
-  })()`), 'short lists stay visible without a heading on either side of reasoning');
+    const lists = turn.querySelectorAll('.tool-event-list');
+    return lists.length === 1 && !lists[0].querySelector('[aria-expanded]')
+      && [...lists[0].children].map(el => el.dataset.call ?? el.className).join('/') === 'group-1/group-2/assistant-thought/group-3';
+  })()`), 'reasoning and actions remain in chronological order without subgroups');
   await sendFromComposer(missingFileInput);
   await until(async () => {
     const chat = await runtime.dispatch('session.show', { id: errorChat.id });
@@ -2744,13 +2737,10 @@ try {
   await openChat(first.id);
   await openChat(errorChat.id);
   const failedTool = `.turn[data-turn="${fileTurn.id}"] .toolrow[data-call="${fileTool.id}"][data-state="failed"]`;
-  await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool)}))`), 'the saved tool error is still rendered after reopening');
-  assert.ok(await evaluate(`(() => {
-    const row = document.querySelector(${JSON.stringify(failedTool)});
-    const list = row.closest('.tool-event-list');
-    return !row.hidden && list.querySelectorAll('.toolrow[hidden]').length === 1
-      && list.querySelector('.toolrow[hidden]').dataset.state === 'completed';
-  })()`), 'a failed operation stays visible when older successes are folded after reopening');
+  await until(() => evaluate(`${activityButton}?.closest('.turn-activity').hasAttribute('data-issues')`),
+    'the folded summary calls attention to unsuccessful actions');
+  await openActivity();
+  assert.ok(await evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool)}))`));
   await evaluate(`document.querySelector(${JSON.stringify(failedTool + ' .tool-disclosure')}).click()`);
   assert.ok(await evaluate(`Boolean(document.querySelector(${JSON.stringify(failedTool + ' .tool-error')})?.textContent.trim())`));
   assert.equal(await diagnostic(fileTurn.id), '', 'the failed tool does not mark the completed turn as failed');

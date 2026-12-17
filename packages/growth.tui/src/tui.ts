@@ -8,7 +8,7 @@ import { accountPage } from '@mokrew/contracts/account';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
 import { approvalTargetLabel, providerModels, withDefaultThinking, canAssociateWorkspace, checkingGoal, defaultPromptId, errorText, resumableTurn } from '@mokrew/contracts/schema';
-import type { ModelSelection, Receipt, Session, Template, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
+import type { ModelSelection, Receipt, Session, Template, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
@@ -36,7 +36,7 @@ import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
 import { ConversationBody, clean, goalTone } from './conversation.js';
-import type { OutputSource } from './conversation.js';
+import { executionElapsed, turnActivity } from '@mokrew/workbench/tool-ui';
 import { showToolInput } from './tool-input.js';
 import { SettingsPage } from './settings.js';
 import type { Form, MenuSearch } from './settings.js';
@@ -1505,6 +1505,25 @@ class Tui {
     return rows;
   }
 
+  private activityTimer?: ReturnType<typeof setTimeout>;
+
+  private activity(session?: Session): string {
+    if (!session) return '';
+    const turn = activeTurn(session);
+    const label = turn ? turnActivity(turn, this.data.streams[session.id], this.tr)
+      : checkingGoal(session) ? this.tr('executionCheck')
+      : session.queue.length || session.replacement ? this.tr('executionQueue') : '';
+    if (!label) return '';
+    // Repaint only while the visible conversation has work in flight.
+    if (!this.activityTimer) {
+      this.activityTimer = setTimeout(() => {
+        this.activityTimer = undefined;
+        if (!this.stopped) this.surface.repaint();
+      }, 1000);
+    }
+    return ['… ' + label, executionElapsed(turn?.startedAt, undefined, this.tr)].filter(Boolean).join(' · ');
+  }
+
   private conversation(view: View, area: TuiRect): void {
     const session = this.currentSession();
     const waiting = Boolean(this.pendingReview(session));
@@ -1521,7 +1540,8 @@ class Tui {
     const [toolInput] = !waiting && area.height >= 7 ? sessionInputs(this.data, session) : [];
     const questionRows = Number(Boolean(questions)) + Number(Boolean(toolInput));
     const chips = references || directive;
-    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible) + Number(showQueue) + questionRows;
+    const activity = this.activity(session);
+    const registeredSpace = (session ? 1 : scopeRows) + Number(!!activity) + 1 + Number(chips) + Number(goalVisible) + Number(showQueue) + questionRows;
     const preferred = expanded ? Math.floor(area.height * .68) : area.height >= 15 ? 6 : 4;
     const editorHeight = Math.max(1, Math.min(area.height - registeredSpace, preferred));
     if (!session && area.width > 82) area = { ...area, x: area.x + Math.floor((area.width - 82) / 2), width: 82 };
@@ -1530,8 +1550,11 @@ class Tui {
     const editorY = bottom - editorHeight;
     const bodyY = area.y;
     const bodyHeight = editorY - bodyY - Number(chips) - Number(goalVisible) - Number(showQueue) - questionRows;
-    if (session && bodyHeight > 0) this.timeline(view, { ...area, y: bodyY, height: bodyHeight }, session);
-    else if (!session && editorY > area.y) {
+    if (session && bodyHeight > 0) {
+      const height = bodyHeight - Number(!!activity);
+      if (height > 0) this.timeline(view, { ...area, y: bodyY, height }, session);
+      if (activity) view.text(area.x, bodyY + height, view.fit(activity, area.width), area.width, 'muted');
+    } else if (!session && editorY > area.y) {
       const work = this.data.workspaces.find(item => item.id === this.home().workspace);
       const prompt = this.systemPrompt();
       const promptLabel = !prompt.available ? this.tr('tuiPromptUnavailable') : prompt.isDefault
@@ -1630,7 +1653,7 @@ class Tui {
     const positions = this.preference.positions ??= {};
     const pages = positions[session.id] ??= { v: 0, h: 0, follow: true };
     const anchor = !pages.follow && pages.anchor ? viewport.offset(pages.anchor.id, pages.anchor.inset) : undefined;
-    // Shift all page boundaries together when expanding a row. Moving either way must
+    // Shift page boundaries together when the visible width changes. Moving either way must
     // still show every line, even when the first or last page needs extra context.
     if (pages.follow || viewport.length <= area.height) delete pages.leading;
     else if (anchor !== undefined && pages.anchor?.row !== undefined) {
@@ -1662,74 +1685,16 @@ class Tui {
     const visible = viewport.slice(range.start, range.end);
     for (const [i, row] of visible.entries()) {
       const y = area.y + i;
-      const { panel } = row;
-      const inset = !panel ? 0 : panel.kind === 'assistant' ? 2 : 4;
-      const x = area.x + inset;
-      const width = panel ? viewport.textWidth : area.width;
-      const tone = row.tone ?? (panel?.kind === 'detail' ? 'detail' : undefined);
-      if (panel?.kind === 'assistant') {
-        view.text(area.x, y, ' '.repeat(panel.width + 4), panel.width + 4, 'assistant');
-      } else if (panel) {
-        view.text(area.x, y, '  │', 3, 'muted');
-        if (panel.kind === 'detail') {
-          const fill = Math.min(width + 1, panel.width + 2);
-          view.text(x - 1, y, ' '.repeat(fill), fill, 'detail');
-        }
-      }
-      if (row.disclosure || row.output) {
-        const id = row.disclosure ?? row.output!.resource;
-        view.control(x, y, width, { id, label: row.text, tone, marker: row.marker,
-          use: () => {
-            if (row.output) return this.openOutput(session, row.output);
-            pages.follow = false;
-            pages.anchor = { id, inset: 0, row: Math.min(i, Math.floor(area.height / 3)) };
-            this.body.toggle(session.id, id);
-            this.remember();
-          } });
-      } else if (row.rightWidth !== undefined) {
+      const { replyWidth, tone } = row;
+      const x = area.x + (replyWidth === undefined ? 0 : 2);
+      const width = replyWidth === undefined ? area.width : viewport.textWidth;
+      if (replyWidth !== undefined) view.text(area.x, y, ' '.repeat(replyWidth + 4), replyWidth + 4, 'assistant');
+      if (row.rightWidth !== undefined) {
         const text = tone === 'user' ? ' ' + row.text + ' '.repeat(row.rightWidth - this.surface.textWidth(row.text) - 1) : row.text;
         view.text(area.x + area.width - row.rightWidth, y, text, row.rightWidth, tone);
       } else if (row.markdown) view.markdown({ x, y, width, height: 1 }, row.markdown, row.wide ? range.left : 0, tone);
       else view.text(x, y, row.wide ? this.surface.columns(row.text, range.left, width) : row.text, width, tone);
     }
-  }
-
-  private async openOutput(session: Session, source: OutputSource): Promise<void> {
-    const load = async (cursor?: string) => {
-      const result = await this.call<ToolResult>('tool.invoke', { name: 'file_read', session: session.id,
-        input: { resource: source.resource, cursor, maxBytes: 16_384 } });
-      if (!result.ok) throw new Error(result.text);
-      if (!result.page || result.page.nextCursor && result.page.nextCursor === cursor) throw new Error(this.tr('toolResultUnavailable'));
-      return result;
-    };
-    if (source.result) {
-      const chunks: string[] = [];
-      let next: string | undefined;
-      do {
-        const part = await load(next);
-        chunks.push(part.text);
-        next = part.page!.nextCursor ?? undefined;
-      } while (next);
-      const restored = JSON.parse(chunks.join('')) as ToolResult;
-      this.textDialog(source.title, clean(restored.text.replace(/\r\n?/gu, '\n')).split('\n'));
-      return;
-    }
-    const cursors: (string | undefined)[] = [undefined];
-    let index = 0;
-    let page = await load();
-    const layer = this.layer(source.title, () => [
-      ...(index ? [{ id: 'previous', label: '- ' + this.tr('previousPage'), close: false, use: () => change(index - 1) }] : []),
-      ...(page.page?.nextCursor ? [{ id: 'next', label: '+ ' + this.tr('nextPage'), close: false, use: () => change(index + 1) }] : []),
-      ...clean(page.text.replace(/\r\n?/gu, '\n')).split('\n').map((label, line) => ({ id: 'output:' + line, label, disabled: true, use() {} })),
-    ]);
-    const change = async (next: number) => {
-      const nextCursor = next > index ? page.page!.nextCursor! : cursors[next];
-      page = await load(nextCursor);
-      cursors[next] = nextCursor;
-      index = next;
-      this.pageState(layer.id).v = 0;
-      layer.preferred = page.page?.nextCursor ? 'next' : 'previous';
-    };
   }
 
   private settingsView(view: View, area: TuiRect): void {
@@ -2107,6 +2072,7 @@ class Tui {
     try { await this.surface.run({ render: frame => this.paint(frame), input }, screen.signal) }
     finally {
       this.stopped = true;
+      clearTimeout(this.activityTimer);
       this.completion.close();
       events.abort();
       if (this.preferenceTimer) this.save();

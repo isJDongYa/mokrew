@@ -166,43 +166,55 @@
 }
 /* Keep process rows close together and give prose the full reading column. */
 .turn > .user-row + *,
-.turn > :is(.assistant-thought, .tool-event-list) + .response,
-.turn > .response + :is(.assistant-thought, .tool-event-list) { margin-block-start: 14px }
+.turn > .turn-activity + .response,
+.turn > .response + .turn-activity { margin-block-start: 14px }
 .turn > .response + .response { margin-block-start: 9px }
 .turn > * + .user-row { margin-block-start: 22px }
-.assistant-thought, .tool-event-list { min-inline-size: 0; color: var(--secondary); font-size: var(--ui-font-size) }
-.assistant-thought-expand, .tool-history-toggle {
-  display: grid;
-  grid-template-columns: var(--event-icon) auto minmax(0, 1fr) var(--event-toggle);
+.turn-activity { min-inline-size: 0; color: var(--secondary); font-size: var(--ui-font-size) }
+.activity-toggle {
+  display: flex;
   align-items: center;
   gap: var(--event-gap);
-  margin-inline: -6px;
-  inline-size: calc(100% + 12px);
+  max-inline-size: 100%;
   min-block-size: var(--event-height);
-  padding: 4px 6px;
+  padding: 3px 2px;
   text-align: start;
   white-space: nowrap;
+  color: var(--secondary);
+  font-size: var(--ui-font-secondary);
+  font-variant-numeric: tabular-nums;
 }
-.assistant-thought-expand .icon, .tool-history-toggle .icon, .tool-state .icon {
+.activity-toggle:hover, .activity-toggle[aria-expanded=true] { color: var(--text) }
+.activity-toggle > .icon, .assistant-thought > .icon, .tool-state .icon {
+  flex: none;
   inline-size: var(--event-icon);
   block-size: var(--event-icon);
 }
-.assistant-thought-expand > .icon:last-child { grid-column: 4; justify-self: center; color: var(--muted) }
-.assistant-thought-expand[aria-expanded=true] > .icon:last-child,
-.tool-history-toggle[aria-expanded=true] > .icon { transform: rotate(90deg) }
-.assistant-thought-label { font-weight: 550; font-variant-numeric: tabular-nums }
-.assistant-thought[data-live] .assistant-thought-expand > .icon:first-child { color: var(--info) }
-.assistant-thought-preview { min-inline-size: 0; color: var(--muted); overflow: hidden }
+.activity-toggle[aria-expanded=true] > .icon { transform: rotate(90deg) }
+.activity-title { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis }
+.activity-elapsed { flex: none; color: var(--muted) }
+.activity-elapsed:not(:empty)::before { content: '·'; margin-inline-end: var(--event-gap) }
+.turn-activity[data-live] .activity-title { color: var(--info) }
+.turn-activity[data-issues] .activity-title { color: var(--warning) }
+.assistant-thought {
+  display: grid;
+  grid-template-columns: var(--event-icon) minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--event-gap);
+  min-block-size: var(--event-height);
+  color: var(--muted);
+}
+.assistant-thought-label { line-height: var(--event-height); font-weight: 500; font-variant-numeric: tabular-nums }
 .assistant-thought-viewport {
-  margin: 2px 0 8px var(--event-inset);
+  grid-column: 2;
   padding-inline-end: 6px;
   max-block-size: min(240px, 40dvh);
   overflow: auto;
   overflow-anchor: none;
   overscroll-behavior: contain;
-}
-.assistant-thought-content {
-  line-height: 1.7;
+  margin-block-end: 8px;
+  font-size: var(--ui-font-secondary);
+  line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
@@ -433,13 +445,6 @@
 :root:not([data-runtime-offline]) .composer-connection { display: none }
 
 .tool-event-list { --tool-rule: color-mix(in srgb, var(--text) 8%, transparent) }
-.tool-history-toggle {
-  grid-template-columns: var(--event-icon) minmax(0, 1fr);
-  color: var(--secondary);
-  font-size: var(--ui-font-secondary);
-  font-variant-numeric: tabular-nums;
-  white-space: normal;
-}
 .toolrow[data-state="completed"] .tool-state .icon { color: var(--goal-ok) }
 @media (prefers-reduced-motion: no-preference) {
   .toolrow[data-state="running"] .tool-state .icon { animation: tool-running 1.4s linear infinite }
@@ -517,7 +522,7 @@
   border-radius: 0;
   color: var(--muted);
 }
-.tool-disclosure:hover:not(:disabled) { color: var(--text) }
+.tool-disclosure:hover:not(:disabled), .tool-disclosure[aria-pressed=true] { color: var(--text) }
 .tool-disclosure .icon { inline-size: var(--event-icon); block-size: var(--event-icon) }
 .toolrow[data-state="running"] .tool-state { color: var(--info) }
 .toolrow[data-state="permission"] .tool-state { color: var(--focus) }

@@ -98,7 +98,7 @@ mk msg send
 | 重命名会话 | `mokrew session rename 名称` | `mk ss rename 名称` |
 | 更换空会话的工作区 | `mokrew session move 2` | `mk ss move 2` |
 | 查看消息队列 | `mokrew session queue` | `mk ss queue` |
-| 完整查看第一轮 | `mokrew session content 1 --full` | `mk ss ct 1 --full` |
+| 查看第一轮的完整记录 | `mokrew session content 1 --full --json` | `mk ss ct 1 --full --json` |
 | 查看工具输出 | `mokrew session output <资源ID>` | `mk ss output <资源ID>` |
 | 列出全部轮次 | `mokrew session content list` | `mk ss ct ls` |
 | 查看当前会话状态 | `mokrew session status` | `mk ss st` |
@@ -122,7 +122,13 @@ mk msg send
 | 只读查看归档 | `mokrew archive show 1` | `mk arc show 1` |
 | 查看会话工具输入 | `mokrew session input list` | `mk ss in ls` |
 
-**`mk ss ct` 默认查看最后一轮**，包括请求、工具步骤和回复。用 `mk ss ct 1 3` 查看第一轮和第三轮，添加 `--tools` 查看工具输出预览。等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端继续执行。用 `mk ss wait` 恢复等待，用 `mk ss stop` 停止当前轮次。
+#### 会话与执行过程
+
+桌面和 Web 将同一轮的思考和操作收在一行，默认收起。点击这一行可按时间查看过程，选中某项操作可查看详情。回复正文、交付的媒体和需要处理的授权或提问保持可见。
+
+CLI 和 TUI 在对话中显示请求和回复。运行时有一行动态状态，结束后自动清除。CLI 等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端继续执行。用 `mk ss wait` 恢复等待，用 `mk ss stop` 停止当前轮次。
+
+**`mk ss ct` 默认查看最后一轮对话**。用 `mk ss ct 1 3` 查看第一轮和第三轮。需要查执行记录时，用 `mk ss ct --tools --json` 获取工具输出预览，或用 `mk ss ct --full --json` 查看完整步骤、已记录的思考和工具调用。
 
 #### 系统提示词
 

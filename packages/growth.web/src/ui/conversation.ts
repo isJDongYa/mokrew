@@ -17,9 +17,7 @@ import { createApprovalCard } from './approval-card.js';
 import { createQuestionCard } from './question-card.js';
 import { pendingQuestions } from '@mokrew/contracts/questions';
 import { createMcpInputCard } from './mcp-input.js';
-import { createThought, type ThoughtView } from './conversation-thought.js';
-import { createToolGroup, describeTool, renderToolExecution, type ToolGroup } from './conversation-tools.js';
-import type { ToolExecution } from './conversation-tools.js';
+import { createExecution } from './conversation-execution.js';
 import { markdownPlainText } from './markdown-engine.js';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { RenderedMarkdown } from './markdown-renderer.js';
@@ -256,16 +254,13 @@ interface TurnView {
   group: HTMLElement;
   users: Map<string, { stamp: string; row: HTMLElement }>;
   replies: Map<number | string, { text: string; view: RenderedMarkdown }>;
-  thoughts: Map<number, ThoughtView>;
-  tools: Map<string, { stamp: string; view: ToolExecution }>;
-  toolLists: Map<number, ToolGroup>;
+  execution?: ReturnType<typeof createExecution>;
   goalCheck?: HTMLDetailsElement;
 }
 
 function disposeTurn(turn: TurnView, current?: TurnView): void {
   for (const [index, reply] of turn.replies) if (current?.replies.get(index) !== reply) reply.view.dispose();
-  for (const [index, thought] of turn.thoughts) if (current?.thoughts.get(index) !== thought) thought.dispose();
-  for (const [id, tool] of turn.tools) if (current?.tools.get(id) !== tool) tool.view.dispose();
+  if (turn.execution !== current?.execution) turn.execution?.dispose();
 }
 
 function renderReply(app: Workbench, text: string): RenderedMarkdown {
@@ -291,11 +286,11 @@ function renderReply(app: Workbench, text: string): RenderedMarkdown {
   return rendered;
 }
 
-function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: readonly TurnDiagnostic[] = [],
+function turnActions(app: Workbench, turn: Turn, diagnostics: readonly TurnDiagnostic[] = [],
   resume?: HTMLButtonElement): HTMLElement | undefined {
   const copyable = ['complete', 'failed', 'stopped'].includes(turn.status)
     && (turn.interruptedText?.trim() || turn.steps.some(step => step.kind === 'assistant'
-      && (step.text.trim() || step.content?.length || step.tools.length)));
+      && (step.text.trim() || step.content?.length)));
   const outcome = turnOutcomeLabel(turn);
   if (outcome && !diagnostics.some(item => item.level === 'error')) {
     diagnostics = [{ level: turn.status === 'failed' ? 'error' : 'warning', message: app.tr(outcome) }, ...diagnostics];
@@ -306,18 +301,10 @@ function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: 
     const parts: string[] = [];
     for (const step of turn.steps) {
       if (step.kind !== 'assistant') continue;
-      for (const block of step.content ?? [{ type: 'text', text: step.text }]) {
+      for (const block of step.content?.length ? step.content : [{ type: 'text' as const, text: step.text }]) {
         if (block.type === 'text') parts.push(markdown ? block.text.trim() : markdownPlainText(block.text));
         else parts.push('[' + block.name + '] ' + (block.transcript ?? ''));
       }
-      const tools = step.tools.map(tool => {
-        const { title, target, statusText } = describeTool(app, session, tool);
-        const firstLine = target.split('\n', 1)[0]?.trim() ?? '';
-        const hint = firstLine.length > 160 ? firstLine.slice(0, 159) + '…' : firstLine;
-        const summary = [title, hint, statusText].filter(Boolean).join(' · ');
-        return (markdown ? '- ' + summary.replaceAll('\\', '\\\\').replace(/([*_~`[\]<>])/gu, '\\$1') : '• ' + summary);
-      });
-      if (tools.length) parts.push(tools.join('\n'));
     }
     if (turn.interruptedText) parts.push(markdown ? turn.interruptedText.trim() : markdownPlainText(turn.interruptedText));
     app.act(() => navigator.clipboard.writeText(parts.filter(Boolean).join('\n\n')));
@@ -420,7 +407,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   messages.addEventListener('click', event => {
     if (!pinned) return;
     const header = event.composedPath().find(node => node instanceof HTMLElement
-      && node.matches('.assistant-thought-expand, .tool-history-toggle, .tool-summary'));
+      && node.matches('.activity-toggle, .tool-summary'));
     if (!(header instanceof HTMLElement)) return;
     // Following the bottom after a large expansion can scroll the clicked row out of view.
     const growth = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop;
@@ -549,7 +536,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         if (last?.stamp === turnStamp) { groups.push(last.group); continue }
         const group = last?.group ?? element('div', 'turn');
         group.dataset.turn = turn.id;
-        const current: TurnView = { stamp: turnStamp, group, users: new Map(), replies: new Map(), thoughts: new Map(), tools: new Map(), toolLists: new Map() };
+        const current: TurnView = { stamp: turnStamp, group, users: new Map(), replies: new Map() };
         const rows: HTMLElement[] = [];
         const showUser = (input: Input, edit: boolean, status?: string) => {
           const stamp = JSON.stringify([input, session.workspaceId, edit, status]);
@@ -581,30 +568,15 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           current.replies.set(id, rendered);
           rows.push(rendered.view.element);
         };
-        const showThought = (index: number, reasoning: string, live: boolean, durationMs?: number) => {
-          const thought = last?.thoughts.get(index) ?? createThought(app);
-          thought.update(reasoning, live, durationMs);
-          current.thoughts.set(index, thought);
-          rows.push(thought.element);
-        };
-        let firstTool = 0;
-        const batch: ToolExecution[] = [];
-        const flushTools = () => {
-          if (!batch.length) return;
-          const list = last?.toolLists.get(firstTool) ?? createToolGroup(app);
-          list.update(batch);
-          current.toolLists.set(firstTool, list);
-          rows.push(list.element);
-          batch.length = 0;
-        };
+        const hasActivity = turn.steps.some(step => step.kind === 'assistant' && (step.reasoning?.trim() || step.tools.length))
+          || (stream?.turnId === turn.id && stream.reasoning?.trim());
+        if (hasActivity) {
+          current.execution = last?.execution ?? createExecution(app);
+          current.execution.update(session, turn);
+          rows.push(current.execution.element);
+        }
         for (const [index, step] of turn.steps.entries()) {
-          if (step.kind === 'supplement') {
-            flushTools();
-            showUser(step.input, false);
-            continue;
-          }
-          if (step.reasoning?.trim() || step.content?.length || step.text) flushTools();
-          if (step.reasoning?.trim()) showThought(index, step.reasoning, false, step.reasoningDurationMs);
+          if (step.kind === 'supplement') { showUser(step.input, false); continue }
           if (step.content?.length) {
             for (const [position, block] of step.content.entries()) {
               const id = index + '/' + position;
@@ -612,25 +584,11 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
               showMedia(block, step.text);
             }
           } else if (step.text) reply(index, step.text, false);
-          if (!batch.length) firstTool = index;
-          for (const tool of step.tools) {
-            const key = index + ':' + tool.id;
-            const old = last?.tools.get(key);
-            const stamp = JSON.stringify([app.language, tool, session.workspaceId, openToolPages(tool)]);
-            const execution = old?.stamp === stamp ? old : { stamp, view: renderToolExecution(app, session, tool, old?.view.state()) };
-            const live = tool.state === 'running' && terminal?.turnId === turn.id && terminal.callId === tool.id ? terminal.text : '';
-            execution.view.setLiveOutput(live);
-            current.tools.set(key, execution);
-            batch.push(execution.view);
-          }
         }
-        flushTools();
         for (const pending of turn.supplements) showUser(pending, false, app.tr('received'));
         for (const cancelled of turn.cancelledSupplements) showUser(cancelled, false);
         if (turn.id === stream?.turnId && turn.stage === 'model' && (turn.status === 'running' || turn.status === 'stopping')
           && (stream.text || stream.reasoning?.trim() || turn.receivedMedia?.length)) {
-          if (stream.reasoning?.trim()) showThought(turn.steps.length, stream.reasoning,
-            turn.status === 'running' && !stream.text && stream.reasoningDurationMs === undefined, stream.reasoningDurationMs);
           let offset = 0;
           for (const part of turn.receivedMedia ?? []) {
             if (part.offset > offset) reply('live/' + offset, stream.text.slice(offset, part.offset), false);
@@ -644,7 +602,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           rows.push(mediaStatus(app, stream.media));
         }
         if (turn.interruptedText) reply('interrupted', turn.interruptedText, false);
-        const actions = turnActions(app, session, turn, notices, retryable ? resume : undefined);
+        const actions = turnActions(app, turn, notices, retryable ? resume : undefined);
         if (actions) rows.push(actions);
         if (turn.goalCheck) {
           current.goalCheck = goalFooter(app, session, turn.goalCheck, last?.goalCheck, turn === completed ? composer.viewGoal : undefined);

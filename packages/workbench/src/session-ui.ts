@@ -1,5 +1,5 @@
 import { checkingGoal, defaultPromptId, promptVariant, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
-import type { ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Template, TemplateSummary, Turn, Workspace } from '@mokrew/contracts/schema';
+import type { AssistantStep, ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Template, TemplateSummary, Turn, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import type { ConversationReference } from '@mokrew/contracts/references';
@@ -73,6 +73,15 @@ export const composerActionLabels = {
   send: 'send', queue: 'queueMessage', replace: 'sendReplacement', stop: 'stop', retry: 'retrySend',
   sending: 'sending', stopping: 'stopping',
 } as const satisfies Record<string, Label>;
+
+// A step can contain a visible reply or a delivered file alongside an action.
+// Keep the public content in order, without including reasoning or tool payloads.
+export function terminalReply(step: AssistantStep): string {
+  const blocks = step.content?.length ? step.content : [{ type: 'text' as const, text: step.text }];
+  return blocks.map(part => part.type === 'text' ? part.text
+    : '[' + part.name + ' · resource=' + part.resource + ']' + (part.transcript ? ' ' + part.transcript : ''))
+    .filter(Boolean).join('\n');
+}
 
 export function activeTurn(session?: Session): Turn | undefined {
   return session?.turns.find(turn => turn.id === session.activeTurnId);

@@ -5,7 +5,7 @@ import type { Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
 import { answerText } from '@mokrew/contracts/questions';
 import { toolFields, toolOutput } from './conversation-tool-output.js';
 import { resourceTarget, resultTarget, toolOperation, toolTarget } from './conversation-tool-target.js';
-import { button, element, icon, syncChildren, updateIconButton } from './dom.js';
+import { button, element, icon, updateIconButton } from './dom.js';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { Workbench } from './web.js';
 
@@ -17,65 +17,12 @@ export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
   return describe(app.state, session, tool, (label, values) => app.tr(label, values));
 }
 
-export interface ToolGroup {
-  element: HTMLElement;
-  update: (tools: readonly ToolExecution[]) => void;
-}
-
-const recentToolCount = 3;
-
-export function createToolGroup(app: Workbench): ToolGroup {
-  const group = element('section', 'tool-event-list');
-  const toggle = element('button', 'tool-history-toggle');
-  const label = element('span');
-  toggle.type = 'button';
-  toggle.append(icon('chevron-right'), label);
-  let expanded = false;
-  let rows: HTMLElement[] = [];
-
-  function showHistory(changed?: EventTarget | null): void {
-    // Keep the original order even when a running or inspected row sits
-    // between two older successes. Only the successes can disappear.
-    const earlier: string[] = [];
-    for (const [index, row] of rows.entries()) {
-      const focused = row.contains(document.activeElement);
-      const foldable = index < rows.length - recentToolCount && row.dataset.state === 'completed'
-        && !row.hasAttribute('data-expanded') && (expanded || !focused || changed === row);
-      if (foldable) earlier.push(row.id);
-      const hidden = !expanded && foldable;
-      // Closing a retained detail can move that row back into history.
-      if (hidden && focused) {
-        toggle.hidden = false;
-        toggle.focus({ preventScroll: true });
-      }
-      if (row.hidden !== hidden) row.hidden = hidden;
-    }
-    toggle.hidden = !earlier.length;
-    toggle.setAttribute('aria-expanded', String(expanded));
-    if (toggle.hidden) { toggle.removeAttribute('aria-controls'); return }
-    toggle.setAttribute('aria-controls', earlier.join(' '));
-    label.textContent = app.tr(expanded ? 'hideEarlierTools' : 'showEarlierTools', { count: earlier.length });
-  }
-  toggle.addEventListener('click', () => {
-    expanded = !expanded;
-    showHistory();
-  });
-  group.addEventListener('tool-details-change', event => showHistory(event.target));
-  return {
-    element: group,
-    update(tools) {
-      rows = tools.map(tool => tool.element);
-      syncChildren(group, [toggle, ...rows]);
-      showHistory();
-    },
-  };
-}
-
 interface ToolViewState { detailsOpen: boolean; scrollTop?: number }
 export interface ToolExecution {
   element: HTMLElement;
   setLiveOutput: (text: string) => void;
   state: () => ToolViewState;
+  close: () => void;
   dispose: () => void;
 }
 
@@ -310,16 +257,16 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     }
   }
 
-  const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), 'chevron-right', 'tool-disclosure');
+  const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), 'info', 'tool-disclosure');
   disclosure.setAttribute('aria-controls', body.id);
   function setDetails(open: boolean): void {
     body.hidden = !open;
     card.toggleAttribute('data-expanded', open);
-    disclosure.setAttribute('aria-expanded', String(open));
-    updateIconButton(disclosure, app.tr(open ? 'fold' : 'toolDetails'), open ? 'chevron-down' : 'chevron-right');
+    disclosure.setAttribute('aria-pressed', String(open));
+    updateIconButton(disclosure, app.tr(open ? 'fold' : 'toolDetails'), open ? 'x' : 'info');
     if (open) fillBody();
     else for (const media of body.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
-    if (card.isConnected) card.dispatchEvent(new Event('tool-details-change', { bubbles: true }));
+    if (open && card.isConnected) card.dispatchEvent(new Event('tool-inspect', { bubbles: true }));
   }
   header.addEventListener('click', event => {
     // Updating the disclosure replaces its icon before the click bubbles here.
@@ -334,6 +281,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   return {
     element: card,
     setLiveOutput(text) { if (text !== live) { live = text; paintTerminal() } },
+    close: () => { if (!body.hidden) setDetails(false) },
     state: () => ({ detailsOpen: !body.hidden, scrollTop: output.scrollTop }),
     dispose() {
       controller.abort();

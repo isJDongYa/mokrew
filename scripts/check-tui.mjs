@@ -21,6 +21,7 @@ await new Promise(resolve => lockProbe.close(resolve));
 const host = await Host.open(data);
 const runtime = host.runtime;
 const requestApproval = Promise.withResolvers();
+const finishThinking = Promise.withResolvers();
 const release = Promise.withResolvers();
 const answer = 'Complete answer from the fixture.';
 const prompts = [];
@@ -42,6 +43,8 @@ const provider = createServer(async (request, response) => {
       await release.promise;
       frame({ content: ' from the fixture.' }, 'stop');
     } else {
+      frame({ reasoning_content: 'Hidden live thought' });
+      await finishThinking.promise;
       frame({ content: 'Intermediate narration' });
       await requestApproval.promise;
       frame({ tool_calls: [{ index: 0, id: 'write-fixture', type: 'function',
@@ -240,7 +243,15 @@ try {
   terminal.write('\x1b');
   await screen.wait(frame => !frame.includes('✓ fixture'), 'The model dropdown closes with Escape');
   terminal.write('iWrite a fixture +-\r');
+  await wait('思考中', 'Current reasoning has only a live status');
+  assert.doesNotMatch(screen.text(), /Hidden live thought|思考过程/u);
+  const activity = () => screen.lines().filter(line => /… (思考中|正在生成回复)/u.test(line));
+  const [firstPhase] = activity();
+  assert.equal(activity().length, 1);
+  await screen.wait(() => activity().length === 1 && activity()[0] !== firstPhase, 'Elapsed time advances on one line');
+  finishThinking.resolve();
   await wait('Intermediate narration');
+  assert.equal(activity().length, 1);
   terminal.write('\x1b[15~');
   await wait('完全', 'The permission picker is available before the tool asks for approval');
   requestApproval.resolve();
@@ -265,7 +276,7 @@ try {
   assert.ok(prompts[0].includes('TUI review for ' + project.name + '.'));
   assert.equal(created.permissionMode, 'approval');
   assert.ok(created.turns[0].input.text.endsWith('+-'));
-  assert.ok(screen.text().includes('Intermediate narration'));
+  assert.doesNotMatch(screen.text(), /Hidden live thought|思考过程/u);
   const pending = () => runtime.snapshot().sessions.find(item => item.id === created.id).turns[0].steps
     .flatMap(step => step.tools ?? []).find(tool => tool.state === 'permission')?.authorization?.id;
   const original = pending();
@@ -297,6 +308,8 @@ try {
   assert.ok(screen.text().includes('仅此文件 · 当前会话'), 'reopening defaults to a narrow grant');
   click('允许并记住');
   await wait('Complete answer', 'The reply is visible before the final event');
+  assert.equal(activity().length, 1);
+  assert.doesNotMatch(screen.text(), /Hidden live thought|思考过程|ok\.txt/u);
   const streamed = screen.lines().findIndex(line => line.includes('Complete answer'));
   const streamCell = screen.cell(screen.lines()[streamed].indexOf('Complete answer'), streamed);
   assert.ok(!screen.text().includes(answer));
@@ -340,10 +353,11 @@ try {
     assert.equal(startColumn(message) + message.length, right - 1, 'User messages share a right edge with one cell of padding');
   }
   const replyColumn = left + 2;
-  assert.equal(startColumn('Intermediate narration'), replyColumn, 'Assistant messages have their own inset');
+  assert.equal(startColumn('Intermediate narration'), replyColumn, 'A reply accompanying a tool remains visible');
+  assert.equal(startColumn('Complete answer'), replyColumn, 'Assistant messages have their own inset');
   assert.equal(startColumn('Queue drained.'), replyColumn);
   const cell = (text, column) => screen.cell(column, screen.lines().findIndex(line => line.includes(text)));
-  const bubble = cell('Intermediate narration', replyColumn).getBgColor();
+  const bubble = cell('Complete answer', replyColumn).getBgColor();
   assert.equal(streamCell.getBgColor(), bubble, 'Streaming and settled replies share their bubble style');
   const background = cell('Queue drained.', left - 1).getBgColor();
   if (!cell('Queue drained.', replyColumn).isBgDefault()) {
@@ -353,17 +367,12 @@ try {
   }
   assert.ok(!screen.text().split('\n').some(line => line.trim() === '对话'));
   assert.ok(!screen.text().includes('正在生成回复'));
-  assert.ok(screen.text().includes('Intermediate narration'));
-  await screen.wait(frame => frame.split('\n').some(line => line.includes('▸') && line.includes('ok.txt')), 'Tool details are collapsed');
-  const checkmark = cell('▸ ✓', left + 2).getFgColor();
-  click('ok.txt');
-  await screen.wait(frame => frame.split('\n').some(line => line.includes('▾') && line.includes('ok.txt')), 'Tool details open in the same timeline');
-  assert.equal(startColumn('▾ ✓'), left, 'Expanded tools show their outcome on the reply side');
-  assert.equal(cell('▾ ✓', left + 2).getFgColor(), checkmark, 'Focusing a disclosure preserves the tool status color');
-  assert.ok(screen.lines().some(line => line.startsWith(' '.repeat(left + 2) + '│ ')), 'Tool output has a rail');
-  if (!cell('Queue drained.', replyColumn).isBgDefault()) {
-    assert.notEqual(cell('│ ', left + 4).getBgColor(), bubble, 'Tool output does not look like a reply');
-  }
+  assert.doesNotMatch(screen.text(), /Hidden live thought|思考过程/u);
+  assert.equal(activity().length, 0);
+  assert.doesNotMatch(screen.text(), /ok\.txt|write-fixture|Hidden live thought/u);
+  const stored = runtime.store.read().sessions.find(item => item.id === created.id).turns[0];
+  assert.equal(stored.steps[0].reasoning, 'Hidden live thought');
+  assert.equal(stored.steps[0].tools[0].result.ok, true);
 
   terminal.write('\x1bOQ');
   await wait('✓ 会话');
@@ -457,31 +466,9 @@ try {
   assert.equal(startColumn('Added detail') + 'Added detail'.length, right - 1, 'Supplemental messages are right aligned');
   assert.equal(startColumn('↳ brief.md') + '↳ brief.md'.length, right, 'Attachments sit above the user message on the right');
   assert.equal(screen.lines().find(line => line.trim() === '目标')?.indexOf('目标'), right - 4);
-  click('目标检查');
-  await wait('Verified historic reply.');
-  assert.ok(screen.text().includes('Historic reply 39'), 'Expanded checks keep the associated reply on screen');
-  assert.ok(screen.text().includes('▾ ◎ 目标检查 · 已完成'));
-  assert.ok(screen.text().includes('│ • Verified historic reply.'), 'Evidence stays within the check');
-  const detailsOnly = () => {
-    assert.match(screen.text(), /检查记录/u);
-    assert.doesNotMatch(screen.text(), /Internal checker|goal_read_parent_turns|goal_check_result|读取会话轮次|目标检查用量/u);
-  };
-  detailsOnly();
-  click('检查记录');
-  await wait('返回详情');
-  assert.doesNotMatch(screen.text(), /Verified historic reply|Internal checker|goal_read_parent_turns|goal_check_result/u);
-  assert.equal(screen.text().match(/读取会话轮次 · 已完成/gu)?.length, 1, 'Repeated checks are summarized once');
-  assert.match(screen.text(), /目标检查用量 · 264/u);
-  click('返回详情');
-  await wait('Verified historic reply.');
-  detailsOnly();
-  click('检查记录');
-  await wait('返回详情');
-  click('目标检查 · 已完成');
-  await screen.wait(frame => !frame.includes('返回详情'), 'Collapse the check from its log');
-  click('目标检查 · 已完成');
-  await wait('Verified historic reply.');
-  detailsOnly();
+  assert.ok(screen.text().includes('Historic reply 39'));
+  const noLog = () => assert.doesNotMatch(screen.text(), /检查记录|Internal checker|goal_read_parent_turns|goal_check_result|读取会话轮次|目标检查用量|Verified historic reply/u);
+  noLog();
   const seen = new Set();
   for (;;) {
     for (const [row] of screen.text().matchAll(/(?:Archived prompt|Historic reply) \d+/gu)) seen.add(row);
@@ -489,38 +476,31 @@ try {
     assert.ok(page >= 1);
     if (page === 1) break;
     terminal.write('\x1b[5~');
-    await screen.wait(() => heading().includes('- ' + (page - 1) + '/'), 'Previous page of the expanded transcript');
+    await screen.wait(() => heading().includes('- ' + (page - 1) + '/'), 'Previous page of the conversation');
   }
-  assert.equal(seen.size, 80, 'Paging after expansion must not skip a prompt or reply');
+  assert.equal(seen.size, 80, 'Paging through conversation must not skip a prompt or reply');
   click('回到最新');
-  await wait('Verified historic reply.');
-  detailsOnly();
+  await wait('Historic reply 39');
+  noLog();
 
   const updateCheck = (status, check) => runtime.store.write(next => {
     const session = next.sessions.find(item => item.id === history.id);
     session.goal.status = status;
+    session.goal.checkingTurnId = check.status === 'running' ? check.turnId : undefined;
     session.turns.at(-1).goalCheck = { sessionId: 'history-check', ...check };
   });
   updateCheck('active', { turnId: 'retry', status: 'running' });
-  await wait('目标检查 · 检查中');
-  click('目标检查 · 检查中');
-  await wait('正在核对本轮结果和目标要求。');
-  assert.doesNotMatch(screen.text(), /Verified historic reply|检查记录/u);
+  await wait('正在检查目标');
+  noLog();
   updateCheck('blocked', { turnId: 'retry', status: 'failed' });
   await wait('本轮检查未能得出结论，可以重新检查。');
   assert.doesNotMatch(screen.text(), /正在核对|检查记录/u);
   updateCheck('partial', { turnId: 'partial', status: 'complete',
     result: { outcome: 'partial', evidence: ['Verified local copy.'], gaps: [],
       skipped: [{ item: 'Remote copy', reason: 'Drive missing', evidence: 'Mount unavailable' }] } });
-  await wait('目标检查 · 部分完成 · 已跳过 1 项');
-  click('目标检查 · 部分完成');
-  await wait('Remote copy · Drive missing');
-  assert.doesNotMatch(screen.text(), /Mount unavailable/u);
-  click('检查记录');
-  await wait('Remote copy · Mount unavailable');
-  assert.doesNotMatch(screen.text(), /Drive missing|Verified local copy/u);
-  click('返回详情');
-  await wait('Verified local copy.');
+  await wait('部分完成');
+  noLog();
+  assert.doesNotMatch(screen.text(), /Mount unavailable|检查记录|正在检查目标/u);
   click('Review historic output');
   await wait('编辑目标');
   terminal.write('\x1b');
@@ -537,12 +517,7 @@ try {
   await wait('自动续跑');
   assert.match(screen.text(), /── ↳ 自动续跑 ──/u, 'Automatic continuation is a divider, not a user message');
   assert.doesNotMatch(screen.text(), /Internal continuation prompt|Collapsed explanation/u);
-  assert.match(screen.text(), /▸ × .*missing\.txt · 未完成\s*\n\s*▸ × .*退出 1/u, 'Failed calls stay grouped, including non-zero command exits');
-  click('思考过程');
-  await wait('│ Collapsed explanation');
-  click('思考过程');
-  await screen.wait(frame => !frame.includes('Collapsed explanation'), 'Reasoning collapses again');
-
+  assert.doesNotMatch(screen.text(), /思考过程|missing\.txt|File not found|退出 1|Collapsed explanation/u);
   const candidate = await runtime.dispatch('session.new', { name: 'Archive candidate', workspace: project.id });
   const removable = await runtime.dispatch('session.new', { name: 'Archive removal' });
   const removedArchive = await runtime.dispatch('session.archive.add', { id: removable.id });
@@ -650,8 +625,9 @@ try {
   click('保存');
   await screen.wait(() => runtime.snapshot().providers.some(entry => entry.name === 'PTY provider' && entry.url === url), 'Provider saved by TUI');
   await stop();
-  console.log('TUI verified session search, scoped provider selection, edit and cancel, copy, keyboard navigation, system prompt selection, reset, model requests and read-only previews, grouped archives, language settings, paging, anchored controls, message bubbles, tool status and output rails, goal details and check logs, streamed replies, tool disclosure, approval, and provider editing.');
+  console.log('TUI verified session search, scoped provider selection, edit and cancel, copy, keyboard navigation, system prompt selection, reset, model requests and read-only previews, grouped archives, language settings, paging, anchored controls, message bubbles, single-line activity, hidden execution records, goal status, streamed replies, approval, and provider editing.');
 } finally {
+  finishThinking.resolve();
   requestApproval.resolve();
   release.resolve();
   if (terminal) try { terminal.kill() } catch {}

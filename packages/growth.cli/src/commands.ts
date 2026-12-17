@@ -9,7 +9,7 @@ import { approvalTargetLabel, canAssociateWorkspace, checkingGoal, named, resuma
 import type { Draft, PermissionMode, Provider, Receipt, Session, SessionGoal, Template, Thinking, ToolResult, Turn, Workspace } from '@mokrew/contracts/schema';
 import { say, thinkingChoices, type Snapshot } from '@mokrew/workbench/workbench-ui';
 import { connectionInterrupted } from '@mokrew/tree/transport';
-import { confirmSubmission, readSystemPrompt, sessionInputs, selectedSystemPrompt, systemPromptOption, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
+import { confirmSubmission, readSystemPrompt, sessionInputs, selectedSystemPrompt, systemPromptOption, terminalReply, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import { describeTool } from '@mokrew/workbench/tool-ui';
 import { diagnosticMessage } from '@mokrew/contracts/diagnostics';
@@ -191,6 +191,31 @@ async function sessionContent(context: Context, input: Input, archive?: Session)
       if (!turn) throw new Error('找不到轮次 ' + id);
       return turn;
     }) : [recent];
+  if (!input.json) {
+    const transcript = selected.map(turn => {
+      const lines = ['第 ' + (turns.indexOf(turn) + 1) + ' 轮'];
+      const request = (title: string, message: Turn['input']) => {
+        lines.push(title, message.text, ...message.references.map(ref => '引用  ' + referenceDescription(ref)));
+      };
+      if (turn.input.source.kind === 'goal') lines.push('目标续跑');
+      else request('请求', turn.input);
+      for (const step of turn.steps) {
+        if (step.kind === 'supplement') { request('补充请求', step.input); continue }
+        const reply = terminalReply(step);
+        if (reply) lines.push('回复', reply);
+        for (const call of step.tools) if (call.question?.answers) lines.push(questionHistory(call.question));
+      }
+      for (const message of turn.supplements) request('补充请求', message);
+      for (const message of turn.cancelledSupplements) request('已取消的补充请求', message);
+      if (turn.interruptedText) lines.push('已停止的部分回复', turn.interruptedText);
+      const outcome = turnOutcome(turn);
+      if (outcome) lines.push(outcome);
+      if (turn.goalCheck?.status === 'failed') lines.push(say('zh-CN', 'goalCheckUnavailable'));
+      return lines.filter(Boolean).join('\n');
+    });
+    return show(undefined, transcript.join('\n\n'));
+  }
+  // Keep machine-readable records independent of the terminal transcript.
   const content = selected.map(turn => ({
     tools: turn.steps.flatMap(step => step.kind !== 'assistant' ? [] : step.tools.map(tool => {
       const { title, target, statusText } = describeTool(context.snapshot, session, tool, (key, args) => say('zh-CN', key, args));
@@ -213,53 +238,7 @@ async function sessionContent(context: Context, input: Input, archive?: Session)
     reply: replyText(turn), goalCheck: turn.goalCheck, source: turn.input.source.kind,
     usage: turn.usage, usageAttempts: turn.usageAttempts,
   }));
-  return show(content, content.map(entry => {
-    const details = ['第 ' + entry.number + ' 轮 · ' + stateLabel(entry.state), entry.source === 'goal' ? '目标续跑' : '请求', entry.input];
-    if (entry.references.length) details.push(...entry.references.map(ref => '引用  ' + referenceDescription(ref)));
-    const toolDetails = (index: number) => {
-      const tool = entry.tools[index]!;
-      details.push([String(index + 1) + '. ' + tool.title, tool.target, tool.statusText,
-        tool.exitCode === undefined || tool.statusText === say('zh-CN', 'terminalExitStatus', { code: tool.exitCode })
-          ? '' : '退出码 ' + tool.exitCode].filter(Boolean).join(' · '));
-      if (tool.output) details.push(tool.output);
-      if (tool.detailResource) details.push('详细结果  ' + tool.detailResource);
-      for (const file of tool.outputFiles ?? []) details.push('输出文件  ' + file.name + ' · ' + file.resource);
-    };
-    if (entry.steps) {
-      let index = 0;
-      for (const step of entry.steps) {
-        if (step.kind === 'supplement') {
-          details.push('补充请求', step.text, ...step.references.map(ref => '引用  ' + referenceDescription(ref)));
-        } else {
-          if (step.reasoning) details.push('思考', step.reasoning);
-          if (step.text) details.push(step.tools.length ? '进展' : '回复', step.text);
-          for (const _id of step.tools) toolDetails(index++);
-        }
-      }
-    } else {
-      for (const supplement of entry.supplements) {
-        details.push('补充请求', supplement.input, ...supplement.references.map(ref => '引用  ' + referenceDescription(ref)));
-      }
-      entry.tools.forEach((_tool, index) => toolDetails(index));
-    }
-    if (entry.interruptedText) details.push('已停止的部分回复', entry.interruptedText);
-    if (entry.outcome) details.push(entry.outcome);
-    if (entry.reply && !full) details.push('回复', entry.reply);
-    if (entry.usage?.total !== undefined) details.push('已知本轮用量  ' + entry.usage.total);
-    const missing = entry.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
-    if (missing) details.push('用量未完整报告的请求  ' + missing);
-    if (entry.goalCheck) {
-      const { status, result } = entry.goalCheck;
-      details.push('目标检查 · ' + (result?.outcome === 'complete' ? '已达成' : result?.outcome === 'continue' ? '还有差距'
-        : result?.outcome === 'partial' ? '部分完成' : result?.outcome === 'blocked' ? '已阻塞' : stateLabel(status)));
-      if (result?.evidence.length) details.push(...result.evidence.map(item => '证据  ' + item));
-      if (result?.gaps.length) details.push(...result.gaps.map(item => '差距  ' + item));
-      if (result?.skipped?.length) details.push(...result.skipped.map(entry => '已跳过  ' + entry.item + ' · ' + entry.reason));
-      if (result?.notes?.length) details.push(...result.notes.map(item => '备注  ' + item));
-      if (entry.goalCheck.usage?.total !== undefined) details.push('目标检查用量  ' + entry.goalCheck.usage.total);
-    }
-    return details.join('\n');
-  }).join('\n\n'));
+  return { data: content };
 }
 
 function requireObservation(context: Context) {
@@ -590,14 +569,14 @@ export const commands = [
     const turns = context.needSession().turns.map(turn => ({ id: turn.id, state: turn.status, input: turnLabel(turn) }));
     return list(context.numbered(key, turns), turn => stateLabel(turn.state) + '  ' + turn.input, '当前会话还没有轮次');
   }),
-  command('session content', '[轮次…]', '默认查看最后一轮的请求、工具步骤和回复。可指定轮次，例如 mk ss ct 1。', [0, many], sessionContent,
-    [option('tools', '附带每步工具输出预览（最多 4096 字符）'), option('full', '按执行顺序显示思考、进展、工具输出和补充消息')]),
+  command('session content', '[轮次…]', '默认查看最后一轮的对话和回复。可指定轮次，例如 mk ss ct 1。', [0, many], sessionContent,
+    [option('tools', '仅用于 --json，附带工具输出预览'), option('full', '仅用于 --json，包含完整步骤、思考和工具记录')]),
   command('session output', '<资源ID>', '分页查看本会话的工具详细结果或输出文件', one, async (context, input) => {
     const session = context.needSession();
     const resource = input.positional[0]!;
     const known = session.turns.some(turn => turn.steps.some(step => step.kind === 'assistant' && step.tools.some(({ result }) =>
       result?.detailResource === resource || result?.resources?.includes(resource) || result?.outputFiles?.some(file => file.resource === resource))));
-    if (!known) throw new Error('找不到当前会话的工具输出，请用 mk ss ct --full 核对资源 ID');
+    if (!known) throw new Error('找不到当前会话的工具输出，请用 mk ss ct --full --json 核对资源 ID');
     const result = await context.call<ToolResult>('tool.invoke', { name: 'file_read', session: session.id,
       input: { resource, cursor: value(input, 'cursor'), maxBytes: 16_384 } });
     if (!result.ok) throw new Error(result.text);

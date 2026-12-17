@@ -12266,23 +12266,23 @@ try {
   await selectChat(firstChat.id);
   assert.equal(await currentPermission(), 'read-only');
   await host.runtime.dispatch('message.send', { session: firstChat.id, text: 'Test live desktop reasoning' });
+  const activity = 'document.querySelector(".turn-activity")';
   const thought = 'document.querySelector(".assistant-thought")';
-  await until(() => evaluate(`${thought}?.hasAttribute('data-live')
-    && ${thought}.querySelector('.assistant-thought-viewport').textContent === ${JSON.stringify(firstThought)}
-    && ${thought}.querySelector('.assistant-thought-preview').textContent === ${JSON.stringify(firstThought)}
-    && ${thought}.querySelector('.assistant-thought-viewport').hidden`), 'short reasoning is visible on the disclosure line');
+  const toggleThought = () => evaluate(`${activity}.querySelector('.activity-toggle').click()`);
+  await until(() => evaluate(`${activity}?.hasAttribute('data-live')
+    && ${activity}.querySelector('.activity-toggle').getAttribute('aria-expanded') === 'false'
+    && !${thought} && !${activity}.textContent.includes(${JSON.stringify(firstThought)})`), 'one compact live entry without reasoning text');
+  await toggleThought();
+  assert.equal(await evaluate(`${thought}.querySelector('.assistant-thought-viewport').textContent`), firstThought);
+  await toggleThought();
   await setPermission('完全', 'full');
   assert.equal((await host.runtime.dispatch('session.show', { id: firstChat.id })).permissionMode, 'full');
   assert.equal((await host.runtime.dispatch('session.show', { id: secondChat.id })).permissionMode, 'read-only');
   continueThought();
-  await until(() => evaluate(`${thought}?.hasAttribute('data-live') && !${thought}.hasAttribute('data-expanded')
-    && ${thought}.querySelector('.assistant-thought-viewport').hidden
-    && ${thought}.querySelector('.assistant-thought-preview').textContent.endsWith('Review step 12.')
-    && ${thought}.querySelector('.assistant-thought-viewport').textContent === ${JSON.stringify(thoughtText)}
-    && !${thought}.querySelector('.assistant-thought-expand').hidden
-    && !document.querySelector('.messages .response')`), 'the installed app displays live reasoning in a compact preview');
+  await until(async () => (await host.runtime.dispatch('runtime.snapshot', {})).streams[firstChat.id]?.reasoning === thoughtText,
+    'reasoning is retained while the activity stays closed');
+  assert.ok(await evaluate(`${activity}.hasAttribute('data-live') && !${thought} && !document.querySelector('.messages .response')`));
   await shot('reasoning-live-collapsed');
-  const toggleThought = () => evaluate(`${thought}.querySelector('.assistant-thought-expand').click()`);
   await toggleThought();
   assert.equal(await evaluate(`${thought}.querySelector('.assistant-thought-viewport').clientHeight`), 240);
   const scrollbar = await evaluate(`(() => {
@@ -12297,7 +12297,7 @@ try {
   'the packaged conversation uses the thin scrollbar: ' + JSON.stringify(scrollbar));
   await toggleThought();
   finishReply();
-  await until(() => evaluate(`!${thought}?.hasAttribute('data-expanded') && !${thought}?.hasAttribute('data-live')
+  await until(() => evaluate(`!${thought} && !${activity}?.hasAttribute('data-live')
     && document.querySelector('.response')?.textContent === ${JSON.stringify(replyText)}`), 'completed reply keeps its reasoning folded');
   await until(() => evaluate(`document.querySelector('.user-row > .user-bubble')?.textContent === 'Test live desktop reasoning'
     && document.querySelector('.response + .turn-actions')?.querySelectorAll('button').length === 2`),

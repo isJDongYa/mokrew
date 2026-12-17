@@ -1,5 +1,5 @@
 import { integer, obj, str } from '@mokrew/contracts/json-values';
-import type { ApprovalTarget, GoalCheck, ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, GoalCheck, ResultView, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { answerText } from '@mokrew/contracts/questions';
 import type { Label, Snapshot } from './workbench-ui.js';
 
@@ -88,6 +88,37 @@ export function toolTitle(name: string, tr: Translate): string {
   return Object.hasOwn(toolLabels, name) ? tr(toolLabels[name]!) : name;
 }
 
+// Status lines expose the current activity only. Tool arguments and outputs
+// stay in the inspectable execution history.
+export function executionLabel(state: {
+  status?: Turn['status']; stage?: Turn['stage']; toolName?: string; thinking?: boolean; checking?: boolean; queued?: boolean;
+}, tr: Translate): string {
+  if (state.status === 'stopping') return tr('stopping');
+  if (state.status === 'waiting') return tr('approvalWaiting');
+  if (state.checking) return tr('executionCheck');
+  if (state.queued) return tr('executionQueue');
+  if (state.stage === 'tools') {
+    const name = state.toolName;
+    return name && Object.hasOwn(toolLabels, name) ? tr('executionTool', { action: toolTitle(name, tr) }) : tr('executionTools');
+  }
+  return tr(state.thinking ? 'thinkingNow' : 'generatingReply');
+}
+
+export function turnActivity(turn: Turn, stream: Snapshot['streams'][string] | undefined, tr: Translate): string {
+  const step = turn.steps.findLast(step => step.kind === 'assistant');
+  const current = step?.tools.find(call => call.state === 'running' || call.state === 'permission')
+    ?? step?.tools.find(call => call.state === 'pending');
+  const thinking = stream?.turnId === turn.id && !!stream.reasoning && !stream.text && stream.reasoningDurationMs === undefined;
+  return executionLabel({ status: turn.status, stage: turn.stage, toolName: current?.name, thinking }, tr);
+}
+
+export function executionElapsed(start: string | undefined, end: string | undefined, tr: Translate): string {
+  if (!start) return '';
+  const ms = (end ? Date.parse(end) : Date.now()) - Date.parse(start);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  return tr('executionElapsed', { seconds: end && ms < 1000 ? Math.max(1, Math.round(ms / 100)) / 10 : Math.floor(ms / 1000) });
+}
+
 export function documentToolView(session: Session, tool: ToolCall): ResultView | undefined {
   const own = tool.result?.views?.find(view => view.type === 'document' || view.type === 'file');
   if (own) return own;
@@ -116,6 +147,23 @@ export function terminalShellStatus(value: Record<string, unknown>, tr: Translat
   const status = value.status === 'running' ? tr('running') : value.status === 'idle' ? tr('toolIdle')
     : value.status === 'busy' ? tr('terminalBusy') : value.status === 'starting' ? tr('terminalStarting') : undefined;
   return [attachment, status].filter(Boolean).join(' · ') || undefined;
+}
+
+// Collapsed turns only need the outcome. Resolving targets may involve scanning
+// open tabs, resources and other sessions for every call in the turn.
+export function toolOutcome(tool: ToolCall) {
+  const { input, result } = tool;
+  const value = { ...obj(result?.summary), ...obj(result?.value) };
+  const terminalJob = isTerminalRun(tool.name) || /_terminal_read$/u.test(tool.name) && input.runId !== undefined;
+  const exit = terminalJob && typeof value.code === 'number' ? value.code : undefined;
+  const signal = terminalJob ? str(value.signal) : undefined;
+  const failure = result?.failure ?? tool.uncertainty;
+  const status = tool.state !== 'done' ? tool.state
+    : terminalJob && value.status === 'uncertain' ? 'uncertain'
+    : !result?.ok || failure || tool.authorization?.decision === 'deny' ? 'failed'
+    : terminalJob && (value.status === 'running' || value.status === 'starting') ? 'running'
+    : signal || (exit !== undefined && exit !== 0) ? 'failed' : 'completed';
+  return { value, terminalJob, exit, signal, failure, status } as const;
 }
 
 export function describeTool(state: Snapshot | undefined, session: Session, tool: ToolCall, tr: Translate) {
@@ -181,16 +229,7 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   }
   if (tool.name === 'terminal_run' && !target) target = state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
-  const value = { ...obj(result?.summary), ...obj(result?.value) };
-  const terminalJob = isTerminalRun(tool.name) || /_terminal_read$/u.test(tool.name) && input.runId !== undefined;
-  const exit = terminalJob && typeof value.code === 'number' ? value.code : undefined;
-  const signal = terminalJob ? str(value.signal) : undefined;
-  const failure = result?.failure ?? tool.uncertainty;
-  const status = tool.state !== 'done' ? tool.state
-    : terminalJob && value.status === 'uncertain' ? 'uncertain'
-    : !result?.ok || failure || tool.authorization?.decision === 'deny' ? 'failed'
-    : terminalJob && (value.status === 'running' || value.status === 'starting') ? 'running'
-    : signal || (exit !== undefined && exit !== 0) ? 'failed' : 'completed';
+  const { value, terminalJob, exit, signal, failure, status } = toolOutcome(tool);
   const shell = status === 'completed' && !terminalJob && tool.name.startsWith('external_terminal_')
     ? terminalShellStatus(value, tr) : undefined;
   const answered = tool.question?.answers;

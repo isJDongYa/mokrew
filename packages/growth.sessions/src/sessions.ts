@@ -544,8 +544,10 @@ export class Sessions {
       if (tool.state !== 'done' || !result) return [];
       return [{ index, name: tool.name, ok: result.ok, status: result.summary?.status, code: result.summary?.code }];
     });
+    const stream = this.streams.get(session.id);
+    const thinking = stream && stream.turnId === turn?.id && stream.reasoning && !stream.text && stream.reasoningDurationMs === undefined;
     return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
-      startedAt: turn?.startedAt, finished,
+      ...(thinking ? { thinking: true } : {}), startedAt: turn?.startedAt, finished,
       ...(review ? { reviewId: review.authorization?.id ?? active!.id + ':' + review.id } : {}),
       questionIds: pendingQuestions(session).map(batch => batch.requestId),
       ...(goalId ? { goal: goal ?? null } : {}),
