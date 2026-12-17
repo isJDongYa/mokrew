@@ -80,6 +80,13 @@ function normalizeAstTarget(base, staged, command) {
     const target = command.target;
     if (!target || typeof target !== 'object' || Array.isArray(target)) return command;
     checkRevision(base, target);
+    if (target.formText!==undefined) {
+        const {calls,leaf}=target.formText??{};
+        if(command.kind!=='pdf.replaceText'||!target.nodeId||!Array.isArray(calls)||!calls.length||calls.length>16||
+            calls[0]?.nodeId!==target.nodeId||[...calls,leaf].some(item=>!item?.nodeId ||
+              item.documentId!==base.documentId || item.revision!==base.revision))
+            throw conflict('PDF 文字调用缺少当前修订的完整路径','PDF_AST_INVALID_SELECTION');
+    }
     if(target.clip && command.kind==='pdf.setVectorVertices' && (!target.nodeId || !target.startNodeId))
         throw conflict('剪裁编辑需要完整的 AST 目标','PDF_AST_INVALID_SELECTION');
     if (target.nodeId === undefined) {

@@ -3,7 +3,7 @@
 import { pdfColorFallbacks } from './pdfColorFallbacks.js';
 import { readPdfEditableOcrBlock } from '../editing/pdfOcrTextLayer.js';
 import { pdfFormOccurrenceProperties } from '../editing/pdfFormObjectEditing.js';
-import { assertPageOwnedContentStream, pageContentSources } from '../editing/pdfPageTextEditing.js';
+import { assertPageOwnedContentStream, pageContentSources, pdfLocalFormTextProgram } from '../editing/pdfPageTextEditing.js';
 import { appendPdfContentDiagnostics } from './pdfContentDiagnostics.js';
 import { createPdfContentOperationSnapshot,pdfMarkedContentLanguage } from './pdfContentOperationSnapshot.js';
 import { parsePdfContentStreamAst } from './pdfContentStream.js';
@@ -260,7 +260,10 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             return;
         }
         const sharedText=activeContentSource && sharedTextStreams.has(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber));
-        const textRestriction=activeResourceScope.some(scope=>scope.kind==='form') ? 'form-content' : sharedText ? 'shared-stream' : undefined;
+        const inForm=activeResourceScope.some(scope=>scope.kind==='form');
+        const formText=inForm && editSelection && !activeOcr && formCalls.length===activeResourceScope.length
+            && formCalls.at(-1)?.localText && formCalls.every(call=>call?.safe && !call.unsafeClip);
+        const textRestriction=inForm && !formText ? 'form-content' : sharedText ? 'shared-stream' : undefined;
         if (applyPdfTextShowingOperator({
             renderOps,
             textItems,
@@ -303,13 +306,21 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             observeText: textBlockObserver && activeContentSource && !activeResourceScope.length && !activeOcr
                 && textOperationState.inTextObject ? (run => textBlockObserver({ ...run, stream: activeContentSource,
                     operatorIndex: activeOperatorIndex, ctm: graphicsState.ctm })) : undefined,
-            currentEditTarget: (textOperandIndex) => activeContentSource && !activeOcr && !textRestriction ? {
-                streamObjectNumber: activeContentSource.objectNumber,
-                streamGenerationNumber: activeContentSource.generationNumber,
-                operatorIndex: activeOperatorIndex,
-                textOperandIndex,
-                ...editSelection,
-            } : undefined,
+            currentEditTarget: (textOperandIndex) => {
+                if (formText) {
+                    const calls=formCalls.map(call=>call.edge), owner=activeResourceScope.at(-1);
+                    const leaf={...editSelection,operatorIndex:activeOperatorIndex,textOperandIndex,
+                        streamObjectNumber:owner.objectNumber,streamGenerationNumber:owner.generationNumber};
+                    return {...calls[0],textOperandIndex,formText:{calls,leaf}};
+                }
+                return activeContentSource && !activeOcr && !textRestriction ? {
+                    streamObjectNumber: activeContentSource.objectNumber,
+                    streamGenerationNumber: activeContentSource.generationNumber,
+                    operatorIndex: activeOperatorIndex,
+                    textOperandIndex,
+                    ...editSelection,
+                } : undefined;
+            },
         }, operator, operands)) {
             return;
         }
@@ -424,6 +435,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         if (invocation) {
             invocation.unsafeClip = ast.nodes.some(node=>node.operator==='W' || node.operator==='W*');
             invocation.safe &&= !ast.opaque;
+            invocation.localText = invocation.safe && document.canonicalEditTargets && isPdfStream(content)
+                && pdfLocalFormTextProgram(document.objects,content,ast);
         }
         if (pageStream && ast.opaque) {
             const problem = ast.diagnostics.find(d=>d.code==='pdf-content.incomplete-inline-image') ?? ast.diagnostics[0];

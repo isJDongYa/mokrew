@@ -111,6 +111,68 @@ export function createPdfPageTextStreamEdits(model, page, commands, environmentB
     if (!page || page.blank)
         throw new Error('PDF existing text cannot be edited on a newly inserted blank page');
     const sources = pageContentSources(model, page);
+    for (const command of commands) {
+        validatePdfReplaceTextCommand(command);
+        const {streamObjectNumber,streamGenerationNumber}=command.target;
+        const key=objectKey(streamObjectNumber,streamGenerationNumber);
+        const owned=sources.filter(source=>source.key===key);
+        if (owned.length>1) throw new Error('Cannot replace text in a repeated content stream without isolating its occurrence');
+        if (owned.length) assertPageOwnedContentStream(model,page,owned[0]);
+    }
+    return textProgramChanges(model,page,commands,environmentBonds,sources);
+}
+
+// A Form can use its caller's font and text state. Only offer occurrence
+// editing when the program supplies a local font before each text run.
+export function pdfLocalFormTextProgram(objects,stream,ast) {
+    const resources=pdfDictFromValue(resolvePdfValue(objects,stream.dict.entries.Resources));
+    const fonts=pdfDictFromValue(pdfDictValue(objects,resources,'Font'));
+    if (!fonts || ast.opaque || stream.dict.entries.OC || stream.dict.entries.Group) return false;
+    let local=false,inside=false,shows=0,depth=0;
+    for (const node of ast.nodes) {
+        if (!node.supported || node.operandError) return false;
+        switch(node.operator) {
+            case 'q': if(inside)return false; depth++;break;
+            case 'Q': if(inside||!depth)return false;depth--;break;
+            case 'BT': if(inside)return false; inside=true;local=false;break;
+            case 'ET': if(!inside)return false; inside=false;break;
+            case 'Tf': {
+                const [name,size]=node.operands;
+                if(!inside||!isPdfName(name)||!(size>0)||!Number.isFinite(size)
+                    || !pdfDictFromValue(resolvePdfValue(objects,fonts.entries[name.value])))return false;
+                local=true;break;
+            }
+            case 'Tj': case 'TJ':
+                if(!inside||!local)return false;
+                shows++;break;
+            case 'rg': case 'g': case 'k': case 'RG': case 'G': case 'K': case 'cm':
+            case 'Tm': case 'Td': case 'TD': case 'T*': case 'TL': case 'Tw': case 'Tc': case 'Ts': case 'Tz':
+                break;
+            default: return false;
+        }
+    }
+    return !inside && !depth && shows>0;
+}
+
+// Measure and encode using the same text interpreter as page edits. This
+// private view supplies the Form's resources and never writes its source ref.
+// The caller installs the resulting program only on a newly allocated Form.
+export function isolatedFormTextNodes(model,page,ref,ast,command,environmentBonds) {
+    const form=model.resolve(ref);
+    const {leaf}=command.target.formText;
+    validatePdfReplaceTextCommand({...command,target:leaf});
+    if (!pdfLocalFormTextProgram(model.objects,form,ast) ||
+        leaf.streamObjectNumber!==ref.objectNumber || leaf.streamGenerationNumber!==ref.generationNumber ||
+        !leaf.nodeId || ast.nodes[leaf.operatorIndex]?.meta?.nodeId!==leaf.nodeId ||
+        command.target.textOperandIndex!==leaf.textOperandIndex)
+        throw new Error('当前 Form 文字需要完整的本地字体和调用路径。');
+    const local={...page,resources:model.resolve(form.dict.entries.Resources),contents:[form],
+        dict:{...page.dict,entries:{...page.dict.entries,Annots:undefined,Contents:ref}}};
+    const changes=textProgramChanges(model,local,[{...command,target:leaf}],environmentBonds,pageContentSources(model,local));
+    return changes[0]?.ast.nodes;
+}
+
+function textProgramChanges(model,page,commands,environmentBonds,sources) {
     const drafts = new Map();
     let lookup;
     const stateFor = source => {
@@ -121,13 +183,11 @@ export function createPdfPageTextStreamEdits(model, page, commands, environmentB
         return state;
     };
     for (const command of commands) {
-        validatePdfReplaceTextCommand(command);
         const target = command.target;
         const key = objectKey(target.streamObjectNumber, target.streamGenerationNumber);
         const source = sources.find((candidate) => candidate.key === key);
         if (!source)
             throw new RangeError('PDF text replacement target is stale or does not belong to the selected page');
-        assertPageOwnedContentStream(model, page, source);
         const state = stateFor(source);
         const operation = state.nodes[target.operatorIndex];
         if (!operation || !TEXT_SHOWING_OPERATORS.has(operation.operator))

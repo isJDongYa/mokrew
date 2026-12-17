@@ -41,7 +41,7 @@ import { applyPdfPageImageCommand, appendPdfPageImageContent } from './pdfImageR
 import { validatePdfPageSurfaceCommand, writePdfPageSurfaces } from './pdfPageSurfaceEditing.js';
 import { planPdfDeleteVectorPath, planPdfVectorGroup, planPdfVectorMove, planPdfTransformVectorShape, planPdfVectorOrder, planPdfVectorOutline, planPdfVectorVertices, validatePdfVectorShape, writePdfPageVectors } from './pdfPageVectorEditing.js';
 import { planPdfImageDefinition } from './pdfImageDefinition.js';
-import { planPdfNestedImageReplacement, planPdfAddReusableForm, planPdfDeleteFormInstance, planPdfTransformFormInstance, planPdfDetachFormInstance, planPdfPlaceReusableForm, planPdfSetFormInstanceFill } from './pdfFormObjectEditing.js';
+import { planPdfFormTextReplacement, planPdfNestedImageReplacement, planPdfAddReusableForm, planPdfDeleteFormInstance, planPdfTransformFormInstance, planPdfDetachFormInstance, planPdfPlaceReusableForm, planPdfSetFormInstanceFill } from './pdfFormObjectEditing.js';
 import { pdfSignatureAppearancePlan, writePdfSignatureAppearance } from './pdfSignatureAppearance.js';
 import { validatePdfImageEditCommand, writePdfImageOccurrenceCommands } from './pdfImagePlacementEditing.js';
 import { pdfViewerPreferencesValues, validatePdfViewerPreferencesCommand, writePdfViewerPreferences } from './pdfViewerPreferencesEditing.js';
@@ -671,6 +671,8 @@ function planPdfMutation(model, commands, environmentBonds) {
     const [operation] = commands;
     if (operation.kind === 'pdf.setTextBlockGeometry') return planPdfTextBlockGeometry(model, operation, environmentBonds);
     if (operation.kind==='pdf.replaceImageOccurrence' && operation.target?.nested) return planPdfNestedImageReplacement(model,operation);
+    if (operation.kind==='pdf.replaceText' && operation.target?.formText)
+        return planPdfFormTextReplacement(model,operation,environmentBonds);
     if (Object.hasOwn(separately, operation.kind)) return separately[operation.kind](model, operation);
     const metadata = {};
     const catalogMetadata = {};

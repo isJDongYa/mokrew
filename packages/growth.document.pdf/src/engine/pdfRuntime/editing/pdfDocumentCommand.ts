@@ -40,7 +40,7 @@ export function freezePdfDocumentCommand(command) {
             commands: Object.freeze(command.commands.map(freezePdfDocumentCommand)),
         });
     }
-    if (command.kind === 'pdf.writeContentsPage') {
+    if (command.kind === 'pdf.writeContentsPage' || command.target?.formText) {
         return Object.freeze(structuredClone(command));
     }
     if (command.kind === 'pdf.setStructureTableHeaders') {

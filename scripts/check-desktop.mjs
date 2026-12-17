@@ -467,6 +467,9 @@ try {
       ...(process.env.MOKREW_PDF_SCENARIO==='graphicsRevisions' ? {
         graphicsRevisions: ['./check-pdf-graphics-desktop.mjs','graphicsSamples','checkGraphics'],
       } : {}),
+      ...(process.env.MOKREW_PDF_SCENARIO==='formTextRevision' ? {
+        formTextRevision: ['./check-pdf-form-text-desktop.mjs','formTextSamples','checkFormText'],
+      } : {}),
       ...(process.env.MOKREW_PDF_SCENARIO==='sourceRevision' ? {
         sourceRevision: ['./check-pdf-revision-desktop.mjs','samples','verifyRevision'],
       } : {}),
