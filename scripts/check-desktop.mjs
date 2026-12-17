@@ -284,6 +284,9 @@ try {
       queryFilter: ['./check-xlsx-query-filter-desktop.mjs','queryFilterFixtures','checkQueryFilter'],
       splitImport: ['./check-xlsx-pane-controls-desktop.mjs','splitImportFixtures','checkSplitImport'],
       splitSelection: ['./check-xlsx-pane-controls-desktop.mjs','paneControlFixtures','checkSplitSelection'],
+      ...(process.env.MOKREW_XLSX_SCENARIO==='frozenBoundaries' ? {
+        frozenBoundaries: ['./check-xlsx-pane-controls-desktop.mjs','paneControlFixtures','checkFrozenBoundaries'],
+      } : {}),
       paneControls: ['./check-xlsx-pane-controls-desktop.mjs','paneControlFixtures','checkPaneControls'],
       visualSplit: ['./check-xlsx-paired-desktop.mjs', 'xlsxPairedFixtures', 'checkXlsxSplit'],
       selectionInput: ['./check-xlsx-selection-input-desktop.mjs', 'xlsxSelectionInputFixtures', 'checkXlsxSelectionInput'],
@@ -336,6 +339,9 @@ try {
       nativeWriteback: ['./check-xlsx-native-writeback-desktop.mjs', 'xlsxNativeWritebackFixtures', 'checkXlsxNativeWriteback'],
       ...(process.env.MOKREW_XLSX_SCENARIO==='session417' ? {
         session417: ['./check-xlsx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='widthRevisions' ? {
+        widthRevisions: ['./check-xlsx-width-revisions-desktop.mjs','widthFixtures','checkWidthRevisions'],
       } : {}),
       ...(process.env.MOKREW_XLSX_SCENARIO==='storage' ? {
         storage: ['./check-xlsx-storage-desktop.mjs','storageFixtures','checkStorage'],

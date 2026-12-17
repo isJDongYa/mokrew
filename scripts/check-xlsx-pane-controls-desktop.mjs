@@ -15,12 +15,16 @@ export async function checkPaneControls(context){
   try{await exercise(context)}
   catch(e){await context.shot('pane-failure').catch(()=>{});throw e}
 }
+export async function checkFrozenBoundaries(context){
+  try{await exercise(context,false,true)}
+  catch(error){await context.shot('frozen-boundary-failure').catch(()=>{});throw error}
+}
 export async function checkSplitSelection(context){
   try{await exercise(context,true)}
   catch(e){await context.shot('split-selection-failure').catch(()=>{});throw e}
 }
 async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until,shot,call,mouseClick,mousePoint,
-  pressEnter,saveDocument,reopenSavedOffice,project,savedChecklistSamples},crossing=false){
+  pressEnter,saveDocument,reopenSavedOffice,project,savedChecklistSamples},crossing=false,boundaries=false){
   const frames=()=>evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
   const wait=s=>until(()=>evaluate('!!'+ui(s)+'?.getClientRects().length'),'visible '+s);
   const gone=s=>until(()=>evaluate('!'+ui(s)+'?.getClientRects().length'),'closed '+s);
@@ -88,6 +92,51 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
     await wait(names);await choose('C5');await click(tab('view'));await wait(button('冻结窗格'));
   };
   await resize(1728,1000);await openOffice(file,grid);await enter();
+  if (boundaries) {
+    await choose('B3');
+    await freeze('冻结至第2行A列');
+    const check=async label=>{
+      const pane=await mode('frozen');
+      assert.deepEqual([pane.xSplit,pane.ySplit,pane.topLeftCell],[1,2,'B3']);
+      await choose('AG49');
+      const layout=await snap(label);
+      assert.ok(layout.panes[0].scroll.every(n=>n>0));
+      const x=layout.origin[0]+layout.x.left+1,y=layout.origin[1]+layout.y.top+1;
+      const hits=[];
+      for(const [dx,dy] of [[-4,-4],[4,-4],[-4,4],[4,4]]){
+        // Keep the fill handle of the last clicked cell off the next boundary.
+        await choose('AG49');
+        const point={x:x+dx,y:y+dy};
+        const hit=await evaluate(`(()=>{
+          const a=document.elementFromPoint(${point.x},${point.y})?.closest('td[data-cell]');
+          return {cell:a?.dataset.cell,box:a?.getBoundingClientRect().toJSON(),
+            layers:document.elementsFromPoint(${point.x},${point.y}).slice(0,5).map(el=>[el.className,el.dataset.cell])};
+        })()`);
+        assert.ok(hit.cell,JSON.stringify({point,hit}));
+        const b=hit.box;
+        assert.ok(b.left<=point.x&&b.right>point.x&&b.top<=point.y&&b.bottom>point.y);
+        for(const type of ['mousePressed','mouseReleased'])
+          await call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+        await until(async()=> (await read()).name===hit.cell,'select the hit at '+JSON.stringify(point));
+        const entry=await read();
+        assert.deepEqual(entry.selected,[hit.cell]);assert.deepEqual(entry.ranges,[hit.cell]);
+        hits.push({point,cell:hit.cell,selected:entry.selected,box:b});
+      }
+      const [nw,ne,sw,se]=hits.map(h=>h.cell);
+      assert.equal(nw,'A2');
+      assert.match(ne,/^[B-Z]+2$|^[A-Z]{2,3}2$/u);
+      assert.match(sw,/^A[1-9][0-9]+$/u);
+      assert.equal(se,ne.slice(0,-1)+sw.slice(1));
+      report.steps.at(-1).hits=hits;
+      await snap(label+'-selected');
+    };
+    await check('scroll');
+    await click('.office-quick-actions button[aria-label="撤销"]:not(:disabled)');await mode('normal');
+    await click('.office-quick-actions button[aria-label="重做"]:not(:disabled)');await mode('frozen');
+    await save('frozen-two-one');await reopenSavedOffice(file,grid);
+    await enter();await check('reopened');
+    return;
+  }
   if (crossing) {
     const base=await snap('original');
     const [left,top,width,height]=base.fixed.D6;
@@ -208,10 +257,15 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
   assert.equal(titles.length,2);
   assert.ok(titles.every(Boolean),JSON.stringify(titles));
   for(const [i,val] of titles[0].entries())near(val,titles[1][i]);
-  await save('split');
+  await save('split');await mode('split');
+  const at=point=>evaluate(`document.elementFromPoint(${point.x},${point.y})?.closest('td[data-cell]')?.dataset.cell`);
   const clickAt=async (x,y)=>{for(const type of ['mousePressed','mouseReleased'])await call('Input.dispatchMouseEvent',
     {type,x:split.origin[0]+x,y:split.origin[1]+y,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});await frames()};
   const [x,y,w,h]=base.fixed.D6;
+  const focus={x:split.origin[0]+x+w/2,y:split.origin[1]+y+h/2};
+  await snap('after-save');
+  console.log('split click',focus,await at(focus));
+  await until(async()=>await at(focus)==='D6','D6 is interactive after saving the split');
   await clickAt(x+w/2,y+h/2);await wait(cell('D6')+'.worksheet-active-cell');
   await call('Input.insertText',{text:'TEMP'});await wait(editor);
   assert.equal(await evaluate(ui(editor)+'.value'),'TEMP');
@@ -247,8 +301,12 @@ async function exercise({resize,openOffice,activeDocument,host,evaluate,ui,until
   await choose('C5');await open();await snap('again');await save('again');
   const center=([left,top,width,height])=>({x:split.origin[0]+left+width/2,y:split.origin[1]+top+height/2});
   const from=center([x,y+h,w,h]),to=center(base.fixed.B3);
+  await mode('split');
+  await until(async()=>await at(from)==='D7'&&await at(to)==='B3','split panes are interactive after saving');
+  console.log('split drag',from,await at(from),to,await at(to));
   for(const [type,point,buttons] of [['mousePressed',from,1],['mouseMoved',to,1],['mouseReleased',to,0]]){
     await call('Input.dispatchMouseEvent',{type,...point,button:'left',buttons,clickCount:1});
+    if(type==='mousePressed')await frames();
   }
   const cross=await snap('cross');
   assert.equal(cross.name,'D7');

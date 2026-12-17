@@ -870,7 +870,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (sheetInput && (document.revision !== sheetInput.revision || remoteRevision > sheetInput.revision)) {
         throw new Error(local(['工作簿已更新，请核对当前单元格后重试。', 'The workbook has changed. Check the cell and try again.']));
       }
-      const mutation = obj(data.command);
+      const originalMutation = obj(data.command);
+      let mutation = originalMutation;
+      if (document.format === 'xlsx' && !data.direction) {
+        // Clearing filters restores hidden rows around the current cell. Include
+        // the frozen anchor in that edit so saving it cannot mask the undo.
+        const actions = mutation.kind === 'document.batch' ? list(mutation.commands) : [mutation];
+        const id = text(actions[0]?.sheetId);
+        if (id && actions.every(action => action.kind === 'sheet.setAutoFilterColumn' &&
+            action.clearFilteredRows === true && action.criteria === null && action.sheetId === id)) {
+          const view = obj(sheets().find(sheet => sheet.id === id)?.view);
+          const position = zoomEdits.pendingFrozen({id, view});
+          if (position) mutation = {kind:'document.batch', commands:[...actions,position]};
+        }
+      }
       const pdfEdit = document.format === 'pdf' ? obj(data.edit) : undefined;
       if (document.format === 'docx' && wordMailMerge?.previewing && !data.direction) {
         throw new Error(local(['退出合并预览后编辑原文档', 'Exit mail merge preview to edit the source document']));
@@ -898,7 +911,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         ? new Set(list(obj(snapshot.word).comments).map(comment => comment.id)) : undefined;
       const viewport = document.format === 'xlsx' && !data.direction ? sheetView?.formulaViewport() : undefined;
       const proposedMutation = viewport ? { ...mutation, formulaViewport: viewport } : mutation;
-      let commandData = viewport ? { ...data, command: proposedMutation } : data;
+      let commandData = viewport || mutation !== originalMutation ? { ...data, command: proposedMutation } : data;
       let information:{sheet:string;cell:string;title:string;message:string}|undefined;
       if (document.format === 'xlsx' && !data.direction && requiresDataValidation(mutation)) {
         const { content } = await get({ view: 'validateInput', command: proposedMutation }, request?.signal);

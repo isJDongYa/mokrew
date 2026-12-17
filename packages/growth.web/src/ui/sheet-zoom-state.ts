@@ -44,6 +44,12 @@ export function worksheetZoomEdits(){
     if(!sheet.view?.pane?.state?.startsWith('frozen')||position.activeCellId<0)return;
     splits.set(sheet.id,{key:splitKey(sheet.view),position});
   }
+  function pendingFrozen(sheet:Target) {
+    const edit=splits.get(sheet.id);
+    if(!sheet.view?.pane||!edit||'visible' in edit.position||edit.key!==splitKey(sheet.view))return;
+    const change=frozenPane(sheet.view,edit.position);
+    if(change)return {kind:'sheet.setViewState',sheetId:sheet.id,workbookViewId:sheet.view.workbookViewId??0,...change};
+  }
   function recordSplit(sheet:Target,position:SplitPosition){
     if(sheet.view?.pane?.state!=='split'||position.activeCellId<0)return;
     splits.set(sheet.id,{key:splitKey(sheet.view),position});
@@ -89,8 +95,8 @@ export function worksheetZoomEdits(){
       if(!view?.pane||edit.key!==splitKey(view))continue;
       const p=edit.position;
       if(!('visible' in p)){
-        const change=frozenPane(view,p);
-        if(change)commands.push({kind:'sheet.setViewState',sheetId:id,workbookViewId:view.workbookViewId??0,...change});
+        const change=pendingFrozen({id,view});
+        if(change)commands.push(change);
         continue;
       }
       if(view.pane.state!=='split')continue;
@@ -116,5 +122,5 @@ export function worksheetZoomEdits(){
       }
     }
   }
-  return {restore,record,recordSplit,recordFrozen,trackingSplit,flush};
+  return {restore,record,recordSplit,recordFrozen,pendingFrozen,trackingSplit,flush};
 }

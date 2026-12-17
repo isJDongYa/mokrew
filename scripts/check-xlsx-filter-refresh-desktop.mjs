@@ -197,9 +197,20 @@ export async function checkXlsxFilterRefresh({project,tree,activeDocument,host,u
   await summary(12,14);
   await visible(['B4','B5','B7','B8','B9','B13','B15'],['B2','B6','B14']);
   await shot('xlsx-29-manual-hiding');
+  const priorSave=await status();
   await saveDocument();
+  const afterSave=await status();
+  console.log('save history', priorSave.cursor, afterSave.cursor);
+  assert.equal(afterSave.cursor,priorSave.cursor,'saving the active pane must not consume the next undo after clearing filters');
   saved(pressure,1,'29-resolved',[2,6,14,21],{F5:120},[]);
   await undo();
+  {
+    const active=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'});
+    const sheet=active.content.workbook.sheets[0];
+    const location=await evaluate('JSON.stringify({edit:!!'+ui(bar)+',filter:'+ui('.worksheet-filter-summary')+'?.outerHTML,active:'+ui('td.worksheet-active-cell')+'?.dataset.cell})');
+    console.log('undo after save',location,JSON.stringify({manual:sheet.manualHiddenRows,filtered:sheet.filteredHiddenRows,unknown:sheet.unattributedHiddenRows}));
+    await shot('xlsx-29-undo-after-save');
+  }
   await summary(5,14);
   await visible(['B4','B9'],['B2','B5','B6','B7','B8']);
   await saveDocument();
