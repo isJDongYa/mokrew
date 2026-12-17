@@ -1,3 +1,4 @@
+import {axisMenu} from './sheet-axes-menu.js';
 import {askMerge,mergePreference,mergeSettings} from './sheet-merge-actions.js';
 import {tableStyleTools} from './sheet-table-styles.js';
 import {cancelHeaderFreeze,queueHeaderFreeze} from './sheet-freeze.js';
@@ -1269,7 +1270,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ], [
         ...numberActions(tools,target,styleCommand),
       ])),
-      tools.group(['单元格', 'Cells'], cellOperations, tools.form(['行高', 'Row height'], 'move-vertical', [field('height', ['高度（pt）', 'Height (pt)'], String(currentSize('row')), 'number')],
+      tools.group(['单元格', 'Cells'], axisMenu(tools,selected,layout,currentSize,sheetProtection,blankRows),
+      cellOperations, tools.form(['行高', 'Row height'], 'move-vertical', [field('height', ['高度（pt）', 'Height (pt)'], String(currentSize('row')), 'number')],
         sheetId ? values => dimensions('row',Number(values.height)) : undefined),
       tools.form(['列宽', 'Column width'], 'move-horizontal', [field('width', ['字符数', 'Characters'], String(currentSize('column')), 'number')],
         sheetId ? values => dimensions('column',Number(values.width)) : undefined),
@@ -1804,7 +1806,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   // Keep full command titles for tooltips, search and assistive technology.
   if (tools.app.language.startsWith('zh')) {
     const abbreviations: Record<string,string> = {AutoSum:'求和', AutoFilter:'筛选', 'Freeze panes':'冻结',
-      'Merge cells':'合并', 'Wrap text':'换行', 'Insert and delete':'行和列'};
+      'Merge cells':'合并', 'Wrap text':'换行'};
     for (const group of home.groups) for (const node of group.controls) {
       for (const label of node.querySelectorAll<HTMLElement>('.office-action-label')) {
         const short = abbreviations[label.parentElement!.dataset.officeCommandId!];

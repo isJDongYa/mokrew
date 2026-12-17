@@ -4775,7 +4775,7 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-ribbon .office-group-slot[data-sheet-home=data] { order:1; background:none }
 .sheet-ribbon .office-group-slot[data-sheet-home=edit] { background:linear-gradient(var(--line),var(--line)) right center / 1px calc(100% - 14px) no-repeat }
 .sheet-ribbon [data-sheet-home=clipboard] .office-action-label,
-.sheet-ribbon [data-sheet-home=cells] .office-action:not([data-office-command-id="Insert and delete"]) .office-action-label,
+.sheet-ribbon [data-sheet-home=cells] .office-action:not([data-office-command-id="Rows and columns"]) .office-action-label,
 .sheet-ribbon [data-sheet-home=styles] .office-action-label { display:none }
 .sheet-ribbon [data-sheet-home=clipboard] .office-group-controls { gap:2px }
 .sheet-ribbon [data-sheet-home=clipboard] .office-primary { min-inline-size:36px; padding-inline:4px }
@@ -5837,3 +5837,20 @@ body:has(.sheet-table-resize-dialog) :is(.worksheet-table-boundary,.worksheet-ta
 .sheet-merge-confirm .actions,.sheet-merge-settings .actions { display:flex; gap:10px; justify-content:end; align-items:center }
 .sheet-merge-confirm .actions .field { margin-right:auto; display:flex; align-items:center; flex-direction:row-reverse; gap:6px }
 .sheet-merge-confirm .actions .field input { min-inline-size:0; inline-size:16px }
+
+
+.sheet-axes-menu { min-inline-size:min(198px,calc(100vw - 12px)); padding:5px }
+.sheet-axes-menu [aria-haspopup] .icon:last-child { margin-inline-start:auto; inline-size:13px; block-size:13px }
+.sheet-axes-menu [aria-expanded=true] { background:var(--accent-fill) }
+.sheet-axes-menu .sheet-axis-count { display:grid; grid-template-columns:minmax(105px,1fr) 72px 25px; align-items:center; gap:6px }
+.sheet-axis-count button[role=menuitem] { display:flex; align-items:center; gap:8px; text-align:start; min-block-size:30px }
+.sheet-axis-count input { min-inline-size:0; padding-inline:4px; min-block-size:26px }
+.sheet-axis-count button:hover:not(:disabled) { background:var(--accent-fill) }
+.sheet-axes-dialog { inline-size:min(338px,94vw) }
+.sheet-axes-dialog .sheet-axis-field { display:flex; align-items:center; gap:10px; padding-inline:3px; min-height:28px }
+.sheet-axes-dialog .sheet-axis-field .sheet-number-field { flex:1; min-inline-size:0 }
+.sheet-axes-dialog .sheet-axis-field input[type=number] { min-inline-size:0; inline-size:98px }
+.sheet-axes-dialog .sheet-axis-shifts input[type=number] { margin-inline-start:auto }
+.sheet-axes-dialog .sheet-settings-actions { margin-block:4px 0 }
+.sheet-axes-dialog .sheet-settings-actions button { min-inline-size:78px }
+.sheet-axes-dialog .sheet-number-status:empty { display:none }
