@@ -59,7 +59,7 @@ function requireWriter(ast, mode: WriteMode | undefined, removing: boolean) {
   return policy;
 }
 
-export function planPdfCompilation(ast, mode?: WriteMode, purpose: OutputPurpose = 'save') {
+export function planPdfCompilation(ast, mode?: WriteMode, purpose: OutputPurpose = 'save', inventory = false) {
   const {fresh, rewrite, signing, blockers, strategy, unchanged} = pdfWritePolicy(ast, {mode, purpose});
   const edits=pdfAstCompilationChanges(ast);
   const updates=new Set(edits.objects);
@@ -71,12 +71,25 @@ export function planPdfCompilation(ast, mode?: WriteMode, purpose: OutputPurpose
       included.delete(key);
     }
   }
-  const keys=rewrite ? included : updates;
+  // An incremental write retains every older byte, including unreachable
+  // records. Only objects explicitly put on the free list are retired.
+  const writing=rewrite ? included : updates;
+  const keys=inventory ? ast.objectNodes.keys() : writing;
+  const freed=new Set<string>();
+  if(inventory && strategy==='incremental' && !blockers.length) {
+    const records=Array.from(updates,key=>({ref:ast.objectNodes.get(key).ref}));
+    for(const ref of retirePdfLinearization(ast.baseModel,records))
+      freed.add(ref.objectNumber+' '+ref.generationNumber);
+  }
   const objects=Array.from(keys,key=>{
     const node=ast.objectNodes.get(key);
     if (!node) throw new Error('无法解析拟写出的 PDF 引用 ' + key);
-    return {key,nodeId:node.meta.nodeId,reason:ast.contentStreams.has(key) ? 'content-operations'
-      : ast.pendingObjects.get(key)?.maintenance ?? (updates.has(key) ? node.meta.dirtyState : fresh ? 'new-file' : 'reachable-on-rewrite'),
+    const disposition=blockers.length ? 'refuse' : writing.has(key) ? 'encode'
+      : rewrite || freed.has(key) ? 'release' : 'reuse';
+    const reason=disposition==='refuse' ? blockers[0].code : disposition==='reuse' ? 'unchanged-prefix'
+      : disposition==='release' ? (rewrite?'unreachable':'retired-linearization') : undefined;
+    return {key,nodeId:node.meta.nodeId,...(inventory?{disposition}:{}),reason:reason ?? (ast.contentStreams.has(key) ? 'content-operations'
+      : ast.pendingObjects.get(key)?.maintenance ?? (updates.has(key) ? node.meta.dirtyState : fresh ? 'new-file' : 'reachable-on-rewrite')),
       dependencies:(ast.model.objectReferences.incoming.get(key) ?? []).map(edge=>({from:edge.fromKey,path:[...edge.path]}))};
   }).filter(Boolean);
   return {documentId:ast.documentId,revision:ast.revision,digest:ast.source.digest,

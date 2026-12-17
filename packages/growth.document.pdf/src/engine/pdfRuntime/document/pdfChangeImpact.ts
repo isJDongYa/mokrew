@@ -1,3 +1,4 @@
+import { imageImpact } from './pdfImageImpact.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 import { isPdfDict, isPdfRef, objectKey } from '../syntax/pdfValues.js';
 
@@ -9,7 +10,7 @@ const key=(ref:Ref)=>objectKey(ref.objectNumber,ref.generationNumber);
 
 // Walk incoming references to the first page boundary. Continuing via a page's
 // parent would invalidate every sibling when just one content stream changed.
-export function pdfAffectedPages(before:Ast,after:Ast,changes:Change[]) {
+export function pdfAffectedPages(before:Ast,after:Ast,changes:Change[],command?:Parameters<typeof imageImpact>[2]) {
   const roots=changes.flatMap(change=>change.objectNumber===undefined ? [] :
     [objectKey(change.objectNumber,change.generationNumber??0)]);
   const ids=new Set<string>();
@@ -33,10 +34,10 @@ export function pdfAffectedPages(before:Ast,after:Ast,changes:Change[]) {
   for(const [id,page] of current) if(prior.get(id)?.page!==page.page) ids.add(id);
   return Object.freeze([...ids].map(pageId=>{
     const from=prior.get(pageId),to=current.get(pageId);
-    // Full crop bounds are safe for masks, clipping and arbitrary shared resources.
-    // This is a conservative invalidation region, not a measured visual difference.
+    const image=ids.size===1 && from && to && from.page===command?.pageNumber && to.page===from.page
+      ? imageImpact(before,after,command) : undefined;
     return Object.freeze({pageId,before:from?.page,after:to?.page,
-      region:Object.freeze({space:'user',extent:'crop',before:from?.bounds,after:to?.bounds})});
+      region:image ?? Object.freeze({space:'user',extent:'crop',before:from?.bounds,after:to?.bounds})});
   }));
 }
 

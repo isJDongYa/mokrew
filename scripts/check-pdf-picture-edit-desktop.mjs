@@ -1,3 +1,4 @@
+import {exposePdfRibbonCommand} from './check-pdf-local-desktop.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -184,13 +185,17 @@ async function exercisePictureEdit(context,pdf,nested) {
   await clickPoint(1,347,42);
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   await until(() => evaluate('!'+ui('.pdf-selection-status:not([hidden])')),'update the insertion location from the first blank point');
-  await action('添加图片');
+  const insertAction=async label=>{
+    await tab('编辑');
+    await hit(label,await exposePdfRibbonCommand(context,label));
+  };
+  await insertAction('添加图片');
   await choose(addition);
   await color(1,365,75,clear);
   await tab('编辑');
   const ghost='.pdf-stage[data-page="1"] .pdf-image-placement-ghost';
   const place=async()=>{
-    await action('在页上放置图片');
+    await insertAction('在页上放置图片');
     await choose(addition);
     await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfDrawing==="image-point"'),'arm the file-backed image placement');
     const point=await until(()=>position(1,348,344),'reach the native point for the image');
@@ -219,18 +224,34 @@ async function exercisePictureEdit(context,pdf,nested) {
   await hit('redo the confirmed native image placement','.office-quick-actions '+btn('重做')+':enabled');
   await color(1,370,275,clear);
   const png=readFileSync(join(project,addition)).toString('base64');
-  await tab('编辑');
+  await evaluate(ui(canvas(1))+".scrollIntoView({block:'center',inline:'center'})");
   await evaluate(`(() => {
     const bytes=Uint8Array.from(atob(${JSON.stringify(png)}),c=>c.charCodeAt(0));
     const item=new ClipboardItem({'image/png':new Blob([bytes],{type:'image/png'})});
     Object.defineProperty(navigator.clipboard,'read',{value:async()=>[item],configurable:true});
   })()`);
-  await action('从剪贴板放置图片');
+  await insertAction('从剪贴板放置图片');
   await until(()=>evaluate(ui('.pdf-document')+'?.dataset.pdfDrawing==="image-point"'),'start placement from a standard clipboard image item');
-  const clipboardPoint=await position(1,10,140);
+  const clipboardPoint=await until(async()=>{
+    const point=await position(1,10,140);
+    return point && await evaluate(`Boolean(document.elementFromPoint(${point.x},${point.y})?.closest('.pdf-stage[data-page="1"]'))`) && point;
+  },'paper receives pointer at the clipboard insertion point').catch(async error=>{
+    const point=await position(1,10,140);
+    console.log('Placement',point,await evaluate(`document.elementFromPoint(${point.x},${point.y})?.className`));
+    await shot('clipboard-location');
+    throw error;
+  });
   await call('Input.dispatchMouseEvent',{type:'mouseMoved',...clipboardPoint});
   await until(()=>evaluate(`${ui(ghost)}?.naturalWidth===80 && ${ui(ghost)}?.getBoundingClientRect().width>0`),
-    'show the clipboard PNG at the actual pointer');
+    'show the clipboard PNG at the actual pointer').catch(async error=>{
+      await shot('missing-clipboard-ghost');
+      console.log('Clipboard target',clipboardPoint,await evaluate(`(()=>{
+        const target=document.elementFromPoint(${clipboardPoint.x},${clipboardPoint.y});
+        const image=document.querySelector('.pdf-image-placement-ghost');
+        return [target?.className, image?.naturalWidth, image?.getBoundingClientRect().toJSON()];
+      })()`));
+      throw error;
+    });
   await shot('checklist-pdf-57-clipboard-image-ghost');
   await clickPoint(1,10,140);
   await color(1,25,68,clear);

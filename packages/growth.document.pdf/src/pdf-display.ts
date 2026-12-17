@@ -1,3 +1,4 @@
+import { unchangedImageTile } from './engine/pdfRuntime/document/pdfImageImpact.js';
 import type { DocumentTarget,DocumentFields } from '@mokrew/contracts/document-engine';
 import { documentTarget,type TargetDecision } from '@mokrew/document/native';
 import { pdfPageSurfaceTransforms } from './engine/pdfRuntime/geometry/pdfPageGeometry.js';
@@ -52,10 +53,16 @@ export function displayGeometry(page:DocumentFields,bitmap:{width:number;height:
 // separately so a slow completion cannot publish into a different target.
 export class PdfDisplayCache {
   private readonly active=new WeakMap<object,{key:string;root:object;data?:TileContent}>();
-  async read(source:object,root:object,key:string,load:()=>Promise<TileContent>,check:()=>void) {
+  async read(source:object,root:object,key:string,load:()=>Promise<TileContent>,check:()=>void,page?:number) {
     check();
     const prior=this.active.get(source);
     if(prior?.root===root&&prior.key===key&&prior.data)return {...structuredClone(prior.data),cacheHit:true};
+    if(page!==undefined && prior?.data?.composition==='tile' && prior.key===key
+        && unchangedImageTile(prior.root,root,page,prior.data.transforms.userToSurface,
+          prior.data.extent.width,prior.data.extent.height)){
+      this.active.set(source,{...prior,root});
+      return {...structuredClone(prior.data),cacheHit:true};
+    }
     const slot={key,root};
     this.active.set(source,slot);
     const result=await load();

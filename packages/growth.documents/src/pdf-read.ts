@@ -25,6 +25,7 @@ export const pdfReadSelectorSchema = {
     order: { type:'string', enum:['reading','drawing','geometry'] },
     regions: {type:'string',enum:['all','body'],description:'paragraphs 在指定的相邻多页中识别重复页眉页脚、页码、跨页续行和编号。body 省略重复边栏，关联只读。'},
     grouping: {type:'string',enum:['flow','lines'],description:'paragraphs 默认按标签与段落排版合并。lines 只按物理行分组。两者均保留原生片段。'},
+    inventory: {type:'boolean',description:'compilation 按对象列出复用、重新编码、释放或拒绝。默认只列拟写出的对象。'},
     mode: {type:'string',enum:['incremental','full'],description:'仅规划 PDF 的编译范围，不生成文件。'},
     objectNumber: { type: 'integer', minimum: 1 },
     generationNumber: { type: 'integer', minimum: 0, maximum:65535 },

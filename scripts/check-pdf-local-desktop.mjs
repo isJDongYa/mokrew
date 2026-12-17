@@ -1934,6 +1934,7 @@ with pikepdf.open(sys.argv[1]) as doc:
   await key(ctx,'Escape',27);
 }
 const menuItem=name=>'[role=menuitem][aria-label="'+name+'"]';
+export { expose as exposePdfRibbonCommand };
 async function expose(ctx,name){
   const {evaluate,ui,until}=ctx;
   const selector=action(name);

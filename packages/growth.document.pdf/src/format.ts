@@ -578,7 +578,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
             canvas.getContext('2d').drawImage(rendered.canvas,-tile.x,-tile.y);
           }
           return {...geometry,bytes:Uint8Array.from(canvas.toBuffer('image/png'))};
-        },verify);
+        },verify,page);
         verify();
         return {...desired,...result,mimeType:'image/png',documentId:readingTree.documentId,revision:readingTree.revision};
       }

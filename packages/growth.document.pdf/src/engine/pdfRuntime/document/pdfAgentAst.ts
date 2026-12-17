@@ -269,7 +269,8 @@ function query(ast: PdfAst, value: unknown, options: Options) {
   }
   if (scope === 'compilation') {
     if (request.mode!==undefined && request.mode!=='full' && request.mode!=='incremental') throw new Error('PDF 编译模式无效');
-    const {objects,...plan}=planPdfCompilation(ast,request.mode as 'full'|'incremental'|undefined);
+    if(request.inventory!==undefined && typeof request.inventory!=='boolean') throw new Error('PDF 对象清单选项无效');
+    const {objects,...plan}=planPdfCompilation(ast,request.mode as 'full'|'incremental'|undefined,'save',request.inventory===true);
     const offset=integer(request.offset ?? 0,'对象起点',0);
     const limit=integer(request.limit ?? 40,'对象数量',1,100);
     return {...plan,scope,objects:objects.slice(offset,offset+limit),total:objects.length,

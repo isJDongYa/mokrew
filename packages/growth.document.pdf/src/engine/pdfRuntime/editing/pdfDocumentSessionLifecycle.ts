@@ -113,7 +113,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
         } : {}),
       });
       const {ast:after, structuralChanges}=result;
-      const affectedPages=before===after?Object.freeze([]):pdfAffectedPages(before,after,structuralChanges);
+      const affectedPages=before===after?Object.freeze([]):pdfAffectedPages(before,after,structuralChanges,result.replayCommand);
       return {...result, affectedPages, changes:pdfChangeLinks(before,after,structuralChanges)};
     }
 

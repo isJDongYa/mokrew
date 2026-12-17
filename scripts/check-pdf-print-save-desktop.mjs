@@ -113,7 +113,11 @@ export async function checkPrintSave(ctx){
     assert.notEqual(actual.digest,save.digest);
     assert.deepEqual(await snapshot(),written);
     await hit('edit after print','button.document-mode[aria-label="编辑"]');
+    await until(async()=>(await status()).mode==='edit','editor active after closing print');
     for(const [label,cursor,text] of [['撤销',0,'ALPHA 417'],['重做',1,'ALPHA 418']]){
+      const revision=(await snapshot()).astRevision;
+      await until(()=>evaluate(ui(stage(1)+' .pdf-surface')+'?.dataset.pdfRevision==='+JSON.stringify(String(revision))),
+        'paper displays current revision before '+label);
       await hit(label,'.office-quick-actions '+action(label)+':enabled');
       await until(async()=>(await status()).cursor===cursor,label+' after print');
       assert.equal((await read()).items[0].text,text);
