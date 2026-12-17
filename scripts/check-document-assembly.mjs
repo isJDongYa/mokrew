@@ -209,6 +209,34 @@ async function edit(f,id) {
   // Keep the first saved edit as the cold-open control.
   await call(id,'discard',{revision:branch.revision});
 }
+// Switch only one format's display target with all four providers live.
+async function checkDisplayIsolation(handles) {
+  const target={product:'desktop-sheets',platform:'macos',language:'zh-CN',version:'12.1.29182',fonts:'local',purpose:'display'};
+  const standard={...target,product:'standard'};
+  const engine=f=>app.tree.startById('mokrew.document.'+f);
+  const root=f=>engine(f).get(handles[f]).native.ast();
+  const roots=Object.fromEntries(formats.map(f=>[f,root(f)]));
+  const observe=async()=>Object.fromEntries(await Promise.all(formats.map(async f=>{
+    const id=handles[f],state=keys(await call(id,'status'));
+    const defaultPolicy=await engine(f).project(id,{view:'document-policy',target:standard});
+    const profile=await engine(f).project(id,{view:'document-policy',target});
+    assert.equal(root(f),roots[f]);
+    return [f,{state,defaultPolicy,profile,original:digest(files[f])}];
+  })));
+  const before=await observe();
+  const windows=[];
+  for(const t of [standard,standard,target,target,standard]) {
+    const result=await engine('xlsx').project(handles.xlsx,{view:'grid',sheet:'workbook:sheet:1',target:t,
+      rowStart:1,columnStart:1,rowCount:10,columnCount:8});
+    assert.deepEqual(result.window.target,t);
+    windows.push(result.window);
+    assert.deepEqual(await observe(),before);
+  }
+  assert.deepEqual(windows.map(w=>w.cacheHit),[false,true,false,true,false]);
+  assert.deepEqual(windows.map(w=>w.functions),['standard','standard','spreadsheet-compatibility-v1','spreadsheet-compatibility-v1','standard']);
+  assert.deepEqual(windows[0],windows.at(-1));
+  write('display-isolation',{before,windows,after:await observe()});
+}
 try {
   await boot('author');
   const selected = isolated ? [mode] : formats.filter(f=>f!==absent);
@@ -224,6 +252,7 @@ try {
     if (absent) break;
   }
   assert.deepEqual(active(),Object.keys(handles).map(f=>'mokrew.document.'+f).sort());
+  if (mode==='together' && process.env.MOKREW_CHECK_DISPLAY_TARGET==='1') await checkDisplayIsolation(handles);
   if (absent) {
     const other=selected[0], id=handles[other];
     const before=keys(await call(id,'status'));
