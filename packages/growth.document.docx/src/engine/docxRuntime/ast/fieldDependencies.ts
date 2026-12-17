@@ -1,4 +1,4 @@
-import { evaluateWordFormula } from '@mokrew/document/docx/table-formula';
+import { evaluateWordFormula, type WordFormulaSyntax } from '@mokrew/document/docx/table-formula';
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
 
 type Field = {
@@ -16,7 +16,7 @@ export type FieldProblem = 'field-deleted' | 'field-invalid-boundary' | 'field-c
   | 'field-cycle' | 'field-dependency-blocked' | 'field-bookmark-missing' | 'field-input-required'
   | 'field-format-unsupported' | 'field-formula-division-by-zero' | 'field-formula-invalid-reference' | 'field-formula-error';
 type Node = { sources:Dependency[]; inputs:string[]; consumers:string[]; dirty:boolean; problem?:FieldProblem;
-  resultMismatch?: boolean };
+  expression?:WordFormulaSyntax; resultMismatch?: boolean };
 type Plan = { nodes: Map<string, Node>; order: string[] };
 const plans = new WeakMap<Projection,Plan>();
 
@@ -116,7 +116,8 @@ export function fieldDependencies(word: Projection): Plan {
       }
     }
     if (field.paragraphId && field.instruction?.trimStart().startsWith('=')) {
-      const formula=evaluateWordFormula(word.blocks,field.paragraphId,field.instruction);
+      const formula=evaluateWordFormula(word.blocks,field.paragraphId,field.instruction,{syntax:true});
+      if (formula.syntax) node.expression=formula.syntax;
       for (const id of formula.paragraphs) {
         source('paragraph',id);
         const i=positions.get(id);

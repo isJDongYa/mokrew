@@ -697,7 +697,10 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
       const directive=/^(?:PRINT|PRIVATE|ADVANCE)(?:\s|$)/iu.test(instruction.trim());
       const reason=field.locked?'field-locked':problems.get(id)??(updated?'field-updated':skipped.has(id)
         ?directive?'field-directive-preserved':'field-unsupported-or-unresolved':'field-unchanged');
-      return Object.freeze({id,paragraphId,ordinal,sourcePartPath,reason,updated});
+      const message=reason==='field-formula-division-by-zero'
+        ? (/^zh(?:-|$)/iu.test(command.locale ?? ast.word.defaultLanguage ?? '') ? '公式的除数不能为零' : 'Cannot divide by zero')
+        : undefined;
+      return Object.freeze({id,paragraphId,ordinal,sourcePartPath,reason,updated,...(message ? {message} : {})});
     }) : unresolved.map(id => Object.freeze({ id, reason: problems.get(id) ?? 'field-value-unavailable' })));
     if (!writes.length) return Object.freeze({ ...noChange(ast), diagnostics, skipWrite: true });
     const edits = nativeWordFieldEdits(writes);

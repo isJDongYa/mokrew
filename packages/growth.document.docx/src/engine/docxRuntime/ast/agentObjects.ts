@@ -185,6 +185,7 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
       nextOffset: nested.nextOffset ?? segments.nextOffset ?? dependencies.inputs.nextOffset ?? dependencies.consumers.nextOffset ?? choices?.nextOffset ?? entries?.nextOffset,
       syntax: {
       ...segments,
+      ...(node.expression ? {expression:structuredClone(node.expression)} : {}),
       items: segments.items.map(segment => typeof segment === 'string'
         ? { kind: 'text', text: excerpt(segment) } : { kind: 'field', id: segment.fieldId }),
       boundaries: (field.boundaries ?? []).map(boundary => compact(boundary, ['kind', 'ordinal', 'paragraphId'])),

@@ -83,7 +83,12 @@ function address(row:number,column:number) {
 
 type Result = number | number[];
 type Term = () => Result;
+export type WordFormulaSyntax = {
+  root:number;
+  nodes:readonly { token:string; operands:readonly number[] }[];
+};
 type Context = {
+  syntax?:boolean;
   locale?:string;
   paragraph?:(id:string,text:string)=>string;
   bookmark?:(name:string)=>string|undefined;
@@ -184,7 +189,7 @@ function bounds(location:Location,from:string,to?:string) {
 const precedence = new Map([['=',1],['<>',1],['<',1],['>',1],['<=',1],['>=',1],
   ['+',2],['-',2],['*',3],['/',3],['^',4]]);
 type FormulaDetails = {target:string;range:string;numeric:number;blank:number;text:number;result?:string};
-type Evaluation = { unsupportedFormat?:boolean; details?:FormulaDetails; error?:FormulaError; paragraphs:Set<string>; bookmarks:Set<string> };
+type Evaluation = { syntax?:WordFormulaSyntax; unsupportedFormat?:boolean; details?:FormulaDetails; error?:FormulaError; paragraphs:Set<string>; bookmarks:Set<string> };
 export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,instruction:string,context:Context={}):Evaluation {
   const answer:Evaluation={paragraphs:new Set(),bookmarks:new Set()};
   if (!/^\s*=/u.test(instruction) || instruction.length>8192) return answer;
@@ -264,6 +269,15 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
       ++index;
       return true;
     }
+    // Build a bounded, flat syntax tree from this parse. It uses the same
+    // precedence and short-circuit terms as evaluation, without invoking them.
+    const terms=context.syntax ? new Map<Term,number>() : undefined;
+    const nodes:{token:string;operands:number[]}[]=[];
+    const describe=(term:Term,token:string,operands:Term[])=>{
+      if (!terms) return;
+      terms.set(term,nodes.length);
+      nodes.push({token,operands:operands.map(input=>terms.get(input)!)});
+    };
     function expression(level:number,depth:number):Term {
       if (depth>48) fail('#NUM!');
       const token=tokens[index++];
@@ -275,13 +289,17 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
       } else if (token==='-' || token==='+') {
         const operand=expression(5,depth+1);
         left=()=>scalar(operand())*(token==='-'?-1:1);
+        describe(left,token,[operand]);
       } else if (consume(':')) {
-        left=reference(token,tokens[index++]??fail('#REF!'));
+        const end=tokens[index++]??fail('#REF!');
+        left=reference(token,end);
+        describe(left,token+':'+end,[]);
       } else if (consume('(')) {
         const args:Term[]=[];
         do { args.push(expression(1,depth+1)); } while (consume(',')||consume(';'));
         if (!consume(')')) fail('#VALUE!');
         left=()=>calculate(token,args);
+        describe(left,token,args);
       } else if (/^(?:[A-Z]+[1-9]\d*|ABOVE|BELOW|LEFT|RIGHT)$/u.test(token)) {
         left=reference(token);
       } else if (token==='TRUE'||token==='FALSE') left=()=>Number(token==='TRUE');
@@ -295,9 +313,11 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
           return numeric(value.trim())??fail('#VALUE!');
         };
       } else fail('#VALUE!');
+      if (terms && !terms.has(left)) describe(left,token,[]);
       while(consume('%')) {
         const previous=left;
         left=()=>scalar(previous())/100;
+        describe(left,'%',[previous]);
       }
       // Word associates operators of equal precedence left-to-right,
       // including exponentiation. Unary signs bind before exponentiation.
@@ -308,10 +328,12 @@ export function evaluateWordFormula(blocks:readonly Block[],paragraphId:string,i
         index++;
         const previous=left, right=expression(rank+1,depth+1);
         left=()=>binary(operator,scalar(previous()),scalar(right()));
+        describe(left,operator,[previous,right]);
       }
     }
     const term=expression(1,0);
     if (index!==tokens.length) fail('#VALUE!');
+    if (terms) answer.syntax={root:terms.get(term)!,nodes};
     scope.range=ranges.join(',');
     answer.details=scope;
     const value=scalar(term());

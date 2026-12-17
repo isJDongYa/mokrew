@@ -7968,6 +7968,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         if (typeof run.fieldId === 'string') {
           span.dataset.wordFieldId = run.fieldId;
+          if (!printing && !fieldCodeVisible && instruction.trimStart().startsWith('=') && run.text === '#DIV/0!') {
+            span.title = local(['公式的除数不能为零', 'Cannot divide by zero']);
+            span.setAttribute('aria-description',span.title);
+          }
           const reference = !printing && (render.missingReferences ??= wordMissingReferences(word)).get(run.fieldId);
           if (reference) {
             span.dataset.wordMissingReference = reference;
