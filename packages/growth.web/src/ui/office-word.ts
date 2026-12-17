@@ -1721,13 +1721,14 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       ], values => section({ gutter: Number(values.gutter) }))),
       tools.group(['文档网格', 'Document grid'],
         wordManuscript(tools, sectionLayout, canChangePaper, section)),
-      tools.group(['行号', 'Line numbers'], ...wordLineNumberTools(tools, surfaceSection, sectionLayout, lineNumbersEnabled),
-        tools.command(['当前段落取消行号','Suppress line numbers'], 'list-minus',
-          lineNumbersEnabled && paragraphId && !target.table && !target.nestedTextRange ? paragraphCommand({suppressLineNumbers:!suppressSelected}) : undefined,
-          {pressed:suppressSelected}),
-        tools.command(['空行取消行号','Skip blank lines'],'list-minus',lineNumbersEnabled && blanks.length
-          ? {kind:'document.batch',commands:blanks.map(p=>({kind:'word.setParagraphFormat',paragraphId:p.id,
-            paragraphFormat:{suppressLineNumbers:!blanksSuppressed}}))} : undefined,{pressed:blanksSuppressed})),
+      tools.group(['行号', 'Line numbers'], ...wordLineNumberTools(tools, surfaceSection, sectionLayout, lineNumbersEnabled, {
+        suppressSelected,blanksSuppressed,
+        selected:lineNumbersEnabled && paragraphId && !target.table && !target.nestedTextRange
+          ? paragraphCommand({suppressLineNumbers:!suppressSelected}) : undefined,
+        blanks:lineNumbersEnabled && blanks.length ? {kind:'document.batch',commands:blanks.map(p=>({
+          kind:'word.setParagraphFormat',paragraphId:p.id,paragraphFormat:{suppressLineNumbers:!blanksSuppressed},
+        }))} : undefined,
+      })),
       tools.group(['章节', 'Sections'],
       tools.menu(['删除本节','Delete section'],'trash-2',sectionIndex>0 && canDecorate && !word.trackChanges ? [
         tools.item(['删除第 '+(sectionIndex+1)+' 节及其正文','Delete section '+(sectionIndex+1)+' and its contents'],
