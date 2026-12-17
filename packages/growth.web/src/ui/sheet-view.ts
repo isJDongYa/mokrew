@@ -1,3 +1,4 @@
+import {sheetSelectionSummary} from './sheet-selection-summary.js';
 import {bindSheetViewport} from './sheet-window-state.js';
 import {defaultHighlight,sheetHighlight} from './sheet-highlight.js';
 import {openSheetPivotFieldFilter} from './sheet-pivot-field-filter.js';
@@ -773,13 +774,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     selector.disabled=!canSaveViews&&!!options.editable;
     toolbar.append(selector);
   }
-  const summary = element('div', 'worksheet-summary');
-  summary.setAttribute('role', 'status');
-  summary.setAttribute('aria-label',label('选区统计','Selection statistics'));
-  summary.setAttribute('aria-haspopup','menu');
-  summary.tabIndex = 0;
-  summary.hidden = true;
-  options.statusTools.append(summary);
+  let summaryValues:Fields|undefined;
+  const statistics=sheetSelectionSummary(app,options.statusTools,options.storage+':summary-items',options.signal,()=>{
+    summaryKey='';
+    if(current)summarize(current.sheet.id,selectedRanges);
+  });
   const filterStatus = button(label('工作表筛选状态','Worksheet filter status'),()=>showFilterStatus(),undefined,'worksheet-filter-summary');
   filterStatus.setAttribute('aria-haspopup','menu');
   filterStatus.hidden = true;
@@ -818,42 +817,6 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     filterStatus.textContent = caption;
     filterStatus.setAttribute('aria-label',label('筛选范围 ','Filter range ')+formatRange(range.start,range.end)+' · '+caption);
   }
-  const summaryMetrics = [
-    ['numeric',label('数值个数','Number count')], ['count',label('非空','Nonblank')],
-    ['sum',label('求和','Sum')], ['average',label('平均值','Average')],
-  ] as const;
-  const summaryStorage = options.storage+':summary-items';
-  let visibleStats=localStorage.getItem(summaryStorage+':visible')!=='false';
-  let enabledStatistics = new Set<string>(summaryMetrics.map(([metric])=>metric));
-  let summaryValues: Fields | undefined;
-  try {
-    const saved = JSON.parse(localStorage.getItem(summaryStorage) ?? 'null');
-    if (Array.isArray(saved)) enabledStatistics = new Set(saved.filter(item=>summaryMetrics.some(([metric])=>item===metric)));
-  } catch { /* Use the default summary fields. */ }
-  function summaryOptions(anchor: Anchor): void {
-    app.popups.menu(anchor,[{label:label('只统计可见单元格','Visible cells only'),checked:visibleStats,run:()=>{
-      visibleStats=!visibleStats;
-      localStorage.setItem(summaryStorage+':visible',String(visibleStats));
-      summaryKey='';
-      if (current) summarize(current.sheet.id,selectedRanges);
-    }},...summaryMetrics.map(([metric,caption])=>({
-      label:caption,checked:enabledStatistics.has(metric),run:()=>{
-        if (enabledStatistics.has(metric)) enabledStatistics.delete(metric);
-        else enabledStatistics.add(metric);
-        localStorage.setItem(summaryStorage,JSON.stringify([...enabledStatistics]));
-        showSummary();
-      },
-    }))]);
-  }
-  summary.addEventListener('contextmenu',event=>{
-    event.preventDefault();
-    summaryOptions(cursor(event));
-  });
-  summary.addEventListener('keydown',event=>{
-    if (event.key!=='ContextMenu' && !(event.shiftKey && event.key==='F10')) return;
-    event.preventDefault();
-    summaryOptions(summary);
-  });
   const zoomHost = options.editable ? options.statusTools : toolbar;
   let singleScale = 1;
   let gridZoom: HTMLElement | undefined;
@@ -879,7 +842,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       if (pane && anchor) movePane(pane,anchor.x,anchor.y);
       schedule();
     },effectiveView()?.zoomScale || (!customViewGuid&&previous) || 100,true,worksheetZoomBounds);
+    if(options.editable)orderSheetZoom(gridZoom);
     mounted = true;
+  }
+  function orderSheetZoom(group:HTMLElement){
+    const percent=group.querySelector('input[data-zoom]');
+    if(percent)group.prepend(percent);
+    // The view ribbon already provides a separate 100% action.
+    const reset=group.lastElementChild;
+    if(reset instanceof HTMLButtonElement)reset.hidden=true;
   }
   const descriptions = {
     topLeft: label('左上窗格缩放','Zoom in upper-left pane'), topRight: label('右上窗格缩放','Zoom in upper-right pane'),
@@ -940,7 +911,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       { label: label('复制并包含隐藏行列', 'Copy including hidden rows and columns'), icon: 'copy',
         disabled: selectedRanges.length !== 1, run: () => copySelection(true) },
       { label: label('选区统计显示项','Selection statistics settings'),icon:'list-checks',
-        run:()=>summaryOptions(anchor) },
+        run:()=>statistics.menu(anchor) },
     ]);
   }, 'sliders-horizontal', 'worksheet-display');
   display.setAttribute('aria-haspopup', 'menu');
@@ -1047,10 +1018,14 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     else await wrapper.requestFullscreen();
   }),'maximize','worksheet-fullscreen');
   const exitFullScreen=button(label('关闭全屏显示','Exit full screen'),()=>app.act(()=>document.exitFullscreen()),'minimize','worksheet-exit-fullscreen');
+  const statusFullScreen=button(label('全屏显示','Full screen'),()=>fullScreen.click(),'maximize','worksheet-status-fullscreen');
+  if(options.editable)options.statusTools.append(statusFullScreen);
+  statusFullScreen.setAttribute('aria-pressed','false');
   fullScreen.setAttribute('aria-pressed','false');
   wrapper.addEventListener('fullscreenchange',()=>{
     const active=document.fullscreenElement===wrapper;
     fullScreen.setAttribute('aria-pressed',String(active));
+    statusFullScreen.setAttribute('aria-pressed',String(active));
     if(!print&&!grid.hidden)requestAnimationFrame(()=>{if(!options.signal.aborted){schedule();focusGrid()}});
   },{signal:options.signal});
   document.addEventListener('keydown',e=>{
@@ -2060,44 +2035,12 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       }
     });
   }
-  function showSummary(): void {
-    if (!summaryValues || !numeric(summaryValues.count)) { summary.hidden = true; return }
-    const format = new Intl.NumberFormat(app.language,{maximumSignificantDigits:14});
-    const items = summaryMetrics.flatMap(([metric,caption])=>{
-      const value = summaryValues?.[metric];
-      if (!enabledStatistics.has(metric) || typeof value!=='number') return [];
-      if (metric==='sum' && !numeric(summaryValues?.numeric) && numeric(summaryValues?.unavailable))return [];
-      const item = element('span','',caption+' '+format.format(value));
-      item.dataset.summary = metric;
-      item.dataset.value = String(value);
-      return [item];
-    });
-    const stale=numeric(summaryValues.unavailable);
-    if (stale) {
-      const warning=element('span','',label('未计入 ','Not calculated ')+stale);
-      warning.dataset.summary='unavailable';
-      warning.dataset.value=String(stale);
-      items.push(warning);
-      if (stale===numeric(summaryValues.cachedCount) && typeof summaryValues.cachedSum==='number') {
-        const value=summaryValues.cachedSum;
-        const item=element('span','',label('缓存合计 ','Cached subtotal ')+format.format(value));
-        item.dataset.summary='cached';
-        item.dataset.value=String(value);
-        items.push(item);
-      }
-    }
-    const scope=visibleStats?label('可见','Visible'):label('全部','All');
-    summary.dataset.scope=visibleStats?'visible':'all';
-    summary.dataset.hint=[scope,...items.map(item=>item.textContent)].join(' · ');
-    summary.replaceChildren(element('small','',scope),...items);
-    summary.hidden = !items.length;
-  }
   function summarize(sheet?: string, ranges?: string[]): void {
     const key = sheet && ranges ? sheet + '!' + ranges.join(',') : '';
     if (key === summaryKey) return;
     summaryKey = key;
     summaryValues = undefined;
-    summary.hidden = true;
+    statistics.render();
     clearTimeout(summaryTimer);
     summaryRequest?.abort();
     if (!sheet || !ranges) return;
@@ -2107,14 +2050,17 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       const collect=async ():Promise<Fields>=>{
         let count=0, numericCount=0, unavailable=0, cachedCount=0, cachedSum=0, sum=0, correction=0;
         let first:Fields|undefined, nextRow:number|undefined;
+        let minimum=Infinity,maximum=-Infinity;
         do {
           controller.signal.throwIfAborted();
           options.signal.throwIfAborted();
           const page:Fields=await options.read({view:'selection-summary',sheet,ranges,formats:options.editable,
-            windowed:true,visibleOnly:visibleStats,nextRow,expected:first?.expected},controller.signal);
+            windowed:true,extrema:true,visibleOnly:statistics.visible,nextRow,expected:first?.expected},controller.signal);
           first??=page;
           count+=numeric(page.count);
           numericCount+=numeric(page.numeric);
+          if(typeof page.minimum==='number')minimum=Math.min(minimum,page.minimum);
+          if(typeof page.maximum==='number')maximum=Math.max(maximum,page.maximum);
           unavailable+=numeric(page.unavailable);
           cachedCount+=numeric(page.cachedCount);
           cachedSum+=numeric(page.cachedSum);
@@ -2130,13 +2076,14 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           nextRow=page.nextRow;
         } while(true);
         const total=sum+correction;
-        return {...first,count,numeric:numericCount,unavailable,cachedCount,cachedSum,sum:Number.isFinite(total)?total:undefined,
+        return {...first,count,numeric:numericCount,...(minimum<=maximum&&{minimum,maximum}),unavailable,cachedCount,cachedSum,sum:Number.isFinite(total)?total:undefined,
           average:numericCount && Number.isFinite(total)?total/numericCount:undefined};
       };
       void collect().then(result => {
         if (controller.signal.aborted || options.signal.aborted || key !== summaryKey) return;
         summaryValues = result;
-        showSummary();
+        const area=ranges.length===1&&sheetRange(ranges[0]!);
+        statistics.render(result,!!area&&area.start.row===area.end.row&&area.start.column===area.end.column);
         if (Array.isArray(result.mixedStyles) && !entry && !cellDrag && !rangeDrag && !fillDrag && !tableResize) updateFormula();
       }).catch(error => { if (!controller.signal.aborted) console.warn('Spreadsheet selection summary failed', error) });
     }, 90);
@@ -4680,6 +4627,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             schedule();
           },100,true,worksheetZoomBounds);
           mounted = true;
+          if(options.editable)orderSheetZoom(tools);
           tools.dataset.worksheetPaneZoom = pane.name;
           tools.querySelector('input')?.setAttribute('aria-label',descriptions[pane.name]);
           pane.zoomTools = tools;
@@ -5835,7 +5783,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     printRequest?.abort();
     summaryRequest?.abort();
     clearTimeout(summaryTimer);
-    summary.remove();
+    statistics.bar.remove();
     entryStatus.remove();
     cellErrorStatus.remove();
     calculationStatus?.remove();
@@ -5845,6 +5793,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     display.remove();
     breaksButton.remove();
     viewCopies.remove();
+    statusFullScreen.remove();
     groupBadge.remove();
     gridZoom?.remove();
     for (const pane of panes) {

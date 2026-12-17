@@ -194,6 +194,7 @@ export function xlsxSelectionTransferConflicts(rows: readonly Row[], request: Do
 
 export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFields, manual=false, axes?:SheetAxes) {
   let unavailable=0, cachedCount=0;
+  let minimum=Infinity,maximum=-Infinity;
   const cached=new NumericSum();
   const ranges = selectionRanges(request.ranges);
   const first = Math.min(...ranges.map(range => range.start.row));
@@ -220,11 +221,12 @@ export function summarizeXlsxSelection(rows: readonly Row[], request: DocumentFi
       }
       if (!Number.isFinite(value)) continue;
       numeric++;
+      if(request.extrema===true){minimum=Math.min(minimum,value);maximum=Math.max(maximum,value)}
       accumulator.add(value);
     }
   }
   const total = accumulator.total();
-  return { count, numeric, ...(request.windowed===true && {sumComponents:accumulator.components()}), ...(cachedCount && {cachedCount,cachedSum:cached.total()}),...(unavailable && {unavailable}),sum: Number.isFinite(total) ? total : undefined,
+  return { count, numeric, ...(request.extrema===true&&numeric>0&&{minimum,maximum}), ...(request.windowed===true && {sumComponents:accumulator.components()}), ...(cachedCount && {cachedCount,cachedSum:cached.total()}),...(unavailable && {unavailable}),sum: Number.isFinite(total) ? total : undefined,
     average: numeric && Number.isFinite(total) ? total / numeric : undefined };
 }
 

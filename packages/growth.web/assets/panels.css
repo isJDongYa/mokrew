@@ -811,6 +811,15 @@
 .worksheet-calculation-status[data-state="pending"] { color: var(--focus) }
 .worksheet-summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .sheet-status-tools .zoom-controls { flex: none }
+.sheet-status-tools { flex: 1 }
+.sheet-status-tools .worksheet-summary { flex: 1; white-space: nowrap }
+.sheet-status-tools .worksheet-summary span[hidden] { display: none }
+.sheet-status-tools .worksheet-view-switches { order: 2 }
+.sheet-status-tools .zoom-controls { order: 3 }
+.sheet-status-tools .worksheet-status-fullscreen { order: 4 }
+.sheet-status-tools .zoom-controls button[hidden] { display: none }
+.sheet-status-tools:not(:has(.worksheet-summary:not([hidden]))) .worksheet-entry-status { margin-inline-end: auto }
+.editor-toolbar:has(.sheet-status-tools:not([hidden])) .editor-tools { order: -1 }
 :is(.sheet-status-tools,.slide-status-tools) input[data-zoom] { inline-size: 51px; min-inline-size: 0; text-align: center }
 .editor-status { color: var(--secondary); font-size: var(--ui-font-small); overflow: hidden }
 .editor-status > :is(span, .editor-encoding) { padding: 0 8px; overflow: hidden; text-overflow: ellipsis; line-height: 26px }

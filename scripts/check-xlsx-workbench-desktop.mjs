@@ -157,6 +157,11 @@ export async function checkXlsxWorkbench({openOffice, reopenSavedOffice, saveDoc
 
   const number = prefix => evaluate(ui('[data-summary=' + prefix + ']') + '?.dataset.value');
   await select('B2:C4');
+  await until(async()=>await number('count')==='4','default visible count');
+  if(await number('numeric')===undefined){
+    await evaluate("document.querySelector('.worksheet-summary').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:700,clientY:500}))");
+    await hit('enable number count','[role^=menuitem][aria-label="数值计数"][aria-checked="false"]');
+  }
   await until(async()=>await number('numeric')==='4' && await number('count')==='4' && await number('sum')==='110',
     'hidden rows are excluded by default');
   assert.equal(await number('average'),'27.5');
