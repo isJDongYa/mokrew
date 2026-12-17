@@ -28,8 +28,8 @@ export function objectFonts(tools:OfficeTools,paragraphs:Fields[],range:Fields,d
   return [family,sizes];
 }
 
-export function effectMenu(tools:OfficeTools,text:boolean,disabled:boolean,edit:Edit){
-  const name=text?tools.label(['文字效果','Text effects']):tools.label(['形状效果','Shape effects']);
+export function effectMenu(tools:OfficeTools,text:boolean,disabled:boolean,edit:Edit,picture=false){
+  const name=picture?tools.label(['图片效果','Picture effects']):text?tools.label(['文字效果','Text effects']):tools.label(['形状效果','Shape effects']);
   const menu=button(name,()=>{
     const choices=([['outerShdw','阴影','Shadow'],['reflection','倒影','Reflection'],['glow','发光','Glow'],
       ['softEdge','柔化边缘','Soft edges']] as const).filter(([kind])=>!text||kind!=='softEdge');
@@ -48,6 +48,7 @@ export function effectMenu(tools:OfficeTools,text:boolean,disabled:boolean,edit:
   },'sparkles','office-action');
   menu.append(element('span','office-action-label',name));menu.disabled=disabled;
   menu.setAttribute('aria-haspopup','menu');
+  if(picture){menu.dataset.officeCommand=name;menu.dataset.officeCommandId='Picture effects'}
   return menu;
 }
 const swatches=['#121212','#ffffff','#525252','#e44739','#c96918','#eabb08','#4b955c','#20989b','#4876c9','#824eae','#ec8c99','#7191aa'];

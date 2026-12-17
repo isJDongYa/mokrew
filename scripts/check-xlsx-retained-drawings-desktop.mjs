@@ -216,7 +216,7 @@ export async function checkRetainedDrawings({openOffice,reopenSavedOffice,active
       await draw(frame+' [data-x="left"][data-y="center"]',[[9,0],[22,0]]);
     };
     await tap(target);
-    await tap(tab('图片格式'));
+    await tap(tab('图片工具'));
     const before=await state(),sourceImage=await read();
     await drag();
     await record('crop-draft',{sourceImage});

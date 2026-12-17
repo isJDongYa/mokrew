@@ -7,6 +7,8 @@ import {sheetDuplicates} from './sheet-duplicates.js';
 import {sheetPictureOcr} from './sheet-picture-ocr.js';
 import {sheetCompressCopy} from './sheet-compress-copy.js';
 import {sheetPdfImport} from './sheet-pdf-import.js';
+import {cropGallery} from './sheet-picture-crop.js';
+import {pictureColors} from './sheet-picture-colors.js';
 import {sheetPictureImport} from './sheet-picture-import.js';
 import {sheetPictureTools} from './sheet-picture-tools.js';
 import {sheetPictureEffects} from './sheet-picture-effects.js';
@@ -910,6 +912,60 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const diagonalHeader=sheetDiagonalHeader(tools,selected,formulaTools.read,rangeTools.batch);
   const pictureExport=sheetPictureExport(tools,selected,formulaTools.read);
   const pictureImports=sheetPictureImport(view,selected,formulaTools.read,rangeTools.batch,formulaTools.pick,formulaTools.pictureUrl,sheetName);
+  const pictures=(add=false)=>{
+    const open=tools.action(add?['添加图片','Add picture']:['图片','Pictures'],'image',origin=>{
+      const toolbar=element('div','menu sheet-picture-placement');
+      toolbar.setAttribute('role','group');
+      toolbar.setAttribute('aria-label',tools.label(['放置方式','Placement']));
+      const key=palette.storage+':picture-placement';
+      let cell=localStorage.getItem(key)==='cell';
+      const update=(next:boolean)=>{
+        cell=next;
+        localStorage.setItem(key,cell?'cell':'floating');
+        floating.setAttribute('aria-pressed',String(!cell));
+        embedded.setAttribute('aria-pressed',String(cell));
+      };
+      const floating=button(tools.label(['浮动式图片','Floating picture']),()=>update(false));
+      const embedded=button(tools.label(['嵌入到单元格','Place in cell']),()=>update(true));
+      toolbar.append(floating,embedded);
+      floating.setAttribute('aria-pressed',String(!cell));embedded.setAttribute('aria-pressed',String(cell));
+      tools.app.popups.menu(origin,[
+        {label:tools.label(['本地图片','Local picture']),run:()=>{
+          const selection=selected();
+          if(!selection)return;
+          view.file(['选择本地图片','Choose a local picture'],origin,['png','jpeg','jpg','gif'],data=>{
+            if(selected()?.sheet!==selection.sheet||selected()?.cell!==selection.cell)throw new Error(tools.label(['选区已变化','The selection has changed']));
+            const image={sheetId:selection.sheet,mimeType:data.mime,dataBase64:data.base64};
+            return tools.dispatch(cell?command('insertCellImage',{...image,cell:selection.cell,alt:data.name.replace(/\.[^.]+$/u,'')}):
+              command('addImage',{...image,name:data.name,anchor:{...anchor,from:{row:selection.row,column:selection.column,rowOffset:0,columnOffset:0}}}));
+          });
+        }},
+        {label:tools.label(['批量插图','Insert pictures']),run:()=>pictureImports[cell?1:0]!.run()},
+        ...pictureImports,
+        ...([['cell','插入单元格图片','Pictures in cells'],['float','插入浮动图片','Floating pictures']] as const).map(([mode,zh,en])=>({
+          label:tools.label([zh,en]),disabled:!target||sheetProtected,run:()=>{
+            const selection=selected();if(!selection)return;
+            view.files([zh,en],['png','jpeg','jpg','gif'],async images=>{
+              if(selected()?.sheet!==selection.sheet||selected()?.range!==selection.range)return;
+              const width=last.column-first.column+1;
+              if(range.includes(':')&&images.length>width*(last.row-first.row+1))throw new Error(tools.label(['选区不足以放下所有图片','Choose a larger range for all pictures']));
+              const commands=images.map((data,index)=>{
+                const row=first.row+Math.floor(index/width),column=first.column+index%width;
+                const image={mimeType:data.mime,dataBase64:data.base64};
+                return mode==='cell'?command('insertCellImage',{...image,cell:sheetColumn(column)+row,alt:data.name}):
+                  command('addImage',{...image,name:data.name,anchor:{kind:'oneCell',from:{row,column,rowOffset:0,columnOffset:0},
+                    width:Math.max(1,axes.columns.size(column)),height:Math.max(1,axes.rows.size(row))}});
+              });
+              if(commands.length)await tools.dispatch({kind:'document.batch',commands});
+            });
+          },
+        })),
+      ],{toolbar});
+    },{disabled:!target||sheetProtected});
+    open.setAttribute('aria-haspopup','menu');
+    const arrow=icon('chevron-down');arrow.classList.add('office-menu-arrow');open.append(arrow);
+    return open;
+  };
   const pictureOcr=sheetPictureOcr(view,selected,formulaTools.read,rangeTools.batch);
   const imageEdits=sheetPictureTools(tools,selected,formulaTools.read,rangeTools.batch,sheetPictureEffects(tools),pictureExport.open,
     drawing?.kind==='image'?stringValue(drawing.id):undefined);
@@ -1186,13 +1242,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       tools.action(['替换', 'Replace'], 'replace', () => view.search(true)),
       splitTool(series,tools.menu(['批量填充','Batch fill'],'chevron-down',rangeTools.fillTools,true,'position')),rangeTools.clear(sheetProtected,[clearPictures]),
       tools.action(['转换与批量填写','Convert and fill selection'],'table-2',anchor => {
+        const position=anchor.getBoundingClientRect();
         const act = (operation: 'to-number' | 'to-text') => tools.app.act(() => transformSelection({operation}));
-        tools.app.popups.menu(anchor,[
+        tools.app.popups.menu(position,[
           { ...assisted.find(item=>item.operation==='join')!,label:tools.label(['合并行/列内容至…','Combine row or column contents…']) },assisted.find(item=>item.operation==='lookup')!,
           advancedSplit,...copyTools,...rangeTools.textMenus,
           { label: tools.label(['文本转换成数值','Convert text to numbers']), icon:'hash', run: () => act('to-number') },
           { label: tools.label(['数字和日期转换成文本','Convert numbers and dates to text']), icon:'type', run: () => act('to-text') },
-          { label: tools.label(['批量插入文字','Insert text in selection']), icon:'text-cursor', run: () => tools.app.form(anchor,[
+          { label: tools.label(['批量插入文字','Insert text in selection']), icon:'text-cursor', run: () => tools.app.form(position,[
             {id:'text',label:tools.label(['文字','Text']),type:'textarea'},
             {id:'placement',label:tools.label(['位置','Placement']),options:[
               {value:'replace',label:tools.label(['替换现有内容','Replace contents'])},
@@ -1210,27 +1267,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         launchTool('pivotFieldFilter', ['透视字段筛选','Pivot field filter'], 'filter'),
         launchTool('pivotSlicer', ['插入透视表切片器','Insert PivotTable slicer'], 'list-filter')),
       tools.group(['图片与照相机','Pictures and camera'],
-      tools.menu(['图片','Pictures'],'image',[
-        ...pictureImports,
-        ...([['cell','插入单元格图片','Pictures in cells'],['float','插入浮动图片','Floating pictures']] as const).map(([mode,zh,en])=>({
-          label:tools.label([zh,en]),disabled:!target||sheetProtected,run:()=>{
-            const selection=selected();if(!selection)return;
-            view.files([zh,en],['png','jpeg','jpg','gif'],async images=>{
-              if(selected()?.sheet!==selection.sheet||selected()?.range!==selection.range)return;
-              const width=last.column-first.column+1;
-              if(range.includes(':')&&images.length>width*(last.row-first.row+1))throw new Error(tools.label(['选区不足以放下所有图片','Choose a larger range for all pictures']));
-              const commands=images.map((data,index)=>{
-                const row=first.row+Math.floor(index/width),column=first.column+index%width;
-                const image={mimeType:data.mime,dataBase64:data.base64};
-                return mode==='cell'?command('insertCellImage',{...image,cell:sheetColumn(column)+row,alt:data.name}):
-                  command('addImage',{...image,name:data.name,anchor:{kind:'oneCell',from:{row,column,rowOffset:0,columnOffset:0},
-                    width:Math.max(1,axes.columns.size(column)),height:Math.max(1,axes.rows.size(row))}});
-              });
-              if(commands.length)await tools.dispatch({kind:'document.batch',commands});
-            });
-          },
-        })),
-      ]),
+      pictures(),
       splitTool(tools.action(['照相机','Camera'],'camera',control=>{
         const selection=selected();
         if(selection)view.placeSheetCamera(selection,control);
@@ -1397,7 +1434,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         if (selection) editSheetHyperlink(tools,control.getBoundingClientRect(),selection.sheet,selection.cell,selection.hyperlink,selection,sheets);
       },{disabled:!sheetId || sheetProtected}))),
     tools.tab('layout', ['页面', 'Page layout'],
-      tools.group(['背景','Background'],tools.action(['工作表背景图','Sheet background image'],'image',
+      tools.group(['背景','Background'],tools.action(['背景图片','Sheet background image'],'image',
         control=>view.file(['选择工作表背景图','Choose worksheet background image'],control,['png','jpg','jpeg','gif'],
           data=>tools.dispatch(command('setBackgroundImage',{image:{mimeType:data.mime,dataBase64:data.base64}}))),
         {disabled:!sheetId || sheetProtected}),
@@ -2022,19 +2059,30 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         tools.action(['图片压缩','Compress pictures'],'image-down',()=>imageEdits[4]!.run?.(),{disabled:sheetProtected}),
         pictureEditMenu(),
         tools.menu(['图片识别','Picture recognition'],'scan-text',pictureOcr),
-        tools.action(['替换图片', 'Replace picture'], 'image', control =>
-        view.file(['选择替换图片', 'Choose replacement picture'], control, ['png','jpeg','jpg','gif'], data =>
-          tools.dispatch(command('replaceDrawingImage', { drawingId:id, mimeType:data.mime, dataBase64:data.base64 }))),
-        { disabled: sheetProtected }),
-        tools.action(['裁剪图片','Crop picture'],'crop', () => cropPicture?.(), { disabled: sheetProtected || !cropPicture })] : []),
+      ] : []),
       tools.form(['替代文字', 'Alternative text'], 'type', [field('alt', ['描述', 'Description'], stringValue(drawing.alt))],
         sheetProtected ? undefined : values => command('setDrawingAlternativeText', { drawingId:id, alt:values.alt ?? '' })),
     ];
+    const objectGroups=worksheetDrawingTools(tools,sheet,drawing,formulaTools.drawingGrid,sheetProtected,view.file);
+    const shape=drawing.kind==='shape';
+    const inserts=shapeTools(tools,sheetId,formulaTools.drawingGrid,!sheetId||sheetProtected);
     tabs.push({ ...tools.tab('drawing', drawing.chart ? ['图表格式', 'Chart format'] : picture
-      ? ['图片格式', 'Picture format'] : attachment ? ['附件格式','Attachment format'] : ['绘图格式', 'Drawing format'],
+      ? ['图片工具', 'Picture tools'] : attachment ? ['附件格式','Attachment format'] : ['绘图工具', 'Drawing tools'],
       ...(chartUI?[chartUI.current]:[]),
-      ...worksheetDrawingTools(tools,sheet,drawing,formulaTools.drawingGrid,sheetProtected,view.file),
-      tools.group(['绘图对象', 'Drawing object'], ...shapeTools(tools,sheetId,formulaTools.drawingGrid,!sheetId||sheetProtected),...graphicTools),
+      ...(picture?[tools.group(['图片','Picture'],
+        tools.action(['更改图片','Replace picture'],'image',control=>
+          view.file(['选择替换图片','Choose replacement picture'],control,['png','jpeg','jpg','gif'],data=>
+            tools.dispatch(command('replaceDrawingImage',{drawingId:id,mimeType:data.mime,dataBase64:data.base64}))),
+        {disabled:sheetProtected}),pictures(true),
+        splitTool(tools.action(['裁剪图片','Crop picture'],'crop',()=>cropPicture?.(),{disabled:sheetProtected||!cropPicture}),
+          cropGallery(tools,sheet,drawing,sheetProtected,formulaTools.drawingGrid)))]:[]),
+      ...(shape?[tools.group(['插入','Insert'],...inserts)]:[]),
+      ...(objectGroups.styles?[objectGroups.styles]:[]),
+      objectGroups.sizing,
+      ...(picture?[pictureColors(tools,drawing,formulaTools.drawingGrid,palette.theme,sheetProtected,
+        appearance=>tools.dispatch(command('setDrawingAppearance',{drawingId:id,appearance})))]:[]),
+      objectGroups.positioning,
+      tools.group(['绘图对象', 'Drawing object'], ...(shape?[]:inserts),...graphicTools),
       ...(chartTools.length ? [tools.group(['图表', 'Chart'], ...chartTools)] : []),
       ...(axisTools.length ? [tools.group(['坐标轴', 'Axes'], ...axisTools)] : []),
       ...(drawing.partName?[tools.group(['当前对象','Current selection'],tools.action([stringValue(drawing.partName),stringValue(drawing.partName)],
@@ -2056,6 +2104,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         width: Number(values.width), height: Number(values.height) } })),
       tools.command(['删除对象', 'Delete object'], 'trash-2', drawing.slicer || drawing.timeline
         ? undefined : command('deleteDrawing', { drawingId: id })))), contextual: true });
+    if(objectGroups.textOptions)tabs.push({...tools.tab('drawingText',['文本工具','Text tools'],objectGroups.textOptions),contextual:true});
   }
   return tabs;
 }

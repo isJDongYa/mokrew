@@ -4527,6 +4527,13 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-book-output > [role=status] { overflow-wrap:anywhere; }
 .sheet-book-output > .sheet-settings-actions { margin:0; }
 
+.sheet-picture-crops .sheet-settings-actions { display: grid; grid-template-columns: repeat(2, 1fr); }
+.sheet-picture-crops button[aria-pressed=true] { color: var(--accent); background: var(--accent-fill); }
+.sheet-crop-choices > strong { display: block; font-size: 12px; font-weight: 500; padding: 4px; }
+.sheet-crop-ratios { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding-block: 6px; }
+.menu.sheet-picture-placement { display: flex; gap: 4px; min-width: 100%; }
+.menu.sheet-picture-placement button { flex: 1; justify-content: center; }
+.menu.sheet-picture-placement button[aria-pressed=true] { color: var(--accent); background: var(--accent-fill); }
 .menu.sheet-watermarks { inline-size: min(404px, calc(100vw - 16px)); padding: 12px; gap: 10px; }
 .sheet-mark-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .sheet-watermarks button.sheet-mark-card { display: flex; flex-direction: column; align-items: center; justify-content: center;

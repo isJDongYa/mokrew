@@ -8648,7 +8648,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             if (value) {
               const last=officeRibbon.current();
               syncRibbon();
-              officeRibbon.activate(value.slicer?'slicer':sameDrawing&&value.chart&&['chartDesign','drawing','chartText'].includes(last)?last:'drawing');
+              officeRibbon.activate(value.slicer?'slicer':value.editingText?'drawingText':
+                sameDrawing&&value.chart&&['chartDesign','drawing','chartText'].includes(last)?last:'drawing');
               if(panel&&value.chart&&value.partKind!=='axis'){
                 officeRibbon.activate('drawing');
                 ribbon.querySelector<HTMLButtonElement>('[data-format-chart]')?.click();

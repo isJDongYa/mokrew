@@ -10,6 +10,7 @@ import { shapePreview } from './sheet-shape-preview.js';
 
 const pixelsPerCm=96/2.54;
 const palette=['#347b68','#4472c4','#ed7d31','#7030a0','#87929e','#efb941','#ca5058','#5099ae'];
+const sizeLocks=new WeakMap<OfficeTools['app'],string>();
 const paintJobs=new WeakMap<HTMLElement,AbortController>();
 
 export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fields,grid:()=>HTMLElement|undefined,locked:boolean,file:OfficeView['file']) {
@@ -45,14 +46,31 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
     return holder;
   };
   const proportional=input(tools.label(['锁定纵横比','Lock aspect ratio']),'','checkbox');
+  proportional.checked=sizeLocks.get(tools.app)===id;
+  proportional.disabled=disabled;
+  proportional.onchange=()=>{if(proportional.checked)sizeLocks.set(tools.app,id);else sizeLocks.delete(tools.app)};
   const dimensions=tools.rows([bounds('height',['高度','Height'])],[bounds('width',['宽度','Width'])]);
   const rotate=(angle:number)=>({kind:'sheet.setDrawingRotation',sheetId,drawingId:id,rotation:(numeric(drawing.rotation)+angle+360)%360});
+  const sizing=tools.group(['大小','Size'],
+    dimensions,field(tools.label(['锁定纵横比','Lock aspect ratio']),proportional),
+    ...(drawing.kind==='image'?[tools.action(['重设大小','Reset size'],'scaling',()=>{
+      const img=grid()?.querySelector<HTMLImageElement>('[data-drawing-id="'+CSS.escape(id)+'"] img');
+      if(!img?.naturalWidth)return;
+      tools.app.act(()=>tools.dispatch(move(drawing,frame.start.x,frame.start.y,img.naturalWidth,img.naturalHeight)));
+    },{disabled})]:[]));
   const positioning=tools.group(['排列','Arrange'],
     tools.menu(['旋转','Rotate'],'rotate-cw',[
-      tools.item(['向右旋转 90°','Rotate right 90°'],disabled?undefined:rotate(90)),
       tools.item(['向左旋转 90°','Rotate left 90°'],disabled?undefined:rotate(-90)),
+      tools.item(['向右旋转 90°','Rotate right 90°'],disabled?undefined:rotate(90)),
       tools.item(['水平翻转','Flip horizontal'],disabled||!tree.storage?undefined:cmd({flipH:!transform.flipX})),
-      tools.item(['垂直翻转','Flip vertical'],disabled||!tree.storage?undefined:cmd({flipV:!transform.flipY}))
+      tools.item(['垂直翻转','Flip vertical'],disabled||!tree.storage?undefined:cmd({flipV:!transform.flipY})),
+      {label:tools.label(['其他旋转选项…','More rotation options…']),disabled,run:()=>tools.app.form(new DOMRect(innerWidth/2-150,120,0,0),[
+        {id:'angle',label:tools.label(['旋转角度','Angle']),type:'number',value:String(numeric(drawing.rotation))},
+      ],values=>{
+        const angle=Number(values.angle);
+        if(!values.angle?.trim()||!Number.isFinite(angle))throw new Error(tools.label(['请输入有效角度','Enter a valid angle']));
+        return tools.dispatch({...rotate(0),rotation:(angle%360+360)%360});
+      })}
     ]),
     tools.menu(['上移一层','Bring forward'],'bring-to-front',[
       tools.item(['上移一层','Bring forward'],disabled?undefined:cmd({order:'up'})),
@@ -67,12 +85,11 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
     tools.action(isGroup?['取消组合','Ungroup']:['组合','Group'],'group',a=>{
       if (isGroup) tools.app.act(()=>tools.dispatch({kind:'sheet.groupDrawings',drawingIds:[id],sheetId}));
       else pane(a,true);
-    },{disabled:disabled || !isGroup && !shape}),
-    dimensions,field(tools.label(['锁定纵横比','Lock aspect ratio']),proportional));
+    },{disabled:disabled || !isGroup && !shape}));
   function pane(anchor:HTMLElement,multi=false) {
     openSelectionPane(tools,sheet,grid,locked,anchor,drawing,multi);
   }
-  if (!shape) return [positioning];
+  if (!shape) return {sizing,positioning};
   const styleGallery=element('div','sheet-shape-styles');
   for(const [i,color] of palette.entries()) {
     const style={fill:color,stroke:color,lineWidth:1,opacity:.9,dash:'solid'};
@@ -116,7 +133,7 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
       {id:'width',label:['粗细 (pt)','Width (pt)'],type:'number',value:String(Number(tree.lineWidth??1)*.75)},
       {id:'dash',label:['线型','Line style'],value:stringValue(tree.dash)||'solid',options:[['solid',['实线','Solid']],['dash',['虚线','Dash']],['dot',['点线','Dot']]]}
     ],disabled?undefined:v=>cmd({stroke:v.stroke,lineWidth:Number(v.width)/.75,dash:v.dash})));
-  if (!tree.text) return [styles,positioning];
+  if (!tree.text && tree.storage!=='sp') return {styles,sizing,positioning};
   const p=records(tree.paragraphs)[0]??{},run=records(p.runs)[0]??{};
   const range=object(drawing.textRange);
   const text=(values:Fields)=>edit({text:{...values,...(range.start!==undefined?{range}:{})}});
@@ -145,7 +162,7 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
     tools.action(['减少文字缩进','Decrease text indent'],'indent-decrease',()=>text({indent:Math.max(0,numeric(p.indent)-8)}),{disabled:disabled||!p.indent,compact:true}),
     tools.select(['文字转换','Text transform'],stringValue(tree.wordArtPreset),[['',['无转换','No transform']],
       ...worksheetWordArt.map(name=>[name,[name.slice(4),name.slice(4)]] as const)],disabled?undefined:preset=>text({preset})));
-  return [styles,textOptions,positioning];
+  return {styles,textOptions,sizing,positioning};
 }
 
 function anchorCommand(axes:ReturnType<typeof sheetAxes>,sheetId:string) {

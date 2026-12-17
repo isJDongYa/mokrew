@@ -4274,20 +4274,20 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           draft.maxLength=tree.wordArtPreset?160:4096;
           draft.value=letter===undefined?original:original+letter;
           let finished=false;
-          const finish=(save:boolean)=>{
+          const finish=(save:boolean,ribbon=false)=>{
             if(finished)return;
             finished=true;
             draft.remove();
-            if(!save)options.drawing(drawing);
+            if(!ribbon&&drawnSelection?.node===node)options.drawing(drawing);
             if(save&&draft.value!==original)
               app.act(()=>changeAxis({kind:'sheet.setShapeText',sheetId:sheet.id,drawingId:drawing.id,text:draft.value}));
           };
           draft.onselect=()=>{
             if(finished||draft.value!==original)return;
             const start=draft.selectionStart,end=draft.selectionEnd;
-            if(drawnSelection?.node===node)options.drawing({...drawing,...(end>start?{textRange:{start,end}}:{})});
+            if(drawnSelection?.node===node)options.drawing({...drawing,editingText:true,...(end>start?{textRange:{start,end}}:{})});
           };
-          draft.onblur=()=>finish(true);
+          draft.onblur=e=>finish(true,e.relatedTarget instanceof Element&&!!e.relatedTarget.closest('.sheet-ribbon'));
           draft.onpointerdown=draft.onclick=event=>event.stopPropagation();
           draft.onkeydown=event=>{
             event.stopPropagation();
@@ -4299,6 +4299,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
             }
           };
           node.append(draft);
+          options.drawing({...drawing,editingText:true});
           draft.focus();
           draft.setSelectionRange(draft.value.length,draft.value.length);
         };

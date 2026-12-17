@@ -1,5 +1,6 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/spreadsheetDrawingEditor.mjs
+import { convertStrictDrawingPercentages } from './conformanceLexicals.js';
 import { diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -1025,8 +1026,11 @@ export function applyXlsxGroupDrawings(entries, edit) {
 }
 
 function drawingStyleOperations(art,prefix){
-    const make=(key,attrs={},children=[])=>ooxmlElement(ooxmlName(prefix,key,art),
-        Object.entries(attrs).map(([k,v])=>unqualified(k,String(v))),children);
+    const make=(key,attrs={},children=[])=>{
+        const node=ooxmlElement(ooxmlName(prefix,key,art),Object.entries(attrs).map(([k,v])=>unqualified(k,String(v))),children);
+        if(art===OOXML_NAMESPACE.strictDrawingml)convertStrictDrawingPercentages(node);
+        return node;
+    };
     const set=(node,k,v)=>setOoxmlAttribute(node,ooxmlName('',k,''),v==null?undefined:String(v));
     const child=(node,k)=>firstOoxmlElement(node,art,k);
     const validate=(value,options)=>{
@@ -1177,7 +1181,53 @@ function drawingStyleOperations(art,prefix){
         }
         if(!touched&&t.range)throw new Error('文字选区已变化');
     }
-    return {make,set,child,validate,bounded,put,fills,effectOrder,fill,ensure,rotate,effect,text};
+    return {make,set,child,validate,bounded,put,fills,effectOrder,fill,ensure,rotate,effect,text,rgb};
+}
+
+// Color changes are drawing properties. The source image may be shared by
+// several anchors, including objects in another sheet.
+function changePictureStyle(object,xdr,art,options,ops){
+    if(object.name.localName!=='pic'||!options||typeof options!=='object')throw new TypeError('请选择工作表图片');
+    const {make,child,validate,bounded,put,rgb}=ops;
+    const blip=child(firstOoxmlElement(object,xdr,'blipFill'),'blip');
+    if(!blip)throw new Error('找不到原始图片');
+    const pct=n=>art===OOXML_NAMESPACE.strictDrawingml?Math.round(n*100000)/1000+'%':Math.round(n*100000);
+    const keys=Object.keys(options);
+    if(!keys.length||keys.some(key=>!['mode','brightness','transparent'].includes(key)))throw new TypeError('无效的图片属性');
+    const attribute=(node,key)=>getOoxmlAttribute(node,'',key);
+    const fraction=value=>String(value).endsWith('%')?Number(value.slice(0,-1))/100:Number(value??0)/100000;
+    const wash=node=>fraction(attribute(node,'bright'))===.7&&fraction(attribute(node,'contrast'))===-.7;
+    const is=(node,kind)=>node.kind==='element'&&node.name.namespaceUri===art&&node.name.localName===kind;
+    if(options.transparent!==undefined){
+        blip.children=blip.children.filter(node=>{
+            if(!is(node,'clrChange'))return true;
+            const destination=child(node,'clrTo');
+            const target=destination&&child(destination,'srgbClr');
+            const alpha=target&&child(target,'alpha');
+            return !alpha || fraction(attribute(alpha,'val'))!==0;
+        });
+        if(options.transparent!==null){
+            const to=rgb(options.transparent);
+            to.children.push(make('alpha',{val:pct(0)}));
+            blip.children.unshift(make('clrChange',{useA:'1'},[
+                make('clrFrom',{},[rgb(options.transparent)]),make('clrTo',{},[to])]));
+        }
+    }
+    if(options.mode!==undefined){
+        const mode=validate(options.mode,['auto','grayscale','mono','wash']);
+        blip.children=blip.children.filter(node=>!is(node,'grayscl')&&!is(node,'biLevel')&&!(is(node,'lum')&&wash(node)));
+        const color=mode==='grayscale'?make('grayscl'):mode==='mono'?make('biLevel',{thresh:pct(.5)}):
+            mode==='wash'?make('lum',{bright:pct(.7),contrast:pct(-.7)}):undefined;
+        if(color)put(blip,[],color,['lum','extLst']);
+    }
+    if(options.brightness!==undefined){
+        const level=bounded(options.brightness,-1,1);
+        const light=blip.children.find(node=>is(node,'lum')&&!wash(node));
+        if(light){
+            if(!level && !fraction(attribute(light,'contrast')))blip.children=blip.children.filter(n=>n!==light);
+            else ops.set(light,'bright',pct(level));
+        }else if(level)put(blip,[],make('lum',{bright:pct(level)}),['extLst']);
+    }
 }
 
 export function applyXlsxDrawingAppearance(entries,edit) {
@@ -1190,7 +1240,12 @@ export function applyXlsxDrawingAppearance(entries,edit) {
     const properties=drawingObjectProperties(object);
     const shape=firstOoxmlElement(object,xdr,target.kind==='group'?'grpSpPr':'spPr');
     if (!patch || typeof patch!=='object' || !properties) throw new TypeError('缺少绘图对象参数');
-    const {make,set,child,validate,bounded,put,fills,effectOrder,fill,ensure,rotate,effect,text}=drawingStyleOperations(art,prefix);
+    const ops=drawingStyleOperations(art,prefix);
+    const {make,set,child,validate,bounded,put,fills,effectOrder,fill,ensure,rotate,effect,text}=ops;
+    if(patch.picture!==undefined){
+        if(target.kind!=='image')throw new TypeError('请选择工作表图片');
+        changePictureStyle(object,xdr,art,patch.picture,ops);
+    }
     if (patch.hidden!==undefined) set(properties,'hidden',validate(patch.hidden,[true,false])?'1':undefined);
     if (patch.order) {
         const anchor=drawingAnchorById(drawing.root,target.numericId);
@@ -1210,14 +1265,26 @@ export function applyXlsxDrawingAppearance(entries,edit) {
         if (!xfrm) shape.children.unshift(xfrm=make('xfrm'));
         set(xfrm,key,validate(patch[key],[true,false])?'1':undefined);
     }
+    if (patch.pictureShape!==undefined) {
+        if(target.kind!=='image'||object.name.localName!=='pic'||typeof patch.pictureShape!=='string'||
+            /(?:extBox|Connector|^line|^freeform$|^scribble$|^curve$)/u.test(patch.pictureShape))throw new TypeError('请选择图片裁剪形状');
+        const locks=findOoxmlElements(object,art,'picLocks')[0];
+        if(locks&&['1','true'].includes(getOoxmlAttribute(locks,'','noCrop')))throw new Error('XLSX picture crop is locked');
+        put(shape,['prstGeom','custGeom'],createShapeGeometry(prefix,art,patch.pictureShape),[...fills,'ln',...effectOrder]);
+    }
     if (patch.geometry) {
         if (target.kind!=='shape'||object.name.localName!=='sp'||['textBox','verticalTextBox'].includes(patch.geometry)) throw new TypeError('请选择可编辑形状');
         put(shape,['prstGeom','custGeom'],createShapeGeometry(prefix,art,patch.geometry,patch.points),[...fills,'ln',...effectOrder]);
     }
     if (patch.fill!==undefined) fill(shape,patch.fill,patch.opacity,['ln',...effectOrder]);
-    if (patch.stroke || patch.lineWidth!==undefined || patch.dash) {
+    if (patch.stroke || patch.strokeTheme || patch.lineWidth!==undefined || patch.dash) {
         const ln=ensure(shape,'ln',effectOrder);
         if (patch.lineWidth!==undefined) set(ln,'w',Math.round(bounded(patch.lineWidth,.1,1584)*9525));
+        if(patch.strokeTheme){
+            const theme=validate(patch.strokeTheme,['lt1','dk1','lt2','dk2','accent1','accent2','accent3','accent4','accent5','accent6']);
+            if(patch.stroke)throw new TypeError('不能同时选择主题和固定边框颜色');
+            put(ln,fills,make('solidFill',{},[make('schemeClr',{val:theme})]),['prstDash','custDash','round','bevel','miter','headEnd','tailEnd','extLst']);
+        }
         if (patch.stroke) fill(ln,patch.stroke,patch.lineOpacity,['prstDash','custDash','round','bevel','miter','headEnd','tailEnd','extLst']);
         if (patch.dash) put(ln,['prstDash','custDash'],make('prstDash',{val:validate(patch.dash,['solid','dash','dot','dashDot','lgDash'])}),
             ['round','bevel','miter','headEnd','tailEnd','extLst']);

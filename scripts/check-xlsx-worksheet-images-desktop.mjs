@@ -209,18 +209,18 @@ export async function checkXlsxWorksheetImages({openOffice,reopenSavedOffice,sav
   await bitmap(picture(worksheetImageFiles[1]),rgb.floating);
   await atCell('E11',picture(worksheetImageFiles[1]),0,0);
 
-  await selectObject(targetName,'图片格式');
-  await hit('replace only the selected photo resource',button('替换图片'));
+  await selectObject(targetName,'图片工具');
+  await hit('replace only the selected photo resource',button('更改图片'));
   await selectFile(worksheetImageFiles[2]);
   await bitmap(picture(targetName),rgb.replacement,'A red marker before survey');
   await bitmap(picture(siblingName),rgb.original,'The reference photo must stay red');
-  await selectObject(targetName,'图片格式');
+  await selectObject(targetName,'图片工具');
   await form('位置与尺寸',{'起始行':'9','起始列':'4'});
   await atCell('D9',picture(targetName),3,4);
-  await selectObject(targetName,'图片格式');
+  await selectObject(targetName,'图片工具');
   await form('替代文字',{'描述':targetAlt});
   await bitmap(picture(targetName),rgb.replacement,targetAlt);
-  await selectObject(shapeName,'绘图格式');
+  await selectObject(shapeName,'绘图工具');
   await form('替代文字',{'描述':shapeAlt});
   await painted();
   await shot('xlsx-97-native-image-editing');

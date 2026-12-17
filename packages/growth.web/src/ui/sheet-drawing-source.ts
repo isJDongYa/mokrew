@@ -1,3 +1,4 @@
+import {paintPictureColors} from './sheet-picture-bitmap.js';
 import { shapePreview } from './sheet-shape-preview.js';
 import { element } from './dom.js';
 import { renderWordArt } from './word-art.js';
@@ -138,7 +139,40 @@ export function paintWorksheetPicture(source: Fields, image: HTMLElement): HTMLE
   const title = stringValue(source.title);
   if (alternative) image.setAttribute('alt', alternative);
   if (title) image.title = title;
-  if (!source.crop) return image;
+  const tree=object(source.tree),transform=object(tree.transform);
+  if(tree.picture && image instanceof HTMLImageElement)paintPictureColors(image,object(tree.picture));
+  const paint=(visual:HTMLElement)=>{
+    if(tree.stroke){
+      visual.style.outline=(numeric(tree.lineWidth)||1)+'px '+(tree.dash==='dash'?'dashed':tree.dash==='dot'?'dotted':'solid')+' '+stringValue(tree.stroke);
+      visual.style.outlineOffset=-(numeric(tree.lineWidth)||1)+'px';
+    }
+    if(transform.flipX||transform.flipY)visual.style.transform='scale('+(transform.flipX?-1:1)+','+(transform.flipY?-1:1)+')';
+    applyEffects(visual,tree);
+    const shape=stringValue(tree.shape);
+    if(shape&&shape!=='rect'){
+      const template=shapePreview(shape,100,100);
+      const paths=Array.from(template.querySelectorAll('path[d]'));
+      if(paths.length){
+        const wrapper=element('div','sheet-drawing-crop');
+        const ns='http://www.w3.org/2000/svg';
+        const svg=document.createElementNS(ns,'svg');
+        const clip=document.createElementNS(ns,'clipPath');
+        clip.id='sheet-clip-'+crypto.randomUUID();
+        clip.setAttribute('clipPathUnits','objectBoundingBox');
+        for(const path of paths){
+          path.setAttribute('transform','scale(.01)');
+          clip.append(path);
+        }
+        svg.style.cssText='position:absolute;width:0;height:0';
+        svg.append(clip);wrapper.append(svg,visual);
+        wrapper.style.clipPath='url(#'+clip.id+')';
+        wrapper.dataset.cropShape=shape;
+        return wrapper;
+      }
+    }
+    return visual;
+  };
+  if (!source.crop) return paint(image);
   const crop = object(source.crop);
   const width = 1 - numeric(crop.left) - numeric(crop.right);
   const height = 1 - numeric(crop.top) - numeric(crop.bottom);
@@ -149,11 +183,12 @@ export function paintWorksheetPicture(source: Fields, image: HTMLElement): HTMLE
   image.style.left = -numeric(crop.left) / width * 100 + '%';
   image.style.top = -numeric(crop.top) / height * 100 + '%';
   viewport.append(image);
-  return viewport;
+  return paint(viewport);
 }
 
 export function installSheetPictureHitTest(node:HTMLElement,image:HTMLImageElement): void {
   const addHitArea = () => {
+    if(!image.complete){image.addEventListener('load',addHitArea,{once:true});return}
     if (!image.naturalWidth || !image.naturalHeight || !node.contains(image)) return;
     const picture = image.parentElement!;
     const {naturalWidth,naturalHeight} = image;

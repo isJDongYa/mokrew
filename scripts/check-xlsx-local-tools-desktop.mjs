@@ -102,7 +102,7 @@ export async function checkLocalTools({resize,openOffice,hit,until,ui,call,host,
   assert.ok(await evaluate(`!document.querySelector('dialog[open] [aria-label="图片名区域"]').checkVisibility()`));
   await escape();
   await hit('select survey picture','.worksheet-drawing[data-drawing-name="Survey photo to replace"]');
-  await hit('contextual tab','.document-ribbon [role=tab][aria-label="图片格式"]');
+  await hit('contextual tab','.document-ribbon [role=tab][aria-label="图片工具"]');
   await menu('批量处理',['批量导出','批量调整','图片颜色']);await escape();
   await menu('图片识别',['图片提取文字','图片转为表格']);await escape();
   await hit('picture compression','.document-ribbon button[aria-label="图片压缩"]');
@@ -116,7 +116,7 @@ export async function checkLocalTools({resize,openOffice,hit,until,ui,call,host,
   await shot('local-tools-compression');
   await escape();
   await hit('select second picture','.worksheet-drawing[data-drawing-name="Shared source control"]');
-  await hit('picture tab for second object','.document-ribbon [role=tab][aria-label="图片格式"]');
+  await hit('picture tab for second object','.document-ribbon [role=tab][aria-label="图片工具"]');
   await hit('compress second picture','.document-ribbon button[aria-label="图片压缩"]');
   await until(()=>visible('dialog[open] [aria-label="压缩方式"]'),'second compression panel');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('dialog[open] input[type=checkbox][aria-label^="选择 "]')].map(c=>c.checked)`),[false,true]);

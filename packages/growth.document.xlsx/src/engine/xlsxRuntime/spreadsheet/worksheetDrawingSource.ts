@@ -199,7 +199,35 @@ export function textParagraphs(contents: Element,lookup?:Lookup,resolve?:ReturnT
   });
 }
 
-export type DrawingSourceTree = { id?: string; name?: string; alt?: string; title?: string; storage: string;
+function readPictureSettings(owner:Element){
+  const blip=art(child(owner,'blipFill'),'blip');
+  if(!blip)return;
+  const settings:{mode?:'grayscale'|'mono'|'wash';threshold?:number;brightness?:number;contrast?:number;transparent?:string}={};
+  for(const operation of children(blip)){
+    if(!drawingml.has(operation.name.namespaceUri))continue;
+    switch(operation.name.localName){
+      case 'grayscl':settings.mode='grayscale';break;
+      case 'biLevel':settings.mode='mono';settings.threshold=percentage(attr(operation,'thresh'));break;
+      case 'lum':{
+        const brightness=percentage(attr(operation,'bright')),contrast=percentage(attr(operation,'contrast'));
+        if(brightness===0.7 && contrast===-0.7) settings.mode='wash';
+        else { settings.brightness=brightness;settings.contrast=contrast }
+        break;
+      }
+      case 'clrChange':{
+        const from=attr(art(art(operation,'clrFrom'),'srgbClr'),'val');
+        const to=art(art(operation,'clrTo'),'srgbClr');
+        const alpha=attr(art(to,'alpha'),'val');
+        if(from&&/^[a-f0-9]{6}$/iu.test(from)&&alpha!==undefined&&percentage(alpha)===0)
+          settings.transparent='#'+from.toUpperCase();
+        break;
+      }
+    }
+  }
+  return Object.keys(settings).length?settings:undefined;
+}
+
+export type DrawingSourceTree = { picture?:ReturnType<typeof readPictureSettings>;id?: string; name?: string; alt?: string; title?: string; storage: string;
   appearance?:ReturnType<typeof resolveShapeStyle>['fmt'];body?:ReturnType<typeof textBodyStyle>;
   adjustments?:{name:string;formula:string}[];matrix?:Affine;
   transform?: ReturnType<typeof transform>; shape?: string; fill?: string; stroke?: string; text?: string;
@@ -227,6 +255,7 @@ export function readWorksheetShapeTree(object: Element,lookup?:Lookup,theme?:Dra
   const textBox = on(attr(child(child(object,'nvSpPr'),'cNvSpPr'),'txBox'));
 
   return { id: attr(properties, 'id'), name: attr(properties, 'name'), alt: attr(properties, 'descr'), title: attr(properties, 'title'),
+    ...(object.name.localName==='pic'&&{picture:readPictureSettings(object)}),
     ...effects(style),textRotation3d:effects(art(contents,'bodyPr')).rotation3d,
     storage: object.name.localName==='lockedCanvas'?'grpSp':object.name.localName, transform: local, matrix, appearance,
     ...(appearance.effects.length?{effects:appearance.effects}:{}),

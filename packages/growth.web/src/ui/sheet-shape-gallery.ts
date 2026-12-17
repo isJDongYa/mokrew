@@ -14,6 +14,7 @@ export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(
   pane.setAttribute('role','dialog');
   pane.setAttribute('aria-label',tools.label(['形状','Shapes']));
   const choices:HTMLButtonElement[]=[];
+  if(!change)pane.append(element('strong','',tools.label(['预设','Presets'])));
   for(const group of worksheetShapeGroups) {
     const grid=element('div','sheet-shape-grid');
     for (const tile of group.items) {
@@ -116,7 +117,11 @@ export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,
   }
   return [
     tools.action(['形状','Shapes'],'shapes',anchor=>openShapeGallery(tools,anchor,tile=>place('shape',tile)),{disabled}),
-    tools.action(['文本框','Text box'],'text-cursor-input',()=>place('text'),{disabled}),
+    tools.menu(['文本框','Text box'],'text-cursor-input',[
+      {label:tools.label(['横向文本框','Horizontal text box']),disabled,run:()=>place('text')},
+      {label:tools.label(['竖向文本框','Vertical text box']),disabled,run:()=>place('text',
+        worksheetShapeGroups.flatMap(g=>g.items).find(t=>t.geometry==='verticalTextBox'))},
+    ],false,'position'),
     tools.action(['艺术字','WordArt'],'type',anchor=>{
       const gallery=element('div','menu sheet-art-gallery');
       const labels='上弧 下弧 波形 反向波形 双波形 圆形 按钮 三角形 倒三角形 上尖角 下尖角 内环 外环 上弯 下弯 膨胀 收缩 向右渐缩 向左渐缩 左斜 右斜 上阶梯 下阶梯'.split(' ');

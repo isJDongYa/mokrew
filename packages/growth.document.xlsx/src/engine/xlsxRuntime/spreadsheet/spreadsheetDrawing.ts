@@ -240,6 +240,7 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context, role
             const resource = imageResource(entries, packageModel, imageRelationship, imageRelationshipId, context,embed?'Internal':'External');
             return Object.freeze({
                 ...common, kind: attachmentPartPath ? 'attachment' : camera ? 'camera' : 'image', ...resource,
+                ...(!camera&&!attachmentPartPath&&top?.name.localName==='pic' && {tree:readWorksheetShapeTree(top,textImage,theme)}),
                 ...(top?.name.localName !== 'pic' && { indirectObject:true }),
                 ...(attachmentPartPath ? { attachmentPartPath } : {}),
                 ...(camera ? { camera } : {}),

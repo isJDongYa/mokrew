@@ -65,7 +65,7 @@ export async function checkXlsxSheetAnalysis({openOffice,reopenSavedOffice,saveD
   await present('B2','Cedar');
   await editMode();
   await layout();
-  await hit('choose a local worksheet background image',ribbon('工作表背景图'));
+  await hit('choose a local worksheet background image',ribbon('背景图片'));
   const picker='.path-picker[open]';
   const address=picker+' .path-picker-toolbar input';
   await wait(address,'image picker is mounted');
