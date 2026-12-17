@@ -116,7 +116,7 @@ export function createPdfPageTextStreamEdits(model, page, commands, environmentB
     const stateFor = source => {
         if (drafts.has(source.key)) return drafts.get(source.key);
         const ast = readPdfDocumentContentStreamAst(model, source.stream, { ref: source.ref });
-        const state = { source, ast, nodes: [...ast.nodes], modified: false };
+        const state = { source, ast, nodes: [...ast.nodes], removed: new Set(), modified: false };
         drafts.set(source.key, state);
         return state;
     };
@@ -159,11 +159,16 @@ export function createPdfPageTextStreamEdits(model, page, commands, environmentB
         if (operand.values[operand.index] !== encoded) {
             operand.values[operand.index] = encoded;
             state.nodes[target.operatorIndex] = changed;
+            // Keep operand indexes stable through the whole batch. A plain
+            // Tj with no bytes left has no state change. TJ displacements,
+            // line advances and spacing in the quote operators must survive.
+            if (operation.operator === 'Tj' && encoded === '') state.removed.add(target.operatorIndex);
+            else state.removed.delete(target.operatorIndex);
             state.modified = true;
         }
     }
-    return [...drafts.values()].filter(state => state.modified).map(({ source, ast, nodes }) => ({
-        ref: source.ref, ast: replacePdfContentStreamAstNodes(ast, nodes),
+    return [...drafts.values()].filter(state => state.modified).map(({ source, ast, nodes, removed }) => ({
+        ref: source.ref, ast: replacePdfContentStreamAstNodes(ast, nodes.filter((_,index) => !removed.has(index))),
     }));
 }
 
