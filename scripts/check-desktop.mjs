@@ -845,6 +845,8 @@ try {
       vendorInterop: ['./check-pptx-vendor-interop-desktop.mjs', 'pptxVendorInteropFixtures', 'checkPptxVendorInteropDesktop'],
       renderRecovery: ['./check-pptx-render-recovery-desktop.mjs', 'pptxRenderRecoveryFixtures', 'checkPptxRenderRecoveryDesktop'],
       nativeModel3d: ['./check-pptx-native-model3d-desktop.mjs', 'pptxNativeModel3dFixtures', 'checkPptxNativeModel3dDesktop'],
+      lateFrame: ['./check-pptx-late-frame-desktop.mjs', 'lateFrameFixtures', 'checkLateFrame'],
+      slideWindows: ['./check-pptx-view-pair-desktop.mjs', 'slideWindowsFixtures', 'checkSlideWindows'],
       flowViews: ['./check-pptx-flow-views-desktop.mjs', 'flowViewFixtures', 'checkFlowViews'],
       measureEnvironment: ['./check-pptx-measurement-desktop.mjs', 'measureSamples', 'checkMeasurement'],
       fixedTextCopy: ['./check-pptx-fixed-text-desktop.mjs', 'fitCopyFixtures', 'checkFixedTextCopy'],
@@ -1529,6 +1531,13 @@ try {
   const waitForFolder = path => until(() => evaluate(`${pickerAddress}?.value === ${JSON.stringify(path)}
     && ${pickerListing}?.getAttribute('aria-busy') === 'false'`), 'picker lists ' + path);
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
+    const openPeer=()=>{
+      const peerProfile=join(directory,'peer');
+      const parameters=args.map(arg=>arg==='--user-data-dir='+profile?'--user-data-dir='+peerProfile:arg);
+      assert.ok(parameters.includes('--headless'));
+      const instance=spawn(program,parameters,{env:environment,stdio:'ignore'});
+      return {instance,marker:join(peerProfile,'DevToolsActivePort')};
+    };
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
   const focusedDocx = nativeDocxVoiceOver || docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts'
     || docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'vendorExtension'
@@ -1542,7 +1551,7 @@ try {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : nativeXlsxVoiceOver ? xlsxScenarios
       : nativePptxScenario || focusedPptx ? pptxScenarios : pdfScenarios;
-    for (const checkNative of focused) await checkNative({openOffice, workspace, activeDocument, reopenSavedOffice, saveDocument,
+    for (const checkNative of focused) await checkNative({openPeer, firstChat, openOffice, workspace, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, mousePoint, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, debugHttp: http,
       ...(process.env.MOKREW_PPTX_SCENARIO==='engineSession' ? {

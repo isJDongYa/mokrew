@@ -1,6 +1,7 @@
+import { completePptxDownload as download } from './check-pptx-download.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
+import {mkdirSync,readFileSync,readdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
 import {pathToFileURL} from 'node:url';
@@ -102,9 +103,8 @@ export async function checkFixedTextCopy(ctx){
     assert.equal(await preview(),report.message);
     await hit('export only the confirmed copy',submit);
     const target=join(root,name.replace('.pptx','-交付副本.pptx'));
-    await until(()=>existsSync(target),'separate delivery copy');
+    const delivered=await until(()=>download(target),'finish downloading the delivery copy');
     await unchanged();
-    const delivered=readFileSync(target);
     report.copy=sha(delivered);
     const inspect=async (label,data,fixed)=>{
       const cold=open(label+'.pptx',data);

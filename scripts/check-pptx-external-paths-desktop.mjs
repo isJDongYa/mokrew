@@ -1,3 +1,4 @@
+import { completePptxDownload as download } from './check-pptx-download.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -43,8 +44,7 @@ export async function checkConventionalPaths(ctx) {
       const target = join(output,name.replace('.pptx','-交付副本.pptx'));
       assert.equal(existsSync(target),false);
       await hit('export a separate native copy',exportButton);
-      await until(() => existsSync(target),'write separate PPTX');
-      const result = readFileSync(target);
+      const result = await until(() => download(target),'finish writing the separate PPTX');
       const first = unzipSync(input), after = unzipSync(result);
       const owner = 'package/hall/inspection.xml';
       const beforePage = first[owner] ?? Buffer.concat([first[owner + '/[0].piece'],first[owner + '/[1].last.piece']]);
