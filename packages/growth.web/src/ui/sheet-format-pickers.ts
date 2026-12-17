@@ -183,6 +183,20 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
           entry.setAttribute('aria-invalid','true');
           status.textContent = tools.label(spec.invalid ?? ['请选择一项','Choose an option']);
           entry.select();
+          if (spec.requireInput && (!exact || !Number.isFinite(Number(exact.replace(',','.'))))) {
+            const warning=element('div','menu form-popover sheet-invalid-number');
+            warning.setAttribute('role','alertdialog');
+            warning.setAttribute('aria-modal','true');
+            warning.setAttribute('aria-label',label);
+            const message=element('p','',status.textContent);
+            message.id='sheet-size-warning-'+(++pickerSequence);
+            warning.setAttribute('aria-describedby',message.id);
+            const confirm=button(tools.label(['确定','OK']),()=>tools.app.popups.close(true));
+            warning.onkeydown=e=>{if(e.key==='Tab'){e.preventDefault();confirm.focus()}};
+            warning.append(message,confirm);
+            tools.app.popups.open(new DOMRect(Math.max(0,innerWidth/2-146),Math.max(0,innerHeight/2-60),0,0),
+              warning,false,true,'bottom',()=>{if(entry.isConnected){entry.focus();entry.select()}});
+          }
         }
       }
     });

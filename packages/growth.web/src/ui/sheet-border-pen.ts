@@ -1,3 +1,4 @@
+import {borderStyles,borderLineSample} from './sheet-border-styles.js';
 import {sheetAddress,sheetColumn,sheetLimits} from '@mokrew/document/sheet-layout';
 import {element,type MenuAction} from './dom.js';
 import {records, solidColor, type OfficeTools, type Fields} from './office-ribbon.js';
@@ -106,12 +107,18 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
       });
     },opts);
   };
-  const palette = records(theme.palette);
-  const swatches = [...new Set(['#000000','#FFFFFF', ...palette.flatMap(item =>
-    [item, ...records(item.variants)].map(color=>solidColor(color.color)).filter(Boolean)), ...standardColors.map(hex=>'#'+hex)])];
-  const colors: MenuAction[] = swatches.map(color => ({
-    label:color, swatch:color, checked:color.toLowerCase()===pen.color.toLowerCase(), run:()=>{ pen.color=color; arm('frame') },
-  }));
+  const palette = records(theme.palette).filter(item=>Number(item.index)<10);
+  const choose=(color:string):MenuAction=>({
+    label:color,swatch:color,checked:color.toLowerCase()===pen.color.toLowerCase(),run:()=>{pen.color=color;arm('frame')},
+  });
+  const swatches=[palette,...Array.from({length:5},(_,i)=>palette.map(item=>records(item.variants)[i]))]
+    .flatMap(row=>row.map(item=>item&&solidColor(item.color)).filter((c):c is string=>!!c));
+  const colors:MenuAction[]=[
+    {...choose('#000000'),label:tools.label(['自动','Automatic']),swatch:undefined},
+    ...(swatches.length?[{label:tools.label(['主题颜色','Theme colors']),disabled:true,run:()=>{}},...swatches.map(choose)]:[]),
+    {label:tools.label(['标准色','Standard colors']),disabled:true,run:()=>{}},
+    ...standardColors.map(color=>choose('#'+color)),
+  ];
   return [
     ...([['frame','绘制边框','Draw border'],['grid','绘制边框网格','Draw border grid'],['erase','擦除边框','Erase border']] as const)
       .map(([mode,cn,en])=>({label:tools.label([cn,en]),disabled:locked,run:()=>arm(mode)})),
@@ -120,9 +127,9 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
         {id:'color',type:'color',label:tools.label(['笔色','Pen color']),value:pen.color},
       ],v=>{pen.color=v.color!;arm('frame')})},
     ]},
-    {label:tools.label(['线条样式','Line style']),run:()=>{},children:([
-      ['thin','细实线'],['medium','中实线'],['thick','粗实线'],['double','双线'],['dotted','点线'],['dashed','虚线'],
-      ['dashDot','点划线'],['dashDotDot','双点划线'],['mediumDashed','中虚线'],['mediumDashDot','中点划线'],['hair','发丝线'],
-    ] as const).map(([style,cn])=>({label:tools.label([cn,style]),checked:pen.style===style,disabled:locked,run:()=>{pen.style=style;arm('frame')}}))},
+    {label:tools.label(['线条样式','Line style']),disabled:locked,run:()=>{},children:borderStyles.slice(1).map(([style,caption])=>({
+      label:tools.label(caption),preview:()=>borderLineSample(style),checked:pen.style===style,
+      run:()=>{pen.style=style;arm('frame')},
+    }))},
   ];
 }

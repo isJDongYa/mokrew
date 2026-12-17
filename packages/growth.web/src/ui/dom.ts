@@ -84,6 +84,7 @@ export interface MenuAction {
   icon?: string;
   shortcut?: string;
   swatch?: string;
+  preview?: () => HTMLElement;
   danger?: boolean;
   disabled?: boolean;
   checked?: boolean;
@@ -280,6 +281,7 @@ export class Popups {
         });
       }, undefined, item.danger ? 'danger' : '');
       if (item.icon) entry.prepend(icon(item.icon));
+      if (item.preview) entry.prepend(item.preview());
       if (item.swatch) {
         entry.replaceChildren();
         entry.style.setProperty('--menu-swatch', item.swatch);

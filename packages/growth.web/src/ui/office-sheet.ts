@@ -1176,9 +1176,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         tools.action(['格式刷', 'Format painter'], 'paintbrush', () => { const active=selected(); if (active) painter.toggle(active,painter.mode==='persistent') },
           { pressed: Boolean(painter.mode), disabled: !target || sheetProtected && sheetProtection.formatCells !== false })),
       tools.group(['字体', 'Font'],tools.rows([family,size,stepSize(tools,style,styleCommand,true),stepSize(tools,style,styleCommand,false)],
-        [...decorations,typography])),
+        [...decorations,typography,rangeTools.clear(sheetProtected,[clearPictures],true)])),
       tools.group(['对齐', 'Alignment'], tools.rows([...verticalAlignment,indent(-1),indent(1),wrap,
-        tools.menu(['文字方向', 'Text orientation'], 'rotate-ccw', rotations.map(([value, caption]) => tools.item(caption, styleCommand({ alignment: { textRotation: Number(value) } }))), true, 'position'),
+        tools.menu(['文字方向', 'Text orientation'], 'rotate-ccw', [
+          {label:tools.label(['设置文字方向…','Format text orientation…']),disabled:!styleCommand({}),run:()=>{
+            const selection=selected();if(selection)editCellFormat(view.pageTools,selection,'alignment');
+          }},
+          ...rotations.map(([value, caption]) => tools.item(caption, styleCommand({ alignment: { textRotation: Number(value) } }))),
+        ], true, 'position'),
       ], [
         ...horizontalAlignment,
         splitTool(mergeControl,mergeArrow),
@@ -1240,7 +1245,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
         tools.action(['工作表','Worksheet'],'table-properties',formulaTools.openSheetMenu,{disabled:!sheetId})),
       tools.group(['编辑', 'Editing'],
       tools.action(['替换', 'Replace'], 'replace', () => view.search(true)),
-      splitTool(series,tools.menu(['批量填充','Batch fill'],'chevron-down',rangeTools.fillTools,true,'position')),rangeTools.clear(sheetProtected,[clearPictures]),
+      splitTool(series,tools.menu(['批量填充','Batch fill'],'chevron-down',rangeTools.fillTools,true,'position')),
       tools.action(['转换与批量填写','Convert and fill selection'],'table-2',anchor => {
         const position=anchor.getBoundingClientRect();
         const act = (operation: 'to-number' | 'to-text') => tools.app.act(() => transformSelection({operation}));

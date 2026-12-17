@@ -67,7 +67,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     branch('格式与公式','Formats and formulas',textTools('convert')),
     branch('提取文本','Extract text',textTools('extract')),
   ];
-  const clear=(locked:boolean,extras:MenuAction[]=[])=>{
+  const clear=(locked:boolean,extras:MenuAction[]=[],compact=false)=>{
     const selection=selected();
     const areas=selection?(selection.ranges?.length?selection.ranges:[selection.range]).map(sheetRange):[];
     const review=object(sheets.find(item=>item.id===selection?.sheet)?.review);
@@ -98,7 +98,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
       submenu('清除特殊字符','Clear special characters','type',textTools('special')),
       {...submenu('清除部分文本','Clear part of text','text-cursor-input',textTools('partial')),separated:true},
       ...extras,
-    ]);
+    ],compact,'position');
   };
 
   const toLinks=()=>tools.app.act(async()=>{

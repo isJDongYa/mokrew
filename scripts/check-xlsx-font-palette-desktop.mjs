@@ -14,6 +14,8 @@ export async function checkXlsxFontPalette(ctx) {
   const family=async()=>(await read()).C5.style.fontFamily;
   const size=async()=>(await read()).C5.style.fontSize;
   const open=async label=>{
+    const expected=String(label==='字体'?await family():await size());
+    await until(async()=>await text(tool(label))===expected,label+' reflects '+expected);
     await click(tool(label));
     await wait(entry);
     if(label==='字体')await wait(picker+'[data-installed-fonts]');
@@ -60,8 +62,8 @@ export async function checkXlsxFontPalette(ctx) {
   await enter();
   await roundtrip('Arial','宋体',family);
   await prove('U-B16',{filters,unmatchedRevision:start.revision});
+  await until(async()=>await text(tool('字体'))==='宋体','the font control reflects the latest revision');
   await fonts();
-  console.log('selected',await text(tool('字体')),await value(bar),await selected());
   assert.equal(await selected(),'宋体');
   await click(pin('Arial'));
   await click(pin('Times New Roman'));
@@ -115,6 +117,10 @@ export async function checkXlsxFontPalette(ctx) {
   await sizes();await type('13');await enter();
   await roundtrip(26,13,size);
   await until(async()=>await text(tool('字号'))==='13','size echo');
+  await sizes();await type('13.5');await enter();
+  await roundtrip(13,13.5,size);
+  await select('B5');await select('C5');await until(async()=>await text(tool('字号'))==='13.5','fractional size after reselection');
+  await shot('size-fractional');await sizes();await type('13');await enter();await roundtrip(13.5,13,size);
   const stable=(await status()).revision;
   for (const raw of ['', 'abc','410']){
     await sizes();await type(raw);await enter();
@@ -123,9 +129,17 @@ export async function checkXlsxFontPalette(ctx) {
     assert.equal((await status()).revision,stable);
     assert.equal(await size(),13);
     await shot('size-rejected-'+(raw||'empty'));
+    if(raw!=='410'){
+      const alert='[role=alertdialog].sheet-invalid-number';
+      await wait(alert);assert.match(await text(alert),/字号.*409/);
+      assert.ok(await evaluate('document.activeElement==='+ui(alert+' button')));
+      if(raw==='abc')await enter();else await click(alert+' button');
+      await gone(alert);
+      await until(()=>evaluate('document.activeElement==='+ui(entry)),'focus returns to the font size');
+    }
     await close();
   }
-  await prove('U-B20',{rejected:['','abc','410'],accepted:13,stable});
+  await prove('U-B20',{rejected:['','abc','410'],alerts:['','abc'],accepted:[13,13.5],stable});
   await finish(async native=>{
     const font=native.cellPresentations.get('C5').resolvedStyle.font;
     assert.equal(font.name,'Arial'); assert.equal(font.size,13);

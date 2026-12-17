@@ -1,3 +1,4 @@
+import {borderStyles, borderLineGrid} from './sheet-border-styles.js';
 import { angleDial, borderDiagram, numberCategories } from './sheet-format-widgets.js';
 import { fontSizes, typefaces } from './office-workbench.js';
 import { button, element, field, input } from './dom.js';
@@ -10,11 +11,6 @@ type Preview = { text: string; color?: string; sample?: boolean };
 
 const fontStyles: readonly [string, Caption][] = [
   ['none',['无','None']], ['single',['单下划线','Single']], ['double',['双下划线','Double']],
-];
-const borderStyles: readonly [string, Caption][] = [
-  ['none',['无边框','No borders']], ['thin',['细实线','Thin']],
-  ['medium',['中实线','Medium']], ['thick',['粗实线','Thick']], ['dashed',['虚线','Dashed']],
-  ['dotted',['点线','Dotted']], ['double',['双线','Double']],
 ];
 const colors = (value: string) => ({ kind: 'rgb', rgb: 'FF' + value.slice(1).toUpperCase() });
 
@@ -204,7 +200,7 @@ export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
 
   const border = controls(['线条样式','Line style'],borderStyles,'thin');
   const stroke = fieldFrom(['边框颜色','Border color'],'#687785','color');
-  section('border',['边框','Border'],border.view,stroke.view,
+  section('border',['边框','Border'],border.view,stroke.view,borderLineGrid(local,border.control),
     borderDiagram(local,selection,border.control,stroke.control,change,read=>pending.push(read),readEdges));
 
   const fill = controls(['填充方式','Fill pattern'],[
@@ -229,7 +225,7 @@ export function openSheetCellFormat(app: Workbench, selection: SheetSelection,
   fillColor.control.oninput=()=>{ if (!fill.control.value||fill.control.value==='none') fill.control.value='solid';paintFill() };
   pattern.control.oninput=fill.control.onchange=paintFill;
   paintFill();
-  section('fill',['填充','Fill'],fill.view,fillColor.view,pattern.view,texture);
+  section('fill',['图案','Patterns'],fill.view,fillColor.view,pattern.view,texture);
 
   const protection: Fields = {};
   section('protection',['保护','Protection'],
