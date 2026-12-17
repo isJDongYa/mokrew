@@ -5,6 +5,7 @@ import { editShowExtensions } from '../presentation/showExtensions.js';
 import { editChartExtension } from './chartExtensions.js';
 import { setDrawingDesign } from '../ast/designMetadata.js';
 import { posix } from 'node:path';
+import { checkWorkbookInputs } from '../ast/workbookDependencies.js';
 import { editChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
 import { checkDrawingLocks } from '../ast/drawingLocks.js';
 import { validateChartSeries } from '../presentation/editorChart.js';
@@ -1162,6 +1163,7 @@ function setEmbeddedWorkbookCells(ast, command) {
   if (command.appendRows!==undefined) {
     if (command.appendRows!==true || !chart || command.dataScope==='shared') throw new Error('Expected a local chart append');
     const updated = appendChartSourceRows(element,command.changes);
+    checkWorkbookInputs(book,updated.changes);
     const edit=Object.freeze({kind:'presentation.setChartData',slideId:slide.id,shapeId:element.id,
       appendedRows:updated.changes,workbookPart:part});
     return updateChartDrawing(ast,{element,slide,nodeId,slideIndex},{workbookAst:updated.book},edit,'chartSource',
@@ -1191,6 +1193,7 @@ function setEmbeddedWorkbookCells(ast, command) {
   if (!relation || !links.some(r => r.id === object.relationshipId && r.resolvedTarget === part))
     throw new Error('The embedded workbook owner changed');
   const child = editChartWorkbookAst(book, values);
+  checkWorkbookInputs(book,child.changes);
   if (!child.changes.length) return noChange(ast);
   let preview = poster.resourceId;
   if (!prior) {
@@ -1431,6 +1434,7 @@ function editChartOwner(ast, target, command, { detached, workbookPart, syncedBo
   const workbook = target.element.workbookAst;
   if (changes && !workbook) throw new Error('PPTX chart requires an editable workbook inside the presentation');
   const child = changes && editChartWorkbookAst(workbook, changes);
+  if (child) checkWorkbookInputs(workbook,child.changes);
   const drawing = {
     ...target.element, title, series: nextSeries,
     ...(detached ? { detachedData: true } : {}),

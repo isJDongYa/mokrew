@@ -121,7 +121,8 @@ export type ChartWorkbookAst = Readonly<{
 
 /** The native worksheet subset needed by an embedded chart. Package bytes,
  * XML, caches and other workbook features stay outside this value tree. */
-export function parseChartWorkbookAst(bytes: Uint8Array): ChartWorkbookAst {
+export function parseChartWorkbookAst(bytes: Uint8Array,
+  onFormula?: (sheet:string, cell:string, text:string, kind:string) => void): ChartWorkbookAst {
   const source = readChartWorkbook(bytes, true);
   const { namespace } = source;
   let remaining = 250_000;
@@ -140,7 +141,10 @@ export function parseChartWorkbookAst(bytes: Uint8Array): ChartWorkbookAst {
       const range = sheetRange(address);
       if (!range) continue;
       const { row, column } = range.start;
-      cells[address] = Object.freeze({ ...lookup(row, column), formula: !!firstOoxmlElement(cell, namespace, 'f') });
+      const formula = firstOoxmlElement(cell, namespace, 'f') as XmlElement | undefined;
+      if (formula && onFormula) onFormula(name,address,formula.children.map(item=>item.value ?? '').join(''),
+        getOoxmlAttribute(formula,undefined,'t') ?? 'normal');
+      cells[address] = Object.freeze({ ...lookup(row, column), formula: !!formula });
     }
     return Object.freeze({ name, protected: ['1', 'true'].includes(getOoxmlAttribute(guard, undefined, 'sheet')),
       cells: Object.freeze(cells) });

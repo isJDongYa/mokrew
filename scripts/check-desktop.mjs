@@ -567,6 +567,9 @@ try {
       ...(process.env.MOKREW_PPTX_SCENARIO==='showRevision' ? {
         showRevision:['./check-pptx-playback-revisions-desktop.mjs','playbackSamples','checkShowRevision'],
       } : {}),
+      ...(process.env.MOKREW_PPTX_SCENARIO==='workbookInputs' ? {
+        workbookInputs:['./check-pptx-workbook-inputs-desktop.mjs','sourceSamples','checkWorkbookInputs'],
+      } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='masterInheritance' ? {
         masterInheritance:['./check-pptx-master-inheritance-desktop.mjs','masterPairFiles','checkMasterInheritance'],
       } : {}),
@@ -853,6 +856,7 @@ try {
       pptxScenarios.push(module[checkExport]);
       if (scenario==='ownerRevisions') module.prepareOwnerCopies(project);
       if (scenario==='masterInheritance') module.preparePair(project);
+      if (scenario==='workbookInputs') module.prepareDependent(project);
       if (scenario==='uiBenchmark') module.prepareUiPerformance(project);
       if (scenario==='externalWaveReview') module.prepareExternalWaveReview(project);
       if (scenario==='externalWaveEnd') module.prepareExternalWaveEnd(project);

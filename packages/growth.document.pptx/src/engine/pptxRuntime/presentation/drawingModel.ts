@@ -8,7 +8,8 @@ import { parseInkMl } from '@mokrew/document/opc/ooxml/ink-ml';
 import { officeMathLinearSource } from '@mokrew/document/opc/ooxml/office-math';
 import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { sheetRange } from '@mokrew/document/sheet-layout';
-import { chartWorkbook, parseChartWorkbookAst } from '@mokrew/document/drawing/chart-workbook';
+import { chartWorkbook } from '@mokrew/document/drawing/chart-workbook';
+import { parseEmbeddedWorkbook } from '../ast/workbookDependencies.js';
 import { readDrawingShapeGeometry, readDrawingTextWarpProperties } from '@mokrew/document/drawing/shape-geometry';
 import { editablePptxPlotType } from './chartTypes.js';
 import { readPptxChartAppearance } from './chartAppearance.js';
@@ -844,7 +845,7 @@ function parseGraphicFrame(node, context) {
         && !fallback.pictureSources.link && !fallback.pictureSources.vectorLink
         && localReferenceCount(context, relationshipId) === 1 && localReferenceCount(context, fallback.relationshipId) === 1
         && context.packageModel.relationshipSets.flatMap(set => set.relationships.filter(r => r.resolvedTarget === partPath)).length === 1) {
-      try { workbookAst = parseChartWorkbookAst(bytes); }
+      try { workbookAst = parseEmbeddedWorkbook(bytes); }
       catch { /* Unrecognized, malformed or oversized packages remain opaque attachments. */ }
     }
     return Object.freeze({
@@ -1743,7 +1744,7 @@ function parseChart(entries, partPath, packageModel, theme, chartWorkbooks) {
     try {
       workbookAst = chartWorkbooks?.get(workbook.partPath);
       if (!workbookAst) {
-        workbookAst = parseChartWorkbookAst(entries.get(workbook.partPath));
+        workbookAst = parseEmbeddedWorkbook(entries.get(workbook.partPath));
         chartWorkbooks?.set(workbook.partPath, workbookAst);
       }
     }
