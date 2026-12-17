@@ -96,6 +96,7 @@ type Options = {
   status?: (page: number, count: number, label: string, zoom: number) => void;
   readingQuality?: (quality?: PdfReadingQuality) => void;
   picked?: (selection: PdfSelection) => void;
+  draftChanged?: (dirty: boolean) => void;
   resetFieldAction?: (fieldName: string, widgetId: string) => void;
   offerOcr?:(region:boolean)=>void;
   fillField?: (fieldName: string, value: string | string[] | null) => Promise<void>;
@@ -228,7 +229,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   const previewText = options.previewText;
   const inlineText = options.editing && options.editText && previewText && snapshot.pdfCertifiedAnnotationsOnly !== true
     ? createPdfInlineTextEditor({
-      signal, viewport, context, local, refresh:refreshContext,chooseReplacementFont:options.chooseReplacementFont,probe:previewText,
+      signal, viewport, context, local, draftChanged:options.draftChanged, refresh:refreshContext,chooseReplacementFont:options.chooseReplacementFont,probe:previewText,
       style:text=>options.picked?.({page:current,text}),
       afterPointer:event=>{
         if(event.button!==0 || !editingText() || !(event.target instanceof Element)
@@ -255,7 +256,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     }) : undefined;
   const writeFreeText=options.writeFreeText;
   const freeText=options.editing && writeFreeText
-    ? createPdfFreeTextEditor(viewport,signal,local,error=>app.alert(error)) : undefined;
+    ? createPdfFreeTextEditor(viewport,signal,local,error=>app.alert(error),options.draftChanged) : undefined;
   const visible = new Set<Page>();
   const commentPopups=pdfCommentPopups(app,viewport,signal,options.commentPopups ?? new Map(),Boolean(options.editing),
     ()=>activeTool()==='annotation');
@@ -399,7 +400,10 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     .map(item=>[stringValue(item.id),object(item.specialized)]));
   const history: PdfViewLocation[] = [];
   const forward: PdfViewLocation[] = [];
-  const pager = createPageControls(app,slots.length,jumpWithHistory,changeMode,app.tr('page'),turn,{restoreInvalidPage:true});
+  const pager = createPageControls(app,slots.length,jumpWithHistory,changeMode,app.tr('page'),turn,{
+    restoreInvalidPage:true,
+    invalidPage:()=>app.alert(local(['请输入 1 至 '+slots.length+' 的整数页码。','Enter a whole page number from 1 to '+slots.length+'.'])),
+  });
   const firstPage=button(local(['首页','First page']),()=>jumpWithHistory(1),'chevrons-left');
   const lastPage=button(local(['末页','Last page']),()=>jumpWithHistory(slots.length),'chevrons-right');
   pager.bar.prepend(firstPage);
@@ -419,6 +423,11 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   pager.modes.append(spread, spreadContinuous,toggleScroll,coverControl);
   const zoomInput = input(app.tr('zoomLevel'), '');
   zoomInput.dataset.zoom = '';
+  zoomInput.inputMode = 'decimal';
+  zoomInput.classList.add('pdf-zoom-input');
+  const zoomRange = local(['缩放范围为 25% 至 400%', 'Zoom range is 25% to 400%']);
+  zoomInput.setAttribute('aria-description',zoomRange);
+  zoomInput.title=zoomRange;
   const smaller = button(app.tr('zoomOut'), () => zoom(zoomPercent() - 10), 'minus');
   const larger = button(app.tr('zoomIn'), () => zoom(zoomPercent() + 10), 'plus');
   const fitWidth = button(app.tr('fitWidth'), () => zoom('width'), 'move-horizontal');
@@ -493,7 +502,17 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   }
   describeRotation();
   zoomTools.append(hand, rotateLeft, rotateRight);
-  toolbar.append(pager.bar, zoomTools);
+  toolbar.append(pager.bar);
+  if (!options.editing) {
+    const count = list(snapshot.annotationIndex).filter(item => item.subtype === 'Redact').length;
+    if (count) {
+      const pending = element('span', 'pdf-pending-redactions',
+        local(['待遮盖 '+count+' 处，原文仍可读取', count+' pending redactions · source still readable']));
+      pending.setAttribute('role', 'status');
+      toolbar.append(pending);
+    }
+  }
+  toolbar.append(zoomTools);
   const navTools = element('div', 'page-controls pdf-navigation-tools');
   const back = button(local(['返回上一位置', 'Go back']), () => restoreLocation(history, forward), 'undo-2');
   const ahead = button(local(['前往下一位置', 'Go forward']), () => restoreLocation(forward, history), 'redo-2');
@@ -690,14 +709,43 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
   if (!options.editing) playback.append(focusMode);
   playback.append(presentationControl, autoScroll, scrollRate);
   toolbar.append(playback);
+  // Focusing a toolbar input can collapse the selection before the change event.
+  function visibleTextAnchor() {
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed || !viewport.contains(selection.focusNode)) return;
+    const view = viewport.getBoundingClientRect();
+    const slot = slots.find(page=>page.stage.contains(selection.focusNode));
+    if (!slot || slot.stage.hidden) return;
+    const rects = Array.from(selection.getRangeAt(0).getClientRects());
+    if (selection.direction==='forward') rects.reverse();
+    const paper = slot.stage.getBoundingClientRect();
+    for (const rect of rects) {
+      const left = Math.max(rect.left,view.left,paper.left), right = Math.min(rect.right,view.right,paper.right);
+      const top = Math.max(rect.top,view.top,paper.top), bottom = Math.min(rect.bottom,view.bottom,paper.bottom);
+      if (right>left && bottom>top) return {slot, x: (left+right)/2, y: (top+bottom)/2};
+    }
+  }
+  let inputAnchor: ReturnType<typeof visibleTextAnchor>;
+  zoomInput.addEventListener('pointerdown',()=>{ inputAnchor=visibleTextAnchor() });
+  zoomInput.addEventListener('focus',()=>{ inputAnchor??=visibleTextAnchor() });
   zoomInput.addEventListener('change', () => {
-    const amount = Number(zoomInput.value.replace(/%\s*$/u, '').trim());
+    const raw = zoomInput.value.trim().replace(/[%％]$/u,'').trim();
+    const amount = /^(?:\d+(?:\.\d*)?|\.\d+)$/u.test(raw) ? Number(raw) : NaN;
     if (Number.isFinite(amount) && amount > 0) zoom(amount);
-    else controls();
+    if (!Number.isFinite(amount) || amount!==percent(amount)) app.alert(zoomRange);
+    zoomInput.value = displayedZoom() + '%';
   });
+  zoomInput.addEventListener('blur',()=>{ inputAnchor=undefined; zoomInput.value=displayedZoom()+'%' });
   zoomInput.addEventListener('keydown', event => {
-    if (event.key === 'Enter') { event.preventDefault(); zoomInput.blur() }
+    if (event.isComposing) return;
+    if (event.key==='Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      zoomInput.value=displayedZoom()+'%';
+      zoomInput.blur();
+    } else if (event.key === 'Enter') { event.preventDefault(); zoomInput.blur() }
   });
+  function displayedZoom() { return Number(zoomPercent().toFixed(2)) }
 
   function controls(): void {
     setBookmarkPage?.(current);
@@ -708,7 +756,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     spreadContinuous.setAttribute('aria-pressed', String(mode === 'spreadContinuous'));
     coverControl.setAttribute('aria-pressed', String(cover));
     coverControl.hidden = !paired();
-    const currentZoom = Math.round(zoomPercent());
+    const currentZoom = displayedZoom();
     if (document.activeElement !== zoomInput) zoomInput.value = currentZoom + '%';
     smaller.disabled = currentZoom <= 25;
     larger.disabled = currentZoom >= 400;
@@ -900,6 +948,14 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     commentPopups.refresh();
   }
   function zoom(mode: Scale): void {
+    const focus = typeof mode === 'number' ? inputAnchor ?? visibleTextAnchor() : undefined;
+    if (focus && typeof mode === 'number' && focus.slot.stage.isConnected && !focus.slot.stage.hidden) {
+      const currentPercent = focus.slot.scale / pixelsPerPoint * 100;
+      if (currentPercent > 0 && Math.abs(currentPercent - percent(mode)) >= .001) {
+        zoomAtPoint(focus.slot,focus.x,focus.y,mode/currentPercent);
+        return;
+      }
+    }
     const anchor = readingAnchor();
     scaleMode = typeof mode === 'number' ? percent(mode) : mode;
     resize(anchor);
@@ -1384,9 +1440,9 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     attachTiles();
     if(waitingForText?.page===slot.number) queueMicrotask(()=>resumeText(slot));
     const annotations = list(page.annotations);
-    if (options.editing) {
-      for (const annotation of annotations) {
-        if (annotation.subtype === 'Redact') mountRedactionMark(slot, annotation);
+    for (const annotation of annotations) {
+      if (annotation.subtype === 'Redact') mountRedactionMark(slot, annotation);
+      if (options.editing) {
         const rect=annotation.rect;
         if (annotation.subtype==='Link' && annotation.screenVisible!==false && Array.isArray(rect) && rect.length===4 && rect.every(Number.isFinite)) {
           const outline=element('div','pdf-link-target-outline');
@@ -1508,6 +1564,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     const namespace = 'http://www.w3.org/2000/svg';
     const layer = document.createElementNS(namespace, 'svg');
     layer.classList.add('pdf-redaction-mark');
+    if (!options.editing) layer.dataset.reading = 'true';
     layer.dataset.markId = stringValue(annotation.id);
     layer.setAttribute('aria-hidden', 'true');
     layer.setAttribute('viewBox', '0 0 1000 1000');
@@ -1702,6 +1759,21 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     if (slot.info.rotation === 270) return { x: crop[0]! + bottom, y: crop[3]! - left };
     return { x: crop[0]! + left, y: crop[1]! + bottom };
   }
+  // Both pages share a scroll row. Clicking the other side can change the
+  // reading page without ever triggering the scroll listener.
+  viewport.addEventListener('pointerdown', event=>{
+    if(!paired() || event.button!==0 || !(event.target instanceof Element) || presenting
+      || viewport.hasAttribute('data-pdf-pan') || viewport.hasAttribute('data-pdf-drawing'))return;
+    const stage=event.target.closest<HTMLElement>('.pdf-stage:not([hidden])');
+    const slot=slots[Number(stage?.dataset.page)-1];
+    if(!slot || slot.stage!==stage || slot.number===current)return;
+    current=slot.number;
+    if(ocrRegion && ocrRegion.page!==current)clearOcrRegion();
+    const paper=stage.getBoundingClientRect();
+    const view=viewport.getBoundingClientRect();
+    remember(clampOffset((view.top+8-paper.top)/Math.max(1,paper.height)),viewedInline);
+    controls();
+  },{capture:true,signal});
   let pan: { id: number; x: number; y: number; left: number; top: number } | undefined;
   viewport.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !viewport.hasAttribute('data-pdf-pan') || viewport.hasAttribute('data-pdf-drawing')
@@ -2559,7 +2631,9 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     if (!slot || !(node instanceof Text) || !item || !Array.isArray(item.advances) ||
         item.writingMode===1 || !Array.isArray(item.transform)) return;
     const [a,b,c,d,e,f]=item.transform;
-    if(a>0 && d>0 && Math.abs(b)+Math.abs(c)<.0001) return;
+    // A horizontal CID may expand to several code points in the text layer.
+    // Position both selection ends from the original glyph advances in that case.
+    if(a>0 && d>0 && Math.abs(b)+Math.abs(c)<.0001 && !Array.isArray(item.compoundGlyphRanges)) return;
     const det=a*d-b*c;
     if(Math.abs(det)<1e-8) return;
     const bounds=stage.getBoundingClientRect();
@@ -2704,6 +2778,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
             start: onPaper(slot,left,top), end: onPaper(slot,right,top), bottom: onPaper(slot,left,bottom),
             lineHeight: value(target.block.lineHeight)*(value(slot.info.userUnit)||1)/slot.width*100,
             target: object(target.block.target), runs: mixed, constrainedWidth: target.block.hasExplicitWidth === true,
+            preserveGlyphPositions: target.block.preserveGlyphPositions===true,
           } });
         return;
       }
@@ -2792,7 +2867,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         const node=span.firstChild;
         const start=range.startContainer===node ? range.startOffset : 0;
         const end=range.endContainer===node ? range.endOffset : node.length;
-        const quad=pdfTextMarkupQuad(item,...wholeGlyphRange(item,node.data,start,end));
+        const quad=pdfTextMarkupQuad(item,...wholeGlyphRange(item,node.data,start,end),'annotation');
         if (!quad) continue;
         for (const p of quad) {
           const native=nativePaperPoint(slot,p.x/slot.width,1-p.y/slot.height);

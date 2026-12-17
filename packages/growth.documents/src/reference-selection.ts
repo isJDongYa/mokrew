@@ -75,6 +75,16 @@ async function slideSelection(project: Project, anchor: Extract<OfficeAnchor, { 
 
 const pdfGraphemes = new Intl.Segmenter('und',{granularity:'grapheme'});
 
+function pdfBoundary(item:Fields|undefined,offset:number) {
+  const value=text(item?.text);
+  if (!item || !Number.isSafeInteger(offset) || offset<0 || offset>value.length) throw unavailable();
+  if (offset===0 || offset===value.length) return;
+  if (pdfGraphemes.segment(value).containing(offset)?.index!==offset ||
+      (Array.isArray(item.glyphs) && !list(item.glyphs).some(glyph=>glyph.start===offset)) ||
+      (Array.isArray(item.compoundGlyphRanges) && item.compoundGlyphRanges.some(span=>
+        Array.isArray(span) && span[0]<offset && span[1]>offset))) throw unavailable();
+}
+
 function pdfTargetIndex(items: Fields[], address: Fields): number {
   return items.findIndex(item => {
     const source = { ...item, ...fields(item.source), ...fields(item.astSelection), ...fields(item.editTarget) };
@@ -125,11 +135,7 @@ async function pdfSelection(project: Project, anchor: Extract<OfficeAnchor, { fo
       const point = (address:Fields) => {
         const index = pdfTargetIndex(items,address);
         const offset = Number(address.offset);
-        const value = text(items[index]?.text);
-        if (index < 0 || !Number.isSafeInteger(offset) || offset < 0 || offset > value.length
-          || (offset > 0 && offset < value.length && pdfGraphemes.segment(value).containing(offset)?.index!==offset)
-          || (Array.isArray(items[index]?.glyphs) && offset!==value.length &&
-              !list(items[index]?.glyphs).some(glyph=>glyph.start===offset))) throw unavailable();
+        pdfBoundary(items[index],offset);
         return {index,offset};
       };
       const points = [n === anchorPage ? point(start.address) : undefined, n === focusPage ? point(end.address) : undefined];
@@ -153,11 +159,13 @@ async function pdfSelection(project: Project, anchor: Extract<OfficeAnchor, { fo
   const selected = targets.map(item => {
     const index = pdfTargetIndex(runs, item.address);
     if (index < 0) throw unavailable();
-    return text(runs[index]?.text);
+    return runs[index]!;
   });
-  if (!anchor.text) return selected.join('\n');
-  if (!selected.length || anchor.text.end > selected[0]!.length) throw unavailable();
-  return selected[0]!.slice(anchor.text.start, anchor.text.end);
+  if (!anchor.text) return selected.map(run=>text(run.text)).join('\n');
+  if (anchor.text.start>anchor.text.end) throw unavailable();
+  pdfBoundary(selected[0],anchor.text.start);
+  pdfBoundary(selected[0],anchor.text.end);
+  return text(selected[0]!.text).slice(anchor.text.start, anchor.text.end);
 }
 
 export async function readOfficeSelection(project: Project, anchor: OfficeAnchor, materialize: boolean): Promise<string | undefined> {

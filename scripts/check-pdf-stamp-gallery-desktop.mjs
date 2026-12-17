@@ -84,7 +84,9 @@ export async function checkPdfStampGalleryDesktop({activeDocument,call,host,eval
   const originalStamp=await until(stamp,'write the standard stamp appearance and metadata');
   assert.equal(originalStamp.iconName,'TopSecret');
   assert.equal(originalStamp.title,'PDF Desk');
-  assert.equal(originalStamp.createdAt,'D:'+selectedTime.slice(0,19).replace(/[-:T]/gu,'')+'Z');
+  assert.equal(originalStamp.createdAt,'D:'+selectedTime.slice(0,19).replace(/[-:T]/gu,'')+"+00'00'");
+  assert.equal(originalStamp.modifiedAt,originalStamp.createdAt);
+  assert.equal(originalStamp.reviewDate.epochMs,Math.floor(Date.parse(selectedTime)/1000)*1000);
   assert.ok(originalStamp.rect.every((value,index)=>Math.abs(value-[252,136,402,176][index])<.15));
   assert.equal((await status()).cursor,1);
   const frame=stage+' .pdf-annotation-transform[data-pdf-stamp]';

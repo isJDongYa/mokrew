@@ -18,7 +18,7 @@ const {readPdfAgentAst:read}=await load('document/pdfAgentAst');
 const {compilePdfDocumentAst:compile,parsePdfDocumentAst:parse}=await load('document/pdfDocumentAst');
 const {pdfLineBreakUnits}=await load('editing/pdfTextBlockLayout');
 const {createBlankPdfAst}=await component('blank-pdf');
-const {scanComposer}=await component('scan-compose');
+const {scanComposer,createScanPdfAst}=await component('scan-compose');
 const file='pdf-core-mokrew-k092-cjk-cid-20261214-a7d6.pdf';
 const pdf=readFileSync(join(folder,file));
 const text='合计（上海），发货。';
@@ -46,12 +46,51 @@ test('PDF-K-010 blank and scanned PDFs start from a document tree and have no em
   assert.deepEqual(restored.pages[0].dict.entries.MediaBox.map(Math.round),first.MediaBox.map(Math.round));
   assert.equal(restored.pages[0].dict.entries.Resources.kind,'dict');
   writeFileSync(join(output,'blank.pdf'),bytes);
-  const composer=scanComposer({context:async()=>canvas});
+  const drawing={context:async()=>canvas},composer=scanComposer(drawing);
   const bitmap={name:'signature-30-blue-review.png',bytes:readFileSync(join(folder,'signature-30-blue-review.png'))};
-  const run=signal=>composer.composeScanPdf([bitmap,bitmap],'Scans.pdf',{margin:12,paper:'a4',orientation:'portrait',dpi:144},signal);
+  const options={margin:12,paper:'a4',orientation:'portrait',dpi:144};
+  const run=signal=>composer.composeScanPdf([bitmap,bitmap],'Scans.pdf',options,signal);
   await assert.rejects(run(AbortSignal.abort()),/abort/iu);
+  const staged=await createScanPdfAst(drawing,[bitmap,bitmap],'Scans.pdf',options,new AbortController().signal);
+  assert.equal(staged.baseModel.originalBytes.length,0);
+  assert.equal(staged.pages.length,2);
+  assert.throws(()=>compile(staged,{mode:'incremental'}),/首次/u);
+  for(const ast of [a,staged]){
+    assert.equal(ast.model.security.decryption.status,'not-encrypted');
+    for(const scope of ['overview','capabilities','diagnostics','text','fields','outline','annotations','tables','paragraphs'])
+      assert.equal(read(ast,{scope}).scope,scope);
+    assert.equal(read(ast,{scope:'page',page:1}).page,1);
+    assert.equal(read(ast,{scope:'object',objectNumber:1}).value.kind,'dict');
+    assert.equal(read(ast,{scope:'search',query:'foo'}).items.length,0);
+    assert.equal(read(ast,{scope:'compilation'}).canCompile,true);
+  }
+  // Full compilation assigns new object numbers. Verify the bytes reached by each binding.
+  const {decodePdfStream}=await load('content/pdfStreamContexts');
+  const digest=(ast,ref)=>{
+    if(!ref)return;
+    const stream=ast.model.resolve(ref);
+    assert.equal(stream.kind,'stream');
+    return {kind:ref.kind,sha:createHash('sha256').update(decodePdfStream(stream,ast.model.objects)).digest('hex'),
+      mask:digest(ast,stream.dict.entries.SMask)};
+  };
+  const describe=ast=>({
+    root:ast.model.trailer.entries.Root,
+    pages:ast.pages.map(({dict})=>({
+      mediaBox:dict.entries.MediaBox.map(n=>Number(n.toFixed(4))),
+      source:digest(ast,dict.entries.Contents),
+      image:digest(ast,dict.entries.Resources.entries.XObject?.entries.ScanImage),
+    })),
+    images:read(ast,{scope:'objects'}).items.filter(i=>i.type==='image').map(i=>[i.page,i.item.width,i.item.height]),
+  });
+  const draft=describe(staged);
+  assert.equal(draft.root.objectNumber,1);
+  assert.ok(draft.pages.every(p=>p.image.kind==='ref' && p.source.kind==='ref' && Math.abs(p.mediaBox[2]-595.276)<.01));
+  assert.deepEqual(draft.images.map(i=>i[0]),[1,2]);
+  assert.deepEqual(describe(parse(compile(staged))),draft);
   const result=await run(new AbortController().signal);
   const scanned=parse(result);
+  assert.deepEqual(describe(scanned),draft);
+  writeFileSync(join(output,'creation.json'),JSON.stringify({draft,reopened:describe(scanned),blank:describe(a)},null,2));
   assert.equal(scanned.pages.length,2);
   const images=read(scanned,{scope:'objects'}).items.filter(i=>i.type==='image');
   assert.deepEqual(images.map(i=>i.page),[1,2]);

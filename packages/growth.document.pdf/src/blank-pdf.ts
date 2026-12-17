@@ -1,6 +1,7 @@
 import { pdfDict, pdfName, pdfRef } from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { preparePdfZeroOffsetRecovery } from './engine/pdfRuntime/document/pdfZeroOffsetRecovery.js';
 import { planPdfCompilation } from './engine/pdfRuntime/document/pdfDocumentCompiler.js';
 import { compilePdfDocumentAst, createAuthoredPdfAst, parsePdfDocumentAst } from './engine/pdfRuntime/document/pdfDocumentAst.js';
 
@@ -32,17 +33,26 @@ function describePdfStart(ast: ReturnType<typeof createAuthoredPdfAst>) {
 }
 
 // A template has its own lineage. Never append to it or publish an unverified rewrite.
-export function createPdfFromTemplate(source: Uint8Array | undefined, previewOnly: boolean) {
-  const ast = source === undefined ? createBlankPdfAst()
-    : parsePdfDocumentAst(source, { documentId: 'pdf:new:' + randomUUID() });
+export function createPdfFromTemplate(source: Uint8Array | undefined, previewOnly: boolean, repair?:'zero-offset') {
+  if (repair !== undefined && (!source || repair!=='zero-offset')) throw new Error('请选择要检查零偏移对象的 PDF。');
+  const planRecovery = repair && source ? preparePdfZeroOffsetRecovery(source) : undefined;
+  const ast = planRecovery?.ast ?? (source === undefined ? createBlankPdfAst()
+    : parsePdfDocumentAst(source, { documentId: 'pdf:new:' + randomUUID() }));
   const plan = planPdfCompilation(ast, 'full');
-  if (plan.blockers[0]) throw new Error('PDF 模板不可用。' + plan.blockers[0].message);
+  const blocker = plan.blockers[0];
+  if (blocker) {
+    const reason = blocker.code === 'signature' ? '完整重写无法保留原有签名。'
+      : blocker.code === 'encryption' ? '重写受保护的文件需要明确的加密策略。' : blocker.message;
+    throw new Error('PDF 模板不可用。' + reason);
+  }
   const structure = describePdfStart(ast);
-  if (previewOnly) return { structure };
+  const description = planRecovery ? {structure,recovery:planRecovery.recovery} : {structure};
+  if (previewOnly) return description;
   const bytes = compilePdfDocumentAst(ast, { mode: 'full' });
   const reopened = parsePdfDocumentAst(bytes, { repairPageTree: false });
   if (reopened.pageTreeRepairs.length || !isDeepStrictEqual(structure, describePdfStart(reopened))) {
     throw new Error('新建 PDF 与初始 AST 结构不一致');
   }
-  return { structure, bytes };
+  planRecovery?.verify(reopened);
+  return { ...description, bytes };
 }

@@ -59,18 +59,24 @@ function validateObjectStreamOffsets(objectStreamNumber, headerEntries, bodyLeng
         }
     }
 }
-function validateCompressedXrefEntries(objectStreamNumber, headerEntries, compressedEntries) {
+function validateCompressedXrefEntries(objectStreamNumber, headerEntries, compressedEntries, first, containerOffset) {
     const entriesByIndex = new Map();
     for (const entry of compressedEntries) {
+        const headerEntry = headerEntries[entry.objectStreamIndex];
+        const mismatch = (failure,message) => Object.assign(new Error(message),{
+            code:'pdf-object-stream-index',failure,objectStreamNumber,containerOffset,
+            objectNumber:entry.objectNumber,generationNumber:0,objectStreamIndex:entry.objectStreamIndex,
+            sectionOffset:entry.source.sectionStartOffset,
+            ...(headerEntry ? {declaredObjectNumber:headerEntry.objectNumber,decodedOffset:first+headerEntry.offset} : {}),
+        });
         if (!Number.isInteger(entry.objectStreamIndex) || entry.objectStreamIndex < 0 || entry.objectStreamIndex >= headerEntries.length) {
-            throw new Error(`Compressed xref entry ${entry.objectNumber} 0 points outside object stream ${objectStreamNumber}`);
+            throw mismatch('out-of-range',`Compressed xref entry ${entry.objectNumber} 0 points outside object stream ${objectStreamNumber}`);
         }
         if (entriesByIndex.has(entry.objectStreamIndex)) {
-            throw new Error(`Object stream ${objectStreamNumber} has duplicate compressed xref entries for index ${entry.objectStreamIndex}`);
+            throw mismatch('duplicate-slot',`Object stream ${objectStreamNumber} has duplicate compressed xref entries for index ${entry.objectStreamIndex}`);
         }
-        const headerEntry = headerEntries[entry.objectStreamIndex];
         if (!headerEntry || headerEntry.objectNumber !== entry.objectNumber) {
-            throw new Error(`Compressed xref entry ${entry.objectNumber} 0 points at object stream ${objectStreamNumber} index ${entry.objectStreamIndex}, but the header contains object ${headerEntry?.objectNumber ?? 'none'}`);
+            throw mismatch('identity-mismatch',`Compressed xref entry ${entry.objectNumber} 0 points at object stream ${objectStreamNumber} index ${entry.objectStreamIndex}, but the header contains object ${headerEntry?.objectNumber ?? 'none'}`);
         }
         entriesByIndex.set(entry.objectStreamIndex, entry);
     }
@@ -95,7 +101,8 @@ function expandObjectStream(objects, objectSources, objectStreamNumber, compress
     const body = decoded.subarray(first);
     validateObjectStreamOffsets(objectStreamNumber, headerEntries, body.length);
     // A newer revision can replace a compressed object without changing its old stream.
-    const entriesByIndex = validateCompressedXrefEntries(objectStreamNumber, headerEntries, compressedEntries);
+    const entriesByIndex = validateCompressedXrefEntries(objectStreamNumber,headerEntries,compressedEntries,
+        first,objectSources.get(objectKey(objectStreamNumber,0))?.offset);
     for (const [index, entry] of entriesByIndex) {
         if (index % 256 === 0) budget?.check('object-stream', location);
         const headerEntry = headerEntries[index];

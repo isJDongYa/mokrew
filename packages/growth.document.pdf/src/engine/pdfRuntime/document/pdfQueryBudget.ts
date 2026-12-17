@@ -1,6 +1,15 @@
 type Data = Record<string, unknown>;
 type Signal = Pick<AbortSignal, 'throwIfAborted'>;
 
+function limitedSection(section:Data, items:unknown[] | string) {
+  const part = {...section, items, truncated:true};
+  const source = section.source as Data | undefined;
+  if (section.kind !== 'bytes' || source?.space !== 'encoded-stream') return part;
+  const file = source.fileSpan as Data | undefined;
+  return {...part, source:{...source, end:Number(source.start)+items.length,
+    ...(file ? {fileSpan:{...file,end:Number(file.start)+items.length}} : {})}};
+}
+
 function bound(value:unknown, fallback:number, min:number, max:number, name:string):number {
   if (value === undefined) return fallback;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max)
@@ -53,7 +62,7 @@ export function pdfQueryBudget(request:Data, parent?:Signal, snapshot?:object) {
           signal.throwIfAborted();
           const count = Math.floor((start + end) / 2);
           const part = list.slice(0, count);
-          const page = {...full, ...(section ? {section:{...section, items:part, truncated:true}} : {[key]:part}),
+          const page = {...full, ...(section ? {section:limitedSection(section,part)} : {[key]:part}),
             returned:{offset,count}, complete:false, reason:'byte-limit', nextOffset:offset + count};
           const encoded = JSON.stringify(page, hide);
           if (Buffer.byteLength(encoded) <= maxBytes) {

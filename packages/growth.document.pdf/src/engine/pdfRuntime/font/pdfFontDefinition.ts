@@ -105,6 +105,10 @@ export function createPdfFontDefinition(objects, resourceName, fontDict, fontRef
         defaultWidth,
         ascent: numericValue(dictValue(objects,descriptor,'Ascent')) ?? 800,
         descent: numericValue(dictValue(objects,descriptor,'Descent')) ?? -200,
+        // Markup must cover descenders even when a standard font has no
+        // descriptor. Keep this fallback separate from caret and layout metrics.
+        markupBounds: [numericValue(dictValue(objects,descriptor,'Ascent')) ?? 800,
+            numericValue(dictValue(objects,descriptor,'Descent')) ?? -250],
         toUnicode,
         encoding: encodingMaps.unicode,
         encodingGlyphNames: encodingMaps.glyphNames,

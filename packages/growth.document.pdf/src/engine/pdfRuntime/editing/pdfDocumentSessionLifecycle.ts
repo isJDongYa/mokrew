@@ -22,6 +22,7 @@ import { verifiedPdfEditPolicy, requireCertifiedCommands } from './pdfCertifiedA
 import { pdfQueryUsage } from '../document/pdfQueryBudget.js';
 import { pdfContentCacheUsage, evictPdfContentCache } from '../document/pdfDocumentContentAst.js';
 import { clearOcrCandidates, captureOcrRollback, pdfOcrCandidateUsage } from '../document/pdfOcrCandidates.js';
+import { attachmentResources } from '../document/pdfAttachmentResources.js';
 import { pdfAffectedPages, pdfChangeLinks } from '../document/pdfChangeImpact.js';
 
 const verifiedCertification = Symbol('verified PDF certification');
@@ -102,10 +103,10 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     state() { return pdfEditingSessionState(this); }
 
-    stage(command) {
+    stage(command, replay = false) {
       const before = this.documentAst;
       const result = editPdfDocumentAst(before, command, {
-        clock: this.clock,
+        clock: this.clock, replay,
         environmentBonds:this.environmentBonds,
         validateCommand,
         buildMutation: this.#legacyPageReorder?.buildMutation ?? ((model, commands) => buildMutation(model, commands, this.environmentBonds)),
@@ -119,9 +120,13 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       return {...result, affectedPages, changes:pdfChangeLinks(before,after,structuralChanges)};
     }
 
-    apply(command) {
+    // A stored command already owns its original timestamps, including the
+    // absence of a timestamp on older commands. Never consult today's clock.
+    replay(command) { return this.apply(command, true); }
+
+    apply(command, replay = false) {
       const before = this.documentAst;
-      const {ast:after,replayCommand,structuralChanges,affectedPages,changes,pageRelations}=this.stage(command);
+      const {ast:after,replayCommand,structuralChanges,affectedPages,changes,pageRelations}=this.stage(command, replay);
       if (before === after) return Object.freeze({ changed: false, revision: before.revision });
       if (this.cleanCursor > this.cursor) this.cleanCursor = -1;
       this.history.splice(this.cursor);
@@ -131,6 +136,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
         command: replayCommand,
       }));
       clearOcrCandidates(before);
+      attachmentResources.retire(before);
       this.documentAst = after;
       this.model = after.model;
       this.cursor += 1;
@@ -150,6 +156,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       const historyBefore = [...this.history];
       const astBefore = this.documentAst;
       const restoreSuggestions = captureOcrRollback(astBefore);
+      const restoreAttachments = attachmentResources.captureRollback(astBefore);
       const cursorBefore = this.cursor;
       const cleanCursorBefore = this.cleanCursor;
       const result = this.apply(command);
@@ -163,6 +170,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
           if (this.documentAst !== astAfter) return false;
           this.history = historyBefore;
           restoreSuggestions();
+          attachmentResources.retire(astAfter);
+          restoreAttachments();
           this.documentAst = astBefore;
           this.model = astBefore.model;
           this.cursor = cursorBefore;
@@ -176,6 +185,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       if (this.cursor === 0) return false;
       const prior = this.history[this.cursor - 1].before();
       clearOcrCandidates(this.documentAst);
+      attachmentResources.retire(this.documentAst);
       this.cursor -= 1;
       this.documentAst = prior;
       this.model = this.documentAst.model;
@@ -186,6 +196,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       if (this.cursor >= this.history.length) return false;
       const next = this.history[this.cursor].after();
       clearOcrCandidates(this.documentAst);
+      attachmentResources.retire(this.documentAst);
       this.documentAst = next;
       this.model = this.documentAst.model;
       this.cursor += 1;
@@ -247,7 +258,10 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
 
     close() {
       this.releaseDerivedResources();
-      if (this.documentAst) clearOcrCandidates(this.documentAst);
+      if (this.documentAst) {
+        clearOcrCandidates(this.documentAst);
+        attachmentResources.retire(this.documentAst);
+      }
       this.#protection?.close();
       this.history.splice(0);
       this.documentAst = undefined;

@@ -1,4 +1,5 @@
-import { pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
+import { publicPdfDiagnostics, publicContentDiagnostics } from './pdfAgentDiagnostics.js';
+import { pdfPageViewportSize,pdfPageUserSpaceTransform,pdfPageToUserTransform } from '../geometry/pdfPageGeometry.js';
 import { restrictedPdfObjects } from './pdfRestrictedObjects.js';
 import { readOcrCandidates } from './pdfOcrCandidates.js';
 import { pdfQueryBudget } from './pdfQueryBudget.js';
@@ -6,14 +7,16 @@ import { assertPdfDocumentAst } from './pdfDocumentAst.js';
 import { PdfCertificateRequired, PdfPasswordRequired, summarizePdfAccess } from './pdfDocumentAccess.js';
 import type { PdfReadAccess } from '@mokrew/contracts/document-engine';
 import { planPdfCompilation } from './pdfDocumentCompiler.js';
-import { createPdfRenderDocument } from '../pdfEngine.js';
+import { extractPdfPageLabels } from './pdfPageLabelStructure.js';
 import { readPdfPageDecorations } from '../editing/pdfPageDecorations.js';
 import { measurePdfPagePath, readPdfPageMeasurements } from './pdfAnnotationMeasurement.js';
-import { readPdfSemanticAst } from './pdfSemanticAst.js';
+import { readPdfSemanticAst,selectPdfPages } from './pdfSemanticAst.js';
+import type { PdfObjectHitContext } from '../geometry/pdfObjectPoint.js';
+import type { AttachmentBinding } from './pdfAttachmentResources.js';
 import { record } from '@mokrew/contracts/schema';
 import { isPdfDict, isPdfRef, isPdfStream, objectKey } from '../syntax/pdfValues.js';
-import { effectivePdfVersion } from './pdfDocumentHeader.js';
-import { readPdfAstContentStream, readPdfAstOperation } from './pdfDocumentAst.js';
+import { pdfVersionDeclarations } from './pdfDocumentHeader.js';
+import { readPdfAstContentStream, readPdfAstOperation, readPdfPageContentMember } from './pdfDocumentAst.js';
 import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 
 type PdfAst = ReturnType<typeof createPdfDocumentAst>;
@@ -55,7 +58,12 @@ function previewValue(value: unknown, depth = 0): unknown {
 
 // Paths stay within one object. An indirect reference must be queried explicitly,
 // so a cyclic document cannot cause unbounded recursive expansion.
-function expand(value:unknown, request:Record<string,unknown>, changed?:boolean) {
+type PdfExpansion = {
+  section?:{path:unknown[];kind:string;offset:number;total:number;items:unknown;truncated:boolean};
+  complete?:boolean;
+  nextOffset?:number;
+};
+function expand(value:unknown, request:Record<string,unknown>, changed?:boolean):PdfExpansion {
   if (request.path===undefined) return {};
   const path=request.path;
   if (!Array.isArray(path) || path.length>16 || path.some(key=>typeof key==='string'
@@ -82,7 +90,7 @@ function expand(value:unknown, request:Record<string,unknown>, changed?:boolean)
     return {section:{path,kind,offset,total,items,truncated:next<total},complete:next>=total,
       ...(next<total ? {nextOffset:next} : {})};
   };
-  if (entry===null) return page('null',1,[null]);
+  if (entry===null) return page('null',1,offset===0?[null]:[]);
   if (entry===undefined) return page('unreadable',0,[]);
   if (typeof entry==='string') return page('string',entry.length,entry.slice(offset,offset+limit));
   if (Buffer.isBuffer(entry)) return page('bytes',entry.length,Array.from(entry.subarray(offset,offset+limit)));
@@ -92,37 +100,39 @@ function expand(value:unknown, request:Record<string,unknown>, changed?:boolean)
     return page('dict',keys.length,keys.slice(offset,offset+limit).map(key=>({key,value:previewValue(entry.entries[key],2)})));
   }
   if (Array.isArray(entry)) return page('array',entry.length,entry.slice(offset,offset+limit).map(item=>previewValue(item,2)));
-  return page(entry?.kind ?? typeof entry,1,[previewValue(entry)]);
+  return page(entry?.kind ?? typeof entry,1,offset===0?[previewValue(entry)]:[]);
 }
 
 // Raw inspection can locate any instruction. Only an actual, unique editable
 // text run can confer a writable target, including when looking up by node ID.
 function textTargets(ast:PdfAst,ref:PdfRef,options:Options) {
-  let allowed:Set<string>|undefined;
+  let allowed:Map<string,Record<string,unknown>>|undefined;
   return (nodeId:string,operand:number)=>{
     if (!allowed) {
-      allowed=new Set<string>();
-      if (options.readOnly) return false;
+      allowed=new Map();
+      if (options.readOnly) return undefined;
       const pages=ast.pages.flatMap((entry:any,index:number)=>{
         const raw=entry.dict.entries.Contents;
         const value=ast.model.resolve(raw);
         return (Array.isArray(value) ? value : [raw]).filter(r=>isPdfRef(r) &&
           r.objectNumber===ref.objectNumber && r.generationNumber===ref.generationNumber).map(()=>index+1);
       });
-      if (pages.length!==1) return false;
+      if (pages.length!==1) return undefined;
       try {
         const result=readPdfSemanticAst(ast,{scope:'selection',page:pages[0]},options);
         if ('pages' in result) for (const run of result.pages?.[0]?.textItems ?? []) {
           const target=run.editTarget;
-          if (target) allowed.add(String(target.nodeId)+'/'+String(target.textOperandIndex));
+          if (target && target.streamObjectNumber===ref.objectNumber &&
+            target.streamGenerationNumber===ref.generationNumber)
+            allowed.set(String(target.nodeId)+'/'+String(target.textOperandIndex),target);
         }
       } catch {
         options.signal?.throwIfAborted();
         // A damaged page can still be inspected as syntax.
-        return false;
+        return undefined;
       }
     }
-    return allowed.has(nodeId+'/'+operand);
+    return allowed.get(nodeId+'/'+operand);
   };
 }
 
@@ -133,17 +143,23 @@ function inspectOperation(operation: Operation, index: number, ast: PdfAst, edit
   const textCount = operator === 'TJ' && Array.isArray(last)
     ? last.filter(item => typeof item === 'string').length
     : (operator === 'Tj' || operator === "'" || operator === '"') && typeof last === 'string' ? 1 : 0;
-  const targets=Array.from({length:textCount},(_,textOperandIndex)=>({...base,textOperandIndex}))
-    .filter(target=>editable(target.nodeId,target.textOperandIndex));
+  // Return the exact target issued for this revision and operand. Recreating
+  // it from the handle drops the stream generation and operator position.
+  const restriction=operation.fragments?'continued-stream':operation.operandSources?'split-operands':undefined;
+  const targets=restriction ? [] : Array.from({length:textCount},(_,textOperandIndex)=>editable(meta.nodeId,textOperandIndex))
+    .filter(target=>target!==undefined);
   return {
     index,
     nodeId: meta.nodeId, handle:base,
     operator,
     operands: previewValue(operands),
     sourceSpan,
+    ...(operation.operandSources ? {operandSources:operation.operandSources} : {}),
+    ...(operation.fragments ? {fragments:operation.fragments} : {}),
+    ...(restriction ? {readOnly:true,reason:restriction} : {}),
     ...(!textCount ? {} : {
       textOperands: textCount,
-      ...(targets.length ? {editTarget:targets[0]} : {readOnly:true,reason:'no-editable-native-run'}),
+      ...(targets.length ? {editTarget:targets[0]} : {readOnly:true,reason:restriction??'no-editable-native-run'}),
       ...(textCount > 1 && targets.length ? {editTargets:targets} : {}),
     }),
   };
@@ -154,7 +170,9 @@ function inspectPage(ast: PdfAst, page: number) {
   const raw = entry.dict.entries.Contents;
   const contents = ast.model.resolve(raw);
   return {
-    page, nodeId: entry.meta.nodeId, ref: entry.pageRef, ...pdfPageViewportSize(entry),
+    page, pageId:entry.meta.nodeId, nodeId: entry.meta.nodeId, ref: entry.pageRef, ...pdfPageViewportSize(entry),
+    coordinates:{origin:'bottom-left',unit:'pt',userToPage:pdfPageUserSpaceTransform(entry),
+      pageToUser:pdfPageToUserTransform(entry)},
     handle:{documentId:ast.documentId,revision:ast.revision,nodeId:entry.meta.nodeId},
     boxes:Object.fromEntries((['mediaBox','cropBox','bleedBox','trimBox','artBox'] as const).map(key=>{
       const name=key[0]!.toUpperCase()+key.slice(1);
@@ -179,9 +197,9 @@ function inspectObject(ast: PdfAst, ref: PdfRef) {
         .filter(([key])=>!['Length','Filter','DecodeParms','DP','F','FFilter','FDecodeParms','DL'].includes(key)))}) } : previewValue(object.value) };
 }
 
-type Options = { filePath?:string; environmentBonds?:unknown; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean; access?:PdfReadAccess };
+type Options = { filePath?:string; environmentBonds?:unknown; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean; access?:PdfReadAccess; bindAttachment?:AttachmentBinding; hitContext?:PdfObjectHitContext };
 
-function authorizePdfAgentAst(ast: PdfAst, options: Options) {
+function authorizePdfAgentAst(ast: PdfAst, options: Options, policyOnly=false) {
   assertPdfDocumentAst(ast);
   options.signal?.throwIfAborted();
   // Callers can reduce permissions but cannot grant more than the authenticated AST allows.
@@ -190,6 +208,7 @@ function authorizePdfAgentAst(ast: PdfAst, options: Options) {
     if (ast.model.security.publicKeyHandler) throw new PdfCertificateRequired();
     throw new PdfPasswordRequired();
   }
+  if (policyOnly && actual?.copy===false) return actual;
   if (actual?.copy === false || options.access?.copy === false)
     throw new Error('当前 PDF 的用户权限不允许读取文档内容。');
   return actual;
@@ -207,7 +226,7 @@ export async function readPdfAgentSignatures(ast:PdfAst, value:unknown, options:
   const limit=integer(request.limit ?? 20,'签名数量',1,100);
   const {inspectPdfSignatures}=await import('./pdfSignatureInspection.js');
   budget.signal.throwIfAborted();
-  const report=await inspectPdfSignatures(ast.baseModel,{signal:options.signal});
+  const report=await inspectPdfSignatures(ast.baseModel,{signal:budget.signal});
   const items=report.entries.slice(offset,offset+limit);
   return budget.finish({scope:'signatures',documentId:ast.documentId,revision:ast.revision,
     ...(actual?{protectedSource:true}:{}),source:{sha256:ast.source.digest,kind:'ast-base',
@@ -216,16 +235,41 @@ export async function readPdfAgentSignatures(ast:PdfAst, value:unknown, options:
     total:report.entries.length,items,...(offset+limit<report.entries.length?{nextOffset:offset+limit}:{})},true);
 }
 
+// The set is independent of the file. Do not enumerate native nodes,
+// attachment names, signatures, page counts or even the document digest
+// when an authenticated source disallows copying.
+const protectedScopes=[
+  'overview','page','selection','text','search','objects','annotations','fields','outline',
+  'attachments','paragraphs','tables','node','content-stream','object','diagnostics','compilation',
+  'ocr-candidates','signatures','layers','text-sources',
+];
+function restrictedReadPolicy(ast:PdfAst,request:Record<string,unknown>,options:Options) {
+  if (Object.keys(request).some(key=>!['scope','offset','limit','maxBytes','timeoutMs'].includes(key)))
+    throw new Error('受限 PDF 只提供权限摘要，不能指定内容、对象或编辑目标。');
+  const budget=pdfQueryBudget(request,options.signal,ast);
+  const offset=integer(request.offset??0,'权限起点',0,protectedScopes.length);
+  const limit=integer(request.limit??40,'权限数量',1,100);
+  const items=protectedScopes.slice(offset,offset+limit).map(feature=>({
+    feature,operation:'document_read',query:'denied',reasonCode:'pdf-copy-restricted',
+    reason:'文档禁止复制，不提供该范围的内容或对象信息。',
+  }));
+  return budget.finish({scope:'capabilities',protectedSource:true,policyOnly:true,items,offset,
+    ...(offset+items.length<protectedScopes.length?{nextOffset:offset+items.length}:{})},true);
+}
+
 export function readPdfAgentAst(ast: PdfAst, value: unknown, options: Options = {}) {
-  const actual=authorizePdfAgentAst(ast,options);
+  const request = record(value, 'PDF AST 读取范围');
+  const actual=authorizePdfAgentAst(ast,options,request.scope==='capabilities');
+  if (actual?.copy===false) return restrictedReadPolicy(ast,request,options);
   const readOnly = options.readOnly || ast.source.ending?.incompleteAt !== undefined
     || actual?.modify === false || options.access?.modify === false;
-  const request = record(value, 'PDF AST 读取范围');
   const layerQuery=request.layerMode!==undefined || request.layerVisibility!==undefined;
   if(request.layerMode!==undefined && request.layerMode!=='visible' && request.layerMode!=='all') throw new Error('PDF 图层范围无效');
   if (layerQuery && (!['text','objects'].includes(String(request.scope)) || request.editHints===true))
     throw new Error('显式图层只支持只读的 PDF 文字和对象查询');
   const budget = pdfQueryBudget(request, options.signal, ast);
+  if (request.streamIndex!==undefined && (request.scope!=='content-stream' || request.page===undefined))
+    throw new Error('内容流出现序号需要同时指定页面');
   let selector=request;
   if(request.handle!==undefined) {
     const handle=record(request.handle,'PDF 节点句柄');
@@ -236,7 +280,8 @@ export function readPdfAgentAst(ast: PdfAst, value: unknown, options: Options = 
     selector={...request,nodeId:handle.nodeId};
   }
   if ((request.point!==undefined || request.intent!==undefined) &&
-      (request.scope!=='page' || !Array.isArray(request.point) || request.point.length!==2 || !request.point.every(Number.isFinite)))
+      ((request.scope!=='page' && request.scope!=='selection' && !(request.scope==='objects' && request.intent===undefined))
+      || !Array.isArray(request.point) || request.point.length!==2 || !request.point.every(Number.isFinite)))
     throw new Error('请为 PDF 页面指定有效的点坐标');
   if ((request.measurePath!==undefined || request.measureKind!==undefined) &&
       (request.scope!=='page' || request.measurePath===undefined)) throw new Error('请为 PDF 页面指定测量路径');
@@ -259,7 +304,19 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const changed=ast.contentStreams.has(key);
     const data=changed ? {...current,dict:{kind:'dict',entries:Object.fromEntries(Object.entries(current.dict.entries)
       .filter(([name])=>!['Length','Filter','DecodeParms','DP','F','FFilter','FDecodeParms','DL'].includes(name)))}} : current;
-    return {object,...expand(data,request,changed)};
+    const expansion=expand(data,request,changed);
+    const section=expansion.section;
+    if (section?.kind==='bytes' && section.path.length===1 && section.path[0]==='data'
+        && isPdfStream(current) && Array.isArray(section.items)) {
+      const start=section.offset,end=start+section.items.length;
+      const node=ast.objectNodes.get(key)!;
+      const span=current.source?.dataSpan;
+      const physical=node.meta.dirtyState==='clean' && !ast.model.security.encrypted && span
+        && span.endOffset-span.startOffset===section.total;
+      return {object,...expansion,section:{...section,source:{space:'encoded-stream',start,end,
+        ...(physical?{fileSpan:{start:span.startOffset+start,end:span.startOffset+end}}:{})}}};
+    }
+    return {object,...expansion};
   }
   if (scope==='ocr-candidates') {
     const page=integer(request.page ?? 1,'PDF 页码',1,ast.pages.length);
@@ -282,34 +339,46 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     return {...identity,scope,...restrictedPdfObjects(ast,offset,limit,options)};
   }
   if (scope === 'overview') {
-    const {structure} = createPdfRenderDocument(ast);
+    const { headerVersion, catalogVersion, versionSource, effectiveVersion } = pdfVersionDeclarations(model);
+    const {pageLabels} = extractPdfPageLabels(model);
     const offset = integer(request.offset ?? 0, '页面起点', 0, ast.pages.length);
     const limit = request.limit === undefined ? ast.pages.length : integer(request.limit, '页面数量', 1, 100);
     return {
       ...(offset + limit < ast.pages.length ? {nextOffset:offset + limit} : {}),
       capabilities:{ read:true, edit:!options.readOnly },
       permissions:options.access ?? {encrypted:false},
-      pages:ast.pages.slice(offset,offset+limit).map((entry:{meta:{nodeId:string}},index:number)=>({page:offset+index+1,pageId:entry.meta.nodeId,label:structure.pageLabels[offset+index]?.label ?? String(offset+index+1)})),
+      pages:ast.pages.slice(offset,offset+limit).map((entry:{meta:{nodeId:string}},index:number)=>({page:offset+index+1,
+        pageId:entry.meta.nodeId,
+        label:pageLabels[offset+index]?.label ?? String(offset+index+1)})),
       ...identity, scope, format: 'pdf',
-      version: effectivePdfVersion(model),
-      syntax:{headerVersion:ast.source.headerVersion,catalogVersion:ast.source.catalogVersion,
-        versionSource:ast.source.versionSource,ending:ast.source.ending,revisionCount:model.xref.revisions.length,
+      version: effectiveVersion,
+      syntax:{headerVersion,catalogVersion,versionSource,
+        ending:ast.source.ending,revisionCount:model.xref.revisions.length,
         repairs:{xref:ast.source.crossReferenceRepairs,pages:ast.source.pageTreeRepairs}},
       pageCount: ast.pages.length,
       objectCount: ast.objectNodes.size,
       root: model.trailer.entries.Root,
-      diagnostics: ast.diagnostics.slice(0, 20),
+      diagnostics: publicPdfDiagnostics(ast,ast.diagnostics.slice(0,20),options.signal),
       diagnosticCount: ast.diagnostics.length,
     };
   }
-  if (scope === 'page') {
-    const page = integer(request.page, 'PDF 页码', 1, ast.pages.length);
+  if (scope === 'page' || (scope==='selection' && request.point!==undefined)) {
+    const {pageLabels}=extractPdfPageLabels(model);
+    if (request.lastPage!==undefined) throw new Error('PDF 页面查询只允许指定一页。');
+    const numbers=request.pageId!==undefined || request.label!==undefined
+      ? selectPdfPages(ast,pageLabels,request) : [integer(request.page,'PDF 页码',1,ast.pages.length)];
+    if (numbers.length!==1) throw new Error('PDF 页标签对应多页，请使用页号或页面 ID。');
+    const page=numbers[0]!;
     const projected=request.point===undefined ? undefined : readPdfSemanticAst(ast,
       {scope:'selection',page,point:request.point,space:request.space,intent:request.intent,order:'drawing'},options);
     const selected=ast.pages[page-1]!;
+    if (scope==='selection') {
+      if (!projected || !('hit' in projected) || !projected.hit) throw new Error('无法查询 PDF 点选目标。');
+      return {...identity,scope,page,pageId:selected.meta.nodeId,hit:projected.hit};
+    }
     const viewports=readPdfPageMeasurements(ast.model,selected.dict);
     const decorations=readPdfPageDecorations(ast.model,selected);
-    return { ...identity, scope, ...inspectPage(ast, page),
+    return { ...identity, scope, ...inspectPage(ast, page),label:pageLabels[page-1]?.label??String(page),
       ...(viewports.length ? {measurements:viewports} : {}),
       ...(decorations.length?{decorations}:{}),
       ...(request.measurePath!==undefined ? {measurement:measurePdfPagePath(ast.model,selected,request)} : {}),
@@ -325,14 +394,17 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const pageIndex = ast.pages.findIndex((page: { meta: { nodeId: string } }) => page.meta.nodeId === request.nodeId);
     if (pageIndex >= 0) return { ...identity, scope, node: inspectPage(ast, pageIndex + 1),
       ...expand(ast.pages[pageIndex]!.dict,request) };
-    const result = readPdfAstOperation(ast, request.nodeId);
+    const result = readPdfAstOperation(ast, request.nodeId,options.signal);
     if (!result?.operation) throw new RangeError('PDF 内容流节点不存在或已失效');
     return { ...identity, scope, ref: result.ref, node: inspectOperation(result.operation, result.operatorIndex, ast,textTargets(ast,result.ref,options)),
       ...expand(result.operation.operands,request) };
   }
-  if (scope !== 'content-stream' && scope !== 'object') return {
-    ...identity, scope, ...readPdfSemanticAst(ast,request,options),
-  };
+  if (scope !== 'content-stream' && scope !== 'object') {
+    const result=readPdfSemanticAst(ast,request,options);
+    if (scope==='diagnostics' && 'items' in result) return {...identity,scope,...result,
+      items:publicPdfDiagnostics(ast,result.items as typeof ast.diagnostics,options.signal)};
+    return {...identity,scope,...result};
+  }
   const ref: PdfRef = {
     kind: 'ref',
     objectNumber: integer(request.objectNumber, 'PDF 对象号', 1),
@@ -344,7 +416,7 @@ function query(ast: PdfAst, value: unknown, options: Options) {
   }
   const offset = integer(request.offset ?? 0, '操作起点', 0);
   const limit = integer(request.limit ?? 40, '操作数量', 1, 100);
-  let compatibilityDepth = 0;
+  let streamIndex:number|undefined;
   if (request.page !== undefined) {
     const page = ast.pages[integer(request.page,'PDF 页码',1,ast.pages.length)-1]!;
     const raw = page.dict.entries.Contents;
@@ -352,20 +424,25 @@ function query(ast: PdfAst, value: unknown, options: Options) {
     const refs = Array.isArray(resolved) ? resolved : [raw];
     const indexes = refs.flatMap((entry,index)=>isPdfRef(entry) && entry.objectNumber===ref.objectNumber &&
       entry.generationNumber===ref.generationNumber ? [index] : []);
-    if (indexes.length!==1) throw new Error('页面中找不到唯一的 PDF 内容流');
-    for (const entry of refs.slice(0,indexes[0])) {
-      options.signal?.throwIfAborted();
-      const prior = isPdfRef(entry) ? readPdfAstContentStream(ast,entry,{compatibilityDepth}) : undefined;
-      if (!prior || prior.opaque) throw new Error('无法确定前置内容流的兼容范围');
-      compatibilityDepth=prior.compatibilityDepth;
+    if (request.streamIndex!==undefined) {
+      streamIndex=integer(request.streamIndex,'内容流出现序号',0,refs.length-1);
+      if (!indexes.includes(streamIndex)) throw new Error('页面内容流出现序号与引用不匹配');
+    } else {
+      if (indexes.length!==1) throw new Error('页面中找不到唯一的 PDF 内容流');
+      streamIndex=indexes[0];
     }
   }
-  const stream = readPdfAstContentStream(ast, ref, {compatibilityDepth});
+  const stream=streamIndex===undefined ? readPdfAstContentStream(ast, ref)
+    : readPdfPageContentMember(ast,Number(request.page),streamIndex,options.signal);
   if (!stream) throw new RangeError('PDF 内容流不存在或不能解析');
   const nodes = stream.nodes;
   const writable=textTargets(ast,ref,options);
   return {
-    ...identity, scope, ref, total: nodes.length, offset, complete:offset+limit>=nodes.length && !stream.opaque, opaque: stream.opaque, diagnostics: stream.diagnostics.slice(0, 20),
+    ...identity, scope, ref, total: nodes.length, offset, complete:offset+limit>=nodes.length && !stream.opaque, opaque: stream.opaque,
+    ...(streamIndex===undefined ? {} : {page:request.page,streamIndex}),
+    ...(stream.continued ? {continued:true,readOnly:true} : {}),
+    ...(stream.trailingOperandCount ? {trailingOperandCount:stream.trailingOperandCount,trailingSpan:stream.trailingSpan} : {}),
+    ...publicContentDiagnostics(stream),
     nodes: nodes.slice(offset, offset + limit).map((operation, index) => inspectOperation(operation, offset + index, ast,writable)),
     ...(offset + limit < nodes.length ? { nextOffset: offset + limit } : {}),
   };

@@ -52,6 +52,7 @@ const permissions: Record<number, Caption> = {
 };
 const certificationChangeLabels: Record<string, Caption> = {
   unchanged: ['签名后无文档内容变化', 'No document changes after signing'],
+  'approval-signatures': ['签名后仅追加了审批签名及对应签名域的值', 'Only approval signatures and their field values were added'],
   'permitted-form-fill': ['签名后仅填写了允许的表单字段', 'Later changes are limited to permitted field values'],
   'permitted-annotations': ['签名后只改动了允许编辑的批注', 'Later changes are limited to permitted annotations'],
   'forbidden-annotations': ['签名后的批注修改超出认证允许范围', 'Later annotation changes exceed the certification permissions'],

@@ -28,6 +28,7 @@ export type PdfReviewTools = {
   readAlternatePresentation?: (id: string, signal: AbortSignal) => Promise<Fields>;
   openMedia?: () => void;
   generateContents?: (anchor:HTMLElement) => void;
+  batchOutput?: (purpose:'office'|'ocr') => void;
   previewOffice?: (format: 'pptx'|'xlsx'|'docx', anchor:HTMLElement) => void;
   open: () => void;
   selectAnnotations?:()=>void;
@@ -73,7 +74,11 @@ export type PdfReviewTools = {
   eraseInkPath?: (strategy:'stroke'|'path')=>void;
   pasteImage?: ()=>Promise<void>;
   addPlacedAnnotation?: (operation:Fields)=>Promise<void>;
-  previewDecoration?: { inspect:PdfDecorationPreview; signal:AbortSignal };
+  previewDecoration?: {
+    inspect: PdfDecorationPreview;
+    signal: AbortSignal;
+    commitLabels(edit: Fields, revision: number, signal: AbortSignal): Promise<void>;
+  };
   textBlockActions?: { style:(selection:PdfSelection,style:Fields)=>Promise<void>; remove:(anchor:HTMLElement,selection:PdfSelection)=>void };
   preserveTextSelection?: () => (() => void) | undefined;
   previewTextFormat?: (edit?:Fields,signal?:AbortSignal)=>Promise<void>;
@@ -83,6 +88,7 @@ export type PdfReviewTools = {
   signatures: () => Promise<void>;
   protection: () => Promise<void>;
   openOcr: () => void;
+  regionText?: () => void;
   editOcr: (page: number, blockRef: string, text: string) => Promise<Fields>;
   openScan: () => void;
   compare: () => void;

@@ -10,6 +10,7 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
     const items=[];
     let stack=[];
     let clips=[];
+    let textClip;
     let draft;
     let serializedPoints=0;
     const reserveHit = pointCount => {
@@ -25,11 +26,31 @@ export function createPdfPathHitCollector(inspectRectangles=false) {
         // A form is isolated from its caller, except for inherited clips.
         // Keep one page-wide object and point budget across all invocations.
         enterForm(box) {
-            const saved={clips,draft,stack};
+            const saved={clips,draft,stack,textClip};
             clips=clips && box && clips.length<64 ? [...clips,box] : null;
             stack=[];
             draft=undefined;
-            return ()=>{ ({clips,draft,stack}=saved); };
+            textClip=undefined;
+            return ()=>{ ({clips,draft,stack,textClip}=saved); };
+        },
+        beginText() { textClip=[]; },
+        glyphClip(path,matrix) {
+            if (!clips || !textClip) return;
+            for (const command of path) {
+                if (textClip.length>14_000) {
+                    textClip=null;
+                    return;
+                }
+                appendPdfHitPath(textClip,command,matrix);
+            }
+        },
+        // Glyph outlines form one nonzero clipping path at ET. Intersecting
+        // individual glyphs here would erase text with disjoint letters.
+        endText() {
+            if (textClip===null) clips=null;
+            else if (textClip?.length && clips) clips=clips.length>=64 ? null
+                : [...clips,{points:textClip,matrix:IDENTITY_PDF_MATRIX,rule:'nonzero'}];
+            textClip=undefined;
         },
         stack(operator) {
             if (operator==='q') stack.push(clips);

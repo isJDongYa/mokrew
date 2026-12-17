@@ -91,7 +91,10 @@ export function parsePdfCrossReference(buffer, options: PdfXrefOptions = {}) {
         nextSource = prev !== null ? { kind: 'previous', fromOffset: section.startOffset } : nextSource;
     }
     if (nextOffset!==null) {
-        throw new PdfSyntaxError('PDF cross-reference Prev cycle at offset '+nextOffset,nextOffset);
+        const lastTrustedOffset = nextSource.fromOffset;
+        throw Object.assign(new PdfSyntaxError('PDF cross-reference Prev cycle at offset '+nextOffset
+            +' from section '+lastTrustedOffset,nextOffset),
+            {failure:'prev-cycle',lastTrustedOffset,sectionCount:sections.length});
     }
     const trailing=skipPdfTrivia(buffer,marker.endOffset);
     const ending={

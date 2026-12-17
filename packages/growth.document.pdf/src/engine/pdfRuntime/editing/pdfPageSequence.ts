@@ -129,7 +129,7 @@ export function editablePageTreeContext(model, pages) {
     if (count !== pages.length || orderedPageKeys.some((key, index) => key !== expectedPageKeys[index])) {
         throw new Error('PDF Page Tree order does not match the parsed page sequence');
     }
-    if (nodes.get(refKey(rootRef)).value.entries.Parent !== undefined) {
+    if (model.resolve(nodes.get(refKey(rootRef)).value.entries.Parent) != null) {
         throw new Error('PDF Page Tree root must not have a Parent');
     }
     assertPageTreeNodesHaveNoExternalReferences(model, rootRef, nodes, new Set([...nodes.keys(), ...orderedPageKeys]),indirectKids);
@@ -140,7 +140,7 @@ export function materializePdfPageTreeLeafEntries(model, page, parentRef) {
     if (!isPdfDict(page?.dict)) throw new Error('PDF page does not have an editable dictionary');
     const entries = { ...page.dict.entries, Parent: parentRef };
     for (const key of INHERITABLE_PAGE_ENTRIES) {
-        if (entries[key] !== undefined) continue;
+        if (model.resolve(entries[key]) != null) continue;
         const sourceRef = page.inheritance?.attributes?.[key]?.objectRef;
         const source = isPdfRef(sourceRef) ? model.objects.get(refKey(sourceRef))?.value : undefined;
         if (isPdfDict(source) && source.entries[key] !== undefined) entries[key] = source.entries[key];
@@ -151,6 +151,31 @@ export function materializePdfPageTreeLeafEntries(model, page, parentRef) {
         if (hidden!==undefined) entries.Hid=hidden;
     }
     return entries;
+}
+
+// A permutation within a sibling group changes the page references in
+// Kids, but no page parent, inherited property or descendant count.
+export function pdfSiblingPageOrder(model,tree,original,ordered) {
+    if (original.length !== ordered.length) return undefined;
+    const replacements = new Map();
+    const parents = new Set();
+    for (const [index,page] of original.entries()) {
+        const next = ordered[index];
+        if (sameRef(page.pageRef,next.pageRef)) continue;
+        const key = pdfPageObjectKey(page);
+        const parent = tree.parentByPageKey.get(key);
+        if (!sameRef(parent,tree.parentByPageKey.get(pdfPageObjectKey(next)))) return undefined;
+        replacements.set(key,next.pageRef);
+        parents.add(refKey(parent));
+    }
+    const changes = [];
+    for (const key of parents) {
+        const node = tree.nodes.get(key);
+        const kids = model.resolve(node.value.entries.Kids).map(ref=>replacements.get(refKey(ref)) ?? ref);
+        changes.push(node.kidsRef ? {ref:node.kidsRef,value:kids}
+            : {ref:node.ref,value:{kind:'dict',entries:{...node.value.entries,Kids:kids}}});
+    }
+    return changes;
 }
 
 // Report both the owning indirect objects and navigation through an alias.

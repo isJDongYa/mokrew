@@ -14,6 +14,36 @@ import { pdfSignatureCoverage } from './pdfSignatureCoverage.js';
 import { parsePdfCrossReference, } from './pdfXref.js';
 import { inheritPdfDocumentContentStreams } from './pdfDocumentContentAst.js';
 export { createPdfIncrementalUpdate } from './pdfIncrementalUpdate.js';
+// Only the explicit recovery-copy planner may set this key. A normal open
+// (including a read-only tool request) always checks every live xref entry.
+const isolateZeroOffsets = Symbol('isolate zero-offset xref entries');
+export function parsePdfZeroOffsetRecoveryModel(buffer) {
+    return new PdfDocumentModel(buffer, {
+        [isolateZeroOffsets]: true,
+        parseLimits: { inputBytes:64*1024*1024, sections:1, xrefEntries:100000, objects:100000, timeoutMs:15000 },
+    });
+}
+
+function recoveryGraph(xref) {
+    const section = xref.sections[0];
+    if (xref.sections.length !== 1 || section.kind !== 'table' || xref.repairs.length
+        || xref.ending.incompleteAt !== undefined || xref.trailer.entries.Encrypt !== undefined) {
+        throw new Error('零偏移恢复只支持完整、未加密的单次经典交叉引用表。');
+    }
+    const entries = new Map();
+    let isolated = 0;
+    for (const [key, entry] of xref.entries) {
+        if (entry.kind === 'in-use' && entry.offset === 0) isolated++;
+        else entries.set(key, entry);
+    }
+    if (!isolated) throw new Error('未发现需要隔离的零偏移对象。');
+    if (isolated > 256) throw new Error('零偏移对象过多，无法安全恢复。');
+    const root = xref.trailer.entries.Root;
+    if (!isPdfRef(root) || entries.get(objectKey(root.objectNumber,root.generationNumber))?.kind!=='in-use')
+        throw new Error('交叉引用表中的目录对象不可用，已停止恢复。');
+    return { ...xref, entries };
+}
+
 export class PdfDocumentModel {
     originalBytes;
     header;
@@ -35,7 +65,10 @@ export class PdfDocumentModel {
         if (this.xref.sections.length === 0 || this.xref.entries.size === 0) {
             throw new Error('PDF cross-reference section was not found');
         }
-        const objectGraph = parsePdfObjectGraphFromXref(buffer, this.xref, budget);
+        // Preserve original declarations for diagnostics. Never pass quarantined
+        // offsets to the object reader or its indirect Length resolver.
+        const graph = options[isolateZeroOffsets] ? recoveryGraph(this.xref) : this.xref;
+        const objectGraph = parsePdfObjectGraphFromXref(buffer, graph, budget);
         budget.check('security','trailer');
         this.objects = objectGraph.objects;
         this.objectSources = objectGraph.objectSources;
@@ -127,7 +160,7 @@ export function createAuthoredPdfModel(objects, root, info) {
     }
     model.trailer = { kind:'dict', entries:{ Root:root, ...(info ? { Info:info } : {}), Size:size } };
     model.xref = { trailer:model.trailer, entries:new Map(), sections:[], revisions:[], repairs:[] };
-    model.security = { encrypted:false };
+    model.security = createPdfSecurityContext(model.objects, model.trailer).snapshot;
     model.catalog = findPdfCatalog(model.objects, model.trailer);
     model.objectReferences = indexPdfObjectReferences(model.objects, model.trailer);
     if (!model.getPages().length || model.getPageTree().repairs.length) throw new Error('新建 PDF 页树不完整');

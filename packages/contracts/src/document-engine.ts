@@ -74,7 +74,8 @@ export const createPptxEngine = trait<CreatePptxEngine>('mokrew.document.create-
 
 export interface CreatePdfEngine {
   createBlankPdf(): Uint8Array;
-  createPdfFromTemplate(source: Uint8Array | undefined, previewOnly: boolean): {
+  createPdfFromTemplate(source: Uint8Array | undefined, previewOnly: boolean, repair?:'zero-offset'): {
+    recovery?: DocumentFields;
     structure: { root: string; pages: { mediaBox: number[]; cropBox: number[]; resources: string[]; rotation: number; userUnit: number }[] };
     bytes?: Uint8Array;
   };

@@ -195,7 +195,18 @@ export async function checkPdfModeRoutingDesktop(context) {
     await shot('pdf-keyboard-focus-forced-colors-and-reduced-motion');
   } finally { await call('Emulation.setEmulatedMedia',{features:[]}); }
   await evaluate(ui(first)+'.select()');
-  await call('Input.insertText', { text:'Verified in the widget' });
+  const beforeTypingRect=await fieldRect();
+  await call('Input.insertText', { text:'Verified REMOVEin the widget' });
+  assert.equal(await evaluate(ui(first)+'.value'),'Verified REMOVEin the widget');
+  await evaluate(ui(first)+'.setSelectionRange(9,15)');
+  for(const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{
+    type,key:'Delete',code:'Delete',windowsVirtualKeyCode:46,
+  });
+  assert.equal(await evaluate(ui(first)+'.value'),'Verified in the widget');
+  await focused(first);
+  assert.equal(await field('overlap','Original'),true);
+  assert.deepEqual(await fieldRect(),beforeTypingRect);
+  await record('delete-selection-in-draft',0);
   assert.equal((await status()).cursor, 0, 'typing in the field is local until it is confirmed');
   await shot('pdf-overlap-form-input');
   await record('draft',0);

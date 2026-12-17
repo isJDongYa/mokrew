@@ -99,6 +99,7 @@ function normalizeAstTarget(base, staged, command) {
     }
     const original = readPdfAstOperation(base, target.nodeId);
     const selected = original && readPdfAstOperation(staged, target.nodeId);
+    if (selected?.operation?.fragments) throw conflict('跨内容流的指令不能独立替换','PDF_AST_INVALID_SELECTION');
     if (!selected?.ref) throw conflict('PDF AST target no longer identifies a live content node', 'PDF_AST_INVALID_SELECTION');
     const { ref, operatorIndex, operation } = selected;
     const { documentId, revision, nodeId, ...position } = target;
@@ -214,7 +215,7 @@ function editorReplayInput(edit, nested = false) {
     return { ...scope, kind: 'document.batch', commands: edits.map(item => editorReplayInput(item, true)) };
 }
 
-export function editPdfDocumentAst(before, edit, { clock, environmentBonds, validateCommand, buildMutation, preflight, validateResult }) {
+export function editPdfDocumentAst(before, edit, { clock, replay = false, environmentBonds, validateCommand, buildMutation, preflight, validateResult }) {
     if (before.source.ending?.incompleteAt!==undefined) throw new Error('未完成的 PDF 修订只允许读取。');
     const command = edit && Object.hasOwn(edit, 'operation') ? editorReplayInput(edit) : edit;
     if (!command || typeof command.kind !== 'string') throw new TypeError('PDF edit command requires a kind');
@@ -240,7 +241,7 @@ export function editPdfDocumentAst(before, edit, { clock, environmentBonds, vali
         if (batch && operation.kind==='pdf.replaceTableCellText') throw new Error('推断表格修改需逐格确认。');
         const cellPlan=operation.kind==='pdf.replaceTableCellText' ? planPdfTableEdit(before,operation,environmentBonds) : undefined;
         const resolved = normalizeAstTarget(before, after, cellPlan?.command ?? operation);
-        const prepared = preparePdfDocumentOperation(resolved, clock);
+        const prepared = replay ? resolved : preparePdfDocumentOperation(resolved, clock);
         validateCommand(after.model, prepared);
         const mutation = buildMutation(after.model, [prepared]);
         const parent=after;
@@ -260,8 +261,8 @@ export function editPdfDocumentAst(before, edit, { clock, environmentBonds, vali
             content.add(id);
         }
         // Saved history replays against the exact prefix that the resolved position was validated against.
-        const { revision, documentId, ...replay } = prepared;
-        normalized.push(replay);
+        const { revision, documentId, ...recorded } = prepared;
+        normalized.push(recorded);
       } catch (error) {
         if (!batch || !(error instanceof Error)) throw error;
         throw Object.assign(new Error('PDF 批量编辑第 ' + (index + 1) + ' 项失败，' + error.message, {cause:error}),
@@ -276,7 +277,10 @@ export function editPdfDocumentAst(before, edit, { clock, environmentBonds, vali
             readPdfAstContentStream(before, ref), readPdfAstContentStream(after, ref)) : [];
         if (operations.length === 0 && isDeepStrictEqual(oldObject?.value, newObject?.value)) continue;
         const { objectNumber, generationNumber } = ref;
-        structuralChanges.push({ kind: 'replace-object', nodeId: `pdf:object:${objectNumber}:${generationNumber}`,
+        // Detaching a reference does not remove its object from an incremental revision.
+        // Classify the object itself by membership in each AST snapshot.
+        const kind = oldObject ? newObject ? 'replace-object' : 'remove-object' : 'insert-object';
+        structuralChanges.push({ kind, nodeId: `pdf:object:${objectNumber}:${generationNumber}`,
             objectNumber, generationNumber });
         structuralChanges.push(...operations);
     }

@@ -13,7 +13,7 @@ const annotationLinks = new Set(['P', 'Parent', 'Popup', 'IRT', 'Dest', 'A', 'AA
 const allowedRelationLinks = new Set(['Parent', 'Popup', 'IRT']);
 const layoutKeys = ['Contents', 'Resources', 'MediaBox', 'CropBox', 'BleedBox', 'TrimBox', 'ArtBox', 'Rotate', 'UserUnit', 'Group'];
 
-type Status = 'permitted-form-fill' | 'unchanged' | 'permitted-annotations' | 'forbidden-annotations' | 'forbidden-page-content' | 'inconclusive';
+type Status = 'permitted-form-fill' | 'unchanged' | 'permitted-annotations' | 'forbidden-annotations' | 'forbidden-page-content' | 'approval-signatures' | 'inconclusive';
 type Scope = { status: Status; pages?: number[]; annotationObjects?: number };
 type Ref = { objectNumber: number; generationNumber: number };
 type Dict = { entries: Record<string, unknown> };
@@ -37,7 +37,7 @@ function valueWithoutSource(value: unknown): unknown {
   return { dict, data };
 }
 
-function scopeBudget(signal: AbortSignal | undefined) {
+function scopeBudget(signal: Pick<AbortSignal,'throwIfAborted'> | undefined) {
   let steps = 0;
   return () => {
     if (steps % 1024 === 0) signal?.throwIfAborted();
@@ -223,8 +223,34 @@ function timestampOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, 
   return changed.size === 3 && !!adjusted && changed.has(adjusted);
 }
 
+// Describe the observed delta separately from trust, field locks and authorisation.
+// Restrict this observation to one previously empty field and one newly signed dictionary.
+function approvalOnlyChange(before: PdfDocumentModel, after: PdfDocumentModel, changed: Set<string>, signature: string) {
+  if (changed.size !== 2 || !changed.has(signature) || before.objects.has(signature)) return false;
+  const incoming = after.objectReferences.incoming.get(signature) as Edge[] | undefined;
+  const field = incoming?.[0]?.fromKey;
+  if (incoming?.length !== 1 || !field || field === signature || !changed.has(field) ||
+      !isDeepStrictEqual(incoming[0]!.path, ['V'])) return false;
+  const old = before.objects.get(field)?.value, current = after.objects.get(field)?.value;
+  if (!isPdfDict(old) || !isPdfDict(current) || pdfNameValue(old.entries.FT) !== 'Sig' || old.entries.V !== undefined) return false;
+  const { V, ...rest } = current.entries;
+  if (reference(V) !== signature || !isDeepStrictEqual({...old.entries}, rest)) return false;
+  const value = after.objects.get(signature)?.value;
+  if (!isPdfDict(value) || pdfNameValue(value.entries.Type) !== 'Sig') return false;
+  for (const [key, item] of Object.entries(value.entries)) {
+    if (key === 'ByteRange') {
+      if (!Array.isArray(item) || item.length !== 4 || !item.every(Number.isSafeInteger)) return false;
+    } else if (key === 'Type' || key === 'Filter' || key === 'SubFilter') {
+      if (!pdfNameValue(item)) return false;
+    } else if (!['M', 'Name', 'Reason', 'Contents', 'Location', 'ContactInfo'].includes(key) || typeof item !== 'string') {
+      return false;
+    }
+  }
+  return true;
+}
+
 function verifyRevision(before: PdfDocumentModel, after: PdfDocumentModel, permission: 1 | 2 | 3, step: () => void,
-  verifiedTimestamp?: string): Scope {
+  verifiedTimestamp?: string, verifiedApproval?: string): Scope {
   const beforeTree = before.getPageTree(), afterTree = after.getPageTree();
   const beforePages = beforeTree.pages as Page[], afterPages = afterTree.pages as Page[];
   if (beforeTree.repairs.length || afterTree.repairs.length || !beforePages.length || beforePages.length !== afterPages.length ||
@@ -246,6 +272,7 @@ function verifyRevision(before: PdfDocumentModel, after: PdfDocumentModel, permi
   if (!isDeepStrictEqual(comparableTrailer(before), comparableTrailer(after))) return { status: 'inconclusive' };
   if (!changed.size) return { status: 'unchanged' };
   if (verifiedTimestamp && timestampOnlyChange(before, after, changed, verifiedTimestamp)) return { status: 'unchanged' };
+  if (verifiedApproval && approvalOnlyChange(before, after, changed, verifiedApproval)) return { status: 'approval-signatures' };
 
   if (permission===2) {
     const pages=certifiedFillPages(before,after,changed);
@@ -296,8 +323,8 @@ function revisionEnd(bytes: Buffer, revision: Revision) {
 
 export function assessCertifiedPdfChangeScope(
   covered: PdfDocumentModel, current: PdfDocumentModel, permission: 1 | 2 | 3,
-  laterRevisions: number, unsignedSuffix: boolean, readRevision: (end: number) => PdfDocumentModel, signal?: AbortSignal,
-  verifiedTimestamps?: ReadonlyMap<number, string>,
+  laterRevisions: number, unsignedSuffix: boolean, readRevision: (end: number) => PdfDocumentModel, signal?: Pick<AbortSignal,'throwIfAborted'>,
+  verifiedTimestamps?: ReadonlyMap<number, string>, verifiedApprovals?: ReadonlyMap<number, string>,
 ): Scope {
   signal?.throwIfAborted();
   if (unsignedSuffix || current.security.encrypted || current.xref.repairs?.length) return { status: 'inconclusive' };
@@ -319,8 +346,14 @@ export function assessCertifiedPdfChangeScope(
       if (end === undefined || end <= before.originalBytes.length) return { status: 'inconclusive' };
       const after = index === 0 ? current : readRevision(end);
       if (after.xref.revisions[0]?.startOffset !== revision.startOffset) return { status: 'inconclusive' };
-      const scope = verifyRevision(before, after, permission, step, verifiedTimestamps?.get(revisions.length - index));
+      const number = revisions.length - index;
+      const scope = verifyRevision(before, after, permission, step, verifiedTimestamps?.get(number), verifiedApprovals?.get(number));
       if (scope.status === 'forbidden-page-content' || scope.status === 'forbidden-annotations') return scope;
+      if (scope.status === 'approval-signatures') {
+        status = status === 'unchanged' || status === 'approval-signatures' ? scope.status : 'inconclusive';
+      } else if (status === 'approval-signatures' && scope.status !== 'unchanged') {
+        status = 'inconclusive';
+      }
       if (scope.status === 'inconclusive') status = 'inconclusive';
       if ((scope.status === 'permitted-annotations' || scope.status === 'permitted-form-fill') && status !== 'inconclusive') {
         status = scope.status;

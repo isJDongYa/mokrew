@@ -529,6 +529,8 @@ try {
       pdfLocalContext: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalContextDesktop'],
       pdfLocalObjects: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalObjectsDesktop'],
       pdfLocalLayers: ['./check-pdf-local-desktop.mjs', 'pdfLocalLayersFixtures', 'checkPdfLocalLayersDesktop'],
+      pdfBatchOcr: ['./check-pdf-local-desktop.mjs', 'pdfBatchOcrFixtures', 'checkPdfBatchOcrDesktop'],
+      pdfRegionText: ['./check-pdf-local-desktop.mjs', 'pdfRegionTextFixtures', 'checkPdfRegionTextDesktop'],
       pdfLocalRegion: ['./check-pdf-local-desktop.mjs', 'pdfLocalRegionFixtures', 'checkPdfLocalRegionDesktop'],
       pdfLocalGridRoute: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalGridRouteDesktop'],
       pdfLocalReading: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalReadingDesktop'],
@@ -570,6 +572,7 @@ try {
       pdfLocalCut: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalCutDesktop'],
       pdfLocalReverse: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalReverseDesktop'],
       pdfLocalLabels: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalLabelsDesktop'],
+      pdfLocalLabelDrafts: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalLabelDraftsDesktop'],
       pdfLocalWater: ['./check-pdf-local-desktop.mjs', 'pdfLocalSearchFixtures', 'checkPdfLocalWaterDesktop'],
       pdfLocalField: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalFieldDesktop'],
       pdfLocalLimits: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalLimitsDesktop'],
@@ -580,11 +583,16 @@ try {
       pdfLocalDate: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalDateDesktop'],
       pdfLocalPlaceBody: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalPlaceBodyDesktop'],
       pdfLocalPlaceField: ['./check-pdf-local-desktop.mjs', 'pdfLocalDataFixtures', 'checkPdfLocalPlaceFieldDesktop'],
+      pdfReturnedWidth: ['./check-pdf-returned-width-desktop.mjs', 'pdfReturnedWidthFixtures', 'checkPdfReturnedWidthDesktop'],
+      pdfOcrDrop: ['./check-pdf-ocr-drop-desktop.mjs', 'pdfOcrDropFixtures', 'checkPdfOcrDropDesktop'],
+      pdfOcrCommit: ['./check-pdf-local-desktop.mjs', 'pdfOcrCommitFixtures', 'checkPdfOcrCommitDesktop'],
+      pdfEditableLine: ['./check-pdf-local-desktop.mjs', 'pdfEditableLineFixtures', 'checkPdfEditableLineDesktop'],
       pdfLocalOcr: ['./check-pdf-local-desktop.mjs', 'pdfLocalOcrFixtures', 'checkPdfLocalOcrDesktop'],
       pdfLocalFieldPrint: ['./check-pdf-local-desktop.mjs', 'pdfLocalFormFixtures', 'checkPdfLocalFieldPrintDesktop'],
       pdfLocalProtection: ['./check-pdf-local-desktop.mjs', 'pdfLocalProtectionFixtures', 'checkPdfLocalProtectionDesktop'],
       pdfLocalResources: ['./check-pdf-local-desktop.mjs', 'pdfLocalResourcesFixtures', 'checkPdfLocalResourcesDesktop'],
       pdfLocalExtract: ['./check-pdf-local-desktop.mjs', 'pdfLocalTextFixtures', 'checkPdfLocalExtractDesktop'],
+      pdfOfficeBatch: ['./check-pdf-local-desktop.mjs', 'pdfOfficeBatchFixtures', 'checkPdfOfficeBatchDesktop'],
       pdfLocalDeskew: ['./check-pdf-local-desktop.mjs', 'pdfLocalDeskewFixtures', 'checkPdfLocalDeskewDesktop'],
       pdfLocalPlayback: ['./check-pdf-local-desktop.mjs', 'pdfLocalHitsFixtures', 'checkPdfLocalPlaybackDesktop'],
       pdfLocalTabs: ['./check-pdf-local-desktop.mjs', 'pdfLocalTabsFixtures', 'checkPdfLocalTabsDesktop'],
@@ -784,6 +792,8 @@ try {
       transparency: ['./check-pdf-transparency-desktop.mjs', 'pdfTransparencyFixtures', 'checkPdfTransparencyDesktop'],
       iccIntents: ['./check-pdf-icc-intents-desktop.mjs', 'pdfIccIntentFixtures', 'checkPdfIccIntentsDesktop'],
       cidFonts: ['./check-pdf-cid-fonts-desktop.mjs', 'pdfCidFontFixtures', 'checkPdfCidFontsDesktop'],
+      pdfClusterSelection: ['./check-pdf-cluster-selection-desktop.mjs','pdfClusterSelectionFixtures','checkPdfClusterSelectionDesktop'],
+      pdfContinuedContent: ['./check-pdf-continued-content-desktop.mjs','pdfContinuedContentFixtures','checkPdfContinuedContentDesktop'],
       readingOrder: ['./check-pdf-reading-order-desktop.mjs', 'pdfReadingOrderFixtures', 'checkPdfReadingOrderDesktop'],
       fontFallback: ['./check-pdf-font-fallback-desktop.mjs', 'pdfFontFallbackFixtures', 'checkPdfFontFallbackDesktop'],
       glyphHit: ['./check-pdf-glyph-hit-desktop.mjs', 'pdfGlyphHitFixtures', 'checkPdfGlyphHitDesktop'],
@@ -8757,6 +8767,24 @@ try {
       await ready(1);
       const areaOverlay = stage(1) + ' .pdf-redaction-mark[data-mark-id=' + JSON.stringify(area.id) + ']';
       await until(() => evaluate('Boolean(' + ui(areaOverlay) + '?.getClientRects().length)'), 'show the current PDF revision mark on the page');
+      await hit('read the same file with an unapplied mark','button.document-mode[aria-label="只读"]');
+      await until(()=>evaluate('!!'+ui('button.document-mode[aria-label="编辑"]')+' && !!'+ui(areaOverlay)+'?.getClientRects().length'),
+        'show the pending mark while reading the same page');
+      assert.equal(await evaluate(ui(areaOverlay+' title')+'.textContent'),'待遮盖');
+      assert.match(await evaluate(ui('.pdf-pending-redactions')+'.textContent'),/待遮盖.+原文仍可读取/u);
+      assert.equal(await evaluate('getComputedStyle('+ui(areaOverlay+' polygon')+').fill'),'none');
+      const pendingSearch=await host.runtime.dispatch('document.preview',{id,view:'search',query:'HARBOR PRIVATE ALPHA'});
+      assert.ok(pendingSearch.content.matches.some(hit=>hit.page===1));
+      await shot('pdf-pending-mark-reading-original');
+      await hit('return to editing without applying the mark','button.document-mode[aria-label="编辑"]');
+      await protect();
+      await hit('withdraw the pending area through history',control('撤销'));
+      await until(async()=>!(await marks(1)).some(m=>m.id===area.id),'undo only the rectangle mark');
+      await hit('restore the pending area through history',control('重做'));
+      await until(async()=>(await marks(1)).some(m=>m.id===area.id),'redo the pending rectangle mark');
+      assert.deepEqual(readFileSync(join(project,name)),original);
+      await protect();
+      await until(()=>evaluate('Boolean('+ui(areaOverlay)+'?.getClientRects().length)'),'redraw the area mark');
       await choose(1,115,326);
       const before = await status();
       const documentService=host.runtime.tree.startById('mokrew.documents');
@@ -9522,6 +9550,19 @@ try {
       assert.deepEqual(await evaluate(`[...${ui(field('select','签名类型'))}.options].map(item => item.value)`), ['approval']);
       await selectLabel(field('select','签名证书'), 'Electrical commissioning EC');
       await selectLabel(field('select','签名域'), 'Electrical approval');
+      const priorId=await activeDocument();
+      const revisionOf=async()=>(await host.runtime.dispatch('document.status',{id:priorId})).revision;
+      const priorSignedRevision=await revisionOf();
+      await hit('cancel after choosing the second signing identity',signing+' '+action('关闭'));
+      await until(()=>evaluate('!'+ui(signing)),'dismiss without creating a signed revision');
+      assert.equal(await activeDocument(),priorId);
+      assert.equal(await revisionOf(),priorSignedRevision);
+      assert.deepEqual(readFileSync(join(project,signedName)),certified);
+      assert.equal(existsSync(join(project,cosignedName)),false);
+      await shot('pdf-cancel-second-identity');
+      await openSigning();
+      await selectLabel(field('select','签名证书'), 'Electrical commissioning EC');
+      await selectLabel(field('select','签名域'), 'Electrical approval');
       const joined = await saveCopy(cosignedName, 'fixture-31-only');
       assert.ok(joined.subarray(0, certified.length).equals(certified));
       assert.deepEqual(readFileSync(join(project, name)), base);
@@ -9847,15 +9888,14 @@ try {
             return paint.getImageData(0,0,canvas.width,canvas.height);
           };
           const before = pixels('before'), after = pixels('after');
-          const measure = ({data,width}) => {
-            let blue = 0, red = 0, contrast = 0;
+          const measure = ({data}) => {
+            let blue = 0, red = 0;
             for (let i = 0; i < data.length; i += 4) {
               const [r,g,b] = [data[i],data[i+1],data[i+2]];
               if (b > Math.max(r,g) + 30 && Math.min(r,g) < 190) blue++;
               if (r > Math.max(g,b) + 30 && Math.min(g,b) < 190) red++;
-              if (i % (width*4)) contrast += Math.abs(g - data[i-3]);
             }
-            return {blue,red,contrast};
+            return {blue,red};
           };
           let difference = 0;
           if (before.width === after.width && before.height === after.height) {
@@ -9886,12 +9926,6 @@ try {
       passed('PDF-E196');
       await closeScan();
       await filter('纠偏角度', '0');
-      await filter('锐化强度', '80');
-      const sharpen = await scanMetrics('preview raster sharpening');
-      assert.ok(sharpen.difference > 100 && sharpen.afterInk.contrast > sharpen.beforeInk.contrast);
-      passed('PDF-E197');
-      await closeScan();
-      await filter('锐化强度', '0');
       await filter('去除标记', 'blue');
       const marks = await scanMetrics('preview removal of blue handwriting');
       assert.ok(marks.removed > 100 && marks.afterInk.blue < marks.beforeInk.blue / 5);
@@ -9960,7 +9994,6 @@ try {
 
       await filter('页面旋转', '90');
       await filter('纠偏角度', '4.6');
-      await filter('锐化强度', '45');
       await filter('去除标记', 'blue');
       await filter('JPEG 质量', '60');
       await hit('apply the same corrections to pages one and three', action('应用到指定页'));

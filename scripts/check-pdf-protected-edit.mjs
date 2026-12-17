@@ -255,9 +255,12 @@ test('unencrypted cover page retains a real attached encrypted payload, descript
     const reopenedId = 'payload-reopened.pdf';
     await format.open(sourceDocument(reopenedId,saved));
     const after = await format.project(reopenedId,{page:1});
-    assert.deepEqual(after.attachments,snapshot.attachments);
+    const [reopened] = after.attachments;
+    assert.notEqual(reopened.resourceId,record.resourceId);
+    assert.deepEqual(after.attachments,[{...record,resourceId:reopened.resourceId}]);
     assert.deepEqual(after.catalogResources.collection,snapshot.catalogResources.collection);
-    assert.deepEqual((await format.asset(reopenedId,record.resourceId)).bytes,payloadBytes);
+    await assert.rejects(format.asset(reopenedId,record.resourceId),/附件引用已过期/u);
+    assert.deepEqual((await format.asset(reopenedId,reopened.resourceId)).bytes,payloadBytes);
     assert.equal(await raster(format,reopenedId,1),before);
     const poppler = referenceRaster(file,1);
     assert.equal(referenceRaster(destination,1),poppler);

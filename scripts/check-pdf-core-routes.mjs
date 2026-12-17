@@ -41,7 +41,12 @@ const declarations=[
   ['compare','compare-pdf compare-pdf-page','core-output-sources'],
   ['review','annotation-appearances annotation-data annotation-import-preview form-data form-data-import-preview','pdfFormValidation'],
   ['preview','contents-plan page-import-preview page-decoration-draft image-replacement-preview pdf-edit-plan','core-preflight'],
+  ['label draft: modify permitted, one range on a private AST','page-label-draft','core-draft-policies'],
+  ['OCR draft: copy and modify permitted, one matching candidate page on a private AST','ocr-write-preview','core-draft-policies'],
+  ['OCR suggestion removal: current branch and original line id','ocr-drop-candidate','core-ocr-drop'],
+  ['display tile: approved device, target and bounds','pdf-display-tile','display-target'],
   ['text','inline-text-draft text-block-layout text-font-replacement text-format-preview text-style-source','core-layout'],
+  ['searchable PDF copy: checked candidates and unsigned writable source','ocr-layer-copy','local-desktop'],
   ['ocr','ocr ocr-block-prepare ocr-languages scan-prepare scan-preview scan-export','core-ocr'],
   ['page source','pdf-import-source','core-page-imports'],
   ['convert','pdf-output-input pdf-output-origin pdf-output-tables','core-output-sources'],
@@ -83,6 +88,12 @@ test('PDF-K-011/020/031 all built document tools, operations and PDF views must 
   ensure(operations,groups);
   const views=projectionNames(format);
   ensure(views,declarations);
+  for(const key of ['page-label-draft','ocr-write-preview','ocr-drop-candidate','pdf-display-tile']){
+    const row=declarations.find(([,name])=>name===key);
+    assert.ok(row && views.includes(key));
+    assert.throws(()=>ensure(views,declarations.filter(entry=>entry!==row)),/needs a policy/);
+    assert.match(readFileSync(new URL('./check-pdf-'+row[2]+'.mjs',import.meta.url),'utf8'),new RegExp(key));
+  }
   assert.throws(()=>ensure(projectionNames(format+"\nif(request.view==='unregistered') return 1;"),declarations));
   const starts=service.indexOf("tool('document_read'");
   const block=service.slice(starts,service.indexOf("tool('document_render'",starts));
@@ -121,6 +132,7 @@ const writes=[
 ];
 const derivatives=[
   // input, check, AST effect, compiler, rejection, regression
+  ['zero-offset recovery','source version and single complete xref table','quarantined objects and detached optional links','compilePdfDocumentAst full and strict graph check','no overwrite','core-zero-xref'],
   ['blank / scanCreate','page geometry, source resolution','createAuthoredPdfAst','compilePdfDocumentAst','no output','scan'],
   ['page-copy / form-fields-copy / annotation-flatten-copy','selected pages, annotations or fields and permissions','previewPdfDocumentAstCommand','compilePdfDocumentAst full','no copy','pageCopies'],
   ['clean-copy','metadata, attachment ids, layers, scripts, field values, comments and signature policy','isolated AST scope edits + removal plan','compilePdfFullCopy','stale plan rejected','cleanup'],
@@ -136,7 +148,7 @@ const derivatives=[
 ];
 const writers={
   applyPdfMutationToDocumentModel:'document/pdfDocumentAst document/pdfDocumentCompiler',
-  applyPdfDocumentAstMutation:'editing/pdfCleanScope editing/pdfDocumentEditor editing/pdfDocumentTimestamp editing/pdfResourceCleanup editing/pdfRedactedCopy editing/pdfSigning model3d/pdfModelOverlay format pdf-conformance-copy print-page-labels',
+  applyPdfDocumentAstMutation:'document/pdfZeroOffsetRecovery editing/pdfCleanScope editing/pdfDocumentEditor editing/pdfDocumentTimestamp editing/pdfPageCopy editing/pdfResourceCleanup editing/pdfRedactedCopy editing/pdfSigning model3d/pdfModelOverlay format pdf-conformance-copy print-page-labels',
   createAuthoredPdfAst:'blank-pdf scan-compose',
   editPdfDocumentAst:'editing/pdfDocumentSession editing/pdfDocumentSessionLifecycle',
   materializePdfDocumentAst:'document/pdfDocumentCompiler document/pdfPasswordProtection editing/pdfResourceCleanup format',

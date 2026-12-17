@@ -127,7 +127,7 @@ test('PDF-K-163/170 Vision on seven fixed inputs, backprojection and disputed nu
   console.log('Measured',JSON.stringify(totals));
 }));
 
-test('PDF-K-163 confirmed scan sharpen retains soft mask and text, reopens rotated with registered boxes',()=>setup(async ctx=>{
+test('PDF-K-163 confirmed scan compression retains soft mask and text, reopens rotated with registered boxes',()=>setup(async ctx=>{
   const {id,path}=await ctx.open(file);
   const page=2;
   const preview=async(view,options={})=>(await ctx.send('document.preview',{id,page,view,...options})).content;
@@ -149,7 +149,7 @@ test('PDF-K-163 confirmed scan sharpen retains soft mask and text, reopens rotat
   await ctx.send('document.command',{id,direction:'redo'});
   assert.deepEqual(await state(id),base);
   await assert.rejects(preview('scan-prepare',{filter:{deskew:2}}),/配准/);
-  const filter={sharpen:60,turn:90};
+  const filter={quality:90,turn:90};
   const {edits}=await preview('scan-prepare',{filter});
   assert.equal(edits.length,2);
   assert.deepEqual(await state(id),base);
@@ -181,7 +181,9 @@ def inspect(path):
   assert not doc.check_pdf_syntax()
   page=doc.pages[1]
   obj=page.Resources.XObject.Scan
-  data=obj.read_bytes()
+  decoded=p.PdfImage(obj).as_pil_image().convert('RGB')
+  assert decoded.size==(obj.Width,obj.Height)
+  data=decoded.tobytes()
   mask=obj.SMask.read_bytes()
   assert set(mask)=={87,192,255}
   placement=[list(map(float,op.operands)) for op in p.parse_content_stream(page) if str(op.operator)=='cm']

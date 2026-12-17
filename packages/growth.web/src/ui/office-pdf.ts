@@ -1107,6 +1107,9 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         anchor=>review?.generateContents?.(anchor),{disabled:!review?.generateContents})),
       tools.group(['逻辑页标签', 'Page labels'], tools.action(['设置页标签', 'Set page label'], 'tag',anchor=>{
       const owner=new AbortController(),preview=review?.previewDecoration;
+      if (!preview) return;
+      const stale = tools.label(['PDF 已修改，请重新打开页标签设置并预览。','The PDF changed. Reopen the page label settings to preview again.']);
+      let candidate: { edit: Fields; revision: number } | undefined;
       const plan=(values:Record<string,string>)=>action('setPageLabelRange', { style: values.style==='prefix'?null:values.style,
         prefix:values.prefix??'',start:Number(values.start) });
       tools.app.form(anchor.getBoundingClientRect(),[
@@ -1114,14 +1117,26 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
           options:labelStyles.map(([value,caption])=>({value,label:tools.label(caption)}))},
         {id:'prefix',label:tools.label(['前缀','Prefix']),value:stringValue(pageLabel?.prefix)},
         {id:'start',label:tools.label(['此页的起始编号','Start number on this page']),value:String(numeric(pageLabel?.number)||pageNumber),type:'number'},
-      ],async values=>tools.dispatch(plan(values)),undefined,()=>owner.abort(),form=>{
-        if(!preview)return;
+      ],async values=>{
+        const current=plan(values);
+        if (!candidate || preview.signal.aborted || JSON.stringify(current)!==JSON.stringify(candidate.edit)) throw new Error(stale);
+        await preview.commitLabels(candidate.edit,candidate.revision,owner.signal);
+      },undefined,()=>owner.abort(),form=>{
         const summary=element('div','pdf-range-summary'),submit=form.querySelector('button')!;
         summary.setAttribute('role','status');
         form.prepend(element('strong','',tools.label(['只改导航标签，保留纸面文字','Change navigation only. Keep printed text.'])),summary);
         const [style,prefix,start]=form.querySelectorAll('select,input');
         let pending:AbortController|undefined;
+        const invalidate=()=>{
+          candidate=undefined;
+          pending?.abort();
+          submit.disabled=true;
+          summary.textContent=stale;
+        };
+        preview.signal.addEventListener('abort',invalidate,{once:true,signal:owner.signal});
         const update=()=>{
+          if (preview.signal.aborted) { invalidate(); return }
+          candidate=undefined;
           pending?.abort();
           pending=new AbortController();
           const signal=AbortSignal.any([preview.signal,pending.signal,owner.signal]);
@@ -1131,7 +1146,9 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
             if(signal.aborted)return;
             const labels=records(result.labels);
             if(!labels.length)throw new Error(tools.label(['没有适用的页','No pages in range']));
+            if (typeof result.revision!=='number') throw new Error(stale);
             summary.textContent=labels.map(({pageNumber,label})=>pageCaption(numeric(pageNumber))+' → '+stringValue(label)).join('\n');
+            candidate={edit:draft,revision:result.revision};
             submit.disabled=false;
           }).catch(error=>{if(!signal.aborted)summary.textContent=String(error.message??error)});
         };
@@ -1183,6 +1200,8 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         {disabled:!review?.printQueue||object(snapshot.pdfAccess).print===false})),
       tools.group(['扫描件', 'Scanned pages'], tools.action(['扫描识别', 'Recognize scan'], 'scan-text',
         () => review?.openOcr(), { disabled: !review }),
+      tools.action(['批量识别文字','Batch text recognition'],'files',()=>review?.batchOutput?.('ocr'),{disabled:!review?.batchOutput}),
+      tools.action(['区域取字','Extract region text'],'text-select',()=>review?.regionText?.(),{disabled:!review?.regionText}),
       tools.action(['扫描校正', 'Correct scan'], 'scan', () => review?.openScan(), { disabled: !review }),
       tools.action(['导出所选页面文字', 'Export text from selected pages'], 'download',
         () => tools.app.act(() => review?.exportPageText()), { disabled: !review })),
@@ -1251,6 +1270,7 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
         {disabled:!review?.previewOffice}),
       tools.action(['预览表格转 Excel', 'Preview table conversion to Excel'], 'table-2', anchor => review?.previewOffice?.('xlsx',anchor),
         {disabled:!review?.previewOffice}),
+      tools.action(['批量转换','Batch conversion'],'files',()=>review?.batchOutput?.('office'),{disabled:!review?.batchOutput}),
       tools.action(['当前页转图片', 'Export current page as image'], 'file-image', () => tools.app.act(() => output('page-image'))),
       tools.action(['导出全文纯文本', 'Export full text'], 'file-text', () => tools.app.act(() => output('text'))),
       tools.action(['导出结构化文字', 'Export structured text'], 'file-code', () => tools.app.act(() => output('structured'))),

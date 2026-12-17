@@ -7,6 +7,7 @@ import { assertPageOwnedContentStream, pageContentSources, pdfLocalFormTextProgr
 import { appendPdfContentDiagnostics } from './pdfContentDiagnostics.js';
 import { createPdfContentOperationSnapshot,pdfMarkedContentLanguage } from './pdfContentOperationSnapshot.js';
 import { parsePdfContentStreamAst } from './pdfContentStream.js';
+import { createPdfPageContentSequence } from '../document/pdfDocumentContentAst.js';
 import { appendPdfAnnotationAppearanceCommands } from './pdfAnnotationAppearanceCommands.js';
 import { applyPdfColorOperator, refreshPdfManagedColors } from './pdfColorOperations.js';
 import { applyPdfExtGState } from './pdfExtGstateOperations.js';
@@ -110,6 +111,11 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
     let activeStreamIndex = -1;
     let patternBaseCtm = initialCtm;
     let pageCompatibilityDepth = 0;
+    const nextPageStream=createPdfPageContentSequence(page.pageNumber,index=>{
+        document.querySignal?.throwIfAborted();
+        const stream=page.contents[index],ref=contentEntries[index];
+        return stream && isPdfRef(ref) ? readContentAst(stream,ref) : undefined;
+    });
     let unreadableContent;
     const readContentAst = (content, reference, compatibilityDepth = 0) => {
         if (isPdfStream(content)) {
@@ -120,7 +126,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
     };
     const operationSelection = operation => {
         const nodeId = operation.meta?.nodeId;
-        return nodeId && document.astRevision ? { ...document.astRevision, nodeId } : undefined;
+        return nodeId && document.astRevision ? { ...document.astRevision, nodeId,
+            ...(operation.fragments ? {continued:true} : {}) } : undefined;
     };
     const recordOperation = (operation, resources, resourceScope, source) => {
         const record=createPdfContentOperationSnapshot(operation, {
@@ -167,7 +174,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
     const handleOperator = (operation, record) => {
         const { operator, operands } = operation;
         const astSelection = operationSelection(operation);
-        const editSelection = document.canonicalEditTargets ? astSelection : undefined;
+        const editSelection = document.canonicalEditTargets && !operation.operandSources && !operation.fragments ? astSelection : undefined;
         if (operator === 'gs') {
             if (!optionalContent.isVisible()) {
                 return;
@@ -257,13 +264,18 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
         if (applyPdfTextStateOperator(textOperationState, operator, operands)) {
             if (operator === 'BT') renderOps.push({ type: 'beginText' });
             if (operator === 'ET') renderOps.push({ type: 'endText' });
+            if (pathHit && (!activeResourceScope.length || inspectForm())) {
+                if (operator==='BT') pathHit.beginText();
+                if (operator==='ET') pathHit.endText();
+            }
             return;
         }
         const sharedText=activeContentSource && sharedTextStreams.has(objectKey(activeContentSource.objectNumber,activeContentSource.generationNumber));
         const inForm=activeResourceScope.some(scope=>scope.kind==='form');
         const formText=inForm && editSelection && !activeOcr && formCalls.length===activeResourceScope.length
             && formCalls.at(-1)?.localText && formCalls.every(call=>call?.safe && !call.unsafeClip);
-        const textRestriction=inForm && !formText ? 'form-content' : sharedText ? 'shared-stream' : undefined;
+        const textRestriction=operation.fragments ? 'continued-stream' : operation.operandSources ? 'split-operands' :
+            inForm && !formText ? 'form-content' : sharedText ? 'shared-stream' : undefined;
         if (applyPdfTextShowingOperator({
             renderOps,
             textItems,
@@ -273,6 +285,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             agentReading: document.agentReading,
             fontDiagnostics: document.fontDiagnostics,
             glyphDetails: document.glyphDetails,
+            inspectGlyphs: document.inspectGlyphs,
             slideObjects: document.slideObjects,
             measureInk: document.measureInk,
             appendType3Glyphs: (font, decoded, glyphHits) => appendPdfType3Glyphs({
@@ -287,6 +300,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                 processContent,
             }, font, decoded, glyphHits),
             addGlyphPathResource: glyphResources.addGlyphPathResource,
+            collectTextClip:pathHit && (!activeResourceScope.length || inspectForm()) ? pathHit.glyphClip : undefined,
             textGeometry,
             semanticTag: markedText.tag(),
             editorTextStyle: markedText.editorStyle(),
@@ -350,7 +364,7 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
                 const entries = stream.dict.entries;
                 return {
                     clip:{points,matrix:[...matrix],rule:'nonzero'},
-                    safe:!['F','Ref','StructParent','StructParents','OPI'].some(key=>Object.hasOwn(entries,key)),
+                    safe:!operation.fragments && !['F','Ref','StructParent','StructParents','OPI'].some(key=>Object.hasOwn(entries,key)),
                     edge:{...astSelection,streamObjectNumber:owner.objectNumber,streamGenerationNumber:owner.generationNumber,
                         operatorIndex:activeOperatorIndex,streamIndex:activeStreamIndex,start:operation.sourceSpan.start,
                         end:operation.sourceSpan.end,formName:name,formObjectNumber:reference.objectNumber,
@@ -428,7 +442,8 @@ export function interpretPdfPage(filePath, document, page, glyphResources = crea
             patternBaseCtm = graphicsState.ctm;
         }
         activeContentSource = source;
-        const ast = readContentAst(content, source ?? resourceRef, pageStream ? pageCompatibilityDepth : 0);
+        const local = readContentAst(content, source ?? resourceRef, pageStream ? pageCompatibilityDepth : 0);
+        const ast = pageStream ? nextPageStream(local,activeStreamIndex,pageCompatibilityDepth,source) : local;
         remainingOperations -= ast.nodes.length;
         if (remainingOperations<0) throw Object.assign(new RangeError('PDF page operation limit at '+at),
             {code:'PDF_CONTENT_LIMIT',stage:'content',at,metric:'operations',limit:1_000_000});

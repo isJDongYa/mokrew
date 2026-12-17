@@ -321,6 +321,13 @@ export function projectPdfTextBlocks(model: Model, page: Page, observed: Observe
     return documentBlocks(model, page, observed).map(block => {
         const first = block.runs[0]!;
         const nodeId = block.stream.nodes[first.operatorIndex]!.meta.nodeId;
+        // A single TJ can position every glyph independently. Replacing the
+        // whole line would lose the original advances of unselected letters.
+        const preserveGlyphPositions = block.reflow && block.storedWidth===undefined &&
+            block.runs.length>1 && block.stream.nodes[first.operatorIndex]!.operator==='TJ' &&
+            block.runs.every(run=>run.operatorIndex===first.operatorIndex && !run.decoded.vertical &&
+                run.decoded.glyphs.length===1 && run.decoded.text.length>0) &&
+            block.runs.map(run=>run.decoded.text).join('')===block.text;
         let offset = 0;
         const members = block.runs.map(run => {
             const member = { nodeId:block.stream.nodes[run.operatorIndex]!.meta.nodeId, operand:run.textOperandIndex };
@@ -345,6 +352,7 @@ export function projectPdfTextBlocks(model: Model, page: Page, observed: Observe
             ...(block.storedHeight !== undefined ? { hasExplicitHeight: true } : {}),
             ...(block.reflow ? { lineHeight:block.reflow.lineHeight*block.reflow.scaleY, minimumHeight:block.minimumHeight } : {}),
             ...(block.mixedInline ? { canEditInlineRanges: true,minimumHeight:block.minimumHeight } : {}),
+            ...(preserveGlyphPositions ? {canEditInlineRanges:true,preserveGlyphPositions:true} : {}),
             members,
         };
     });

@@ -93,7 +93,8 @@ export function requestDocumentPassword<T>(app: Workbench, name: string, code: s
 }
 
 type Source = { name: string; path?: string; revision: number };
-type Protection = { encrypted: boolean; certificateEncrypted?: boolean; access?: PdfReadAccess };
+type Protection = { encrypted: boolean; certificateEncrypted?: boolean; access?: PdfReadAccess;
+  protection?:{restricted:Record<string,string>} };
 
 export function requestPdfCertificate<T>(app: Workbench, name: string, workspace: string | undefined,
   open: (path: string, password: string, signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
@@ -228,6 +229,10 @@ export function openPdfProtection(app: Workbench, scope: Record<string, unknown>
     const summary = element('p', 'muted', `${role} · ${cipher}`);
     summary.dataset.pdfCredentialRole = access.authenticatedAs;
     form.append(summary);
+    if (state.protection?.restricted.fill==='owner-required') {
+      form.append(element('p','muted',local(['文件允许填写表单。要保存加密表单的修改，请使用所有者权限重新打开。',
+        'This file allows form filling. Reopen with owner access to save changes to the encrypted form.'])));
+    }
   }
   if (state.certificateEncrypted) {
     const algorithm = state.access?.keyLengthBits === 128 ? 'AES-128' : 'AES-256';

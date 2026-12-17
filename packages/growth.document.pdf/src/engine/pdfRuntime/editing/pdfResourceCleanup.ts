@@ -341,7 +341,7 @@ export function createPdfResourceCleanupCopy(source:CleanupSource,signal?:AbortS
   signal?.throwIfAborted();
   const bytes=compilePdfDocumentAst(changed,{mode:'full',preservePageTree:true}) as Buffer;
   signal?.throwIfAborted();
-  const reopened=parsePdfDocumentAst(bytes,{repairPageTree:false});
+  const reopened=parsePdfDocumentAst(bytes,{strictPageTree:true});
   if (reopened.pages.length!==fork.pages.length || reopened.model.objectReferences.unresolved.length ||
       scanResources(reopened.model,signal).removals.length) throw new Error('清理后的 PDF 未通过引用复核，已停止输出。');
   return {base64:bytes.toString('base64'),pages:reopened.pages.length,removed:plan.removals.length,size:bytes.length};

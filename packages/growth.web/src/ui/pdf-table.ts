@@ -34,8 +34,65 @@ export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],
   const height=number(['行高（pt）','Row height (pt)'],20,12,top-bottom);
   const size=number(['字号（pt）','Font (pt)'],10,4,144);
   const cells=new Map<string,HTMLInputElement>();
+  const picker=element('details','pdf-table-size');
+  const summary=element('summary');
+  const matrix=element('div','pdf-table-size-grid');
+  const output=element('output');
+  const dimension=(n:number,m:number)=>label([n+' 行 × '+m+' 列',n+' rows × '+m+' columns']);
+  const tiles:HTMLButtonElement[][]=[];
+  const rememberSize=()=>{
+    if(rows.checkValidity() && columns.checkValidity())preview(rows.valueAsNumber,columns.valueAsNumber);
+  };
+  function preview(n:number,m:number) {
+    output.textContent=dimension(n,m);
+    tiles.forEach((line,i)=>line.forEach((tile,j)=>{
+      tile.toggleAttribute('data-selected',i<n && j<m);
+    }));
+  }
+  function choose(n:number,m:number) {
+    rows.valueAsNumber=n;
+    columns.valueAsNumber=m;
+    populate();
+    picker.open=false;
+    cells.get('1,1')?.focus();
+  }
+  for(let i=0;i<6;i++){
+    const line:HTMLButtonElement[]=[];
+    tiles.push(line);
+    for(let j=0;j<8;j++){
+      const tile=button(dimension(i+1,j+1),()=>choose(i+1,j+1));
+      tile.textContent='';
+      tile.tabIndex=i===0 && j===0?0:-1;
+      tile.addEventListener('focus',()=>preview(i+1,j+1));
+      tile.addEventListener('pointerdown',event=>{
+        if(tile.hasPointerCapture(event.pointerId))tile.releasePointerCapture(event.pointerId);
+      });
+      tile.addEventListener('pointerenter',()=>preview(i+1,j+1));
+      tile.addEventListener('keydown',event=>{
+        const dx=Number(event.key==='ArrowRight')-Number(event.key==='ArrowLeft');
+        const dy=Number(event.key==='ArrowDown')-Number(event.key==='ArrowUp');
+        if(!dx && !dy)return;
+        event.preventDefault();
+        event.stopPropagation();
+        tiles[i+dy]?.[j+dx]?.focus();
+      });
+      line.push(tile);
+      matrix.append(tile);
+    }
+  }
+  matrix.addEventListener('pointerleave',rememberSize);
+  // A drag between cells targets their common ancestor on release.
+  matrix.addEventListener('click',event=>{
+    if(event.target!==matrix || !event.detail)return;
+    const end=document.elementFromPoint(event.clientX,event.clientY);
+    if(end instanceof HTMLButtonElement && end.parentElement===matrix)end.click();
+  });
+  picker.addEventListener('toggle',()=>{if(!picker.open)rememberSize()});
+  picker.append(summary,matrix,output);
   function populate() {
     if(!rows.checkValidity() || !columns.checkValidity())return;
+    rememberSize();
+    summary.textContent=label(['选择行列','Choose table size'])+' · '+dimension(rows.valueAsNumber,columns.valueAsNumber);
     grid.style.gridTemplateColumns='repeat('+columns.value+', minmax(82px, 1fr))';
     grid.replaceChildren();
     cells.clear();
@@ -88,9 +145,17 @@ export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],
     } finally {apply.disabled=dismiss.disabled=false}
   }),undefined,'primary-button');
   const footer=element('div','pdf-table-actions');
-  footer.append(dismiss,apply);
+  const tip=element('span','muted',label(['末格按 Tab 转到“写入页面”','Tab in the last cell moves to Insert on page']));
+  footer.append(tip,apply,dismiss);
   dialog.addEventListener('keydown',event=>{
     if(!event.isComposing && event.key==='Escape'){
+      if(picker.open){
+        event.preventDefault();
+        event.stopPropagation();
+        picker.open=false;
+        summary.focus();
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       if(!apply.disabled)dialog.close();
@@ -98,7 +163,7 @@ export function pdfTableEditor(tools:OfficeTools,pageNumber:number,box:number[],
   });
   dialog.addEventListener('cancel',event=>{if(apply.disabled)event.preventDefault()});
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
-  dialog.append(element('h3','',title+' · '+label(['第 ','Page '])+pageNumber+label([' 页',''])),note,settings,grid,message,footer);
+  dialog.append(element('h3','',title+' · '+label(['第 ','Page '])+pageNumber+label([' 页',''])),note,picker,settings,grid,message,footer);
   document.body.append(dialog);
   dialog.showModal();
   cells.get('1,1')?.focus();

@@ -18,6 +18,7 @@ export function pdfEditHints(ast:Tree,scope:string,readOnly:boolean,fields:reado
   if (scope==='fields') for (const field of fields) if (field.terminal) counts.set(field.name,(counts.get(field.name)??0)+1);
   return (entry:Fields):Hint=>{
     if (readOnly) return denied('read-only');
+    if (entry.reason==='continued-stream') return denied('continued-stream');
     const pageNumber=Number(entry.page);
     const base=scope==='fields'?identity:{...identity,pageNumber,pageId:entry.pageId};
     const choice=(operation:string,attributes:Fields,required:string[]=[]):Choice=>

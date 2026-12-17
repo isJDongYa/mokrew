@@ -8609,29 +8609,11 @@ test('PDF-E196 previews fine deskew and rectifies the angle of the scan header r
   assert.ok(slope(adjusted) <= 3, 'The corrected scan header rule must be close to horizontal');
 });
 
-test('PDF-E197 previews sharpening, increasing local gray-edge contrast without resizing the scan', async () => {
+test('PDF scan previews and edit plans reject unknown corrections before processing an image', async () => {
   const read = await reader('pdf', 21, true);
-  const view = await previewScan(read, { sharpen: 80 });
-  assert.deepEqual(view.beforeSize, view.afterSize);
-  assert.notEqual(view.before, view.after);
-  const source = scanAssets(open('pdf', 21));
-  const original = await scanPixels((await source.readImageResourceBuffer(await scanResource(source))).buffer);
-  const draft = await prepareScan(read, { sharpen: 80 });
-  const adjusted = await scanPixels(Buffer.from(draft.commands[0].dataBase64, 'base64'));
-  assert.deepEqual([adjusted.width, adjusted.height], [original.width, original.height]);
-  const edge = image => {
-    let sum = 0;
-    for (let x = 170; x <= 740; x += 10) {
-      let sharpest = 0;
-      for (let y = 195; y < 292; y++) {
-        const index = (y * image.width + x) * 4;
-        sharpest = Math.max(sharpest, Math.abs(image.data[index - image.width * 4] - image.data[index]));
-      }
-      sum += sharpest;
-    }
-    return sum;
-  };
-  assert.ok(edge(adjusted) > edge(original));
+  for (const request of [previewScan,prepareScan]) {
+    await assert.rejects(request(read, { turn:90, unsupportedEffect:1 }), /Unknown scan parameter/u);
+  }
 });
 
 test('PDF-E198 previews blue pen removal within a PDF selection while preserving the red mark and the printed register', async () => {
@@ -8661,7 +8643,7 @@ test('PDF-E199 commits common scan filters on selected pages as one native edit 
   const images = (model, page) => model.resolve(model.getPages()[page - 1].resources.entries.XObject).entries;
   const shared = Object.values(images(before, 1))[0];
   assert.deepEqual(Object.values(images(before, 2))[0], shared);
-  const filter = { turn: 90, deskew: 4.5, sharpen: 45, ink: 'blue', quality: 45 };
+  const filter = { turn: 90, deskew: 4.5, ink: 'blue', quality: 45 };
   const corrections = await Promise.all([1, 3].map(page => prepareScan(read, filter, page)));
   const commands = corrections.flatMap(result => result.commands);
   assert.deepEqual(commands.map(command => command.pageNumber), [1, 1, 3, 3]);

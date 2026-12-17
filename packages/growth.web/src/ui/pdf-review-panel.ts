@@ -13,6 +13,8 @@ const annotationIcons:Record<string,string>={Text:'sticky-note',FreeText:'text-c
   Underline:'underline',Squiggly:'waves',StrikeOut:'strikethrough',FileAttachment:'paperclip',Stamp:'stamp',
   Square:'square',Circle:'circle',Line:'slash',Ink:'pen-tool'};
 function reviewTime(item:Fields):number {
+  const parsed=object(item.reviewDate);
+  if (parsed.state) return typeof parsed.epochMs==='number' ? parsed.epochMs : NaN;
   const raw=stringValue(item.modifiedAt ?? item.createdAt);
   const parts=/^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(Z|[+-]\d{2}(?:'?\d{2})?'?)?$/u.exec(raw);
   if (!parts) return Date.parse(raw);
@@ -28,7 +30,10 @@ export function pdfReviewAnnotations(index: Fields[], author='',display?:PdfRevi
     && (!author || stringValue(item.title)===author) && (!query || [item.title,item.contents,item.subtype].some(value=>
       stringValue(value).normalize('NFKC').toLocaleLowerCase().includes(query))));
   const page=(left:Fields,right:Fields)=>numeric(left.pageNumber)-numeric(right.pageNumber);
-  if (display?.order==='time') return rows.sort((left,right)=>(reviewTime(right)||-Infinity)-(reviewTime(left)||-Infinity) || page(left,right));
+  if (display?.order==='time') {
+    const rank=(item:Fields)=>{const time=reviewTime(item);return Number.isFinite(time) ? time : -Infinity};
+    return rows.sort((left,right)=>rank(right)-rank(left) || page(left,right));
+  }
   if (display?.order==='author') return rows.sort((left,right)=>stringValue(left.title).localeCompare(stringValue(right.title)) || page(left,right));
   return rows.sort(page);
 }
@@ -257,7 +262,11 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     const page = local('第 ', 'Page ') + numeric(item.pageNumber) + (app.language.startsWith('zh') ? ' 页' : '');
     const state = states.get(stringValue(item.ref));
     const time=reviewTime(item);
-    const date=Number.isFinite(time) ? new Intl.DateTimeFormat(app.language,{dateStyle:'short',timeStyle:'short'}).format(time) : '';
+    const parsed=object(item.reviewDate);
+    const date=Number.isFinite(time)
+      ? new Intl.DateTimeFormat(app.language,{dateStyle:'medium',timeStyle:'long'}).format(time)
+      : parsed.state==='valid' ? [parsed.display,parsed.zone].filter(Boolean).join(' ')
+      : parsed.state==='invalid' ? local('日期无效','Invalid date') : local('未提供时间','Time not provided');
     const details = element('span', 'muted',
       [sender,page,date,state==='Completed' ? local('已解决','Resolved') : state==='None' ? local('已重新打开','Reopened') : '']
         .filter(Boolean).join(' · '));

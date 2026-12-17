@@ -379,3 +379,87 @@ print(base64.b64encode(f.getvalue()).decode('ascii'))`);
   save('attachment',{source:sha(sample(name)),old:sha(old),after:sha(changed),resource,
     saved:sha(readFileSync(path)),siblingUnaffected:true});
 }));
+
+function layeredSource(first,{pdfDict,pdfRef,pdfName,applyPdfDocumentAstMutation,compilePdfDocumentAst}){
+  const program=(data,entries={})=>({kind:'stream',dict:pdfDict(entries),data:Buffer.from(data,'latin1')});
+  const pages=first.model.resolve(pdfRef(2)),p=first.model.resolve(pdfRef(3));
+  const dict=pdfDict,name=pdfName,ref=pdfRef;
+  const resources=ref(9);
+  const form=(data,box=[0,0,100,60],entries={})=>program(data,{Type:name('XObject'),Subtype:name('Form'),BBox:box,Resources:resources,...entries});
+  const data='q /GX gs 1 0 0 rg 50 70 100 60 re f Q\n/OC /Hidden BDC q 100 0 0 60 350 30 cm /HiddenInk Do Q EMC\n';
+  const objects=[
+    {ref:ref(1),value:dict({...first.model.catalog.entries,OCProperties:dict({OCGs:[ref(13)],D:dict({BaseState:name('ON'),OFF:[ref(13)],Order:[ref(13)]})})})},
+    {ref:ref(2),value:dict({...pages.entries,Resources:resources})},
+    {ref:ref(3),value:dict({...p.entries,Contents:[...p.entries.Contents,ref(14)],Annots:[ref(10)]})},
+    {ref:resources,value:dict({...pages.entries.Resources.entries,
+      XObject:dict({Shared:ref(7),HiddenInk:ref(7),BadgeInk:ref(7),MaskInk:ref(7)}),
+      ExtGState:dict({GX:dict({Type:name('ExtGState'),SMask:dict({S:name('Luminosity'),G:ref(12)})})}),
+      Properties:dict({Hidden:ref(13)})})},
+    {ref:ref(10),value:dict({Type:name('Annot'),Subtype:name('Stamp'),Rect:[230,70,330,130],F:4,AP:dict({N:ref(11)})})},
+    {ref:ref(11),value:form('q 100 0 0 60 0 0 cm /BadgeInk Do Q')},
+    {ref:ref(12),value:form('q 100 0 0 60 50 70 cm /MaskInk Do Q',[50,70,150,130],{Group:dict({Type:name('Group'),S:name('Transparency'),CS:name('DeviceRGB'),I:true})})},
+    {ref:ref(13),value:dict({Type:name('OCG'),Name:'Review image'})},
+    {ref:ref(14),value:program(data)},
+  ];
+  return compilePdfDocumentAst(applyPdfDocumentAstMutation(first,{objects}));
+}
+test('PDF-K-N-008 deletion respects indirect aliases used by a hidden layer, an appearance and a soft mask',async()=>{
+  const {createPdf2DocumentSession:open}=await engine('editing/pdfDocumentSession');
+  const {inspectPdfResourceCleanup:plan,createPdfResourceCleanupCopy:clean}=await engine('editing/pdfResourceCleanup');
+  const {raster}=await import('./pdf-core-raster.mjs');
+  const bytes=layeredSource(parse(sample(shared)),{
+    ...await engine('document/pdfDocumentAst'),...await engine('editing/pdfSessionMutationValues'),
+  });
+  const doc=open('layers.pdf',bytes);
+  const images=ast=>read(ast,{scope:'objects',page:1,lastPage:2}).items.filter(i=>i.type==='image').map(i=>i.item);
+  const plans=[];
+  writeFileSync(join(out,'layers.pdf'),bytes);
+  for(const [pageNumber,left] of [[1,2],[1,1],[2,0]]){
+    const before=doc.ast();
+    const item=images(before).find(i=>i.name==='Shared' && i.pageNumber===pageNumber);
+    const command={operation:'deleteImage',pageNumber,imageName:item.name,target:item.editTarget};
+    doc.apply(command);
+    const after=doc.ast();
+    assert.equal(images(after).filter(i=>i.name==='Shared').length,left);
+    assert.deepEqual(images(after).filter(i=>i.name!=='Shared').map(i=>i.name),['MaskInk','BadgeInk']);
+    const info=plan(after);
+    assert.deepEqual(info.removals.map(i=>i.name),left?[]:['Shared']);
+    assert.equal(info.skipped,0);
+    plans.push(info);
+    doc.undo();
+    assert.equal(doc.ast(),before);
+    doc.redo();
+    assert.equal(doc.ast(),after);
+  }
+  const deleted=doc.serialize();
+  doc.close();
+  const current=parse(deleted);
+  const cleaned=Buffer.from(clean(current).base64,'base64'),copy=parse(cleaned);
+  writeFileSync(join(out,'layers-deleted.pdf'),deleted);
+  writeFileSync(join(out,'layers-clean.pdf'),cleaned);
+  const uses=ast=>{
+    const {model}=ast,root=model.getPageTree().pages[0].resources;
+    return Object.entries(model.resolve(root.entries.XObject).entries).map(([key,ref])=>[key,sha(model.resolve(ref).data)]);
+  };
+  const digest=sha(current.model.resolve({kind:'ref',objectNumber:7,generationNumber:0}).data);
+  const retained=['HiddenInk','BadgeInk','MaskInk'].map(name=>[name,digest]);
+  assert.deepEqual(uses(current),[['Shared',digest],...retained]);
+  assert.deepEqual(uses(copy),retained);
+  assert.equal(copy.model.objectReferences.unresolved.length,0);
+  assert.deepEqual(plan(copy).removals,[]);
+  const pages=[];
+  for(const page of [1,2]){
+    const native=await raster('layers-deleted.pdf',current,page,2);
+    const same=await raster('layers-clean.pdf',copy,page,2);
+    assert.deepEqual(sha(same),sha(native));
+    const independent=name=>execFileSync('pdftoppm',['-png','-r','144','-singlefile','-f',String(page),'-l',String(page),join(out,name)]);
+    const ref=independent('layers-deleted.pdf');
+    assert.equal(sha(independent('layers-clean.pdf')),sha(ref));
+    pages.push({page,native:sha(native),independent:sha(ref)});
+    if(page===1){
+      writeFileSync(join(out,'layers-native.png'),native);
+      writeFileSync(join(out,'layers-reference.png'),ref);
+    }
+  }
+  save('layers',{source:sha(bytes),current:sha(deleted),copy:sha(cleaned),retained,pages,plans});
+});

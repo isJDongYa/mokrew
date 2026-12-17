@@ -1,5 +1,5 @@
 import { scanPageLayout } from '@mokrew/contracts/scan-layout';
-import type { ScanImage, ScanPdfEngine } from '@mokrew/contracts/document-engine';
+import type { ScanImage, ScanPdfEngine, ScanPdfOptions } from '@mokrew/contracts/document-engine';
 import type { CanvasEnvironment } from '@mokrew/contracts/environment';
 import { compilePdfDocumentAst, createAuthoredPdfAst } from './engine/pdfRuntime/document/pdfDocumentAst.js';
 import { addPdfImageObjects, jpegDimensions, readPdfImportedImage } from './engine/pdfRuntime/editing/pdfImageReplacement.js';
@@ -167,45 +167,52 @@ export function scanComposer(canvas: CanvasEnvironment): ScanPdfEngine {
       return { width: image.width, height: image.height, thumbnail: preview.toString('base64') };
     },
     async composeScanPdf(sources, name, options, signal) {
-      if (!sources.length || sources.length > 64) throw new RangeError('Choose 1–64 scan images');
-      const drawing = await canvas.context();
-      const root = pdfRef(1), pages = pdfRef(2), info = pdfRef(3);
-      const contents = pdfDict({ Title: name.replace(/\.pdf$/iu, ''), Producer: 'mokrew' });
-      const objects: PdfObject[] = [
-        { ref: root, value: pdfDict({ Type: pdfName('Catalog'), Pages: pages }) },
-        { ref: pages, value: pdfDict({ Type: pdfName('Pages'), Count: sources.length, Kids: [] }) },
-        { ref: info, value: contents },
-      ];
-      let lastNumber = objects.length;
-      let pdfBytes = 0;
-      const nextRef = () => pdfRef(++lastNumber);
-      const addObject = (ref: PdfObject['ref'], value: PdfObject['value']) => {
-        pdfBytes += 'data' in value && Buffer.isBuffer(value.data) ? value.data.byteLength : 0;
-        if (pdfBytes > maxPdfBytes) throw new RangeError('The resulting scan PDF exceeds 100 MiB');
-        objects.push({ ref, value });
-      };
-      const children = [];
-      for (const source of sources) {
-        const input = await loadSource(source, drawing, signal);
-        const image = pdfImage(input, drawing);
-        const { paperWidth, paperHeight, drawnWidth, drawnHeight, x, y } = scanPageLayout(image, options);
-        if (Math.max(paperWidth, paperHeight) > 14400) throw new RangeError('Choose a higher DPI or standard paper size');
-        const bitmap = addPdfImageObjects(image, nextRef, addObject);
-        const stream = nextRef();
-        const values = [drawnWidth, 0, 0, drawnHeight, x, y].map(pdfNumber).join(' ');
-        addObject(stream, pdfStream(Buffer.from('q\n' + values + ' cm\n/ScanImage Do\nQ\n', 'ascii')));
-        const page = nextRef();
-        children.push(page);
-        addObject(page, pdfDict({
-          Type: pdfName('Page'), Parent: pages, MediaBox: [0, 0, paperWidth, paperHeight],
-          Resources: pdfDict({ XObject: pdfDict({ ScanImage: bitmap }) }), Contents: stream,
-        }));
-      }
-      objects[1] = { ref: pages, value: pdfDict({ Type: pdfName('Pages'), Count: children.length, Kids: children }) };
-      signal.throwIfAborted();
-      const ast = createAuthoredPdfAst(objects, root, info);
+      const ast = await createScanPdfAst(canvas, sources, name, options, signal);
       signal.throwIfAborted();
       return compilePdfDocumentAst(ast);
     },
   };
+}
+
+export async function createScanPdfAst(
+  canvas: CanvasEnvironment, sources: ScanImage[], name: string, options: ScanPdfOptions, signal: AbortSignal,
+) {
+  signal.throwIfAborted();
+  if (!sources.length || sources.length > 64) throw new RangeError('Choose 1–64 scan images');
+  const drawing = await canvas.context();
+  const root = pdfRef(1), pages = pdfRef(2), info = pdfRef(3);
+  const contents = pdfDict({ Title: name.replace(/\.pdf$/iu, ''), Producer: 'mokrew' });
+  const objects: PdfObject[] = [
+    { ref: root, value: pdfDict({ Type: pdfName('Catalog'), Pages: pages }) },
+    { ref: pages, value: pdfDict({ Type: pdfName('Pages'), Count: sources.length, Kids: [] }) },
+    { ref: info, value: contents },
+  ];
+  let lastNumber = objects.length;
+  let pdfBytes = 0;
+  const nextRef = () => pdfRef(++lastNumber);
+  const addObject = (ref: PdfObject['ref'], value: PdfObject['value']) => {
+    pdfBytes += 'data' in value && Buffer.isBuffer(value.data) ? value.data.byteLength : 0;
+    if (pdfBytes > maxPdfBytes) throw new RangeError('The resulting scan PDF exceeds 100 MiB');
+    objects.push({ ref, value });
+  };
+  const children = [];
+  for (const source of sources) {
+    const input = await loadSource(source, drawing, signal);
+    const image = pdfImage(input, drawing);
+    const { paperWidth, paperHeight, drawnWidth, drawnHeight, x, y } = scanPageLayout(image, options);
+    if (Math.max(paperWidth, paperHeight) > 14400) throw new RangeError('Choose a higher DPI or standard paper size');
+    const bitmap = addPdfImageObjects(image, nextRef, addObject);
+    const stream = nextRef();
+    const values = [drawnWidth, 0, 0, drawnHeight, x, y].map(pdfNumber).join(' ');
+    addObject(stream, pdfStream(Buffer.from('q\n' + values + ' cm\n/ScanImage Do\nQ\n', 'ascii')));
+    const page = nextRef();
+    children.push(page);
+    addObject(page, pdfDict({
+      Type: pdfName('Page'), Parent: pages, MediaBox: [0, 0, paperWidth, paperHeight],
+      Resources: pdfDict({ XObject: pdfDict({ ScanImage: bitmap }) }), Contents: stream,
+    }));
+  }
+  objects[1] = { ref: pages, value: pdfDict({ Type: pdfName('Pages'), Count: children.length, Kids: children }) };
+  signal.throwIfAborted();
+  return createAuthoredPdfAst(objects, root, info);
 }

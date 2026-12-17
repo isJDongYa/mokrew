@@ -70,7 +70,7 @@ export async function checkPdfNativeScrollingDesktop({activeDocument,call,deskto
       minThumb:parseFloat(getComputedStyle(view,'::-webkit-scrollbar-thumb:vertical').minHeight)};
   })()`);
   const pointer=(type,point,dragging=true)=>call('Input.dispatchMouseEvent',type==='mouseMoved'
-    ? {type,...point,buttons:dragging?1:0}
+    ? {type,...point,button:dragging?'left':'none',buttons:dragging?1:0}
     : {type,...point,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
   const wheel=(at,dx,dy,modifiers=0)=>call('Input.dispatchMouseEvent',{type:'mouseWheel',...at,deltaX:dx,deltaY:dy,modifiers});
   const key=(type,key,code,windowsVirtualKeyCode)=>call('Input.dispatchKeyEvent',{type,key,code,windowsVirtualKeyCode});
@@ -249,6 +249,10 @@ export async function checkPdfNativeQuarterTurnsDesktop({activeDocument,call,eva
     {page:2,rotation:270,crop:[-74,-53,406,317],media:[-120,-110,465,380],unit:1.6,letter:'B'},
   ];
   const fieldRect=[165,58,300,84], delta=[12,-9];
+  const checkAngle=async(sample,angle,step)=>{
+    await until(()=>evaluate(ui(page(sample.page)+' .pdf-surface')+'?.style.transform.includes("rotate('+angle+'deg)")'),
+      'retain the viewer rotation on page '+sample.page+' after '+step);
+  };
   const shifted=fieldRect.map((value,index)=>value+delta[index%2]);
   const quads=[-20,292,88,292,-20,268,88,268];
   const preview=async number=>(await host.runtime.dispatch('document.preview',{id:await activeDocument(),page:number})).content;
@@ -310,7 +314,11 @@ export async function checkPdfNativeQuarterTurnsDesktop({activeDocument,call,eva
       await hit('use the editor view controls',tab('开始'));
       if(extra) await hit('add a viewer rotation without changing the native Rotate',button('顺时针旋转视图'));
       await until(()=>evaluate(`${ui(page(sample.page)+' .pdf-surface')}?.style.transform.includes(${JSON.stringify('rotate('+extra+'deg)')})`),
-        'paint this viewer rotation on the cropped source');
+        'paint this viewer rotation on the cropped source').catch(async error=>{
+        console.log('Viewer orientation',sample.page,extra,await evaluate("Array.from(document.querySelectorAll('.pdf-stage'), s=> [s.dataset.page, s.hidden, s.querySelector('.pdf-surface')?.style.transform])"));
+        await shot('pdf-native-turn-missing');
+        throw error;
+      });
       await hit('fit this orientation','button[aria-label="适应整页"]');
       await hit('activate native-content hits',tab('编辑'));
       await until(()=>evaluate('Boolean('+ui(mode('content'))+')'),'route the point to native content');
@@ -337,12 +345,16 @@ export async function checkPdfNativeQuarterTurnsDesktop({activeDocument,call,eva
     await overlay(sample,90,page(sample.page)+' .pdf-widget-transform polygon',shifted);
     await mouse('mouseReleased',to,1);
     await until(async()=>rectMatches(await field(sample),shifted),'write the expected native field change on the rotated page');
+    await checkAngle(sample,90,'drag');
     await undo();
     await until(async()=>rectMatches(await field(sample),fieldRect),'restore the original native rectangle');
+    await checkAngle(sample,90,'undo');
     await redo();
     await until(async()=>rectMatches(await field(sample),shifted),'reapply the exact native rectangle');
+    await checkAngle(sample,90,'redo');
     await hit('return to viewer commands',tab('开始'));
     await hit('restore the original view orientation without changing the document',button('逆时针旋转视图'));
+    await checkAngle(sample,0,'restoring the view');
   }
   await saveDocument();
   if(savedChecklistSamples) copyFileSync(join(project,quarterTurnFixture),join(savedChecklistSamples,'pdf-native-quarter-turns-saved.pdf'));

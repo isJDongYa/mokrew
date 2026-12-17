@@ -448,10 +448,13 @@ export async function checkPdfNativeNavigationDesktop(context) {
 
   await evaluate(`${ui('.document-pane')}.tabIndex=-1; ${ui('.document-pane')}.focus()`);
   await key('f','KeyF',70,process.platform==='darwin' ? 4 : 2);
-  await hit('focus the full-document find query','.form-popover input[aria-label="查找"]');
-  await valueOf('.form-popover input[aria-label="查找"]','e');
-  await evaluate(`${ui('.form-popover form')}.requestSubmit()`);
-  const matches = n=>`[role=menuitem][aria-label="页码 ${n}"]`;
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'f',code:'KeyF',windowsVirtualKeyCode:70,modifiers:process.platform==='darwin'?4:2});
+  const results='.pdf-results:not([hidden]) ';
+  await until(()=>evaluate('document.activeElement==='+ui(results+'input[type=search]')),'focus the full-document find query');
+  await call('Input.insertText',{text:'e'});
+  await key('Enter','Enter',13);
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  const matches=n=>results+'.pdf-result-row[data-page="'+n+'"]';
   await until(()=>evaluate([1,2,3].map(n=>`Boolean(${ui(matches(n))})`).join(' && ')),
     'editor Find lists all three pages even when some canvases are out of view');
   await shot('checklist-pdf-full-document-find-results');
@@ -459,6 +462,7 @@ export async function checkPdfNativeNavigationDesktop(context) {
   await until(()=>evaluate(`document.querySelector('.document-search-source[data-text-source="native"]') &&
     document.querySelector('.pdf-page-status')?.textContent.startsWith('3 /') && window.getSelection()?.toString().toLowerCase()==='e'`),
     'navigate to and highlight the native match in edit mode');
+  await hit('return to the page after jumping to the native match',results+btn('关闭查找结果'));
   await hit('keep the edit tab for collapse testing',tab('编辑'));
   await toggleMax(false);
   await resize(1110,940);
@@ -476,6 +480,15 @@ export async function checkPdfNativeNavigationDesktop(context) {
     if (!found) break;
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>resolve(true)))');
   }
+  // Wait for the new dock geometry and its ResizeObserver before using the overflow button.
+  await until(()=>evaluate(`(async()=>{
+    const button=${ui(overflow)};
+    if(!button || button.disabled)return false;
+    const layout=()=>[button.getBoundingClientRect().x,...Array.from(document.querySelectorAll('.office-group-track [data-office-group]'),e=>e.dataset.officeGroup)];
+    const before=JSON.stringify(layout());
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+    return button===${ui(overflow)} && button.offsetWidth>0 && JSON.stringify(layout())===before;
+  })()`),'the collapsed document groups have stable bounds');
   await hit('open the compact dock’s overflow menu',overflow);
   await hit('open the hidden document information group','[role=menuitem][aria-label="文档信息"]');
   await hit('edit native metadata from the overflow panel','.office-group-popup '+btn('文档属性'));

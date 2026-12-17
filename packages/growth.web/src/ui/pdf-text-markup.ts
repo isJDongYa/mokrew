@@ -1,14 +1,19 @@
 export type PdfTextMarkup = 'Highlight' | 'Underline' | 'StrikeOut' | 'Squiggly';
 type Point = { x:number; y:number };
 
-export function pdfTextMarkupQuad(item: Record<string,unknown>, start:number, end:number): Point[] | undefined {
+export function pdfTextMarkupQuad(item: Record<string,unknown>, start:number, end:number,
+  purpose:'selection'|'annotation'='selection'): Point[] | undefined {
   if (typeof item.text!=='string' || start>=end || !item.text.slice(start,end).trim() || item.writingMode===1) return;
   const width=Number(item.width),height=Number(item.height),x=Number(item.x),y=Number(item.y);
   if (![width,height,x,y].every(Number.isFinite) || width<=0 || height<=0) return;
   const advances=Array.isArray(item.advances) ? item.advances : [];
   const weighted=advances.length && advances.every(entry=>Array.isArray(entry) && typeof entry[0]==='string'
     && Number.isFinite(entry[1]) && entry[1]>=0) && advances.map(entry=>entry[0]).join('')===item.text;
-  let from=start/item.text.length,to=end/item.text.length;
+  // Never estimate a partial selection from equal character widths. A
+  // missing or inconsistent run must not mark adjacent text in the file.
+  if (start<0 || end>item.text.length || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return;
+  if (!weighted && (start!==0 || end!==item.text.length)) return;
+  let from=0,to=1;
   if (weighted) {
     let offset=0,cursor=0,left=0,right=0;
     for (const [glyph,advance] of advances) {
@@ -17,7 +22,8 @@ export function pdfTextMarkupQuad(item: Record<string,unknown>, start:number, en
       offset+=glyph.length;
       cursor+=advance;
     }
-    if (cursor>0) { from=left/cursor; to=right/cursor }
+    if (!(cursor>0)) return;
+    from=left/cursor; to=right/cursor;
   }
   if (from>=to) return;
   const matrix=Array.isArray(item.transform) ? item.transform : [1,0,0,1];
@@ -28,7 +34,15 @@ export function pdfTextMarkupQuad(item: Record<string,unknown>, start:number, en
     x:x+offset*width*a/along+rise*height*c/across,
     y:y+offset*width*b/along+rise*height*d/across,
   });
-  return [project(from,.8),project(to,.8),project(from,-.2),project(to,-.2)];
+  let top=.8,bottom=-.2;
+  // Expand in the run's own basis, so rotated pages retain their glyph
+  // boundaries. Extreme font descriptors cannot inflate the stored selection.
+  if (purpose==='annotation' && Array.isArray(item.markupBounds)) {
+    const [upper,lower]=item.markupBounds;
+    if (Number.isFinite(upper) && upper>800 && upper<=1600) top=upper/1000;
+    if (Number.isFinite(lower) && lower< -200 && lower>=-800) bottom=lower/1000;
+  }
+  return [project(from,top),project(to,top),project(from,bottom),project(to,bottom)];
 }
 // Work in the text run's own coordinate system. Browser bounding boxes
 // include empty corners on rotated runs and ignore unequal glyph advances.

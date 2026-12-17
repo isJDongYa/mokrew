@@ -572,6 +572,9 @@ test('PDF-K-005/009/138 shared resource invalidation follows all page dependents
     ...target.editablePlacement,x:target.editablePlacement.x+10};
   const result=s.apply(intent);
   assert.deepEqual(result.affectedPages.map(p=>p.after),[1]);
+  const stream=result.changes.find(i=>i.kind==='replace-object');
+  assert.deepEqual(stream.before.incoming,[{ref:'3 0',path:['Contents','0']}]);
+  assert.deepEqual(stream.after.incoming,stream.before.incoming);
   const placed=s.ast();
   const x=tree=>field(tree,'objects').map(i=>i.item.editablePlacement.x);
   assert.deepEqual(x(placed),[50,260,many[2].editablePlacement.x]);
@@ -583,6 +586,8 @@ test('PDF-K-005/009/138 shared resource invalidation follows all page dependents
   assert.equal(s.ast(),placed);
   const remove=s.apply({...intent,operation:'deleteImage',target:field(placed,'objects')[1].item.editTarget});
   assert.deepEqual(remove.affectedPages.map(p=>p.after),[1]);
+  assert.ok(remove.changes.some(c=>c.kind==='remove-operation' && c.before && !c.after));
+  assert.ok(!remove.changes.some(c=>c.kind==='remove-object'));
   assert.deepEqual(x(s.ast()),[50,many[2].editablePlacement.x]);
   const removed=compile(s.ast());
   assert.deepEqual(x(parse(removed)),x(s.ast()));
@@ -600,7 +605,35 @@ assert all(a!=b for a,b in zip(pages[0],pages[1]))
 assert pages[0][1]==pages[2][1]==pages[3][1]
 assert len({row[0] for row in pages})==4
 print(json.dumps(pages))`,...files);
-  report('impact',{name,changed,partial:result.affectedPages,removed:remove.affectedPages,pages:JSON.parse(verification)});
+  const {raster}=await import('./pdf-core-raster.mjs');
+  const hashes=async ast=>Promise.all([1,2].map(async page=>sha(await raster(name,ast,page,1))));
+  const projections=[];
+  for(const [current,bytes] of [[a,get(name)],[shared,all],[placed,single],[s.ast(),removed]]){
+    const warm=await hashes(current),cold=await hashes(parse(bytes));
+    assert.deepEqual(warm,cold);
+    projections.push(warm);
+  }
+  assert.notEqual(projections[0][1],projections[1][1]);
+  for(const i of [2,3])assert.equal(projections[i][1],projections[0][1]);
+  assert.equal(new Set(projections.map(row=>row[0])).size,4);
+  const copy=s.apply({operation:'duplicatePage',pageNumber:1,position:3});
+  const created=copy.changes.filter(c=>c.kind==='insert-object');
+  assert.equal(created.length,2);
+  assert.ok(created.every(c=>!c.before && c.after.incoming.length));
+  assert.ok(copy.changes.some(c=>c.kind==='insert-operation' && !c.before && c.after));
+  assert.ok(copy.changes.filter(c=>c.kind==='replace-object').every(c=>c.before && c.after));
+  const copied=copy.pageRelations.find(c=>c.kind==='copy').to;
+  const move=s.apply({operation:'movePage',pageNumber:3,position:1});
+  assert.ok(move.pageRelations.some(c=>c.kind==='move' && c.from.nodeId===copied.nodeId && c.to.page===1));
+  const drop=s.apply({operation:'deletePage',pageNumber:1});
+  assert.ok(drop.pageRelations.some(c=>c.kind==='delete' && c.from.nodeId===copied.nodeId));
+  assert.ok(drop.affectedPages.some(c=>c.pageId===copied.nodeId && c.after===undefined));
+  const final=s.serialize();
+  write('shared-final.pdf',final);
+  s.close();
+  assert.deepEqual(await hashes(parse(final)),projections[3]);
+  report('impact',{name,changed,partial:result.affectedPages,removed:remove.affectedPages,pages:JSON.parse(verification),
+    projections,changes:[result,remove,copy,move,drop].map(({changes,pageRelations,affectedPages})=>({changes,pageRelations,affectedPages}))});
 });
 
 test('PDF-K-128 fixed four-hit range plan rejects overlap, a stale node and a stale enclosing transaction',()=>{

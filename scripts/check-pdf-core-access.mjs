@@ -16,15 +16,22 @@ globalThis[symbol]=(ast,scope)=>traces.push({scope,documentId:ast.documentId,rev
 const hooks=registerHooks({load(url,context,next){
   const result=next(url,context);
   if(!url.endsWith('/document/pdfAgentAst.js') || result.format!=='module') return result;
-  const source=Buffer.from(result.source).toString(),start='const actual = authorizePdfAgentAst(ast, options);';
-  assert.equal(source.split(start).length,3);
-  return {...result,source:source.replaceAll(start,start+'globalThis[Symbol.for("mokrew.pdf.agent.query")](ast,value.scope);')};
+  const source=Buffer.from(result.source).toString();
+  const paths=['const actual = authorizePdfAgentAst(ast, options);',
+    "const actual = authorizePdfAgentAst(ast, options, request.scope === 'capabilities');"];
+  let instrumented=source;
+  for (const path of paths) {
+    assert.equal(source.split(path).length,2);
+    instrumented=instrumented.replace(path,path+'globalThis[Symbol.for("mokrew.pdf.agent.query")](ast,value.scope);');
+  }
+  return {...result,source:instrumented};
 }});
 after(()=>{hooks.deregister();delete globalThis[symbol]});
 const {RunningTree}=await load('tree','startup');
 const {pdfReadSelectorSchema}=await load('growth.documents','pdf-read');
 const fixture='pdf-50-canal-native-links-bookmarks-and-text.pdf';
 const scopes={
+  selection:{page:1,point:[26,80],intent:'read'},
   'text-sources':{page:1},'ocr-candidates':{page:1},signatures:{},layers:{},capabilities:{},overview:{},page:{page:1},text:{page:1},search:{query:'RED TIDE'},objects:{},annotations:{},fields:{},
   outline:{},attachments:{},paragraphs:{},tables:{},node:{nodeId:'pdf:content:7:0:0:op:19',path:[0]},
   'content-stream':{objectNumber:7},object:{objectNumber:7,path:['dictionary']},diagnostics:{},compilation:{},

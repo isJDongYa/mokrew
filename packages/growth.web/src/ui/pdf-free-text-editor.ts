@@ -20,11 +20,15 @@ type ActiveDraft = {
   pending?:Promise<void>;
 };
 
-export function createPdfFreeTextEditor(viewport:HTMLElement,signal:AbortSignal,local:(caption:Caption)=>string,alert:(error:unknown)=>void) {
+export function createPdfFreeTextEditor(viewport:HTMLElement,signal:AbortSignal,local:(caption:Caption)=>string,alert:(error:unknown)=>void,
+  draftChanged?:(dirty:boolean)=>void) {
   let active:ActiveDraft|undefined;
   const close=(draft:ActiveDraft)=>{
     const restore=draft.frame.contains(document.activeElement);
-    if (active===draft) active=undefined;
+    if (active===draft) {
+      active=undefined;
+      draftChanged?.(false);
+    }
     draft.composition?.resolve();
     draft.frame.remove();
     draft.source.placed?.remove();
@@ -86,6 +90,7 @@ export function createPdfFreeTextEditor(viewport:HTMLElement,signal:AbortSignal,
       queueMicrotask(()=>barrier?.resolve());
     });
     textarea.addEventListener('input',()=>{
+      draftChanged?.(textarea.value!==source.value);
       error.hidden=true;
       textarea.removeAttribute('aria-invalid');
     });

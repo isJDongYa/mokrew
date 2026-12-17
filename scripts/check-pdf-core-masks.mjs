@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {inflateSync} from 'node:zlib';
+import {createCanvas,loadImage} from '@napi-rs/canvas';
+import {raster} from './pdf-core-raster.mjs';
 import {engine,out,sample,sha,save,read,compile,parse} from './pdf-core-runtime.mjs';
 
 const {createPdf2DocumentSession:open,previewPdfDocumentAstCommand:stage}=await engine('editing/pdfDocumentSession');
@@ -64,5 +67,61 @@ with pymupdf.open(path) as a,pymupdf.open(preview) as b,pymupdf.open(saved) as c
 print(json.dumps(dict(changed=changes,mask=alpha)))`,join(process.argv[2],source),predicted,saved,name,kind,after[index].name],{encoding:'utf8'}));
     report.push({source,original:sha(original),id,alias:after[index].name,verify,after:sha(readFileSync(saved))});
     save('masks',report);
+  }
+});
+
+test('PDF-S03-011 an affine image and its soft mask sample the same texels',async()=>{
+  const {applyPdfDocumentAstMutation}=await engine('document/pdfDocumentAst');
+  const {pdfDict}=await engine('editing/pdfSessionMutationValues');
+  const original=sample(shared),source=parse(original);
+  const page=source.model.getPageTree().pages[0],ref=page.dict.entries.Contents.at(-1);
+  const matrix=[300,150,-90,210,165,235];
+  const body='q 0.8 0.6 0.4 rg 0 0 612 792 re f '+matrix.join(' ')+' cm /MainScan Do Q\n';
+  const value={kind:'stream',dict:pdfDict({}),data:Buffer.from(body,'latin1')};
+  const ast=applyPdfDocumentAstMutation(source,{objects:[{ref,value}]});
+  const bytes=compile(ast),file=join(out,'affine-smask.pdf');
+  writeFileSync(file,bytes);
+  const reopened=parse(readFileSync(file));
+  assert.deepEqual(images(reopened)[0].transform,matrix);
+  const samples=doc=>{
+    const {model}=doc,p=model.getPageTree().pages[0];
+    const main=model.resolve(model.resolve(p.resources.entries.XObject).entries.MainScan);
+    const mask=model.resolve(main.dict.entries.SMask);
+    return [inflateSync(main.data),inflateSync(mask.data)];
+  };
+  const [colors,gray]=samples(source);
+  assert.deepEqual(samples(reopened),[colors,gray]);
+  assert.equal(sha(await raster(file,ast,1,1)),sha(await raster(file,reopened,1,1)));
+  const report={shared,original:sha(original),pdf:sha(bytes),matrix,colors:sha(colors),alpha:sha(gray),planes:[]};
+  for(const scale of [3,6])for(const backend of ['native','poppler']){
+    const png=backend==='native'?await raster(file,reopened,1,scale):
+      execFileSync('pdftoppm',['-png','-r',String(scale*72),'-singlefile',file],{maxBuffer:16*1024*1024});
+    writeFileSync(join(out,'affine-'+backend+'-'+scale+'.png'),png);
+    const image=await loadImage(png);
+    const ctx=createCanvas(image.width,image.height).getContext('2d');
+    ctx.drawImage(image,0,0);
+    const [a,b,c,d,e,f]=matrix;
+    const plane={backend,scale,digest:sha(png),areas:[]};
+    for(const [x0,y0,x1,y1,opacity] of [[45,87,150,133,0],[173,97,203,136,112]]){
+      const area={opacity,counts:{},exceptions:[],maxError:0};
+      for(let y=y0-2;y<y1+2;y++)for(let x=x0-2;x<x1+2;x++){
+        const index=y*420+x,u=(x+.5)/420,v=1-(y+.5)/168;
+        const px=Math.floor((a*u+c*v+e)*scale),py=Math.floor((b*u+d*v+f)*scale);
+        const actual=[...ctx.getImageData(px,image.height-1-py,1,1).data];
+        assert.equal(actual.pop(),255);
+        const alpha=gray[index];
+        const inside=x>=x0 && x<x1 && y>=y0 && y<y1;
+        assert.equal(alpha,inside?opacity:255);
+        area.counts[alpha]=(area.counts[alpha]??0)+1;
+        const expected=[204,153,102].map((bg,i)=>Math.round((colors[3*index+i]*alpha+bg*(255-alpha))/255));
+        const delta=Math.max(...expected.map((n,i)=>Math.abs(n-actual[i])));
+        area.maxError=Math.max(area.maxError,delta);
+        if(delta>1)area.exceptions.push({x,y,px,py,actual,expected});
+      }
+      plane.areas.push(area);
+    }
+    report.planes.push(plane);
+    save('affine-smask',report);
+    if(backend==='native' || scale===6)assert.ok(plane.areas.every(area=>area.maxError<=1));
   }
 });

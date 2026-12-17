@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { describePdfDate } from '../syntax/pdfDate.js';
 import { readPdfAnnotationPath, supportsPdfAnnotationPath } from './pdfAnnotationPath.js';
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/document/pdfAnnotationStructure.mjs
 import { pdfBooleanValue, pdfNameValue, pdfNumberArray, pdfNumericValue } from '../syntax/pdfValueAccessors.js';
@@ -204,6 +205,7 @@ export function createPdfAnnotationSnapshot(document, annotationValue, context, 
     if (name) {
         annotationSnapshot.name = name;
     }
+    annotationSnapshot.reviewDate = describePdfDate(modifiedAt ?? createdAt);
     if (modifiedAt) {
         annotationSnapshot.modifiedAt = modifiedAt;
     }

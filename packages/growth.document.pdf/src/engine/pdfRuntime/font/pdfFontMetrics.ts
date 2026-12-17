@@ -338,6 +338,12 @@ export function pdfGlyphWidth(font, code, decoded) {
         return cidWidth;
     }
     const width = font.widths[code - font.firstChar];
+    // Type 3 widths are expressed in the glyph coordinate system. Only
+    // the displacement component of FontMatrix participates in advancing.
+    if (font.subtype === 'Type3') {
+        const scale = font.type3FontMatrix?.[0] ?? .001;
+        return (Number.isFinite(width) ? width : font.defaultWidth) * (scale * 1000);
+    }
     if (typeof width === 'number' && Number.isFinite(width)) {
         return width;
     }

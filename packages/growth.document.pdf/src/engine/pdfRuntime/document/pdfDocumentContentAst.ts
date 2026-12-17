@@ -8,6 +8,8 @@ type PdfRef = Readonly<{ kind: 'ref'; objectNumber: number; generationNumber: nu
 type PdfRefNumbers = Pick<PdfRef, 'objectNumber' | 'generationNumber'>;
 type PdfStream = { kind: 'stream'; data: Buffer; dict: { kind: string; entries: Record<string, unknown> } };
 type Span = Readonly<{ start: number; end: number }>;
+type OperandSource = Readonly<{ streamIndex:number; ref?:PdfRef; sourceSpan:Span; count:number }>;
+type Fragment = Readonly<{ streamIndex:number; ref:PdfRef; sourceSpan:Span }>;
 type NodeMeta = ReturnType<typeof createNodeMeta>;
 type Diagnostic = Readonly<{ code: string; severity: string; sourceSpan?: Span; message: string }>;
 type Operation = Readonly<{
@@ -16,6 +18,8 @@ type Operation = Readonly<{
   category: string;
   supported: boolean;
   operands: readonly unknown[];
+  operandSources?: readonly OperandSource[];
+  fragments?: readonly Fragment[];
   sourceSpan: Span;
   ignoredInCompatibility?: boolean;
   operandError?: string;
@@ -33,9 +37,12 @@ type ContentAst = Readonly<{
   nodes: readonly IdentifiedOperation[];
   sourceLength: number;
   trailingOperandCount: number;
+  trailingOperands?: readonly unknown[];
+  trailingSpan?: Span;
   compatibilityDepth: number;
   diagnostics: readonly Diagnostic[];
   opaque: boolean;
+  continued?:boolean;
 }>;
 
 type RefModel = {
@@ -66,6 +73,7 @@ type ContentSource = {
   lineage: ContentLineage;
   decoded?: Buffer;
   authored?: boolean;
+  incomplete?: boolean;
   original?: ContentAst;
   origins: Map<string, { operation: IdentifiedOperation; leadingStart: number }>;
 };
@@ -244,6 +252,116 @@ function contentDiagnostics(nodes: readonly IdentifiedOperation[]) {
   return Object.freeze(validatePdfContentStreamAst({ nodes }).map((problem: Diagnostic) => Object.freeze(problem)));
 }
 
+// Page content arrays are a single program. Keep each physical stream AST
+// independent so a stream reused elsewhere never inherits another call's
+// operands, and the writer never copies a prefix into a second stream.
+export function createPdfPageContentSequence(pageNumber?:number,readAhead?:(index:number)=>ContentAst|undefined) {
+  let prefix:unknown[]=[];
+  let sources:OperandSource[]=[];
+  let continuations=new Map<number,ContentAst>();
+  return function next(ast:ContentAst, streamIndex:number, depth:number, ref:PdfRef|undefined):ContentAst {
+    if (pageNumber && readAhead && ast.opaque && !continuations.has(streamIndex) && contentSources.get(ast)?.incomplete) {
+      continuations=continuedPageStreams(pageNumber,streamIndex,ast,depth,readAhead);
+    }
+    const continued=continuations.get(streamIndex);
+    if (continued) {
+      ast=continued;
+      continuations.delete(streamIndex);
+    }
+    if (ast.opaque) {
+      prefix=[];sources=[];
+      return ast;
+    }
+    const first=ast.nodes[0];
+    let view=ast;
+    if (prefix.length && first) {
+      const argumentsForCall=Object.freeze(prefix.concat(first.operands));
+      const part=Object.freeze({streamIndex,ref,sourceSpan:first.sourceSpan,count:first.operands.length});
+      const {operandError, ...entry}=first;
+      const call=Object.freeze({...entry,...createPdfContentOperator(first.operator,argumentsForCall,depth),
+        ...(operandError==='inline-image-filter'?{operandError}:{}),operandSources:Object.freeze([...sources,part])});
+      const nodes=Object.freeze([call,...ast.nodes.slice(1)]);
+      view=compatibilityView(Object.freeze({...ast,nodes,diagnostics:contentDiagnostics(nodes)}),depth);
+      prefix=[];sources=[];
+    }
+    if (ast.trailingOperands?.length && ast.trailingSpan) {
+      if (prefix.length+ast.trailingOperands.length>1_000_000) {
+        throw Object.assign(new RangeError('PDF page operand limit'),{code:'PDF_CONTENT_LIMIT',stage:'content',metric:'operands',limit:1_000_000});
+      }
+      for(const value of ast.trailingOperands) prefix.push(value);
+      sources.push(Object.freeze({streamIndex,ref,sourceSpan:ast.trailingSpan,count:ast.trailingOperands.length}));
+    }
+    return view;
+  };
+}
+
+// A dictionary, array or string can start in one /Contents member and close
+// in the next. Only retry an actual EOF in an original decoded program.
+// Keep the occurrence-specific nodes detached from all mutable stream views.
+function continuedPageStreams(page:number,first:number,head:ContentAst,depth:number,readAhead:(index:number)=>ContentAst|undefined) {
+  const views=new Map<number,ContentAst>();
+  const parts:{ast:ContentAst;ref:PdfRef;start:number;end:number;streamIndex:number;data:Buffer}[]=[];
+  let length=0;
+  for(let index=first;index<first+16;index++) {
+    const ast=index===first?head:readAhead(index);
+    if(!ast?.ref)break;
+    const source=contentSources.get(ast);
+    if(!source?.decoded || source.authored || source.original!==ast || source.decoded.length>maxContentBytes-length)break;
+    parts.push({ast,ref:ast.ref,start:length,end:length+source.decoded.length,streamIndex:index,data:source.decoded});
+    length+=source.decoded.length;
+    if(index===first || !source.decoded.length)continue;
+    let joined;
+    try {
+      joined=parsePdfContentStreamAst(Buffer.concat(parts.map(part=>part.data),length),depth);
+    } catch(error) {
+      if(error instanceof Error && 'code' in error && error.code==='unexpected-end')continue;
+      break;
+    }
+    const last=parts.at(-1)!;
+    if(joined.trailingSpan && joined.trailingSpan.start<last.start)continue;
+    if(!joined.nodes.some((op:OperationInput)=>op.sourceSpan!.start<head.sourceLength && op.sourceSpan!.end>head.sourceLength))break;
+    let cursor=0;
+    for(const part of parts) {
+      const nodes:IdentifiedOperation[]=[];
+      while(cursor<joined.nodes.length && joined.nodes[cursor]!.sourceSpan.end<=part.end) {
+        const operation=joined.nodes[cursor++]!;
+        const {start,end}=operation.sourceSpan;
+        let input:OperationInput=operation;
+        if ('inlineImage' in operation && operation.inlineImage) {
+          const {inlineImage}=operation;
+          if(start<part.start || !inlineImage.spans.ei)return new Map<number,ContentAst>();
+          const spans=Object.fromEntries(Object.entries(inlineImage.spans).map(([name,value])=>{
+            const span=value as Span;
+            return [name,{start:span.start-part.start,end:span.end-part.start}];
+          }));
+          input={...operation,inlineImage:{...inlineImage,spans}};
+        }
+        const fragments=Object.freeze(parts.filter(piece=>piece.end>start && piece.start<end && piece.start<piece.end)
+          .map(piece=>Object.freeze({streamIndex:piece.streamIndex,ref:piece.ref,sourceSpan:Object.freeze({
+            start:Math.max(0,start-piece.start),end:Math.min(end,piece.end)-piece.start,
+          })})));
+        const parent=part.ast.meta.nodeId;
+        const nodeId=parent+':page:'+page+':'+part.streamIndex+':op:'+nodes.length;
+        const node=freezeOperation(input,nodeId,parent,'clean',fragments.at(-1)!.sourceSpan);
+        nodes.push(Object.freeze({...node,fragments}));
+      }
+      const view=compatibilityView(Object.freeze({
+        kind:'content-stream' as const,ref:part.ref,meta:part.ast.meta,nodes:Object.freeze(nodes),sourceLength:part.data.length,
+        opaque:false,continued:true,compatibilityDepth:0,diagnostics:contentDiagnostics(nodes),
+        trailingOperandCount:part===last?joined.trailingOperandCount:0,
+        ...(part===last && joined.trailingSpan ? {
+          trailingOperands:Object.freeze(joined.trailingOperands!.map(immutableOperand)),
+          trailingSpan:Object.freeze({start:joined.trailingSpan.start-last.start,end:joined.trailingSpan.end-last.start}),
+        }:{}),
+      }),depth);
+      views.set(part.streamIndex,view);
+      depth=view.compatibilityDepth;
+    }
+    break;
+  }
+  return views;
+}
+
 function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | undefined, nodeId: string, lineage: ContentLineage) {
   const source: ContentSource = { lineage, origins: new Map() };
   const meta = createNodeMeta({
@@ -275,8 +393,11 @@ function decodeContentAst(model: RefModel, stream: PdfStream, ref: PdfRef | unde
     const opaque = diagnostics.some((item:Diagnostic)=>item.code==='pdf-content.incomplete-inline-image');
     ast = Object.freeze({
       ...parsed, kind: 'content-stream', ref, meta, nodes: Object.freeze(nodes), opaque, diagnostics,
+      ...(parsed.trailingOperands && parsed.trailingSpan ? {trailingOperands:Object.freeze(parsed.trailingOperands.map(immutableOperand)),
+        trailingSpan:Object.freeze(parsed.trailingSpan)} : {}),
     });
   } catch (error) {
+    source.incomplete=!!source.decoded && error instanceof Error && 'code' in error && error.code==='unexpected-end';
     const offset = error instanceof Error && 'offset' in error && typeof error.offset === 'number' ? error.offset : undefined;
     const diagnostic: Diagnostic = Object.freeze({
       code: source.decoded ? 'pdf-content.syntax' : 'pdf-content.decode',
@@ -403,6 +524,7 @@ export function createPdfAuthoredContentStreamAst(model: RefModel, newRef: PdfRe
     meta: createNodeMeta({ nodeId: id, dirtyState: 'created' }),
     sourceLength: source.decoded!.length,
     trailingOperandCount: prior?.original?.trailingOperandCount ?? 0,
+    ...(prior?.original?.trailingOperands ? {trailingOperands:prior.original.trailingOperands,trailingSpan:prior.original.trailingSpan} : {}),
     compatibilityDepth: prior?.original?.compatibilityDepth ?? 0,
     diagnostics: contentDiagnostics(nodes),
     nodes: Object.freeze(nodes), opaque: false,

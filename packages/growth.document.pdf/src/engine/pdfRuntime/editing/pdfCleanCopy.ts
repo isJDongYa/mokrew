@@ -88,7 +88,7 @@ export function createPdfCleanCopy(source, request) {
     const selected=selectedStrings(request.scopes,new Set(cleanScopes),'The PDF cleanup scope is stale');
     const candidate=selected.has('hiddenLayers') ? stripHiddenSections(ast) : ast;
     const result=compilePdfFullCopy(candidate, model => planCleanCopy(model, request, selected));
-    const copy=parsePdfDocumentAst(result.bytes,{repairPageTree:false});
+    const copy=parsePdfDocumentAst(result.bytes,{strictPageTree:true});
     const after=pdfCleanCopyOptions(copy);
     const audit=result.coverage;
     if(after.revisions!==1 || copy.model.objectReferences.unresolved.length ||

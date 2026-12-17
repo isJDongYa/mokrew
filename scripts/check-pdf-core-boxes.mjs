@@ -73,11 +73,26 @@ test('PDF-K-067 same overlapping point has four candidates, five intents, rotate
   const {hit:first}=await list([94,235]);
   assert.deepEqual(first.candidates.map(c=>c.kind),['annotation','link','field','text']);
   assert.deepEqual(first.candidates.map(c=>c.id),['annot:19:0','annot:8:0','annot:5:0','pdf:content:17:0:0:op:16']);
+  const selected=[];
   for(const [intent,wanted] of Object.entries(wants)){
     const {hit}=await list([94,235],intent);
+    const choice=await ctx.query(id,'selection',{page:1,point:[94,235],intent,space:'page'});
+    assert.equal(choice.scope,'selection');
+    assert.equal(choice.page,1);
+    assert.equal(choice.origin.revision,base.revision);
+    assert.deepEqual(choice.hit,hit);
+    assert.ok(choice.pageId && choice.documentId);
+    assert.doesNotMatch(JSON.stringify(choice),/textItems|formFields|Same place|Original|resourceId|https?:/);
+    selected.push(choice);
     assert.deepEqual(hit.candidates,first.candidates);
     assert.equal(hit.selected,hit.candidates.find(c=>c.kind===wanted).id);
   }
+  for(const args of [{},{point:[94,235]},{intent:'fill'},{point:[94,235],intent:'fill',rect:[0,0,10,10]}])
+    await assert.rejects(ctx.query(id,'selection',{page:1,...args}),/点选/u);
+  const plan={scope:'selection',page:1,point:[94,235],space:'user',intent:'fill'};
+  const disk=await ctx.tool('document_read',{path:base.path,pdf:plan});
+  assert.equal(disk.content.origin.kind,'saved');
+  assert.equal(disk.content.hit.selected,null);
   assert.deepEqual((await list([0,0])).hit.candidates,[]);
   assert.deepEqual(await ctx.send('document.status',{id}),base);
   const doc=open(overlap,sample(overlap));
@@ -100,5 +115,5 @@ test('PDF-K-067 same overlapping point has four candidates, five intents, rotate
   writeFileSync(output,doc.serialize());
   const after=read(parse(readFileSync(output)),{scope:'page',page:1,point:rotated.point,intent:'fill'});
   assert.deepEqual(after.hit,rotated);
-  save('hits',{overlap,first,rotated,wants,sha:sha(readFileSync(output))});
+  save('hits',{overlap,first,rotated,wants,selected,disk:disk.content,sha:sha(readFileSync(output))});
 }));

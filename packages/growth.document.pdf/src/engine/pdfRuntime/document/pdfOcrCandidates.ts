@@ -5,7 +5,7 @@ import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 
 type Tree=ReturnType<typeof createPdfDocumentAst>;
 type Details={
-  inputSha256:string; width:number; height:number; region:number[]; userToPage:number[];
+  wholePage?:boolean;inputSha256:string; width:number; height:number; region:number[]; userToPage:number[];
   languages:string[]; rotation:number; engine:string; version:string;
   engineRevision:number;systemVersion:string;platform:string;images:ReturnType<typeof imagePlacements>;
   preprocess?:{turn:number;deskew:number;contrast:number;threshold:number;denoise:boolean;sourceChanged:boolean};
@@ -64,6 +64,30 @@ export function attachOcrCandidates(tree:Tree,page:number,lines:OcrLine[],detail
     ...(review.length?{review,sensitive}:{})}))};
 }
 
+// Candidate identities belong to one immutable AST revision. Replacing
+// the branch invalidates all older cursors and write proposals, but keeps
+// each surviving line's original id for recognition provenance.
+export function dropOcrCandidate(tree:Tree,page:unknown,candidateId:unknown,lineId:unknown) {
+  if (typeof page!=='number' || !Number.isSafeInteger(page) || page<1 || !tree.pages[page-1] ||
+      !Number.isSafeInteger(lineId) || typeof candidateId!=='string')
+    throw new Error('请选择当前页的识别候选。');
+  const pages=current(tree);
+  const before=pages.get(page);
+  if (!before || before.candidateId!==candidateId || before.documentId!==tree.documentId ||
+      before.revision!==tree.revision || before.pageId!==tree.pages[page-1].meta.nodeId)
+    throw new Error('识别建议已变更，请重新查询该页。');
+  const items=before.items.filter(row=>row.lineId!==lineId);
+  if (items.length===before.items.length) throw new Error('未找到这条识别候选。');
+  if (!items.length) {
+    pages.delete(page);
+    return {page,total:0};
+  }
+  const bytes=Buffer.byteLength(JSON.stringify({items,details:before.details}));
+  const next=freeze({...before,items,bytes,candidateId:randomUUID()});
+  pages.set(page,next);
+  return {page,total:items.length,candidateId:next.candidateId};
+}
+
 export function readOcrCandidates(tree:Tree,page:number,candidateId:unknown,offset:number,limit:number) {
   const value=current(tree).get(page);
   if(candidateId!==undefined && candidateId!==value?.candidateId || offset>0 && !candidateId)
@@ -79,6 +103,36 @@ export function readOcrCandidates(tree:Tree,page:number,candidateId:unknown,offs
 type InputRun=OcrLine & {lineId?:number;confirmed?:boolean};
 type InputPage={pageNumber:number;region?:number[];candidateId?:string;runs:InputRun[]};
 
+type BatchDecision={lineId:number;text:string;confirmed:true};
+type BatchProposal={pageNumber:number;candidateId:string;decisions:BatchDecision[]};
+
+// The client only returns decisions on uncertain digits. All other text and
+// geometry are taken from the immutable candidate attached to the source AST.
+export function batchOcrPages(tree:Tree,proposals:BatchProposal[],languages:string[]):InputPage[] {
+  const entries=current(tree);
+  return proposals.map(({pageNumber,candidateId,decisions})=>{
+    const candidate=entries.get(pageNumber);
+    if(!candidate?.details.wholePage || candidate.candidateId!==candidateId || candidate.revision!==tree.revision
+        || JSON.stringify(candidate.details.languages)!==JSON.stringify(languages) || !Array.isArray(decisions))
+      throw new Error('识别建议已失效，请重新识别原页。');
+    const rows=new Map(candidate.items.map(row=>[row.lineId,row]));
+    const reviewed=new Map<number,string>();
+    for(const decision of decisions) {
+      const line=decision && rows.get(decision.lineId);
+      if(!line?.sensitive || !Number.isSafeInteger(decision.lineId) || reviewed.has(line.lineId)
+        || decision.confirmed!==true || typeof decision.text!=='string' || !decision.text.trim())
+        throw new Error('请逐行确认识别中需要核对的数字。');
+      reviewed.set(line.lineId,decision.text);
+    }
+    const runs=candidate.items.map(({text,lineId,rect,confidence,sensitive})=>{
+      const corrected=reviewed.get(lineId);
+      if(sensitive && !corrected)throw new Error('第 '+pageNumber+' 页仍有未经确认的数字。');
+      return {text:corrected??text,lineId,rect,confidence,...(sensitive?{confirmed:true}:{})};
+    });
+    return {pageNumber,candidateId,runs};
+  }).filter(page=>page.runs.length);
+}
+
 export function resolveOcrCandidates(base:Tree,staged:Tree,pages:InputPage[],channel:'agent'|'editor'='editor') {
   return pages.map(entry=>{
     if(entry.candidateId===undefined) return entry;
@@ -88,17 +142,18 @@ export function resolveOcrCandidates(base:Tree,staged:Tree,pages:InputPage[],cha
         || candidate.pageId!==staged.pages[pageNumber-1]?.meta.nodeId
         || region && JSON.stringify(region)!==JSON.stringify(candidate.details.region))
       throw new Error('识别建议已失效，请重新识别原页');
+    const rows=new Map(candidate.items.map(row=>[row.lineId,row]));
     const used=new Set<number>();
     const runs=entry.runs.map(({lineId,...run})=>{
-      const source=lineId!==undefined && Number.isSafeInteger(lineId) ? candidate.items[lineId] : undefined;
+      const source=lineId!==undefined && Number.isSafeInteger(lineId) ? rows.get(lineId) : undefined;
       if(!source || used.has(source.lineId) || source.confidence!==run.confidence
           || JSON.stringify(source.rect)!==JSON.stringify(run.rect)) throw new Error('识别建议与原始范围不一致');
       used.add(source.lineId);
       const corrected=source.text!==run.text;
       if (source.sensitive && !corrected && run.confirmed!==true)throw new Error('请单独核对识别建议中的金额或编号后再确认。');
       const {text,rect,confidence}=run;
-      const colors=run as {background?:number[];color?:number[]};
-      return {text,rect,confidence,corrected,...(colors.background?{background:colors.background,color:colors.color}:{}),
+      const colors=run as {background?:number[];color?:number[];cover?:number[]};
+      return {text,rect,confidence,corrected,...(colors.background?{background:colors.background,color:colors.color,cover:colors.cover}:{}),
         recognition:{channel,revision:candidate.details.engineRevision,pageRevision:candidate.revision,
           line:source.lineId,input:candidate.details.inputSha256,languages:candidate.details.languages.join(',')||'auto',
           reviewed:source.review.length,confirmed:run.confirmed===true||corrected}};

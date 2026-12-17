@@ -5,7 +5,7 @@ import type { PdfOcrBox } from './pdf-ocr-panel.js';
 import type { Workbench } from './web.js';
 
 type Selection = { page: number; total: number; pages: number[]; image?: string; region?: PdfOcrBox };
-export type ScanFilter = { turn: number; deskew: number; sharpen: number; ink: string; quality?: number };
+export type ScanFilter = { turn: number; deskew: number; ink: string; quality?: number };
 type Statistics = { originalBytes: number; outputBytes: number; removed: number };
 export type ScanPreview = Statistics & { before: string; after: string; beforeSize: number[]; afterSize: number[] };
 export type ScanPrepared = Statistics & { edits: Record<string, unknown>[] };
@@ -48,8 +48,6 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   const rotation = rotationField.querySelector('select')!;
   const deskewLabel = local('纠偏角度', 'Deskew angle');
   const deskew = numeric(deskewLabel, '0', -15, 15, .1);
-  const sharpenLabel = local('锐化强度', 'Sharpen amount');
-  const sharpen = numeric(sharpenLabel, '0', 0, 100);
   const inkField = pick(local('去除标记', 'Remove marks'), [
     ['none', local('关闭', 'Off')], ['blue', local('蓝色', 'Blue')], ['red', local('红色', 'Red')],
     ['green', local('绿色', 'Green')], ['dark', local('选区内深色笔迹', 'Dark marks in selected region')],
@@ -68,7 +66,7 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   status.setAttribute('role', 'status');
   let busy = false;
   let dialog: HTMLDialogElement | undefined;
-  const inputs = [range, rotation, deskew, sharpen, ink, quality, template];
+  const inputs = [range, rotation, deskew, ink, quality, template];
   const taskButton = (label: string, icon: string, run: (signal: AbortSignal) => Promise<void>) =>
     textButton(label, () => app.act(() => task(run)), icon);
   const preview = taskButton(local('预览校正', 'Preview correction'), 'eye', async signal => {
@@ -113,7 +111,7 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   const render = taskButton(local('导出页面图像', 'Export page images'), 'download', async () => service.pageOutput(readPages(service.selection()),template.value));
 
   const filters = element('div', 'pdf-scan-fields');
-  filters.append(rotationField, field(deskewLabel, deskew), field(sharpenLabel, sharpen), inkField, field(qualityLabel, quality));
+  filters.append(rotationField, field(deskewLabel, deskew), inkField, field(qualityLabel, quality));
   const actions = element('div', 'pdf-scan-actions');
   actions.append(preview, apply);
   const exports = element('div', 'pdf-scan-actions');
@@ -144,10 +142,10 @@ export function createPdfScanPanel(app: Workbench, service: Service) {
   }
 
   function readFilter(): ScanFilter {
-    if (![deskew, sharpen, quality].every(control => control.checkValidity())) {
+    if (![deskew, quality].every(control => control.checkValidity())) {
       throw new Error(local('请输入范围内的校正数值', 'Enter correction values within the allowed range'));
     }
-    return { turn: Number(rotation.value), deskew: Number(deskew.value), sharpen: Number(sharpen.value), ink: ink.value,
+    return { turn: Number(rotation.value), deskew: Number(deskew.value), ink: ink.value,
       ...(quality.value ? { quality: Number(quality.value) } : {}) };
   }
 

@@ -95,7 +95,7 @@ function pdfStructureNameTreeLimits(value) {
     const limits = pdfArrayValue(value);
     const first = pdfStructureTreeKey(limits[0]);
     const last = pdfStructureTreeKey(limits[1]);
-    return first && last ? [first, last] : undefined;
+    return first != null && last != null ? [first, last] : undefined;
 }
 function collectPdfNameTreeInto(document, value, traversal, depth, visited, requireStrings) {
     if (depth > 40 || typeof value === 'undefined') {
@@ -130,7 +130,7 @@ function collectPdfNameTreeInto(document, value, traversal, depth, visited, requ
             continue;
         }
         const name = requireStrings ? (typeof rawName === 'string' ? rawName : undefined) : pdfStructureTreeKey(rawName);
-        if (name) {
+        if (name != null) {
             traversal.entries.push({
                 name,
                 value: rawValue,

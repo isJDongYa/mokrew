@@ -6,9 +6,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
 import { applyPdfMutationToDocumentModel, createAuthoredPdfModel, parsePdfDocumentModel } from './pdfDocumentModel.js';
-import { capturePdfContentHistory, readEditedPdfContentStreams, readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
+import { capturePdfContentHistory, createPdfPageContentSequence, readEditedPdfContentStreams, readPdfDocumentContentStreamAst } from './pdfDocumentContentAst.js';
 import { extractPdfSyntax } from './pdfDocumentHeader.js';
-import { isPdfStream, markPdfStreamDataFrozen, objectKey } from '../syntax/pdfValues.js';
+import { isPdfRef, isPdfStream, markPdfStreamDataFrozen, objectKey } from '../syntax/pdfValues.js';
+import { recoverPdfPageTree } from './pdfPageTree.js';
 
 export { createPdfAuthoredContentStreamAst, readPdfDocumentContentStreamAst, replacePdfContentStreamAstNodes } from './pdfDocumentContentAst.js';
 export { compilePdfDocumentAst, materializePdfDocumentAst, pdfAstCompilationChanges, serializePdfDocumentAst } from './pdfDocumentCompiler.js';
@@ -22,20 +23,39 @@ export function createAuthoredPdfAst(objects, root, info?: { kind:string; object
   return createPdfDocumentAst(model, { documentId: 'pdf:new:' + randomUUID(), repairPageTree: false });
 }
 
-export function parsePdfDocumentAst(input, options: { documentId?: string; repairPageTree?: boolean; [key: string]: unknown } = {}) {
-  const { documentId, repairPageTree, ...parserOptions } = options;
+export function parsePdfDocumentAst(input, options: { documentId?: string; repairPageTree?: boolean; strictPageTree?: boolean; [key: string]: unknown } = {}) {
+  const { documentId, repairPageTree, strictPageTree, ...parserOptions } = options;
   const parseBudget = new PdfParseBudget(input.byteLength ?? input.length, options);
   const model = parsePdfDocumentModel(Buffer.from(input), { ...parserOptions, parseBudget });
   parseBudget.check('page-tree','Root');
+  if (strictPageTree) model.pageTree = recoverPdfPageTree(model.objects, model.catalog, true);
   const ast = createPdfDocumentAst(model, { documentId, repairPageTree });
   parseBudget.check('ast','Root');
   return ast;
 }
 
+function pageTreeRepairObjects(model) {
+  return model.getPageTree().repairs.flatMap(repair=>{
+    const {ref,value,diagnostic}=repair;
+    const original=model.resolve(ref);
+    const kids=original.entries.Kids;
+    if (!diagnostic.omitted.length || !isPdfRef(kids)) return [repair];
+    // Preserve an unshared indirect Kids array. Replacing only its owner
+    // would leave an obsolete incoming edge that blocks subsequent editing.
+    const owners=model.objectReferences.incoming.get(refKey(kids)) ?? [];
+    if (owners.length!==1 || owners[0].fromKey!==refKey(ref) || owners[0].path.join('/')!=='Kids') return [repair];
+    const changes=[{ref:kids,value:value.entries.Kids,diagnostic}];
+    if (diagnostic.declaredCount!==diagnostic.recoveredCount)
+      changes.push({ref,value:{kind:'dict',entries:{...original.entries,Count:diagnostic.recoveredCount}},diagnostic});
+    return changes;
+  });
+}
+
 export function createPdfDocumentAst(model, { documentId, repairPageTree = true }: {documentId?: string; repairPageTree?: boolean} = {}) {
   const pageTreeRepairs = model.getPageTree().repairs;
+  const repairObjects = pageTreeRepairs.length ? pageTreeRepairObjects(model) : pageTreeRepairs;
   const editable = repairPageTree && pageTreeRepairs.length
-    ? applyPdfMutationToDocumentModel(model, { objects: pageTreeRepairs }) : model;
+    ? applyPdfMutationToDocumentModel(model, { objects: repairObjects }) : model;
   if (editable !== model) editable.sourcePageTreeRepairs = pageTreeRepairs.map(repair => repair.diagnostic);
   const sourceDigest = sha256Hex(model.originalBytes);
   const ast = freezeAst({
@@ -47,6 +67,7 @@ export function createPdfDocumentAst(model, { documentId, repairPageTree = true 
     source: Object.freeze({ format: 'pdf', digest: sourceDigest, ...extractPdfSyntax(model) }),
     objectNodes: createObjectNodes(editable),
     pageTreeRepairs,
+    ...(repairObjects.length ? {repairObjects:freezePdfStructure(repairObjects)} : {}),
     pendingObjects: new Map(),
     trailerEntries: Object.freeze({}),
     meta: createNodeMeta({
@@ -95,7 +116,7 @@ export function applyPdfDocumentAstMutation(ast, mutation) {
     {shareFrozenIndex:true});
   const pendingObjects = new Map(ast.pendingObjects);
   const objectNodes = new Map(ast.objectNodes);
-  const repairs = ast.revision === 0 ? ast.pageTreeRepairs : [];
+  const repairs = ast.revision === 0 ? ast.repairObjects ?? [] : [];
   for (const object of [...repairs, ...objects]) {
     const key = refKey(object.ref);
     pendingObjects.set(key, object);
@@ -130,11 +151,36 @@ export function readPdfAstContentStream(ast, ref, { compatibilityDepth = 0 } = {
   return isPdfStream(stream) ? readPdfDocumentContentStreamAst(ast.model, stream, { ref, compatibilityDepth }) : undefined;
 }
 
-export function readPdfAstOperation(ast, nodeId: string) {
-  const source = /^pdf:content:(\d+):(\d+):\d+:(?:op|new):\d+$/u.exec(nodeId);
+export function readPdfPageContentMember(ast,pageNumber:number,streamIndex:number,signal?:Pick<AbortSignal,'throwIfAborted'>) {
+  assertPdfDocumentAst(ast);
+  const page=ast.pages[pageNumber-1];
+  if(!page)return;
+  const raw=page.dict.entries.Contents;
+  const resolved=ast.model.resolve(raw);
+  const refs=Array.isArray(resolved)?resolved:[raw];
+  if(streamIndex<0 || streamIndex>=refs.length)return;
+  const member=(index,compatibilityDepth=0)=>{
+    signal?.throwIfAborted();
+    return isPdfRef(refs[index]) ? readPdfAstContentStream(ast,refs[index],{compatibilityDepth}) : undefined;
+  };
+  const next=createPdfPageContentSequence(pageNumber,member);
+  let depth=0;
+  for(let index=0;index<=streamIndex;index++) {
+    const stream=member(index,depth);
+    if(!stream)return;
+    const view=next(stream,index,depth,refs[index]);
+    if(index===streamIndex)return view;
+    if(view.opaque)throw new Error('无法确定前置内容流的兼容范围');
+    depth=view.compatibilityDepth;
+  }
+}
+
+export function readPdfAstOperation(ast, nodeId: string,signal?:Pick<AbortSignal,'throwIfAborted'>) {
+  const source = /^pdf:content:(\d+):(\d+):\d+:(?:page:(\d+):(\d+):)?(?:op|new):\d+$/u.exec(nodeId);
   if (!source) return undefined;
   const ref = Object.freeze({ kind: 'ref', objectNumber: Number(source[1]), generationNumber: Number(source[2]) });
-  const contentAst = readPdfAstContentStream(ast, ref);
+  const contentAst = source[3]===undefined ? readPdfAstContentStream(ast,ref)
+    : readPdfPageContentMember(ast,Number(source[3]),Number(source[4]),signal);
   if (!contentAst) return undefined;
   const operatorIndex = contentAst.nodes.findIndex(operation => operation.nodeId === nodeId);
   if (operatorIndex < 0) return undefined;
@@ -234,6 +280,7 @@ function unresolvedDiagnostics(model) {
     code: 'pdf-reference.unresolved',
     severity: 'warning',
     ref: edge.to,
+    ...(edge.from ? {ownerRef:edge.from} : {}),
     path: Object.freeze([...edge.path]),
     source: edge.fromKey ? model.objectSources.get(edge.fromKey) : model.xref.revisions[0]?.startOffset,
   }));

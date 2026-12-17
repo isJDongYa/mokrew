@@ -1,3 +1,5 @@
+import { inflateSync } from 'node:zlib';
+import { pdfStreamOutputLimit } from '../../filters/pdfStreamLimits.js';
 import { isPdfName } from '../pdfValues.js';
 import { isPdfDelimiter, isPdfWhitespace } from './pdfObjectParserChars.js';
 
@@ -18,6 +20,46 @@ function rawInlineImageLength(entries: Record<string, unknown>): number | undefi
     return Number.isSafeInteger(length) ? length : undefined;
 }
 
+// Binary data may contain a whitespace-delimited EI. Only the bytes consumed
+// by the first compression filter determine the end of a supported image.
+// Grow probes geometrically so small images do not copy the rest of the page.
+function flateEnd(text:string,start:number) {
+    const remaining=text.length-start;
+    for (let length=Math.min(4096,remaining);length>0;length=Math.min(remaining,length*2)) {
+        try {
+            const result=inflateSync(Buffer.from(text.slice(start,start+length),'latin1'), {
+                info:true,maxOutputLength:pdfStreamOutputLimit(length).maximum,
+            }) as unknown as {engine:{bytesWritten:number};buffer:Buffer};
+            const used=result.engine.bytesWritten;
+            if (result.buffer.length>pdfStreamOutputLimit(used).maximum) return;
+            return start+used;
+        } catch (error) {
+            if (length===remaining || !(error instanceof Error) || !('code' in error) || error.code!=='Z_BUF_ERROR') return;
+        }
+    }
+}
+
+function jpegEnd(text:string,start:number) {
+    const at=(offset:number)=>text.charCodeAt(offset);
+    if (at(start)!==0xff || at(start+1)!==0xd8) return;
+    let position=start+2,scan=false;
+    while (position<text.length) {
+        if (scan) {
+            position=text.indexOf('\xff',position);
+            if (position<0) return;
+        }
+        if (at(position)!==0xff) return;
+        while (at(position)===0xff) position++;
+        const marker=at(position++);
+        if (marker===0xd9) return position;
+        if (marker===0x01 || (scan && (marker===0 || marker>=0xd0 && marker<=0xd7))) continue;
+        const length=at(position)*256+at(position+1);
+        if (!(length>=2)) return;
+        position+=length;
+        scan=marker===0xda;
+    }
+}
+
 export function findPdfInlineImageBoundary(text: string, start: number, entries: Record<string, unknown>):
     { dataEnd: number; endOperator: number } | undefined {
     const hasEndOperatorAt = (position: number) => text.startsWith('EI', position) &&
@@ -33,10 +75,11 @@ export function findPdfInlineImageBoundary(text: string, start: number, entries:
     const filter = isPdfName(first) ? first.value : undefined;
     if (!filter) {
         const length = rawInlineImageLength(entries);
-        if (length !== undefined) {
-            const exact = checkDataEnd(start + length);
-            if (exact) return exact;
-        }
+        if (length !== undefined) return checkDataEnd(start + length);
+    }
+    if (filter==='Fl' || filter==='FlateDecode' || filter==='DCT' || filter==='DCTDecode') {
+        const end=filter==='Fl' || filter==='FlateDecode' ? flateEnd(text,start) : jpegEnd(text,start);
+        return end===undefined ? undefined : checkDataEnd(end);
     }
     if (filter === 'AHx' || filter === 'ASCIIHexDecode' || filter === 'A85' || filter === 'ASCII85Decode') {
         const marker = filter === 'AHx' || filter === 'ASCIIHexDecode' ? '>' : '~>';

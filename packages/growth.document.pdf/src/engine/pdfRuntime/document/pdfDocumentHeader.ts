@@ -40,13 +40,20 @@ function versionIsHigher(candidate, current) {
     const prior = versionParts(current);
     return next && (!prior || next[0] > prior[0] || next[0] === prior[0] && next[1] > prior[1]);
 }
-export function effectivePdfVersion(document) {
+export function pdfVersionDeclarations(document) {
+    const headerVersion = document.header.version;
     const catalogVersion = pdfNameValue(document.resolve(document.catalog.entries.Version));
-    return versionIsHigher(catalogVersion, document.header.version) ? catalogVersion : document.header.version;
+    const fromCatalog = versionIsHigher(catalogVersion, headerVersion);
+    return { headerVersion, catalogVersion,
+        versionSource: fromCatalog ? 'catalog' : 'header',
+        effectiveVersion: fromCatalog ? catalogVersion : headerVersion };
+}
+export function effectivePdfVersion(document) {
+    return pdfVersionDeclarations(document).effectiveVersion;
 }
 export function extractPdfSyntax(document) {
-    const catalogVersion = pdfNameValue(document.resolve(document.catalog.entries.Version));
-    const effectiveVersion = effectivePdfVersion(document);
+    const versions = pdfVersionDeclarations(document);
+    const { effectiveVersion } = versions;
     const declarations = document.catalog.entries.Extensions;
     const extensions = [];
     if (isPdfDict(declarations)) {
@@ -74,12 +81,9 @@ export function extractPdfSyntax(document) {
         }
     }
     return {
-        headerVersion: document.header.version,
+        ...versions,
         headerSpan: document.header.span,
-        versionSource:versionIsHigher(catalogVersion, document.header.version) ? 'catalog' : 'header',
         ending:document.xref.ending,
-        catalogVersion,
-        effectiveVersion,
         extensions,
         crossReferenceRepairs: document.xref.repairs,
         pageTreeRepairs: document.sourcePageTreeRepairs ?? document.getPageTree().repairs.map(repair => repair.diagnostic),

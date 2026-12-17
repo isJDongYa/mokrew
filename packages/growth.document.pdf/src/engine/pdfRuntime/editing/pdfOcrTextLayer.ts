@@ -10,6 +10,12 @@ const operation = (operator, operands = []) => ({ operator, operands });
 const intersects = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 const validBox = box => Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[2] > box[0] && box[3] > box[1];
 
+const validCover = (cover,rect,region) => validBox(cover) && cover.every((value,i)=>{
+    const sign=i<2?-1:1;
+    const padding=(value-rect[i])*sign;
+    return padding>=0 && padding<=2.001 && (!region || sign*(value-region[i])<=.001);
+});
+
 export function transformPdfOcrBox(box, matrix) {
     const [a, b, c, d, e, f] = matrix;
     const corners = [[box[0], box[1]], [box[0], box[3]], [box[2], box[1]], [box[2], box[3]]];
@@ -37,6 +43,7 @@ export function planPdfOcrLayers(model, command) {
         for (const run of runs) {
             if (!run || !fits(run.rect) || region && (run.rect[0]<region[0]-.001 || run.rect[1]<region[1]-.001
                 || run.rect[2]>region[2]+.001 || run.rect[3]>region[3]+.001)
+                || run.cover!==undefined && (!fits(run.cover) || !validCover(run.cover,run.rect,region))
                 || !validText(run.text) || (total += run.text.length) > 300_000
                 || !Number.isFinite(run.confidence) || run.confidence < 0 || run.confidence > 1) {
                 throw new RangeError('Invalid PDF OCR line, confidence or geometry');
@@ -76,11 +83,13 @@ export function planPdfOcrBlockEdit(model, command) {
     if (!isPdfStream(source) || !editableBlock(source.dict.entries)) throw new Error('Choose an editable OCR block on this page');
     if (!validText(text)) throw new RangeError('An editable OCR line must contain 1–1024 characters without line breaks');
     encodePdfTextStringHex(text);
-    const { EchoInkOCRBox:rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color,
+    const { EchoInkOCRBox:rect, EchoInkOCRCover:cover=rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color,
         EchoInkOCRConfidence:confidence } = source.dict.entries;
     if (!validBox(rect) || !Array.isArray(matrix) || matrix.length !== 6 || matrix.some(value => !Number.isFinite(value))
         || !validColor(background) || !validColor(color) || !Number.isFinite(confidence)) throw new Error('Invalid editable OCR block geometry');
-    return { page, target, matrix, runs: [{ rect, text, confidence, background, color }] };
+
+    if (!validCover(cover,rect)) throw new Error('Invalid editable OCR cover');
+    return { page, target, matrix, runs: [{ rect, text, confidence, background, color, cover }] };
 }
 
 export function preparePdfOcrEditPlan(model, command, mode) {
@@ -246,7 +255,7 @@ export function buildPdfOcrLayers(model, command) {
                 ToUnicode:add(stream(unicodeMap(group))),
             }));
         }
-        for (const { text, rect, confidence, background, color, corrected,recognition } of outputRuns) {
+        for (const { text, rect, cover=rect, confidence, background, color, corrected,recognition } of outputRuns) {
             const used = new Set();
             const encoded = [];
             const glyphs = Array.from(text);
@@ -266,7 +275,7 @@ export function buildPdfOcrLayers(model, command) {
                     operation('Tf', [name(resource), size]), operation('Tj', [Buffer.from(hex, 'hex').toString('latin1')]),
                 ]), operation('ET')];
             const paint = visible ? [operation('q'), operation('cm', matrix), operation('rg', background),
-                operation('re', [rect[0], rect[1], width, height]), operation('f'),
+                operation('re', [cover[0], cover[1], cover[2]-cover[0], cover[3]-cover[1]]), operation('f'),
                 operation('Q'), operation('rg', color)] : [];
             const block = addContent([operation('q'), ...paint, ...drawText, operation('Q')], {
                 EchoInkOCR:true, EchoInkOCRBounds:transformPdfOcrBox(rect,matrix), EchoInkOCRConfidence:confidence,
@@ -277,7 +286,7 @@ export function buildPdfOcrLayers(model, command) {
                     Confirmed:recognition.confirmed})}:{}),
                 EchoInkOCRFonts:[...used].map(name),
                 ...(visible ? { EchoInkOCRText:Buffer.from(encodePdfTextStringHex(text),'hex').toString('latin1'),
-                    EchoInkOCRBox:rect, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color } : {}),
+                    EchoInkOCRBox:rect, EchoInkOCRCover:cover, EchoInkOCRMatrix:matrix, EchoInkOCRBackground:background, EchoInkOCRColor:color } : {}),
             });
             if (editing) {
                 contents.splice(editIndex, 0, block);

@@ -905,6 +905,12 @@ export class Documents {
     }
     const pdfAst = request.view === 'pdf-agent-ast';
     const planning = request.view==='pdf-edit-plan';
+    const protectionView = entry.format==='pdf' &&
+      (request.view==='signatures' || request.view==='signed-revision' || request.view==='security');
+    if (protectionView) {
+      signal?.throwIfAborted();
+      if (request.revision!==undefined && request.revision!==entry.revision) throw new Error('请先读取当前 PDF 版本');
+    }
     if (planning && (entry.format!=='pdf' || entry.revision!==request.revision)) throw new Error('请先读取当前 PDF 版本');
     if (pdfAst && entry.format !== 'pdf') throw new Error('PDF AST 读取只支持 PDF 文档');
     if (request.view === 'pptx-agent-ast' && entry.format !== 'pptx') throw new Error('请选择要读取 AST 的 PPTX 演示文稿。');
@@ -973,7 +979,8 @@ export class Documents {
       for(const row of request.sources)this.checkPdfSources(record(record(row).edit));
       if (this.get(id).revision!==entry.revision)throw new Error('插页预演期间目标文档已更改。');
     }
-    if ((wordAst || pdfAst || planning) && this.get(id).revision !== entry.revision) {
+    if (protectionView) signal?.throwIfAborted();
+    if ((wordAst || pdfAst || planning || protectionView) && this.get(id).revision !== entry.revision) {
       throw new Error((wordAst ? 'Word' : 'PDF') + ' 文档版本在读取期间发生变化，请重新读取');
     }
     if (xlsxAst && this.get(id).revision !== entry.revision) throw new Error('工作簿版本已更改，请重新读取');
@@ -1066,7 +1073,7 @@ export class Documents {
     });
   }
 
-  private async previewPdfOffice(entry:DocumentEntry,reader:PdfOutputReader,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext,cellMode:unknown,layout:unknown) {
+  private async convertPdfOffice(entry:DocumentEntry,reader:PdfOutputReader,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext,cellMode:unknown,layout:unknown) {
     if(entry.format!=='pdf' || !Array.isArray(pages) || pages.some(page=>typeof page!=='number')) {
       throw new TypeError('请选择要转换的 PDF 页面。');
     }
@@ -1076,28 +1083,43 @@ export class Documents {
     const policy=record(await provider.project(id,{view:'security'},context.signal));
     if(policy.access && record(policy.access).copy===false) throw new Error('当前 PDF 的权限不允许转换页面。');
     const filename=entry.name.replace(/\.pdf$/iu,'')+'.'+format;
-    const scope=this.tools.scope(context);
     if(format==='docx') {
       const blank=this.createDocx?.()?.createBlankDocx();
       if(!blank) throw new Error('Word 文档引擎不可用。');
-      const {word,estimatedPages,bytes,images,report}=await convertPdfToDocx(provider,id,target,blank,filename,pages,context.signal,layout);
+      const converted=await convertPdfToDocx(provider,id,target,blank,filename,pages,context.signal,layout);
       verify();
-      const draft=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
-      const media=images.map(({key,asset})=>({key,resource:this.resources.create(key,asset.bytes,scope,asset.mimeType).id}));
-      return {document:this.view(entry),content:{filename,word,estimatedPages,report,media,resource:draft.id}};
+      return {format,...converted} as const;
     }
     if(format==='xlsx') {
       const blank=this.createXlsx?.()?.createBlankXlsx();
       if(!blank) throw new Error('Excel 文档引擎不可用。');
-      const {worksheets,bytes}=await convertPdfToXlsx(provider,id,target,blank,filename,pages,context.signal,cellMode);
+      const converted=await convertPdfToXlsx(provider,id,target,blank,filename,pages,context.signal,cellMode);
       verify();
-      const workbook=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      return {document:this.view(entry),content:{filename,worksheets,resource:workbook.id}};
+      return {format,...converted} as const;
     }
     const blank=this.createPptx?.()?.createBlankPptx();
     if(!blank) throw new Error('PowerPoint 文档引擎不可用。');
-    const {dimensions,slides,bytes,report}=await convertPdfToPptx(provider,id,target,blank,filename,pages,context.signal,layout);
+    const converted=await convertPdfToPptx(provider,id,target,blank,filename,pages,context.signal,layout);
     verify();
+    return {format,...converted} as const;
+  }
+
+  private async previewPdfOffice(entry:DocumentEntry,reader:PdfOutputReader,format:'pptx'|'xlsx'|'docx',pages:unknown,context:ToolContext,cellMode:unknown,layout:unknown) {
+    const converted=await this.convertPdfOffice(entry,reader,format,pages,context,cellMode,layout);
+    const {filename,bytes}=converted;
+    const scope=this.tools.scope(context);
+    if(converted.format==='docx') {
+      const {word,estimatedPages,images,report}=converted;
+      const draft=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      const media=images.map(({key,asset})=>({key,resource:this.resources.create(key,asset.bytes,scope,asset.mimeType).id}));
+      return {document:this.view(entry),content:{filename,word,estimatedPages,report,media,resource:draft.id}};
+    }
+    if(converted.format==='xlsx') {
+      const {worksheets}=converted;
+      const workbook=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      return {document:this.view(entry),content:{filename,worksheets,resource:workbook.id}};
+    }
+    const {dimensions,slides,report}=converted;
     const deck=this.resources.create(filename,bytes,scope,'application/vnd.openxmlformats-officedocument.presentationml.presentation');
     const images=slides.map(({page,bounds,image,model,media})=>image?{page,bounds,
       resource:this.resources.create('PDF-page-'+page+'.png',image.bytes,scope,image.mimeType).id}:
@@ -1577,6 +1599,74 @@ export class Documents {
     } finally { engine.close(versionId) }
   }
 
+  private async searchablePdfCopy(reader:PdfOutputReader,request:Fields,signal:AbortSignal) {
+    const pages=request.pages;
+    const languages=request.languages;
+    const {provider,id,verify}=reader;
+    if(!Array.isArray(pages) || !pages.length || pages.length>200 || new Set(pages).size!==pages.length
+      || pages.some(page=>!Number.isSafeInteger(page)||page<1) || !Array.isArray(languages)
+      || languages.length>1 || languages.some(value=>typeof value!=='string'||!value.trim())) {
+      throw new Error('请选择有效的页码和本机识别语言。');
+    }
+    const security=record(await provider.project(id,{view:'security',policy:true},signal));
+    if(security.encrypted || security.certification || security.legacyPageReorderOnly) {
+      throw new Error('受保护的 PDF 不能批量改写。');
+    }
+    const proposals=request.proposals;
+    if(!Array.isArray(proposals) || proposals.length!==pages.length
+      || proposals.some((proposal,i)=>!proposal || proposal.pageNumber!==pages[i])) {
+      throw new Error('请重新识别已选择的全部页面。');
+    }
+    verify();
+    let bytes:Uint8Array|undefined;
+    const result=record(await provider.project(id,{view:'ocr-layer-copy',proposals,languages,
+      publish:(data:Uint8Array)=>{bytes=data}},signal));
+    if(!bytes?.length)throw new Error('无法生成可搜索 PDF 副本。');
+    verify();
+    return {bytes,written:result.written};
+  }
+
+  async savePdfConversion(id:string, target:string, request:Fields, signal:AbortSignal) {
+    const entry=this.get(id);
+    const format=request.format;
+    if (entry.format!=='pdf' || (format!=='docx' && format!=='xlsx' && format!=='pptx' && format!=='pdf')
+      || (format==='pdf' && (request.replaceVersion!==undefined || request.copy!=='pdf-ocr-copy'))
+      || (format!=='pdf' && request.copy!=='pdf-office-conversion')
+      || extname(target).toLowerCase()!=='.'+format || target===entry.path) throw new Error('请选择匹配转换格式的独立输出文件。');
+    const current=()=>{
+      signal.throwIfAborted();
+      if(this.get(id).revision!==request.revision) throw new Error('PDF 已修改，请刷新文件并重新选择页码。');
+      if(!this.files.existsSync(target)) return;
+      const stat=this.files.statSync(target);
+      if(!stat.isFile()) throw new Error('输出位置不是普通文件。');
+      return {version:versionOf(this.files.readFileSync(target)),mode:stat.mode & 0o777};
+    };
+    const previous=current();
+    if(request.inspect===true) return {path:target,version:previous?.version};
+    const check=()=>{
+      const existing=current();
+      if(existing?.version!==request.replaceVersion || (existing && !request.replaceVersion)) {
+        throw new Error('输出文件已存在或已变更，请重新确认名称和覆盖策略。');
+      }
+      if(existing && this.store.read().documents?.some(d=>d.path===target && d.cursor!==d.cleanCursor)) {
+        throw new Error('输出文件有未保存的编辑，请另选文件名。');
+      }
+    };
+    check();
+    const context=this.context(request,signal);
+    const converted=format==='pdf'
+      ? await this.withPdfOutput(entry,'active',signal,reader=>this.searchablePdfCopy(reader,request,signal))
+      : await this.withPdfOutput(entry,'active',signal,reader=>
+        this.convertPdfOffice(entry,reader,format,request.pages,context,request.pdfCellMode,request.pdfLayout));
+    const {bytes}=converted;
+    // Publish only after the output reader has rechecked the source AST.
+    check();
+    if(previous) this.files.atomicWrite(target,bytes,previous.mode,check);
+    else this.files.atomicWriteNew(target,bytes);
+    return {path:target,name:basename(target),size:bytes.length,version:versionOf(Buffer.from(bytes)),
+      ...('written' in converted?{written:converted.written}:{})};
+  }
+
   async saveOfficeCopy(id: string, target: string, kind: 'word-backup' | 'word-reviewed' | 'word-conformance' | 'xlsx-backup' | 'pptx-backup',
     request: Fields, signal: AbortSignal) {
     const entry = this.get(id);
@@ -1993,6 +2083,9 @@ export class Documents {
       };
       if (!Object.hasOwn(templates, format)) throw new Error('请选择 DOCX、XLSX、PPTX 或 PDF 文件名');
       const fromTemplate = args.templatePath !== undefined;
+      const recovery = args.pdfRecovery;
+      if (recovery !== undefined && (recovery !== 'zero-offset' || !fromTemplate || format !== 'pdf'))
+        throw new Error('零偏移恢复需要 PDF 源件及独立的 PDF 副本路径。');
       const preview = args.previewOnly === true;
       if (args.previewOnly !== undefined && typeof args.previewOnly !== 'boolean') throw new Error('新建预演参数无效');
       if (args.templateVersion !== undefined && !fromTemplate) throw new Error('请提供 PDF 模板路径');
@@ -2003,15 +2096,17 @@ export class Documents {
         return path;
       };
       const template = fromTemplate ? templatePath() : undefined;
+      if (recovery && template===path) throw new Error('恢复只允许创建独立副本，不能覆盖源文件。');
+      if (recovery && !preview && !args.templateVersion) throw new Error('请先预演恢复副本，核对丢失风险并回传源文件版本。');
       return this.tools.plan(context, preview, () => {
         if (template !== undefined && templatePath() !== template) throw new Error('PDF 模板路径已变更');
         const source = template !== undefined ? this.files.readFileSync(template) : undefined;
         const templateVersion = source && versionOf(source);
         if (args.templateVersion !== undefined && args.templateVersion !== templateVersion) throw new Error('PDF 模板版本已变更');
-        const created = fromTemplate || preview ? this.createPdf?.()?.createPdfFromTemplate(source, preview) : undefined;
+        const created = fromTemplate || preview ? this.createPdf?.()?.createPdfFromTemplate(source, preview, recovery) : undefined;
         if (preview) {
           if (!created) throw new Error('PDF 引擎不可用');
-          const value = { path, templateVersion, structure: created.structure };
+          const value = { path, templateVersion, structure: created.structure, ...(created.recovery ? {recovery:created.recovery} : {}) };
           return { ok: true, text: JSON.stringify(value), value };
         }
         const raw = fromTemplate ? created?.bytes : templates[format as keyof typeof templates]();
@@ -2024,6 +2119,7 @@ export class Documents {
     };
     this.tools.register(tool('document_create', '按本地目标路径新建 DOCX、XLSX、PPTX 或 PDF，不覆盖已有文件。PDF 可从工作区内已保存的模板生成。', {
       path: text, templatePath: text, templateVersion: { type: 'string', description: '回传预演中的模板版本，拒绝过期模板。' },
+      pdfRecovery: { type:'string',enum:['zero-offset'], description:'显式隔离 PDF 经典表中的零偏移对象。先用 templatePath 和 previewOnly 预演并核对丢失风险，再传入 templateVersion 编译独立副本。' },
       previewOnly: { type: 'boolean', description: '只检查 PDF 初始 AST 的根、页面、尺寸和资源，不写入文件。' },
     }, ['path'], createDocument));
     this.tools.register(tool('document_open', '打开实际 DOCX、XLSX、PPTX 或 PDF，返回文档会话 ID。', {
@@ -2197,6 +2293,10 @@ export const documentOperations = {
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
+    if (args.copy === 'pdf-office-conversion' || args.copy === 'pdf-ocr-copy') {
+      const path=owner.tools.path(owner.context(args,signal),args.path);
+      return owner.savePdfConversion(id,path,args,signal);
+    }
     if (args.copy === 'word-backup' || args.copy === 'word-reviewed' || args.copy === 'word-conformance'
       || args.copy === 'xlsx-backup' || args.copy === 'pptx-backup') {
       if (args.path === undefined) throw new Error('请先选择保存副本的位置');

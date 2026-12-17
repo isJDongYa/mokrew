@@ -210,8 +210,11 @@ export function parseXrefStreamSection(buffer, startOffset, source, options: Pdf
     if (!Number.isSafeInteger(entryWidth) || entryWidth <= 0) {
         throw new PdfSyntaxError('PDF xref stream entry width is invalid', startOffset);
     }
-    if ((hasExternalFile && dict.entries.Index != null && parsedIndex === null)
-        || indexArray.length % 2 !== 0 || indexArray.some(value => !Number.isSafeInteger(value) || value < 0)) {
+    // Only an omitted Index defaults to [0 Size]. An explicit malformed
+    // Index must not quietly expose superseded objects from a prior revision.
+    if ((dict.entries.Index != null && parsedIndex === null)
+        || indexArray.length === 0 || indexArray.length % 2 !== 0
+        || indexArray.some(value => !Number.isSafeInteger(value) || value < 0)) {
         throw new PdfSyntaxError('PDF xref stream Index must contain integer pairs', startOffset);
     }
     const external = hasExternalFile && decodeExternalXref(buffer, dict, indexArray, entryWidth, options, startOffset);

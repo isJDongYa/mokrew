@@ -41,7 +41,7 @@ function parseMaterial(kind: MaterialKind, input: Buffer) {
   return { timestamp };
 }
 
-export function readPdfValidationStore(document: PdfDocumentModel, signal?: AbortSignal, native?: PdfDssNativeEvidence) {
+export function readPdfValidationStore(document: PdfDocumentModel, signal?: Pick<AbortSignal,'throwIfAborted'>, native?: PdfDssNativeEvidence) {
   if (document.catalog.entries.DSS === undefined) return undefined;
   const faults = { malformed: 0, limited: false };
   const dss = document.resolve(document.catalog.entries.DSS);

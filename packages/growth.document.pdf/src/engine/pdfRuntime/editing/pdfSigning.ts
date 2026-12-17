@@ -166,14 +166,15 @@ export async function signPdf(source: Uint8Array, pfx: Uint8Array, password: str
     { ref: field.ref, value: pdfDict({ ...field.dictionary.entries, V: signatureRef }) },
   ];
   const flags = Number(form.entries.SigFlags ?? 0);
-  const catalog = { ...model.catalog.entries };
+  const declarations = staticQuality ? undefined : plan.signingExtensions;
+  const catalog = { ...model.catalog.entries, ...declarations };
   if ((flags | 3) !== flags) {
     const formValue = pdfDict({ ...form.entries, SigFlags: flags | 3 });
     if (formRef) objects.push({ ref: formRef, value: formValue });
     else catalog.AcroForm = formValue;
   }
   if (certification) catalog.Perms = pdfDict({ ...perms?.entries, DocMDP: signatureRef });
-  if (certification || catalog.AcroForm !== model.catalog.entries.AcroForm) {
+  if (certification || declarations || catalog.AcroForm !== model.catalog.entries.AcroForm) {
     objects.push({ ref: catalogRef, value: pdfDict(catalog) });
   }
 

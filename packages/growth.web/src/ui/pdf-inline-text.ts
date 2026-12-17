@@ -44,6 +44,7 @@ type TextBlock = {
   target: Record<string, unknown>;
   runs?: InlineTextRun[];
   constrainedWidth?: boolean;
+  preserveGlyphPositions?: boolean;
 };
 type TextAddition = {
   x: number;
@@ -153,6 +154,7 @@ export function createPdfInlineTextEditor(options: {
   local:(caption:Caption)=>string;
   context?:PdfContext;
   refresh:()=>void;
+  draftChanged?:(dirty:boolean)=>void;
   style:(run:Fields)=>void;
   displayUnit: ()=>'pt'|'mm';
   viewport: HTMLElement;
@@ -173,6 +175,7 @@ export function createPdfInlineTextEditor(options: {
   function close(edit: ActiveEdit): void {
     if (active === edit) {
       active = undefined;
+      options.draftChanged?.(false);
       options.context?.draft.replaceChildren();
       options.context?.finish.replaceChildren();
       if (!signal.aborted) options.refresh();
@@ -247,6 +250,10 @@ export function createPdfInlineTextEditor(options: {
     }
     if (edit.runs) {
       syncRuns(edit);
+      if (edit.block?.preserveGlyphPositions && edit.flow==='inline') {
+        return {operation:'setTextBlockGeometry',pageNumber:edit.pageNumber,target:edit.block.target,text,
+          ...(edit.offsetY ? {dy:edit.offsetY} : {})};
+      }
       if (edit.block && (edit.block.constrainedWidth || text.includes('\n') || edit.original.includes('\n'))) {
         return {operation:'setTextBlockGeometry',pageNumber:edit.pageNumber,target:edit.block.target,text,
           runTexts:edit.runs.map(run=>run.text),...(edit.offsetY ? {dy:edit.offsetY} : {})};
@@ -474,6 +481,7 @@ export function createPdfInlineTextEditor(options: {
   }
 
   function updatePreview(edit: ActiveEdit): void {
+    if (active===edit) options.draftChanged?.(isChanged(edit));
     stopPreview(edit);
     paintSelection(edit);
     if (!isChanged(edit)) {
@@ -639,6 +647,7 @@ export function createPdfInlineTextEditor(options: {
     const flow=element('select');
     flow.setAttribute('aria-label',local(['文字排法','Text flow']));
     flow.append(new Option(local(['整行续排','Reflow line']),'inline'),new Option(local(['保留邻字位置','Keep adjacent positions']),'preserve-position'));
+    flow.value=edit.flow;
     flow.addEventListener('change',()=>{
       edit.flow=flow.value==='preserve-position' ? 'preserve-position' : 'inline';
       edit.error.hidden=true;
@@ -851,7 +860,8 @@ export function createPdfInlineTextEditor(options: {
     error.hidden = true;
     const events = new AbortController();
     const listener = { signal: events.signal };
-    const edit: ActiveEdit = { ...entry, frame, input, error, events, original, composing: false, flow:'inline',
+    const edit: ActiveEdit = { ...entry, frame, input, error, events, original, composing: false,
+      flow:entry.block?.preserveGlyphPositions && entry.block.runs?.length ? 'preserve-position' : 'inline',
       runs: entry.block?.runs?.map(source => ({ source, text: source.text })) };
     active = edit;
     frame.append(input, error);

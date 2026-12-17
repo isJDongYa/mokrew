@@ -6,6 +6,7 @@ import { loadPdfRecipientMaterial } from '../editing/pdfSigningIdentity.js';
 import type { PdfDocumentModel } from './pdfDocumentModel.js';
 import { parsePdfDocumentModel } from './pdfDocumentModel.js';
 import { InvalidPdfPassword } from './pdfSecurity.js';
+import { pdfCryptMethodForFilter } from './pdfStandardSecurity.js';
 import { recipientKeyForPdf } from './pdfPublicKeyProtection.js';
 import type { PdfRecipientKey } from './pdfPublicKeyProtection.js';
 
@@ -115,4 +116,34 @@ export function pdfActionPolicy(access:PdfReadAccess | undefined, mode:{
       sign:!access && !mode.formsOnly && !mode.annotationsOnly && (change || mode.signed) ? 'check-target' : 'denied',
     },
   } as const;
+}
+
+// Return only public algorithm identifiers and reasons. The document model
+// also contains credential material, recipient data and identifiers.
+export function pdfProtectionDetails(model:PdfDocumentModel, access:PdfReadAccess,
+  policy:ReturnType<typeof pdfActionPolicy>, signed:boolean) {
+  const security=model.security;
+  const revision=security.publicKeyHandler ? security.version : security.revision;
+  const method=(filter:string|undefined)=>pdfCryptMethodForFilter(security.cryptFilters,filter,revision);
+  const reason=signed ? 'signed-document' : access.authenticatedAs==='user' ? 'owner-required'
+    : policy.mode==='reorder-only' ? 'reorder-only' : 'read-only';
+  const restricted:Record<string,string>={};
+  const required={
+    copy:'copy',assistive:'assistive',agentRead:'copy',extract:'copy',editContent:'modify',
+    annotate:'annotate',fill:'form',assemble:'assemble',reorder:'assemble',print:'print',printHigh:'printHigh',
+  } as const;
+  for (const action of Object.keys(required) as (keyof typeof required)[]) {
+    if (!policy.actions[action]) restricted[action]=access[required[action]] ? reason : 'file-permission';
+  }
+  if (policy.actions.sign==='denied') restricted.sign='protected-document';
+  return {
+    handler:security.publicKeyHandler?'public-key':'standard',
+    version:security.version,revision:security.revision,
+    permissionBits:security.permissions,
+    defaults:{
+      strings:method(security.stringFilter),streams:method(security.streamFilter),
+      embeddedFiles:method(security.embeddedFileFilter ?? security.streamFilter),
+    },
+    restricted,
+  };
 }

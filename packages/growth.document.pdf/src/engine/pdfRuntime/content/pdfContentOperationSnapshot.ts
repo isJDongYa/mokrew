@@ -42,6 +42,8 @@ export function createPdfContentOperationSnapshot(operation, scope, resourceDict
         category: operation.category,
         supported: operation.supported,
         sourceSpan: { ...operation.sourceSpan },
+        ...(operation.operandSources ? {operandSources:operation.operandSources} : {}),
+        ...(operation.fragments ? {fragments:operation.fragments} : {}),
         ...(scope ? { scope } : {}),
         ...(markedContent ? { markedContent } : {}),
         ...(operation.operandError ? { operandError: operation.operandError } : {}),

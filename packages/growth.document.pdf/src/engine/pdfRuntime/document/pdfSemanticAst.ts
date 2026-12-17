@@ -1,10 +1,12 @@
 import { unlabelledOutlines } from './pdfTextSource.js';
+import {bindPdfAttachment,bindPdfFileAnnotation,type AttachmentBinding} from './pdfAttachmentResources.js';
 import { inspectPdfClipImpact } from '../editing/pdfPageVectorEditing.js';
 import { pdfEditHints } from './pdfEditHints.js';
 import { outlineHeadings, paragraphRegions } from './pdfParagraphRegions.js';
 import { tableCells,tableSequence } from './pdfTableAst.js';
 import { createPdfRenderDocument } from '../pdfEngine.js';
 import { pdfPageToUserTransform, pdfPageUserSpaceTransform, pdfPageViewportSize } from '../geometry/pdfPageGeometry.js';
+import { pdfObjectPoint, type PdfObjectHitContext } from '../geometry/pdfObjectPoint.js';
 import { createPdfOptionalContentVisibilityContext } from '../content/pdfOptionalContentVisibility.js';
 import { interpretPdfPage } from '../content/pdfPageInterpreter.js';
 import { orderPdfPageText } from './pdfReadingOrder.js';
@@ -13,10 +15,12 @@ import type { createPdfDocumentAst } from './pdfDocumentAst.js';
 
 type Ast = ReturnType<typeof createPdfDocumentAst>;
 type Request = Record<string,unknown>;
-type Options = {exportText?:'plain'|'structured';tableExport?:boolean;filePath?:string; environmentBonds?:unknown; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean};
+type Options = {exportText?:'plain'|'structured';tableExport?:boolean;filePath?:string; environmentBonds?:unknown; signal?:Pick<AbortSignal,'throwIfAborted'>; readOnly?:boolean;bindAttachment?:AttachmentBinding; hitContext?:PdfObjectHitContext};
 type Run = {
   text:string; x:number; y:number; width:number; height:number; readingLine?:number;
-  glyphPositions?:Request[]; verticalGlyphs?:{points:number[]}[];
+  glyphs?:{start:number;end:number}[];
+  compoundGlyphRanges?:[number,number][];
+  glyphPositions?:Request[]; verticalGlyphs?:{start:number;end:number;points:number[]}[];
   source?:string; style?:Request; ocrBlock?:unknown; astSelection?:Request; contentSource?:Request; editTarget?:Request;
   nativeSources?:{selection?:Request;origin?:Request}[];
   shaped?:boolean;clusters?:Request[];split?:{basis:string;operand:Request;start:number;end:number};
@@ -62,7 +66,7 @@ function integer(value:unknown, min:number,max:number) {
   return value;
 }
 
-function selectPages(ast:Ast, labels: {label:string}[], request:Request) {
+export function selectPdfPages(ast:Ast, labels: {label:string}[], request:Request) {
   const count = ast.pages.length;
   const pages = Array.from({length:count},(_,i)=>i+1);
   if (request.pageId !== undefined || request.label !== undefined) {
@@ -141,6 +145,12 @@ function textSource(run:Run) {
     run.paintsVisibleInk===false ? 'invisible' : 'native';
 }
 
+function clusterOffsets(text:string,glyphs?:readonly {start:number}[]) {
+  const boundaries=glyphs && new Set(glyphs.map(g=>g.start));
+  return [...Array.from(graphemes.segment(text),c=>c.index)
+    .filter(i=>!boundaries || boundaries.has(i)),text.length];
+}
+
 function describeRun(run:Run, readOnly:boolean, details=false) {
   const {editTarget,glyphPositions,clusters:shapeClusters,...rest}=run;
   if(run.shaped && editTarget?.nodeId && shapeClusters) {
@@ -159,9 +169,7 @@ function describeRun(run:Run, readOnly:boolean, details=false) {
     return {start,end:utf16,advance,...(details?glyphPositions?.[index]:{}),...(code?.hex ? {byteStart,byteEnd:byteOffset} : {})};
   });
   const direct=glyphs && run.advances?.map(g=>g[0]).join('')===run.text;
-  const boundaries=new Set(direct ? glyphs.map(g=>g.start) : []);
-  const legalOffsets=direct ? [...Array.from(graphemes.segment(run.text),c=>c.index)
-    .filter(i=>boundaries.has(i)),run.text.length] : [];
+  const legalOffsets=direct ? clusterOffsets(run.text,glyphs) : [];
   const clusters=[];
   if(details && direct && glyphs) {
     let first=0;
@@ -192,12 +200,16 @@ function annotationBounds(box:unknown,matrix:number[]) {
   return transformedRect(box,matrix);
 }
 
+function pagePoint(request:Request,matrix:number[]):[number,number] {
+  const [u,v]=request.point as [number,number];
+  return request.space==='user' ? [matrix[0]!*u+matrix[2]!*v+matrix[4]!,matrix[1]!*u+matrix[3]!*v+matrix[5]!] : [u,v];
+}
+
 // Recognition is independent of tool choice. Return only identities and
 // geometry, with no field values or executable actions from the document.
 function pointCandidates(request:Request,page:Request,runs:Run[],annotations:Request[],fields:Request[],
   hidden:ReadonlySet<unknown>,matrix:number[],readOnly:boolean) {
-  const [u,v]=request.point as [number,number];
-  const [x,y]=request.space==='user' ? [matrix[0]!*u+matrix[2]!*v+matrix[4]!,matrix[1]!*u+matrix[3]!*v+matrix[5]!] as const : [u,v] as const;
+  const [x,y]=pagePoint(request,matrix);
   const intent=request.intent;
   if(intent!==undefined && !['read','text','annotate','fill','design'].includes(String(intent)))throw new Error('无效的 PDF 点选意图');
   const size=pdfPageViewportSize(page);
@@ -255,7 +267,7 @@ function objectBounds(item:{transform?:number[]; matrix?:number[]; points?:numbe
     }
   }
   if (![left,right,bottom,top].every(Number.isFinite)) return;
-  const pad=(item.stroke?.width??0)*Math.max(Math.hypot(a,b),Math.hypot(c,d))/2;
+  const pad=item.stroke?.width===0 ? .5 : (item.stroke?.width??0)*Math.max(Math.hypot(a,b),Math.hypot(c,d))/2;
   return [left-pad,bottom-pad,right+pad,top+pad];
 }
 
@@ -275,6 +287,49 @@ function anchor(run:Run, start=0,end=run.text.length) {
     ...(run.readingRegion ? {region:run.readingRegion}:{}),
     ...(run.nativeSources ? {nativeSources:run.nativeSources} : {}),
     ...(run.editTarget ? {editTarget:run.editTarget} : {readOnly:true})};
+}
+
+// Keep the exact UTF-16 match distinct from the smallest reference that can
+// be copied without splitting a grapheme or one glyph's ToUnicode mapping.
+function searchPart(run:Run,start:number,end:number) {
+  const part=anchor(run,start,end);
+  const matchStart=start,matchEnd=end;
+  if (start!==0 || end!==run.text.length) {
+    const offsets=clusterOffsets(run.text,run.glyphs)
+      .filter(offset=>!run.compoundGlyphRanges?.some(([a,b])=>offset>a && offset<b));
+    start=offsets.findLast(offset=>offset<=matchStart)??0;
+    end=offsets.find(offset=>offset>=matchEnd)??run.text.length;
+  }
+  const selected=part.selection ? {...part,selection:{...part.selection,
+    start:part.start+(start-matchStart),end:part.end+(end-matchEnd)},
+    ...(start!==matchStart || end!==matchEnd ? {selectionAdjusted:true,selectionText:run.text.slice(start,end)}:{})} : part;
+  if (start===0 && end===run.text.length) return selected;
+  if (run.verticalGlyphs?.length) {
+    const glyphs=run.verticalGlyphs.filter(glyph=>glyph.end>start && glyph.start<end);
+    if (glyphs.length) {
+      const rect=bounds({...run,verticalGlyphs:glyphs});
+      return {...selected,rect,bounds:[rect[0],rect[1],rect[2]-rect[0],rect[3]-rect[1]]};
+    }
+    return {...selected,geometry:'whole-run'};
+  }
+  const glyphs=run.advances;
+  if (!glyphs?.length || glyphs.map(g=>g[0]).join('')!==run.text) return {...selected,geometry:'whole-run'};
+  let offset=0,total=0,left=Infinity,right=-Infinity;
+  for (const [text,step] of glyphs) {
+    const next=total+step;
+    if (offset<end && offset+text.length>start) {
+      left=Math.min(left,total,next);
+      right=Math.max(right,total,next);
+    }
+    total=next;
+    offset+=text.length;
+  }
+  const [a=1,b=0]=run.transform??[];
+  const along=Math.hypot(a,b);
+  if (!(along>0 && total>0 && Number.isFinite(total) && left<right)) return {...selected,geometry:'whole-run'};
+  const scale=run.width/total;
+  const x=run.x+a*left*scale/along,y=run.y+b*left*scale/along,width=(right-left)*scale;
+  return {...selected,bounds:[x,y,width,run.height],rect:bounds({...run,x,y,width})};
 }
 
 const noWordGap=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
@@ -436,6 +491,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
     throw new Error('仅 PDF 文字查询支持字形明细');
   const doc = {...createPdfRenderDocument(ast,!options.readOnly),agentReading:true,querySignal:options.signal,fontDiagnostics:request.fontDiagnostics===true,
     glyphDetails:request.glyphDetails===true || scope==='tables',
+    inspectGlyphs:request.glyphDetails===true,
     inspectLayerGeometry:request.layerVisibility!==undefined || request.layerMode!==undefined,inspectObjectPaths:scope==='objects'};
   const structure = doc.structure;
   const languages = new Map<string,string>((structure.logicalStructure?.elements??[]).map((item:{id:string;effectiveLanguage:string})=>[item.id,item.effectiveLanguage]));
@@ -466,7 +522,11 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       layers={usage:'View',mode:request.layerMode==='all'?'all':'visible',visibility};
     }
   }
-  const pages = selectPages(ast,structure.pageLabels,request);
+  const pages = selectPdfPages(ast,structure.pageLabels,request);
+  const byPoint=scope==='objects' && request.point!==undefined;
+  if(byPoint && (pages.length!==1 || request.page===undefined && request.pageId===undefined && request.label===undefined ||
+    request.lastPage!==undefined || request.rect!==undefined)) throw new Error('请为 PDF 对象点选指定单页和点坐标');
+  if(byPoint && !options.hitContext)throw new Error('PDF 对象点选需要图形环境');
   const unreadable: number[] = [];
   const errors:{page:number;reason:string}[]=[];
   const coverage:unknown[]=[];
@@ -475,14 +535,18 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
   const visited:number[]=[];
   if (request.editHints!==undefined && (typeof request.editHints!=='boolean' ||
     !['text','text-sources','objects','annotations','fields'].includes(String(scope)))) throw new Error('当前 PDF 查询范围不能返回编辑目标');
-  const hints=request.editHints ? pdfEditHints(ast,String(scope),!!options.readOnly,structure.formFields??[]) : undefined;
+  const hints=request.editHints || scope==='fields'
+    ? pdfEditHints(ast,String(scope),!!options.readOnly,structure.formFields??[]) : undefined;
   const items:unknown[] = [];
   let seen = 0, more=false;
   function push(item:unknown) {
     options.signal?.throwIfAborted();
     if (seen++ < offset) return true;
     if (items.length>=limit) { more=true; return false; }
-    items.push(hints ? {...(item as Request),editing:hints(item as Request)} : item);
+    const editing=hints?.(item as Request);
+    items.push(editing ? {...(item as Request),...(request.editHints?{editing}:{}),
+      ...(scope==='fields'?{writable:editing.actions.length>0,
+        ...(editing.reason?{writeRestriction:editing.reason}:{})}:{})} : item);
     return true;
   }
   const handle=(ref:unknown)=>{
@@ -490,6 +554,15 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
     if (!match) return undefined;
     return {documentId:ast.documentId,revision:ast.revision,nodeId:'pdf:object:'+match[1]+':'+match[2]};
   };
+  function bookmark(item:Request):Request {
+    options.signal?.throwIfAborted();
+    const target=typeof item.pageNumber==='number' ? ast.pages[item.pageNumber-1] : undefined;
+    const pageId=target?.pageRef && item.pageRef===target.pageRef.objectNumber+':'+target.pageRef.generationNumber
+      ? target.meta.nodeId : undefined;
+    return {...item,handle:handle(item.ref),
+      ...(pageId?{pageId,pageHandle:{documentId:ast.documentId,revision:ast.revision,nodeId:pageId}}:{}),
+      ...(Array.isArray(item.items)?{items:item.items.map(bookmark)}:{})};
+  }
   const fixed = scope==='diagnostics' ? ast.diagnostics : scope==='fields' ? structure.formFields
     : scope==='attachments' ? structure.attachments : scope==='outline' ? structure.outline : layerGroups;
   if (fixed) {
@@ -498,6 +571,10 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
         const item=entry as Request;
         const field=fieldSummary(item);
         if(!push({...field,handle:handle(item.ref)})) break;
+      } else if(scope==='outline') {
+        if(!push(bookmark(entry as Request))) break;
+      } else if(scope==='attachments' && options.bindAttachment) {
+        if(!push(bindPdfAttachment(entry as Request,options.bindAttachment))) break;
       } else if(!push(entry)) break;
     }
   } else {
@@ -523,14 +600,19 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
       const rect=request.rect!==undefined && request.space==='user'
         ? transformedRect(request.rect,matrix) : request.rect;
       const inside=within(rect);
+      const point=byPoint?pagePoint(request,matrix):undefined;
+      const size=pdfPageViewportSize(selected);
       coverage.push({...meta,space:'page',unit:'pt',cropBox:selected.cropBox,rotation:selected.rotation,userUnit:selected.userUnit,
-        ...pdfPageViewportSize(selected),userToPage:matrix,pageToUser:toUser,rect});
+        ...size,userToPage:matrix,pageToUser:toUser,rect,...(point?{point,order:'front-to-back'}:{})});
+      if(point && !(point[0]>=0 && point[0]<=size.width && point[1]>=0 && point[1]<=size.height))continue;
       if (scope==='annotations') {
         for (const annotation of annotations) {
           const pageRect=annotationBounds(annotation.rect,matrix);
           if(!overlaps(rect,pageRect)) continue;
           const mask=annotation.subtype==='Widget' && privateWidgets.has(annotation.ref??annotation.id);
-          if(!push({...meta,rect:pageRect,annotation:mask?widgetSummary(annotation):annotation,handle:handle(annotation.ref)})) break pageLoop;
+          const visible=mask?widgetSummary(annotation):options.bindAttachment?
+            bindPdfFileAnnotation(annotation,options.bindAttachment):annotation;
+          if(!push({...meta,rect:pageRect,annotation:visible,handle:handle(annotation.ref)})) break pageLoop;
         }
         continue;
       }
@@ -621,7 +703,16 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           }
         }
         const clipImpacts=new Map<string,Request>();
-        for (const [type,objects] of [['image',result.images],['path',result.pathHits],['form',result.formHits]] as const) {
+        const groups=[['image',result.images],['path',result.pathHits],['form',result.formHits]] as const;
+        // A Form's bounding rectangle is not paint. Report its full call chain
+        // on each leaf that actually covers the point, before applying pagination.
+        const matches=point ? groups.flatMap(([type,objects])=>type==='form' ? [] :
+          (objects??[]).filter(item=>{
+            options.signal?.throwIfAborted();
+            return pdfObjectPoint(options.hitContext!,point,item);
+          }).map(item=>({type,item,order:item.paintOrder??item.source?.paintOrder??0})))
+          .sort((a,b)=>b.order-a.order).map(({type,item})=>[type,[item]] as const) : groups;
+        for (const [type,objects] of matches) {
           for (const item of objects ?? []) {
             if (request.imageResource!==undefined && (type!=='image' || item.resourceId!==request.imageResource
               || request.imageInstance!==undefined && item.occurrenceId!==request.imageInstance)) continue;
@@ -658,7 +749,9 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
                     readOnly:true,actions:[]}))break pageLoop;
               continue;
             }
-            const restriction=options.readOnly ? 'read-only' : type!=='image' && calls?.length ? 'nested-form-content'
+            const restriction=options.readOnly ? 'read-only' :
+              source?.continued || calls?.some((call:Request)=>call.continued) ? 'continued-stream'
+              : type!=='image' && calls?.length ? 'nested-form-content'
               : type==='image' && !item.editTarget && !item.replacementTarget ? 'no-image-instance'
               : !source?.nodeId ? 'no-native-target' : undefined;
             const clipEffects=[];
@@ -674,7 +767,11 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
               }
               clipEffects.push(clipImpacts.get(nodeId));
             }
+            const definition=type==='image'?item.definition:undefined;
+            const definitionHandle=definition ? handle(definition.objectNumber+':'+definition.generationNumber) : undefined;
             if (!push({...meta,type,item,...layerEvidence(type,item),rect:box,...(clipEffects.length?{clipEffects}:{}),
+                ...(definitionHandle?{definitionHandle}:{}),
+                ...(type==='image' && item.astSelection ? {occurrenceHandle:item.astSelection}:{}),
                 ...(box!==originalBounds?{originalBounds,boundary:'clip-bounds'}:{}),occurrenceId,
                 ...(restriction?{readOnly:true,reason:restriction}:{})})) break pageLoop;
           }
@@ -741,7 +838,7 @@ export function readPdfSemanticAst(ast:Ast, request:Request, options:Options) {
           const [first,start,last,end]=hit.range;
           const from=mapped[first]!.start(start),to=mapped[last]!.end(end);
           const parts = runs.slice(first,last+1).map((run,index)=>
-            anchor(run,index===0?from:0,first+index===last?to:run.text.length));
+            searchPart(run,index===0?from:0,first+index===last?to:run.text.length));
           if (!push({...meta,...hit,range:[first,from,last,to],parts})) break pageLoop;
         }
       } else {

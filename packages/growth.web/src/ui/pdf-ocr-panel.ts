@@ -3,10 +3,10 @@ import { officeLabel } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
 export type PdfOcrBox = [number, number, number, number];
-type Line = { text: string; rect: PdfOcrBox; confidence: number; review?:{start:number;end:number;basis:string}[];
+type Line = { lineId?:number; text: string; rect: PdfOcrBox; confidence: number; review?:{start:number;end:number;basis:string}[];
   confirmed?:boolean;sensitive?:boolean };
 type Coverage = { native:number; existing:number; images:number; skippedNative:number; overlap?:number };
-export type PdfOcrResult = { pageNumber:number; region?:PdfOcrBox; runs:Line[]; coverage?:Coverage };
+export type PdfOcrResult = { candidateId?:string; pageNumber:number; region?:PdfOcrBox; runs:Line[]; coverage?:Coverage };
 type Selection = { page:number; total:number; region?:PdfOcrBox; name?:string };
 type Services = {
   selectRegion():void;
@@ -14,6 +14,7 @@ type Services = {
   revision(): number;
   languages(signal: AbortSignal): Promise<{ available: boolean; languages: string[] }>;
   recognize(page: number, languages: string[], signal: AbortSignal, region?: PdfOcrBox, preprocess?:Record<string,number|boolean>): Promise<PdfOcrResult>;
+  drop(page:number,candidateId:string,lineId:number,revision:number,signal:AbortSignal):Promise<{candidateId?:string;total:number}>;
   locate(page: number, bounds: PdfOcrBox): void;
   preview(page:PdfOcrResult,revision:number,editable:boolean,signal:AbortSignal):Promise<string>;
   write(pages: PdfOcrResult[], revision: number, editable: boolean, signal: AbortSignal): Promise<void>;
@@ -79,6 +80,11 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
   let revision = -1;
   let results: Result[] = [];
   let writing = false;
+  let removing=false;
+  const originalText=new WeakMap<Line,string>();
+  let cancelComparison: (()=>void) | undefined;
+  const outdated = () => revision>=0 && revision!==service.revision();
+  const expiredMessage = local('PDF 已修改，请重新识别。','The PDF changed. Run recognition again.');
 
   const current = button(local('识别当前页', 'Recognize current page'), () => {
     const { page } = service.selection();
@@ -118,7 +124,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
 
   const retryable=()=>results.filter(item=>['error','cancelled','empty'].includes(item.status));
   function update() {
-    const busy = Boolean(batch) || writing;
+    const busy = Boolean(batch) || writing || removing;
     current.disabled = !ready || busy;
     multiple.disabled = current.disabled;
     select.disabled=current.disabled;
@@ -128,9 +134,39 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
     range.disabled = !ready || busy;
     stop.hidden = !batch;
     retry.hidden=!retryable().length;
-    retry.disabled=busy || revision!==service.revision();
+    const stale = !writing && outdated();
+    if (stale) {
+      batch?.abort();
+      cancelComparison?.();
+      report.textContent=expiredMessage;
+    }
+    list.inert=stale || writing || removing;
+    retry.disabled=busy || stale;
     const lines=results.flatMap(result=>result.selected===false?[]:result.result?.runs??[]).filter(line=>line.text.trim());
-    compare.disabled=editable.disabled = save.disabled = busy || !lines.length || lines.some(line=>line.sensitive&&!line.confirmed);
+    compare.disabled=editable.disabled = save.disabled = busy || stale || !lines.length || lines.some(line=>line.sensitive&&!line.confirmed);
+  }
+
+  async function removeLine(result:Result,line:Line) {
+    const page=result.result;
+    if (removing || batch || writing || outdated() || !page?.candidateId || line.lineId===undefined) return;
+    const index=page.runs.indexOf(line);
+    if(index<0)return;
+    removing=true;
+    update();
+    try {
+      const next=await service.drop(result.page,page.candidateId,line.lineId,revision,lifetime.signal);
+      if(lifetime.signal.aborted || outdated() || result.result!==page)return;
+      page.runs.splice(index,1);
+      page.candidateId=next.candidateId;
+      if(!next.total)result.status='empty';
+      show(result);
+    } finally {
+      removing=false;
+      update();
+    }
+    const lines=result.card?.querySelectorAll('textarea');
+    if(lines?.length)lines[Math.min(lines.length-1,index)]?.focus();
+    else current.focus();
   }
 
   function show(result: Result) {
@@ -179,14 +215,15 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
         edit.value = line.text;
         edit.setAttribute('aria-label', local('识别行 ', 'Recognized line ') + (index + 1));
         edit.dataset.ocrLine = String(index + 1);
-        const locate = () => service.locate(result.page, line.rect);
+        const locate = () => { if (!outdated()) service.locate(result.page, line.rect) };
         edit.addEventListener('focus', locate);
         edit.addEventListener('pointerdown', locate);
         if(line.review?.length) {
           const ranges=line.review.slice(0,24).map(r=>'「'+line.text.slice(r.start,r.end)+'」').join('');
           wrapper.append(element('span','muted',local('建议核对 ','Check ')+ranges));
         }
-        const original=line.text;
+        if(!originalText.has(line))originalText.set(line,line.text);
+        const original=originalText.get(line)!;
         if(line.sensitive){
           const check=element('input');
           check.type='checkbox';
@@ -202,6 +239,15 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
         edit.addEventListener('input', () => { line.text = edit.value; update() });
         wrapper.append(edit);
         snippets.append(wrapper);
+        if(result.result.candidateId && line.lineId!==undefined){
+          const title=local('移除第 '+(index+1)+' 条识别候选','Remove recognized line '+(index+1));
+          const drop=button(title,()=>app.act(()=>removeLine(result,line)),'x');
+          drop.dataset.ocrDrop=String(line.lineId);
+          drop.append(element('span','',local('移除此行','Remove line')));
+          const controls=element('div','pdf-ocr-options');
+          controls.append(drop);
+          snippets.append(controls);
+        }
       }
       card.append(snippets);
     }
@@ -277,7 +323,7 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
   }
   function compareResults(){
     const pages=proposedPages();
-    if(!pages.length)return;
+    if(!pages.length || outdated() || cancelComparison)return;
     const dialog=element('dialog','pdf-scan-preview pdf-ocr-compare');
     const paper=element('img'),description=element('p','muted'),feedback=element('div');
     feedback.setAttribute('role','status');
@@ -299,23 +345,27 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
         :local('保留原图，添加可搜索、可复制的隐藏文字，不改纸面外观。','Preserve the image. Add searchable, selectable hidden text.'));
       paper.hidden=true;feedback.textContent=local('正在渲染预览','Rendering preview');
       void service.preview(item,revision,editable,signal).then(image=>{
-        if(signal.aborted)return;
+        if(signal.aborted || !dialog.open)return;
+        if(outdated()){update();return}
         paper.src='data:image/png;base64,'+image;paper.hidden=false;feedback.textContent='';
       }).catch(error=>{if(!signal.aborted)feedback.textContent=String(error.message??error)});
     }
     page.addEventListener('change',()=>show(editableMode));
     const header=element('header');header.append(page,layer,content,revise);
     dialog.append(header,description,feedback,paper);
-    const stop=()=>dialog.close();
+    const stop=()=>{active?.abort();dialog.close()};
+    cancelComparison=stop;
     lifetime.signal.addEventListener('abort',stop,{once:true});
+    dialog.addEventListener('cancel',()=>active?.abort(),{once:true});
     dialog.addEventListener('close',()=>{active?.abort();dialog.remove();lifetime.signal.removeEventListener('abort',stop);
-      if(!lifetime.signal.aborted)results.find(r=>r.page===Number(page.value))?.card?.querySelector('textarea')?.focus();
+      cancelComparison=undefined;
+      if(!lifetime.signal.aborted && !outdated())results.find(r=>r.page===Number(page.value))?.card?.querySelector('textarea')?.focus();
     },{once:true});
     document.body.append(dialog);dialog.showModal();show(false);
   }
   async function write(asEditable:boolean){
     const pages=proposedPages();
-    if (!pages.length) return;
+    if (!pages.length || writing || outdated()) return;
     writing = true;
     update();
     try {
@@ -343,4 +393,57 @@ export function createPdfOcrPanel(app: Workbench, service: Services) {
   });
   available.textContent = loading ? local('正在读取识别语言', 'Loading recognition languages') : '';
   return { root, update,selectRegion:service.selectRegion, dispose: () => lifetime.abort() };
+}
+
+export function showPdfRegionText(app:Workbench,page:number,lifetime:AbortSignal,clear:()=>void,
+  extract:(signal:AbortSignal)=>Promise<{text:string;nativeCount:number;imageCount:number}>,
+  current:(signal:AbortSignal)=>Promise<boolean>) {
+  if(lifetime.aborted){clear();return}
+  const t=(zh:string,en:string)=>officeLabel(app,[zh,en]);
+  const panel=element('dialog','pdf-compose-dialog pdf-region-text');
+  const title=t('区域取字','Extract region text');
+  panel.setAttribute('aria-label',title);
+  const heading=element('header','pdf-compose-heading');
+  heading.append(element('strong','',title+' · '+page),button(t('关闭','Close'),()=>panel.close(),'x'));
+  const field=element('textarea');
+  field.setAttribute('aria-label',t('选区文字','Selected text'));
+  field.disabled=true;
+  const state=element('p','muted',t('正在读取选区…','Reading selection…'));
+  state.setAttribute('role','status');
+  const controls=element('footer','pdf-compose-footer');
+  const note=element('span','',t('更正仅用于复制，不写入文档。','Corrections are for copying only.'));
+  const request=new AbortController();
+  const {signal}=request;
+  const close=()=>panel.close();
+  const copy=button(t('复制文字','Copy text'),()=>app.act(async()=>{
+    if(!await current(signal)) {
+      state.textContent=t('文档已修改，请重新选取。','The document changed. Select the area again.');
+      copy.disabled=field.disabled=true;
+      return;
+    }
+    signal.throwIfAborted();
+    await navigator.clipboard.writeText(field.value);
+    state.textContent=t('已复制选区文字。','Text copied.');
+  }));
+  copy.disabled=true;
+  field.addEventListener('input',()=>{copy.disabled=!field.value.trim()});
+  controls.append(note,copy);
+  panel.append(heading,state,field,controls);
+  lifetime.addEventListener('abort',close,{once:true});
+  panel.addEventListener('close',()=>{
+    request.abort();lifetime.removeEventListener('abort',close);
+    field.value='';clear();panel.remove();
+  },{once:true});
+  document.body.append(panel);panel.showModal();
+  void extract(signal).then(result=>{
+    if(signal.aborted)return;
+    field.value=result.text;
+    if(!result.text.trim()){
+      state.textContent=t('选区内未找到文字。','No text found in this region.');return;
+    }
+    state.textContent=t('原生文字 '+result.nativeCount+' 段 · 图像识别 '+result.imageCount+' 段',
+      'Native text '+result.nativeCount+' · From images '+result.imageCount);
+    field.disabled=copy.disabled=false;
+    field.focus();
+  }).catch(e=>{if(!signal.aborted)state.textContent=e instanceof Error?e.message:String(e)});
 }

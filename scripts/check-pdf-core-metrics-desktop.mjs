@@ -129,11 +129,22 @@ export async function checkPdfCoreGlyphRangesDesktop(ctx){
   await tool(ctx,'document_edit',{id,revision:(await status()).revision,edit:{operation:'replaceText',pageNumber:4,
     target:run.editTarget,replacements:[{start:218,end:219,text:'T'}]}});
   await until(async()=>(await status()).dirty,'an actual committed change');
+  const committed=(await tool(ctx,'document_read',{id,pdf:{scope:'text',page:4,glyphDetails:true,order:'drawing'}})).content.items;
+  const before=rows[0].glyphs.at(-1),after=committed[0].glyphs.at(-1);
+  assert.equal(before.start,218);
+  assert.equal(rows[0].text.slice(-3),'END');
+  assert.equal(committed[0].text.slice(-3),'ENT');
+  assert.equal(after.outlineBounds.length,4);
+  assert.notDeepEqual(after.outlineBounds,before.outlineBounds);
+  // D and T share this fixture's advance, but their painted shapes differ.
+  const expected=rows.map(r=>r.glyphs.slice());
+  expected[0][expected[0].length-1]={...before,outlineBounds:after.outlineBounds};
+  assert.deepEqual(committed.map(r=>r.glyphs),expected);
   await saveDocument();
   await reopenSavedOffice(metrics,page(1));
   const reopened=await inspect('reopened');
   assert.equal(reopened.rows[0].text.slice(-3),'ENT');
-  assert.deepEqual(reopened.rows.map(r=>r.glyphs),rows.map(r=>r.glyphs));
+  assert.deepEqual(reopened.rows.map(r=>r.glyphs),committed.map(r=>r.glyphs));
   assert.deepEqual(records[0].tests.map(t=>t.selected),records[1].tests.map(t=>t.selected));
   writeFileSync(join(savedChecklistSamples??project,'ranges.json'),JSON.stringify(records));
   console.log('PDF-K-066 first and last glyphs in reflected, rotated and skew text verified after reopening');

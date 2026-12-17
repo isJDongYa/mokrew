@@ -5,9 +5,12 @@ type Canvas = Awaited<ReturnType<CanvasEnvironment['context']>>;
 export type ScanInk = 'none' | 'blue' | 'red' | 'green' | 'dark';
 export type ScanRect = [number, number, number, number];
 export type ScanScope = { bounds: ScanRect; contains(x: number, y: number): boolean };
-export interface ScanFilter { turn: number; deskew: number; sharpen: number; ink: ScanInk; quality?: number }
+export interface ScanFilter { turn: number; deskew: number; ink: ScanInk; quality?: number }
 export function scanFilter(value: unknown): ScanFilter {
   const data = record(value);
+  for (const key of Object.keys(data)) {
+    if (!['turn','deskew','ink','quality'].includes(key)) throw new TypeError('Unknown scan parameter ' + key);
+  }
   function number(key: string, min: number, max: number) {
     const entry = data[key] ?? 0;
     if (typeof entry !== 'number' || !Number.isFinite(entry) || entry < min || entry > max) throw new RangeError('Invalid scan parameter ' + key);
@@ -18,9 +21,9 @@ export function scanFilter(value: unknown): ScanFilter {
   const ink = data.ink ?? 'none';
   if (ink !== 'none' && ink !== 'blue' && ink !== 'red' && ink !== 'green' && ink !== 'dark') throw new TypeError('Invalid scan ink color');
   const quality = data.quality === undefined ? undefined : number('quality', 25, 95);
-  return { turn, deskew: number('deskew', -15, 15), sharpen: number('sharpen', 0, 100), ink, quality };
+  return { turn, deskew: number('deskew', -15, 15), ink, quality };
 }
-export const editsScanPixels = (filter: ScanFilter) => filter.deskew !== 0 || filter.sharpen > 0 || filter.ink !== 'none' || filter.quality !== undefined;
+export const editsScanPixels = (filter: ScanFilter) => filter.deskew !== 0 || filter.ink !== 'none' || filter.quality !== undefined;
 const luma = (r: number, g: number, b: number) => .2126*r + .7152*g + .0722*b;
 
 function imageBackground(data: Uint8ClampedArray, width: number, height: number): [number, number, number] {
@@ -79,26 +82,6 @@ function eraseInk(data: Uint8ClampedArray, width: number, height: number, ink: E
   return removed;
 }
 
-function sharpen(data: Uint8ClampedArray, width: number, height: number, amount: number, signal: AbortSignal) {
-  const copied=new Uint8ClampedArray(data);
-  const amountScale=amount*.018;
-  const stride=width*4;
-  for (let y=1;y<height-1;y++) {
-    if (y%64===0) signal.throwIfAborted();
-    for (let x=1;x<width-1;x++) {
-      const at=y*stride+x*4;
-      for (let c=0;c<3;c++) {
-        const i=at+c;
-        const blur=(copied[i-stride-4]!+2*copied[i-stride]!+copied[i-stride+4]!
-          +2*copied[i-4]!+4*copied[i]!+2*copied[i+4]!
-          +copied[i+stride-4]!+2*copied[i+stride]!+copied[i+stride+4]!)/16;
-        const detail=copied[i]!-blur;
-        if (Math.abs(detail)>2) data[i]=copied[i]!+detail*amountScale;
-      }
-    }
-  }
-}
-
 export async function adjustScan(drawing: Canvas, input: Uint8Array, filter: ScanFilter,
   region: ScanScope | undefined, signal: AbortSignal, retainedMask=false) {
   const image=await drawing.loadImage(Buffer.from(input));
@@ -107,7 +90,7 @@ export async function adjustScan(drawing: Canvas, input: Uint8Array, filter: Sca
   const base=drawing.createCanvas(image.width,image.height);
   const context=base.getContext('2d');
   context.drawImage(image,0,0);
-  let pixels=context.getImageData(0,0,base.width,base.height);
+  const pixels=context.getImageData(0,0,base.width,base.height);
   const background=imageBackground(pixels.data,base.width,base.height);
   // The decoded image includes its PDF mask. The replacement command
   // preserves that mask on the original grid, so never apply it twice.
@@ -137,12 +120,6 @@ export async function adjustScan(drawing: Canvas, input: Uint8Array, filter: Sca
     rotated.rotate(radians);
     rotated.scale(scale,scale);
     rotated.drawImage(base,-base.width/2,-base.height/2);
-  }
-  const output=result.getContext('2d');
-  if (filter.sharpen>0) {
-    pixels=output.getImageData(0,0,result.width,result.height);
-    sharpen(pixels.data,result.width,result.height,filter.sharpen,signal);
-    output.putImageData(pixels,0,0);
   }
   signal.throwIfAborted();
   const mimeType=filter.quality===undefined?'image/png':'image/jpeg';

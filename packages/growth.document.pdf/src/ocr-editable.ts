@@ -43,7 +43,8 @@ export function editableOcrGlyphs(lines: string[], environment: Parameters<typeo
   return glyphs;
 }
 
-export function editableOcrColors(image: Raster, rect: number[], width: number, height: number): { background: Color; color: Color } {
+export function editableOcrColors(image: Raster, rect: number[], width: number, height: number,
+  region:number[]=[0,0,width,height], adjacent:{rect:number[]}[]=[]): { background: Color; color: Color; cover:number[] } {
   const left = Math.max(0, Math.floor(rect[0]! / width * image.width));
   const right = Math.min(image.width - 1, Math.ceil(rect[2]! / width * image.width) - 1);
   const top = Math.max(0, Math.floor((1 - rect[3]! / height) * image.height));
@@ -88,5 +89,38 @@ export function editableOcrColors(image: Raster, rect: number[], width: number, 
   if (!exterior.length || mixed>exterior.length*.12 || mismatch>interior.length*.08) {
     throw new Error('识别文字背景复杂，单色覆盖可能损失原图。已保留原图，可选择只写入可搜索文字层。');
   }
-  return { background, color };
+  // The recognizer can return a box through the antialiased edge of ink.
+  // Only extend the background across ink connected to that edge. Preserve
+  // the actual text metrics, the user's clipping region and adjacent lines.
+  const cover=[...rect];
+  const extend=(side:number,axis:number,index:number,from:number,to:number,step:number,unit:number)=>{
+    const sign=side<2?-1:1;
+    const cap=Math.min(2,(rect[3]!-rect[1]!)*.15);
+    const limit=step<0?0:(axis===0?image.width:image.height)-1;
+    let offset=0;
+    for(let i=from;i<=to;i++) {
+      for(let d=0;d*unit<=cap;d++){
+        const at=index+d*step;
+        if((at-limit)*step>0)break;
+        const rgb=axis===0?sample(at,i):sample(i,at);
+        const opacity=rgb.reduce((sum,v,k)=>sum+(v-background[k]!)*vector[k]!,0)/norm;
+        if(opacity<.05 || rgb.some((v,k)=>Math.abs(v-background[k]!-vector[k]!*Math.min(1,opacity))>.12))break;
+        offset=Math.max(offset,(d+1)*unit);
+      }
+    }
+    if(!offset)return;
+    let space=Math.min(cap,Math.max(0,sign*(region[side]!-rect[side]!)));
+    const other=1-axis;
+    for(const line of adjacent){
+      if(line.rect===rect || line.rect[other+2]!<=rect[other]! || line.rect[other]!>=rect[other+2]!)continue;
+      const distance=sign*(line.rect[(side+2)%4]!-rect[side]!);
+      if(distance>=0)space=Math.min(space,distance/2);
+    }
+    cover[side]=rect[side]!+sign*Math.min(space,offset+.75);
+  };
+  extend(0,0,left,top,bottom,-1,width/image.width);
+  extend(2,0,right,top,bottom,1,width/image.width);
+  extend(1,1,bottom,left,right,1,height/image.height);
+  extend(3,1,top,left,right,-1,height/image.height);
+  return { background, color, cover };
 }

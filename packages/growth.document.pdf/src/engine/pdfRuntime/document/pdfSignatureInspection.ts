@@ -81,7 +81,7 @@ async function validationIndexTimestamp(token: ContentInfo, contents: Buffer, su
 }
 
 export async function inspectPdfSignatures(
-  document: PdfDocumentModel, options: { signal?: AbortSignal; trustAnchors?: readonly string[]; includeValidationEvidence?: boolean;
+  document: PdfDocumentModel, options: { signal?: Pick<AbortSignal,'throwIfAborted'>; trustAnchors?: readonly string[]; includeValidationEvidence?: boolean;
     includeChangeScope?: boolean; evidenceNow?: Date } = {},
 ) {
   const bytes: Buffer = document.originalBytes;
@@ -198,17 +198,23 @@ export async function inspectPdfSignatures(
   }
   if (certificationScopes.size) {
     const timestamps = new Map<number, string>();
+    const approvals = new Map<number, string>();
     const duplicate = new Set<number>();
     for (const row of rows) {
-      if (row.kind !== 'timestamp' || !row.attachedToCurrentField || row.timestamp?.status !== 'trusted' ||
-          !row.reference || row.revision === undefined || row.trailingUnsignedBytes) continue;
-      if (timestamps.has(row.revision)) duplicate.add(row.revision);
-      else timestamps.set(row.revision, row.reference);
+      if (!row.attachedToCurrentField || !row.reference || row.revision === undefined || row.trailingUnsignedBytes) continue;
+      const evidence = row.kind === 'timestamp' && row.timestamp?.status === 'trusted' ? timestamps
+        : row.kind === 'approval' && row.integrity === 'valid' ? approvals : undefined;
+      if (!evidence) continue;
+      if (timestamps.has(row.revision) || approvals.has(row.revision)) duplicate.add(row.revision);
+      else evidence.set(row.revision, row.reference);
     }
-    for (const revision of duplicate) timestamps.delete(revision);
+    for (const revision of duplicate) {
+      timestamps.delete(revision);
+      approvals.delete(revision);
+    }
     for (const [row, covered] of certificationScopes) {
       row.changeScope = assessCertifiedPdfChangeScope(covered, document, row.permission!, row.laterRevisions!,
-        row.trailingUnsignedBytes!, getCovered, options.signal, timestamps);
+        row.trailingUnsignedBytes!, getCovered, options.signal, timestamps, approvals);
     }
   }
   if (nativeEvidence) {

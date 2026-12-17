@@ -8,7 +8,7 @@ import { createPdfTextMarkupAppearanceStream, pdfTextMarkupRect, validatePdfText
 import { encodeFormValue as encodeTextValue, pdfAppendedTextOperations, writePdfAppendedTextFont, writePdfFormFieldValues, } from './pdfTextAppearanceEditing.js';
 import { createPdfPageTextStreamEdits, validatePdfReplaceTextCommand, } from './pdfPageTextEditing.js';
 import { clonePdfPageForDuplication, validateDuplicatablePdfPage } from './pdfPageDuplication.js';
-import { assertPageCanBeDetached, editablePageTreeContext, materializePdfPageTreeLeafEntries, pdfPageObjectKey as pageObjectKey, validateCurrentPageNumber, validatePagePosition, validatePdfPageSelection } from './pdfPageSequence.js';
+import { assertPageCanBeDetached, editablePageTreeContext, materializePdfPageTreeLeafEntries, pdfPageObjectKey as pageObjectKey, pdfSiblingPageOrder, validateCurrentPageNumber, validatePagePosition, validatePdfPageSelection } from './pdfPageSequence.js';
 import { createPdfLinkAnnotationEntries, updatePdfLinkAnnotationEntries, validatePdfLinkAnnotationCommand } from './pdfLinkAnnotationEditing.js';
 import { parseRefSnapshot, validatePageBox, validatePdfTextString, validateRgb } from './pdfEditingValidation.js';
 import { validatePdfOutlineCommand, writePdfOutlineCommand } from './pdfOutlineEditing.js';
@@ -149,7 +149,7 @@ function suggestionGroup(model, page, annotation) {
     }));
 }
 
-// Bind only reciprocal, same-page popup pairs. Every inbound edge must be
+// Bind only reciprocal, same-page popup pairs. Every live inbound edge must be
 // either a page-list entry or an exact relationship we remove in this edit.
 function deletionGroup(model, page, annotation) {
     const pageKey = pageObjectKey(page);
@@ -159,8 +159,25 @@ function deletionGroup(model, page, annotation) {
     const owner = indirect ? keyOf(list) : pageKey;
     const incoming = key => model.objectReferences.incoming.get(key) ?? [];
     const blocked = () => { throw new Error('PDF annotation deletion is blocked because the annotation has references outside its page'); };
-    if (indirect && incoming(owner).some(edge => edge.fromKey !== pageKey ||
-        edge.path.length !== 1 || edge.path[0] !== 'Annots')) blocked();
+    // An incremental save keeps the old reply and its reciprocal popup
+    // in xref even after both leave Annots. Only ignore references from an
+    // island with no path back to the live page or any trailer entry.
+    const detached = new Set();
+    function liveSource(key) {
+        if (key === null || key === owner || key === pageKey) return true;
+        if (detached.has(key)) return false;
+        const sources = new Set([key]);
+        for (const source of sources) {
+            for (const {fromKey} of incoming(source)) {
+                if (fromKey === null || fromKey === owner || fromKey === pageKey) return true;
+                if (!detached.has(fromKey)) sources.add(fromKey);
+            }
+        }
+        for (const source of sources) detached.add(source);
+        return false;
+    }
+    if (indirect && incoming(owner).some(edge => (edge.fromKey !== pageKey ||
+        edge.path.length !== 1 || edge.path[0] !== 'Annots') && liveSource(edge.fromKey))) blocked();
     const writable = value => writablePdfAnnotationContext(model, page, {
         kind:'pdf.deleteAnnotation', annotationId:value.objectNumber + ':' + value.generationNumber,
     });
@@ -204,8 +221,8 @@ function deletionGroup(model, page, annotation) {
                 occurrences++;
                 continue;
             }
-            if (path.length !== 1 || !links.get(member.key)?.some(link =>
-                link.fromKey === fromKey && link.field === path[0])) blocked();
+            if ((path.length !== 1 || !links.get(member.key)?.some(link =>
+                link.fromKey === fromKey && link.field === path[0])) && liveSource(fromKey)) blocked();
         }
         if (occurrences !== 1) blocked();
     }
@@ -1048,17 +1065,20 @@ function planPdfMutation(model, commands, environmentBonds) {
         if (!(isPdfName(current) && Number(current.value) >= 2)) replaceEntries(catalogRef, { ...catalog.entries, Version: name('2.0') });
     }
     if(pageTreeChanged)reflowPdfFolios(model,originalPages,virtualPages,pageText,pageObjectKey);
+    const siblingOrder = pageTreeChanged && commands.every(command=>command.kind==='pdf.movePage')
+        ? pdfSiblingPageOrder(model,pageTree,originalPages,virtualPages) : undefined;
+    const rebuildPageTree = pageTreeChanged && !siblingOrder;
     let appendedTextFontRef = null;
     const pageSurfaceImages = new Map();
     const touchedPages = new Set([...annotations.keys(), ...annotationDeletes.keys(), ...pageGeometry.keys(), ...pagePresentation.keys(), ...pageTabOrders.keys(),
         ...pageText.keys(), ...pageImageReplacements, ...pageImageAdditions.keys(), ...pageImageOccurrenceEdits.keys(), ...pageSurfaces.keys(), ...pageVectors.keys()]);
     for (const page of virtualPages) {
         const pageKey = pageObjectKey(page);
-        if (!pageTreeChanged && !page.blank && !page.created && !touchedPages.has(pageKey)) continue;
+        if (!rebuildPageTree && !page.blank && !page.created && !touchedPages.has(pageKey)) continue;
         if (!page?.pageRef) {
             throw new Error('PDF page does not have an editable indirect object');
         }
-        const entries = pageTreeChanged
+        const entries = rebuildPageTree
             ? materializePdfPageTreeLeafEntries(model, page, pageTree.rootRef)
             : { ...page.dict.entries };
         const geometry = pageGeometry.get(pageKey);
@@ -1413,7 +1433,9 @@ function planPdfMutation(model, commands, environmentBonds) {
         if (sameRef(entries.Popup, popupRef)) delete entries.Popup;
         replaceEntries(parentRef, entries);
     }
-    if (pageTreeChanged) {
+    if (siblingOrder) {
+        for (const {ref,value} of siblingOrder) addObject(ref,value);
+    } else if (pageTreeChanged) {
         removePageStructures(model,detachedPages,addObject);
         for (const page of detachedPages) {
             if (!page?.pageRef) continue;

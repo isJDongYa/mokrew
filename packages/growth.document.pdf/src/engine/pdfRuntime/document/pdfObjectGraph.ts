@@ -21,7 +21,7 @@ export function findPdfCatalog(objects, trailer) {
 function createPdfStreamLengthResolver(readObject, xref) {
     const resolving = new Set();
     const cache = new Map();
-    const resolveLength = (value) => {
+    const resolveLength = (value, streamOffset) => {
         if (typeof value === 'number') {
             return Number.isSafeInteger(value) && value >= 0 ? value : null;
         }
@@ -33,12 +33,14 @@ function createPdfStreamLengthResolver(readObject, xref) {
         if (typeof cached === 'number') {
             return cached;
         }
-        if (resolving.has(key)) {
-            throw new Error(`PDF stream Length reference cycle at ${key}`);
-        }
         const entry = xref.entries.get(key);
         if (!entry || entry.kind !== 'in-use') {
-            throw new Error(`PDF stream Length reference ${key} does not point to an in-use indirect object`);
+            throw new PdfSyntaxError(`PDF stream Length reference ${key} does not point to an in-use indirect object`,streamOffset);
+        }
+        if (entry.offset===0) throw xrefObjectError(entry,null);
+        if (resolving.has(key)) {
+            throw Object.assign(new PdfSyntaxError(`PDF stream Length reference cycle at ${key}`,entry.offset),
+                { failure:'stream-length-cycle', references:[...resolving,key] });
         }
         if (resolving.size >= PDF_STREAM_LENGTH_DEPTH) {
             throw new PdfSyntaxError('PDF stream Length dependencies exceed the recursion limit', entry.offset, 'depth-limit');
@@ -48,7 +50,7 @@ function createPdfStreamLengthResolver(readObject, xref) {
             const parsed = readObject(entry.offset, { resolveStreamLength: resolveLength });
             if (parsed?.objectNumber !== value.objectNumber || parsed.generationNumber !== value.generationNumber
                 || typeof parsed.value !== 'number' || !Number.isSafeInteger(parsed.value) || parsed.value < 0) {
-                throw new Error(`PDF stream Length reference ${key} must resolve to a non-negative integer`);
+                throw new PdfSyntaxError(`PDF stream Length reference ${key} must resolve to a non-negative integer`,entry.offset);
             }
             cache.set(key, parsed.value);
             return parsed.value;
@@ -78,6 +80,18 @@ function objectSourceFromParsedObject(parsed, entry) {
         syntaxSpan: parsed.syntaxSpan,
     };
 }
+function xrefObjectError(entry, parsed) {
+    const {objectNumber, generationNumber, offset} = entry;
+    const failure = offset === 0 ? 'zero-offset' : parsed ? 'identity-mismatch' : 'missing-object';
+    const actual = parsed ? {objectNumber: parsed.objectNumber, generationNumber: parsed.generationNumber} : undefined;
+    const detail = actual ? 'points to object ' + actual.objectNumber + ' ' + actual.generationNumber
+        : 'points to a missing indirect object';
+    const message = 'PDF xref entry ' + objectNumber + ' ' + generationNumber + ' ' + detail
+        + ' (declared offset ' + offset + ', ' + failure + ')';
+    return Object.assign(new Error(message), {code:'pdf-xref-object', failure, objectNumber,
+        generationNumber, offset, revision:entry.source.revisionIndex, section:entry.source.sectionIndex,
+        ...(actual ? {actual} : {})});
+}
 export function parsePdfObjectGraphFromXref(buffer, xref, budget = undefined) {
     const objects = new Map();
     const objectSources = new Map();
@@ -89,11 +103,11 @@ export function parsePdfObjectGraphFromXref(buffer, xref, budget = undefined) {
         }
         budget?.add('objects',1,'indirect-object',entry.objectNumber+' '+entry.generationNumber+' R');
         const parsed = readObject(entry.offset, { resolveStreamLength });
-        if (!parsed) {
-            throw new Error(`PDF xref entry ${entry.objectNumber} ${entry.generationNumber} points to a missing indirect object`);
-        }
-        if (parsed.objectNumber !== entry.objectNumber || parsed.generationNumber !== entry.generationNumber) {
-            throw new Error(`PDF xref entry ${entry.objectNumber} ${entry.generationNumber} points to object ${parsed.objectNumber} ${parsed.generationNumber}`);
+        // A header and its following comments are trivia to the object reader.
+        // Byte zero must never bind an in-use entry to the first real object.
+        if (!parsed || entry.offset === 0 || parsed.objectNumber !== entry.objectNumber
+            || parsed.generationNumber !== entry.generationNumber) {
+            throw xrefObjectError(entry, parsed);
         }
         const key = objectKey(parsed.objectNumber, parsed.generationNumber);
         objects.set(key, {

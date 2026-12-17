@@ -7,6 +7,7 @@ import fsp from 'node:fs/promises';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
 const fixtures = resolve(process.argv[2] ?? join(process.env.MOKREW_TEST1_DIR, '__echoink_document_fixtures__', 'pdf'));
@@ -71,8 +72,10 @@ const hooks = registerHooks({
     return { ...result, source };
   },
 });
-const { RunningTree } = await import('../dist/tree/node_modules/@mokrew/tree/dist/startup.js');
-const { readOfficeSelection } = await import('../dist/tree/node_modules/@mokrew/growth.documents/dist/reference-selection.js');
+const modules=resolve(process.env.MOKREW_DOCUMENT_TREE??'dist/tree','node_modules/@mokrew');
+const built=path=>pathToFileURL(join(modules,path)).href;
+const { RunningTree } = await import(built('tree/dist/startup.js'));
+const { readOfficeSelection } = await import(built('growth.documents/dist/reference-selection.js'));
 test('current PDF AST is shared by tools and the editor without preview, compilation, or reparsing', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(),'mokrew-pdf-core-')));
   const project = join(root,'Project');
@@ -333,8 +336,8 @@ test('current PDF AST is shared by tools and the editor without preview, compila
     assert.ok(extracted.includes(line('GREEN')));
     const reopened=execFileSync(process.execPath,['--input-type=module','-e',
       "import {readFileSync} from 'node:fs';"+
-      "import {parsePdfDocumentAst} from './dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentAst.js';"+
-      "import {readPdfAgentAst} from './dist/tree/node_modules/@mokrew/growth.document.pdf/dist/engine/pdfRuntime/document/pdfAgentAst.js';"+
+      "import {parsePdfDocumentAst} from "+JSON.stringify(built('growth.document.pdf/dist/engine/pdfRuntime/document/pdfDocumentAst.js'))+";"+
+      "import {readPdfAgentAst} from "+JSON.stringify(built('growth.document.pdf/dist/engine/pdfRuntime/document/pdfAgentAst.js'))+";"+
       "const ast=parsePdfDocumentAst(readFileSync(process.argv[1])); console.log(JSON.stringify(readPdfAgentAst(ast,{scope:'search',query:'GREEN TIDE'})))",path],
       {encoding:'utf8'});
     assert.ok(JSON.parse(reopened).items[0].parts[0].editTarget);

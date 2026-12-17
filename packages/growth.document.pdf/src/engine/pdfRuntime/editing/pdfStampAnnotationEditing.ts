@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { checkedPdfTimestamp } from '../syntax/pdfDate.js';
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/editing/pdfStampAnnotationEditing.mjs
 import { pdfAuthoredContentDraft } from './pdfAuthoredContentDraft.js';
 import { isPdfName } from '../syntax/pdfValues.js';
@@ -30,8 +31,8 @@ export function validatePdfStampAnnotationCommand(command, { update = false } = 
         if (typeof command.authorName !== 'string' || !command.authorName.trim()) throw new TypeError('PDF Stamp author must be a name');
         validatePdfTextString(command.authorName);
     }
-    if (!update && [command.createdAt,command.modifiedAt].some(value=>value!==undefined && (typeof value!=='string' || !/^D:\d{14}Z$/u.test(value)))) {
-        throw new TypeError('PDF Stamp timestamps must use a UTC PDF date');
+    if (!update) for (const value of [command.createdAt,command.modifiedAt]) {
+        if (value !== undefined) checkedPdfTimestamp(value);
     }
     if (command.color !== undefined) validateRgb(command.color);
     if (command.opacity !== undefined && (!Number.isFinite(command.opacity) || command.opacity < 0 || command.opacity > 1)) {

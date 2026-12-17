@@ -69,7 +69,10 @@ test('PDF-K-033/181 separate local assistive reading, printing and agent extract
         await deny(item,()=>send('document.resource',{id,resource:item}));
     } else {
       assert.ok((await query(id,'text')).items.some(t=>t.text==='NORTH BAY FIELD TEST'));
-      assert.ok((await send('document.resource',{id,resource})).base64);
+      await assert.rejects(send('document.resource',{id,resource}),/附件引用已过期/u);
+      const current=(await query(id,'attachments')).items[0].resourceId;
+      assert.notEqual(current,resource);
+      assert.ok((await send('document.resource',{id,resource:current})).base64);
     }
     const edits=[{operation:'moveAnnotation',pageNumber:1,annotationId:'annot:14:0',x:80,y:400},
       {operation:'deletePage',pageNumber:1}];

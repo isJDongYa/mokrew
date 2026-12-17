@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pdf/src/pdfRuntime/syntax/objectParser/pdfIndirectObjectParser.mjs
 import { PdfObjectParser } from './pdfObjectParser.js';
 import { matchesPdfKeyword, parsePdfStreamBoundary, skipPdfTrivia, } from './pdfStreamBoundaries.js';
-import { isPdfDict, } from '../pdfValues.js';
+import { isPdfDict, isPdfRef } from '../pdfValues.js';
 import { PdfSyntaxError } from '../pdfSyntaxError.js';
 function endobjOffset(buffer, offset) {
     const endOffset = skipPdfTrivia(buffer, offset);
@@ -62,7 +62,23 @@ function readAt(buffer,offset,options,text) {
         if (!isPdfDict(parsedValue)) {
             throw new Error('PDF stream object must begin with a dictionary');
         }
-        const boundary = parsePdfStreamBoundary(buffer, streamKeywordOffset, parsedValue, options);
+        let boundary;
+        try {
+            boundary = parsePdfStreamBoundary(buffer, streamKeywordOffset, parsedValue, options);
+        } catch (error) {
+            // An indirect length can fail far from the stream using it. Keep
+            // the original offending byte and the innermost owner together.
+            if (error instanceof PdfSyntaxError && !error.streamObject) {
+                const length = parsedValue.entries.Length;
+                error.streamObject = { objectNumber, generationNumber, offset };
+                error.message += ' in stream ' + objectNumber + ' ' + generationNumber + ' R at ' + offset;
+                if (isPdfRef(length)) {
+                    error.lengthRef = length;
+                    error.message += ' /Length ' + length.objectNumber + ' ' + length.generationNumber + ' R';
+                }
+            }
+            throw error;
+        }
         const endOffset = endobjOffset(buffer, boundary.endOffset);
         const value = {
             kind: 'stream',
