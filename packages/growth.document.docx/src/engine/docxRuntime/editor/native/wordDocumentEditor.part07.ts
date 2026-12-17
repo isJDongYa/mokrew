@@ -6,6 +6,7 @@ import { removeOfficeChartExtension } from '../../wordChartExtensions.js';
 import { restoreChartFilter } from '../../wordChartFilters.js';
 import { setWordChartOptions } from '../../wordChartOptions.js';
 import { docxStage } from '../../diagnostics.js';
+import { reusableWordPicture } from './wordDocumentEditor.part09.js';
 import { wordPicture } from './wordDrawingFrame.js';
 import { wordNodes } from './wordNodes.js';
 import { wordSvgExtension, wordSvgMime, wordVectorIconBytes } from '../../wordVectorIcon.js';
@@ -1236,9 +1237,12 @@ function addWordImagePart(entries, documentPartPath, context, command) {
     const extension = command.mimeType === 'image/png' ? 'png' : command.mimeType === 'image/jpeg' ? 'jpg' : 'gif';
     const requestedName = sanitizeImageName(command.fileName, extension);
     const mediaDirectory = path.posix.join(path.posix.dirname(documentPartPath), 'media');
-    const partPath = uniquePartPath(entries, mediaDirectory, requestedName);
-    entries.set(partPath, bytes);
-    ensureImageContentType(entries, extension, command.mimeType, partPath, context.partChanges);
+    let partPath = reusableWordPicture(entries, mediaDirectory, command.mimeType, bytes, context.partChanges);
+    if (!partPath) {
+        partPath = uniquePartPath(entries, mediaDirectory, requestedName);
+        entries.set(partPath, bytes);
+        ensureImageContentType(entries, extension, command.mimeType, partPath, context.partChanges);
+    }
     const relationshipId = addImageRelationship(entries, documentPartPath, path.posix.relative(path.posix.dirname(documentPartPath), partPath),
         context.wordNamespace, context.partChanges);
     return { relationshipId, requestedName };

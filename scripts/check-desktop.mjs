@@ -629,6 +629,8 @@ try {
       qsRepeat: ['./check-docx-review-controls-desktop.mjs','repeatFiles','qsRepeat'],
       qsPrompt: ['./check-docx-review-controls-desktop.mjs','promptFiles','qsPrompt'],
       qrFormatCaret: ['./check-docx-input-command-desktop.mjs','fixtures','qrFormatCaret'],
+      qrPictureCopy: ['./check-docx-picture-commands-desktop.mjs','copies','duplicate'],
+      qrPictureOrder: ['./check-docx-picture-commands-desktop.mjs','layers','order'],
       qrInputBreak: ['./check-docx-input-command-desktop.mjs','fixtures','qrInputBreak'],
       qrStopTest: ['./check-docx-restrictions-desktop.mjs','fixtures','qrStopTest'],
       qrStopOpen: ['./check-docx-restrictions-desktop.mjs','fixtures','qrStopOpen'],

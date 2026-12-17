@@ -325,7 +325,7 @@ function ensurePartRelationship(entries, sourcePartPath, type, target, targetMod
     const existing = childOoxmlElements(root).filter((element) => element.name.localName === 'Relationship');
     const matching = existing.find((element) => getOoxmlAttribute(element, undefined, 'Type') === type
         && getOoxmlAttribute(element, undefined, 'Target') === target
-        && (targetMode === undefined || getOoxmlAttribute(element, undefined, 'TargetMode') === targetMode));
+        && (getOoxmlAttribute(element, undefined, 'TargetMode') ?? 'Internal') === (targetMode ?? 'Internal'));
     const matchingId = getOoxmlAttribute(matching, undefined, 'Id');
     if (matchingId)
         return matchingId;
@@ -456,6 +456,34 @@ function removeContentTypeOverride(entries, partName, partChanges?) {
         removeNode(root, override);
     if (partChanges) partChanges.write(partPath, document);
     else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
+}
+
+// Drawing identities, names and geometry belong to the individual instance.
+// Only share an OPC part when its bytes and effective declared media type match.
+export function reusableWordPicture(entries, directory, mimeType, bytes, partChanges?) {
+    let types;
+    for (const file of entries.keys()) {
+        if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g)$/iu.test(path.posix.basename(file))) continue;
+        const data = entries.get(file);
+        if (data?.byteLength !== bytes.byteLength || Buffer.compare(data, bytes) !== 0) continue;
+        if (!types) {
+            const manifest = '[Content_Types].xml';
+            const document = partChanges?.read(manifest) ?? parseOoxmlXml(readArchiveText(entries, manifest), manifest);
+            types = document.children.find(node => node.kind === 'element' && node.name.localName === 'Types');
+            if (!types) break;
+        }
+        const key = opcPartComparisonKey(file);
+        let declarations = childOoxmlElements(types, OOXML_NAMESPACE.contentTypes, 'Override').filter(node => {
+            const name = getOoxmlAttribute(node, undefined, 'PartName');
+            return name?.startsWith('/') && opcPartComparisonKey(name.slice(1)) === key;
+        });
+        if (!declarations.length) {
+            const extension = path.posix.extname(file).slice(1).toLowerCase();
+            declarations = childOoxmlElements(types, OOXML_NAMESPACE.contentTypes, 'Default')
+                .filter(node => getOoxmlAttribute(node, undefined, 'Extension')?.toLowerCase() === extension);
+        }
+        if (declarations.length === 1 && getOoxmlAttribute(declarations[0], undefined, 'ContentType') === mimeType) return file;
+    }
 }
 
 function ensureImageContentType(entries, extension, mimeType, imagePath, partChanges?) {

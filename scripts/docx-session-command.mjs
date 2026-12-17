@@ -35,6 +35,7 @@ const fixtures={
     "docx-22-relay-cabinet-stories.docx",
     "a87c042b7a22"
   ],
+  "D035": ["docx-24-gantry-clearance-anchors.docx", "bd0262fa9ac9"],
   "D052": [
     "docx-39-west-reach-calibration-release.docx",
     "1bc40bcbcb26"
@@ -63,6 +64,7 @@ const fixtures={
     "docx-71-spillway-textbox-dispatch.docx",
     "bbe7a7fff9b3"
   ],
+  "D116": ["docx-75-gantry-word-group.docx", "8bfec9c385fb"],
   "D136": [
     "docx-90-spillway-separate-stories.docx",
     "fe5ea3fba69c"
@@ -202,6 +204,11 @@ const select=(key,doc,label,prepare,fixture=bytes=>bytes)=>{
         assert.notEqual(fresh.ast,b.ast);assert.equal(fresh.state.dirty,false);assert.equal(sha(service().serialize()),hash());
         assert.deepEqual(clean(await verify(a,fresh)),detail);
         if(fresh.projection!==b.projection)assert.deepEqual(fresh.value,b.value);
+        if (plan.archive) {
+          const stem=[key,label,actor].join('-');
+          writeFileSync(join(out,stem+'-input.docx'),bytes);
+          writeFileSync(join(out,stem+'-saved.docx'),disk);
+        }
         report.edits.push({...slip,command,initial:sha(bytes),saved:hash(),parts,states,detail,proof});
         actors.push(detail);
       }finally{if(id)await call('discard')}
