@@ -38,6 +38,8 @@ export async function checkWordProgress(ctx){
      if(req.action!=='document.preview'||req.args.view!=='word-paper-positions')return original.call(this,url,opts);
      const {revision,serial,complete,pages,environment}=req.args;
      const response=await original.call(this,url,opts);
+     // A font change first retires the old projection with an empty report.
+     if(!pages.length)return response;
      states.push({revision,serial,complete,environment,count:pages.length,status:document.querySelector('.word-page-status')?.textContent});
      if(!complete)await new Promise(done=>window.releasePartial=done);
      return response;

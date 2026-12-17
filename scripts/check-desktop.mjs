@@ -1359,6 +1359,30 @@ try {
     } : docxBatch === '45' ? {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
+      ...(process.env.MOKREW_DOCX_SCENARIO==='keepEnvelope' ? {
+        keepEnvelope: ['./check-docx-paragraph-geometry-desktop.mjs','keepFiles','checkKeepEnvelope'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='rowEnvelope' ? {
+        rowEnvelope: ['./check-docx-paragraph-geometry-desktop.mjs','nestedFiles','checkRowEnvelope'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='nestedEnvelope' ? {
+        nestedEnvelope: ['./check-docx-paragraph-geometry-desktop.mjs','nestedFiles','checkNestedEnvelope'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='noteContinuation' ? {
+        noteContinuation: ['./check-docx-note-pagination-desktop.mjs','occupancyFixtures','checkNoteContinuation'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='conditionalBranch' ? {
+        conditionalBranch: ['./check-docx-paragraph-geometry-desktop.mjs','conditionalFiles','checkConditionalBranch'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='bookmarkEdges' ? {
+        bookmarkEdges: ['./check-docx-paragraph-geometry-desktop.mjs','conditionalFiles','checkBookmarkEdges'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='orderedContinuation' ? {
+        orderedContinuation: ['./check-docx-paragraph-geometry-desktop.mjs','orderedFiles','checkOrderedContinuation'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='formulaBoundary' ? {
+        formulaBoundary: ['./check-docx-paragraph-geometry-desktop.mjs','numeratorFiles','checkFormulaBoundary'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='pageCheckpoint' ? {
         pageCheckpoint: ['./check-docx-continuation-desktop.mjs','checkpointFiles','checkPageCheckpoint'],
       } : {}),

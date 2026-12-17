@@ -127,7 +127,7 @@ export async function checkResumeStyles(ctx){
         });
         return {rows,report:JSON.parse(document.querySelector('${paper}').dataset.wordReflow||'null')};
       })()`);
-      if(rows.rows.every((r,i)=>r && Math.abs(r.size-sizes[i])<.02 && ast[i].runs[0].fontSize===sizes[i]))
+      if(rows.report && rows.rows.every((r,i)=>r && Math.abs(r.size-sizes[i])<.02 && ast[i].runs[0].fontSize===sizes[i]))
         return {...rows,runs:ast.map(p=>p.runs[0])};
     },'read same effective formatting '+label);
     const {cursor,revision}=await d.status();

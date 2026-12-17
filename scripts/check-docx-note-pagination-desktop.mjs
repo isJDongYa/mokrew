@@ -330,3 +330,40 @@ export async function checkNoteScopes(context) {
   }
   context.passed('FL-22');
 }
+
+export async function checkNoteContinuation(context) {
+  const [name]=occupancyFixtures;
+  const lead=para(0,text('Reference')+marker(1))+section('eachSect').replace('<w:numStart w:val="1"/>','<w:numStart w:val="7"/>');
+  const test=await setup(context,name,lead,[2],xml=>xml.replace(/ Short note: [^<]+/u,' '+tokens(360)));
+  const first=await test.view('before-note');
+  const verify=state=>{
+    const {paper,notes,numbering}=state;
+    assert.deepEqual(numbering.map(n=>[n.restart,n.start]),[['eachSect',7]]);
+    assert.ok(paper.length>1);
+    assert.equal(paper[0].refs[0].label,'7');
+    const fragments=paper.flatMap(p=>p.parts);
+    assert.ok(fragments.slice(1).every(part=>part.continued&&!part.back));
+    assert.equal(fragments.map(part=>part.text).join(''),notes[0].blocks[0][1]);
+    let at=0;
+    for(const fragment of fragments){
+      assert.equal(fragment.spans[0].offset,at);
+      at+=fragment.text.length;
+    }
+    return fragments.map(n=>n.spans[0].offset);
+  };
+  const previous=verify(first);
+  await test.picture('footnote-prior',2);
+  const updated='水尺标定位置会改变下一页续文的起始位置。'.repeat(86)+tokens(365);
+  await test.edit({kind:'word.updateNote',...target,text:updated});
+  const changed=await test.view('after-note');
+  const revised=verify(changed);
+  assert.notEqual(previous[1],revised[1]);
+  assert.ok(revised.length>previous.length);
+  assert.equal(changed.notes[0].text,updated);
+  await test.picture('footnote-current',2);
+  const {cold}=await test.replay('continued',first,changed);
+  assert.deepEqual(verify(cold),revised);
+  test.report('note-resume',{name,source:first.source,input:first.prepared,saved:cold.disk,
+    build:readFileSync(join(context.tree,'tree-lock.sha256'),'utf8').trim(),previous,revised});
+  context.passed('DOCX-07-FL-06');
+}
