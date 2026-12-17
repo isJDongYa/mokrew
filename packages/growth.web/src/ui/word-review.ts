@@ -70,6 +70,21 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   let preferred: { mode?: unknown; hidden?: unknown; colors?: unknown; hiddenKinds?:unknown } = {};
   try { preferred = JSON.parse(localStorage.getItem(key) ?? '{}') ?? {} } catch { /* Use defaults. */ }
   let mode: WordReviewMode = wordReviewModes.find(([value]) => value === preferred.mode)?.[0] ?? 'markup';
+  let fromDate='',toDate='';
+  const dayOf=(date:unknown)=>{
+    const raw=stringValue(date);
+    if(!/^\d{4}-\d{2}-\d{2}/u.test(raw))return '';
+    const value=new Date(raw);
+    if(!Number.isFinite(value.getTime()))return '';
+    return [value.getFullYear(),String(value.getMonth()+1).padStart(2,'0'),String(value.getDate()).padStart(2,'0')].join('-');
+  };
+  const canFilterDates=(revisions:Fields[])=>!!fromDate||!!toDate||
+    revisions.some(r=>wordRevisionMembers(r).some(m=>dayOf(m.date)));
+  const inRange=(date:unknown)=>{
+    if(!fromDate&&!toDate)return true;
+    const day=dayOf(date);
+    return !!day && (!fromDate||day>=fromDate) && (!toDate||day<=toDate);
+  };
   let activeId: string | undefined;
   let resolvedIndex: number | undefined;
   const hidden = new Set(Array.isArray(preferred.hidden) ? preferred.hidden.filter((author): author is string => typeof author === 'string') : []);
@@ -92,7 +107,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
 
   function paint(node: HTMLElement, printMarkup = false): void {
     const author = node.dataset.wordRevisionAuthor ?? '';
-    const visible = printMarkup || !hidden.has(author) && !hiddenKinds.has(node.dataset.wordRevisionType??'');
+    const visible = printMarkup || !hidden.has(author) && !hiddenKinds.has(node.dataset.wordRevisionType??'') && inRange(node.dataset.wordRevisionDate);
     node.dataset.wordRevisionVisible = String(visible);
     node.style.setProperty('--word-review-color', colorFor(author));
     if (visible) node.title = caption(node.dataset.wordRevisionType ?? '', author);
@@ -119,6 +134,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     node.dataset.wordRevision = id;
     node.dataset.wordRevisionAuthor = stringValue(revision.author);
     node.dataset.wordRevisionType = stringValue(revision.type);
+    node.dataset.wordRevisionDate = stringValue(revision.date);
     paint(node, printMarkup);
   }
 
@@ -154,15 +170,18 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
 
   function showTrackingOptions(anchor: HTMLElement) {
     const author = localStorage.getItem(app.storage(':word-revision-author')) || 'mokrew';
+    const color = colors.get(author) ?? fallbackAuthors[0]!;
     app.form(anchor, [
-      {id:'color',label:label(['本机作者的修订颜色','Local revision color']),type:'color',value:colors.get(author) ?? fallbackAuthors[0]!},
+      {id:'color',label:label(['本机作者的修订颜色','Local revision color']),type:'color',value:color},
       {id:'display',label:label(['修订显示方式','Display for review']),value:mode,
         options:wordReviewModes.map(([value,caption])=>({value,label:label(caption)}))},
     ], values=>{
       const target = wordReviewModes.find(([value])=>value===values.display)?.[0];
       if (!isColor(values.color) || !target) return;
-      colors.set(author,values.color);
-      save();paintAuthor(author);
+      if (values.color.toLowerCase() !== color.toLowerCase()) {
+        colors.set(author,values.color);
+        save();paintAuthor(author);
+      }
       if (target !== mode) openMode(target);
     });
   }
@@ -263,7 +282,7 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
   const displayMode=():WordReviewMode=>emptyFinal?'final':mode;
   const marked = () => displayMode() === 'markup' || mode === 'original-markup';
   const visible = (revision: Fields) => marked() && wordRevisionMembers(revision).some(member =>
-    !hidden.has(stringValue(member.author)) && !hiddenKinds.has(stringValue(member.type)));
+    !hidden.has(stringValue(member.author)) && !hiddenKinds.has(stringValue(member.type)) && inRange(member.date));
   // A move has two paper destinations and one logical row in the review pane.
   function selectedRevision(revisions: Fields[]): Fields | undefined {
     const hit = activeId ? wordRevisionForMember(revisions, activeId) : undefined;
@@ -277,11 +296,58 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     if (activeId && (!selected || !visible(selected))) activeId = undefined;
     changeVisibility();
   }
+  function repaint(revisions:Fields[],refresh:()=>void) {
+    for (const node of doc.querySelectorAll<HTMLElement>('[data-word-revision]')) paint(node);
+    filtersChanged(revisions,refresh);
+  }
+  function showDates(anchor:HTMLElement,revisions:Fields[],refresh:()=>void) {
+    if(!canFilterDates(revisions))return;
+    app.form(anchor,[
+      {id:'from',label:label(['起始日期','From date']),type:'date',value:fromDate},
+      {id:'to',label:label(['结束日期','To date']),type:'date',value:toDate},
+    ],values=>{
+      if(values.from&&values.to&&values.from>values.to)throw new Error(label(['结束日期不能早于起始日期','End date precedes start date']));
+      fromDate=values.from??'';
+      toDate=values.to??'';
+      repaint(revisions,refresh);
+    },label(['应用','Apply']),form=>{
+      const clear=button(label(['清除时间筛选','Clear date filter']),()=>{
+        for(const field of form.querySelectorAll<HTMLInputElement>('input[type=date]'))field.value='';
+        form.requestSubmit();
+      },'x');
+      clear.type='button';
+      form.append(clear);
+      return undefined;
+    });
+  }
+  function showMarkup(anchor:HTMLElement,revisions:Fields[],comments:Fields[],refresh:()=>void) {
+    const group=(caption:Caption,types:string[])=>{
+      const checked=types.every(type=>!hiddenKinds.has(type));
+      return {label:label(caption),checked,checkbox:true,run:()=>{
+        for(const type of types)if(checked)hiddenKinds.add(type);else hiddenKinds.delete(type);
+        save();repaint(revisions,refresh);
+      }};
+    };
+    app.popups.menu(anchor,[
+      group(['批注','Comments'],['comment']),
+      group(['插入和删除','Insertions and deletions'],['insert','delete','paragraph-insert','paragraph-delete',
+        'row-insert','row-delete','cell-insert','cell-delete']),
+      group(['格式设置','Formatting'],Object.keys(kinds).filter(k=>k.endsWith('-format'))),
+      {label:label(['审阅人','Reviewers']),disabled:!revisions.length&&!comments.length,separated:true,
+        run:()=>showAuthors(anchor,revisions,comments,refresh)},
+      {label:label(['审阅时间','Review dates']),disabled:!canFilterDates(revisions),
+        run:()=>showDates(anchor,revisions,refresh)},
+      {label:label(['显示所有标记','Show all markup']),separated:true,run:()=>{
+        hidden.clear();hiddenKinds.clear();fromDate=toDate='';
+        save();repaint(revisions,refresh);
+      }},
+    ]);
+  }
   function showKinds(anchor:HTMLElement,revisions:Fields[],comments:Fields[],refresh:()=>void) {
     const panel=element('div','menu word-review-filter');
     panel.append(button(label(['显示所有标记', 'Show all markup']), () => {
       hidden.clear();
-      hiddenKinds.clear();
+      hiddenKinds.clear();fromDate=toDate='';
       save();
       for (const toggle of panel.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) toggle.checked = true;
       for (const node of doc.querySelectorAll<HTMLElement>('[data-word-revision]')) paint(node);
@@ -412,7 +478,8 @@ export function createWordReview(app: Workbench, key: string, doc: HTMLElement, 
     get resolvedIndex() { return resolvedIndex },
     select(id?: string, index?: number) { activeId = id; resolvedIndex = index },
     commentVisible: (entry:Fields) => marked() && !hiddenKinds.has('comment') && !hidden.has(stringValue(entry.author)),
-    visible,selectedRevision,showKinds,renderPane,hidePane,setOrientation,get orientation(){return orientation},
+    visible,selectedRevision,showKinds,showMarkup,showDates,canFilterDates,get dateFilter(){return !!fromDate||!!toDate},
+    renderPane,hidePane,setOrientation,get orientation(){return orientation},
     mark, badge, showTracking, showTrackingOptions, showOrientation, showAuthors, showModes, showMoves, modeButton, caption,
   };
 }

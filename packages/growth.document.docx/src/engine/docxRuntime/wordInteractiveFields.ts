@@ -21,10 +21,11 @@ export function readWordInteractiveField(source: string): InputField | AutoTextL
     if (!field || [...field.switches.keys()].some(key => !['d', 'o', '*'].includes(key))) return undefined;
     const ask = opcode === 'ASK';
     const [first, second] = field.args;
-    const prompt = ask ? second : first;
+    const prompt = ask ? second : first ?? '';
     const bookmark = ask ? first : undefined;
-    if (field.args.length !== (ask ? 2 : 1) || !prompt || ask && !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/u.test(bookmark ?? '')) return undefined;
-    return { kind: ask ? 'ask' : 'fill', prompt, bookmark, defaultValue: readSwitch(field, 'd'), once: field.switches.has('o') };
+    if (ask ? field.args.length !== 2 || !prompt || !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/u.test(bookmark ?? '')
+      : field.args.length > 1) return undefined;
+    return { kind: ask ? 'ask' : 'fill', prompt:prompt ?? '', bookmark, defaultValue: readSwitch(field, 'd'), once: field.switches.has('o') };
   }
   if (opcode !== 'AUTOTEXTLIST') return undefined;
   const field = parseWordFieldInstruction(source, ['s', 't']);

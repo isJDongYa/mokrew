@@ -306,7 +306,7 @@ function fieldTextRun(context, localName, value) {
         ], [{ kind: 'text', value }])]);
 }
 
-function fieldTargets(paragraph, active) {
+export function fieldTargets(paragraph, active) {
     return scanWordParagraphFields(paragraph, node => active.has(node)).fields.map(field => ({
         ...field, paragraph,
         ...(field.kind === 'complex' ? { instructionTexts: field.instructionParts.filter(part => part.kind !== 'complex') } : {}),

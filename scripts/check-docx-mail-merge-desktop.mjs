@@ -167,7 +167,7 @@ export async function checkDocxMailMerge(context) {
   const originalFields = (await inspect()).fields;
   await hit('Preview the first recipient', enabled('预览合并结果'));
   await assertParagraphs(aLetter);
-  assert.equal(await evaluate(`${ui('[data-word-merge-position]')}.textContent`), '1 / 3');
+  assert.equal(await evaluate(`${ui('[data-word-merge-position] input')}.value + ${ui('[data-word-merge-position] span')}.textContent`), '1 / 3');
   await shot('docx-65-preview-first-letter');
   for(const label of ['首记录','上一收件人'])await ready(control(label)+':disabled','first filtered record disables '+label);
   await hit('Jump to the last filtered recipient',enabled('尾记录'));
@@ -178,7 +178,7 @@ export async function checkDocxMailMerge(context) {
   await assertParagraphs(aLetter);
   await hit('Preview the next selected recipient', enabled('下一收件人'));
   await assertParagraphs({ Recipient: 'Cleo Ford', 'Source ordinal': '3', 'Merge ordinal': '2' });
-  assert.equal(await evaluate(`${ui('[data-word-merge-position]')}.textContent`), '2 / 3');
+  assert.equal(await evaluate(`${ui('[data-word-merge-position] input')}.value + ${ui('[data-word-merge-position] span')}.textContent`), '2 / 3');
   await hit('Leave merge preview', enabled('预览合并结果'));
   await assertParagraphs({ Recipient: 'Previous recipient' }, activePaper, 'Template with editable field values restored');
   await ready(enabled('插入合并域'),'merge fields enabled when preview ends');
@@ -189,27 +189,7 @@ export async function checkDocxMailMerge(context) {
   await assertParagraphs({ Recipient:'Cleo Ford','Merge ordinal':'2' });
   passed('DOCX-L2-137-preserved-template-preview');
 
-  await evaluate(`(() => {
-    window.__mergeDownloads = [];
-    const click = HTMLAnchorElement.prototype.click;
-    const create = URL.createObjectURL;
-    const downloads = new Map();
-    URL.createObjectURL = function (blob) {
-      const url = create.call(URL, blob);
-      downloads.set(url, blob);
-      return url;
-    };
-    window.__restoreMergeDownload = () => { HTMLAnchorElement.prototype.click = click; URL.createObjectURL = create };
-    HTMLAnchorElement.prototype.click = function () {
-      const blob = downloads.get(this.href);
-      if (!this.download || !blob) return click.call(this);
-      const name = this.download;
-      const reader = new FileReader();
-      reader.onload = () => window.__mergeDownloads.push({ name, base64: String(reader.result).split(',')[1] });
-      reader.readAsDataURL(blob);
-      downloads.delete(this.href);
-    };
-  })()`);
+  await captureMergeDownloads(evaluate);
   try {
     await hit('Open selected-recipient print view', enabled('打印所选收件人'));
     const printable = 'dialog.word-print-preview[open] .word-print-sheets ' + paper;
@@ -293,6 +273,22 @@ export async function checkMergeReset(context) {
   await mouseClick('[data-office-tab="reference"]');
   await clickWordRibbon(context,'button[aria-label="打开邮件合并"]');
   const picker='.path-picker[open]';
+  for (const missing of [false,true]) {
+    await clickWordRibbon(context,'button[aria-label="选择收件人数据源"]:enabled');
+    const input=picker+' .path-picker-toolbar input';
+    await d.observe(input);
+    if(missing) {
+      await valueOf(input,join(project,'missing-recipients','not-a-directory'));
+      await evaluate('document.querySelector('+JSON.stringify(input)+').form.requestSubmit()');
+      await d.observe(picker+' .path-picker-error:not([hidden])');
+      await shot('merge-unavailable-path');
+    }
+    await mouseClick(picker+' [aria-label="取消"]');
+    await until(()=>evaluate('!document.querySelector(".path-picker[open]")'),'cancel data selection');
+    await d.count(0);
+    assert.deepEqual((await d.word()).mailMergeSource,d.original.mailMergeSource);
+    await d.step(missing?'invalid path':'cancel picker');
+  }
   const select=async name=>{
     await d.observe('.document-ribbon:not([hidden]) button[aria-label="选择收件人数据源"]:enabled');
     await mouseClick('.document-ribbon:not([hidden]) button[aria-label="选择收件人数据源"]:enabled');
@@ -318,11 +314,29 @@ export async function checkMergeReset(context) {
     assert.equal(src.sourceName,name);
     assert.deepEqual(src.mappings,mapping);
     assert.deepEqual(w.blocks.map(b=>b.text),d.original.blocks.map(b=>b.text));
-    await d.step('source',{name,roles:Object.keys(mapping),columns:src.columns});
+    assert.deepEqual([...readFileSync(join(project,name)).slice(0,3)],[239,187,191]);
+    assert.equal(src.records.length,4);
+    if(name===first){
+      assert.deepEqual(src.columns,['Recipient','Given','Family','Organisation','Address1','Locality','Province','Postcode','Country','Email','Status','Advance','Dispatch note']);
+      assert.ok(src.records.every(row=>row.length===13 && row[6]===''));
+      assert.equal(src.records[0][12],'Deliver Monday, before noon.\nUse gate three.');
+    }else{
+      assert.deepEqual(src.columns,['Record ID','Recipient','Division']);
+      assert.ok(src.records.every(row=>row.length===3));
+      assert.deepEqual(src.records[0],['D-1A','Asha Lane','West yard']);
+    }
+    await d.step('source',{name,roles:Object.keys(mapping),columns:src.columns,count:src.records.length});
   };
   await select(first);
   await d.count(1);
   const defaults=(await d.word()).mailMergeSource.mappings;
+  await check(first,defaults);
+  await mouseClick('.document-ribbon:not([hidden]) button[aria-label="匹配域"]:enabled');
+  const draft='.form-popover form select[aria-label="名字"]';
+  await d.observe(draft);await valueOf(draft,'Organisation');
+  await d.press('Escape','Escape',27);
+  await until(()=>evaluate('!document.querySelector(".form-popover form")'),'cancel mapping');
+  await d.count(1);await check(first,defaults);
   await mouseClick('.document-ribbon:not([hidden]) button[aria-label="匹配域"]:enabled');
   const panel='.form-popover form';
   await d.observe(panel+' select[aria-label="名字"]');
@@ -363,4 +377,95 @@ export async function checkMergeReset(context) {
   assert.deepEqual(Buffer.from(saved['word/mailMerge/'+second]),readFileSync(join(project,second)));
   await check(second,next);
   passed('WC-170');
+}
+
+export async function captureMergeDownloads(evaluate){
+  await evaluate(`(() => {
+    window.__mergeDownloads = [];
+    const click = HTMLAnchorElement.prototype.click;
+    const create = URL.createObjectURL;
+    const downloads = new Map();
+    URL.createObjectURL = function (blob) {
+      const url = create.call(URL, blob);
+      downloads.set(url, blob);
+      return url;
+    };
+    window.__restoreMergeDownload = () => { HTMLAnchorElement.prototype.click = click; URL.createObjectURL = create };
+    HTMLAnchorElement.prototype.click = function () {
+      const blob = downloads.get(this.href);
+      if (!this.download || !blob) return click.call(this);
+      const name = this.download;
+      const reader = new FileReader();
+      reader.onload = () => window.__mergeDownloads.push({ name, base64: String(reader.result).split(',')[1] });
+      reader.readAsDataURL(blob);
+      downloads.delete(this.href);
+    };
+  })()`);
+}
+
+export const promptTemplates=['docx-59-interactive-field-register.docx'];
+export async function checkFillMerge(c) {
+  const {setup}=await import('./check-docx-region-transfer-desktop.mjs');
+  const {installFields,wrap}=await import('./docx-field-engine-cases.mjs');
+  const {strFromU8,strToU8,zipSync}=await import('fflate');
+  const {pathToFileURL}=await import('node:url');
+  const tree=process.env.MOKREW_DOCUMENT_TREE??join(process.cwd(),'dist/tree');
+  const {createDocxDocumentSession:open}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js')));
+  const [name]=promptTemplates;
+  const d=await setup(c,name,'wf019',bytes=>{
+    const parts=unzipSync(bytes),main='word/document.xml';
+    const rows=[wrap('MERGEFIELD Key','Cached'),wrap('FILLIN "Question" \\o','Old',{style:'simple'}),
+      wrap('FILLIN "Desk" \\d "Station 7"','Old desk'),wrap('FILLIN "Fixed"','Signed',{lock:true})];
+    parts[main]=strToU8(installFields(rows,strFromU8(parts[main]),parts));
+    const s=open(name,Buffer.from(zipSync(parts)));
+    s.apply({kind:'word.setMailMergeSource',sourceName:'sites.csv',dataBase64:Buffer.from('Key\r\nNorth\r\nSouth').toString('base64')});
+    const result=s.save();s.close();return result;
+  });
+  const source=readFileSync(join(c.project,name)),initial=await d.status();
+  await c.mouseClick('[data-office-tab="reference"]');
+  await clickWordRibbon(c,'button[aria-label="打开邮件合并"]');
+  const form='form[aria-label="合并填空提示"]';
+  const field=form+' textarea',submit=form+' button[type=submit]';
+  const get=prop=>c.evaluate('document.querySelector('+JSON.stringify(form)+').'+prop);
+  const check=async (i,label,value)=>{
+    await d.observe(field);
+    assert.ok((await get('querySelector("strong").innerText')).includes(i+' / 3'));
+    assert.equal(await get('querySelector("label span").innerText'),label);
+    assert.equal(await get('querySelector("textarea").value'),value);
+  };
+  const set=async text=>{await c.valueOf(field,text);await c.mouseClick(submit)};
+  const start=async()=>{
+    await d.command('生成一个文档');await check(1,'Question','Old');
+  };
+  const unchanged=async()=>{
+    assert.equal((await d.status()).revision,initial.revision);await d.count(0);
+    assert.deepEqual(readFileSync(join(c.project,name)),source);
+    assert.deepEqual((await d.word()).fields.map(f=>f.result),['Cached','Old','Old desk','Signed']);
+  };
+  await captureMergeDownloads(c.evaluate);
+  try {
+    await start();await set('Discarded');await check(2,'Desk','Station 7');
+    await c.mouseClick(form+' [aria-label="取消"]');
+    await c.until(()=>c.evaluate('!document.querySelector('+JSON.stringify(form)+')'),'cancel merge prompt');
+    await unchanged();assert.equal(await c.evaluate('window.__mergeDownloads.length'),0);
+    await d.step('cancel');
+    for(const i of [0,1]){
+      const shared='Shared '+i,first='North '+i,second=i?'South '+i:'Station 7';
+      await start();await c.shot('wf019-'+i+'-once');await set(shared);
+      await check(2,'Desk','Station 7');await set(first);await check(3,'Desk','Station 7');
+      await c.mouseClick(form+' [aria-label="上一个"]');await check(2,'Desk',first);await c.mouseClick(submit);
+      await check(3,'Desk','Station 7');await c.shot('wf019-'+i+'-record');await set(i?second:'');
+      const file=await c.until(()=>c.evaluate('window.__mergeDownloads['+i+']'),'download merged output');
+      assert.match(file.name,/\.docx$/iu);
+      const filename=join(c.savedChecklistSamples??c.project,'wf019-merged-'+i+'.docx');
+      writeFileSync(filename,Buffer.from(file.base64,'base64'));
+      const out=open(file.name,readFileSync(filename));
+      const lines=out.ast().word.blocks.map(b=>b.text).filter(Boolean);
+      assert.deepEqual(lines,['North',shared,first,'Signed','South',shared,second,'Signed']);
+      assert.deepEqual((await out.validateSchema()).issues,[]);
+      out.close();await unchanged();
+      await d.step('reopen export '+i,{lines,file:file.name});
+    }
+    c.passed('WF-019');
+  } finally {await c.evaluate('window.__restoreMergeDownload()')}
 }

@@ -12,7 +12,7 @@ import {editDocxParts} from '../dist/tree/node_modules/@mokrew/growth.document.d
 import {rememberDocxLayout} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/layout.js';
 import {readOoxmlArchive} from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
 import {headingContentsFixtures,headingContents} from './docx-heading-contents-cases.mjs';
-import {captionNoteFixtures,pictureCaption} from './docx-caption-note-cases.mjs';
+import {captionChapters,captionNoteFixtures,pictureCaption} from './docx-caption-note-cases.mjs';
 import {bibliographyFixtures} from './docx-bibliography-cases.mjs';
 import {databaseFixtures,expectedRows} from './docx-database-cases.mjs';
 import {linkedFieldFixtures,currentConditions} from './docx-linked-field-cases.mjs';
@@ -107,6 +107,29 @@ test('WC-117 unchanged text with retired layout, replaced page labels and select
   assert.deepEqual(read(s),headingContents);
   assert.match(xml(s),/PAGEREF _Toc/u);
   s=await cold(s,'WC117-table',read);s.close();
+});
+
+test('WC-119 WC-120 chapter sequence, number and full caption bookmarks survive a renumber',async()=>{
+  const bytes=captionChapters(load(captionNoteFixtures[0]),true);
+  let s=open('chapters.docx',bytes);
+  schema.set(s,await issues(s));
+  const id=i=>'word:para:B000000'+i;
+  const add=(i,text)=>({kind:'word.insertCaption',objectKind:'paragraph',objectId:id(i),paragraphId:id(i),label:'图',restartLevel:1,text});
+  for(const level of [0,1.5,10,'1'])refuse(s,'invalid level',()=>s.apply({...add(2,'无效'),restartLevel:level}),/level/iu);
+  edit(s,add(3,'首图'));edit(s,add(4,'次图'));edit(s,add(6,'末图'));
+  const fields=(s,op)=>word(s).fields.filter(f=>f.instruction.startsWith(op+' '));
+  assert.deepEqual(fields(s,'SEQ').map(f=>f.result),['1','2','1','1']);
+  const ref=(i,pos,part)=>({kind:'word.insertCaptionReference',paragraphId:id(i),offset:0,
+    captionFieldId:fields(s,'SEQ')[pos].id,referencePart:part,hyperlink:part==='number'});
+  refuse(s,'invalid part',()=>s.apply(ref(7,1,'bogus')),/reference/iu);
+  edit(s,ref(7,1,'number'));edit(s,ref(8,1,'full'));edit(s,ref(6,3,'number'));
+  const state=s=>[fields(s,'SEQ').map(f=>f.result),fields(s,'REF').map(f=>[f.result,!!f.href])];
+  assert.deepEqual(state(s)[1],[['1',true],['2',true],['图 2 — 次图',false]]);
+  s=await cold(s,'WC120-before',state);
+  edit(s,add(2,'新增图'));edit(s,{kind:'word.refreshFields'});
+  assert.deepEqual(state(s),[['1','2','3','1','2'],[['2',true],['3',true],['图 3 — 次图',false]]]);
+  s=await cold(s,'WC119-120-restart',state);
+  s.close();
 });
 
 test('WC-121 WC-122 caption insertion and cross-reference reject stale target and changed sequence',async()=>{

@@ -108,7 +108,6 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
     }
     return;
   }
-  if (command.action === 'independent' && reference) return;
   const effective = reference ?? sections.slice(0, index).reverse()
     .map(candidate => storyReference(candidate, context, command.story, command.type)).find(Boolean);
   const relatedPart = candidate => {
@@ -174,6 +173,7 @@ export function writeWordPageStory(entries, documentPartPath, context, command) 
   }
   const shared = source && sections.some(candidate => childOoxmlElements(candidate).some(ref => ref !== reference
     && (isWord(ref, 'headerReference') || isWord(ref, 'footerReference')) && relatedPart(ref) === source));
+  if (command.action === 'independent' && reference && !shared) return;
   let target = source;
   const editsLinkedStory = ['editRange','decorate'].includes(command.action) && Boolean(source);
   if ((!reference || shared) && !editsLinkedStory) {

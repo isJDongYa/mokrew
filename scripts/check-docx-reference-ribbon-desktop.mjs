@@ -3,10 +3,14 @@
 import assert from 'node:assert/strict';
 import {strFromU8} from 'fflate';
 import {setup} from './check-docx-region-transfer-desktop.mjs';
+import {bibliographyFixtures as citationFixtures,bibliographyResults} from './docx-bibliography-cases.mjs';
+export {citationFixtures};
+import {captionChapters} from './docx-caption-note-cases.mjs';
 import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 
 const D008='docx-01-operations-handbook.docx',D023='docx-12-footnotes-across-pages.docx';
 const D080='docx-49-reference-handbook.docx',D082='docx-51-heading-contents.docx',D083='docx-52-caption-note-register.docx';
+export const chapterFixtures=[D083];
 export const tocFixtures=[D082,D008],levelFixtures=[D082],footFixtures=[D023],endFixtures=[D083];
 export const noteFixtures=[D008],captionFixtures=[D083,D008],xrefFixtures=[D008,D080,D083];
 const ribbon='.document-ribbon:not([hidden]) ',button=name=>'button[aria-label="'+name+'"]';
@@ -17,8 +21,8 @@ const input=key=>modal+' [name="'+key+'"]',submit=panel=>panel+' button[type=sub
 const unpack=(data,path='word/document.xml')=>strFromU8(data[path]);
 const main=/^(?:word\/(?:document|settings|styles|numbering)\.xml|word\/_rels\/document\.xml\.rels|\[Content_Types\]\.xml)$/u;
 const noteParts=/^(?:word\/(?:document|settings|footnotes|endnotes|styles)\.xml|word\/_rels\/document\.xml\.rels|\[Content_Types\]\.xml)$/u;
-async function begin(context,name,tag){
-  const d=await setup(context,name,tag);
+async function begin(context,name,tag,prepareCopy){
+  const d=await setup(context,name,tag,prepareCopy);
   const {evaluate,until,mouseClick}=context;
   const paint=()=>evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
   const click=async node=>{
@@ -393,6 +397,46 @@ async function scroll(d,context,selector){
   await context.evaluate('document.querySelector('+JSON.stringify(selector)+').scrollIntoView({block:"center"})');
   await d.paint();
 }
+export async function checkChapterCaption(context){
+  const {evaluate,shot,passed}=context;
+  const d=await begin(context,D083,'chapter-caption',captionChapters);
+  const point=n=>d.point(d.original.blocks.find(b=>b.id==='word:para:B000000'+n));
+  const preview=()=>evaluate('document.querySelector("dialog .word-settings-preview").textContent');
+  const fields=w=>w.fields.map(f=>[f.instruction,f.result,f.href]);
+  let step=0;
+  const add=async(n,text,number)=>{
+    await point(n);
+    await d.pressTool('题注');await d.observe(input('restartLevel'));
+    await d.fill('restartLevel','1');await d.fill('text',text);
+    const value=await preview();
+    assert.equal(value,'图 '+number+' — '+text);
+    await d.historyStep(++step,'insert '+value,d.submit,captions);
+    assert.ok(captions(await d.word()).some(c=>c.text===value && c.fields[0]==='SEQ 图 \\s 1 \\* ARABIC'));
+  };
+  await add(3,'首图',1);await add(4,'次图',2);await add(6,'末图',1);
+  const ref=async(n,mode,expected)=>{
+    await point(n);await d.pressTool('交叉引用');await d.fill('kind','caption');
+    const target=await evaluate('Array.from(document.querySelector("dialog [name=target]").options).find(o=>o.textContent.endsWith("次图")).value');
+    await d.fill('target',target);await d.fill('mode',mode);
+    await shot('chapter-'+mode);
+    await d.historyStep(++step,'reference '+mode,d.submit,fields);
+    const entry=(await d.word()).fields.find(f=>f.paragraphId==='word:para:B000000'+n);
+    assert.equal(entry.result,expected);assert.ok(entry.href.startsWith('#'));
+  };
+  await ref(7,'captionNumber','2');await ref(8,'text','图 2 — 次图');
+  await add(2,'新增图',1);
+  const values=await d.historyStep(++step,'renumber and update refs',()=>d.command('更新所有正文域'),fields);
+  assert.deepEqual(values.map(v=>v[1]),['1','2','3','1','3','图 3 — 次图']);
+  const disk=await d.save(main);
+  assert.equal((unpack(disk).match(/SEQ 图 \\s 1/gu)??[]).length,4);
+  const live=await d.word();
+  assert.deepEqual(fields(live),values);
+  const marks=live.fields.filter(f=>f.href).map(f=>live.bookmarks.find(b=>b.name===f.href.slice(1)));
+  assert.deepEqual(marks.map(b=>[b.startOffset,b.endOffset]),[[2,3],[0,'图 3 — 次图'.length]]);
+  assert.equal(marks[0].startParagraphId,marks[1].startParagraphId);
+  passed('WC-119 WC-120');
+}
+
 export async function checkRibbonCaption(context){
   const {evaluate,shot,passed,toggleMax,mouseClick}=context;
   for(const [i,name] of captionFixtures.entries()){
@@ -854,4 +898,57 @@ export async function checkRibbonFigures(context){
     await d.step('jump '+key,{entry:entries[0].text,target:source.id,name,rect});await shot(key==='图'?'t224-figure-jump':'t224-table-jump');
   }
   passed('UI-T223','UI-T224');
+}
+
+export async function checkCitationSources(context){
+  const {evaluate,shot,passed}=context;
+  const d=await begin(context,citationFixtures[0],'bibliography-sources');
+  const view=w=>({style:w.bibliography.style,fields:w.fields.map(f=>[f.instruction,f.result]),sources:w.bibliography.sources});
+  const caret=async label=>{
+    const p=d.original.blocks.find(b=>b.text?.startsWith(label));
+    await d.point(p,p.text.length);
+    return p.id;
+  };
+  const read=selector=>evaluate('document.querySelector('+JSON.stringify(form+' '+selector)+')?.value');
+  const set=async(selector,value)=>{
+    const key=form+' '+selector;
+    await d.observe(key);
+    await evaluate('(()=>{const e=document.querySelector('+JSON.stringify(key)+');e.value='+JSON.stringify(value)+';e.dispatchEvent(new Event("change",{bubbles:true}))})()');
+    assert.equal(await read(selector),value);
+  };
+  const apply=()=>d.click(submit(form));
+  await d.observe('[data-word-missing-reference="Missing01"]');
+  const dest=await caret('Method follow-up');
+  await d.pressTool('引文');
+  await set('select','Chen19');await set('input','14');
+  await d.click(form+' '+button('添加文献来源'));
+  await d.click(form+' '+button('移除此来源'));
+  assert.equal(await read('fieldset select'),undefined);
+  await d.click(form+' '+button('添加文献来源'));
+  assert.equal(await read('fieldset select'),'Board24');
+  await set('fieldset input','28–32');
+  await shot('docx-multi-citation');
+  await d.historyStep(1,'per-source page ranges',apply,view);
+  const citation=w=>w.fields.find(f=>f.paragraphId===dest);
+  assert.equal(citation(await d.word()).result,bibliographyResults.APA['Two-source comparison']);
+  const list=await caret('Additional listing');
+  await d.historyStep(2,'sorted bibliography',()=>d.pressTool('生成书目'),view);
+  const bibliography=w=>w.fields.find(f=>f.paragraphId===list);
+  assert.equal(bibliography(await d.word()).result,bibliographyResults.APA['Source bibliography']);
+  await d.pressTool('修改作者');await set('select','Chen19');await set('input','Zhao');
+  const edited=await d.historyStep(3,'author change',apply,view);
+  assert.equal(citation(await d.word()).result,'(Zhao, 2019, p. 14; River Survey Board, 2024, pp. 28–32)');
+  await d.pressTool('书目样式');await set('select','MLA');
+  const after=await d.historyStep(4,'style switch',apply,view);
+  assert.deepEqual(after.sources,edited.sources);
+  await shot('docx-mla-changed');
+  const saved=await d.save(/^(?:word\/document|customXml\/item1)\.xml$/u);
+  assert.match(unpack(saved),/CITATION &quot;Chen19&quot; \\p &quot;14&quot; \\m &quot;Board24&quot; \\p &quot;28–32&quot;/u);
+  const w=await d.word();
+  assert.deepEqual(view(w),after);
+  assert.equal(citation(w).result,'(Zhao 14; River Survey Board 28–32)');
+  assert.equal(bibliography(w).result,bibliographyResults.MLA['Source bibliography'].split('\n').reverse().join('\n').replace('Chen, Ada','Zhao, Ada'));
+  assert.equal(w.fields.find(f=>f.bibliographyTags?.includes('Missing01')).result,'Reference preserved offline');
+  await d.observe('[data-word-missing-reference="Missing01"]');
+  passed('WC-125 WC-126 WC-127 WC-128 WC-129');
 }

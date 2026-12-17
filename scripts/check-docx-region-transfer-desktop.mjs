@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { localDocxDriver, localPasteFixtures } from './check-docx-visual-desktop.mjs';
@@ -21,10 +21,15 @@ const para=w=>w.blocks.find(p=>p.type==='paragraph'&&p.text?.length>7);
 const header0=paper+'[data-word-section="word:section:0"] header.word-page-story p:first-of-type';
 const header1=paper+'[data-word-section="word:section:1"] header.word-page-story p:first-of-type';
 const storyText=(word,section,side='headers')=>word.sections[section][side].find(s=>s.type==='default')?.blocks[0].text;
-export async function setup(context,name,tag) {
+export async function setup(context,name,tag,prepareCopy) {
   const {resize,until,saveDocument,reopenSavedOffice,shot}=context;
   const d=localDocxDriver(context);
   const input=assertTestCopy(context.project,name);
+  if (prepareCopy) {
+    const copy=join(context.project,name);
+    writeFileSync(copy,prepareCopy(readFileSync(copy)));
+    assert.notEqual(input.check(),input.hash);
+  }
   const before=archive(context,name);
   await resize(1570,960);
   await d.scenario(name);

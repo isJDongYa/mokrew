@@ -1,10 +1,10 @@
 // @ts-nocheck
 import { wordOfficeSettings } from './wordOfficeFeatures.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordInfrastructure.mjs
-import { wordMergeReferenceId, wordMergeRelationshipRole, wordRecipientPart } from '../wordRecipientRules.js';
+import { wordMergeReferenceId, wordMergeRelationshipRole, wordRecipientBinding } from '../wordRecipientRules.js';
 import { wordBoolean, wordHex } from './wordSchemaValues.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
-import { childOoxmlElements, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
+import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
 const DOCUMENT_SETTING_FLAGS = new Map([
     ['removePersonalInformation', 'removePersonalInformation'],
     ['removeDateAndTime', 'removeDateAndTime'],
@@ -105,8 +105,8 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
     const protection = directChild(root, 'documentProtection');
     const writeProtection = directChild(root, 'writeProtection');
     const mailMerge = directChild(root, 'mailMerge');
-    const template = referenceTo(directChild(root, 'attachedTemplate'), relationships, '/attachedTemplate');
-    const transformElement = directChild(root, 'saveThroughXslt');
+    const template = referenceTo(childOoxmlElements(root, root.name.namespaceUri, 'attachedTemplate')[0], relationships, '/attachedTemplate');
+    const transformElement = childOoxmlElements(root, root.name.namespaceUri, 'saveThroughXslt')[0];
     const transform = referenceTo(transformElement, relationships, '/transform');
     const colors = directChild(root, 'clrSchemeMapping');
     const compat = infrastructureChildren(directChild(root, 'compat'));
@@ -162,7 +162,7 @@ export function parseWordDocumentSettings(partPath, root, relationships, pkg, ad
             return name !== undefined && value !== undefined ? [{ name, value }] : [];
         }),
         compatibility,
-        ...(mailMerge ? { mailMerge: parseMailMerge(mailMerge, relationships, pkg) } : {}),
+        ...(mailMerge ? { mailMerge: parseMailMerge(mailMerge, relationships, pkg, partPath) } : {}),
     };
 }
 
@@ -177,10 +177,15 @@ function passwordHints(protection) {
 }
 
 function referenceTo(element, relationships, type) {
-    const id = element?.attributes.find(attribute => attribute.name.localName === 'id')?.value;
+    if (!element) return;
+    const namespace = element.name.namespaceUri === OOXML_NAMESPACE.strictWordprocessingml
+        ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
+    const id = getOoxmlAttribute(element, namespace, 'id');
     const reference = id && relationships.get(id);
-    if (!reference?.type.endsWith(type)) return undefined;
-    return { id, type: reference.type, target: reference.target, targetMode: reference.targetMode };
+    if (!reference || reference.type !== namespace + type) return;
+    const targetMode = reference.targetMode ?? 'Internal';
+    if (type === '/attachedTemplate' && targetMode !== 'External') return;
+    return { id, type: reference.type, target: reference.target, targetMode };
 }
 
 export function parseWordNoteNumbering(root) {
@@ -202,10 +207,10 @@ export function parseWordNoteNumbering(root) {
 }
 // Mail-merge parts belong to the source configuration. They are never rendered
 // as assets, so retain their package paths without registering preview resources.
-function parseMailMerge(root, relationships, pkg) {
+function parseMailMerge(root, relationships, pkg, settingsPart) {
     const dataSource = relatedPartPath(directChild(root, 'dataSource'), relationships, pkg);
     const headerSource = relatedPartPath(directChild(root, 'headerSource'), relationships, pkg);
-    const odso = directChild(root, 'odso');
+    const odso = childOoxmlElements(root, root.name.namespaceUri, 'odso')[0];
     return {
         ...optional('mainDocumentType', childValue(root, 'mainDocumentType')),
         ...optional('dataType', childValue(root, 'dataType')),
@@ -222,14 +227,12 @@ function parseMailMerge(root, relationships, pkg) {
         mailAsAttachment: toggle(directChild(root, 'mailAsAttachment')),
         ...optional('mailSubject', childValue(root, 'mailSubject')),
         doNotSuppressBlankLines: toggle(directChild(root, 'doNotSuppressBlankLines')),
-        ...(odso ? { odso: parseMailMergeOdso(odso, relationships, pkg) } : {}),
+        ...(odso ? { odso: parseMailMergeOdso(odso, relationships, pkg, settingsPart) } : {}),
     };
 }
-function parseMailMergeOdso(root, relationships, pkg) {
+function parseMailMergeOdso(root, relationships, pkg, settingsPart) {
     const source = relatedPartPath(directChild(root, 'src'), relationships, pkg);
-    const references = childOoxmlElements(root, root.name.namespaceUri, 'recipientData');
-    const id = references.length === 1 && wordMergeReferenceId(references[0]);
-    const recipient = id ? wordRecipientPart(pkg, relationships.get(id), root.name.namespaceUri)?.path : undefined;
+    const recipient = wordRecipientBinding(pkg, settingsPart, root);
     return {
         ...optional('udl', childValue(root, 'udl')),
         ...optional('table', childValue(root, 'table')),
@@ -237,8 +240,9 @@ function parseMailMergeOdso(root, relationships, pkg) {
         ...optional('columnDelimiter', childNumber(root, 'colDelim')),
         ...optional('type', childValue(root, 'type')),
         firstRowHeader: toggle(directChild(root, 'fHdr')),
-        ...optional('recipientDataPartPath', recipient),
-        fieldMappings: childOoxmlElements(root).filter(({ name }) => name.localName === 'fieldMapData').map((field) => ({
+        ...optional('recipientDataPartPath', recipient.path),
+        ...optional('recipientProblem', recipient.problem),
+        fieldMappings: childOoxmlElements(root, root.name.namespaceUri, 'fieldMapData').map((field) => ({
             ...optional('type', childValue(field, 'type')),
             ...optional('name', childValue(field, 'name')),
             ...optional('mappedName', childValue(field, 'mappedName')),

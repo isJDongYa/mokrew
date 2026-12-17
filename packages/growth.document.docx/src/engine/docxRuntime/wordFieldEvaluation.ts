@@ -66,6 +66,7 @@ type RefreshInput = {
   sourceByteLength?: number;
   userProfile?: unknown;
   mailMerge?: WordMergeRequest;
+  mergeAnswers?: ReadonlyMap<string,string>;
   now?: string;
   locale?: string;
   timeZone?: string;
@@ -75,7 +76,7 @@ type Instruction = NonNullable<ReturnType<typeof parseWordFieldInstruction>>;
 type FieldValue = string | number | boolean | Date;
 type FieldWrite = { paragraphId: string; ordinal: number; instruction: string; result: string; dirty: false };
 const valueSwitches: Record<string, string[]> = {
-  ...wordMergeSwitches,
+  ...wordMergeSwitches, FILLIN: ['d'],
   HYPERLINK: ['l', 'o', 't'], SEQ: ['r', 's'], LISTNUM: ['l', 's'], SYMBOL: ['f', 's'], STYLEREF: [], NOTEREF: [],
 };
 const metadataFields: Record<string, [string, string]> = {
@@ -170,7 +171,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
   const mailMerge = createWordMailMergeCursor(ast.word.mailMergeSource, options.mailMerge, compareFieldOperands);
   const nextListFieldValue = createWordListFieldCounter(ast.word.numbering, blocks);
   const custom = new Map(properties.custom.map(item => [keyOf(item.name), item.value]));
-  const sequences = new Map<string, { count: number; heading?: Block }>();
+  const sequences = new Map<string, { count: number; location: number }>();
   const assigned = new Map<string, string>();
   const results = new Map<string, string>();
   const writes: FieldWrite[] = [];
@@ -305,7 +306,7 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
       assigned.set(keyOf(ask.bookmark), field.result);
       return field.result;
     }
-    if (command === 'FILLIN') return field.result;
+    if (command === 'FILLIN') return options.mergeAnswers?.get(field.id) ?? field.result;
     if (command === 'AUTOTEXTLIST') {
       const list = readWordInteractiveField(source);
       return list?.kind === 'autoTextList' ? field.result || list.literal : undefined;
@@ -354,13 +355,16 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     if (command === 'SEQ' && name && location !== undefined) {
       if (switches.has('n') && switches.has('c')) return undefined;
       const level = switchValue(instruction, 's');
-      const heading = level === undefined ? undefined : blocks.slice(0, location + 1).findLast(block => block.outlineLevel === Number(level) - 1);
+      if (level !== undefined && !/^[1-9]$/u.test(level)) return undefined;
       const prior = sequences.get(name);
-      const current = prior?.heading === heading ? prior?.count ?? 0 : 0;
+      const end = field.ordinal < 0 ? location : location + 1;
+      const restart = level !== undefined && prior && blocks.slice(prior.location + 1, end)
+        .some(block => block.outlineLevel === Number(level) - 1);
+      const current = restart ? 0 : prior?.count ?? 0;
       const reset = switchValue(instruction, 'r');
       const next = reset === undefined ? switches.has('c') ? current : current + 1 : Number(reset);
       if (!Number.isSafeInteger(next)) return undefined;
-      sequences.set(name, { count: next, ...(heading ? { heading } : {}) });
+      sequences.set(name, { count: next, location });
       return switches.has('h') && !switches.has('*') ? '' : next;
     }
     if (command === 'STYLEREF' && name && location !== undefined && switches.size === 0) {
@@ -388,7 +392,8 @@ function fieldResults(ast: FieldAst, options: RefreshInput, prepared?: ReturnTyp
     }
     if (command === 'FORMDROPDOWN' && field.legacyForm?.type === 'dropdown') {
       const list = field.legacyForm;
-      const label = list.options?.[list.selectedIndex ?? list.defaultIndex ?? 0];
+      const label = list.options?.[list.selectedIndex ?? -1]
+        ?? list.options?.[list.defaultIndex ?? -1] ?? list.options?.[0];
       // An external edit can remove a candidate while leaving its former index.
       // Never reinterpret a surviving cached label as a different selection.
       return list.selectedIndex !== undefined && field.result && !list.options?.includes(field.result) ? undefined : label;

@@ -2,8 +2,8 @@ import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { unzipSync } from 'fflate';
-import { recipientRuleFixtures } from './docx-recipient-rules-cases.mjs';
+import { unzipSync,zipSync } from 'fflate';
+import { duplicateRecipientPart, recipientRuleFixtures } from './docx-recipient-rules-cases.mjs';
 
 export { recipientRuleFixtures };
 
@@ -161,4 +161,49 @@ export async function checkDocxMergeDetach(context) {
   assert.equal((await d.word()).mailMergeSource,undefined);
   await visible('Recipient: Template name');
   passed('FD-15');
+}
+
+export const invalidRecipientFixtures=recipientRuleFixtures.slice(0,1);
+export async function checkInvalidRecipientBinding(context) {
+  const {assertTestCopy}=await import('./check-docx-t021-desktop.mjs');
+  const {localDocxDriver}=await import('./check-docx-visual-desktop.mjs');
+  const {project,host,activeDocument,hit,evaluate,resize,shot,passed}=context;
+  const [name]=invalidRecipientFixtures;
+  const input=assertTestCopy(project,name),path=join(project,name);
+  const files=unzipSync(readFileSync(path));
+  duplicateRecipientPart(files);
+  writeFileSync(path,zipSync(files));
+  const prepared=input.check();
+  await resize(1900,980);
+  const d=localDocxDriver(context);
+  await d.scenario(name);
+  const before=await d.status();
+  const reply=await host.runtime.dispatch('tool.invoke',{name:'document_read',input:{id:await activeDocument(),word:{scope:'fields'}}});
+  assert.equal(reply.ok,true,reply.text);
+  const agent=JSON.parse(reply.text).content.word.mailMergeSource;
+  assert.equal(agent.recipientProblem,'ambiguous');
+  assert.equal(agent.records,undefined);
+  assert.equal((await d.word()).mailMergeSource.recipientProblem,agent.recipientProblem);
+  await hit('open the reference ribbon','[data-office-tab="reference"]');
+  await clickWordRibbon(context,'button[aria-label="打开邮件合并"]');
+  const notice='.document-ribbon .word-merge-source-notice';
+  await d.observe(notice);
+  const actual=await evaluate('('+function(selector){
+    const notice=document.querySelector(selector);
+    const status=name=>{
+      const control=document.querySelector('.document-ribbon button[aria-label="'+name+'"]');
+      return [name,control?.disabled];
+    };
+    return {message:notice.textContent,visible:notice.offsetWidth>0,controls:['收件人表','预览合并结果','生成一个文档','生成独立文档','打印所选收件人','选择收件人数据源'].map(status)};
+  }+')('+JSON.stringify(notice)+')');
+  d.record('pt17-ambiguous',null,{original:input.hash,prepared,agent,actual});
+  assert.ok(actual.visible);
+  assert.match(actual.message,/收件人选择有多份/u);
+  for(const [name,disabled] of actual.controls)assert.equal(disabled,name!=='选择收件人数据源',name);
+  await shot('pt17-ambiguous');
+  const after=await d.status();
+  assert.equal(after.revision,before.revision);assert.equal(after.cursor,before.cursor);
+  assert.equal(after.dirty,false);
+  assert.equal(input.check(),prepared);
+  passed('PT-17 ambiguous recipient part');
 }

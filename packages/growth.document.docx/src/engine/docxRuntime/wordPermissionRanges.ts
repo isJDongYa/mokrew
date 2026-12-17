@@ -28,6 +28,9 @@ export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void 
   }
   if (protection.edit === 'forms') {
     if (command.kind === 'word.setDocumentProtection' && canStop) return;
+    // The planner resolves the body field against this revision and accepts only
+    // a value. Generic field updates must remain unavailable under protection.
+    if (command.kind === 'word.fillLegacyFormField') return;
     const control = word.contentControls?.find(item => item.contentControlId === command.contentControlId);
     const editable = control && !['both', 'content'].includes(control.lock ?? '')
       && ['plain-text', 'text', 'rich-text', 'date', 'checkbox', 'dropdown', 'combo-box'].includes(control.type ?? '');

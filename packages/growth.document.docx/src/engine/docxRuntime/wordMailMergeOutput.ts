@@ -72,7 +72,7 @@ async function separateWithReport(ast,entries,filePath,request,clock,signal){
   const occupied=new Set(existing.map(key));
   const files=Object.create(null),records=[];
   let total=0,sequence=1;
-  const options={rows,locale:request.locale};
+  const options={rows,locale:request.locale,fillInAnswers:request.fillInAnswers};
   const selected=new Set(rows);
   const excluded=(request.rows??source.records.map((_,i)=>i)).filter(row=>!selected.has(row));
   for(let index=0;index<rows.length;index++){

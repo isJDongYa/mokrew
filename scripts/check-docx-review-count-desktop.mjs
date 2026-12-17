@@ -135,6 +135,8 @@ export async function checkDocxReviewCount({ openOffice, reopenSavedOffice, save
   await shot('docx-81-reopened-paragraph-comment');
   await edit();
   await select(2, starts, 2, starts + 'relay latch'.length);
+  await until(() => evaluate('!document.querySelector("button.document-mode[aria-busy=true]")'), 'edit transition settled');
+  assert.equal(await evaluate('getSelection().toString()'), 'relay latch');
   await count('selection', [2, 10, 11]);
   if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-review-count-and-anchors-saved.docx'));
   passed('DOCX-E274', 'DOCX-V111');

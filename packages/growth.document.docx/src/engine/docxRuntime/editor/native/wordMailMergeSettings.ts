@@ -28,7 +28,7 @@ export function writeWordMailMergeSettings(entries, docPart, context, command) {
             writeWordSettingsPart(entries, context, settings);
             return;
         }
-        const mappings = wordMailMergeMappings(command.mappings, command.mergeColumns);
+        const mappings = wordMailMergeMappings(command.mappings, command.mergeColumns, command.mergeAliases);
         for (const previous of childOoxmlElements(odso).filter(node => isWord(node, 'fieldMapData'))) removeNode(odso, previous);
         const position = odso.children.findIndex(node => node.kind === 'element' && isWord(node, 'recipientData'));
         odso.children.splice(position < 0 ? odso.children.length : position, 0, ...mappingElements(context, mappings, command.mergeColumns));
@@ -167,7 +167,9 @@ function writeWordRecipientPart(entries, settings, context, odso, command) {
 }
 
 function mappingElements(context, mappings, columns) {
-    return wordRecipientRoles.map(role => {
+    // Standard role positions stay fixed. Name-only bindings follow them.
+    const aliases = Object.keys(mappings).filter(name => name !== 'Courtesy Title' && !wordRecipientRoles.includes(name));
+    return [...wordRecipientRoles, ...aliases].map(role => {
         const name = role === 'Title' ? mappings.Title || mappings['Courtesy Title'] : mappings[role];
         const index = columns.indexOf(name);
         return wordElement(context, 'fieldMapData', [], [

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
+import { wordStatistics } from '../dist/tree/node_modules/@mokrew/document/dist/docx/word-statistics.js';
 import { generatedIndex, referenceEntryFixtures, referenceResults } from './docx-reference-entry-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
@@ -141,4 +142,44 @@ test('DOCX-P196 parses and retains both endpoints of a cross-paragraph bookmark'
   const reopened = open(path, session.save());
   assert.deepEqual(reopened.ast().word.bookmarks.find(item => item.name === 'PermitRange'), expected);
   assert.match(field(reopened, 'Subject index', 'INDEX').painted, /Permit requirements • 1 to 2/u);
+});
+
+test('WC-123 WC-124 hidden nested XE entries do not count as body text and repeated page references collapse',()=>{
+  const session=open(path,bytes);
+  const stats=s=>wordStatistics(s.ast().word,'',undefined,false);
+  const baseline=stats(session);
+  const source=paragraph(session,'Floodgate protocols');
+  const apply=command=>{
+    const before=session.serialize();
+    session.apply(command);
+    const edited=session.serialize();
+    assert.notDeepEqual(edited,before);
+    assert.ok(session.undo());assert.deepEqual(session.serialize(),before);
+    assert.ok(session.redo());assert.deepEqual(session.serialize(),edited);
+  };
+  for(const entry of [{entry:'Inspection'},{entry:'Gauge',subentry:'Calibration'},{entry:'Gauge',subentry:'Reading'}]){
+    apply({kind:'word.markIndexEntry',paragraphId:source.id,offset:source.text.length,...entry});
+    assert.deepEqual(stats(session),baseline);
+    assert.equal(paragraph(session,'Floodgate protocols').text,source.text);
+  }
+  const marked=session.save();
+  const check=open(path,marked);
+  assert.deepEqual(stats(check),baseline);
+  const markers=check.ast().word.fields.filter(f=>f.paragraphId===source.id && f.instruction.startsWith('XE '));
+  assert.equal(markers.length,3);assert.ok(markers.every(f=>f.result===''));
+  assert.match(verifyUnchanged(marked),/<w:vanish\/><\/w:rPr><w:instrText[^>]*>XE "Gauge:Reading"/u);
+  const target=paragraph(session,'Expanded index');
+  apply({kind:'word.insertIndex',paragraphId:target.id,offset:target.text.length,pagination:pagination(session)});
+  const saved=session.save();
+  const reopened=open(path,saved);
+  const result=field(reopened,'Expanded index','INDEX');
+  assert.equal(result.result,'Checks. See Inspection\nGauge\n  Calibration, 2\n  Reading, 2\nInspection, 1, 2\nPermit requirements, 1–2');
+  assert.equal(result.painted,result.result);
+  if(savedRoot){
+    mkdirSync(savedRoot,{recursive:true});
+    writeFileSync(join(savedRoot,'WC124-marked.docx'),marked);
+    writeFileSync(join(savedRoot,'WC123-index.docx'),saved);
+    writeFileSync(join(savedRoot,'index-counts.json'),JSON.stringify({baseline,after:stats(check),result:result.result},null,2));
+  }
+  check.close();reopened.close();session.close();
 });

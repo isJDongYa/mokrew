@@ -258,8 +258,10 @@ export async function numberOptions(context){
   assert.ok(after.every(r=>!r.page.length&&r.lines.join('').includes('Echo Ink QA')));
   const status=await d.status();
   await d.history('撤销');await t.wait(status.cursor-1);
+  await context.until(async()=> (await t.frame()).every(p=>p.page.length===1),'all restored PAGE fields painted');
   assert.deepEqual(await t.frame(),before);await context.shot(t.tag+'-restored');
   await d.history('重做');await t.wait(status.cursor);
+  await context.until(async()=> (await t.frame()).every(p=>!p.page.length),'all PAGE fields removed on paper after redo');
   assert.deepEqual(await t.frame(),after);
   const bytes=await t.cold('i042');assert.doesNotMatch(strFromU8(bytes['word/footer1.xml']),/\bPAGE\b/u);
   assert.deepEqual((await t.frame()).map(r=>r.lines),after.map(r=>r.lines));
@@ -277,7 +279,9 @@ export async function numberMirror(context){
   await choose('footer','inside','i039');await t.leave();await t.tabTo('view');await t.press('多页');
   const spread=await verify('footer','inside','spread');
   assert.ok(new Set(spread.map(p=>p.x)).size>=2);await shot(t.tag+'-spread');
-  await t.click('.page-controls .page-mode-controls button:first-child');await t.tabTo('view');await t.press('100%');
+  await clickWordRibbon(context,'.page-controls .page-mode-controls button:first-child');
+  if(await evaluate('!!document.querySelector(".office-group-popup")'))await d.press('Escape','Escape',27);
+  await t.idle();await t.tabTo('view');await t.press('100%');
   await cold('i039');
   const printed='.word-print-preview[open] .word-print-paper .office-page';
   await t.click('.document-reading-controls '+button('打印预览'));await d.observe(printed);
@@ -341,6 +345,57 @@ async function activate(t,i,side){
   await t.leave();await t.enter(i,side);
   await t.d.observe(tab('story')+'[aria-selected=true]');
 }
+export async function storyItems(context){
+  const {evaluate,shot,passed,until}=context;
+  await each(context,'s020',async t=>{
+    const {d,tag}=t;
+    await splitSection(t);
+    const after=await d.status();
+    await activate(t,1,'header');
+    const inspect=async (page,section,last=false)=>{
+      const at=area(page,'header')+active;
+      await d.observe(at);
+      const focus=await until(async()=>{
+        const point=await d.cursor();
+        return point?.page===page && point.visible && point;
+      },'header caret on page '+page);
+      const props=await evaluate('('+function(sel){
+        const element=document.querySelector(sel);
+        const disabled=label=>document.querySelector('.document-ribbon:not([hidden]) button[aria-label="'+label+'"]').disabled;
+        return {label:element.querySelector('.word-story-editor-label').textContent,
+          section:element.closest('[data-word-section]').dataset.wordSection,type:element.dataset.wordStoryType,
+          first:disabled('前一项'),last:disabled('后一项')};
+      }+')('+q(at)+')');
+      t.log('navigation',{focus,props});
+      if(section!==undefined){
+        assert.equal(props.section,'word:section:'+section);
+        assert.match(props.label,new RegExp('第 '+(section+1)+' 节'));
+        assert.equal(props.type,'default');
+      }
+      assert.equal(props.first,page===1);assert.equal(props.last,last);
+      assert.equal((await d.status()).cursor,after.cursor);
+    };
+    const available=await evaluate('Array.from(document.querySelectorAll(".document-body .office-page[data-document-page]"),p=>p.hasAttribute("data-blank-section-page")?0:Number(p.dataset.documentPage)).filter(Boolean)');
+    const count=available.at(-1);
+    assert.deepEqual(available.slice(0,2),[1,2]);
+    if(tag.endsWith('D009'))assert.deepEqual(available,[1,2,3,5]);
+    await inspect(1,0);await shot(tag+'-first');
+    await t.press('后一项');await inspect(2,1,count===2);await shot(tag+'-second');
+    await t.press('前一项');await inspect(1,0);
+    for(const i of available.slice(1)){
+      await t.press('后一项');await inspect(i,undefined,i===count);
+    }
+    await shot(tag+'-last');
+    for(const i of available.slice(0,-1).reverse()){
+      await t.press('前一项');await inspect(i,i===1?0:undefined);
+    }
+    await t.leave();await t.cold('split');
+    const pages=await t.frame();
+    assert.deepEqual(pages.slice(0,2).map(p=>p.section),['word:section:0','word:section:1']);
+  });
+  passed('UI-S020');
+}
+
 export async function storyAutoText(context){
   const {shot,passed}=context;
   await each(context,'s044-047',async(t,name)=>{

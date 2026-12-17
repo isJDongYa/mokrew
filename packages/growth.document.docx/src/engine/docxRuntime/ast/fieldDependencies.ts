@@ -1,4 +1,5 @@
 import { evaluateWordFormula, type WordFormulaSyntax } from '@mokrew/document/docx/table-formula';
+import { wordBibliographicSourceTags } from '../wordBibliographyFields.js';
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
 
 type Field = {
@@ -10,9 +11,11 @@ type Block = {
   rows?: readonly { cells?: readonly { blocks: readonly Block[] }[] }[];
 };
 type Mark = { name:string; startParagraphId:string; endParagraphId?:string; startOffset:number; endOffset?:number };
-type Projection = { blocks: readonly Block[]; fields?: readonly Field[]; bookmarks?: readonly Mark[] };
+type Projection = { blocks: readonly Block[]; fields?: readonly Field[]; bookmarks?: readonly Mark[];
+  bibliography?: { sources: readonly {tag:string}[]; ambiguousTags: readonly string[] } };
 type Dependency = { type:string; key:string };
 export type FieldProblem = 'field-deleted' | 'field-invalid-boundary' | 'field-cross-paragraph' | 'field-nested-result'
+  | 'field-bibliography-source-missing' | 'field-bibliography-source-ambiguous'
   | 'field-cycle' | 'field-dependency-blocked' | 'field-bookmark-missing' | 'field-input-required'
   | 'field-format-unsupported' | 'field-formula-division-by-zero' | 'field-formula-invalid-reference' | 'field-formula-error';
 type Node = { sources:Dependency[]; inputs:string[]; consumers:string[]; dirty:boolean; problem?:FieldProblem;
@@ -60,6 +63,9 @@ export function fieldDependencies(word: Projection): Plan {
   const references=new Map<string,string[]>();
   const bookmarkValues=new Map<string,string>();
   const assignments=new Map<string,string>();
+  const previousSequence=new Map<string,string>();
+  const sourceTags=new Set(word.bibliography?.sources.map(s=>s.tag));
+  const ambiguousTags=new Set(word.bibliography?.ambiguousTags);
   function inputs(mark:Mark) {
     const known=references.get(mark.name);
     if (known) return known;
@@ -77,13 +83,33 @@ export function fieldDependencies(word: Projection): Plan {
   for (const field of fields) {
     const node=nodes.get(field.id)!;
     if (field.preserveReason) { node.problem=field.preserveReason; continue }
-    if (field.locked) continue;
     const deps=new Set<string>();
     for (const part of field.instructionSegments ?? []) if(typeof part!=='string')deps.add(part.fieldId);
     const code=parseWordFieldInstruction(field.instruction ?? '');
     const op=code?.command ?? '', name=code?.args[0]?.toLowerCase() ?? '';
     const source=(type:string,key:string)=>node.sources.push({type,key});
     const key=field.sourcePartPath+'#'+name;
+    // A forward REF can pull a later SEQ ahead of its predecessors. Preserve
+    // document order within each story and counter, even for locked results.
+    if (op==='SEQ' && name) {
+      const previous=previousSequence.get(key);
+      previousSequence.set(key,field.id);
+      if (previous) {
+        node.inputs.push(previous);
+        nodes.get(previous)!.consumers.push(field.id);
+      }
+    }
+    if (field.locked) continue;
+    if (op==='CITATION' || op==='BIBLIOGRAPHY') {
+      const tags=wordBibliographicSourceTags(field.instruction!);
+      if (tags) {
+        for (const tag of tags) source('bibliography',tag);
+        if (tags.some(tag=>ambiguousTags.has(tag)) || !tags.length && ambiguousTags.size)
+          node.problem='field-bibliography-source-ambiguous';
+        else if (tags.some(tag=>!sourceTags.has(tag)) || !tags.length && !sourceTags.size)
+          node.problem='field-bibliography-source-missing';
+      }
+    }
     // Refresh is non-interactive. A blank prompt has no confirmed value
     // and cannot be used to clear the caches of dependent references.
     if ((op==='ASK'||op==='FILLIN') && !field.result) node.problem='field-input-required';

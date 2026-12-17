@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync, zipSync } from 'fflate';
-import { recipientRuleFixtures } from './docx-recipient-rules-cases.mjs';
+import { duplicateRecipientPart, recipientRuleFixtures } from './docx-recipient-rules-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { parseDocxDocumentAst } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/parser/document.js';
@@ -160,4 +160,75 @@ test('unknown relationship families cannot contribute records or have their payl
     assert.deepEqual(output[path],unzipSync(bytes)[path]);
     assert.equal(open(standard,saved).ast().word.mailMergeSource,undefined);
   }
+});
+
+for(const strict of [false,true])test('PT-17 recipient binding and offline caches '+(strict?'Strict':'Transitional'),()=>{
+  const ns=strict?strictRel:transRel;
+  const copyWithText=()=>unzipSync(recipientPackage(strict,(part,xml)=>part==='word/document.xml'?
+    xml.replace('<w:body>','<w:body><w:p><w:r><w:t>Before</w:t></w:r></w:p>'):xml));
+  const saveNeighbor=(doc,input,tag)=>{
+    const original=doc.ast(),old=doc.serialize();
+    const paragraph=original.word.blocks[0];
+    assert.equal(paragraph.text,'Before');
+    doc.apply({kind:'word.setParagraph',paragraphId:paragraph.id,runs:[{text:'After'}]});
+    const changed=doc.ast();
+    assert.ok(doc.undo());assert.equal(doc.ast(),original);assert.deepEqual(doc.serialize(),old);
+    assert.ok(doc.redo());assert.equal(doc.ast(),changed);
+    const saved=doc.save(),output=unzipSync(saved);
+    assert.equal(doc.state().legacyFallbackCount,0);
+    for(const part of ['word/settings.xml',settingsLinks,recipientPath,sourceName,'word/recipientData2.xml']){
+      if(input[part])assert.deepEqual(output[part],new Uint8Array(input[part]));
+    }
+    copy('pt17-'+(strict?'strict-':'transitional-')+tag+'.docx',saved);
+    const reopened=open(standard,saved);
+    assert.equal(reopened.ast().word.blocks[0].text,'After');
+    assert.deepEqual(reopened.ast().word.fields.map(f=>f.result),original.word.fields.map(f=>f.result));
+    assert.deepEqual(reopened.ast().word.settings.mailMerge,original.word.settings.mailMerge);
+    return reopened;
+  };
+  const modify=(files,part,before,after)=>{
+    const xml=Buffer.from(files[part]).toString(),next=xml.replace(before,after);
+    assert.notEqual(xml,next);files[part]=Buffer.from(next);
+  };
+  const cases=[
+    ['two-parts','ambiguous',duplicateRecipientPart],
+    ['two-references','ambiguous',p=>modify(p,'word/settings.xml','<w:recipientData r:id="rId71"/>','$&$&')],
+    ['other-family','unresolved',p=>modify(p,settingsLinks,ns+'/mailMergeRecipientData','urn:other/mailMergeRecipientData')],
+    ['external-recipient','invalid-target',p=>modify(p,settingsLinks,'Target="recipientData.xml" TargetMode="Internal"','Target="recipientData.xml" TargetMode="External"')],
+    ['other-root','invalid-part',p=>modify(p,recipientPath,/:recipients\b/gu,':settings')],
+    ['wrong-content-type','invalid-part',p=>modify(p,'[Content_Types].xml','wordprocessingml.mailMergeRecipientData+xml','wordprocessingml.settings+xml')],
+  ];
+  for(const [tag,problem,mutate] of cases){
+    const files=copyWithText();mutate(files);
+    const doc=open(standard,zipSync(files)),initial=doc.ast(),old=doc.serialize();
+    const check=session=>{
+      const word=session.ast().word;
+      assert.equal(word.settings.mailMerge.odso.recipientDataPartPath,undefined,tag);
+      assert.equal(word.mailMergeSource.recipientProblem,problem,tag);
+      assert.equal(word.mailMergeSource.recipientRules,undefined);
+      const fields=session.read({scope:'fields'}).word;
+      assert.equal(fields.mailMergeSource.recipientProblem,problem,tag);
+      assert.equal(fields.mailMergeSource.records,undefined);
+      assert.throws(()=>select(session,1,false),/recipient data relationship/u);
+      assert.throws(()=>session.previewMailMerge({index:0}),/recipient data relationship/u);
+      assert.throws(()=>session.exportMailMerge({destination:'combined'}),/recipient data relationship/u);
+    };
+    check(doc);assert.equal(doc.ast(),initial);assert.deepEqual(doc.serialize(),old);
+    const reopened=saveNeighbor(doc,files,tag);check(reopened);reopened.close();doc.close();
+  }
+  const external=copyWithText();
+  modify(external,settingsLinks,'Target="mailMerge/'+csv+'" TargetMode="Internal"','Target="mailMerge/'+csv+'" TargetMode="External"');
+  modify(external,'word/settings.xml','<w:recipientData','<w:fieldMapData><w:type w:val="dbColumn"/><w:name w:val="Given"/><w:mappedName w:val="First Name"/><w:column w:val="1"/></w:fieldMapData><w:recipientData');
+  const doc=open(standard,zipSync(external));
+  const offline=session=>{
+    const word=session.ast().word;
+    assert.deepEqual(word.mailMergeSource,{kind:'external',sourceName:csv});
+    assert.equal(word.settings.mailMerge.dataSourcePartPath,undefined);
+    assert.equal(word.settings.mailMerge.odso.sourcePartPath,undefined);
+    const [mapping]=word.settings.mailMerge.odso.fieldMappings;
+    assert.deepEqual([mapping.name,mapping.mappedName,mapping.column],['Given','First Name',1]);
+    assert.throws(()=>session.previewMailMerge({index:0}),/available/u);
+  };
+  offline(doc);
+  const saved=saveNeighbor(doc,external,'external');offline(saved);saved.close();doc.close();
 });

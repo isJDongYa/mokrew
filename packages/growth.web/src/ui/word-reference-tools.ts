@@ -46,16 +46,20 @@ export function wordCaptionDialog(tools:OfficeTools,anchor:HTMLElement,word:Fiel
     {key:'placement',title:['位置','Placement'],disabled:()=>target.objectKind==='paragraph',value:table?'before':'after',
       options:opt(['before','在所选对象上方','Above selection'],['after','在所选对象下方','Below selection'])},
     {key:'format',title:['编号','Numbering'],value:'ARABIC',options:numbers},
+    {key:'restartLevel',title:['按标题重新编号','Restart after heading'],value:'',options:[
+      ['',['连续编号','Continuous']],...levels.map(([id]):OfficeOption=>[id,['标题 '+id,'Heading '+id]])]},
     flag('omitLabel',['不含标签','Exclude label'],false),flag('omitSpace',['不含空格','Omit space'],false,d=>d.omitLabel==='true'),
     {key:'text',title:['题注文字','Caption text']},
   ]}],d=>{
     if (!valid(actual(d))) throw invalid();
     return {kind:'word.insertCaption',paragraphId,...target,label:actual(d),placement:d.placement,format:d.format,text:d.text,
+      ...(d.restartLevel ? {restartLevel:Number(d.restartLevel)} : {}),
       omitLabel:d.omitLabel==='true',omitSpace:d.omitSpace==='true'};
   },(node,d)=>{
     const location=blocks.findIndex(b=>b.id===(table?target.objectId:paragraphId));
     let count=0;
     for (const block of blocks.slice(0,location<0?blocks.length:location+(d.placement==='before'?0:1))) {
+      if (d.restartLevel && block.outlineLevel === Number(d.restartLevel)-1) count=0;
       for (const run of records(block.runs)) {
         const field=stringValue(run.field);
         if (captionLabel({runs:[run]})?.toLowerCase()!==actual(d).toLowerCase() || run.fieldContinuation) continue;
@@ -255,11 +259,13 @@ export function sourceTools(tools:OfficeTools,word:Fields,paragraphId:string,loc
   return controls;
 }
 
-type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; bookmark?:string; bookmarkText?:()=>string; note?:string; from?:number; to?:number };
+type Candidate = { key:string; id:string; title:string; text:string; kind:string; number?:string; captionFieldId?:string; sequence?:string; bookmark?:string; bookmarkText?:()=>string; note?:string; from?:number; to?:number };
 export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,offset:number) {
   const blocks = records(word.blocks);
   const pane=anchor.closest('.document-pane');
   const entries:Candidate[]=[];
+  const sequences = new Map(records(word.fields).filter(f=>f.sourcePartPath===word.documentPart &&
+    /^SEQ\s/iu.test(stringValue(f.instruction)) && !f.hiddenByParent && !f.preserveReason).map(f=>[f.id,f]));
   const positions=new Map<string,number>();
   const sources=new Map<string,Fields>();
   let tableIndex=0;
@@ -309,8 +315,10 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
     if (b.listMarker && b.listType!=='bullet' && object(b.listMarker).numberFormat!=='bullet' && text) add({...base,kind:'list',title:[number,base.title].filter(Boolean).join(' ')});
     const label=captionLabel(b);
     if (label) {
-      add({...base,kind:/^(?:table|表)/iu.test(label)?'table':/^(?:equation|公式)/iu.test(label)?'equation':'picture'});
-      add({...base,kind:'caption'});
+      const field = b.styleId==='Caption' && records(b.runs).map(run=>sequences.get(run.fieldId)).find(Boolean);
+      const caption = field ? {...base,captionFieldId:stringValue(field.id),sequence:stringValue(field.result)} : base;
+      add({...caption,kind:/^(?:table|表)/iu.test(label)?'table':/^(?:equation|公式)/iu.test(label)?'equation':'picture'});
+      add({...caption,kind:'caption'});
     }
     let runStart=0;
     for (const run of records(b.runs)) {
@@ -350,7 +358,7 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   }
   const selected=(v:Values)=>entries.find(e=>v.target===e.key&&e.kind===v.kind);
   const numberSwitch=(mode:string)=>mode==='number'?'n':mode==='fullNumber'?'w':mode==='relativeNumber'?'r':undefined;
-  const result=(e:Candidate,mode:string)=>mode==='page'?pageLabel(pane,e.id) : mode==='relative'
+  const result=(e:Candidate,mode:string)=>mode==='captionNumber'?e.sequence:mode==='page'?pageLabel(pane,e.id) : mode==='relative'
     ? position(e.id)<position(paragraphId)?tools.label(['上方','above']):tools.label(['下方','below'])
     :numberSwitch(mode)?referenceNumber(sources.get(e.id),sources.get(paragraphId),numberSwitch(mode)!):mode==='note'?e.note:e.bookmarkText?.()??e.text;
   openWordSettings(tools,anchor,['交叉引用','Cross-reference'],[{name:['引用目标','Reference target'],submitName:['插入','Insert'],fields:[
@@ -361,7 +369,8 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
       ...entries.filter(e=>e.kind===v.kind).map((e):OfficeOption=>[e.key,labelOf(e.title)])]},
     {key:'mode',title:['引用内容','Insert reference to'],value:'page',choices:v=>[
       ...(['footnote','endnote'].includes(v.kind!)?opt(['note',v.kind==='footnote'?'脚注编号':'尾注编号','Note number']):
-        opt(['text',v.kind==='heading'?'标题文字':v.kind==='bookmark'?'书签文字':v.kind==='caption'?'整项题注':'段落文字','Text'])),
+        opt(['text',v.kind==='heading'?'标题文字':v.kind==='bookmark'?'书签文字':selected(v)?.captionFieldId || v.kind==='caption'?'整项题注':'段落文字','Text'])),
+      ...(selected(v)?.sequence?opt(['captionNumber','仅题注编号','Caption number only']):[]),
       ...opt(['page','页码','Page number'],['relative','上方或下方','Above/below']),
       ...(selected(v)?.number?opt(['relativeNumber','段落编号（相对上下文）','Paragraph number (relative context)'],
         ['number','段落编号（无上下文）','Paragraph number (no context)'],['fullNumber','段落编号（完整上下文）','Paragraph number (full context)']):[])]},
@@ -369,6 +378,10 @@ export function wordCrossReference(tools:OfficeTools,anchor:HTMLElement,word:Fie
   ]}],v=>{
     const entry=selected(v);
     if (!entry) return;
+    if (entry.captionFieldId && (v.mode==='captionNumber' || v.mode==='text')) {
+      return {kind:'word.insertCaptionReference',paragraphId,offset,captionFieldId:entry.captionFieldId,
+        referencePart:v.mode==='captionNumber'?'number':'full',hyperlink:v.link==='true'};
+    }
     const name=entry.bookmark??'_Ref'+crypto.randomUUID().replaceAll('-','');
     const source=sources.get(entry.id)!;
     const command:Fields = {kind:'word.insertField',paragraphId,offset,representation:'simple',

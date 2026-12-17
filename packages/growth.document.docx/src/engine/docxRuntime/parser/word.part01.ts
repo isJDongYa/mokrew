@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { wordMergeBindings } from '../wordMailMergeRules.js';
 import { wordVmlImage } from './wordVmlImage.js';
 import { prepareWordFieldScans } from '../wordFieldNodes.js';
 import { wordNamespaceAudit } from './wordNamespaces.js';
@@ -384,6 +385,15 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     const tasks = parseCommentTasks(pkg, relationships, comments, context);
     const { entries: glossary, definitions: glossaryDefinitions } = parseWordGlossary(pkg, relationships, context, diagnostics);
     const styles = [...styleModel.styles.values()].map(({ summary }) => summary);
+    if (mailMergeSource?.kind === 'table') {
+        const { resolveColumn } = wordMergeBindings(mailMergeSource);
+        for (const field of context.fields) {
+            const spec = field.mergeField;
+            if (spec?.kind !== 'column' || field.sourcePartPath !== documentPart) continue;
+            const sourceColumn = resolveColumn(spec.name, spec.mapped);
+            field.mergeField = { ...spec, ...(sourceColumn ? { sourceColumn } : { unmatched: true }) };
+        }
+    }
     const autoTextFields = context.fields.filter(field => field.sourcePartPath === documentPart && field.interactive?.kind === 'autoTextList');
     if (autoTextFields.length) {
         const paragraphStyles = new Map();
@@ -687,7 +697,10 @@ function wordRevisionMarkers(properties, previousParent) {
         if (marker.kind !== 'element') return [];
         const type = revisionSummaryType(marker, properties, previousParent);
         const id = type && wordAttribute(marker, 'id');
-        return id ? [{ id, type, ...optional('author', wordAttribute(marker, 'author')) }] : [];
+        return id ? [{ id, type,
+            ...optional('author', wordAttribute(marker, 'author')),
+            ...optional('date', wordAttribute(marker, 'date')),
+        }] : [];
     });
 }
 

@@ -33,6 +33,7 @@ type WordField = Fields & {
   boundaries?: readonly Fields[];
   interactive?: Fields & { options?: readonly Fields[] };
   legacyForm?: Fields & { options?: readonly string[] };
+  mergeField?: Fields;
 };
 export type DocxAgentObjectWord = {
   blocks: readonly Block[];
@@ -154,6 +155,7 @@ function readComments(comments: readonly Comment[], id: string | undefined, offs
 
 const summarizeField = (field: WordField) => ({
   id: field.id,
+  ...(field.mergeField ? {mergeField:compact(field.mergeField,['kind','name','mapped','sourceColumn','unmatched','fallback'])} : {}),
   ...(field.cache?{cache:field.cache,operations:field.locked?[]:
     [field.id.startsWith('word:database:')?'word.refreshDatabaseField':'word.refreshLinkedField']}:{}),
   ...compact(field, ['type', 'representation', 'instruction', 'code', 'result', 'locked', 'dirty', 'preserveReason', 'paragraphId', 'endParagraphId', 'ordinal', 'sourcePartPath']),
@@ -195,7 +197,7 @@ function readFields(word: DocxAgentObjectWord, id: string | undefined, offset: n
   const data = word.mailMergeSource;
   return { ...list, items: list.items.map(summarizeField),
     ...(word.fieldDiagnostics?.length ? {diagnostics:page(word.fieldDiagnostics,offset,limit)} : {}), ...(data ? { mailMergeSource: {
-    ...compact(data, ['kind', 'sourceName']), columnCount: data.columns?.length, recordCount: data.records?.length,
+    ...compact(data, ['kind', 'sourceName', 'recipientProblem']), columnCount: data.columns?.length, recordCount: data.records?.length,
   } } : {}) };
 }
 

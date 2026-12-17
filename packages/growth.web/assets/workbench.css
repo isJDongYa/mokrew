@@ -590,6 +590,17 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   white-space: pre-wrap;
   margin: 0;
 }
+@media screen {
+  [data-word-merge-shading] [data-word-merge-field] { box-shadow: inset 0 0 0 10em #4884c22e; }
+}
+.word-merge-unmapped { overflow-wrap: anywhere; color: var(--muted); }
+.word-merge-record input {
+  width: 3.4rem;
+  height: 1.6rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.word-merge-record input[aria-invalid="true"] { outline: 2px solid var(--danger, #b43b36); }
 .word-merge-record, .word-merge-source-notice {
   white-space: nowrap;
   align-self: center;

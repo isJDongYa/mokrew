@@ -6,6 +6,7 @@ import { internalDocxTarget } from '../opc/internalTarget.js';
 import { readFieldStamp } from '../fieldCache.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part03.mjs
 import { OOXML_NAMESPACE, SUPPORTED_DOCX_NAMESPACES, childOoxmlElements, classifyOoxmlName, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml, processMarkupCompatibility, } from '@mokrew/document/opc/ooxml/index';
+import { wordMergeField } from '../wordMailMergeRules.js';
 import { readWordInteractiveField } from '../wordInteractiveFields.js';
 import { readWordFieldDirective } from '../wordFieldDirectives.js';
 import { readWordReferenceEntry } from '../wordReferenceEntries.js';
@@ -161,8 +162,8 @@ function parseWordBody(body, relationships, context) {
     let inheritedHeaders = [];
     let inheritedFooters = [];
     const sections = ranges.map(({ section, startBlockIndex: start, endBlockIndex: end }, index) => {
-        inheritedHeaders = mergeInheritedStoryReferences(inheritedHeaders, parseStoryReferences(section, 'headerReference', relationships, context));
-        inheritedFooters = mergeInheritedStoryReferences(inheritedFooters, parseStoryReferences(section, 'footerReference', relationships, context));
+        inheritedHeaders = mergeInheritedStoryReferences(inheritedHeaders, parseStoryReferences(section, 'headerReference', relationships, context, index));
+        inheritedFooters = mergeInheritedStoryReferences(inheritedFooters, parseStoryReferences(section, 'footerReference', relationships, context, index));
         const noteNumbering = parseWordNoteNumbering(section);
         return {
             id: `word:section:${index}`,
@@ -180,38 +181,51 @@ function parseWordBody(body, relationships, context) {
 
 function mergeInheritedStoryReferences(inherited, explicit) {
     const byType = new Map(inherited.map((story) => [story.type, { ...story, inherited: true }]));
-    for (const story of explicit)
-        byType.set(story.type, { ...story, inherited: false });
+    for (const story of explicit) {
+        // An explicit, broken binding must not reveal a previous section's content.
+        if (story.invalid) byType.delete(story.type);
+        else byType.set(story.type, { ...story, inherited: false });
+    }
     return ['default', 'first', 'even'].flatMap((type) => {
         const story = byType.get(type);
         return story ? [story] : [];
     });
 }
 
-function parseStoryReferences(section, localName, relationships, context) {
-    if (!section)
-        return [];
-    return directWordChildren(section, localName).flatMap((reference) => {
-        const relationshipId = relationshipAttribute(reference, 'id');
+function parseStoryReferences(section, localName, relationships, context, index) {
+    if (!section) return [];
+    const ns = section.name.namespaceUri;
+    const rel = ns === OOXML_NAMESPACE.strictWordprocessingml
+        ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
+    const refs = directWordChildren(section, localName);
+    const variants = refs.map(node => getOoxmlAttribute(node, ns, 'type'));
+    const seen = new Set();
+    const duplicate = new Set();
+    for (const variant of variants) {
+        if (seen.has(variant)) duplicate.add(variant);
+        seen.add(variant);
+    }
+    return refs.flatMap((reference, position) => {
+        const type = variants[position];
+        const relationshipId = getOoxmlAttribute(reference, rel, 'id');
         const role = localName === 'headerReference' ? 'header' : 'footer';
         const link = relationshipId && relationships.get(relationshipId);
         const partPath = internalDocxTarget(link);
         const reject = code => {
             context.partDiagnostics.push({code, role, part: context.storyOwner ?? context.documentPart,
-                id: relationshipId, target: partPath ?? link?.target});
-            return [];
+                sectionId:'word:section:' + index, variant:type, id:relationshipId, target:partPath ?? link?.target});
+            return [{ type, invalid: true }];
         };
-        if (!link || ![OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes]
-            .some(base => link.type === base + '/' + role)) return reject('story-relationship');
+        if (!['first','even','default'].includes(type)) return reject('story-variant');
+        if (duplicate.has(type)) return reject('ambiguous-story-variant');
+        if (reference.name.namespaceUri !== ns || !link || link.type !== rel + '/' + role) return reject('story-relationship');
         if (!partPath || !context.pkg.hasPart(partPath)) return reject(partPath ? 'missing-story' : 'external-story');
         if (context.pkg.partTypes && context.pkg.partTypes.get(partPath) !==
             'application/vnd.openxmlformats-officedocument.wordprocessingml.' + role + '+xml')
             return reject('story-content-type');
         const document = parsePart(context.pkg, partPath, context.schemaFamilies);
         const root = childOoxmlElements(document)[0];
-        if (!root || !isWord(root, role === 'header' ? 'hdr' : 'ftr')) return reject('story-root');
-        const typeValue = wordAttribute(reference, 'type');
-        const type = typeValue === 'first' || typeValue === 'even' ? typeValue : 'default';
+        if (!root || root.name.namespaceUri !== ns || root.name.localName !== (role === 'header' ? 'hdr' : 'ftr')) return reject('story-root');
         const storyRelations = parseRelationships(context.pkg, partPath);
         const watermarkNodes = localName === 'headerReference' ? wordWatermarkNodes(root) : [];
         const watermarks = readWordWatermarks(watermarkNodes, storyRelations, context.addResource);
@@ -983,6 +997,7 @@ function registerFields(paragraph, paragraphId, context, sourcePartPath) {
             ...(referenceEntry ? { referenceEntry } : {}),
             ...(directive ? { directive } : {}),
             ...(interactive ? { interactive } : {}),
+            ...optional('mergeField', containsFields ? undefined : wordMergeField(instruction)),
             ...(linked ? { linked, cache:readFieldStamp(anchor) } : {}),
             ...optional('href', hyperlinkFieldTarget(instruction)),
             ...(onOffAttribute(anchor, 'fldLock') ? { locked: true } : {}),
@@ -990,7 +1005,7 @@ function registerFields(paragraph, paragraphId, context, sourcePartPath) {
         };
         if (source.kind === 'complex') {
             if (source.endParagraph!==paragraph) context.fieldSpans.push({field,end:source.endParagraph,paragraphs:source.boundaryParagraphs});
-            const legacyForm = parseLegacyFieldForm(directWordChild(anchor, 'ffData'));
+            const legacyForm = parseLegacyFieldForm(directWordChild(anchor, 'ffData'), instruction);
             Object.assign(field, { boundaries: source.boundaries.map(element => ({
                 kind: wordFieldValue(element, 'fldCharType'), ordinal: scanned.ordinals.get(element),
                 ...optional('sourceSpan', context.sourceNodes.get(element)?.span),
@@ -1012,7 +1027,7 @@ function registerFields(paragraph, paragraphId, context, sourcePartPath) {
     }
 }
 
-function parseLegacyFieldForm(data) {
+function parseLegacyFieldForm(data, instruction) {
     if (!data) return undefined;
     const value = element => wordAttribute(element, 'val');
     const name = value(directWordChild(data, 'name'));
@@ -1021,6 +1036,10 @@ function parseLegacyFieldForm(data) {
     const textInput = directWordChild(data, 'textInput');
     const checkBox = directWordChild(data, 'checkBox');
     const dropdown = directWordChild(data, 'ddList');
+    // The properties alone do not turn a different field into a form.
+    const opcode = instruction.trim().split(/\s+/u,1)[0].toUpperCase();
+    if (Number(!!textInput) + Number(!!checkBox) + Number(!!dropdown) !== 1 ||
+        opcode !== (textInput ? 'FORMTEXT' : checkBox ? 'FORMCHECKBOX' : 'FORMDROPDOWN')) return;
     if (textInput) return { type: 'text', ...common,
         ...optional('inputType', value(directWordChild(textInput, 'type'))),
         ...optional('maxLength', numberAttribute(directWordChild(textInput, 'maxLength'), 'val')),

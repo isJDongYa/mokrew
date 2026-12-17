@@ -374,10 +374,16 @@ async function checkNumbers(context,name,id){
     fields:f.blocks.map(b=>[b.text,b.paragraphFormat?.alignment,b.runs?.filter(r=>r.field==='PAGE').length])})));
   const sample=async()=>evaluate(`Array.from(document.querySelectorAll('.document-body .office-page[data-document-page]'),p=>{
     const f=p.querySelector(':scope > footer.word-page-story'),mark=f?.querySelector('[data-word-page-field="PAGE"]');
-    const line=mark?.closest('p')?.getBoundingClientRect(),rect=mark?.getBoundingClientRect();
+    const paragraph=mark?.closest('p'),line=paragraph?.getBoundingClientRect(),rect=mark?.getBoundingClientRect();
+    // A labelled PAGE aligns its entire paragraph. Measure the digit separately
+    // to prove that the original prefix is still on the same line.
+    const content=new Range();
+    if(paragraph)content.selectNodeContents(paragraph);
+    const text=paragraph&&content.getBoundingClientRect();
     return {page:Number(p.dataset.documentPage),section:p.dataset.wordSection,
       text:f?.querySelector('p')?.textContent??'',numbers:f?.querySelectorAll('[data-word-page-field="PAGE"]').length??0,
-      number:mark?.textContent,left:line&&rect.left-line.left,right:line&&line.right-rect.right};
+      number:mark?.textContent,left:line&&text.left-line.left,right:line&&line.right-text.right,
+      fieldLeft:line&&rect.left-line.left,fieldRight:line&&line.right-rect.right};
   })`);
   const report={original:summary(base),pages:await sample(),menus:[],history:[]};
   const record=()=>test.report('number-presets',report);
@@ -430,6 +436,11 @@ async function checkNumbers(context,name,id){
     const w=await d.word();
     const footers=summary(w);
     await idle(evaluate);
+    if(label==='applied'){
+      report.applied={footers,pages:await sample(),even:w.evenAndOddHeaders};
+      record();
+      await shot(id+'-numbers-applied');
+    }
     const pages=await until(async()=>{
       const pages=await sample();
       if(pages.length!==report.pages.length)return;
@@ -453,8 +464,9 @@ async function checkNumbers(context,name,id){
       for(const [i,p] of pages.slice(0,2).entries()){
         assert.equal(p.section,'word:section:0');
         assert.equal(p.numbers,1);assert.equal(p.number,String(i+1));
-        assert.match(p.text,/Echo Ink QA/u);
+        assert.equal(p.text,'Echo Ink QA  ·  '+p.number);
         assert.ok(Math.abs(i?p.left:p.right)<2);
+        assert.ok(p.fieldLeft-p.left>30 && Math.abs(p.fieldRight-p.right)<2);
       }
     }else{
       assert.deepEqual(pages.map(p=>p.numbers),[0,0,0,0,0,1]);

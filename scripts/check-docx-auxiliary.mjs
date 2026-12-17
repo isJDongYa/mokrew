@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 
 const path = resolve(process.argv[2] ?? '../../test_echo_code/test1');
 const fixtures = join(path, '__echoink_document_fixtures__', 'docx');
@@ -172,4 +173,95 @@ test('DOCX-V008 validates a real Transitional package with VML and OLE syntax', 
     assert.deepEqual(report.issues, []);
     assert.match(session.readPart(documentPart).toString(), /<v:shape|<o:OLEObject/u);
   }
+});
+
+const sourceBytes=name=>readFileSync(join(fixtures,name));
+const rewrite=(parts,path,old,replacement)=>{
+  const initial=strFromU8(parts[path]),next=initial.replace(old,replacement);
+  assert.notEqual(initial,next,path);
+  parts[path]=strToU8(next);
+};
+function linkedEdit(doc,name,source,unchanged){
+  const before=doc.ast(),bytes=doc.serialize();
+  doc.apply({kind:'word.insertParagraph',text:transitionNotes});
+  const after=doc.ast();
+  assert.ok(doc.undo());assert.equal(doc.ast(),before);assert.deepEqual(doc.serialize(),bytes);
+  assert.ok(doc.redo());assert.equal(doc.ast(),after);
+  const saved=doc.save();
+  assert.equal(doc.state().legacyFallbackCount,0);
+  const parts=unzipSync(saved);
+  for(const part of unchanged)assert.deepEqual(parts[part],source[part]);
+  const path=join(output,name);
+  writeFileSync(path,saved);
+  const next=open(name,readFileSync(path));
+  assert.ok(next.ast().word.blocks.some(b=>b.text===transitionNotes));
+  return next;
+}
+test('PT-14 external attached template, package identity and local settings remain independent',()=>{
+  const name='docx-39-west-reach-calibration-release.docx';
+  const settings='word/settings.xml',rels='word/_rels/settings.xml.rels';
+  const target='https://example.org/west-reach/templates/release.dotx';
+  const original=sourceBytes(name);
+  for(const mode of ['external','foreign-type','foreign-attribute','wrong-mode','template']){
+    const parts=unzipSync(original);
+    if(mode==='template'){
+      rewrite(parts,'[Content_Types].xml','wordprocessingml.document.main+xml','wordprocessingml.template.main+xml');
+      rewrite(parts,settings,/<w:attachedTemplate [^>]+\/>/u,'');
+    }
+    if(mode==='foreign-type')rewrite(parts,rels,/Type="[^"]+\/attachedTemplate"/u,'Type="urn:other/attachedTemplate"');
+    if(mode==='foreign-attribute')rewrite(parts,settings,'r:id="rTemplate"','xmlns:other="urn:other" other:id="rTemplate"');
+    if(mode==='wrong-mode')rewrite(parts,rels,/Target="https:\/\/example.org\/west-reach\/templates\/release.dotx" TargetMode="External"/u,
+      'Target="styles.xml" TargetMode="Internal"');
+    const persisted='pt14-'+mode+(mode==='template'?'.dotx':'.docx');
+    const doc=open(persisted,zipSync(parts));
+    const check=d=>{
+      const ast=d.ast(),settings=ast.word.settings;
+      assert.equal(ast.container.identity,mode==='template'?'template':'document');
+      assert.equal(settings.partPath,'word/settings.xml');
+      assert.equal(settings.view.mode,'web');
+      if(mode==='external'){
+        assert.equal(settings.template.id,'rTemplate');
+        assert.equal(settings.template.targetMode,'External');
+        assert.equal(settings.template.target,target);
+      }else assert.equal(settings.template,undefined,mode);
+      assert.equal(settings.saveTransform.id,'rTransform');
+      assert.equal(settings.saveTransform.solutionId,'WestReachNotice');
+      assert.ok(ast.word.blocks.some(b=>b.text?.includes('West Reach')));
+    };
+    check(doc);
+    const reopened=linkedEdit(doc,persisted,parts,[settings,rels]);
+    check(reopened);reopened.close();doc.close();
+  }
+  assert.deepEqual(sourceBytes(name),original);
+});
+
+test('PT-16 subdocument preview requires an active matching anchor and preserves the original source',()=>{
+  const content=sourceBytes(chapter),donor=load(chapter);
+  const marker=donor.ast().word.blocks.find(b=>b.text?.includes('Downstream Lift Gate Procedure')).text;
+  const request={relationshipId:'rGateChapter',sourceName:chapter,base64:content.toString('base64')};
+  for(const mode of ['linked','no-anchor','foreign-type','wrong-family','missing-id']){
+    const parts=unzipSync(sourceBytes(register));
+    if(mode==='no-anchor')rewrite(parts,documentPart,'<w:subDoc r:id="rGateChapter"/>','');
+    if(mode==='foreign-type')rewrite(parts,relsPart,/Type="[^"]+\/subDocument"/u,'Type="urn:other/subDocument"');
+    if(mode==='wrong-family')rewrite(parts,relsPart,/Type="[^"]+\/subDocument"/u,'Type="http://purl.oclc.org/ooxml/officeDocument/relationships/subDocument"');
+    if(mode==='missing-id')rewrite(parts,documentPart,'r:id="rGateChapter"','r:id="rAbsent"');
+    const doc=open(register,zipSync(parts));
+    const check=d=>{
+      const ast=d.ast(),prior=d.serialize();
+      const references=ast.container.auxiliary.subdocuments;
+      assert.ok(!ast.word.blocks.some(b=>b.text===marker));
+      assert.throws(()=>d.previewReferencedWord({...request,relationshipId:'rUnlistedChapter'}),/subdocument relationship/u);
+      if(mode==='linked'){
+        const link=references.find(r=>r.id===request.relationshipId);
+        assert.equal(link.targetMode,'External');assert.equal(link.target,chapter);
+        assert.match(d.readPart(documentPart).toString().slice(link.sourceSpan.start,link.sourceSpan.end),/rGateChapter/u);
+        assert.ok(JSON.stringify(d.previewReferencedWord(request)).includes(marker));
+      }else assert.throws(()=>d.previewReferencedWord(request),/subdocument relationship/u,mode);
+      assert.equal(d.ast(),ast);assert.deepEqual(d.serialize(),prior);
+    };
+    check(doc);
+    const reopened=linkedEdit(doc,'pt16-'+mode+'.docx',parts,[relsPart]);
+    check(reopened);doc.close();reopened.close();
+  }
+  assert.deepEqual(sourceBytes(chapter),content);
 });

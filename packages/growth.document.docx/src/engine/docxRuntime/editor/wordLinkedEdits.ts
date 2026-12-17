@@ -82,8 +82,10 @@ function importedRunFormat(run) {
 }
 
 function subDocuments(ast) {
-  const main = ast.container.relationshipSets.find(set => set.sourcePart === ast.container.documentPart);
-  return (main?.relationships ?? []).filter(rel => rel.targetMode === 'External' && rel.type.endsWith('/subDocument'))
+  // Only a subDoc anchor in the selected document content is a reference.
+  // A spare relationship left in the package must not create a cycle or a preview.
+  return (ast.container.auxiliary?.subdocuments ?? [])
+    .filter(rel => rel.targetMode === 'External' && rel.id && rel.target)
     .map(rel => {
       let target;
       try { target = decodeURIComponent(rel.target) } catch { return }

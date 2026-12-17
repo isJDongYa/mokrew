@@ -5,6 +5,7 @@ import { bindDerivedPlan, fieldEditPlan } from './editor/derivedPlan.js';
 import { editDocxParts } from './editor/transaction.js';
 import { parseDocxDocumentAst } from './parser/document.js';
 import { projectDocxDocumentAst } from './render/projection.js';
+import { validatedWordFieldAnswer } from './wordInteractiveFields.js';
 import { evaluateWordFieldResults } from './wordFieldEvaluation.js';
 import { wordMailMergeRows, wordMergeOpcodes } from './wordMailMergeRules.js';
 
@@ -15,10 +16,32 @@ export function wordMailMergeSelection(ast, request) {
   return { source, rows };
 }
 
-function relevantFields(ast) {
+// Answers are scoped to a single output job and indexed in recipient selection order.
+// Validate them against this AST before computing any dependent field or writing a copy.
+function answersForRecord(ast, supplied, count, index) {
+  const answers = new Map();
+  if (supplied === undefined) return answers;
+  if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied))
+    throw new TypeError('Invalid DOCX mail merge answers');
+  for (const field of ast.word.fields) {
+    const prompt = field.interactive;
+    if (field.sourcePartPath !== ast.container.documentPart || prompt?.kind !== 'fill' ||
+        field.locked || field.hiddenByParent || field.preserveReason || field.nestedFieldIds?.length) continue;
+    const values = supplied[field.id];
+    if (!Object.hasOwn(supplied,field.id) || !Array.isArray(values) || values.length !== (prompt.once ? 1 : count))
+      throw new Error('Missing or inconsistent DOCX mail merge answers');
+    const value = values[prompt.once ? 0 : index];
+    answers.set(field.id,validatedWordFieldAnswer(value,prompt.defaultValue ?? field.result));
+  }
+  if (answers.size !== Object.keys(supplied).length) throw new Error('Unknown or locked DOCX mail merge prompt');
+  return answers;
+}
+
+function relevantFields(ast, answers) {
   const fields = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart);
   const active = new Set(fields.filter(field => wordMergeOpcodes.has(field.instruction.trim().split(/\s/u, 1)[0]?.toUpperCase()))
     .map(field => field.id));
+  for (const id of answers.keys()) active.add(id);
   for (const field of fields) {
     if (field.instructionSegments?.some(segment => typeof segment !== 'string' && active.has(segment.fieldId))) active.add(field.id);
   }
@@ -29,10 +52,11 @@ export function materializeWordMailMergeRecord(ast, entries, filePath, request, 
   const { source, rows } = wordMailMergeSelection(ast, request);
   const index = request.index ?? 0;
   if (!Number.isSafeInteger(index) || index < 0 || index >= rows.length) throw new Error('Choose a DOCX mail merge recipient');
-  const fields = relevantFields(ast);
+  const mergeAnswers = answersForRecord(ast, request.fillInAnswers, rows.length, index);
+  const fields = relevantFields(ast, mergeAnswers);
   if (!fields.length) throw new Error('The DOCX document does not contain mail merge fields');
   const result = evaluateWordFieldResults(ast, {
-    fieldIds: fields.map(field => field.id),
+    fieldIds: fields.map(field => field.id), mergeAnswers,
     mailMerge: { rows, index, sequence: request.sequence },
     locale: request.locale,
   });

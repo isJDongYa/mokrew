@@ -259,12 +259,51 @@ test('PT-07 converting a linked footnote to an endnote retains its hyperlink and
 });
 
 test('PT inventory count, relationship target and entity ids independently verified for every fixture',()=>{
+  // Keep exact owners for the original inventory. Additional fixtures still undergo
+  // every relationship, entity and anchor check below without changing this baseline.
+  const expectedOwners={
+    aFChunk: [
+      'docx-39-west-reach-calibration-release.docx',
+      'docx-48-damaged-import.docx',
+    ],
+    comments: [
+      'docx-05-tracked-changes-comments.docx',
+      'docx-25-relief-valve-review.docx',
+      'docx-26-tide-gate-revision-batches.docx',
+      'docx-27-spillway-relay-comment-threads.docx',
+      'docx-30-actuator-release-print-layout.docx',
+      'docx-54-inspection-register.docx',
+      'docx-61-annotated-share.docx',
+      'docx-63-rivergate-print-dispatch.docx',
+      'docx-85-tidal-archive-certificate.docx',
+      'docx-90-spillway-separate-stories.docx',
+      'docx-91-reviewer-presence-register.docx',
+    ],
+    endnotes: [
+      'docx-52-caption-note-register.docx',
+      'docx-90-spillway-separate-stories.docx',
+    ],
+    footnotes: [
+      'comparison-footnote-numbering-scopes.docx',
+      'comparison-layout-defaults-and-note-numbering.docx',
+      'docx-01-operations-handbook.docx',
+      'docx-07-fields-drawing-math.docx',
+      'docx-12-footnotes-across-pages.docx',
+      'docx-29-gate-signal-handoff-accessible-order.docx',
+      'docx-29-independent-id-order-variant.docx',
+      'docx-40-field-register.docx',
+      'docx-52-caption-note-register.docx',
+      'docx-90-spillway-separate-stories.docx',
+    ],
+  };
+  const baseline=new Set(Object.values(expectedOwners).flat());
   const counts={aFChunk:0,comments:0,endnotes:0,footnotes:0};
   for(const name of readdirSync(source).filter(n=>/\.do[tc][xm]$/iu.test(n)&&!n.startsWith('~$')).sort()){
     const bytes=read(name);
     if(inspectDocxContainer(bytes).kind!=='ooxml'||['docx-103-truncated-package-directory.docx','docx-41-invalid-document-crc.docx'].includes(name))continue;
     const s=open(name,bytes);
     const {container,word}=s.ast();
+    inspectPageStories(s,name);
     for(const set of container.relationshipSets)for(const link of set.relationships){
       const role=Object.keys(counts).find(role=>link.type===r+role||link.type===strictR+role);
       if(!role)continue;
@@ -302,7 +341,11 @@ test('PT inventory count, relationship target and entity ids independently verif
     }
     s.close();
   }
-  assert.deepEqual(counts,{aFChunk:2,comments:11,endnotes:2,footnotes:10});
+  for(const [role,owners] of Object.entries(expectedOwners)){
+    const actual=report.inventory.filter(v=>v.role===role&&baseline.has(v.name)).map(v=>v.name).sort();
+    assert.deepEqual(actual,owners,role);
+  }
+  report.additional=report.inventory.filter(v=>!baseline.has(v.name)).map(({name,role})=>({name,role}));
   report.counts=counts;
 });
 
@@ -338,3 +381,142 @@ test('PT-01 materialize AST-projected HTML tables, Word XML and links, never com
     row:table.rows[0].cells.map(c=>c.blocks[0].text),href:r.ast().word.blocks[0].runs[0].href,targetsMissing:0});
   r.close();
 });
+
+function inspectPageStories(session,name){
+  const {container,word}=session.ast();
+  const records=report.pageStories??=[];
+  const links=new Map();
+  for(const set of container.relationshipSets) for(const ref of set.relationships){
+    const role=['header','footer'].find(k=>ref.type===r+k||ref.type===strictR+k);
+    if(!role)continue;
+    assert.equal(set.sourcePart,word.documentPart,name);
+    assert.equal(ref.targetMode,'Internal');
+    const bytes=session.readPart(ref.resolvedTarget);
+    const parser=new SaxesParser({xmlns:true});
+    let root;
+    parser.on('opentag',node=>{root??=node});
+    parser.write(bytes.toString()).close();
+    assert.equal(root.local,role==='header'?'hdr':'ftr');
+    assert.equal(root.uri,ref.type===r+role?w:'http://purl.oclc.org/ooxml/wordprocessingml/main');
+    const item={name,role,id:ref.id,path:ref.resolvedTarget,root:root.local,digest:hash(bytes),sections:[]};
+    records.push(item);links.set(ref.id,item);
+  }
+  if(!links.size)return;
+  const parser=new SaxesParser({xmlns:true}),stack=[],sections=[];
+  let current;
+  parser.on('opentag',node=>{
+    const tag=node.local;
+    const parent=stack.at(-1);
+    if(tag==='sectPr' && ['body','pPr'].includes(parent) && !stack.includes('sectPrChange')){
+      current=[];sections.push(current);
+    }
+    if(current && parent==='sectPr' && ['headerReference','footerReference'].includes(tag)){
+      const attrs=Object.values(node.attributes);
+      const role=tag.replace('Reference',''),type=attrs.find(a=>a.local==='type').value;
+      const id=attrs.find(a=>a.local==='id').value,link=links.get(id);
+      assert.equal(link?.role,role,name+' '+id);
+      current.push({type,role,id});
+    }
+    stack.push(tag);
+  });
+  parser.on('closetag',()=>{if(stack.pop()==='sectPr')current=undefined});
+  parser.write(session.readPart(word.documentPart).toString()).close();
+  assert.ok(sections.length<=word.sections.length);
+  const effective=new Map();
+  for(const [index,section] of word.sections.entries()){
+    const direct=sections[index]??[];
+    for(const ref of direct)effective.set(ref.role+':'+ref.type,ref);
+    for(const role of ['header','footer'])for(const type of ['default','first','even']){
+      const ref=effective.get(role+':'+type),slot=section[role+'s'].filter(story=>story.type===type);
+      assert.equal(slot.length,ref?1:0,[name,index,role,type].join(' '));
+      if(!ref)continue;
+      const owner=links.get(ref.id);
+      assert.equal(slot[0].partPath,owner.path);
+      assert.equal(slot[0].inherited,!direct.includes(ref));
+      owner.sections.push({index,type,inherited:slot[0].inherited});
+    }
+  }
+}
+
+const storyLink='https://example.org/section/desk';
+function pageStoryCopy(role,strict,alter=()=>{}){
+  return variant(parts=>{
+    const first='<w:'+role+'Reference w:type="default" r:id="rStory"/>';
+    const section=(refs)=>'<w:sectPr>'+refs+'</w:sectPr>';
+    const body=refs=>'<w:p><w:pPr>'+section(refs)+'</w:pPr><w:r><w:t>Log</w:t></w:r></w:p>';
+    const image=strFromU8(parts[brief]).match(/<w:drawing\b[\s\S]*?<\/w:drawing>/u)[0];
+    const root=role==='header'?'hdr':'ftr';
+    const path='extra/record.xml';
+    patch(parts,brief,/<w:body>[\s\S]*?<\/w:body>/u,'<w:body>'+body(first)+body(first)+p('Third')+section('')+'</w:body>');
+    patch(parts,links,'</Relationships>',relationship('rStory',role,path)+'</Relationships>');
+    add(parts,path,mime+role+'+xml','<w:'+root+attrs+'>'+p('Shared '+role)+
+      '<w:p><w:hyperlink r:id="rDesk"><w:r><w:t>Notice</w:t></w:r></w:hyperlink></w:p>'+
+      '<w:p><w:r>'+image+'</w:r></w:p></w:'+root+'>');
+    parts['extra/_rels/record.xml.rels']=strToU8(relationships(relationship('rCal','image','../media/calibration.png')+
+      relationship('rDesk','hyperlink',storyLink,' TargetMode="External"')));
+    if(strict){
+      for(const [key,part] of Object.entries(parts))if(key.endsWith('.xml')||key.endsWith('.rels'))
+        parts[key]=strToU8(strFromU8(part).replaceAll(w,'http://purl.oclc.org/ooxml/wordprocessingml/main')
+          .replaceAll(r.slice(0,-1),strictR.slice(0,-1)).replaceAll('w:conformance="transitional"','w:conformance="strict"')
+          .replaceAll('http://schemas.openxmlformats.org/drawingml/2006/','http://purl.oclc.org/ooxml/drawingml/'));
+    }
+    alter(parts,first,path);
+  });
+}
+for(const role of ['header','footer']){
+  const source='extra/record.xml';
+  const cmd={kind:'word.editPageStory',action:'independent',sectionId:'word:section:1',story:role,type:'default'};
+  const get=s=>s.ast().word.sections.map(section=>section[role+'s'][0]);
+  for(const strict of [false,true])test('PT-06 PT-09 '+role+' shared direct reference fork retains story-relative resources '+strict,()=>{
+    const label=role+(strict?'-strict':'-transitional'),bytes=pageStoryCopy(role,strict);
+    let s=open(label+'.docx',bytes);
+    const slots=get(s);
+    assert.deepEqual(slots.map(v=>[v.partPath,v.inherited]),[[source,false],[source,false],[source,true]]);
+    const check=s=>{
+      const [first,second,last]=get(s);
+      assert.equal(first.partPath,source);
+      assert.notEqual(second.partPath,source);assert.equal(last.partPath,second.partPath);
+      assert.deepEqual([first.inherited,second.inherited,last.inherited],[false,false,true]);
+      const rels=s.ast().container.relationshipSets;
+      for(const slot of [first,second,last]){
+        const refs=rels.find(v=>v.sourcePart===slot.partPath).relationships;
+        assert.equal(refs.find(v=>v.id==='rCal').resolvedTarget,'media/calibration.png');
+        assert.equal(refs.find(v=>v.id==='rDesk').target,storyLink);
+        assert.ok(slot.blocks.some(p=>p.runs?.some(run=>run.href===storyLink)));
+      }
+      for(const file of [source,'extra/_rels/record.xml.rels','media/calibration.png'])
+        assert.equal(hash(s.readPart(file)),hash(unzipSync(bytes)[file]));
+    };
+    s=persist(s,label+'-fork',cmd);check(s);
+    s=persist(s,label+'-local',{...cmd,action:'setText',paragraph:0,slot:0,text:'Local '+role});check(s);
+    assert.deepEqual(get(s).map(v=>v.textParagraphs[0][0]),['Shared '+role,'Local '+role,'Local '+role]);
+    s=persist(s,label+'-relink',{...cmd,action:'link'});
+    assert.deepEqual(get(s).map(v=>[v.partPath,v.inherited]),[[source,false],[source,true],[source,true]]);
+    s.close();
+  });
+  test('PT-06 PT-09 '+role+' refuses broken bindings instead of inheriting another section',()=>{
+    const orphan=pageStoryCopy(role,false,parts=>{delete parts[source]});
+    assert.throws(()=>open('orphan.docx',orphan),/Invalid DOCX relationship source/u);
+    for(const [code,alter] of [
+      ['story-root',(parts,_,path)=>patch(parts,path,role==='header'?/w:hdr/gu:/w:ftr/gu,'w:other')],
+      ['story-content-type',parts=>patch(parts,types,mime+role+'+xml',mime+'settings+xml')],
+      ['story-relationship',parts=>patch(parts,links,r+role,strictR+role)],
+      ['external-story',parts=>patch(parts,links,'Target="'+source+'"','TargetMode="External" Target="'+source+'"')],
+      ['missing-story',parts=>{delete parts[source];delete parts['extra/_rels/record.xml.rels']}],
+      ['ambiguous-story-variant',(parts,ref)=>patch(parts,brief,ref,ref+ref)],
+      ['story-variant',(parts,ref)=>patch(parts,brief,ref,ref.replace('default','unknown'))],
+      ['story-relationship',(parts,ref)=>patch(parts,brief,ref+'</w:sectPr></w:pPr><w:r><w:t>Log</w:t></w:r></w:p><w:p><w:r><w:t>Third',ref.replace('rStory','lost')+'</w:sectPr></w:pPr><w:r><w:t>Log</w:t></w:r></w:p><w:p><w:r><w:t>Third')],
+    ]){
+      const bytes=pageStoryCopy(role,false,alter);
+      const s=open('bad-'+role+'.docx',bytes);
+      const issue=s.ast().word.partDiagnostics?.find(d=>d.role===role&&d.code===code);
+      assert.ok(issue,code);
+      const index=Number(issue.sectionId.split(':').at(-1));
+      assert.equal(get(s)[index],undefined);
+      if(index===1)assert.equal(get(s)[2],undefined);
+      if(issue.variant==='default')refusal(s,{...cmd,sectionId:issue.sectionId},/invalid section reference/iu);
+      assert.equal(hash(s.save()),hash(bytes));s.close();
+      report.diagnosed.push(issue);
+    }
+  });
+}

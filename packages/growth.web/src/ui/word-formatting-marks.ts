@@ -1,5 +1,5 @@
 import { element } from './dom.js';
-import { records, stringValue, type Caption, type Fields } from './office-ribbon.js';
+import { object, records, stringValue, type Caption, type Fields } from './office-ribbon.js';
 import { wordPaperPoint, type WordPaperPoint } from './word-paper-input.js';
 import { wordFragmentEnd, wordFragmentStart, wordTextPoint } from './word/render/word-paragraph-flow.js';
 
@@ -66,8 +66,16 @@ export function wordMissingReferences(word: Fields) {
       name: (match[2] ?? match[3])! }] : [];
   });
   const variables = new Set(fields.filter(field => ['ASK', 'SET'].includes(field.command)).map(field => field.name.toLowerCase()));
-  return new Map(fields.filter(field => !['ASK', 'SET'].includes(field.command) && !names.has(field.name.toLowerCase())
+  const missing = new Map(fields.filter(field => !['ASK', 'SET'].includes(field.command) && !names.has(field.name.toLowerCase())
     && (field.command !== 'REF' || !variables.has(field.name.toLowerCase()))).map(field => [field.id, field.name]));
+  const bibliography=object(word.bibliography);
+  const tags=new Set(records(bibliography.sources).map(source=>source.tag));
+  for (const field of records(word.fields)) {
+    if (field.locked || !Array.isArray(field.bibliographyTags)) continue;
+    const absent=field.bibliographyTags.filter(tag=>!tags.has(tag));
+    if (absent.length) missing.set(stringValue(field.id),absent.join(', '));
+  }
+  return missing;
 }
 
 export function mountWordFormattingMarks(root: HTMLElement, signal: AbortSignal, options: {

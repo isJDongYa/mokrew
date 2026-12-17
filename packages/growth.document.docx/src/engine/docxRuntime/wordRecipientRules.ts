@@ -45,39 +45,55 @@ export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart
   return relation && { ...relation, target: relation.resolvedTarget ?? relation.target };
 }
 
-// The legacy Microsoft vocabulary and the standard vocabulary use distinct
-// content types. A part of an unrelated kind must not supply recipient rules.
-export function wordRecipientPart(pkg: WordMergePartReader, relation: Relationship | undefined, wordNamespace: string) {
+const standardType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.mailMergeRecipientData+xml';
+const legacyType = 'application/vnd.ms-word.mailMergeRecipientData+xml';
+export type WordRecipientProblem = 'ambiguous' | 'unresolved' | 'invalid-target' | 'invalid-part';
+type RecipientBinding = { path?: string; root?: NonNullable<WordChild>; problem?: WordRecipientProblem };
+
+// A missing selection means all rows. An invalid selection cannot imply consent
+// to merge all rows, even when the embedded table itself parses successfully.
+export function wordRecipientBinding(pkg: WordMergePartReader, settingsPart: string, odso: WordChild): RecipientBinding {
+  if (!odso) return {};
+  const wordNamespace = odso.name.namespaceUri;
+  const references = childOoxmlElements(odso, wordNamespace, 'recipientData');
+  if (!references.length) return {};
+  if (references.length !== 1) return { problem: 'ambiguous' };
+  const id = wordMergeReferenceId(references[0]);
+  const relation = id && readWordMergeRelationship(pkg, settingsPart, id);
+  if (!relation || wordMergeRelationshipRole(relation.type, wordNamespace) !== 'recipients')
+    return { problem: 'unresolved' };
   const path = internalDocxTarget(relation);
-  if (!path || !relation || wordMergeRelationshipRole(relation.type, wordNamespace) !== 'recipients') return;
+  if (!path || (relation.targetMode !== undefined && relation.targetMode !== 'Internal'))
+    return { problem: 'invalid-target' };
   const type = pkg.partTypes?.get(path);
-  const legacy = type === 'application/vnd.ms-word.mailMergeRecipientData+xml';
-  if (pkg.partTypes && !legacy && type !== 'application/vnd.openxmlformats-officedocument.wordprocessingml.mailMergeRecipientData+xml') return;
+  const legacy = type === legacyType;
+  if (pkg.partTypes) {
+    if (!legacy && type !== standardType) return { problem: 'invalid-part' };
+    for (const [other, contentType] of pkg.partTypes) {
+      if (other !== path && (contentType === standardType || contentType === legacyType)
+          && (!pkg.hasPart || pkg.hasPart(other))) return { problem: 'ambiguous' };
+    }
+  }
   let document;
   if (pkg.readXmlPart && pkg.hasPart) {
-    if (!pkg.hasPart(path)) return;
+    if (!pkg.hasPart(path)) return { problem: 'invalid-target' };
     document = pkg.readXmlPart(path, maxWordRecipientRuleCharacters)?.tree;
   } else {
     const source = pkg.readText(path);
     if (source && source.length <= maxWordRecipientRuleCharacters) document = parseOoxmlXml(source, path);
   }
-  if (!document) return;
+  if (!document) return { problem: 'invalid-part' };
   const root = [OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml, microsoftWordNamespace]
     .map(namespace => childOoxmlElements(document, namespace, 'recipients')[0]).find(Boolean);
-  if (!root) return;
+  if (!root) return { problem: 'invalid-part' };
   const ns = root.name.namespaceUri;
-  if (ns !== microsoftWordNamespace && ns !== wordNamespace) return;
-  if (pkg.partTypes && legacy !== (ns === microsoftWordNamespace)) return;
+  if (ns !== microsoftWordNamespace && ns !== wordNamespace) return { problem: 'invalid-part' };
+  if (pkg.partTypes && legacy !== (ns === microsoftWordNamespace)) return { problem: 'invalid-part' };
   return { path, root };
 }
 
 export function parseWordRecipientRules(pkg: WordMergePartReader, settingsPart: string, odso: WordChild) {
-  if (!odso) return [];
-  const references = childOoxmlElements(odso, odso.name.namespaceUri, 'recipientData');
-  if (references.length !== 1) return [];
-  const id = wordMergeReferenceId(references[0]);
-  const relation = id ? readWordMergeRelationship(pkg, settingsPart, id) : undefined;
-  const root = wordRecipientPart(pkg, relation, odso.name.namespaceUri)?.root;
+  const { root } = wordRecipientBinding(pkg, settingsPart, odso);
   if (!root) return [];
   const ns = root.name.namespaceUri;
   const rules: WordRecipientRule[] = [];

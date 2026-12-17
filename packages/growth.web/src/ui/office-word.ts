@@ -1,3 +1,5 @@
+import { wordCitationTool } from './word-citations.js';
+import { wordLegacyFormTool } from './word-legacy-fields.js';
 import { pageDirectionMenu } from './word-direction.js';
 import { stopWordProtection, wordRestrictionInfo } from './word-edit-restrictions.js';
 import { wordCoverGallery } from './word-cover-gallery.js';
@@ -741,7 +743,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       const caption = name + ' · ' + count;
       return tools.item([caption, caption], count ? resolveBatch(scope, 'accept') : undefined, 'check');
     }) : []);
-  const rejectSelection = tools.action(['拒绝选区修订', 'Reject changes in selection'], 'x', anchor => {
+  const rejectSelection = tools.action(['拒绝选区修订', 'Reject changes in selection'], 'square-x', anchor => {
     const caption: Caption = ['拒绝 ' + selectionIds.length + ' 条修订', 'Reject ' + selectionIds.length + ' changes'];
     tools.app.popups.menu(anchor, [tools.item(caption, resolveBatch({ ids: selectionIds }, 'reject'), 'x')]);
   }, { disabled: !selectionIds.length });
@@ -786,8 +788,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   });
   const bibliographyEditable = !!paragraphId && word.trackChanges !== true && !!bibliography.style;
   const citationTools = [
-    tools.form(['引文', 'Citation'], 'quote', [{ id: 'tag', label: ['文献来源', 'Source'], options: citationOptions }],
-      bibliographyEditable && citationOptions.length ? values => ({ ...at, kind: 'word.insertCitation', sourceTag: values.tag }) : undefined),
+    wordCitationTool(tools,at,citationOptions,bibliographyEditable),
     tools.form(['修改作者', 'Edit author'], 'user-round', [
       { id:'tag', label:['文献来源','Source'], options:citationOptions },
       { id:'author', label:['首位作者姓氏或机构名','First author surname or organization'],value:'' },
@@ -936,7 +937,8 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   const captions = records(word.fields).filter(item => captionBlocks.has(item.paragraphId)
     && /^SEQ(?:\s|$)/iu.test(stringValue(item.instruction)) && item.paragraphId !== paragraphId);
   const captionTools = [
-    ...sourceTools(tools,word,paragraphId,fieldView?.locateField),
+    // Let the command search and collapsed ribbon finish restoring the old selection first.
+    ...sourceTools(tools,word,paragraphId,fieldView && (id=>requestAnimationFrame(()=>fieldView.locateField(id)))),
     tools.action(['题注','Insert caption'],'captions',anchor=>{
       if (captionTarget) wordCaptionDialog(tools,anchor,word,paragraphId,captionTarget);
     },{disabled:!paragraphId || !captionTarget?.objectId || word.trackChanges===true || protection.enforcement===true}),
@@ -945,8 +947,11 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         const label = stringValue(captionBlocks.get(item.paragraphId)?.text);
         return [stringValue(item.id), [label, label]] as const;
       }),
+    }, {
+      id:'part',label:['引用内容','Insert reference to'],options:[
+        ['full',['整项题注','Entire caption']],['number',['仅题注编号','Caption number only']]],
     }], paragraphId && captions.length && word.trackChanges !== true ? values => ({
-      kind: 'word.insertCaptionReference', ...at, captionFieldId: values.field,
+      kind: 'word.insertCaptionReference', ...at, captionFieldId: values.field, referencePart: values.part,
     }) : undefined),
   ];
   const indexEditable = paragraphId && permitted && !protection.enforcement && word.trackChanges !== true;
@@ -1099,7 +1104,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
   });
   const answerPrompt = promptFields.length ? tools.form(['回答域提示', 'Answer field prompt'], 'text-cursor-input', [
     { id: 'id', label: ['域提示', 'Field prompt'], options: promptFields.map(field => {
-      const prompt = stringValue(object(field.interactive).prompt);
+      const prompt = stringValue(object(field.interactive).prompt) || stringValue(field.instruction);
       return [stringValue(field.id), [prompt, prompt]] as const;
     }) },
     { id: 'answer', label: ['回答', 'Answer'], type: 'textarea' },
@@ -1162,7 +1167,9 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         label: stringValue(field.name), run: () => pick(field),
       })));
     }, { disabled: word.trackChanges === true || object(object(word.settings).documentProtection).enforcement === true }) : undefined;
+  const legacyForm = wordLegacyFormTool(tools, bodyFields, word.trackChanges !== true && review.mode === 'markup');
   const editFields = [
+    ...(legacyForm ? [legacyForm] : []),
     tools.action(['显示域代码', 'Show field codes'], 'code', () => fieldView?.toggle(), { disabled: !fieldChoices.length || !fieldView, pressed: fieldView?.codes }),
     tools.form(['更新选定域', 'Update selected field'], 'refresh-cw', [{ ...chosenField,
       options: fieldChoices.filter(([id]) => bodyFields.some(item => item.id === id && item.locked !== true)) }],
@@ -1562,6 +1569,22 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       run:()=>chooseWordPicture(view,localPicture,{},false,data=>placeTextBox(false,data))}]:[]),
   ]);
   const styleSets=tools.primary(wordStyleSets(tools,word,locked));
+  // Keep common review actions reachable before the whole group folds into a menu.
+  // The full command name remains available to keyboard search and assistive tools.
+  const reviewGroup = (caption: Caption, ...controls: (HTMLElement | undefined)[]) => {
+    const group = tools.group(caption, ...controls);
+    const optional = new Set(['Set proofing language','View editing restrictions','Review tracked moves',
+      'Reject changes in selection','Accept visible changes','Reject visible changes']);
+    const buttons = group.controls.flatMap(node => [node, ...node.querySelectorAll<HTMLElement>('[data-office-command-id]')])
+      .filter(node => optional.has(node.dataset.officeCommandId ?? ''));
+    group.fit = width => {
+      for (const button of buttons) {
+        button.classList.toggle('word-icon-only', width < 1800);
+        button.classList.toggle('office-compact', width < 1800);
+      }
+    };
+    return group;
+  };
   const tabs = [
     tools.tab('home', ['开始', 'Home'],
       tools.group(['剪贴板', 'Clipboard'], clipboardTools),
@@ -1828,11 +1851,13 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         { label: tools.label(['显示源文档', 'Show source documents']), icon: 'columns-2',
           children: [], disabled: true, run: () => {} },
       ],false,'position'))),
-      tools.group(['校对', 'Proofing'], count && tools.primary(count), proofing ? tools.rows([
+      reviewGroup(['校对', 'Proofing'], count && tools.primary(count), proofing ? tools.rows([
         split(tools.action(['拼写建议', 'Spelling suggestions'], 'spell-check', proofing.suggest, {disabled: !proofing.canSuggest}),
           tools.action(['拼写检查', 'Check spelling'], 'chevron-down', proofing.scan,
             {compact: true, disabled: !!protection.enforcement || !window.mokrew?.checkSpelling})),
       ], [
+        tools.action(['设置拼写检查语言','Set proofing language'],'languages',proofing.language,
+          {disabled:!paragraphId||!original||across||!permitted||!!protection.enforcement}),
         tools.action(['自动更正', 'AutoCorrect'], 'replace', proofing.configure),
       ]) : undefined),
       tools.group(['批注', 'Comments'], tools.primary(addComment(['新建批注','New comment'])),
@@ -1845,14 +1870,27 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
             {disabled:review.mode!=='markup' || !records(word.comments).length,compact:true}))])),
       tools.group(['修订', 'Changes'], tools.rows([reviewMode], [reviewAuthors]),
       tools.rows([
+        tools.action(['显示标记','Show markup'],'list-filter',
+          anchor=>review.showMarkup(anchor,revisions,reviewComments,commentPane.refreshFilter),
+          {disabled:!review.marked}),
+      ],[
+        tools.action(['审阅时间','Review dates'],'calendar',
+          anchor=>review.showDates(anchor,revisions,commentPane.refreshFilter),
+          {disabled:!review.marked||!review.canFilterDates(revisions),pressed:review.dateFilter}),
+      ]),
+      tools.rows([
         split(tools.command(['修订', 'Track changes'], 'file-pen-line',
           !protection.enforcement ? { kind: 'word.setTrackChanges', enabled: !word.trackChanges } : undefined,
           { pressed: Boolean(word.trackChanges) }),
         tools.action(['修订选项', 'Tracking options'], 'chevron-down', anchor => tools.app.popups.menu(anchor, [
-          tools.item(['修订','Track changes'], !protection.enforcement
-            ? {kind:'word.setTrackChanges',enabled:!word.trackChanges} : undefined, word.trackChanges ? 'check' : 'file-pen-line'),
+          {...tools.item(['修订','Track changes'], !protection.enforcement
+            ? {kind:'word.setTrackChanges',enabled:!word.trackChanges} : undefined, 'file-pen-line'),
+            shortcut:navigator.platform.startsWith('Mac')?'⇧⌘E':'Ctrl+Shift+E',checked:!!word.trackChanges,checkbox:true},
           {label:tools.label(['修订选项…','Tracking options…']),icon:'settings',run:()=>review.showTrackingOptions(anchor)},
           {label:tools.label(['更改用户名…','Change user name…']),icon:'user-round',run:()=>review.showTracking(anchor)},
+          {...tools.item(['接受对文档所做的所有修订','Accept all changes in document'],allowResolution&&logicalRevisions.length?
+            resolveBatch({ids:logicalRevisions.map(r=>stringValue(r.id))},'accept'):undefined,'check-check'),
+            separated:true,shortcut:navigator.platform.startsWith('Mac')?'⇧⌘7':'Ctrl+Shift+7'},
         ]), { compact: true, disabled: !!protection.enforcement })),
       ], [
         split(tools.action(['审阅窗格','Reviewing pane'],'panel-right',()=>review.setOrientation(review.orientation?undefined:'vertical'),
@@ -1913,7 +1951,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
           () => review.resolveCurrent(id, resolution), { disabled: !allowResolution || !id || review.resolvedIndex !== undefined }),choose)];
       }))),
       tools.group(['选区', 'Selection'], copySelection),
-      tools.group(['限制编辑', 'Restrict editing'], tools.rows([tools.form(['设置保护', 'Set protection'], 'lock', [
+      reviewGroup(['限制编辑', 'Restrict editing'], tools.rows([tools.form(['设置保护', 'Set protection'], 'lock', [
         { id: 'edit', label: ['允许的操作', 'Allow'], options: [['readOnly', ['只读', 'Read only']], ['comments', ['批注', 'Comments']],
           ['forms', ['填写表单', 'Fill forms']], ['trackedChanges', ['修订', 'Tracked changes']]] },
       ], rangeEditable ? values => ({ kind: 'word.setDocumentProtection', protection: { edit: values.edit, enforcement: true, formatting: false } }) : undefined),
@@ -1923,7 +1961,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         { id: 'id', label: ['编辑区间', 'Editable range'], options: permissionOptions },
       ], rangeEditable && permissionOptions.length ? values => ({ kind: 'word.setEditableRange', remove: true, id: values.id }) : undefined),
       stopWordProtection(tools,protection,review.mode==='markup')]),wordRestrictionInfo(tools,word,protection)),
-      tools.group(['批量修订', 'Batch review'], tools.rows([acceptAuthor, rejectSelection, reviewMoves], [
+      reviewGroup(['批量修订', 'Batch review'], tools.rows([acceptAuthor, rejectSelection, reviewMoves], [
         tools.action(['修订类型','Change types'],'list-filter',anchor=>review.showKinds(anchor, revisions, reviewComments, commentPane.refreshFilter),{disabled:!hasReviewItems || !review.marked}),
         filteredReview('accept'), filteredReview('reject')])),
       tools.group(['中文简繁转换','Chinese conversion'],tools.rows([homeText.quick('traditional')],[homeText.quick('simplified')]),
@@ -2187,14 +2225,14 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         run: () => openWordProtectedControl(view, anchor, item),
       })));
     }, { disabled: !fillable.length || review.mode !== 'markup' });
-    const actions = tools.group(['填写窗体', 'Fill form'], fill,
+    const actions = tools.group(['填写窗体', 'Fill form'], fill, ...(legacyForm ? [legacyForm] : []),
       wordRestrictionInfo(tools,word,protection),stopWordProtection(tools,protection,review.mode==='markup'));
     return [tools.tab('developer', ['开发工具', 'Developer'], actions), ...tabs.filter(tab => tab.id === 'view')];
   }
   if (onlyComments || mustTrack) {
     const reason=tools.label(onlyComments ? ['仅允许编辑批注','Only comments can be edited'] : ['强制修订','Tracked changes required']);
     const allowed=new Set(['Copy','Find','Select all','Comments pane','New comment','Delete comments','Previous comment',
-      'Next comment','Stop protection','View editing restrictions','Reviewing pane','Revision display','Review authors','Previous change','Next change','Change types','Word count']);
+      'Next comment','Stop protection','View editing restrictions','Reviewing pane','Revision display','Review authors','Previous change','Next change','Change types','Show markup','Review dates','Word count']);
     for (const tab of tabs) for (const group of tab.groups) {
       if (tab.id==='view' || mustTrack && !protection.formatting && group.caption===tools.label(['字体','Font'])) continue;
       for (const frame of group.controls) for (const node of [frame,...frame.querySelectorAll<HTMLElement>('button,input,select')]) {

@@ -51,8 +51,6 @@ function switchValue(node: Element, name: string): boolean | undefined {
   const property = child(node, name);
   return property && !['false', '0', 'off'].includes(attr(property, 'val') ?? '');
 }
-const relationshipId = (node: Element): string | undefined =>
-  getOoxmlAttribute(node, relationshipAttributes, 'id') ?? getOoxmlAttribute(node, strictRelationshipAttributes, 'id');
 
 export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: string,
   model: ReturnType<typeof parseOoxmlPackageModel>, mainPart?: DocxXmlPart, readXmlPart?: (path: string) => DocxXmlPart) {
@@ -65,12 +63,14 @@ export function readWordAuxiliary(entries: DocxArchiveReader, documentPart: stri
 
   function reference(part: string, node: Element, kind: ReferenceKind): Reference {
     const set = bySource.get(part);
-    const id = relationshipId(node);
-    const linked = id && set?.relationships.find(item => item.id === id);
+    const namespace = node.name.namespaceUri === strictWordprocessingml ? strictRelationshipAttributes : relationshipAttributes;
+    const id = getOoxmlAttribute(node, namespace, 'id');
+    const links = id ? set?.relationships.filter(item => item.id === id) : undefined;
+    const linked = links?.length === 1 ? links[0] : undefined;
     const relationshipPart = set?.relationshipPart ?? posix.join(posix.dirname(part), '_rels', posix.basename(part) + '.rels');
     const result: Reference = { id, part, sourceSpan: positions.get(node), relationshipPart, target: linked ? linked.target : undefined };
     if (!linked) diagnostics.push({ ...result, kind, reason: 'missing-relationship' });
-    else if (!typeSuffix(linked, kind) || linked.targetMode !== 'External') {
+    else if (linked.type !== namespace + '/' + kind || linked.targetMode !== 'External') {
       diagnostics.push({ ...result, kind, reason: 'invalid-relationship' });
     } else if (linked.diagnostic) diagnostics.push({ ...result, kind, reason: 'invalid-external-uri' });
     else result.targetMode = 'External';

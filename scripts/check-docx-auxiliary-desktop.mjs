@@ -194,3 +194,55 @@ export async function checkDocxAuxiliary(context) {
   await toggleMax(false);
   passed('DOCX-V019');
 }
+
+export const attachedTemplateFiles=['docx-39-west-reach-calibration-release.docx'];
+export const masterFiles=[register,chapter];
+async function checkExternalReference(context,template){
+  const {setup}=await import('./check-docx-region-transfer-desktop.mjs');
+  const {evaluate,until,mouseClick,shot,valueOf,passed}=context;
+  const tag=template?'pt14-template':'pt16-master';
+  const d=await setup(context,template?attachedTemplateFiles[0]:register,tag);
+  const label=template?'关联模板':'子文档';
+  const target=template?'https://example.org/west-reach/templates/release.dotx':chapter;
+  const inspect=async stage=>{
+    const edit='button.document-mode[aria-label="编辑"]';
+    if(await evaluate('Boolean(document.querySelector('+JSON.stringify(edit)+'))'))await mouseClick(edit);
+    await d.observe(wordEditor);
+    await mouseClick(fileMenu);
+    const command='[role=menuitem][aria-label="文档属性"]';
+    await d.observe(command);await mouseClick(command);
+    const info=await until(()=>evaluate('('+function(name,target){
+      const rows=[...document.querySelectorAll('.office-properties .office-property')];
+      const row=rows.find(card=>card.innerText.includes(name)&&card.innerText.includes(target));
+      if(!row)return;
+      row.scrollIntoView({block:'center'});
+      return {label:row.innerText,requests:performance.getEntriesByType('resource').filter(r=>r.name===target).length,
+        missing:rows.some(el=>el.innerText.includes('rUnlistedChapter')),
+        imported:[...document.querySelectorAll('.document-body p')].some(el=>el.textContent.includes('Downstream Lift Gate Procedure'))};
+    }+')('+JSON.stringify(label)+','+JSON.stringify(target)+')'),'reference visible in local properties');
+    assert.equal(info.requests,0);assert.equal(info.imported,false);
+    if(!template)assert.ok(info.missing);
+    await d.step(stage,info);await shot(tag+'-'+stage);
+    await mouseClick('.office-properties:not([hidden]) .office-side-title button');
+  };
+  const verify=async updated=>{
+    const current=await d.word();
+    const count=blocks=>blocks.filter(p=>p.text===savedText).length;
+    assert.equal(count(current.blocks),count(d.original.blocks)+Number(updated));
+    if(template)assert.deepEqual(current.settings.template,d.original.settings.template);
+    else assert.ok(!current.blocks.some(b=>b.text?.includes('Downstream Lift Gate Procedure')));
+  };
+  await inspect('before');
+  await mouseClick('[role=tab][aria-label="插入"]');
+  await d.command('插入段落');await d.observe('.form-popover textarea');
+  await valueOf('.form-popover textarea',savedText);
+  await mouseClick('.form-popover button[type=submit]');
+  await d.count(1);await verify(true);
+  await d.back('撤销',0);await verify(false);
+  await d.back('重做',1);await verify(true);
+  await d.save(/^word\/document\.xml$/u);
+  await verify(true);await inspect('reopened');
+  passed(template?'PT-14':'PT-16');
+}
+export const checkAttachedTemplate=context=>checkExternalReference(context,true);
+export const checkMasterReference=context=>checkExternalReference(context,false);

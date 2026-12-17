@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { channel } from 'node:diagnostics_channel';
@@ -336,4 +336,47 @@ test('WM-28 local template preserves its header relationship, query metadata and
   doc.close();
   copy('WM-28-template.docx',saved);
   copy('WM-28.json',JSON.stringify(summary,null,2)+'\n');
+});
+
+test('PT-17 separate embedded CSV and TSV sources from external links in both document families',async()=>{
+  const strictName='docx-37-canal-service-notice-strict.docx';
+  for(const [doc,ns] of [[file,'http://schemas.openxmlformats.org/officeDocument/2006/relationships'],
+    [strictName,'http://purl.oclc.org/ooxml/officeDocument/relationships']]){
+    for(const [ext,separator,media] of [['csv',',','text/csv'],['tsv','\t','text/tab-separated-values']]){
+      const bytes=readFileSync(join(root,doc)),session=open(doc,bytes),original=session.ast();
+      const rows=[['001','Lin','北海'],['002','Bo','']];
+      const data=Buffer.from([['ID','Given','City'],...rows].map(row=>row.join(separator)).join('\r\n'));
+      const sourceName='dispatch.'+ext;
+      session.apply({kind:'word.setMailMergeSource',sourceName,dataBase64:data.toString('base64')});
+      const check=s=>{
+        const word=s.ast().word,source=word.mailMergeSource,odso=word.settings.mailMerge.odso;
+        assert.equal(source.kind,'table');assert.deepEqual(source.records,rows);
+        assert.equal(odso.columnDelimiter,separator.charCodeAt(0));
+        assert.equal(odso.sourcePartPath,source.partPath);
+        assert.equal(odso.fieldMappings.find(r=>r.mappedName==='City').column,2);
+        assert.equal(source.mappings.City,'City');
+        assert.equal(s.read({scope:'fields'}).word.mailMergeSource.recordCount,2);
+        assert.equal(s.read({scope:'fields'}).word.mailMergeSource.records,undefined);
+      };
+      check(session);
+      const draft=session.ast();
+      assert.ok(session.undo());assert.equal(session.ast(),original);assert.deepEqual(session.serialize(),bytes);
+      assert.ok(session.redo());assert.equal(session.ast(),draft);
+      const saved=session.save(),parts=unzipSync(saved);
+      const part=draft.word.mailMergeSource.partPath;
+      assert.deepEqual(Buffer.from(parts[part]),data);
+      const settings=draft.word.settings.partPath,owner=posix.dirname(settings);
+      const relationships=posix.join(owner,'_rels',posix.basename(settings)+'.rels');
+      const links=Buffer.from(parts[relationships]).toString();
+      assert.ok(links.includes(ns+'/mailMergeSource"'));
+      assert.ok(links.includes('Target="'+posix.relative(owner,part)+'"'));
+      assert.doesNotMatch(links,/mailMergeSource[^>]*TargetMode="External"/u);
+      assert.ok(Buffer.from(parts['[Content_Types].xml']).toString().includes('ContentType="'+media+'"'));
+      const reopened=open(doc,saved);
+      check(reopened);
+      assert.equal((await reopened.validateSchema()).issueCount,0);
+      copy('pt17-'+draft.word.documentFamily+'-'+ext+'.docx',saved);
+      reopened.close();session.close();
+    }
+  }
 });

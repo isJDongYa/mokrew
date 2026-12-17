@@ -2678,24 +2678,35 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         startOffset: candidate.start, endOffset: candidate.end, expected: candidate.word }], replacement,
     } }, undefined, { before, after });
   }
-  const wordLanguage = button(local(['校对语言', 'Proofing language']), event => {
+  function chooseWordLanguage(anchor:HTMLElement) {
     const paragraph = wordTarget.paragraph;
     const id = text(paragraph?.id);
-    if (!id || !wordEditable()) return;
+    const selection=wordTarget.revisionRange,revision=document?.revision;
+    if (!id || !wordEditable() || paperInput.composing ||
+        selection && selection.start.paragraphId!==selection.end.paragraphId) return;
     const length = text(paragraph?.text).length;
     const start = wordTarget.start ?? 0;
     const end = wordTarget.end ?? length;
-    app.form(event.currentTarget as HTMLElement, [{ id: 'locale', label: local(['语言标签', 'Language tag']),
-      value: selectedWordLocale() }], ({ locale }) => applyCommand({ command: {
-        kind: 'word.setRunFormat', paragraphId: id, startOffset: start === end ? 0 : start,
-        endOffset: start === end ? length : end, format: { language: locale?.trim() },
-      } }));
-  }, undefined, 'word-proofing-status');
+    const before=currentWordRange();
+    app.form(anchor, [{ id: 'locale', label: local(['语言标签', 'Language tag']),
+      value: selectedWordLocale() }], ({ locale }) => {
+      if(disposed||!wordEditable()||document?.revision!==revision)
+        throw new Error(local(['文稿已更改，请重新选择文字。','Document changed. Select the text again.']));
+      return applyCommand({command:{
+        kind:'word.setRunFormat',paragraphId:id,startOffset:start===end?0:start,
+        endOffset:start===end?length:end, format:{language:locale?.trim()},
+      }},undefined,before?{before,after:before}:undefined);
+    });
+  }
+  const wordLanguage=button(local(['校对语言', 'Proofing language']),
+    event=>chooseWordLanguage(event.currentTarget as HTMLElement),undefined,'word-proofing-status');
   status.insertBefore(wordLanguage, wordDirtyStatus);
   function syncWordLanguage(): void {
     const current = selectedWordLocale();
     wordLanguage.hidden = document?.format !== 'docx';
-    wordLanguage.disabled = !wordEditable() || !text(wordTarget.paragraph?.text);
+    const range=wordTarget.revisionRange;
+    wordLanguage.disabled = !wordEditable() || !text(wordTarget.paragraph?.text)
+      || !!range&&range.start.paragraphId!==range.end.paragraphId;
     wordLanguage.textContent = current || local(['校对语言', 'Proofing language']);
   }
   const officeFontWarnings = (): string[] => document?.format === 'docx' ? missingWordFonts(wordTypography)
@@ -4266,6 +4277,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     },
   };
   wordMailMerge = createWordMailMerge(view, {
+    shadeFields: visible => documentRoot.toggleAttribute('data-word-merge-shading',visible),
+    rememberSelection: () => {
+      const range=currentWordRange(), revision=document?.revision;
+      if (!range) return;
+      return ()=>requestAnimationFrame(()=>{
+        if (!disposed && document?.revision===revision && wordEditable()) placeWordRange?.(range,true);
+      });
+    },
     snapshot: () => obj(snapshot.word),
     revision: () => document?.revision,
     reload: load,
@@ -4816,7 +4835,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           else if (sample) setWordFormatBrush({ ...sample, persistent: false });
         },
       }, wordEditable() ? {
-        scan: scanWordSpelling,
+        scan: scanWordSpelling,language:chooseWordLanguage,
         canSuggest: Boolean(wordSuggestionTarget()), suggest: anchor => app.act(() => showWordSuggestions(anchor)),
         configure: anchor => openWordAutoCorrect(app, anchor, selectedWordLocale()),
       } : undefined, wordPair, wordMailMerge, {
@@ -5259,7 +5278,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         const current=sections.findIndex(section=>section.id===edit.target.sectionId);
         const region = (side:WordPageStory['story'],offset:number,bySection=false)=>{
           const selector='[data-word-story="'+side+'"]';
-          if (!bySection) return wordPapers[edit.page-1+offset]?.querySelector<HTMLElement>(selector);
+          if (!bySection) {
+            // Parity padding has a physical page number but no editable page story.
+            let page = edit.page - 1 + offset;
+            while (offset && wordPapers[page]?.hasAttribute('data-blank-section-page')) page += offset;
+            return wordPapers[page]?.querySelector<HTMLElement>(selector);
+          }
           const id=sections[current+offset]?.id;
           if (!id) return;
           const pages=wordPapers.filter(page=>page.dataset.wordSection===id && page.querySelector(selector));
@@ -8175,6 +8199,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         if (typeof run.fieldId === 'string') {
           span.dataset.wordFieldId = run.fieldId;
+          if (!printing && /^MERGEFIELD(?:\s|$)/iu.test(instruction.trimStart())) span.dataset.wordMergeField = '';
           if (!printing && !fieldCodeVisible && instruction.trimStart().startsWith('=') && run.text === '#DIV/0!') {
             span.title = local(['公式的除数不能为零', 'Cannot divide by zero']);
             span.setAttribute('aria-description',span.title);
@@ -11154,6 +11179,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           return;
         }
       }
+      // A new paper selection may arrive after edit permission but before
+      // the edit projection is mounted. Prefer it to the saved reading range.
+      if (switchingMode && restoreWordSelection && document?.format === 'docx' && !cells && event.target.closest('[data-paragraph]')) {
+        const range = wordPaperSelection(documentRoot) ?? visibleWordTextRange();
+        if (range) {
+          wordModeSelection = { revision: document.revision, range };
+          if (wordEditable()) wordHistorySelection = range;
+        }
+      }
       selectWord(caret || event.target, selection, undefined, cells);
       flushWordRibbon();
       if (wordFormatBrush && paragraph && wordEditable()) {
@@ -11474,6 +11508,19 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const mac=navigator.platform.startsWith('Mac');
       const primary=mac ? event.metaKey : event.ctrlKey;
       const key=event.code || 'Key'+event.key.toUpperCase();
+      if(primary && !(mac?event.ctrlKey:event.metaKey) && event.shiftKey && !event.altKey
+          && !event.isComposing && !paperInput.composing && (key==='KeyE'||key==='Digit7') && wordReview.mode==='markup'){
+        const word=obj(snapshot.word);
+        if(obj(obj(word.settings).documentProtection).enforcement)return;
+        const ids=wordLogicalRevisions(list(word.revisions)).map(r=>text(r.id));
+        if(key==='Digit7'&&!ids.length)return;
+        event.preventDefault();
+        event.stopPropagation();
+        if(!event.repeat)app.act(()=>tools.dispatch(key==='KeyE'
+          ?{kind:'word.setTrackChanges',enabled:!word.trackChanges}
+          :{kind:'word.resolveRevisions',scope:{ids},resolution:'accept'}));
+        return;
+      }
       if(primary && !(mac?event.ctrlKey:event.metaKey) && !event.shiftKey && key==='KeyP' && !event.isComposing && !paperInput.composing) {
         event.preventDefault();
         event.stopPropagation();

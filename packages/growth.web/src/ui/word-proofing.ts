@@ -11,6 +11,7 @@ type AutoCorrectRule = { word: string; replacement: string };
 export type WordProofing = {
   canSuggest: boolean;
   scan(anchor: HTMLElement): void;
+  language(anchor: HTMLElement): void;
   suggest(anchor: HTMLElement): void;
   configure(anchor: HTMLElement): void;
 };

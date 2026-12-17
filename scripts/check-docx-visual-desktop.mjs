@@ -22234,28 +22234,7 @@ export async function checkDocxPaperPermissions(context) {
   const selector = paper + ' p[data-paragraph=' + JSON.stringify(line.id) + ']';
   const from = line.text.indexOf('Flow');
   const to = line.text.indexOf('. Locked tail.');
-  const select = async (start, end) => {
-    const points = await evaluate(`(() => {
-      const p = document.querySelector(${JSON.stringify(selector)});
-      p.scrollIntoView({block:'center'});
-      function point(offset) {
-        const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
-        while (walker.nextNode()) {
-          if (offset > walker.currentNode.length) { offset -= walker.currentNode.length; continue }
-          const r = new Range();
-          r.setStart(walker.currentNode, offset);
-          r.collapse(true);
-          const b = r.getBoundingClientRect();
-          return { x: b.left + .1, y: b.top + b.height / 2 };
-        }
-      }
-      return [point(${start}), point(${end})];
-    })()`);
-    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...points[0], button: 'left', buttons: 1, clickCount: 1 });
-    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[1], button: 'left', buttons: 1 });
-    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...points[1], button: 'left', clickCount: 1 });
-    assert.equal(await evaluate('getSelection().toString()'), line.text.slice(start, end));
-  };
+  const select = (start,end) => dragWordParagraphText(context,selector,line.text,start,end);
   await select(from, to);
   await mouseClick(ribbon + ' [role=tab][aria-label="审阅"]');
   await mouseClick(action('允许编辑选区'));
@@ -23276,4 +23255,27 @@ export async function checkDocxCoreOverlayTargets(context) {
   await shot('docx-k222-reopened');
   record('k222-targets',name,report);
   passed('DOCX-K-222');
+}
+
+export async function dragWordParagraphText({evaluate,call},selector,text,start,end) {
+  const points = await evaluate(`(() => {
+    const p = document.querySelector(${JSON.stringify(selector)});
+    p.scrollIntoView({block:'center'});
+    function point(offset) {
+      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        if (offset > walker.currentNode.length) { offset -= walker.currentNode.length; continue }
+        const r = new Range();
+        r.setStart(walker.currentNode, offset);
+        r.collapse(true);
+        const b = r.getBoundingClientRect();
+        return { x: b.left + .1, y: b.top + b.height / 2 };
+      }
+    }
+    return [point(${start}), point(${end})];
+  })()`);
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...points[0], button: 'left', buttons: 1, clickCount: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[1], button: 'left', buttons: 1 });
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...points[1], button: 'left', clickCount: 1 });
+  assert.equal(await evaluate('getSelection().toString()'), text.slice(start, end));
 }

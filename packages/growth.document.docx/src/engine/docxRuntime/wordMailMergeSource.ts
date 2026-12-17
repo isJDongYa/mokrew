@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
-import { parseWordRecipientRules, readWordMergeRelationship, wordMergeReferenceId, wordMergeRelationshipRole, wordExcludedRecipients, type WordMergePartReader, type WordRecipientRule } from './wordRecipientRules.js';
+import { parseWordRecipientRules, readWordMergeRelationship, wordMergeReferenceId, wordMergeRelationshipRole, wordExcludedRecipients, type WordMergePartReader, type WordRecipientProblem, type WordRecipientRule } from './wordRecipientRules.js';
 
 export const maxWordMailMergeSourceBytes = 4 * 1024 * 1024;
 // Word reads its predefined data mappings by their position in w:odso.
@@ -14,10 +14,10 @@ type RecipientRole = typeof wordRecipientRoles[number];
 type WordMergeTable = { columns: string[]; records: string[][] };
 type MergeMappings = Record<string, string>;
 export type WordMailMergeSource = { kind: 'missing' | 'external' | 'unsupported'; sourceName: string } | {
-  kind: 'table'; sourceName: string; partPath: string; columns: string[]; records: string[][]; mappings: MergeMappings; recipientRules?: WordRecipientRule[]; excludedRecords?: number[];
+  kind: 'table'; sourceName: string; partPath: string; columns: string[]; records: string[][]; mappings: MergeMappings; recipientProblem?: WordRecipientProblem; recipientRules?: WordRecipientRule[]; excludedRecords?: number[];
 };
 type WordPackage = WordMergePartReader & { readBuffer(path: string): Uint8Array | null };
-type NativeMergeSettings = { odso?: { fieldMappings?: Array<{ name?: string; column?: number; mappedName?: string }> } };
+type NativeMergeSettings = { odso?: { recipientProblem?: WordRecipientProblem; fieldMappings?: Array<{ name?: string; column?: number; mappedName?: string }> } };
 const knownRoles = new Set<string>([...wordRecipientRoles, 'Courtesy Title']);
 
 const roleAliases: Partial<Record<RecipientRole, string[]>> = {
@@ -47,12 +47,13 @@ export function defaultWordMergeMappings(columns: string[]): MergeMappings {
   return mappings;
 }
 
-export function wordMailMergeMappings(input: unknown, columns: string[]): MergeMappings {
+export function wordMailMergeMappings(input: unknown, columns: string[], referenced: readonly string[] = []): MergeMappings {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new TypeError('Invalid DOCX mail merge mappings');
   const allowed = new Set(columns);
+  const aliases = new Set(referenced);
   const mappings: MergeMappings = Object.create(null);
   for (const [role, value] of Object.entries(input)) {
-    if (!knownRoles.has(role) || typeof value !== 'string' || (value && !allowed.has(value))) throw new TypeError('Invalid DOCX mail merge field mapping');
+    if ((!knownRoles.has(role) && !aliases.has(role)) || typeof value !== 'string' || (value && !allowed.has(value))) throw new TypeError('Invalid DOCX mail merge field mapping');
     if (value) mappings[role] = value;
   }
   return mappings;
@@ -148,10 +149,13 @@ export function parseWordMailMergeSource(pkg: WordPackage, settingsRoot: any, se
     const named = table.columns.find(column => columnKey(column) === columnKey(entry.name ?? ''));
     const column = named ?? (typeof entry.column === 'number' ? table.columns[entry.column] : undefined);
     const role = olderEchoMapping && entry.mappedName === 'Courtesy Title' ? 'Courtesy Title'
-      : predefinedRole.get(matchingRoleKey(entry.mappedName ?? '')) ?? wordRecipientRoles[index];
+      : predefinedRole.get(matchingRoleKey(entry.mappedName ?? '')) ?? wordRecipientRoles[index] ?? entry.mappedName;
     if (!role) continue;
     if (column) mappings[role] = column;
     else if (Object.hasOwn(mappings, role)) delete mappings[role];
+  }
+  if (merger.odso?.recipientProblem) {
+    return { kind: 'table', sourceName, partPath, ...table, mappings, recipientProblem: merger.odso.recipientProblem };
   }
   const recipientRules = parseWordRecipientRules(pkg, settingsPart, odso);
   const excludedRecords = wordExcludedRecipients(table.records, recipientRules);

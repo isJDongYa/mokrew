@@ -364,12 +364,31 @@ export async function checkRibbonTracking(context){
     await d.back('撤销',n-1);assert.deepEqual(summary(await d.word()),before);
     await d.back('重做',n);assert.deepEqual(summary(await d.word()),after);
   };
-  await d.click(action('修订选项'));
-  await d.click('[role=menuitem][aria-label="更改用户名…"]');
-  await valueOf(form+' input[aria-label="本机修订作者"]',author);
+  const authorInput=form+' input[aria-label="本机修订作者"]';
+  const authorForm=async()=>{
+    await d.click(action('修订选项'));
+    await d.click(menuItem('更改用户名…'));
+    await d.observe(authorInput);
+    return context.evaluate('document.querySelector('+JSON.stringify(authorInput)+').value');
+  };
+  const previous=await authorForm();
+  assert.ok(previous&&previous!==author);
+  await valueOf(authorInput,'Discarded QA');await d.close(form);
+  assert.equal(await authorForm(),previous);
+  await valueOf(authorInput,author);
   await d.click(form+' button[type=submit]');
+  assert.equal(await authorForm(),author);await d.close(form);
+  await d.step('cancel and apply local author',{previous,author,existing:revisions(base)});
   await d.count(0);
-  await edit('tracking on',1,()=>d.click(action('修订')),w=>assert.equal(w.trackChanges,true));
+  const checkTracking=async(on,apply=false)=>{
+    await d.observe(action('修订')+'[aria-pressed="'+on+'"]');
+    await d.click(action('修订选项'));
+    const choice=checkItem('修订')+'[aria-checked="'+on+'"]';
+    await d.observe(choice);
+    if(apply)await d.click(choice);else await d.close(choice);
+  };
+  await edit('enable through tracking menu',1,()=>checkTracking(false,true),w=>assert.equal(w.trackChanges,true));
+  await checkTracking(true);
   const extra=w=>w.revisions.filter(r=>!ids(base).includes(r.id));
   const track=(w,kind,text)=>{
     const item=extra(w).find(r=>r.type===kind);assert.ok(item,kind);
@@ -392,7 +411,11 @@ export async function checkRibbonTracking(context){
   await d.count(4);assert.deepEqual(summary(await d.word()),summary(tracked));
   await displayMode(context,d,'标记视图','markup');
   await d.count(4);await d.click(tab('review'));
-  await edit('tracking off',5,()=>d.click(action('修订')),w=>assert.equal(w.trackChanges,false));
+  await edit('tracking off via shortcut',5,async()=>{
+    await d.clickGlyph(line(heading.id),1);
+    await d.press('E','KeyE',69,modifier);
+  },w=>assert.equal(w.trackChanges,false));
+  await d.click(tab('review'));await checkTracking(false);
   const direct=w=>{
     assert.equal(w.trackChanges,false);assert.deepEqual(revisions(w),revisions(tracked));
   };
@@ -411,7 +434,8 @@ export async function checkRibbonTracking(context){
   assert.ok(strFromU8(data[main]).includes('Local QA'));
   assert.deepEqual(summary(await d.word()),final);
   assert.deepEqual(notes(await d.word()),notes(base));
-  await d.step('reopened',final);passed('UI-T247');
+  assert.deepEqual(revisions(await d.word()).filter(r=>ids(base).includes(r.id)),revisions(base));
+  await d.step('reopened',final);passed('UI-T247','UI-L100','UI-L102');
 }
 
 const sampleTags=['D036','D037','D038'];
@@ -999,4 +1023,428 @@ export async function checkRibbonCommentPane(context){
   assert.deepEqual(closed.body,initialView.body);
   assert.deepEqual(again.body,first.body);
   passed('UI-T246');
+}
+
+export const reviewDefaults=[D008],reviewChanges=[D036],reviewComments=[D038];
+const menuItem=name=>'[role=menuitem][aria-label="'+name+'"]';
+const checkItem=name=>'[role=menuitemcheckbox][aria-label="'+name+'"]';
+const modifier=(process.platform==='darwin'?4:2)|8;
+const submit=form+' button[type=submit]:enabled';
+async function markupChoice(d,name,checked){
+  await d.click(action('显示标记'));
+  const item=checked===undefined?menuItem(name):checkItem(name)+'[aria-checked="'+checked+'"]';
+  await d.click(item);
+}
+export async function checkReviewDefaults(context){
+  const d=await start(context,D008,'review-defaults');
+  assert.deepEqual(ids(d.original),[]);
+  for(const label of ['修订作者','审阅时间','接受','拒绝','接受修订','拒绝修订'])await d.observe(action(label)+':disabled');
+  await d.click(action('显示标记'));
+  for(const label of ['插入和删除','格式设置','批注'])await d.observe(checkItem(label)+'[aria-checked=true]');
+  for(const label of ['审阅人','审阅时间'])await d.observe(menuItem(label)+':disabled');
+  await context.shot('review-defaults');
+  await d.close(checkItem('格式设置'));
+  await d.click(action('修订选项'));
+  await d.observe(menuItem('接受对文档所做的所有修订')+':disabled');
+  await context.shot('review-defaults-shortcut');
+  await d.step('No changes, no author or date filters, accept and reject disabled');
+  await d.count(0);
+}
+const checkedAuthors=(context)=>context.evaluate('Array.from(document.querySelectorAll(".office-word-review-authors input[type=checkbox]"),e=>[e.ariaLabel,e.checked])');
+async function verifyReview(context,d,label,changes,comments){
+  await d.paint();
+  const marks=await d.marks();
+  const markers=await context.evaluate('Array.from(document.querySelectorAll("[data-word-comment-marker]:not([hidden])"),el=>el.dataset.wordCommentMarker)');
+  const rows=await context.evaluate('Array.from(document.querySelectorAll(".word-local-review [data-change]"),el=>el.dataset.change)');
+  await d.step(label,{marks,markers,rows});
+  assert.deepEqual(sorted(marks.visible),sorted(changes));
+  if(comments)assert.deepEqual(sorted(new Set(markers)),sorted(comments));
+  const w=await d.word();
+  assert.deepEqual(revisions(w),revisions(d.original));
+  assert.deepEqual(notes(w),notes(d.original));
+  assert.equal((await d.status()).dirty,false);
+  await d.count(0);
+  return rows;
+}
+export async function checkReviewMarkup(context){
+  const d=await start(context,D036,'review-markup'),all=ids(d.original);
+  const format=['415','417'],words=all.filter(id=>!format.includes(id));
+  const verify=(label,changes,comments=['0'])=>verifyReview(context,d,label,changes,comments);
+  const bold=()=>context.evaluate('Array.from(document.querySelectorAll(".office-page p span")).some(s=>s.textContent.includes("signal plate") && +getComputedStyle(s).fontWeight>=600)');
+  await verify('all changes',all);
+  await markupChoice(d,'插入和删除',true);
+  await verify('only formatting',format);
+  await context.shot('review-markup-format');
+  await markupChoice(d,'批注',true);
+  await verify('only formatting without comments',format,[]);
+  await markupChoice(d,'批注',false);
+  await verify('comments restored independently',format);
+  await markupChoice(d,'插入和删除',false);
+  await verify('restore text and structure',all);
+  await markupChoice(d,'格式设置',true);
+  await verify('format marks hidden',words);
+  assert.equal(await bold(),true);
+  await context.shot('review-markup-text');
+  await markupChoice(d,'格式设置',false);
+  await verify('format marks restored',all);
+  await d.click(action('审阅窗格'));
+  await d.click(pane+' [data-change="417"]');
+  await d.observe(rev('417')+locate);
+  assert.equal((await d.marks()).selected,'signal plate');
+  await context.shot('review-markup-location');
+  await markupChoice(d,'审阅人');
+  await d.click(authorPanel+' input[aria-label="Luis Reed"]');
+  const before=await checkedAuthors(context);
+  assert.equal(new Map(before).get('Luis Reed'),false);
+  await d.close(authorPanel);
+  const expect=sorted(d.original.revisions.filter(r=>r.author==='Marta Chen').map(r=>r.id));
+  assert.deepEqual(sorted(await verify('Marta Chen only',expect)),expect);
+  await d.click(action('修订作者'));
+  assert.deepEqual(await checkedAuthors(context),before);
+  await context.shot('review-markup-authors');
+  await d.click(authorPanel+' input[aria-label="Luis Reed"]');
+  await d.close(authorPanel);
+  await markupChoice(d,'审阅人');
+  assert.equal(new Map(await checkedAuthors(context)).get('Luis Reed'),true);
+  await d.close(authorPanel);
+  assert.deepEqual(sorted(await verify('authors restored',all)),sorted(all));
+  context.passed('UI-L108','UI-L109','UI-L110','UI-L112');
+}
+export async function checkReviewCommentFilter(context){
+  const d=await start(context,D038,'review-comments');
+  await d.click(action('批注窗格'));
+  await d.click(commentsPane+' button[aria-label=全部]');
+  const roots=['7','14','42','90'];
+  const read=()=>context.evaluate('Array.from(document.querySelectorAll("[data-word-comment-thread]"),el=>[el.dataset.wordCommentThread,Array.from(el.querySelectorAll("[data-word-comment-reply]"),n=>n.dataset.wordCommentReply)])');
+  const before=await read();
+  assert.deepEqual(sorted(before.map(([id])=>id)),sorted(roots));
+  assert.ok(new Map(before).get('42').includes('43'));
+  await verifyReview(context,d,'threads',[],roots);
+  await markupChoice(d,'批注',true);
+  await verifyReview(context,d,'comment anchors hidden',[],[]);
+  assert.deepEqual(await read(),[]);
+  await context.shot('review-comments-hidden');
+  await markupChoice(d,'批注',false);
+  await verifyReview(context,d,'anchors restored',[],roots);
+  assert.deepEqual(await read(),before);
+  await d.click(current('42'));
+  await d.observe('[data-word-comment-leader]');
+  await d.step('threads and replies restored',{before,after:await read()});
+  await context.shot('review-comments-restored');
+  context.passed('UI-L107');
+}
+
+export async function checkReviewOptions(context){
+  const d=await start(context,D036,'review-options');
+  const {valueOf,evaluate,shot}=context;
+  const open=async()=>{
+    await d.click(action('修订选项'));
+    await d.click(menuItem('修订选项…'));
+    await d.observe(form+' select[aria-label="修订显示方式"]');
+  };
+  const read=()=>evaluate('Array.from(document.querySelectorAll(".form-popover form input,.form-popover form select"),n=>n.value)');
+  const original=await d.word(),all=ids(original);
+  await open();
+  const settings=await read();
+  assert.equal(settings[1],'markup');
+  const mode=form+' select[aria-label="修订显示方式"]';
+  await valueOf(mode,'final');await d.close(form);
+  await verifyReview(context,d,'cancel display',all,['0']);
+  await open();
+  assert.deepEqual(await read(),settings);
+  await valueOf(mode,'final');await shot('review-options-draft');
+  await d.click(submit);
+  await d.observe('.document-body[data-word-review-mode="final"]');
+  await verifyReview(context,d,'applied final',[],[]);
+  const visible=await evaluate('Array.from(document.querySelectorAll(".office-page p[data-paragraph]"),p=>p.textContent).join("|")');
+  assert.ok(visible.includes('Midday window 11:45')&&!visible.includes('Dawn window 06:10'));
+  await shot('review-options-final');
+  await displayMode(context,d,'标记视图','markup');
+  await verifyReview(context,d,'reset options',all,['0']);
+  assert.deepEqual((await d.word()).blocks.map(p=>p.text),original.blocks.map(p=>p.text));
+  context.passed('UI-L101');
+}
+
+const dateOf=value=>new Intl.DateTimeFormat('sv-SE',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value));
+export async function checkReviewDates(context){
+  const {shot,valueOf,evaluate}=context;
+  const d=await start(context,D036,'review-dates');
+  const base=d.original,all=ids(base);
+  const days=sorted(new Set(base.revisions.map(r=>dateOf(r.date))));
+  assert.equal(days.length,1);
+  await d.click(action('修订'));await d.count(1);
+  const p=base.blocks.find(p=>p.type==='paragraph'&&p.text?.length>6);
+  await d.observe(action('修订')+'[aria-pressed="true"]');
+  await d.paint();
+  await d.clickGlyph(line(p.id),2);
+  await context.until(async()=> (await d.cursor())?.id===p.id,'editable caret before the new revision');
+  await d.step('tracking on, caret before typing',{tracking:(await d.word()).trackChanges,focus:await evaluate('document.activeElement.className')});
+  await d.typing('QA');await d.count(2);
+  const next=await d.word(),added=next.revisions.find(r=>!all.includes(r.id));
+  assert.equal(added.text,'QA');
+  const day=dateOf(added.date);
+  assert.notEqual(day,days[0]);
+  await d.step('two revision dates',{dates:next.revisions.map(({id,date})=>[id,date,dateOf(date)])});
+  await d.back('撤销',1);assert.deepEqual(revisions(await d.word()),revisions(base));
+  await d.back('重做',2);assert.deepEqual(revisions(await d.word()),revisions(next));
+  await d.click(tab('review'));await d.click(action('审阅窗格'));
+  const period=async(from,to,cancel=false)=>{
+    await d.click(action('审阅时间'));
+    const input=name=>form+' input[aria-label="'+name+'"]';
+    await d.observe(input('起始日期'));
+    await valueOf(input('起始日期'),from);
+    await valueOf(input('结束日期'),to);
+    if(cancel)await d.close(form);else await d.click(submit);
+  };
+  const verify=async(label,expected)=>{
+    await d.paint();
+    const view=await d.marks(),rows=await evaluate('Array.from(document.querySelectorAll(".word-local-review [data-change]"),el=>el.dataset.change)');
+    await d.step(label,{view,rows});
+    assert.deepEqual(sorted(view.visible),sorted(expected));assert.deepEqual(sorted(rows),sorted(expected));
+    assert.deepEqual(revisions(await d.word()),revisions(next));await d.count(2);
+  };
+  await period(days[0],days[0]);
+  await verify('inclusive original day',all);
+  await shot('review-dates-original');
+  await period(day,day,true);
+  await verify('cancel replacement',all);
+  await period(day,day);
+  await verify('new day only',[added.id]);
+  await shot('review-dates-new');
+  await markupChoice(d,'审阅时间');
+  await d.click(form+' button[aria-label="清除时间筛选"]');
+  await verify('clear both endpoints',ids(next));
+  await d.save(/^word\/(?:document|settings)\.xml$/u);
+  const saved=await d.word();
+  assert.deepEqual(revisions(saved),revisions(next));
+  assert.deepEqual(saved.revisions.map(r=>r.date),next.revisions.map(r=>r.date));
+  await d.step('reopened with both days',{days:saved.revisions.map(r=>r.date)});
+  context.passed('UI-L113');
+}
+
+async function resolveScope(context,decision,scope,number){
+  const tag='review-'+decision+'-'+scope,accept=decision==='accept',verb=accept?'接受':'拒绝';
+  const d=await start(context,D036,tag),base=d.original;
+  const all=ids(base),format=['415','417'],text=all.filter(id=>!format.includes(id));
+  const single=accept?'411':'410',kept=base.revisions.find(r=>r.id===single).text;
+  const selected=scope==='current'?[single]:scope==='formats'?format:scope==='visible'
+    ?accept?base.revisions.filter(r=>r.author==='Marta Chen').map(r=>r.id):text:all;
+  const verify=async(label,changed)=>{
+    await d.paint();
+    const current=await d.word(),removed=changed?selected:[];
+    const body=current.blocks.map(b=>b.text).join('|');
+    const bold=!!current.blocks.find(b=>b.text?.includes('signal plate')).runs.find(r=>r.text.includes('signal plate')).bold;
+    const alignment=current.blocks.find(b=>b.text==='Panel status convention').paragraphFormat.alignment;
+    const view=await d.marks();
+    await d.step(label,{view,remaining:ids(current),body,bold,alignment,comments:notes(current)});
+    assert.deepEqual(ids(current),all.filter(id=>!removed.includes(id)));
+    assert.deepEqual(notes(current),notes(base));
+    assert.equal(bold,accept||!removed.includes('417'));
+    assert.equal(alignment,accept||!removed.includes('415')?'right':'left');
+    assert.equal(body.includes('Dawn window 06:10'),!accept||!removed.includes('410'));
+    assert.equal(body.includes('Midday window 11:45'),accept||!removed.includes('411'));
+    if(!changed)assert.deepEqual(revisions(current),revisions(base));
+    return view;
+  };
+  await verify('initial',false);
+  if(scope==='current'){
+    await d.click(action('审阅窗格'));
+    await d.click(pane+' [data-change="'+single+'"]');
+    await d.observe(rev(single)+locate);
+    assert.equal((await d.marks()).selected,kept);
+    await context.shot(tag+'-selected');
+    await d.click(action(verb));
+  }else{
+    if(scope==='visible'&&!accept)await markupChoice(d,'格式设置',true);
+    else if(scope!=='formats')await isolateAuthor(d,'Marta Chen');
+    const visible=(await d.marks()).visible;
+    if(scope==='visible')assert.deepEqual(sorted(visible),sorted(selected));
+    if(scope==='all')assert.equal(visible.length,4);
+    await d.step('scope before resolution',{visible,selected});
+    if(scope==='all'&&accept){
+      await d.click(action('修订选项'));
+      const item=menuItem('接受对文档所做的所有修订');
+      await d.observe(item+':enabled');
+      await context.shot(tag+'-shortcut');
+      await d.click(item);
+      await d.count(1);await verify('menu includes hidden changes',true);
+      await d.back('撤销',0);
+      await verify('before keyboard',false);
+      await d.clickGlyph(line(base.blocks.find(p=>p.type==='paragraph'&&p.text?.length>6).id),2);
+      await d.press('&','Digit7',55,modifier);
+    }else{
+      const select=form+' select[aria-label="处理范围"]';
+      await d.click(action(verb+'修订'));await d.observe(select);
+      await context.valueOf(select,scope);await d.paint();
+      const preview=await context.evaluate('document.querySelector('+JSON.stringify(submit)+')?.textContent');
+      assert.equal(preview,'确认'+verb+' · '+selected.length);
+      await context.shot(tag+'-scope');
+      await d.click(submit);
+    }
+  }
+  await d.count(1);
+  const after=await verify('resolved',true);
+  if(scope==='current'){
+    assert.equal(after.selected,kept);assert.equal(after.collapsed,false);
+    assert.ok(!after.all.includes(single));
+    const next=all[all.indexOf(single)+1];
+    await d.click(action('下一条修订'));
+    await d.observe(rev(next)+locate);
+    await d.step('next remaining change',await d.marks());
+  }
+  if(scope==='visible'){
+    await markupChoice(d,'显示所有标记');
+    const restored=await verify('remaining after removing filters',true);
+    assert.deepEqual(sorted(restored.visible),sorted(all.filter(id=>!selected.includes(id))));
+  }
+  await context.shot(tag+'-after');
+  await d.back('撤销',0);await verify('restored changes',false);
+  await d.back('重做',1);await verify('replayed',true);
+  const saved=await d.save(/^word\/document\.xml$/u);
+  const xml=strFromU8(saved[main]);
+  for(const id of selected)assert.ok(!new RegExp('<w:(?:ins|del|rPrChange|pPrChange)\\b[^>]*w:id="'+id+'"','u').test(xml));
+  await verify('reopened',true);
+  context.passed('UI-L'+number);
+}
+export const checkReviewAcceptCurrent=context=>resolveScope(context,'accept','current',115);
+export const checkReviewAcceptFormats=context=>resolveScope(context,'accept','formats',116);
+export const checkReviewAcceptVisible=context=>resolveScope(context,'accept','visible',117);
+export const checkReviewAcceptAll=context=>resolveScope(context,'accept','all',118);
+export const checkReviewRejectCurrent=context=>resolveScope(context,'reject','current',119);
+export const checkReviewRejectFormats=context=>resolveScope(context,'reject','formats',120);
+export const checkReviewRejectVisible=context=>resolveScope(context,'reject','visible',121);
+export const checkReviewRejectAll=context=>resolveScope(context,'reject','all',122);
+
+export const reviewProofing=['docx-64-cedar-well-proofreading.docx'];
+async function proofingSelection(context,language){
+  const tag=language?'review-language':'review-spelling';
+  const d=await start(context,reviewProofing[0],tag);
+  const {until,evaluate,shot,valueOf}=context;
+  const p=d.original.blocks[1],node=line(p.id),typo='speling';
+  const last=p.text.lastIndexOf(typo);
+  assert.equal(p.text.indexOf(typo),0);assert.ok(last>0);
+  const corrected=p.text.slice(0,last)+'spelling'+p.text.slice(last+typo.length);
+  const view=async(label,changed)=>{
+    const w=await d.word(),target=w.blocks[1],french=w.blocks[3];
+    const spans=block=>block.runs.map(r=>({text:r.text,language:r.language,bold:r.bold,color:r.color}));
+    await d.step(label,{runs:spans(target),french:spans(french)});
+    assert.equal(target.text,changed&&!language?corrected:p.text);
+    const [first,...rest]=target.runs;
+    assert.equal(first.text,typo);
+    assert.equal(first.language,changed&&language?'fr-CA':'en-US');
+    assert.equal(first.bold,true);
+    assert.deepEqual(first.color,p.runs[0].color);
+    assert.ok(rest.every(r=>r.language==='en-US'&&!r.bold));
+    assert.deepEqual(spans(french),spans(d.original.blocks[3]));
+    assert.equal(french.runs[0].language,'fr-CA');
+  };
+  const marks=async(label)=>{
+    const errors=await until(()=>evaluate('('+function(selector){
+      const owner=document.querySelector(selector);
+      const errors=[...CSS.highlights.get('word-spelling-error')??[]].filter(r=>owner?.contains(r.startContainer)&&r.toString()==='speling');
+      if(errors.length!==2)return;
+      return errors.map(r=>({word:r.toString(),lang:r.startContainer.parentElement.closest('[lang]')?.lang,
+        width:r.getBoundingClientRect().width,style:getComputedStyle(r.startContainer.parentElement,'::highlight(word-spelling-error)').textDecorationStyle}));
+    }+')('+JSON.stringify(node)+')'),'two marked misspellings in the target paragraph');
+    await d.step(label,{errors});
+    assert.ok(errors.every(r=>r.width>0&&r.style==='wavy'));
+    return errors;
+  };
+  await view('before',false);
+  if(language){
+    const initial=await marks('initial errors');
+    assert.deepEqual(initial.map(r=>r.lang),['en-US','en-US']);
+    const choose=async(cancel)=>{
+      assert.equal(await d.select(node,node,0,typo.length),typo);
+      await d.click(action('设置拼写检查语言'));
+      const input=form+' input[aria-label="语言标签"]';
+      await d.observe(input);
+      assert.equal(await evaluate('document.querySelector('+JSON.stringify(input)+').value'),'en-US');
+      await valueOf(input,'fr-CA');
+      await shot(tag+(cancel?'-cancel':'-apply'));
+      if(cancel)await d.close(form);else await d.click(submit);
+    };
+    await choose(true);await d.count(0);await view('cancel',false);
+    assert.deepEqual((await marks('after cancellation')).map(r=>r.lang),['en-US','en-US']);
+    await choose(false);
+  }else{
+    const dialog='.word-spelling-dialog';
+    const at=offset=>until(()=>evaluate('(()=>{const m=document.querySelector(".word-spelling-dialog mark");return m?.textContent==="speling"&&m.previousSibling?.textContent.length==='+offset+'})()'),'misspelling at '+offset);
+    await d.clickGlyph(line(d.original.blocks[2].id),3);
+    await d.press('F7','F7',118);
+    await at(0);await shot(tag+'-f7');await d.close(dialog);
+    await d.click(action('拼写检查'));await at(0);
+    await d.click(dialog+' button[aria-label="忽略"]');
+    await at(last);await d.count(0);
+    const options=dialog+' select[aria-label="更改建议"]';
+    await valueOf(options,'spelling');
+    assert.equal(await evaluate('document.querySelector(".word-spelling-dialog input").value'),'spelling');
+    await d.step('skip first occurrence, select replacement for second',{offset:last});
+    await shot(tag+'-suggestion');
+    await d.click(dialog+' button[aria-label="更改"]');
+  }
+  await d.count(1);await view('changed',true);
+  if(language)assert.deepEqual((await marks('errors after changing one language')).map(r=>r.lang),['fr-CA','en-US']);
+  await d.back('撤销',0);await view('undone',false);
+  await d.back('重做',1);await view('redone',true);
+  const archive=await d.save(/^word\/document\.xml$/u);
+  const xml=strFromU8(archive[main]);
+  assert.match(xml,/<w:color w:val="0E628B"\/>[\s\S]*?<w:t(?:\s[^>]*)?>speling<\/w:t>/u);
+  await view('reopened',true);
+  context.passed(language?'UI-L099':'UI-L098');
+}
+export const checkReviewLanguage=context=>proofingSelection(context,true);
+export const checkReviewSpelling=context=>proofingSelection(context,false);
+
+export async function checkReviewPaneLayout(context){
+  const {call,shot,evaluate,until}=context,d=await start(context,D036,'review-layout');
+  const change=async label=>{
+    await d.click(action('审阅窗格选项'));
+    await d.click(menuItem(label));
+  };
+  const measure=()=>evaluate('('+function(){
+    const box=s=>{
+      const el=document.querySelector(s);
+      if(!el)return;
+      const {x,y,width,height,right,bottom}=el.getBoundingClientRect();
+      return {x,y,width,height,right,bottom};
+    };
+    return {pane:box('.word-local-review'),body:box('.document-body'),page:box('.document-body .office-page'),
+      target:box('[data-word-revision-located]'),selection:getSelection().toString()};
+  }+')()');
+  const initial=await measure();
+  await change('垂直审阅窗格');
+  await d.observe(pane+'[data-orientation=vertical]');
+  await d.click(pane+' [data-change="411"]');
+  await d.observe(rev('411')+locate);
+  const before=await measure();
+  assert.ok(before.body.width<initial.body.width);
+  assert.equal(before.selection,'Midday window 11:45');
+  await d.step('vertical and selected',before);await shot('review-layout-vertical');
+  await change('水平审阅窗格');await d.observe(pane+'[data-orientation=horizontal]');
+  const horizontal=await measure();
+  assert.ok(horizontal.body.height<initial.body.height);
+  assert.equal(horizontal.selection,before.selection);
+  const {right,bottom,height}=horizontal.pane;
+  const point={x:right-4,y:bottom-4};
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,...point});
+  for(let dy=4;dy<=56;dy+=4)await call('Input.dispatchMouseEvent',{type:'mouseMoved',button:'left',buttons:1,...point,y:point.y+dy});
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,...point,y:point.y+56});
+  await d.paint();
+  const resized=await measure();
+  await d.step('horizontal resize',{horizontal,resized});
+  assert.ok(resized.pane.height>=height+30);
+  assert.equal(resized.selection,before.selection);
+  await shot('review-layout-resized');
+  await change('关闭审阅窗格');
+  await until(()=>evaluate('!document.querySelector(".word-local-review")'),'review pane closed');
+  const restored=await measure();
+  await d.step('closed and selection retained',restored);
+  assert.equal(restored.selection,before.selection);
+  assert.deepEqual(restored.body,initial.body);
+  assert.ok(restored.target.y>=restored.body.y&&restored.target.bottom<=restored.body.bottom);
+  assert.equal(restored.page.width,initial.page.width);
+  await d.count(0);assert.equal((await d.status()).dirty,false);
+  await shot('review-layout-restored');
+  context.passed('UI-L114');
 }

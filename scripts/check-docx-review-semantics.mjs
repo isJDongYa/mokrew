@@ -1,3 +1,4 @@
+import { formFields } from './docx-interactive-field-cases.mjs';
 // Review and form semantics on fresh fixture copies. Build only the test input
 // in XML. Every edit uses a typed AST command, including the second session.
 import assert from 'node:assert/strict';
@@ -330,4 +331,72 @@ test('RV-11 date insertion with a local time keeps the authored offset and calen
   const read=s=>{const c=controls(s).find(x=>x.title==='回访');return [c.date.fullDate,c.text]};
   assert.deepEqual(read(s),[date,'2028年2月29日']);
   (await cold(s,'RV11-local-time',read)).close();
+});
+
+test('WF020–022 only value-only form fills may change enabled fields in a protected form',async()=>{
+  for(const protection of ['','forms','readOnly','comments','trackedChanges']){
+    let s=open(prompts,formFields(load(prompts),protection));
+    const write=(i,value)=>({kind:'word.fillLegacyFormField',fieldId:fields(s)[i].id,value});
+    assert.deepEqual(result(s),['☒','South','42','☒','45','Cached']);
+    if(protection && protection!=='forms'){
+      refuse(s,write(0,'☐'),/只读|批注|强制修订/u);s.close();continue;
+    }
+    if(protection)refuse(s,fill(s,'12',2),/窗体保护/u);
+    for(const extra of [{instruction:'TIME'},{locked:false},{result:'99'},{fieldId:'missing'}]){
+      refuse(s,{...write(2,'84'),...extra},/only a field id|not found/u);
+    }
+    refuse(s,write(5,'88'),/unlocked DOCX form/u);
+    refuse(s,write(3,'☐'),/disabled/u);
+    refuse(s,write(4,'44'),/unlocked DOCX form/u);
+    refuse(s,write(2,'1234'),/type or length/u);
+    refuse(s,write(2,'xxx'),/type or length/u);
+    refuse(s,write(1,'South'),/dropdown/u);
+    refuse(s,write(0,'false'),/checkbox/u);
+    update(s,write(0,'☐'));update(s,write(1,'North'));update(s,write(2,'187'));
+    s=await cold(s,'WF020-022-'+(protection||'author'),cache);
+    assert.deepEqual(result(s),['☐','North','187','☒','45','Cached']);
+    assert.equal(fields(s)[0].legacyForm.checked,false);
+    assert.equal(fields(s)[0].legacyForm.defaultValue,true);
+    assert.equal(fields(s)[1].legacyForm.selectedIndex,0);
+    if(protection)assert.equal(state(s).settings.documentProtection.edit,protection);
+    s.close();
+  }
+});
+test('WF021 invalid indexes fall back to authored default then first item, unrelated properties cannot enable a fill',()=>{
+  const rows=[wrap('FORMDROPDOWN','',{data:form('ddList','<w:result w:val="8"/>'+list)}),
+    wrap('FORMDROPDOWN','',{data:form('ddList',list.replace('w:val="1"','w:val="8"'))}),
+    wrap('REF Missing','Cached',{data:form('textInput',number)})];
+  const s=open(prompts,body(rows));
+  assert.equal(fields(s)[2].legacyForm,undefined);
+  refuse(s,{kind:'word.fillLegacyFormField',fieldId:fields(s)[2].id,value:'77'},/unlocked DOCX form/u);
+  refresh(s);assert.deepEqual(result(s),['South','North','Cached']);s.close();
+});
+
+for(const style of ['simple','complex'])test('WF019 '+style+' scoped prompt answers follow selected rows without touching the template',()=>{
+  const rows=[wrap('MERGEFIELD Key','Cached',{style}),wrap('FILLIN "Question" \\o','Old',{style}),
+    wrap('FILLIN "Desk" \\d "Station 7"','Old desk',{style}),wrap('FILLIN','Blank',{style}),
+    wrap('FILLIN "Fixed"','Signed',{style,lock:true})];
+  const s=open(prompts,body(rows));
+  update(s,{kind:'word.setMailMergeSource',sourceName:'sites.csv',dataBase64:Buffer.from('Key\r\nNorth\r\nSouth').toString('base64')});
+  const before=s.ast(),bytes=s.serialize(),stateBefore=s.state();
+  const [,once,desk,empty,locked]=fields(s);
+  const fillInAnswers={[once.id]:['Shared'],[desk.id]:['Gate 1',''],[empty.id]:['Shift 1','Shift 2']};
+  const request={rows:[1,0],fillInAnswers};
+  assert.equal(empty.interactive.kind,'fill');
+  for(const [index,expected] of [['South','Shared','Gate 1','Shift 1','Signed'],['North','Shared','Station 7','Shift 2','Signed']].entries()){
+    const preview=s.previewMailMerge({...request,index});
+    assert.deepEqual(preview.word.blocks.map(p=>p.text),expected);
+  }
+  const exportCombined=opts=>s.exportMailMerge({...opts,destination:'combined'});
+  for(const bad of [{[locked.id]:['changed','changed']},{[desk.id]:['only one']},{[empty.id]:['\u0001','ok']},{[once.id]:['1','2']}]){
+    assert.throws(()=>exportCombined({...request,fillInAnswers:{...fillInAnswers,...bad}}),/answer|prompt/iu);
+  }
+  const combined=Buffer.from(exportCombined(request).base64,'base64');
+  const saved=open('merged.docx',combined),lines=state(saved).blocks.map(b=>b.text).filter(Boolean);
+  assert.deepEqual(lines,['South','Shared','Gate 1','Shift 1','Signed','North','Shared','Station 7','Shift 2','Signed']);
+  const next=s.previewMailMerge({rows:[0,1],index:1});
+  assert.deepEqual(next.word.blocks.map(p=>p.text),['South','Old','Old desk','Blank','Signed']);
+  assert.equal(s.ast(),before);assert.deepEqual(s.state(),stateBefore);assert.deepEqual(s.serialize(),bytes);
+  if(out)writeFileSync(join(out,'WF019-prompt-'+style+'.docx'),combined);
+  report.cases.push({id:'WF019-prompt-'+style,lines});saved.close();s.close();
 });
