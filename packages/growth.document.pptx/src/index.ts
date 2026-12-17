@@ -1,11 +1,14 @@
+import { DocumentDevice } from '@mokrew/document/native';
 import { create } from './format.js';
 import { recoverPptxDirectory } from './engine/pptxRuntime/parser/recoverDirectory.js';
 import { createBlankPptx } from './blank.js';
-import { file, processSand } from '@mokrew/contracts/environment-traits';
+import { canvasSand, file, processSand } from '@mokrew/contracts/environment-traits';
 import type { Wiring } from '@mokrew/growth';
 
 export function start(wiring: Wiring) {
+  const device = new DocumentDevice(wiring.optional(canvasSand), '幻灯片文字测量与绘制',
+    request => ['pptx-agent-page', 'presentation-print-page', 'presentation-export-pictures'].includes(String(request.view)));
   return Object.assign(create(wiring.use({ ...file, operations: ['existsSync'] }),
-    wiring.use({ ...processSand, operations: ['spawn'] })), { createBlankPptx, recoverPptxDirectory });
+    wiring.use({ ...processSand, operations: ['spawn'] }), device), { createBlankPptx, recoverPptxDirectory });
 }
 export function release(owner: ReturnType<typeof create>) { return owner.release() }

@@ -1,7 +1,7 @@
 import { PptxDrawingClipboard } from './engine/pptxRuntime/drawingClipboard.js';
 import { PptxSlideClipboard } from './engine/pptxRuntime/slideClipboard.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
-import type { NativeSession } from '@mokrew/document/native';
+import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import { pptxDirectoryErrorCode, officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
@@ -13,11 +13,12 @@ type PresentationSession = NativeSession & {
   validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
 };
 
-export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: Pick<ProcessEnvironment, 'spawn'>) {
+export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: Pick<ProcessEnvironment, 'spawn'>, device?: DocumentDevice) {
   const slideClipboard = new PptxSlideClipboard();
   const drawingClipboard = new PptxDrawingClipboard();
   const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
   return new NativeFormat('pptx', {
+    device,
     policy: () => [
       {rule:'typeface',behavior:'theme-and-script',basis:'document'},
       {rule:'normal-autofit',behavior:'measure-and-reflow',basis:'standard'},
