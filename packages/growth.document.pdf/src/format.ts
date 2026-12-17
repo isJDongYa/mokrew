@@ -1,3 +1,4 @@
+import { displayGeometry,displayRequest,PdfDisplayCache,pdfPolicy,type Tile } from './pdf-display.js';
 import { pdfTextImpact } from './engine/pdfRuntime/editing/pdfTextClearance.js';
 import { createRequire } from 'node:module';
 import { createHash, randomUUID } from 'node:crypto';
@@ -101,10 +102,11 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     }
     return tree;
   }
+  const displayCache=new PdfDisplayCache();
   const signedModels = new WeakMap<OpenDocument, NonNullable<ReturnType<typeof loadProtectedPdfForReading>>>();
   const ocr = imageRecognition(processes.spawn, files.existsSync);
   async function raster(content: Record<string, unknown>, resource: (id: string) => Promise<{ bytes: Uint8Array; mimeType: string } | undefined>,
-    signal: AbortSignal, maxDimension: number, maxScale: number, whitePaper = false) {
+    signal: AbortSignal, maxDimension: number, maxScale: number, whitePaper = false, rasterTile?:Tile) {
     const page = Array.isArray(content.pages) ? record(content.pages[0], 'PDF 页面') : {};
     if (typeof page.width !== 'number' || typeof page.height !== 'number') throw new Error('PDF 页面不可用');
     const [{ createCanvas, Image, DOMMatrix }, { renderPdfPageToCanvas }] = await Promise.all([
@@ -119,7 +121,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
     signal.throwIfAborted();
     const scale = Math.min(maxScale, maxDimension / Math.max(page.width, page.height));
     await renderPdfPageToCanvas({
-      canvas, page: prepared, renderResources: content.renderResources, scale, signal,
+      canvas, page: prepared, renderResources: content.renderResources, scale, signal, rasterTile,
       browserRuntime: { window: { Image, DOMMatrix, DOMException }, document: { createElement: () => createCanvas(1, 1) } },
     });
     if (whitePaper) {
@@ -135,11 +137,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
   }
   return Object.assign(new PdfFormat({
     device: drawing instanceof DocumentDevice ? drawing : undefined,
-    policy: target => [
-      {rule:'coordinates',behavior:'page-user-space',basis:'document'},
-      {rule:'appearance',behavior:target.purpose === 'print' ? 'print-flags' : 'view-flags',basis:'standard'},
-      {rule:'writer',behavior:'revision-and-permission-preflight',basis:'standard'},
-    ],
+    policy: pdfPolicy,
     originalIfUnchanged: true,
     async open(source) {
       const { name, bytes, password, pdfRecipient, pdfExternalXrefFiles } = source;
@@ -553,6 +551,35 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         return inspectSelectedPdfProfile(readingModel, request.profile, signal);
       }
       const document = pdf.createPdfPreviewDocumentSourceFromAst(source.name,readingTree,optionsForRead,!!ast);
+      if (request.view==='pdf-display-tile') {
+        if(!policy.actions.agentRead || access?.copy===false)throw new Error('当前 PDF 的用户权限不允许导出图块。');
+        const desired=displayRequest(request,readingTree.pages.length);
+        const {page,scale,tile}=desired;
+        const cancel=signal??new AbortController().signal;
+        const key=JSON.stringify([desired,optionsForRead.layers]);
+        const verify=()=>{
+          cancel.throwIfAborted();
+          if(native && native.ast?.()!==readingTree)throw new Error('文档修订已变化，请重新读取页面。');
+        };
+        const result=await displayCache.read(source,readingTree,key,async()=>{
+          const preview=await document.createPreviewSnapshot(resourceUrl,{pageOffset:page-1,pageLimit:1},0);
+          const paper=record(preview.pages[0],'PDF 页面');
+          const {resolvePdfCanvasBitmapSize}=await import('@mokrew/document/canvas/pdfCanvasDevice');
+          const geometry=displayGeometry(paper,resolvePdfCanvasBitmapSize(paper,scale),tile,scale);
+          const rendered=await raster(preview,async id=>{
+            const image=await document.readImageResourceBuffer(id);
+            return {bytes:image.buffer,mimeType:image.mimeType};
+          },cancel,Infinity,scale,true,geometry.composition==='tile'?tile:undefined);
+          let canvas=rendered.canvas;
+          if(geometry.composition==='page' && (canvas.width!==tile.width||canvas.height!==tile.height)){
+            canvas=rendered.createCanvas(tile.width,tile.height);
+            canvas.getContext('2d').drawImage(rendered.canvas,-tile.x,-tile.y);
+          }
+          return {...geometry,bytes:Uint8Array.from(canvas.toBuffer('image/png'))};
+        },verify);
+        verify();
+        return {...desired,...result,mimeType:'image/png',documentId:readingTree.documentId,revision:readingTree.revision};
+      }
       if (request.view==='pdf-accessible-page') {
         if (!policy.actions.assistive) throw new Error('当前 PDF 的用户权限不允许辅助阅读。');
         const page=request.page;
