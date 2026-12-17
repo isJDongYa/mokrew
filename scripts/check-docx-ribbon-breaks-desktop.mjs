@@ -553,3 +553,119 @@ export async function rbColumnEdges(context){
   }
   d.finish('T187');
 }
+
+// Exercise the layout tab independently of the insert-tab variants above.
+export const layoutBook=[book];
+export async function qrLayoutPage(c){
+  const d=await scenario(c,'layout-page',book),p=await d.choose(4,10),old=await d.pieces(p);
+  const split=await d.edit('page',()=>d.action('layout','分隔符','分页符','page'));
+  const current=split.after.blocks[4],parts=await d.pieces(current);
+  assert.deepEqual(parts.map(x=>x.text),[p.text.slice(0,10),p.text.slice(10)]);
+  assert.equal(parts[1].n,parts[0].n+1);assert.equal(parts[1].hard,'page');assert.deepEqual(styles(current),styles(p));
+  await marks(c,d);
+  const source='[data-word-hard-break-paragraph="'+p.id+'"][data-word-hard-break-before="page"]';
+  await c.evaluate(q(source)+'.scrollIntoView({block:"center",behavior:"instant"})');await d.idle();
+  const marker='button[data-word-format-mark=page][data-word-format-break="'+p.id+':0"]';
+  await d.observe(marker);const name=await c.evaluate(q(marker)+'.textContent');assert.match(name,/分页/u);
+  await c.shot('layout-page-marker');
+  await d.travel('撤销',split.depth,split.before);
+  const undo=await d.focused();assert.equal(undo.point?.id,p.id);assert.equal(undo.point.offset,10);
+  assert.equal((await d.pieces(p))[0].n,old[0].n);assert.ok(!await c.evaluate('!!'+q(marker)));
+  d.note('positions',{parts,name,undo,old});
+  await d.travel('重做',split.depth+1,split.after);await d.cold('L062');d.finish('L062');
+}
+export async function qrLayoutColumn(c){
+  const d=await scenario(c,'layout-column',book);
+  await d.choose(4,10);
+  const {after}=await d.edit('columns',()=>d.action('layout','分栏','两栏','two'));
+  const p=await d.choose(4,10);
+  const result=await d.edit('break',()=>d.action('layout','分隔符','从新栏开始','column'));
+  const current=result.after.blocks[4],parts=await d.pieces(current);
+  assert.equal(after.sections[0].pageLayout.columns.count,2);
+  assert.deepEqual(fingerprint(result.after).sections,fingerprint(after).sections);
+  assert.deepEqual(parts.map(x=>x.text),[p.text.slice(0,10),p.text.slice(10)]);
+  assert.equal(parts[0].n,parts[1].n);assert.equal(parts[1].hard,'column');
+  assert.equal(parts[1].atColumnStart,true);assert.ok(parts[1].x>parts[0].x+parts[0].width-2);
+  d.note('positions',{parts,layout:after.sections[0].pageLayout});
+  const cold=await d.cold('L063');assert.equal((await d.pieces(cold.w.blocks[4]))[1].hard,'column');d.finish('L063');
+}
+export async function qrLayoutLine(c){
+  const d=await scenario(c,'layout-line',book),p=await d.choose(8,4);assert.ok(p.numberingId);
+  const list=o=>[o.styleId,o.numberingId,o.paragraphFormat?.spaceBefore??0,o.paragraphFormat?.spaceAfter??0];
+  const enter=await d.edit('enter',()=>d.press('Enter','Enter',13)),created=enter.after.blocks.slice(8,10);
+  assert.equal(enter.after.blocks.length,d.original.blocks.length+1);
+  assert.deepEqual(created.map(list),[list(p),list(p)]);assert.notEqual(created[1].id,p.id);
+  await d.travel('撤销',enter.depth,d.original);await d.choose(8,4);
+  const split=await d.edit('line',()=>d.action('layout','分隔符','换行符','line'));
+  const current=split.after.blocks[8];assert.equal(split.after.blocks.length,d.original.blocks.length);
+  assert.equal(current.id,p.id);assert.deepEqual(list(current),list(p));
+  assert.equal(current.text,p.text.slice(0,4)+'\n'+p.text.slice(4));
+  assert.ok(current.runs.some(r=>r.break));assert.ok(list(current)[3]>0);
+  d.note('numbering',{before:list(p),after:list(current),enter:created.map(list),runs:current.runs.map(r=>[r.text,r.break?.kind])});
+  const cold=await d.cold('L064');assert.deepEqual(list(cold.w.blocks[8]),list(p));d.finish('L064');
+}
+export async function qrLayoutNext(c){
+  const d=await scenario(c,'layout-next',book),old=d.original.sections[0];
+  const result=await sectionAt(c,d,'nextPage',4,undefined,'next','layout');
+  const [first,second]=result.after.sections;
+  assert.equal(result.old.n,2);assert.equal(result.frame.n,3);
+  assert.deepEqual(first.pageLayout.margins,old.pageLayout.margins);
+  const parts=s=>s.headers.map(x=>[x.type,x.partPath,x.inherited===true]);
+  assert.deepEqual(parts(first),parts(old));
+  const foot=s=>s.footers.map(x=>[x.type,x.partPath]);
+  assert.ok(foot(old).length);assert.deepEqual(foot(first),foot(old));assert.deepEqual(foot(second),foot(old));
+  d.note('origins',{before:[parts(old),foot(old)],current:[parts(first),foot(first)],after:[parts(second),foot(second)]});
+  await d.cold('L065');d.finish('L065');
+}
+export async function qrLayoutContinuous(c){
+  const d=await scenario(c,'layout-continuous',book),result=await sectionAt(c,d,'continuous',4,undefined,'same','layout');
+  const p=result.left,prior=await d.pieces(p);
+  assert.equal(result.frame.n,result.old.n);await d.choose(5,3);
+  const current=await d.edit('columns',()=>d.action('layout','分栏','两栏','two'));
+  assert.equal(current.after.sections[1].pageLayout.columns.count,2);
+  assert.deepEqual(current.after.sections[0].pageLayout,result.after.sections[0].pageLayout);
+  const now=await d.pieces(current.after.blocks[4]);assert.deepEqual(now,prior);
+  d.note('front',{prior,now,columns:current.after.sections.map(s=>s.pageLayout.columns)});
+  await d.cold('L066');d.finish('L066');
+}
+async function printParity(c,even){
+  const id=even?'L067':'L068',d=await scenario(c,'layout-'+id,book);
+  const insert=async(index,tag)=>{
+    const result=await sectionAt(c,d,even?'evenPage':'oddPage',index,10,tag,'layout');
+    const shouldPad=(result.old.n%2===0)===even,first=result.frame.n;
+    const printed=await preview(c,d,id+'-'+tag,shouldPad?first-1:first);
+    assert.equal(printed[first-1].n,first);assert.equal(printed[first-1].empty,false);
+    assert.deepEqual(printed.map(p=>p.n),result.paper.map(p=>p.n));
+    if(shouldPad){assert.equal(printed[first-2].empty,true);assert.ok(result.paper[first-2].blank)}
+    else assert.equal(first,result.old.n+1);
+    assert.ok(printed.every(p=>!p.mark));
+    const visible=printed.filter(p=>!p.empty);
+    assert.ok(visible.every(p=>p.label===String(p.n)));
+    assert.ok(visible.some(p=>p.footer));
+    assert.equal(printed[first-1].footer,result.paper[first-1].footer);
+    return result;
+  };
+  const first=await insert(even?13:4,'natural');
+  await d.travel('撤销',first.depth,d.original);
+  const restored=await d.pageState();assert.deepEqual(restored,d.initial);d.note('undo-pages',{restored});
+  const second=await insert(even?4:13,'padded');
+  assert.notEqual(first.old.n,second.old.n);
+  await d.cold(id);d.finish(id);
+}
+export const qrLayoutEven=c=>printParity(c,true);
+export const qrLayoutOdd=c=>printParity(c,false);
+
+export const layoutHeaders=['docx-69-tidal-intake-headers.docx'];
+export async function qrLayoutOrigins(c){
+  const d=await scenario(c,'layout-headers',layoutHeaders[0]),old=d.original.sections[0];
+  const result=await sectionAt(c,d,'nextPage',1,undefined,'linked','layout');
+  const [first,second]=result.after.sections;
+  assert.equal(result.old.n,2);assert.equal(result.frame.n,3);
+  const parts=s=>s.headers.map(x=>[x.type,x.partPath]).sort();
+  assert.equal(parts(old).length,3);
+  assert.deepEqual(first.pageLayout.margins,old.pageLayout.margins);
+  assert.deepEqual(parts(first),parts(old));assert.deepEqual(parts(second),parts(old));
+  d.note('origins',{before:parts(old),current:parts(first),after:parts(second)});
+  const cold=await d.cold('L065');assert.deepEqual(parts(cold.w.sections[0]),parts(old));
+  d.finish('L065');
+}
