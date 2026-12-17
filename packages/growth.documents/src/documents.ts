@@ -223,6 +223,7 @@ export class Documents {
   private readonly originals = new Map<string, Buffer>();
   private readonly presence = new WorkbookPresence();
   private readonly workbookRequests = new WorkbookRequests();
+  private readonly workbookSaves = new Map<string, Promise<void>>();
   sheetPresence(id: string, args: Fields) {
     const entry = this.get(id);
     if (entry.format !== 'xlsx') throw new Error('请选择工作簿');
@@ -1394,6 +1395,23 @@ export class Documents {
   }
 
   async save(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {
+    const entry = this.get(id);
+    if (entry.format === 'xlsx') {
+      // Admit every save before waiting so closing the last view drains the
+      // whole queue. Only saves compete for the binding's single receipt.
+      const previous = this.workbookSaves.get(id);
+      const result = this.sessions.snapshot(id, async () => {
+        if (previous) await previous;
+        const live = this.get(id);
+        if (live.revision !== entry.revision || live.path !== entry.path)
+          throw new Error('当前文档已变更，请重新保存');
+        return this.saveInSession(id, target, context);
+      });
+      const release = () => { if (this.workbookSaves.get(id) === tail) this.workbookSaves.delete(id) };
+      const tail = result.then(release, release);
+      this.workbookSaves.set(id, tail);
+      return result;
+    }
     return this.sessions.run(id, () => this.saveInSession(id, target, context));
   }
   private async saveInSession(id: string, target?: string, context?: ToolContext): Promise<ReturnType<Documents['view']>> {

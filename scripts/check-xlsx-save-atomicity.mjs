@@ -17,6 +17,16 @@ const [{ Documents }, { NativeFormat }, { Store, atomicWrite, atomicWriteNew }, 
 ]);
 const fixture = join(test1, '__echoink_document_fixtures__/xlsx/xlsx-66-native-ledger-writeback.xlsx');
 
+// A stalled save used to wait forever for an edit queued behind itself.
+async function progress(promise, step) {
+  let timer;
+  try {
+    return await Promise.race([promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Workbook operation stalled at ' + step)), 15000);
+    })]);
+  } finally { clearTimeout(timer) }
+}
+
 async function casebook(run) {
   const root = fs.mkdtempSync(join(tmpdir(), 'mokrew-xlsx-save-'));
   const path = join(root, basename(fixture));
@@ -72,10 +82,10 @@ test('XLSX-C010 stale compilation cannot publish and the next save uses the newe
     const saving = save();
     const assertOutdated = assert.rejects(saving, /另一个操作修改|当前文档已变更/u);
     try {
-      const capture = await compiled.promise;
+      const capture = await progress(compiled.promise, 'first compilation');
       const staged = capture.ast().worksheets.get('workbook:sheet:1').cells.find(cell => cell.reference === 'C3');
       assert.equal(staged.content.value, 701);
-      await edit('C4', 702);
+      await progress(edit('C4', 702), 'concurrent edit');
     } finally {
       release.resolve();
       provider.serialize = serialize;
@@ -163,5 +173,82 @@ test('XLSX-C011 serialization and publication failures preserve the last valid p
     await edit('C4', 804);
     assert.equal(native().state().dirty, true);
     assert.equal(persisted(copy).C4, 803);
+  });
+});
+
+test('XLSX saves queue separately from edits and closing the workbook drains the second publication', async () => {
+  await casebook(async ({id,path,provider,documents,save,edit,persisted,saveEvidence}) => {
+    const original=fs.readFileSync(path);
+    await edit('C3',901);
+    const captured=[Promise.withResolvers(),Promise.withResolvers()];
+    const release=[Promise.withResolvers(),Promise.withResolvers()];
+    const serializations=[],receipts=[];
+    const compile=provider.serialize.bind(provider),acknowledge=provider.saved.bind(provider);
+    provider.serialize=async (...args)=>{
+      const index=serializations.length;
+      serializations.push(args[2].saveId);
+      const bytes=await compile(...args);
+      captured[index].resolve();
+      await release[index].promise;
+      return bytes;
+    };
+    provider.saved=(...args)=>{
+      acknowledge(...args);
+      receipts.push(args[2]);
+    };
+    let closed=false;
+    const first=assert.rejects(save(),/当前文档已变更/u);
+    try{
+      await progress(captured[0].promise, 'queue entry');
+      await progress(edit('C4',902), 'next revision');
+      const second=save();
+      const closing=documents.discard(id).then(result=>{closed=result.closed});
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(serializations.length,1);
+      assert.equal(closed,false);
+      release[0].resolve();
+      await first;
+      await progress(captured[1].promise, 'queued save');
+      assert.equal(closed,false);
+      assert.notEqual(serializations[0],serializations[1]);
+      assert.deepEqual(receipts,[]);
+      assert.deepEqual(fs.readFileSync(path),original);
+      release[1].resolve();
+      assert.equal((await second).dirty,false);
+      await closing;
+      assert.equal(closed,true);
+      assert.deepEqual(receipts,[serializations[1]]);
+      assert.deepEqual([persisted().C3,persisted().C4],[901,902]);
+      saveEvidence('xlsx-66-last-publication-before-close.xlsx');
+    }finally{for(const gate of release)gate.resolve()}
+  });
+});
+
+test('XLSX refuses a queued Save As when the earlier publication already changed the document identity', async () => {
+  await casebook(async ({root,path,provider,save,edit,persisted})=>{
+    await edit('C3',903);
+    const first=join(root,'first-copy.xlsx'),second=join(root,'wrong-copy.xlsx');
+    const entered=Promise.withResolvers(),release=Promise.withResolvers();
+    const compile=provider.serialize.bind(provider);
+    let calls=0;
+    provider.serialize=async (...args)=>{
+      calls++;
+      const output=await compile(...args);
+      entered.resolve();
+      await release.promise;
+      return output;
+    };
+    const initial=fs.readFileSync(path);
+    const published=save(first);
+    await progress(entered.promise, 'Save As');
+    const stale=assert.rejects(save(second),/当前文档已变更/u);
+    release.resolve();
+    const result=await published;
+    await stale;
+    assert.equal(result.path,first);
+    assert.equal(calls,1);
+    assert.equal(persisted(first).C3,903);
+    assert.equal(fs.existsSync(second),false);
+    assert.deepEqual(fs.readFileSync(path),initial);
   });
 });
