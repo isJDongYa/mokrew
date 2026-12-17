@@ -213,3 +213,55 @@ export function docxFloatFeedback<T extends FloatBox>(history:readonly (readonly
   return {action:'pin',pinned,changed,reason:start<0?'float-anchor-limit':'float-anchor-cycle',
     period:start<0?0:history.length-start} as const;
 }
+
+// Partition the final intact paragraphs at a continuous section boundary.
+// Every column supplies its own measured heights, including collapsed margins.
+// At each trial height the latest reachable start minimizes the height of
+// a given suffix. Do not assume a wider or narrower prior column can fit it.
+export function balanceDocxColumns(columns:readonly (readonly {height:number;before:number;after:number}[])[],limit:number) {
+  const n=columns[0]?.length??0;
+  if(columns.length<2 || n<columns.length || columns.some(c=>c.length!==n))return;
+  const metrics:((start:number,end:number)=>number)[]=[];
+  for(const column of columns){
+    const totals=[0],overlap:number[]=[];
+    for(const [i,item] of column.entries()){
+      const join=i?Math.min(column[i-1]!.after,item.before):0;
+      if(!Number.isFinite(item.height)||item.height<item.before+item.after||item.before<0||item.after<0)return;
+      totals.push(totals[i]!+item.height-join);
+      overlap.push(join);
+    }
+    metrics.push((start:number,end:number)=>totals[end]!-totals[start]!+overlap[start]!);
+  }
+  function fit(capacity:number){
+    const cuts:number[][]=[];
+    for(const [i,height] of metrics.entries()){
+      const cut:number[]=[];
+      let start=-1;
+      for(let end=i+1;end<=n;end++){
+        if(i===0?end===1:cuts[i-1]![end-1]!==undefined)start=end-1;
+        if(start>=0&&height(start,end)<=capacity)cut[end]=start;
+      }
+      cuts.push(cut);
+    }
+    if(cuts.at(-1)![n]===undefined)return;
+    const result=[];
+    let end=n;
+    for(let i=columns.length-1;i>=0;i--){
+      const start=cuts[i]![end]!;
+      result.push({start,end,height:metrics[i]!(start,end)});
+      end=start;
+    }
+    return result.reverse();
+  }
+  let low=0,high=limit+.05;
+  const initial=fit(high);
+  if(!initial||!Number.isFinite(limit))return;
+  let best=initial;
+  // Finer than Chromium's subpixel layout unit.
+  for(let step=0;step<48&&high-low>1/1024;step++){
+    const mid=(low+high)/2,trial=fit(mid);
+    if(trial){best=trial;high=mid}
+    else low=mid;
+  }
+  return best;
+}

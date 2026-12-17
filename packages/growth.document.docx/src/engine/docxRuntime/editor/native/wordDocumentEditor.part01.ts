@@ -38,7 +38,7 @@ import { isWordTableContentEdit, writeWordTableContentEdit } from './wordTableCo
 import { writeWordPageStory, writeWordSectionWatermarks } from './wordPageStoryEditing.js';
 import { writeWordComparisonEdits } from './wordComparisonEditing.js';
 import { moveWordPictureAnchor, shiftWordPictureLayer } from './wordAnchorEditing.js';
-import { collectWordRemoval, replaceWordImage } from './wordDocumentEditor.part07.js';
+import { placeInlineImage, collectWordRemoval, replaceWordImage } from './wordDocumentEditor.part07.js';
 import { isWordTextBoxCommand, writeWordTextBoxCommand } from './wordTextBoxEditing.js';
 import { isWordShapeGroupCommand, writeWordShapeGrouping } from './wordShapeGrouping.js';
 import { insertWordChart } from './wordDocumentEditor.part07.js';
@@ -490,15 +490,7 @@ export function applyWordDocumentCommand(entries, command, clock, mainPartDraft,
         const image = addWordImage(entries, partPath, context, command);
         if (command.paragraphId) {
             const paragraph = requireParagraph(context, command.paragraphId);
-            const offset = validatedTextOffset(command.offset, wordVisibleTextLength(paragraph), 'offset');
-            const text = wordVisibleTextValue(paragraph);
-            if (isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset))) {
-                throw new RangeError('DOCX image insertion offset must be between complete characters');
-            }
-            const { before, after } = splitWordChildrenAtOffset(context, paragraph.children, offset);
-            const run = directWordChild(image, 'r');
-            if (context.wordPrefix !== 'w') ensureNamespace(run, 'w', context.wordNamespace);
-            paragraph.children = [...before, run, ...after];
+            placeInlineImage(context, paragraph, command.offset, image);
         } else {
             insertBodyBlock(context, command.afterParagraphId, image);
         }

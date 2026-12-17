@@ -174,3 +174,13 @@ test('a later vertical section or drop cap disallows even an earlier hard-page p
   assert.equal(docxContinuationLimit(mixed),'drop-cap');
   assert.equal(initialDocxExtent(mixed),undefined);
 });
+
+test('DOCX continuous columns respect the destination widths and the tallest feasible height',async()=>{
+  const {balanceDocxColumns}=await import('../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js');
+  const byWidth=[[20,30,20,40,20,50],[20,10,20,10,20,10]];
+  const measured=byWidth.map(c=>c.map(height=>({height,before:2,after:5})));
+  assert.deepEqual(balanceDocxColumns(measured,70),[{start:0,end:2,height:48},{start:2,end:6,height:54}]);
+  assert.equal(balanceDocxColumns(measured,50),undefined);
+  const full=Array.from({length:12},()=>({height:20,before:0,after:0}));
+  assert.deepEqual(balanceDocxColumns([full,full,full],80).map(cell=>cell.end),[4,8,12]);
+});

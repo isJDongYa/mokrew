@@ -35,7 +35,9 @@ function pageMetrics(input:LayoutBox) {
 }
 
 type Page = { blank?:boolean; sectionPage?: number; sectionPages?:number; metrics?: LayoutBox; label: string; sectionId?:string; storyType?:string; width?:number; height?:number; spans: Span[] };
-type Layout = { key: string; complete:boolean; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
+const clusters=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+type Glyph = {start:number;end:number;family:string;declared:string;source:string;baseline:number;ascent:number;descent:number;advance:number};
+type Layout = { glyphs?:Glyph[]; key: string; complete:boolean; pages: Page[]; selection?: Range; environment: string; fingerprint: string; serial: number };
 const layouts = new WeakMap<DocxReadAst, Layout>();
 // Undo can restore the very same immutable root at a newer revision. Keep
 // ordering even across an empty page list so a late callback cannot revive it.
@@ -87,8 +89,28 @@ export function rememberDocxLayout(ast: DocxReadAst, key: string, input: Record<
   const fingerprint = sha256Hex(Buffer.from(JSON.stringify([environment, normalized, complete])));
   const point = ({paragraphId,offset}:Point) => Object.freeze({paragraphId,offset});
   const range = selection && Object.freeze({start:point(selection.start),end:point(selection.end),backward:!!selection.backward});
+  // Optional device observations never provide document content. Restrict
+  // every cluster to one selected AST paragraph and validate both endpoints.
+  const glyphs:Glyph[]=[];
+  if (selection && selection.start.paragraphId===selection.end.paragraphId &&
+      Array.isArray(input.glyphs)&&input.glyphs.length<=128) {
+    const text=findParagraphLocation(ast.word.blocks,selection.start.paragraphId)?.paragraph.text;
+    const segments=text&&clusters.segment(text);
+    let expected=selection.start.offset;
+    for (const g of input.glyphs as Glyph[]) {
+      const cluster=segments&&g&&bounded(g.start)?segments.containing(g.start):undefined;
+      if(!text||!g||!bounded(g.start)||!bounded(g.end)||g.start<expected||g.end<=g.start||g.end>selection.end.offset||g.end>text.length
+        || !cluster||cluster.index!==g.start||cluster.segment.length!==g.end-g.start
+        || [g.declared,g.family].some(value=>typeof value!=='string'||value.length>255)
+        || !['declared','embedded','fallback','system','missing'].includes(g.source)
+        || [g.baseline,g.ascent,g.descent,g.advance].some(v=>!Number.isFinite(v)||Math.abs(v)>1e5))continue;
+      const {start,end,family,declared,source,baseline,ascent,descent,advance}=g;
+      glyphs.push(Object.freeze({start,end,family,declared,source,baseline,ascent,descent,advance}));
+      expected=end;
+    }
+  }
   latest.set(ast, { key, serial, revision });
-  layouts.set(ast, { key, complete, pages: normalized, environment, fingerprint, serial,
+  layouts.set(ast, { key, complete, ...(glyphs.length?{glyphs}:{}), pages: normalized, environment, fingerprint, serial,
     ...(range ? { selection:range } : {}) });
 }
 
@@ -186,6 +208,7 @@ export function readDocxLayout(ast: DocxReadAst, layout: Layout, scope: 'page' |
   return { offset, items, nextOffset, paginationComplete:layout.complete, laidOutPages:layout.pages.length,
     ...(layout.complete?{pageCount:layout.pages.length}:{}), environment: layout.environment,
     layoutId: layout.fingerprint, layoutSerial:layout.serial, offsetUnit: 'utf-16', interval: 'half-open',
+    ...(selected&&layout.glyphs ? {glyphs:layout.glyphs,metricUnit:'css-px'} : {}),
     ...(selected ? { backward: !!selection?.backward, start:selection?.start, end:selection?.end } : { physical: page, label: pages[0]!.label, sectionId:pages[0]!.sectionId,
       sectionPage:pages[0]!.sectionPage, sectionPages:pages[0]!.sectionPages, blank:pages[0]!.blank===true,
       ...pageStories(ast,pages[0]!),

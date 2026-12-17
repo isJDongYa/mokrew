@@ -254,6 +254,7 @@ import { renderWordMath, wordFormulaFont, wordMathFont, wordMathNode, wordMathSl
 import { equationHandles,wordLatexForm } from './word-equation-tools.js';
 import { wordEquationModes } from './word-equation-mode.js';
 import type { WordEquationAddress } from './word-equation-mode.js';
+import { selectedWordFonts } from './word/render/word-selected-fonts.js';
 import { wordTableIdeographicLine, wordFontMetricsId, missingWordFonts, wordFontReplacement, paintWordAutospace, paintWordEmphasis, paintWordHangingPunctuation, paintWordRunFonts, readWordTypography, wordFontFamily } from './word-typography.js';
 import type { WordTypography } from './word-typography.js';
 import { paintSlideTypeface, readSlideTypography } from './slide-typography.js';
@@ -655,7 +656,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let editableWordFragments: ReadonlyMap<string,HTMLElement[]> | undefined;
   const wordReflowCache = {};
   let wordLayoutProfile:DocxLayoutProfile = docxLayoutProfiles.standard;
-  let fontEpoch=0;
+  let fontEpoch=0,provisionalFontEpoch=0;
   // A measurement made during a load is provisional. Identical advances
   // for a probe string do not prove the same breaks in notes or table rows.
   let measuredDuringFontLoad=false;
@@ -710,9 +711,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(p.closest('[data-word-repeated-header]') ? { repeated: true } : {}),
         })),
       }));
+      const explicit=wordPaperSelection(documentRoot);
+      const selection=explicit ?? (!wordEditable() ? visibleWordTextRange() : undefined);
       void get({ view: 'word-paper-positions', revision, serial, complete:!pending,
         environment: [wordReview.mode, wordLayout, show('marks'), window.document.fonts.status, fontEpoch, navigator.language, window.devicePixelRatio, wordLayoutProfile.id, wordLayoutProfile.version, wordFontMetricsId(wordTypography)].join('/'),
-        pages, selection: wordPaperSelection(documentRoot) ?? (!wordEditable() ? visibleWordTextRange() : undefined) }).catch(error => {
+        pages, selection, glyphs:selectedWordFonts(documentRoot,explicit,wordTypography) }).catch(error => {
           if (!disposed && generation === paperPositionGeneration && document?.revision === revision
             && !/版本/u.test(String(error))) console.warn('Word layout unavailable');
         }).finally(()=>{
@@ -2068,6 +2071,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     clearPaperPositions();
     wordTypography.availability.clear();
     fontEpoch++;
+    // The page identity always changes. A completed face replacement only
+    // invalidates block measurements that declared the changed family.
+    if(measuredDuringFontLoad)provisionalFontEpoch++;
     content();
     schedulePaperPositions();
   };
@@ -2179,7 +2185,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const { paragraphId, startOffset, endOffset } = selected;
     const local = wordLocalPaste(wordParagraphSelection(paragraphId,startOffset,endOffset));
     let edits = await wordPasteCommands(source, mode, { paragraphId, startOffset, endOffset }, styles, selected.hasSuffix,
-      local?undefined:list(obj(snapshot.word).bookmarks).map(mark=>text(mark.name)));
+      local && !wordNoteParagraphs.has(paragraphId) ? undefined : list(obj(snapshot.word).bookmarks).map(mark=>text(mark.name)));
+    // A note has a different relationship owner. The note editor applies
+    // these objects on its own paragraph, in the same transaction as text.
+    const attached=wordNoteParagraphs.has(paragraphId) && source.html?.includes('data-mokrew-clip=') && !edits.some(edit=>edit.kind==='word.splitAtSelection')
+      ? edits.filter(edit=>edit.kind==='word.insertBookmark'||edit.kind==='word.insertImage') : [];
     if (local) edits = edits.filter(edit=>edit.kind==='word.createStyle' || edit.kind==='word.editTextSelection');
     if (!edits.length) return;
     const mutation = edits.find(edit => edit.kind === 'word.editTextSelection');
@@ -2194,7 +2204,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if (story || note) mutation.expectedLength=selected.expectedLength;
       if (box) Object.assign(mutation,{kind:'word.editTextBoxParagraph',drawingId:box.drawingId,paragraphIndex:box.index});
       else if (story) Object.assign(mutation,story.target,{kind:'word.editPageStory',action:'editRange',paragraph:story.index});
-      else if (note) Object.assign(mutation,note,{kind:'word.editNoteRange'});
+      else if (note) Object.assign(mutation,note,{kind:'word.editNoteRange'},attached.length ? {attached} : {});
       else if (control?.type==='rich-text') {
         const range={startOffset,endOffset,text:inserted,runs:mutation.runs,styleMode:mutation.styleMode};
         edits=edits.map(edit=>edit===mutation?{kind:'word.updateContentControl',contentControlId:control.contentControlId,range}:edit);
@@ -2435,7 +2445,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function wordTransferHtml(html:string,range?:WordHistorySelection){
     const revision=document?.revision,source=document?.id;
-    return rememberWordFragment(html,range && range.start.paragraphId!==range.end.paragraphId ? async()=>{
+    return rememberWordFragment(html,range ? async()=>{
       const result=await get({view:'word-clipboard-fragment',range});
       if(result.document.id===source&&result.document.revision===revision)return result.content.fragment;
     }:undefined);
@@ -7631,7 +7641,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       !printing && viewport===documentRoot ? {cache:wordReflowCache,
         view:{viewId:id,editable:wordEditable(),markup,reviewMode:wordReview.projection,wordLayout,wordFieldCodes,wordIndexMarks,deferredImages,showHidden:show('marks'),
           pixelRatio:window.devicePixelRatio,locale:navigator.language,workbenchTheme:window.document.documentElement.dataset.theme,
-          fontEpoch,fontFiles:wordTypography?.fontKey,fontFamilies:[...(wordTypography?.families??[])]}} : undefined,
+          fontEpoch:provisionalFontEpoch,fontFiles:wordTypography?.fontKey,fontFamilies:[...(wordTypography?.families??[])]}} : undefined,
       wordLayoutProfile,transfer);
     for (const page of pages) addWordPageBackground(page, word);
     return pages;

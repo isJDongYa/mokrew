@@ -191,6 +191,8 @@ export function paintWordRunFonts(span: HTMLElement, run: FontFields, typography
     if (typeof family === 'string' && family) {
       element.style.fontFamily = wordFontFamily(family, typography);
       element.dataset.wordDeclaredFont = family;
+      const revision=typography&&measurements.get(typography)?.epochs.get(family);
+      if(revision)element.dataset.wordFontRevision=String(revision);
       if (!span.hidden && element.textContent?.trim() && !generics.has(family.toLowerCase())) typography?.used.add(family);
     }
     if (typeof language === 'string' && language) element.lang = language;
@@ -349,7 +351,7 @@ export function wordFontReplacement(name: string, typography?: WordTypography): 
 
 // Snapshot actual local metrics as well as the requested family. A late
 // font activation can change line breaks without a document revision.
-const measurements=new WeakMap<WordTypography,{count:number; id:string}>();
+const measurements=new WeakMap<WordTypography,{count:number; id:string; signatures:Map<string,string>; epochs:Map<string,number>}>();
 export function wordFontMetricsId(typography?:WordTypography, refresh=false) {
   if(!typography)return '';
   const previous=measurements.get(typography);
@@ -359,16 +361,25 @@ export function wordFontMetricsId(typography?:WordTypography, refresh=false) {
   // Font programs can differ while all the probe glyphs have identical
   // metrics. Include the immutable source identities supplied by the parser.
   const keys:unknown[]=[typography.fontKey??typography.parts, typography.failedFaces];
+  const signatures=new Map<string,string>();
+  const epochs=new Map(previous?.epochs);
   for(const name of Array.from(typography.used).sort()) {
+    const probes=[];
     for(const variant of ['normal','bold','italic','italic bold']){
       ctx.font=variant+' 32px '+wordFontFamily(name,typography);
       const m=ctx.measureText('Mwi1文、𠮷あ한عא∫👩‍💻');
-      keys.push([name,variant,m.width,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent]);
+      const symbol=ctx.measureText('\uf041');
+      probes.push([variant,m.width,m.actualBoundingBoxAscent,m.actualBoundingBoxDescent,
+        symbol.width,symbol.actualBoundingBoxAscent,symbol.actualBoundingBoxDescent]);
     }
+    const signature=JSON.stringify(probes);
+    if(previous?.signatures.has(name)&&previous.signatures.get(name)!==signature)epochs.set(name,(epochs.get(name)??0)+1);
+    signatures.set(name,signature);
+    keys.push([name,signature]);
   }
   const id=sha256Hex(JSON.stringify(keys));
   if (refresh && previous?.id!==id) tableLineMetrics.delete(typography);
-  measurements.set(typography,{count:typography.used.size,id});
+  measurements.set(typography,{count:typography.used.size,id,signatures,epochs});
   return id;
 }
 

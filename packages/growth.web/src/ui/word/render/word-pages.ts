@@ -1,4 +1,4 @@
-import { docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
+import { balanceDocxColumns, docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
 import { docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/document/docx/reflow';
 import { continueNote, continueParagraph, continueTable, noteCursor, tableCursor, type WordPageState, type WordPageTransfer } from './word-continuation.js';
 import { wordFragmentStart } from './word-paragraph-flow.js';
@@ -636,7 +636,9 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
     const identities = pass && reflowKeys(flow.map(({node})=>node.dataset.paragraph));
     const sources = pass && flow.map(({block,node,before})=>
       node.querySelector('img,canvas,video,svg,[data-word-note-ref],[data-word-floating-origin],[data-word-scale]') ? undefined
-        : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent]));
+        : JSON.stringify([block,before,node.className,node.style.cssText,node.textContent,
+          Array.from(node.querySelectorAll<HTMLElement>('[data-word-font-revision]'),span=>
+            [span.dataset.wordDeclaredFont,span.dataset.wordFontRevision])]));
     const remeasured = new Set<number>();
     const origins = pass && docxConstraintOrigins(flow);
     const dependencies = new Map<number,number[]>();
@@ -1198,6 +1200,28 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
             advance('page');
             started=false;
           }
+        }
+      }
+    }
+    const continuous = layout.sectionStart === 'continuous' || object(sections[sectionIndex+1]?.pageLayout).sectionStart === 'continuous';
+    if (continuous && widths.size>1 && !vertical && !initials.size && !floating.length && !page.reserved) {
+      // Do not detach a split fragment, an explicit break or a keep chain.
+      // The ordinary placement pass remains authoritative for these cases.
+      const nodes=containers.flatMap(container=>[...container.children]);
+      const start=flow.length-nodes.length,tail=flow.slice(start);
+      if (nodes.length>=columns.length && start>=0 && tail.every(({node,block,before},i)=>
+        node===nodes[i] && node.tagName==='P' && (!i||!before) && !wordFragmentStart(node)
+        && !node.hasAttribute('data-word-continues') && object(block.paragraphFormat).keepWithNext!==true)) {
+        const sizes=columns.map(({width})=>measurements.get(width)!.slice(start));
+        const fit=balanceDocxColumns(sizes,capacity);
+        if(fit){
+          for(const [i,part] of fit.entries())for(let j=part.start;j<part.end;j++){
+            restoreWordTabs(tail[j]!.node,sizes[i]![j]!.tabs);
+            containers[i]!.append(tail[j]!.node);
+          }
+          tallest=Math.max(...fit.map(p=>p.height));
+          used=fit.at(-1)!.height;
+          containers[0]!.parentElement!.dataset.wordBalanced=fit.map(item=>item.end).join(',');
         }
       }
     }

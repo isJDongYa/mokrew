@@ -201,10 +201,10 @@ function createReviewPart(prefix, localName, namespace) {
     return { kind: 'document', children: [root] };
 }
 
-function insertWordBookmark(context, command) {
-    let startParagraph = requireParagraph(context, command.startParagraphId);
-    let endParagraph = requireParagraph(context, command.endParagraphId);
-    const paragraphs = wordParagraphs(context);
+function insertWordBookmark(context, command, localParagraph, reserved = []) {
+    let startParagraph = localParagraph ?? requireParagraph(context, command.startParagraphId);
+    let endParagraph = localParagraph ?? requireParagraph(context, command.endParagraphId);
+    const paragraphs = localParagraph ? [localParagraph] : wordParagraphs(context);
     const startParagraphIndex = paragraphs.indexOf(startParagraph);
     const endParagraphIndex = paragraphs.indexOf(endParagraph);
     let start = validatedTextOffset(command.startOffset, wordVisibleTextLength(startParagraph), 'startOffset');
@@ -215,7 +215,7 @@ function insertWordBookmark(context, command) {
         [start, end] = [end, start];
     }
     const name = validatedWordBookmarkName(command.name);
-    const bookmarkStarts = descendantElementsByLocalName(context.root, 'bookmarkStart')
+    const bookmarkStarts = [context.root, ...reserved].flatMap(root => descendantElementsByLocalName(root, 'bookmarkStart'))
         .filter((element) => isWord(element, 'bookmarkStart'));
     if (bookmarkStarts.some((element) => (getOoxmlAttribute(element, context.wordNamespace, 'name') ?? '').toLowerCase() === name.toLowerCase())) {
         throw new Error(`DOCX bookmark name already exists: ${name}`);

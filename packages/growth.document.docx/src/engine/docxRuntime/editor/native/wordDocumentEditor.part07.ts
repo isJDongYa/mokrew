@@ -32,7 +32,7 @@ import { wordTableCellSpan, wordTableRowGrid } from '../../wordTableGrid.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
 import { wordNamespaces, applyWordDocumentCommand, materializeWordAltChunk, deleteWordAltChunk, createAltChunkMaterializedBlock, altChunkRunEdit, requireWordAltChunkTarget, updateWordContentControl, insertWordRepeatingSectionItem, deleteWordRepeatingSectionItem, openWordContentControl, wordContentControlType, assertWordContentControlEditable, parseContentControlBoolean, patchWordCheckbox, setExistingOrWordAttribute, replaceWordContentControlText, wordDataBinding, repeatingSectionItemIndex, requireWordRepeatingSection, wordRepeatingSectionItems, assertRepeatingSectionItemMutationAllowed, assertArrayIndex, resolveRepeatingSectionBinding, renumberClonedContentControls, clearClonedRepeatingSectionItem, clearCustomXmlLeafValues } from './wordDocumentEditor.part01.js';
-import { pasteWordParagraphs, addWordComment, deleteWordComment, replyWordComment, setWordCommentResolved, validateWordCommentTextAndAuthor, createWordCommentParagraph, commentParagraphIdentifier, ensureCommentParagraphIdentifier, openCommentsExtended, ensureCommentsExtended, ensureCommentExtension, createWordCommentTask, updateWordCommentTask, undoWordCommentTaskEvent, ensureWordCommentDurableId, openCommentsIdsPart, ensureCommentsIdsPart, openDocumentTasksPart, ensureDocumentTasksPart, deleteWordCommentTaskMetadata, findDocumentTask, directChildByLocalName, evaluateDocumentTaskState, undoneDocumentTaskEventIds, validWordTaskHistory, currentDocumentTaskAnchor, commentAnchorSignedId, DOCUMENT_TASK_ACTIONS, commentTaskEvent, commentTaskAnchor, taskElement, taskAttribute, taskUserAttributes, validateCommentTaskUser, validateCommentTaskUsers, validateCommentTaskTitle, validateCommentTaskSchedule, validateCommentTaskPriority, validateCommentTaskProgress, commentTaskTimestamp, randomTaskGuid, normalizeDurableId, randomPositiveDurableId, durableIdToSignedDecimal, signedDecimalToDurableId, insertCommentBoundary, splitWordChildrenAtOffset, splitWordNodeAtOffset } from './wordDocumentEditor.part02.js';
+import { pasteWordParagraphs, insertWordBookmark, addWordComment, deleteWordComment, replyWordComment, setWordCommentResolved, validateWordCommentTextAndAuthor, createWordCommentParagraph, commentParagraphIdentifier, ensureCommentParagraphIdentifier, openCommentsExtended, ensureCommentsExtended, ensureCommentExtension, createWordCommentTask, updateWordCommentTask, undoWordCommentTaskEvent, ensureWordCommentDurableId, openCommentsIdsPart, ensureCommentsIdsPart, openDocumentTasksPart, ensureDocumentTasksPart, deleteWordCommentTaskMetadata, findDocumentTask, directChildByLocalName, evaluateDocumentTaskState, undoneDocumentTaskEventIds, validWordTaskHistory, currentDocumentTaskAnchor, commentAnchorSignedId, DOCUMENT_TASK_ACTIONS, commentTaskEvent, commentTaskAnchor, taskElement, taskAttribute, taskUserAttributes, validateCommentTaskUser, validateCommentTaskUsers, validateCommentTaskTitle, validateCommentTaskSchedule, validateCommentTaskPriority, validateCommentTaskProgress, commentTaskTimestamp, randomTaskGuid, normalizeDurableId, randomPositiveDurableId, durableIdToSignedDecimal, signedDecimalToDurableId, insertCommentBoundary, splitWordChildrenAtOffset, splitWordNodeAtOffset } from './wordDocumentEditor.part02.js';
 import { protectedComplexFieldBoundary, descendantFieldControlTypes, insertWordField, updateWordField, deleteWordField, createComplexFieldNodes, fieldControlRun, fieldTextRun, enumerateWordFieldTargets, requireWordFieldTarget, insertBeforeComplexFieldBoundary, topLevelFieldChild, containsNode, setFieldText, setOptionalWordBooleanAttribute, validatedFieldInstruction, validatedFieldResult, insertWordSymbol, updateWordSymbol, deleteWordSymbol, createWordSymbolRun, setWordSymbolRunFont, requireWordSymbolAtOffset, validatedWordSymbol, wordSymbolCharacter, insertWordMath, updateWordMath, deleteWordMath, requireWordMathTarget, enumerateWordMathTargets, createWordMathExpression, validatedMathMatrix, validateMathDelimiterPair, mathTextRun, mathElement, mathAttribute, wordMathNamespace, validatedMathText, cloneWordElement, cloneOoxmlNode, wordVisibleTextLength, isMathRoot, isMathTextElement, isWordTextElement, removeWordCommentAnchors, findRelatedWordPart, validatedTextOffset, moveWordText, moveWordParagraphs, wordParagraphHasUnresolvedTextRevision, markMovedParagraph } from './wordDocumentEditor.part03.js';
 import { replaceMovedParagraphKind, resolveWordRevision, resolveWordTableStructureRevision, unwrapWordMoveRange, unwrapWordMoveRevisions, collectWordMoveRanges, pairedWordMoveRevision, wordPropertyRevisionKind, resolveWordPropertyRevision, wordTrackChangesEnabled, setWordTrackChanges, openWordSettingsPart, ensureWordSettingsPart, wordRevisionContainerKind, restoreRejectedDeletionText, parseWordAst, wordParagraphs, requireParagraph, requireTable, structuralWordNodeId, tableRows, requireTableRowIndex, requireTableCellPosition, replaceWordText, setWordLastRenderedPageBreaks, stripWordLastRenderedPageBreaks, literalTextMatches, wholeWordMatch, isWordCharacter, createReplacementRun, paragraphId, ensureStableParagraphIdentifiers, ensureStableContextStructuralIdentifiers, replaceEditableParagraphContent, replaceTrackedParagraphContent, replaceTrackedRunFormatting, replaceEditableParagraphNodes, assertWordNoteReferencesPreserved, assertWordDynamicBlocksPreserved, assertWordLastRenderedPageBreaksPreserved, wordLastRenderedPageBreakCountFromEdit, wordLastRenderedPageBreakCount, isWordLastRenderedPageBreakContainer, wordDynamicBlockKeysFromEdit, wordDynamicBlockKeysFromNode, isWordDynamicBlockContainer, wordDynamicBlockKindFromElementName, wordNoteReferenceKeysFromEdit, validatedWordNoteReferenceKey, wordNoteReferenceKeysFromNode, isWordNoteReferenceContainer } from './wordDocumentEditor.part04.js';
 import { repositionWordProtectedZeroWidthRuns, stripWordProtectedZeroWidthRuns, splitWordCurrentNodesAtOffset, wordCurrentTextLength, commonTextAffixes, isLowSurrogate, isHighSurrogate, sliceWordTextRunEdits, wordVisibleTextValue, revisionRuns, deletedWordRun, usedWordRevisionIds, wordRevisionElement, validatedRevisionMetadata, isEditableTextContainer, containsProtectedRunContent, patchParagraphFormat, patchTabStops, patchTrackedParagraphFormat, wordPropertyState, requireListNumberingId, requireParagraphListNumberingId, ensureWordListDefinitions, ensureWordCustomListDefinition, validateWordListDefinition, findMatchingListDefinition, addNumberingPictureBullet, pruneGeneratedWordListDefinitions, referencedWordNumberingIds, isGeneratedListId, collectPictureRelationshipIds, hasInternalRelationshipTarget, findCompatibleNumbering, createListAbstract, nextNumericId, createParagraph, createEditableRunNode, validateWordStructuredInlineElementExclusivity, validateWordStoryReferenceMark, wordStoryReferenceMarkElementName, validateWordNoteSeparatorMark, wordNoteSeparatorMarkElementName, createWordMathAstExpression } from './wordDocumentEditor.part05.js';
@@ -908,7 +908,7 @@ function updateWordNote(entries, documentPartPath, context, command) {
         relocateNoteReference(context,command);
         return;
     }
-    const story = notePartContext(context, notes.root);
+    const story = { ...notePartContext(context, notes.root), document: notes.document, partPath: notes.partPath, body: note };
     if (command.kind === 'word.editNoteRange') {
         const paragraph = Number.isSafeInteger(command.paragraph) && directWordChildrenInEngine(note, 'p')[command.paragraph];
         if (!paragraph) throw new Error('The Word note paragraph no longer exists');
@@ -916,7 +916,29 @@ function updateWordNote(entries, documentPartPath, context, command) {
             if (!formatWordRunRange(story, paragraph, command, false)) return;
         } else {
             const kind = command.split ? 'word.splitAtSelection' : 'word.editTextSelection';
-            writeWordTextSelectionEdit(story, { expectedLength: wordVisibleTextLength(paragraph), ...command, kind }, paragraph);
+            const previous = wordVisibleTextLength(paragraph);
+            writeWordTextSelectionEdit(story, { expectedLength: previous, ...command, kind }, paragraph);
+            if (command.attached !== undefined) {
+                if (command.split || !Array.isArray(command.runs) || !Array.isArray(command.attached) || command.attached.length > 1000)
+                    throw new TypeError('Invalid DOCX note clipboard objects');
+                const end = command.endOffset + wordVisibleTextLength(paragraph) - previous;
+                const position = offset => Number.isSafeInteger(offset) && offset >= command.startOffset && offset <= end;
+                const reserved = [context.root];
+                const other = openWordNotesPart(entries, documentPartPath, context, command.noteType === 'footnote' ? 'endnote' : 'footnote');
+                if (other) reserved.push(other.root);
+                let encoded = 0;
+                for (const item of command.attached) {
+                    if (item.kind === 'word.insertBookmark' && position(item.startOffset) && position(item.endOffset)
+                        && item.startOffset <= item.endOffset && item.startParagraphId === command.paragraphId && item.endParagraphId === command.paragraphId) {
+                        insertWordBookmark(story, {name: item.name, startOffset: item.startOffset, endOffset: item.endOffset}, paragraph, reserved);
+                    } else if (item.kind === 'word.insertImage' && position(item.offset) && item.paragraphId === command.paragraphId
+                        && typeof item.base64 === 'string' && (encoded += item.base64.length) <= 14_000_000) {
+                        const { fileName, mimeType, base64, width, height, alt } = item;
+                        const image = addWordImage(entries, notes.partPath, story, { fileName, mimeType, base64, width, height, alt });
+                        placeInlineImage(story, paragraph, item.offset, image);
+                    } else throw new Error('DOCX note clipboard object is outside the pasted text');
+                }
+            }
         }
     } else {
         const reference=findOoxmlElements(context.document,context.wordNamespace,command.noteType+'Reference')
@@ -1220,6 +1242,17 @@ function addWordImagePart(entries, documentPartPath, context, command) {
     const relationshipId = addImageRelationship(entries, documentPartPath, path.posix.relative(path.posix.dirname(documentPartPath), partPath),
         context.wordNamespace, context.partChanges);
     return { relationshipId, requestedName };
+}
+
+export function placeInlineImage(context, paragraph, position, image) {
+    const offset = validatedTextOffset(position, wordVisibleTextLength(paragraph), 'offset');
+    const text = wordVisibleTextValue(paragraph);
+    if (isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset)))
+        throw new RangeError('DOCX image insertion offset must be between complete characters');
+    const { before, after } = splitWordChildrenAtOffset(context, paragraph.children, offset);
+    const run = directWordChild(image, 'r');
+    if (context.wordPrefix !== 'w') ensureNamespace(run, 'w', context.wordNamespace);
+    paragraph.children = [...before, run, ...after];
 }
 
 function addWordImage(entries, documentPartPath, context, command) {

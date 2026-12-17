@@ -1,15 +1,18 @@
 // Domain data only. No document paths, relationship IDs, unrelated styles,
 // hidden text or raw XML should cross the local clipboard boundary.
+import { findParagraphLocation } from './documentTree.js';
 type Data=Record<string, any>;
 const limit=10_000_000;
 export function docxClipboardFragment(ast:Data,range:Data,resource:(name:string)=>Uint8Array) {
   const {start,end}=range;
   const {blocks,bookmarks,settings}=ast.word;
   if(settings?.documentProtection?.enforcement||ast.word.trackChanges)return;
-  const first=blocks.findIndex((p:Data)=>p.id===start?.paragraphId&&p.type==='paragraph');
-  const last=blocks.findIndex((p:Data)=>p.id===end?.paragraphId&&p.type==='paragraph');
-  if(first<0||last<=first||last-first>128)return;
-  const selection=blocks.slice(first,last+1);
+  const a=findParagraphLocation(blocks,start?.paragraphId),b=findParagraphLocation(blocks,end?.paragraphId);
+  if(!a||!b||a.container!==b.container||a.index>b.index||b.index-a.index>128)return;
+  // Keep the single body paragraph HTML path. A cell has its own paragraph
+  // list, so it must never be expanded into adjacent cells or its owner table.
+  if(a.index===b.index&&!a.cellId)return;
+  const selection=a.container.slice(a.index,b.index+1);
   const indices=new Map<string,number>();
   const paragraphs:Data[]=[],tables:Data[]=[],images:Data[]=[];
   const styles=new Map<string,Data>((ast.word.styleSheet?.styles??[]).map((s:Data)=>[s.id,s]));
