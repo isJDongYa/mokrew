@@ -1365,6 +1365,9 @@ try {
       ...(process.env.MOKREW_DOCX_SCENARIO==='clusterBoundary' ? {
         clusterBoundary: ['./check-docx-boundaries-desktop.mjs','boundaryFiles','checkClusterBoundary'],
       } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='deletedAnchor' ? {
+        deletedAnchor: ['./check-docx-deleted-anchor-desktop.mjs','certificate','checkDeletedAnchor'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='relayRevision' ? {
         relayRevision: ['./check-docx-relay-revisions-desktop.mjs','relayFiles','checkRelayDesktop'],
       } : {}),

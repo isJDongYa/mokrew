@@ -10,7 +10,7 @@ import {SaxesParser} from 'saxes';
 import {unzipSync,zipSync,strToU8,strFromU8} from 'fflate';
 import {createDocxDocumentSession as open,inspectDocxContainer} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 import {compileDocxArchive} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
-import {originalDocxXmlPartBytes} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/ast/xmlPart.js';
+import {copy,capture,independent} from './check-docx-compile-inputs.mjs';
 import {readOoxmlArchive} from '../dist/tree/node_modules/@mokrew/document/dist/opc/opc/package.js';
 
 const root=resolve(process.argv[2]??process.env.MOKREW_TEST1_DIR??'../../test_echo_code/test1');
@@ -65,45 +65,6 @@ function astDigest(xml){
   };
   for(const node of xml.children)visit(node);
   return d.end();
-}
-const copy=resources=>new Map(Array.from(resources,([path,data])=>[path,Buffer.from(data)]));
-const manifest=resources=>hash(JSON.stringify(Array.from(resources,([path,data])=>[path,hash(data)]).sort(([a],[b])=>a.localeCompare(b))));
-function capture(s){
-  const ast=s.ast(),revision=s.state().revision,resources=new Map();
-  assert.ok(Object.isFrozen(ast));
-  const xml=new Map(ast.xmlParts.map(part=>[part.path,part]));
-  // No workbook edit is part of these scenarios; never feed a regenerated
-  // child workbook back into a parent compilation.
-  assert.ok(!ast.embeddedWorkbooks?.some(w=>w.seed||w.changes.length));
-  for(const {path} of ast.container.parts){
-    const part=xml.get(path);
-    if(part?.modified)continue;
-    const data=part?originalDocxXmlPartBytes(part):s.readPart(path);
-    assert.ok(data,'missing input bytes '+path);
-    resources.set(path,Buffer.from(data));
-  }
-  assert.equal(s.ast(),ast);
-  assert.equal(s.state().revision,revision);
-  return {ast,revision,resources,xml};
-}
-function independent(captured){
-  const {ast,resources}=captured;
-  const snapshot=manifest(resources);
-  const inputs=Array.from({length:4},()=>copy(resources));
-  const orders=['incremental','full','full','incremental'];
-  const bytes={};
-  const hashes=orders.map((mode,i)=>{
-    const input=inputs[i];
-    assert.equal(manifest(input),snapshot);
-    const compiled=compileDocxArchive(ast,input,mode);
-    assert.equal(manifest(input),snapshot);
-    if(bytes[mode]){
-      assert.equal(hash(compiled),hash(bytes[mode]),mode+' depends on the compiler order');
-    }else bytes[mode]=compiled;
-    return hash(compiled);
-  });
-  assert.equal(manifest(resources),snapshot);
-  return {snapshot,orders,hashes,bytes};
 }
 function verifyArchive(snapshot,mode,bytes,original){
   const {xml,resources,ast}=snapshot;
@@ -172,7 +133,8 @@ function change(s,command){
 }
 test('SV-04 compiler order and two generations for every editable Word sample',()=>{
   const failures=[];
-  for(const name of readdirSync(fixture).filter(n=>/\.do[tc][xm]$/iu.test(n)&&!n.startsWith('~$')).sort()){
+  const files=readdirSync(fixture).filter(n=>/\.do[tc][xm]$/iu.test(n)&&!n.startsWith('~$')).sort();
+  for(const name of files){
     if(process.env.SV04_NAME&&!name.includes(process.env.SV04_NAME))continue;
     let s;
     try{
@@ -202,8 +164,18 @@ test('SV-04 compiler order and two generations for every editable Word sample',(
   }
   assert.deepEqual(failures,[]);
   if(!process.env.SV04_NAME){
-    assert.equal(report.inventory.length,150);
-    assert.equal(report.inventory.filter(row=>!row.blocked).length,146);
+    // The corpus grows. Account for each input, including samples the
+    // container inspector cannot send to this compiler.
+    const excluded=new Set(['docx-41-legacy-identity.docx','docx-41-standard-password.docx',
+      'docx-41-agile-password.docx','docx-103-truncated-package-directory.docx','docx-41-invalid-document-crc.docx']);
+    const denied=['docx-41-signed-ledger.docx','docx-65-protected-mail-merge.docx',
+      'docx-76-protected-inspection-form.docx','mokrew-docx-visual-protected-equation-20261211-01.docx'];
+    for(const name of excluded)assert.ok(files.includes(name),name);
+    const expected=files.filter(name=>!excluded.has(name));
+    assert.ok(expected.length>=150,'the original corpus contains 150 eligible files');
+    assert.deepEqual(report.inventory.map(row=>row.name),expected);
+    assert.deepEqual(report.inventory.filter(row=>row.blocked).map(row=>row.name),denied);
+    assert.deepEqual(report.inventory.filter(row=>!row.blocked).map(row=>row.name),expected.filter(name=>!denied.includes(name)));
   }
 });
 
