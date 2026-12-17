@@ -26,7 +26,7 @@ export type NativeSession = {
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession }
 export type TargetDecision = Readonly<{
-  rule: string; behavior: string; basis: 'standard' | 'document' | 'observed'; evidence?: string;
+  rule: string; behavior: string; basis: 'standard' | 'document' | 'observed' | 'local'; evidence?: string;
 }>;
 
 export function documentTarget(input: unknown): Readonly<DocumentTarget> {

@@ -20,7 +20,7 @@ import { agentPageReview } from './ast/agentPageReview.js';
 import { projectPptxDeliveryFormat } from './ast/deliveryFormat.js';
 import { deliveryReport } from './render/delivery.js';
 import { createPptxExportQueue } from './render/exportQueue.js';
-import { slideRenderOptions } from './render/fitPolicy.js';
+import { localSlideRules, slideRenderOptions } from './render/fitPolicy.js';
 import { createPptxPageCache } from './render/pageCache.js';
 import { resetPptxFontIndex } from './render/localFonts.js';
 import { createFrameProjection } from './render/authorFrames.js';
@@ -117,7 +117,8 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   let savedSigned = sourceSigned;
   let encryptedSource = options.encryptedSource === true;
   const pageCache = createPptxPageCache(options.pageCacheBytes);
-  const exports = createPptxExportQueue(pageCache);
+  const rules = localSlideRules(options.rules);
+  const exports = createPptxExportQueue(pageCache, rules);
   const sessionId = 'pptx:' + randomBytes(16).toString('hex');
   const sourceDigest = sha256Hex(input);
 
@@ -483,10 +484,10 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       if (!requestedSelector || typeof requestedSelector !== 'object' || Array.isArray(requestedSelector)) throw new TypeError('PPTX 选择器无效。');
       if (requestedSelector.scope!=='playback' && ['timeMs','history'].some(key=>Object.hasOwn(requestedSelector,key)))
         throw new TypeError('时刻和触发历史只能用于放映状态查询。');
-      if (Object.hasOwn(requestedSelector,'fitSteps') || Object.hasOwn(requestedSelector,'renderTarget'))
+      if (Object.hasOwn(requestedSelector,'omitMasterDecoration') || Object.hasOwn(requestedSelector,'fitSteps') || Object.hasOwn(requestedSelector,'renderTarget'))
         throw new TypeError('请选择渲染目标，不能直接设置内部排版参数。');
       const selector = previewOptions.target === undefined ? requestedSelector :
-        { ...requestedSelector, ...slideRenderOptions(previewOptions.target) };
+        { ...requestedSelector, ...slideRenderOptions(previewOptions.target, rules) };
       if (selector.compareSaved === true && (selector.baselineSnapshot !== undefined || selector.offset > 0)
         && selector.baselineSnapshot !== saved.snapshot) throw new Error('保存版本快照已变化，请重新读取。');
       if (['view','password','access','agentAccess','part','partPath','rawXml','includeBytes'].some(key=>Object.hasOwn(selector,key))) {
@@ -674,7 +675,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
         return session.exportPages({ snapshot: version, slideIds: [slideId], width: pixels, signal: previewOptions.signal, target: previewOptions.target },
           page => { result = page }).then(() => publish(result));
       }
-      return publish(pageCache.render(source, source, { slideId, output: 'print', width: pixels, ...slideRenderOptions(previewOptions.target) }, previewOptions.signal));
+      return publish(pageCache.render(source, source, { slideId, output: 'print', width: pixels, ...slideRenderOptions(previewOptions.target, rules) }, previewOptions.signal));
     }
     if (previewOptions.view === 'presentation-export-pictures') {
       return { ...exportPptxPictureSelection(documentAst, sourceEntries, previewOptions), revision };

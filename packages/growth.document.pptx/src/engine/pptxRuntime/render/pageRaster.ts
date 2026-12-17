@@ -456,7 +456,10 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
     const color = paint(ctx, bg, size.width, size.height);
     if (color) { ctx.fillStyle = color; ctx.fillRect(0, 0, size.width, size.height) }
     if (bg?.resourceId) picture(bg.resourceId, bg.crop, size.width, size.height);
-    yield* visit(slide.inheritedElements, [], true);
+    const inherited = options.omitMasterDecoration
+      ? slide.inheritedElements.filter((shape:Props) => shape.inheritedFrom !== 'master')
+      : slide.inheritedElements;
+    yield* visit(inherited, [], true);
     yield* visit(slide.elements, [], false);
   } finally { page.typefaces.close(); }
   yield;

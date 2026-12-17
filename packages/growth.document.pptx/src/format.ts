@@ -1,6 +1,6 @@
 import { PptxDrawingClipboard } from './engine/pptxRuntime/drawingClipboard.js';
 import { PptxSlideClipboard } from './engine/pptxRuntime/slideClipboard.js';
-import { steppedFit } from './engine/pptxRuntime/render/fitPolicy.js';
+import { localSlideRules, overrides, steppedFit, type SlideRules } from './engine/pptxRuntime/render/fitPolicy.js';
 import { NativeFormat, resourceUrl } from '@mokrew/document/native';
 import type { DocumentDevice, NativeSession } from '@mokrew/document/native';
 import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
@@ -14,19 +14,24 @@ type PresentationSession = NativeSession & {
   validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
 };
 
-export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: Pick<ProcessEnvironment, 'spawn'>, device?: DocumentDevice) {
+export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: Pick<ProcessEnvironment, 'spawn'>, device?: DocumentDevice, local?: SlideRules) {
+  const rules = localSlideRules(local);
   const slideClipboard = new PptxSlideClipboard();
   const drawingClipboard = new PptxDrawingClipboard();
   const ocr = files && processes ? imageRecognition(processes.spawn, files.existsSync) : undefined;
   return new NativeFormat('pptx', {
     device,
-    policy: target => [
-      {rule:'typeface',behavior:'theme-and-script',basis:'document'},
-      {rule:'master-text',behavior:'explicit-run-before-layout-and-master',basis:'document'},
-      steppedFit(target) ? {rule:'normal-autofit',behavior:'measured-steps',basis:'observed',
-        evidence:'PPTX-07-FIT-03/04/06'} : {rule:'normal-autofit',behavior:'measure-and-reflow',basis:'standard'},
-      {rule:'shape-autofit',behavior:'report-required-extent',basis:'standard'},
-    ],
+    policy: target => {
+      const override = overrides(target, rules);
+      return [
+        {rule:'typeface',behavior:'theme-and-script',basis:'document'},
+        {rule:'master-text',behavior:'explicit-run-before-layout-and-master',basis:'document'},
+        ...(override?.masterGraphics ? [{ rule:'master-graphics', behavior:override.masterGraphics, basis:'local' as const }] : []),
+        override?.fit ? {rule:'normal-autofit',behavior:override.fit,basis:'local'} : steppedFit(target) ? {rule:'normal-autofit',behavior:'measured-steps',basis:'observed',
+          evidence:'PPTX-07-FIT-03/04/06'} : {rule:'normal-autofit',behavior:'measure-and-reflow',basis:'standard'},
+        {rule:'shape-autofit',behavior:'report-required-extent',basis:'standard'},
+      ];
+    },
     originalIfUnchanged: true,
     async open({ name, bytes, password }, signal) {
       signal?.throwIfAborted();
@@ -39,7 +44,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       signal?.throwIfAborted();
       if (compound?.kind !== 'encrypted') {
         try {
-          return await engine.openPptxDocumentSession(name, bytes, { signal, slideClipboard, drawingClipboard, archiveMode: 'incremental' }) as unknown as NativeSession;
+          return await engine.openPptxDocumentSession(name, bytes, { signal, slideClipboard, drawingClipboard, rules, archiveMode: 'incremental' }) as unknown as NativeSession;
         } catch (error) {
           const cause = error instanceof Error ? error.cause : undefined;
           if (error instanceof Error && /\.pptx$/iu.test(name) && cause instanceof Error && 'code' in cause && cause.code === 'ooxml-zip-central-directory'
@@ -50,7 +55,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       if (compound.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + compound.version);
       const prompt = () => Object.assign(new Error('此演示文稿需要打开密码。'), { code: officePasswordRequiredCode });
       if (!password) throw prompt();
-      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { signal, password, slideClipboard, drawingClipboard, archiveMode: 'incremental' }) as unknown as NativeSession }
+      try { return await engine.createPptxDocumentSessionWithPassword(name, bytes, { signal, password, slideClipboard, drawingClipboard, rules, archiveMode: 'incremental' }) as unknown as NativeSession }
       catch (error) {
         if (error instanceof Error && 'code' in error && error.code === 'INVALID_OFFICE_PASSWORD') throw prompt();
         throw error;

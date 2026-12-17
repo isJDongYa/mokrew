@@ -185,7 +185,7 @@ export function inspectPage(current: Source, saved: Source, options: Props, fall
   const { slide, position } = selectPptxPage(current.ast.presentation, options, fallbackPage);
   if (scope === 'region') {
     const result: Props = readPptxAgentView(current.ast, options, fallbackPage).pptx;
-    const raster = renderPage(current, slide, { width: 1280, fitSteps: options.fitSteps }, signal);
+    const raster = renderPage(current, slide, { width: 1280, fitSteps: options.fitSteps, omitMasterDecoration: options.omitMasterDecoration }, signal);
     const items = result.hits.items.map((hit: Props) => {
       if (hit.type === 'chart') {
         const chart = raster.charts.find(c=>!c.inherited && c.shapeId===hit.shapeId &&
