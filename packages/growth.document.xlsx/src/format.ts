@@ -51,7 +51,7 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
           fontWeight: font.bold ? 700 : 400, fontStyle: font.italic ? 'italic' : 'normal' });
         return measure.measureText(text).width;
       } };
-      const options = { layoutMetrics, clock: { now: () => new Date() }, random: Math.random,
+      const options = { layoutMetrics, calculateOnOpen: true, clock: { now: () => new Date() }, random: Math.random,
         formulaEnvironment: { documentPath: path, openWorksheetCount:isolatedRead ? undefined : openWorksheetCount, release } };
       const openWorkbook = async () => {
         if (compound?.kind !== 'encrypted') return engine.createXlsxDocumentSession(name, bytes, options);

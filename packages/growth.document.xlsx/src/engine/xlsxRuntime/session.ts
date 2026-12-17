@@ -96,6 +96,16 @@ function openSession(filePath,originalBytes,options) {
   let packageSnapshot;
   let sourceEntries = originalEntries;
   let documentAst = parseXlsxWorkbookAst(sourceEntries, filePath, options);
+  // Keep the byte baseline of an untouched package. The application and
+  // isolated readers resolve an explicit automatic load before publishing
+  // the first revision. Inspection sessions can still inspect stored caches.
+  const load = documentAst.workbook.calculation;
+  if (options.calculateOnOpen && load?.fullCalculationOnLoad && load.mode !== 'manual') {
+    options.signal?.throwIfAborted();
+    const calculated = recalculateXlsxAst(documentAst, { automatic: true }, options);
+    options.signal?.throwIfAborted();
+    documentAst = calculated.ast;
+  }
   let originalAst = documentAst;
   let handles = new Map();
   // Only retain an opaque ID, generation and cause for a bounded number of
