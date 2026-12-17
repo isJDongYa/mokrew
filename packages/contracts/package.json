@@ -7,6 +7,10 @@
     "build": "tsc -p tsconfig.json"
   },
   "exports": {
+    "./pending": {
+      "types": "./src/pending.ts",
+      "default": "./dist/pending.js"
+    },
     "./questions": {
       "types": "./src/questions.ts",
       "default": "./dist/questions.js"

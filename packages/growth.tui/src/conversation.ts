@@ -118,15 +118,14 @@ export class ConversationBody {
     };
     block(turn.input.requestId, this.request(turn.input, width, tr));
     for (const [index, step] of turn.steps.entries()) {
-      if (step.kind === 'supplement') { block(step.input.requestId, this.request(step.input, width, tr), true); continue }
+      if (step.kind === 'supplement') { block(step.input.requestId, this.request(step.input, width, tr, tr('included')), true); continue }
       const text = terminalReply(step);
       if (text) reply(turn.id + ':reply:' + index, text);
       for (const call of step.tools) if (call.question?.answers) {
         block(turn.id + ':answer:' + call.id, this.prose(questionHistory(call.question, tr('questionSkipped')), inner), true);
       }
     }
-    for (const input of turn.supplements) block(input.requestId, this.request(input, width, tr, tr('received')), true);
-    for (const input of turn.cancelledSupplements) block(input.requestId, this.request(input, width, tr), true);
+    for (const input of turn.cancelledSupplements) block(input.requestId, this.request(input, width, tr, tr('notDelivered')), true);
     const stream = snapshot.streams[session.id];
     if (stream?.turnId === turn.id && turn.stage === 'model' && !settled(turn)) {
       const index = String(turn.steps.length);

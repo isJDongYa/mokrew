@@ -237,21 +237,21 @@ try {
   tui.write('\n@src/prsr');
   await screen.wait(text => text.includes('parser.ts') && text.includes('工作区内'), 'TUI smart file reference in workspace');
   tui.write('\t');
-  await screen.wait(text => text.includes('↳ parser.ts') && !text.includes('@src/prsr'), 'TUI accepts a file reference with Tab');
+  await screen.wait(text => text.includes('@parser.ts ×') && !text.includes('@src/prsr'), 'TUI accepts a file reference with Tab');
   tui.write('@@src/.../astm');
   await screen.wait(text => text.includes('引用目录') && text.includes('ast-models'), 'TUI skips intermediate folders');
   tui.write('\r');
-  await screen.wait(text => text.includes('↳ parser.ts  ·  ast-models'), 'TUI accepts the directory reference');
+  await screen.wait(text => text.includes('@parser.ts × @@ast-models ×'), 'TUI accepts the directory reference');
   tui.write('/wbrf');
   await screen.wait(text => text.includes('Web reference fixture'), 'TUI completes a fuzzy slash skill');
   tui.write('\t');
-  await screen.wait(text => text.includes('↳ parser.ts  ·  ast-models  ·  Web reference fixture'), 'TUI keeps all three typed references');
+  await screen.wait(text => text.includes('@parser.ts × @@ast-models × /Web reference fixture ×'), 'TUI keeps all three typed references');
   tui.write('@guide.md');
   await screen.wait(text => text.includes('未找到匹配内容'), 'TUI scopes relative paths to the current workspace');
   tui.write('\x07');
   await screen.wait(text => text.includes('全局') && text.includes('› guide.md'), 'TUI switches path matching to global');
   tui.write('\r');
-  await screen.wait(text => text.includes('↳ parser.ts  ·  ast-models  ·  Web reference fixture  ·  guide.md'), 'TUI accepts the global match');
+  await screen.wait(text => text.includes('@parser.ts × @@ast-models × /Web reference fixture × @guide.md ×'), 'TUI accepts the global match');
   tui.write('\x1b[15~');
   await screen.wait(text => text.includes('会话权限') && text.includes('✓ 只读'), 'TUI permissions open an anchored dropdown');
   tui.write('\x1b');
@@ -2013,7 +2013,7 @@ try {
     const editor = box.querySelector('textarea');
     const ring = box.querySelector('.context-ring').getBoundingClientRect();
     const readout = box.querySelector('.context-ring > span').getBoundingClientRect();
-    return box.dataset.phase === 'running' && editor.clientHeight === 88
+    return box.dataset.phase === 'running' && Math.abs(editor.clientHeight - 2 * parseFloat(getComputedStyle(editor).lineHeight)) < 2
       && Math.abs(ring.left + ring.right - readout.left - readout.right) < 0.1
       && readout.left > ring.left && readout.right < ring.right;
   })()`), 'the composer and centered context indicator remain readable during execution');
@@ -2102,7 +2102,7 @@ try {
   })()`);
   await evaluate(`window.composerAction = document.querySelector('.composer-primary');
     window.composerActionBounds = window.composerAction.getBoundingClientRect()`);
-  assert.equal(await evaluate(`window.composerAction.getAttribute('aria-label')`), 'Stop');
+  assert.equal(await evaluate(`window.composerAction.getAttribute('aria-label')`), 'Queue');
   await fillComposer('Keep the tool output in the same turn.');
   assert.ok(await evaluate(`(() => {
     const composer = document.querySelector('.composer');
@@ -2110,7 +2110,7 @@ try {
     const rect = send.getBoundingClientRect();
     const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
     return send === window.composerAction && rect.x === window.composerActionBounds.x && rect.y === window.composerActionBounds.y
-      && send.getAttribute('aria-label') === 'Queue message' && !send.disabled && send.contains(hit) && rect.right <= composer.getBoundingClientRect().right
+      && send.getAttribute('aria-label') === 'Queue' && !send.disabled && send.contains(hit) && rect.right <= composer.getBoundingClientRect().right
       && rect.right >= composer.getBoundingClientRect().right - 12;
   })()`), 'the send control stays clickable at the right edge');
   const modelButton = '.composer-model:not(.composer-permission, .configure-model, .composer-thinking)';
@@ -2143,13 +2143,12 @@ try {
   await chooseModel('Workspace Review · Full Context');
   await until(() => evaluate(`${modelLabel}.includes('Workspace Review')`), 'original model selected');
   await shot('conversation-narrow');
-  await evaluate(`document.querySelector('.composer-alternatives').click()`);
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('[role="menuitem"]'), item => item.textContent)`), ['Steer current turn', 'Stop']);
-  await evaluate(`document.querySelector('[role="menuitem"][aria-label="Steer current turn"]').click()`);
+  assert.ok(await evaluate(`document.querySelector('.composer-steer').getBoundingClientRect().width > 0`));
+  await evaluate(`document.querySelector('.composer-steer').click()`);
   await until(async () => {
     const session = await runtime.dispatch('session.show', { id: initial.sessionId });
     return session.turns.at(-1).supplements.some(input => input.text === 'Keep the tool output in the same turn.')
-      && await evaluate(`document.querySelector('.composer-primary').dataset.action === 'stop'`);
+      && await evaluate(`!document.querySelector('.queue-stop').hidden && document.querySelector('.composer-primary').dataset.action === 'queue'`);
   }, 'steering through the fixed composer action');
   await evaluate('document.querySelector(".composer-attach").click()');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('[role=menuitem]')].map(item => item.textContent.trim())`),
@@ -2192,13 +2191,15 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.composer-attachment').length`), 6, 'Web drops keep the current references');
   assert.equal(runtime.store.read().resources.length, resourceCount, 'a local device drop does not create runtime resources');
   assert.ok(await evaluate(`(() => {
-    const tray = document.querySelector('.attachments');
+    const tray = document.querySelector('.composer-tags');
     const editor = document.querySelector('.composer textarea');
-    const items = [...tray.children];
+    const items = [...tray.querySelectorAll('.composer-attachment')];
+    const lines = new Set(items.filter(item => !item.hidden).map(item => item.offsetTop));
     return new Set(items.map(item => item.dataset.kind)).size === 6
       && new Set(items.map(item => getComputedStyle(item).backgroundColor)).size === 6
       && tray.getBoundingClientRect().bottom <= editor.getBoundingClientRect().top
-      && tray.scrollHeight > tray.clientHeight && editor.clientHeight === 88
+      && lines.size <= 2 && (items.every(item => !item.hidden) || !tray.querySelector('.composer-overflow').hidden)
+      && Math.abs(editor.clientHeight - 2 * parseFloat(getComputedStyle(editor).lineHeight)) < 2
       && items.every(item => item.querySelector('.attachment-extension').textContent.startsWith('.'));
   })()`), 'the colored labels wrap above the editor');
   await shot('composer-attachments-dark');
@@ -2206,7 +2207,8 @@ try {
   await fillComposer(Array.from({ length: 12 }, (_, index) => 'Draft line ' + index).join('\n'));
   assert.ok(await evaluate(`(() => {
     const editor = document.querySelector('.composer textarea');
-    return document.querySelector('.attachments').hidden && editor.clientHeight === 88 && editor.scrollHeight > editor.clientHeight;
+    return document.querySelector('.attachments').hidden && editor.clientHeight > 2 * parseFloat(getComputedStyle(editor).lineHeight)
+      && editor.clientHeight <= 8 * parseFloat(getComputedStyle(editor).lineHeight) + 1 && editor.scrollHeight > editor.clientHeight;
   })()`), 'long drafts scroll in the compact composer');
   await evaluate(`document.querySelector('.composer textarea').setSelectionRange(5, 11); document.querySelector('.composer-long').click()`);
   assert.ok(await evaluate(`(() => {
@@ -2374,14 +2376,37 @@ try {
   await until(async () => {
     const session = await runtime.dispatch('session.show', { id: queued.sessionId });
     return session.queue.some(input => input.text === 'Send this once the active turn stops.')
-      && await evaluate(`document.querySelector('.composer-primary').dataset.action === 'stop'`);
+      && await evaluate(`!document.querySelector('.queue-stop').hidden && document.querySelector('.composer-primary').dataset.action === 'queue'`);
   }, 'regular input is queued through the primary button');
-  await evaluate(`document.querySelector('.composer-primary[data-action="stop"]').click()`);
+  await evaluate(`document.querySelector('.queue-stop').click()`);
+  await until(async () => (await queuedSession()).queuePaused && await evaluate(`!!document.querySelector('.queue-count.paused')`), 'stop pauses pending messages');
+  assert.equal((await queuedSession()).turns.length, 1);
+  await fillComposer('Keep this draft');
+  await evaluate(`document.querySelector('.queue-toggle').click(); document.querySelector('.queue-edit').click()`);
+  await until(() => evaluate(`document.querySelector('.composer textarea').value === 'Send this once the active turn stops.'`), 'edit the paused item');
+  await fillComposer('Unsent local changes');
+  const queuedItem = (await queuedSession()).queue[0];
+  await runtime.dispatch('message.queue', {
+    session: queued.sessionId, action: 'edit', text: 'Edited elsewhere',
+    target: { requestId: queuedItem.requestId, kind: 'queued', version: queuedItem.pendingVersion ?? 0 },
+  });
+  await until(() => evaluate(`document.querySelector('.queue-keep').getBoundingClientRect().width > 0
+    && document.querySelector('.composer-primary').disabled`), 'stale edit is recoverable and cannot overwrite another client');
+  await evaluate(`document.querySelector('.queue-keep').click()`);
+  assert.equal(await evaluate(`document.querySelector('.composer textarea').value`), 'Keep this draft\nUnsent local changes');
+  await evaluate(`document.querySelector('.queue-toggle').click(); document.querySelector('.queue-edit').click()`);
+  await until(() => evaluate(`document.querySelector('.composer textarea').value === 'Edited elsewhere'`), 'reload the latest queued text');
+  await fillComposer('Send this once the active turn stops.');
+  await evaluate(`document.querySelector('.composer-primary[data-action="saveQueue"]').click()`);
+  await until(async () => (await queuedSession()).queue[0].text === 'Send this once the active turn stops.'
+    && await evaluate(`document.querySelector('.composer textarea').value === 'Keep this draft\\nUnsent local changes'
+      && !document.querySelector('.queue-pause')?.disabled`), 'save restores the earlier draft and queue position');
+  await evaluate(`document.querySelector('.queue-pause').click()`);
   await until(async () => {
     const session = await runtime.dispatch('session.show', { id: queued.sessionId });
     return session.turns[0].status === 'stopped' && session.turns[1]?.status === 'complete'
       && await evaluate(`document.querySelector('.composer-primary').dataset.action === 'send'`);
-  }, 'the same button stops the active turn and returns to send after the queued turn');
+  }, 'resuming executes the queued turn once and returns to send');
 
   await fillComposer(retryText);
   await evaluate(`(() => {
@@ -2464,7 +2489,7 @@ try {
   await shot('composer-running');
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
   assert.equal(await evaluate(borderAnimation), 'none');
-  assert.equal(await evaluate(`document.querySelector('.composer-primary').getAttribute('aria-label')`), 'Stop');
+  assert.ok(await evaluate(`document.querySelector('.queue-stop').getBoundingClientRect().width > 0`));
   await call('Emulation.setEmulatedMedia', { features: [] });
   await until(() => evaluate(`document.querySelector('.stream strong')?.textContent === 'Visible while streaming'
     && document.querySelector('.stream .token.keyword')?.textContent === 'const'`), 'a streamed reply uses the shared Markdown renderer');
@@ -2505,7 +2530,7 @@ try {
   const beforeSend = new Set((await runtime.dispatch('session.list')).map(session => session.id));
   const draftContents = () => evaluate(`({
     text: document.querySelector('.composer textarea')?.value,
-    attachments: [...document.querySelectorAll('.composer-attachment')].map(chip => chip.dataset.hint),
+    attachments: [...document.querySelectorAll('.composer-attachment .attachment-name')].map(chip => chip.textContent),
   })`);
   await openHome(primaryGroup);
   await fillComposer('Primary workspace draft');
@@ -2538,6 +2563,8 @@ try {
   }
   await evaluate(`${pickerAccept}.click()`);
   await until(async () => (await draftContents()).attachments.join() === homeAttachments.join(), 'home drafts include the image and text paths');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.composer-attachment')].map(chip => chip.dataset.hint)`),
+    homePaths.map(path => realpathSync(path)));
   const homeDraft = { text: homeInput, attachments: homeAttachments };
   assert.equal((await runtime.dispatch('session.list')).length, beforeSend.size);
   await shot('chat-home-workspace');

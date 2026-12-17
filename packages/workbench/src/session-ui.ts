@@ -3,8 +3,41 @@ import type { AssistantStep, ApprovalTarget, GoalCheck, ModelSelection, Permissi
 import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import type { ConversationReference } from '@mokrew/contracts/references';
+import { mergeReferences, parseReferences } from '@mokrew/contracts/references';
+import { pendingTarget, type PendingItem, type PendingTarget } from '@mokrew/contracts/pending';
+
 import type { SessionHome } from './workbench.js';
 import type { Label, Snapshot } from './workbench-ui.js';
+
+export const pendingLabels = { supplement: 'pendingSteer', queued: 'queueShort', undelivered: 'notDelivered',
+  replacement: 'sendReplacement', goal: 'goal', peer: 'queuePeer' } satisfies Record<PendingItem['kind'], Label>;
+
+export function staleQueueEdit(session: Session | undefined, draft: DraftInput): boolean {
+  const target = draft.queueEdit?.target;
+  return !!target && !!session && !session.queue.some(input =>
+    input.requestId === target.requestId && (input.pendingVersion ?? 0) === target.version);
+}
+
+export function keepQueueEdit(draft: DraftInput): DraftInput {
+  const prior = draft.queueEdit!.previous;
+  return { ...prior, text: [prior.text, draft.text].filter(Boolean).join('\n'),
+    references: mergeReferences(prior.references, draft.references) };
+}
+
+export function editQueuedDraft(draft: DraftInput, item: PendingItem): DraftInput | undefined {
+  if (item.kind !== 'queued' || draft.submission || draft.pendingRequestId || draft.queueEdit || draft.replace || draft.directive) return;
+  return { text: item.input.text, references: parseReferences(item.input.references),
+    queueEdit: { target: pendingTarget(item), previous: draft } };
+}
+
+export function queueEditCommand(session: string, draft: DraftInput) {
+  return { session, action: 'edit', target: draft.queueEdit!.target, text: draft.text, references: parseReferences(draft.references) };
+}
+
+export function canSteer(session: Session | undefined, draft: DraftInput) {
+  return activeTurn(session)?.status === 'running' && !session?.replacement && !draft.replace && !draft.directive
+    && !draft.queueEdit && !draft.submission && !draft.pendingRequestId;
+}
 
 /** Include child tasks, but never prompt for a different conversation's form. */
 export function sessionInputs(state: Snapshot, session?: Session) {
@@ -32,6 +65,7 @@ export interface Submission {
   permissionMode?: PermissionMode;
 }
 export interface DraftInput {
+  queueEdit?: { target: PendingTarget; previous: DraftInput };
   text: string;
   references: ConversationReference[];
   directive?: 'goal';
@@ -70,7 +104,7 @@ export const composerPermissions = [
 ] as const satisfies readonly [PermissionMode, Label][];
 
 export const composerActionLabels = {
-  send: 'send', queue: 'queueMessage', replace: 'sendReplacement', stop: 'stop', retry: 'retrySend',
+  send: 'send', queue: 'queueShort', saveQueue: 'saveQueueEdit', replace: 'sendReplacement', stop: 'stop', retry: 'retrySend',
   sending: 'sending', stopping: 'stopping',
 } as const satisfies Record<string, Label>;
 
@@ -147,10 +181,11 @@ export function composerButtons(value: DraftInput, session: Session | undefined,
   const waiting = active?.status === 'waiting';
   const busy = pending ?? (active?.status === 'stopping' ? 'stopping' : undefined);
   const retry = Boolean(value.submission);
-  const canSend = Boolean(value.text.trim() || !value.directive && value.references.length) && hasModel && !(value.replace && session?.replacement);
-  const action: keyof typeof composerActionLabels = busy ?? (waiting ? 'stop' : retry ? 'retry' : canSend ? value.replace ? 'replace' : active ? 'queue' : 'send'
-    : !value.directive && (active || checkingGoal(session)) ? 'stop' : 'send');
-  return { action, active, waiting, retry, busy, canSend, disabled: Boolean(busy || checkingReferences && action !== 'stop') || action === 'send' && !canSend,
+  const canSend = !staleQueueEdit(session, value) && Boolean(value.text.trim() || !value.directive && value.references.length) && (hasModel || Boolean(value.queueEdit)) && !(value.replace && session?.replacement);
+  const action: keyof typeof composerActionLabels = busy ?? (waiting ? 'stop' : value.queueEdit ? 'saveQueue'
+    : retry ? 'retry' : value.replace ? 'replace' : (active || session?.queuePaused || session?.queue?.length)
+      && (!value.directive || canSend) ? 'queue' : 'send');
+  return { action, active, waiting, retry, busy, canSend, disabled: Boolean(busy || checkingReferences && action !== 'stop') || !canSend && !['stop', 'retry'].includes(action),
     alternatives: Boolean(active && !value.directive && !busy && ['queue', 'replace', 'retry'].includes(action)) };
 }
 

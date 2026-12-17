@@ -25,6 +25,8 @@ import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
 import { approvalSelection, approvalTargets, approved, newAuthorization, rememberApproval, sameApprovalTargets } from './approvals.js';
 import { installGenerationTools, mediaIds, saveBlocks } from './media.js';
 import { installSessionTools } from './collaboration.js';
+import { queuedUserInput } from '@mokrew/contracts/pending';
+import { changeQueue, nextHandle } from './queue.js';
 import { askUser } from './questions.js';
 import { answerText, parseAnswers, pendingQuestions } from '@mokrew/contracts/questions';
 import { promptLanguage } from './tasker-prompt.js';
@@ -90,7 +92,7 @@ function reserveGoal(input: Input): NonNullable<Session['goal']> {
 function nextInputIndex(session: Session): number {
   // Pausing a queued goal must not hold up ordinary messages behind it.
   const pending = session.goal?.status === 'paused' ? session.goal.pendingRequestId : undefined;
-  return session.queue.findIndex(input => input.requestId !== pending);
+  return session.queue.findIndex(input => input.requestId !== pending && !(session.queuePaused && queuedUserInput(input)));
 }
 function cancelGoalInputs(next: State, session: Session, pending?: string): void {
   session.queue = session.queue.filter(input => {
@@ -230,7 +232,8 @@ function publicTurn(turn: Turn): Turn {
   } : step) };
 }
 function publicSession(value: Session): Session {
-  return { ...value, permissionMode: sessionPermissionMode(value), turns: value.turns.map(publicTurn) };
+  const { queueHistory: _history, ...visible } = value;
+  return { ...visible, permissionMode: sessionPermissionMode(value), turns: value.turns.map(publicTurn) };
 }
 function publicReceipt(value: ReturnType<Sessions['status']>) {
   return { receipt: value.receipt, sessionId: value.session.id, turn: value.turn ? publicTurn(value.turn) : undefined };
@@ -547,6 +550,8 @@ export class Sessions {
     const stream = this.streams.get(session.id);
     const thinking = stream && stream.turnId === turn?.id && stream.reasoning && !stream.text && stream.reasoningDurationMs === undefined;
     return { receipt, status: turn?.status, stage: turn?.stage, toolName: call?.name,
+      ...(session.queuePaused && receipt.state === 'queued' && session.queue.some(input =>
+        input.requestId === receipt.requestId && queuedUserInput(input)) ? { queuePaused: true } : {}),
       ...(thinking ? { thinking: true } : {}), startedAt: turn?.startedAt, finished,
       ...(review ? { reviewId: review.authorization?.id ?? active!.id + ':' + review.id } : {}),
       questionIds: pendingQuestions(session).map(batch => batch.requestId),
@@ -681,6 +686,10 @@ export class Sessions {
         session.updatedAt = now();
         const queued: Receipt = { sessionId: session.id, requestId, submissionId, state: 'queued' };
         const turn = current(session);
+        if (source.kind === 'user' && !directive && mode !== 'replace' &&
+          (turn || session.queuePaused || session.queue.length || session.replacement || data.queueOnly)) {
+          input.pendingId = queued.pendingId = nextHandle(session, mode === 'steer');
+        }
         if (turn?.status === 'waiting' && mode !== 'replace' && !(source.kind === 'session' && mode === 'send')) {
           throw new Error('请先处理当前会话的授权请求');
         }
@@ -1141,9 +1150,12 @@ export class Sessions {
     return this.submit({ ...args, directive: 'goal', mode: 'send' }, undefined, false, model, signal);
   }
 
-  async stopSession(reference: string, turnId?: string): Promise<Session> {
+  async stopSession(reference: string, turnId?: string, pauseQueue = false): Promise<Session> {
     const session = this.get(reference);
     if (turnId && turnId !== session.activeTurnId && turnId !== session.goal?.checkingTurnId) return session;
+    if (pauseQueue && session.queue.some(queuedUserInput)) {
+      this.store.write(next => { named(next.sessions, session.id, '会话').queuePaused = true });
+    }
     if ((session.goal?.status === 'active' && !session.goal.pendingRequestId) ||
       (session.goal?.blockedTurnId && session.goal.blockedTurnId === session.activeTurnId)) {
       await this.controlGoal(session.id, 'pause');
@@ -1772,7 +1784,7 @@ export const sessionOperations = {
   'approval.resolve': (owner, args, signal) => owner.resolveApproval(args, signal),
   'question.answer': (owner, args, signal) => owner.answerQuestion(args, signal),
   'approval.revoke': (owner, args) => owner.revokeApproval(string(args.id, '授权条目 ID'), optionalString(args.sessionId, '会话 ID')),
-  'session.stop': async (owner, args) => publicSession(await owner.stopSession(reference(args), optionalString(args.turnId, '轮次 ID'))),
+  'session.stop': async (owner, args) => publicSession(await owner.stopSession(reference(args), optionalString(args.turnId, '轮次 ID'), true)),
   'goal.set': (owner, args, signal) => owner.setGoal(args, signal),
   'goal.edit': (owner, args) => owner.editGoal(reference(args), args),
   'goal.show': (owner, args) => owner.get(reference(args)).goal ?? null,
@@ -1785,6 +1797,7 @@ export const sessionOperations = {
   'session.archive.restore': (owner, args) => publicSession(owner.restore(reference(args))),
   'session.archive.delete': (owner, args) => publicSession(owner.deleteArchived(reference(args))),
   'reference.validate': (owner, args, signal) => owner.validateReferences(args, signal),
+  'message.queue': changeQueue,
   'message.send': (owner, args, signal) => owner.submit(args, undefined, false, undefined, signal),
   'message.retry': (owner, args, signal) => owner.retry(args, signal),
   'message.progress': (owner, args) => owner.progress(string(args.id, '请求 ID')),

@@ -1,3 +1,5 @@
+import { createInterface } from 'node:readline/promises';
+import { pendingMessages, queueCommand, type PendingAction } from '@mokrew/contracts/pending';
 import { resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -205,7 +207,7 @@ async function sessionContent(context: Context, input: Input, archive?: Session)
         if (reply) lines.push('回复', reply);
         for (const call of step.tools) if (call.question?.answers) lines.push(questionHistory(call.question));
       }
-      for (const message of turn.supplements) request('补充请求', message);
+      for (const message of turn.supplements) request('补充请求 · 待并入', message);
       for (const message of turn.cancelledSupplements) request('已取消的补充请求', message);
       if (turn.interruptedText) lines.push('已停止的部分回复', turn.interruptedText);
       const outcome = turnOutcome(turn);
@@ -281,11 +283,60 @@ async function submitOnce(context: Context, requestId: string, send: (signal: Ab
   }
 }
 
-async function send(context: Context, input: Input, steer = false) {
+function pendingReceipt(receipt: Receipt, steer: boolean) {
+  const status = receipt.state === 'supplement' ? '等待并入本轮' : receipt.state === 'queued' ? '已排队'
+    : receipt.state === 'applied' ? '已并入本轮' : stateLabel(receipt.state);
+  return show(receipt, [receipt.pendingId, status, steer ? '用 mk ss wait 继续查看本轮进度' : '用 mk ss queue 查看队列'].filter(Boolean).join(' · '));
+}
+
+async function changePending(context: Context, input: Input, action: PendingAction) {
+  const session = context.needSession();
+  const [id, ...rest] = input.positional;
+  const items = pendingMessages(session);
+  const item = id ? items.find(row => row.id === id || row.input.requestId === id) : undefined;
+  if (id && !item) throw new Error('找不到该消息，请用 mk ss queue 查询最新编号');
+  const command = queueCommand(session, action, item, action === 'move' ? Number(rest[0]) : undefined);
+  let text: string | undefined;
+  if (action === 'edit') {
+    if (item?.kind !== 'queued') throw new Error('只能编辑待执行的普通排队消息');
+    if (rest.length) text = rest.join(' ');
+    else if (!process.stdin.isTTY) text = await readStdin();
+    else {
+      if (input.json) throw new Error('请提供修改后的正文');
+      const line = createInterface({ input: process.stdin, output: process.stderr });
+      try {
+        const pending = line.question('修改正文  ', { signal: context.signal });
+        line.write(safeTerminal(item.input.text).replace(/[\r\n]+/gu, ' '));
+        text = await pending;
+      } finally { line.close() }
+    }
+    if (!text.trim() && !rest.length) throw new Error('请提供修改后的正文');
+  }
+  const draft = action === 'withdraw' ? await context.draft() : undefined;
+  const response = await context.call<Record<string, unknown>>('message.queue', { ...command, text,
+    destination: draft && 'cli', draftRevision: draft?.version });
+  const labels = { pause: '队列已暂停', resume: '队列已继续', clear: '已清空普通排队消息', move: '已调整排队位置',
+    edit: '修改已保存', steer: '等待并入本轮', withdraw: '已撤回到草稿', remove: '已移除', recover: '已重新排队' };
+  return show({ action, id, ...response }, [id, labels[action]].filter(Boolean).join(' · '));
+}
+
+async function send(context: Context, input: Input, steer = false, enqueue = false) {
   requireObservation(context);
   const draft = await context.draft();
   const active = activeTurn(context.session);
   if (steer && (active?.status !== 'running' || context.session?.replacement)) throw new Error('当前没有可补充消息的运行中轮次');
+  if ((steer || enqueue) && input.positional.length) {
+    const id = randomUUID();
+    const session = context.needSession();
+    const { selection } = context.modelContext();
+    if (!selection) throw new Error('请先选择可用模型');
+    const receipt = await submitOnce(context, id, signal => context.client.call<Receipt>('message.send', {
+      requestId: id, session: session.id, model: selection, text: input.positional.join(' '), queueOnly: enqueue,
+      mode: steer ? 'steer' : 'send', turnId: steer ? active?.id : undefined,
+    }, signal));
+    return pendingReceipt(receipt, steer);
+  }
+  if (enqueue && (draft.copyFrom || draft.directive)) throw new Error('替换和目标草稿请用 mk msg send 发送');
   if (steer && (draft.copyFrom || draft.directive)) throw new Error('补充消息不能使用替换或目标草稿');
   if (draft.directive === 'goal' && !draft.body.trim()) throw new Error('目标草稿需要正文，请先用 mk msg 输入目标');
   if (!draft.body.trim() && !draft.references.length) throw new Error('草稿为空，请先录入消息正文或添加引用');
@@ -302,7 +353,7 @@ async function send(context: Context, input: Input, steer = false) {
   try {
     receipt = await submitOnce(context, id, signal => context.client.call<Receipt>('draft.submit', {
       ...context.draftTarget(), version: draft.version, requestId: id, model: selection,
-      replace: Boolean(draft.copyFrom), steer: steer ? active?.id : undefined,
+      replace: Boolean(draft.copyFrom), steer: steer ? active?.id : undefined, queueOnly: enqueue,
       permissionMode: context.session ? undefined : context.permission(), language: 'zh-CN',
     }, signal));
   } catch (error) {
@@ -312,7 +363,7 @@ async function send(context: Context, input: Input, steer = false) {
   const edited = Boolean(draft.pendingRequestId && receipt.submissionId !== String(draft.version));
   context.profile.accept(tree, workspace, page, receipt, !context.session && !edited);
   if (edited) return { data: { ...receipt, draftKept: true }, notice: '上一条消息已送达，当前草稿已保留。' };
-  if (steer) return show(receipt, '已提交补充消息，用 mk ss wait 继续查看本轮进度');
+  if (steer || enqueue) return pendingReceipt(receipt, steer);
   return waitForReply(context.client, receipt, input.json, context.signal, receipt.goalId);
 }
 
@@ -531,14 +582,25 @@ export const commands = [
     context.focus(workspace, session);
     return show({ id: session.id, name: session.name, workspaceId: workspace.id }, '已关联工作区  ' + workspace.name);
   }),
-  command('session queue', '', '查看排队消息、待替换消息和已提交的补充输入', noArgs, context => {
+  command('session queue', '', '查看排队、待补充、未送达和待替换的消息', noArgs, context => {
     const session = context.needSession();
-    const waiting = [...(session.replacement ? [{ kind: '替换', input: session.replacement.input }] : []),
-      ...(activeTurn(session)?.supplements ?? []).map(input => ({ kind: '补充', input })),
-      ...session.queue.map(input => ({ kind: input.source.kind === 'goal' ? '目标续跑' : '排队', input }))];
-    return list(waiting.map(({ kind, input }, index) => ({ number: index + 1, kind, requestId: input.requestId,
-      text: input.text, references: input.references })), item => item.kind + ' · ' + (item.text || item.references.map(referenceLabel).join('、')), '当前没有排队消息');
+    const labels = { replacement: '替换', supplement: '补充', queued: '排队', goal: '目标', peer: '协作或提问', undelivered: '未送达' };
+    const entries = pendingMessages(session).map(({ kind, id, position, input }, index) => ({
+      number: index + 1, kind: labels[kind], id, position, requestId: input.requestId, paused: !!session.queuePaused,
+      text: input.text, references: input.references }));
+    const lines = entries.map(item => item.id + '  ' + item.kind + (item.position ? ' ' + item.position : '')
+      + '  ' + [item.text, ...item.references.map(referenceLabel)].filter(Boolean).join(' · '));
+    return show(entries, [session.queuePaused && '队列已暂停', lines.join('\n') || '当前没有排队消息'].filter(Boolean).join('\n'));
   }),
+  command('session queue edit', '<消息ID> [新正文…]', '修改排队消息，保留引用和原位置，也可从标准输入读取', [1, many], (c, i) => changePending(c, i, 'edit')),
+  command('session queue move', '<消息ID> <位置>', '移动到指定排队位置，从 1 开始', [2, 2], (c, i) => changePending(c, i, 'move')),
+  command('session queue steer', '<消息ID>', '转为本轮补充', one, (c, i) => changePending(c, i, 'steer')),
+  command('session queue withdraw', '<消息ID>', '撤回到草稿并保留已有内容', one, (c, i) => changePending(c, i, 'withdraw')),
+  command('session queue remove', '<消息ID>', '移除指定消息', one, (c, i) => changePending(c, i, 'remove')),
+  command('session queue recover', '<消息ID>', '将未送达的补充重新排队', one, (c, i) => changePending(c, i, 'recover')),
+  command('session queue pause', '', '暂停后续消息，保留当前执行', noArgs, (c, i) => changePending(c, i, 'pause')),
+  command('session queue resume', '', '继续处理排队消息', noArgs, (c, i) => changePending(c, i, 'resume')),
+  command('session queue clear', '', '清空普通排队消息，保留本轮补充与目标', noArgs, (c, i) => changePending(c, i, 'clear')),
   command('session new', '', '切换到当前工作区的会话首页，首条发送时创建会话', noArgs, context => {
     const workspace = context.needWorkspace();
     context.focus(workspace);
@@ -587,6 +649,9 @@ export const commands = [
     const status = sessionStatus(context.session, context.snapshot);
     return show({ ...status, permission: context.permission() },
       stateLabel(status.state) + (status.turn ? ' · 第 ' + status.turn + ' 轮' : '') + (status.queued ? ' · 排队 ' + status.queued : '')
+      + (status.queuePaused && status.state !== 'queue-paused' ? ' · 已暂停排队' : '')
+      + (status.pendingSupplements ? ' · 待并入 ' + status.pendingSupplements : '')
+      + (status.undelivered ? ' · 未送达 ' + status.undelivered : '')
       + (status.questions ? ' · ' + status.questions + ' 组可回答 · mk que ls' : ''));
   }),
   command('session wait', '', '等待当前轮次，目标执行中则跟随检查与自动续跑直到结束或需要处理', noArgs,
@@ -699,7 +764,8 @@ export const commands = [
     return show(draft, ['正在编辑上一条消息 · mk msg send 替换原轮次 · mk msg clear 取消', draft.body,
       ...draft.references.map(referenceDescription)].join('\n'));
   }),
-  composerCommand('message steer', '', '将当前草稿补充到正在执行的轮次', noArgs, (context, input) => send(context, input, true)),
+  composerCommand('message steer', '[正文…]', '补充当前轮并立即返回，省略正文时使用草稿', [0, many], (context, input) => send(context, input, true)),
+  composerCommand('message queue', '[正文…]', '添加到队尾并立即返回，省略正文时使用草稿', [0, many], (context, input) => send(context, input, false, true)),
   composerCommand('message send', '', '发送当前草稿并等待回复，带 ^goal 标记时等待目标检查和自动续跑', noArgs, send),
   composerCommand('message clear', '', '清空草稿及其引用、^goal 标记和首页系统提示词选择', noArgs, async context =>
     show(await context.call('draft.clear', context.draftTarget()), '已清空草稿')),

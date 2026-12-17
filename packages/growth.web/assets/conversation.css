@@ -792,7 +792,7 @@
   position: relative;
   isolation: isolate;
   border: 1px solid var(--composer-border);
-  border-radius: 24px;
+  border-radius: 18px;
   background: var(--canvas);
   box-shadow: 0 0 0 2px var(--composer-halo), 0 10px 28px var(--composer-shadow);
   transition: border-color 170ms var(--composer-ease), box-shadow 170ms var(--composer-ease);
@@ -829,53 +829,53 @@
   opacity: 0;
 }
 .composer[data-phase="error"] .composer-edge { --composer-flash: var(--composer-danger) }
-.composer-writing { --writing-inset: 23px; min-inline-size: 0; padding: 18px var(--writing-inset) 6px }
-.composer-directive {
+.composer-writing { --writing-inset: 16px; min-inline-size: 0; padding: 14px var(--writing-inset) 8px }
+.composer-tags {
   display: flex;
+  flex-wrap: wrap;
+  gap: 5px 6px;
   align-items: center;
-  align-self: flex-start;
-  flex: none;
+  margin-block-end: 11px;
+  overflow-anchor: none;
+}
+.composer-tags[data-expanded] { max-block-size: min(28dvh, 210px); overflow: auto }
+.composer-tags > .attachments { display: contents }
+.composer-directive, .composer-tags .edit-indicator, .composer-overflow {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  margin: 0;
+  border-radius: 7px;
   min-block-size: var(--composer-action-size);
-  padding: 0 9px;
-  margin-block-end: 8px;
   color: var(--goal-accent);
-  background: var(--canvas);
-  font-size: calc(var(--ui-font-size) + 1px);
-  font-weight: 650;
-  white-space: nowrap;
+  background: color-mix(in srgb, var(--goal-accent) 10%, var(--canvas));
+  font-size: var(--ui-font-secondary);
+  font-weight: 550;
 }
-.composer-directive > span { display: inline-flex; align-items: center; gap: 7px }
-.composer-directive .icon { inline-size: 18px; block-size: 18px }
-.composer-directive:disabled { opacity: 1; color: var(--secondary) }
-.composer-directive:is(:hover, :focus-visible):enabled {
-  background: color-mix(in srgb, var(--focus) 7%, var(--canvas));
-}
-.composer-directive > :last-child,
-.composer-directive:is(:hover, :focus-visible):enabled > :first-child { display: none }
-.composer-directive:is(:hover, :focus-visible):enabled > :last-child { display: inline-flex }
-/* Long form has no border, so its goal title stays inside the writing area. */
-.composer:not([data-longform]):has(.composer-directive:not([hidden])) {
-  margin-block-start: calc(var(--composer-action-size) / 2);
-  & > .composer-writing { padding-block-start: calc(var(--composer-action-size) / 2 + 9px) }
-  & .composer-directive {
-    position: absolute;
-    inset-block-start: -1px;
-    inset-inline-start: calc(var(--writing-inset) - 3px);
-    transform: translateY(-50%);
-    margin: 0;
-  }
-}
+.composer-directive > span { display: inline-flex; align-items: center; gap: 5px }
+.composer-directive .icon { inline-size: 15px; block-size: 15px }
+.composer-directive > span:last-child { font-size: 0; gap: 0 }
+.composer-directive > span:last-child .icon { inline-size: 12px; block-size: 12px }
+.composer-overflow { color: var(--secondary); background: var(--chrome); font-variant-numeric: tabular-nums }
+.composer-tags[data-expanded] .composer-overflow { position: sticky; bottom: 0; margin-inline-start: auto }
+.composer-tags .composer-attachment[data-invalid] { color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger) }
+.composer-attachment[data-reference-kind=skill] { --file-ink: light-dark(#75569c, #d0aceb) }
+.attachment-anchor { margin-inline-start: 5px; color: var(--secondary); flex: 0 1 auto; max-inline-size: 12ch }
 .composer-writing > textarea {
   display: block;
   inline-size: 100%;
-  block-size: 88px;
+  field-sizing: content;
+  min-block-size: 2lh;
+  max-block-size: min(8lh, 29dvh);
+  overflow: auto;
   border: 0;
   padding: 0;
   resize: none;
   outline: 0;
   background: transparent;
   font-family: var(--reading-font);
-  font-size: calc(var(--reading-font-size) + 4px);
+  font-size: var(--reading-font-size);
   line-height: 1.6;
 }
 .composer textarea::placeholder { color: var(--muted) }
@@ -884,7 +884,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  padding: 0 20px 7px;
+  padding: 0 12px 10px;
 }
 .composer-options, .composer-commands { display: flex; align-items: center; min-inline-size: 0; gap: 6px }
 .composer-commands { justify-content: flex-end; gap: 8px }
@@ -898,11 +898,23 @@
   inline-size: var(--composer-action-size);
   border-radius: 50%;
 }
-.composer-primary { background: var(--chrome); color: var(--text) }
-.composer-primary:hover:not(:disabled) { background: var(--hover); color: var(--text) }
-.composer-long { padding: 3px 4px; min-block-size: 26px; flex: none; color: var(--secondary); font-size: var(--ui-font-secondary); white-space: nowrap }
-.composer-alternatives { inline-size: 22px }
-.composer-alternatives .icon { inline-size: 12px; block-size: 12px }
+.composer-actions .composer-primary {
+  inline-size: auto;
+  color: var(--canvas);
+  background: var(--text);
+  gap: 6px;
+  border-radius: 10px;
+  padding-inline: 12px;
+  white-space: nowrap;
+  font-size: var(--ui-font-secondary);
+  font-weight: 600;
+}
+.composer-actions .composer-primary:hover:enabled { color: var(--canvas); background: color-mix(in srgb, var(--text) 86%, var(--canvas)) }
+.composer-actions .composer-primary .icon { inline-size: 14px; block-size: 14px }
+.composer-steer { font-size: var(--ui-font-secondary); padding-inline: 9px; min-block-size: var(--composer-action-size); white-space: nowrap }
+.composer-options .composer-settings { display: none }
+.composer-options .composer-long { inline-size: var(--composer-action-size); border-radius: 50% }
+.composer-options .composer-long .icon { inline-size: 15px; block-size: 15px }
 .composer-primary:is([data-action="stop"], [data-action="retry"]) {
   color: var(--composer-danger);
   background: color-mix(in srgb, var(--composer-danger) 15%, var(--raised));
@@ -910,7 +922,7 @@
 .composer-primary:is([data-action="stop"], [data-action="retry"]):hover:not(:disabled) {
   background: color-mix(in srgb, var(--composer-danger) 25%, var(--raised));
 }
-.composer-primary:disabled { color: var(--muted); background: var(--composer-shelf); opacity: .65 }
+.composer-actions .composer-primary:disabled { color: var(--muted); background: var(--composer-shelf); opacity: .65 }
 .composer-primary[data-action="stop"] .icon { inline-size: 10px; block-size: 10px; border-radius: 2px; mask: none }
 .composer-primary:is([data-action="sending"], [data-action="stopping"]) { opacity: 1 }
 .context-ring {
@@ -963,26 +975,16 @@
 .edit-indicator { display: flex; align-items: center; gap: 6px; margin-block-end: 6px; color: var(--muted); font-size: var(--ui-font-secondary) }
 .edit-indicator .icon-button { inline-size: 24px; min-block-size: 24px }
 .edit-indicator .icon { inline-size: 13px; block-size: 13px }
-.attachments {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  gap: 5px 6px;
-  max-block-size: 67px;
-  padding: 1px;
-  margin: -1px -1px 8px;
-  overflow: auto;
-}
 .composer-attachment {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-inline-size: 0;
-  max-inline-size: min(192px, 100%);
+  max-inline-size: min(216px, 100%);
   min-block-size: 29px;
   padding: 2px 3px 2px 7px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--file-ink) 12%, var(--raised));
+  background: color-mix(in srgb, var(--file-ink, var(--secondary)) 7%, var(--raised));
   font-size: var(--ui-font-secondary);
 }
 .composer-reference-open {
@@ -995,6 +997,7 @@
 .attachment-extension { flex: none; max-inline-size: 9ch; color: var(--file-ink) }
 .composer-attachment .icon-button { inline-size: 23px; min-block-size: 23px; border-radius: 5px; color: var(--muted) }
 .composer-attachment .icon-button .icon { inline-size: 11px; block-size: 11px }
+.composer-feedback .queue-keep { color: var(--focus); font-size: inherit; margin-inline-start: 6px }
 .composer-feedback {
   grid-column: 1 / -1;
   justify-self: end;
@@ -1038,21 +1041,35 @@
   overflow-wrap: anywhere;
 }
 .chip .icon, .chip .icon-button { inline-size: 15px; min-block-size: 17px }
-.queued { margin-block-end: 6px; color: var(--muted); font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
-.queued summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 6px;
-  border-radius: 6px;
-  background: var(--field);
-  cursor: pointer;
-  list-style: none;
+.queued { color: var(--secondary); font-size: var(--ui-font-secondary); margin-block-end: 5px; min-inline-size: 0 }
+.queue-line, .queue-toggle, .queue-manage, .queue-controls { display: flex; align-items: center; gap: 6px }
+.queue-toggle, .queue-stop, .queue-manage button, .queue-controls button {
+  min-block-size: 28px;
+  font-size: inherit;
+  padding-inline: 6px;
+  border-radius: 7px;
 }
-.queued summary::-webkit-details-marker { display: none }
-.queued summary .icon { inline-size: 12px; block-size: 12px }
-.queued[open] summary .icon:last-child { transform: rotate(180deg) }
-.queued ol { max-block-size: 7em; overflow: auto; padding-inline-start: 18px; margin: 4px 0 }
+.queue-line, .queue-toggle { min-inline-size: 0; flex-wrap: wrap }
+.queue-toggle { gap: 7px; font-variant-numeric: tabular-nums }
+.queue-toggle .icon { inline-size: 14px; block-size: 14px }
+.queue-count { white-space: nowrap }
+.queue-count + .queue-count { border-inline-start: 1px solid var(--line-strong); padding-inline-start: 8px }
+.queue-count.supplement, .queue-count.paused { color: var(--focus) }
+.queue-count.undelivered, .queue-item[data-kind=undelivered] .queue-kind { color: var(--warning) }
+.queue-preview { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted) }
+.queue-stop { margin-inline-start: auto; white-space: nowrap }
+.queue-stop .icon { inline-size: 10px; block-size: 10px; background: var(--danger); mask: none; border-radius: 2px }
+.queue-items { max-block-size: min(28dvh, 234px); overflow: auto; padding-inline: 5px; overscroll-behavior: contain }
+.queue-manage { position: sticky; top: 0; background: var(--canvas); flex-wrap: wrap; padding-block: 3px; z-index: 1 }
+.queue-clear { margin-inline-start: auto }
+.queue-empty { display: block; padding: 6px }
+.queue-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 8px; padding-block: 6px; border-top: 1px solid var(--line) }
+.queue-content, .queue-kind { line-height: 1.65; padding-block: 4px; overflow-wrap: anywhere }
+.queue-content { white-space: pre-wrap; color: var(--text); user-select: text }
+.queue-kind { color: var(--muted) }
+.queue-controls { gap: 2px }
+.queue-ref { display: block; padding: 0; min-block-size: 22px; text-align: start; overflow-wrap: anywhere; color: var(--focus); font-size: inherit }
+.queue-controls .icon { inline-size: 14px; block-size: 14px }
 .follow {
   position: absolute;
   inset: -37px 0 auto auto;
@@ -1065,7 +1082,7 @@
 .session[data-longform] .composer-frame { display: flex; flex-direction: column; flex: 1; min-block-size: 0; inline-size: 100%; max-inline-size: none; padding: 13px 16px 16px }
 .session[data-longform] .composer { display: flex; flex-direction: column; flex: 1; min-block-size: 0; border: 0; border-radius: 0; box-shadow: none }
 .session[data-longform] .composer-writing { display: flex; flex-direction: column; flex: 1; min-block-size: 0; padding: 0 }
-.session[data-longform] .composer-writing > textarea { flex: 1; min-block-size: 0; block-size: auto; padding: 12px; border-radius: 0; background: var(--chrome); font-size: calc(var(--reading-font-size) + 3px) }
+.session[data-longform] .composer-writing > textarea { flex: 1; max-block-size: none; min-block-size: 0; block-size: auto; padding: 12px; border-radius: 0; background: var(--chrome); font-size: calc(var(--reading-font-size) + 3px) }
 .session[data-longform] .composer-writing > textarea:focus-visible { outline: 1px solid var(--line); outline-offset: -1px }
 .session[data-longform] .composer-actions { padding: 8px 0 0 }
 .session[data-longform] .composer-long { padding-inline: 9px; border-radius: 0; background: var(--chrome) }
@@ -1102,6 +1119,26 @@
   .session-approval { flex: none }
   .session-approval-review { overflow: visible }
 }
+@container dock (max-width: 580px) {
+  .composer-options .composer-long, .composer-options .composer-thinking { display: none }
+  .composer-options .composer-settings { display: inline-flex }
+  .queue-preview { display: none }
+}
+@container dock (max-width: 470px) {
+  .composer-options .composer-model:not(.configure-model), .composer-options .context-button { display: none }
+  .queue-item { grid-template-columns: auto minmax(0, 1fr) }
+  .queue-controls { grid-column: 1 / -1; justify-content: end }
+  .composer-actions .composer-primary { padding-inline: 9px }
+  .composer-steer { padding-inline: 5px }
+  .composer-frame { max-block-size: 76%; overflow: auto }
+  .session[data-longform] .composer-frame { max-block-size: none }
+}
+@container dock (max-width: 340px) {
+  .composer-actions .composer-primary .icon { display: none }
+  .composer-actions { grid-template-columns: minmax(0, 1fr); gap: 3px }
+  .composer-options { inline-size: 100% }
+  .composer-commands { flex-wrap: wrap }
+}
 @container dock (max-width: 280px) {
   .composer-actions { grid-template-columns: minmax(0, 1fr) }
   .composer-options { inline-size: 100% }
@@ -1112,10 +1149,10 @@
   .composer { --composer-action-size: 44px }
   .composer-writing > textarea { font-size: calc(var(--reading-font-size) + 3px) }
   .composer-model { block-size: 44px }
-  .composer-alternatives { inline-size: 44px }
+  .queue-line button, .queue-items button, .composer-tags button { min-block-size: 44px }
   .composer-attachment .icon-button { inline-size: 44px; min-block-size: 44px }
   .turn { --event-height: 44px; --event-toggle: 44px }
-  .attachments { max-block-size: 104px }
+
 }
 
 /* Generated media shares the reading column with Markdown. */

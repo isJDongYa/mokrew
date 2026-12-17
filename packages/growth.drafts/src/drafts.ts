@@ -207,7 +207,7 @@ export class Drafts {
         requestId: draft.submission!.requestId,
         submissionId: draft.submission!.submissionId,
         mode: data.steer !== undefined ? 'steer' : data.replace === true ? 'replace' : 'send', turnId: data.steer,
-        commandDraft: { version: draft.version, slot },
+        queueOnly: data.queueOnly === true, commandDraft: { version: draft.version, slot },
         expectedTurnId: draft.copyFrom?.turnId, expectedInputId: draft.copyFrom?.requestId,
       }, undefined, false, data.model === undefined ? undefined : this.models.validateSelection(data.model), signal);
     } else {

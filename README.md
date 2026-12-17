@@ -113,6 +113,7 @@ mk msg send
 | 查看当前系统提示词 | `mokrew sysprompt show` | `mk sp show` |
 | 恢复默认系统提示词 | `mokrew sysprompt reset` | `mk sp reset` |
 | 将上一条用户消息载入草稿 | `mokrew message edit` | `mk msg edit` |
+| 把当前草稿加入队列，立即返回 | `mokrew message queue` | `mk msg queue` |
 | 将草稿补充到运行中的轮次 | `mokrew message steer` | `mk msg steer` |
 | 发送当前草稿 | `mokrew message send` | `mk msg send` |
 | 移除第一条引用 | `mokrew reference remove 1` | `mk ref rm 1` |
@@ -137,6 +138,25 @@ CLI 和 TUI 在对话中显示请求和回复。运行时有一行动态状态�
 `mk sp show` 显示当前名称、语言和用途，`mk sp show --body` 查看变量替换前的原文。TUI 可在会话首页选择「系统提示词」，在「输入详情 → 系统提示词」查看原文。
 
 首条消息发送成功后，会话绑定选定的系统提示词。已有会话只能查看，每轮继续读取绑定的提示词及其语言版本。要换用其他提示词，请用 `mk ss new` 返回首页，新草稿默认使用「默认助手」。如需创建或编辑系统提示词，可在会话中请 Agent 操作。
+
+#### 排队与补充
+
+桌面和 Web 在空闲时按 Enter 直接发送，任务运行时按 Enter 排队，Shift+Enter 换行。点击「补充本轮」或按 ⌘+Enter、Ctrl+Enter，把要求交给当前轮次的下一次模型请求。补充不会打断正在执行的操作。「待并入」期间仍可撤回，已并入的内容会出现在对话里。
+
+点击输入框上方的队列摘要可修改、调整顺序、撤回或移除。保存或取消排队编辑都会恢复先前的草稿。撤回到草稿会追加正文并合并引用。停止本轮时，仍在排队的普通消息会暂停，需手动继续。未送达的补充可以单独恢复到草稿或重新排队。
+
+CLI 中，`mk msg send` 会等待执行结果，`mk msg queue` 和 `mk msg steer` 提交后立即返回。后两条命令省略正文时使用草稿和引用，直接带正文时保留现有草稿。例如先运行 `mk msg queue 检查剩余文件`，再用 `mk ss queue` 查看消息 ID。ID 在排序后保持不变。以下示例中的 ID 以实际列表为准。
+
+| 操作 | 命令 |
+| --- | --- |
+| 修改正文，保留原位置和引用 | `mk ss queue edit Q2 检查剩余测试` |
+| 移到队首 | `mk ss queue move Q2 1` |
+| 改为补充当前轮次 | `mk ss queue steer Q2` |
+| 撤回到 CLI 草稿 | `mk ss queue withdraw S3` |
+| 移除一条消息 | `mk ss queue remove Q2` |
+| 将未送达的补充重新排队 | `mk ss queue recover S3` |
+| 暂停或继续普通队列 | `mk ss queue pause`、`mk ss queue resume` |
+| 清空普通排队消息，保留补充、目标和协作请求 | `mk ss queue clear` |
 
 #### 草稿、引用与目标
 
@@ -181,7 +201,7 @@ AI 可以用 `ask_user` 询问偏好，提问期间任务继续执行，也可�
 
 #### TUI 会话操作
 
-在会话树按 `/` 搜索，按 Enter 进入选中的会话，按 F10 或右键打开更多操作。选择工作区后按 `n` 在该工作区开始新草稿。在会话中按 F4 选模型，F5 选权限，F7 处理 AI 提问，F10 查看当前可用的操作。编辑输入时先按 Esc 返回导航。
+在会话树按 `/` 搜索，按 Enter 进入选中的会话，按 F10 或右键打开更多操作。选择工作区后按 `n` 在该工作区开始新草稿。在会话中按 F4 选模型，F5 选权限，F7 处理 AI 提问，F8 补充当前轮次，F9 管理队列，F10 查看当前可用的操作。排队编辑时按 Enter 保存，Esc 取消编辑。在普通输入状态按 Esc 返回导航。
 
 按 `:` 打开命令面板。用 `:new`、`:switch`、`:search`、`:workspace` 切换会话上下文。会话中的 `:provider`、`:model` 和 `:sysprompt` 分别对应提供商、模型和系统提示词。首页的模型选择按工作区保留，已有会话的选择只影响该会话。
 

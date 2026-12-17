@@ -27,7 +27,8 @@ type StoredTurn = Omit<Turn, 'input' | 'steps' | 'supplements' | 'cancelledSuppl
   error?: string;
 };
 type SessionRecord = Omit<Session, 'turns'>;
-type StoredSession = Omit<SessionRecord, 'queue' | 'replacement'> & {
+type StoredSession = Omit<SessionRecord, 'queue' | 'replacement' | 'queueHistory'> & {
+  queueHistory?: (Omit<NonNullable<Session['queueHistory']>[number], 'input'> & { input: StoredInput })[];
   queue: StoredInput[]; replacement?: { targetTurnId: string; input: StoredInput };
 };
 
@@ -120,13 +121,15 @@ export function unpackTurn(turn: StoredTurn, load: LoadText): Turn {
 
 export function packSession(session: SessionRecord, store: StoreText): StoredSession {
   const { replacement, queue } = session;
-  return { ...session, queue: queue.map(input => packInput(input, store)),
+  return { ...session, queueHistory: session.queueHistory?.map(entry => ({ ...entry, input: packInput(entry.input, store) })),
+    queue: queue.map(input => packInput(input, store)),
     replacement: replacement && { ...replacement, input: packInput(replacement.input, store) } };
 }
 
 export function unpackSession(session: StoredSession, load: LoadText): SessionRecord {
   const { replacement, queue } = session;
-  return { ...session, summaries: session.summaries?.filter(item => item.evidenceVersion === conversationEvidenceVersion),
+  return { ...session, queueHistory: session.queueHistory?.map(entry => ({ ...entry, input: unpackInput(entry.input, load) })),
+    summaries: session.summaries?.filter(item => item.evidenceVersion === conversationEvidenceVersion),
     queue: queue.map(input => unpackInput(input, load)),
     replacement: replacement && { ...replacement, input: unpackInput(replacement.input, load) } };
 }

@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { ApprovalTarget, Receipt, Session, SessionGoal, ToolAuthorization, Turn } from '@mokrew/contracts/schema';
 import type { LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import { diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
+import { pendingMessages } from '@mokrew/contracts/pending';
 import { checkingGoal, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { executionElapsed, executionLabel } from '@mokrew/workbench/tool-ui';
 import { sessionInputs, terminalReply, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
@@ -34,6 +35,7 @@ interface Progress {
   reviewId?: string;
   questionIds?: string[];
   blocked?: boolean;
+  queuePaused?: boolean;
   diagnostic?: LiveDiagnostic;
   goal?: SessionGoal | null;
 }
@@ -51,10 +53,14 @@ export function sessionStatus(session?: Session, snapshot?: Snapshot) {
   const active = activeTurn(session);
   const latest = active ?? session?.turns.at(-1);
   const goalActive = session?.goal?.status === 'active';
+  const pending = session ? pendingMessages(session) : [];
   return {
     state: !session ? 'home' : approvalForSession(snapshot, session) ? 'waiting' : checkingGoal(session) ? 'checking-goal'
-      : active?.status ?? (session.queue.length || session.replacement ? 'queued' : goalActive ? 'running' : latest?.status ?? 'idle'),
-    running: Boolean(active || session?.queue.length || session?.replacement || goalActive),
+      : active?.status ?? (session.queuePaused && !session.replacement ? 'queue-paused' : session.queue.length || session.replacement ? 'queued' : goalActive ? 'running' : latest?.status ?? 'idle'),
+    running: Boolean(active || session?.queue.length && !session.queuePaused || session?.replacement || goalActive && !session?.queuePaused),
+    queuePaused: Boolean(session?.queuePaused),
+    pendingSupplements: pending.filter(item => item.kind === 'supplement').length,
+    undelivered: pending.filter(item => item.kind === 'undelivered').length,
     turn: session && latest ? session.turns.indexOf(latest) + 1 : null,
     turnId: latest?.id ?? null,
     queued: (session?.queue.length ?? 0) + Number(Boolean(session?.replacement)),
@@ -93,7 +99,7 @@ export function replyText(turn?: Turn): string {
 }
 
 export const progressLabels: Record<string, string> = {
-  'checking-goal': '正在检查目标',
+  'checking-goal': '正在检查目标', 'queue-paused': '队列已暂停',
   home: '会话首页', idle: '空闲', queued: '排队中', running: '运行中', waiting: '等待授权',
   stopping: '正在停止', stopped: '已停止', failed: '失败', complete: '已完成', cancelled: '已取消',
 };
@@ -218,6 +224,8 @@ export async function waitForReply(client: Client, receipt: Receipt, json: boole
     for (;;) {
       const progress = await read<Progress>('message.observe', args);
       const { state, requestId } = progress.receipt;
+      if (progress.queuePaused && state === 'queued') return { data: { ...progress.receipt, queuePaused: true },
+        notice: '消息已排队，队列已暂停。用 mk ss queue resume 继续。' };
       const waiting = progress.status === 'waiting' || progress.blocked;
       const reviewKey = progress.reviewId ?? (waiting || progress.toolName === 'external_terminal_connect' ? requestId : undefined);
       if (display.prompt && display.prompt.key !== reviewKey) display.finish();

@@ -9,7 +9,8 @@ import { catalogModels, modelRequestPath, providerCatalog } from '../dist/tree/n
 import { validateSelection } from '../dist/tree/node_modules/@mokrew/growth.models.providers/dist/providers.js';
 import { DiagnosticError } from '../dist/tree/node_modules/@mokrew/contracts/dist/diagnostics.js';
 import { ModelLimitError } from '../dist/tree/node_modules/@mokrew/contracts/dist/model-providers.js';
-import { composerButtons, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, selectedSystemPrompt,
+import { pendingMessages } from '../dist/tree/node_modules/@mokrew/contracts/dist/pending.js';
+import { canSteer, editQueuedDraft, keepQueueEdit, staleQueueEdit, composerButtons, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, selectedSystemPrompt,
   SessionDiagnosticView, submittingDraft, systemPromptOption } from '../dist/tree/node_modules/@mokrew/workbench/dist/session-ui.js';
 import { archivedSessionTreeRows, changeLayout, extent, followEvents, initialLayout, menuRect, sessionTreeRows, showSession, syncSessionTabs, tabKey, validLayout, visibleDocks, withDefaultDocks } from '../dist/tree/node_modules/@mokrew/workbench/dist/workbench.js';
 import { changeWindowLayout, displayedDocks, dockNumbers, importWindowLayout, initialWindowLayout,
@@ -68,6 +69,33 @@ test('a new event during snapshot loading is coalesced without losing the newest
     disconnected() { assert.fail('no disconnection was expected') },
   });
   assert.equal(reads, 3);
+});
+
+test('the composer keeps a queue edit isolated and rejects a stale target without losing references', () => {
+  const reference = { kind: 'file', path: 'a.txt', name: 'a.txt', workspaceId: 'local' };
+  const draft = { text: 'before', references: [reference] };
+  const make = (requestId, values = {}) => ({ requestId, text: 'item', references: [reference], source: { kind: 'user' }, ...values });
+  const session = { activeTurnId: 'running', turns: [{ id: 'running', status: 'running',
+    supplements: [make('S1'), make('question', { questionId: 'q' })], cancelledSupplements: [make('S2'), make('S3', { recoveredAs: 'Q1' })] }],
+    queue: [make('goal', { directive: 'goal' }), make('Q1'), make('agent', { source: { kind: 'session' } }), make('Q2')] };
+  const pending = pendingMessages(session);
+  assert.deepEqual(pending.map(item => item.kind), ['supplement', 'peer', 'goal', 'queued', 'peer', 'queued', 'undelivered']);
+  assert.deepEqual(pending.flatMap(item => item.position ?? []), [1, 2]);
+  assert.equal(canSteer(session, draft), true);
+  const empty = composerButtons({ text: '', references: [] }, session, true);
+  assert.equal(empty.action, 'queue');
+  assert.equal(empty.disabled, true);
+  assert.equal(editQueuedDraft(draft, pending[1]), undefined);
+  const edit = editQueuedDraft(draft, pending[3]);
+  assert.equal(canSteer(session, edit), false);
+  assert.equal(composerButtons(edit, session, false).action, 'saveQueue');
+  assert.equal(staleQueueEdit(session, edit), false);
+  edit.text = 'after';
+  session.queue[1].pendingVersion = 1;
+  assert.equal(composerButtons(edit, session, true).disabled, true);
+  assert.deepEqual(keepQueueEdit(edit), { text: 'before\nafter', references: [reference] });
+  assert.equal(draft.text, 'before');
+  assert.equal(session.queue[1].text, 'item');
 });
 
 test('an empty goal input cannot stop a running turn and a pending goal has its own status', () => {

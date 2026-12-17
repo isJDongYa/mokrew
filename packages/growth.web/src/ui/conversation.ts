@@ -341,7 +341,6 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   let latest = '';
   let available = 40;
   let pinned = true;
-  let appliedQueue = '';
   let conversationScroll = 0;
   const renderedTurns = new Map<string, TurnView>();
 
@@ -376,7 +375,6 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   jump.hidden = true;
   const follow = element('div', 'timeline-follow');
   follow.append(jump);
-  const queue = element('details', 'queued');
   const composer = createComposer(app, id, () => { pinned = true }, active => {
     if (active) conversationScroll = timeline.scrollTop;
     wrapper.toggleAttribute('data-longform', active);
@@ -392,7 +390,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     }
   });
   const mcpInput = createMcpInputCard(app);
-  frame.append(queue, composer.connection, composer.editor, approval.element, mcpInput.element);
+  frame.append(composer.queue, composer.connection, composer.editor, approval.element, mcpInput.element);
   wrapper.append(timeline, follow, questions.element, frame);
   const resize = new ResizeObserver(() => {
     if (wrapper.hasAttribute('data-longform')) return;
@@ -503,18 +501,6 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     latest = stamp;
     const oldHeight = timeline.scrollHeight;
     const oldScroll = timeline.scrollTop;
-    const queued = session?.queue.filter(input => input.requestId !== session.goal?.pendingRequestId) ?? [];
-    queue.hidden = !queued.length;
-    const queueStamp = JSON.stringify(queued);
-    if (queueStamp !== appliedQueue) {
-      appliedQueue = queueStamp;
-      const head = element('summary');
-      head.append(icon('list-ordered'), element('span', '', app.tr('queued') + ' ' + queued.length), icon('chevron-down'));
-      const items = element('ol');
-      items.append(...queued.map(input => element('li', '', input.source.kind === 'goal' ? app.tr('goalContinuation') : input.text.trim().slice(0, 160)
-        || input.references.map(referenceLabel).join(', '))));
-      queue.replaceChildren(head, items);
-    }
     const groups: HTMLElement[] = [];
     const inView = new Set<string>();
     if (session) {
@@ -576,7 +562,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           rows.push(current.execution.element);
         }
         for (const [index, step] of turn.steps.entries()) {
-          if (step.kind === 'supplement') { showUser(step.input, false); continue }
+          if (step.kind === 'supplement') { showUser(step.input, false, app.tr('included')); continue }
           if (step.content?.length) {
             for (const [position, block] of step.content.entries()) {
               const id = index + '/' + position;
@@ -585,8 +571,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
             }
           } else if (step.text) reply(index, step.text, false);
         }
-        for (const pending of turn.supplements) showUser(pending, false, app.tr('received'));
-        for (const cancelled of turn.cancelledSupplements) showUser(cancelled, false);
+        for (const cancelled of turn.cancelledSupplements) showUser(cancelled, false, app.tr('notDelivered'));
         if (turn.id === stream?.turnId && turn.stage === 'model' && (turn.status === 'running' || turn.status === 'stopping')
           && (stream.text || stream.reasoning?.trim() || turn.receivedMedia?.length)) {
           let offset = 0;

@@ -306,7 +306,7 @@ export class Workbench {
     return { session: owner };
   }
   private persist(kind: WorkbenchRecord['kind'], slot: string, scope: { workspace?: string; session?: string; file?: boolean },
-    value: unknown): Promise<WorkbenchRecord | null> {
+    value: unknown, guardDraft = false): Promise<WorkbenchRecord | null> {
     if (!scope.workspace && !scope.session && !scope.file) return Promise.resolve(null);
     const id = kind + ':' + slot;
     const serialized = JSON.stringify(value);
@@ -315,7 +315,8 @@ export class Workbench {
     this.storedValues.set(id, serialized);
     const write = (queued?.catch(() => null) ?? Promise.resolve(null))
       .then(previous => this.api<WorkbenchRecord | null>('workbench.save', { kind, slot, ...scope, value: JSON.parse(serialized),
-        editorRevision: scope.file ? previous?.revision ?? 0 : undefined },
+        editorRevision: scope.file ? previous?.revision ?? 0 : undefined,
+        composerRevision: guardDraft ? previous?.revision ?? 0 : undefined },
         kind === 'composer' ? AbortSignal.timeout(sendConfirmationMs) : undefined, kind === 'composer'));
     this.writes.set(id, write);
     void write.catch(() => { if (this.writes.get(id) === write) this.storedValues.delete(id); });
@@ -481,11 +482,20 @@ export class Workbench {
   savePendingDraft(id: string): void {
     if (this.pendingDrafts.has(id)) void this.flushDraft(id).catch(error => this.report(error));
   }
-  flushDraft(id: string, value = this.draft(id).value): Promise<WorkbenchRecord | null> {
+  flushDraft(id: string, value = this.draft(id).value, guard = !!value.queueEdit): Promise<WorkbenchRecord | null> {
     clearTimeout(this.pendingDrafts.get(id));
     this.pendingDrafts.delete(id);
-    const empty = !value.text && !value.references.length && !value.directive && !value.template && !value.permissionMode && !value.pendingRequestId;
-    return this.persist('composer', id, this.recordScope(id), empty ? null : { ...value, references: parseReferences(value.references) });
+    const empty = !value.text && !value.references.length && !value.directive && !value.template && !value.permissionMode && !value.pendingRequestId && !value.queueEdit && !value.replace;
+    return this.persist('composer', id, this.recordScope(id), empty ? null : { ...value, references: parseReferences(value.references) }, guard);
+  }
+  restoredDraft(record: WorkbenchRecord): void {
+    const id = 'composer:' + record.slot;
+    this.storedValues.set(id, JSON.stringify(record.value));
+    this.writes.set(id, Promise.resolve(record));
+    const draft = this.draft(record.slot);
+    draft.value = record.value as DraftInput;
+    delete draft.feedback;
+    draft.update?.();
   }
   acceptDraft(id: string): void {
     this.storedValues.delete('composer:' + id);

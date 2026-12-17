@@ -10,7 +10,8 @@ import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
 import { approvalTargetLabel, providerModels, withDefaultThinking, canAssociateWorkspace, checkingGoal, defaultPromptId, errorText, resumableTurn } from '@mokrew/contracts/schema';
 import type { ModelSelection, Receipt, Session, Template, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
-import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
+import { pendingMessages, queueCommand, type PendingItem, type PendingAction } from '@mokrew/contracts/pending';
+import { mergeReferences, parseReferences, referenceKey, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { TuiDirection, TuiFrame, TuiInput, TuiNavigation, TuiRect, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 import { atomicWrite } from '@mokrew/storage';
@@ -18,7 +19,8 @@ import { connectionInterrupted, connectLocal, dataDirectory, storagePaths } from
 import type { Client } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
-import { activeTurn, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
+import { activeTurn, canSteer, editQueuedDraft, keepQueueEdit, pendingLabels, queueEditCommand, staleQueueEdit,
+  composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
   composerPermissions, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, resolveSessionHome,
   selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
@@ -70,7 +72,15 @@ const textRows = (lines: string[]): Choice[] => lines.map((label, i) => ({ id: '
 const directions = new Set(['up', 'down', 'left', 'right']);
 const newDraft = (): DraftInput => ({ text: '', references: [] });
 
+function tagName(ref: ConversationReference, full = false): string {
+  const prefix = { directory: '@@', file: '@', skill: '/', resource: '+', text: '§ ', document: '▤ ' }[ref.kind];
+  const label = referenceLabel(ref);
+  const path = 'path' in ref ? ref.path : 'id' in ref ? ref.id : undefined;
+  return prefix + clean(label + (full && path && path !== label ? ' · ' + path : ''));
+}
+
 class Tui {
+  private invalidTags = new Set<string>();
   private preference: Preference = { page: 'tree', folds: [], archiveFolds: [] };
   private readonly drafts = new Map<string, DraftInput>();
   private readonly questionForms = new Map<string, QuestionForms>();
@@ -276,11 +286,13 @@ class Tui {
     return { slot: this.draftKey(), session, workspace: session ? undefined : this.home().workspace,
       value: { ...structuredClone(value), references: parseReferences(value.references) } };
   }
-  private writeDraft(write: DraftWrite, signal?: AbortSignal): Promise<WorkbenchRecord> {
+  private writeDraft(write: DraftWrite, signal?: AbortSignal, guard = !!write.value.queueEdit): Promise<WorkbenchRecord> {
     const previous = this.draftWrites.get(write.slot);
     const persist = async () => {
       const saving = signal ?? AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(sendConfirmationMs)]);
-      const saved = await this.call<WorkbenchRecord>('workbench.save', { kind: 'composer', ...write }, saving);
+      const saved = await this.call<WorkbenchRecord>('workbench.save', {
+        kind: 'composer', ...write, composerRevision: guard ? this.draftRevisions.get(write.slot) ?? 0 : undefined,
+      }, saving);
       this.draftRevisions.set(write.slot, saved.revision);
       if (this.dirtyDrafts.get(write.slot)?.value === write.value) {
         this.dirtyDrafts.delete(write.slot);
@@ -297,11 +309,116 @@ class Tui {
     void task.then(settled, settled);
     return task;
   }
+  private async checkInvalid(value: DraftInput): Promise<void> {
+    const { session, workspace } = this.draftWrite();
+    await Promise.all(value.references.map(async ref => {
+      try {
+        await this.call('reference.validate', { session, workspace, references: parseReferences([ref]) }, AbortSignal.timeout(2500));
+        this.invalidTags.delete(referenceKey(ref));
+      } catch (error) {
+        if (!connectionInterrupted(error) && !(error instanceof Error && error.name === 'TimeoutError')) this.invalidTags.add(referenceKey(ref));
+      }
+    }));
+  }
+  private restoreEditor(value: DraftInput, revision?: number): void {
+    this.closeLayers();
+    this.completion.close(true);
+    if (revision === undefined) this.setDraft(value, false);
+    else {
+      this.drafts.set(this.draftKey(), value);
+      this.draftRevisions.set(this.draftKey(), revision);
+    }
+    this.draftEditors.delete(this.draftKey());
+    this.editing = undefined;
+    this.openingField = 'composer';
+  }
+  private async changePending(session: Session, action: PendingAction, item?: PendingItem, position?: number): Promise<void> {
+    if (this.pending || this.draftKey() !== session.id) return;
+    const draft = this.draft();
+    const saving = action === 'edit';
+    if (saving && !draft.queueEdit) return;
+    if (action === 'withdraw' && (draft.queueEdit || draft.submission || draft.pendingRequestId || draft.replace || draft.directive)) {
+      this.notify(this.tr('queueConflict'), 'danger');
+      return;
+    }
+    this.pending = 'sending';
+    this.surface.repaint('input');
+    try {
+      let draftRevision = 0;
+      if (saving || action === 'withdraw') {
+        const write = this.draftWrite(draft);
+        clearTimeout(this.pendingDrafts.get(write.slot)?.timer);
+        this.pendingDrafts.delete(write.slot);
+        this.dirtyDrafts.set(write.slot, write);
+        draftRevision = (await this.writeDraft(write, undefined, true)).revision;
+      }
+      const command = saving ? queueEditCommand(session.id, draft) : queueCommand(session, action, item, position);
+      const result = await this.call<{ restored?: WorkbenchRecord }>('message.queue', { ...command, destination: 'composer', draftRevision });
+      if (result.restored) {
+        this.restoreEditor(result.restored.value as unknown as DraftInput, result.restored.revision);
+        if (saving) this.notify(this.tr('queueSaved'));
+      }
+      await this.refresh();
+    } catch (error) {
+      if (saving) await this.checkInvalid(draft);
+      throw error;
+    } finally { this.pending = undefined }
+  }
+  private queueMenu(): void {
+    if (!this.currentSession()) return;
+    this.layer(this.tr('tuiQueue'), () => {
+      const session = this.currentSession();
+      if (!session) return [];
+      const items = pendingMessages(session);
+      const count = items.filter(item => item.kind === 'queued').length;
+      const choices: Choice[] = items.map(item => ({
+        id: 'pending:' + item.input.requestId,
+        label: item.id + '  ' + this.tr(pendingLabels[item.kind]) + (item.position ? ' ' + item.position : '') + ' · '
+          + (item.input.source.kind === 'goal' ? this.tr('goalContinuation')
+            : clean(item.input.text.trim().replace(/\s+/gu, ' ') || item.input.references.map(referenceLabel).join(', '))),
+        use: () => this.queueActions(session, item, count),
+      }));
+      if (!items.length) choices.push({ id: 'none', label: this.tr('queueEmpty'), disabled: true, use() {} });
+      choices.push({ id: 'pause', label: this.tr(session.queuePaused ? 'resumeQueue' : 'pauseQueue'),
+        use: () => this.changePending(session, session.queuePaused ? 'resume' : 'pause') });
+      if (count) choices.push({ id: 'clear', label: this.tr('clearQueue'), use: () => this.menu(this.tr('clearQueueConfirm'), [
+        { id: 'cancel', label: this.tr('cancel'), use() {} },
+        { id: 'confirm', label: this.tr('confirm'), use: () => this.changePending(session, 'clear') },
+      ]) });
+      return choices;
+    });
+  }
+  private queueActions(session: Session, item: PendingItem, count: number): void {
+    const choices: Choice[] = [];
+    const add = (label: Label, action: PendingAction, position?: number) => choices.push({ id: label, label: this.tr(label),
+      use: () => this.changePending(session, action, item, position) });
+    if (item.kind === 'queued') {
+      choices.push({ id: 'edit', label: this.tr('edit'), use: () => {
+        const value = editQueuedDraft(this.draft(), item);
+        if (value) this.restoreEditor(value);
+        else this.notify(this.tr('queueConflict'), 'danger');
+      } });
+      if (activeTurn(session)?.status === 'running' && !session.replacement) add('queueSteer', 'steer');
+      if (item.position! > 2) add('queueFirst', 'move', 1);
+      if (item.position! > 1) add('queueUp', 'move', item.position! - 1);
+      if (item.position! < count) add('queueDown', 'move', item.position! + 1);
+    }
+    if (item.kind === 'undelivered') add('queueRecover', 'recover');
+    if (['supplement', 'queued', 'undelivered'].includes(item.kind)) {
+      add('queueWithdraw', 'withdraw');
+      add('queueRemove', 'remove');
+    }
+    choices.push({ id: 'details', label: this.tr('queueDetails'), use: () => this.textDialog(item.id,
+      [...clean(item.input.source.kind === 'goal' ? this.tr('goalContinuation') : item.input.text).split('\n'),
+        ...item.input.references.map(ref => tagName(ref, true))]) });
+    this.menu(item.id + ' · ' + this.tr(pendingLabels[item.kind]), choices);
+  }
   private async send(mode?: SendMode): Promise<void> {
     const session = this.currentSession();
     const id = session?.id;
     const turn = activeTurn(session);
     const draft = this.draft();
+    if (mode === 'steer' && !canSteer(session, draft)) return;
     if (draft.directive && session?.goal && !draft.submission) {
       this.removeDirective();
       this.goalMenu(session);
@@ -309,7 +426,12 @@ class Tui {
     }
     const ui = composerButtons(draft, session, Boolean(this.chatModels(session).selection), this.pending);
     if (ui.waiting || this.pendingReview()) { this.approval(); return }
+    if (staleQueueEdit(session, draft)) { this.alternatives(); return }
     if (this.checkingReferences || ui.busy || (!ui.canSend && !ui.retry)) return;
+    if (draft.queueEdit && session) {
+      if (!mode) await this.changePending(session, 'edit');
+      return;
+    }
     if (!session && !ui.retry && draft.template && !this.systemPrompt().available) {
       this.notify(this.tr('tuiPromptUnavailable'), 'danger');
       this.chooseSystemPrompt();
@@ -350,6 +472,9 @@ class Tui {
       positions[result.sessionId] = { v: 0, h: 0, follow: true };
       if (!id) await this.openSession(result.sessionId, submittedFrom);
       if (inputFocused) this.openingField = 'composer';
+    } catch (error) {
+      await this.checkInvalid(value);
+      throw error;
     } finally { this.pending = undefined }
   }
   private async retryGeneration(): Promise<void> {
@@ -375,7 +500,7 @@ class Tui {
     if (!session || !session.activeTurnId && !checkingGoal(session)) return;
     this.pending = 'stopping';
     this.surface.repaint('input');
-    try { await this.call('session.stop', { id: session.id, turnId: session.activeTurnId }) }
+    try { await this.call('session.stop', { id: session.id, turnId: session.activeTurnId ?? session.goal?.checkingTurnId }) }
     finally { this.pending = undefined }
   }
 
@@ -729,6 +854,7 @@ class Tui {
       if (this.data.tree !== tree || this.draftKey() !== slot || this.pending || this.pendingReview()) return;
       const draft = this.draft();
       const references = mergeReferences(draft.references, validated);
+      for (const ref of validated) this.invalidTags.delete(referenceKey(ref));
       if (selection && model && this.editing?.model === model && model.value === previous) {
         model.value = selection.text;
         model.setCursor(selection.caret);
@@ -741,6 +867,7 @@ class Tui {
     const picked = this.completion.take(item);
     if (!picked) return;
     if (picked.reference.kind === 'directive') {
+      if (this.draft().queueEdit) { this.notify(this.tr('queueConflict'), 'danger'); return }
       this.editing.model.value = picked.text;
       this.editing.model.setCursor(picked.caret);
       const session = this.currentSession();
@@ -779,11 +906,15 @@ class Tui {
     const id = this.currentSession()?.id;
     this.completion.update(model.value, model.selection.start, model.selection.end, id ? { session: id } : { workspace: this.home().workspace });
   }
-  private removeReferences(): void {
+  private removeReferences(selected = 0): void {
     this.menu(this.tr('tuiRemoveReferences'), this.draft().references.map((ref, index) => ({
-      id: 'reference:' + index, label: this.tr('removeAttachment', { name: referenceLabel(ref) }),
-      use: () => this.setDraft({ ...this.draft(), references: this.draft().references.filter((_item, i) => i !== index), submission: undefined }),
-    })), undefined, 'reference-summary');
+      id: 'reference:' + index, label: this.tr('removeAttachment', { name: tagName(ref, true) }),
+      use: () => {
+        const key = referenceKey(ref);
+        this.invalidTags.delete(key);
+        this.setDraft({ ...this.draft(), references: this.draft().references.filter(item => referenceKey(item) !== key), submission: undefined });
+      },
+    })), 'reference:' + selected, selected ? 'reference:' + selected : 'reference-summary');
   }
   private inputDetails(): void {
     const session = this.currentSession();
@@ -873,7 +1004,7 @@ class Tui {
     const draft = this.draft();
     const active = activeTurn(session);
     const actions: Choice[] = [];
-    if (active?.status === 'running' && !this.pending && !draft.replace && !draft.directive && !draft.submission
+    if (active?.status === 'running' && !this.pending && canSteer(session, draft)
       && (draft.text.trim() || draft.references.length)) {
       actions.push({ id: 'queue-send', label: this.tr('queueMessage'), use: () => this.send('send') },
         { id: 'steer', label: this.tr('steer'), use: () => this.send('steer') });
@@ -881,21 +1012,20 @@ class Tui {
     if (session && (active || checkingGoal(session))) actions.push({ id: 'stop', label: this.tr('stop'), use: () => this.stop() });
     if (session) {
       const last = session.turns.findLast(item => item.input.source.kind === 'user');
-      if (draft.replace || last && last.input.directive !== 'goal') {
+      if (draft.queueEdit) {
+        actions.push({ id: 'cancel-edit', label: this.tr('tuiCancelEdit'), use: () => this.restoreEditor(draft.queueEdit!.previous) },
+          { id: 'keep-edit', label: this.tr('queueDraft'), use: () => this.restoreEditor(keepQueueEdit(draft)) });
+      } else if (draft.replace || last && last.input.directive !== 'goal') {
         actions.push({ id: 'edit', label: this.tr(draft.replace ? 'tuiCancelEdit' : 'tuiEditLast'), use: () => this.editLast(session) });
       }
       if (session.turns.length) actions.push({ id: 'copy', label: this.tr('copy'), use: () => this.copyChoices(session) });
-      if (session.queue.length || active?.supplements.length || session.replacement) {
-        actions.push({ id: 'queue', label: this.tr('tuiQueue'), use: () => this.textDialog(this.tr('tuiQueue'),
-          [...(session.replacement ? [session.replacement.input] : []), ...(active?.supplements ?? []), ...session.queue]
-            .map((item, i) => (i + 1) + '. ' + (item.text || item.references.map(referenceLabel).join(', ')))) });
-      }
+      actions.push({ id: 'queue', label: 'F9 ' + this.tr('tuiQueue'), use: () => this.queueMenu() });
       if (pendingQuestions(session).length) actions.push({ id: 'question', label: this.tr('askUser'), use: () => this.openQuestions() });
       const [request] = sessionInputs(this.data, session);
       if (request) actions.push({ id: 'input', label: this.tr('tuiToolInput'), use: () => showToolInput(this, request) });
       actions.push({ id: 'approval', label: this.tr('approvals'), use: () => this.savedApprovals(session) });
     }
-    if (!draft.replace && !draft.submission && !session?.parentId) {
+    if (!draft.replace && !draft.submission && !draft.queueEdit && !session?.parentId) {
       actions.push({ id: 'goal', label: this.tr('goal'), use: () => {
         if (session?.goal) this.goalMenu(session);
         else { this.setDraft({ ...draft, directive: draft.directive ? undefined : 'goal' }); this.openingField = 'composer' }
@@ -1180,6 +1310,7 @@ class Tui {
       else if (layer) this.closeLayer();
       else if (this.completion.trigger) this.completion.close(true);
       else if (this.editing?.composer && this.expandedInput.delete(this.draftKey())) this.openingField = 'composer';
+      else if (this.editing?.composer && this.draft().queueEdit) this.restoreEditor(this.draft().queueEdit!.previous);
       else if (this.editing) this.editing = undefined;
       else if (this.preference.page !== 'tree') this.openPage('tree');
       return;
@@ -1188,6 +1319,9 @@ class Tui {
     if (layer?.dropdown) { await this.dropdownInput(layer, event, view); return }
     if (layer?.questions?.edit(event, view)) return;
     if (!layer && event.kind === 'key' && this.preference.page === 'conversation') {
+      if (event.name === 'f10' && this.editing?.composer) { this.completion.close(true); this.alternatives(); return }
+      if (event.name === 'f8') { this.completion.close(true); await this.send('steer'); return }
+      if (event.name === 'f9') { this.completion.close(true); this.queueMenu(); return }
       if (event.name === 'f7') { this.openQuestions(); return }
       if (event.name === 'f4' || event.name === 'f5') {
         this.completion.close(true);
@@ -1491,6 +1625,8 @@ class Tui {
         use: () => result.action === 'stop' ? this.stop() : this.send() },
       ...(resumableTurn(session) ? [{ id: 'resume', label: this.tr('resumeGeneration'), disabled: Boolean(this.pending),
         use: () => this.retryGeneration() }] : []),
+      ...(canSteer(session, draft) ? [{ id: 'steer', label: 'F8 ' + this.tr('queueSteer'), disabled: result.disabled,
+        use: () => this.send('steer') }] : []),
       ...(result.alternatives ? [{ id: 'alternatives', label: this.tr('moreActions') + ' ▾', use: () => this.alternatives() }] : []),
     ];
   }
@@ -1512,7 +1648,7 @@ class Tui {
     const turn = activeTurn(session);
     const label = turn ? turnActivity(turn, this.data.streams[session.id], this.tr)
       : checkingGoal(session) ? this.tr('executionCheck')
-      : session.queue.length || session.replacement ? this.tr('executionQueue') : '';
+      : session.queue.length && !session.queuePaused || session.replacement ? this.tr('executionQueue') : '';
     if (!label) return '';
     // Repaint only while the visible conversation has work in flight.
     if (!this.activityTimer) {
@@ -1534,17 +1670,20 @@ class Tui {
     const directive = draft.directive === 'goal' && area.height >= 5;
     const goal = session?.goal;
     const goalVisible = Boolean(goal && area.height >= 5);
-    const queued = session?.queue.filter(input => input.requestId !== goal?.pendingRequestId) ?? [];
-    const showQueue = queued.length > 0 && area.height >= 7;
+    const items = session ? pendingMessages(session) : [];
+    const queued = items.filter(item => item.kind === 'queued');
+    const showQueue = Boolean(items.length || session?.queuePaused) && area.height >= 7;
     const questions = !waiting && area.height >= 7 ? this.questions(session) : undefined;
     const [toolInput] = !waiting && area.height >= 7 ? sessionInputs(this.data, session) : [];
     const questionRows = Number(Boolean(questions)) + Number(Boolean(toolInput));
-    const chips = references || directive;
+    const edit = draft.queueEdit && area.height >= 5;
+    const chips = references || directive || !!edit;
     const activity = this.activity(session);
     const registeredSpace = (session ? 1 : scopeRows) + Number(!!activity) + 1 + Number(chips) + Number(goalVisible) + Number(showQueue) + questionRows;
-    const preferred = expanded ? Math.floor(area.height * .68) : area.height >= 15 ? 6 : 4;
-    const editorHeight = Math.max(1, Math.min(area.height - registeredSpace, preferred));
     if (!session && area.width > 82) area = { ...area, x: area.x + Math.floor((area.width - 82) / 2), width: 82 };
+    const lines = this.composerEditor().rows(Math.max(1, area.width - 5)).length;
+    const preferred = expanded ? Math.floor(area.height * .68) : Math.max(4, Math.min(area.height >= 15 ? 8 : 4, lines + 2));
+    const editorHeight = Math.max(1, Math.min(area.height - registeredSpace, preferred));
     const free = Math.max(0, area.height - editorHeight - registeredSpace);
     const bottom = area.y + area.height - 1 - (session || expanded ? 0 : Math.floor(free / 2));
     const editorY = bottom - editorHeight;
@@ -1553,7 +1692,14 @@ class Tui {
     if (session && bodyHeight > 0) {
       const height = bodyHeight - Number(!!activity);
       if (height > 0) this.timeline(view, { ...area, y: bodyY, height }, session);
-      if (activity) view.text(area.x, bodyY + height, view.fit(activity, area.width), area.width, 'muted');
+      if (activity) {
+        const stop = area.width > 35 ? '■ ' + this.tr('queueStop') : '■';
+        const width = !session.replacement && (session.activeTurnId || checkingGoal(session)) ? this.surface.textWidth(stop) + 1 : 0;
+        const space = Math.max(1, area.width - width);
+        view.text(area.x, bodyY + height, view.fit(activity, space), space, 'muted');
+        if (width) view.control(area.x + space, bodyY + height, width, { id: 'stop-turn', label: stop,
+          disabled: !!this.pending || activeTurn(session)?.status === 'stopping', use: () => this.stop() }, stop, 'right');
+      }
     } else if (!session && editorY > area.y) {
       const work = this.data.workspaces.find(item => item.id === this.home().workspace);
       const prompt = this.systemPrompt();
@@ -1575,11 +1721,14 @@ class Tui {
       view.buttons({ ...area, y: Math.max(area.y, y) }, scope);
     }
     if (showQueue) {
-      const label = this.tr('queued') + ' ' + queued.length;
-      const entries = queued.map((input, index) => (index + 1) + '. ' + clean(input.source.kind === 'goal' ? this.tr('goalContinuation')
-        : input.text.trim().replace(/\s+/gu, ' ') || input.references.map(referenceLabel).join(', ')));
+      const counts = [...new Set(items.map(item => item.kind))].map(kind =>
+        this.tr(kind === 'queued' ? 'queued' : pendingLabels[kind]) + ' ' + items.filter(item => item.kind === kind).length);
+      if (session?.queuePaused) counts.unshift(this.tr('queuePaused'));
+      const label = 'F9 ' + counts.join(' · ') + ' ▾';
+      const first = queued[0]?.input;
+      const preview = first ? '  1. ' + clean(first.text.trim().replace(/\s+/gu, ' ') || first.references.map(referenceLabel).join(', ')) : '';
       view.control(area.x, bodyY + bodyHeight, area.width, { id: 'queue-preview', label, tone: 'accent',
-        use: () => this.textDialog(label, entries) }, label + ' ▾  ' + entries[0]);
+        use: () => this.queueMenu() }, view.fit(label + preview, area.width));
     }
     if (questions?.current) {
       const label = 'F7 ' + this.tr('askUser') + ' (' + questions.items.length + ')  ▸  ' + clean(questions.current.current.question);
@@ -1598,21 +1747,39 @@ class Tui {
         id: 'goal-controls', label, use: () => this.goalMenu(session), marker: { text: '◎', tone: goalTone(state) },
       }, view.fit(label, area.width - 4) + ' ▾');
     }
-    const directiveLabel = '^goal · ' + this.tr('goal');
-    const directiveWidth = directive ? Math.min(area.width, this.surface.textWidth(directiveLabel) + 4) : 0;
-    if (directive) view.control(area.x, editorY - 1, directiveWidth, {
-      id: 'goal-marker', label: directiveLabel, use: () => this.removeDirective(), tone: 'muted',
+    const stale = staleQueueEdit(session, draft);
+    const directiveLabel = stale ? this.tr('queueStale') + ' · F10' : edit ? this.tr('queueEdit', { id: draft.queueEdit!.target.id }) : '^goal · ' + this.tr('goal');
+    const directiveWidth = directive || edit ? Math.min(area.width, this.surface.textWidth(directiveLabel) + 4) : 0;
+    if (directiveWidth) view.control(area.x, editorY - 1, directiveWidth, {
+      id: edit ? 'queue-edit' : 'goal-marker', label: directiveLabel, tone: stale ? 'danger' : 'accent',
+      use: () => edit ? this.restoreEditor(draft.queueEdit!.previous) : this.removeDirective(),
     }, directiveLabel + ' ×');
     if (references && area.width - directiveWidth > 1) {
-      const text = draft.references.map(reference => referenceLabel(reference)).join('  ·  ');
-      view.control(area.x + directiveWidth, editorY - 1, area.width - directiveWidth, { id: 'reference-summary', label: text, use: () => this.removeReferences(),
-        tone: 'muted' }, '↳ ' + text);
+      let used = directiveWidth;
+      for (const [i, ref] of draft.references.entries()) {
+        const remaining = draft.references.length - i;
+        const room = area.width - used;
+        const width = Math.min(30, room - (remaining > 1 ? String(remaining).length + 3 : 0));
+        const invalid = this.invalidTags.has(referenceKey(ref));
+        const label = (invalid ? '! ' : '') + tagName(ref);
+        const more = width < 6 || i > 0 && this.surface.textWidth(label) + 2 > width;
+        const text = more ? '+' + remaining : view.fit(label, width - 2) + ' ×';
+        const size = Math.min(room, this.surface.textWidth(text) + 1);
+        view.control(area.x + used, editorY - 1, size, {
+          id: i ? 'reference:' + i : 'reference-summary',
+          label: more ? this.tr('moreReferences', { count: draft.references.length }) : tagName(ref, true),
+          tone: invalid ? 'danger' : ref.kind === 'skill' ? 'accent' : 'info',
+          use: () => this.removeReferences(i),
+        }, text);
+        if (more) break;
+        used += size;
+      }
     }
     if (this.openingField === 'composer' && !this.editing && !waiting) this.startEditing();
     view.field({ ...area, y: editorY, height: editorHeight }, {
       id: 'composer', label: this.tr('messageInput'), use: () => this.startEditing(), disabled: waiting,
     }, this.composerEditor(), this.pageState('input:' + this.draftKey()), {
-      editing: Boolean(this.editing?.composer), placeholder: this.tr('messagePlaceholder'),
+      editing: Boolean(this.editing?.composer), placeholder: this.tr(canSteer(session, draft) ? 'queuePrompt' : 'messagePlaceholder'),
     });
     this.composerBar(view, { ...area, y: bottom, height: 1 }, session, references && area.width - directiveWidth > 1, directive, goalVisible);
   }
@@ -1635,7 +1802,7 @@ class Tui {
       if (this.rowCount(view, leftWidth, other) === 1) visible.push(...other);
       else {
         // A failed turn must still offer recovery when provider controls crowd the bar.
-        for (const id of ['resume', 'model', 'permission', 'provider']) {
+        for (const id of ['resume', 'steer', 'model', 'permission', 'provider']) {
           const choice = other.find(item => item.id === id);
           if (choice && this.rowCount(view, leftWidth, [...visible, choice, more]) === 1) visible.push(choice);
         }
@@ -1793,6 +1960,8 @@ class Tui {
       : this.tr(account.state === 'authorizing' ? 'accountWaiting' : 'accountSignedOut')) : '';
     const navigation = this.activeLayer()?.approval ? this.tr('tuiApprovalKeys')
       : this.activeLayer()?.questions ? this.tr('tuiQuestionKeys')
+      : this.editing?.composer && this.draft().queueEdit ? this.tr('editingQueued')
+      : this.editing?.composer && canSteer(current, this.draft()) ? this.tr('editingDuringTurn')
       : this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
       : this.tr('navigationFocus');
     const space = content.width - left;

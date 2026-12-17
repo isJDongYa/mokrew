@@ -152,6 +152,10 @@ export interface Source {
   turnId?: string;
 }
 export interface Input {
+  /** Stable display handle for an item while queued, including after reordering. */
+  pendingId?: string;
+  pendingVersion?: number;
+  recoveredAs?: string;
   questionId?: string;
   requestId: string;
   text: string;
@@ -385,6 +389,9 @@ export interface Session {
   model?: ModelSelection;
   permissionMode?: PermissionMode;
   queue: Input[];
+  queuePaused?: boolean;
+  queueSerial?: number;
+  queueHistory?: { action: 'edit' | 'remove' | 'withdraw' | 'clear'; at: string; input: Input }[];
   turns: Turn[];
   activeTurnId?: string;
   replacement?: { targetTurnId: string; input: Input };
@@ -401,6 +408,7 @@ export function canAssociateWorkspace(session: Session): boolean {
     && (!session.workspaceId || !session.turns.length);
 }
 export interface Receipt {
+  pendingId?: string;
   sessionId: string;
   goalId?: string;
   requestId: string;

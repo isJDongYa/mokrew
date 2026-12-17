@@ -154,6 +154,7 @@
           "goal.resume",
           "goal.clear",
           "message.send",
+          "message.queue",
           "message.retry",
           "reference.validate",
           "message.progress",
