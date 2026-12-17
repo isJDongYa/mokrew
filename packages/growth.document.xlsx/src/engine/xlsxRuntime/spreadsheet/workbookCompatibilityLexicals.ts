@@ -22,7 +22,7 @@ export type WorkbookCompatibilityAst = {
     cells: readonly { reference:string; storageType:string }[];
     cellPresentations?: ReadonlyMap<string,{ displayValue?:string; temporal?:{kind:string;iso?:string;serial?:number;dateSystem?:string} }>;
     autoFilter?: AutoFilter;
-    tables?: readonly { partPath:string; autoFilter?:AutoFilter }[];
+    tables?: readonly { partPath:string; filter?:AutoFilter }[];
   }>;
 };
 
@@ -50,10 +50,16 @@ export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationsh
     for (const column of filter?.columns ?? []) {
       const criterion = column.criteria;
       if (criterion?.kind!=='dynamic') continue;
+      const average=criterion.type==='aboveAverage'||criterion.type==='belowAverage';
+      const numericOnly=criterion.value!==undefined && criterion.maximumValue===undefined &&
+        criterion.valueIso===undefined && criterion.maximumValueIso===undefined;
+      const warning=!average ? undefined : !numericOnly
+        ? 'Unexpected mean threshold. Preserve the source, without interpreting a date as a mean.'
+        : family==='strict' ? 'Strict §18.3.2.5 gives conflicting val and valIso rules. Retained the numeric val.' : undefined;
       add('dynamic-filter',part,'dynamicFilter',[
         ['colId',column.columnId],['type',criterion.type],['val',criterion.value],
         ['maxVal',criterion.maximumValue],['valIso',criterion.valueIso],['maxValIso',criterion.maximumValueIso],
-        ['hiddenButton',column.hiddenButton],['showButton',column.showButton],
+        ['hiddenButton',column.hiddenButton],['showButton',column.showButton],['warning',warning],
       ],sheet,filter?.reference);
     }
   };
@@ -69,7 +75,7 @@ export function inspectWorkbookCompatibilityLexicals(entries:Entries, relationsh
       ],sheet.name,cell.reference);
     }
     filters(sheet.partPath,sheet.name,sheet.autoFilter);
-    for (const table of sheet.tables ?? []) filters(table.partPath,sheet.name,table.autoFilter);
+    for (const table of sheet.tables ?? []) filters(table.partPath,sheet.name,table.filter);
   }
   const chain = ast.workbook.calculationChain;
   for (const item of chain?.cells ?? []) {

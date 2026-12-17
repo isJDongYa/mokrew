@@ -10,7 +10,7 @@ import {blank,open,range,sheet as sheetId,sha} from './xlsx-function-roundtrip.m
 
 const fixtures=resolve(process.argv[2]??process.env.MOKREW_XLSX_FIXTURES);
 const file='dynamic.xlsx',options={preview:false},reference='A1:A5',page='xl/worksheets/sheet1.xml';
-const output={originals:[],rounds:[],rejected:[],imported:[],schemas:[]};
+const output={originals:[],rounds:[],rejected:[],imported:[],schemas:[],warnings:[]};
 const xml=[];
 const ws=(s,id=sheetId)=>s.ast().worksheets.get(id);
 const hidden=s=>ws(s).rows.filter(r=>r.hidden).map(r=>r.index);
@@ -113,6 +113,48 @@ for(const family of families)for(const system of ['1900','1904']){
   });
 }
 
+
+test('CT_DynamicFilter threshold diagnostics use the worksheet and structured-table AST',()=>{
+  const inspect=s=>s.inspectPackage({view:'workbook-package',section:'compatibility-lexicals'}).rows
+    .filter(item=>item.kind==='dynamic-filter');
+  for(const family of families)for(const table of [false,true]){
+    const {s,day}=init(family,'1900',table);
+    try {
+      const part=table?ws(s).tables[0].partPath:page;
+      for(const type of ['aboveAverage','belowAverage','today']){
+        choose(s,{kind:'dynamic',type,asOf:'2026-12-16'},table);
+        const bytes=s.serialize();
+        const reopened=open(file,bytes,options);
+        try{
+          const [record,...extra]=inspect(reopened);
+          assert.equal(extra.length,0);
+          assert.equal(record.part,part);
+          const details=Object.fromEntries(record.details.map(({key,value})=>[key,value]));
+          assert.equal(details.type,type);
+          if(type!=='today'){
+            assert.equal(details.val,String(day+0.1875));
+            for(const key of ['maxVal','maxValIso','valIso'])assert.ok(!Object.hasOwn(details,key));
+          }
+          if(type!=='today'&&family==='strict')assert.match(details.warning,/Strict .*val and valIso/);
+          else assert.ok(!Object.hasOwn(details,'warning'));
+          output.warnings.push({family,part,details,saved:sha(bytes)});
+          if(type==='aboveAverage'){
+            const parts=unzipSync(bytes);
+            const xml=strFromU8(parts[part]).replace('val="'+details.val+'"','valIso="'+iso(16)+'"');
+            const ambiguous=zipSync({...parts,[part]:strToU8(xml)});
+            const t=open(file,ambiguous,options);
+            try{
+              const check=inspect(t)[0];
+              assert.match(check.details.find(d=>d.key==='warning').value,/Preserve the source/);
+              assert.equal(sha(t.serialize()),sha(ambiguous));
+              output.warnings.push({family,part,ambiguous:sha(ambiguous),retained:check.details});
+            }finally{t.close()}
+          }
+        }finally{reopened.close()}
+      }
+    }finally{s.close()}
+  }
+});
 
 for(const [name,index,type] of [
   ['xlsx-89-priority-sorting-and-filters.xlsx',2,'lastMonth'],
