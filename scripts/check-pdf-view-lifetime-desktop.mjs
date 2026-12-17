@@ -224,9 +224,11 @@ export async function checkPdfPrintLifetime(ctx){
 }
 
 export const mixedPrintFixtures=['arch07-mixed-print-d5d3ec8b64de47.pdf'];
-export async function checkPdfMixedPrint(ctx){
+export const occludedPrintFixtures=['arch07-white-overlay-b60bf29435f1fd.pdf'];
+export const checkPdfMixedPrint=ctx=>printRegions(ctx,mixedPrintFixtures[0],false);
+export const checkPdfOccludedPrint=ctx=>printRegions(ctx,occludedPrintFixtures[0],true);
+async function printRegions(ctx,name,occluded){
   const {host,project,savedChecklistSamples:out,openOffice,hit,ui,until,shot,evaluate,call}=ctx;
-  const [name]=mixedPrintFixtures;
   await ctx.resize(1530,960);await owner(ctx);
   const folder=join(project,'mixed-print');
   mkdirSync(folder,{recursive:true});
@@ -255,7 +257,11 @@ export async function checkPdfMixedPrint(ctx){
   assert.equal(hash(readFileSync(source)),report.source);
   writeFileSync(join(out,'mixed.json'),JSON.stringify(report,null,2)+'\n');
   assert.equal(report.sheets.length,2);
-  assert.ok(report.sheets[0].region.paths>8);
-  assert.deepEqual(report.sheets[0].region.ops,[3]);
+  if(occluded){
+    assert.equal(report.sheets[0].region,null,'a white overpaint must stay above the covered glyphs');
+  }else{
+    assert.ok(report.sheets[0].region.paths>8);
+    assert.deepEqual(report.sheets[0].region.ops,[3]);
+  }
   assert.equal(report.sheets[1].region,null);
 }

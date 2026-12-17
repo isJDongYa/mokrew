@@ -82,6 +82,23 @@ title = render(life/'after-close.pdf').crop((120,198,500,296))
 assert title.convert('L').getextrema()[0] < 120
 title.save(life/'title.png')
 if len(sys.argv)>3:
+    covered = root / 'pdfOccludedPrint'
+    overlay = json.loads((covered / 'mixed.json').read_text())
+    original = samples / overlay['name']
+    path = covered / 'mixed.pdf'
+    assert digest(original) == overlay['source'] and digest(path) == overlay['printed']
+    hidden, _ = inspect(path)
+    assert overlay['sheets'][0]['region'] is None
+    assert hidden['images'] == [(840, 640)] and not hidden['paths']
+    bounds = (102, 60, 434, 118)
+    src, dst = render(original), render(path)
+    assert src.size == dst.size == (840, 640)
+    for image in (src, dst):
+        assert image.crop(bounds).getextrema() == ((255, 255),) * 3
+        assert image.getpixel((235, 475)) == (0, 0, 255)
+    dst.save(covered / 'actual-1.png')
+    hidden['whitePixels'] = (bounds[2] - bounds[0]) * (bounds[3] - bounds[1])
+    hidden['coveredTitle'] = bounds
     layouts = root / 'pdfPrintLayout'
     portrait = inspect(layouts/'pdf-59-label-portrait-75-percent-36-pt-margins.pdf')
     assert portrait[0]['paper']==[0,0,612,792]

@@ -90,7 +90,9 @@ export async function preparePrintRegions(blob:Blob,prepared:Field,resources:unk
     let x1=w,y1=h,x2=0,y2=0;
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){
       const k=(y*w+x)*4;
-      if(!pixels[k+3]||pixels[k]===255&&pixels[k+1]===255&&pixels[k+2]===255)continue;
+      // The replay surface starts transparent. White paint still covers
+      // earlier glyphs and must participate in the overlap check.
+      if(!pixels[k+3])continue;
       x1=Math.min(x1,x);y1=Math.min(y1,y);x2=Math.max(x2,x+1);y2=Math.max(y2,y+1);
     }
     if(x1>=x2||y1>=y2)return;

@@ -602,6 +602,7 @@ try {
       pdfViewPair: ['./check-pdf-view-lifetime-desktop.mjs','viewLifetimeFixtures','checkPdfViewPair'],
       pdfPrintLifetime: ['./check-pdf-view-lifetime-desktop.mjs','viewLifetimeFixtures','checkPdfPrintLifetime'],
       pdfMixedPrint: ['./check-pdf-view-lifetime-desktop.mjs','mixedPrintFixtures','checkPdfMixedPrint'],
+      pdfOccludedPrint: ['./check-pdf-view-lifetime-desktop.mjs','occludedPrintFixtures','checkPdfOccludedPrint'],
       pdfSharedWidget: ['./check-pdf-shared-widget-desktop.mjs','sharedWidgetFixtures','checkSharedWidget'],
       pdfCoreDesign: ['./check-pdf-form-validation-desktop.mjs','pdfCoreDesignFixtures','checkPdfCoreDesignDesktop'],
       pdfFormCalculations: ['./check-pdf-form-validation-desktop.mjs', 'pdfFormCalculationFixtures', 'checkPdfFormCalculationsDesktop'],

@@ -29,3 +29,19 @@ if not out.exists():
         f.write(content)
 assert out.read_bytes() == content
 print(out.name)
+
+# White ink covers the first title after it was painted. A renderer which
+# treats white pixels as empty can wrongly emit visible text on top.
+with pk.open(out) as overlay:
+    page = overlay.pages[0]
+    page.Contents = overlay.make_stream(page.Contents.read_bytes() + b'\nq 1 1 1 rg 20 245 205 59 re f Q')
+    buf = io.BytesIO()
+    overlay.save(buf, deterministic_id=True)
+content = buf.getvalue()
+digest = hashlib.sha256(content).hexdigest()
+covered = out.with_name('arch07-white-overlay-' + digest[:14] + '.pdf')
+if not covered.exists():
+    with covered.open('xb') as f:
+        f.write(content)
+assert covered.read_bytes() == content
+print(covered.name)
