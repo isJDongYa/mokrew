@@ -91,6 +91,7 @@ export type SheetGestureFill = { sheet: string; range: string; source: string; m
   doubleClick?: boolean; sequence?: boolean; transaction?: {id:string;revision:number} };
 export type SheetRangeTransfer = { sheet: string; source: string; destination: Address; end: Address; copy: boolean; insert?: 'right'|'down';
   reorder?: {axis:'row'|'column';before:number} };
+type PainterChoice={sheet:string;range:string;choose(action:'repeat'|'below'|'equal'):Promise<void>};
 export type SheetFormatPainter = { sheetId:string; cell:string; range:string; persistent:boolean };
 export type SheetViewAnchor = { sheet: string; active: Address; origin: Address; extent: Address;
   additional: SelectionRange[]; pane?: SheetPaneName; visibleRange?: string };
@@ -434,10 +435,23 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   pasteOptions.setAttribute('aria-keyshortcuts','Alt+Shift+ArrowDown');
   pasteOptions.hidden = true;
   pasteOptions.addEventListener('pointerdown',event=>event.stopPropagation());
+  const painterOptions=button(label('格式刷选项','Format painter options'),()=>{
+    const choice=painterChoice;
+    if (!choice) return;
+    app.popups.menu(painterOptions,[
+      {label:label('连续使用格式刷','Keep format painter active'),icon:'paintbrush',run:()=>app.act(()=>choice.choose('repeat'))},
+      {label:label('应用到下方连续区域','Apply to consecutive cells below'),icon:'arrow-down',run:()=>app.act(()=>choice.choose('below'))},
+      {label:label('应用到相同内容区域','Apply to matching contents'),icon:'copy',run:()=>app.act(()=>choice.choose('equal'))},
+    ]);
+  },'paintbrush','worksheet-painter-options');
+  painterOptions.append(icon('chevron-down'));
+  painterOptions.setAttribute('aria-haspopup','menu');
+  painterOptions.hidden=true;
+  painterOptions.addEventListener('pointerdown',event=>event.stopPropagation());
   const spokenSelection = element('span', 'worksheet-accessible-headings');
   spokenSelection.setAttribute('role', 'status');
   spokenSelection.setAttribute('aria-atomic', 'true');
-  grid.append(paneHost, validationList, validationPrompt, fillHandle, fillOptions, pasteOptions, tableHandle, axisInsertion, spokenSelection);
+  grid.append(paneHost, validationList, validationPrompt, fillHandle, fillOptions, pasteOptions, painterOptions, tableHandle, axisInsertion, spokenSelection);
   if (options.editable) grid.append(cellInput);
   const changeAxis = options.axisCommand;
   const resizeGrip = changeAxis && sheetDimensionDrag(grid, options.signal, app.language, command => app.act(() => changeAxis(command())));
@@ -513,6 +527,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   const drawingActivators = new Map<HTMLElement,() => void>();
   let fillChoice: SheetGestureFill | undefined;
   let pasteChoice: SheetPasteChoice | undefined;
+  let painterChoice: PainterChoice | undefined;
   let fillClick: { sheet: string; source: string; time: number } | undefined;
   let fillDrag: (RangePointer & { from: Address; to: Address; target?: Address; shrink: boolean; repeat: boolean }) | undefined;
   let lastSelection = '';
@@ -1758,13 +1773,14 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (key !== lastSelection) { lastSelection = key; options.selected(selection) }
   }
   function positionFillHandle(end: Address): void {
-    fillHandle.hidden = fillOptions.hidden = pasteOptions.hidden = true;
+    fillHandle.hidden = fillOptions.hidden = pasteOptions.hidden = painterOptions.hidden = true;
     if (print || entry || !activePane || selectedRanges.length !== 1) return;
     if (paintSource || cameraPlacement) return;
+    if (painterChoice && (painterChoice.sheet!==current?.sheet.id || painterChoice.range!==selectedRanges[0])) painterChoice=undefined;
     const canPaste = pasteChoice?.revision===options.revision && pasteChoice.sheet===current?.sheet.id && pasteChoice.range===selectedRanges[0];
     const axis = sheetRangeAxis(selectionBox(origin,extent));
     const canFill = Boolean(!axis && options.fill && writable() && !currentSpill());
-    if (!canFill && !canPaste) return;
+    if (!canFill && !canPaste && !painterChoice) return;
     const td = activePane.surface.querySelector<HTMLElement>('td[data-cell="' + address(axis ? active : end) + '"]');
     if (!td) return;
     const cell = td.getBoundingClientRect();
@@ -1782,9 +1798,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     fillHandle.style.left = (corner-root.left)/scale-hitSize/2+'px';
     fillHandle.style.top = (cell.bottom-root.top)/scale-hitSize/2+'px';
     fillHandle.hidden = !canFill;
-    const option = canPaste ? pasteOptions : canFill && fillChoice?.sheet===current?.sheet.id && fillChoice?.range===selectedRanges[0] ? fillOptions : undefined;
+    const option = painterChoice ? painterOptions : canPaste ? pasteOptions : canFill && fillChoice?.sheet===current?.sheet.id && fillChoice?.range===selectedRanges[0] ? fillOptions : undefined;
     if (option) {
-      option.style.left = Math.min(grid.clientWidth-(canPaste?41:26),Math.max(1,(corner-root.left)/scale+(rtl()?(canPaste?-45:-29):6)))+'px';
+      const optionWidth=option===fillOptions?23:39;
+      option.style.left = Math.min(grid.clientWidth-optionWidth-2,Math.max(1,(corner-root.left)/scale+(rtl()?-optionWidth-6:6)))+'px';
       option.style.top = Math.min(grid.clientHeight-26,Math.max(1,(cell.bottom-root.top)/scale+6))+'px';
       option.hidden = false;
     }
@@ -5429,10 +5446,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       clearRangeDrag();
       return;
     }
-    if (event.key === 'Escape' && (fillChoice || pasteChoice)) {
+    if (event.key === 'Escape' && (fillChoice || pasteChoice || painterChoice)) {
       event.preventDefault();
       fillChoice = undefined;
       pasteChoice = undefined;
+      painterChoice = undefined;
       updateFormula();
       return;
     }
@@ -5883,8 +5901,13 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         updateFormula();
       }
     },
+    offerPainterChoice(choice:PainterChoice) {
+      painterChoice=choice;
+      if (latestSelection?.sheet===choice.sheet) updateFormula();
+    },
     setPainter(source?: SheetFormatPainter) {
       if (source===paintSource) return;
+      painterChoice=undefined;
       paintSource = source;
       if (source) grid.dataset.formatPainter = source.persistent ? 'persistent' : 'once';
       else delete grid.dataset.formatPainter;

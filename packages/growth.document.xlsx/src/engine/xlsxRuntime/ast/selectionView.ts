@@ -33,6 +33,45 @@ function occupied(cell: Value): boolean {
   return cell.occupied === true || cell.formula !== undefined || cell.value !== undefined && cell.value !== '';
 }
 
+// Both follow-up actions are resolved from the live snapshot, including
+// occupied cells beyond the virtualized grid. Never expand a blank match.
+export function xlsxPainterTargets(rows:readonly Row[],request:DocumentFields):{ranges:string[]} {
+  const at=typeof request.cell==='string'?sheetAddress(request.cell):undefined;
+  if (!at || request.mode!=='below'&&request.mode!=='equal') throw new RangeError('无效的格式刷目标。');
+  const valueAt=(row:Row|undefined)=>row?.cells.find(cell=>cell.column===at.column && occupied(cell));
+  const source=valueAt(rows.find(row=>row.index===at.row));
+  const key=(cell:Value)=>JSON.stringify([cell.textKind,cell.rawValue??cell.value]);
+  const result:{column:number;start:number;end:number}[]=[];
+  let count=0;
+  const add=(row:number,column:number)=>{
+    if (++count>20000) throw new RangeError('格式刷目标超过 20000 格，请缩小范围。');
+    const prior=result.at(-1);
+    if(prior?.column===column && prior.end+1===row) prior.end=row;
+    else result.push({column,start:row,end:row});
+    if(result.length>64) throw new RangeError('格式刷目标超过 64 个区域，请缩小范围。');
+  };
+  if(request.mode==='below') {
+    let next=at.row+1;
+    for (const row of rows) {
+      if (row.index<next) continue;
+      if (row.index!==next || !valueAt(row)) break;
+      add(row.index,at.column);next++;
+    }
+  } else if (source && !source.calculationIssue && (source.rawValue??source.value)!=='') {
+    const match=key(source);
+    const targets=new Map<number,number[]>();
+    let matches=0;
+    for (const row of rows) for (const cell of row.cells) {
+      if (!occupied(cell) || cell.calculationIssue || (cell.column===at.column&&row.index===at.row) || key(cell)!==match) continue;
+      if (++matches>20000) throw new RangeError('格式刷目标超过 20000 格，请缩小范围。');
+      const list=targets.get(cell.column)??[];
+      list.push(row.index);targets.set(cell.column,list);
+    }
+    for (const [column,indices] of targets) for (const row of indices) add(row,column);
+  }
+  return {ranges:result.map(({column,start,end})=>sheetColumn(column)+start+(start===end?'':':'+sheetColumn(column)+end))};
+}
+
 export function suggestXlsxSelectionRange(rows: readonly Row[], request: DocumentFields, authoredRanges: readonly unknown[]): {
   range?: string; expanded?: string;
 } {

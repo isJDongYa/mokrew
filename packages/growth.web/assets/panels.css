@@ -4010,13 +4010,13 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   .worksheet-grid td[data-active-reference]::before { border-color: Highlight; border-style: solid; }
   .worksheet-copy-outline { border-color: CanvasText; filter: none; }
 }
-:is(.worksheet-fill-options, .worksheet-paste-options).icon-button {
+:is(.worksheet-fill-options, .worksheet-paste-options, .worksheet-painter-options).icon-button {
   position: absolute; z-index: 7; min-block-size: 22px; block-size: 22px; inline-size: 23px; padding: 2px;
   border: 1px solid var(--line); background: var(--raised); color: var(--text);
 }
-.worksheet-paste-options.icon-button { inline-size:39px; gap:4px }
-.worksheet-paste-options.icon-button > .icon:last-child { width:10px }
-:is(.worksheet-fill-options, .worksheet-paste-options)[hidden] { display: none }
+:is(.worksheet-paste-options,.worksheet-painter-options).icon-button { inline-size:39px; gap:4px }
+:is(.worksheet-paste-options,.worksheet-painter-options).icon-button > .icon:last-child { width:10px }
+:is(.worksheet-fill-options, .worksheet-paste-options, .worksheet-painter-options)[hidden] { display: none }
 .worksheet-drawing:not([data-pivot-control]):has(.worksheet-drawing-handles),
 .worksheet-drawing[data-pivot-control] :is(.worksheet-slicer-caption,.worksheet-timeline-caption) { touch-action: none }
 .worksheet-drawing.office-active-object:has(.worksheet-drawing-handles) { overflow: visible; z-index: 1; cursor: move }

@@ -7197,11 +7197,36 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const source = sheetPainter;
     if (!source || !sheetSelectionStyle(selection,sheetProtection(selection.sheet),{})) return;
     if (!source.persistent) setSheetPainter();
-    const commands = (selection.ranges ?? [selection.range]).map(range => ({
-      kind:'sheet.setRangeStyle', sheetId:selection.sheet, range,
-      source:{sheetId:source.sheetId,cell:source.cell,range:source.range},
-    }));
-    await tools.dispatch(commands.length === 1 ? commands[0]! : { kind:'document.batch',commands });
+    const apply=(ranges:string[])=>{
+      const commands=ranges.map(range=>({
+        kind:'sheet.setRangeStyle',sheetId:selection.sheet,range,
+        source:{sheetId:source.sheetId,cell:source.cell,range:source.range},
+      }));
+      return commands.length===1 ? commands[0]! : {kind:'document.batch',commands};
+    };
+    const before=document?.revision;
+    await tools.dispatch(apply([...(selection.ranges??[selection.range])]));
+    if(source.persistent || !document || document.revision===before || (selection.ranges?.length??1)>1) return;
+    const revision=document.revision;
+    const current=()=>document?.revision===revision && document.mode==='edit' && sheetTarget?.sheet===selection.sheet
+      && sheetTarget.cell===selection.cell && sheetTarget.range===selection.range;
+    if(!current())return;
+    sheetView?.offerPainterChoice({sheet:selection.sheet,range:selection.range,choose:async action=>{
+      if(!current())return;
+      if(action==='repeat'){setSheetPainter({...source,persistent:true});return}
+      const {content}=await get({view:'selection-painter',sheet:selection.sheet,cell:selection.cell,mode:action},request?.signal);
+      if(!current())return;
+      const targets=Array.isArray(content.ranges)?content.ranges.filter((r):r is string=>typeof r==='string'&&!!sheetRange(r)):[];
+      if(!targets.length)throw new Error(local(action==='below'
+        ?['下方没有连续的非空单元格','No consecutive data below the selection']
+        :['没有其他相同内容的单元格','No matching cells found']));
+      if(!sheetSelectionStyle(selection,sheetProtection(selection.sheet),{}))return;
+      const address=sheetAddress(selection.cell)!;
+      await applyCommand({command:apply(targets)},undefined,undefined,{
+        sheet:selection.sheet,active:address,origin:address,extent:action==='below'?sheetRange(targets[0]!)!.end:address,
+        additional:action==='below'?[]:targets.map(ref=>sheetRange(ref)!),pane:sheetView?.selectionAnchor()?.pane,
+      });
+    }});
   }
   async function transferSheetRange(edit: SheetRangeTransfer, anchor: Anchor): Promise<void> {
     const { sheet, source, destination, end, copy, insert, reorder } = edit;

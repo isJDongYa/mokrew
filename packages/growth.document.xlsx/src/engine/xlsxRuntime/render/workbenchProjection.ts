@@ -33,7 +33,7 @@ import { readXlsxFormulaGroup } from '../spreadsheet/formulaGroupEditor.js';
 import { searchXlsxWorkbook } from '../ast/searchView.js';
 import { readForeignClipboardSource } from '../ast/foreignClipboard.js';
 import { planXlsxWorksheetSplit } from '../ast/selectionSplit.js';
-import { selectionRanges, copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
+import { xlsxPainterTargets, selectionRanges, copyXlsxSelection, locateXlsxSelection, planXlsxSelectionEdit, suggestXlsxSelectionRange, summarizeXlsxSelection, xlsxSelectionDataEdge,
   summarizeXlsxSelectionStyles, xlsxSelectionTransferConflicts } from '../ast/selectionView.js';
 import { xlsxFilterChoices, xlsxFilterRgb, xlsxFilterVisibility, xlsxSortPalette } from '../ast/worksheetFilters.js';
 import { offlineFormulaSources } from '../spreadsheet/offlineFormulaSources.js';
@@ -750,6 +750,7 @@ export function readWorkbookView(ast: WorkbookAst, request: DocumentFields, metr
         sheetNumberFormatRanges(ast,view.outline.id))} : summary;
   }
   if (request.view === 'selection-locate') return locateXlsxSelection(view.rows,view.axes,request);
+  if (request.view === 'selection-painter') return xlsxPainterTargets(view.rows,request);
   if (request.view === 'selection-edge') return xlsxSelectionDataEdge(view.rows, view.axes, request);
   if (request.view === 'selection-transfer') return xlsxSelectionTransferConflicts(view.rows, request);
   if (request.view === 'selection-merge') {

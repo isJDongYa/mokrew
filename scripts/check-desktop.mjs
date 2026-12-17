@@ -396,6 +396,7 @@ try {
       linePen: ['./check-xlsx-cell-strokes-desktop.mjs','strokeFixtures','checkLinePen'],
       clipboardSettings: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardSettings'],
       clipboardPicture: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardPicture'],
+      painterOptions: ['./check-xlsx-painter-options-desktop.mjs','painterFixtures','checkPainterOptions'],
       clipboardCut: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardCut'],
       clipboardBlock: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardBlock'],
       clipboardModes: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardModes'],
