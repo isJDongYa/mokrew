@@ -9,7 +9,7 @@ import {assertTestCopy} from './check-docx-t021-desktop.mjs';
 export const orderedFiles=['docx-19-operating-procedures-numbering.docx'];
 export const numeratorFiles=['docx-33-reservoir-flow-equations.docx'];
 
-function sample(ctx,name,record) {
+export function sample(ctx,name,record) {
   const test=probe(ctx,name),d=localDocxDriver(ctx),copy=assertTestCopy(ctx.project,name);
   const report={name,source:copy.hash,build:readFileSync(join(ctx.tree,'tree-lock.sha256'),'utf8').trim(),events:[]};
   const save=()=>test.report(record,report);

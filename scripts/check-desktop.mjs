@@ -1359,6 +1359,24 @@ try {
     } : docxBatch === '45' ? {
       printFields: ['./check-docx-print-field-desktop.mjs', 'printFieldFixtures', 'checkDocxPrintFields'],
     } : {
+      ...(process.env.MOKREW_DOCX_SCENARIO==='offlineFields' ? {
+        offlineFields: ['./check-docx-field-views-desktop.mjs','offlineFiles','checkOfflineFields'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='lockedViews' ? {
+        lockedViews: ['./check-docx-field-views-desktop.mjs','lockedFiles','checkLockedViews'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='paritySheets' ? {
+        paritySheets: ['./check-docx-print-parity-desktop.mjs','parityFiles','checkParitySheets'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='tabLine' ? {
+        tabLine: ['./check-docx-text-breaks-desktop.mjs','tabAlignmentFiles','checkTabLine'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='bidirectionalHits' ? {
+        bidirectionalHits: ['./check-docx-text-breaks-desktop.mjs','bidirectionalFiles','checkBidirectionalHits'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='anchorContour' ? {
+        anchorContour: ['./check-docx-text-breaks-desktop.mjs','anchorFiles','checkAnchorContour'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='keepEnvelope' ? {
         keepEnvelope: ['./check-docx-paragraph-geometry-desktop.mjs','keepFiles','checkKeepEnvelope'],
       } : {}),
@@ -1382,6 +1400,9 @@ try {
       } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='formulaBoundary' ? {
         formulaBoundary: ['./check-docx-paragraph-geometry-desktop.mjs','numeratorFiles','checkFormulaBoundary'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='comparePagePaths' ? {
+        comparePagePaths: ['./check-docx-continuation-desktop.mjs','checkpointFiles','checkPageCheckpoint'],
       } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='pageCheckpoint' ? {
         pageCheckpoint: ['./check-docx-continuation-desktop.mjs','checkpointFiles','checkPageCheckpoint'],

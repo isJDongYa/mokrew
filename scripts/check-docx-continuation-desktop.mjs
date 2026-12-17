@@ -55,16 +55,41 @@ function run(pageDevice,word,revision,tokens) {
       return node.cloneNode(true);
     };
     let saved;
-    const transfer={revision,environment:'print-reference',receive:state=>saved=state,...options};
+    const transfer=options.uninterrupted?undefined:{revision,environment:'print-reference',receive:state=>saved=state,...options};
     const pages=pageDevice.wordPages(word,surface,render,false,frames,undefined,undefined,undefined,undefined,undefined,transfer);
     surface.replaceChildren(...pages);
+    // Compare glyph boundaries as well as paragraph boxes. A widow can
+    // move between adjacent lines without changing that paragraph's box.
+    function lineStarts(p){
+      if(!p.matches('p[data-paragraph]'))return;
+      const walker=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);
+      const lines=[],box=p.getBoundingClientRect(),range=new Range();
+      const split=new Intl.Segmenter('und',{granularity:'grapheme'});
+      let prefix=Number(p.dataset.wordFragmentStart??0);
+      for(let t;t=walker.nextNode();){
+        for(const {index,segment}of split.segment(t.data)){
+          range.setStart(t,index);
+          range.setEnd(t,index+segment.length);
+          const glyph=range.getBoundingClientRect();
+          if(glyph.width<=0)continue;
+          const y=Math.round((glyph.top+glyph.height*.5-box.top)*64)/64;
+          const previous=lines.at(-1);
+          if(!previous||Math.abs(y-previous.y)>glyph.height*.5){
+            lines.push({start:prefix+index,x:Math.round((glyph.left-box.left)*64)/64,y});
+          }
+          lines.at(-1).end=prefix+index+segment.length;
+        }
+        prefix+=t.length;
+      }
+      return lines;
+    }
     const summary=pages.map(page=>{
       const ref=page.getBoundingClientRect();
       return {section:page.dataset.wordSection,label:page.dataset.pageLabel,
         metrics:pageDevice.wordPageMetrics(page),lines:[...page.querySelectorAll('[data-word-line-number]')].map(n=>n.dataset.wordLineNumber),story:page.dataset.wordStoryType,gutter:page.dataset.gutterSide,
         parts:[...page.querySelectorAll('p[data-paragraph],tr[data-word-row],td,th,.word-note-entry,[data-word-floating-anchor]')].map(node=>{
           const r=node.getBoundingClientRect();
-          return {tag:node.tagName,id:node.dataset.paragraph||node.dataset.wordRow||node.dataset.wordCell||
+          return {tag:node.tagName,breaks:lineStarts(node),id:node.dataset.paragraph||node.dataset.wordRow||node.dataset.wordCell||
             node.dataset.wordNoteKey||node.dataset.wordFloatingAnchor,start:node.dataset.wordFragmentStart,row:node.dataset.wordRowFragment,
             repeat:node.hasAttribute('data-word-repeated-header'),continued:node.hasAttribute('data-word-footnote-continuation'),
             text:node.matches('p,.word-note-entry')?node.textContent:undefined,span:node.colSpan,
@@ -121,7 +146,8 @@ export async function checkPageCheckpoint(context) {
     const word=await d.word(),{revision}=await d.status();
     await evaluate('(()=>{'+script+'\nreturn ('+run.toString()+')(pageDevice,'+JSON.stringify(word)+','+revision+','+JSON.stringify(tokens)+')})()');
     try {
-      const full=await evaluate('window.pageTest.execute().summary');
+      const full=await evaluate('window.pageTest.execute({uninterrupted:true}).summary');
+      assert.deepEqual(await evaluate('window.pageTest.execute().summary'),full);
       const jobs=[],resumed=[],negative=[];
       for(let i=1;i<full.length;i++){
         console.log('compute page',i,tokens?'resumed':'first');
@@ -129,7 +155,10 @@ export async function checkPageCheckpoint(context) {
         else resumed.push(await evaluate('window.pageTest.resume('+(i-1)+')'));
       }
       if(tokens)for(let i=0;i<3;i++)negative.push(await evaluate('window.pageTest.negative('+i+')'));
-      return tokens?{full,resumed,negative}:{full,tokens:jobs.map(j=>j.saved),counts:jobs.map(j=>j.summary.length)};
+      assert.equal((await d.status()).revision,revision);
+      for(const [i,job]of jobs.entries())assert.deepEqual(job.summary,full.slice(0,i+1));
+      return tokens?{full,resumed,negative,revision}:{full,tokens:jobs.map(j=>j.saved),
+        prefixes:jobs.map(j=>j.summary),counts:jobs.map(j=>j.summary.length),revision};
     } finally {await evaluate('window.pageTest.dispose()')}
   };
   await test.open();
@@ -185,7 +214,9 @@ export async function checkPageCheckpoint(context) {
   assert.ok(saved.some(({state:s})=>s.previousColumn>0));
   assert.ok(saved.some(({state:s})=>s.wrap.some(item=>item.anchor.wrap==='square')));
   assert.ok(saved.some(({state:s})=>s.numbering.lines?.next>12));
-  passed('DOCX-07-PG-04');
+  assert.ok(first.full.some(p=>p.parts.some(q=>q.breaks?.length>4)));
+  assert.deepEqual((await test.pages('checkpoint-after-compare')).map(p=>p.metrics),cold.full.map(p=>p.metrics));
+  passed('DOCX-07-PG-04','DOCX-07-CP-05');
 }
 
 export const flowFiles=[tablePageFlowFixtures[1]];
