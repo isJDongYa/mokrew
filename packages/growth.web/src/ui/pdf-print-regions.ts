@@ -1,0 +1,142 @@
+import { renderPdfPageToCanvas } from '@mokrew/document/canvas/pdfCanvasDevice';
+
+type Field = Record<string, unknown>;
+type Box = { left:number; top:number; right:number; bottom:number };
+type Outline = { fill:string; path:string; matrix:DOMMatrix; index:number };
+type MixedPage = { paths:Outline[]; bounds:Box; raster:string; paper:{width:number;height:number} };
+const plans=new WeakMap<Blob,MixedPage>();
+const svgNamespace='http://www.w3.org/2000/svg';
+const tuple=(value:unknown):number[]=>Array.isArray(value) ? value : ArrayBuffer.isView(value)
+  ? Array.from(value as unknown as ArrayLike<number>) : [];
+
+// Accept opaque, filled outlines outside of clips, soft masks and groups.
+// Bounds include the Bézier control polygon. Touching ink, an effect whose
+// support is uncertain or a missing outline keeps the full composite.
+function candidates(commands:Field[],glyphPaths:unknown[],height:number) {
+  const paths:Outline[]=[];
+  const indexes=new Set<number>();
+  const boxes:Box[]=[];
+  let state={matrix:new DOMMatrix([1,0,0,-1,0,height]),fill:'rgb(0,0,0)',plain:true};
+  const stack:(typeof state)[]=[];
+  let points=0;
+  for(const [index,op] of commands.entries()){
+    switch(op.type){
+      case 'save':stack.push({...state});break;
+      case 'restore': {
+        const previous=stack.pop();
+        if(!previous)return;
+        state=previous;break;
+      }
+      case 'transform':state.matrix=state.matrix.multiply(new DOMMatrix(tuple(op.matrix)));break;
+      case 'setFillColor':
+        if(tuple(op.color).length!==3)return;
+        state.fill='rgb('+tuple(op.color).map(v=>Math.round(v*255)).join(',')+')';break;
+      case 'beginText':case 'endText':case 'beginPath':case 'endPath':case 'moveTo':
+      case 'lineTo':case 'rectangle':case 'curveTo':case 'closePath':case 'fill':case 'stroke':break;
+      case 'showGlyphRun': {
+        if(!state.plain || op.renderingMode!==0)return;
+        const glyphs=tuple(op.glyphs);
+        if(glyphs.length%7)return;
+        for(let i=0;i<glyphs.length;i+=7){
+          const slot=glyphs[i]!;
+          if(!glyphPaths[slot])return;
+          const data=tuple(glyphPaths[slot]);
+          if(!data.length)continue;
+          if((points+=data.length)>500000)return;
+          const matrix=state.matrix.multiply(new DOMMatrix(glyphs.slice(i+1,i+7)));
+          const box:Box={left:Infinity,top:Infinity,right:-Infinity,bottom:-Infinity};
+          let path='';
+          for(let j=0;j<data.length;){
+            const code=data[j++]!;
+            const length=[2,2,6,0][code];
+            if(length===undefined||j+length>data.length)return;
+            path+='MLCZ'[code]+data.slice(j,j+length).join(' ');
+            for(let k=j;k<j+length;k+=2){
+              const p=matrix.transformPoint({x:data[k]!,y:data[k+1]!});
+              if(!Number.isFinite(p.x+p.y))return;
+              box.left=Math.min(box.left,p.x);box.top=Math.min(box.top,p.y);
+              box.right=Math.max(box.right,p.x);box.bottom=Math.max(box.bottom,p.y);
+            }
+            j+=length;
+          }
+          paths.push({matrix,fill:state.fill,path,index});boxes.push(box);
+        }
+        indexes.add(index);
+        break;
+      }
+      // Unknown operations may change the graphics state until its restore.
+      default:state.plain=false;
+    }
+  }
+  if(paths.length&&!stack.length)return {paths,boxes,indexes};
+}
+
+export async function preparePrintRegions(blob:Blob,prepared:Field,resources:unknown,
+  canvas:HTMLCanvasElement,scale:number,signal:AbortSignal){
+  const commands=prepared.renderOps as Field[];
+  const width=Number(prepared.width),height=Number(prepared.height);
+  if(!Array.isArray(commands)||!commands.some(op=>op.type==='beginTransparencyGroup')||
+      !Array.isArray((resources as Field)?.glyphPaths)||canvas.width*canvas.height>12582912)return;
+  const runs=candidates(commands,(resources as Field).glyphPaths as unknown[],height);
+  if(!runs)return;
+  const surface=document.createElement('canvas');
+  try{
+    const page={...prepared,renderOps:commands.filter((_,i)=>!runs.indexes.has(i))};
+    await renderPdfPageToCanvas({canvas:surface,page,renderResources:resources,scale,devicePixelRatio:1,signal,
+      browserRuntime:{window,document}});
+    signal.throwIfAborted();
+    const {width:w,height:h}=surface;
+    const pixels=surface.getContext('2d')!.getImageData(0,0,w,h).data;
+    let x1=w,y1=h,x2=0,y2=0;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const k=(y*w+x)*4;
+      if(!pixels[k+3]||pixels[k]===255&&pixels[k+1]===255&&pixels[k+2]===255)continue;
+      x1=Math.min(x1,x);y1=Math.min(y1,y);x2=Math.max(x2,x+1);y2=Math.max(y2,y+1);
+    }
+    if(x1>=x2||y1>=y2)return;
+    // Include one pixel of background in the crop to avoid sampling a
+    // clamped colour beyond the region at fractional print scales.
+    x1=Math.max(0,x1-1);y1=Math.max(0,y1-1);x2=Math.min(w,x2+1);y2=Math.min(h,y2+1);
+    if(runs.boxes.some(b=>b.left*scale<x2+1&&b.right*scale>x1-1&&b.top*scale<y2+1&&b.bottom*scale>y1-1))return;
+    const region=document.createElement('canvas');
+    region.width=x2-x1;region.height=y2-y1;
+    region.getContext('2d')!.drawImage(surface,-x1,-y1);
+    const bounds={left:x1/w,top:y1/h,right:x2/w,bottom:y2/h};
+    const raster=region.toDataURL('image/png');
+    if(raster.startsWith('data:image/png;'))
+      plans.set(blob,{paths:runs.paths,bounds,raster,paper:{width,height}});
+  }finally{
+    surface.width=surface.height=0;
+  }
+}
+
+// Keep the original preview and its save/cancel lifetime. The detached
+// output contains only the retained outlines and the bounded image.
+export function printSheet(sheet:HTMLElement,image:HTMLImageElement,blob:Blob){
+  const mixed=plans.get(blob);
+  if(!mixed)return sheet;
+  const {paths,bounds,raster,paper}=mixed;
+  sheet.dataset.pdfPrintRegion=JSON.stringify({bounds,paths:paths.length,ops:[...new Set(paths.map(p=>p.index))]});
+  const copy=sheet.cloneNode(true) as HTMLElement;
+  const surface=document.createElement('div');
+  surface.style.cssText=image.style.cssText;
+  const vector=document.createElementNS(svgNamespace,'svg');
+  vector.setAttribute('viewBox','0 0 '+paper.width+' '+paper.height);
+  vector.setAttribute('width','100%');vector.setAttribute('height','100%');
+  vector.setAttribute('preserveAspectRatio','none');
+  for(const outline of paths){
+    const path=document.createElementNS(svgNamespace,'path');
+    path.setAttribute('d',outline.path);
+    path.setAttribute('fill',outline.fill);
+    path.setAttribute('transform',outline.matrix.toString());
+    vector.append(path);
+  }
+  const part=document.createElement('img');
+  part.src=raster;
+  const percent=(v:number)=>100*v+'%';
+  Object.assign(part.style,{position:'absolute',left:percent(bounds.left),top:percent(bounds.top),
+    width:percent(bounds.right-bounds.left),height:percent(bounds.bottom-bounds.top),maxWidth:'none'});
+  surface.append(vector,part);
+  copy.querySelector('img')!.replaceWith(surface);
+  return copy;
+}

@@ -130,7 +130,7 @@ import { mountPdfAttachments } from './pdf-attachments.js';
 import { showPdfPptxConversion } from './pdf-pptx-conversion.js';
 import { showPdfDocxConversion } from './pdf-docx-conversion.js';
 import { showPdfXlsxConversion } from './pdf-xlsx-conversion.js';
-import { mountPdfPrintLayout, type PdfPrintSource } from './pdf-print-layout.js';
+import { detachPdfOutput, mountPdfPrintLayout, type PdfPrintSource } from './pdf-print-layout.js';
 import { showPdfFillPlacement } from './pdf-fill-placement.js';
 import { showPdfFieldEditor } from './pdf-field-editor.js';
 import { pdfObjectProperties } from './pdf-object-properties.js';
@@ -5987,11 +5987,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const print = button(local(['打印', 'Print']), () => app.act(printAction), 'printer');
     print.disabled = true;
     dialog.setAttribute('aria-label', title);
+    const controller = new AbortController();
+    const cancelOutput = () => {
+      if (dialog.classList.contains('pdf-print-preview')) controller.abort();
+    };
+    dialog.addEventListener('cancel', cancelOutput, {once:true});
     toolbar.append(element('span', '', title), element('span', 'spacer'), progress, print,
-      button(app.tr('close'), () => dialog.close(), 'x'));
+      button(app.tr('close'), () => { cancelOutput(); dialog.close() }, 'x'));
     dialog.append(toolbar, sheets);
     printPreview = dialog;
-    const controller = new AbortController();
     const closed = new Promise<void>(resolve => dialog.addEventListener('close', () => {
       controller.abort();
       dialog.remove();
@@ -10192,7 +10196,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       cancelAnimationFrame(ribbonFrame);
       officeRibbon.dispose();
       slideshow?.close();
-      printPreview?.close();
+      if (printPreview && !detachPdfOutput(printPreview)) printPreview.close();
       for (const face of wordTypography?.faces ?? []) window.document.fonts.delete(face);
       for (const face of slideTypography?.faces ?? []) window.document.fonts.delete(face);
       pictures.clear();

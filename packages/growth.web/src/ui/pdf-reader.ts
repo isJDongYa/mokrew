@@ -1,3 +1,4 @@
+import { preparePrintRegions } from './pdf-print-regions.js';
 import { renderPdfPageToCanvas } from '@mokrew/document/canvas/pdfCanvasDevice';
 import { pdfTextMarkupLine } from '@mokrew/document/canvas/pdfMarkupGeometry';
 import { replacePdfImageUrls } from '@mokrew/document/canvas/images';
@@ -174,8 +175,11 @@ function pdfImageBlob(app: Workbench, canvas: HTMLCanvasElement): Promise<Blob> 
 
 export async function renderPdfPrintPage(app: Workbench, data: Fields, size: { width: number; height: number }, highQuality: boolean,
   asset: (name: string) => Promise<string>, signal: AbortSignal): Promise<Blob> {
-  const { canvas } = await paintPdfPageProjection(app, data, pdfImageScale(size, highQuality), 1, asset, signal);
-  return pdfImageBlob(app, canvas);
+  const scale=pdfImageScale(size,highQuality);
+  const result=await paintPdfPageProjection(app, data, scale, 1, asset, signal);
+  const blob=await pdfImageBlob(app, result.canvas);
+  if(object(data.pdfAccess).printHigh!==false)await preparePrintRegions(blob,result.prepared,result.renderResources,result.canvas,scale,signal);
+  return blob;
 }
 
 export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: HTMLElement, options: Options) {
@@ -4161,8 +4165,11 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
       const access = object(snapshot.pdfAccess);
       if (print ? access.print === false : access.copy === false) throw new Error(app.tr('pdfPageUnavailable'));
       const highQuality = print && access.printHigh === true;
-      const { canvas } = await raster(slot, pdfImageScale(area??slot, highQuality), pending, false, print, undefined, printComments, 1, printForms, area?.box);
-      return pdfImageBlob(app, canvas);
+      const scale=pdfImageScale(area??slot,highQuality);
+      const result=await raster(slot,scale,pending,false,print,undefined,printComments,1,printForms,area?.box);
+      const blob=await pdfImageBlob(app,result.canvas);
+      if(print && access.printHigh!==false)await preparePrintRegions(blob,result.prepared,result.renderResources,result.canvas,scale,pending);
+      return blob;
     },
   };
 }

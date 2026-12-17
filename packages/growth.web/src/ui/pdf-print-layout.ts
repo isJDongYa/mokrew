@@ -1,3 +1,4 @@
+import { printSheet } from './pdf-print-regions.js';
 import { button, element, input } from './dom.js';
 import { exportPdfPrintLayout, printOfficePages, printPdfPagesWithDevice } from './office-print.js';
 import type { PrintablePage } from './office-print.js';
@@ -39,6 +40,15 @@ function printPageRange(value:string,sizes:PdfPaper[]):number[] {
     return term.split('–').map(endpoint=>physical(endpoint.trim())).join('–');
   });
   return pdfPageRange(resolved.join(','),sizes.length,sizes.length);
+}
+
+// Once the complete sheets have been accepted for output, the preview owns
+// their URLs and cancellation signal until publication or explicit cancel.
+const publishing=new WeakMap<HTMLDialogElement,{detached:boolean}>();
+export function detachPdfOutput(dialog:HTMLDialogElement){
+  const job=publishing.get(dialog);
+  if(job)job.detached=true;
+  return !!job;
 }
 
 export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:PrintablePage[],name:string,sizes:PdfPaper[],render:Render,batch?:Batch) {
@@ -133,14 +143,21 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
     exportCopy.disabled=true;
     queue.inert=true;
     for(const control of held) control.disabled=true;
+    const job={detached:false};
+    publishing.set(dialog,job);
     try { await operation() }
     catch (error) {
       if (!signal.aborted) progress.textContent=error instanceof Error ? error.message : String(error);
     }
     finally {
-      queue.inert=false;
-      for(const control of held) control.disabled=false;
-      updateActions();
+      publishing.delete(dialog);
+      if (job.detached) {
+        if(dialog.open)dialog.close();
+      } else if (!signal.aborted) {
+        queue.inert=false;
+        for(const control of held) control.disabled=false;
+        updateActions();
+      }
     }
   }
   exportCopy.disabled=!window.mokrew?.wordPrintPdf;
@@ -339,7 +356,7 @@ export function mountPdfPrintLayout(app:Workbench,preview:Preview,pages:Printabl
           image.style.cssText=`position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:${sourceWidth*zoomFactor}px;height:${sourceHeight*zoomFactor}px;max-width:none`;
           artwork.append(image);
           sheet.append(artwork);
-          pages.push({node:sheet,width,height});
+          pages.push({node:printSheet(sheet,image,blob),width,height});
           if (grouped || entry.label && entry.label!==String(page)) {
             const figure = element('figure', 'pdf-print-sheet');
             const label = grouped ? local(['打印页', 'Print page'])+' '+pages.length+' · '+file.name+' · '+pageLabel : pageLabel;

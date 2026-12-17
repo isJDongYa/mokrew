@@ -599,6 +599,9 @@ try {
       pdfClipboardRouting: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfClipboardRoutingDesktop'],
       pdfModeDrafts: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfModeDraftsDesktop'],
       pdfModeHover: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeHoverFixtures', 'checkPdfModeHoverDesktop'],
+      pdfViewPair: ['./check-pdf-view-lifetime-desktop.mjs','viewLifetimeFixtures','checkPdfViewPair'],
+      pdfPrintLifetime: ['./check-pdf-view-lifetime-desktop.mjs','viewLifetimeFixtures','checkPdfPrintLifetime'],
+      pdfMixedPrint: ['./check-pdf-view-lifetime-desktop.mjs','mixedPrintFixtures','checkPdfMixedPrint'],
       pdfSharedWidget: ['./check-pdf-shared-widget-desktop.mjs','sharedWidgetFixtures','checkSharedWidget'],
       pdfCoreDesign: ['./check-pdf-form-validation-desktop.mjs','pdfCoreDesignFixtures','checkPdfCoreDesignDesktop'],
       pdfFormCalculations: ['./check-pdf-form-validation-desktop.mjs', 'pdfFormCalculationFixtures', 'checkPdfFormCalculationsDesktop'],
@@ -1318,6 +1321,13 @@ try {
   const selectChat = id => evaluate(`document.querySelector(${JSON.stringify('[data-session="' + id + '"] .tree-label')}).click()`);
   const rail = view => evaluate(`document.querySelector(${JSON.stringify('#activity [data-rail-view="' + view + '"]')}).click()`);
   const nativeDocxVoiceOver = nativeVoiceOver && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver';
+    const openPeer=()=>{
+      const peerProfile=join(directory,'peer');
+      const parameters=args.map(arg=>arg==='--user-data-dir='+profile?'--user-data-dir='+peerProfile:arg);
+      assert.ok(parameters.includes('--headless'));
+      const instance=spawn(program,parameters,{env:environment,stdio:'ignore'});
+      return {instance,marker:join(peerProfile,'DevToolsActivePort')};
+    };
   const nativePptxVoiceOver = nativeVoiceOver && process.env.MOKREW_PPTX_SCENARIO === 'voiceOver';
   const focusedDocx = nativeDocxVoiceOver || docxBatch === '41' && process.env.MOKREW_DOCX_SCENARIO === 'strictStyleParts'
     || docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'vendorExtension'
@@ -1327,7 +1337,7 @@ try {
     || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
     const focused = focusedDocx ? docxScenarios : nativeXlsxVoiceOver ? xlsxScenarios : nativePptxScenario ? pptxScenarios : pdfScenarios;
-    for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument,
+    for (const checkNative of focused) await checkNative({openPeer, openOffice, activeDocument, reopenSavedOffice, saveDocument,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, ui, mediaFixture, waitForForm, readable, gridValue, tree, desktopPid, workspace,
       firstChat, secondChat, rail, selectChat, homeFor, debugHttp: http });
@@ -2027,7 +2037,7 @@ try {
     }
   }
   for (const checkPdf of pdfScenarios) {
-    await checkPdf({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
+    await checkPdf({ openPeer, openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
       hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
       waitForForm, readable, tree, desktopPid, workspace, firstChat, secondChat, selectChat, homeFor, rail });
     if (await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
