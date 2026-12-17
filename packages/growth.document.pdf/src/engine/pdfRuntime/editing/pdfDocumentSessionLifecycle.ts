@@ -16,8 +16,8 @@ import { countPdfSignatures } from './pdfSignatureEditingPolicy.js';
 import { openPdfLegacyPageReorder } from './pdfLegacyPageReorder.js';
 import { authenticatePdfForReading, withCertificateProtectedPdf } from '../document/pdfDocumentAccess.js';
 import { createPdfProtectedIncrementalUpdate } from '../document/pdfProtectedIncrementalUpdate.js';
-import { requirePermittedCertifiedAnnotationChange } from '../document/pdfCertificationChanges.js';
-import { permitsNativeCertifiedAnnotations, requireCertifiedAnnotationCommands } from './pdfCertifiedAnnotationPolicy.js';
+import { requirePermittedCertifiedChange } from '../document/pdfCertificationChanges.js';
+import { verifiedPdfEditPolicy, requireCertifiedCommands } from './pdfCertifiedAnnotationPolicy.js';
 
 import { pdfQueryUsage } from '../document/pdfQueryBudget.js';
 import { pdfContentCacheUsage, evictPdfContentCache } from '../document/pdfDocumentContentAst.js';
@@ -36,11 +36,12 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     #legacyPageReorder;
     #certification;
 
-    static async openCertifiedAnnotations(filePath,input,options={}) {
+    static async openCertified(filePath,input,options={},annotationsOnly=false) {
       const bytes=Buffer.from(input);
       const model=parsePdfDocumentModel(bytes);
-      if (!await permitsNativeCertifiedAnnotations(model,options.trustAnchors)) return undefined;
-      return new this(filePath,bytes,{...options,[verifiedCertification]:model});
+      const policy=await verifiedPdfEditPolicy(model,options.trustAnchors);
+      if (!policy || (annotationsOnly && policy.permission!==3)) return undefined;
+      return new this(filePath,bytes,{...options,[verifiedCertification]:{model,policy}});
     }
 
     static async openCertificateProtected(filePath, input, identity, options = {}) {
@@ -55,7 +56,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       });
     }
 
-    get certifiedAnnotationsOnly() { return this.#certification !== undefined; }
+    get certificationPolicy() { return this.#certification?.policy; }
+    get certifiedAnnotationsOnly() { return this.#certification?.policy.permission===3; }
     get legacyPageReorderOnly() { return this.#legacyPageReorder !== undefined; }
 
     constructor(filePath, input, options = {}) {
@@ -65,7 +67,7 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
       this.environmentBonds = options.environmentBonds;
       this.sourceDigest = sha256Hex(input);
       const recipient = options[verifiedRecipient];
-      const original = recipient?.locked ?? options[verifiedCertification]
+      const original = recipient?.locked ?? options[verifiedCertification]?.model
         ?? parsePdfDocumentModel(input, { externalXrefFiles: options.externalXrefFiles });
       if (original.xref.ending?.incompleteAt!==undefined) throw Object.assign(
         new Error('PDF 完整修订末尾存在未确认的附加数据或未完成修订，只允许读取。'),
@@ -108,8 +110,8 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
         validateCommand,
         buildMutation: this.#legacyPageReorder?.buildMutation ?? ((model, commands) => buildMutation(model, commands, this.environmentBonds)),
         ...(this.#certification ? {
-          preflight: requireCertifiedAnnotationCommands,
-          validateResult: candidate => requirePermittedCertifiedAnnotationChange(this.#certification, candidate.model),
+          preflight: commands=>requireCertifiedCommands(this.#certification.policy,commands),
+          validateResult: candidate => requirePermittedCertifiedChange(this.#certification.model, candidate.model, this.#certification.policy.permission),
         } : {}),
       });
       const {ast:after, structuralChanges}=result;
@@ -199,7 +201,12 @@ export function createPdfDocumentSessionClass({ buildMutation, validateCommand }
     serialize(snapshot = this.documentAst) {
       if (snapshot.documentId !== this.documentAst.documentId) throw new Error('Cannot save a PDF snapshot from another document');
       const output=serializePdfDocumentAst(snapshot,this.#protection);
-      if (this.#certification) requirePermittedCertifiedAnnotationChange(this.#certification,parsePdfDocumentModel(output));
+      if (this.#certification) {
+        const {model,policy}=this.#certification;
+        if (!Buffer.from(output).subarray(0,model.originalBytes.length).equals(model.originalBytes))
+          throw new Error('签名修订的原始字节必须完整保留。');
+        requirePermittedCertifiedChange(model,parsePdfDocumentModel(output),policy.permission);
+      }
       return output;
     }
     ast() { return this.documentAst; }

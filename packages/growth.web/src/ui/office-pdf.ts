@@ -508,6 +508,15 @@ export function pdfRibbon(view: OfficeView, snapshot: Fields, target: PdfSelecti
   const textMarkup = (kind:PdfTextMarkup, caption:Caption, glyph:string) => review?.markupText
     ? tools.action(caption,glyph,()=>review.markupText?.(kind),{pressed:review.markupMode?.()===kind})
     : tools.command(caption,glyph,target.selectedText ? markup(kind) : undefined);
+  if (snapshot.pdfCertifiedFill) {
+    const revision=String(object(snapshot.pdfCertifiedFill).signedRevision);
+    return [tools.tab('forms',['填写表单','Fill form'],
+      tools.group(['仅可勾选已核验的复选框','Verified checkboxes only'],
+        tools.action(['填写字段','Fill a field'],'list-checks',()=>review?.openForm(),{pressed:true,disabled:!review})),
+      tools.group(['签名覆盖修订 '+revision+' · 保存时追加修订','Signed revision '+revision+' · incremental save'],
+        tools.action(['数字签名','Digital signatures'],'badge-check',()=>tools.app.act(()=>review?.signatures()),{disabled:!review})),
+      tools.group(['文档','Document'],...officeViewTools(view,['properties'])))];
+  }
   if (snapshot.pdfCertifiedAnnotationsOnly === true) {
     const supported = ['Text','FreeText','Line','Square','Circle','Polygon','PolyLine','Highlight','Underline',
       'Squiggly','StrikeOut','Stamp','Caret','Ink','Popup'];

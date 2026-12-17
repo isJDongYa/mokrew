@@ -1,3 +1,4 @@
+import { certifiedFillPages } from './pdfCertifiedFields.js';
 import { isDeepStrictEqual } from 'node:util';
 import { parsePdfIndirectObjectAt, PdfObjectParser } from '../syntax/objectParser/pdfObjectParser.js';
 import { pdfNameValue } from '../syntax/pdfValueAccessors.js';
@@ -12,7 +13,7 @@ const annotationLinks = new Set(['P', 'Parent', 'Popup', 'IRT', 'Dest', 'A', 'AA
 const allowedRelationLinks = new Set(['Parent', 'Popup', 'IRT']);
 const layoutKeys = ['Contents', 'Resources', 'MediaBox', 'CropBox', 'BleedBox', 'TrimBox', 'ArtBox', 'Rotate', 'UserUnit', 'Group'];
 
-type Status = 'unchanged' | 'permitted-annotations' | 'forbidden-annotations' | 'forbidden-page-content' | 'inconclusive';
+type Status = 'permitted-form-fill' | 'unchanged' | 'permitted-annotations' | 'forbidden-annotations' | 'forbidden-page-content' | 'inconclusive';
 type Scope = { status: Status; pages?: number[]; annotationObjects?: number };
 type Ref = { objectNumber: number; generationNumber: number };
 type Dict = { entries: Record<string, unknown> };
@@ -246,6 +247,11 @@ function verifyRevision(before: PdfDocumentModel, after: PdfDocumentModel, permi
   if (!changed.size) return { status: 'unchanged' };
   if (verifiedTimestamp && timestampOnlyChange(before, after, changed, verifiedTimestamp)) return { status: 'unchanged' };
 
+  if (permission===2) {
+    const pages=certifiedFillPages(before,after,changed);
+    if(pages) return {status:'permitted-form-fill',pages};
+  }
+
   const old = annotationScope(before, beforePages, step);
   const current = annotationScope(after, afterPages, step);
   const ordinary = (set: Witness, key: string) => set.objects.has(key) || set.arrays.has(key);
@@ -316,7 +322,7 @@ export function assessCertifiedPdfChangeScope(
       const scope = verifyRevision(before, after, permission, step, verifiedTimestamps?.get(revisions.length - index));
       if (scope.status === 'forbidden-page-content' || scope.status === 'forbidden-annotations') return scope;
       if (scope.status === 'inconclusive') status = 'inconclusive';
-      if (scope.status === 'permitted-annotations' && status !== 'inconclusive') {
+      if ((scope.status === 'permitted-annotations' || scope.status === 'permitted-form-fill') && status !== 'inconclusive') {
         status = scope.status;
         for (const page of scope.pages ?? []) pages.add(page);
         annotationObjects += scope.annotationObjects ?? 0;
@@ -327,14 +333,19 @@ export function assessCertifiedPdfChangeScope(
     signal?.throwIfAborted();
     return { status: 'inconclusive' };
   }
+  if(status==='permitted-form-fill')return {status,pages:[...pages]};
   return status === 'permitted-annotations'
     ? { status, ...(pages.size ? { pages: [...pages] } : {}), annotationObjects }
     : { status };
 }
 
-export function requirePermittedCertifiedAnnotationChange(before: PdfDocumentModel, after: PdfDocumentModel) {
+export function requirePermittedCertifiedChange(before: PdfDocumentModel, after: PdfDocumentModel, permission: 2 | 3) {
   if (after.security.encrypted || after.xref.repairs?.length) throw new Error('The certified PDF revision cannot be verified.');
-  const scope = verifyRevision(before, after, 3, scopeBudget(undefined));
+  const scope = verifyRevision(before, after, permission, scopeBudget(undefined));
+  if (permission===2) {
+    if(scope.status!=='unchanged' && scope.status!=='permitted-form-fill') throw new Error('认证签名不允许本次字段值以外的修改。');
+    return;
+  }
   if (scope.status !== 'unchanged' && scope.status !== 'permitted-annotations') {
     throw new Error('This PDF certification permits only annotation changes.');
   }

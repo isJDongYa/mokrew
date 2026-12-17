@@ -108,7 +108,11 @@ export function createPdf2DocumentSession(filePath, input, options = {}) {
 }
 
 export function openPdf2CertifiedAnnotationSession(filePath, input, options = {}) {
-    return Pdf2DocumentSession.openCertifiedAnnotations(filePath,input,options);
+    return Pdf2DocumentSession.openCertified(filePath,input,options,true);
+}
+
+export function openPdf2CertifiedSession(filePath, input, options = {}) {
+    return Pdf2DocumentSession.openCertified(filePath,input,options);
 }
 
 export function openPdf2CertificateProtectedSession(filePath, input, identity, options = {}) {

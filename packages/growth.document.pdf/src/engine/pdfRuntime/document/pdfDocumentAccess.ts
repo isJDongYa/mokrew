@@ -95,24 +95,24 @@ export function summarizePdfAccess(model: PdfDocumentModel): PdfReadAccess | und
 // The file never grants a caller access to a source. Session reference checks
 // precede this policy. Field locks, operation details and signing seeds are checked at execution.
 export function pdfActionPolicy(access:PdfReadAccess | undefined, mode:{
-  writable:boolean; annotationsOnly:boolean; reorderOnly:boolean; signed:boolean;
+  writable:boolean; annotationsOnly:boolean; formsOnly?:boolean; reorderOnly:boolean; signed:boolean;
 }) {
   const copy=access?.copy!==false;
   const writable=mode.writable && !mode.reorderOnly;
-  const change=writable && !mode.annotationsOnly;
+  const change=writable && !mode.annotationsOnly && !mode.formsOnly;
   return {
     source:'authorized-session-required',
     file:access?.authenticatedAs ?? 'unprotected',
-    mode:mode.annotationsOnly?'certified-annotations':mode.reorderOnly?'reorder-only':writable?'editable':'read-only',
+    mode:mode.formsOnly?'certified-form-fill':mode.annotationsOnly?'certified-annotations':mode.reorderOnly?'reorder-only':writable?'editable':'read-only',
     actions:{
       open:true,display:true,copy,assistive:access?.assistive ?? copy,agentRead:copy,extract:copy,
       editContent:change && access?.modify!==false,
-      annotate:writable && access?.annotate!==false,
-      fill:change && access?.form!==false,
+      annotate:writable && !mode.formsOnly && access?.annotate!==false,
+      fill:writable && !mode.annotationsOnly && access?.form!==false,
       assemble:change && access?.assemble!==false,
-      reorder:mode.writable && !mode.annotationsOnly && access?.assemble!==false,
+      reorder:mode.writable && !mode.formsOnly && !mode.annotationsOnly && access?.assemble!==false,
       print:access?.print!==false,printHigh:access?.printHigh!==false,
-      sign:!access && !mode.annotationsOnly && (change || mode.signed) ? 'check-target' : 'denied',
+      sign:!access && !mode.formsOnly && !mode.annotationsOnly && (change || mode.signed) ? 'check-target' : 'denied',
     },
   } as const;
 }

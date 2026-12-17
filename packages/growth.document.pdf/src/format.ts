@@ -160,7 +160,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         if (pdfExternalXrefFiles?.size || error instanceof Error && 'code' in error
           && (error.code === pdfPasswordRequiredCode || error.code === pdfExternalXrefRequiredCode)) throw error;
         if (error instanceof Error && 'code' in error && error.code === 'PDF_SIGNED_EDITING_BLOCKED') {
-          const certified = await engine.openPdf2CertifiedAnnotationSession(name,bytes,{ ...engineOptions, documentId:source.pdfInstance ?? source.id }).catch(()=>undefined);
+          const certified = await engine.openPdf2CertifiedSession(name,bytes,{ ...engineOptions, documentId:source.pdfInstance ?? source.id }).catch(()=>undefined);
           if (certified) return certified as unknown as NativeSession;
           const { parsePdfDocumentModel } = await import('./engine/pdfRuntime/document/pdfDocumentModel.js');
           const model = loadProtectedPdfForReading(bytes, password) ?? parsePdfDocumentModel(Buffer.from(bytes));
@@ -178,13 +178,14 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       const cleanup = request.view==='clean-copy' ? native?.ast?.() as PdfAst | undefined : undefined;
       const pdf = await import('./engine/pdfRuntime/pdfEngine.js');
       const signedPdf = signedModels.get(source);
-      const certifiedAnnotationsOnly = native && 'certifiedAnnotationsOnly' in native && native.certifiedAnnotationsOnly === true;
+      const certification = native && 'certificationPolicy' in native && native.certificationPolicy
+        ? record(native.certificationPolicy,'PDF 认证权限') : undefined;
       const legacyPageReorderOnly = native && 'legacyPageReorderOnly' in native && native.legacyPageReorderOnly === true;
       const ast = cleanup ?? native?.ast?.() as PdfAst | undefined;
       const model = ast?.model as PdfDocumentModel | undefined;
       const protectedPdf = model?.security.encrypted ? model : protectedModels.get(source);
       const access = protectedPdf ? summarizePdfAccess(protectedPdf) : undefined;
-      const policy=pdfActionPolicy(access,{writable:Boolean(ast),annotationsOnly:Boolean(certifiedAnnotationsOnly),
+      const policy=pdfActionPolicy(access,{writable:Boolean(ast),annotationsOnly:certification?.permission===3,formsOnly:certification?.permission===2,
         reorderOnly:Boolean(legacyPageReorderOnly),signed:Boolean(signedPdf)});
       if (typeof request.view==='string' && rewrittenCopies.has(request.view)) {
         const original=ast?.baseModel ?? signedPdf ?? protectedPdf;
@@ -203,7 +204,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           return readPdfAgentSignatures(snapshot,request.selector,{access,signal});
         return readPdfAgentAst(snapshot, request.selector, {
           filePath:source.name, ...engineOptions, signal, access, readOnly:!native || request.readOnly === true
-            || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify === false,
+            || Boolean(certification) || legacyPageReorderOnly || access?.modify === false,
         });
       }
       if (request.view==='pdf-image-export') {
@@ -214,7 +215,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const { extractPdfImage }=await import('./image-extraction.js');
         return extractPdfImage(ast ?? await readOnlyTree(source),source.name,{
           filePath:source.name,...engineOptions,signal:cancel,access,readOnly:!native || request.readOnly===true ||
-            certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify===false,
+            Boolean(certification) || legacyPageReorderOnly || access?.modify===false,
         },request,drawing,cancel);
       }
       if (request.view==='pdf-edit-plan') {
@@ -224,12 +225,20 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         cancel.throwIfAborted();
         const edit=record(request.edit,'PDF 编辑预演');
         if (typeof edit.operation!=='string' || Object.hasOwn(edit,'kind')) throw new Error('请选择 PDF Editor 操作');
-        const {ast:candidate,changes,affectedPages,pageRelations}=native.stage(edit);
+        const restrictions=certification ? {certification,actions:policy.actions} : undefined;
+        let staged;
+        try { staged=native.stage(edit) }
+        catch(error) {
+          if (!restrictions || !(error instanceof Error) || !('code' in error) || error.code!=='PDF_CERTIFICATION_DENIED') throw error;
+          return {documentId:ast.documentId,baseRevision:ast.revision,changed:false,canCompile:false,
+            ...restrictions,blockers:[{code:error.code,message:error.message}],output:{strategy:'blocked',objects:[]}};
+        }
+        const {ast:candidate,changes,affectedPages,pageRelations}=staged;
         const plan=planPdfCompilation(candidate);
         const warnings=[...candidate.diagnostics];
         if (plan.invalidatesLinearization) warnings.push({code:'pdf-linearization',message:'保存会使原线性化提示失效'});
         const textImpact=pdfTextImpact(ast,candidate,edit,engineOptions.environmentBonds,cancel);
-        const prediction={...(textImpact?{textImpact}:{}),documentId:ast.documentId,baseRevision:ast.revision,candidateRevision:candidate.revision,
+        const prediction={...restrictions,...(textImpact?{textImpact}:{}),documentId:ast.documentId,baseRevision:ast.revision,candidateRevision:candidate.revision,
           changed:candidate!==ast,changes,affectedPages,...(pageRelations?{pageRelations}:{}),canCompile:plan.canCompile,blockers:plan.blockers,warnings,
           output:{strategy:plan.strategy,preservePrefix:plan.preservePrefix,objects:plan.objects.map(item=>item.key)}};
         const page=request.page;
@@ -280,7 +289,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         return {documentId:frozen.documentId,revision:frozen.revision,pageCount:frozen.pages.length};
       }
       if (request.view === 'security') return { encrypted: Boolean(protectedPdf), ...(access ? {access} : {}),
-        ...(request.policy===true ? {policy} : {}),
+        ...(request.policy===true ? {policy,...(certification?{certification}:{})} : {}),
         ...(protectedPdf && model ? {writable:true} : {}),
         ...(legacyPageReorderOnly ? {legacyPageReorderOnly:true} : {}),
         ...(protectedPdf?.security.publicKeyHandler ? { certificateEncrypted:true } : {}) };
@@ -291,12 +300,12 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           : createPdfResourceCleanupCopy(ast, signal);
       }
       if (request.view === 'fast-web-options' || request.view === 'fast-web-copy') {
-        if (!native || !fastWeb || protectedPdf || certifiedAnnotationsOnly) throw new Error('请打开未加密的可编辑 PDF 以生成快速 Web 查看副本。');
+        if (!native || !fastWeb || protectedPdf || certification) throw new Error('请打开未加密的可编辑 PDF 以生成快速 Web 查看副本。');
         const cancel=signal ?? new AbortController().signal;
         return request.view === 'fast-web-options' ? fastWeb.options(cancel) : fastWeb.copy(native.serialize(),cancel);
       }
       if(request.view==='conformance-copy-options' || request.view==='conformance-copy') {
-        if(!ast||!conformance||protectedPdf||certifiedAnnotationsOnly) throw new Error('请打开未加密的可编辑 PDF 以保存归档副本。');
+        if(!ast||!conformance||protectedPdf||certification) throw new Error('请打开未加密的可编辑 PDF 以保存归档副本。');
         const cancel=signal??new AbortController().signal;
         return request.view==='conformance-copy-options'?conformance.options(cancel):conformance.copy(ast,request.profile,cancel);
       }
@@ -326,7 +335,9 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const prefix=assetPrefix(readingTree);
         const url = (filePath:string,resource:string)=>resourceUrl(filePath,prefix+resource);
         const result = await document.createPreviewSnapshot(url, window, 0);
-        if (certifiedAnnotationsOnly) return { ...result, pdfCertifiedAnnotationsOnly:true };
+        if (certification?.permission===2) return {...result, pdfCertifiedFill:certification,
+          pdfAccess:{form:true,modify:false,annotate:false,assemble:false}};
+        if (certification) return { ...result, pdfCertifiedAnnotationsOnly:true };
         if (!access) return signedPdf ? { ...result, pdfReadOnly:'signed' } : result;
         return { ...result, pdfAccess: access,
           ...(native && protectedPdf && !legacyPageReorderOnly ? {pdfWritableProtected:true} : {}),
@@ -341,7 +352,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           import('./engine/pdfRuntime/document/pdfSignatureInspection.js'),
           import('./engine/pdfRuntime/document/pdfDocumentModel.js'),
         ]);
-        const documentModel = certifiedAnnotationsOnly && native ? parsePdfDocumentModel(Buffer.from(native.serialize()))
+        const documentModel = certification && native ? parsePdfDocumentModel(Buffer.from(native.serialize()))
           : model instanceof PdfDocumentModel ? model : (await readOnlyTree(source)).model;
         if (request.view === 'signatures') {
           const report = await inspectPdfSignatures(documentModel,{signal});
@@ -747,13 +758,13 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           size: bytes.length, base64: bytes.toString('base64') };
       }
       if (request.view==='form-data-import-preview') {
-        if (!ast || certifiedAnnotationsOnly || access?.form===false) throw new Error('当前 PDF 不允许导入表单数据。');
+        if (!ast || certification || access?.form===false) throw new Error('当前 PDF 不允许导入表单数据。');
         signal?.throwIfAborted();
         return previewPdfFormImport(ast.model,request);
       }
       if (request.view==='form-fields-copy' || request.view==='annotation-flatten-copy') {
         const annotations=request.view==='annotation-flatten-copy';
-        if (!ast || certifiedAnnotationsOnly || protectedPdf || access?.copy===false ||
+        if (!ast || certification || protectedPdf || access?.copy===false ||
             (annotations ? access?.annotate===false : access?.form===false)) throw new Error('当前 PDF 不允许生成扁平化副本。');
         const selected=annotations ? request.annotationIds : request.fieldIds;
         if (!Array.isArray(selected) || !selected.length || selected.length>1000 || !selected.every(item=>typeof item==='string')) {
@@ -865,7 +876,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
           size: bytes.length, base64: bytes.toString('base64') };
       }
       if (request.view==='page-label-draft') {
-        if(!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify===false)
+        if(!ast || certification || legacyPageReorderOnly || access?.modify===false)
           throw new Error('当前 PDF 不允许更改页标签。');
         const change=record(request.edit,'PDF 页标签');
         const {pageNumber,style,prefix,start}=change;
@@ -881,7 +892,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         const recognizing=request.view==='ocr-write-preview';
         if(recognizing&&access?.copy===false)throw new Error('当前文档不允许识别。');
         const replacing=request.view==='image-replacement-preview';
-        if (!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify===false) {
+        if (!ast || certification || legacyPageReorderOnly || access?.modify===false) {
           throw new Error(replacing ? '当前 PDF 不允许替换图片。' : '当前 PDF 不允许预览页面装饰。');
         }
         const edit=record(request.edit,replacing ? 'PDF 图片替换' : 'PDF 页面装饰');
@@ -907,7 +918,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
       }
       if (request.view === 'inline-text-draft' || request.view==='text-format-preview') {
         const formatPreview=request.view==='text-format-preview';
-        if (!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify === false || access?.copy === false) {
+        if (!ast || certification || legacyPageReorderOnly || access?.modify === false || access?.copy === false) {
           throw new Error('当前 PDF 不允许预览正文编辑。');
         }
         const edit = request.edit as Record<string, unknown> | undefined;
@@ -1084,7 +1095,7 @@ export function create(drawing: CanvasEnvironment, files: Pick<FileEnvironment, 
         signal?.throwIfAborted();
         const command = (request.edit ?? request.command) as Parameters<typeof planPdfTextStyle>[1];
         if (request.view==='text-font-replacement') {
-          if (!ast || certifiedAnnotationsOnly || legacyPageReorderOnly || access?.modify===false || access?.copy===false) {
+          if (!ast || certification || legacyPageReorderOnly || access?.modify===false || access?.copy===false) {
             throw new Error('当前 PDF 不允许预览替代字体。');
           }
           const { resolvePdfEditorSelection }=await import('./engine/pdfRuntime/editing/pdfDocumentEditor.js');

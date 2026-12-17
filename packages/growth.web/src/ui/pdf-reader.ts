@@ -1568,7 +1568,8 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
         slot.surface.append(frame);
         continue;
       }
-      if (!set) continue;
+      const allowed=object(snapshot.pdfCertifiedFill).fields;
+      if (!set || Array.isArray(allowed) && !allowed.includes(field.name)) continue;
       const entry = pdfPageFormWidget(app, field, widget, set);
       if (!entry) continue;
       const { control, frame } = entry;

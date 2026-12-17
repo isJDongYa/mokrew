@@ -1869,7 +1869,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   fileMenu.append(icon('chevron-down'));
   fileMenu.setAttribute('aria-haspopup', 'menu');
   function pdfToolForTab(tab: string|undefined): PdfCanvasTool {
-    if (tab==='forms') return pdfFilling ? 'fill' : 'form';
+    if (tab==='forms') return pdfFilling || snapshot.pdfCertifiedFill ? 'fill' : 'form';
     if (tab==='comment') return 'annotation';
     if (tab==='protect') return 'redaction';
     if (tab==='edit' && pdfLinkEditing) return 'link';
@@ -4406,7 +4406,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         for (const annotation of pdfReader?.annotations(pdf) ?? list(list(snapshot.pages).find(page => page.pageNumber === pdf)?.annotations)) {
           property(['批注', 'Annotation'], text(annotation.contents ?? annotation.text));
         }
-        mountPdfFormFields(app, inspector, orderPdfFormFields(list(snapshot.formFields), list(snapshot.annotationTabOrders)), (fieldName, value) =>
+        const allowed=obj(snapshot.pdfCertifiedFill).fields;
+        const fields=list(snapshot.formFields).filter(field=>!Array.isArray(allowed) || allowed.includes(field.name));
+        mountPdfFormFields(app, inspector, orderPdfFormFields(fields, list(snapshot.annotationTabOrders)), (fieldName, value) =>
           applyCommand({ edit: { operation: 'setFormFieldValue', fieldName, value } }));
       }
     }
@@ -6101,6 +6103,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     mode.disabled = signedPdf || document.format === 'pdf' && obj(snapshot.metadata).encrypted === true && snapshot.pdfWritableProtected !== true && !pageOrderOnly;
     if (signedPdf) mode.title = local(['已签名 PDF 以只读方式打开', 'Signed PDFs open read-only']);
     else if (pageOrderOnly) mode.title = local(['此加密 PDF 允许重新排列页面', 'This protected PDF allows page reordering']);
+    else if (snapshot.pdfCertifiedFill) mode.title = local(['认证签名仅支持填写已核验的复选框，保存时追加修订','Verified checkboxes only. Save appends a revision.']);
     else if (snapshot.pdfCertifiedAnnotationsOnly === true) mode.title = local(['认证签名仅允许编辑批注', 'The certification permits annotation editing']);
     else if (document.format==='pdf' && mode.disabled) mode.title=local(['当前 PDF 凭据未授权编辑。','The current PDF credentials do not permit editing.']);
     else mode.removeAttribute('title');
@@ -9596,7 +9599,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           });
         pdfReader = mountPdfReader(app, documentRoot, pageTools, {
           continuousAnnotations:()=>repeatPdfComments,
-          context:editable && snapshot.pdfLegacyPageReorderOnly!==true ? pdfContext : undefined,
+          context:editable && !snapshot.pdfCertifiedFill && snapshot.pdfLegacyPageReorderOnly!==true ? pdfContext : undefined,
           print:()=>app.act(()=>printDocument()),
           exitTool:()=>app.act(async()=>{
             const fill=pdfFilling;

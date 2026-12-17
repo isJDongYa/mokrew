@@ -470,6 +470,9 @@ try {
       ...(process.env.MOKREW_PDF_SCENARIO==='copyChoices' ? {
         copyChoices: ['./check-pdf-copy-choices-desktop.mjs','copyChoicesFixtures','checkCopyChoices'],
       } : {}),
+      ...(process.env.MOKREW_PDF_SCENARIO==='certifiedFill' ? {
+        certifiedFill: ['./check-pdf-certified-fill-desktop.mjs','certifiedFillFiles','checkCertifiedFill'],
+      } : {}),
       ...(process.env.MOKREW_PDF_SCENARIO==='regionReports' ? {
         regionReports: ['./check-pdf-region-desktop.mjs','areaFixtures','checkRegionReports'],
       } : {}),
