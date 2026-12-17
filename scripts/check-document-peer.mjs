@@ -47,3 +47,14 @@ export async function peer(ctx,worker){
     }
   }
 }
+
+export async function selectSharedFiles({ui,until,firstChat},view){
+    const click=async s=>{
+      await until(()=>view.evaluate('Boolean('+ui(s)+')'),'available '+s);
+      await view.evaluate(ui(s)+'.click()');
+    };
+    const chat='[data-session="'+firstChat.id+'"] .tree-label';
+    if(!await view.evaluate('Boolean('+ui(chat)+')'))await click('#activity [data-rail-view="sessions"]');
+    await click(chat);
+    if(!await view.evaluate('Boolean('+ui('.file-list')+')'))await click('#activity [data-rail-view="files"]');
+  }

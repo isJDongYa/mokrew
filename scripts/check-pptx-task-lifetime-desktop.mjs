@@ -1,3 +1,4 @@
+import {peer,selectSharedFiles} from './check-document-peer.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
@@ -22,17 +23,27 @@ export async function checkTaskLifetime(ctx) {
   const tab='.tab button.title[title='+JSON.stringify(path)+']';
   const op=(name,args,signal)=>runtime.dispatch('document.'+name,{workspace,...args},signal);
   const save=()=>writeFileSync(join(out,'lifetime.json'),JSON.stringify(report,null,2));
-  for (const mode of ['complete','cancel','failure','reattach']) {
+  await selectSharedFiles(ctx,ctx);
+  async function exercise(mode,view){
     await openOffice(file,page);
     const id=await activeDocument();
     const {revision}=await op('status',{id});
     const instance=engine.get(id).native;
     const {snapshot}=instance.preview({view:'pptx-agent-ast',selector:{scope:'slide',page:1}});
     const second=randomUUID();
-    const other=await op('open',{path,editor:true,pptxEditorClient:second});
-    assert.equal(other.id,id);
-    assert.equal(other.revision,revision);
-    const run={mode,id,snapshot,revision,steps:[]};
+    if(view){
+      await until(()=>view.evaluate('Boolean('+ui('#activity [data-rail-view="files"]')+' && document.body.innerText.includes("Desktop fixture session"))'),'second real editor');
+      await selectSharedFiles(ctx,view);
+      const item=ui('.file-row[aria-label="'+file+'"]');
+      await until(()=>view.evaluate('!!'+item),'other file tree');
+      await view.evaluate(item+'.click()');
+      await until(()=>view.evaluate(ui('.tab[data-active=true]')+'?.dataset.documentId==='+JSON.stringify(id)+'&&!!'+ui(page)),'second editor tab');
+    }else{
+      const other=await op('open',{path,editor:true,pptxEditorClient:second});
+      assert.equal(other.id,id);
+      assert.equal(other.revision,revision);
+    }
+    const run={mode,id,snapshot,revision,steps:[],peer:view?.pid};
     report.runs.push(run);
     const observe=label=>{
       const retained=instance.retainedState();
@@ -76,7 +87,12 @@ export async function checkTaskLifetime(ctx) {
       assert.ok(observe('closed-first').live);
       assert.equal(engine.get(id).native,instance);
       await shot('output-in-flight-'+mode);
-      assert.deepEqual(await op('releasePptxEditor',{id,revision,client:second}),{released:false});
+      if(view){
+        await view.shoot('export-after-first-close');
+        await view.evaluate(ui(tab+' ~ .tab-close')+'.click()');
+        await until(()=>view.evaluate('!'+ui(tab)),'close the other editor');
+        await until(()=>detached===2,'second editor released');
+      }else assert.deepEqual(await op('releasePptxEditor',{id,revision,client:second}),{released:false});
       assert.equal(detached,2);
       assert.ok(observe('closed-last').live);
       assert.equal(engine.get(id).native,instance);
@@ -120,4 +136,6 @@ export async function checkTaskLifetime(ctx) {
       save();
     }
   }
+  await peer(ctx,view=>exercise('complete',view));
+  for(const mode of ['cancel','failure','reattach'])await exercise(mode);
 }

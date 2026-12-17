@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {basename,join} from 'node:path';
 import {readFileSync,writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {peer} from './check-document-peer.mjs';
+import {peer,selectSharedFiles} from './check-document-peer.mjs';
 import {pptxGuideDesktopDriver} from './check-pptx-slide-guides-desktop.mjs';
 
 export const slideWindowsFixtures=['regressions/pptx-88-picture-anchors-and-shared-assets.pptx'];
@@ -22,17 +22,8 @@ function inspect(screen,stage){
 }
 
 export async function checkSlideWindows(ctx){
-  const {ui,until,activeDocument,host,firstChat,tree,project,savedChecklistSamples:out}=ctx;
-  const select=async view=>{
-    const click=async s=>{
-      await until(()=>view.evaluate('Boolean('+ui(s)+')'),'available '+s);
-      await view.evaluate(ui(s)+'.click()');
-    };
-    const chat='[data-session="'+firstChat.id+'"] .tree-label';
-    if(!await view.evaluate('Boolean('+ui(chat)+')'))await click('#activity [data-rail-view="sessions"]');
-    await click(chat);
-    if(!await view.evaluate('Boolean('+ui('.file-list')+')'))await click('#activity [data-rail-view="files"]');
-  };
+  const {ui,until,activeDocument,host,tree,project,savedChecklistSamples:out}=ctx;
+  const select=view=>selectSharedFiles(ctx,view);
   const path=join(project,file);
   const report={file,source:sha(readFileSync(path)),build:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(),entries:[]};
   const write=()=>writeFileSync(join(out,'views.json'),JSON.stringify(report,null,2));

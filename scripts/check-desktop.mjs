@@ -848,6 +848,8 @@ try {
       lateFrame: ['./check-pptx-late-frame-desktop.mjs', 'lateFrameFixtures', 'checkLateFrame'],
       slideWindows: ['./check-pptx-view-pair-desktop.mjs', 'slideWindowsFixtures', 'checkSlideWindows'],
       taskLifetime: ['./check-pptx-task-lifetime-desktop.mjs', 'taskLifetimeFixtures', 'checkTaskLifetime'],
+      chartAlone: ['./check-pptx-workbook-inputs-desktop.mjs', 'sourceSamples', 'checkChartAlone'],
+      expressionFlow: ['./check-pptx-expression-flow-desktop.mjs', 'expressionFlowFixtures', 'checkExpressionFlow'],
       flowViews: ['./check-pptx-flow-views-desktop.mjs', 'flowViewFixtures', 'checkFlowViews'],
       measureEnvironment: ['./check-pptx-measurement-desktop.mjs', 'measureSamples', 'checkMeasurement'],
       fixedTextCopy: ['./check-pptx-fixed-text-desktop.mjs', 'fitCopyFixtures', 'checkFixedTextCopy'],
@@ -867,7 +869,7 @@ try {
       pptxScenarios.push(module[checkExport]);
       if (scenario==='ownerRevisions') module.prepareOwnerCopies(project);
       if (scenario==='masterInheritance') module.preparePair(project);
-      if (scenario==='workbookInputs') module.prepareDependent(project);
+      if (scenario==='workbookInputs'||scenario==='chartAlone') module.prepareDependent(project);
       if (scenario==='uiBenchmark') module.prepareUiPerformance(project);
       if (scenario==='externalWaveReview') module.prepareExternalWaveReview(project);
       if (scenario==='externalWaveEnd') module.prepareExternalWaveEnd(project);
