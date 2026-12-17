@@ -95,9 +95,11 @@ export async function checkSessionDesktop(ctx, options) {
   await history(true,'ui-undo');
   await history(false,'ui-redo');
   const target=await history(true,'undo-before-agent');
+  await options.beforeAgent?.(target);
   const input={id,revision:target.reply.document.revision,requestId:'session-417',command:agent(target)};
   const receipt=await observe('agent',()=>invoke('document_edit',input));
   record('agent-commit',{input,receipt});
+  await options.afterAgent?.(target);
   const live=await inspect('agent-live',changed);
   assert.equal((await status()).cursor,start.cursor+1);
   if (options.compare) options.compare(edited,live);

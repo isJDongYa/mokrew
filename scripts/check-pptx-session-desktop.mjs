@@ -6,7 +6,8 @@ const long=process.env.MOKREW_PPTX_417_EDIT==='round2';
 const rebound=process.env.MOKREW_PPTX_417_EDIT==='rebound';
 const media=process.env.MOKREW_PPTX_417_EDIT==='media';
 const initial=media?'Live dispatch cue board':'ALPHA 417';
-const suffix=long?'273':'2';
+const composition=process.env.MOKREW_PPTX_417_EDIT==='composition';
+const suffix=composition?'中文':long?'273':'2';
 export const sessionFixtures=[media?'arch07-renumbered-36be5764d736.pptx':rebound?'arch07-pages-6bfcdeca99b1.pptx':long?'arch07-round2-6eee26ac0f8f.pptx':'arch07-P417-8c10f25f.pptx'];
 export async function checkSession417(ctx) {
   const {call,until,evaluate,ui}=ctx;
@@ -47,7 +48,10 @@ export async function checkSession417(ctx) {
         await call('Input.dispatchKeyEvent',{type,key:'F2',code:'F2',windowsVirtualKeyCode:113});
       await until(()=>evaluate('document.activeElement==='+editor),'inline slide text');
       await evaluate(selectSlideText(editor,value.length));
-      await call('Input.insertText',{text:suffix});
+      if(composition){
+        const {composeTitle}=await import('./check-pptx-composition-revision.mjs');
+        await composeTitle(ctx,surface,editor,value,suffix);
+      }else await call('Input.insertText',{text:suffix});
       await commitSlideText(ctx);
     },
     agent:({slideId,value,shapeId})=>long?{

@@ -555,6 +555,12 @@ try {
       ...(process.env.MOKREW_PPTX_SCENARIO==='textFitRevisions' ? {
         textFitRevisions: ['./check-pptx-fit-desktop.mjs','fitFixtures','checkFitRevisions'],
       } : {}),
+      ...(process.env.MOKREW_PPTX_SCENARIO==='dragRevision' ? {
+        dragRevision: ['./check-pptx-drag-revision-desktop.mjs','dragSamples','checkDragRevision'],
+      } : {}),
+      ...(process.env.MOKREW_PPTX_SCENARIO==='sceneRevisions' ? {
+        sceneRevisions: ['./check-pptx-scene-revisions-desktop.mjs','sceneSamples','checkSceneRevisions'],
+      } : {}),
       ...(process.env.MOKREW_PPTX_SCENARIO==='markerStages' ? {
         markerStages: ['./check-pptx-marker-desktop.mjs','markerFixtures','checkMarker'],
       } : {}),
