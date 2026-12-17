@@ -311,9 +311,11 @@ export function slideShowAudio(stage:HTMLElement) {
     }
     source=index;
   }
-  return { jump, mount(region:HTMLElement,span:number) {
+  return { jump, mount(region:HTMLElement,span:number,visible?:Promise<void>) {
     const controller=new AbortController();
-    tracks.add({source,span,region,controller});
+    const attach=()=>{ if(region.isConnected)tracks.add({source,span,region,controller}) };
+    if(visible)void visible.then(attach);
+    else tracks.add({source,span,region,controller});
     return controller.signal;
   }};
 }

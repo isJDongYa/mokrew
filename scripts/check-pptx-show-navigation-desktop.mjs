@@ -391,14 +391,33 @@ export async function checkPptxShowPauseDesktop(context) {
     assert.equal(b.slide,slideId);
     assert.deepEqual(a.shapes,b.shapes);
     assert.equal(b.video.t,a.video.t);
+    await evaluate(`(() => {
+      const stage=${ui(stage)},v=stage.querySelector('video');
+      const probe=window.showResumeTrace={visibility:document.visibilityState,paused:v.currentTime};
+      v.addEventListener('play',()=>{
+        probe.play={t:performance.now(),position:v.currentTime};
+        requestAnimationFrame(()=>{
+          const shapes=['2','3'].map(id=>{
+            const node=stage.querySelector('[data-presentation-shape="'+id+'"]');
+            return {time:node?.getAnimations()[0]?.currentTime,alpha:node && +getComputedStyle(node).opacity};
+          });
+          probe.frame={t:performance.now(),position:v.currentTime,shapes};
+        });
+      },{once:true});
+    })()`);
     return {a,b};
   };
   const resumed=async before=>{
     const result=await until(async()=>{const r=await read();return !r.blank && active(r) && !r.video.paused
       && r.video.t>before.video.t+.04 && r.shapes.every((s,i)=>s.alpha>before.shapes[i].alpha) && r},'resume two animations and the same player');
-    assert.ok(result.video.t-before.video.t<.45);
+    const probe=await until(async()=>{const p=await evaluate('window.showResumeTrace');return p?.frame && p},'first frame after play');
+    const sample={before,result,probe,elapsedMs:result.t-before.t,videoMs:(result.video.t-before.video.t)*1000};
+    console.log('Resume sample',JSON.stringify(sample));
+    assert.ok(probe.frame.t-probe.play.t<450,JSON.stringify(sample));
+    assert.ok(probe.frame.position-probe.paused<.45,JSON.stringify(sample));
+    assert.ok(result.video.t-before.video.t<.45,JSON.stringify(sample));
     assert.ok(result.shapes.every((s,i)=>s.effects[0].time-before.shapes[i].effects[0].time<450));
-    return result;
+    return {...result,probe};
   };
   await enter();
   const before=await read();

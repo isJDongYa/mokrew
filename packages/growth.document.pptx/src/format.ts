@@ -22,6 +22,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
     device,
     policy: target => [
       {rule:'typeface',behavior:'theme-and-script',basis:'document'},
+      {rule:'master-text',behavior:'explicit-run-before-layout-and-master',basis:'document'},
       steppedFit(target) ? {rule:'normal-autofit',behavior:'measured-steps',basis:'observed',
         evidence:'PPTX-07-FIT-03/04/06'} : {rule:'normal-autofit',behavior:'measure-and-reflow',basis:'standard'},
       {rule:'shape-autofit',behavior:'report-required-extent',basis:'standard'},
@@ -72,6 +73,7 @@ export function create(files?: Pick<FileEnvironment, 'existsSync'>, processes?: 
       if (request.view === 'presentation-schema-validation') return presentation?.validateSchema(request, signal);
       if (request.view === 'presentation-timing-structure') return native?.preview?.(request);
       if (request.view === 'presentation-import-source' || request.view === 'presentation-theme-preview') return native?.preview?.(request);
+      if (request.view === 'presentation-playback') return native?.preview?.({ ...request, signal });
       if (request.view === 'presentation-revision' || request.view === 'search') return native?.preview?.(request);
       if (request.view === 'screenshot-ocr') {
         if (!ocr) throw new Error('Local image recognition is unavailable');

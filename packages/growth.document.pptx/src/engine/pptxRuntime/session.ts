@@ -99,6 +99,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
   let sourceEntries = initialEntries;
   let documentAst = freezePptxSnapshot(initialAst);
   const slideImportPreviews = new Map();
+  const playbackSources = new Map();
   const drawings = options.drawingClipboard ?? new PptxDrawingClipboard();
   const clipboard = options.slideClipboard ?? new PptxSlideClipboard();
   let branchIdentityAst;
@@ -313,6 +314,28 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     if (!documentAst) throw new Error('PPTX session is closed');
     if (documentAst.identityConflicts?.length && ['shape-clipboard', 'slide-clipboard'].includes(previewOptions.view)) {
       throw new Error(documentAst.identityConflicts[0].message);
+    }
+    if (previewOptions.view === 'presentation-playback') {
+      const { action, token, resource, snapshot: requested } = previewOptions;
+      if (action === 'start') {
+        if (requested !== sessionId + '@' + revision) throw new Error('Stale presentation playback revision');
+        if (playbackSources.size >= 8) throw new Error('Too many simultaneous slide shows');
+        const handle = randomBytes(24).toString('hex');
+        // Retain the AST and the matching part store together, even across a later save.
+        playbackSources.set(handle, { ast: documentAst, entries: sourceEntries, snapshot: requested });
+        return { token: handle, snapshot: requested };
+      }
+      const frozen = playbackSources.get(token);
+      if (!frozen || frozen.snapshot !== requested) throw new Error('Expired presentation playback source');
+      if (action === 'stop') {
+        playbackSources.delete(token);
+        return { snapshot: requested };
+      }
+      if (action !== 'asset' || typeof resource !== 'string') throw new Error('Invalid playback request');
+      const item = pptxPreviewResource(frozen.ast, resource);
+      const bytes = item && readPptxResourceBytes(frozen.ast, frozen.entries, item.id);
+      if (!bytes) throw new Error('Unavailable presentation playback resource');
+      return { snapshot: requested, mime: item.mimeType, base64: Buffer.from(bytes).toString('base64') };
     }
     if (previewOptions.view === 'presentation-revision') return Object.freeze({
       revision, ...(documentAst.presentation.viewProperties.readOnlyRecommended ? { readOnlyRecommended: true } : {}),
@@ -836,6 +859,7 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
       lastPreflight.delete(documentAst);
       pageCache.clear();
       slideImportPreviews.clear();
+      playbackSources.clear();
       drawings.detach(sessionId, !!options.drawingClipboard);
       clipboard.detach(sessionId, !!options.slideClipboard);
       lastCompilation = undefined;

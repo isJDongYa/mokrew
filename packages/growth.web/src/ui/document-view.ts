@@ -71,6 +71,7 @@ import type { SlideColor } from './slide-color-picker.js';
 import { openSlideCompanion, openSlideSorter } from './slide-workbench-views.js';
 import { playSlideTransition, previewUsesPreviousSlide } from './slide-transition-player.js';
 import { slideShowNavigation, slideShowPause } from './slide-show-navigation.js';
+import { slideShowSource, type SlideShowSource } from './slide-show-source.js';
 import { slideShowHistory, resumeSlideMedia } from './slide-show-history.js';
 import type { SlideMediaPosition } from './slide-show-history.js';
 import { playSlideEffect, previewSlideAnimations, slideAnimationMediaBookmark, slideAnimationTargets, slideEffectDuration, supportedSlideEffect } from './slide-animation-playback.js';
@@ -747,7 +748,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   let closeSlideCrop: (() => void) | undefined;
   let slideContext: SlideContextControls | undefined;
   let closeSlideTools: (() => void) | undefined;
-  let slideshow: { dialog: HTMLDialogElement; close: () => void } | undefined;
+  let slideshow: { dialog: HTMLDialogElement; close: () => void; syncSource: () => void } | undefined;
   let printPreview: HTMLDialogElement | undefined;
   let preparingPrint = false;
   let pdfTarget: PdfSelection = { page: pdf };
@@ -5532,7 +5533,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         'document.resource',{...scope,id:source.id,revision:source.revision,resource},signal));
       return {
         draw:page=>slideSurface(source.deck,page,'print',undefined,slideCanvas(source.deck,page,true),undefined,work),
-        ready:work.ready,
+        ready:async () => { await work.ready() },
       };
     });
   }
@@ -6234,7 +6235,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const dialog = element('dialog', 'office-slideshow');
     dialog.dataset.showMode = options.rehearsal ? 'rehearsal' : options.recording ? 'recording'
       : options.audience ? 'presenter' : text(settings.mode) || 'present';
+    const version = text(snapshot.snapshot);
+    const showSource = slideShowSource(app, scope, version);
     const stage = element('div', 'office-slideshow-stage');
+    const showRevision = document!.revision;
+    stage.dataset.snapshot = version;
+    stage.dataset.documentRevision = String(showRevision);
+    stage.dataset.astRevision = String(snapshot.revision);
+    let preparing: AbortController | undefined;
+    const thumbnail = (page: Fields) => {
+      const work = slideAssetScope(showSource.signal, showRevision, undefined, showSource.read, true, { source: showSource });
+      const node = slideSurface(base, page, true, undefined, slideCanvas(base, page, true), undefined, work);
+      void work.ready().catch(() => {});
+      return node;
+    };
     stage.tabIndex = -1;
     stage.setAttribute('role', 'region');
     stage.setAttribute('aria-label', local(['放映画面', 'Slideshow stage']));
@@ -6250,7 +6264,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const next=canAdvance()?slides[nextSlide()]:undefined;
       presenter.root.tabIndex=-1;
       presenter.root.dataset.slideId=text(page.id);
-      presenter.set(slideSurface(base,page,true),next ? slideSurface(base,next,true) : undefined,slideNotes(page));
+      presenter.set(thumbnail(page),next ? thumbnail(next) : undefined,slideNotes(page));
     };
     const switchPresenter = (revealNotes:boolean) => {
       if (!allowsPresenter) return;
@@ -6318,7 +6332,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const version=actionRequest;
       app.act(async()=>{
         try {
-          const source=await slideMediaUrl(resource);
+          const source=await slideMediaUrl(resource,showSource);
           if(version!==actionRequest||!dialog.open)return;
           actionAudio.src=source;
           await actionAudio.play();
@@ -6351,6 +6365,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const undoInk = button(local(['撤销墨迹', 'Undo ink']), () => changeInkHistory(false), 'undo-2');
     const redoInk = button(local(['重做墨迹', 'Redo ink']), () => changeInkHistory(true), 'redo-2');
     function syncInkHistory(): void {
+      if (slideshow?.dialog === dialog) slideshow.syncSource();
       const id = text(slides[current]?.id);
       const active = dialog.ownerDocument.activeElement;
       undoInk.disabled = !pens.page(id).undo.length;
@@ -6401,6 +6416,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       if(index>=0)return visit.path[index+direction]??visit.parent;
     };
     function back(): void {
+      if (preparing) return;
       if (blank) { setBlank(''); return }
       if (paused) { pause(false); return }
       const key = history.last();
@@ -6421,6 +6437,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       suspension.suspend(paused || !!blank);
     }
     function advance(): void {
+      if (preparing) return;
       if (blank) { setBlank(''); return }
       if (paused) { pause(false); return }
       const reveal = cues[step];
@@ -6457,7 +6474,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       loopingCue = sound.loop === true;
       app.act(async () => {
         try {
-          const url = await slideMediaUrl(resource);
+          const url = await slideMediaUrl(resource,showSource);
           if (cueRequest !== index || !dialog.open) return;
           cueAudio.loop = loopingCue;
           cueAudio.src = url;
@@ -6468,27 +6485,35 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       });
     }
     const jump = (next: number, returning = false, remaining?: number) => {
-      const focusInSlide = viewport.contains(viewport.ownerDocument.activeElement);
+      preparing?.abort();
+      const pending = preparing = new AbortController();
       const index = Math.max(0, Math.min(slides.length - 1, next));
-      while(visits.length&&!visits.at(-1)!.path.includes(index))visits.pop();
-      navigation.changed(presentedSurface ? current : undefined,index);
-      paused = false;
-      suspension.reset();
+      const page = slides[index]!;
+      const signal = AbortSignal.any([pending.signal, showSource.signal]);
+      let reveal!: () => void;
+      const visible = new Promise<void>(resolve => { reveal = resolve });
+      const work = slideAssetScope(signal, showRevision, undefined, showSource.read, true, { source: showSource, visible });
+      const surface = slideSurface(base, page, true, act, slideCanvas(base, page, true), undefined, work, signal, showAudio);
       advanceClock.cancel();
-      cancelTransition?.();
-      if (presentedSurface) history.leave(current, presentedSurface);
-      showAudio.jump(index);
-      slidePlayback?.abort();
-      slidePlayback = new AbortController();
-      recordRehearsed();
-      const source = presentedSurface ? slides[current] : undefined;
-      current = index;
-      const page = slides[current]!;
-      rehearsalSlide = text(page.id);
-      rehearsalEntered = performance.now();
-      const { width, height } = slideDimensions(base, page);
-      stage.style.setProperty('--office-show-ratio', String(width / height));
-      const surface = slideSurface(base, page, true, (action, node, hover) => {
+      stage.setAttribute('aria-busy', 'true');
+      app.act(async () => {
+        try {
+          const [missing] = await Promise.all([work.ready(), waitForSlideBackgrounds(surface), waitForSlideTextPaint(surface)]);
+          if (missing) surface.dataset.unavailableAssets = String(missing);
+          if (signal.aborted || !dialog.open) return;
+          preparing = undefined;
+          stage.removeAttribute('aria-busy');
+          enter(index, page, surface, pending, returning, remaining);
+          reveal();
+        } catch (error) {
+          if (signal.aborted) return;
+          pending.abort();
+          preparing = undefined;
+          stage.removeAttribute('aria-busy');
+          throw error;
+        }
+      });
+      function act(action: Fields, node: HTMLElement, hover: boolean) {
         if (blank) return;
         if (hover) {
           if (hoveredShape === node) return;
@@ -6514,7 +6539,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             : action.jump === 'firstSlide' ? 0 : slides.length - 1;
           if (destination >= 0 && destination < slides.length && destination !== current) jump(destination);
         }
-      }, undefined, undefined, undefined, slidePlayback.signal, showAudio);
+      }
+    };
+    // Mount the next frame only after its own pictures have decoded. Until then
+    // the old page, counter, media and animation history still agree.
+    function enter(index: number, page: Fields, surface: HTMLElement, pending: AbortController,
+      returning: boolean, remaining?: number) {
+      const focusInSlide = viewport.contains(viewport.ownerDocument.activeElement);
+      while(visits.length&&!visits.at(-1)!.path.includes(index))visits.pop();
+      navigation.changed(presentedSurface ? current : undefined,index);
+      paused = false;
+      suspension.reset();
+      advanceClock.cancel();
+      cancelTransition?.();
+      if (presentedSurface) history.leave(current, presentedSurface);
+      showAudio.jump(index);
+      slidePlayback?.abort();
+      slidePlayback = pending;
+      recordRehearsed();
+      const source = presentedSurface ? slides[current] : undefined;
+      current = index;
+      rehearsalSlide = text(page.id);
+      rehearsalEntered = performance.now();
+      const { width, height } = slideDimensions(base, page);
+      stage.style.setProperty('--office-show-ratio', String(width / height));
       const previousSurface = presentedSurface;
       presentedSurface = surface;
       viewport.replaceChildren(surface);
@@ -6667,7 +6715,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         useTimings && canAdvance(),()=>jump(nextSlide()),!!blank);
       if (blank) suspension.suspend(true);
       if (focusInSlide) stage.focus({ preventScroll: true });
-    };
+    }
     function switchShow(route?: Fields[]) {
       // Index zero in a custom route can be a repeated page from the parent.
       // Each route therefore needs its own occurrence history and media clocks.
@@ -6709,7 +6757,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       dialog, stage, viewport, slides, all, local, position:()=>current, jump, forward, previous, hideInk:hide, pens:pens.menu, focus:pens.focusMenu, black, white,
       canPause:()=>!blank && (suspension.active() || useTimings && canAdvance()
         && typeof obj(slides[current]?.transition).advanceAfterMs==='number'),
-      paused:()=>paused, pause, end:closeShow, thumbnail:page=>slideSurface(base,page,true),
+      paused:()=>paused, pause, end:closeShow, thumbnail,
       nested:()=>!!parentShow, route:switchShow,
       routes:options.rehearsal||options.recording ? [] : list(base.customShows).map(route=>({
         name:text(route.name),pages:Array.isArray(route.slideIds) ? slidesInShowOrder(base,route.slideIds) : [],
@@ -6748,6 +6796,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     function finishShow(): void {
       if (finished) return;
       finished = true;
+      preparing?.abort();
+      showSource.close();
       advanceClock.cancel();
       cancelTransition?.();
       history.dispose();
@@ -6832,11 +6882,30 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     } else dialog.append(stage);
     dialog.append(controls, cueAudio, actionAudio);
     dialog.addEventListener('close',stopActionSound,{once:true});
-    slideshow = { dialog, close: exitShow };
+    const restart = button(local(['从最新版本重新放映', 'Restart with latest revision']), () => {
+      if (disposed || document?.id !== sourceId || pens.hasMarks() || !dialog.open) return;
+      exitShow();
+      presentSlides(show, options);
+    }, 'refresh-cw');
+    const syncSource = () => {
+      restart.hidden = !allowsPresenter || !!audience || text(snapshot.snapshot) === version;
+      restart.disabled = restart.hidden || pens.hasMarks();
+    };
+    syncSource();
+    controls.insertBefore(restart, controls.lastChild);
+    slideshow = { dialog, close: exitShow, syncSource };
     window.document.body.append(dialog);
     dialog.showModal();
     setBlank('');
-    jump(current);
+    app.act(async () => {
+      try { await showSource.ready }
+      catch (error) {
+        if (showSource.signal.aborted) return;
+        exitShow();
+        throw error;
+      }
+      if (dialog.open && !showSource.signal.aborted) jump(current);
+    });
     if (!audience) stage.focus({ preventScroll: true });
   }
 
@@ -7622,11 +7691,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return pending;
   }
   function slideAssetScope(signal: AbortSignal, revision: number, astRevision?: number,
-    readSource?: (resource: string) => Promise<{ mime: string; base64: string }>, allowOleDecodeFailure = false) {
+    readSource?: (resource: string) => Promise<{ mime: string; base64: string }>, allowOleDecodeFailure = false,
+    playback?: { source: SlideShowSource; visible?: Promise<void> }) {
     const requests: Promise<unknown>[] = [];
     const cache = readSource ? new Map<string, string>() : slidePictureSources;
     const verify = () => {
       signal.throwIfAborted();
+      if (playback) {
+        playback.source.signal.throwIfAborted();
+        return;
+      }
       if (document?.revision !== revision || astRevision !== undefined && document.astRevision !== astRevision) {
         throw new DOMException('The slide revision changed while rendering.', 'AbortError');
       }
@@ -7646,9 +7720,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     };
     const track = (request: Promise<unknown>) => { requests.push(request) };
     return {
-      signal, load, track, allowOleDecodeFailure,
+      signal, load, track, allowOleDecodeFailure, playback,
       url(source: string) { const request = load(source); track(request); return request },
-      async ready() { await Promise.all(requests); verify() },
+      async ready() {
+        const results = playback ? await Promise.allSettled(requests) : undefined;
+        if (!playback) await Promise.all(requests);
+        verify();
+        return results?.filter(item => item.status === 'rejected').length ?? 0;
+      },
     };
   }
   // Only a file returned by this document's own picker is authorized. Reading
@@ -7671,13 +7750,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     for (let i = 0; i < binary.length; i++) decoded[i] = binary.charCodeAt(i);
     return decoded;
   }
-  function slideMediaUrl(resource: string): Promise<string> {
+  function slideMediaUrl(resource: string, show?: SlideShowSource): Promise<string> {
     const key = resource.replace(/^echo-resource:/u, '');
-    const existing = slideMediaSources.get(key);
+    const cache = show?.media ?? slideMediaSources;
+    const existing = cache.get(key);
     if (existing) return existing.ready;
-    const { signal } = slideMediaRequests;
-    const ready = app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: key, revision: document?.revision }, signal)
-      .then(({ mime, base64 }) => {
+    const signal = show?.signal ?? slideMediaRequests.signal;
+    const asset = show ? show.read(key)
+      : app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource: key, revision: document?.revision }, signal);
+    const ready = asset.then(({ mime, base64 }) => {
         signal.throwIfAborted();
         if (!/^(?:audio|video)\//iu.test(mime) && mime !== 'text/vtt') {
           throw new Error(local(['此部件没有可播放的媒体类型', 'This part has no playable media type']));
@@ -7688,11 +7769,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         source.url = url;
         return url;
       }).catch(error => {
-        if (slideMediaSources.get(key) === source) slideMediaSources.delete(key);
+        if (cache.get(key) === source) cache.delete(key);
         throw error;
       });
     const source: { url?: string; blob?: Blob; ready: Promise<string> } = { ready };
-    slideMediaSources.set(key, source);
+    cache.set(key, source);
     return ready;
   }
   function resetSlideMedia(): void {
@@ -7721,7 +7802,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
               ? await renderSlidePictureEffects(original, candidate.effects) : original;
             work.signal.throwIfAborted();
             image.src = place?.(source) || source;
-            try { await image.decode() } catch (error) { if (!work.signal.aborted) slidePictureSources.delete(key); throw error }
+            try { await image.decode() } catch (error) { if (!work.signal.aborted && !work.playback) slidePictureSources.delete(key); throw error }
             work.signal.throwIfAborted();
             return;
           } catch (error) {
@@ -7754,9 +7835,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     return image;
   }
 
-  async function mountSlideMediaCaptions(media: HTMLVideoElement, shape: Fields, signal: AbortSignal): Promise<void> {
+  async function mountSlideMediaCaptions(media: HTMLVideoElement, shape: Fields, signal: AbortSignal, show?: SlideShowSource): Promise<void> {
     const tracks = list(shape.mediaCaptions).filter(caption => text(caption.resourceId));
-    const sources = await Promise.allSettled(tracks.map(track => slideMediaUrl(text(track.resourceId))));
+    const sources = await Promise.allSettled(tracks.map(track => slideMediaUrl(text(track.resourceId), show)));
     if (signal.aborted) return;
     let hasDefault = false;
     for (const [index, source] of sources.entries()) {
@@ -7871,9 +7952,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
     }
     else if (!thumbnail && (resource||localVideo)) {
-      const revision = slideMediaRequests.signal;
+      const revision = work?.playback?.source.signal ?? slideMediaRequests.signal;
       const span = number(playback.playAcrossSlides);
-      const localScope = presenting && !video && showAudio && span > 1 ? showAudio.mount(region,span) : work?.signal ?? viewLifetime;
+      const visible = work?.playback?.visible;
+      const localScope = presenting && !video && showAudio && span > 1
+        ? showAudio.mount(region,span,visible) : work?.signal ?? viewLifetime;
       const mounted = localScope ? AbortSignal.any([revision, localScope]) : revision;
       const mimeType = text(shape.mimeType);
       const playbackElement = video ? 'video' : 'audio';
@@ -7930,7 +8013,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         app.act(async () => {
           let sourceReady = false;
           try {
-            const src = localVideo ?? await slideMediaUrl(resource);
+            const src = localVideo ?? await slideMediaUrl(resource, work?.playback?.source);
             if (lifetime.aborted || !region.isConnected) return;
             sourceReady = true;
             const media = element(playbackElement, 'office-slide-media');
@@ -7938,7 +8021,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             media.setAttribute('aria-label', name);
             const decodeFailed = () => { if (!lifetime.aborted && region.isConnected) unavailable('decode-error', moveFocus) };
             media.addEventListener('error', decodeFailed, { once: true, signal: lifetime });
-            if (media instanceof HTMLVideoElement) await mountSlideMediaCaptions(media, shape, lifetime);
+            if (media instanceof HTMLVideoElement) await mountSlideMediaCaptions(media, shape, lifetime, work?.playback?.source);
             if (lifetime.aborted || !region.isConnected) return;
             const trim = obj(shape.mediaTrim);
             configureSlideMediaPlayer(media, playback);
@@ -8061,10 +8144,15 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (presenting && playback.autoplay === true) {
         const delay = Math.min(2_147_483_647, Math.max(0, number(playback.startDelayMs)));
-        const start = window.setTimeout(() => {
-          if (!mounted.aborted && !restored && play.isConnected) requestPlayback(true, true);
-        }, delay);
-        mounted.addEventListener('abort', () => window.clearTimeout(start), { once: true });
+        const schedule = () => {
+          if (mounted.aborted) return;
+          const start = window.setTimeout(() => {
+            if (!mounted.aborted && !restored && play.isConnected) requestPlayback(true, true);
+          }, delay);
+          mounted.addEventListener('abort', () => window.clearTimeout(start), { once: true });
+        };
+        if (visible) void visible.then(schedule);
+        else schedule();
       }
     }
     return region;
@@ -12668,6 +12756,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       document = value.document;
       snapshot = value.content;
       if (document.format === 'pptx') {
+        slideshow?.syncSource();
         observeSlideRevision(document);
         documentRoot.dataset.previewDocumentRevision = String(document.revision);
         if (document.astRevision !== undefined) documentRoot.dataset.previewAstRevision = String(document.astRevision);
