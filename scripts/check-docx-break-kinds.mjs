@@ -7,7 +7,7 @@ import {resolve,join} from 'node:path';
 import {unzipSync,strFromU8} from 'fflate';
 import {createDocxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
-const dir=resolve('tmp/arch07/breaks');
+const dir=resolve(process.argv[3] ?? 'tmp/arch07/breaks');
 const fixtures=join(process.env.MOKREW_TEST1_DIR,'__echoink_document_fixtures__','docx');
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const build=sha(readFileSync('dist/tree/tree-lock.json'));
