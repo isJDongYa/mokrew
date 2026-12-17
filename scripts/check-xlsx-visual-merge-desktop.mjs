@@ -145,8 +145,20 @@ export async function checkXlsxVisualMerge(context, checkRestrictions = true) {
     }
     await hit('show the home commands for merged selections', '[role=tab][aria-label="开始"]');
     if (checkRestrictions) {
+      const isolate=process.env.MOKREW_XLSX_ISOLATE_MERGE_CLIPBOARD==='1';
+      if (isolate) await evaluate(`(()=>{
+        let items=[];
+        Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+          write:async value=>{items=value},
+          read:async()=>items,
+          readText:async()=>items.length?(await items[0].getType('text/plain')).text():'',
+        }});
+      })()`);
       await go('E5:F5');
       await mouseClick(ribbon('复制选区'));
+      if (isolate) await until(()=>evaluate(`navigator.clipboard.read().then(items=>items.some(item=>
+        item.types.includes('web application/x-mokrew-sheet-selection')&&item.types.includes('text/plain')))`),
+        'the local clipboard holds both the native marker and text');
       await until(()=>evaluate('Boolean('+ui('.worksheet-copy-outline')+')'),'copy the cells adjacent to the merged target');
       await go('D7','B5','B5');
       const before = await status();

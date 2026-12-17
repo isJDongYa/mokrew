@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {checkSessionDesktop} from './check-document-session-desktop.mjs';
 
 const priority=process.env.MOKREW_XLSX_BOOK_CASE==='priority';
@@ -17,6 +20,7 @@ export async function checkRuleEvents(ctx){
     const {revision}=await host.runtime.dispatch('document.status',{id});
     await until(()=>evaluate(ui(grid)+'?.dataset.documentRevision==='+JSON.stringify(String(revision))),'paint committed workbook rules');
   };
+  const original=priority?readFileSync(join(ctx.project,name)):undefined;
   const session=priority?ctx:{...ctx,until,openOffice:(name,surface)=>ctx.openOffice(name,surface,120000),
     saveDocument:()=>ctx.saveDocument(120000),
     reopenSavedOffice:(name,surface)=>ctx.reopenSavedOffice(name,surface,120000)};
@@ -90,4 +94,25 @@ export async function checkRuleEvents(ctx){
     },
     compare(a,b){assert.deepEqual(a.rules??a.neighbors,b.rules??b.neighbors)},
   });
+  if(priority){
+    const {createXlsxDocumentSession:open}=await import(pathToFileURL(join(ctx.tree,
+      'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')));
+    const proof=[];
+    for(const [stage,bytes] of [['original',original],['saved',readFileSync(join(ctx.project,name))]]){
+      for(const preview of [true,false]){
+        const s=open(name,bytes,{preview,calculateOnOpen:false});
+        try{
+          const before=s.state(),ast=s.ast();
+          const query=scope=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope,sheetId,cell:ref}}).xlsx;
+          const stop=query('details').items.find(x=>x.kind==='conditional'&&x.stopIfTrue).priority;
+          assert.equal(stop,stage==='original'?1:2);
+          assert.throws(()=>s.apply({kind:'sheet.setCell',sheet:sheetId,cell:ref,value:-1}),{code:'XLSX_VALIDATION'});
+          assert.equal(s.ast(),ast);assert.deepEqual(s.state(),before);
+          assert.equal(query('cell').cell.value,10.2);
+          proof.push({stage,preview,stop,ref,invalid:-1,retained:10.2,code:'XLSX_VALIDATION'});
+        }finally{s.close()}
+      }
+    }
+    if(ctx.savedChecklistSamples)writeFileSync(join(ctx.savedChecklistSamples,'validation.json'),JSON.stringify(proof,null,2));
+  }
 }

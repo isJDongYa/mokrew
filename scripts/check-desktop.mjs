@@ -352,6 +352,12 @@ try {
       ...(process.env.MOKREW_XLSX_SCENARIO==='ruleEvents' ? {
         ruleEvents: ['./check-xlsx-rule-events-desktop.mjs','ruleEventFixtures','checkRuleEvents'],
       } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='viewportRecycle' ? {
+        viewportRecycle: ['./check-xlsx-viewport-recycling-desktop.mjs','recyclingFixtures','checkRecycling'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='handoff' ? {
+        handoff: ['./check-xlsx-handoff-desktop.mjs','handoffFixtures','checkHandoff'],
+      } : {}),
       ...(process.env.MOKREW_XLSX_SCENARIO==='valueLayout' ? {
         valueLayout: ['./check-xlsx-value-layout-desktop.mjs','layoutValueFixtures','checkValueLayout'],
       } : {}),
