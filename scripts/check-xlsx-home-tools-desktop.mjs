@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFileSync,readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {join} from 'node:path';
+import {extname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -88,7 +88,7 @@ export async function homeTools(ctx,record,source=homeFixtures[0]) {
     report.saved=sha();
     assert.notEqual(report.saved,report.original);
     if(savedChecklistSamples){
-      copyFileSync(path,join(savedChecklistSamples,record+'.xlsx'));
+      copyFileSync(path,join(savedChecklistSamples,record+extname(source)));
       writeFileSync(join(savedChecklistSamples,record+'.json'),JSON.stringify(report,null,2));
     }
   };
