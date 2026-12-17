@@ -36,6 +36,14 @@ export async function checkPdfGlyphHitDesktop(context) {
     const {x,y}=at;
     await call('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,x,y});
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',clickCount:1,x,y});
+    await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+    const state=await evaluate(`(()=>{
+      const button=${ui(edit)};
+      return {enabled:button?!button.disabled:null,edit:!!document.querySelector('.pdf-inline-text-input'),
+        active:document.activeElement?.className,hit:document.elementsFromPoint(${x},${y}).slice(0,4).map(v=>v.className),
+        text:Array.from(document.querySelectorAll(${JSON.stringify(spans)}),s=>[s.className,s.textContent,s.style.left])};
+    })()`);
+    console.log('Glyph hit',JSON.stringify({probe,state}));
     await until(()=>evaluate(`(() => {
       const span=${ui(selected)};
       const control=${ui(edit)};

@@ -34,7 +34,7 @@ import { bindPdfTouch } from './pdf-touch.js';
 import { bindPdfAnnotationDrawing, pdfMeasuredPath } from './pdf-annotation-drawing.js';
 import { mountPdfInkEraser } from './pdf-ink-eraser.js';
 import type { PdfDrawingCalibration, PdfShapePreview } from './pdf-annotation-drawing.js';
-import { pdfGlyphAt, pdfGlyphHitGeometry } from './pdf-glyph-hit.js';
+import { pdfGlyphAt, pdfGlyphHitGeometry, pdfInGlyphBounds } from './pdf-glyph-hit.js';
 import type { PdfGlyphHit } from './pdf-glyph-hit.js';
 import { pdfInferredReadingQuality, showPdfAccessibleReading } from './pdf-accessible-reading.js';
 import type { PdfReadingQuality } from './pdf-accessible-reading.js';
@@ -1206,10 +1206,13 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     return records;
   }
   const glyphTester = options.editing ? document.createElement('canvas').getContext('2d') : null;
+  function glyphPoint(slot: Page, point: {x:number;y:number}) {
+    const paper=onPaper(slot,point.x,point.y);
+    return {x:paper.x*slot.width,y:(1-paper.y)*slot.height};
+  }
   function glyphAt(slot: Page, point: {x:number;y:number}) {
     if (!glyphTester) return;
-    const paper=onPaper(slot,point.x,point.y);
-    const x=paper.x*slot.width, y=(1-paper.y)*slot.height;
+    const {x,y}=glyphPoint(slot,point);
     for (const span of Array.from(slot.stage.querySelectorAll<HTMLElement>('[data-office-pdf-text]')).reverse()) {
       let glyphs=glyphTargets.get(span);
       if (!glyphTargets.has(span)) {
@@ -3253,7 +3256,10 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     // clear pixels over a selectable image or a vector behind the text.
     const blockId=targetSpan && !precise && !textRange && tool==='content' && textTargets.get(targetSpan)?.textBlockId;
     const slanted=blockId && value(list(content?.textBlocks).find(item=>item.id===blockId)?.rotation)%90!==0;
+    const contours=blockId && targetSpan ? glyphTargets.get(targetSpan) : undefined;
+    const local=contours && glyphPoint(slot,point);
     const extendBlock=blockId && (event.metaKey || event.ctrlKey || slanted)
+      && !(contours && local && pdfInGlyphBounds(contours,local.x,local.y))
       && !imageAtPoint(slot,content,point) && !graphicAboveImage(slot,content,point,undefined);
     const span = allowText && !hitAnnotation
       ? rangeSpan ?? precise ?? (targetSpan && (textRange || extendBlock || !glyphTargets.get(targetSpan)) ? targetSpan : undefined) : undefined;
