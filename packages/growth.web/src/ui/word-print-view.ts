@@ -15,7 +15,22 @@ import type { Workbench } from './web.js';
 import {wordPdfControls,type WordPdfSource} from './word-pdf-export.js';
 
 type Scope = 'between' | 'all' | 'current' | 'range' | 'odd' | 'even' | 'section' | 'selection';
-type Projection = {includeHidden:boolean; updateFields:boolean; selection:boolean};
+const paperSizes = new Map<string, readonly [number,number]>([
+  ['A4', [210 * 72 / 25.4, 297 * 72 / 25.4]], ['A5', [148 * 72 / 25.4, 210 * 72 / 25.4]],
+  ['A3', [297 * 72 / 25.4, 420 * 72 / 25.4]], ['Letter', [612,792]], ['Legal', [612,1008]],
+]);
+
+export function wordPrintPaper(word: Fields, size?: readonly [number,number]): Fields {
+  if (!size) return word;
+  const resize = (layout: Fields) => {
+    const landscape = Number(layout.width) > Number(layout.height);
+    return { ...layout, width:size[landscape ? 1 : 0], height:size[landscape ? 0 : 1] };
+  };
+  return { ...word, pageLayout:resize(object(word.pageLayout)),
+    sections:items(word.sections).map(s => ({ ...s,pageLayout:resize(object(s.pageLayout)) })) };
+}
+
+type Projection = {paper?: readonly [number,number]; includeHidden:boolean; updateFields:boolean; selection:boolean};
 type Endpoint = {paragraphId:string;offset:number};
 
 // A selection is a new output story. Never leave excluded text, notes, comment
@@ -317,6 +332,12 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
     return control;
   };
   settings.append(field(title('页范围', 'Pages'), rangeMode), range);
+  const outputPaper = element('select');
+  outputPaper.dataset.wordPrintSize = '';
+  outputPaper.add(new Option(title('文档原尺寸', 'Document size'), ''));
+  for (const name of paperSizes.keys()) outputPaper.add(new Option(name, name));
+  outputPaper.addEventListener('change', render);
+  settings.append(field(title('输出纸张', 'Output paper'), outputPaper));
   const desktop = !options.exportPdf && Boolean(window.mokrew?.wordPrinters && window.mokrew?.wordPrint);
   const printer = element('select');
   printer.dataset.wordPrintDevice = '';
@@ -657,7 +678,7 @@ export function openWordPrintPreview(app: Workbench, options: PrintOptions): HTM
     if (exportPdf) exportPdf.disabled = true;
     if (exportImages) exportImages.disabled = true;
     status.textContent = title('正在生成页面…', 'Rendering pages…');
-    const projection={includeHidden:hiddenText.checked,updateFields:updateFields.checked&&!updateFields.disabled,selection:scope==='selection'};
+    const projection={paper:paperSizes.get(outputPaper.value),includeHidden:hiddenText.checked,updateFields:updateFields.checked&&!updateFields.disabled,selection:scope==='selection'};
     const key=JSON.stringify([markup,projection]);
     let pending = source.get(key);
     if (!pending) {

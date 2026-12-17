@@ -231,7 +231,7 @@ import { wordInspectorNumber } from './word-inspector-number.js';
 import { wordHeadingTree, type WordHeading } from './word-heading-tree.js';
 import { hiddenWordPaperBlocks, mountWordPaperFolds, wordPaperHeadingRanges } from './word-paper-fold.js';
 import { finishWordPrint } from './word-print-snapshot.js';
-import { openWordPrintPreview, wordPrintSelection } from './word-print-view.js';
+import { openWordPrintPreview, wordPrintPaper, wordPrintSelection } from './word-print-view.js';
 import type { WordFloatingFrame } from './word/render/word-floating-layout.js';
 import { prepareWordFloatingTable } from './word/render/word-floating-table.js';
 import { renderWordWatermark } from './word-watermark.js';
@@ -6890,7 +6890,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       read: async (markup, signal, output) => {
         const mode = markup ? 'markup' : 'final';
         const same=merged || mode===currentMode || !hasRevisions;
-        if (same && !output.includeHidden && !output.selection && !output.updateFields &&
+        if (same && !output.paper && !output.includeHidden && !output.selection && !output.updateFields &&
           !(wordEditable()&&documentRoot.querySelector('[data-word-hidden-run]'))) {
           if (stream) return { ...stream.printSource(signal), comments: list(word.comments) };
           await Promise.allSettled(pictures.values());
@@ -6912,7 +6912,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         measuring.setAttribute('aria-hidden', 'true');
         host.append(measuring);
         try {
-          const projectedPages = renderWordPapers(projectedWord, measuring, markup, true);
+          const projectedPages = renderWordPapers(wordPrintPaper(projectedWord, output.paper), measuring, markup, true);
           measuring.append(...projectedPages);
           await Promise.allSettled(pictures.values());
           signal.throwIfAborted();
@@ -8064,7 +8064,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           if (run.fieldTip) span.title = text(run.fieldTip);
           if (wordEditable() && run.fieldLocked !== true) span.dataset.wordAutoTextField = run.fieldId;
         }
-        if (!fieldCodeVisible && run.fieldLocked !== true && field && ['PAGE', 'NUMPAGES', 'PAGEREF', 'SECTION', 'SECTIONPAGES'].includes(field)) {
+        if (!fieldCodeVisible && run.fieldLocked !== true && field && (story && field === 'STYLEREF' || ['PAGE', 'NUMPAGES', 'PAGEREF', 'SECTION', 'SECTIONPAGES'].includes(field))) {
           if (run.fieldContinuation) continue;
           span.dataset.wordPageField = field;
           span.dataset.wordFieldInstruction = instruction;

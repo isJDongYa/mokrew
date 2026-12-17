@@ -1,4 +1,4 @@
-import { wordPageAt, type WordPageFragment } from '@mokrew/document/docx/pagination';
+import { wordRunningHeading, wordPageAt, type WordPageFragment } from '@mokrew/document/docx/pagination';
 import { wordFragmentStart, wordFragmentEnd } from './word-paragraph-flow.js';
 import { records, stringValue, type Fields } from '../../office-ribbon.js';
 
@@ -43,7 +43,24 @@ function paragraphPositions(pages: readonly HTMLElement[], { counts, sectionIndi
   return { count: pages.length, paragraphs, fields, fragments };
 }
 
+function paintRunningHeadings(pages: readonly HTMLElement[], word: Fields) {
+  const selector = ':is(header,footer) [data-word-page-field="STYLEREF"]';
+  if (!pages.some(page => page.querySelector(selector))) return;
+  const styles = records(word.styles).map(s => ({id:stringValue(s.id), name:stringValue(s.name)}));
+  const byId = new Map(records(word.blocks).filter(p => p.id && p.styleId).map(p => [p.id, p]));
+  const headings = pages.flatMap((page, index) => Array.from(page.querySelectorAll<HTMLElement>('p[data-paragraph]'))
+    .flatMap(p => {
+      const paragraph = byId.get(p.dataset.paragraph);
+      return paragraph ? [{page:index + 1, styleId:stringValue(paragraph.styleId), text:stringValue(paragraph.text)}] : [];
+    }));
+  for (const [i, page] of pages.entries()) for (const marker of page.querySelectorAll<HTMLElement>(selector)) {
+    const heading = wordRunningHeading(marker.dataset.wordFieldInstruction ?? '', i + 1, styles, headings);
+    if (heading !== undefined) marker.textContent = heading;
+  }
+}
+
 export function paintWordReferencePageFields(pages: readonly HTMLElement[], word: Fields): void {
+  paintRunningHeadings(pages, word);
   const markers = pages.flatMap(page => Array.from(page.querySelectorAll<HTMLElement>(
     '[data-word-page-field="PAGEREF"],[data-word-page-field="SECTION"],[data-word-page-field="SECTIONPAGES"]')));
   if (!markers.length) return;

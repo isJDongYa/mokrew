@@ -132,3 +132,5 @@ export async function checkParitySheets(ctx){
   }
   passed('DOCX-07-OUT-04');
 }
+
+export { downloads as collectWordPrint, print as checkPrintedSheets };

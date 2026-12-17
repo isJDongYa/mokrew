@@ -23,3 +23,25 @@ export function wordPageAt(layout: WordPageMap | undefined, id: string, offset: 
 }
 
 export { defaultWordNoteFormat, pageNumberText, wordFootnoteCounter, wordFootnotesRestartByPage } from './note-numbering.js';
+
+// One running head may be shared by many pages. Resolve each occurrence
+// against the paginated body instead of modifying the cached field result.
+export function wordRunningHeading(instruction: string, physical: number,
+  styles: readonly {id: string; name: string}[],
+  headings: readonly {page: number; styleId: string; text: string}[]): string | undefined {
+  const match = /^STYLEREF\s+(?:"([^"]+)"|([^\s\\]+))((?:\s+\\(?:l|\*\s+MERGEFORMAT))*)\s*$/iu.exec(instruction);
+  if (!match) return;
+  const name = (match[1] ?? match[2])!.toLowerCase();
+  const id = styles.find(style => style.name.toLowerCase() === name || style.id.toLowerCase() === name)?.id ?? name;
+  const last = /\\l\b/iu.test(match[3]!);
+  let previous, local;
+  for (const h of headings) {
+    if (h.styleId.toLowerCase() !== id.toLowerCase()) continue;
+    if (h.page < physical) previous = h.text;
+    else if (h.page === physical) {
+      local = h.text;
+      if (!last) return local;
+    } else return local ?? previous ?? h.text;
+  }
+  return local ?? previous;
+}
