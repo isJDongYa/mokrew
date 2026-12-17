@@ -256,6 +256,35 @@ async function checkDisplayIsolation(handles) {
     assert.equal(v.sha,tiles[0].sha);
   }
   write('pdf-isolation',{before,tiles,after:await observe()});
+  const slideTarget={...target,product:'desktop-slides'};
+  const marker=roots.pptx.presentation.slides[0].elements.find(item=>item.name==='Native marker');
+  const samples=[];
+  for (const selected of [standard,slideTarget,{...slideTarget,version:'unmeasured'},
+    {...slideTarget,platform:'linux'},{...slideTarget,purpose:'compatible-copy'},standard]) {
+    const providers={};
+    for (const format of formats) {
+      const policy=await engine(format).project(handles[format],{view:'document-policy',target:selected});
+      assert.deepEqual(policy.target,selected);
+      providers[format]=policy.decisions;
+      if(format!=='pptx')assert.deepEqual(policy.decisions,before[format].defaultPolicy.decisions);
+    }
+    const inspect=await engine('pptx').project(handles.pptx,{view:'pptx-agent-ast',target:selected,
+      selector:{scope:'layout',page:1,shapeId:marker.id,detail:true,characterLimit:32}});
+    const box=inspect.pptx.boxes.items[0];
+    assert.ok(box.lines.length && box.characters.items.length);
+    samples.push({selected,providers,snapshot:inspect.snapshot,lines:box.lines,characters:box.characters.items});
+    assert.deepEqual(await observe(),before);
+  }
+  assert.equal(new Set(samples.map(s=>s.snapshot)).size,1);
+  assert.deepEqual(samples[0],samples.at(-1));
+  const rule=(s,name)=>s.providers.pptx.find(d=>d.rule===name);
+  assert.deepEqual(samples.map(s=>rule(s,'normal-autofit').basis),
+    ['standard','observed','standard','standard','standard','standard']);
+  for (const sample of samples) {
+    assert.deepEqual(rule(sample,'master-text'),
+      {rule:'master-text',behavior:'explicit-run-before-layout-and-master',basis:'document'});
+  }
+  write('slide-isolation',{before,samples,after:await observe()});
 }
 try {
   await boot('author');
