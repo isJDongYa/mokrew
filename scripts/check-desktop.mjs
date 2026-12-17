@@ -355,6 +355,9 @@ try {
       ...(process.env.MOKREW_XLSX_SCENARIO==='valueLayout' ? {
         valueLayout: ['./check-xlsx-value-layout-desktop.mjs','layoutValueFixtures','checkValueLayout'],
       } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='derived' ? {
+        derived: ['./check-xlsx-derived-desktop.mjs','derivedFixtures','checkDerived'],
+      } : {}),
       ...(process.env.MOKREW_XLSX_SCENARIO==='linked' ? {
         linked: ['./check-xlsx-linked-desktop.mjs','linkedFixtures','checkLinked'],
       } : {}),

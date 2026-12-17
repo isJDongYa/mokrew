@@ -185,7 +185,9 @@ export function prepareXlsxRecordAppend(ast, form) {
     return Object.freeze({...item,
       rows:Object.freeze([...rows.values()].sort((a,b)=>a.index-b.index).map(entry=>
         Object.freeze({...entry,cells:Object.freeze(entry.cells.sort((a,b)=>a.column-b.column))}))),
-      tables:!table ? item.tables : Object.freeze(item.tables.map(candidate =>
+      // An AST-only session omits the optional table presentation. The
+      // worksheet table above is the binding used for record creation.
+      tables:!table || !item.tables ? item.tables : Object.freeze(item.tables.map(candidate =>
         candidate.id === table.id || candidate.name === table.displayName || candidate.name === table.name
           ? expandTable(candidate) : candidate)),
     });
