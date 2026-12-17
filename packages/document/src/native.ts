@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { documentFormat } from '@mokrew/contracts/file-format';
 import type { DocumentTarget, DocumentCompileOptions, DocumentAsset, DocumentEngine, DocumentFields, Format, OpenDocument } from '@mokrew/contracts/document-engine';
 
@@ -178,12 +179,15 @@ export class NativeFormat implements DocumentEngine {
   }
   // Only one ordinary save may be in flight per binding. Other compilations
   // cannot acquire or replace its receipt, even if they produce equal bytes.
-  private readonly publications = new WeakMap<LiveDocument, { saveId: string; receipt?: unknown }>();
+  private readonly publications = new WeakMap<LiveDocument, { saveId: string; digest: string; receipt?: unknown }>();
   async serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const live = this.get(id);
     const output = await this.compile(id, unchanged, options);
     if (this.get(id) !== live) throw new Error('文档已重新打开，请重新编译');
-    if (options?.saveId) this.publications.set(live, { saveId: options.saveId, receipt: this.receipts.get(output)?.revision });
+    if (options?.saveId) {
+      const digest = createHash('sha256').update(output).digest('hex');
+      this.publications.set(live, { saveId: options.saveId, digest, receipt: this.receipts.get(output)?.revision });
+    }
     return output;
   }
   private async compile(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
@@ -213,14 +217,17 @@ export class NativeFormat implements DocumentEngine {
   saved(id: string, legacy?: Uint8Array | number, saveId?: string): void {
     const live = this.get(id);
     const publication = this.publications.get(live);
-    if (saveId !== undefined && publication?.saveId !== saveId) {
+    // The bridge may clone the bytes. Validate them before consuming the pending
+    // publication so that a mismatched callback cannot block a subsequent valid one.
+    const supplied = legacy instanceof Uint8Array ? legacy : undefined;
+    if (publication?.saveId !== saveId ||
+        (publication && supplied && createHash('sha256').update(supplied).digest('hex') !== publication.digest)) {
       throw Object.assign(new Error('保存回执已过期或不属于此文档'), { code: 'DOCUMENT_STALE_SAVE' });
     }
-    this.publications.delete(live);
-    const output = legacy instanceof Uint8Array ? legacy : undefined;
-    const prior = output && this.receipts.get(output);
-    if (output) this.receipts.delete(output);
+    const prior = supplied && this.receipts.get(supplied);
     live.native?.acceptSaved(saveId !== undefined ? publication?.receipt : prior?.id === id ? prior.revision : undefined);
+    this.publications.delete(live);
+    if (supplied) this.receipts.delete(supplied);
   }
   close(id: string): void {
     const value = this.live.get(id);
