@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -47,9 +48,26 @@ export async function checkPdfMixedOcrDesktop({activeDocument,call,evaluate,hit,
   await resize(1510,930);
   const source=join(project,mixed);
   const original=readFileSync(source);
+  // An unconfirmed recognition result must never enter a content stream,
+  // including when a completed page precedes an aborted page in a batch.
+  const snapshots=[];
+  async function checkpoint(label,input){
+    const id=await activeDocument();
+    const {revision,cursor,dirty}=await host.runtime.dispatch('document.status',{id});
+    const session=host.runtime.tree.startById('mokrew.document.pdf').get(id).native;
+    const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+    const compiled=digest(session.serialize());
+    assert.equal(compiled,digest(input));
+    assert.equal(dirty,false);
+    const state={revision,cursor,dirty,compiled};
+    snapshots.push({label,...state});
+    return state;
+  }
   await showRecognition(mixed);
+  const beforeVision=await checkpoint('mixed-open',original);
   await hit('run Vision on the same line of native and scanned text',button('识别当前页'));
   await expectCard(1,'done');
+  assert.deepEqual(await checkpoint('candidate',original),beforeVision);
   const recognized=await lines(1);
   assert.deepEqual(recognized,['SCANNED BRAVO','NATIVE ALPHA']);
   const coverage=await evaluate(ui(card(1)+' .pdf-ocr-page-source')+'?.textContent');
@@ -127,6 +145,7 @@ export async function checkPdfMixedOcrDesktop({activeDocument,call,evaluate,hit,
   const batchPath=join(project,batch), originalBatch=readFileSync(batchPath);
   await toggleMax(false);
   await showRecognition(batch);
+  const beforeBatch=await checkpoint('batch-open',originalBatch);
   const id=await activeDocument();
   await evaluate(`(() => {
     const original=window.fetch;
@@ -159,6 +178,9 @@ export async function checkPdfMixedOcrDesktop({activeDocument,call,evaluate,hit,
   await expectCard(2,'cancelled');
   await expectCard(3,'cancelled');
   assert.equal(await evaluate('window.mixedOcrTransport.aborted'),true);
+  assert.deepEqual(await checkpoint('batch-stopped',originalBatch),beforeBatch);
+  assert.deepEqual(readFileSync(batchPath),originalBatch);
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'candidate-snapshots.json'),JSON.stringify(snapshots,null,2));
   const retained='OCR BATCH CORRECTION RETAINED';
   await correct(first(1),retained);
   await hit('retry only the unfinished pages',button('重试未完成页'));
