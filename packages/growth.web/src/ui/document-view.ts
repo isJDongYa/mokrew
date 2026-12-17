@@ -11479,7 +11479,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         textBox.style.opacity = '0';
         textBox.style.pointerEvents = 'none';
         textBox.setAttribute('aria-hidden', 'true');
-      });
+      }, selectable && !placement ? editingSignal : undefined);
       if (wordArt) {
         if (!accessible) wordArt.setAttribute('aria-hidden', 'true');
         node.append(wordArt);
