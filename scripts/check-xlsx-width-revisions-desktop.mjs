@@ -39,6 +39,9 @@ export async function checkWidthRevisions({openOffice,reopenSavedOffice,saveDocu
   await until(()=>evaluate('Boolean('+ui(target+'.worksheet-active-cell')+')'),'active E1');
   await pressEnter('.worksheet-formula-input','=1/83');
   await until(async()=> (await snapshot()).value===1/83,'full calculated value');
+  const revision=(await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision;
+  await until(()=>evaluate(ui('.worksheet-grid:not([hidden])')+'?.dataset.documentRevision==='+JSON.stringify(String(revision))+
+    ' && Boolean('+ui(target+' .worksheet-cell-text')+'?.textContent)'),'paint the committed value before reselecting E1');
   const width=async n=>{
     await pressEnter('.worksheet-formula > input:first-child','E1');
     await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell==="E1"'),'select E1');

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
@@ -70,7 +70,35 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
     await pressEnter('.worksheet-formula > input:first-child', range);
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   };
+  // The name box reports the current anchor during navigation. Read the actual
+  // selected cells and keyboard owner, both before and after the modal.
+  const selectedCells=()=>evaluate(`[...document.querySelectorAll('.worksheet-grid td[aria-selected="true"]')].map(td=>td.dataset.cell)`);
+  const nameBox=()=>evaluate(ui('.worksheet-formula > input:first-child')+'.value');
+  const renderPages=()=>evaluate(`[...document.querySelectorAll(${JSON.stringify(paper)})].map(page=>({
+    width:page.offsetWidth,height:page.offsetHeight,
+    cells:[...page.querySelectorAll('td[title]')].map(td=>[td.title,td.textContent,td.offsetWidth,td.offsetHeight])
+  }))`);
+  const scroll=()=>evaluate(ui('.worksheet-grid .worksheet-scroll')+'.scrollTop');
+  const printSheet=async label=>{
+    const directory=join(project,'printed-'+label);
+    mkdirSync(directory);
+    const file=join(directory,name.replace(/\.xlsx$/u,'.pdf'));
+    await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
+    await hit('export the printed area at '+label,preview+' button[aria-label="导出 PDF"]');
+    await until(()=>existsSync(file),'worksheet PDF at '+label,30000);
+    const output=await host.runtime.dispatch('document.open',{path:file});
+    const pages=(await host.runtime.dispatch('document.preview',{id:output.id,view:'text'})).content.pages;
+    assert.equal(pages.length,5);
+    if(savedChecklistSamples)copyFileSync(file,join(savedChecklistSamples,'worksheet-'+label+'.pdf'));
+    return pages.map(page=>page.text);
+  };
+  await evaluate('(()=>{let items=[];Object.defineProperty(navigator,"clipboard",{configurable:true,value:{write:async rows=>{items=rows},read:async()=>items}})})()');
   await select('B2:C4');
+  const initialOwner=await nameBox();
+  assert.equal(initialOwner,'B2');
+  const initialSelection=await selectedCells();
+  assert.deepEqual(initialSelection,['B2','C2','B3','C3','B4','C4']);
+  const initialScroll=await scroll();
   const workbookId = await activeDocument();
   const baseline = await host.runtime.dispatch('document.status',{id:workbookId});
   const copy = '.worksheet-grid .worksheet-copy-outline';
@@ -95,6 +123,8 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   assert.equal(await evaluate(ui(sheets(1)) + '.dataset.monochrome'), 'true');
   assert.equal(await evaluate('getComputedStyle(' + ui(zone(1, 'header', 'left') + ' span:last-child') + ').color'), 'rgb(64, 64, 64)');
   await shot('xlsx-49-authored-print-layout');
+  const originalPages=await renderPages();
+  const originalPdf=await printSheet('top');
   await selectScope('workbook', 'document.querySelectorAll(' + JSON.stringify(paper) + ').length === 6');
   assert.equal(await visibleText(paper + '[data-sheet="Daily totals"] td[title="B4"]'), '25');
   const allDownloads = join(project,'printed-workbook-output');
@@ -127,8 +157,23 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   assert.doesNotMatch(pdfText, /North basin spring survey/u);
   await call('Page.setDownloadBehavior', { behavior: 'default' });
   await close();
-  await until(()=>evaluate('document.activeElement === '+ui('.worksheet-grid .worksheet-cell-input')+' && '+ui('.worksheet-formula > input:first-child')+'?.value === "B2:C4"'),
-    'closing print restores the original grid target and ownership');
+  await until(()=>evaluate('document.activeElement === '+ui('.worksheet-grid .worksheet-cell-input')),
+    'closing print restores keyboard focus to the grid');
+  assert.equal(await nameBox(),initialOwner);
+  assert.deepEqual(await selectedCells(),initialSelection);
+  await evaluate(ui('.worksheet-grid .worksheet-scroll')+'.scrollTop += 420');
+  await until(async()=>await scroll()>initialScroll+160,'scroll the data away from the paper origin');
+  const laterScroll=await scroll();
+  await showPrint();
+  const laterPages=await renderPages();
+  assert.deepEqual(laterPages,originalPages);
+  const laterPdf=await printSheet('scrolled');
+  assert.deepEqual(laterPdf,originalPdf);
+  await call('Page.setDownloadBehavior',{behavior:'default'});
+  await close();
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'scroll-pages.json'),JSON.stringify({
+    initialOwner,initialSelection,initialScroll,laterScroll,originalPages,laterPages,originalPdf,laterPdf,
+  },null,2));
   assert.equal((await host.runtime.dispatch('document.status',{id:workbookId})).revision,baseline.revision);
 
   await hit('page layout ribbon', '.document-ribbon-tabs [role=tab][data-office-tab="layout"]');

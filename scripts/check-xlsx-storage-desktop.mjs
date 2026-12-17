@@ -25,6 +25,9 @@ export const storageFixtures=[(key.startsWith('xlsx-')?'':'arch07-')+key+'.xlsx'
 export async function checkStorage(ctx){
   const {until,pressEnter,evaluate,ui,gridValue,hit,mouseClick,call}=ctx;
   const select=async cell=>{
+    const {revision}=await ctx.host.runtime.dispatch('document.status',{id:await ctx.activeDocument()});
+    await until(()=>evaluate(ui('.worksheet-grid:not([hidden])')+'?.dataset.documentRevision==='+JSON.stringify(String(revision))),
+      'paint the committed revision before changing the active cell');
     await pressEnter('.worksheet-formula > input:first-child',cell);
     await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell==='+JSON.stringify(cell)),'select '+cell);
   };
