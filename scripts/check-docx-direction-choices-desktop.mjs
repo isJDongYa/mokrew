@@ -38,7 +38,7 @@ async function scenario(c,key,name){
     d.note(tag+'-preview',{draft});assert.equal(draft.scope,scope);assert.equal(draft.tag,value);
     assert.equal(draft.options.length,options);assert.equal(draft.text,'甲 A1乙 B2');
     assert.equal(draft.writing,'vertical-rl');assert.equal(draft.orientation,'upright');
-    await c.shot(key+'-'+tag);
+    await c.shot(key+'-'+tag+'-preview');
   };
   const cancel=async tag=>{
     const before=await d.status();
