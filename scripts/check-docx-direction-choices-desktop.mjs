@@ -125,10 +125,10 @@ export const sideways=c=>flowTest(c,[['L028','tbRl'],['L029','btLr'],['L030','lr
 export async function section(c){
   const d=await scenario(c,'direction-section',flow[0]);
   await d.choose(0,2);
-  const open=()=>d.action('layout','文字方向','文字方向选项','options');
-  await open();await d.preview('section','tbRlV','当前节',6);
+  const open=phase=>d.action('layout','文字方向','文字方向选项',phase+'-options');
+  await open('cancel');await d.preview('section','tbRlV','当前节',6);
   const focus=await d.cancel('section');assert.equal(focus.point?.id,d.original.blocks[0].id);assert.equal(focus.point.offset,2);
-  await open();await d.preview('apply','tbRlV','当前节',6);
+  await open('confirm');await d.preview('apply','tbRlV','当前节',6);
   const {after}=await d.edit('section',d.submit);
   assert.equal(after.sections[0].pageLayout.textDirection,'tbRlV');assert.deepEqual(after.sections.slice(1),d.original.sections.slice(1));
   await d.save('section');d.finish('L031');
