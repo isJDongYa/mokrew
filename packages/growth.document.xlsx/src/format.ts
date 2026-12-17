@@ -70,6 +70,8 @@ export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvi
       } } as unknown as NativeSession;
     },
     projection(value, request, signal) {
+      if (request.view === 'workbook-calculation-trial'||request.view==='workbook-relocation')
+        return value.native?.readWorkbookView?.({...request,signal});
       if (request.view === 'screenshot-ocr') {
         if (!ocr) throw new Error('本机文字识别服务不可用');
         const raw=request.pngBase64;

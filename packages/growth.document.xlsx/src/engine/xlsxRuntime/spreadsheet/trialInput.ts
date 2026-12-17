@@ -1,0 +1,21 @@
+import type { DocumentTarget } from '@mokrew/contracts/document-engine';
+import { documentTarget } from '@mokrew/document/native';
+import { formatXlsxCellReference, parseXlsxCellReference } from './cellReference.js';
+
+export interface WorkbookTrial {
+  readonly target: Readonly<DocumentTarget>;
+  readonly cells: readonly {sheetId:string;cell:string}[];
+}
+
+const limit=1024;
+export function trialInput(request:WorkbookTrial) {
+  const target=documentTarget(request.target);
+  if (!Array.isArray(request.cells) || !request.cells.length || request.cells.length>limit)
+    throw new RangeError('试算需指定 1 至 1024 个工作簿单元格');
+  const cells=request.cells.map(({sheetId,cell})=>{
+    if(typeof sheetId!=='string'||!sheetId||typeof cell!=='string'||cell.length>16)
+      throw new TypeError('工作簿试算地址无效');
+    return {sheetId,cell:formatXlsxCellReference(parseXlsxCellReference(cell))};
+  });
+  return {target,cells};
+}

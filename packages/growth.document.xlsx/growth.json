@@ -23,6 +23,12 @@
       ]
     },
     {
+      "id": "mokrew.document.calculate-xlsx",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": ["calculateWorkbook"]
+    },
+    {
       "id": "mokrew.document.create-xlsx",
       "version": 1,
       "interaction": "call",

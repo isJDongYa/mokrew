@@ -1,4 +1,4 @@
-import { formulaProfile } from '../spreadsheet/formulaProfile.js';
+import { formulaProfile, measuredFunctions } from '../spreadsheet/formulaProfile.js';
 import type { DocumentTarget } from '@mokrew/contracts/document-engine';
 import type { TargetDecision } from '@mokrew/document/native';
 import { documentTarget } from '@mokrew/document/native';
@@ -8,11 +8,6 @@ type Profile=Readonly<DocumentTarget>;
 type Mode={ mode?:string; referenceMode?:string; calculationCompleted?:boolean; calculateOnSave?:boolean };
 type Bounds={top:number;bottom:number;left:number;right:number};
 type Axes=ReturnType<typeof sheetAxes>;
-
-function measuredFunctions(target:Profile) {
-  return target.product==='desktop-sheets' && target.version==='12.1.29182' &&
-    target.platform==='macos' && target.language==='zh-CN' && target.purpose!=='print';
-}
 
 // A display warning can suggest a separate export. It must not supply a
 // function result or override the document's calculation/reference settings.

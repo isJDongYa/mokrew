@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { cloneOoxmlResources } from '@mokrew/document/opc/opc/package';
+import { writeWorkbookRelocation } from './relocation.js';
 import { compileGrid } from './rows.js';
 import { xlsxXmlPartBytes } from '../opc/xmlPartBytes.js';
 import { writeXlsxWorkbookChanges } from '../opc/workbookPartEdits.js';
@@ -13,5 +14,7 @@ export function materializeXlsxWorkbookAst(ast, sourceEntries, options = {}, kee
   if(ast.paged) for(const sheet of ast.worksheets.values()) {
     if(sheet.pages?.modified) entries.set(sheet.partPath,compileGrid(sheet.pages,options.signal));
   }
-  return writeXlsxWorkbookChanges(entries, ast, options, keepMetadataIndexBase);
+  const output=writeXlsxWorkbookChanges(entries, ast, options, keepMetadataIndexBase);
+  if (ast.relocation?.length) writeWorkbookRelocation(output,ast.relocation);
+  return output;
 }

@@ -182,6 +182,8 @@ function withWordCommandDates(command: Fields): Fields {
     operation && typeof operation === 'object' && !Array.isArray(operation) ? stamp(operation as Fields) : operation) };
 }
 
+type RelocatedWorkbook={bytes:Uint8Array;baseline?:Uint8Array;history:Fields[]};
+
 export interface DocumentEntry {
   lineage?: string[];
   id: string;
@@ -403,10 +405,10 @@ export class Documents {
       }
     };
   }
-  private get(id: string): DocumentEntry {
+  private get(id: string, relocation?: RelocatedWorkbook): DocumentEntry {
     const entry = this.store.read().documents?.find(item => item.id === id);
     if (!entry) throw new Error('文档会话已关闭');
-    return entry.pending ? this.recoverSave(entry) : entry;
+    return entry.pending ? this.recoverSave(entry,relocation) : entry;
   }
   private referenced(id: string, context: ToolContext): boolean {
     return Boolean(sessionOwner(context) && context.session.turns.some(turn => [turn.input,
@@ -427,7 +429,7 @@ export class Documents {
     this.store.write(next => { next.documents!.find(item => item.id === id)!.sessionId = sessionId });
     return id;
   }
-  private recoverSave(entry: DocumentEntry): DocumentEntry {
+  private recoverSave(entry: DocumentEntry, relocation?: RelocatedWorkbook): DocumentEntry {
     const pending = entry.pending!;
     if (pending.node !== undefined && pending.node !== historyNode(entry, pending.cursor))
       throw new Error('待确认保存对应的历史分支已失效');
@@ -451,6 +453,10 @@ export class Documents {
         document.cleanCursor = pending.cursor;
         delete document.recoveryBase;
         delete document.peerDiskVersion;
+        if(document.format==='xlsx' && relocation) {
+          document.history=relocation.history;
+          document.xlsxJournal={version:1,digest:this.xlsxDigest(document.id,undefined,document.cursor,document.history)};
+        }
         if (document.format === 'xlsx') for (const peer of next.documents ?? []) {
           if (peer.id === document.id || peer.format !== 'xlsx' || peer.path !== pending.path) continue;
           if (peer.version === pending.hash) delete peer.peerDiskVersion;
@@ -460,6 +466,7 @@ export class Documents {
       delete document.pending;
       return document;
     });
+    if (saved && relocation?.baseline) this.originals.set(entry.id,Buffer.from(relocation.baseline));
     if (saved) this.releaseBase(entry.recoveryBase);
     return result;
   }
@@ -729,6 +736,20 @@ export class Documents {
   }
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
+    if (request.view === 'workbook-relocation') throw new Error('请使用工作簿另存命令。');
+    if (entry.format==='xlsx' && request.view==='sheet-compatible-copy' && request.export===true) {
+      // Admission precedes the first await. Closing the final view must keep
+      // the provider alive for the accepted export without locking new edits.
+      return this.sessions.snapshot(id,async()=>{
+        signal?.throwIfAborted();
+        const provider=await this.engine(entry);
+        if (this.get(id).revision!==entry.revision) throw new Error('工作簿已变更，请重新预览兼容副本。');
+        const document=this.view(entry);
+        const content=await provider.project(id,request,signal);
+        signal?.throwIfAborted();
+        return {document,content};
+      });
+    }
     const wordAst = request.view === 'word-agent-ast';
     if (wordAst && entry.format !== 'docx') {
       throw new Error('Word AST 按需读取只支持 DOCX 文档');
@@ -1395,7 +1416,14 @@ export class Documents {
     };
     assertSaveRevision();
     if (entry.format === 'pptx' && path === entry.path) engine.editable(id);
-    const output = await engine.serialize(id, this.historyLength(entry) === 0, { saveId });
+    const relocated = entry.format==='xlsx' && entry.path && dirname(entry.path)!==dirname(path)
+      ? await engine.project(id,{view:'workbook-relocation',destination:path,history:this.history(entry)}) as RelocatedWorkbook|undefined
+      : undefined;
+    if (relocated!==undefined && (!(relocated?.bytes instanceof Uint8Array) || entry.protectedHistory ||
+        relocated.baseline!==undefined && !(relocated.baseline instanceof Uint8Array) ||
+        !Array.isArray(relocated.history) || relocated.history.length!==this.historyLength(entry)))
+      throw new Error('工作簿另存结果无效');
+    const output = relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, { saveId });
     const bytes = Buffer.from(output);
     assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
@@ -1461,7 +1489,7 @@ export class Documents {
       this.get(id);
       throw error;
     }
-    const result = this.get(id);
+    const result = this.get(id,relocated);
     if (result.path !== path || result.version !== hash || result.cleanCursor !== pending.cursor
       || historyNode(result, result.cleanCursor) !== pending.node || this.engines.get(id) !== binding
       || this.formatEngine(entry.format) !== engine) throw externalChange();
@@ -1645,6 +1673,8 @@ export class Documents {
     return this.resources.describe(asset.id);
   }
   async discard(id: string, revision?: unknown): Promise<{ closed: boolean }> {
+    if (this.get(id).format==='xlsx')
+      return this.sessions.closeDocument(id, () => this.discardInSession(id, revision));
     return this.sessions.run(id, () => this.discardInSession(id, revision));
   }
   private async discardInSession(id: string, revision?: unknown): Promise<{ closed: boolean }> {

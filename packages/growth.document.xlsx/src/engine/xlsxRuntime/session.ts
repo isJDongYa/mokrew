@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/session.mjs
+import { relocatedCommands, workbookRelocation } from './ast/relocation.js';
+import { calculateTrial } from './spreadsheet/calculationTrial.js';
 import { WorkbookDisplayWindow } from './render/workbookTarget.js';
 import { sheetAddress } from '@mokrew/document/sheet-layout';
 import { cellAccess,workbookIsFinal } from './ast/protectionView.js';
@@ -491,7 +493,7 @@ function openSession(filePath,originalBytes,options) {
 
   // An explicit compatibility export is an isolated AST transaction. It cannot
   // mark the editable workbook saved or replace an existing save receipt.
-  function compileSnapshot({mode='incremental',strict=true,target,inspectCompatibility=false,
+  function compileSnapshot({mode='incremental',strict=true,target,relocation,inspectCompatibility=false,
       acceptFormulaTextChange=false,acceptCellImageConversion=false,acceptSheetDataProjection=false}={},detached=false,ordinary=false) {
       const copy=target==='compatible-copy';
       if(target!==undefined && !copy)throw new TypeError('Unknown XLSX compilation target');
@@ -507,6 +509,11 @@ function openSession(filePath,originalBytes,options) {
         ast=calculated.working.ast;
         inputs=calculated.working.sourceEntries;
         for (const path of calculated.result.changedParts) planned.add(path);
+      }
+      if (relocation?.length) {
+        if (!detached || copy) throw new Error('另存链接需要独立的工作簿快照');
+        ast=Object.freeze({...ast,relocation});
+        for (const link of relocation) planned.add(link.part);
       }
       const compatibility=(copy||inspectCompatibility) ? planCompatibility(ast,options.formulaEnvironment?.locale,options.signal):undefined;
       if(copy){
@@ -946,6 +953,26 @@ function openSession(filePath,originalBytes,options) {
     },
     readWorkbookView(request) {
       checkRevision(request.expected);
+      if (request.view === 'workbook-relocation') {
+        const before=options.formulaEnvironment?.documentPath;
+        if(!before) return;
+        const relocation=workbookRelocation(documentAst,before,request.destination);
+        const initial=workbookRelocation(originalAst,before,request.destination);
+        const history=relocatedCommands(request.history,before,request.destination);
+        if (!relocation.length && !initial.length && history===request.history) return;
+        if (encryptedSource || documentAst.source.signatureParts.length)
+          throw new Error('带相对链接的加密或签名工作簿需要另存到原目录');
+        const {bytes}=compileSnapshot({relocation},true,true);
+        const baseline=initial.length ? compileXlsxArchive(Object.freeze({...originalAst,relocation:initial}),
+          originalEntries,options,{mode:'incremental',preserveCompatibility}) : undefined;
+        return {bytes,baseline,history};
+      }
+      if (request.view === 'workbook-calculation-trial') {
+        const revision=validationGeneration;
+        const trial=calculateTrial(documentAst,request,request.signal);
+        checkRevision({id:sessionId,generation:revision});
+        return {...trial,generation:revision};
+      }
       if (request.view === 'sheet-compatible-copy') return compatibleCopy(request);
       if (request.view === 'sheet-compressed-copy') return compressedCopy(request);
       if (request.view === 'blank-rows') {

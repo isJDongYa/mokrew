@@ -367,7 +367,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(), entityResults: new Map(),
         retiredDefinedNames: options.retiredDefinedNames,
         formulaTrace: options.formulaTrace, numberFormatRanges: options.numberFormatRanges,
-        signal, random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
+        trialRules:options.trialRules, signal, random: options.random, formulaEnvironment: options.formulaEnvironment, visibleCell: options.visibleCell,
         recentCell: options.recentCell ?? options.references?.at(-1), hyperlinkTargets, linkedSource:options.linkedSource,
     };
     const localCubeSources = new Map((workbook.localCubes ?? []).flatMap(definition => {
@@ -1214,6 +1214,7 @@ function evaluateOfflineImage(args,current,context) {
 
 function evaluateCall(ast, current, context) {
     if (ast.member) return evaluateMember(ast,current,context);
+    if (context.trialRules?.functions?.(ast.name)==='unrecognized') return error('#NAME?');
     if (ast.name==='EUROCONVERT') return euroFormula(ast.arguments,current,context);
     if (ast.name==='LONGTEXT') {
         // MS-XLSX §2.2.2 describes its argument production only.
@@ -1731,7 +1732,7 @@ function resolveLookupReference({ name, arguments: args }, current, context, nam
         if (input.kind === 'error' || mode?.kind === 'error') return input.code ?? mode.code;
         const source = toText(input).trim();
         if (!source || source.startsWith('=')) return '#REF!';
-        const a1 = referenceFlag(mode);
+        const a1 = args.length===1 && context.trialRules?.indirect==='R1C1' ? false : referenceFlag(mode);
         const translated = a1 ? source : xlsxR1C1ToA1(source, context.cell);
         let reference;
         try { reference = parseXlsxFormula(translated ?? source); } catch { return '#REF!'; }
