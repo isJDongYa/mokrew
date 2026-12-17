@@ -1,3 +1,4 @@
+import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
 import { pptxBayer as bayer, pptxHatchPaths as hatchPaths } from '@mokrew/document/drawing/pptx-table-style';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
@@ -126,7 +127,7 @@ function lineMarker(defs: SVGDefsElement, end: Fields, stroke: string) {
 
 export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSize: (value: number) => string,
   resourceUrl: (resource: string) => Promise<string>, orientation?: DOMMatrixReadOnly,
-  track?: (request: Promise<unknown>) => void): SVGSVGElement | undefined {
+  track?: (request: Promise<unknown>) => void, strokeFrame?: DOMMatrixReadOnly): SVGSVGElement | undefined {
   const geometry = object(shape.geometry);
   const view = object(geometry.view);
   const width = numeric(view.width), height = numeric(view.height);
@@ -139,6 +140,31 @@ export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSi
   const defs = svg('defs');
   vector.append(defs);
   const line = object(shape.line);
+  // The container unit already includes horizontal group scaling. For
+  // anisotropic transforms paint multi-segment strokes in their EMU frame.
+  // A straight connector can have a zero extent or a minimum-sized viewport.
+  // Its normal scale is the area factor divided by the tangent scale, taken
+  // from the drawing coordinates before any viewport rounding.
+  let strokeSize = pointSize, dashSize = pointSize, localStroke = false;
+  if (strokeFrame) {
+    const { a, b, c, d } = strokeFrame;
+    const distorted = Math.abs(Math.hypot(a, b) - 1) > 1e-8 || Math.abs(Math.hypot(c, d) - 1) > 1e-8
+      || Math.abs(a * c + b * d) > 1e-8;
+    if (distorted && isStraightDrawingLinePreset(geometry.preset)) {
+      const bounds = object(shape.bounds);
+      const x = numeric(bounds.width), y = numeric(bounds.height) * (geometry.preset === 'lineInv' ? -1 : 1);
+      const length = Math.hypot(x, y);
+      const scaled = Math.hypot(a * x + c * y, b * x + d * y);
+      if (length > 0 && scaled > 0 && Number.isFinite(scaled)) {
+        const tangent = scaled / length, normal = Math.abs(a * d - b * c) / tangent;
+        strokeSize = value => pointSize(value * normal);
+        dashSize = value => pointSize(value * tangent);
+      }
+    } else if (distorted) {
+      localStroke = true;
+      strokeSize = dashSize = value => value * 12_700 + 'px';
+    }
+  }
   const thickness = numeric(line.width) || (shape.type === 'connector' ? .75 : 0);
   const outlines = effectiveFill.kind === 'gradient' || line.kind === 'gradient' ? paths.filter(path => path.fill !== 'none').map(path => stringValue(path.d)) : [];
   const fill = shapePaint(defs, effectiveFill, width, height, numeric(shape.rotation), resourceUrl, 'none', 12_700, outlines, orientation, track);
@@ -157,9 +183,9 @@ export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSi
       : tint && fill.startsWith('#') ? 'color-mix(in srgb, ' + fill + ', ' + tint[0] + ' ' + tint[1] + '%)' : fill;
     if (path.stroke !== false && stroke !== 'none') {
       outline.style.stroke = stroke;
-      outline.style.strokeWidth = pointSize(thickness || .75);
-      outline.setAttribute('vector-effect', 'non-scaling-stroke');
-      if (dash.length) outline.style.strokeDasharray = dash.map(value => pointSize(value * (thickness || .75))).join(' ');
+      outline.style.strokeWidth = strokeSize(thickness || .75);
+      if (!localStroke) outline.setAttribute('vector-effect', 'non-scaling-stroke');
+      if (dash.length) outline.style.strokeDasharray = dash.map(value => dashSize(value * (thickness || .75))).join(' ');
       outline.setAttribute('stroke-linecap', line.cap === 'rnd' ? 'round' : line.cap === 'sq' ? 'square' : 'butt');
       outline.setAttribute('stroke-linejoin', line.join === 'round' || line.join === 'bevel' ? line.join : 'miter');
       if (typeof line.miterLimit === 'number') outline.setAttribute('stroke-miterlimit', String(Math.max(1, line.miterLimit / 100)));

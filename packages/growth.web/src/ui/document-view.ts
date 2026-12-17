@@ -6445,6 +6445,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     function setBlank(mode: typeof blank): void {
       blank = mode;
       stage.dataset.blank = mode;
+      saveFrame.disabled = !!mode;
       if (mode && inkCanvas) inkCanvas.marker.hidden = true;
       black.setAttribute('aria-pressed', String(mode === 'black'));
       white.setAttribute('aria-pressed', String(mode === 'white'));
@@ -6777,7 +6778,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         name:text(route.name),pages:Array.isArray(route.slideIds) ? slidesInShowOrder(base,route.slideIds) : [],
       })),
     });
-    controls.append(previous, currentLabel, hiddenLabel, forward, pagePicker, black, white, pen, focus, hide, undoInk, redoInk,
+    const saveFrame = button(local(['导出放映帧', 'Export slideshow frame']), () => app.act(async () => {
+      const surface = presentedSurface;
+      if (blank || !surface?.isConnected || preparing || !viewport.contains(surface)) return;
+      const name = 'slide-' + (current + 1) + '-frame.png';
+      const captured = await exportSlideObjectImage(surface, surface, 1, true);
+      downloadOfficeAsset(captured, name);
+    }), 'image-down');
+    controls.append(previous, currentLabel, hiddenLabel, forward, pagePicker, black, white, pen, focus, hide, undoInk, redoInk, saveFrame,
       button(app.tr('close'), closeShow, 'x'));
     const disposeChrome = mountSlideshowChrome(dialog,controls);
     let rehearsalClock: number | undefined;
@@ -10733,7 +10741,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const gradientOrientation = [effectiveFill, obj(shape.line)].some(paint => paint.kind === 'gradient' && paint.rotateWithShape === false)
         ? axisRatio === 1 ? orientation : (orientation ?? new DOMMatrix()).scale(axisRatio, 1) : undefined;
       const vector = !solidThumbnailRect && (shape.type === 'shape' || shape.type === 'connector')
-        ? slideShapeGeometry(shape, effectiveFill, pointSize, resourceUrl, gradientOrientation, work?.track) : undefined;
+        ? slideShapeGeometry(shape, effectiveFill, pointSize, resourceUrl, gradientOrientation, work?.track,
+          axisRatio === 1 ? orientation : (orientation ?? new DOMMatrix()).scale(1, 1 / axisRatio)) : undefined;
       const lineShape = isSlideLineShape(shape);
       if (vector) {
         if (lineShape) {

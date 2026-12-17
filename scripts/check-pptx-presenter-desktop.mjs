@@ -276,8 +276,53 @@ export async function checkPptxPresenterDesktop(context) {
   await until(() => evaluate(ui(presenter + ' .office-presenter-notes p') + '?.textContent === ' + JSON.stringify(first.notes.text)), 'only presenter notes contain the saved text');
   await until(() => evaluate(ui(presenter + ' .office-presenter-timer') + '?.dateTime !== "PT0S"'), 'presenter elapsed timer is moving');
   await shot('checklist-pptx-presenter-current-next-and-notes');
+  const authored = await current();
+  const before = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+  const sha = data => createHash('sha256').update(data).digest('hex');
+  const fileHash = sha(readFileSync(join(project, file)));
+  const checkPair = async page => {
+    const pair = await titles();
+    const frame = await evaluate(`(() => {
+      const child = window.pptxAudienceForTest;
+      return {controller:[innerWidth,innerHeight,visualViewport.scale,devicePixelRatio],
+        target:[child.innerWidth,child.innerHeight,child.visualViewport.scale,child.devicePixelRatio],
+        notes:${ui(presenter + ' .office-presenter-notes p')}?.textContent};
+    })()`);
+    assert.ok(pair.current.includes(visibleText(page)) && pair.audience.includes(visibleText(page)));
+    assert.equal(pair.slide, page.id);
+    assert.equal(pair.notes, false);
+    if (page.notes?.text) {
+      assert.equal(frame.notes, page.notes.text);
+      assert.ok(!pair.audience.includes(frame.notes));
+    }
+    return {...frame,...pair};
+  };
+  const samples = [await checkPair(first)];
+  await resize(1256,806);
+  try {
+    await call('Emulation.setDeviceMetricsOverride',{width:1256,height:806,screenWidth:1256,screenHeight:806,deviceScaleFactor:1.25,mobile:false});
+    await until(() => evaluate('devicePixelRatio===1.25 && innerWidth===1256'), 'zoom only the controller');
+    samples.push(await checkPair(first));
+    assert.deepEqual(samples[1].target, samples[0].target);
+    assert.notDeepEqual(samples[1].controller, samples[0].controller);
+    await shot('presenter-scaled-first');
+  } finally {
+    await resize(1256,806);
+  }
   await mouseClick(show + ' button[aria-label="下一页"]');
   await until(async () => (await titles()).slide === second.id, 'advance the exact native audience slide through presenter controls');
+  samples.push(await checkPair(second));
+  assert.deepEqual(samples[2].target, samples[0].target);
+  assert.deepEqual(await current(),authored);
+  assert.equal((await host.runtime.dispatch('document.status', {id:await activeDocument()})).revision,before.revision);
+  assert.equal(sha(readFileSync(join(project,file))),fileHash);
+  await shot('presenter-second');
+  if (savedChecklistSamples) {
+    writeFileSync(join(savedChecklistSamples,'paired-views.json'), JSON.stringify({
+      build:sha(readFileSync(join(context.tree,'tree-lock.json'))),file,source:fileHash,samples,revision:before.revision
+    },null,2));
+  }
+  await resize(1536,944);
   if (requestedDisplay) {
     assert.equal((await titles()).notes, false);
     if (second.notes?.text) assert.ok(!(await titles()).audience.includes(second.notes.text));

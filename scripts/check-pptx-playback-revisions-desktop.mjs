@@ -217,6 +217,15 @@ export async function checkShowClicks(ctx){
     await until(()=>evaluate('Boolean('+ui(target)+'?.getAnimations({subtree:true}).some(a=>a.effect.getTiming().duration===4000))'),
       'real click triggers '+id);
   };
+  const capture=async label=>{
+    await until(()=>evaluate(`(()=>{const c=document.querySelector('.office-slideshow[open] .office-slideshow-controls');
+      return c && getComputedStyle(c).opacity==='0'})()`),'wait for the playback toolbar to fade out');
+    await g.nextFrame();
+    const clip=await evaluate('(()=>{const {x,y,width,height}='+ui(stage+' .slide-surface')+'.getBoundingClientRect();return {x,y,width,height,scale:1}})()');
+    const png=Buffer.from((await ctx.call('Page.captureScreenshot',{format:'png',clip})).data,'base64');
+    writeFileSync(join(ctx.savedChecklistSamples,label+'.png'),png);
+    return {clip,sha:digest(png)};
+  };
   const pass=async name=>{
     await start(base.snapshot);
     const zero=await sample(1000);
@@ -248,7 +257,7 @@ export async function checkShowClicks(ctx){
       observations.push(frame);
     }
     append(name+'-agent',{observations});
-    append(name,{events,time:1000,zero,first,second});
+    append(name,{events,time:1000,zero,first,second,screen:await capture(name+'-second')});
     return {zero,first,second};
   };
   const a=await pass('first');
@@ -256,7 +265,7 @@ export async function checkShowClicks(ctx){
   assert.deepEqual(await pass('replay'),a);
   await click('3');
   const middle=await sample(2000,'3');
-  append('rotating',{middle,initial});
+  append('rotating',{middle,initial,screen:await capture('rotating')});
   const spin=middle.animations.find(x=>x.id==='3');
   assert.equal(spin?.time,2000);
   assert.ok(spin.rotate!=='none' && parseFloat(spin.rotate)!==0 || spin.transform!=='none' && spin.transform!=='matrix(1, 0, 0, 1, 0, 0)');
