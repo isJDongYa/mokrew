@@ -12,7 +12,7 @@ type CellStyle = SheetTextStyle & {
 };
 export type SheetBorderSide = 'borderTop' | 'borderRight' | 'borderBottom' | 'borderLeft';
 type ConditionalVisual =
-  | { kind: 'dataBar'; percentage: number; color: string; showValue: boolean }
+  | { kind: 'dataBar'; gradient?:boolean; percentage: number; color: string; showValue: boolean }
   | { kind: 'iconSet'; iconSet: string; iconIndex: number; iconCount: number; showValue: boolean }
   | { kind: 'colorScale'; color: string };
 export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formula?: string; formulaBarValue?: string; style?: CellStyle;
@@ -174,7 +174,7 @@ export function paintConditionalVisual(content: HTMLElement, visual: Conditional
   if (visual.kind === 'dataBar') {
     node.className = 'worksheet-conditional-bar';
     node.style.inlineSize = visual.percentage + '%';
-    node.style.background = 'linear-gradient(to right,' + visual.color + ', transparent)';
+    node.style.background = visual.gradient===false ? visual.color : 'linear-gradient(to right,' + visual.color + ', transparent)';
     node.dataset.percentage = String(visual.percentage);
     node.setAttribute('aria-hidden', 'true');
     content.append(node);

@@ -1,3 +1,4 @@
+import {conditionalSample} from './sheet-conditional-gallery.js';
 import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from './dom.js';
 import type { Workbench } from './web.js';
@@ -172,8 +173,17 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
       const paint = rule.differentialStyle?.fill?.foreground?.rgb ?? rule.differentialStyle?.fill?.background?.rgb;
       const swatch = element('span', 'sheet-conditional-swatch');
       if (paint) swatch.style.backgroundColor = '#' + paint.slice(-6);
+      const font = rule.differentialStyle?.font;
+      if (font?.color?.rgb) swatch.style.color='#'+font.color.rgb.slice(-6);
+      if (font?.bold) swatch.style.fontWeight='bold';
+      if (font?.italic) swatch.style.fontStyle='italic';
+      if (font?.underline&&font.underline!=='none') swatch.style.textDecoration='underline';
+      if (font?.strike) swatch.style.textDecoration='line-through';
+      if (rule.visual) swatch.append(conditionalSample(rule.visual));
+      else swatch.textContent='AaBb 123';
+      const absolute=rule.ranges.map(ref=>ref.replace(/\$?([A-Za-z]+)\$?(\d+)/gu,(_,col,row)=>'$'+col+'$'+row));
       item.replaceChildren(element('span', '', String(rule.priority)), swatch, element('span', '', description),
-        element('small', 'muted', rule.ranges.join(' ')));
+        element('small', 'muted', '='+absolute.join(' ')));
       item.toggleAttribute('data-stop', rule.stopIfTrue);
       return item;
     }));

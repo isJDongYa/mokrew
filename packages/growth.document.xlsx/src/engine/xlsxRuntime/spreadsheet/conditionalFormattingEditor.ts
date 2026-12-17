@@ -5,13 +5,13 @@ import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { missingConditionalType, parseXlsxWorksheetConditionalFormatting, validateXlsxConditionalFormattingRule } from './conditionalFormatting.js';
 import { parseXlsxSequenceOfReferences } from './cellReference.js';
-import { linkedDataBars, dataBarBinding, detachDataBar, writeLinkedDataBar } from './linkedDataBars.js';
+import { attachDataBar, linkedDataBars, dataBarBinding, detachDataBar, writeLinkedDataBar } from './linkedDataBars.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 import { appendXlsxConditionalStyle } from './styleEditor.js';
-import { newXlsxObjectIdentity, readXlsxConditionalRuleIdentity, writeXlsxConditionalRuleIdentity } from './objectIdentity.js';
+import { importedXlsxObjectIdentity, newXlsxObjectIdentity, readXlsxConditionalRuleIdentity, writeXlsxConditionalRuleIdentity } from './objectIdentity.js';
 export function applyXlsxSetConditionalFormattingRuleEdit(entries, edit, newStyle, plannedUid = undefined,
     source?: { sheetId: string; rule: { priority: number; linkedDataBarId?: string; visual?: unknown } }) {
     const before = snapshotXlsxPartState(entries);
@@ -41,17 +41,18 @@ export function planXlsxConditionalFormattingEdit(sheet, edit, allocateObjectIde
     const byId = new Map(sheet.conditionalFormattingRules.map(rule => [rule.id, rule]));
     for (const group of sheet.conditionalFormattings) {
         const element = createConditionalFormattingContainer(root, ns, group.ranges, group.pivot);
-        element.children.push(...group.ruleIds.map(id => createRuleElement('', ns, byId.get(id))));
+        for (const id of group.ruleIds) {
+            const model = byId.get(id);
+            const rule = createRuleElement('', ns, model);
+            if (model.linkedDataBarId && model.visual?.kind === 'dataBar') {
+                attachDataBar(root,rule,model.ranges,model.visual,model.linkedDataBarId);
+            }
+            element.children.push(rule);
+        }
     }
     const uid = updateRuleTree(root, ns, sheet, edit, allocateObjectIdentity);
     const planned = parseXlsxWorksheetConditionalFormatting(root, sheet.id, ns);
-    // The synthetic planning tree has no worksheet extension list. Retain
-    // the existing association until compilation updates both XML records.
-    const rules = planned.rules.map(rule => {
-        const linkedDataBarId = byId.get(rule.id)?.linkedDataBarId;
-        return linkedDataBarId && rule.visual?.kind === 'dataBar' ? Object.freeze({ ...rule, linkedDataBarId }) : rule;
-    });
-    return { ...planned, rules: Object.freeze(rules), uid };
+    return { ...planned, uid };
 }
 function updateRuleTree(root, ns, model, edit, allocateObjectIdentity, copy = undefined) {
     const existing = edit.ruleId === undefined ? undefined : model.conditionalFormattingRules.find(rule => rule.id === edit.ruleId);
@@ -111,6 +112,8 @@ function updateRuleTree(root, ns, model, edit, allocateObjectIdentity, copy = un
     writeXlsxConditionalRuleIdentity(rule, uid);
     if (copy) writeLinkedDataBar(copy.binding, root, rule, ranges, copy.previous, edit.visual, copy.id);
     else if (linked && edit.type === 'dataBar') writeLinkedDataBar(linked, root, rule, ranges, existing.visual, edit.visual);
+    else if (edit.type === 'dataBar' && edit.visual?.gradient === false)
+        attachDataBar(root,rule,ranges,edit.visual,importedXlsxObjectIdentity('data-bar:' + uid));
     if (retainGroup) container.children[container.children.indexOf(target.rule)] = rule;
     else {
         const extension = childOoxmlElements(container, ns, 'extLst')[0];

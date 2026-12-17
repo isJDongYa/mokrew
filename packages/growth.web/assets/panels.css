@@ -3002,11 +3002,33 @@ button.worksheet-pivot-group { z-index: 2; inline-size: 14px; block-size: 14px; 
 .worksheet-window td[data-conditional-preview="blocked"]::after { border-color: #ad6429; }
 .sheet-conditional-manager { inline-size: min(492px, calc(100vw - 24px)); }
 .sheet-conditional-rules { margin-block: 8px; max-height: 180px; overflow: auto; }
-.sheet-conditional-rule { display: grid; grid-template-columns: 16px 14px minmax(0,1fr) auto; gap: 8px; width: 100%; align-items: center; text-align: start; padding: 5px; }
+.sheet-conditional-rule { display: grid; grid-template-columns: 16px 78px minmax(0,1fr) minmax(76px,max-content); gap: 8px; width: 100%; align-items: center; text-align: start; padding: 5px; }
 .sheet-conditional-rule[aria-selected="true"] { background: var(--accent-fill); }
 .sheet-conditional-rule span:nth-child(3) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheet-conditional-rule[data-stop] small::after { content: " ∎"; color: var(--focus); }
-.sheet-conditional-swatch { width: 12px; height: 12px; border: 1px solid var(--line); }
+.sheet-conditional-swatch { display:grid;place-items:center;width:78px;height:24px;overflow:hidden;border:1px solid var(--line) }
+.sheet-conditional-rule small { min-width:0; max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.sheet-rule-gallery { display:grid; padding:8px; gap:5px; max-height:calc(100vh - 24px); overflow:auto }
+.sheet-rule-gallery strong { font-weight:500; color:var(--secondary); padding:2px 5px }
+.sheet-rule-group { display:grid; grid-template-columns:repeat(3,73px); gap:5px }
+.sheet-rule-gallery[data-kind=colorScale] .sheet-rule-group { grid-template-columns:repeat(4,73px) }
+.sheet-rule-gallery[data-kind=iconSet] .sheet-rule-group { grid-template-columns:repeat(2,110px) }
+.sheet-rule-gallery .sheet-rule-group button { display:grid; place-items:center; min-width:0; width:100%; padding:3px; border-radius:3px }
+.sheet-rule-gallery .sheet-rule-group button:is(:hover,:focus-visible) { outline:2px solid var(--focus) }
+.sheet-rule-sample { box-sizing:border-box; display:grid; width:100%; height:38px; grid-template-rows:repeat(5,1fr); gap:1px; background:white; border:1px solid #999; padding:1px }
+.sheet-rule-sample[data-kind=colorScale]::after { content:""; grid-row:1/-1; background:repeating-linear-gradient(to bottom,transparent 0 calc(20% - 1px),#69696955 calc(20% - 1px) 20%) }
+.sheet-rule-sample[data-kind=iconSet] { display:flex;align-items:center;justify-content:center;height:22px;border:none;background:transparent }
+.sheet-rule-sample .worksheet-conditional-icon { position:relative; inset:auto; transform:none!important; flex-shrink:0 }
+.sheet-conditional-swatch .sheet-rule-sample { height:22px }
+.sheet-rule-dialog { width:min(520px,calc(100vw - 22px)); max-height:calc(100vh - 16px); overflow:auto }
+.sheet-rule-fields { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.sheet-rule-fields[hidden] { display:none }
+.sheet-rule-fields .field { display:flex; align-items:center; gap:5px }
+.sheet-rule-example { padding:5px 14px; border-radius:2px }
+.sheet-rule-ref { display:flex; align-items:center; min-width:96px; flex:1 }
+.sheet-rule-ref input { min-width:0; flex:1 }
+.sheet-rule-preview { width:96px }
+
 .sheet-conditional-actions, .sheet-conditional-edit-options, .sheet-conditional-checkbox { display: flex; align-items: center; gap: 6px; }
 .sheet-conditional-actions [aria-pressed="true"] { background: var(--accent-fill); }
 .sheet-conditional-editor form { display: grid; gap: 8px; margin-top: 10px; }
@@ -4143,17 +4165,10 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .worksheet-function-description { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; white-space: normal; overflow-wrap: anywhere }
 .sheet-function-category { min-height: 26px; width: 100% }
 
-.sheet-table-gallery { display: grid; grid-template-columns: repeat(7,1fr); gap: 4px; padding: 9px }
-.sheet-table-gallery button { display: grid; grid-template-columns: repeat(3,1fr); width: 40px; height: 36px; padding: 2px; gap: 1px; background: white }
-.sheet-table-gallery button i { background: color-mix(in srgb,var(--table-accent) 15%,white) }
-.sheet-table-gallery button i:nth-child(-n+3) { background: var(--table-accent) }
-.sheet-table-gallery button i:nth-child(n+7):nth-child(-n+9) { background: color-mix(in srgb,var(--table-accent) 38%,white) }
-.sheet-table-gallery button[data-variant=Light] i { opacity: .57 }
-.sheet-table-gallery button[data-variant=Dark] { background: #323737 }
-.sheet-table-gallery button:is([aria-pressed=true],:hover) { outline: 2px solid var(--focus) }
-
-
-
+.menu.sheet-table-gallery { display:grid;gap:8px;inline-size:min(484px,calc(100vw - 22px));padding:10px;overflow:auto;max-block-size:min(620px,82vh) }
+.sheet-table-family { display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:7px;padding:3px }
+.sheet-table-gallery .sheet-table-family button { block-size:38px;padding:1px }
+.sheet-table-gallery strong { color:var(--secondary);font-weight:500 }
 .worksheet-view-switches:not([hidden]) { display: inline-flex; align-items: center; gap: 1px }
 .worksheet-view-switches button[aria-pressed=true],.worksheet-grid-controls button[aria-pressed=true] { color: var(--focus); background: var(--accent-fill) }
 .zoom-controls input.worksheet-zoom-slider { width: clamp(62px,7vw,108px); min-width: 60px; padding: 0; accent-color: #299461; cursor: pointer }
@@ -4454,8 +4469,6 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-ribbon .office-action.office-primary > .icon:first-child { width:23px;height:23px }
 .sheet-ribbon .office-action.office-primary { flex-direction:column;justify-content:center;gap:4px }
 
-.sheet-table-strip.sheet-table-gallery { gap:3px;padding:3px;align-self:center }
-.sheet-table-strip.sheet-table-gallery button { width:32px;height:30px;min-width:0;min-height:0 }
 
 .sheet-range-analysis { display:grid;gap:8px;min-inline-size:min(320px,90vw);padding:12px }
 .sheet-range-fields { display:grid;gap:6px }

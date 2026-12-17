@@ -31,7 +31,7 @@ function ensureExtension(owner:Node,uri:string) {
 }
 type Binding = {id:string;list:Node;ext:Node;container:Node;group:Node;rule:Node;bar:Node;scope:Node;root:Node};
 type Threshold = {type:string; value?:string};
-type Visual = {kind:string;minLength?:number;maxLength?:number;showValue?:boolean;thresholds:Threshold[]};
+type Visual = {kind:string;gradient?:boolean;minLength?:number;maxLength?:number;showValue?:boolean;thresholds:Threshold[]};
 
 // MS-XLSX §2.6.27. Only a priority-less data bar is an extension of a
 // standard rule. A stand-alone x14 rule can use the same id independently.
@@ -80,7 +80,8 @@ export function effectiveDataBar(binding:Binding,visual:Visual) {
     // A malformed extension must not replace the usable fallback.
     if (!Number.isInteger(minLength) || !Number.isInteger(maxLength) || minLength<0 || maxLength>100 || minLength>maxLength
         || thresholds.length!==2 || thresholds.some(t=>!t)) return visual;
-    return Object.freeze({...visual,minLength,maxLength,showValue:!['0','false','off'].includes(attr(bar,'showValue')??'1'),
+    const solid=['0','false','off'].includes(attr(bar,'gradient')??'1');
+    return Object.freeze({...visual,minLength,maxLength,...(solid&&{gradient:false}),showValue:!['0','false','off'].includes(attr(bar,'showValue')??'1'),
         thresholds:Object.freeze(thresholds)});
 }
 
@@ -134,16 +135,14 @@ export function writeLinkedDataBar(binding:Binding,root:Node,base:Node,ranges:st
     }
     if (copyId) {
         set(rule,'id',copyId);
-        const marker=element('x14',x14,'id');
-        setOoxmlAttribute(marker,ooxmlName('xmlns','x14',OOXML_NAMESPACE.xmlns),x14);
-        marker.children.push({kind:'text',value:copyId});
-        ensureExtension(base,linkUri).children.push(marker);
+        linkBase(base,copyId);
     }
     scope.children=[{kind:'text',value:ranges.join(' ')}];
     const min=visual.minLength??10, max=visual.maxLength??90;
     set(bar,'minLength',String(min));
     set(bar,'maxLength',String(max));
     set(bar,'showValue',visual.showValue===false?'0':undefined);
+    if(visual.gradient!==previous.gradient)set(bar,'gradient',visual.gradient===false?'0':undefined);
     // MS-XLSX §2.6.30 requires 10/90 in the fallback for an extended 0/100.
     const fallback=child(base,base.name.namespaceUri,'dataBar')!;
     set(fallback,'minLength',String(min===0 && max===100?10:min));
@@ -162,4 +161,42 @@ export function writeLinkedDataBar(binding:Binding,root:Node,base:Node,ranges:st
             node.children.unshift(value);
         }
     }
+}
+
+
+function linkBase(base:Node,id:string) {
+    const marker=element('x14',x14,'id');
+    setOoxmlAttribute(marker,ooxmlName('xmlns','x14',OOXML_NAMESPACE.xmlns),x14);
+    marker.children.push({kind:'text',value:id});
+    ensureExtension(base,linkUri).children.push(marker);
+}
+
+// A solid fill needs a linked extension. Readers without extension support
+// still get a complete base rule with the same color, thresholds and range.
+export function attachDataBar(root:Node,base:Node,ranges:string[],visual:Visual,id:string) {
+    const ext=ensureExtension(root,collectionUri);
+    const container=child(ext,x14,'conditionalFormattings')??element('x14',x14,'conditionalFormattings');
+    if(!ext.children.includes(container))ext.children.push(container);
+    const group=element('x14',x14,'conditionalFormatting');
+    setOoxmlAttribute(group,ooxmlName('xmlns','x14',OOXML_NAMESPACE.xmlns),x14);
+    setOoxmlAttribute(group,ooxmlName('xmlns','xm',OOXML_NAMESPACE.xmlns),xm);
+    if(container.name.prefix==='x14')
+        setOoxmlAttribute(container,ooxmlName('xmlns','x14',OOXML_NAMESPACE.xmlns),x14);
+    const rule=element('x14',x14,'cfRule'),scope=element('xm',xm,'sqref');
+    set(rule,'type','dataBar');
+    set(rule,'id',id);
+    const bar=element('x14',x14,'dataBar');
+    set(bar,'negativeBarColorSameAsPositive','1');
+    set(bar,'axisPosition','none');
+    for(const threshold of visual.thresholds){
+        const bound=element('x14',x14,'cfvo');
+        set(bound,'type',threshold.type);
+        bar.children.push(bound);
+    }
+    rule.children.push(bar);
+    group.children.push(rule,scope);
+    container.children.push(group);
+    linkBase(base,id);
+    const list=child(root,root.name.namespaceUri,'extLst')!;
+    writeLinkedDataBar({id,root,list,ext,container,group,rule,bar,scope},root,base,ranges,{kind:'dataBar',thresholds:[]},visual);
 }

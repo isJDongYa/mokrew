@@ -274,6 +274,7 @@ function validateVisualPayload(type, visual) {
         if ((visual.minLength ?? 10) > (visual.maxLength ?? 90))
             throw new RangeError('XLSX dataBar minLength cannot exceed maxLength');
         validateOptionalBoolean(visual.showValue, 'dataBar showValue');
+        validateOptionalBoolean(visual.gradient, 'dataBar gradient');
         validateVisualColor(visual.color, 'dataBar color');
     }
     else {

@@ -89,6 +89,7 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
                 tabColor,
                 addResource(path) { paths.add(path); return addResource(path); },
                 readXmlPart: parsed.readXmlPart,
+                conditionalDateSystem: xlsxCalendarSystem(workbookModel),
                 refreshDateSystem: parsed.refreshDisplay ? xlsxCalendarSystem(workbookModel) : undefined,
                 advancedData: workbookModel.advancedData,
             });
@@ -301,7 +302,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             }
         }
     }
-    applyConditionalFormattingToCells(rows, conditionalFormattingRules);
+    applyConditionalFormattingToCells(rows, conditionalFormattingRules, undefined, undefined, undefined, options.conditionalDateSystem);
     const dimension = getAttribute(findDescendant(worksheetDocument, 'dimension'), 'ref');
     const dimensionRange = dimension ? parseSpreadsheetRange(dimension) : null;
     if (dimensionRange) {

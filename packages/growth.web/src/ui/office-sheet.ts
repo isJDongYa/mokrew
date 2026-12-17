@@ -1,6 +1,7 @@
+import {conditionalMenu} from './sheet-conditional-tools.js';
 import {axisMenu} from './sheet-axes-menu.js';
 import {askMerge,mergePreference,mergeSettings} from './sheet-merge-actions.js';
-import {tableStyleTools} from './sheet-table-styles.js';
+import {tableStyleTools,tableStyleGallery} from './sheet-table-styles.js';
 import {cancelHeaderFreeze,queueHeaderFreeze} from './sheet-freeze.js';
 import {sheetOutlineActions} from './sheet-outline-tools.js';
 import type {SheetOutlineGroup} from './sheet-outline.js';
@@ -565,7 +566,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   };
   const styleOptions = namedStyles.filter(item => !item.hidden).map(item => {
     const name = stringValue(item.name);
-    return {value:name,label:name,paint:{backgroundColor:'',backgroundImage:'',...object(item.preview)}};
+    const keepFill=item.builtinId===15||item.builtinId===25;
+    return {value:name,label:name,paint:{...(!keepFill&&{backgroundColor:'',backgroundImage:''}),...object(item.preview)}};
   });
   const sheetCommand = (kind: string, fields: Fields = {}) => sheetId ? { kind: 'workbook.' + kind, sheetId, ...fields } : undefined;
   const boundary = { row: first.row, column: first.column };
@@ -764,17 +766,17 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const tableColumnInfo = table && records(table.columns)[tableColumn];
   const tableCommand = (action: string, properties: Fields = {}): Fields => command('manageStructuredTable',
     { action, ...(table ? { tableId: table.id } : {}), ...properties });
-  const tableSwatch=(group:string,index:number,apply:(name:string)=>void)=>{
-    const name='TableStyle'+group+index;
-    const sample=button(name,()=>apply(name));
-    const accent=solidColor(object(theme.colors)['accent'+(index-1)])||
-      ['#60666b','#4482ba','#ce7641','#94989e','#cb9b2f','#5587c7','#56936c'][index-1]!;
-    sample.style.setProperty('--table-accent',accent);
-    sample.dataset.variant=group;
-    sample.title=sample.dataset.hint=name;
-    sample.setAttribute('aria-pressed',String(name===object(table?.style).name));
-    sample.replaceChildren(...Array.from({length:12},()=>element('i')));
-    return sample;
+  const tableColors=['#156082','#e97132','#196b24','#0f9ed5','#a02b93','#4ea72e']
+    .map((fallback,i)=>solidColor(object(theme.colors)['accent'+(i+1)])||fallback);
+  const activeTable=()=>{
+    const selection=selected();
+    if(!selection)return;
+    const active=sheets.find(s=>s.id===selection.sheet);
+    return records(active?.tables).find(item=>{
+      const area=sheetRange(stringValue(item.range));
+      return area&&selection.row>=area.start.row&&selection.row<=area.end.row&&
+        selection.column>=area.start.column&&selection.column<=area.end.column;
+    });
   };
   const makeTable=async(anchor:HTMLElement,styleName?:string)=>{
     const selection=selected();
@@ -800,14 +802,11 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     });
   };
   const tableStyles=tools.action(['表格样式','Format as table'],'table-2',anchor=>{
-    const panel=element('div','menu sheet-table-gallery');
-    panel.setAttribute('role','dialog');
-    for(const group of ['Light','Medium','Dark'])for(let i=1;i<=7;i++)panel.append(tableSwatch(group,i,name=>{
-      tools.app.popups.closeAll();
-      if(table)dispatch(command('updateTable',{tableId:table.id,style:{...object(table.style),name}}));
+    const selectedTable=activeTable();
+    tableStyleGallery(tools,anchor,object(selectedTable?.style),tableColors,name=>{
+      if(selectedTable)dispatch(command('updateTable',{tableId:selectedTable.id,style:{...object(selectedTable.style),name}}));
       else tools.app.act(()=>makeTable(anchor,name));
-    }));
-    tools.app.popups.open(anchor,panel);
+    });
   },{disabled:!sheetId||sheetProtected});
   const currentFilter=object(table?table.filter:sheet.autoFilter);
   const filterRef=stringValue(currentFilter.reference);
@@ -1184,36 +1183,9 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const conditions=()=>{
     const manage=(anchor:HTMLElement)=>{const selection=selected();if(selection)conditionalFormat(anchor,selection)};
     const main=tools.action(['条件格式','Conditional formatting'],'palette',manage,{disabled:!sheetId});
-    const title=(zh:string,en:string)=>tools.label([zh,en]);
-    const rule=(data:Fields)=>command('setConditionalFormattingRule',{priority:1,ranges:[range],stopIfTrue:false,formulas:[],...data});
-    const marks=[{type:'min'},{type:'max'}],color=(rgb:string)=>({kind:'rgb',rgb:'FF'+rgb});
-    const visuals=[
-      {caption:['数据条','Data bars'] as Caption,visual:{kind:'dataBar',thresholds:marks,color:color('4472C4')}},
-      {caption:['色阶','Color scales'] as Caption,visual:{kind:'colorScale',thresholds:marks,colors:[color('FEE68C'),color('4BB389')]}},
-      {caption:['图标集','Icon sets'] as Caption,visual:{kind:'iconSet',iconSet:'3TrafficLights1',
-        thresholds:[0,33,67].map(value=>({type:'percent',value:String(value)}))}},
-    ];
-    const arrow=tools.menu(['条件格式选项','Conditional formatting options'],'chevron-down',[
-      {label:title('突出显示单元格规则','Highlight cells rules'),run:()=>{},children:[
-        ...([['greaterThan','大于','Greater than'],['lessThan','小于','Less than'],['equal','等于','Equal to']] as const).map(([operator,zh,en])=>({
-          label:title(zh,en),run:()=>tools.app.form(main,[
-            {id:'value',label:title(zh,en),type:'number',value:'0'},{id:'fill',label:title('填充颜色','Fill color'),type:'color',value:'#ffc7ce'}],
-            async v=>tools.dispatch(rule({type:'cellIs',operator,formulas:[v.value],format:{fill:v.fill}})))})),
-        tools.item(['重复值','Duplicate values'],rule({type:'duplicateValues',format:{fill:'#ffc7ce'}})),
-        tools.item(['唯一值','Unique values'],rule({type:'uniqueValues',format:{fill:'#c6efce'}}))]},
-      {label:title('项目选取规则','Top/bottom rules'),run:()=>{},children:[
-        ...([['前 10 项','Top 10',false,false],['后 10 项','Bottom 10',true,false],['前 10%','Top 10%',false,true],['后 10%','Bottom 10%',true,true]] as const)
-          .map(([zh,en,bottom,percent])=>({label:title(zh,en),run:()=>tools.app.form(main,[{id:'rank',label:title(zh,en),type:'number',value:'10'}],
-            async v=>tools.dispatch(rule({type:'top10',rank:Number(v.rank),bottom,percent,format:{fill:'#ffc7ce'}})))})),
-        tools.item(['高于平均值','Above average'],rule({type:'aboveAverage',aboveAverage:true,format:{fill:'#c6efce'}})),
-        tools.item(['低于平均值','Below average'],rule({type:'aboveAverage',aboveAverage:false,format:{fill:'#ffc7ce'}}))]},
-      ...visuals.map(({caption,visual})=>tools.item(caption,rule({type:visual.kind,visual}))),
-      {label:title('新建规则','New rule'),run:()=>manage(main)},
-      {label:title('清除规则','Clear rules'),run:()=>{},children:[
-        {label:title('清除所选单元格的规则','Clear rules from selected cells'),run:()=>rangeTools.remove('conditions')},
-        {label:title('清除整个工作表的规则','Clear rules from entire sheet'),run:()=>rangeTools.remove('sheetConditions')}]},
-      {label:title('管理规则','Manage rules'),run:()=>manage(main)},
-    ],true,'position');
+    const arrow=tools.menu(['条件格式选项','Conditional formatting options'],'chevron-down',
+      ()=>conditionalMenu(tools,main,selected,formulaTools.pick,()=>manage(main),rangeTools.remove,stringValue(activeTable()?.range)),
+      true,'position');
     arrow.disabled=!sheetId||sheetProtected;
     return splitTool(main,arrow);
   };
@@ -1875,8 +1847,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       [option('showFirstColumn',['第一列','First column']),option('showLastColumn',['最后一列','Last column']),
         option('showColumnStripes',['镶边列','Banded columns'])]);
     styleOptions.classList.add('sheet-table-options');
-    const thumbnails=tableStyleTools(tools,tableStyle,['#156082','#e97132','#196b24','#0f9ed5','#a02b93','#4ea72e']
-      .map((fallback,i)=>solidColor(object(theme.colors)['accent'+(i+1)])||fallback),
+    const thumbnails=tableStyleTools(tools,tableStyle,tableColors,
       name=>view.sheetData('table-style-preview',{sheet:sheetId,tableId:table.id,style:name}),
       name=>dispatch(patchTable({name})),localPanels.beautify());
     const slicer=tools.action(['插入表格切片器','Insert table slicer'],'list-filter',anchor=>{

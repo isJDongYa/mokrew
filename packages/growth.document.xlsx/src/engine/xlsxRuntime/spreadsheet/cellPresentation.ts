@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Pure cell presentation functions. Neither the renderer nor the archive
 // reader is required to compute a style from an already bound AST.
+import { xlsxDateTimeToSerial } from './dateSerial.js';
 import { evaluateXlsxConditionalFormatting } from './dataSemantics.js';
 import { localHyperlink } from './localHyperlink.js';
 import { XLSX_INDEXED_COLORS } from './styleColor.js';
@@ -13,9 +14,15 @@ export function previewConditionalVisual(visual) {
         ...(visual.color ? { color: { ...visual.color } } : {}),
     };
 }
-export function applyConditionalFormattingToCells(rows, rules, formula, valueList, cellValue = conditionalCellValue) {
+export function conditionalCalendar(dateSystem, date = new Date()) {
+    const todaySerial=xlsxDateTimeToSerial({year:date.getFullYear(),month:date.getMonth()+1,day:date.getDate(),
+        hour:0,minute:0,second:0,nanosecond:0},dateSystem);
+    return {todaySerial,dateSystem};
+}
+export function applyConditionalFormattingToCells(rows, rules, formula, valueList, cellValue = conditionalCellValue, dateSystem='1900') {
     if (!rules.length) return;
     const cells = rows.flatMap(({ cells: rowCells }) => rowCells);
+    const calendar=rules.some(rule=>rule.type==='timePeriod')?conditionalCalendar(dateSystem):undefined;
     const stopped = new Set();
     const presentations = new Map();
     for (const rule of rules) {
@@ -30,7 +37,7 @@ export function applyConditionalFormattingToCells(rows, rules, formula, valueLis
             const value = cellValue(cell);
             const evaluateFormula = formula ? expression => formula(rule, cell, expression) : undefined;
             const visual = rule.visual ? conditionalVisualPresentation(rule.visual, value, visualValues, evaluateFormula) : undefined;
-            const matches = visual !== undefined || evaluateXlsxConditionalFormatting(rule, value, { values, evaluateFormula });
+            const matches = visual !== undefined || evaluateXlsxConditionalFormatting(rule, value, { ...calendar, values, evaluateFormula });
             if (!matches) continue;
             const presentation = presentations.get(cell.ref) ?? { ruleIds: [], matchedRuleIds: [], style: {}, visuals: [] };
             presentation.matchedRuleIds.push(rule.id);
@@ -91,7 +98,7 @@ export function conditionalVisualPresentation(visual, candidate, sorted, evaluat
         const minLength = visual.minLength ?? 10;
         const maxLength = visual.maxLength ?? 90;
         return {
-            kind: 'dataBar', percentage: round(minLength + ratio * (maxLength - minLength)),
+            kind: 'dataBar', ...(visual.gradient===false&&{gradient:false}), percentage: round(minLength + ratio * (maxLength - minLength)),
             color: conditionalColor(visual.color) ?? '#4472C4', showValue: visual.showValue !== false,
         };
     }

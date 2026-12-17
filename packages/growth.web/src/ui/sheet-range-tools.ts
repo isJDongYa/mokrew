@@ -50,9 +50,9 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     if(cells.some(c=>c.unavailable))throw new Error(label('源区域有尚未计算的公式','The source contains unevaluated formulas'));
     return cells.map(c=>({value:scalar(c),formula:!!c.formula,ref:sheetColumn(Number(c.column))+c.row}));
   };
-  const remove=(scope:string)=>tools.app.act(async()=>{
+  const remove=(scope:string,area?:string)=>tools.app.act(async()=>{
     const selection=active();
-    const result=await read({view:'selection-remove',sheet:selection.sheet,ranges:selection.ranges??[selection.range],scope});
+    const result=await read({view:'selection-remove',sheet:selection.sheet,ranges:area?[area]:selection.ranges??[selection.range],scope});
     verify(selection);
     await batch(records(result.commands));
   });

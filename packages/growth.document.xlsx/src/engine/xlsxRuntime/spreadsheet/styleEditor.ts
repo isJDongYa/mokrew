@@ -270,12 +270,19 @@ export function ensureXlsxCellStyle(entries, input, baseStyleIndex = 0) {
     const namedBase = selectedNamedStyle
         ? styles.cellStyleFormats[selectedNamedStyle.xfId]
         : undefined;
+    // Title and Total change the text or border. Keep each target's own
+    // number format when the built-in style supplies no formatting code.
+    const decorate = namedBase && [15,25].includes(selectedNamedStyle.builtinId)
+        && !selectedNamedStyle.customBuiltin && !namedBase.numFmtId && namedBase.applyNumberFormat !== true;
+    const previous = decorate ? resolveXlsxCellFormat(styles, baseStyleIndex) : undefined;
     const base = namedBase ? {
         ...namedBase,
         xfId: selectedNamedStyle.xfId,
-        applyNumberFormat: false,
+        numFmtId: previous?.numFmtId ?? namedBase.numFmtId,
+        applyNumberFormat: previous !== undefined && previous.numFmtId !== namedBase.numFmtId,
         applyFont: false,
-        applyFill: false,
+        ...(previous && namedBase.applyFill === false && {fillId: previous.fillId}),
+        applyFill: !!previous && namedBase.applyFill === false && previous.fillId !== namedBase.fillId,
         applyBorder: false,
         applyAlignment: false,
         applyProtection: false,
@@ -357,7 +364,7 @@ function importPresetCellStyle(root, namespaceUri, target, name) {
         ...optionalAttribute('iLevel', preset.outlineLevel),
     ]));
     synchronizeCount(cellStyles, namespaceUri, 'cellStyle');
-    return { xfId, presetBase: true };
+    return { xfId, builtinId:preset.builtinId, presetBase: true };
 }
 
 function mergeStylePatch(base, patch) {

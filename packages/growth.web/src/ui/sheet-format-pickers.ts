@@ -219,7 +219,7 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
       entry.addEventListener('focus',()=>entry.select());
     }
     control.setAttribute('aria-expanded','true');
-    const close = tools.app.popups.open(control,panel,false,false,'bottom',()=>{
+    const close = tools.app.popups.open(spec.gallery?control.getBoundingClientRect():control,panel,false,false,'bottom',()=>{
       spec.preview?.();
       control.setAttribute('aria-expanded','false');
     });
@@ -248,6 +248,7 @@ function renderSample(sample:HTMLElement,paint:Paint|undefined): void {
   if (paint.backgroundColor) sample.style.backgroundColor = paint.backgroundColor;
   if (paint.backgroundImage) sample.style.backgroundImage = paint.backgroundImage;
   if (paint.fontFamily) sample.style.fontFamily = sheetTextFamily(paint.fontFamily);
+  if (paint.fontSize) sample.style.fontSize = Math.min(18,Math.max(10,paint.fontSize))+'px';
   if (paint.fontWeight) sample.style.fontWeight = String(paint.fontWeight);
   if (paint.fontStyle) sample.style.fontStyle = paint.fontStyle;
   if (paint.textDecoration) sample.style.textDecoration = paint.textDecoration;

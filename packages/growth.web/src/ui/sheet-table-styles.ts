@@ -7,12 +7,9 @@ const entries=families.flatMap(([family,count])=>Array.from({length:count},(_,i)
 })));
 const neutral='#292929';
 
-export function tableStyleTools(tools:OfficeTools, style:Fields, colors:string[],
-  sample:(name:string)=>Promise<Fields>, apply:(name:string|null)=>void, more:HTMLButtonElement) {
-  const label=(cn:string,en:string)=>tools.label([cn,en]);
-  const current=entries.find(entry=>entry.name===style.name);
+function tableTiles(style:Fields,colors:string[]){
   const color=(i:number)=>i===0?neutral:colors[i-1]!;
-  const swatch=(entry:typeof entries[number],press:(name:string|null)=>void)=>{
+  const swatch=(entry:typeof entries[number],press:(name:string)=>void)=>{
     const {family,variant,accent,name}=entry;
     const item=button(name,()=>press(name),undefined,'sheet-table-sample');
     item.dataset.variant=family+'-'+variant;
@@ -23,6 +20,30 @@ export function tableStyleTools(tools:OfficeTools, style:Fields, colors:string[]
     item.replaceChildren(...Array.from({length:20},()=>element('i')));
     return item;
   };
+  return {color,swatch};
+}
+
+export function tableStyleGallery(tools:OfficeTools,anchor:HTMLElement,style:Fields,colors:string[],apply:(name:string)=>void){
+  const panel=element('div','menu sheet-table-gallery');
+  panel.setAttribute('role','dialog');
+  panel.ariaLabel=tools.label(['表格样式','Table styles']);
+  const labels={Light:tools.label(['浅色','Light']),Medium:tools.label(['中等深浅','Medium']),Dark:tools.label(['深色','Dark'])};
+  const {swatch}=tableTiles(style,colors);
+  const choose=(name:string)=>{tools.app.popups.closeAll();apply(name)};
+  for(const [group] of families){
+    const samples=element('div','sheet-table-family');
+    samples.setAttribute('role','group');samples.ariaLabel=labels[group];
+    for(const entry of entries)if(entry.family===group)samples.append(swatch(entry,choose));
+    panel.append(element('strong','',labels[group]),samples);
+  }
+  tools.app.popups.open(anchor.getBoundingClientRect(),panel);
+}
+
+export function tableStyleTools(tools:OfficeTools, style:Fields, colors:string[],
+  sample:(name:string)=>Promise<Fields>, apply:(name:string|null)=>void, more:HTMLButtonElement) {
+  const label=(cn:string,en:string)=>tools.label([cn,en]);
+  const current=entries.find(entry=>entry.name===style.name);
+  const {color,swatch}=tableTiles(style,colors);
   const clear=(press:(name:null)=>void)=>{
     const title=label('无表格样式','No table style');
     const item=button(title,()=>press(null),undefined,'sheet-table-sample');

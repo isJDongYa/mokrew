@@ -2887,8 +2887,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     }, (sheet, start, end) => { sheetView?.locate(sheet, start, end) });
   }
 
-  function sheetPalette(selection:SheetSelection|undefined): SheetPalette {
-    return {theme:obj(obj(snapshot.workbook).theme),storage:savedSheet,preview:paint=>sheetView?.previewFormat(selection,paint)};
+  // The ribbon can outlive a change of cell. Give its preview the same live
+  // target as its style command. Context menus keep their explicit selection.
+  function sheetPalette(selection?:SheetSelection): SheetPalette {
+    return {theme:obj(obj(snapshot.workbook).theme),storage:savedSheet,preview:paint=>sheetView?.previewFormat(selection ?? sheetTarget,paint)};
   }
 
   function syncRibbon(): void {
@@ -3120,7 +3122,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           { mode:sheetPainter ? sheetPainter.persistent ? 'persistent' : 'once' : undefined,
             toggle:(selection,persistent=false)=>setSheetPainter(sheetPainter?.persistent===persistent ? undefined
               : {sheetId:selection.sheet,cell:selection.cell,range:selection.range,persistent}) },
-          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(sheetTarget),{
+          selectedDrawing?.kind === 'image' ? () => sheetView?.cropSelectedPicture() : undefined,sheetPalette(),{
             previewSort:range=>sheetView?.previewSort(range),
             sort:(command,undoRange)=>{
               const at=sheetView?.selectionAnchor();
