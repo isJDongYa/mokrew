@@ -37,10 +37,18 @@ for(const nested of [false,true]){
       const {revision}=await status();
       const args={id,revision,requestId:'replace-once'};
       const edit={pageNumber:1,target:selection,flow:'preserve-position',replacements:[{start:7,end:8,text:'8'}]};
-      const submit=()=>route==='adapter'?send('document.command',{...args,command:{kind:'pdf.replaceText',...edit}})
-        :send('document.pdfEdit',{...args,edit:{operation:'replaceText',...edit}});
+      const submit=(channel=route,parameters=args,change=edit)=>channel==='adapter'
+        ?send('document.command',{...parameters,command:{kind:'pdf.replaceText',...change}})
+        :send('document.pdfEdit',{...parameters,edit:{operation:'replaceText',...change}});
+      const alternate=route==='adapter'?'intent':'adapter';
+      const oldState=await status();
+      await assert.rejects(submit(alternate,{...args,requestId:'staged-only'},
+        {...edit,replacements:[{start:7,end:99,text:'9'}]}));
+      assert.deepEqual(await status(),oldState);
+      assert.deepEqual(await readSurface(id),before);
       const reply=await submit();
       assert.equal((await submit()).duplicate,true);
+      await assert.rejects(submit(alternate,{...args,requestId:'late-path'}),/版本|revision/u);
       assert.equal((await status()).revision,reply.revision);
       const changed=await readSurface(id);
       assert.equal(changed.calls[1].text,'CARD 418');
@@ -58,7 +66,7 @@ for(const nested of [false,true]){
       assert.notEqual(fresh,id);
       const reopened=await readSurface(fresh);
       assert.deepEqual(reopened,changed);
-      results.push({before,changed,reopened,saved:sha(bytes)});
+      results.push({before,changed,reopened,saved:sha(bytes),fallbackAfterRejection:true,lateSubmission:'rejected'});
     });
   }
   assert.deepEqual(results[0],results[1]);

@@ -130,5 +130,32 @@ for(const show of [false,true,false]){
 }
 assert.equal(report.layers[0].sha,report.layers[2].sha);assert.notEqual(report.layers[0].sha,report.layers[1].sha);
 assert.equal(base.ast(),root);assert.deepEqual(base.state(),state);assert.equal(sha(base.serialize()),report.sources[layered]);
-await app.close(layered);save('views',report);
+// Unlike a temporary inspection, committing the layer's default must move
+// the drawing and the ordinary hit target onto the same document revision.
+report.committedLayers=[];
+async function committedLayer(id,visible,label){
+  const image=await tile(id,1,420,300);
+  const text=await agent(id,'text');
+  const item=text.items.find(v=>v.text==='HIDDEN-118');
+  const target=await agent(id,'page',{point:[121,159],intent:'text'});
+  assert.equal(target.revision,image.revision);assert.equal(target.revision,text.revision);
+  assert.equal(Boolean(item),visible);
+  assert.equal(target.hit.selected,visible?item.editTarget.nodeId:null);
+  if(!visible)assert.deepEqual(target.hit.candidates,[]);
+  const digest=sha(image.bytes);
+  assert.equal(digest,report.layers[Number(visible)].sha);
+  report.committedLayers.push({label,visible,revision:target.revision,selected:target.hit.selected,digest});
+}
+base.apply({kind:'pdf.setOptionalContentGroupVisibility',groupId:layer.id,visible:true});
+await committedLayer(layered,true,'commit');
+assert.ok(base.undo());assert.equal(base.ast(),root);
+await committedLayer(layered,false,'undo');
+assert.ok(base.redo());
+await committedLayer(layered,true,'redo');
+const savedLayer='layer-visible.pdf';
+fs.writeFileSync(join(out,savedLayer),base.serialize(),{flag:'wx'});
+await app.close(layered);
+await open(savedLayer,fs.readFileSync(join(out,savedLayer)));
+await committedLayer(savedLayer,true,'reopen');
+await app.close(savedLayer);save('views',report);
 console.log('Verified anchored markup, image and text in 24 maps, a stale request, and three optional-layer choices');
