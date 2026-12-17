@@ -36,6 +36,12 @@ export function changePrecision(code:string, delta:number, raw:string) {
   return changed ? result : undefined;
 }
 
+export function moneyFormat(sign:string,accounting:boolean){
+  const currency=sign?'"'+sign+'"':'';
+  return accounting?'_('+currency+'* #,##0.00_);_('+currency+'* (#,##0.00);_('+currency+'* "-"??_);_(@_)':
+    currency+'#,##0.00;[Red]-'+currency+'#,##0.00';
+}
+
 export function numberActions(tools:OfficeTools,selection:SheetSelection|undefined,command:StyleCommand) {
   const code=stringValue(selection?.style?.numberFormat);
   const shortcut=(label:Caption,text:string,format:string|undefined)=>{
@@ -49,20 +55,23 @@ export function numberActions(tools:OfficeTools,selection:SheetSelection|undefin
     action.replaceChildren(element('b','sheet-number-symbol',text));
     return action;
   };
-  const currency=(sign:string,accounting=false)=>{
-    const money=sign?'"'+sign+'"':'';
-    return accounting?'_('+money+'* #,##0.00_);_('+money+'* (#,##0.00);_('+money+'* "-"??_);_(@_)':
-      money+'#,##0.00;[Red]-'+money+'#,##0.00';
+  const key=tools.app.storage(':sheet:money');
+  const current=localStorage.getItem(key)==='accounting';
+  const use=(accounting:boolean)=>{
+    const update=command({numberFormat:moneyFormat('¥',accounting)});
+    if (!update) return;
+    localStorage.setItem(key,accounting?'accounting':'currency');
+    tools.app.act(()=>tools.dispatch(update));
   };
-  const money=splitTool(shortcut(['货币','Currency'],'¥',currency('¥')),tools.menu(['货币和会计格式','Currency and accounting'],'chevron-down',[
-    ...(['¥','$','€','£','HK$'] as const).flatMap(sign=>[false,true].map(accounting=>{
-      const format=currency(sign,accounting);
-      return {...tools.item(accounting?[sign+' 会计专用',sign+' Accounting']:[sign+' 货币',sign+' Currency'],command({numberFormat:format})),checked:code===format};
-    })),
-    tools.item(['无符号会计格式','Accounting without symbol'],command({numberFormat:currency('',true)})),
+  const main=tools.action(current?['会计专用','Accounting']:['货币','Currency'],current?'calculator':'coins',
+    ()=>use(current),{compact:true,disabled:!command({})});
+  main.dataset.moneyMode=current?'accounting':'currency';
+  const money=splitTool(main,tools.menu(['货币和会计格式','Currency and accounting'],'chevron-down',[
+    {label:tools.label(['货币','Currency']),icon:'coins',run:()=>use(false),disabled:main.disabled},
+    {label:tools.label(['会计专用','Accounting']),icon:'calculator',run:()=>use(true),disabled:main.disabled},
   ],true,'position'));
   return [money,shortcut(['百分比','Percent style'],'%','0%'),
-    shortcut(['千分位','Comma style'],',',currency('',true)),
+    shortcut(['千分位','Comma style'],',',moneyFormat('',true)),
     shortcut(['增加小数位','Increase decimal'],'.0→',changePrecision(code,1,selection?.value??'')),
     shortcut(['减少小数位','Decrease decimal'],'←.0',changePrecision(code,-1,selection?.value??''))];
 }

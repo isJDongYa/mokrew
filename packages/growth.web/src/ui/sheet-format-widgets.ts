@@ -19,7 +19,7 @@ export function numberCategories(local:Local,code:HTMLInputElement) {
   const digits=input('',String(code.value.match(/\.(0+)/u)?.[1]?.length??2),'number');
   digits.min='0'; digits.max='30';
   const symbol=element('select');
-  for (const mark of ['¥','$','€','£','₩']) symbol.add(new Option(mark,mark));
+  for (const mark of ['¥','$','€','£','HK$','₩','']) symbol.add(new Option(mark||local(['无符号','None']),mark));
   const negative=element('select');
   for (const mark of ['-1234','(1234)','[Red]-1234','[Red](1234)']) negative.add(new Option(mark,mark));
   const types=element('select');

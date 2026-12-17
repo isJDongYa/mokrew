@@ -17,7 +17,7 @@ type ConditionalVisual =
   | { kind: 'colorScale'; color: string };
 export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formula?: string; formulaBarValue?: string; style?: CellStyle;
   textKind?: string; occupied?: boolean; richText?: SheetRichText;
-  temporal?: { kind: string };
+  temporal?: { kind:string; serial?:number; value?:{year:number;month:number;day:number;hour:number;minute:number;second:number;nanosecond?:number} };
   dataType?: { type: string; icon?: { value: string; visible: boolean } };
   styleDiagnostic?: { code:'invalid-style-index'; value:string; styleCount:number; fallback:number };
   calculationIssue?: {state:'cached'|'pending'; name:string; code:string; source:string; dependency?:string};
@@ -121,7 +121,9 @@ export function paintSheetText(container: HTMLElement, cell: Cell, size: SheetCe
     content.className = 'worksheet-cell-line';
     content.dataset.alignment = alignment;
     content.style.height = line.height + 'px';
-    content.style.textAlign = alignment;
+    content.style.textAlign = line.centered?'center':line.letterSpacing||line.wordSpacing?'left':alignment;
+    if (line.wordSpacing) content.style.wordSpacing=line.wordSpacing+'px';
+    if (line.letterSpacing) content.style.letterSpacing=line.letterSpacing+'px';
     if (line.height > line.baseHeight) content.classList.add('worksheet-cell-pronunciations');
     for (const atom of line.units) {
       const base = document.createElement('span');
@@ -250,6 +252,21 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
     if (cell.textKind === 'error' && !cell.cellImage) td.dataset.cellDisplay = 'error';
     if (kind==='fill' || kind==='width-overflow') td.dataset.cellDisplay=kind;
     const presentation=kind==='original' ? cell : {...cell,richText:undefined,value};
+    const prefix=kind==='original' && !layout.angle && cell.textKind==='number'
+      && style.horizontalMode==='general' && /^_\("([^"]+)"\* /u.exec(style.numberFormat??'')?.[1];
+    if (prefix && value.startsWith(prefix)) {
+      const symbol={...cell,value:prefix,textKind:'text',style:{...style,textAlign:'left'}};
+      const amount={...cell,value:value.slice(prefix.length)};
+      const measure=browserMeasure(td.ownerDocument);
+      const labelLayout=sheetTextLayout(prefix,textStyle(symbol),undefined,natural.width,measure);
+      const valueLayout=sheetTextLayout(amount.value,textStyle(amount),undefined,natural.width,measure);
+      if(labelLayout.boxWidth+valueLayout.boxWidth+2*sheetTextPadding.horizontal<natural.width){
+        paintSheetText(content,symbol,natural,labelLayout,inset,pageScale);
+        paintSheetText(content,amount,natural,valueLayout,inset,pageScale);
+        td.dataset.cellDisplay='accounting';
+        return;
+      }
+    }
     paintSheetText(content,presentation,natural,layout,inset,pageScale);
   }
 }

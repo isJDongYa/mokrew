@@ -1,7 +1,7 @@
 export type SheetTextStyle = {
   fontFamily?: string; fontSize?: number; fontWeight?: number; fontStyle?: string; color?: string;
   textDecoration?: string; doubleUnderline?: boolean; verticalAlign?: string; textAlign?: string; whiteSpace?: string;
-  textRotation?: number; indent?: number; shrinkToFit?: boolean; readingOrder?: number;
+  textRotation?: number; horizontalMode?:string; indent?: number; shrinkToFit?: boolean; readingOrder?: number;
 };
 export type SheetTextRun = { text: string; style?: SheetTextStyle };
 export type SheetPronunciation = { start: number; end: number; text: string; style?: SheetTextStyle; alignment?: string; type?: string };
@@ -12,7 +12,7 @@ type TextUnit = {
   pronunciation?: SheetPronunciation; space?: boolean;
 };
 export type SheetTextLayout = {
-  lines: { units: TextUnit[]; width: number; height: number; baseHeight: number }[];
+  lines: { units: TextUnit[]; width: number; height: number; baseHeight: number; wordSpacing?:number; letterSpacing?:number; centered?:boolean }[];
   width: number; height: number; boxWidth: number; boxHeight: number; angle: number; scale: number; indent: number;
 };
 
@@ -81,7 +81,9 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
   const stacked = style.textRotation === 255;
   const finiteWidth = Math.max(0, available - 2 * sheetTextPadding.horizontal);
   const indent = Math.max(0, style.indent ?? 0) * 3 * measure(' ', style).width;
-  const limit = Math.max(1, finiteWidth - indent);
+  const distributed=style.horizontalMode==='distributed';
+  const justify=style.horizontalMode==='justify';
+  const limit = Math.max(1, finiteWidth - indent * (distributed?2:1));
   const paragraphs: { start: number; end: number }[] = [];
   let start = 0;
   for (const boundary of text.matchAll(lineBreak)) {
@@ -146,6 +148,25 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
     }
     plain(cursor, paragraph.end);
     if (line.length || lines.length === firstLine) flush();
+    if ((distributed||justify) && Number.isFinite(limit) && !style.textRotation) {
+      // Justify wraps before the last line. Distributed alignment uses both
+      // insets and centers single Latin words, including the final line.
+      for (let i=firstLine;i<lines.length-(distributed?0:1);i++) {
+        const row=lines[i]!;
+        while (row.units.length>1 && row.units.at(-1)?.space) row.width-=row.units.pop()!.width;
+        const remaining=limit-row.width;
+        if (!row.units.length || remaining<=0) continue;
+        const text=row.units.flatMap(unit=>unit.runs.map(run=>run.text)).join('');
+        const spaces=text.match(/[ \u3000]/gu)?.length??0;
+        if (spaces) row.wordSpacing=remaining/spaces;
+        else if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text) &&
+            !row.units.some(unit=>unit.pronunciation) && [...graphemes.segment(text)].length>1) {
+          row.letterSpacing=remaining/([...graphemes.segment(text)].length-1);
+        } else if (distributed) row.centered=true;
+        else continue;
+        row.width=limit;
+      }
+    }
   }
   const width = lines.reduce((maximum, line) => Math.max(maximum, line.width), 0);
   const height = lines.reduce((total, line) => total + line.height, 0);
@@ -160,7 +181,7 @@ export function sheetTextLayout(text: string, style: SheetTextStyle, rich: Sheet
 
 export function sheetTextCanOverflow(cell: { value?: unknown; style?: SheetTextStyle; textKind?: string; richText?: SheetRichText }) {
   return cell.textKind === 'text' && typeof cell.value === 'string' && !!cell.value && !/[\r\n]/u.test(cell.value)
-    && cell.style?.whiteSpace !== 'pre-wrap' && !cell.style?.shrinkToFit && !cell.style?.textRotation;
+    && !['justify','distributed'].includes(cell.style?.horizontalMode??'') && cell.style?.whiteSpace !== 'pre-wrap' && !cell.style?.shrinkToFit && !cell.style?.textRotation;
 }
 
 type CellTextStyle = SheetTextStyle & {
@@ -187,7 +208,8 @@ export function sheetCellTextStyle<T extends CellTextStyle>(cell: CellTextInput<
 
 export function sheetCellAlignment(cell: CellTextInput): 'left' | 'center' | 'right' {
   const style = sheetCellTextStyle(cell);
-  if(style.horizontalMode==='fill')return 'left';
+  if(style.horizontalMode==='fill'||style.horizontalMode==='justify')return 'left';
+  if(style.horizontalMode==='distributed')return 'center';
   const horizontal = style.textAlign ?? style.horizontal;
   if (horizontal === 'left' || horizontal === 'center' || horizontal === 'right') return horizontal;
   if (cell.textKind === 'boolean' || cell.textKind === 'error') return 'center';
@@ -212,7 +234,7 @@ export function sheetCellPresentation(cell:CellTextInput,width:number,measure:Sh
   const style=sheetCellTextStyle(cell);
   const text=String(cell.value??'');
   const layout=sheetTextLayout(text,style,cell.richText,width,measure);
-  const available=width-2*sheetTextPadding.horizontal-layout.indent;
+  const available=width-2*sheetTextPadding.horizontal-layout.indent*(style.horizontalMode==='distributed'?2:1);
   const substituted=(value:string,kind:'fill'|'compact'|'width-overflow')=>({
     value,kind,layout:sheetTextLayout(value,style,undefined,width,measure),
   });

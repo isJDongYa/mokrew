@@ -1552,6 +1552,17 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   function editableText(cell:Cell|undefined):string {
     if(cell?.cellImage && !cell.formula)return '';
     const raw=cell?.formulaBarValue??scalar(cell?.value);
+    const date=cell?.temporal?.value;
+    if (!cell?.formula && cell?.textKind==='number' && date &&
+        ['calendar','time','excel1900LeapDay'].includes(cell.temporal!.kind)) {
+      const pair=(n:number)=>String(n).padStart(2,'0');
+      const calendar=date.year+'/'+date.month+'/'+date.day;
+      const time=[date.hour,date.minute,date.second].map(pair).join(':');
+      const millis=Math.round((date.nanosecond??0)/1e6);
+      const fraction=millis>0 && millis<1000 ? '.'+String(millis).padStart(3,'0').replace(/0+$/u,'') : '';
+      if(cell.temporal!.kind==='time' && (cell.temporal!.serial??1)<1)return time+fraction;
+      return calendar+((time!=='00:00:00'||fraction||cell.temporal!.kind==='time')?' '+time+fraction:'');
+    }
     if(!cell||cell.formula||cell.textKind==='string'||!cell.style?.numberFormat?.match(/^[0#,.]+%/u))return raw;
     // Move the decimal point in the original numeric text, preserving all round-trip digits.
     const match=/^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/iu.exec(String(cell.rawValue??raw));
@@ -2893,7 +2904,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     writing = true;
     updateFormula();
     activePane?.scroller.focus({ preventScroll: true });
-    const pending = options.commit(draft.sheetId, draft.cell, value, dateOrder, {
+    const calendarOrder=cells.get(draft.cell)?.temporal && /^\d{4}[./-]/u.test(value) ? 'year-month-day' : dateOrder;
+    const pending = options.commit(draft.sheetId, draft.cell, value, calendarOrder, {
       before: draft.selection, after, revision: options.revision, textOnly: draft.textOnly, numberFormat: draft.numberFormat,
       richTextEdits: draft.richText?.edits, groupedSheets:draft.groupedSheets,
     }).then(result => {

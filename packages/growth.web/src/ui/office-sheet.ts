@@ -52,7 +52,7 @@ import type { createSheetClipboard } from './sheet-clipboard.js';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingBox, sheetColumn, sheetRowPoints, sheetLimits, sheetRange, sheetPaperDimensions } from '@mokrew/document/sheet-layout';
 import type { SheetLayout } from '@mokrew/document/sheet-layout';
 import { openSpellingLanguage, openProofTools } from './sheet-proof-tools.js';
-import { splitTool, numberActions, stepSize } from './sheet-style-actions.js';
+import { splitTool, moneyFormat, numberActions, stepSize } from './sheet-style-actions.js';
 import { icon, input, element, button } from './dom.js';
 import { numeric, object, records, solidColor, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeField, OfficeOption, OfficeTab } from './office-ribbon.js';
@@ -72,12 +72,18 @@ import { sheetFormatPicker } from './sheet-format-pickers.js';
 import type { SheetPalette } from './sheet-format-pickers.js';
 import { sheetNumberField } from './sheet-number-field.js';
 
-const numberFormats: readonly OfficeOption[] = [
-  ['General', ['常规', 'General']], ['0', ['整数', 'Integer']], ['0.00', ['数值', 'Number']],
-  ['#,##0.00', ['千位分隔', 'Thousands']], ['¥#,##0.00', ['货币', 'Currency']], ['0.00%', ['百分比', 'Percent']],
-  ['_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)',['会计专用','Accounting']],
-  ['# ?/?',['分数','Fraction']],['yyyy"年"m"月"d"日"',['长日期','Long date']],
-  ['yyyy-mm-dd', ['日期', 'Date']], ['hh:mm:ss', ['时间', 'Time']], ['0.00E+00', ['科学计数', 'Scientific']], ['@', ['文本', 'Text']],
+const numberFormats: readonly [string,Caption,string][] = [
+  ['General', ['常规','General'],'list'],
+  ['0.00', ['数值','Number'],'hash'],
+  [moneyFormat('¥',false), ['货币','Currency'],'coins'],
+  [moneyFormat('¥',true), ['会计专用','Accounting'],'calculator'],
+  ['yyyy/m/d', ['短日期','Short date'],'calendar-days'],
+  ['yyyy"年"m"月"d"日"', ['长日期','Long date'],'calendar-days'],
+  ['hh:mm:ss', ['时间','Time'],'clock'],
+  ['0.00%', ['百分比','Percent'],'percent'],
+  ['# ?/?', ['分数','Fraction'],'divide'],
+  ['0.00E+00', ['科学记数','Scientific'],'superscript'],
+  ['@', ['文本','Text'],'type'],
 ];
 const drawingShapes: readonly OfficeOption[] = [
   ['rect',['矩形','Rectangle']], ['roundRect',['圆角矩形','Rounded rectangle']], ['ellipse',['椭圆','Ellipse']],
@@ -453,47 +459,76 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   function numberSelector(){
     const value=stringValue(style.numberFormat)||'General';
     const mixed=mixedStyle('numberFormat');
-    const options=[...numberFormats];
+    const options:OfficeOption[]=numberFormats.map(([code,caption])=>[code,caption]);
+    options.push(['0',['整数','Integer']],['#,##0.00',['千位分隔','Thousands']],['yyyy-mm-dd',['日期','Date']]);
     if(!options.some(([code])=>code===value)){
       const caption:Caption=value.startsWith('_(')?['会计专用','Accounting']:value.includes('%')?['百分比','Percentage']:
         /[¥$€£₩]/u.test(value)?['货币','Currency']:/^[0#,]+(\.0+)?$/u.test(value)?['数值','Number']:['自定义','Custom'];
       options.unshift([value,caption]);
     }
+    const choose=(code:string)=>{
+      const active=selected();
+      if(!active)return;
+      if(code==='more'){
+        select.value=mixed?'':value;
+        editCellFormat(select,active,'number');
+      }else if(code!==(stringValue(active.style?.numberFormat)||'General')||active.mixedStyles?.includes('numberFormat')){
+        dispatch(styleCommand({numberFormat:code}));
+      }
+    };
     const select=sheetStyleSelect(tools,['数字格式','Number format'],value,[...options,['more',['其他数字格式…','More number formats…']]],mixed,
-      styleCommand({})?code=>{
-        if(code==='more'){
-          select.value=mixed?'':value;
-          if(target)editCellFormat(select,target,'number');
-        }else dispatch(styleCommand({numberFormat:code}));
-      }:undefined);
-    select.addEventListener('pointerdown',event=>{
-      if(event.button!==0||!target||select.disabled)return;
-      event.preventDefault();
+      styleCommand({})?choose:undefined);
+    const open=()=>{
+      const active=selected();
+      if(!active||select.disabled)return;
       const panel=element('div','menu sheet-numeric-options');
       panel.setAttribute('role','listbox');
-      const buttons=options.map(([code,caption])=>{
+      panel.setAttribute('aria-label',tools.label(['数字格式','Number format']));
+      const buttons=numberFormats.map(([code,caption,glyph])=>{
         const item=button(tools.label(caption),()=>{
           tools.app.popups.close(true);
-          if(code!==value||mixed)dispatch(styleCommand({numberFormat:code}));
-        },undefined,'flat-button');
+          choose(code);
+        },glyph,'flat-button');
         item.setAttribute('role','option');
         item.setAttribute('aria-selected',String(!mixed&&code===value));
+        item.dataset.numberFormat=code;
         const sample=element('small');
-        item.append(sample);panel.append(item);
-        return {sample,code};
+        if(code==='General')sample.textContent=tools.label(['无特定格式','No specific format']);
+        item.append(element('span','',tools.label(caption)),sample);panel.append(item);
+        return {sample,code,item};
       });
-      panel.append(button(tools.label(['其他数字格式…','More number formats…']),()=>{
-        tools.app.popups.close();editCellFormat(select,target,'number');
-      },undefined,'flat-button'));
-      tools.app.popups.open(select,panel,true,false,'bottom');
+      const more=button(tools.label(['其他数字格式…','More number formats…']),()=>{
+        tools.app.popups.close(true);choose('more');
+      },'sliders-horizontal','flat-button');
+      more.append(element('span','',tools.label(['其他数字格式…','More number formats…'])));panel.append(more);
+      const controls=[...buttons.map(entry=>entry.item),more];
+      panel.addEventListener('keydown',event=>{
+        const index=controls.indexOf(document.activeElement as HTMLButtonElement);
+        const next=event.key==='ArrowUp'?Math.max(0,index-1):event.key==='ArrowDown'?Math.min(controls.length-1,index+1):
+          event.key==='Home'?0:event.key==='End'?controls.length-1:undefined;
+        if(next===undefined)return;
+        event.preventDefault();event.stopPropagation();
+        controls[next]?.focus();controls[next]?.scrollIntoView({block:'nearest'});
+      });
+      select.focus({preventScroll:true});
+      tools.app.popups.open(select.getBoundingClientRect(),panel,true,false,'bottom');
+      (buttons.find(b=>b.item.ariaSelected==='true')??buttons[0]!).item.focus({preventScroll:true});
       tools.app.act(async()=>{
         for(const {sample,code} of buttons){
           if(!panel.isConnected)break;
-          const result=await formulaTools.read({view:'number-format',sheet:target.sheet,cell:target.cell,code});
-          sample.textContent=stringValue(result.text)||stringValue(target.value)||'—';
-          if(result.color)sample.style.color=String(result.color);
+          if(code==='General')continue;
+          const result=await formulaTools.read({view:'number-format',sheet:active.sheet,cell:active.cell,code});
+          sample.textContent=stringValue(result.text)||stringValue(active.value)||'—';
         }
       });
+    };
+    select.addEventListener('pointerdown',event=>{
+      if(event.button!==0||select.disabled)return;
+      event.preventDefault();open();
+    });
+    select.addEventListener('keydown',event=>{
+      if(!['Enter',' '].includes(event.key)&&!(event.altKey&&event.key==='ArrowDown'))return;
+      event.preventDefault();event.stopPropagation();open();
     });
     return select;
   }
@@ -518,10 +553,14 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   const indent=(delta:number)=>{
     const level=numeric(style.indent)||0;
     const next=Math.max(0,Math.min(250,level+delta));
-    const b=tools.command(delta<0?['减少缩进','Decrease indent']:['增加缩进','Increase indent'],
-      delta<0?'indent-decrease':'indent-increase',next===level&&!mixedStyle('indent')?undefined:
-      styleCommand({alignment:{indent:next,...(!['left','right','distributed'].includes(stringValue(style.horizontalMode??style.textAlign))?{horizontal:'left'}:{})}}),{compact:true});
-    return b;
+    return tools.action(delta<0?['减少缩进','Decrease indent']:['增加缩进','Increase indent'],
+      delta<0?'indent-decrease':'indent-increase',()=>{
+        const current=selected()?.style;
+        const value=Math.max(0,Math.min(250,(numeric(current?.indent)||0)+delta));
+        const mode=stringValue(current?.horizontalMode??current?.textAlign);
+        const horizontal=mode==='right'||mode==='distributed'?mode:'left';
+        dispatch(styleCommand({alignment:{indent:value,horizontal}}));
+      },{compact:true,disabled:!styleCommand({})||next===level&&!mixedStyle('indent')});
   };
   const styleOptions = namedStyles.filter(item => !item.hidden).map(item => {
     const name = stringValue(item.name);

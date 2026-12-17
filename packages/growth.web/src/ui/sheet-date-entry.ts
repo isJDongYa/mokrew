@@ -4,15 +4,16 @@ export type SheetDateOrder = 'year-month-day' | 'month-day-year' | 'day-month-ye
 export const sheetDateOrders = ['year-month-day','month-day-year','day-month-year'] as const;
 
 export function parseSheetDateEntry(source: string, order: SheetDateOrder, dateSystem: '1900' | '1904') {
-  const match = /^(\d{1,4})([./-])(\d{1,2})\2(\d{1,4})$/u.exec(source.trim());
+  const match = /^(\d{1,4})([./-])(\d{1,2})\2(\d{1,4})(?: (\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?)?$/u.exec(source.trim());
   if (!match) return;
   const [first, second, last] = [match[1]!,match[3]!,match[4]!];
   if (order === 'year-month-day' ? first.length !== 4 || last.length > 2 : last.length !== 4 || first.length > 2) return;
   const [year, month, day] = (order === 'year-month-day' ? [first, second, last]
     : order === 'month-day-year' ? [last, first, second] : [last, second, first]).map(Number);
   try {
-    const value = xlsxDateTimeToSerial({year,month,day},dateSystem);
+    const value = xlsxDateTimeToSerial({year,month,day,hour:Number(match[5]??0),minute:Number(match[6]??0),
+      second:Number(match[7]??0),nanosecond:Number((match[8]??'').padEnd(9,'0'))},dateSystem);
     const format = order === 'year-month-day' ? 'yyyy/mm/dd' : order === 'month-day-year' ? 'mm/dd/yyyy' : 'dd/mm/yyyy';
-    return { value, format };
+    return { value, format:match[5]?format+' hh:mm:ss':format };
   } catch { return undefined }
 }
