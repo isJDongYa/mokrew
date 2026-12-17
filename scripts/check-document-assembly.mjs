@@ -216,6 +216,20 @@ async function checkDisplayIsolation(handles) {
   const engine=f=>app.tree.startById('mokrew.document.'+f);
   const root=f=>engine(f).get(handles[f]).native.ast();
   const roots=Object.fromEntries(formats.map(f=>[f,root(f)]));
+  // Exercise the renderer as well as the public AST view. A generic render
+  // fallback can lose a format's page route while direct queries still work.
+  const presentation=engine('pptx'), id=handles.pptx;
+  const signal=new AbortController().signal;
+  const beforePage=keys(await call(id,'status'));
+  const expected=await presentation.project(id,{view:'pptx-agent-page',selector:{page:1}},signal);
+  const rendered=await presentation.render(id,1,signal);
+  assert.equal(sha(rendered.bytes),sha(expected.bytes));
+  const png=Buffer.from(rendered.bytes);
+  assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[1280,720]);
+  assert.equal(root('pptx'),roots.pptx);
+  assert.deepEqual(keys(await call(id,'status')),beforePage);
+  writeFileSync(join(result,'presentation-page.png'),png);
+  record('presentation-page',{sha:sha(png),width:1280,height:720,revision:beforePage.revision});
   const observe=async()=>Object.fromEntries(await Promise.all(formats.map(async f=>{
     const id=handles[f],state=keys(await call(id,'status'));
     const defaultPolicy=await engine(f).project(id,{view:'document-policy',target:standard});
@@ -348,6 +362,8 @@ try {
         const saved=await call(id,'save');
         assert.equal(saved.dirty,false);
         assert.notEqual(digest(files[f]),inputs[f]);
+        assert.equal(saved.historyNode,saved.savedNode);
+        assert.equal(saved.version,digest(files[f]));
         record('publish',{f,status:keys(saved),sha:digest(files[f])});
       }
     }
