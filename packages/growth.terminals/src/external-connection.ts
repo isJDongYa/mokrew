@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ProcessEnvironment } from '@mokrew/contracts/environment';
 import { obj } from '@mokrew/contracts/json-values';
+import { StaleToolError } from '@mokrew/contracts/tool';
 import type { Store } from '@mokrew/storage';
 import type { TerminalOwner, TerminalSession } from './terminal-session.js';
 
@@ -9,7 +10,7 @@ type Bridge = Pick<ProcessEnvironment, 'terminalApplications' | 'launchExternalT
 type Application = ReturnType<Bridge['terminalApplications']>[number];
 type Placement = Application['placements'][number];
 type Grant = { id: string; application: Application };
-type Request = TerminalOwner & { id: string; application: Application; resolve(value: Grant | undefined): void;
+type Request = TerminalOwner & { id: string; application: Application; source: 'agent' | 'user'; resolve(value: Grant | undefined): void;
   result: Promise<Grant | undefined>; timeout: NodeJS.Timeout };
 type Attachment = { terminal: TerminalSession; handle?: string; ticket?: string; release?: () => void;
   connected?: () => void };
@@ -36,16 +37,20 @@ export class ExternalTerminals {
   }
   get connecting(): boolean { return Boolean(this.request) }
   get connection(): Grant | undefined { return this.grant }
-  get available(): boolean { return this.detect().length > 0 }
+  refreshAvailable(): boolean {
+    this.detectedAt = -Infinity;
+    const current = this.grant?.application;
+    return this.detect().some(app => !current || app.id === current.id && app.path === current.path);
+  }
   status(refresh = false) {
     if (refresh) this.detectedAt = -Infinity;
     const candidate = ({ id, name, placements }: Application) => ({ id, name, placements });
     return { candidates: this.detect().map(candidate), connection: this.grant && {
       id: this.grant.id, application: candidate(this.grant.application),
-    }, pending: this.request && { id: this.request.id, application: candidate(this.request.application),
+    }, pending: this.request && { id: this.request.id, application: candidate(this.request.application), source: this.request.source,
       sessionId: this.request.sessionId, homeWorkspaceId: this.request.homeWorkspaceId } };
   }
-  ask(application: unknown, owner: TerminalOwner): Request {
+  ask(application: unknown, owner: TerminalOwner, source: Request['source'] = 'user'): Request {
     if (this.grant) throw new Error('外部终端已经连接');
     if (this.request) throw new Error('正在等待外部终端连接确认');
     const selected = application === undefined ? this.detect()[0] : this.detect().find(app => app.id === application);
@@ -55,7 +60,7 @@ export class ExternalTerminals {
     const result = new Promise<Grant | undefined>(done => { resolve = done });
     const timeout = setTimeout(() => this.cancel(id), 90_000);
     timeout.unref();
-    this.request = { ...owner, id, application: selected, resolve, result, timeout };
+    this.request = { ...owner, id, application: selected, source, resolve, result, timeout };
     this.changed();
     return this.request;
   }
@@ -64,7 +69,7 @@ export class ExternalTerminals {
   }
   async connect(application: unknown, owner: TerminalOwner, signal: AbortSignal): Promise<Grant> {
     signal.throwIfAborted();
-    const request = this.ask(application, owner);
+    const request = this.ask(application, owner, 'agent');
     const cancel = () => this.cancel(request.id);
     signal.addEventListener('abort', cancel, { once: true });
     try {
@@ -117,29 +122,43 @@ export class ExternalTerminals {
     this.changed();
   }
   require(connectionId: unknown): Grant {
-    if (!this.grant || connectionId !== this.grant.id) throw new Error('外部终端连接已改变，请重新列出连接');
+    if (!this.grant || connectionId !== this.grant.id) throw new StaleToolError('外部终端连接已改变，请重新列出连接');
     return this.grant;
   }
   attached(id: string): boolean { return Boolean(this.attachments.get(id)?.handle) }
+  requireLive(terminal: TerminalSession): void {
+    if (terminal.closed || !terminal.active) throw new StaleToolError('终端进程已结束，无法重新接入。请在原工作目录新建终端。');
+  }
+  requireAttached(terminal: TerminalSession): void {
+    this.require(terminal.location.connectionId);
+    if (terminal.closed || !terminal.active) throw new StaleToolError('终端进程已结束，请在原工作目录新建终端。');
+    if (!this.attached(terminal.id)) throw new StaleToolError('外部终端窗口已断开，请先重新接入原终端。');
+  }
   async open(terminal: TerminalSession, grant: Grant, placement: Placement, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    this.requireLive(terminal);
     if (!grant.application.placements.includes(placement)) throw new Error('外部终端不支持所选窗口位置');
     this.require(grant.id);
     if (this.attachments.has(terminal.id)) throw new Error('此终端的外部窗口已经打开或正在接入');
     const attachment: Attachment = { terminal, ticket: randomUUID() };
     this.attachments.set(terminal.id, attachment);
     const ready = new Promise<void>(resolve => { attachment.connected = resolve });
+    const exited = () => attachment.connected?.();
+    terminal.exitWaiters.add(exited);
     try {
       const release = await this.bridge.launchExternalTerminal(grant.application, { ticket: attachment.ticket!,
-        directory: this.store.directory, title: terminal.location.title ?? 'Mokrew', placement, windowId: terminal.location.windowId! });
+        directory: this.store.directory, title: terminal.title ?? 'Mokrew', placement, windowId: terminal.location.windowId! });
       if (this.attachments.get(terminal.id) !== attachment) { release(); throw new Error('外部终端连接已断开') }
       attachment.release = release;
       await Promise.race([ready, delay(18_000, undefined, { signal, ref: false })]);
       this.require(grant.id);
-      if (!attachment.handle) throw new Error('外部终端未完成接入');
+      signal.throwIfAborted();
+      this.requireLive(terminal);
+      if (this.attachments.get(terminal.id) !== attachment || !attachment.handle) throw new Error('外部终端未完成接入');
     } catch (error) {
       if (this.attachments.get(terminal.id) === attachment) this.remove(terminal.id);
       throw error;
-    }
+    } finally { terminal.exitWaiters.delete(exited) }
   }
   attach(ticket: string) {
     const attachment = [...this.attachments.values()].find(item => item.ticket === ticket);
@@ -157,9 +176,11 @@ export class ExternalTerminals {
     this.require(attachment.terminal.location.connectionId);
     return attachment.terminal;
   }
-  detach(handle: string): void {
+  detach(handle: string): boolean {
     const attachment = [...this.attachments.values()].find(item => item.handle === handle);
-    if (attachment) this.remove(attachment.terminal.id);
+    if (!attachment) return false;
+    this.remove(attachment.terminal.id);
+    return true;
   }
   remove(id: string): void {
     const attachment = this.attachments.get(id);

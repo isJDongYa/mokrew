@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseDocument, stringify } from 'yaml';
 import type { FileEnvironment } from '@mokrew/contracts/environment';
 import type { PromptVariant, Session, Template, TemplateSummary, Workspace } from '@mokrew/contracts/schema';
-import { defaultPromptId, errorText, named, optionalString, record, string, strings } from '@mokrew/contracts/schema';
+import { defaultPromptId, errorText, named, optionalString, promptVariant, record, string, strings } from '@mokrew/contracts/schema';
 import { versionOf } from '@mokrew/contracts/file-text';
 import { inside } from '@mokrew/contracts/tool';
 import type { Operations } from '@mokrew/contracts/operations';
@@ -62,20 +62,6 @@ function metadata(text: string): Metadata {
   };
 }
 
-function isEnglish(variant: PromptVariant): boolean {
-  return variant.language === 'en' || variant.language?.startsWith('en-') === true;
-}
-
-function choose(variants: PromptVariant[], language?: string): PromptVariant | undefined {
-  const base = language?.split('-')[0];
-  return (language ? variants.find(item => item.language === language) : undefined)
-    ?? (base ? variants.find(item => item.language === base)
-      ?? variants.find(item => item.language?.startsWith(base + '-')) : undefined)
-    ?? variants.find(item => item.language === 'en')
-    ?? variants.find(isEnglish)
-    ?? (!language ? variants.find(item => item.language) : undefined);
-}
-
 export class Templates {
   private readonly bundled = resolve(fileURLToPath(new URL('../assets/prompts', import.meta.url)));
   private readonly cache = new Map<string, { signature: string; entry?: Entry }>();
@@ -106,7 +92,7 @@ export class Templates {
       if (!meta) throw new Error('缺少模板元数据');
       const variants = accepted.filter(item => item.name !== metaName).map((item): PromptVariant =>
         ({ ...item, language: languageOf(promptName.exec(item.name)?.[1]) }));
-      if (!variants.some(isEnglish)) {
+      if (!promptVariant(variants, 'en')) {
         const undecided = variants.filter(item => !item.language);
         const fallback = undecided.find(item => item.name === untaggedName) ?? (undecided.length === 1 ? undecided[0] : undefined);
         if (fallback) { fallback.language = 'en'; fallback.fallback = true }
@@ -164,7 +150,7 @@ export class Templates {
   template(reference: string, locale?: string, exact = false): Template {
     const entry = this.entry(reference);
     const language = requestedLanguage(locale);
-    const variant = exact && language ? entry.variants.find(item => item.language === language) : choose(entry.variants, language);
+    const variant = exact && language ? entry.variants.find(item => item.language === language) : promptVariant(entry.variants, language);
     if (!variant) throw new Error('提示词没有可用的语言版本 ' + (language ?? '') + ' · ' + entry.template.name);
     return this.read(entry, variant);
   }
@@ -177,7 +163,7 @@ export class Templates {
     if (binding && entry.template.id !== binding.id) throw new Error('找不到系统提示词 ' + binding.id);
     const variant = binding?.language
       ? entry.variants.find(item => item.language === binding.language)
-      : choose(entry.variants, locale);
+      : promptVariant(entry.variants, locale);
     if (!variant) throw new Error('找不到系统提示词的语言版本 ' + entry.template.name + ' · ' + (binding?.language ?? locale));
     const document = this.read(entry, variant);
     const path = workspace?.path ?? null;
@@ -251,7 +237,7 @@ export class Templates {
     const prior = previous?.template;
     const entryVersion = optionalString(data.entryVersion, '提示词条目版本');
     if (entryVersion && entryVersion !== prior?.entryVersion) throw new Error('提示词条目已变化，请重新读取');
-    const language = requestedLanguage(data.language) ?? choose(previous?.variants ?? [])?.language ?? 'en';
+    const language = requestedLanguage(data.language) ?? promptVariant(previous?.variants ?? [])?.language ?? 'en';
     const variant = previous?.variants.find(item => item.language === language);
     if (variant && data.createLanguageOnly === true) throw new Error('提示词语言版本已存在 ' + language);
     const saved = previous && variant ? this.read(previous, variant) : undefined;

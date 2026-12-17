@@ -1,38 +1,43 @@
 #!/usr/bin/env node
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { defaultAppearance, readAppearance } from '@mokrew/contracts/appearance';
+import { accountPage } from '@mokrew/contracts/account';
 import type { AccountStatus } from '@mokrew/contracts/account';
-import { newerThan } from '@mokrew/contracts/entries';
-import type { EventCursor } from '@mokrew/contracts/entries';
 import type { RuntimeConnection, SshPrompt } from '@mokrew/contracts/server';
-import { canAssociateWorkspace, checkingGoal, errorText, resumableTurn } from '@mokrew/contracts/schema';
-import type { Receipt, Session, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
+import { approvalTargetLabel, providerModels, withDefaultThinking, canAssociateWorkspace, checkingGoal, defaultPromptId, errorText, resumableTurn } from '@mokrew/contracts/schema';
+import type { ModelSelection, Receipt, Session, Template, ToolResult, WorkbenchRecord, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticLifetimeMs, diagnosticMessage, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import { mergeReferences, parseReferences, referenceLabel } from '@mokrew/contracts/references';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { TuiDirection, TuiFrame, TuiInput, TuiNavigation, TuiRect, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
 import { atomicWrite } from '@mokrew/storage';
-import { connectLocal, dataDirectory, storagePaths } from '@mokrew/tree/transport';
+import { connectionInterrupted, connectLocal, dataDirectory, storagePaths } from '@mokrew/tree/transport';
 import type { Client } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
 import { withTuiFramework } from '@mokrew/tree/startup';
-import { activeTurn, approvalDecision, approvalLabels, approvalOptions, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
-  composerPermissions, confirmSubmission, goalStateLabel, pendingApproval, prepareSubmission, resolveSessionHome, SessionDiagnosticView, submittingDraft } from '@mokrew/workbench/session-ui';
+import { activeTurn, composerActionLabels, composerButtons, composerContext, composerModels, composerPermission,
+  composerPermissions, confirmSubmission, goalStateLabel, prepareSubmission, readSystemPrompt, resolveSessionHome,
+  selectedSystemPrompt, sessionInputs, SessionDiagnosticView, submittingDraft, systemPromptOption } from '@mokrew/workbench/session-ui';
 import type { DiagnosticSource, DraftInput, SendMode } from '@mokrew/workbench/session-ui';
-import { archivedSessionTreeRows, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
+import { archivedSessionTreeRows, followEvents, sessionDraftKey, sessionTreeRows, tabKey, validLayout } from '@mokrew/workbench/workbench';
 import type { Layout, SessionTreeRow } from '@mokrew/workbench/workbench';
 import { ComposerReferences } from '@mokrew/workbench/composer-references';
 import type { ReferenceCandidate } from '@mokrew/workbench/composer-references';
 import { fuzzyName } from '@mokrew/contracts/paths';
-import { approvalCapability, describeTool } from '@mokrew/workbench/tool-ui';
+import { approvalForSession, createApprovalReview } from '@mokrew/workbench/approval-ui';
+import { ApprovalPanel } from './approval-panel.js';
+import { QuestionPanel } from './question-panel.js';
+import { QuestionForms } from '@mokrew/workbench/question-ui';
+import { pendingQuestions } from '@mokrew/contracts/questions';
 import { say, thinkingChoices } from '@mokrew/workbench/workbench-ui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
 import { palettes } from '@mokrew/workbench/theme/theme';
-import { ConversationBody, clean } from './conversation.js';
+import { ConversationBody, clean, goalTone } from './conversation.js';
 import type { OutputSource } from './conversation.js';
+import { showToolInput } from './tool-input.js';
 import { SettingsPage } from './settings.js';
 import type { Form, MenuSearch } from './settings.js';
 import { PanelSelection, pageKey, withInsertion } from './panel-selection.js';
@@ -45,11 +50,13 @@ const pageLabels: readonly (readonly [Page, Label])[] = [
   ['tree', 'sessionTree'], ['conversation', 'session'], ['settings', 'settings'], ['archive', 'archive'],
 ];
 type DraftWrite = { slot: string; workspace?: string; session?: string; value: DraftInput };
-type Position = Pages & { anchor?: { id: string; inset: number } };
+type RecoveryDraft = DraftWrite & { composerRevision: number };
+type Position = Pages & { anchor?: { id: string; inset: number; row?: number }; leading?: number };
 type Preference = { page: Page; session?: string; workspace?: string; folds: string[]; archiveFolds: string[];
+  homeModels?: Record<string, ModelSelection>;
   positions?: Record<string, Position>; lang?: string; theme?: 'light' | 'dark' };
 type Layer = { id: string; title: string; rows(): Choice[]; status?: string; preferred?: string; anchor?: string;
-  command?: CommandPalette; dropdown?: Dropdown };
+  command?: CommandPalette; dropdown?: Dropdown; approval?: ApprovalPanel; questions?: QuestionPanel };
 type CommandPalette = { editor: TuiTextEditor; selection: PanelSelection; error?: string };
 type CommandCandidate = { value: string; label: string; detail?: string };
 type Dropdown = { choices: readonly Choice[]; selection: PanelSelection; current?: string;
@@ -58,6 +65,7 @@ type Editing = { id: string; model: TuiTextEditor; change(value: string): void; 
 type RuntimeSwitch = { action: 'use'; id: string } | { action: 'disconnect' };
 type SshControls = { client: Client; state: RuntimeConnection };
 type TreeCache = { sessions: Snapshot['sessions']; workspaces: Snapshot['workspaces']; folds: string[]; rows: SessionTreeRow[] };
+const textRows = (lines: string[]): Choice[] => lines.map((label, i) => ({ id: 'text:' + i, label, disabled: true, use() {} }));
 
 const directions = new Set(['up', 'down', 'left', 'right']);
 const newDraft = (): DraftInput => ({ text: '', references: [] });
@@ -65,10 +73,12 @@ const newDraft = (): DraftInput => ({ text: '', references: [] });
 class Tui {
   private preference: Preference = { page: 'tree', folds: [], archiveFolds: [] };
   private readonly drafts = new Map<string, DraftInput>();
+  private readonly questionForms = new Map<string, QuestionForms>();
   private readonly draftEditors = new Map<string, TuiTextEditor>();
   private readonly expandedInput = new Set<string>();
   private readonly draftRevisions = new Map<string, number>();
-  private readonly dirtyDrafts = new Set<string>();
+  private readonly dirtyDrafts = new Map<string, DraftWrite>();
+  private readonly unsynced = new Map<string, RecoveryDraft>();
   private readonly pendingDrafts = new Map<string, { timer: ReturnType<typeof setTimeout>; write: DraftWrite }>();
   private readonly draftWrites = new Map<string, Promise<WorkbenchRecord>>();
   private readonly navigation = new Map<string, TuiNavigation>();
@@ -88,40 +98,30 @@ class Tui {
   private pageFocus?: string;
   private preferenceTimer?: ReturnType<typeof setTimeout>;
   private serial = Promise.resolve();
-  private readPending = false;
   private snapshotRequest?: Promise<void>;
   private stopped = false;
   private exit?: () => void;
   private pending?: 'sending' | 'stopping';
   private checkingReferences = 0;
-  private statusText = '';
+  private status = '';
+  private statusTone: 'danger' | 'warning' | 'muted' = 'muted';
   private statusTimer?: ReturnType<typeof setTimeout>;
   private readonly diagnostics = new SessionDiagnosticView();
   private localAccount?: AccountStatus;
   private retryAttempt?: { session: string; turnId: string; requestId: string };
-  private get status() { return this.statusText }
-  private set status(message: string) {
-    clearTimeout(this.statusTimer);
-    this.statusText = diagnosticMessage(message);
-    if (this.statusText) {
-      this.statusTimer = setTimeout(() => {
-        this.statusText = '';
-        if (!this.stopped) this.surface.repaint();
-      }, diagnosticLifetimeMs);
-      this.statusTimer.unref();
-    }
-  }
-  private approvalShown?: string;
+  private resumeEditing?: string;
   private mcpInputShown?: string;
   private nextLayer = 0;
 
   constructor(readonly client: Client, private data: Snapshot, readonly path: string, drafts: WorkbenchRecord[],
     private readonly surface: TuiSurface,
-    private readonly exitAffectsOthers: () => Promise<boolean>, private readonly ssh?: SshControls) {
+    private readonly exitAffectsOthers: () => Promise<boolean>, private readonly ssh?: SshControls,
+    private readonly accountClient?: Client) {
     this.body = new ConversationBody(surface);
     this.settings = new SettingsPage(this);
     this.completion = new ComposerReferences(this.call, () => surface.repaint('input'));
     this.acceptDrafts(drafts);
+    this.restoreDrafts();
     try {
       if (!existsSync(path)) return;
       const old: Partial<Preference> & { layout?: Layout; home?: { workspace?: string } } = JSON.parse(readFileSync(path, 'utf8'));
@@ -144,15 +144,23 @@ class Tui {
 
   tr = (key: Label, values?: Record<string, string | number>): string => say(this.language(), key, values);
   snapshot = (): Snapshot => this.data;
-  workspaceId = (): string | undefined => this.currentSession()?.workspaceId ?? this.home().workspace;
   showText = (title: string, lines: string[]): void => this.textDialog(title, lines);
-  addMcpReferences = (references: ConversationReference[]): Promise<void> => this.addReferences(references);
   private appearance() {
     return readAppearance(this.data.settings, { ...defaultAppearance,
       language: this.preference.lang ?? defaultAppearance.language, theme: this.preference.theme ?? defaultAppearance.theme });
   }
   language(): string { return this.appearance().language }
-  notify = (text: string): void => { this.status = text };
+  notify = (message: string, tone: 'danger' | 'warning' | 'muted' = 'muted'): void => {
+    clearTimeout(this.statusTimer);
+    this.status = diagnosticMessage(message);
+    this.statusTone = tone;
+    if (!this.status) return;
+    this.statusTimer = setTimeout(() => {
+      this.status = '';
+      if (!this.stopped) this.surface.repaint();
+    }, diagnosticLifetimeMs);
+    this.statusTimer.unref();
+  };
   call = <T>(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T> =>
     this.client.call<T>(action, args, signal ?? this.lifetime.signal);
   async setLanguage(language: string): Promise<void> {
@@ -171,7 +179,7 @@ class Tui {
     try {
       const { page, session, workspace, folds, archiveFolds, positions, lang, theme } = this.preference;
       atomicWrite(this.path, JSON.stringify({ page, session, workspace, folds, archiveFolds, positions, lang, theme }));
-    } catch (error) { this.status = errorText(error); this.surface.repaint() }
+    } catch (error) { this.notify(errorText(error), 'danger'); this.surface.repaint() }
   }
   private pageState(id: string, follow = false): Pages {
     let pages = this.pages.get(id);
@@ -209,6 +217,44 @@ class Tui {
       this.draftRevisions.set(record.slot, record.revision);
     }
   }
+  // Only keep unsynchronised composer drafts on disk. Never submit a recovered draft
+  // automatically, and retain its original request ID for receipt reconciliation.
+  private restoreDrafts(): void {
+    const file = this.path + '.drafts';
+    if (!existsSync(file)) return;
+    try {
+      for (const write of JSON.parse(readFileSync(file, 'utf8')) as RecoveryDraft[]) {
+        if (!write.slot || typeof write.value?.text !== 'string' || !Number.isSafeInteger(write.composerRevision)) continue;
+        write.value.references = parseReferences(write.value.references);
+        this.unsynced.set(write.slot, write);
+        this.dirtyDrafts.set(write.slot, write);
+        this.drafts.set(write.slot, write.value);
+      }
+    } catch { this.notify(this.tr('draftRecoveryFailed'), 'danger') }
+  }
+  private storeDrafts(): void {
+    try {
+      const file = this.path + '.drafts';
+      if (this.unsynced.size) atomicWrite(file, JSON.stringify([...this.unsynced.values()]));
+      else rmSync(file, { force: true });
+    } catch { this.notify(this.tr('draftRecoveryFailed'), 'danger') }
+  }
+  private retainDraft(write: DraftWrite): void {
+    if (this.dirtyDrafts.get(write.slot)?.value !== write.value) return;
+    const composerRevision = this.unsynced.get(write.slot)?.composerRevision ?? this.draftRevisions.get(write.slot) ?? 0;
+    this.unsynced.set(write.slot, { ...write, composerRevision });
+    this.storeDrafts();
+  }
+  private syncDrafts(): void {
+    for (const write of this.unsynced.values()) {
+      if (this.draftWrites.has(write.slot) || this.pendingDrafts.has(write.slot)) continue;
+      void this.writeDraft(write).catch(error => this.draftError(error));
+    }
+  }
+  private draftError(error: unknown): void {
+    this.notify(connectionInterrupted(error) ? this.tr('disconnected') : errorText(error), 'danger');
+    this.surface.repaint();
+  }
   private setDraft(value: DraftInput, trackSubmission = true): void {
     const slot = this.draftKey();
     const prior = this.drafts.get(slot);
@@ -216,12 +262,12 @@ class Tui {
       value = { ...value, pendingRequestId: prior.submission.requestId };
     }
     this.drafts.set(slot, value);
-    this.dirtyDrafts.add(slot);
     const write = this.draftWrite();
+    this.dirtyDrafts.set(slot, write);
     clearTimeout(this.pendingDrafts.get(slot)?.timer);
     const timer = setTimeout(() => {
       this.pendingDrafts.delete(slot);
-      void this.writeDraft(write).catch(error => { this.status = errorText(error); this.surface.repaint() });
+      void this.writeDraft(write).catch(error => this.draftError(error));
     }, 300);
     this.pendingDrafts.set(slot, { timer, write });
   }
@@ -233,24 +279,42 @@ class Tui {
   private writeDraft(write: DraftWrite, signal?: AbortSignal): Promise<WorkbenchRecord> {
     const previous = this.draftWrites.get(write.slot);
     const persist = async () => {
-      const saved = await this.call<WorkbenchRecord>('workbench.save', { kind: 'composer', ...write }, signal ?? AbortSignal.timeout(sendConfirmationMs));
+      const saving = signal ?? AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(sendConfirmationMs)]);
+      const saved = await this.call<WorkbenchRecord>('workbench.save', { kind: 'composer', ...write }, saving);
       this.draftRevisions.set(write.slot, saved.revision);
-      if (JSON.stringify(this.drafts.get(write.slot)) === JSON.stringify(write.value)) this.dirtyDrafts.delete(write.slot);
+      if (this.dirtyDrafts.get(write.slot)?.value === write.value) {
+        this.dirtyDrafts.delete(write.slot);
+        if (this.unsynced.delete(write.slot)) this.storeDrafts();
+      }
       return saved;
     };
-    const task = previous ? previous.then(persist, persist) : Promise.resolve().then(persist);
+    const task = (previous ? previous.then(persist, persist) : Promise.resolve().then(persist)).catch(error => {
+      this.retainDraft(write);
+      throw error;
+    });
     this.draftWrites.set(write.slot, task);
     const settled = () => { if (this.draftWrites.get(write.slot) === task) this.draftWrites.delete(write.slot) };
     void task.then(settled, settled);
     return task;
   }
   private async send(mode?: SendMode): Promise<void> {
-    const id = this.currentSession()?.id;
-    const turn = activeTurn(this.currentSession());
+    const session = this.currentSession();
+    const id = session?.id;
+    const turn = activeTurn(session);
     const draft = this.draft();
-    const ui = composerButtons(draft, this.currentSession(), Boolean(composerModels(this.data, this.currentSession()).selection), this.pending);
-    if (ui.waiting) { this.approval(); return }
+    if (draft.directive && session?.goal && !draft.submission) {
+      this.removeDirective();
+      this.goalMenu(session);
+      return;
+    }
+    const ui = composerButtons(draft, session, Boolean(this.chatModels(session).selection), this.pending);
+    if (ui.waiting || this.pendingReview()) { this.approval(); return }
     if (this.checkingReferences || ui.busy || (!ui.canSend && !ui.retry)) return;
+    if (!session && !ui.retry && draft.template && !this.systemPrompt().available) {
+      this.notify(this.tr('tuiPromptUnavailable'), 'danger');
+      this.chooseSystemPrompt();
+      return;
+    }
     const inputFocused = Boolean(this.editing?.composer || this.nav('conversation').activeId === 'primary');
     const requested = mode ?? (draft.replace ? 'replace' : 'send');
     const submission = !mode && draft.submission ? draft.submission
@@ -260,6 +324,7 @@ class Tui {
     const write = this.draftWrite(value);
     const submittedFrom = this.data;
     this.drafts.set(write.slot, value);
+    this.dirtyDrafts.set(write.slot, write);
     clearTimeout(this.pendingDrafts.get(write.slot)?.timer);
     this.pendingDrafts.delete(write.slot);
     this.pending = 'sending';
@@ -267,13 +332,13 @@ class Tui {
     try {
       const saved = await this.writeDraft(write);
       const result = await confirmSubmission(signal => this.call<Receipt>('message.send', {
-        composer: { key: saved.key, revision: saved.revision }, ...submission, session: id,
+        composer: { key: saved.key, revision: saved.revision }, ...submission, session: id, model: this.chatModels(session).selection,
         text: value.text, references: write.value.references, expectedTurnId: value.replace?.turnId, expectedInputId: value.replace?.requestId,
       }, signal), async signal => (await this.call<{ receipt: Receipt } | null>('message.receipt',
         { requestId: submission.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       if (value.pendingRequestId && result.submissionId !== submission.submissionId) {
         this.setDraft({ ...value, submission: undefined, pendingRequestId: undefined }, false);
-        this.status = this.tr('previousDraftAccepted');
+        this.notify(this.tr('previousDraftAccepted'));
         return;
       }
       this.drafts.delete(write.slot);
@@ -351,7 +416,7 @@ class Tui {
     }).sort((first, second) => first.score - second.score).map(entry => entry.choice);
   }
   private textDialog(title: string, lines: string[]): void {
-    this.layer(title, () => lines.map((label, i) => ({ id: 'text:' + i, label, disabled: true, use() {} })));
+    this.layer(title, () => textRows(lines));
   }
   form = (form: Form): void => {
     const values = Object.fromEntries(form.fields.map(field => [field.id, field.value ?? field.options?.[0]?.value ?? '']));
@@ -389,9 +454,11 @@ class Tui {
     })), 'page:' + this.preference.page, 'page-menu');
   }
   private openPage(page: Page): void {
+    this.mcpInputShown = undefined;
     this.closeLayers();
     this.completion.close();
     this.editing = undefined;
+    this.resumeEditing = undefined;
     this.preference.page = page;
     this.diagnostics.open(page === 'conversation' ? this.currentSession()?.id : undefined, this.data);
     this.remember();
@@ -403,11 +470,12 @@ class Tui {
       if (!this.data.sessions.some(item => item.id === id && !item.archive)) throw new Error(this.tr('sessionUnavailable'));
     }
     this.preference.session = id;
+    this.preference.workspace = this.currentSession()?.workspaceId ?? this.preference.workspace;
     this.diagnostics.open(id, this.data, submittedFrom);
     this.openPage('conversation');
   }
   private newSession(workspace?: string): void {
-    const selected = workspace ?? this.currentSession()?.workspaceId ?? this.home().workspace;
+    const selected = workspace ?? (this.preference.page === 'tree' ? this.home().workspace : this.currentSession()?.workspaceId) ?? this.home().workspace;
     delete this.preference.session;
     this.preference.workspace = resolveSessionHome(this.data.workspaces, this.data.defaultWorkspaceId, { workspace: selected }).workspace;
     this.openPage('conversation');
@@ -421,14 +489,47 @@ class Tui {
   private workspacePicker(): void {
     this.chooseWorkspace(workspace => { this.preference.workspace = workspace.id; this.remember() }, undefined, 'workspace');
   }
-  private chooseTemplate(): void {
-    const apply = (template?: string) => this.setDraft({ ...this.draft(), template, submission: undefined });
-    const selected = this.draft().template ?? 'default';
-    this.menu(this.tr('template'), [
-      { id: 'default', label: this.tr('defaultSystemPrompt'), use: () => apply() },
-      ...this.data.templates.map(template => ({ id: template.id, label: template.name, detail: template.category,
-        use: () => apply(template.id) })),
-    ], selected, 'template', 'field');
+  private systemPrompt() {
+    return selectedSystemPrompt(this.data, this.currentSession(), this.draft().template, this.language());
+  }
+  private chooseSystemPrompt(): void {
+    if (this.currentSession() || this.pending === 'sending') return;
+    const apply = (template?: string) => {
+      if (!this.currentSession() && this.pending !== 'sending' && this.draft().template !== template) {
+        this.setDraft({ ...this.draft(), template, submission: undefined });
+      }
+    };
+    const locale = this.language();
+    const selected = this.draft().template ?? defaultPromptId;
+    const defaultEntry = this.data.templates.find(item => item.id === defaultPromptId);
+    this.menu(this.tr('systemPrompt'), [
+      { id: defaultPromptId, label: this.tr('defaultSystemPrompt'), detail: defaultEntry?.name, use: () => apply() },
+      ...this.data.templates.filter(item => item.id !== defaultPromptId).map(item => {
+        const { available } = systemPromptOption(item, locale);
+        const detail = available ? [item.category, item.id].filter(Boolean).join(' · ') : this.tr('tuiPromptLanguageUnavailable');
+        return { id: item.id, label: item.name, detail, disabled: !available, use: () => apply(item.id) };
+      }),
+    ], selected, 'system-prompt', 'field');
+  }
+  private async showSystemPrompt(): Promise<void> {
+    const session = this.currentSession();
+    const prompt = this.systemPrompt();
+    const value = await readSystemPrompt(prompt, session?.promptLanguage ?? this.language(),
+      args => this.call<Template>('template.show', args));
+    if (!value) throw new Error(this.tr('tuiPromptUnavailable'));
+    const lines = [[value.name, value.id, value.language].filter(Boolean).join(' · '), '', value.body,
+      ...(session && !session.template && session.systemPrompt ? ['', this.tr('tuiSessionInstructions'), session.systemPrompt] : [])];
+    const source = clean(lines.join('\n').replace(/\r\n?/gu, '\n')).split('\n');
+    let width = 0;
+    let rows: Choice[] = [];
+    this.layer(this.tr('systemPrompt'), () => {
+      const next = Math.max(1, Math.min(78, this.surface.size().columns - 2) - 6);
+      if (next !== width) {
+        width = next;
+        rows = textRows(source.flatMap(line => line ? this.surface.wrap(line, width) : ['']));
+      }
+      return rows;
+    });
   }
   private tree(page: TreePage = 'tree'): SessionTreeRow[] {
     const { sessions, workspaces, defaultWorkspaceId } = this.data;
@@ -480,6 +581,13 @@ class Tui {
           { id: 'confirm', label: this.tr('delete'), tone: 'danger', use: () => this.changeArchive('delete', session.id) },
         ], 'cancel');
       } },
+      { id: 'read', label: this.tr('tuiArchiveRead'), use: async () => {
+        const saved = await this.call<Session>('session.archive.show', { id: session.id });
+        const lines = saved.turns.flatMap((turn, index) => [String(index + 1) + ' · ' + this.tr('tuiCopyUser'), turn.input.text,
+          ...turn.input.references.map(referenceLabel), ...turn.steps.flatMap(step => step.kind === 'supplement'
+            ? [this.tr('tuiCopyUser'), step.input.text] : [step.text, ...step.tools.map(tool => tool.name + ' · ' + tool.state)])]);
+        this.textDialog(saved.name, lines.join('\n').split('\n'));
+      } },
     ], undefined, 'archive:' + session.id);
   }
 
@@ -496,19 +604,57 @@ class Tui {
     await this.refresh();
   }
 
-  private modelMenu(): void {
+  private chatModels(session?: Session) {
+    const chosen = session ? session.model : this.preference.homeModels?.[this.draftKey()];
+    if (!chosen) return composerModels(this.data, session);
+    const provider = this.data.providers.find(item => item.id === chosen.providerId);
+    if (!provider) return composerModels(this.data, session);
+    const choices = providerModels(provider);
+    const model = choices.find(item => item.id === chosen.modelId);
+    return { provider, choices, selection: model ? withDefaultThinking(chosen, model) : undefined };
+  }
+  private async chooseModel(selection: ModelSelection) {
     const session = this.currentSession();
-    const { choices, provider, selection } = composerModels(this.data, session);
-    if (!provider || !choices.length) { this.configureProvider(); return }
+    if (session) {
+      await this.call('model.use', { ...selection, provider: selection.providerId, scope: 'session', session: session.id });
+      await this.refresh();
+    } else {
+      (this.preference.homeModels ??= {})[this.draftKey()] = selection;
+      this.remember();
+    }
+  }
+  private providerMenu(): void {
+    const { provider } = this.chatModels(this.currentSession());
+    const choices: Choice[] = this.data.providers.map(item => ({
+      id: item.id, label: item.name, detail: item.id,
+      use: () => {
+        const models = providerModels(item);
+        if (!models.length) { this.configureProvider(); return }
+        if (models.length === 1) return this.chooseModel({ providerId: item.id, modelId: models[0]!.id });
+        this.modelMenu(item.id);
+      },
+    }));
+    choices.push({ id: 'configure', label: this.tr('tuiNoProvider'), use: () => this.configureProvider() });
+    this.menu(this.tr('tuiSessionProvider'), choices, provider?.id, 'provider', 'field');
+  }
+  private modelMenu(providerId?: string): void {
+    const session = this.currentSession();
+    const current = this.chatModels(session);
+    const provider = providerId ? this.data.providers.find(item => item.id === providerId) : current.provider;
+    const choices = provider ? providerModels(provider) : [];
+    const selection = provider?.id === current.provider?.id ? current.selection : undefined;
+    if (!provider || !choices.length) { this.providerMenu(); return }
     this.menu(this.tr('chooseModel'), choices.map(model => ({
       id: model.id, label: model.label, detail: model.label === model.id ? undefined : model.id,
-      use: () => this.call('model.use', { provider: provider.id, modelId: model.id,
-        session: session?.id, currentProvider: true }),
+      use: async () => {
+        await this.chooseModel({ providerId: provider.id, modelId: model.id });
+        if (providerId) this.closeLayers();
+      },
     })), selection?.modelId, 'model', 'typing');
   }
   private thinkingMenu(): void {
     const session = this.currentSession();
-    const { choices, selection } = composerModels(this.data, session);
+    const { choices, selection } = this.chatModels(session);
     const model = choices.find(choice => choice.id === selection?.modelId);
     if (!selection || !model) return;
     const options = thinkingChoices(model.thinking);
@@ -516,8 +662,7 @@ class Tui {
       && option.thinking?.level === selection.thinking?.level));
     this.menu(this.tr('thinkingOptions'), options.map((option, index) => ({
       id: 'thinking:' + index, label: option.label,
-      use: () => this.call('model.use', { provider: selection.providerId, modelId: selection.modelId,
-        session: session?.id, currentProvider: true, thinking: option.thinking }),
+      use: () => this.chooseModel({ ...selection, thinking: option.thinking }),
     })), 'thinking:' + selected, 'thinking');
   }
   private permissionMenu(): void {
@@ -530,49 +675,49 @@ class Tui {
       },
     })), current, 'permission');
   }
-  private configureProvider(): void { this.settings.section = 'providers'; this.openPage('settings') }
+  private configureProvider(): void { this.settings.providerId = undefined; this.settings.section = 'providers'; this.openPage('settings') }
 
+  private questions(session = this.currentSession()) {
+    if (!session) return;
+    const key = this.data.tree + '/' + session.id;
+    const forms = this.questionForms.get(key) ?? new QuestionForms();
+    forms.sync(session);
+    if (!forms.current) { this.questionForms.delete(key); return }
+    this.questionForms.set(key, forms);
+    return forms;
+  }
+  private openQuestions(): void {
+    const forms = this.questions();
+    if (!forms || this.activeLayer() || this.pendingReview()) return;
+    this.completion.close(true);
+    const layer = this.layer(this.tr('askUser'), () => []);
+    layer.questions = new QuestionPanel(forms, this.tr, async (form, skip) => {
+      if (this.activeLayer() !== layer || form !== forms.current) return;
+      try { await this.call('question.answer', form.args(skip)) }
+      finally { await this.refresh() }
+    });
+  }
+  private pendingReview(session = this.currentSession()) {
+    return approvalForSession(this.data, session);
+  }
   private approval(): void {
-    const pending = pendingApproval(this.currentSession());
-    if (!pending) return;
-    const { targets, scopes, workspace } = approvalOptions(pending, this.data.workspaces);
-    let target = targets[0]!;
-    let scope = scopes[0]!;
-    const labels = { file: 'approvalTargetFile', directory: 'approvalTargetDirectory', operation: 'approvalTargetOperation' } as const;
-    const scopeLabels = { session: 'approvalScopeSession', workspace: 'approvalScopeWorkspace' } as const;
-    const resolve = async (decision: 'allow' | 'deny') => {
-      const active = pendingApproval(this.currentSession());
-      if (!active || active.request.id !== pending.request.id) return;
-      await this.call('approval.resolve', approvalDecision(pending, decision, target, scope));
-    };
-    const capability = approvalCapability(pending.request.targets[0]);
-    const details = targets.includes('operation') && Object.keys(pending.call.input).length > 0;
-    const description = describeTool(this.data, pending.session, pending.call, this.tr);
-    const actions = approvalLabels(pending);
-    const title = this.tr(actions.title) + ' · ' + description.title;
-    const layer = this.layer(title, () => [
-      ...(capability ? [{ id: 'coverage', label: this.tr(capability[1]), disabled: true, use() {} }] : []),
-      ...(target === 'directory' ? pending.request.directoryTargets ?? pending.request.targets : pending.request.targets)
-        .map((entry, i) => ({ id: 'target:' + i, label: entry.label ?? entry.value, disabled: true, use() {} })),
-      ...(!pending.request.once ? [
-        { id: 'targetKind', label: this.tr(labels[target]) + ' ▾', close: false, use: () => this.menu(this.tr('approvalTarget'),
-          targets.map(kind => ({ id: kind, label: this.tr(labels[kind]), use: () => { target = kind } })), target, 'targetKind') },
-        { id: 'scope', label: this.tr(scopeLabels[scope]) + (scope === 'workspace' && workspace ? ' · ' + workspace.name : '') + ' ▾',
-          close: false, use: () => this.menu(this.tr('approvalScope'), scopes.map(value => ({
-            id: value, label: this.tr(scopeLabels[value]), use: () => { scope = value },
-          })), scope, 'scope') },
-      ] : []),
-      ...(details ? [{ id: 'details', label: this.tr('approvalCommandDetails'), close: false, use: () =>
-        this.textDialog(this.tr('approvalCommandDetails'), JSON.stringify(pending.call.input, null, 2).split('\n')) }] : []),
-      { id: 'deny', label: this.tr('approvalReject'), use: () => resolve('deny') },
-      { id: 'allow', label: this.tr(actions.allow), use: () => resolve('allow') },
-    ]);
-    layer.id = 'approval:' + pending.request.id;
-    this.approvalShown = pending.request.id;
+    const source = this.pendingReview();
+    if (!source) return;
+    this.completion.close(true);
+    if (this.editing?.composer || this.openingField === 'composer') this.resumeEditing = source.session.id;
+    this.editing = undefined;
+    const review = createApprovalReview(this.data, source, this.tr);
+    const layer = this.layer(review.title, () => []);
+    layer.approval = new ApprovalPanel(review, this.tr, async allow => {
+      if (this.activeLayer() !== layer || this.pendingReview()?.id !== review.id) return;
+      const { action, args } = review.resolve(allow);
+      await this.call(action, args);
+      await this.refresh();
+    });
   }
 
   private async addReferences(items: ConversationReference[], selection?: { text: string; caret: number }): Promise<void> {
-    if (!items.length || this.pending || pendingApproval(this.currentSession())) return;
+    if (!items.length || this.pending || this.pendingReview()) return;
     const { slot, session, workspace } = this.draftWrite();
     const tree = this.data.tree;
     const model = this.editing?.composer ? this.editing.model : undefined;
@@ -581,7 +726,7 @@ class Tui {
     try {
       const validated = await this.call<ConversationReference[]>('reference.validate', { session, workspace, references: parseReferences(items) },
         AbortSignal.timeout(sendConfirmationMs));
-      if (this.data.tree !== tree || this.draftKey() !== slot || this.pending || pendingApproval(this.currentSession())) return;
+      if (this.data.tree !== tree || this.draftKey() !== slot || this.pending || this.pendingReview()) return;
       const draft = this.draft();
       const references = mergeReferences(draft.references, validated);
       if (selection && model && this.editing?.model === model && model.value === previous) {
@@ -592,13 +737,17 @@ class Tui {
     } finally { this.checkingReferences-- }
   }
   private async chooseReference(item?: ReferenceCandidate): Promise<void> {
-    if (!this.editing?.composer || this.pending || pendingApproval(this.currentSession())) return;
+    if (!this.editing?.composer || this.pending || this.pendingReview()) return;
     const picked = this.completion.take(item);
     if (!picked) return;
     if (picked.reference.kind === 'directive') {
       this.editing.model.value = picked.text;
       this.editing.model.setCursor(picked.caret);
-      this.setDraft({ ...this.draft(), text: picked.text, directive: picked.reference.directive, replace: undefined, submission: undefined });
+      const session = this.currentSession();
+      if (session?.goal) {
+        this.setDraft({ ...this.draft(), text: picked.text, directive: undefined, submission: undefined });
+        this.goalMenu(session);
+      } else this.setDraft({ ...this.draft(), text: picked.text, directive: picked.reference.directive, replace: undefined, submission: undefined });
       return;
     }
     await this.addReferences([picked.reference], picked);
@@ -609,16 +758,24 @@ class Tui {
   private goalMenu(session: Session): void {
     const goal = session.goal;
     if (!goal) return;
-    const change = (action: 'pause' | 'resume' | 'clear') => this.call('goal.' + action, { session: session.id });
+    const change = (action: 'pause' | 'resume' | 'clear') => this.call('goal.' + action, { session: session.id, goalId: goal.id });
+    const edit = () => {
+      this.closeLayer();
+      this.form({ title: this.tr('goalEdit'), submit: goal.status === 'paused' ? 'save' : 'goalSaveRun',
+        fields: [{ id: 'text', label: this.tr('goal'), value: goal.objective, multiline: true }],
+        save: values => this.call('goal.edit', { session: session.id, goalId: goal.id,
+          revision: goal.revision ?? 0, text: values.text?.trim() }) });
+    };
     this.menu(this.tr(goalStateLabel(session)), [
       ...(goal.status === 'active' ? [{ id: 'goal-pause', label: this.tr('goalPause'), use: () => change('pause') }] : []),
       ...(goal.status === 'paused' || goal.status === 'blocked' ? [{ id: 'goal-resume', label: this.tr('goalResume'), use: () => change('resume') }] : []),
+      { id: 'goal-edit', label: this.tr('goalEdit'), use: edit },
       { id: 'goal-clear', label: this.tr('goalClear'), use: () => change('clear') },
     ], undefined, 'goal-controls');
   }
   private updateReferences(): void {
     const model = this.editing?.composer ? this.editing.model : undefined;
-    if (!model || this.pending || pendingApproval(this.currentSession())) { this.completion.close(); return }
+    if (!model || this.pending || this.pendingReview()) { this.completion.close(); return }
     const id = this.currentSession()?.id;
     this.completion.update(model.value, model.selection.start, model.selection.end, id ? { session: id } : { workspace: this.home().workspace });
   }
@@ -631,10 +788,11 @@ class Tui {
   private inputDetails(): void {
     const session = this.currentSession();
     const work = this.data.workspaces.find(item => item.id === (session?.workspaceId ?? this.home().workspace));
-    const { selection } = composerModels(this.data, session);
+    const { selection } = this.chatModels(session);
     const draft = this.draft();
     const { turn } = composerContext(session, selection);
     const items = [
+      this.tr('tuiSessionProvider') + ' · ' + (this.chatModels(session).provider?.name ?? this.tr('none')),
       this.tr('workspace') + ' · ' + (work?.name ?? this.tr('none')),
       this.tr('model') + ' · ' + (selection?.modelId ?? this.tr('chooseModel')),
       this.tr('permissionMode') + ' · ' + this.tr(composerPermissions.find(([value]) => value === composerPermission(draft, session))![1]),
@@ -645,14 +803,114 @@ class Tui {
       ...(turn?.usageAttempts?.some(attempt => attempt.usage?.total === undefined)
         ? [this.tr('providerUnreported') + ' · ' + turn.usageAttempts.filter(attempt => attempt.usage?.total === undefined).length] : []),
     ];
-    this.textDialog(this.tr('inputDetails'), items);
+    const prompt = this.systemPrompt();
+    this.menu(this.tr('inputDetails'), [
+      { id: 'show-system-prompt', label: (prompt.available ? this.tr('systemPrompt') : this.tr('tuiPromptUnavailable'))
+        + ' · ' + prompt.name + (prompt.available ? ' ›' : ''), disabled: !prompt.available, use: () => this.showSystemPrompt() },
+      ...textRows(items),
+    ]);
+  }
+  private copyText(text: string): void {
+    if (this.surface.copy(text)) this.notify(this.tr('tuiCopyRequested'));
+    else this.textDialog(this.tr('copy'), text.split('\n'));
+  }
+  private copyChoices(session: Session): void {
+    const choices: Choice[] = [];
+    const add = (number: number, label: Label, value: string) => {
+      if (!value) return;
+      choices.push({ id: 'copy:' + choices.length, label: number + ' · ' + this.tr(label) + ' · ' + clean(value.slice(0, 70)).replace(/\s+/gu, ' '),
+        use: () => this.copyText(value) });
+    };
+    for (const [index, turn] of [...session.turns.entries()].reverse()) {
+      for (const step of [...turn.steps].reverse()) {
+        if (step.kind === 'supplement') add(index + 1, 'tuiCopyUser', step.input.text);
+        else {
+          add(index + 1, 'tuiCopyReply', step.text);
+          for (const code of step.text.matchAll(/^(?:```|~~~)[^\n]*\n([\s\S]*?)^(?:```|~~~)\s*$/gmu)) add(index + 1, 'tuiCopyCode', code[1]!);
+        }
+      }
+      add(index + 1, 'tuiCopyUser', turn.input.text);
+    }
+    this.menu(this.tr('copy'), choices, undefined, undefined, 'field');
+  }
+  private savedApprovals(session: Session) {
+    const rules = this.data.approvals.filter(rule => rule.scope === 'session' ? rule.sessionId === session.id
+      : session.workspaceId && rule.workspaceId === session.workspaceId);
+    if (!rules.length) { this.notify(this.tr('approvalsNone')); return }
+    this.menu(this.tr('approvals'), rules.map(rule => {
+      const title = [this.tr(rule.scope === 'session' ? 'approvalScopeSession' : 'approvalScopeWorkspace'),
+        rule.tool, approvalTargetLabel(rule.target)].join(' · ');
+      return { id: rule.id, label: title, use: () => this.menu(title, [
+        { id: 'cancel', label: this.tr('cancel'), use() {} },
+        { id: 'revoke', label: this.tr('revokeApproval'), tone: 'danger', use: async () => {
+          await this.call('approval.revoke', { id: rule.id, sessionId: rule.scope === 'session' ? session.id : undefined });
+          await this.refresh();
+          this.closeLayers();
+        } },
+      ], 'cancel') };
+    }));
+  }
+  private editLast(session: Session) {
+    const draft = this.draft();
+    if (draft.replace) {
+      this.setDraft(newDraft());
+    } else {
+      if (draft.text || draft.references.length || draft.directive || draft.submission || draft.pendingRequestId) {
+        this.notify(this.tr('tuiDraftExists'), 'warning');
+        return;
+      }
+      const turn = session.turns.findLast(item => item.input.source.kind === 'user');
+      if (!turn) return;
+      if (turn.input.directive === 'goal') { this.goalMenu(session); return }
+      this.setDraft({ text: turn.input.text, references: parseReferences(turn.input.references),
+        replace: { turnId: turn.id, requestId: turn.input.requestId } });
+    }
+    this.draftEditors.delete(session.id);
+    this.editing = undefined;
+    this.openingField = 'composer';
+  }
+  private chatActions(session?: Session): Choice[] {
+    const draft = this.draft();
+    const active = activeTurn(session);
+    const actions: Choice[] = [];
+    if (active?.status === 'running' && !this.pending && !draft.replace && !draft.directive && !draft.submission
+      && (draft.text.trim() || draft.references.length)) {
+      actions.push({ id: 'queue-send', label: this.tr('queueMessage'), use: () => this.send('send') },
+        { id: 'steer', label: this.tr('steer'), use: () => this.send('steer') });
+    }
+    if (session && (active || checkingGoal(session))) actions.push({ id: 'stop', label: this.tr('stop'), use: () => this.stop() });
+    if (session) {
+      const last = session.turns.findLast(item => item.input.source.kind === 'user');
+      if (draft.replace || last && last.input.directive !== 'goal') {
+        actions.push({ id: 'edit', label: this.tr(draft.replace ? 'tuiCancelEdit' : 'tuiEditLast'), use: () => this.editLast(session) });
+      }
+      if (session.turns.length) actions.push({ id: 'copy', label: this.tr('copy'), use: () => this.copyChoices(session) });
+      if (session.queue.length || active?.supplements.length || session.replacement) {
+        actions.push({ id: 'queue', label: this.tr('tuiQueue'), use: () => this.textDialog(this.tr('tuiQueue'),
+          [...(session.replacement ? [session.replacement.input] : []), ...(active?.supplements ?? []), ...session.queue]
+            .map((item, i) => (i + 1) + '. ' + (item.text || item.references.map(referenceLabel).join(', ')))) });
+      }
+      if (pendingQuestions(session).length) actions.push({ id: 'question', label: this.tr('askUser'), use: () => this.openQuestions() });
+      const [request] = sessionInputs(this.data, session);
+      if (request) actions.push({ id: 'input', label: this.tr('tuiToolInput'), use: () => showToolInput(this, request) });
+      actions.push({ id: 'approval', label: this.tr('approvals'), use: () => this.savedApprovals(session) });
+    }
+    if (!draft.replace && !draft.submission && !session?.parentId) {
+      actions.push({ id: 'goal', label: this.tr('goal'), use: () => {
+        if (session?.goal) this.goalMenu(session);
+        else { this.setDraft({ ...draft, directive: draft.directive ? undefined : 'goal' }); this.openingField = 'composer' }
+      } });
+    }
+    actions.push(
+      { id: 'provider', label: this.tr('tuiSessionProvider'), use: () => this.providerMenu() },
+      { id: 'model', label: this.tr('chooseModel'), use: () => this.modelMenu() },
+      { id: 'permission', label: this.tr('permissionMode'), use: () => this.permissionMenu() },
+      { id: 'sysprompt', label: this.tr('systemPrompt'), use: () => session ? this.showSystemPrompt() : this.chooseSystemPrompt() },
+    );
+    return actions;
   }
   private alternatives(): void {
-    this.menu(this.tr('moreActions'), [
-      { id: 'queue', label: this.tr('queueMessage'), use: () => this.send('send') },
-      { id: 'steer', label: this.tr('steer'), use: () => this.send('steer') },
-      { id: 'stop', label: this.tr('stop'), use: () => this.stop() },
-    ], undefined, 'alternatives');
+    this.menu(this.tr('moreActions'), this.chatActions(this.currentSession()), undefined, 'alternatives');
   }
 
   private horizontal(region: PageRegion): void {
@@ -691,7 +949,7 @@ class Tui {
     if (layer && layer === this.activeLayer() && choice.close !== false) this.closeLayer();
   }
   private startEditing(): void {
-    if (pendingApproval(this.currentSession())) { this.approval(); return }
+    if (this.pendingReview()) { this.approval(); return }
     this.editing = { id: 'composer', model: this.composerEditor(), multiline: true, composer: true,
       change: text => this.setDraft({ ...this.draft(), text, submission: undefined }) };
     this.nav('conversation').focus('composer');
@@ -708,6 +966,78 @@ class Tui {
     return model;
   }
 
+  private accountState() { return this.ssh?.state.target ? this.localAccount : this.data.account }
+  private async accountAction(action: 'login' | 'cancel' | 'logout') {
+    const local = this.accountClient;
+    if (!local) throw new Error(this.tr('accountUnavailable'));
+    const next = await local.call<AccountStatus>('account.' + action, {}, this.lifetime.signal);
+    if (this.ssh?.state.target) this.localAccount = next;
+    else await this.refresh();
+    if (action !== 'login') return;
+    this.layer(this.tr('accountLogin'), () => {
+      const state = this.accountState() ?? next;
+      const auth = state.authorization;
+      if (!auth || state.state !== 'authorizing') return textRows([state.profile?.name ?? this.tr(
+        state.issue === 'denied' ? 'accountDenied' : state.issue === 'expired' ? 'accountExpired' :
+          state.issue === 'cancelled' ? 'accountCancelled' : 'accountUnavailable')]);
+      const link = accountPage(auth.url, state.website, '/activate').href;
+      return [...textRows([this.tr('accountCheckCode'), link, this.tr('accountCode') + '  ' + auth.code]),
+        { id: 'copy-link', label: this.tr('accountCopyLink'), close: false, use: () => this.copyText(link) },
+        { id: 'cancel', label: this.tr('accountCancel'), use: () => this.accountAction('cancel') }];
+    });
+  }
+  private signOut() {
+    this.menu(this.tr('accountLogout') + ' · ' + (this.accountState()?.profile?.name ?? ''), [
+      { id: 'cancel', label: this.tr('cancel'), use() {} },
+      { id: 'logout', label: this.tr('accountLogout'), tone: 'danger', use: () => this.accountAction('logout') },
+    ], 'cancel');
+  }
+  private async runtimeStatus() {
+    const info = await this.call<{ pid: number; version: string; mode?: string; directory?: string }>('runtime.status');
+    const target = this.ssh?.state.target;
+    const host = target ? this.tr('runtimeRemote', { host: target.host }) : this.ssh ? this.tr('runtimeLocal') : 'Mokrew';
+    this.textDialog(this.tr('tuiRuntime'), [host, 'Mokrew ' + info.version + ' · PID ' + info.pid, info.mode ?? '', info.directory ?? '',
+      this.tr('account') + ' · ' + (this.accountState()?.profile?.name ?? this.tr('accountSignedOut'))].filter(Boolean));
+  }
+  runtimeChoices(): Choice[] {
+    const state = this.accountState();
+    const choices: Choice[] = [
+      { id: 'status', label: this.tr('tuiRuntime') + (this.ssh?.state.target ? ' · ' + this.ssh.state.target.host : ''), use: () => this.runtimeStatus() },
+    ];
+    if (this.accountClient) {
+      if (state?.profile) choices.push({ id: 'logout', label: this.tr('accountLogout') + ' · ' + state.profile.name, use: () => this.signOut() });
+      else choices.push({ id: 'login', label: this.tr(state?.authorization ? 'accountWaiting' : 'accountLogin'), use: () => this.accountAction('login') });
+    }
+    if (this.ssh) {
+      choices.push({ id: 'connect', label: this.tr('sshConnect'), use: () => this.commandPanel('connect ') });
+      if (this.ssh.state.target) choices.push({ id: 'disconnect', label: this.tr('sshDisconnect'),
+        use: () => this.switchRuntime?.({ action: 'disconnect' }) });
+    }
+    return choices;
+  }
+  private searchSessions() {
+    this.menu(this.tr('tuiSwitch'), this.data.sessions.filter(item => !item.archive).map(session => ({
+      id: session.id, label: session.name, detail: this.data.workspaces.find(item => item.id === session.workspaceId)?.name,
+      use: () => this.openSession(session.id),
+    })), this.preference.session, undefined, 'field');
+  }
+  private commandActions(): Choice[] {
+    const session = this.currentSession();
+    const actions: Choice[] = [
+      { id: 'new', label: this.tr('newSession'), use: () => this.newSession() },
+      { id: 'switch', label: this.tr('tuiSwitch'), use: () => this.searchSessions() },
+      { id: 'search', label: this.tr('search'), use: () => this.searchSessions() },
+      { id: 'workspace', label: this.tr('chooseWorkspace'), use: () => this.chooseWorkspace(workspace => this.newSession(workspace.id)) },
+      { id: 'settings', label: this.tr('settings'), use: () => this.openPage('settings') },
+      { id: 'archive', label: this.tr('archive'), use: () => this.openPage('archive') },
+      { id: 'tree', label: this.tr('sessionTree'), use: () => this.openPage('tree') },
+      ...this.runtimeChoices().filter(item => !['connect', 'disconnect'].includes(item.id)),
+    ];
+    if (this.preference.page === 'conversation') actions.push(...this.chatActions(session));
+    else actions.push({ id: 'provider', label: this.tr('modelProviders'), use: () => this.configureProvider() });
+    return actions;
+  }
+
   private commandChoices(value: string): CommandCandidate[] {
     const text = value.trimStart();
     const hostInput = /^connect\s+(.*)$/iu.exec(text);
@@ -716,15 +1046,16 @@ class Tui {
       return this.ssh.state.hosts.filter(host => host.toLowerCase().startsWith(prefix))
         .map(host => ({ value: 'connect ' + host, label: host }));
     }
-    const commands: CommandCandidate[] = [{ value: 'quit', label: 'quit', detail: this.tr('quitTui') }];
+    const commands: CommandCandidate[] = this.commandActions().map(action => ({ value: action.id, label: action.id, detail: action.label }));
+    commands.push({ value: 'quit', label: 'quit', detail: this.tr('quitTui') });
     if (this.ssh) commands.unshift({ value: 'connect ', label: 'connect', detail: this.tr('sshConnect') });
     if (this.ssh?.state.target) commands.splice(1, 0, { value: 'disconnect', label: 'disconnect', detail: this.tr('sshDisconnect') });
-    return commands.filter(command => command.value.startsWith(text.toLowerCase()));
+    return commands.filter(command => command.value.startsWith(text.toLowerCase()) || command.detail?.toLowerCase().includes(text.toLowerCase()));
   }
 
-  private commandPanel(): void {
+  private commandPanel(initial = ''): void {
     this.completion.close(true);
-    const command: CommandPalette = { editor: this.surface.editor(''), selection: new PanelSelection() };
+    const command: CommandPalette = { editor: this.surface.editor(initial), selection: new PanelSelection() };
     const layer = this.layer(this.tr('tuiCommands'), () => this.commandChoices(command.editor.value).map(choice => ({
       id: choice.value, label: choice.label, detail: choice.detail, close: false, use: () => this.completeCommand(command, choice.value),
     })));
@@ -742,9 +1073,9 @@ class Tui {
     command.error = undefined;
   }
 
-  private command(palette: CommandPalette, candidate?: string): void {
+  private async command(palette: CommandPalette, candidate?: string): Promise<void> {
     const value = palette.editor.value;
-    const input = value.trim();
+    const input = value.trim() || candidate?.trim();
     if (!input) return;
     const name = input.toLowerCase();
     if (name === 'quit') { this.closeLayer(); this.exit?.(); return }
@@ -765,6 +1096,14 @@ class Tui {
       this.connectHost(input.slice(8).trim());
       return;
     }
+    const actions = this.commandActions();
+    const action = actions.find(item => item.id === name) ?? actions.find(item => item.id === candidate);
+    if (action) {
+      this.closeLayer();
+      await action.use();
+      return;
+    }
+    if (candidate?.trim() === 'connect') { this.completeCommand(palette, 'connect '); return }
     palette.error = this.tr('tuiUnknownCommand');
   }
 
@@ -816,7 +1155,7 @@ class Tui {
           state = await client.call<RuntimeConnection>('runtime.ssh.status', {}, this.lifetime.signal);
         }
       } catch (error) {
-        if (stillOpen()) { this.closeLayers(); this.status = errorText(error); this.surface.repaint() }
+        if (stillOpen()) { this.closeLayers(); this.notify(errorText(error), 'danger'); this.surface.repaint() }
       } finally {
         if (id && !ready) await client.call('runtime.ssh.cancel', { id }, AbortSignal.timeout(1000)).catch(() => {});
       }
@@ -834,7 +1173,10 @@ class Tui {
     if (event.kind === 'mouse') { await this.pointer(view, event); return }
 
     if (event.kind === 'key' && event.name === 'escape') {
-      if (layer && this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
+      if (layer?.approval) {
+        this.openPage('tree');
+        this.openingField = 'tree:' + this.preference.session;
+      } else if (layer && this.editing?.id.startsWith(layer.id + ':')) this.editing = undefined;
       else if (layer) this.closeLayer();
       else if (this.completion.trigger) this.completion.close(true);
       else if (this.editing?.composer && this.expandedInput.delete(this.draftKey())) this.openingField = 'composer';
@@ -842,13 +1184,15 @@ class Tui {
       else if (this.preference.page !== 'tree') this.openPage('tree');
       return;
     }
-    if (layer?.command) { this.commandInput(layer, event, view); return }
+    if (layer?.command) { await this.commandInput(layer, event, view); return }
     if (layer?.dropdown) { await this.dropdownInput(layer, event, view); return }
+    if (layer?.questions?.edit(event, view)) return;
     if (!layer && event.kind === 'key' && this.preference.page === 'conversation') {
+      if (event.name === 'f7') { this.openQuestions(); return }
       if (event.name === 'f4' || event.name === 'f5') {
         this.completion.close(true);
         if (event.name === 'f4') this.modelMenu();
-        else if (pendingApproval(this.currentSession())) this.approval();
+        else if (this.pendingReview()) this.approval();
         else this.permissionMenu();
         return;
       }
@@ -918,6 +1262,13 @@ class Tui {
       }
       return;
     }
+    if (!layer && this.preference.page === 'tree') {
+      if (event.text === '/') { this.searchSessions(); return }
+      if (event.name === 'enter') {
+        const row = this.tree().find(item => 'tree:' + item.key === nav.activeId);
+        if (row?.kind === 'session') { await this.openSession(row.session.id); return }
+      }
+    }
     if (event.name === 'enter') await this.activate(view.focused);
   }
 
@@ -935,7 +1286,7 @@ class Tui {
     else this.pageFocus = next;
   }
 
-  private commandInput(layer: Layer, event: Exclude<TuiInput, { kind: 'mouse' }>, view: View): void {
+  private async commandInput(layer: Layer, event: Exclude<TuiInput, { kind: 'mouse' }>, view: View): Promise<void> {
     const palette = layer.command!;
     const { editor, selection } = palette;
     const choices = layer.rows();
@@ -947,7 +1298,7 @@ class Tui {
       }
       const selected = selection.selected(choices);
       if (event.name === 'tab') { if (selected) this.completeCommand(palette, selected.id); return }
-      if (event.name === 'enter') { this.command(palette, selected?.id); return }
+      if (event.name === 'enter') { await this.command(palette, selected?.id); return }
       const page = pageKey(event);
       if (page) {
         const hostArgument = /^\s*connect\s/iu.test(editor.value);
@@ -1021,7 +1372,7 @@ class Tui {
       return;
     }
     if (reference) { if (!(button & 32)) await reference.hit(x, y)?.use(); return }
-    if (layer && !view.contains(x, y)) { if (!(button & 32)) this.closeLayer(); return }
+    if (layer && !view.contains(x, y)) { if (!layer.approval && !(button & 32)) this.closeLayer(); return }
     const hit = view.hit(x, y);
     if (!hit) {
       if (button === 0 && !layer && region?.id.startsWith('timeline:')) {
@@ -1034,7 +1385,7 @@ class Tui {
     const field = view.fieldAt(hit.id);
     if (field) {
       if (hit.id === 'composer' && !this.editing?.composer) this.startEditing();
-      const model = layer?.command?.editor ?? layer?.dropdown?.filter?.editor ?? this.editing?.model;
+      const model = layer?.questions?.editor ?? layer?.command?.editor ?? layer?.dropdown?.filter?.editor ?? this.editing?.model;
       if (model && (button & 3) === 0) {
         model.setCursor(field.offset(x, y), Boolean(button & (32 | 4)));
         if (!layer) this.updateReferences();
@@ -1056,6 +1407,7 @@ class Tui {
   private treeView(view: View, area: TuiRect): void {
     const actions: Choice[] = [
       { id: 'tree:new', label: this.tr('newSession'), use: () => this.newSession() },
+      { id: 'tree:search', label: this.tr('search') + ' /', use: () => this.searchSessions() },
       { id: 'tree:workspace', label: this.tr('chooseWorkspace'), use: () => this.chooseWorkspace(async workspace => {
         await this.call('workspace.select', { id: workspace.id });
         this.preference.workspace = workspace.id;
@@ -1099,8 +1451,13 @@ class Tui {
       }
       const turn = activeTurn(row.session);
       const selected = this.preference.session === row.session.id ? '• ' : '  ';
-      const status = turn ? ' · ' + this.tr(turn.status === 'waiting' ? 'approvalWaiting' : turn.status === 'stopping' ? 'stopping' : 'running') : '';
-      return { id, label: indent + selected + row.session.name + status, use: () => this.treeActions(row) };
+      const status = turn ? ' · ' + this.tr(this.pendingReview(row.session) ? 'approvalWaiting' : turn.status === 'stopping' ? 'stopping' : 'running') : '';
+      const questions = pendingQuestions(row.session).length;
+      const hint = [questions ? this.tr('askUser') + ' ' + questions : '',
+        row.session.queue.length ? this.tr('queued') + ' ' + row.session.queue.length : '',
+        sessionInputs(this.data, row.session).length ? this.tr('tuiToolInput') : '',
+        row.session.goal ? this.tr(goalStateLabel(row.session)) : ''].filter(Boolean).map(text => ' · ' + text).join('');
+      return { id, label: indent + selected + row.session.name + status + hint, use: () => this.treeActions(row) };
     });
     if (page === 'archive' && !rows.length) view.text(area.x, area.y, this.tr('archiveEmpty'), area.width, 'muted');
     view.list(page, area, rows, this.pageState(page), '', region => this.horizontal(region));
@@ -1108,31 +1465,33 @@ class Tui {
 
   private composerChoices(session: Session | undefined): Choice[] {
     const draft = this.draft();
-    const { selection, choices } = composerModels(this.data, session);
+    const { provider, selection, choices } = this.chatModels(session);
     const model = choices.find(item => item.id === selection?.modelId);
     const thinking = model && thinkingChoices(model.thinking);
     const current = thinking?.find(item => item.thinking && (item.thinking.level
       ? item.thinking.level === selection?.thinking?.level : item.thinking.mode === selection?.thinking?.mode)) ?? thinking?.[0];
     const result = composerButtons(draft, session, Boolean(selection), this.pending, Boolean(this.checkingReferences));
+    const waiting = Boolean(this.pendingReview(session));
     const { ratio } = composerContext(session, selection);
     const context = ratio === undefined ? '' : ' · ' + (ratio && ratio < .01 ? '<1%' : Math.round(ratio * 100) + '%');
     const key = this.draftKey();
     const expanded = this.expandedInput.has(key);
     const permission = composerPermissions.find(([mode]) => mode === composerPermission(draft, session))!;
     return [
+      ...(this.data.providers.length > 1 ? [{ id: 'provider', label: (provider?.name ?? this.tr('tuiSessionProvider')) + ' ▾',
+        use: () => this.providerMenu() }] : []),
       { id: 'model', label: (model?.label ?? this.tr('chooseModel')) + ' ▾', use: () => this.modelMenu() },
       ...(current ? [{ id: 'thinking', label: current.label + ((thinking?.length ?? 0) > 1 ? ' ▾' : ''),
         use: () => this.thinkingMenu(), disabled: (thinking?.length ?? 0) < 2 }] : []),
       { id: 'permission', label: this.tr(permission[1]) + ' ▾', use: () => this.permissionMenu() },
       { id: 'details', label: this.tr('inputDetails') + context, use: () => this.inputDetails() },
-      { id: 'longform', label: this.tr(expanded ? 'collapse' : 'longForm'), disabled: result.waiting,
+      { id: 'longform', label: this.tr(expanded ? 'collapse' : 'longForm'), disabled: waiting,
         use: () => { if (expanded) this.expandedInput.delete(key); else this.expandedInput.add(key); this.openingField = 'composer' } },
       { id: 'primary', label: this.tr(composerActionLabels[result.action]), disabled: result.disabled,
         use: () => result.action === 'stop' ? this.stop() : this.send() },
       ...(resumableTurn(session) ? [{ id: 'resume', label: this.tr('resumeGeneration'), disabled: Boolean(this.pending),
         use: () => this.retryGeneration() }] : []),
       ...(result.alternatives ? [{ id: 'alternatives', label: this.tr('moreActions') + ' ▾', use: () => this.alternatives() }] : []),
-      ...(result.waiting ? [{ id: 'approval', label: this.tr('approvalRequired'), use: () => this.approval() }] : []),
     ];
   }
   private rowCount(view: View, width: number, choices: readonly Choice[]): number {
@@ -1148,7 +1507,7 @@ class Tui {
 
   private conversation(view: View, area: TuiRect): void {
     const session = this.currentSession();
-    const waiting = Boolean(pendingApproval(session));
+    const waiting = Boolean(this.pendingReview(session));
     const draft = this.draft();
     const expanded = this.expandedInput.has(this.draftKey()) && !waiting;
     const scopeRows = session ? 0 : area.height >= 6 ? 2 : 1;
@@ -1156,8 +1515,13 @@ class Tui {
     const directive = draft.directive === 'goal' && area.height >= 5;
     const goal = session?.goal;
     const goalVisible = Boolean(goal && area.height >= 5);
+    const queued = session?.queue.filter(input => input.requestId !== goal?.pendingRequestId) ?? [];
+    const showQueue = queued.length > 0 && area.height >= 7;
+    const questions = !waiting && area.height >= 7 ? this.questions(session) : undefined;
+    const [toolInput] = !waiting && area.height >= 7 ? sessionInputs(this.data, session) : [];
+    const questionRows = Number(Boolean(questions)) + Number(Boolean(toolInput));
     const chips = references || directive;
-    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible);
+    const registeredSpace = (session ? 1 : scopeRows) + 1 + Number(chips) + Number(goalVisible) + Number(showQueue) + questionRows;
     const preferred = expanded ? Math.floor(area.height * .68) : area.height >= 15 ? 6 : 4;
     const editorHeight = Math.max(1, Math.min(area.height - registeredSpace, preferred));
     if (!session && area.width > 82) area = { ...area, x: area.x + Math.floor((area.width - 82) / 2), width: 82 };
@@ -1165,16 +1529,17 @@ class Tui {
     const bottom = area.y + area.height - 1 - (session || expanded ? 0 : Math.floor(free / 2));
     const editorY = bottom - editorHeight;
     const bodyY = area.y;
-    const bodyHeight = editorY - bodyY - Number(chips) - Number(goalVisible);
+    const bodyHeight = editorY - bodyY - Number(chips) - Number(goalVisible) - Number(showQueue) - questionRows;
     if (session && bodyHeight > 0) this.timeline(view, { ...area, y: bodyY, height: bodyHeight }, session);
     else if (!session && editorY > area.y) {
       const work = this.data.workspaces.find(item => item.id === this.home().workspace);
-      const template = this.data.templates.find(item => item.id === this.draft().template);
+      const prompt = this.systemPrompt();
+      const promptLabel = !prompt.available ? this.tr('tuiPromptUnavailable') : prompt.isDefault
+        ? this.tr('defaultSystemPrompt') : this.tr('systemPrompt') + ' · ' + prompt.name;
       const choices: Choice[] = [
         { id: 'workspace', label: (work?.name ?? this.tr('chooseWorkspace')) + ' ▾',
           use: () => this.workspacePicker(), disabled: Boolean(this.draft().submission) },
-        { id: 'template', label: (template?.name ?? this.tr('defaultSystemPrompt')) + ' ▾',
-          use: () => this.chooseTemplate(), disabled: Boolean(this.draft().submission) },
+        { id: 'system-prompt', label: promptLabel + ' ▾', use: () => this.chooseSystemPrompt(), disabled: this.pending === 'sending' },
       ];
       const scope = this.rowCount(view, area.width, choices) > 1 ? [{ id: 'home-scope', label: this.tr('tuiHomeOptions') + ' ▾',
         use: () => this.menu(this.tr('tuiHomeOptions'), choices, undefined, 'home-scope') }] : choices;
@@ -1186,11 +1551,29 @@ class Tui {
       }
       view.buttons({ ...area, y: Math.max(area.y, y) }, scope);
     }
+    if (showQueue) {
+      const label = this.tr('queued') + ' ' + queued.length;
+      const entries = queued.map((input, index) => (index + 1) + '. ' + clean(input.source.kind === 'goal' ? this.tr('goalContinuation')
+        : input.text.trim().replace(/\s+/gu, ' ') || input.references.map(referenceLabel).join(', ')));
+      view.control(area.x, bodyY + bodyHeight, area.width, { id: 'queue-preview', label, tone: 'accent',
+        use: () => this.textDialog(label, entries) }, label + ' ▾  ' + entries[0]);
+    }
+    if (questions?.current) {
+      const label = 'F7 ' + this.tr('askUser') + ' (' + questions.items.length + ')  ▸  ' + clean(questions.current.current.question);
+      view.control(area.x, bodyY + bodyHeight + Number(showQueue), area.width,
+        { id: 'questions', label, tone: 'info', use: () => this.openQuestions() });
+    }
+    if (toolInput) {
+      const label = this.tr('tuiToolInput') + ' · ' + toolInput.server;
+      view.control(area.x, bodyY + bodyHeight + Number(showQueue) + Number(Boolean(questions)), area.width,
+        { id: 'tool-input', label, tone: 'accent', use: () => showToolInput(this, toolInput) }, label + ' ▸ ' + clean(toolInput.message));
+    }
     if (goalVisible && session && goal) {
-      const label = this.tr(goalStateLabel(session)) + ' · ' + goal.objective.replace(/\s+/gu, ' ');
+      const state = goalStateLabel(session);
+      const label = this.tr(state) + ' · ' + goal.objective.replace(/\s+/gu, ' ');
       view.control(area.x, editorY - Number(chips) - 1, area.width, {
-        id: 'goal-controls', label, use: () => this.goalMenu(session), tone: 'accent',
-      }, '◎ ' + label + ' ▾');
+        id: 'goal-controls', label, use: () => this.goalMenu(session), marker: { text: '◎', tone: goalTone(state) },
+      }, view.fit(label, area.width - 4) + ' ▾');
     }
     const directiveLabel = '^goal · ' + this.tr('goal');
     const directiveWidth = directive ? Math.min(area.width, this.surface.textWidth(directiveLabel) + 4) : 0;
@@ -1228,9 +1611,12 @@ class Tui {
     if (leftWidth > 0) {
       if (this.rowCount(view, leftWidth, other) === 1) visible.push(...other);
       else {
-        for (const choice of other.filter(item => item.id === 'model' || item.id === 'permission' || item.id === 'approval')) {
-          if (this.rowCount(view, leftWidth, [...visible, choice, more]) === 1) visible.push(choice);
+        // A failed turn must still offer recovery when provider controls crowd the bar.
+        for (const id of ['resume', 'model', 'permission', 'provider']) {
+          const choice = other.find(item => item.id === id);
+          if (choice && this.rowCount(view, leftWidth, [...visible, choice, more]) === 1) visible.push(choice);
         }
+        visible.sort((a, b) => other.indexOf(a) - other.indexOf(b));
         visible.push(more);
       }
       view.buttons({ ...area, width: leftWidth }, visible);
@@ -1243,12 +1629,21 @@ class Tui {
     const viewport = this.body.viewport(this.data, session, area.width, this.language(), this.tr);
     const positions = this.preference.positions ??= {};
     const pages = positions[session.id] ??= { v: 0, h: 0, follow: true };
-    if (!pages.follow && pages.anchor) {
-      const line = viewport.offset(pages.anchor.id, pages.anchor.inset);
-      if (line !== undefined) pages.v = Math.floor(line / area.height);
+    const anchor = !pages.follow && pages.anchor ? viewport.offset(pages.anchor.id, pages.anchor.inset) : undefined;
+    // Shift all page boundaries together when expanding a row. Moving either way must
+    // still show every line, even when the first or last page needs extra context.
+    if (pages.follow || viewport.length <= area.height) delete pages.leading;
+    else if (anchor !== undefined && pages.anchor?.row !== undefined) {
+      const start = Math.max(0, anchor - Math.min(pages.anchor.row, area.height - 1));
+      pages.leading = (area.height - start % area.height) % area.height;
     }
+    const leading = (pages.leading ?? 0) % area.height;
+    if (anchor !== undefined) pages.v = Math.floor((anchor + leading) / area.height);
     const regionId = 'timeline:' + session.id;
-    const range = view.page(regionId, area, viewport.length, viewport.columns, pages, '', region => this.horizontal(region), 0);
+    const horizontal = this.surface.page(viewport.columns, viewport.textWidth, pages.h);
+    const range = view.page(regionId, area, viewport.length + leading, horizontal, pages, '', region => this.horizontal(region), 0);
+    range.start = Math.max(0, Math.min(range.start - leading, viewport.length - area.height));
+    range.end = Math.min(viewport.length, range.start + area.height);
     if (!pages.follow && !pages.anchor) pages.anchor = viewport.locate(range.start);
     let titleWidth = range.headerWidth;
     if (!pages.follow && range.end < viewport.length && titleWidth > 0) {
@@ -1267,13 +1662,35 @@ class Tui {
     const visible = viewport.slice(range.start, range.end);
     for (const [i, row] of visible.entries()) {
       const y = area.y + i;
-      const content = row.wide ? this.surface.columns(row.text, range.left, area.width) : row.text;
+      const { panel } = row;
+      const inset = !panel ? 0 : panel.kind === 'assistant' ? 2 : 4;
+      const x = area.x + inset;
+      const width = panel ? viewport.textWidth : area.width;
+      const tone = row.tone ?? (panel?.kind === 'detail' ? 'detail' : undefined);
+      if (panel?.kind === 'assistant') {
+        view.text(area.x, y, ' '.repeat(panel.width + 4), panel.width + 4, 'assistant');
+      } else if (panel) {
+        view.text(area.x, y, '  │', 3, 'muted');
+        if (panel.kind === 'detail') {
+          const fill = Math.min(width + 1, panel.width + 2);
+          view.text(x - 1, y, ' '.repeat(fill), fill, 'detail');
+        }
+      }
       if (row.disclosure || row.output) {
         const id = row.disclosure ?? row.output!.resource;
-        view.control(area.x, y, area.width, { id, label: content, tone: row.tone,
-          use: () => row.output ? this.openOutput(session, row.output) : this.body.toggle(session.id, id) });
-      } else if (row.markdown) view.markdown({ ...area, y, height: 1 }, row.markdown, row.wide ? range.left : 0, row.tone);
-      else view.text(area.x, y, content, area.width, row.tone);
+        view.control(x, y, width, { id, label: row.text, tone, marker: row.marker,
+          use: () => {
+            if (row.output) return this.openOutput(session, row.output);
+            pages.follow = false;
+            pages.anchor = { id, inset: 0, row: Math.min(i, Math.floor(area.height / 3)) };
+            this.body.toggle(session.id, id);
+            this.remember();
+          } });
+      } else if (row.rightWidth !== undefined) {
+        const text = tone === 'user' ? ' ' + row.text + ' '.repeat(row.rightWidth - this.surface.textWidth(row.text) - 1) : row.text;
+        view.text(area.x + area.width - row.rightWidth, y, text, row.rightWidth, tone);
+      } else if (row.markdown) view.markdown({ x, y, width, height: 1 }, row.markdown, row.wide ? range.left : 0, tone);
+      else view.text(x, y, row.wide ? this.surface.columns(row.text, range.left, width) : row.text, width, tone);
     }
   }
 
@@ -1329,12 +1746,19 @@ class Tui {
 
   private paint(frame: TuiFrame): void {
     const { columns, rows } = frame;
-    const theme = palettes[this.appearance().theme];
+    const mode = this.appearance().theme;
+    const theme = palettes[mode];
     const styles: ViewStyles = {
       normal: { fg: theme.text, bg: theme.background }, muted: { fg: theme.muted, bg: theme.background },
       accent: { fg: theme.accent, bg: theme.background }, danger: { fg: theme.danger, bg: theme.background },
       focus: { fg: theme.background, bg: theme.accent },
       input: { fg: theme.text, bg: theme.subtle },
+      user: { fg: '#ffffff', bg: '#000000' },
+      assistant: { fg: theme.text, bg: mode === 'dark' ? '#414141' : '#f6f8fa' },
+      secondary: { fg: mode === 'dark' ? '#b4b7bb' : '#50555d', bg: theme.background },
+      detail: { fg: theme.text, bg: mode === 'dark' ? theme.subtle : theme.surface },
+      success: { fg: theme.success, bg: theme.background }, warning: { fg: theme.warning, bg: theme.background },
+      info: { fg: theme.info, bg: theme.background },
     };
     frame.fill(styles.normal);
     if (columns < 12 || rows < 5) {
@@ -1342,25 +1766,26 @@ class Tui {
       return;
     }
     const current = this.currentSession();
-    const approval = pendingApproval(current);
-    const openedApproval = this.layers.findIndex(layer => layer.id.startsWith('approval:'));
-    if (openedApproval >= 0 && this.layers[openedApproval]?.id !== 'approval:' + approval?.request.id) {
+    const approval = this.pendingReview(current);
+    const panel = this.activeLayer()?.questions;
+    if (panel && (approval || this.questions(current) !== panel.forms)) this.closeLayer();
+    const openedApproval = this.layers.findIndex(layer => layer.approval);
+    if (openedApproval >= 0 && this.layers[openedApproval]?.approval?.review.id !== approval?.id) {
       while (this.layers.length > openedApproval) this.closeLayer();
     }
-    if (this.preference.page === 'conversation' && approval && this.approvalShown !== approval.request.id && !this.activeLayer()) {
-      this.editing = undefined;
-      this.approval();
+    if (this.preference.page === 'conversation') {
+      const top = this.activeLayer();
+      if (approval && !top?.approval && top?.anchor !== 'page-menu') this.approval();
+      if (!approval && !top && this.resumeEditing) {
+        if (current?.id === this.resumeEditing) this.openingField = 'composer';
+        this.resumeEditing = undefined;
+      }
     }
 
-    const mcpInput = current && this.data.mcpInputs.find(request => {
-      for (let id: string | undefined = request.sessionId; id; id = this.data.sessions.find(item => item.id === id)?.parentId) {
-        if (id === current.id) return true;
-      }
-      return false;
-    });
+    const [mcpInput] = sessionInputs(this.data, current);
     if (this.preference.page === 'conversation' && mcpInput && this.mcpInputShown !== mcpInput.id && !this.activeLayer()) {
       this.mcpInputShown = mcpInput.id;
-      this.settings.mcp.input(mcpInput);
+      showToolInput(this, mcpInput);
     }
 
     const limit = Math.min(columns, 108);
@@ -1385,27 +1810,46 @@ class Tui {
       id: 'page-menu', label: pageLabel, use: () => this.pageMenu(), tone: 'muted',
     });
     const diagnostic = this.diagnostics.recent(session?.id, this.data);
-    const notice = this.status || diagnostic?.message || '';
-    const left = pageWidth + 2;
+    const notice = this.remoteOffline ? this.tr('reconnecting') : this.status || diagnostic?.message || '';
+    const tone = this.remoteOffline ? 'warning' : this.status ? this.statusTone
+      : diagnostic?.level === 'error' ? 'danger' : diagnostic?.level === 'warning' ? 'warning' : 'muted';
+    let left = pageWidth + 2;
+    if (notice) {
+      const text = (tone === 'danger' ? '× ' : tone === 'warning' ? '! ' : '') + notice;
+      view.text(content.x + left, rows - 1, text, content.width - left, tone);
+      left += this.surface.textWidth(text) + 2;
+    }
     const target = this.ssh?.state.target;
     const runtime = target ? this.tr(this.remoteOffline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: target.host })
       : this.ssh ? this.tr('runtimeLocal') : '';
     const account = target ? this.localAccount : this.data.account;
-    const accountLine = account ? this.tr('account') + ' ' + (account.profile
+    const accountStatus = account ? (account.profile
       ? account.profile.name + (account.state === 'offline' ? ' · ' + this.tr('accountOffline') : '')
       : this.tr(account.state === 'authorizing' ? 'accountWaiting' : 'accountSignedOut')) : '';
-    const navigation = this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
+    const navigation = this.activeLayer()?.approval ? this.tr('tuiApprovalKeys')
+      : this.activeLayer()?.questions ? this.tr('tuiQuestionKeys')
+      : this.editing?.composer ? this.tr('editingInput') + (content.width >= 90 && !current ? ' · ' + this.tr('tuiReferenceKeys') : '')
       : this.tr('navigationFocus');
-    view.text(content.x + left, rows - 1, [notice, runtime, notice ? '' : navigation, accountLine].filter(Boolean).join('  ·  '),
-      content.width - left, this.status || diagnostic?.level === 'error' ? 'danger' : diagnostic?.level === 'warning' ? 'accent' : 'muted');
+    const space = content.width - left;
+    const statusLine = [runtime, notice ? '' : navigation].filter(Boolean).join('  ·  ');
+    let footer = statusLine;
+    if (accountStatus) {
+      for (const label of [this.tr('account') + ' ' + accountStatus, accountStatus]) {
+        const line = [statusLine, label].filter(Boolean).join('  ·  ');
+        if (this.surface.textWidth(line) <= space) { footer = line; break }
+      }
+    }
+    view.text(content.x + left, rows - 1, view.fit(footer, space), space, 'muted');
     const layer = this.activeLayer();
     view.finish(layer ? undefined : this.openingField, !layer, layer ? undefined : this.pageFocus);
     this.openingField = undefined;
     this.referenceView = undefined;
     const overlayStyles: ViewStyles = {
+      ...styles, secondary: { ...styles.secondary, bg: theme.subtle }, info: { ...styles.info, bg: theme.subtle },
+      warning: { ...styles.warning, bg: theme.subtle },
       normal: { ...styles.normal, bg: theme.subtle }, muted: { ...styles.muted, bg: theme.subtle },
       accent: { ...styles.accent, bg: theme.subtle }, danger: { ...styles.danger, bg: theme.subtle },
-      focus: styles.focus, input: { fg: theme.text, bg: theme.surface },
+      input: { fg: theme.text, bg: theme.surface },
     };
     if (!layer) {
       this.pageFocus = undefined;
@@ -1423,6 +1867,14 @@ class Tui {
   private paintLayer(frame: TuiFrame, styles: ViewStyles, parent: View, page: View,
     layer: Layer, active: boolean): View {
     const modal = new View(frame, this.surface, this.nav(layer.id), styles);
+    if (layer.questions) {
+      layer.questions.paint(modal, active);
+      return modal;
+    }
+    if (layer.approval) {
+      layer.approval.paint(modal, active);
+      return modal;
+    }
     const items = layer.rows();
     const editing = this.editing?.id.startsWith(layer.id + ':') ? this.editing : undefined;
     const anchor = layer.anchor ? parent.anchor(layer.anchor) ?? page.anchor(layer.anchor) ?? page.anchor('composer-more') ?? page.anchor('home-scope') : undefined;
@@ -1496,9 +1948,8 @@ class Tui {
   private paintDropdown(view: View, layer: Layer, choices: Choice[], anchor: TuiRect | undefined, active: boolean): void {
     const dropdown = layer.dropdown!;
     const { columns, rows } = view.frame;
-    const longest = dropdown.choices.reduce((width, choice) => Math.max(width,
-      this.surface.textWidth(choice.label) + Math.min(35, this.surface.textWidth(choice.detail ?? '')) + (choice.detail ? 2 : 0)), 0);
-    const width = Math.min(columns - 2, 72, Math.max(18, anchor?.width ?? 0, longest + 6));
+    const contentWidth = view.panelWidth(dropdown.choices, dropdown.current);
+    const width = Math.min(columns - 2, 72, Math.max(18, anchor?.width ?? 0, contentWidth + 2));
     const filter = dropdown.filter?.mode === 'field' ? dropdown.filter.editor : undefined;
     const chrome = filter ? 3 : 2;
     const desired = Math.max(1, Math.min(8, dropdown.choices.length)) + chrome;
@@ -1570,24 +2021,20 @@ class Tui {
   private refresh(): Promise<void> {
     if (this.snapshotRequest) return this.snapshotRequest;
     const revision = this.data.revision;
+    const signal = AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(sendConfirmationMs)]);
     const request = this.call<Omit<Snapshot, 'sessions'> & { sessions?: Snapshot['sessions'] }>('runtime.snapshot', {
       sessionRevision: this.data.revision, sessionBoot: this.data.cursor.boot,
-    }, AbortSignal.timeout(sendConfirmationMs)).then(async next => {
+    }, signal).then(async next => {
       const previous = this.data.cursor;
       if (next.cursor.boot === previous.boot && next.cursor.sequence < previous.sequence) return;
+      if (next.tree !== this.data.tree) throw new Error(this.tr('eventConnectionFailed'));
+      if (next.revision !== revision || next.cursor.boot !== previous.boot || this.remoteOffline) {
+        this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list', {}, signal));
+      }
       this.data = { ...next, sessions: next.sessions ?? this.data.sessions };
-      if (next.revision !== revision) this.acceptDrafts(await this.call<WorkbenchRecord[]>('workbench.list', {}, AbortSignal.timeout(sendConfirmationMs)));
     }).finally(() => { this.snapshotRequest = undefined });
     this.snapshotRequest = request;
     return request;
-  }
-
-  private async update(): Promise<void> {
-    if (this.readPending || this.stopped) return;
-    this.readPending = true;
-    try { await this.refresh(); this.remoteOffline = false }
-    catch (error) { this.status = errorText(error); this.remoteOffline = true }
-    finally { this.readPending = false; this.surface.repaint() }
   }
 
   private async followLocalAccount(signal: AbortSignal): Promise<void> {
@@ -1626,35 +2073,21 @@ class Tui {
         this.surface.repaint();
       }).finally(() => { checkingExit = false });
     };
-    let pending: ReturnType<typeof setTimeout> | undefined;
-    let latest = this.data.cursor;
-    const scheduleUpdate = () => {
-      if (pending || this.readPending || this.stopped) return;
-      pending = setTimeout(() => {
-        pending = undefined;
-        const expected = latest;
-        void this.update().then(() => {
-          if (latest !== expected && newerThan(latest, this.data.cursor)) scheduleUpdate();
-        });
-      }, 42);
-    };
-    const changed = (cursor: EventCursor) => {
-      if (!newerThan(cursor, this.data.cursor)) return;
-      latest = cursor;
-      scheduleUpdate();
-    };
-    const follow = async () => {
-      while (!events.signal.aborted) {
-        try {
-          await this.update();
-          await this.client.subscribe(changed, events.signal);
-          if (!events.signal.aborted) throw new Error(this.tr('eventConnectionFailed'));
-        } catch (error) {
-          if (!events.signal.aborted) { this.remoteOffline = true; this.status = errorText(error); this.surface.repaint() }
-        }
-        if (!events.signal.aborted) await delay(750, undefined, { signal: events.signal }).catch(() => undefined);
-      }
-    };
+    let initial = true;
+    const following = followEvents({
+      signal: events.signal,
+      current: () => this.data.cursor,
+      refresh: async () => {
+        await this.refresh();
+        if (this.status === this.tr('disconnected')) this.notify('');
+        if (initial || this.remoteOffline) this.syncDrafts();
+        initial = false;
+        this.remoteOffline = false;
+        this.surface.repaint();
+      },
+      subscribe: (changed, signal) => this.client.subscribe(changed, signal),
+      disconnected: () => { this.remoteOffline = true; this.surface.repaint() },
+    });
     const input = (event: TuiInput) => {
       if (event.kind === 'key' && event.ctrl && event.name === 'c') {
         this.exit?.();
@@ -1662,22 +2095,24 @@ class Tui {
       }
       this.serial = this.serial.then(async () => {
         if (this.stopped) return;
-        try { this.status = ''; await this.input(event) }
-        catch (error) { this.status = errorText(error) }
+        try { this.notify(''); await this.input(event) }
+        catch (error) {
+          if (connectionInterrupted(error)) this.notify(this.tr(this.draft().submission ? 'sendFailed' : 'disconnected'), 'danger');
+          else this.notify(errorText(error), 'danger');
+        }
         this.surface.repaint('input');
       });
     };
-    const following = follow();
     const localAccount = this.followLocalAccount(events.signal);
     try { await this.surface.run({ render: frame => this.paint(frame), input }, screen.signal) }
     finally {
       this.stopped = true;
       this.completion.close();
       events.abort();
-      clearTimeout(pending);
       if (this.preferenceTimer) this.save();
       const timeout = AbortSignal.timeout(1000);
-      this.lifetime.abort();
+      // Also cover saves already in flight if the connection stalls past the exit deadline.
+      for (const write of this.dirtyDrafts.values()) this.retainDraft(write);
       for (const { timer, write } of this.pendingDrafts.values()) {
         clearTimeout(timer);
         void this.writeDraft(write, timeout);
@@ -1685,6 +2120,7 @@ class Tui {
       this.pendingDrafts.clear();
       const settled = Promise.allSettled(this.draftWrites.values());
       await Promise.race([settled, delay(1000, undefined, { ref: false, signal: timeout }).catch(() => undefined)]);
+      this.lifetime.abort();
       await Promise.all([following, localAccount]);
     }
     return nextRuntime;
@@ -1707,8 +2143,8 @@ export async function runTui(): Promise<void> {
         const file = join(root, encodeURIComponent(snap.tree) + '.json');
         const drafts = await client.call<WorkbenchRecord[]>('workbench.list', {}, AbortSignal.timeout(sendConfirmationMs));
         const tui = new Tui(client, snap, file, drafts, framework.createSurface(), runtime.exitAffectsOthers,
-          state && { client: control, state });
-        if (notice) { tui.notify(notice); notice = '' }
+          state && { client: control, state }, runtime.local ? control : undefined);
+        if (notice) { tui.notify(notice, 'danger'); notice = '' }
         const next = await tui.run();
         if (!next) break;
         try { state = await control.call<RuntimeConnection>('runtime.ssh.' + next.action, next.action === 'use' ? { id: next.id } : {}) }

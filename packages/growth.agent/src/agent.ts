@@ -24,8 +24,8 @@ export class Agent {
   async request(
     readSession: () => Session, selection: ModelSelection, signal: AbortSignal,
     ready: (context: Awaited<ReturnType<ContextBuilder['build']>>) => void,
-    output: Pick<ContextOptions, 'onDelta' | 'onReasoning' | 'budget'>,
-    onRetry?: () => void,
+    output: Pick<ContextOptions, 'onDelta' | 'onReasoning' | 'onMedia' | 'onImage' | 'budget'>,
+    onRetry?: (code?: string, delayMs?: number) => void,
     onUsage?: (attempt: ModelUsageAttempt) => void,
   ) {
     let target: ReturnType<Models['prepareRequest']>;
@@ -42,7 +42,8 @@ export class Agent {
       const turn = session.turns.find(turn => turn.id === session.activeTurnId);
       const entry = turn && turnEntry(turn);
       const { inputBudget } = target.budget({ outputTokens });
-      const { tools, bindings } = await this.catalogue.requestCatalogue({ mode, session, entry, inputBudget }, signal);
+      const { tools, bindings } = target.model.media?.tools === false ? { tools: [], bindings: new Map<string, string>() }
+        : await this.catalogue.requestCatalogue({ mode, session, entry, inputBudget }, signal);
       const context = await this.context.build(session, selection, target, tools, signal, async options => {
         const reply = await requestModelAttempt(target.request, {
           ...options, onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: 'compression' })),
@@ -63,15 +64,20 @@ export class Agent {
       if (recovery && (recovery.context ? size >= recovery.input && context.outputBudget >= recovery.output
         : context.outputBudget <= recovery.output)) throw recovery.error;
       ready(context);
+      let receivingMedia = false;
       try {
         const reply = await requestModelAttempt(target.request, {
           select: selection, system: context.system, messages: context.messages, tools, signal, ...output, budget: context.outputBudget,
+          allowImageTool: !session.goalChecker && mode === 'full' && target.model.media?.tools !== false &&
+            !tools.some(tool => tool.name === 'image_generate'),
+          onMedia: output.onMedia && (progress => { receivingMedia = true; output.onMedia!(progress) }),
           onUsage: onUsage && (attempt => onUsage({ ...attempt, kind: session.goalChecker ? 'goal-check' : 'conversation' })),
         }, onRetry);
+        if (target.model.media?.tools === false && reply.calls.length) throw new DiagnosticError('model-configuration', '所选模型已关闭工具调用');
         estimates.conversation = calibrate(estimates.conversation, size, reply.usage?.input);
         return { ...reply, calls: reply.calls.map(call => ({ ...call, binding: bindings.get(call.name) })) };
       } catch (error) {
-        if (!(error instanceof ModelLimitError) || recovery) throw error;
+        if (!(error instanceof ModelLimitError) || recovery || receivingMedia) throw error;
         const reported = error.usage;
         const input = reported?.input ?? (reported?.total !== undefined && reported.output !== undefined
           ? reported.total - reported.output : undefined);

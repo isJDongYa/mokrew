@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { unzipSync, zipSync } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import { checkWindowHeaders } from './check-window-headers.mjs';
 import { checkPptxPictureAppearanceDesktop, checkPptxPicturesDesktop, checkPptxPictureResourcesDesktop,
   pptxPictureAstFixtures } from './check-pptx-picture-ast-desktop.mjs';
 
@@ -873,7 +874,9 @@ try {
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
   const args = [...(nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme ? [] : ['--headless']), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
-  if (!bundled) args.push(app);
+  // Electron's default app consumes argv[1]. A trailing absolute path would
+  // be treated as a file to open and add an editor to the initial layout.
+  if (!bundled) args.unshift(app);
   const launchServices = bundled && (nativeVoiceOver || nativeIme) && process.env.MOKREW_TEST_LAUNCH_SERVICES === '1';
   if (launchServices) {
     const keys = ['MOKREW_DEFAULT_WORKSPACE_DIR','MOKREW_DATA_DIR','MOKREW_RUNTIME_URL','MOKREW_RUNTIME_TOKEN'];
@@ -1210,8 +1213,10 @@ try {
   const dockWindow = dock => evaluate(`document.querySelector(${JSON.stringify('.dock[data-dock="' + dock + '"]')})?.dataset.window`);
   await rail('files');
   assert.equal(await dockWindow(1), 'files');
+  await checkWindowHeaders(evaluate);
   await rail('search');
   assert.equal(await dockWindow(1), 'search');
+  await checkWindowHeaders(evaluate);
   assert.equal(await evaluate('Boolean(document.querySelector("[data-window=files]"))'), false);
   await evaluate(`(() => {
     const query = document.querySelector('.search-form input[type=search]');
@@ -1368,13 +1373,20 @@ try {
       && Math.abs(center.bottom - terminal.bottom) < 1;
   })()`), 'the desktop stacks the terminal below the editor when the editor opens later');
   const terminalHeader = 'document.querySelector(".terminal-header")';
-  assert.equal(await evaluate(`${terminalHeader}.getBoundingClientRect().height`), 28);
-  const addTerminal = () => evaluate(`${terminalHeader}.querySelector('button[aria-label=新建终端]').click()`);
+  await checkWindowHeaders(evaluate);
+  const addTerminal = () => evaluate(`(() => {
+    const button = ${terminalHeader}.querySelector('button[aria-label=新建终端]');
+    button.focus();
+    button.click();
+  })()`);
   const terminalFor = session => host.runtime.snapshot().terminals.find(item => item.sessionId === session);
   await addTerminal();
   const primaryTerminal = await until(() => terminalFor(firstChat.id), 'terminal created for the first chat');
   assert.equal(primaryTerminal.cwd, project);
   await until(() => evaluate(`Boolean(${terminalHeader}.querySelector('[data-terminal-id="${primaryTerminal.id}"]'))`), 'terminal tab is shown in the toolbar');
+  await until(() => evaluate('document.activeElement?.matches(".terminal-pane .xterm-helper-textarea")'),
+    'a manually opened terminal accepts input immediately');
+  await checkWindowHeaders(evaluate);
   await shot('terminal-right');
   await selectChat(secondChat.id);
   assert.equal(await evaluate(`${terminalHeader}.querySelectorAll('.terminal-tab').length`), 0);
@@ -9542,30 +9554,32 @@ try {
   const thought = 'document.querySelector(".assistant-thought")';
   await until(() => evaluate(`${thought}?.hasAttribute('data-live')
     && ${thought}.querySelector('.assistant-thought-viewport').textContent === ${JSON.stringify(firstThought)}
-    && ${thought}.querySelector('.assistant-thought-expand').hidden`), 'short reasoning is visible without an expand button');
+    && ${thought}.querySelector('.assistant-thought-preview').textContent === ${JSON.stringify(firstThought)}
+    && ${thought}.querySelector('.assistant-thought-viewport').hidden`), 'short reasoning is visible on the disclosure line');
   await setPermission('完全', 'full');
   assert.equal((await host.runtime.dispatch('session.show', { id: firstChat.id })).permissionMode, 'full');
   assert.equal((await host.runtime.dispatch('session.show', { id: secondChat.id })).permissionMode, 'read-only');
   continueThought();
   await until(() => evaluate(`${thought}?.hasAttribute('data-live') && !${thought}.hasAttribute('data-expanded')
-    && ${thought}.querySelector('.assistant-thought-viewport').clientHeight === 112
+    && ${thought}.querySelector('.assistant-thought-viewport').hidden
+    && ${thought}.querySelector('.assistant-thought-preview').textContent.endsWith('Review step 12.')
     && ${thought}.querySelector('.assistant-thought-viewport').textContent === ${JSON.stringify(thoughtText)}
     && !${thought}.querySelector('.assistant-thought-expand').hidden
     && !document.querySelector('.messages .response')`), 'the installed app displays live reasoning in a compact preview');
+  await shot('reasoning-live-collapsed');
+  const toggleThought = () => evaluate(`${thought}.querySelector('.assistant-thought-expand').click()`);
+  await toggleThought();
+  assert.equal(await evaluate(`${thought}.querySelector('.assistant-thought-viewport').clientHeight`), 240);
   const scrollbar = await evaluate(`(() => {
     const view = ${thought}.querySelector('.assistant-thought-viewport');
     const bar = getComputedStyle(view, '::-webkit-scrollbar');
     const thumb = getComputedStyle(view, '::-webkit-scrollbar-thumb');
-    return { overflow: view.scrollHeight > view.clientHeight, gutter: view.offsetWidth - view.clientWidth,
+    return { overflow: view.scrollHeight > view.clientHeight, gutter: view.offsetWidth - view.clientWidth - parseFloat(getComputedStyle(view).borderInlineStartWidth),
       width: bar.width, inset: thumb.borderTopWidth, clip: thumb.backgroundClip };
   })()`);
   assert.ok(scrollbar.overflow && [0, 10].includes(scrollbar.gutter) && scrollbar.width === '10px'
     && ['2px', '3px'].includes(scrollbar.inset) && scrollbar.clip === 'padding-box',
   'the packaged conversation uses the thin scrollbar: ' + JSON.stringify(scrollbar));
-  await shot('reasoning-live-collapsed');
-  const toggleThought = () => evaluate(`${thought}.querySelector('.assistant-thought-expand').click()`);
-  await toggleThought();
-  assert.equal(await evaluate(`${thought}.querySelector('.assistant-thought-viewport').clientHeight`), 240);
   await toggleThought();
   finishReply();
   await until(() => evaluate(`!${thought}?.hasAttribute('data-expanded') && !${thought}?.hasAttribute('data-live')
@@ -9573,6 +9587,14 @@ try {
   await until(() => evaluate(`document.querySelector('.user-row > .user-bubble')?.textContent === 'Test live desktop reasoning'
     && document.querySelector('.response + .turn-actions')?.querySelectorAll('button').length === 2`),
     'the packaged app shows separated user controls and whole-turn copy actions');
+  assert.ok(await evaluate(`(() => {
+    const user = document.querySelector('.user-row > .user-bubble');
+    const reply = document.querySelector('.response');
+    const style = getComputedStyle(reply);
+    return style.fontSize === '16px' && style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.paddingInlineStart === '0px'
+      && getComputedStyle(user).fontSize === '15px'
+      && Math.abs(reply.getBoundingClientRect().right - user.getBoundingClientRect().right) < 1;
+  })()`), 'the packaged app aligns the right-hand user bubble with the full-width reply');
   await toggleThought();
   assert.equal(await evaluate(`${thought}.querySelector('.assistant-thought-viewport').textContent`), thoughtText);
   await selectChat(secondChat.id);
@@ -9599,8 +9621,10 @@ try {
   assert.ok((await evaluate(diagnosticText)).includes(desktopDiagnosticMessage), 'the open turn retains the error after the live notice expires');
   await selectChat(firstChat.id);
   await selectChat(diagnosticChat.id);
-  assert.equal(await evaluate(diagnosticText), '');
   await until(() => evaluate(`Boolean(${retry}?.querySelector('.icon'))`), 'desktop renders retry within the failed turn');
+  const reopenedDiagnostic = await evaluate(diagnosticText);
+  assert.match(reopenedDiagnostic, /^本轮失败/u);
+  assert.ok(!reopenedDiagnostic.includes(desktopDiagnosticMessage), 'the saved outcome omits the live provider error');
   assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(retryButton)}).length`), 1);
   assert.equal(await evaluate(`${retry}.textContent`), '');
   assert.equal(await evaluate(`${retry}.hasAttribute('data-hint')`), false);
@@ -9621,8 +9645,7 @@ try {
   assert.equal((await host.runtime.dispatch('session.show', { id: secondChat.id })).permissionMode, 'read-only');
   const approvalCard = '[data-approval-card]:not([hidden])';
   const approvalComposer = '.composer textarea';
-  const approvalTarget = approvalCard + ' select[name=target]';
-  const approvalScope = approvalCard + ' select[name=scope]';
+  const approvalRange = approvalCard + ' .session-approval-range';
   async function verifyDesktopApproval(text, path, target, scope) {
     const request = await host.runtime.dispatch('message.send', { session: firstChat.id, text });
     await until(() => evaluate(`Boolean(${ui(approvalCard)}) && ${ui(approvalComposer)}.disabled`), 'approval card blocks the composer')
@@ -9635,16 +9658,37 @@ try {
       });
     assert.equal(existsSync(path), false);
     assert.equal(await evaluate(`${ui(approvalComposer)}.value`), desktopApprovalDraft);
+    const pendingId = () => host.runtime.sessions.status(request.requestId).turn.steps
+      .flatMap(step => step.tools ?? []).find(tool => tool.state === 'permission')?.authorization?.id;
+    const original = pendingId();
+    assert.ok(original);
+    await selectChat(secondChat.id);
+    await until(() => evaluate(`!${ui(approvalCard)} && ${ui(approvalComposer)}?.disabled === false`), 'the second conversation remains editable');
+    assert.ok(await evaluate(`Boolean(document.querySelector('[data-session="${firstChat.id}"] .tree-approval'))`));
+    assert.notEqual(await evaluate(`${ui(approvalComposer)}.value`), desktopApprovalDraft);
+    await mouseClick('[data-session="' + firstChat.id + '"] .tree-approval');
+    await until(() => evaluate(`Boolean(${ui(approvalCard)}) && ${ui(approvalComposer)}.disabled`), 'returning restores the outstanding approval');
+    assert.equal(pendingId(), original);
+    assert.equal(existsSync(path), false);
+    assert.equal(await evaluate(`${ui(approvalComposer)}.value`), desktopApprovalDraft);
     assert.ok(await evaluate(`${ui(approvalCard)}.textContent.includes(${JSON.stringify(basename(path))})`), 'the card presents the requested file');
-    assert.deepEqual(await evaluate(`[${ui(approvalTarget)}.value, ${ui(approvalScope)}.value]`), ['file', 'session']);
+    assert.deepEqual(await evaluate(`[...${ui(approvalCard)}.querySelectorAll('input:checked')].map(input => input.value)`), ['file', 'session']);
+    assert.equal(await evaluate(`${ui(approvalRange)}.getAttribute('aria-expanded')`), 'false');
     assert.ok(await evaluate(`(() => {
       const card = ${ui(approvalCard)}.getBoundingClientRect();
       const timeline = ${ui('.session .timeline')}.getBoundingClientRect();
-      const composer = ${ui('.composer')}.getBoundingClientRect();
-      return card.top < timeline.bottom && card.bottom > composer.top && card.bottom < composer.bottom;
-    })()`), 'the card spans the bottom of the conversation and the top of the composer');
-    await valueOf(approvalTarget, target);
-    await valueOf(approvalScope, scope);
+      return card.top >= timeline.bottom && !${ui('.composer')}.getClientRects().length;
+    })()`), 'the review replaces the composer without covering the conversation');
+    assert.equal(await evaluate(`${ui(approvalCard)}.textContent.includes('Authorized by the desktop fixture.')`), false);
+    assert.equal(await evaluate(`Boolean(${ui(approvalCard)}.querySelector('details'))`), false);
+    await mouseClick(approvalRange);
+    for (const value of [target, scope]) await mouseClick(approvalCard + ' input[value="' + value + '"]');
+    await mouseClick(approvalRange);
+    assert.equal(await evaluate(`${ui(approvalCard)}.querySelector('.session-approval-hint').hidden`), scope === 'session');
+    if (target === 'directory') {
+      assert.equal(await evaluate(`${ui(approvalCard)}.querySelector('.session-approval-hint .session-approval-target').textContent`), sharedApprovalFolder);
+      assert.ok(await evaluate(`${ui(approvalRange)}.textContent.includes(${JSON.stringify(workspace.name)})`));
+    }
     await shot('approval-card-' + scope);
     const allow = approvalCard + ' button[data-approval-allow]:not(:disabled)';
     if (scope === 'session') {
@@ -9654,8 +9698,9 @@ try {
         await until(() => evaluate(`(() => {
           const card = ${ui(approvalCard)}.getBoundingClientRect();
           const session = ${ui('.session[data-approval-pending]')}.getBoundingClientRect();
-          return session.height < 150 && card.top >= session.top && card.bottom <= session.bottom;
-        })()`), 'the approval card fits a shallow session Dock');
+          const frame = ${ui(approvalCard)}.parentElement.getBoundingClientRect();
+          return session.height < 150 && frame.top >= session.top && frame.bottom <= session.bottom && card.width <= session.width;
+        })()`), 'the approval review scrolls within a shallow session Dock');
         await evaluate(`${ui(allow)}.scrollIntoView({ block: 'nearest' })`);
         await shot('approval-card-shallow');
         await mouseClick(allow);
@@ -9669,6 +9714,7 @@ try {
     assert.equal(tool.result.ok, true);
     assert.equal(readFileSync(path, 'utf8'), 'Authorized by the desktop fixture.');
     await until(() => evaluate(`!${ui(approvalCard)} && !${ui(approvalComposer)}.disabled`), 'approval unlocks the composer');
+    assert.equal(await evaluate(`Boolean(document.querySelector('[data-session="${firstChat.id}"] .tree-approval'))`), false);
     assert.equal(await evaluate(`${ui(approvalComposer)}.value`), desktopApprovalDraft);
   }
   await evaluate(`(() => {
@@ -9689,19 +9735,27 @@ try {
     desktopPeerTurn = host.runtime.sessions.status(peerRequest.requestId).turn?.id;
     return desktopPeerTurn;
   }, 'the target chat has its own active turn');
+  const declinedStop = await host.runtime.dispatch('message.send', { session: firstChat.id, text: stopDesktopPeer });
+  await until(() => evaluate(`Boolean(${ui(approvalCard + ' .session-approval-stop')})`), 'peer stop requests an ordinary scoped decision in Approval mode');
+  assert.ok(await evaluate(`${ui(approvalCard + ' h3')}.textContent.includes(${JSON.stringify(secondChat.name)})`));
+  assert.ok(await evaluate(`${ui('.session .timeline')}.innerText.includes(${JSON.stringify(secondChat.name)})`));
+  assert.ok(await evaluate(`${ui(approvalCard)}.textContent.includes(${JSON.stringify(workspace.name + ' · ' + secondChat.name)})`));
+  await mouseClick(approvalRange);
+  assert.deepEqual(await evaluate(`[...${ui(approvalCard)}.querySelectorAll('input')].map(input => input.value)`), ['session', 'workspace']);
+  await mouseClick(approvalCard + ' button[data-approval-deny]');
+  await host.runtime.dispatch('message.wait', { requestId: declinedStop.requestId }, AbortSignal.timeout(12_000));
+  assert.equal(host.runtime.sessions.status(peerRequest.requestId).turn.status, 'running');
+  await until(() => evaluate(`!${ui(approvalCard)} && !${ui(approvalComposer)}.disabled`), 'denying the peer stop restores editing');
+  assert.equal(await evaluate(`${ui(approvalComposer)}.value`), desktopApprovalDraft);
   await setPermission('完全', 'full');
   const requestToStop = await host.runtime.dispatch('message.send', { session: firstChat.id, text: stopDesktopPeer });
-  await until(() => evaluate(`${ui(approvalCard)}?.textContent.includes('确认停止其他会话')`), 'peer stop requests one-time confirmation in Full mode');
-  assert.ok(await evaluate(`${ui(approvalCard)}.textContent.includes(${JSON.stringify(workspace.name + ' · ' + secondChat.name)})`));
-  assert.equal(await evaluate(`${ui(approvalCard)}.querySelectorAll('.session-approval-select:not([hidden])').length`), 0);
-  assert.equal(host.runtime.sessions.status(peerRequest.requestId).turn.status, 'running');
-  await mouseClick(approvalCard + ' button[data-approval-allow]');
   const stopped = await host.runtime.dispatch('message.wait', { requestId: requestToStop.requestId }, AbortSignal.timeout(12_000));
+  assert.equal(stopped.turn.steps.flatMap(step => step.tools ?? [])[0].authorization, undefined);
   assert.equal(stopped.turn.steps.flatMap(step => step.tools ?? [])[0].result.value.stopped, true);
   assert.equal(host.runtime.sessions.status(peerRequest.requestId).turn.status, 'stopped');
   assert.deepEqual(host.runtime.snapshot().approvals, approvalRules);
   await setPermission('授权', 'approval');
-  console.log('Desktop verified explicit one-time confirmation for stopping an independent chat');
+  console.log('Desktop verified peer stop denial in Approval mode and direct stopping in Full mode');
   await rail('approvals');
   assert.equal(await dockWindow(1), 'approvals');
   const approvalWorkspace = '[data-window=approvals] .workspace-picker select';
@@ -9724,7 +9778,7 @@ try {
   await mouseClick(revokeApproval);
   await until(() => !host.runtime.snapshot().approvals.some(rule => rule.id === sharedRule.id), 'revocation persists in the runtime');
   await until(() => evaluate(`!${ui(sharedRuleRow)} && Boolean(${ui(privateRuleRow)})`), 'revocation removes the shared rule without disturbing the private rule');
-  console.log('Desktop verified the overlaid authorization card, draft lock, both scopes, shared tree, and revocation');
+  console.log('Desktop verified inline approval, draft restoration, both scopes, shared tree, and revocation');
   const installedSkill = join(host.runtime.store.paths.skills, 'desktop-skill-fixture');
   const skillFile = join(installedSkill, 'SKILL.md');
   const referenceFile = join(installedSkill, 'references', 'guide.md');

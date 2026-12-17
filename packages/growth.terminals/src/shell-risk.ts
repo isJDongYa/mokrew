@@ -1,17 +1,17 @@
 import { basename } from 'node:path';
 import type { ShellKind } from '@mokrew/contracts/programs';
-import { errorText } from '@mokrew/contracts/schema';
+import { errorText, type CommandDiagnostic } from '@mokrew/contracts/schema';
 import { parseCmd } from './cmd-syntax.js';
 import type { NativeShellSyntax } from './native-shell-syntax.js';
-import { parseShell, readWord, type ParsedShell } from './shell-policy.js';
+import { parseShell, readWord, type ParsedShell } from './shell-syntax.js';
 
 type Words = readonly (string | undefined)[];
-export type Risk = { action: 'block' | 'confirm' | 'unparsed'; reason: string };
+export type Risk = { action: 'block' | 'confirm' | 'unparsed'; diagnostic: CommandDiagnostic };
 interface Inspection { parsed?: ParsedShell; risk?: Risk }
 
-const block = (reason: string): Risk => ({ action: 'block', reason });
-const confirm = (reason: string): Risk => ({ action: 'confirm', reason });
-const unparsed = (reason: string): Risk => ({ action: 'unparsed', reason });
+const block = (message: string): Risk => ({ action: 'block', diagnostic: { kind: 'risk', message } });
+const confirm = (message: string): Risk => ({ action: 'confirm', diagnostic: { kind: 'risk', message } });
+const atLine = (risk: Risk, line: number): Risk => ({ ...risk, diagnostic: { ...risk.diagnostic, line } });
 const shellNames = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'pwsh', 'powershell', 'cmd']);
 const diskTools = new Set(['mke2fs', 'mkntfs', 'newfs', 'format-volume', 'clear-disk', 'remove-partition']);
 const systemCommands = new Set(['shutdown', 'reboot', 'halt', 'poweroff', 'stop-computer', 'restart-computer',
@@ -208,17 +208,17 @@ function nativeSystemRisk(kind: Exclude<ShellKind, 'posix'>, words: Words): Risk
 }
 
 export function inspectNativeRisk(kind: Exclude<ShellKind, 'posix'>, syntax: NativeShellSyntax, depth = 0): Risk | undefined {
-  let risk: Risk | undefined = syntax.uncertainty ? unparsed(syntax.uncertainty) : undefined;
+  let risk: Risk | undefined = syntax.uncertainty ? { action: 'unparsed', diagnostic: syntax.uncertainty } : undefined;
   for (const call of syntax.calls) {
     const words = call.words.map(word => word ?? undefined);
     const inner = kind === 'cmd' && words[0]?.toLowerCase() === 'call' ? inspectCall(words.slice(1), depth + 1) : undefined;
     const next = strongest(strongest(nativeSystemRisk(kind, words), inspectCall(words, depth)), inner);
-    if (next) risk = strongest(risk, { ...next, reason: '第 ' + call.line + ' 行 ' + next.reason });
+    if (next) risk = strongest(risk, atLine(next, call.line));
     if (risk?.action === 'block') return risk;
   }
   for (const write of syntax.writes) {
-    if (write.path && rawDevice(write.path)) return block('第 ' + write.line + ' 行禁止向原始块设备重定向');
-    if (write.path === null) risk = strongest(risk, confirm('第 ' + write.line + ' 行的重定向目标无法核实'));
+    if (write.path && rawDevice(write.path)) return atLine(block('禁止向原始块设备重定向'), write.line);
+    if (write.path === null) risk = strongest(risk, atLine(confirm('重定向目标无法核实'), write.line));
   }
   return risk;
 }
@@ -233,22 +233,20 @@ function wordValue(word: Parameters<typeof readWord>[0], program = false): strin
   catch { return undefined }
 }
 
-function inspectTree(parsed: ParsedShell, source: string, depth: number): Risk | undefined {
+function inspectTree(parsed: ParsedShell, depth: number): Risk | undefined {
   const { parser, tree } = parsed;
   const { RdrOut, AppOut, RdrInOut, ClbOut, RdrAll, AppAll, RdrAllClob, AppAllClob } = parser.RedirOperator;
   const writes = new Set<number>([RdrOut, AppOut, RdrInOut, ClbOut, RdrAll, AppAll, RdrAllClob, AppAllClob]);
   let risk: Risk | undefined;
   parser.walk(tree, {
-    enter(node) {
-      let next: Risk | undefined;
-      if (node.type === 'CallExpr') next = inspectCall(node.args.map((word, index) => wordValue(word, index === 0)), depth);
+    enter(node, parent) {
+      if (node.type === 'CallExpr') {
+        const next = inspectCall(node.args.map((word, index) => wordValue(word, index === 0)), depth);
+        if (next) risk = strongest(risk, parent?.type === 'Stmt' ? atLine(next, parent.position.line) : next);
+      }
       if (node.type === 'Redirect' && node.word && writes.has(node.op)) {
         const target = wordValue(node.word);
-        if (target && rawDevice(target)) next = block('禁止将命令输出写入原始块设备');
-      }
-      if (next) {
-        const line = source.slice(0, node.start).split('\n').length;
-        risk = strongest(risk, { ...next, reason: '第 ' + line + ' 行 ' + next.reason });
+        if (target && rawDevice(target)) risk = atLine(block('禁止将命令输出写入原始块设备'), node.opPos.line);
       }
     },
     exit: () => risk?.action !== 'block',
@@ -277,14 +275,19 @@ function inspectInline(source: string | undefined, depth: number): Risk | undefi
   return inspectShellCommand(source, depth).risk;
 }
 
-export function inspectShellCommand(source: string, depth = 0): Inspection {
+export function inspectShellCommand(source: string, depth = 0, shell?: string): Inspection {
   if (source.length > 128_000 || source.includes('\0')) return { risk: block('命令超出可检查的长度或包含空字符') };
   let parsed: ParsedShell;
-  try { parsed = parseShell(source) }
+  try { parsed = parseShell(source, shell) }
   catch (error) {
-    return { risk: strongest(inspectUnparsed(source, depth), unparsed('无法完整解析命令语法。' + errorText(error))) };
+    // Keep the original risk checks even when a stricter dialect rejects the input.
+    const fallback = shell && inspectShellCommand(source, depth).risk;
+    if (fallback && fallback.action !== 'unparsed') return { risk: fallback };
+    const pos = error instanceof Error && 'pos' in error ? error.pos as { line?: number } : undefined;
+    const diagnostic: CommandDiagnostic = { kind: 'syntax', line: pos?.line, message: '无法完整解析命令语法。' + errorText(error) };
+    return { risk: strongest(inspectUnparsed(source, depth), { action: 'unparsed', diagnostic }) };
   }
   if (!parsed.tree.stmts.length) return { risk: block('命令中没有可执行的语句') };
-  const risk = inspectTree(parsed, source, depth);
+  const risk = inspectTree(parsed, depth);
   return { parsed, risk };
 }

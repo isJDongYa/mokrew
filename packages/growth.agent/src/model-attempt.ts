@@ -5,7 +5,7 @@ import type { ContextOptions, ModelReply } from '@mokrew/contracts/schema';
 const defaults = { firstResponse: 120_000, streamIdle: 90_000, total: 600_000, retryDelay: 600, maximumRetryWait: 15_000 };
 
 export async function requestModelAttempt(request: (options: ContextOptions) => Promise<ModelReply>, options: ContextOptions,
-  onRetry?: () => void, policy = defaults): Promise<ModelReply> {
+  onRetry?: (code: string, delayMs: number) => void, policy = defaults): Promise<ModelReply> {
   for (let attempt = 0; ; attempt++) {
     options.signal.throwIfAborted();
     const budget = new AbortController();
@@ -33,11 +33,11 @@ export async function requestModelAttempt(request: (options: ContextOptions) => 
       if (attempt || output || !(failure instanceof DiagnosticError) || !failure.transient) throw failure;
       retryAfter = failure.retryAfterMs ?? policy.retryDelay;
       if (retryAfter > policy.maximumRetryWait) throw failure;
+      onRetry?.(failure.code, retryAfter);
     } finally {
       clearTimeout(responseTimer);
       clearTimeout(overall);
     }
-    onRetry?.();
     await delay(retryAfter, undefined, { signal: options.signal });
   }
 }

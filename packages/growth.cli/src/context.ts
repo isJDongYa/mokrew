@@ -45,12 +45,12 @@ export class Context {
   }
 
   needWorkspace(): Workspace {
-    if (!this.workspace) throw new Error('请先用 mokrew workspace list 和 mokrew workspace use 选择工作区');
+    if (!this.workspace) throw new Error('请先用 mk ws ls 查看工作区，再用 mk ws use <序号> 选择。');
     return this.workspace;
   }
 
   needSession(): Session {
-    if (!this.session) throw new Error('当前位于会话首页。请先发送草稿，或用 mokrew session use 选择会话');
+    if (!this.session) throw new Error('当前位于会话首页。请先发送草稿，或用 mk ss ls 查看已有会话，再用 mk ss use <序号> 选择。');
     return this.session;
   }
 

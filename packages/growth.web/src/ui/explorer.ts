@@ -385,7 +385,7 @@ export function createSearchPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       const item = element('li');
       const position = app.tr('editorPosition', { line: hit.line, column: hit.column });
       item.append(searchHitRow(hit, workspacePathLabel(hit.path, workspace?.path), position, matcher,
-        () => app.act(() => app.openPath(hit.path, workspace?.id, hit)), preview));
+        () => app.act(() => app.openPath(hit.path, workspace?.id, hit)), { preview }));
       resultList.append(item);
     }
     results.scrollTop = scroll;

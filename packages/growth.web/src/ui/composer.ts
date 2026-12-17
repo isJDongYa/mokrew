@@ -1,6 +1,7 @@
 import { activeTurn, composerButtons, composerContext, composerModels, composerPermission, composerPermissions as permissions,
-  confirmSubmission, goalStateLabel, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
+  confirmSubmission, prepareSubmission, submittingDraft, withoutSubmission } from '@mokrew/workbench/session-ui';
 import type { DraftInput, SendMode, Submission } from '@mokrew/workbench/session-ui';
+import { approvalForSession } from '@mokrew/workbench/approval-ui';
 export type { DraftInput } from '@mokrew/workbench/session-ui';
 import type { Input, PermissionMode, Receipt, Session, Thinking, ThinkingCapability, Turn } from '@mokrew/contracts/schema';
 import { checkingGoal } from '@mokrew/contracts/schema';
@@ -15,6 +16,7 @@ import type { Anchor, MenuAction } from './dom.js';
 import type { Workbench } from './web.js';
 import { openPathPicker } from './path-picker.js';
 import { composerReferenceMenu } from './composer-reference-menu.js';
+import { createGoalBar } from './session-goal.js';
 import { diagnosticMessage } from '@mokrew/contracts/diagnostics';
 
 export interface ComposerDraft {
@@ -37,27 +39,32 @@ const actions = {
 export function createComposer(app: Workbench, id: string | undefined, accepted: () => void, expanded: (active: boolean) => void, home?: SessionHome) {
   const key = id ?? app.homeDraftKey(home);
   const draft = app.draft(key);
+  const connection = element('div', 'composer-connection');
+  connection.setAttribute('role', 'status');
+  connection.append(element('span', 'dot offline'), app.tr('reconnecting'));
   const editor = element('div', 'composer');
   const edge = element('span', 'composer-edge');
   edge.setAttribute('aria-hidden', 'true');
   const writing = element('div', 'composer-writing');
   const editorText = element('textarea');
-  editorText.setAttribute('aria-label', app.tr('messageInput'));
-  editorText.placeholder = app.tr('messagePlaceholder');
   const editIndicator = element('div', 'edit-indicator');
   editIndicator.append(icon('pencil-line'), element('span', '', app.tr('replaceLast')),
     button(app.tr('cancel'), () => revise(draft.value.text, draft.value.references), 'x'));
   const chips = element('div', 'attachments');
   chips.setAttribute('role', 'group');
   chips.setAttribute('aria-label', app.tr('attach'));
-  const directive = element('div', 'composer-directive');
+  const directive = button(app.tr('cancelGoalMark'), () => {
+    app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined });
+    editorText.focus({ preventScroll: true });
+  }, undefined, 'composer-directive');
   directive.dataset.directive = 'goal';
-  directive.append(icon('target'), element('span', '', '^goal · ' + app.tr('goal')),
-    button(app.tr('removeAttachment', { name: '^goal' }), () => {
-      app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined });
-      editorText.focus();
-    }, 'x'));
-  writing.append(editIndicator, directive, chips, editorText);
+  directive.setAttribute('aria-description', app.tr('cancelGoalMarkHint'));
+  const mark = element('span');
+  mark.append(icon('target'), app.tr('goal'));
+  const cancelMark = element('span');
+  cancelMark.append(icon('x'), app.tr('cancelGoalMark'));
+  directive.replaceChildren(mark, cancelMark);
+  writing.append(directive, editIndicator, chips, editorText);
 
   const feedback = element('div', 'composer-feedback');
   const feedbackText = element('span');
@@ -107,26 +114,14 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }, 'arrow-up', 'primary-button composer-primary');
   commands.append(long, budget, alternatives, primary);
   bar.append(options, commands, feedback);
-  const goalBar = element('div', 'composer-goal');
-  const goalText = element('span', 'composer-goal-objective');
-  const goalStatus = element('span', 'composer-goal-status');
-  goalStatus.setAttribute('role', 'status');
-  const changeGoal = (action: 'pause' | 'resume' | 'clear') => app.act(async () => {
-    if (!id) return;
-    await app.api('goal.' + action, { session: id });
-    await app.refresh();
-  });
-  const pauseGoal = button(app.tr('goalPause'), () => changeGoal('pause'), 'pause');
-  const resumeGoal = button(app.tr('goalResume'), () => changeGoal('resume'), 'play');
-  const clearGoal = button(app.tr('goalClear'), () => changeGoal('clear'), 'x');
-  goalBar.append(icon('target'), goalText, goalStatus, pauseGoal, resumeGoal, clearGoal);
-  editor.append(edge, writing, bar);
+  const goalBar = createGoalBar(app, id, () => editorText.focus({ preventScroll: true }));
+  editor.append(edge, goalBar.element, writing, bar);
 
   const labels = new Map<string, { name: string; mime?: string; node: HTMLElement }>();
   const tokenCount = new Intl.NumberFormat(app.language);
   const percent = new Intl.NumberFormat(app.language, { style: 'percent', maximumFractionDigits: 0 });
   const currentSession = () => id ? app.session(id) : undefined;
-  const awaitingApproval = (session = currentSession()) => activeTurn(session)?.status === 'waiting';
+  const awaitingApproval = (session = currentSession()) => editor.hidden || Boolean(approvalForSession(app.state, session));
   const selection = () => composerModels(app.state, currentSession()).selection;
   const hasDraft = () => Boolean(draft.value.text.trim() || !draft.value.directive && draft.value.references.length);
   function showFeedback(text: string, level: 'error' | 'info' = 'error'): void {
@@ -135,6 +130,11 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   const completion = composerReferenceMenu(app, editorText, () => id ? { session: id } : { workspace: attachmentWorkspace() },
     () => !awaitingApproval() && !draft.pending, async (reference, text) => {
       if (reference.kind !== 'directive') return appendReferences([reference], text);
+      if (currentSession()?.goal) {
+        app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined, text });
+        goalBar.reveal();
+        return false;
+      }
       app.putDraft(key, { ...withoutSubmission(draft.value), directive: reference.directive, text, replace: undefined });
       return true;
     });
@@ -183,11 +183,15 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
 
   function revise(text: string, references: ConversationReference[], replace?: DraftInput['replace']): void {
     delete draft.feedback;
-    app.putDraft(key, { ...withoutSubmission(draft.value), text, references, replace });
+    app.putDraft(key, { ...withoutSubmission(draft.value), text, references, replace, directive: replace ? undefined : draft.value.directive });
   }
 
-  function setLongForm(active: boolean, focus = true): void {
+  function setLongForm(active: boolean): void {
     draft.longform = active;
+    renderLongForm(active, true);
+  }
+
+  function renderLongForm(active: boolean, focus = false): void {
     const scroll = editorText.scrollTop;
     expanded(active);
     editor.toggleAttribute('data-longform', active);
@@ -199,15 +203,20 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     editorText.scrollTop = scroll;
   }
 
+  let visitingGoal = false;
+  goalBar.element.addEventListener('focusin', () => { visitingGoal = true; syncAction() });
+  editorText.addEventListener('focus', () => { visitingGoal = false; syncAction() });
   function syncAction(session = currentSession()): void {
-    const { action, active, waiting, retry, busy: pending, disabled, alternatives: alternativesVisible }
+    const { action: normal, active, waiting, retry, busy: pending, disabled, alternatives: alternativesVisible }
       = composerButtons(draft.value, session, Boolean(selection()), draft.pending, Boolean(draft.validatingReferences));
+    const preventStop = visitingGoal && !goalBar.element.hidden && !waiting && normal === 'stop';
+    const action = preventStop ? 'send' : normal;
     if (primary.dataset.action !== action) {
       const [label, glyph] = actions[action];
       updateIconButton(primary, app.tr(label), glyph);
       primary.dataset.action = action;
     }
-    primary.disabled = disabled;
+    primary.disabled = disabled || preventStop;
     alternatives.hidden = !alternativesVisible;
     const phase = pending ?? (retry ? 'error' : active?.status ?? (checkingGoal(session) ? 'running' : 'idle'));
     if (editor.dataset.phase !== phase) editor.dataset.phase = phase;
@@ -254,6 +263,7 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
           { requestId: request.requestId, optional: true }, signal))?.receipt, { reconcile: Boolean(value.pendingRequestId) });
       } catch (error) {
         showFeedback(app.tr('sendFailed') + ' · ' + diagnosticMessage(error));
+        if (request.directive && id) await app.refresh();
         return;
       }
       if (value.pendingRequestId && result.submissionId !== request.submissionId) {
@@ -352,6 +362,8 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
     }, 'x');
     const open = button(name, () => app.act(() => app.openConversationReference(item, currentSession())), undefined, 'composer-reference-open');
     open.replaceChildren(badge, filename);
+    const duration = item.kind === 'resource' && app.state?.resources.find(asset => asset.id === item.id)?.duration;
+    if (duration) open.append(element('small', '', Math.floor(duration / 60) + ':' + String(Math.floor(duration % 60)).padStart(2, '0')));
     chip.append(open, remove);
     return chip;
   }
@@ -510,24 +522,34 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   }
 
   function update(session = currentSession()): void {
+    if (session?.goal && draft.value.directive && !draft.pending) {
+      const requestId = draft.value.submission?.requestId;
+      const acceptedHere = requestId && (requestId === session.goal.pendingRequestId ||
+        session.turns.some(turn => turn.input.requestId === requestId));
+      if (!acceptedHere) {
+        showFeedback(app.tr('goalConflict'), 'info');
+        app.putDraft(key, { ...withoutSubmission(draft.value), directive: undefined });
+        return;
+      }
+    }
     if (editorText.value !== draft.value.text) {
       editorText.value = draft.value.text;
     }
     const waiting = awaitingApproval(session);
     if (waiting || draft.pending) completion.close();
-    if (waiting && draft.longform) setLongForm(false, false);
-    if (editor.hasAttribute('data-longform') !== Boolean(draft.longform)) setLongForm(Boolean(draft.longform), false);
+    const longform = Boolean(draft.longform) && !waiting;
+    if (editor.hasAttribute('data-longform') !== longform) renderLongForm(longform);
     writing.inert = editorText.disabled = attach.disabled = long.disabled = waiting;
-    directive.hidden = !draft.value.directive;
-    const goal = session?.goal;
-    goalBar.hidden = !goal;
-    if (session && goal) {
-      goalText.textContent = goalText.title = goal.objective;
-      goalStatus.textContent = app.tr(goalStateLabel(session));
-      goalStatus.title = goal.reason ?? goalStatus.textContent;
-      pauseGoal.hidden = goal.status !== 'active';
-      resumeGoal.hidden = goal.status !== 'paused' && goal.status !== 'blocked';
+    const goalDraft = !session?.goal && draft.value.directive === 'goal';
+    directive.hidden = !goalDraft;
+    directive.disabled = Boolean(draft.pending);
+    const placeholder = app.tr(goalDraft ? 'goalPlaceholder' : 'messagePlaceholder');
+    if (editorText.placeholder !== placeholder) {
+      editorText.placeholder = placeholder;
+      editorText.setAttribute('aria-label', app.tr(goalDraft ? 'goal' : 'messageInput'));
     }
+    goalBar.update(session);
+    if (goalBar.element.hidden) visitingGoal = false;
     drawReferences();
     updateModels();
     syncPermission(session);
@@ -592,15 +614,20 @@ export function createComposer(app: Workbench, id: string | undefined, accepted:
   });
   draft.update = update;
   update();
-  setLongForm(Boolean(draft.longform), false);
+  if (!editor.hasAttribute('data-longform')) renderLongForm(false);
   if (draft.caret) {
     editorText.setSelectionRange(draft.caret.start, draft.caret.end);
     editorText.scrollTop = draft.caret.scroll;
   }
   return {
-    editor, goalBar, update,
+    connection, editor, update,
     focus: () => editorText.focus({ preventScroll: true }),
+    viewGoal: () => goalBar.reveal(),
     edit(value: Input, turn: Turn) {
+      if (value.directive === 'goal') {
+        if (turn.goalId && currentSession()?.goal?.id === turn.goalId) goalBar.reveal(true);
+        return;
+      }
       if (awaitingApproval()) return;
       revise(value.text, parseReferences(value.references), { turnId: turn.id, requestId: value.requestId });
       editorText.focus();

@@ -1,5 +1,7 @@
 import type { Session, Workspace } from '@mokrew/contracts/schema';
 
+export { followEvents } from './follow-events.js';
+
 export const extent = 10_000;
 export type Direction = 'left' | 'right' | 'up' | 'down';
 const dockPositions = ['left', 'center', 'right', 'bottom'] as const;

@@ -225,7 +225,7 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
       };
       const forward = async (method: 'POST' | 'GET', body?: string, login = false) => {
         const connection = relay();
-        const response = await connection.request(source, method, path, body, cancellation.signal);
+        const response = await connection.request(source, method, path, body, cancellation.signal, req.headers.range);
         if (login && response.status === 200) {
           const result = record(await bodyOf(response.body, 256 * 1024));
           const state = new URL(string(record(result.result).url, '授权地址')).searchParams.get('state');
@@ -302,12 +302,20 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
       const asset = path.match(/^\/api\/resource\/([a-f0-9-]{36})$/);
       if (req.method === 'GET' && asset?.[1]) {
         if (target !== undefined) { await forward('GET'); return }
-        const { asset: resource, size, body } = entries.client(source).asset(asset[1], cancellation.signal);
-        const safeImage = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(resource.mime);
-        res.writeHead(200, {
-          'content-type': safeImage ? resource.mime : 'application/octet-stream',
-          'content-disposition': (safeImage ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(resource.name),
-          'content-length': size, 'cache-control': 'no-store',
+        const { asset: resource, size, start, end, body } = entries.client(source).asset(asset[1], cancellation.signal, req.headers.range);
+        res.setHeader('accept-ranges', 'bytes');
+        if (!body) {
+          res.writeHead(416, { 'content-range': 'bytes */' + size });
+          res.end();
+          return;
+        }
+        const inline = /^(?:image\/(?:png|jpeg|webp|gif|avif)|audio\/(?:mpeg|wav|ogg|mp4|aac|flac|opus|aiff)|video\/(?:mp4|webm|ogg|quicktime))$/u.test(resource.mime);
+        const partial = start !== undefined && end !== undefined;
+        if (partial) res.setHeader('content-range', `bytes ${start}-${end}/${size}`);
+        res.writeHead(partial ? 206 : 200, {
+          'content-type': inline ? resource.mime : 'application/octet-stream',
+          'content-disposition': (inline ? 'inline' : 'attachment') + "; filename*=UTF-8''" + encodeURIComponent(resource.name),
+          'content-length': partial ? end - start + 1 : size, 'cache-control': 'no-store',
         });
         await pipeline(body, res, { signal: cancellation.signal });
         return;

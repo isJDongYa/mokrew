@@ -76,8 +76,11 @@ export function composerReferenceMenu(app: Workbench, textarea: HTMLTextAreaElem
     scope.setAttribute('aria-label', scopeLabel + (scope.disabled ? '' : ' · Ctrl+G'));
     if (previousItems !== references.items) {
       previousItems = references.items;
+      const session = trigger.kind === 'directive' && context().session;
+      const existingGoal = session && app.session(session)?.goal;
       rows.replaceChildren(...references.items.map((item, index) => {
-        const row = button(item.detail ? `${item.name} · ${item.detail}` : item.name, () => choose(item));
+        const detail = existingGoal ? app.tr('goalExisting') : item.detail;
+        const row = button(detail ? `${item.name} · ${detail}` : item.name, () => choose(item));
         row.id = `${rows.id}-${index}`;
         row.tabIndex = -1;
         row.setAttribute('role', 'option');
@@ -86,7 +89,7 @@ export function composerReferenceMenu(app: Workbench, textarea: HTMLTextAreaElem
         else row.dataset.referencePath = item.id;
         row.replaceChildren(trigger.kind === 'directive' ? icon('target')
           : trigger.kind === 'skill' ? icon('book-open') : trigger.kind === 'directory' ? icon('folder') : resourceIcon(item.name),
-          element('span', 'composer-reference-name', item.name), element('span', 'composer-reference-detail', item.detail));
+          element('span', 'composer-reference-name', item.name), element('span', 'composer-reference-detail', detail));
         return row;
       }));
       rows.scrollTop = 0;

@@ -11,14 +11,28 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { spawn as spawnTerminal } from 'node-pty';
 import { toolResultMime } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
+import { pendingQuestions } from '../dist/tree/node_modules/@mokrew/contracts/dist/questions.js';
+import { QuestionForms } from '../dist/tree/node_modules/@mokrew/workbench/dist/question-ui.js';
+import { readProgress, waitForReply } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/conversation.js';
+import { commands } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/commands.js';
+import { findCommand, help, usage } from '../dist/tree/node_modules/@mokrew/growth.cli/dist/command-line.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
-import { Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+import { connectLocal, Host, storagePaths } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 
 const run = promisify(execFile);
 const wait = () => AbortSignal.timeout(8000);
 const defaultWorkspace = mkdtempSync(join(tmpdir(), 'mokrew-agent-workspace-'));
 process.env.MOKREW_DEFAULT_WORKSPACE_DIR = defaultWorkspace;
 test.after(() => rmSync(defaultWorkspace, { recursive: true, force: true }));
+
+async function runtimeLockPort() {
+  const reservation = createServer();
+  reservation.listen(0, '127.0.0.1');
+  await once(reservation, 'listening');
+  const lockPort = String(reservation.address().port);
+  await new Promise(resolve => reservation.close(resolve));
+  return lockPort;
+}
 
 function makeCli(env) {
   const launcher = 'dist/tree/cli.js';
@@ -123,6 +137,165 @@ async function untilGoalState(runtime, id, ready) {
   }
 }
 
+test('ask_user keeps custom answers and per-item skips local across new questions and batch switches', () => {
+  const options = [{ label: 'One' }, { label: 'Two' }];
+  const tools = [{ question: { id: 'a', questions: [{ type: 'single', options }, { type: 'multiple', options }] } }];
+  const session = { id: 'example', turns: [{ id: 'turn', status: 'running', steps: [{ kind: 'assistant', tools }] }] };
+  const forms = new QuestionForms();
+  forms.sync(session);
+  const first = forms.current;
+  first.choose();
+  first.setText('Custom answer');
+  first.index++;
+  first.choose('One');
+  first.choose();
+  assert.equal(first.complete, false);
+  first.setText('Other');
+  first.skipItem();
+  tools.push({ question: { id: 'b', questions: [{ type: 'text', options: [] }] } });
+  forms.sync(session);
+  assert.equal(forms.current, first);
+  forms.move(1);
+  forms.current.setText('Second batch');
+  forms.move(-1);
+  assert.deepEqual(forms.current.args().answers, [{ selected: [], text: 'Custom answer' }, null]);
+  first.skipItem();
+  assert.deepEqual(first.args().answers[1], { selected: ['One'], text: 'Other' });
+  first.choose();
+  assert.deepEqual(first.args().answers[1], { selected: ['One'], text: '' });
+  tools[0].question.answers = [null, null];
+  forms.sync(session);
+  assert.equal(forms.current.answer.text, 'Second batch');
+});
+
+test('ask_user advances without waiting, retains local answers across batches and submits once during generation', async t => {
+  const { runtime } = runtimeFixture(t);
+  const { id } = await runtime.dispatch('session.new', { name: 'Questions', permissionMode: 'full' });
+  const requests = [];
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const options = [{ label: 'One', recommended: true }, { label: 'Two' }];
+  const questions = [{ question: 'Pick one', type: 'single', options }, { question: 'Pick several', type: 'multiple', options },
+    { question: 'Comments?', type: 'text' }];
+  await choose(runtime, await fakeProvider(t, async body => {
+    requests.push(body);
+    if (requests.length === 1) return called('ask_user', { questions }, 'first');
+    if (requests.length === 2) return called('ask_user', { questions: [questions[2]] }, 'second');
+    if (requests.length === 3) { await release.promise; return text('Kept working') }
+    return text('Updated');
+  }));
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'Work independently' });
+  const live = await untilGoalState(runtime, id, () => requests.length === 3);
+  assert.equal(live.turns[0].status, 'running');
+  assert.ok(requests[0].tools.some(tool => tool.function.name === 'ask_user'));
+  assert.equal(JSON.parse(requests[1].messages.at(-1).content).ok, true);
+  const forms = new QuestionForms();
+  forms.sync(live);
+  assert.equal(forms.items.length, 2);
+  const first = forms.current;
+  assert.equal(first.complete, false);
+  assert.deepEqual(first.answer.selected, []);
+  first.choose('Two');
+  first.index++;
+  first.choose('One');
+  first.choose('Two');
+  assert.throws(() => first.args(), /回答或跳过/u);
+  const send = args => runtime.dispatch('question.answer', args);
+  const base = first.args(true);
+  await assert.rejects(send({ ...base, answers: [null] }), /回答或跳过/u);
+  await assert.rejects(send({ ...base, answers: [{ selected: ['Invalid'] }, null, null] }), /无效/u);
+  await assert.rejects(send({ ...base, answers: [null, { selected: ['Two', 'Two'] }, null] }), /无效/u);
+  await assert.rejects(send({ ...base, turnId: 'stale' }), /失效/u);
+  forms.move(1);
+  const skipped = forms.current.args(true);
+  assert.equal((await send(skipped)).skipped, true);
+  await assert.rejects(send(skipped), /失效/u);
+  const partial = await runtime.dispatch('session.show', { id });
+  assert.deepEqual(partial.turns[0].supplements, []);
+  forms.sync(partial);
+  assert.equal(forms.current, first);
+  assert.equal(first.index, 1);
+  assert.deepEqual(first.answer.selected, ['One', 'Two']);
+  first.index++;
+  first.skipItem();
+  const args = first.args();
+  const results = await Promise.allSettled([send(args), send(args)]);
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1);
+  assert.equal(results.find(r => r.status === 'fulfilled').value.receipt.state, 'supplement');
+  release.resolve();
+  const { turn } = await runtime.dispatch('message.wait', { requestId }, wait());
+  assert.equal(turn.status, 'complete');
+  assert.equal(turn.steps.filter(step => step.kind === 'supplement').length, 1);
+  assert.equal(requests.length, 4);
+  const last = requests.at(-1).messages.at(-1);
+  assert.equal(last.role, 'user');
+  const payload = JSON.parse(last.content.match(/\[USER ANSWERS\]\n(.+)\n\[\/USER ANSWERS\]/u)[1]);
+  assert.deepEqual(payload, { requestId: args.requestId, answers: questions.map(({ question }, i) => ({ question, answer: args.answers[i] })) });
+  const complete = await runtime.dispatch('session.show', { id });
+  assert.equal(complete.turns.length, 1);
+  assert.deepEqual(pendingQuestions(complete), []);
+});
+
+test('ask_user survives restart, skips silently and accepts a late answer in a separate turn', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const { id } = await runtime.dispatch('session.new', { name: 'Late answer', permissionMode: 'read-only' });
+  let calls = 0;
+  await choose(runtime, await fakeProvider(t, () => {
+    calls++;
+    if (calls === 1) return called('ask_user', { questions: [{ type: 'single', question: 'Invalid', options: [] }] }, 'invalid');
+    if (calls === 2 || calls === 3) return called('ask_user', { questions: [{ type: 'text', question: 'Name ' + calls }] }, 'ask-' + calls);
+    return text('Finished');
+  }));
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'Start' });
+  const { turn } = await runtime.dispatch('message.wait', { requestId }, wait());
+  assert.equal(turn.status, 'complete');
+  assert.equal(calls, 4);
+  const [one, two] = pendingQuestions(await runtime.dispatch('session.show', { id }));
+  assert.equal(one.questions[0].question, 'Name 2');
+  await runtime.dispatch('question.answer', { ...two, answers: [null] });
+  await runtime.close();
+  const reopened = new RunningTree(join(folder, 'data'));
+  try {
+    const session = await reopened.dispatch('session.show', { id });
+    assert.deepEqual(pendingQuestions(session), [one]);
+    assert.equal(session.turns.length, 1);
+    assert.equal(session.queue.length, 0);
+    const { receipt } = await reopened.dispatch('question.answer', { ...one, answers: [{ text: 'New name' }] });
+    assert.equal(receipt.state, 'queued');
+    const next = await reopened.dispatch('message.wait', { requestId: receipt.requestId }, wait());
+    assert.equal(next.turn.status, 'complete');
+    assert.equal(next.turn.input.questionId, one.requestId);
+    assert.equal(calls, 5);
+    assert.deepEqual(pendingQuestions(await reopened.dispatch('session.show', { id })), []);
+  } finally { await reopened.close() }
+});
+
+test('ask_user cannot grant permission or bypass a pending approval', async t => {
+  const { runtime } = runtimeFixture(t);
+  const { id } = await runtime.dispatch('session.new', { name: 'Review', permissionMode: 'approval' });
+  let calls = 0;
+  await choose(runtime, await fakeProvider(t, () => {
+    calls++;
+    if (calls === 1) return called('ask_user', { questions: [{ type: 'text', question: 'File name?' }] }, 'question');
+    if (calls === 2) return called('file_write', { path: 'permission-required.txt', mode: 'create', content: 'data' }, 'write');
+    return text('Done');
+  }));
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'Prepare a file' });
+  const session = await untilGoalState(runtime, id, s => s.turns[0]?.status === 'waiting');
+  const [batch] = pendingQuestions(session);
+  const tool = session.turns[0].steps.at(-1).tools[0];
+  assert.equal(tool.name, 'file_write');
+  await assert.rejects(runtime.dispatch('question.answer', { ...batch, answers: [{ text: 'Allow' }] }), /授权请求/u);
+  assert.equal(runtime.sessions.status(requestId).turn.status, 'waiting');
+  await runtime.dispatch('approval.resolve', { sessionId: id, turnId: batch.turnId, callId: tool.id,
+    approvalId: tool.authorization.id, decision: 'deny' });
+  const { turn } = await runtime.dispatch('message.wait', { requestId }, wait());
+  assert.equal(turn.status, 'complete');
+  assert.equal(turn.steps[1].tools[0].result.ok, false);
+  assert.equal((await runtime.dispatch('question.answer', { ...batch, answers: [null] })).skipped, true);
+  assert.equal(calls, 3);
+});
+
 test('a goal verifies each main turn in a hidden read-only session and continues through the normal user role', async t => {
   const { runtime, folder } = runtimeFixture(t);
   const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
@@ -181,6 +354,405 @@ test('a goal verifies each main turn in a hidden read-only session and continues
   assert.match(mainInputs[1], /Write goal-proof\.txt with READY[\s\S]*Create goal-proof\.txt and verify READY/u);
   assert.equal(readFileSync(join(folder, 'goal-proof.txt'), 'utf8'), 'READY');
   assert.equal(runtime.store.read().sessions.find(item => item.goalChecker).turns.length, 2);
+});
+
+async function runGoalChecks(t, objective, verdicts) {
+  const { runtime } = runtimeFixture(t);
+  const inputs = [], checks = [];
+  const url = await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (!body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      inputs.push(userText(last.content));
+      return text('Progress ' + inputs.length);
+    }
+    if (last.role !== 'tool') {
+      checks.push(userText(last.content));
+      return called('goal_read_parent_turns', {});
+    }
+    const verdict = verdicts[checks.length - 1];
+    return verdict ? called('goal_check_result', verdict, 'verdict') : text('Unexpected retry');
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Goal checks' });
+  await runtime.dispatch('goal.set', { session: id, text: objective });
+  const state = await untilGoalState(runtime, id, session => session.goal && session.goal.status !== 'active');
+  return { runtime, id, inputs, checks, state };
+}
+
+const missingOriginal = { item: '核对原始记录', reason: '档案已销毁且没有备份', evidence: '销毁凭证与档案编号一致，备份目录为空' };
+
+test('one goal is reserved atomically at acceptance, including while queued and paused', async t => {
+  const { runtime } = runtimeFixture(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const inputs = [];
+  await choose(runtime, await fakeProvider(t, async body => {
+    if (body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Verified'] });
+    }
+    inputs.push(userText(body.messages.at(-1).content));
+    if (inputs.length === 1) await release.promise;
+    return text('OK');
+  }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Atomic goal' });
+  await runtime.dispatch('message.send', { session: id, text: 'Ordinary task' });
+  await untilGoalState(runtime, id, session => Boolean(session.activeTurnId));
+  await runtime.dispatch('message.send', { session: id, text: 'Ahead of goal' });
+  const results = await Promise.allSettled([
+    runtime.dispatch('goal.set', { session: id, text: 'First' }),
+    runtime.dispatch('message.send', { session: id, text: 'Second', directive: 'goal' }),
+  ]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.match(results.find(result => result.status === 'rejected').reason.message, /已有目标/u);
+  const { requestId } = results.find(result => result.status === 'fulfilled').value;
+  const goal = await runtime.dispatch('goal.show', { id });
+  assert.equal(goal.pendingRequestId, requestId);
+  const retry = await runtime.dispatch('goal.set', { session: id, requestId, text: goal.objective });
+  assert.equal(retry.state, 'queued');
+  await runtime.dispatch('goal.pause', { id });
+  await assert.rejects(runtime.dispatch('goal.set', { session: id, text: 'Third' }), /已有目标/u);
+  const edited = await runtime.dispatch('goal.edit', { id, goalId: goal.id, revision: 0, text: 'Revised' });
+  assert.equal(edited.goal.status, 'paused');
+  assert.equal(edited.goal.id, goal.id);
+  assert.equal(edited.queue.at(-1).text, 'Revised');
+  await runtime.dispatch('message.send', { session: id, text: 'During pause' });
+  release.resolve();
+  const paused = await untilGoalState(runtime, id, session => session.turns.length === 3 && !session.activeTurnId);
+  assert.equal(paused.goal.status, 'paused');
+  assert.ok(paused.turns.every(turn => !turn.goalId));
+  assert.deepEqual(paused.queue.map(input => input.requestId), [requestId]);
+  await runtime.dispatch('goal.resume', { id });
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.goal.pendingRequestId, undefined);
+  assert.equal(done.turns.at(-1).goalId, goal.id);
+  assert.deepEqual(inputs, ['Ordinary task', 'Ahead of goal', 'During pause', 'Revised']);
+  await assert.rejects(runtime.dispatch('goal.set', { session: id, text: 'Fourth' }), /已有目标/u);
+  await assert.rejects(runtime.dispatch('message.send', { session: id, mode: 'replace', text: 'Replace' }), /目标消息/u);
+  await runtime.dispatch('message.send', { session: id, text: 'Ordinary follow-up' });
+  const ordinary = await untilGoalState(runtime, id, session => session.turns.length === 5 && !session.activeTurnId);
+  assert.equal(ordinary.turns.at(-1).goalId, undefined);
+  await runtime.dispatch('goal.clear', { id, goalId: goal.id });
+  await runtime.dispatch('goal.set', { session: id, text: 'Next' });
+  const next = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.notEqual(next.goal.id, goal.id);
+  assert.equal(next.turns[3].goalCheck.result.outcome, 'complete');
+});
+
+test('clearing a queued goal cancels its receipt and leaves unrelated turns intact', async t => {
+  const { runtime } = runtimeFixture(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  await choose(runtime, await fakeProvider(t, async () => { await release.promise; return text('Done') }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Clear queued goal' });
+  await runtime.dispatch('message.send', { session: id, text: 'Running' });
+  await untilGoalState(runtime, id, session => Boolean(session.activeTurnId));
+  const { requestId } = await runtime.dispatch('goal.set', { session: id, text: 'Never run' });
+  await runtime.dispatch('message.send', { session: id, text: 'Queued' });
+  const cleared = await runtime.dispatch('goal.clear', { id });
+  assert.equal(cleared.goal, undefined);
+  assert.deepEqual(cleared.queue.map(input => input.text), ['Queued']);
+  assert.equal((await runtime.dispatch('message.receipt', { requestId })).receipt.state, 'cancelled');
+  release.resolve();
+  const done = await untilGoalState(runtime, id, session => !session.activeTurnId && !session.queue.length);
+  assert.deepEqual(done.turns.map(turn => [turn.input.text, turn.status]), [['Running', 'complete'], ['Queued', 'complete']]);
+  assert.equal(done.goal, undefined);
+});
+
+test('resuming a goal from another window while pause is stopping the turn restarts work once', async t => {
+  const { runtime } = runtimeFixture(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  let requests = 0;
+  await choose(runtime, await fakeProvider(t, async body => {
+    if (body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Done'] });
+    }
+    if (++requests === 1) await release.promise;
+    return text('Done');
+  }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Pause and resume' });
+  await runtime.dispatch('goal.set', { session: id, text: 'Finish work' });
+  const { goal } = await untilGoalState(runtime, id, session => session.activeTurnId && requests === 1);
+  await Promise.all([
+    runtime.dispatch('goal.pause', { id, goalId: goal.id }),
+    runtime.dispatch('goal.resume', { id, goalId: goal.id }),
+  ]);
+  release.resolve();
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.goal.id, goal.id);
+  assert.equal(requests, 2);
+  assert.deepEqual(done.turns.map(turn => turn.status), ['stopped', 'complete']);
+});
+
+test('goal recovery keeps a paused reservation and only starts the first legacy goal', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const opened = [];
+  await choose(runtime, await fakeProvider(t, body => {
+    if (body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Verified'] });
+    }
+    opened.push(userText(body.messages.at(-1).content));
+    return text('Done');
+  }));
+  const legacy = await runtime.dispatch('session.new', { name: 'Legacy goals' });
+  const paused = await runtime.dispatch('session.new', { name: 'Reserved goal' });
+  const duplicate = randomUUID();
+  runtime.store.write(next => {
+    function enqueue(id, text, requestId = randomUUID()) {
+      const session = next.sessions.find(item => item.id === id);
+      session.queue.push({ requestId, text, prompt: text, at: new Date().toISOString(),
+        directive: 'goal', references: [], source: { kind: 'user' } });
+      next.receipts.push({ sessionId: id, requestId, state: 'queued' });
+      return requestId;
+    }
+    enqueue(legacy.id, 'First');
+    enqueue(legacy.id, 'Duplicate', duplicate);
+    const pendingRequestId = enqueue(paused.id, 'Paused');
+    next.sessions.find(item => item.id === paused.id).goal = {
+      id: 'paused', status: 'paused', objective: 'Paused', revision: 2, pendingRequestId,
+    };
+  });
+  await runtime.close();
+  const reopened = new RunningTree(join(folder, 'data'));
+  try {
+    const done = await untilGoalState(reopened, legacy.id, session => session.goal?.status === 'complete');
+    assert.equal(done.goal.objective, 'First');
+    assert.equal(done.turns.length, 1);
+    assert.equal((await reopened.dispatch('message.receipt', { requestId: duplicate })).receipt.state, 'cancelled');
+    const waiting = await reopened.dispatch('goal.show', { id: paused.id });
+    assert.equal(waiting.status, 'paused');
+    assert.equal(waiting.revision, 2);
+    await assert.rejects(reopened.dispatch('goal.set', { session: paused.id, text: 'Unexpected' }), /已有目标/u);
+    await reopened.dispatch('goal.resume', { id: paused.id });
+    await untilGoalState(reopened, paused.id, session => session.goal?.status === 'complete');
+    assert.deepEqual(opened, ['First', 'Paused']);
+  } finally { await reopened.close() }
+});
+
+test('editing a running goal supplies the latest objective on the next model call without rewriting history', async t => {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'test1', path: folder });
+  writeFileSync(join(folder, 'fixture.txt'), 'Data');
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const inputs = [];
+  const checks = [];
+  await choose(runtime, await fakeProvider(t, async body => {
+    const user = body.messages.findLast(message => message.role === 'user');
+    if (body.tools.some(tool => tool.function.name === 'goal_check_result')) {
+      checks.push(user.content);
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Verified'] });
+    }
+    inputs.push(userText(user.content));
+    if (inputs.length === 1) {
+      await release.promise;
+      return called('file_read', { path: 'fixture.txt' });
+    }
+    return text('Done');
+  }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Running goal', workspace: workspace.id });
+  await runtime.dispatch('goal.set', { session: id, text: '保留甲和乙' });
+  const { goal } = await untilGoalState(runtime, id, session => session.activeTurnId && inputs.length === 1);
+  await runtime.dispatch('goal.edit', { id, goalId: goal.id, revision: 0, text: '保留甲' });
+  release.resolve();
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.turns.length, 1);
+  assert.equal(done.turns[0].input.text, '保留甲和乙');
+  assert.equal(done.turns[0].goalRevisionAtStart, 0);
+  assert.equal(done.turns[0].goalCheck.goalRevision, 1);
+  assert.equal(inputs[0], '保留甲和乙');
+  assert.match(inputs[1], /目标已更新[\s\S]*保留甲$/u);
+  assert.match(checks[0], /保留甲/u);
+  assert.doesNotMatch(checks[0], /和乙/u);
+});
+
+test('editing a goal during verification invalidates the stale verdict and protects against concurrent edits', async t => {
+  const { runtime } = runtimeFixture(t);
+  const release = Promise.withResolvers();
+  t.after(() => release.resolve());
+  const checks = [];
+  await choose(runtime, await fakeProvider(t, async body => {
+    if (!body.tools.some(tool => tool.function.name === 'goal_check_result')) return text('OK');
+    checks.push(body.messages.at(-1).content);
+    if (checks.length === 1) {
+      await release.promise;
+      return called('goal_check_result', { outcome: 'continue', gaps: ['Stale work'] });
+    }
+    return called('goal_check_result', { outcome: 'complete', evidence: ['Updated evidence'] });
+  }));
+  const { id } = await runtime.dispatch('session.new', { name: 'Edit goal' });
+  await runtime.dispatch('goal.set', { session: id, text: 'Old requirement' });
+  const { goal } = await untilGoalState(runtime, id, session => session.goal?.checkingTurnId && checks.length === 1);
+  const edit = { id, goalId: goal.id, revision: 0, text: 'Updated requirement' };
+  await runtime.dispatch('goal.edit', edit);
+  release.resolve();
+  await assert.rejects(runtime.dispatch('goal.edit', { ...edit, text: 'Conflicting edit' }), /目标已变化/u);
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.goal.id, goal.id);
+  assert.equal(done.goal.revision, 1);
+  assert.equal(done.goal.objective, edit.text);
+  assert.equal(done.turns.length, 1);
+  assert.equal(done.turns[0].input.text, 'Old requirement');
+  assert.equal(done.turns[0].goalCheck.goalRevision, 1);
+  assert.deepEqual(done.turns[0].goalCheck.result.evidence, ['Updated evidence']);
+  assert.equal(checks.length, 2);
+  assert.match(checks[1], /Updated requirement/u);
+  assert.doesNotMatch(checks[1], /Old requirement/u);
+});
+
+test('editing a finished goal resets skipped work and isolates evidence from earlier revisions', async t => {
+  const { runtime, id, state, checks, inputs } = await runGoalChecks(t, '整理报告并核对原始记录', [
+    { outcome: 'partial', evidence: ['报告已保存'], skipped: [missingOriginal] },
+    { outcome: 'blocked', skipped: [missingOriginal] },
+    { outcome: 'complete', evidence: ['备份已恢复'] },
+  ]);
+  assert.equal(state.goal.status, 'partial');
+  await assert.rejects(runtime.dispatch('message.send', { session: id, directive: 'goal', text: '新目标' }), /已有目标/u);
+  await runtime.dispatch('goal.edit', { id, goalId: state.goal.id, revision: 0, text: '只核对原始记录' });
+  const blocked = await untilGoalState(runtime, id, session => session.goal?.status === 'blocked');
+  assert.equal(blocked.goal.id, state.goal.id);
+  assert.equal(blocked.turns[0].goalCheck.result.outcome, 'partial');
+  assert.deepEqual(blocked.turns[1].goalCheck.result.evidence, []);
+  assert.doesNotMatch(checks[1], /已跳过/u);
+  assert.match(inputs[1], /只核对原始记录/u);
+  await runtime.dispatch('message.send', { session: id, text: '已找到备份' });
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.equal(done.goal.skipped, undefined);
+  assert.equal(done.turns[2].goalId, state.goal.id);
+  assert.match(inputs[2], /只核对原始记录/u);
+});
+
+test('a preference question cannot block a goal or demand user confirmation', async t => {
+  const { state, inputs } = await runGoalChecks(t, '整理报告', [
+    { outcome: 'blocked', gaps: ['是否需要用户确认配色？'] },
+    { outcome: 'complete', evidence: ['报告已保存'] },
+  ]);
+  assert.deepEqual(state.turns.map(turn => turn.goalCheck.result.outcome), ['continue', 'complete']);
+  assert.equal(state.goal.status, 'complete');
+  assert.doesNotMatch(inputs[1], /确认配色/u);
+  assert.match(inputs[1], /可逆/u);
+  assert.equal(state.goal.skipped, undefined);
+});
+
+test('a goal continues all feasible work and carries skipped items through to partial completion', async t => {
+  const { state, inputs, checks } = await runGoalChecks(t, '核对原始记录，汇总现有数据并生成报告', [
+    { outcome: 'blocked', skipped: [missingOriginal], gaps: ['汇总现有数据'] },
+    { outcome: 'continue', evidence: ['已完成汇总'], gaps: ['核对原始记录。', '生成报告'] },
+    { outcome: 'complete', evidence: ['汇总表和报告已保存'] },
+  ]);
+  assert.deepEqual(state.turns.map(turn => turn.goalCheck.result.outcome), ['continue', 'continue', 'partial']);
+  assert.deepEqual(state.turns[1].goalCheck.result.gaps, ['生成报告']);
+  assert.equal(inputs.length, 3);
+  assert.match(inputs[1], /尚需补齐\n- 汇总现有数据/u);
+  assert.match(inputs[2], /尚需补齐\n- 生成报告/u);
+  for (const message of [...inputs.slice(1), ...checks.slice(1)]) {
+    assert.match(message, /已跳过的事项[^\n]*\n- 核对原始记录 · 档案已销毁且没有备份/u);
+  }
+  assert.equal(state.goal.status, 'partial');
+  assert.equal(state.goal.reason, undefined);
+  assert.deepEqual(state.goal.skipped, [missingOriginal]);
+  assert.deepEqual(state.turns.at(-1).goalCheck.result.skipped, [missingOriginal]);
+  assert.equal(state.queue.length, 0);
+});
+
+test('a goal retains earlier deliveries if the last remaining item proves impossible', async t => {
+  const { state, inputs } = await runGoalChecks(t, '整理报告并核对原始记录', [
+    { outcome: 'continue', evidence: ['报告已保存'], gaps: ['核对原始记录'] },
+    { outcome: 'blocked', skipped: [missingOriginal] },
+  ]);
+  assert.equal(inputs.length, 2);
+  assert.equal(state.goal.status, 'partial');
+  assert.deepEqual(state.turns.at(-1).goalCheck.result, {
+    outcome: 'partial', evidence: ['报告已保存'], gaps: [], skipped: [missingOriginal],
+  });
+});
+
+test('a goal can finish partially in one turn, but only after inspecting the work and substantiating skips', async t => {
+  const { runtime } = runtimeFixture(t);
+  const verdict = { outcome: 'partial', evidence: ['报告已保存'], skipped: [missingOriginal] };
+  let attempts = 0;
+  const url = await fakeProvider(t, body => {
+    if (!body.tools.some(tool => tool.function.name === 'goal_check_result')) return text('报告已保存，原件已销毁。');
+    switch (++attempts) {
+      case 1: return called('goal_check_result', verdict, 'premature');
+      case 2: return called('goal_read_parent_turns', {});
+      case 3: return called('goal_check_result', { ...verdict, skipped: [{ ...missingOriginal, evidence: '' }] }, 'unverified');
+      case 4: return called('goal_check_result', verdict, 'verified');
+      default: return text('Unexpected retry');
+    }
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Partial delivery' });
+  await runtime.dispatch('goal.set', { session: id, text: '整理报告并核对原始记录' });
+  const state = await untilGoalState(runtime, id, session => session.goal?.status === 'partial');
+  assert.equal(state.turns.length, 1);
+  const check = state.turns[0].goalCheck;
+  assert.deepEqual(check.steps.flatMap(step => step.tools.map(call => call.result.ok)), [false, true, false, true]);
+  assert.deepEqual(check.result, { ...verdict, gaps: [] });
+  assert.equal(state.queue.length, 0);
+});
+
+test('an entirely unreachable goal stops until an explicit retry and keeps the prior check', async t => {
+  const { state, runtime, id, inputs } = await runGoalChecks(t, '核对原始记录', [
+    { outcome: 'blocked', skipped: [missingOriginal] },
+    { outcome: 'complete', evidence: ['用后来补交的原件核对完成'] },
+  ]);
+  assert.equal(inputs.length, 1);
+  assert.equal(state.goal.status, 'blocked');
+  assert.match(state.goal.reason, /档案已销毁/u);
+  assert.equal(state.queue.length, 0);
+  await runtime.dispatch('goal.clear', { id, goalId: 'stale' });
+  assert.equal((await runtime.dispatch('goal.show', { id })).id, state.goal.id);
+  await runtime.dispatch('goal.resume', { id, goalId: state.goal.id });
+  const done = await untilGoalState(runtime, id, session => session.goal?.status === 'complete');
+  assert.deepEqual(done.turns.map(turn => turn.goalCheck.result.outcome), ['blocked', 'complete']);
+  assert.deepEqual(done.turns[0].goalCheck.result.skipped, [missingOriginal]);
+  assert.doesNotMatch(inputs[1], /已跳过的事项/u);
+  assert.equal(done.goal.skipped, undefined);
+  assert.equal(done.goal.reason, undefined);
+});
+
+test('resuming a goal after a model failure retries the original turn', async t => {
+  const { runtime } = runtimeFixture(t);
+  let attempts = 0;
+  const url = await fakeProvider(t, body => {
+    if (body.tools.some(item => item.function.name === 'goal_check_result')) {
+      return called('goal_check_result', { outcome: 'complete', evidence: ['Verified.'] });
+    }
+    if (++attempts === 1) return response => {
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'Fixture model failure' } }));
+    };
+    return text('Ready.');
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Resume original turn' });
+  await runtime.dispatch('goal.set', { session: id, text: 'Verify the result' });
+  const paused = await untilGoalState(runtime, id, state => state.goal?.status === 'paused');
+  await runtime.dispatch('goal.resume', { id, goalId: paused.goal.id });
+  const done = await untilGoalState(runtime, id, state => state.goal?.status === 'complete');
+  assert.deepEqual(done.turns.map(turn => turn.id), [paused.turns[0].id]);
+  assert.equal(attempts, 2);
+});
+
+test('a failed checker can be retried on the same parent turn without a blocked verdict', async t => {
+  const { runtime } = runtimeFixture(t);
+  let checks = 0;
+  const url = await fakeProvider(t, body => {
+    if (!body.tools.some(item => item.function.name === 'goal_check_result')) return text('Ready.');
+    if (++checks === 1) return text('No verdict');
+    return called('goal_check_result', { outcome: 'complete', evidence: ['Verified.'] });
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Retry checker' });
+  await runtime.dispatch('goal.set', { session: id, text: 'Verify the result' });
+  const failed = await untilGoalState(runtime, id, state => state.goal?.status === 'paused');
+  assert.equal(failed.turns[0].goalCheck.status, 'failed');
+  assert.equal(failed.turns[0].goalCheck.result, undefined);
+  await runtime.dispatch('goal.resume', { id });
+  const done = await untilGoalState(runtime, id, state => state.goal?.status === 'complete');
+  assert.equal(done.turns.length, 1);
+  assert.equal(checks, 2);
 });
 
 test('a user message preempts an active goal check and stopping pauses checks before resume', async t => {
@@ -275,8 +847,9 @@ test('retrying a failed Goal turn resumes verification of the saved workbook and
   const input = await runtime.dispatch('message.send', { session: id, directive: 'goal', text: 'Verify the saved workbook formula.' });
   const failed = await runtime.dispatch('message.wait', { requestId: input.requestId });
   assert.equal(failed.turn.status, 'failed');
-  const blocked = await runtime.dispatch('session.show', { id });
-  assert.equal(blocked.goal.blockedTurnId, failed.turn.id);
+  const paused = await runtime.dispatch('session.show', { id });
+  assert.equal(paused.goal.status, 'paused');
+  assert.equal(paused.goal.blockedTurnId, failed.turn.id);
   const retry = await runtime.dispatch('message.retry', { session: id, turnId: failed.turn.id, requestId: randomUUID() });
   assert.equal((await runtime.dispatch('message.wait', { requestId: retry.requestId })).turn.id, failed.turn.id);
   const complete = await untilGoalState(runtime, id, item => item.goal?.status === 'complete');
@@ -362,6 +935,7 @@ test('live generation failures stay out of history and a retry reuses the commit
   const failed = await runtime.dispatch('message.wait', { requestId: sent.requestId });
   assert.equal(failed.receipt.state, 'failed');
   assert.equal(failed.diagnostic.code, 'model-configuration');
+  assert.equal(failed.turn.failureCode, 'model-configuration');
   assert.match(failed.diagnostic.message, new RegExp(failure));
   assert.doesNotMatch(failed.diagnostic.message, /fake-key/u);
   assert.equal(failed.turn.steps[0].tools[0].result.ok, true);
@@ -384,6 +958,7 @@ test('live generation failures stay out of history and a retry reuses the commit
   const complete = await runtime.dispatch('message.wait', { requestId: resumed.requestId });
   assert.equal(complete.receipt.state, 'complete');
   assert.equal(complete.turn.id, failed.turn.id);
+  assert.equal(complete.turn.failureCode, undefined);
   assert.equal(complete.turn.steps.at(-1).text, 'Resumed from the saved tool result.');
   assert.equal(requests.length, 3);
   assert.deepEqual(requests[2].messages, requests[1].messages);
@@ -440,8 +1015,68 @@ test('a transient provider failure retries once before output and a partial repl
   const partial = await send('partial stream');
   assert.equal(partial.receipt.state, 'failed');
   assert.equal(partial.diagnostic.code, 'model-network');
+  assert.equal(partial.turn.failureCode, 'model-network');
+  assert.equal(partial.turn.interruptedText, undefined);
   assert.equal(attempts.get('partial stream'), 1);
   assert.deepEqual(partial.turn.steps, []);
+});
+
+test('reasoning time freezes with the first answer chunk and survives a stopped stream', async t => {
+  const { runtime } = runtimeFixture(t);
+  const answer = Promise.withResolvers();
+  const url = await fakeProvider(t, () => response => {
+    const write = delta => response.write('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n');
+    response.writeHead(200, { 'content-type': 'text/event-stream' });
+    write({ reasoning_content: 'First ' });
+    write({ reasoning_content: 'check the document.' });
+    answer.promise.then(() => write({ content: 'Partial answer' }));
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Reasoning duration' });
+  const sent = await runtime.dispatch('message.send', { session: id, text: 'Review' });
+  const signal = wait();
+  const progress = async () => (await runtime.dispatch('message.progress', { id: sent.requestId })).output;
+  while ((await progress())?.reasoning !== 'First check the document.') await delay(20, undefined, { signal });
+  assert.equal((await progress()).reasoningDurationMs, undefined);
+  answer.resolve();
+  while (!(await progress())?.text) await delay(20, undefined, { signal });
+  const { reasoningDurationMs } = await progress();
+  assert.ok(Number.isFinite(reasoningDurationMs) && reasoningDurationMs >= 0);
+  await runtime.dispatch('session.stop', { id, turnId: sent.turnId });
+  const { turn } = await runtime.dispatch('message.wait', { requestId: sent.requestId });
+  assert.equal(turn.steps[0].reasoning, 'First check the document.');
+  assert.equal(turn.steps[0].reasoningDurationMs, reasoningDurationMs);
+  assert.equal(turn.interruptedText, 'Partial answer');
+});
+
+test('stopping a stream retains the visible partial reply outside the next model request', async t => {
+  const { runtime } = runtimeFixture(t);
+  const requests = [];
+  const fragment = 'Stopped before commit';
+  const url = await fakeProvider(t, body => {
+    requests.push(body);
+    if (requests.length > 1) return text('Fresh reply');
+    return response => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write('data: ' + JSON.stringify(text(fragment)[0]) + '\n\n');
+    };
+  });
+  await choose(runtime, url);
+  const { id } = await runtime.dispatch('session.new', { name: 'Stop stream' });
+  const sent = await runtime.dispatch('message.send', { session: id, text: 'Start the first reply' });
+  const signal = wait();
+  while ((await runtime.dispatch('message.progress', { id: sent.requestId })).output?.text !== fragment) {
+    await delay(25, undefined, { signal });
+  }
+  await runtime.dispatch('session.stop', { id, turnId: sent.turnId });
+  const { turn } = await runtime.dispatch('message.wait', { requestId: sent.requestId });
+  assert.equal(turn.status, 'stopped');
+  assert.equal(turn.interruptedText, fragment);
+  assert.deepEqual(turn.steps, []);
+  const next = await runtime.dispatch('message.send', { session: id, text: 'New request' });
+  await runtime.dispatch('message.wait', { requestId: next.requestId });
+  assert.equal(requests.length, 2);
+  assert.doesNotMatch(JSON.stringify(requests[1]), new RegExp(fragment));
 });
 
 test('a truncated DeepSeek step grows its budget and keeps the committed tool result in the same turn', async t => {
@@ -1130,8 +1765,8 @@ test('a local Agent can manage skill and prompt packages while built-in prompts 
   await assert.rejects(invoke('file_write', { path: builtin.value.path, mode: 'replace', content: 'overwrite' }), /只读/u);
   await invoke('prompt_delete', { id });
   const known = (await runtime.dispatch('tool.catalog', { session: chat.id })).map(tool => tool.name);
-  const withoutDesktop = names => [...names].filter(name => !name.startsWith('computer_') && !name.startsWith('internal_terminal_'));
-  assert.ok(known.every(name => !name.startsWith('internal_terminal_')));
+  const withoutDesktop = names => [...names].filter(name => !name.startsWith('computer_') && name !== 'external_terminal_connect');
+  assert.ok(known.includes('internal_terminal_open'));
   assert.deepEqual(withoutDesktop(known), withoutDesktop(catalog));
 });
 
@@ -1188,6 +1823,449 @@ test('Agent discovers prompt variables in read-only mode and writes a usable sys
   assert.equal(rendered, 'Review the workspace test1. Use the local files.');
 });
 
+test('CLI reconnects only for reads and warns when the interrupted tool may have had side effects', async () => {
+  const receipt = { sessionId: 'session', requestId: 'original', state: 'active' };
+  const calls = [];
+  const result = await waitForReply({
+    async call(action, args) {
+      calls.push([action, args.id ?? args.requestId]);
+      if (calls.length === 1) throw new TypeError('fetch failed');
+      return { receipt: { ...receipt, state: 'failed' }, turn: {
+        status: 'failed', steps: [{ kind: 'assistant', text: '', tools: [{ uncertainty: 'interrupted' }] }],
+      } };
+    },
+  }, receipt, true, wait());
+  assert.equal(result.exit, 1);
+  assert.match(result.data.outcome, /结果无法确认/u);
+  assert.deepEqual(calls, [['message.observe', 'original'], ['message.observe', 'original'], ['message.receipt', 'original']]);
+
+  let attempts = 0;
+  await assert.rejects(readProgress(async () => { attempts++; throw new Error('invalid request') }, wait()), /invalid request/u);
+  assert.equal(attempts, 1, 'a rejected request must not be polled again');
+});
+
+test('CLI stops waiting if the original goal is removed or paused', async () => {
+  const receipt = { sessionId: 'session', requestId: 'request', state: 'complete' };
+  for (const goal of [null, { id: 'goal', status: 'paused', reason: 'Waiting for input' }]) {
+    const result = await waitForReply({ async call() { return { receipt, goal } } }, receipt, true, wait(), 'goal');
+    assert.equal(result.exit, 1);
+    assert.equal(result.data.state, goal?.status ?? 'detached');
+  }
+});
+
+test('CLI sysprompt selects a home draft prompt, binds it on send and keeps existing sessions read-only', { timeout: 60_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-prompts-'));
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'prompt-a' };
+  const { command, start } = makeCli(env);
+  const { command: other } = makeCli({ ...env, MOKREW_CLI_CONTEXT: 'prompt-b' });
+  const prompts = [];
+  const { runtime } = host;
+  await choose(runtime, await fakeProvider(t, body => {
+    prompts.push(body.messages.find(item => item.role === 'system')?.content);
+    return text('Received');
+  }));
+  const custom = await runtime.dispatch('template.save', { id: 'cli-reviewer', name: '校对助手', purpose: '措辞检查',
+    language: 'zh-CN', body: 'Review fixture for {{ workspace.name }}.' });
+  const french = await runtime.dispatch('template.save', { id: 'cli-fr', name: '法语助手', language: 'fr', body: 'En français.' });
+  const original = await command('sp', 'show');
+  assert.equal(original.isDefault, true);
+  assert.equal(original.readOnly, false);
+  assert.equal(original.body, undefined);
+  await assert.rejects(command('sp', 'use', '2'), /sysprompt list/u);
+  const list = await command('sysprompt', 'ls');
+  assert.deepEqual(list.filter(item => item.current).map(item => item.id), [original.id]);
+  assert.equal(list.find(item => item.id === french.id).available, false);
+  await assert.rejects(command('sp', 'use', french.id), /语言版本/u);
+  assert.equal((await command('sp', 'show')).id, original.id);
+  const number = String(list.find(item => item.id === custom.id).number);
+  const file = join(folder, 'notes.txt');
+  writeFileSync(file, 'Notes');
+  await command('msg', 'Please review');
+  await command('ref', file);
+  await command('goal', 'set');
+  const draft = await command('msg');
+  assert.equal((await command('sp', 'use', number)).id, custom.id);
+  const selected = await command('msg');
+  assert.equal(selected.systemPrompt.id, custom.id);
+  assert.equal(selected.body, draft.body);
+  assert.equal(selected.directive, 'goal');
+  assert.deepEqual(selected.references, draft.references);
+  await command('sysprompt', 'use', custom.name);
+  assert.equal((await command('msg')).version, selected.version);
+  assert.equal((await command('st')).systemPrompt.id, custom.id);
+  assert.equal((await other('sp', 'show')).id, original.id);
+  assert.match(await start('sp', 'show').done, /校对助手.*新会话/u);
+  assert.equal((await command('sp', 'show', '--body')).body, custom.body);
+  assert.equal((await command('sp', 'reset')).id, original.id);
+  const reset = await command('msg');
+  assert.equal(reset.body, draft.body);
+  assert.deepEqual(reset.references, draft.references);
+  assert.equal(reset.directive, 'goal');
+  await command('goal', 'unset');
+  await command('sysprompt', 'use', custom.id);
+  await command('msg', 'Review the notes');
+  const home = await command('st');
+  const project = join(folder, 'second');
+  mkdirSync(project);
+  const added = await runtime.dispatch('workspace.add', { name: 'Second', path: project });
+  await command('ws', 'use', added.id);
+  assert.equal((await command('sp', 'show')).id, original.id);
+  await command('ws', 'use', home.workspace.id);
+  assert.equal((await command('sp', 'show')).id, custom.id);
+  assert.equal(runtime.snapshot().sessions.length, 0);
+  const { sessionId } = await command('msg', 'send');
+  assert.ok(prompts[0].includes('Review fixture for ' + home.workspace.name + '.'));
+  assert.equal(runtime.snapshot().sessions.find(item => item.id === sessionId).template.id, custom.id);
+  assert.equal((await command('sp', 'show')).readOnly, true);
+  assert.equal((await command('sp', 'list')).find(item => item.current).id, custom.id);
+  await assert.rejects(command('sp', 'reset'), /已有会话.*mk ss new/u);
+  await assert.rejects(command('sysprompt', 'use', original.id), /已有会话/u);
+  await assert.rejects(runtime.dispatch('draft.template', { kind: 'message', session: sessionId, template: null }), /会话首页/u);
+  await assert.rejects(runtime.dispatch('draft.template', { kind: 'settings', template: custom.id }), /会话首页/u);
+  await runtime.dispatch('template.save', { id: custom.id, language: 'zh-CN', body: 'Updated reviewer' });
+  assert.equal((await command('sp', 'show', '--body')).body, 'Updated reviewer');
+  await command('msg', 'Second turn');
+  await command('msg', 'send');
+  assert.ok(prompts[1].includes('Updated reviewer'));
+  await runtime.dispatch('template.save', { id: custom.id, language: 'en', body: 'English reviewer' });
+  await runtime.dispatch('template.remove', { id: custom.id, language: 'zh-CN' });
+  const bound = (await command('sp', 'ls')).find(item => item.current);
+  assert.equal(bound.language, 'zh-CN');
+  assert.equal(bound.available, false);
+  await assert.rejects(command('sp', 'show'), /不可用/u);
+  await command('ss', 'new');
+  assert.equal((await command('sysprompt', 'show')).id, original.id);
+  assert.equal((await command('sp', 'use', custom.id)).language, 'en');
+  assert.equal((await command('sp', 'show', '--body')).body, 'English reviewer');
+  await command('msg', 'Default prompt please');
+  await runtime.dispatch('template.remove', { id: custom.id });
+  await assert.rejects(command('sp', 'show'), /不可用.*mk sp reset/u);
+  await assert.rejects(command('msg', 'send'), /不可用.*mk sp reset/u);
+  await assert.rejects(command('sp', 'use', number), /未找到系统提示词/u);
+  await command('sysprompt', 'reset');
+  const next = await command('msg', 'send');
+  assert.notEqual(next.sessionId, sessionId);
+  assert.equal((await command('sp', 'show')).id, original.id);
+  assert.ok(prompts[2] && !/Updated reviewer|English reviewer|Review fixture/u.test(prompts[2]));
+  await command('ss', 'use', sessionId);
+  assert.equal((await command('st')).systemPrompt.available, false);
+  await assert.rejects(command('sp', 'show'), /不可用.*校对助手/u);
+});
+
+test('CLI goal set and unset only change the draft marker and preserve its text and references', { timeout: 45_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-marker-'));
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { await host.close(); rmSync(folder, { recursive: true, force: true }) });
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'cli-draft' };
+  const { command, start, fromStdin } = makeCli(env);
+  const { command: other } = makeCli({ ...env, MOKREW_CLI_CONTEXT: 'independent' });
+  const file = join(folder, 'notes.txt');
+  writeFileSync(file, 'Keep this reference');
+  await assert.rejects(command('goal', 'set', 'old syntax'), /用法/u);
+  const marked = await command('goal', 'set');
+  assert.equal(marked.directive, 'goal');
+  assert.deepEqual(await command('goal', 'set'), marked);
+  assert.equal((await other('message')).directive, undefined);
+  await command('ref', file);
+  await assert.rejects(command('message', 'send'), /目标草稿需要正文/u);
+  const body = 'First line\nKeep this message';
+  await fromStdin(body, 'message', '--from-stdin');
+  const draft = await command('message');
+  assert.equal(draft.directive, 'goal');
+  assert.equal(draft.body, body);
+  assert.equal(draft.references[0].reference.path, realpathSync(file));
+  assert.match(await start('message').done, /^\^goal\nFirst line/u);
+  assert.equal((await command('status')).draft.directive, 'goal');
+  const unmarked = await command('goal', 'unset');
+  assert.equal(unmarked.directive, null);
+  assert.deepEqual(await command('goal', 'unset'), unmarked);
+  const plain = await command('message');
+  assert.equal(plain.directive, undefined);
+  assert.equal(plain.body, body);
+  assert.deepEqual(plain.references, draft.references);
+  assert.equal(host.runtime.snapshot().sessions.length, 0);
+  assert.equal(host.runtime.store.read().receipts.length, 0);
+
+  await choose(host.runtime, await fakeProvider(t, () => text('Ordinary reply')));
+  const sent = await command('message', 'send');
+  const session = await host.runtime.dispatch('session.show', { id: sent.sessionId });
+  assert.equal(session.goal, undefined);
+  assert.equal(session.turns[0].input.directive, undefined);
+  assert.equal(session.turns[0].input.text, body);
+  assert.equal(session.turns[0].input.references[0].path, realpathSync(file));
+  await command('msg', 'Next draft');
+  await command('goal', 'set');
+  assert.equal((await command('msg')).directive, 'goal');
+  await command('msg', 'clear');
+  assert.equal((await command('message')).directive, undefined);
+  assert.equal((await command('goal', 'show')), null);
+});
+
+test('CLI starts a goal from home, waits across checking and continuation, and reports tool results', { timeout: 45_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-goal-'));
+  const host = await Host.open(join(folder, 'data'));
+  const release = Promise.withResolvers();
+  t.after(async () => {
+    release.resolve();
+    await host.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+  let checks = 0;
+  const url = await fakeProvider(t, async body => {
+    const tools = body.messages.filter(message => message.role === 'tool');
+    if (body.messages[0].content.startsWith('你负责核验主会话')) {
+      if (!tools.length) {
+        checks++;
+        if (checks === 1) await release.promise;
+        return called('goal_read_parent_turns', {});
+      }
+      return called('goal_check_result', checks === 1
+        ? { outcome: 'continue', evidence: [], gaps: ['Run the command.'] }
+        : { outcome: 'complete', evidence: ['The command printed proof.'], gaps: [] }, 'check');
+    }
+    if (!checks) return text('Preparing the command.');
+    return tools.length ? text('Confirmed proof.') : called('terminal_run', { command: 'echo proof' }, 'proof');
+  });
+  await choose(host.runtime, url);
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'cli-goal' };
+  const { command } = makeCli(env);
+  await command('session', 'new');
+  await command('session', 'permission', 'full');
+  await command('message', 'Verify command output');
+  await command('goal', 'set');
+  assert.equal(host.runtime.snapshot().sessions.length, 0);
+  const sender = startTerminal(env, 'message', 'send');
+  try {
+    await sender.visible('正在检查目标');
+    const status = await command('session', 'status');
+    assert.equal(status.running, true);
+    assert.equal(status.state, 'checking-goal');
+    const waiter = startTerminal(env, 'session', 'wait');
+    try {
+      await waiter.visible('正在检查目标');
+      release.resolve();
+      for (const terminal of [sender, waiter]) {
+        assert.equal((await terminal.done).exitCode, 0);
+        assert.match(terminal.output(), /Confirmed proof/u);
+      }
+    } finally { waiter.close() }
+  } finally { sender.close() }
+  assert.equal(checks, 2);
+  const first = host.runtime.snapshot().sessions[0].turns[0].input;
+  assert.equal(first.text, 'Verify command output');
+  assert.equal(first.directive, 'goal');
+  assert.equal(first.entry, 'cli');
+  assert.equal((await command('message')).directive, undefined);
+  await command('goal', 'unset');
+  assert.equal((await command('goal', 'show')).status, 'complete');
+  await assert.rejects(command('goal', 'set'), /已有目标/u);
+  const [turn] = await command('session', 'content');
+  assert.equal(turn.number, 2);
+  assert.equal(turn.source, 'goal');
+  assert.equal(turn.tools.length, 1);
+  const [tool] = turn.tools;
+  assert.deepEqual([tool.name, tool.target, tool.exitCode, tool.ok], ['terminal_run', 'echo proof', 0, true]);
+  assert.equal(tool.output, undefined);
+  const [verbose] = await command('session', 'content', '--tools');
+  assert.match(verbose.tools[0].output, /proof/u);
+});
+
+test('CLI help pairs full commands with working shortcuts and leaves literal arguments alone', () => {
+  const overview = help([]);
+  assert.doesNotMatch(overview, /\bsession ct\b/u);
+  assert.match(overview, /mokrew session content +mk ss ct +查看最后一轮/u);
+  assert.match(overview, /mokrew session content 1\s+mk ss ct 1/u);
+  assert.match(help(['ss', 'ct']), /默认查看最后一轮/u);
+  for (const command of commands) {
+    const { path } = command;
+    assert.ok(overview.includes('mokrew ' + path[0] + ' '), path[0]);
+    const short = usage(command).split('mk ')[1].split(' ').slice(0, path.length);
+    for (let mask = 0; mask < 2 ** path.length; mask++) {
+      const args = path.map((word, i) => mask & (1 << i) ? short[i] : word);
+      assert.equal(findCommand(args), command, args.join(' '));
+      assert.equal(help(args), help(path));
+    }
+  }
+  assert.equal(help(['ss', 'mdl']), help(['session', 'model']));
+  assert.equal(help(['sp']), help(['sysprompt']));
+  assert.match(help(['sp']), /mokrew sysprompt list +或 +mk sp ls/u);
+  assert.deepEqual(commands.filter(({ path }) => path[0] === 'sysprompt').map(({ path }) => path[1]).sort(),
+    ['list', 'reset', 'show', 'use']);
+  assert.equal(findCommand(['template']), undefined);
+  for (const name of ['mcp', 'terminal', 'term', 'browser', 'br', '--terminal-attach']) {
+    assert.equal(findCommand([name, 'list']), undefined);
+    assert.ok(!overview.includes('mokrew ' + name + ' '));
+  }
+  assert.equal(help(['ss', 'in']), help(['session', 'input']));
+  assert.equal(findCommand(['msg', 'ls']).path.join(' '), 'message');
+  assert.equal(findCommand(['ref', '--', 'ls']).path.join(' '), 'reference');
+  assert.equal(findCommand(['ss', 'ans']), undefined);
+  assert.equal(findCommand(['ans']), undefined);
+});
+
+test('CLI que and ans aliases share question numbers, interactive answers and JSON input with long commands', { timeout: 45_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-questions-'));
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const replies = [];
+  await choose(host.runtime, await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'user' && last.content.includes('[USER ANSWERS]')) replies.push(last.content);
+    const n = body.messages.filter(message => message.role === 'tool').length;
+    return n < 3 ? called('ask_user', { questions: [{ type: 'text', question: 'Question ' + (n + 1) }] }, 'ask-' + n) : text('Done');
+  }));
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'cli-questions' };
+  const { command, fromStdin } = makeCli(env);
+  await command('msg', 'Ask three questions');
+  const { sessionId } = await command('msg', 'send');
+  const batches = await command('que', 'list');
+  assert.equal(batches.length, 3);
+  assert.equal((await command('que', 'skip', '2')).skipped, true);
+  const tty = startTerminal(env, 'que', 'ans', '1');
+  try {
+    await tty.visible('回答 ›');
+    tty.child.write('First answer\r');
+    await tty.visible('回车提交整组');
+    tty.child.write(':send\r');
+    assert.equal((await tty.done).exitCode, 0);
+  } finally { tty.close() }
+  await untilGoalState(host.runtime, sessionId, s => s.turns.length === 2 && !s.activeTurnId);
+  const result = await fromStdin('[{"text":"Third answer"}]', 'question', 'ans', '3', '--from', '-');
+  await host.runtime.dispatch('message.wait', { requestId: result.receipt.requestId }, wait());
+  assert.deepEqual(await command('question', 'list'), []);
+  assert.equal(replies.length, 2);
+  assert.match(replies[0], /Question 1.*First answer/u);
+  assert.match(replies[1], /Question 3.*Third answer/u);
+});
+
+test('interactive CLI reviews approvals in place, resumes replies and preserves script mode', { timeout: 90_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-prompt-'));
+  const project = join(folder, 'reports');
+  mkdirSync(project);
+  const host = await Host.open(join(folder, 'data'));
+  t.after(async () => { try { await host.close() } finally { rmSync(folder, { recursive: true, force: true }) } });
+  const url = await fakeProvider(t, body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') return text(JSON.parse(last.content).ok ? 'Saved report.' : 'No changes.');
+    const name = userText(last.content);
+    if (name === 'Reply with OK.') return text('OK');
+    if (name === 'chat B') return text('Independent reply.');
+    return called('file_write', { path: join(project, name + '.txt'), mode: 'create', content: 'body-not-in-prompt' });
+  });
+  const env = { ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'approval-terminal' };
+  const { command, start } = makeCli(env);
+  await command('provider', 'link', 'local', '--url', url, '--protocol', 'openai-chat', '--model', 'fixture');
+  await command('ws', 'add', project);
+  await command('ws', 'use', (await command('ws', 'list')).find(row => row.name === 'reports').id);
+  await command('ss', 'perm', 'ask');
+  const open = async (...args) => {
+    const tty = startTerminal(env, ...args);
+    t.after(() => tty.close());
+    await tty.visible('[Esc]');
+    assert.match(tty.output(), /仅此文件 · 当前会话/u);
+    assert.doesNotMatch(tty.output(), /body-not-in-prompt|查看写入内容/u);
+    return tty;
+  };
+  await command('message', 'week');
+  const prompt = await open('msg', 'send');
+  prompt.child.write('t');
+  await prompt.visible('所在目录 · 当前会话');
+  prompt.child.write('s');
+  await prompt.visible('下的所有会话');
+  prompt.child.write('y');
+  assert.equal((await prompt.done).exitCode, 0);
+  assert.match(prompt.output(), /Saved report\./u);
+  assert.equal(readFileSync(join(project, 'week.txt'), 'utf8'), 'body-not-in-prompt');
+  const [rule] = await command('approval', 'list', '--scope', 'workspace');
+  assert.equal(rule.target.kind, 'directory');
+  assert.deepEqual(await command('approval', 'list'), []);
+  await assert.rejects(command('approval', 'revoke', rule.id), /当前会话没有该授权条目/u);
+  await command('approval', 'revoke', '1', '--scope', 'workspace');
+
+  await command('message', 'later');
+  const detached = await open('message', 'send');
+  assert.match(detached.output(), /\[Esc\] 退出等待/u);
+  detached.child.write('\x1b');
+  assert.equal((await detached.done).exitCode, 0);
+  assert.equal((await command('session', 'wait')).state, 'waiting');
+  const piped = start('session', 'wait');
+  let notice = '';
+  piped.child.stderr.on('data', chunk => { notice += chunk });
+  assert.equal(await piped.done, '');
+  assert.match(notice, /approval pending/u);
+  assert.doesNotMatch(notice, /\[Y\]/u);
+  const [original] = await command('approval', 'pending');
+  const sessionA = (await command('status')).session;
+  await command('message', 'Keep this draft');
+  const draft = await command('message');
+  await command('session', 'new');
+  await command('message', 'chat B');
+  assert.equal((await command('msg', 'send')).reply, 'Independent reply.');
+  assert.deepEqual(await command('approval', 'pending'), []);
+  const sessionB = (await command('status')).session;
+  assert.notEqual(sessionB.id, sessionA.id);
+  assert.equal((await command('session', 'use', sessionA.id)).id, sessionA.id, 'JSON selection does not prompt');
+  await command('session', 'use', sessionB.id);
+  const back = await open('ss', 'use', sessionA.id);
+  assert.ok(back.output().includes(sessionA.id));
+  assert.equal((await command('approval', 'pending'))[0].id, original.id);
+  assert.equal(existsSync(join(project, 'later.txt')), false);
+  back.child.write('\x1b');
+  assert.equal((await back.done).exitCode, 0);
+  for (const args of [['message', 'replacement'], ['goal', 'set'], ['ss', 'perm', 'full'], ['session', 'wait']]) {
+    const review = await open(...args);
+    review.child.write('\x1b');
+    assert.equal((await review.done).exitCode, 0);
+  }
+  assert.equal((await command('session', 'permission')).permission, 'approval');
+  const resumed = await open('msg', 'send');
+  assert.match(resumed.output(), /草稿已保留/u);
+  resumed.child.write('n');
+  assert.equal((await resumed.done).exitCode, 0);
+  assert.match(resumed.output(), /No changes\./u);
+  assert.equal(existsSync(join(project, 'later.txt')), false);
+  assert.deepEqual(await command('approval', 'pending'), []);
+  assert.deepEqual(await command('message'), draft);
+  assert.equal((await command('session', 'status')).turnId, sessionA.turnId);
+  assert.equal((await command('session', 'status')).queued, 0);
+});
+
+test('CLI handles an agent terminal connection as an approval in its owning conversation', { timeout: 45_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-terminal-approval-'));
+  const host = await Host.open(join(folder, 'data'));
+  const { runtime } = host;
+  t.after(async () => { await host.close(); rmSync(folder, { recursive: true, force: true }); });
+  const { external } = runtime.tree.startById('mokrew.terminals');
+  external.bridge = { terminalApplications: () => [{ id: 'fixture', name: 'Local terminal', path: '/fixture', placements: ['window'] }] };
+  await choose(runtime, await fakeProvider(t, body => body.messages.at(-1)?.role === 'tool'
+    ? text('Terminal confirmation handled') : called('external_terminal_connect', {})));
+  const { command } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'),
+    MOKREW_RUNTIME_URL: host.address.url, MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'terminal-approval' });
+  await command('msg', 'Connect a terminal');
+  const pending = await command('msg', 'send');
+  assert.equal(pending.state, 'waiting');
+  const [item] = await command('ap', 'pend');
+  assert.equal(item.application, 'Local terminal');
+  assert.equal((await command('st')).approvals.pending, 1);
+  const other = await runtime.dispatch('session.new', { workspace: runtime.snapshot().defaultWorkspaceId, name: 'Other' });
+  await command('ss', 'use', other.id);
+  assert.deepEqual(await command('ap', 'pend'), []);
+  await assert.rejects(command('ap', 'allow', item.id), /没有该待授权请求/u);
+  await command('ss', 'use', pending.sessionId);
+  await command('ap', 'pend');
+  await command('ap', 'allow', '1');
+  assert.equal(external.connection.application.id, 'fixture');
+  await runtime.sessions.waitRequest(pending.requestId, wait());
+  assert.deepEqual(await command('ap', 'pend'), []);
+});
+
 test('standalone CLI saves input, detaches from a live reply and waits again', { timeout: 45_000 }, async t => {
   const started = Promise.withResolvers();
   const proceed = Promise.withResolvers();
@@ -1202,8 +2280,8 @@ test('standalone CLI saves input, detaches from a live reply and waits again', {
   });
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-cli-'));
   const address = join(folder, 'run', 'runtime.json');
-  const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '' };
-  env.MOKREW_CLI_CONTEXT = 'interactive-fixture';
+  const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
+    MOKREW_TEST_RUNTIME_LOCK_PORT: await runtimeLockPort(), MOKREW_CLI_CONTEXT: 'interactive-fixture' };
   const cli = makeCli(env);
   t.after(async () => {
     if (existsSync(address)) await cli.command('stop');
@@ -1683,51 +2761,91 @@ test('peer collaboration sends across workspaces, reads by turn and creates inde
   assert.throws(() => runtime.resources.get(asset.id, { sessionId: custom.id, workspaceId: workspace.id }), /访问范围/);
 });
 
-test('cross-chat stop requires a single explicit confirmation tied to the selected turn', { timeout: 25_000 }, async t => {
+test('peer stops follow the caller permission mode and never follow a new turn', { timeout: 30_000 }, async t => {
   const { runtime } = runtimeFixture(t);
-  const peer = await runtime.dispatch('session.new', { name: 'Long running peer' });
-  const controller = await runtime.dispatch('session.new', { name: 'Controller', permissionMode: 'full' });
-  const release = Promise.withResolvers();
-  const began = Promise.withResolvers();
-  t.after(() => release.resolve());
+  const peer = await runtime.dispatch('session.new', { name: 'Long running peer', permissionMode: 'full' });
+  const controller = await runtime.dispatch('session.new', { name: 'Controller', permissionMode: 'read-only' });
+  const advertised = [];
   let targetTurn;
-  const url = await fakeProvider(t, async body => {
+  const url = await fakeProvider(t, body => {
     const last = body.messages.at(-1);
-    if (last.role === 'tool') return text(JSON.parse(last.content).ok ? 'stop approved' : 'stop declined');
-    if (userText(last.content) === 'Stay active') {
-      began.resolve();
-      await release.promise;
-      return text('late schedule');
-    }
+    if (last.role === 'tool') return text(JSON.parse(last.content).ok ? 'stopped' : 'not stopped');
+    if (userText(last.content) === 'Stay active') return response => {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.flushHeaders();
+    };
+    advertised.push(body.tools.some(tool => tool.function.name === 'session_stop'));
     return called('session_stop', { session: peer.id, turnId: targetTurn }, 'stop-one');
   });
   await choose(runtime, url);
-  const ongoing = await runtime.dispatch('message.send', { session: peer.id, text: 'Stay active' });
-  await began.promise;
-  targetTurn = runtime.sessions.status(ongoing.requestId).turn.id;
-  const sendStop = async () => {
-    const start = await runtime.dispatch('message.send', { session: controller.id, text: 'Stop the active turn in Long running peer.' });
-    for (let i = 0; i < 200; i++) {
-      const { turn } = runtime.sessions.status(start.requestId);
-      if (turn?.status === 'waiting') {
-        const call = turn.steps.at(-1).tools[0];
-        assert.equal(call.authorization.once, true);
-        return { start, card: { sessionId: controller.id, turnId: turn.id, callId: call.id, approvalId: call.authorization.id } };
-      }
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-    assert.fail('stop confirmation did not appear');
+  const startPeer = async () => {
+    const request = await runtime.dispatch('message.send', { session: peer.id, text: 'Stay active' });
+    const signal = wait();
+    while (!runtime.sessions.status(request.requestId).turn) await delay(20, undefined, { signal });
+    targetTurn = runtime.sessions.status(request.requestId).turn.id;
+    return () => runtime.sessions.status(request.requestId).turn.status;
   };
-  const denied = await sendStop();
-  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'running');
-  await runtime.dispatch('approval.resolve', { ...denied.card, decision: 'deny' });
-  assert.equal((await runtime.sessions.waitRequest(denied.start.requestId, wait())).turn.steps.at(-1).text, 'stop declined');
-  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'running');
-  const allowed = await sendStop();
-  await runtime.dispatch('approval.resolve', { ...allowed.card, decision: 'allow' });
-  assert.equal((await runtime.sessions.waitRequest(allowed.start.requestId, wait())).turn.steps.at(-1).text, 'stop approved');
-  assert.equal(runtime.sessions.status(ongoing.requestId).turn.status, 'stopped');
+  const sendStop = () => runtime.dispatch('message.send', { session: controller.id, text: 'Stop the active peer turn.' });
+  const result = async request => (await runtime.sessions.waitRequest(request.requestId, wait())).turn.steps[0].tools[0];
+  const resolve = async (request, decision, scope = 'session') => {
+    const signal = wait();
+    let turn;
+    while ((turn = runtime.sessions.status(request.requestId).turn)?.status !== 'waiting') await delay(20, undefined, { signal });
+    const call = turn.steps[0].tools[0];
+    assert.ok(!call.authorization.once);
+    assert.equal(call.authorization.targets[0].value, peer.id + ':' + call.input.turnId);
+    await runtime.dispatch('approval.resolve', { sessionId: controller.id, turnId: turn.id, callId: call.id,
+      approvalId: call.authorization.id, decision, target: 'operation', scope });
+    return result(request);
+  };
+
+  const initial = await startPeer();
+  const blocked = await result(await sendStop());
+  assert.equal(advertised.at(-1), false);
+  assert.match(blocked.result.text, /只读/u);
+  assert.equal(initial(), 'running');
+  await runtime.dispatch('session.permissionMode', { id: controller.id, mode: 'approval' });
+  const denied = await resolve(await sendStop(), 'deny');
+  assert.equal(advertised.at(-1), true);
+  assert.equal(denied.result.ok, false);
+  assert.equal(initial(), 'running');
   assert.deepEqual(runtime.store.read().approvals ?? [], []);
+
+  const stale = await sendStop();
+  const signal = wait();
+  while (runtime.sessions.status(stale.requestId).turn?.status !== 'waiting') await delay(20, undefined, { signal });
+  const previousTurn = targetTurn;
+  await runtime.dispatch('session.stop', { id: peer.id, turnId: previousTurn });
+  const next = await startPeer();
+  assert.notEqual(previousTurn, targetTurn);
+  const expired = await resolve(stale, 'allow', 'workspace');
+  assert.match(expired.result.text, /目标轮次已结束或变化/u);
+  assert.equal(next(), 'running');
+  assert.deepEqual(runtime.store.read().approvals ?? [], []);
+
+  const approved = await resolve(await sendStop(), 'allow');
+  assert.equal(approved.result.value.stopped, true);
+  assert.equal(next(), 'stopped');
+  const rules = runtime.store.read().approvals;
+  assert.equal(rules.length, 1);
+  assert.equal(rules[0].scope, 'session');
+  assert.equal(rules[0].sessionId, controller.id);
+  assert.equal(rules[0].target.value, peer.id + ':' + targetTurn);
+
+  const final = await startPeer();
+  const held = await sendStop();
+  const pending = wait();
+  while (runtime.sessions.status(held.requestId).turn?.status !== 'waiting') await delay(20, undefined, { signal: pending });
+  assert.equal(final(), 'running', 'the previous approval cannot stop a new turn');
+  await runtime.dispatch('session.permissionMode', { id: controller.id, mode: 'full' });
+  assert.equal((await result(held)).result.value.stopped, true);
+  assert.equal(final(), 'stopped');
+  const direct = await startPeer();
+  const complete = await result(await sendStop());
+  assert.equal(complete.authorization, undefined);
+  assert.equal(complete.result.value.stopped, true);
+  assert.equal(direct(), 'stopped');
+  assert.deepEqual(runtime.store.read().approvals, rules);
 });
 
 test('peer waits detect cycles and time out without cancelling the target', { timeout: 10_000 }, async t => {
@@ -2142,10 +3260,12 @@ test('MCP uses a local OAuth callback and sends an explicit form response throug
   const { command, fromStdin } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
     MOKREW_RUNTIME_TOKEN: host.token });
   await command('workspace', 'use', 'OAuth test1');
-  await fromStdin(JSON.stringify({ url: base + '/mcp' }), 'mcp', 'set', 'auth', '--from', '-');
+  await runtime.dispatch('mcp.configure', { ...args, url: base + '/mcp' });
   await assert.rejects(runtime.dispatch('mcp.test', args));
-  assert.equal((await command('mcp', 'list')).find(item => item.id === 'auth').status, 'needs-authentication');
-  const authorization = new URL((await command('mcp', 'login', 'auth')).url);
+  assert.equal((await runtime.dispatch('mcp.list')).find(item => item.id === 'auth').status, 'needs-authentication');
+  const local = await connectLocal(join(folder, 'data'), 'web');
+  const authorization = new URL((await local.call('mcp.oauth.start', args)).url);
+  await local.close();
   assert.equal(authorization.pathname, '/authorize');
   assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
   state.challenge = authorization.searchParams.get('code_challenge');
@@ -2159,7 +3279,7 @@ test('MCP uses a local OAuth callback and sends an explicit form response throug
   expectedAccess = 'fixture-renewed-access';
   assert.equal((await runtime.dispatch('mcp.test', { ...args, reconnect: true })).status, 'ready');
   assert.equal(state.refreshes, 1);
-  assert.equal((await command('mcp', 'tools', 'auth'))[0].tool, 'mcp__auth__confirm_colour');
+  assert.equal((await runtime.dispatch('mcp.tools', args))[0].tool, 'mcp__auth__confirm_colour');
 
   const model = await fakeProvider(t, body => body.messages.at(-1)?.role === 'tool'
     ? text(body.messages.at(-1).content) : called('mcp__auth__confirm_colour', {}));
@@ -2175,7 +3295,14 @@ test('MCP uses a local OAuth callback and sends an explicit form response throug
   assert.equal(prompt.message, 'Choose one colour');
   assert.equal(state.calls, 1);
   await assert.rejects(runtime.dispatch('mcp.input.resolve', { id: prompt.id, action: 'accept', content: { colour: 'yellow' } }), /MCP 参数/u);
-  await fromStdin(JSON.stringify({ colour: 'green' }), 'mcp', 'input', 'accept', prompt.id, '--from', '-');
+  const other = await runtime.dispatch('session.new', { name: 'Other chat', workspace: work.id });
+  await command('ss', 'use', other.id);
+  assert.deepEqual(await command('ss', 'in', 'ls'), []);
+  await assert.rejects(command('ss', 'in', 'decline', prompt.id), /当前会话没有该输入请求/u);
+  await command('ss', 'use', sent.sessionId);
+  assert.equal((await command('ss', 'wait')).state, 'waiting-input');
+  assert.equal((await command('ss', 'in', 'ls'))[0].id, prompt.id);
+  await fromStdin(JSON.stringify({ colour: 'green' }), 'session', 'input', 'accept', '1', '--from', '-');
   const done = await runtime.sessions.waitRequest(sent.requestId, wait()).catch(error => { throw new Error(progress(), { cause: error }) });
   assert.match(done.turn.steps.at(-1).text, /accepted green/u);
   assert.equal(state.calls, 2);
@@ -2297,6 +3424,12 @@ test('runtime drafts protect credentials, retain references and reject stale rep
   await action('draft.attach', { ...draft, references: refs });
   assert.deepEqual((await action('draft.detach', { ...draft, paths: [refs[0].path] })).references, []);
   assert.deepEqual((await action('draft.attach', { ...draft, references: refs })).references, refs);
+  const goal = await action('draft.directive', { ...draft, directive: 'goal' });
+  assert.equal(goal.directive, 'goal');
+  await assert.rejects(action('draft.directive', { ...settings, directive: 'goal' }), /标记无效/u);
+  await assert.rejects(action('draft.directive', { ...draft, directive: 'unknown' }), /标记无效/u);
+  await action('draft.directive', { ...draft, directive: null, version: goal.version });
+  await assert.rejects(action('draft.submit', { ...draft, version: goal.version }), /版本已变化/u);
   const edited = await action('draft.edit', { ...draft, body: 'first content' });
   assert.equal(edited.body, 'first content');
   assert.deepEqual(edited.references, refs);
@@ -2561,20 +3694,20 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   });
   await host.runtime.dispatch('provider.set', { id: 'other', url, protocol: 'openai-chat', modelId: 'other-model' });
   await host.runtime.dispatch('model.use', { modelId: 'other-model', provider: 'other' });
-  await command('provider', 'use', '1');
-  assert.equal((await command('session', 'model', 'list'))[0].id, 'cli-model');
-  await command('ss', 'model', 'use', '1');
-  const efforts = await command('session', 'thinking', 'list');
+  await command('prov', 'use', '1');
+  assert.equal((await command('ss', 'mdl', 'ls'))[0].id, 'cli-model');
+  await command('ss', 'mdl', 'use', '1');
+  const efforts = await command('ss', 'th', 'ls');
   assert.deepEqual(efforts.map(item => item.id), ['default', 'low', 'high']);
-  await command('ss', 'thinking', 'use', '3');
+  await command('ss', 'th', 'use', '3');
 
   await command('msg', 'with a file');
   await second('provider', 'use', 'remote-fixture');
   await second('message', 'another terminal draft');
   assert.equal((await command('message')).body, 'with a file');
   await command('ref', 'Fixture File.txt');
-  await command('reference', 'list');
-  await command('reference', 'remove', '1');
+  await command('ref', 'ls');
+  await command('ref', 'rm', '1');
   assert.deepEqual(await command('reference', 'list'), []);
   await command('ref', 'Fixture File.txt');
   const skill = (await command('skill', 'list')).find(item => item.id === 'fixture-review');
@@ -2582,7 +3715,7 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.equal(skill.description, 'Review the fixture');
   await assert.rejects(second('ref', 'skill', String(skill.number)), /请先运行 mokrew skill list/u);
   const skillReference = { kind: 'skill', id: skill.id, name: skill.name };
-  assert.deepEqual(await command('ref', 'skill', String(skill.number)), skillReference);
+  assert.deepEqual(await command('ref', 'sk', String(skill.number)), skillReference);
   assert.deepEqual(await command('ref', 'skill', skill.id), skillReference);
   const ready = await command('status');
   assert.equal(ready.session.state, 'home');
@@ -2610,10 +3743,13 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   await command('msg', 'ask to write');
   assert.equal((await command('msg', 'send')).state, 'waiting');
   assert.equal((await command('status')).approvals.pending, 1);
-  assert.equal((await command('approval', 'pending'))[0].tool, 'file_write');
-  await command('approval', 'allow', '1');
+  assert.equal((await command('ap', 'pend'))[0].tool, 'file_write');
+  await command('ap', 'allow', '1');
   const requestId = host.runtime.sessions.get(sent.sessionId).turns.at(-1).input.requestId;
   await host.runtime.sessions.waitRequest(requestId, wait());
+  assert.deepEqual((await command('ss', 'ct', 'ls')).map(turn => turn.number), [1, 2]);
+  assert.deepEqual((await command('ss', 'ct')).map(turn => turn.input), ['ask to write']);
+  assert.deepEqual((await command('ss', 'ct', '1')).map(turn => turn.input), ['with a file']);
   const [rule] = await command('approval', 'list');
   assert.equal(rule.sessionId, sent.sessionId);
   assert.deepEqual(await second('approval', 'list'), []);
@@ -2630,6 +3766,66 @@ test('CLI uses numbered workspace, session and model selections and limits appro
   assert.equal((await command('status')).session.state, 'home');
   assert.deepEqual(await command('session', 'list'), []);
   await assert.rejects(command('ss', 'use', sent.sessionId), /未找到会话/);
+});
+
+test('CLI follows a full conversation across provider test, edit, steer, search, queue and archive preview', { timeout: 80_000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'mokrew-session-cli-'));
+  const host = await Host.open(join(folder, 'data'));
+  const { runtime } = host;
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  t.after(async () => { finish.resolve(); await host.close(); rmSync(folder, { recursive: true, force: true }); });
+  await choose(runtime, await fakeProvider(t, async body => {
+    const last = body.messages.at(-1);
+    if (last.role === 'tool') return text('Verified terminal output');
+    const input = userText(last.content);
+    if (input === 'hold') { started.resolve(); await finish.promise }
+    if (input === 'revised') return [text('Checking')[0], ...called('terminal_run', { command: 'echo cli-host' })];
+    return text(input === 'Reply with OK.' ? 'OK' : 'Reply to ' + input);
+  }));
+  const { command, start } = makeCli({ ...process.env, MOKREW_DATA_DIR: join(folder, 'client'), MOKREW_RUNTIME_URL: host.address.url,
+    MOKREW_RUNTIME_TOKEN: host.token, MOKREW_CLI_CONTEXT: 'full-cli' });
+  const all = await command('prov', 'ls', '--all');
+  assert.ok(all.some(item => item.id === 'deepseek' && !item.connected));
+  assert.equal((await command('prov', 'test', String(all.find(item => item.id === 'local').number))).modelId, 'fixture');
+  const empty = await runtime.dispatch('session.new', { name: 'A blank chat', workspace: runtime.snapshot().defaultWorkspaceId, permissionMode: 'full' });
+  await command('ss', 'use', empty.id);
+  const work = await command('ws', 'add', folder);
+  assert.equal((await command('ss', 'move', work.id)).workspaceId, work.id);
+  await command('msg', 'first');
+  assert.equal((await command('msg', 'send')).state, 'complete');
+  await command('ss', 'rename', 'UX fixture');
+  assert.equal((await command('ss', 'ls', 'UX'))[0].id, empty.id);
+  await assert.rejects(command('ss', 'move', work.id), /空闲主会话/u);
+  assert.equal((await command('ss', 'tree'))[0].current, true);
+  assert.equal((await command('msg', 'edit')).body, 'first');
+  await assert.rejects(command('msg', 'edit'), /草稿保留/u);
+  await assert.rejects(command('goal', 'set'), /不能设为目标/u);
+  await command('msg', 'revised');
+  assert.equal((await command('msg', 'send')).reply, 'Verified terminal output');
+  const [detail] = await command('ss', 'ct', '--full');
+  assert.equal(detail.number, 1);
+  assert.equal(detail.steps[0].text, 'Checking');
+  assert.equal(detail.steps.at(-1).text, 'Verified terminal output');
+  assert.match(detail.tools[0].output, /cli-host/u);
+  const content = await start('ss', 'ct').done;
+  assert.match(content, /退出 0/u);
+  assert.doesNotMatch(content, /退出 0 · 退出码 0/u);
+  const pending = await runtime.dispatch('message.send', { session: empty.id, text: 'hold' });
+  await started.promise;
+  const next = await runtime.dispatch('message.send', { session: empty.id, text: 'queued' });
+  await command('msg', 'more context');
+  assert.equal((await command('msg', 'steer')).state, 'supplement');
+  assert.deepEqual((await command('ss', 'queue')).map(entry => entry.text), ['more context', 'queued']);
+  finish.resolve();
+  await runtime.sessions.waitRequest(pending.requestId, wait());
+  await runtime.sessions.waitRequest(next.requestId, wait());
+  assert.equal((await command('ss', 'ct', '2', '--full'))[0].supplements[0].input, 'more context');
+  assert.equal((await command('ss', 'ct'))[0].input, 'queued');
+  await command('ss', 'shelve');
+  await command('arc', 'ls');
+  assert.equal((await command('arc', 'show', '1')).length, 3);
+  assert.equal((await command('arc', 'ls'))[0].id, empty.id);
 });
 
 test('CLI archives sessions and resolves archive actions using the last displayed numbers across workspaces', { timeout: 35_000 }, async t => {
@@ -2893,9 +4089,15 @@ test('standalone CLI cites a local image by path and can reuse an image observat
   const source = join(folder, 'illustration.png');
   const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMZkAAAAASUVORK5CYII=';
   writeFileSync(source, Buffer.from(png, 'base64'));
+  let observation;
   const url = await fakeProvider(t, request => {
     const parts = request.messages.at(-1).content;
     if (typeof parts === 'string') {
+      assert.ok(!JSON.stringify(request.messages).includes(png));
+      if (observation) {
+        assert.ok(parts.includes(observation));
+        return called('image_view', { resource: observation });
+      }
       assert.ok(parts.includes(realpathSync(source)));
       return called('image_view', { path: realpathSync(source) });
     }
@@ -2913,23 +4115,20 @@ test('standalone CLI cites a local image by path and can reuse an image observat
   assert.equal((await command('session', 'content'))[0].references[0].path, realpathSync(source));
   const detail = await host.runtime.dispatch('session.show', { session: first.sessionId });
   const [{ id }] = detail.resources;
+  observation = id;
   const receipt = await host.runtime.dispatch('message.send', {
     text: 'look again', session: first.sessionId, references: [{ kind: 'resource', id }],
   });
   const result = await host.runtime.sessions.waitRequest(receipt.requestId, wait());
-  assert.equal(result.turn.steps[0].text, 'image attached');
+  assert.equal(result.turn.steps[0].tools[0].name, 'image_view');
+  assert.equal(result.turn.steps[1].text, 'image attached');
   assert.ok(readFileSync(detail.resources[0].path).equals(Buffer.from(png, 'base64')));
 });
 
 test('start and stop manage one background service with a reusable Web address', { timeout: 45_000 }, async () => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-service-'));
-  const reservation = createServer();
-  reservation.listen(0, '127.0.0.1');
-  await once(reservation, 'listening');
-  const lockPort = String(reservation.address().port);
-  await new Promise(resolve => reservation.close(resolve));
   const env = { ...process.env, MOKREW_DATA_DIR: folder, MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '',
-    MOKREW_TEST_RUNTIME_LOCK_PORT: lockPort };
+    MOKREW_TEST_RUNTIME_LOCK_PORT: await runtimeLockPort() };
   const { command, start } = makeCli(env);
   try {
     assert.match(await command('version'), /^\d+\.\d+\.\d+$/);
@@ -2971,4 +4170,241 @@ test('start and stop manage one background service with a reusable Web address',
     try { await command('stop') }
     finally { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }) }
   }
+});
+
+const mediaPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+async function mediaFixture(t, respond, media) {
+  const { runtime, folder } = runtimeFixture(t);
+  const workspace = await runtime.dispatch('workspace.add', { name: 'media', path: folder });
+  const requests = [];
+  const url = await fakeProvider(t, (body, req) => {
+    requests.push(body);
+    return respond(body, requests.length, req);
+  });
+  await choose(runtime, url);
+  if (media) await runtime.dispatch('model.media', { providerId: 'local', modelId: 'fixture', media });
+  const { id } = await runtime.dispatch('session.new', { workspace: workspace.id, name: 'Media', permissionMode: 'full' });
+  const invoke = (name, input) => runtime.dispatch('tool.invoke', { name, session: id, input });
+  async function send(text, references = []) {
+    const sent = await runtime.dispatch('message.send', { session: id, text, references });
+    await runtime.dispatch('message.wait', { requestId: sent.requestId });
+    const turn = (await runtime.dispatch('session.show', { id })).turns.at(-1);
+    assert.equal(turn.status, 'complete', JSON.stringify(turn).slice(-1300));
+    return turn;
+  }
+  const bytes = async id => readFileSync((await runtime.dispatch('resource.describe', { id })).path);
+  return { runtime, folder, invoke, send, bytes, requests, id };
+}
+
+test('media replies persist ordered blocks and require an explicit observation on reuse', async t => {
+  let resource;
+  const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,' + mediaPng } };
+  const { folder, runtime, invoke, send, bytes, requests, id } = await mediaFixture(t, (_, n) => {
+    if (n === 1) return text([{ type: 'text', text: '前' }, image, { type: 'text', text: '后' }, image]);
+    if (n === 2) return called('image_view', { resource });
+    if (n === 3) return text('ok');
+    if (n === 4) return text([image]);
+    return [{ choices: [{ delta: { audio: { data: 'AQI=', transcript: '一' } } }] },
+      { choices: [{ delta: { audio: { data: 'AwQ=', transcript: '二' } }, finish_reason: 'stop' }] }];
+  });
+  const result = await send('image');
+  assert.deepEqual(result.steps[0].content.map(b => b.type), ['text', 'image', 'text', 'image']);
+  resource = result.steps[0].content[1].resource;
+  assert.equal((await bytes(resource)).toString('base64'), mediaPng);
+  assert.ok(!JSON.stringify(result).includes(mediaPng));
+  await send('read', [{ kind: 'resource', id: resource }]);
+  assert.ok(!JSON.stringify(requests[1]).includes(mediaPng));
+  assert.ok(JSON.stringify(requests[2]).includes(mediaPng));
+  const only = await send('image only');
+  assert.equal(only.steps[0].content[0].type, 'image');
+  const sound = (await send('audio only')).steps[0].content[0];
+  assert.equal(sound.transcript, '一二');
+  assert.deepEqual([...(await bytes(sound.resource)).subarray(44)], [1, 2, 3, 4]);
+  assert.ok(!JSON.stringify(requests[4]).includes(mediaPng));
+  await invoke('file_write', { mode: 'create', path: 'saved.png', resource });
+  assert.equal(readFileSync(join(folder, 'saved.png')).toString('base64'), mediaPng);
+  await runtime.close();
+  const reopened = new RunningTree(join(folder, 'data'));
+  try {
+    const saved = await reopened.dispatch('session.show', { id });
+    assert.equal(saved.turns.at(-1).steps[0].content[0].resource, sound.resource);
+    assert.ok(saved.resources.some(item => item.id === sound.resource));
+  } finally { await reopened.close() }
+});
+
+test('media generation routes only explicit prompts, returns one resource and skips replay', async t => {
+  const { send, requests, bytes } = await mediaFixture(t, (body, n, req) => {
+    if (n === 1) return called('image_generate', { prompt: 'a tree' });
+    if (req.url === '/v1/images/generations') return response => response.end(JSON.stringify({ data: [{ b64_json: mediaPng }] }));
+    return text('done');
+  }, { imageOutput: true, imageApi: 'images' });
+  const turn = await send('private conversation');
+  assert.equal(requests[1].prompt, 'a tree');
+  assert.equal(requests[1].messages, undefined);
+  assert.ok(!JSON.stringify(requests[2]).includes(mediaPng));
+  const block = turn.steps[0].content[0];
+  assert.equal((await bytes(block.resource)).toString('base64'), mediaPng);
+  assert.deepEqual(turn.steps[0].tools[0].result.resources, [block.resource]);
+});
+
+test('media tools preserve sample boundaries, presentation frames and native clip scope', async t => {
+  try { await run('ffmpeg', ['-version']); await run('ffprobe', ['-version']) }
+  catch { t.skip('FFmpeg and ffprobe required'); return }
+  const { folder, invoke, send, requests, bytes } = await mediaFixture(t, (_, n) => n === 1 ?
+    called('audio_listen', { path: 'impulses.wav', unit: 'sample', start: 48000, end: 52800, channel: 0 }) : text('heard'),
+  { audioInput: true, videoInput: true, videoAudio: true });
+  for (const rate of [44100, 48000]) {
+    const raw = Buffer.alloc(rate * 2 * 4);
+    raw.writeInt16LE(16384, rate * 4);
+    raw.writeInt16LE(-8192, rate * 4 + 2);
+    writeFileSync(join(folder, 'pcm'), raw);
+    await run('ffmpeg', ['-v', 'error', '-y', '-ar', String(rate), '-ac', '2', '-f', 's16le', '-i', 'pcm', 'impulses.wav'], { cwd: folder });
+    const path = 'impulses.wav';
+    const single = await invoke('audio_listen', { path, sample: rate });
+    assert.deepEqual(single.value.data[0].values, [.5, -.25]);
+    const left = await invoke('audio_listen', { path, unit: 'sample', start: rate - 1, end: rate, channel: 0, mode: 'samples' });
+    const right = await invoke('audio_listen', { path, start: 1, duration: .01, channel: 0, mode: 'samples' });
+    assert.equal(left.value.end, right.value.start);
+    assert.equal(right.value.data.length, rate / 100);
+    assert.equal(right.value.data[0].values[0], .5);
+    const points = await invoke('audio_listen', { path, samples: [0, rate, 2 * rate - 1], channel: 1 });
+    assert.deepEqual(points.value.data.map(d => d.values), [[0], [-.25], [0]]);
+    const peaks = await invoke('audio_listen', { path, mode: 'analysis' });
+    assert.deepEqual(peaks.value.data[0].channels.map(c => c.peakSample), [rate, rate]);
+    const clips = await invoke('audio_listen', { path, every: 1, segment: .01 });
+    assert.equal(clips.value.segments[1].start, rate);
+    assert.equal((await bytes(clips.resources[1])).readInt16LE(44), 16384);
+  }
+  await send('listen', [{ kind: 'file', path: join(folder, 'impulses.wav') }]);
+  assert.ok(!JSON.stringify(requests[0].messages).includes('input_audio'));
+  const part = requests[1].messages.at(-1).content[1];
+  const wav = Buffer.from(part.input_audio.data, 'base64');
+  assert.equal(wav.length, 44 + 4800 * 2);
+  assert.equal(wav.readInt16LE(44), 16384);
+  const path = 'flash.mp4';
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=64x36:r=10:d=1', '-i', 'impulses.wav',
+    '-vf', "drawbox=color=white:t=fill:enable='eq(n,4)',setpts='if(gte(N,5),PTS+2,PTS)'", '-fps_mode', 'vfr',
+    '-c:v', 'libx264', '-bf', '2', '-c:a', 'aac', path], { cwd: folder });
+  const info = await invoke('media_inspect', { path, index: true });
+  assert.equal(info.value.index.variable, true);
+  assert.equal(info.value.index.count, 10);
+  const analysis = await invoke('video_watch', { path, mode: 'analysis' });
+  assert.equal(analysis.value.scanned, 10);
+  assert.equal(analysis.value.largestChanges[0].frame, 4);
+  const frames = await invoke('video_watch', { path, frames: [0, 4, 5, 9] });
+  assert.deepEqual(frames.value.frames.map(f => f.pts), [0, .4, .7, 1.1]);
+  const sound = await invoke('audio_listen', { path, videoFrame: 4, mode: 'analysis' });
+  assert.deepEqual([sound.value.start, sound.value.end], [19200, 33600]);
+  const still = await invoke('video_watch', { path, at: .6 });
+  assert.equal(still.value.frames[0].ordinal, 5);
+  assert.deepEqual(await bytes(still.resources[0]), await bytes(frames.resources[1]));
+  const thumb = await invoke('image_view', { resource: still.resources[0], width: 16 });
+  assert.equal((await bytes(thumb.resources[0])).readUInt32BE(16), 16);
+  const range = await invoke('video_watch', { path, start: 3, end: 6, unit: 'frame', mode: 'frames' });
+  assert.deepEqual(range.value.frames.map(f => f.frame), [3, 4, 5]);
+  const paced = await invoke('video_watch', { path, every: 3, unit: 'frame' });
+  assert.deepEqual(paced.value.frames.map(f => f.frame), [0, 3, 6, 9]);
+  for (const includeAudio of [false, true]) {
+    const clip = await invoke('video_watch', { path, start: 2, end: 6, unit: 'frame', includeAudio });
+    const decoded = await invoke('media_inspect', { resource: clip.resources[0], index: true });
+    assert.equal(decoded.value.index.count, 4);
+    assert.equal(decoded.value.index.lastPts, .5);
+    assert.equal(decoded.value.tracks.find(item => item.type === 'video').duration, .6);
+    assert.equal(decoded.value.tracks.some(item => item.type === 'audio'), includeAudio);
+  }
+});
+
+test('media interruption retains committed images, drops incomplete audio and does not rebill', async t => {
+  const { runtime, id, requests, bytes } = await mediaFixture(t, () => response => {
+    response.setHeader('content-type', 'text/event-stream');
+    const delta = { images: [{ id: 'one', image_url: { url: 'data:image/png;base64,' + mediaPng } }], audio: { data: 'AQA=' } };
+    response.end('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n');
+  });
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'image and audio' });
+  const { turn } = await runtime.dispatch('message.wait', { requestId });
+  assert.equal(turn.status, 'failed');
+  assert.equal(requests.length, 1);
+  assert.deepEqual(turn.steps.flatMap(step => step.content?.map(b => b.type) ?? []), ['image']);
+  assert.equal((await bytes(turn.steps[0].content[0].resource)).toString('base64'), mediaPng);
+  assert.doesNotMatch(JSON.stringify(turn), /base64|receivedMedia|pendingMedia/);
+});
+
+test('media dedicated selection only routes explicit generation, never a private conversation', async t => {
+  const received = [];
+  const url = await fakeProvider(t, (body, req) => {
+    received.push({ body, path: req.url });
+    return response => response.end(JSON.stringify({ data: [{ b64_json: mediaPng }] }));
+  });
+  const { runtime, send, requests } = await mediaFixture(t, (_, n) => n === 1 ? called('image_generate', { prompt: 'tree' }) : text('done'));
+  await runtime.dispatch('provider.set', { id: 'artist', name: 'Artist', url, protocol: 'openai-chat',
+    customModels: [{ id: 'draw', media: { tools: false, imageOutput: true, imageApi: 'images' } }] });
+  await runtime.dispatch('model.media', { providerId: 'artist', modelId: 'draw',
+    media: { tools: false, imageOutput: true, imageApi: 'images' }, imageDefault: true });
+  await runtime.dispatch('provider.use', { id: 'local' });
+  const turn = await send('private details');
+  assert.deepEqual(received, [{ path: '/v1/images/generations', body: { model: 'draw', prompt: 'tree', n: 1 } }]);
+  assert.equal(turn.steps[0].content[0].type, 'image');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].tools.some(t => t.function.name === 'audio_generate'), false);
+  assert.ok(!JSON.stringify(requests[1]).includes(mediaPng));
+});
+
+test('media input honors capability and byte limits, leaves numeric evidence and denies another session', async t => {
+  try { await run('ffmpeg', ['-version']); await run('ffprobe', ['-version']) }
+  catch { t.skip('FFmpeg and ffprobe required'); return }
+  const { requests, runtime, folder, send, invoke, id } = await mediaFixture(t, (_, n) =>
+    n % 2 === 1 ? called('audio_listen', { path: 'tone.wav', duration: .05 }) : text('ok'));
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=1500:sample_rate=48000:duration=1', 'tone.wav'], { cwd: folder });
+  const turn = await send('listen');
+  assert.match(requests[1].messages.at(-1).content, /未发送/);
+  assert.doesNotMatch(JSON.stringify(requests[1].messages), /input_audio/);
+  await runtime.dispatch('model.media', { providerId: 'local', modelId: 'fixture', media: { audioInput: true, maxInputBytes: 256 } });
+  await send('again');
+  assert.match(requests[3].messages.at(-1).content, /大小上限/);
+  assert.doesNotMatch(JSON.stringify(requests[3].messages), /input_audio/);
+  const spectrum = await invoke('audio_listen', { path: 'tone.wav', mode: 'spectrum', unit: 'sample', end: 2048 });
+  assert.equal(spectrum.value.data[0].channels[0].frequencies[0].hz, 1500);
+  const resource = turn.steps[0].tools[0].result.resources[0];
+  const other = await runtime.dispatch('session.new', { name: 'not shared' });
+  assert.notEqual(id, other.id);
+  await assert.rejects(runtime.dispatch('tool.invoke', { session: other.id, name: 'media_inspect', input: { resource } }), /访问范围/);
+});
+
+test('media restart resumes a pending provider job without submitting a second generation', async t => {
+  const calls = [];
+  const server = createServer((req, res) => {
+    calls.push([req.method, req.url]);
+    req.resume();
+    if (req.method === 'POST') {
+      res.writeHead(202, { location: '/v1/jobs/render-1', 'retry-after': '20' });
+      res.end();
+    } else {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ data: [{ b64_json: mediaPng }] }));
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.close(); server.closeAllConnections() });
+  const { runtime, folder, id } = await mediaFixture(t, (_, n) => n === 1 ? called('image_generate', { prompt: 'tree' }) : text('ready'));
+  await runtime.dispatch('provider.set', { id: 'artist', name: 'Artist', url: 'http://127.0.0.1:' + server.address().port + '/v1',
+    protocol: 'openai-chat', customModels: [{ id: 'draw' }] });
+  await runtime.dispatch('model.media', { providerId: 'artist', modelId: 'draw',
+    media: { tools: false, imageOutput: true, imageApi: 'images' }, imageDefault: true });
+  await runtime.dispatch('provider.use', { id: 'local' });
+  const { requestId } = await runtime.dispatch('message.send', { session: id, text: 'deliver image' });
+  const signal = AbortSignal.timeout(15000);
+  while (!runtime.store.read().sessions.find(s => s.id === id).turns[0]?.steps[0]?.tools[0]?.mediaJob) {
+    await delay(20, undefined, { signal });
+  }
+  await runtime.close();
+  const restarted = new RunningTree(join(folder, 'data'));
+  try {
+    await restarted.prepare();
+    const { turn } = await restarted.dispatch('message.wait', { requestId });
+    assert.equal(turn.status, 'complete');
+    assert.equal(turn.steps[0].content[0].type, 'image');
+    assert.equal(turn.steps[0].tools[0].mediaJob, undefined);
+    assert.deepEqual(calls, [['POST', '/v1/images/generations'], ['GET', '/v1/jobs/render-1']]);
+  } finally { await restarted.close() }
 });

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { connectLocal } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -58,6 +60,8 @@ function child(executable, args, env) {
       process.kill('SIGKILL');
       await exited;
     }
+    // Chrome helpers can keep the inherited pipe open after the browser exits.
+    process.stderr.destroy();
   });
   return { process, error: () => error };
 }
@@ -156,7 +160,7 @@ async function graphicalReference(surface, name) {
     '远端文件通过校验并加入草稿');
 }
 
-async function checkOAuth(local, address, call) {
+async function checkOAuth(local, address) {
   const callback = new URL('/api/mcp/oauth/callback', address);
   let base = '';
   let exchanges = 0;
@@ -188,10 +192,16 @@ async function checkOAuth(local, address, call) {
   await once(service, 'listening');
   base = 'http://127.0.0.1:' + service.address().port;
   try {
-    const config = join(scratch, 'mcp-oauth.json');
-    writeFileSync(config, JSON.stringify({ url: base + '/mcp' }));
-    await call(local, 'mcp', 'set', 'fixture-oauth', '--from', config);
-    const authorization = new URL((await call(local, 'mcp', 'login', 'fixture-oauth')).url);
+    const scope = createHash('sha256').update('named:' + local.MOKREW_CLI_CONTEXT).digest('hex');
+    const control = await connectLocal(local.MOKREW_DATA_DIR, 'cli', { scope });
+    const { target } = await control.call('runtime.ssh.status');
+    await control.close();
+    const client = await connectLocal(local.MOKREW_DATA_DIR, 'cli', { scope, route: target.route });
+    let authorization;
+    try {
+      await client.call('mcp.configure', { id: 'fixture-oauth', url: base + '/mcp', confirmStart: false });
+      authorization = new URL((await client.call('mcp.oauth.start', { id: 'fixture-oauth' })).url);
+    } finally { await client.close() }
     assert.equal(authorization.searchParams.get('redirect_uri'), callback.href);
     callback.searchParams.set('state', authorization.searchParams.get('state'));
     callback.searchParams.set('code', 'fixture-code');
@@ -325,7 +335,7 @@ try {
 
   await graphicalConnect(web, remoteWorkspace, 'authbox', passphrase);
   await call(local, 'connect', 'devbox');
-  await checkOAuth(local, started.url, call);
+  await checkOAuth(local, started.url);
   console.log('远端 MCP 授权通过本机 Web 地址完成回调');
   await call(remote, 'stop');
   await until(async () => (await call(local, 'status')).runtime.online === false, 'CLI 保留掉线的远程目标');

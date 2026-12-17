@@ -1,18 +1,24 @@
-import type { Input, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
+import type { Input, MediaBlock, Receipt, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
 import { referenceLabel } from '@mokrew/contracts/references';
 import { canAssociateWorkspace, checkingGoal, resumableTurn } from '@mokrew/contracts/schema';
-import { confirmSubmission, goalCheckLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { confirmSubmission, turnOutcomeLabel, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { TurnDiagnostic } from '@mokrew/workbench/session-ui';
 import { sessionTreeRows } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
-import { button, cursor, element, icon, syncChildren, updateIconButton } from './dom.js';
+import { button, cursor, element, icon, syncChildren } from './dom.js';
 import type { Anchor, MenuAction } from './dom.js';
 import type { Panel } from './panels.js';
 import type { Workbench } from './web.js';
+import { renderMedia, mediaStatus } from './conversation-media.js';
 import { createComposer } from './composer.js';
+import { goalFooter } from './session-goal.js';
 import { createApprovalCard } from './approval-card.js';
+import { createQuestionCard } from './question-card.js';
+import { pendingQuestions } from '@mokrew/contracts/questions';
 import { createMcpInputCard } from './mcp-input.js';
-import { describeTool, renderToolExecution } from './conversation-tools.js';
+import { createThought, type ThoughtView } from './conversation-thought.js';
+import { createToolGroup, describeTool, renderToolExecution, type ToolGroup } from './conversation-tools.js';
 import type { ToolExecution } from './conversation-tools.js';
 import { markdownPlainText } from './markdown-engine.js';
 import { renderMarkdown } from './markdown-renderer.js';
@@ -39,7 +45,9 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
     const data = app.state?.sessions.filter(session => !session.archive) ?? [];
     const workspaces = app.state?.workspaces ?? [];
     const defaultId = app.state?.defaultWorkspaceId;
-    const recent = JSON.stringify([app.selectedSession, defaultId, workspaces, [...app.folds], data.map(item => [
+    const waiting = new Set(data.filter(item => item.activeTurnId && approvalForSession(app.state, item)).map(item => item.id));
+    const questions = new Set(data.filter(item => pendingQuestions(item).length).map(item => item.id));
+    const recent = JSON.stringify([app.selectedSession, defaultId, workspaces, [...app.folds], [...waiting], [...questions], data.map(item => [
       item.id, item.name, item.parentId, item.workspaceId, item.activeTurnId, item.goal?.checkingTurnId, item.queue.length, item.turns.at(-1)?.status,
     ])]);
     if (!forced && latest === recent) return;
@@ -115,7 +123,16 @@ export function createTreeView(app: Workbench, root: HTMLElement): Panel {
       const state = checkingGoal(session) ? 'checking' : session?.turns.find(turn => turn.id === session.activeTurnId)?.status;
       if (expandable) row.append(toggle);
       row.append(label);
-      if (state) {
+      if (session && (waiting.has(session.id) || questions.has(session.id))) {
+        const approval = waiting.has(session.id);
+        const description = app.tr(approval ? 'approvalWaiting' : 'questionWaiting');
+        label.title = name + ' · ' + description;
+        label.setAttribute('aria-description', description);
+        const marker = icon(approval ? 'shield-question-mark' : 'message-circle-question-mark');
+        marker.classList.add(approval ? 'tree-approval' : 'tree-question');
+        label.append(marker);
+      }
+      if (state && session && !waiting.has(session.id)) {
         const dot = element('span', 'dot');
         dot.title = app.tr(state === 'checking' ? 'goalChecking' : state === 'stopping' ? 'stopping' : 'running');
         row.append(dot);
@@ -207,7 +224,7 @@ function createSessionHome(app: Workbench, host: HTMLElement): Panel {
   header.append(element('h2', 'window-title', app.tr('sessionHome')));
   const composer = createComposer(app, undefined, () => {}, active => wrapper.toggleAttribute('data-longform', active), home);
   const frame = element('div', 'composer-frame');
-  frame.append(composer.goalBar, composer.editor);
+  frame.append(composer.connection, composer.editor);
   inner.append(heading, scope, frame);
   wrapper.append(inner);
   host.append(wrapper);
@@ -238,92 +255,17 @@ interface TurnView {
   stamp: string;
   group: HTMLElement;
   users: Map<string, { stamp: string; row: HTMLElement }>;
-  replies: Map<number, { text: string; view: RenderedMarkdown }>;
+  replies: Map<number | string, { text: string; view: RenderedMarkdown }>;
   thoughts: Map<number, ThoughtView>;
   tools: Map<string, { stamp: string; view: ToolExecution }>;
-  toolLists: Map<number, HTMLElement>;
+  toolLists: Map<number, ToolGroup>;
   goalCheck?: HTMLDetailsElement;
-}
-
-interface ThoughtView {
-  element: HTMLElement;
-  update: (text: string, live: boolean) => void;
-  dispose: () => void;
 }
 
 function disposeTurn(turn: TurnView, current?: TurnView): void {
   for (const [index, reply] of turn.replies) if (current?.replies.get(index) !== reply) reply.view.dispose();
   for (const [index, thought] of turn.thoughts) if (current?.thoughts.get(index) !== thought) thought.dispose();
   for (const [id, tool] of turn.tools) if (current?.tools.get(id) !== tool) tool.view.dispose();
-}
-
-function createThought(app: Workbench): ThoughtView {
-  const panel = element('section', 'assistant-thought');
-  const badge = element('span', 'assistant-thought-badge', 'Thought');
-  badge.setAttribute('aria-hidden', 'true');
-  const viewport = element('div', 'assistant-thought-viewport');
-  const textBlock = element('div', 'assistant-thought-content');
-  const content = document.createTextNode('');
-  viewport.id = 'echo-thought-' + crypto.randomUUID();
-  viewport.tabIndex = 0;
-  viewport.setAttribute('aria-label', app.tr('modelReasoning'));
-  textBlock.append(content);
-  viewport.append(textBlock);
-  const previewHeight = 112;
-  const expandedHeight = 240;
-  let expanded = false;
-  let text = '';
-  let pinned = true;
-  let lastScrollTop = 0;
-  const toggle = button(app.tr('expandReasoning'), () => {
-    expanded = !expanded;
-    pinned = true;
-    resizeViewport();
-    followTail();
-  }, 'chevron-down', 'assistant-thought-expand');
-  toggle.hidden = true;
-  toggle.setAttribute('aria-controls', viewport.id);
-  panel.append(badge, viewport, toggle);
-
-  function resizeViewport(): void {
-    viewport.style.maxBlockSize = (expanded ? expandedHeight : previewHeight) + 'px';
-    toggle.setAttribute('aria-expanded', String(expanded));
-    panel.toggleAttribute('data-expanded', expanded);
-    updateIconButton(toggle, app.tr(expanded ? 'foldReasoning' : 'expandReasoning'), expanded ? 'chevron-up' : 'chevron-down');
-  }
-  function followTail(): void {
-    if (!viewport.clientHeight) return;
-    const overflow = viewport.scrollHeight > previewHeight;
-    toggle.hidden = !overflow;
-    if (!overflow && expanded) {
-      expanded = false;
-      resizeViewport();
-    }
-    if (pinned) viewport.scrollTop = viewport.scrollHeight;
-  }
-  viewport.addEventListener('scroll', () => {
-    const position = viewport.scrollTop;
-    if (viewport.scrollHeight - position - viewport.clientHeight <= 12) pinned = true;
-    else if (position < lastScrollTop - 1) pinned = false;
-    lastScrollTop = position;
-  });
-  const resize = new ResizeObserver(followTail);
-  resize.observe(viewport);
-  resize.observe(textBlock);
-  resizeViewport();
-  return {
-    element: panel,
-    update(value, generating) {
-      if (value !== text) {
-        if (value.startsWith(text)) content.appendData(value.slice(text.length));
-        else content.data = value;
-        text = value;
-        followTail();
-      }
-      panel.toggleAttribute('data-live', generating);
-    },
-    dispose: () => resize.disconnect(),
-  };
 }
 
 function renderReply(app: Workbench, text: string): RenderedMarkdown {
@@ -352,14 +294,22 @@ function renderReply(app: Workbench, text: string): RenderedMarkdown {
 function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: readonly TurnDiagnostic[] = [],
   resume?: HTMLButtonElement): HTMLElement | undefined {
   const copyable = ['complete', 'failed', 'stopped'].includes(turn.status)
-    && turn.steps.some(step => step.kind === 'assistant' && (step.text.trim() || step.tools.length));
+    && (turn.interruptedText?.trim() || turn.steps.some(step => step.kind === 'assistant'
+      && (step.text.trim() || step.content?.length || step.tools.length)));
+  const outcome = turnOutcomeLabel(turn);
+  if (outcome && !diagnostics.some(item => item.level === 'error')) {
+    diagnostics = [{ level: turn.status === 'failed' ? 'error' : 'warning', message: app.tr(outcome) }, ...diagnostics];
+  }
   if (!copyable && !resume && !diagnostics.length) return undefined;
 
   function copy(markdown: boolean): void {
     const parts: string[] = [];
     for (const step of turn.steps) {
       if (step.kind !== 'assistant') continue;
-      if (step.text.trim()) parts.push(markdown ? step.text.trim() : markdownPlainText(step.text));
+      for (const block of step.content ?? [{ type: 'text', text: step.text }]) {
+        if (block.type === 'text') parts.push(markdown ? block.text.trim() : markdownPlainText(block.text));
+        else parts.push('[' + block.name + '] ' + (block.transcript ?? ''));
+      }
       const tools = step.tools.map(tool => {
         const { title, target, statusText } = describeTool(app, session, tool);
         const firstLine = target.split('\n', 1)[0]?.trim() ?? '';
@@ -369,6 +319,7 @@ function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: 
       });
       if (tools.length) parts.push(tools.join('\n'));
     }
+    if (turn.interruptedText) parts.push(markdown ? turn.interruptedText.trim() : markdownPlainText(turn.interruptedText));
     app.act(() => navigator.clipboard.writeText(parts.filter(Boolean).join('\n\n')));
   }
 
@@ -385,7 +336,7 @@ function turnActions(app: Workbench, session: Session, turn: Turn, diagnostics: 
       row.dataset.level = diagnostic.level;
       const text = element('span', 'turn-diagnostic-text', diagnostic.message);
       text.setAttribute('role', diagnostic.level === 'error' ? 'alert' : 'status');
-      row.append(text);
+      row.append(icon(diagnostic.level === 'error' ? 'circle-x' : diagnostic.level === 'warning' ? 'triangle-alert' : 'info'), text);
       if (diagnostic.action === 'configure-model') row.append(button(app.tr('configureModel'),
         () => app.openManagement('settings', 'providers'), 'settings', 'message-action'));
       notices.append(row);
@@ -436,6 +387,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     timeline.scrollTop = timeline.scrollHeight; pinned = true; jump.hidden = true;
   }, 'arrow-down', 'follow');
   jump.hidden = true;
+  const follow = element('div', 'timeline-follow');
+  follow.append(jump);
   const queue = element('details', 'queued');
   const composer = createComposer(app, id, () => { pinned = true }, active => {
     if (active) conversationScroll = timeline.scrollTop;
@@ -443,15 +396,40 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     if (!active) timeline.scrollTop = pinned ? timeline.scrollHeight : conversationScroll;
   });
   const approval = createApprovalCard(app);
+  const questions = createQuestionCard(app, (submitted = false) => {
+    // Reflow the timeline before a card resize can fire a scroll event and clear the follow state.
+    if (submitted) pinned = true;
+    if (pinned && !wrapper.hasAttribute('data-longform')) {
+      timeline.scrollTop = timeline.scrollHeight;
+      jump.hidden = true;
+    }
+  });
   const mcpInput = createMcpInputCard(app);
-  frame.append(jump, queue, composer.goalBar, composer.editor, approval.element, mcpInput.element);
-  wrapper.append(timeline, frame);
+  frame.append(queue, composer.connection, composer.editor, approval.element, mcpInput.element);
+  wrapper.append(timeline, follow, questions.element, frame);
   const resize = new ResizeObserver(() => {
     if (wrapper.hasAttribute('data-longform')) return;
+    if (!pinned && timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 32) {
+      pinned = true;
+      jump.hidden = true;
+    }
     if (pinned) timeline.scrollTop = timeline.scrollHeight;
   });
   resize.observe(timeline);
   resize.observe(messages);
+  messages.addEventListener('click', event => {
+    if (!pinned) return;
+    const header = event.composedPath().find(node => node instanceof HTMLElement
+      && node.matches('.assistant-thought-expand, .tool-history-toggle, .tool-summary'));
+    if (!(header instanceof HTMLElement)) return;
+    // Following the bottom after a large expansion can scroll the clicked row out of view.
+    const growth = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop;
+    const room = header.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+    if (growth > Math.max(32, room)) {
+      pinned = false;
+      jump.hidden = false;
+    }
+  });
   timeline.addEventListener('scroll', () => {
     if (wrapper.hasAttribute('data-longform')) return;
     pinned = timeline.scrollHeight - timeline.clientHeight - timeline.scrollTop < 32;
@@ -465,9 +443,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
   function userRow(session: Session, value: Input, turn: Turn, edit: boolean, status?: string): HTMLElement {
     const row = element('div', 'user-row');
     row.tabIndex = 0;
-    if (value.source.kind === 'goal' || value.directive === 'goal') {
-      row.append(element('div', 'user-message-status', app.tr(value.source.kind === 'goal' ? 'goalContinuation' : 'goal')));
-    }
+    if (value.directive === 'goal') row.append(element('div', 'user-message-status', app.tr('goal')));
     if (value.references.length) {
       const attachments = element('div', 'user-attachments');
       attachments.append(...value.references.map(item => {
@@ -488,7 +464,7 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     if (value.text.trim()) actions.push({
       label: app.tr('copy'), icon: 'copy', run: () => app.act(() => navigator.clipboard.writeText(value.text)),
     });
-    if (edit) actions.push({ label: app.tr('edit'), icon: 'pencil-line', run: editMessage });
+    if (edit) actions.push({ label: app.tr(value.directive === 'goal' ? 'goalEdit' : 'edit'), icon: 'pencil-line', run: editMessage });
     if (!actions.length) return row;
     const access = element('div', 'message-actions user-actions');
     access.append(...actions.map(item => button(item.label, item.run, item.icon, 'message-action')));
@@ -512,10 +488,11 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
       renderedTurns.clear();
       latest = '';
       messages.replaceChildren(element('span', 'muted', app.tr(session?.archive ? 'archive' : 'sessionUnavailable')));
-      frame.hidden = true;
+      frame.hidden = follow.hidden = true;
+      questions.element.hidden = true;
       return;
     }
-    frame.hidden = false;
+    frame.hidden = follow.hidden = false;
     const diagnostics = app.isCurrentComposer(id) ? app.sessionDiagnostics.forTurns(session, app.state) : undefined;
     const retryableTurnId = resumableTurn(session)?.id;
     resume.disabled = resuming;
@@ -523,28 +500,31 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const hadComposerFocus = composer.editor.contains(document.activeElement);
     const hadApprovalFocus = approval.element.contains(document.activeElement);
     const waiting = approval.update(session);
+    questions.update(session, waiting);
     mcpInput.update(session?.id);
     wrapper.toggleAttribute('data-approval-pending', waiting);
+    composer.editor.hidden = waiting;
     composer.update(session);
     if (waiting && !wasWaiting && hadComposerFocus) approval.focus();
     if (!waiting && wasWaiting && hadApprovalFocus) composer.focus();
     const stream = id ? app.state?.streams[id] : undefined;
     const terminal = id ? app.state?.terminalStreams[id] : undefined;
     const openPages = app.state?.browser.filter(page => page.sessionId === id).map(page => page.id) ?? [];
-    const stamp = JSON.stringify([app.language, session?.workspaceId, session?.turns, session?.queue, stream, terminal, openPages,
+    const stamp = JSON.stringify([app.language, session?.workspaceId, session?.turns, session?.queue, session?.goal?.id, session?.goal?.status, stream, terminal, openPages,
       retryableTurnId, diagnostics && [...diagnostics]]);
     if (stamp === latest && !older) return;
     latest = stamp;
     const oldHeight = timeline.scrollHeight;
     const oldScroll = timeline.scrollTop;
-    queue.hidden = !session?.queue.length;
-    const queueStamp = JSON.stringify(session?.queue ?? []);
+    const queued = session?.queue.filter(input => input.requestId !== session.goal?.pendingRequestId) ?? [];
+    queue.hidden = !queued.length;
+    const queueStamp = JSON.stringify(queued);
     if (queueStamp !== appliedQueue) {
       appliedQueue = queueStamp;
       const head = element('summary');
-      head.append(icon('list-ordered'), element('span', '', app.tr('queued') + ' ' + (session?.queue.length ?? 0)), icon('chevron-down'));
+      head.append(icon('list-ordered'), element('span', '', app.tr('queued') + ' ' + queued.length), icon('chevron-down'));
       const items = element('ol');
-      items.append(...(session?.queue ?? []).map(input => element('li', '', input.text.trim().slice(0, 160)
+      items.append(...queued.map(input => element('li', '', input.source.kind === 'goal' ? app.tr('goalContinuation') : input.text.trim().slice(0, 160)
         || input.references.map(referenceLabel).join(', '))));
       queue.replaceChildren(head, items);
     }
@@ -552,6 +532,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
     const inView = new Set<string>();
     if (session) {
       const editable = waiting ? undefined : session.turns.findLast(turn => turn.input.source.kind === 'user');
+      const completed = session.goal && (session.goal.status === 'complete' || session.goal.status === 'partial')
+        ? session.turns.findLast(turn => turn.goalId === session.goal?.id && turn.goalCheck?.result?.outcome === session.goal?.status) : undefined;
       const pages = new Set(openPages);
       const openToolPages = (tool: ToolCall) => tool.result?.views?.filter(view => view.type === 'webpage' && pages.has(view.resource))
         .map(view => view.resource) ?? [];
@@ -560,7 +542,8 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
         const turnPages = turn.steps.flatMap(step => step.kind === 'assistant' ? step.tools.flatMap(openToolPages) : []);
         const retryable = turn.id === retryableTurnId;
         const notices = diagnostics?.get(turn.id);
-        const turnStamp = JSON.stringify([app.language, turn, session.workspaceId, turn === editable, stream?.turnId === turn.id ? stream : undefined,
+        const edit = turn.input.directive === 'goal' ? Boolean(turn.goalId && turn.goalId === session.goal?.id) : turn === editable;
+        const turnStamp = JSON.stringify([app.language, turn, session.workspaceId, edit, turn === completed, stream?.turnId === turn.id ? stream : undefined,
           terminal?.turnId === turn.id ? terminal : undefined, turnPages, retryable, notices]);
         const last = renderedTurns.get(turn.id);
         if (last?.stamp === turnStamp) { groups.push(last.group); continue }
@@ -575,28 +558,61 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
           current.users.set(input.requestId, entry);
           rows.push(entry.row);
         };
-        showUser(turn.input, turn === editable);
-        const reply = (index: number, text: string, live: boolean) => {
+        if (turn.input.source.kind === 'goal') {
+          const origin = element('div', 'conversation-goal-continuation');
+          origin.append(icon('corner-down-right'), app.tr('goalContinuation'));
+          if (turn.status === 'running' && !turn.steps.length && stream?.turnId !== turn.id) {
+            origin.append(element('span', '', app.tr('goalRunning') + '…'));
+          }
+          rows.push(origin);
+        } else showUser(turn.input, edit);
+        const reply = (index: number | string, text: string, live: boolean) => {
           const old = last?.replies.get(index);
           const rendered = old?.text === text ? old : { text, view: renderReply(app, text) };
           current.replies.set(index, rendered);
           rendered.view.element.classList.toggle('stream', live);
           rows.push(rendered.view.element);
         };
-        const showThought = (index: number, reasoning: string, live: boolean) => {
+        const showMedia = (block: MediaBlock, prior: string) => {
+          const id = 'media/' + block.resource;
+          const text = JSON.stringify([app.language, block]);
+          const old = last?.replies.get(id);
+          const rendered = old?.text === text ? old : { text, view: renderMedia(app, session, block, prior) };
+          current.replies.set(id, rendered);
+          rows.push(rendered.view.element);
+        };
+        const showThought = (index: number, reasoning: string, live: boolean, durationMs?: number) => {
           const thought = last?.thoughts.get(index) ?? createThought(app);
-          thought.update(reasoning, live);
+          thought.update(reasoning, live, durationMs);
           current.thoughts.set(index, thought);
           rows.push(thought.element);
         };
+        let firstTool = 0;
+        const batch: ToolExecution[] = [];
+        const flushTools = () => {
+          if (!batch.length) return;
+          const list = last?.toolLists.get(firstTool) ?? createToolGroup(app);
+          list.update(batch);
+          current.toolLists.set(firstTool, list);
+          rows.push(list.element);
+          batch.length = 0;
+        };
         for (const [index, step] of turn.steps.entries()) {
           if (step.kind === 'supplement') {
+            flushTools();
             showUser(step.input, false);
             continue;
           }
-          if (step.reasoning?.trim()) showThought(index, step.reasoning, false);
-          if (step.text) reply(index, step.text, false);
-          const toolRows: HTMLElement[] = [];
+          if (step.reasoning?.trim() || step.content?.length || step.text) flushTools();
+          if (step.reasoning?.trim()) showThought(index, step.reasoning, false, step.reasoningDurationMs);
+          if (step.content?.length) {
+            for (const [position, block] of step.content.entries()) {
+              const id = index + '/' + position;
+              if (block.type === 'text') { if (block.text) reply(id, block.text, false); continue }
+              showMedia(block, step.text);
+            }
+          } else if (step.text) reply(index, step.text, false);
+          if (!batch.length) firstTool = index;
           for (const tool of step.tools) {
             const key = index + ':' + tool.id;
             const old = last?.tools.get(key);
@@ -605,57 +621,34 @@ export function createSessionView(app: Workbench, tab: Tab, host: HTMLElement): 
             const live = tool.state === 'running' && terminal?.turnId === turn.id && terminal.callId === tool.id ? terminal.text : '';
             execution.view.setLiveOutput(live);
             current.tools.set(key, execution);
-            toolRows.push(execution.view.element);
-          }
-          if (toolRows.length) {
-            const list = last?.toolLists.get(index) ?? element('div', 'tool-event-list');
-            syncChildren(list, toolRows);
-            current.toolLists.set(index, list);
-            rows.push(list);
+            batch.push(execution.view);
           }
         }
+        flushTools();
         for (const pending of turn.supplements) showUser(pending, false, app.tr('received'));
         for (const cancelled of turn.cancelledSupplements) showUser(cancelled, false);
         if (turn.id === stream?.turnId && turn.stage === 'model' && (turn.status === 'running' || turn.status === 'stopping')
-          && (stream.text || stream.reasoning?.trim())) {
-          if (stream.reasoning?.trim()) showThought(turn.steps.length, stream.reasoning, turn.status === 'running');
-          if (stream.text) reply(turn.steps.length, stream.text, true);
+          && (stream.text || stream.reasoning?.trim() || turn.receivedMedia?.length)) {
+          if (stream.reasoning?.trim()) showThought(turn.steps.length, stream.reasoning,
+            turn.status === 'running' && !stream.text && stream.reasoningDurationMs === undefined, stream.reasoningDurationMs);
+          let offset = 0;
+          for (const part of turn.receivedMedia ?? []) {
+            if (part.offset > offset) reply('live/' + offset, stream.text.slice(offset, part.offset), false);
+            showMedia(part.block, stream.text);
+            offset = part.offset;
+          }
+          if (stream.text.length > offset) reply(turn.steps.length, stream.text.slice(offset), true);
         }
+        if (stream?.turnId === turn.id && stream.media && turn.status === 'running'
+          && (stream.media.type !== 'image' || !turn.receivedMedia?.length || stream.media.phase === 'generating')) {
+          rows.push(mediaStatus(app, stream.media));
+        }
+        if (turn.interruptedText) reply('interrupted', turn.interruptedText, false);
         const actions = turnActions(app, session, turn, notices, retryable ? resume : undefined);
         if (actions) rows.push(actions);
         if (turn.goalCheck) {
-          const check = turn.goalCheck;
-          const panel = last?.goalCheck ?? element('details', 'conversation-goal-check');
-          const summary = element('summary');
-          summary.append(icon('target'), element('span', '', app.tr('goalCheck')),
-            element('span', 'conversation-goal-status', app.tr(goalCheckLabel(check))), icon('chevron-down'));
-          const detail = element('div', 'conversation-goal-detail');
-          if (check.usage?.total !== undefined) {
-            detail.append(element('span', 'muted', app.tr('goalUsage') + ' · ' + check.usage.total.toLocaleString(app.language)));
-          }
-          const missing = check.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
-          if (missing) detail.append(element('span', 'muted', app.tr('providerUnreported') + ' · ' + missing));
-          for (const [label, items] of [['goalEvidence', check.result?.evidence], ['goalGaps', check.result?.gaps], ['goalNotes', check.result?.notes]] as const) {
-            if (!items?.length) continue;
-            const list = element('ul');
-            list.append(...items.map(text => element('li', '', text)));
-            detail.append(element('strong', '', app.tr(label)), list);
-          }
-          for (const step of check.steps ?? []) {
-            if (step.kind !== 'assistant') continue;
-            if (step.text) detail.append(element('div', 'goal-check-prose', step.text));
-            for (const call of step.tools) {
-              const key = 'goal:' + call.id;
-              const old = last?.tools.get(key);
-              const stamp = JSON.stringify([app.language, call]);
-              const rendered = old?.stamp === stamp ? old : { stamp, view: renderToolExecution(app, session, call, old?.view.state()) };
-              current.tools.set(key, rendered);
-              detail.append(rendered.view.element);
-            }
-          }
-          panel.replaceChildren(summary, detail);
-          current.goalCheck = panel;
-          rows.push(panel);
+          current.goalCheck = goalFooter(app, session, turn.goalCheck, last?.goalCheck, turn === completed ? composer.viewGoal : undefined);
+          rows.push(current.goalCheck);
         }
         syncChildren(group, rows);
         if (last) disposeTurn(last, current);

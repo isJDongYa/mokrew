@@ -9,6 +9,7 @@ import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { versionOf } from '../dist/tree/node_modules/@mokrew/contracts/dist/file-text.js';
+import { approvalTargetLabel } from '../dist/tree/node_modules/@mokrew/contracts/dist/schema.js';
 import { parseCmd } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/cmd-syntax.js';
 import { inspectNativeRisk, inspectShellCommand } from '../dist/tree/node_modules/@mokrew/growth.terminals/dist/shell-risk.js';
 import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup.js';
@@ -95,7 +96,13 @@ async function fixture(t, browserHost, source = browserHost ? 'desktop' : 'cli')
   };
   return {
     folder, advertised, entry, pending, approvals: () => runtime.snapshot().approvals,
-    async reopen() { await runtime.close(); runtime = new RunningTree(data, browserHost); },
+    externalTerminals: () => runtime.tree.startById('mokrew.terminals').external,
+    storedTurn: (sessionId, id) => runtime.store.read().sessions.find(session => session.id === sessionId).turns.find(turn => turn.id === id),
+    async reopen(prepareSnapshot) {
+      if (prepareSnapshot) runtime.store.write(prepareSnapshot);
+      await runtime.close();
+      runtime = new RunningTree(data, browserHost);
+    },
     async workspace(name) {
       const path = join(folder, name);
       mkdirSync(path, { recursive: true });
@@ -288,6 +295,106 @@ test('pending and remembered approvals persist across restart, while mode change
     await assert.rejects(f.decide(previous, 'allow', 'file', 'workspace'));
   });
 
+test('pre-upgrade peer stop confirmations resume under the calling chat permission mode', { timeout: 100_000 }, async t => {
+  const f = await fixture(t);
+  const workspace = await f.workspace('Peer stop');
+  const peer = await f.session(workspace, 'approval', 'Peer');
+  const controller = await f.session(workspace, 'approval', 'Controller');
+  const file = join(workspace.path, 'peer.txt');
+  const task = await f.send(peer, 'file_write', writeInput(file, 'pending'));
+  const target = await f.pending(task);
+  for (const mode of ['approval', 'full']) {
+    const stop = await f.send(controller, 'session_stop', { session: peer.id, turnId: target.turnId });
+    const previous = await f.pending(stop);
+    await f.reopen(snapshot => {
+      const session = snapshot.sessions.find(item => item.id === controller.id);
+      session.permissionMode = mode;
+      const turn = session.turns.find(item => item.id === previous.turnId);
+      turn.steps.flatMap(step => step.tools ?? []).find(tool => tool.id === previous.callId).authorization.once = true;
+    });
+    if (mode === 'approval') {
+      const current = await f.pending(stop);
+      assert.ok(!current.once);
+      assert.notEqual(current.approvalId, previous.approvalId);
+      await assert.rejects(f.decide(previous, 'allow'));
+      await f.decide(current, 'deny');
+      assert.equal(firstResult(await f.finish(stop)).ok, false);
+      assert.deepEqual(await f.pending(task), target);
+    } else {
+      assert.equal(firstResult(await f.finish(stop)).value.stopped, true);
+      assert.equal((await f.finish(task)).status, 'stopped');
+    }
+  }
+  assert.equal(existsSync(file), false);
+  assert.deepEqual(f.approvals(), []);
+});
+
+test('external terminal approvals bind the session, application, directory and original connection',
+  { timeout: 90_000 }, async t => {
+    const f = await fixture(t, undefined, 'web');
+    const workspace = await f.workspace('Terminal approval');
+    const session = await f.session(workspace, 'approval', 'External');
+    const external = f.externalTerminals();
+    const clients = [];
+    external.bridge = {
+      terminalApplications: () => [{ id: 'test', name: 'Test Terminal', path: '/fixture', placements: ['window'] }],
+      async launchExternalTerminal(_app, { ticket }) {
+        clients.push(external.attach(ticket));
+        return () => {};
+      },
+    };
+    await f.entry('terminal.external.status');
+    const connect = async allow => {
+      const sent = await f.send(session, 'external_terminal_connect', { application: 'test' });
+      for (let i = 0; i < 400 && !external.connecting; i++) await delay(25);
+      const { pending } = external.status();
+      assert.equal(pending?.source, 'agent');
+      assert.equal(pending.sessionId, session.id);
+      const { connection } = await f.entry('terminal.external.resolve', { id: pending.id, allow });
+      assert.equal(firstResult(await f.finish(sent)).ok, allow);
+      assert.equal(external.status().pending, undefined);
+      return connection?.id;
+    };
+    assert.equal(await connect(false), undefined);
+    const original = await connect(true);
+    const stale = await f.send(session, 'external_terminal_open', { connectionId: original });
+    const first = await f.pending(stale);
+    assert.ok(first.targets[0].label.includes('Test Terminal'));
+    assert.ok(first.targets[0].label.endsWith(workspace.path));
+    await f.entry('terminal.external.disconnect');
+    await f.decide(first, 'allow', 'operation', 'session');
+    assert.equal(firstResult(await f.finish(stale)).ok, false);
+    assert.equal(clients.length, 0);
+    const connectionId = await connect(true);
+    const open = await f.send(session, 'external_terminal_open', { connectionId });
+    const second = await f.pending(open);
+    assert.notEqual(first.targets[0].value, second.targets[0].value);
+    await f.decide(second, 'allow', 'operation', 'session');
+    const item = firstResult(await f.finish(open)).value;
+    assert.equal(item.attached, true);
+    assert.equal(item.number, 1);
+    const target = { session: session.id, id: item.id };
+    for (let i = 0; i < 200 && (await f.entry('terminal.read', target)).status !== 'idle'; i++) await delay(25);
+    const control = action => f.send(session, 'external_terminal_control', { connectionId, id: item.id, action });
+    const close = await control('close');
+    const confirmation = await f.pending(close);
+    const label = confirmation.targets[0].label;
+    assert.ok(label.includes(workspace.path));
+    assert.equal(label.split(item.host).length, 2);
+    assert.match(label, /(?:终端|Terminal) 1/u);
+    assert.doesNotMatch(label, /\bclose\b/u);
+    await f.decide(confirmation, 'deny');
+    await f.finish(close);
+    external.detach(clients[0].handle);
+    const reattach = await control('reattach');
+    const waiting = await f.pending(reattach);
+    await f.entry('terminal.write', { ...target, input: 'exit\r' });
+    for (let i = 0; i < 200 && (await f.entry('terminal.read', target)).active; i++) await delay(25);
+    await f.decide(waiting, 'allow', 'operation', 'session');
+    assert.match(firstResult(await f.finish(reattach)).text, /终端进程已结束/u);
+    assert.equal(clients.length, 1);
+  });
+
 test('interactive terminals share command policy, keep their shell, and page completed output', { timeout: 120_000 }, async t => {
   const f = await fixture(t, undefined, 'desktop');
   const workspace = await f.workspace('Terminal test1 中文');
@@ -305,6 +412,7 @@ test('interactive terminals share command policy, keep their shell, and page com
   const permission = await f.pending(request);
   assert.equal(permission.once, true);
   assert.match(permission.targets[0].label, /shell-parser-witness/u);
+  assert.equal(permission.targets[0].diagnostic.kind, 'syntax');
   await f.decide(permission, 'allow');
   const approved = firstResult(await f.finish(request));
   assert.equal(approved.value?.status, 'exited', approved.text);
@@ -332,11 +440,15 @@ test('interactive terminals share command policy, keep their shell, and page com
   assert.ok(pages > 1);
   assert.equal(joined.trim(), 'x'.repeat(50000) + 'TERMINAL-END');
 
-  const pending = await run('node -e "setTimeout(() => {}, 30000)"', 500);
+  const job = await f.send(full, 'internal_terminal_run', {
+    id: terminal.id, command: 'node -e "setTimeout(() => {}, 30000)"', waitMs: 500,
+  });
+  const pending = firstResult(await f.finish(job));
   assert.ok(['starting', 'running'].includes(pending.value.status), pending.text);
   await invoke(full, 'internal_terminal_control', { id: terminal.id, action: 'interrupt', runId: pending.value.runId });
   const stopped = await invoke(full, 'internal_terminal_read', { id: terminal.id, runId: pending.value.runId, waitMs: 5000 });
   assert.equal(stopped.value.status, 'interrupted', stopped.text);
+  assert.equal(firstResult(await f.finish(job)).value.status, 'interrupted');
   const again = await run('echo terminal-still-running');
   assert.match(again.text, /terminal-still-running/u);
   assert.equal((await f.entry('terminal.read', { session: full.id, id: terminal.id })).pid, terminal.pid);
@@ -349,6 +461,57 @@ test('interactive terminals share command policy, keep their shell, and page com
   assert.equal(afterRestriction.value.status, 'interrupted', afterRestriction.text);
   assert.equal((await f.entry('terminal.read', { session: full.id, id: terminal.id })).pid, terminal.pid);
 });
+
+test('interactive terminal run and read cards follow the job through completion, interruption and restart',
+  { timeout: 90_000 }, async t => {
+    const f = await fixture(t, undefined, 'web');
+    const session = await f.session(await f.workspace('terminal-cards'), 'full', 'Terminal jobs');
+    const { id, number, cwd } = await f.entry('terminal.start', { session: session.id });
+    assert.equal(number, 1);
+    const start = (command, timeoutMs) => f.send(session, 'internal_terminal_run', { id, command, waitMs: 0, timeoutMs });
+    const result = async request => firstResult(await f.finish(request));
+    const read = (runId, waitMs) => f.send(session, 'internal_terminal_read', { id, runId, waitMs });
+    const request = await start('node -e "setTimeout(() => console.log(12345), 1800)"');
+    const firstTurn = await f.finish(request);
+    const early = firstResult(firstTurn);
+    assert.ok(['starting', 'running'].includes(early.summary.status), early.text);
+    const observation = await read(early.summary.runId, 0);
+    assert.ok(['starting', 'running'].includes((await result(observation)).summary.status));
+    const done = await result(await read(early.summary.runId, 5000));
+    assert.equal(done.summary.status, 'exited', done.text);
+    assert.equal(done.text.trim(), '12345');
+    assert.equal(done.summary.number, 1);
+    assert.equal(done.summary.cwd, cwd);
+    assert.deepEqual(await result(request), done);
+    assert.deepEqual(await result(observation), done);
+    assert.deepEqual(firstResult(f.storedTurn(session.id, firstTurn.id)).summary, early.summary,
+      'the model keeps the observation it actually received');
+
+    const long = 'node -e "setTimeout(() => {}, 30000)"';
+    const timed = await start(long, 1300);
+    const timedId = (await result(timed)).summary.runId;
+    assert.equal((await result(await read(timedId, 5000))).failure, 'timed-out');
+    assert.equal((await result(timed)).failure, 'timed-out');
+    const manual = await start(long);
+    const manualId = (await result(manual)).summary.runId;
+    assert.equal((await result(await read(manualId, 500))).summary.status, 'running');
+    await f.entry('terminal.write', { session: session.id, id, input: '\x03' });
+    const interrupted = await result(await read(manualId, 5000));
+    assert.equal(interrupted.summary.status, 'interrupted', interrupted.text);
+    assert.deepEqual(await result(manual), interrupted);
+
+    const orphan = await start(long);
+    assert.ok(['starting', 'running'].includes((await result(orphan)).summary.status));
+    await f.reopen();
+    for (const item of [request, observation]) {
+      const restored = await result(item);
+      assert.deepEqual(restored.summary, done.summary);
+      assert.equal(restored.text, done.text);
+    }
+    assert.equal((await result(manual)).summary.status, 'interrupted');
+    assert.equal((await result(orphan)).summary.status, 'uncertain');
+    assert.deepEqual(firstResult(f.storedTurn(session.id, firstTurn.id)).summary, early.summary);
+  });
 
 test('read-only Agent uses one checked terminal command entry', { timeout: 120_000 }, async t => {
   const f = await fixture(t);
@@ -459,6 +622,62 @@ test('read-only Agent uses one checked terminal command entry', { timeout: 120_0
   assert.equal(f.approvals().length, 0);
 });
 
+test('terminal diagnostics and checked scripts survive actual shell selection, PTY dispatch, and approval',
+  { timeout: 120_000, skip: process.platform === 'win32' }, async t => {
+  const f = await fixture(t, undefined, 'desktop');
+  const workspace = await f.workspace('Shell 语法验收');
+  const read = await f.session(workspace, 'read-only', 'Selected shell');
+  const approval = await f.session(workspace, 'approval', 'Approval details');
+  const invoke = async (owner, command) => firstResult(await f.finish(await f.send(owner, 'terminal_run', { command })));
+  writeFileSync(join(workspace.path, 'a b.txt'), '第一行\n第二行\n');
+  const select = async path => {
+    await f.entry('environment.register', { kind: 'shell', path });
+    await f.entry('environment.default', { kind: 'shell', workspace: workspace.id, path });
+  };
+  await select('/bin/sh');
+  const glob = "printf '%s\\n' ./[[:alpha:]]*.txt";
+  assert.equal((await invoke(read, glob)).value.stdout, './a b.txt\n');
+  const input = "cat <<'END' | while IFS= read -r line; do printf '<%s>\\n' \"$line\"; done\n中文\n$HOME literal\nEND";
+  assert.equal((await invoke(approval, input)).value.stdout, '<中文>\n<$HOME literal>\n');
+  const noMatch = "printf '%s\\n' ./*.missing";
+  assert.equal((await invoke(read, noMatch)).value.stdout, './*.missing\n');
+  if (existsSync('/bin/zsh')) {
+    await select('/bin/zsh');
+    const failure = await invoke(read, noMatch);
+    assert.equal(failure.ok, false);
+    assert.equal(failure.value.code, 1);
+    assert.match(failure.value.stderr, /no matches found/u);
+    const terminal = await f.entry('terminal.start', { session: read.id });
+    const command = 'for file in ./*.txt; do [[ -f "$file" ]] && head -n 1 "$file"; done';
+    const run = await f.send(read, 'internal_terminal_run', { id: terminal.id, command, waitMs: 5000 });
+    const result = firstResult(await f.finish(run));
+    assert.equal(result.ok, true, result.text);
+    assert.equal(result.text.trim(), '第一行');
+  }
+  const source = 'echo "中文第一行 🎉"\n"$cmd"\npwd\npwd';
+  assert.match((await invoke(read, source)).text, /第 2 行.*动态指定/u);
+  const dynamic = await f.send(approval, 'terminal_run', { command: source });
+  const warning = await f.pending(dynamic);
+  assert.equal(warning.once, true);
+  assert.equal(warning.targets[0].diagnostic.line, 2);
+  assert.match(approvalTargetLabel(warning.targets[0]), /^第 2 行.*动态指定/u);
+  await f.decide(warning, 'deny');
+  await f.finish(dynamic);
+  const script = 'echo "不应执行"\nsort -o result.txt "a b.txt"';
+  const denied = await invoke(read, script);
+  assert.equal(denied.value, undefined);
+  assert.doesNotMatch(denied.text, /不应执行/u);
+  assert.match(denied.text, /第 2 行.*-o.*写入文件/u);
+  const write = await f.send(approval, 'terminal_run', { command: script });
+  const request = await f.pending(write);
+  assert.equal(request.targets[0].label, workspace.path + '\n' + script);
+  assert.deepEqual(request.targets[0].diagnostic, { kind: 'write', message: '选项 -o 会写入文件', line: 2 });
+  await f.decide(request, 'deny', 'operation', 'session');
+  await f.finish(write);
+  assert.equal(existsSync(join(workspace.path, 'result.txt')), false);
+  assert.equal(f.approvals().length, 0);
+});
+
 test('terminal risk checks recognize commands inside compound input and inspect known wrappers', () => {
   const blocked = [
     'rm -fr fixture', 'rm --force --recursive fixture', 'rm -r -f fixture',
@@ -559,8 +778,19 @@ test('native terminal runs Agent commands with the selected CMD or PowerShell', 
     }
     const gitWrite = await run(read, 'git diff --output=forbidden.txt | ' + gitOutput);
     assert.match(gitWrite.text, /只读模式拦截命令.*--output/u);
+    const redirect = (cmd ? 'echo 中文第一行\r\necho second' : 'Write-Output 中文第一行\nWrite-Output second') + ' > forbidden.txt';
+    const attempt = await f.send(approval, 'terminal_run', { command: redirect });
+    const confirmation = await f.pending(attempt);
+    assert.equal(confirmation.targets[0].diagnostic.kind, 'write');
+    assert.equal(confirmation.targets[0].diagnostic.line, 2);
+    await f.decide(confirmation, 'deny', 'operation', 'session');
+    await f.finish(attempt);
     assert.equal(existsSync(join(workspace.path, 'forbidden.txt')), false);
     if (!cmd) {
+      const malformed = await run(read, 'Write-Output 中文第一行\nWrite-Output "missing');
+      assert.match(malformed.text, /第 2 行.*PowerShell 语法有误/u);
+      const expanded = await run(read, 'Write-Output 中文第一行\nWrite-Output $env:HOME');
+      assert.match(expanded.text, /第 2 行.*动态表达式/u);
       const parameters = await run(full, 'param([string]$Label = "原始参数")\nWrite-Output $Label');
       assert.equal(parameters.ok, true, parameters.text);
       assert.equal(parameters.value.stdout.trim(), '原始参数');
@@ -630,6 +860,8 @@ test('the terminal routes checked pipelines, original authorized scripts and com
   assert.equal(f.approvals().length, 0);
   const writable = await f.send(session, 'terminal_run', { command: 'sort -n --output=output.txt numbers.txt' });
   const sortPermission = await f.pending(writable);
+  assert.equal(sortPermission.targets[0].diagnostic.kind, 'write');
+  assert.match(approvalTargetLabel(sortPermission.targets[0]), /第 1 行.*--output.*写入文件/u);
   assert.equal(existsSync(join(workspace.path, 'output.txt')), false);
   await f.decide(sortPermission, 'allow', 'operation', 'session');
   assert.equal(firstResult(await f.finish(writable)).ok, true);
@@ -651,6 +883,8 @@ test('the terminal routes checked pipelines, original authorized scripts and com
   const sent = await f.send(session, 'terminal_run', { command: script });
   const pending = await f.pending(sent);
   assert.equal(pending.targets[0].label, workspace.path + '\n' + script);
+  assert.equal(pending.targets[0].diagnostic.line, 4);
+  assert.equal(pending.targets[0].diagnostic.kind, 'write');
   assert.equal(existsSync(output), false);
   await f.decide(pending, 'allow', 'operation', 'session');
   assert.equal(firstResult(await f.finish(sent)).value.stdout, '<two words>\n<three>\n');
@@ -668,7 +902,8 @@ test('the terminal routes checked pipelines, original authorized scripts and com
   const riskyRequest = await f.send(full, 'terminal_run', { command: riskyCommand });
   const riskyApproval = await f.pending(riskyRequest);
   assert.equal(riskyApproval.once, true);
-  assert.match(riskyApproval.targets[0].label, /递归或强制删除/u);
+  assert.equal(riskyApproval.targets[0].diagnostic.kind, 'risk');
+  assert.match(approvalTargetLabel(riskyApproval.targets[0]), /递归或强制删除/u);
   assert.ok(riskyApproval.targets[0].label.endsWith(workspace.path + '\n' + riskyCommand));
   assert.equal(existsSync(discard), true);
   await f.entry('session.permissionMode', { id: full.id, mode: 'approval' });
@@ -717,6 +952,7 @@ test('repository checks precede all pipeline execution and a pending grant stays
   const sent = await call(approval, command);
   const target = await f.pending(sent);
   assert.equal(target.targets[0].label, workspace.path + '\n' + command);
+  assert.match(approvalTargetLabel(target.targets[0]), /第 2 行.*外部过滤器/u);
   assert.equal((await f.entry('message.receipt', { requestId: sent.requestId })).turn.status, 'waiting');
   git('config', '--unset', 'filter.fixture.clean');
   await f.decide(target, 'allow', 'operation', 'session');
@@ -767,7 +1003,7 @@ test('dev test1 terminal command coverage by task', { timeout: 180_000, skip: !d
     ['Git', checkedGit + ' rev-list --count HEAD', /^1$/mu],
     ['Git', checkedGit + ' ls-tree --name-only HEAD', /^sample\.txt$/mu],
     ['Git', checkedGit + ' cat-file -p HEAD:sample.txt', /^mokrew terminal coverage$/mu],
-    ['Git', checkedGit + ' branch --list coverage-*', /\* coverage-fixture/u],
+    ['Git', checkedGit + ' branch --list "coverage-*"', /\* coverage-fixture/u],
     ['Git', checkedGit + ' stash list', /^$/u],
     ['Git', checkedGit + ' worktree list --porcelain', /branch refs\/heads\/coverage-fixture/u],
     ['Git', checkedGit + ' branch unexpected-branch', denied],

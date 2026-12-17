@@ -1,3 +1,4 @@
+import { dedicatedMedia, MediaOutputCollector } from './media-output.js';
 import { jsonFrames } from '@mokrew/contracts/streams';
 import { randomUUID } from 'node:crypto';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
@@ -133,11 +134,14 @@ function chatMessage(message: ModelMessage): Obj {
       reasoning_content: message.continuation?.chatReasoning,
     };
   }
-  if (!message.images?.length) return { role: message.role, content: message.text };
+  if (!message.images?.length && !message.media?.length) return { role: message.role, content: message.text };
   return {
     role: message.role, content: [
       { type: 'text', text: message.text },
-      ...message.images.map(image => ({ type: 'image_url', image_url: { url: 'data:' + image.mime + ';base64,' + image.data } })),
+      ...(message.media ?? []).map(part => part.type === 'audio'
+        ? { type: 'input_audio', input_audio: { data: part.data, format: part.mime === 'audio/mpeg' ? 'mp3' : 'wav' } }
+        : { type: 'video_url', video_url: { url: 'data:' + part.mime + ';base64,' + part.data } }),
+      ...(message.images ?? []).map(image => ({ type: 'image_url', image_url: { url: 'data:' + image.mime + ';base64,' + image.data } })),
     ],
   };
 }
@@ -205,6 +209,7 @@ function geminiContents(messages: ModelMessage[]): Obj[] {
     } else {
       appendContent(rows, 'user', [
         { text: message.text },
+        ...(message.media ?? []).map(part => ({ inlineData: { mimeType: part.mime, data: part.data } })),
         ...(message.images ?? []).map(image => ({ inlineData: { mimeType: image.mime, data: image.data } })),
       ]);
     }
@@ -215,6 +220,16 @@ function geminiContents(messages: ModelMessage[]): Obj[] {
 export function requestFor(provider: ProviderEndpoint, model: Model, options: ContextOptions): { url: URL; body: Obj } {
   const max = options.budget;
   const { system, messages, tools } = options;
+  const generation = options.generate;
+  const caps = model.media;
+  for (const message of messages) {
+    if (message.role !== 'user' && message.role !== 'system') continue;
+    for (const input of message.media ?? []) {
+      if (!['openai-chat', 'gemini-generate'].includes(provider.protocol) || !(input.type === 'audio' ? caps?.audioInput : caps?.videoInput)) {
+        throw new Error('当前协议或模型不支持所选原生媒体');
+      }
+    }
+  }
   let body: Obj;
   switch (provider.protocol) {
     case 'openai-chat':
@@ -241,7 +256,20 @@ export function requestFor(provider: ProviderEndpoint, model: Model, options: Co
         })) }] : undefined };
       break;
   }
-  applyThinking(body, provider, model, options.select.thinking);
+  if (provider.protocol === 'openai-responses' && (generation?.type === 'image' ||
+    (options.allowImageTool !== false && options.onMedia && caps?.imageOutput && caps.imageApi !== 'images'))) {
+    body.tools = [...array(body.tools), { type: 'image_generation', partial_images: 2, size: generation?.size }];
+    if (generation) body.tool_choice = { type: 'image_generation' };
+  } else if (generation && provider.protocol === 'gemini-generate') {
+    const voice = generation.voice || caps?.voice;
+    at(body, 'generationConfig.responseModalities', generation.type === 'image' ? ['TEXT', 'IMAGE'] : ['AUDIO']);
+    if (generation.type === 'audio' && voice) at(body, 'generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName', voice);
+    if (!system) delete body.systemInstruction;
+  } else if (generation && provider.protocol === 'openai-chat') {
+    body.modalities = ['text', generation.type];
+    if (generation.type === 'audio') body.audio = { voice: generation.voice || caps?.voice || 'alloy', format: 'pcm16' };
+  } else if (generation) throw new Error('该协议不支持所选生成方式');
+  if (!generation) applyThinking(body, provider, model, options.select.thinking);
   const url = endpoint(provider, modelRequestPath(provider.protocol, model.id));
   const service = serviceOf(url);
   if (provider.protocol === 'openai-chat') {
@@ -302,7 +330,15 @@ async function* modelFrames(response: Response, signal: AbortSignal, onDone?: ()
 
 export async function complete(provider: ProviderEndpoint, key: string | undefined, model: Model, options: ContextOptions,
   request: (input: string | URL | Request, init?: RequestInit) => Promise<Response>): Promise<ModelReply> {
+  const kind = options.generate?.type;
+  if (kind && !(kind === 'image' ? model.media?.imageOutput : model.media?.audioOutput)) throw new Error('尚未配置所选媒体生成能力');
+  if ((kind === 'image' && model.media?.imageApi === 'images') || (kind === 'audio' && model.media?.audioApi === 'speech')) {
+    return dedicatedMedia(provider, key, model, options, request);
+  }
+  if (options.mediaJob) throw new Error('当前接口无法查询原生成任务，未重新提交请求');
   const { url, body } = requestFor(provider, model, options);
+  if (kind) options.onMedia?.({ type: kind, phase: 'generating' });
+  if (kind || array(body.tools).some(item => obj(item).type === 'image_generation')) options.onModelProgress?.(true);
   let attemptId: string | undefined;
   let usage: Usage | undefined;
   const report = () => {
@@ -322,7 +358,14 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       });
     } catch (error) {
       options.signal.throwIfAborted();
-      if (error instanceof TypeError) throw new DiagnosticError('model-network', '无法连接模型服务 · ' + diagnosticMessage(error), true);
+      if (error instanceof TypeError) {
+        const cause = error.cause;
+        const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+        const reason = code === 'ECONNREFUSED' ? '连接被拒绝，请检查服务地址和端口'
+          : code === 'UND_ERR_CONNECT_TIMEOUT' || code === 'ETIMEDOUT' ? '建立连接超时，请检查网络和服务状态'
+          : code === 'ENOTFOUND' ? '无法解析主机名，请检查服务地址' : diagnosticMessage(error);
+        throw new DiagnosticError('model-network', '无法连接模型服务 · ' + reason, true);
+      }
       throw error;
     }
   };
@@ -339,14 +382,14 @@ export async function complete(provider: ProviderEndpoint, key: string | undefin
       }
     }
     if (!response.ok) throw await requestFailure(response, '模型请求失败', key);
-    return await completeResponse(provider, response, key, options, reported => { usage = reported });
+    return await completeResponse(provider, response, key, options, new MediaOutputCollector(provider, key, options, request), reported => { usage = reported });
   } finally {
     report();
   }
 }
 
 async function completeResponse(provider: ProviderEndpoint, response: Response, key: string | undefined, options: ContextOptions,
-  recordUsage: (value: Usage | undefined) => void): Promise<ModelReply> {
+  media: MediaOutputCollector, recordUsage: (value: Usage | undefined) => void): Promise<ModelReply> {
   let text = '';
   let reasoning = '';
   let chatReasoning = '';
@@ -366,6 +409,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
   const append = (delta: string) => {
     if (!delta) return;
     options.onModelProgress?.(true);
+    media.text(delta);
     text += delta;
     options.onDelta?.(delta);
   };
@@ -423,7 +467,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
         const thought = native || str(message.reasoning);
         if (native) chatReasoning = choice.delta ? chatReasoning + native : native;
         if (thought) updateReasoning(choice.delta ? reasoning + thought : thought);
-        append(stringOutput(message.content));
+        media.chat(message, append);
         array(message.tool_calls).forEach((entry, index) => {
           options.onModelProgress?.(true);
           const item = obj(entry); const fn = obj(item.function);
@@ -441,10 +485,21 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
       }
       case 'openai-responses': {
         const index = integer(frame.output_index) ?? 0;
+        if (type === 'response.image_generation_call.partial_image' || type === 'response.image_generation_call.in_progress') {
+          const preview = str(frame.partial_image_b64);
+          options.onModelProgress?.(true);
+          options.onMedia?.({ type: 'image', phase: preview ? 'receiving' : 'generating',
+            preview: preview && preview.length < 4 * 1024 * 1024 ? preview : undefined, mime: 'image/png' });
+        }
         if (type === 'response.output_text.delta') append(str(frame.delta) ?? '');
         if (type === 'response.output_item.done' || type === 'response.output_item.added') {
           const item = obj(frame.item);
           if (item.type === 'function_call') options.onModelProgress?.(true);
+          if (type === 'response.output_item.done' && item.type === 'image_generation_call' && typeof item.result === 'string') {
+            options.onModelProgress?.(true);
+            options.onMedia?.({ type: 'image', phase: 'saving' });
+            media.completedImage(item.result, 'image/' + (str(item.output_format) ?? 'png'), str(item.id) ?? String(index));
+          }
           parts.set(index, item);
           if (item.type === 'reasoning') {
             rememberReasoningItem(index, item);
@@ -544,6 +599,10 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
         for (const entry of array(obj(candidate.content).parts)) {
           const part = obj(entry);
           const call = obj(part.functionCall);
+          if (part.inlineData || part.inline_data) {
+            if (!part.thought) media.inline(obj(part.inlineData ?? part.inline_data));
+            continue;
+          }
           geminiParts.push(part);
           if (typeof call.name === 'string') {
             options.onModelProgress?.(true);
@@ -562,7 +621,10 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
   if (chatTruncated) throw limitError('length');
   if (!terminal) throw new DiagnosticError('model-network', '模型连接在完成步骤前中断', true);
   const ordered = orderedValues(parts);
-  const output = { text, reasoning: reasoning.trim() ? reasoning : undefined, usage };
+  if (provider.protocol === 'openai-responses') media.responses(ordered, text);
+  const content = await media.finish();
+  const output = { text: content ? content.flatMap(block => block.type === 'text' ? [block.text] : []).join('') : text,
+    ...(content ? { content } : {}), reasoning: reasoning.trim() ? reasoning : undefined, usage };
   switch (provider.protocol) {
     case 'openai-chat':
       return { ...output, calls: orderedValues(partialCalls).map(call => ({
@@ -571,7 +633,7 @@ async function completeResponse(provider: ProviderEndpoint, response: Response, 
     case 'openai-responses':
       return { ...output, calls: ordered.filter(item => item.type === 'function_call').map(item => ({
         id: str(item.call_id) ?? randomUUID(), name: str(item.name) ?? '', input: inputOf(item.arguments),
-      })), continuation: { responsesItems: ordered } };
+      })), continuation: { responsesItems: ordered.filter(item => item.type !== 'image_generation_call') } };
     case 'anthropic-messages': {
       const blocks = ordered.map<Obj>(({ partial, ...block }) => partial === undefined ? block : { ...block, input: inputOf(partial) });
       return { ...output, calls: blocks.filter(item => item.type === 'tool_use').map(item => ({

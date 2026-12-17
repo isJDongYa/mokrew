@@ -1,4 +1,6 @@
-import type { TuiFocusTarget, TuiFrame, TuiMarkdownRow, TuiNavigation, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
+import type { TuiFocusTarget, TuiFrame, TuiMarkdownRow, TuiNavigation, TuiPage, TuiRect, TuiStyle, TuiSurface, TuiTextEditor } from '@mokrew/contracts/tui';
+
+export interface Marker { text: string; tone: Tone; open?: boolean }
 
 export interface Choice {
   id: string;
@@ -8,6 +10,7 @@ export interface Choice {
   disabled?: boolean;
   close?: boolean;
   tone?: Tone;
+  marker?: Marker;
 }
 export interface Pages { v: number; h: number; follow?: boolean }
 export interface PageRegion {
@@ -20,8 +23,11 @@ export interface PageRegion {
   field?: boolean;
 }
 
-export type Tone = 'normal' | 'muted' | 'accent' | 'danger';
+export type Tone = 'normal' | 'muted' | 'accent' | 'danger' | 'user' | 'assistant' | 'detail' | 'secondary' | 'success' | 'warning' | 'info';
 export type ViewStyles = Record<Tone | 'focus' | 'input', TuiStyle>;
+
+const panelLabelShare = .55;
+const panelMarks = (current?: string) => current === undefined ? 2 : 4;
 
 export class View {
   private readonly controls = new Map<string, { target: TuiFocusTarget; choice: Choice; text?: string; draw?(focused: boolean): void }>();
@@ -86,7 +92,7 @@ export class View {
       const start = Math.max(column, left);
       const width = Math.min(end, left + area.width) - start;
       if (width > 0) this.frame.put(area.x + start - left, area.y, this.surface.columns(text, start - column, width), width,
-        { ...this.styles[tone ?? (code || style.bold ? 'accent' : 'normal')], ...style });
+        { ...this.styles[tone ?? 'normal'], ...(code && tone !== 'muted' ? { fg: this.styles.info.fg } : {}), ...style });
       column = end;
       if (column >= left + area.width) break;
     }
@@ -187,10 +193,10 @@ export class View {
     return y + (choices.length ? 1 : 0);
   }
 
-  page(id: string, area: TuiRect, rows: number, columns: number, pages: Pages, title: string,
+  page(id: string, area: TuiRect, rows: number, columns: number | TuiPage, pages: Pages, title: string,
     openHorizontal: ((region: PageRegion) => void) | undefined, headerY = area.y - 1, showKeys = true) {
     const vertical = this.surface.page(rows, area.height, pages.follow ? Number.MAX_SAFE_INTEGER : pages.v);
-    const horizontal = this.surface.page(columns, area.width, pages.h);
+    const horizontal = typeof columns === 'number' ? this.surface.page(columns, area.width, pages.h) : columns;
     pages.v = vertical.index;
     pages.h = horizontal.index;
     const region = { id, area, pages, vertical: vertical.count, horizontal: horizontal.count, headerY };
@@ -220,15 +226,27 @@ export class View {
     this.pageButtons.push({ x, y, region, step: -1 }, { x: next, y, region, step: 1 });
   }
 
+  panelWidth(choices: readonly Choice[], current?: string): number {
+    let label = 0;
+    let detail = 0;
+    for (const choice of choices) {
+      label = Math.max(label, this.surface.textWidth(choice.label));
+      if (choice.detail) detail = Math.max(detail, this.surface.textWidth(choice.detail));
+    }
+    const first = panelMarks(current) + label;
+    // All rows share the same column boundary, even when the longest label and detail occur on different rows.
+    return detail ? Math.max(24, Math.ceil((first + 1) / panelLabelShare), first + 2 + Math.min(35, detail)) : first;
+  }
+
   panelRows(id: string, area: TuiRect, choices: readonly Choice[], selected: number,
     options: { current?: string; headerY?: number; title?: string; showKeys?: boolean; active?: boolean } = {}): void {
     const { current, headerY, title = '', showKeys = true, active = true } = options;
     const pages = { v: Math.floor(Math.max(0, selected) / area.height), h: 0 };
     const range = this.page(id, area, choices.length, 0, pages, title, undefined, headerY, showKeys);
-    const marks = current === undefined ? 2 : 4;
+    const marks = panelMarks(current);
     const hasDetails = area.width >= 24 && choices.some(choice => choice.detail);
     const widest = hasDetails ? choices.reduce((width, choice) => Math.max(width, this.surface.textWidth(choice.label)), 0) : 0;
-    const labelWidth = hasDetails ? Math.min(Math.floor(area.width * .55), marks + widest + 2) : area.width;
+    const labelWidth = hasDetails ? Math.min(Math.floor(area.width * panelLabelShare), marks + widest + 2) : area.width;
     for (let at = range.start; at < range.end; at++) {
       const choice = choices[at]!;
       const row = { x: area.x, y: area.y + at - range.start, width: area.width, height: 1 };
@@ -246,7 +264,7 @@ export class View {
     }
   }
 
-  private fit(text: string, width: number): string {
+  fit(text: string, width: number): string {
     if (width <= 0) return '';
     return this.surface.textWidth(text) <= width ? text : this.surface.columns(text, 0, width - 1) + '…';
   }
@@ -269,6 +287,19 @@ export class View {
       const focused = active && this.focusId === target.id;
       if (draw) { draw(focused); continue }
       if (text === undefined) continue;
+      if (choice.marker) {
+        const { text: marker, tone, open } = choice.marker;
+        const arrow = open !== undefined;
+        const offset = arrow ? 2 : 0;
+        const width = this.surface.textWidth(marker);
+        const focus = { ...this.styles.focus, underline: true };
+        if (arrow) this.put(target.x, target.y, open ? '▾' : '▸', 1, focused ? focus : this.styles.muted);
+        this.put(target.x + offset, target.y, marker, Math.min(target.width - offset, width),
+          focused && !arrow ? focus : this.styles[tone]);
+        const room = target.width - offset - width - 1;
+        this.put(target.x + target.width - room, target.y, this.fit(text, room), room, this.styles[choice.tone ?? 'normal']);
+        continue;
+      }
       const value = focused && text.startsWith('  ') ? '› ' + text.slice(2) : text;
       this.frame.put(target.x, target.y, value.replace(/[\x00-\x1f\x7f-\x9f]/g, ' '), target.width,
         this.styles[focused ? 'focus' : choice.tone ?? (target.disabled ? 'muted' : 'normal')]);

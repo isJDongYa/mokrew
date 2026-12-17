@@ -54,7 +54,7 @@ export async function vendorModules<T extends unknown[]>(ids: string[]): Promise
   const require = await (moduleLoader ??= script('/vendor/monaco/vs/loader.js').then(() => {
     const require = (window as typeof window & { require?: ModuleLoader }).require;
     if (typeof require?.config !== 'function') throw new Error(say(document.documentElement.lang, 'loadEditor'));
-    require.config({ paths: { vs: '/vendor/monaco/vs' } });
+    require.config({ paths: { vs: new URL('/vendor/monaco/vs', location.origin).href } });
     return require;
   }));
   return new Promise((resolve, reject) => require(ids, (...modules) => resolve(modules as T), reject));

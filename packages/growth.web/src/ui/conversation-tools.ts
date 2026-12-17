@@ -2,9 +2,10 @@ import { describeTool as describe, isTerminalRun, toolTitle as titleForTool } fr
 export { approvalCapability } from '@mokrew/workbench/tool-ui';
 import { obj, str } from '@mokrew/contracts/json-values';
 import type { Session, ToolCall, ToolResult } from '@mokrew/contracts/schema';
+import { answerText } from '@mokrew/contracts/questions';
 import { toolFields, toolOutput } from './conversation-tool-output.js';
 import { resourceTarget, resultTarget, toolOperation, toolTarget } from './conversation-tool-target.js';
-import { button, element, icon, updateIconButton } from './dom.js';
+import { button, element, icon, syncChildren, updateIconButton } from './dom.js';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { Workbench } from './web.js';
 
@@ -14,6 +15,60 @@ export function toolTitle(app: Workbench, name: string): string {
 
 export function describeTool(app: Workbench, session: Session, tool: ToolCall) {
   return describe(app.state, session, tool, (label, values) => app.tr(label, values));
+}
+
+export interface ToolGroup {
+  element: HTMLElement;
+  update: (tools: readonly ToolExecution[]) => void;
+}
+
+const recentToolCount = 3;
+
+export function createToolGroup(app: Workbench): ToolGroup {
+  const group = element('section', 'tool-event-list');
+  const toggle = element('button', 'tool-history-toggle');
+  const label = element('span');
+  toggle.type = 'button';
+  toggle.append(icon('chevron-right'), label);
+  let expanded = false;
+  let rows: HTMLElement[] = [];
+
+  function showHistory(changed?: EventTarget | null): void {
+    // Keep the original order even when a running or inspected row sits
+    // between two older successes. Only the successes can disappear.
+    const earlier: string[] = [];
+    for (const [index, row] of rows.entries()) {
+      const focused = row.contains(document.activeElement);
+      const foldable = index < rows.length - recentToolCount && row.dataset.state === 'completed'
+        && !row.hasAttribute('data-expanded') && (expanded || !focused || changed === row);
+      if (foldable) earlier.push(row.id);
+      const hidden = !expanded && foldable;
+      // Closing a retained detail can move that row back into history.
+      if (hidden && focused) {
+        toggle.hidden = false;
+        toggle.focus({ preventScroll: true });
+      }
+      if (row.hidden !== hidden) row.hidden = hidden;
+    }
+    toggle.hidden = !earlier.length;
+    toggle.setAttribute('aria-expanded', String(expanded));
+    if (toggle.hidden) { toggle.removeAttribute('aria-controls'); return }
+    toggle.setAttribute('aria-controls', earlier.join(' '));
+    label.textContent = app.tr(expanded ? 'hideEarlierTools' : 'showEarlierTools', { count: earlier.length });
+  }
+  toggle.addEventListener('click', () => {
+    expanded = !expanded;
+    showHistory();
+  });
+  group.addEventListener('tool-details-change', event => showHistory(event.target));
+  return {
+    element: group,
+    update(tools) {
+      rows = tools.map(tool => tool.element);
+      syncChildren(group, [toggle, ...rows]);
+      showHistory();
+    },
+  };
 }
 
 interface ToolViewState { detailsOpen: boolean; scrollTop?: number }
@@ -65,6 +120,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   const operation = toolOperation(tool);
   const terminal = isTerminalRun(tool.name);
   const card = element('section', terminal ? 'toolrow terminal-execution' : 'toolrow');
+  card.id = 'mokrew-tool-' + crypto.randomUUID();
   card.dataset.call = tool.id;
   card.dataset.state = status;
   card.dataset.operation = operation.color;
@@ -89,11 +145,13 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     state.append(tag);
   }
   stateText.hidden = authorization?.decision === 'deny' || (!terminal && status === 'completed' && statusText === app.tr('completed'));
-  state.hidden = stateText.hidden && !state.childElementCount;
-  state.append(stateText);
+  const glyph = { pending: 'clock', running: 'loader-circle', completed: 'check', failed: 'circle-x',
+    permission: 'shield-question-mark', uncertain: 'triangle-alert' }[status];
+  state.append(icon(glyph), stateText);
+  if (stateText.hidden) state.setAttribute('aria-label', statusText);
 
   const body = element('div', 'tool-body');
-  body.id = 'mokrew-tool-details-' + crypto.randomUUID();
+  body.id = card.id + '-details';
   const output = element('div', 'tool-result');
   output.tabIndex = 0;
   output.setAttribute('aria-label', app.tr(terminal ? 'terminalOutput' : 'toolOutput'));
@@ -126,7 +184,10 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     terminalStderr.textContent = terminalText(str(value.stderr)
       ?? (fullResult?.ok === false && !terminalStdout.textContent && !fullResult.detailResource ? fullResult.text : ''));
     if (updateFields) {
-      const fields = toolFields([[app.tr('toolWorkingDirectory'), str(value.cwd ?? input.cwd) ?? display.root],
+      const cwd = str(value.cwd ?? fullResult?.summary?.cwd ?? input.cwd)
+        ?? (tool.name === 'terminal_run' ? display.root : app.state?.terminals.find(item =>
+          item.id === input.id && item.sessionId === session.id)?.cwd);
+      const fields = toolFields([[app.tr('toolWorkingDirectory'), cwd],
         [app.tr('toolShell'), str(value.shell)], [app.tr('toolHost'), str(value.host)]]);
       terminalMeta.replaceChildren(...(fields ? [fields] : []));
       terminalMeta.hidden = !fields;
@@ -135,6 +196,17 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
   }
 
   function paintOutput(): void {
+    if (tool.question) {
+      const { questions, answers } = tool.question;
+      const list = element('dl', 'question-history');
+      questions.forEach(({ question }, i) => {
+        list.append(element('dt', '', question));
+        const answer = answers?.[i];
+        if (answers) list.append(element('dd', '', answer ? answerText(answer) : app.tr('questionSkipped')));
+      });
+      output.replaceChildren(list);
+      return;
+    }
     if (terminal) { paintTerminal(true); return }
     for (const dispose of disposeMarkdown.splice(0)) dispose();
     const content = fullResult && toolOutput(display, tool, fullResult, markdown);
@@ -153,6 +225,7 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     for (const id of resources) {
       const asset = app.state?.resources.find(resource => resource.id === id);
       const link = resourceTarget(display, id, asset?.name ?? app.tr('toolOutput'));
+      if (asset?.mediaOrigin === 'generated') { attachments.append(link); continue }
       if (asset?.mime.startsWith('image/')) {
         const figure = element('figure', 'tool-image');
         const image = element('img');
@@ -169,6 +242,18 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
         }).catch(() => {
           if (!signal.aborted) image.replaceWith(element('p', 'tool-output-note', app.tr('imageLoadFailed')));
         });
+      } else if (asset?.mediaOrigin === 'observation' && /^(audio|video)\//u.test(asset.mime)) {
+        const player = asset.mime.startsWith('audio/') ? element('audio') : element('video');
+        player.controls = true;
+        player.preload = 'metadata';
+        player.setAttribute('aria-label', asset.name);
+        attachments.append(player, link);
+        void app.resourceBlob(id, signal).then(blob => {
+          if (signal.aborted) return;
+          const url = URL.createObjectURL(blob);
+          imageUrls.add(url);
+          player.src = url;
+        }).catch(() => { if (!signal.aborted) player.remove() });
       } else attachments.append(link);
     }
     for (const view of result.views?.slice(1) ?? []) attachments.append(resultTarget(display, view));
@@ -225,18 +310,20 @@ export function renderToolExecution(app: Workbench, session: Session, tool: Tool
     }
   }
 
-  const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), 'chevron-down', 'tool-disclosure');
+  const disclosure = button(app.tr('toolDetails'), () => setDetails(body.hidden), 'chevron-right', 'tool-disclosure');
   disclosure.setAttribute('aria-controls', body.id);
   function setDetails(open: boolean): void {
     body.hidden = !open;
     card.toggleAttribute('data-expanded', open);
     disclosure.setAttribute('aria-expanded', String(open));
-    updateIconButton(disclosure, app.tr(open ? 'fold' : 'toolDetails'), open ? 'chevron-up' : 'chevron-down');
+    updateIconButton(disclosure, app.tr(open ? 'fold' : 'toolDetails'), open ? 'chevron-down' : 'chevron-right');
     if (open) fillBody();
     else for (const media of body.querySelectorAll<HTMLMediaElement>('audio, video')) media.pause();
+    if (card.isConnected) card.dispatchEvent(new Event('tool-details-change', { bubbles: true }));
   }
   header.addEventListener('click', event => {
-    if (event.defaultPrevented || event.target instanceof Element && event.target.closest('a, button')) return;
+    // Updating the disclosure replaces its icon before the click bubbles here.
+    if (event.defaultPrevented || event.composedPath().some(node => node instanceof Element && node.matches('a, button'))) return;
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && selection.containsNode(header, true)) return;
     setDetails(body.hidden);

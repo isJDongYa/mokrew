@@ -7,6 +7,10 @@
     "build": "tsc -p tsconfig.json"
   },
   "exports": {
+    "./questions": {
+      "types": "./src/questions.ts",
+      "default": "./dist/questions.js"
+    },
     "./account": {
       "types": "./src/account.ts",
       "default": "./dist/account.js"

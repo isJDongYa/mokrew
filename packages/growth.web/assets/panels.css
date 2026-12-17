@@ -36,13 +36,6 @@
 .tool-field input:focus-visible { outline: none }
 
 .file-panel, .search-panel { display: flex; flex-direction: column; block-size: 100%; min-block-size: 0 }
-.navigator-head {
-  display: flex;
-  align-items: stretch;
-  flex: 0 0 var(--tab-height);
-  min-inline-size: 0;
-  background: var(--chrome);
-}
 .workspace-picker { position: relative; display: flex; flex: 1; min-inline-size: 0 }
 .workspace-picker select {
   inline-size: 100%;
@@ -772,6 +765,9 @@
 .unsupported-file { display: grid; block-size: 100%; place-content: center; justify-items: center; gap: 7px; padding: 16px; text-align: center; overflow-wrap: anywhere }
 .unsupported-file .icon { inline-size: 42px; block-size: 42px; margin-block-end: 4px; color: var(--muted); opacity: .5 }
 .editorHost, .editor-preview, .terminal-body, .document-body { min-block-size: 0; min-inline-size: 0; flex: 1 }
+.monaco-editor.editor-widgets { position: fixed; inset: 0 auto auto 0; inline-size: 0; block-size: 0; z-index: 5 }
+/* A hidden Dock keeps its editor alive until the file is closed. */
+#workbench:not(:has(.editorHost:not([hidden]))) > .editor-widgets { display: none }
 .editor-preview { overflow: auto; background: var(--canvas) }
 .editor-preview:focus-visible { outline: 0; box-shadow: inset 2px 0 var(--focus) }
 .editor-svg-preview { display: grid; min-block-size: 100%; place-items: center; padding: 18px }
@@ -852,10 +848,9 @@
 .editor-close-dialog ul { max-block-size: 10em; margin-block: 8px; padding-inline-start: 18px; overflow: auto; overflow-wrap: anywhere }
 .archive-confirmation h2 { margin: 0 0 12px; font-size: var(--ui-font-size); overflow-wrap: anywhere }
 .editor-close-dialog .actions, .archive-confirmation .actions { justify-content: end; gap: 6px }
-.terminal-header { --tab-height: max(28px, calc(var(--ui-font-size) + 10px)) }
 .terminal-tab .tab-close { block-size: 100%; border-radius: 0 }
 .terminal-pane { background: var(--canvas) }
-.terminal-body { padding: 6px 8px; overflow: hidden }
+.terminal-body { box-sizing: content-box; padding: 6px 8px; overflow: hidden }
 .terminal-body .xterm { font-variant-ligatures: none }
 #workbench[data-terminal-window] { display: flex; flex-direction: column; grid-row: 1 / -1; min-block-size: 0 }
 .terminal-empty { flex: 1; min-block-size: 0; display: grid; place-items: center; padding: 10px; font-size: 12px }
@@ -3304,3 +3299,18 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .worksheet-crop-frame .worksheet-drawing-handle[data-x="right"] { transform: none }
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="top"] { top: 0 }
 .worksheet-crop-frame .worksheet-drawing-handle[data-y="bottom"] { bottom: 0 }
+
+.model-media-group { display: flex; flex-wrap: wrap; column-gap: 20px; row-gap: 8px; border: 0; padding: 0; margin: 0; min-inline-size: 0 }
+.model-media-group legend { padding: 0; font-weight: 600; margin-block-end: 8px }
+.model-media-group label { display: inline-flex; align-items: center; gap: 7px; min-block-size: 28px }
+.model-media-group label:has(input:disabled) { color: var(--muted) }
+.model-media-group input { accent-color: var(--focus); margin: 0 }
+.model-media-routes { display: grid; gap: 9px; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)) }
+.model-media-settings summary { color: var(--secondary); cursor: pointer }
+.model-media-settings .field { min-inline-size: 0; margin-block-start: 5px }
+.model-media-settings :is(select, input[type=number], input:not([type])) { min-inline-size: 0; max-inline-size: 100%; min-block-size: 36px }
+.model-media-settings .provider-model-hint { margin: -6px 0 0; line-height: 1.6 }
+.media-preview:has(video) { inline-size: min(860px, 95vw) }
+.media-preview header { display: flex; gap: 10px; justify-content: space-between; align-items: center; margin-block-end: 12px }
+.media-preview strong { overflow-wrap: anywhere }
+.media-preview :is(audio, video) { display: block; inline-size: 100%; max-block-size: 70vh }

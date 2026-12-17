@@ -7,9 +7,18 @@ export function tuiScreen(pty, columns, rows) {
   const events = new EventEmitter();
   let bytes = 0;
   let disposed = false;
+  let complete = true;
+  let tail = '';
   const subscription = pty.onData(data => {
     bytes += Buffer.byteLength(data);
-    terminal.write(data, () => { if (!disposed) events.emit('screen') });
+    terminal.write(data, () => {
+      if (disposed) return;
+      // A PTY can split the new page number from the rest of the redraw. TerminalRuntime.draw
+      // ends each TUI frame with cursor visibility, which can itself span two chunks.
+      tail = (tail + data).slice(-6);
+      complete = terminal.buffer.active.type !== 'alternate' || /\x1b\[\?25[hl]$/u.test(tail);
+      if (complete) events.emit('screen');
+    });
   });
   const lines = () => {
     const active = terminal.buffer.active;
@@ -18,10 +27,11 @@ export function tuiScreen(pty, columns, rows) {
   const text = () => lines().join('\n');
   return {
     lines, text,
+    cell: (x, y) => terminal.buffer.active.getLine(y)?.getCell(x),
     get bytes() { return bytes },
     resize(cols, height) { terminal.resize(cols, height); pty.resize(cols, height) },
     wait(test, label, timeout = 8000) {
-      if (test(text())) return Promise.resolve();
+      if (complete && test(text())) return Promise.resolve();
       return new Promise((resolve, reject) => {
         const finish = error => {
           clearTimeout(timer);

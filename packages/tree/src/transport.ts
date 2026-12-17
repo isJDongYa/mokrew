@@ -13,6 +13,18 @@ import { RunningTree } from './startup.js';
 import { installDirectory } from './installation.js';
 export { dataDirectory, storagePaths } from '@mokrew/storage';
 
+// Only read-only callers may retry after a disconnect. A write can have succeeded
+// even if we never received its response.
+export function connectionInterrupted(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const cause = error.cause;
+  const code = 'code' in error ? error.code : cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+  return error.name === 'TimeoutError' || (error.name === 'AbortError' && cause instanceof Error && cause.name === 'TimeoutError')
+    || error instanceof TypeError && /fetch failed|terminated/iu.test(error.message)
+    || ['ENOENT', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH',
+      'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'].includes(String(code));
+}
+
 export type Client = {
   call<T = unknown>(action: string, args?: Record<string, unknown>, signal?: AbortSignal): Promise<T>;
   subscribe(changed: (cursor: EventCursor) => void, signal: AbortSignal): Promise<void>;
@@ -179,9 +191,30 @@ export async function connectLocal(directory: string, entry: EntryName = 'cli', 
     throw error;
   }
   const routed = route?.route ? { ...headers, 'x-mokrew-target': route.route } : headers;
+  // A restarted service publishes a new socket. Invalidate the cached address,
+  // retaining the original identity and routing scope. Never replay the failed call.
+  let address: string | undefined = socket;
+  const resolve = () => {
+    if (address) return address;
+    const next = readLocalEndpoint(directory);
+    if (!next) throw Object.assign(new Error('本机运行端未启动'), { code: 'ECONNREFUSED' });
+    if (next.token !== token) throw new Error('运行端身份已变化，请重新连接');
+    return address = next.address.socket;
+  };
   return {
-    call: (action, args = {}, signal) => localCall(socket, routed, action, args, signal),
-    subscribe: (changed, signal) => localEvents(socket, routed, changed, signal),
+    async call<T>(action: string, args = {}, signal?: AbortSignal) {
+      const target = resolve();
+      try { return await localCall<T>(target, routed, action, args, signal) }
+      catch (error) {
+        if (address === target && connectionInterrupted(error)) address = undefined;
+        throw error;
+      }
+    },
+    async subscribe(changed, signal) {
+      const target = resolve();
+      try { await localEvents(target, routed, changed, signal) }
+      finally { if (address === target) address = undefined }
+    },
     async close() {},
   };
 }

@@ -19,15 +19,16 @@ export function textCost(value: string): number {
 
 // Include the message envelope and its separator so costs can be added while planning.
 export function messageCost(message: ModelMessage): number {
-  if (message.role === 'tool' || message.role === 'assistant' || !message.images?.length) {
+  if (message.role === 'tool' || message.role === 'assistant' || (!message.images?.length && !message.media?.length)) {
     return textCost(JSON.stringify(message)) + 1 / 3;
   }
-  const images = message.images.reduce((cost, image) => {
+  const images = (message.images ?? []).reduce((cost, image) => {
     const dimensions = image.dimensions;
     return cost + (dimensions ? 256 + 256 * Math.ceil(dimensions.width / 512) * Math.ceil(dimensions.height / 512)
       : Math.max(512, Math.ceil(image.data.length / 160)));
   }, 0);
-  return textCost(JSON.stringify({ ...message, images: undefined })) + 1 / 3 + images;
+  const media = (message.media ?? []).reduce((cost, part) => cost + Math.ceil((part.duration || 1) * (part.type === 'audio' ? 50 : 400)), 0);
+  return textCost(JSON.stringify({ ...message, images: undefined, media: undefined })) + 1 / 3 + images + media;
 }
 
 export function estimate(system: string, messages: ModelMessage[], tools: ToolDescription[]): number {

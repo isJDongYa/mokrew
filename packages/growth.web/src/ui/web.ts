@@ -5,18 +5,18 @@ import { fileObservationKey } from '@mokrew/contracts/file-observation';
 import type { FileObservation, FileRevisions } from '@mokrew/contracts/file-observation';
 import type { AccountStatus } from '@mokrew/contracts/account';
 import { resolveSessionHome, SessionDiagnosticView, withoutSubmission } from '@mokrew/workbench/session-ui';
+import { approvalForSession } from '@mokrew/workbench/approval-ui';
 import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
 import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
-import { extent, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
+import { extent, followEvents, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
 import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
   occupiedDocks, readWindowLayoutPresets, validWindowLayout, windowKind } from '@mokrew/workbench/window-layout';
 import type { OccupiedDock, WindowAction, WindowKind, WindowLayout, WindowLayoutPreset } from '@mokrew/workbench/window-layout';
-import { eventReader, newerThan } from '@mokrew/contracts/entries';
-import type { EventCursor } from '@mokrew/contracts/entries';
+import { eventReader } from '@mokrew/contracts/entries';
 import { browserSearchEngine } from '@mokrew/contracts/browser-search';
 import { obj } from '@mokrew/contracts/json-values';
 import { errorText } from '@mokrew/contracts/schema';
@@ -58,7 +58,7 @@ declare global {
     wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
-    terminalWindow(id: string): Promise<void>;
+    terminalWindow(id: string, activate: boolean): Promise<void>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
     checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
     spellingLanguageOverride?: boolean;
@@ -85,7 +85,7 @@ const windowEntries = [
   { id: 'approvals', label: 'approvals', icon: 'shield-check', feature: 'approvals' },
   { id: 'skills', label: 'skills', icon: 'book-open', feature: 'skills' },
   { id: 'templates', label: 'systemPrompt', icon: 'file-text', feature: 'templates' },
-  { id: 'editor', label: 'editor', icon: 'code-xml', feature: 'files' },
+  { id: 'editor', label: 'editor', icon: 'square-pen', feature: 'files' },
   { id: 'terminal', label: 'terminal', icon: 'square-terminal', feature: 'terminal' },
   { id: 'browser', label: 'browser', icon: 'globe', feature: 'browser' },
   { id: 'growth', label: 'extensions', icon: 'puzzle', feature: 'extensions' },
@@ -207,7 +207,7 @@ export class Workbench {
   private management?: ReturnType<typeof createManagement>;
   private managementReturn?: HTMLElement;
   private terminalShow = 0;
-  private terminalPair?: string;
+  private readonly terminalPopups = new Map<string, Window>();
   private compact = false;
 
   tr(label: Label, values?: Record<string, string | number>): string { return say(this.language, label, values) }
@@ -416,13 +416,13 @@ export class Workbench {
     const session = this.activeSession();
     const key = session?.id ?? this.homeDraftKey();
     const entry = this.draft(key);
-    if (entry.pending || session?.turns.some(turn => turn.id === session.activeTurnId && turn.status === 'waiting')) {
+    if (entry.pending || approvalForSession(this.state, session)) {
       throw new Error(this.tr('approvalSwitchToResolve'));
     }
     const references = await this.validateDraftReferences(key, items);
     const current = this.activeSession();
     if ((current?.id ?? this.homeDraftKey()) !== key || entry.pending
-      || current?.turns.some(turn => turn.id === current.activeTurnId && turn.status === 'waiting')) return;
+      || approvalForSession(this.state, current)) return;
     const value = mergeReferences(entry.value.references, references);
     this.putDraft(key, { ...withoutSubmission(entry.value), references: value });
     if (!this.compact && !this.layout.maximized && !occupiedDocks(this.layout).some(dock => dock.window === 'session')) {
@@ -686,7 +686,6 @@ export class Workbench {
     connection.replaceChildren();
     slab.hidden = false;
     this.render();
-    this.showExternalTerminalRequest();
     this.events();
     await window.mokrew?.fileWindowReady?.(this.localRuntime);
   }
@@ -752,13 +751,15 @@ export class Workbench {
           ? [key.slice(5)] : []));
     }
     this.offline = false;
-    this.showExternalTerminalRequest();
     const requestedTerminals = snapshot.terminals.filter(item => (item.show ?? 0) > this.terminalShow
       && toolOwnerKey(item) === toolOwnerKey(this.toolOwner));
     this.terminalShow = Math.max(this.terminalShow, ...snapshot.terminals.map(item => item.show ?? 0));
     let showDock = false;
     for (const terminal of requestedTerminals) {
-      if (terminal.presentation === 'dock' || terminal.presentation === 'window' && !this.openTerminalWindow(terminal.id)) showDock = true;
+      if (terminal.presentation === 'dock') showDock = true;
+      else if (terminal.presentation === 'window' && !this.openTerminalWindow(terminal.id, false)) {
+        this.act(() => this.api('terminal.present', { ...toolOwnerArgs(this.toolOwner), id: terminal.id, placement: 'dock' }));
+      }
     }
     if (showDock) {
       this.mutate({ type: 'show', window: 'terminal' });
@@ -823,6 +824,7 @@ export class Workbench {
       this.syncFileObservation(true);
       void this.refresh().catch(() => undefined);
     };
+    window.addEventListener('online', reconcile, { signal: signal.signal });
     window.addEventListener('focus', reconcile, { signal: signal.signal });
     window.addEventListener('pageshow', reconcile, { signal: signal.signal });
     document.addEventListener('visibilitychange', reconcile, { signal: signal.signal });
@@ -834,28 +836,19 @@ export class Workbench {
     const renew = window.setInterval(() => this.syncFileObservation(true), 30_000);
     signal.signal.addEventListener('abort', () => window.clearInterval(renew), { once: true });
     this.scheduleFileObservation();
-    const follow = async (localControls = false) => {
-      let update: number | undefined;
-      let localCursor: EventCursor | undefined;
-      const refresh = () => localControls ? this.readLocalControls(signal.signal) : this.refresh();
-      while (!signal.signal.aborted) {
-        try {
-          await refresh();
-          const result = await fetch('/api/events', { headers: this.headers(localControls), signal: signal.signal });
+    const follow = (localControls = false) => {
+      return followEvents({
+        signal: signal.signal,
+        current: () => localControls ? undefined : this.state?.cursor,
+        refresh: () => localControls ? this.readLocalControls(signal.signal) : this.refresh(),
+        disconnected: () => {
+          if (!localControls) { this.offline = true; this.renderStatus() }
+        },
+        subscribe: async (changed, connection) => {
+          const result = await fetch('/api/events', { headers: this.headers(localControls), signal: connection });
           if (!result.ok || !result.body) throw new Error(this.tr('eventConnectionFailed'));
           const reader = result.body.getReader();
-          const consume = eventReader(cursor => {
-            const previous = localControls ? localCursor : this.state?.cursor;
-            if (previous && !newerThan(cursor, previous)) return;
-            if (localControls) localCursor = cursor;
-            if (update) return;
-            update = window.setTimeout(() => {
-              update = undefined;
-              if (!signal.signal.aborted) void refresh().catch(() => {
-                if (!localControls) { this.offline = true; this.renderStatus() }
-              });
-            }, 42);
-          });
+          const consume = eventReader(changed);
           try {
             for (;;) {
               const { done, value } = await reader.read();
@@ -863,13 +856,8 @@ export class Workbench {
               consume(value);
             }
           } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
-          if (!signal.signal.aborted) throw new Error(this.tr('eventConnectionFailed'));
-        } catch {
-          if (signal.signal.aborted) return;
-          if (!localControls) { this.offline = true; this.renderStatus() }
-        }
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
+        },
+      });
     };
     void follow();
     if (this.target) void follow(true);
@@ -1071,6 +1059,13 @@ export class Workbench {
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
     const localFile = file.path;
+    if (/\.(mp3|wav|ogg|aac|flac|m4a|opus|aiff|mp4|m4v|webm|ogv|mov|mkv|avi)$/iu.test(file.name)) {
+      const preview = output<{ mime: string; base64?: string }>(await invoke(this, 'file_inspect', { path: localFile, preview: true }, workspaceId));
+      if (!preview.base64 || tree !== this.state?.tree) return;
+      const bytes = Uint8Array.from(atob(preview.base64), c => c.charCodeAt(0));
+      this.previewMedia(file.name, preview.mime, URL.createObjectURL(new Blob([bytes], { type: preview.mime })));
+      return;
+    }
     const scoped = { path: localFile, localFile, workspaceId, readOnly: readOnly || file.readOnly, ...owner };
     const files = Object.values(this.content.editors).flatMap(editor => editor.files);
     const alreadyOpen = files.find(tab => tab.localFile === localFile);
@@ -1255,6 +1250,30 @@ export class Workbench {
       this.showReferenceExcerpt(value, true);
     }
   }
+  private previewMedia(name: string, mime: string, url: string) {
+    const dialog = element('dialog', 'provider-form media-preview');
+    const title = element('header');
+    title.append(element('strong', '', name), button(this.tr('close'), () => dialog.close(), 'x'));
+    const player = mime.startsWith('video/') ? element('video') : element('audio');
+    player.controls = true;
+    player.preload = 'metadata';
+    player.setAttribute('aria-label', name);
+    player.src = url;
+    const error = element('p', 'provider-feedback', this.tr('resourceUnavailable'));
+    error.hidden = true;
+    player.addEventListener('error', () => { error.hidden = false });
+    dialog.append(title, player, error);
+    dialog.setAttribute('closedby', 'any');
+    dialog.addEventListener('close', () => {
+      player.pause();
+      player.removeAttribute('src');
+      URL.revokeObjectURL(url);
+      dialog.remove();
+    }, { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   async openResource(id: string, session?: Session): Promise<void> {
     const requestedOwner = session ? { sessionId: session.id } : this.toolOwner;
     const resource = await this.api<Resource>('resource.describe', { id });
@@ -1265,6 +1284,8 @@ export class Workbench {
       });
       if (!value) return;
       await this.openEditorTab({ type: 'document', name: value.name, resource: value.id, workspaceId: session?.workspaceId, ...owner });
+    } else if (/^(audio|video)\//u.test(resource.mime)) {
+      this.previewMedia(resource.name, resource.mime, await this.objectUrl(id));
     } else if (resource.mime.startsWith('image/')) {
       await this.openEditorTab({ type: 'image', name: resource.name, resource: id, mime: resource.mime, ...requestedOwner });
     } else {
@@ -1358,9 +1379,17 @@ export class Workbench {
     this.editorModes = readEditorModes(obj(value).editorModes);
     this.acceptTypography(value, revision);
   }
-  openTerminalWindow(id: string): boolean {
+  openTerminalWindow(id: string, activate = true): boolean {
     if (window.mokrew) {
-      this.act(() => window.mokrew!.terminalWindow(id));
+      this.act(() => window.mokrew!.terminalWindow(id, activate));
+      return true;
+    }
+    // The presentation event also arrives after a manual detach. Reuse the
+    // popup without navigating it again or changing focus on that event.
+    for (const [key, popup] of this.terminalPopups) if (popup.closed) this.terminalPopups.delete(key);
+    const existing = this.terminalPopups.get(id);
+    if (existing) {
+      if (activate) existing.focus();
       return true;
     }
     const url = new URL(location.href);
@@ -1368,13 +1397,11 @@ export class Workbench {
     url.searchParams.set('terminal', id);
     const opened = window.open(url.href, 'mokrew-terminal-' + id, 'popup,width=820,height=510');
     if (!opened) this.alert(this.tr('terminalWindowBlocked'));
+    else {
+      this.terminalPopups.set(id, opened);
+      if (!activate) window.focus();
+    }
     return Boolean(opened);
-  }
-  private showExternalTerminalRequest(): void {
-    const pending = this.state?.externalTerminal?.pending;
-    if (!pending || pending.id === this.terminalPair || toolOwnerKey(pending) !== toolOwnerKey(this.toolOwner)) return;
-    this.terminalPair = pending.id;
-    if (!this.management) this.openManagement('external-terminals');
   }
   private acceptTypography(value: unknown, revision: number): void {
     if (this.pendingFonts || revision !== this.fontRevision) return;
@@ -1488,6 +1515,7 @@ export class Workbench {
 
   private renderStatus(): void {
     const offline = this.offline || this.target?.online === false;
+    document.documentElement.toggleAttribute('data-runtime-offline', offline);
     const label = this.target ? this.tr(offline ? 'runtimeRemoteOffline' : 'runtimeRemote', { host: this.target.host })
       : this.state && !offline ? this.tr('runtimeLocal') : this.tr(this.state ? 'disconnected' : 'awaitingConnection');
     const target = this.state || this.target

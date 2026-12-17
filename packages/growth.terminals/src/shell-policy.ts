@@ -1,30 +1,18 @@
-import { createRequire } from 'node:module';
+import type { Command, Redirect, Stmt as Statement, Word } from 'sh-syntax/sync';
 import { devNull, homedir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import type { FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
 import type { ShellLaunch } from '@mokrew/contracts/programs';
-import { errorText } from '@mokrew/contracts/schema';
+import type { CommandDiagnostic } from '@mokrew/contracts/schema';
 import { inside } from '@mokrew/contracts/tool';
 import { checkedGit, checkReadCommand } from './read-commands.js';
 import type { ShellArgument } from './read-commands.js';
+import { checkLoopData, conditionTest, hereDocument, readCondition } from './shell-control.js';
+import { diagnostic, ShellIssue } from './shell-diagnostic.js';
+import { quote, quotedVariable, readWord, shellPath, type ParsedShell } from './shell-syntax.js';
 import { windowsGitRoots } from './windows-git.js';
 
-type Parser = typeof import('sh-syntax/sync');
-type Statement = ReturnType<Parser['parse']>['stmts'][number];
-type Command = NonNullable<Statement['cmd']>;
-type Word = Extract<Command, { type: 'CallExpr' }>['args'][number];
-type Redirect = Statement['redirs'][number];
-const require = createRequire(import.meta.url);
-const quote = (value: string): string => "'" + value.replaceAll("'", "'\\''") + "'";
 const windows = process.platform === 'win32';
-const shellPath = (path: string): string => windows ? path.replaceAll('\\', '/') : path;
-
-export function parseShell(source: string) {
-  const parser = require('sh-syntax/sync') as Parser;
-  return { parser, tree: parser.parse(source) };
-}
-
-export type ParsedShell = ReturnType<typeof parseShell>;
 
 function executable(files: FileEnvironment, candidates: string[]): string | undefined {
   return candidates.find(path => {
@@ -48,76 +36,40 @@ function programPaths(files: FileEnvironment, program: string): string[] {
   })))];
 }
 
-function locations(files: FileEnvironment, selectedShell?: string) {
+export function systemRoots(env: ShellLaunch['env'], trusted: string[]): string[] {
+  // Respect the selected environment's ordering only among the existing system roots.
+  const preferred = (env.PATH ?? '').split(delimiter).filter(folder => trusted.includes(folder));
+  return [...new Set([...preferred, ...trusted])];
+}
+
+function locations(files: FileEnvironment, { path, env }: ShellLaunch, workspace: string) {
   const gitRoots = windows ? windowsGitRoots() : [];
-  const selectedBash = windows && selectedShell && /^bash\.exe$/iu.test(basename(selectedShell)) ? selectedShell : undefined;
-  if (selectedBash) {
-    const parent = dirname(dirname(selectedBash));
+  const name = basename(path).toLowerCase().replace(/\.exe$/u, '');
+  if (windows && name === 'bash') {
+    const parent = dirname(dirname(path));
     gitRoots.unshift(basename(parent).toLowerCase() === 'usr' ? dirname(parent) : parent);
   }
   const windowsRoots = gitRoots.flatMap(root => [join(root, 'cmd'), join(root, 'usr', 'bin')]);
-  const roots = windows ? windowsRoots : ['/usr/bin', '/bin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin'];
-  const path = executable(files, windows ? selectedBash ? [selectedBash] : gitRoots.map(root => join(root, 'bin', 'bash.exe')) : ['/bin/sh']);
-  if (!path) throw new Error('运行端未找到可执行已检查命令的 Shell');
-  return { path, roots };
-}
-
-export function readWord(word: Word): ShellArgument {
-  let value = '';
-  let script = '';
-  let glob = false;
-  let mayBeOption = false;
-  for (const part of word.parts) {
-    if (part.type === 'SglQuoted' && !part.dollar) {
-      value += part.value;
-      script += quote(part.value);
-      continue;
-    }
-    if (part.type === 'DblQuoted' && !part.dollar) {
-      let quoted = '';
-      for (const inner of part.parts) {
-        if (inner.type !== 'Lit') throw new Error('双引号中的动态展开需要授权');
-        quoted += inner.value.replace(/\\([\\$"\x60\n])/gu, (_, char: string) => char === '\n' ? '' : char);
-      }
-      value += quoted;
-      script += quote(quoted);
-      continue;
-    }
-    if (part.type !== 'Lit') throw new Error('命令或参数包含需要授权的动态展开');
-    let raw = part.value;
-    if (!value && script === '' && raw.startsWith('~')) {
-      if (raw !== '~' && !raw.startsWith('~/')) throw new Error('带用户名的主目录展开需要授权');
-      const home = shellPath(homedir());
-      value += home;
-      script += quote(home);
-      raw = raw.slice(1);
-    }
-    if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/u.test(raw)) throw new Error('花括号展开需要授权');
-    // Quote literal fragments separately so only the recognized pattern tokens can expand.
-    for (const [token] of raw.matchAll(/\\[\s\S]|\[[!^]?[a-zA-Z0-9_.-]+\]|[*?]|[^\\*?[]+|./gsu)) {
-      if (token.startsWith('\\')) {
-        const char = token.slice(1);
-        if (char && char !== '\n') { value += char; script += quote(char) }
-      } else if (token === '*' || token === '?' || token.startsWith('[') && token.length > 1 && token.endsWith(']')) {
-        if (value === '') mayBeOption = true;
-        value += token;
-        script += token;
-        glob = true;
-      } else {
-        value += token;
-        script += quote(token);
-      }
-    }
+  const roots = windows ? windowsRoots : systemRoots(env, ['/usr/bin', '/bin', '/sbin', '/opt/homebrew/bin', '/usr/local/bin']);
+  // Changing the shell changes built-ins, glob failures and even pipeline exit codes.
+  if (!(windows ? name === 'bash' : ['sh', 'bash', 'dash', 'ash', 'zsh'].includes(name) && roots.includes(dirname(path))) ||
+      !isAbsolute(path) || !executable(files, [path]) || inside(workspace, files.realpathSync(path))) {
+    throw new Error('当前 Shell 不支持只读验证，需要授权使用 ' + path);
   }
-  if (value.includes('\0')) throw new Error('参数包含空字符');
-  return { value, script: script || "''", glob, mayBeOption };
+  const flags = name === 'bash' ? ['--noprofile', '--norc'] : name === 'zsh' ? ['-f'] : [];
+  return { name, flags, roots };
 }
 
 export const gitFlags = ['--no-pager', '--no-optional-locks'];
 export const gitDefaults = ['-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + (windows ? 'NUL' : devNull),
   '-c', 'log.showSignature=false', '-c', 'submodule.recurse=false', '-c', 'maintenance.auto=false'];
 const harmlessEnvironment = /^(?:LANG|LANGUAGE|LC_(?:ALL|COLLATE|CTYPE|MESSAGES|MONETARY|NUMERIC|TIME)|TZ)$/u;
+export function languageEnvironment(env: ShellLaunch['env']): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([name]) => harmlessEnvironment.test(name)));
+}
 const xargsValueOptions = new Set(['-n', '-s', '-P', '--max-args', '--max-chars', '--max-procs']);
+const loopConsumers = new Set(['printf', 'echo', 'test', '[', 'cat', 'head', 'wc', 'ls', 'grep', 'rg', 'sort']);
+const loopItem: ShellArgument = { value: '*', script: '"$__mokrew_item"', glob: true, mayBeOption: true };
 
 interface Flow {
   code: string;
@@ -137,15 +89,17 @@ function envAssignment(name: string, value: ShellArgument): string {
 }
 
 export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['probeCommand'], parsed: ParsedShell, cwd: string,
-  workspace?: string, selectedShell?: string): { launch: ShellLaunch } | { reason: string } {
+  workspace: string, selected: ShellLaunch): { launch: ShellLaunch } | { diagnostic: CommandDiagnostic } {
   let line = 1;
   try {
     const { parser: { BinCmdOperator, RedirOperator }, tree: { stmts } } = parsed;
     if (!stmts.length) throw new Error('命令中没有可执行的语句');
-    const { path: shell, roots } = locations(files, selectedShell);
+    const shell = selected.path;
+    const { name: dialect, flags, roots } = locations(files, selected, workspace);
+    if (parsed.source.includes('\r')) throw new Error('Shell 解析会改变回车字符，请使用 LF 换行或授权执行原命令');
     const env: NodeJS.ProcessEnv = {
       PATH: [...new Set([...(windows ? [dirname(shell)] : []), ...roots])].join(delimiter), HOME: homedir(),
-      LANG: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: '1',
+      ...languageEnvironment(selected.env), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_NO_LAZY_FETCH: '1',
       GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0',
     };
     if (windows) {
@@ -154,13 +108,35 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
     }
     const repoChecks = new Map<string, { path: string; args: string[]; cwd: string; line: number }>();
     const resolved = new Map<string, string>();
+    const variables = new Map<string, string>();
+    let loopName: string | undefined;
+    let remaining = 256_000;
+    const read = (word: Word): ShellArgument => {
+      const arg = readWord(word, variables, dialect);
+      remaining -= arg.script.length;
+      if (remaining < 0) throw new Error('变量展开后命令过长，请拆分命令');
+      return arg;
+    };
+    const dataWord = (word: Word): ShellArgument => {
+      // A loop value is one quoted data argument. Treat its contents as unknown,
+      // including the possibility of a leading dash. Never use it as program text.
+      if (loopName && quotedVariable(word, loopName)) return loopItem;
+      return read(word);
+    };
+    function localName(name?: string): string {
+      if (!name || !/^[a-z][a-zA-Z0-9_]*$/u.test(name) || Object.hasOwn(selected.env, name) ||
+          /^(?:path|status|pipestatus|options|commands|functions|aliases|fpath|cdpath|manpath|argv|match|signals|history|reply)$/u.test(name)) {
+        throw new ShellIssue('dynamic', '需要明确的普通局部变量名，环境变量和 Shell 特殊变量需要授权');
+      }
+      return name;
+    }
 
     function resolveProgram(program: ShellArgument, name: string): string {
       let path = resolved.get(name);
       if (!path) {
         path = executable(files, roots.map(root => join(root, name + (windows ? '.exe' : '')))) ??
           (name === 'rg' ? programPaths(files, name).find(path => (!windows || path.toLowerCase().endsWith('.exe')) &&
-            (!workspace || !inside(workspace, path))) : undefined);
+            !inside(workspace, path)) : undefined);
         if (!path) throw new Error('未找到用于只读执行的系统程序 ' + name);
         resolved.set(name, path);
       }
@@ -248,7 +224,18 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
       const named = program.value === basename(program.value);
       const values = args.map(arg => arg.value);
       const simple = (code: string): Flow => ({ code, success: incoming, failure: incoming });
+      // A lookup must describe the target PATH. Keep it in a subshell, isolated
+      // from the system-only PATH used for every executable and Git preflight.
+      const lookup = (head: string): Flow => {
+        const code = [head, ...args.map(arg => arg.script)].join(' ');
+        if (windows || selected.env.PATH === undefined || selected.env.PATH === env.PATH) return simple(code);
+        const path = quote(selected.env.PATH);
+        remaining -= path.length;
+        if (remaining < 0) throw new Error('命令路径查询过多，请拆分命令');
+        return simple('(\nPATH=' + path + '\n' + code + '\n)');
+      };
       if (named && !externalOnly && name === 'cd') {
+        if (loopName) throw new Error('无法核实循环中每次切换后的工作目录');
         let offset = 0;
         let physical = false;
         while (values[offset] === '-P' || values[offset] === '-L') {
@@ -282,9 +269,19 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
       if (named && !externalOnly && ['echo', 'test', '[', 'true', 'false', ':'].includes(name)) {
         return simple([name, ...args.map(arg => arg.script)].join(' '));
       }
+      if (named && !externalOnly && (name === 'printf' || name === 'pwd')) {
+        checkReadCommand(name, args);
+        if (name === 'printf') {
+          const format = args[values[0] === '--' ? 1 : 0];
+          if (values[0]?.startsWith('-') && values[0] !== '--' || format?.glob || /%[-+ 0#\d.*$]*n/u.test(format?.value ?? '')) {
+            throw new Error('printf 需要明确的只读输出格式');
+          }
+        }
+        return simple([name, ...args.map(arg => arg.script)].join(' '));
+      }
       if (named && !externalOnly && name === 'command') {
         if ((values[0] === '-v' || values[0] === '-V') && args.slice(1).every(arg => !arg.glob && !arg.value.startsWith('-'))) {
-          return simple(['command', ...args.map(arg => arg.script)].join(' '));
+          return lookup('command');
         }
         const [inner, ...innerArgs] = args[0]?.value === '--' ? args.slice(1) : args;
         if (!inner || inner.value.startsWith('-') || programName(inner) === 'command') {
@@ -311,33 +308,41 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
           : executable;
       }
       if (name !== 'git' && name !== 'xargs') checkReadCommand(name, args);
+      if (named && name === 'which' && dialect === 'zsh' && !externalOnly) return lookup('builtin which');
       const path = resolveProgram(program, name);
+      if (name === 'which') return lookup(quote(shellPath(path)));
       if (name === 'git') return simple(git(path, args, incoming));
       if (name === 'xargs') return simple(quote(shellPath(path)) + ' ' + xargs(args));
       const fixed = name === 'awk' || name === 'gawk' ? [awkMode(path)] : [];
       return simple([quote(shellPath(path)), ...fixed, ...args.map(arg => arg.script)].join(' '));
     }
 
-    function redirection(redir: Redirect): string {
+    function redirection(redir: Redirect, bodies: string[]): string {
+      line = redir.opPos.line;
       if (!redir.word || redir.n && !/^[012]$/u.test(redir.n.value)) throw new Error('文件描述符重定向需要授权');
       const fd = redir.n?.value ?? '';
-      const arg = readWord(redir.word);
+      if (redir.op === RedirOperator.Hdoc || redir.op === RedirOperator.DashHdoc) {
+        return fd + hereDocument(redir, redir.op === RedirOperator.DashHdoc, bodies);
+      }
+      const arg = read(redir.word);
       if (arg.glob) throw new Error('重定向需要明确的路径或文件描述符');
+      if (redir.op === RedirOperator.WordHdoc) return fd + '<<<' + arg.script;
       if (redir.op === RedirOperator.RdrIn) return fd + '<' + arg.script;
       if (redir.op === RedirOperator.DplIn && /^[0-2-]$/u.test(arg.value)) return fd + '<&' + arg.value;
       if (redir.op === RedirOperator.DplOut && /^[0-2-]$/u.test(arg.value)) return fd + '>&' + arg.value;
       if (arg.value === '/dev/null' && (redir.op === RedirOperator.RdrOut || redir.op === RedirOperator.AppOut)) {
         return fd + (redir.op === RedirOperator.AppOut ? '>>' : '>') + '/dev/null';
       }
-      throw new Error('重定向到 ' + arg.value + ' 未确认为只读');
+      if (redir.op === RedirOperator.DplIn) throw new Error('输入文件描述符需要授权');
+      throw new ShellIssue('write', '重定向到 ' + arg.value + ' 可能写入文件');
     }
 
     function fallback(paths: string[], incoming: string[]): string[] { return paths.length ? paths : incoming }
-    function list(stmts: Statement[], incoming: string[]): Flow {
+    function list(stmts: Statement[], incoming: string[], topLevel = false): Flow {
       const lines: string[] = [];
       let result: Flow = { code: ':', success: incoming, failure: [] };
       for (const stmt of stmts) {
-        result = statement(stmt, directories(result.success, result.failure));
+        result = statement(stmt, directories(result.success, result.failure), false, topLevel);
         lines.push(result.code);
       }
       return { ...result, code: lines.join('\n') || ':' };
@@ -356,19 +361,47 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
       };
     }
 
-    function statement(stmt: Statement, incoming: string[], mergeStderr = false): Flow {
+    function loop(variable: string | undefined, header: string, body: Statement[], incoming: string[]): Flow {
+      const name = localName(variable);
+      if (loopName || variables.has(name)) throw new Error('嵌套循环或覆盖已有变量需要授权');
+      loopName = name;
+      const contents = list(body, incoming);
+      loopName = undefined;
+      return { code: header + '\ndo\n' + contents.code + '\ndone', success: incoming, failure: incoming };
+    }
+
+    function statement(stmt: Statement, incoming: string[], piped = false, topLevel = false): Flow {
       line = stmt.position.line;
       if (!stmt.cmd || stmt.background || stmt.coprocess || stmt.disown) throw new Error('后台或协进程命令需要授权');
-      const redirects = stmt.redirs.map(redirection);
+      const bodies: string[] = [];
+      const redirects = stmt.redirs.map(redir => redirection(redir, bodies));
+      line = stmt.position.line;
       const cmd = stmt.cmd;
       let result: Flow;
       switch (cmd.type) {
         case 'CallExpr': {
-          const [program, ...args] = cmd.args.map(readWord);
-          if (!program) throw new Error('没有可核对的命令，Shell 变量赋值需要授权');
+          if (!cmd.args.length) {
+            // Only unconditional top-level bindings can be substituted into later words.
+            if (!topLevel || stmt.negated || redirects.length || !cmd.assigns.length) {
+              throw new ShellIssue('dynamic', '条件或复合语句中的变量赋值需要授权');
+            }
+            for (const assignment of cmd.assigns) {
+              const name = localName(assignment.name?.value);
+              const arg = assignment.value ? read(assignment.value) : literal('');
+              if (assignment.index || assignment.append || assignment.array || arg.glob || arg.value.length > 4096) {
+                throw new ShellIssue('dynamic', '只接受静态字符串变量赋值');
+              }
+              variables.set(name, arg.value);
+            }
+            result = { code: ':', success: incoming, failure: [] };
+            break;
+          }
+          const program = readWord(cmd.args[0]!);
+          const args = cmd.args.slice(1).map(loopName && loopConsumers.has(program.value) ? dataWord : read);
+          checkLoopData(program.value, args, loopItem);
           const assignments = cmd.assigns.map(({ name, value, index, append, array }) => {
             if (!name || !value || index || append || array) throw new Error('Shell 变量赋值需要授权');
-            return envAssignment(name.value, readWord(value));
+            return envAssignment(name.value, read(value));
           });
           result = call(program, args, incoming);
           if (assignments.length) {
@@ -384,13 +417,32 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
           const or = cmd.op === BinCmdOperator.OrStmt;
           const pipe = cmd.op === BinCmdOperator.Pipe || cmd.op === BinCmdOperator.PipeAll;
           if (!cmd.x || !cmd.y || !and && !or && !pipe) throw new Error('无法确认复合命令的连接方式');
-          const left = statement(cmd.x, incoming, cmd.op === BinCmdOperator.PipeAll);
-          const right = statement(cmd.y, pipe ? incoming : fallback(and ? left.success : left.failure, incoming), mergeStderr);
-          const code = left.code + (and ? ' && ' : or ? ' || ' : ' | ') + right.code;
-          result = pipe ? { code, success: incoming, failure: incoming }
+          const left = statement(cmd.x, incoming, piped);
+          const right = statement(cmd.y, pipe ? incoming : fallback(and ? left.success : left.failure, incoming), pipe);
+          const code = left.code + (and ? ' && ' : or ? ' || ' : cmd.op === BinCmdOperator.PipeAll ? ' |& ' : ' | ') + right.code;
+          result = pipe ? dialect === 'zsh' ? { ...right, code } : { code, success: incoming, failure: incoming }
             : { code, success: directories(right.success, or ? left.success : []),
               failure: directories(right.failure, and ? left.failure : []) };
-          mergeStderr = false;
+          break;
+        }
+        case 'TestClause':
+          result = { code: conditionTest(parsed.parser, cmd.x, dataWord), success: incoming, failure: incoming };
+          break;
+        case 'ForClause': {
+          const iter = cmd.loop;
+          if (cmd.select || cmd.braces || iter?.type !== 'WordIter' || iter.names.length || !iter.items.length) {
+            throw new Error('只读 for 循环需要明确的迭代列表');
+          }
+          const items = iter.items.map(read);
+          result = loop(iter.name?.value, 'for __mokrew_item in ' + items.map(item => item.script).join(' '), cmd.do, incoming);
+          break;
+        }
+        case 'WhileClause': {
+          const { name, prefix } = readCondition(cmd);
+          if (!piped && !redirects.some(redir => /^(?:0)?</u.test(redir))) {
+            throw new Error('只读 while 循环需要管道或明确的输入重定向');
+          }
+          result = loop(name, prefix + '__mokrew_item', cmd.do, incoming);
           break;
         }
         case 'Block': {
@@ -407,16 +459,16 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
           break;
         default: throw new Error('该 Shell 结构需要授权（' + cmd.type + '）');
       }
-      if (mergeStderr) redirects.push('2>&1');
       if (redirects.length) {
         result.code += ' ' + redirects.join(' ');
+        if (bodies.length) result.code = '{\n' + result.code + '\n' + bodies.join('\n') + '\n}';
         result.failure = directories(result.failure, incoming);
       }
       if (stmt.negated) return { code: '! ' + result.code, success: result.failure, failure: result.success };
       return result;
     }
 
-    const script = list(stmts, [cwd]).code;
+    const script = list(stmts, [cwd], true).code;
     // These fixed, read-only Git probes finish before any part of the requested command is launched.
     const deadline = Date.now() + 2000;
     for (const check of repoChecks.values()) {
@@ -427,9 +479,8 @@ export function checkShell(files: FileEnvironment, probe: ProcessEnvironment['pr
       if (status === 0) throw new Error('Git 工作区配置了外部过滤器，需要授权执行');
       if (status !== 1) throw new Error('无法核对 Git 工作区配置');
     }
-    return { launch: { path: shell, args: windows ? ['--noprofile', '--norc', '-c', script] : ['-c', script], env } };
+    return { launch: { path: shell, args: [...flags, '-c', script], env } };
   } catch (error) {
-    const position = error instanceof Error && 'pos' in error ? error.pos as { line?: number } | undefined : undefined;
-    return { reason: '第 ' + (position?.line ?? line) + ' 行 ' + errorText(error) };
+    return { diagnostic: diagnostic(error, line) };
   }
 }

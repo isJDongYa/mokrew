@@ -11,9 +11,12 @@ export interface ToolContext {
   callIndex?: number;
   binding?: string;
   authorization?: ToolAuthorization;
+  /** Publish the eventual terminal outcome without rewriting the model's observation. */
+  onTerminalCompletion?: (outcome: Promise<ToolResult>) => void;
   signal: AbortSignal;
 }
 export interface PreparedTool {
+  question?: import('./questions.js').QuestionRequest;
   canRetry: boolean;
   readOnly?: boolean;
   approvalTargets?: ApprovalTarget[];
@@ -51,6 +54,9 @@ export interface Tool extends ToolDescription {
   binding?: string;
   readOnly?: boolean | 'per-call';
   rootSessionOnly?: boolean;
+  /** Checked on the execution host for each catalogue and again before planning a call. */
+  probe?: (context: ToolAvailability, signal: AbortSignal) => Promise<boolean>;
+  parametersFor?: (context: ToolAvailability) => Args;
   enabled?: (context?: ToolAvailability) => boolean;
 }
 
@@ -100,4 +106,3 @@ export function inside(root: string, path: string): boolean {
   const rest = relative(root, path);
   return rest !== '..' && !rest.startsWith('..' + sep) && !isAbsolute(rest);
 }
-

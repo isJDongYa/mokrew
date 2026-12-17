@@ -68,8 +68,18 @@ export function wrapLine(input: Line, width: number): Line[] {
     for (const grapheme of segmentGraphemes(nextSpan.text)) {
       const graphemeWidth = measureTextWidth(grapheme);
       if (rowWidth > 0 && rowWidth + graphemeWidth > maxWidth) {
-        rows.push([]);
-        rowWidth = 0;
+        // Keep closing CJK punctuation with the preceding grapheme, even across styled spans.
+        const previous = rows[rows.length - 1]!;
+        const last = previous[previous.length - 1]!;
+        if (previous.length > 1 && /^[，。！？、；：）】》」』”’]$/u.test(grapheme)
+          && measureTextWidth(last.text) + graphemeWidth <= maxWidth) {
+          previous.pop();
+          rows.push([last]);
+          rowWidth = measureTextWidth(last.text);
+        } else {
+          rows.push([]);
+          rowWidth = 0;
+        }
       }
       rows[rows.length - 1]!.push(span(grapheme, nextSpan.style));
       rowWidth += graphemeWidth;

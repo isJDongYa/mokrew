@@ -24,20 +24,26 @@ function executable(name: string): string | undefined {
 }
 
 export function terminalApplications(): TerminalApplication[] {
+  const graphical = process.env.MOKREW_HEADLESS !== '1' && !(process.env.SSH_CONNECTION && process.platform !== 'linux');
   if (process.platform === 'darwin') {
     const path = '/System/Applications/Utilities/Terminal.app';
     try {
-      return existsSync(path) && statSync('/dev/console').uid === process.getuid?.()
+      return graphical && existsSync(path) && statSync('/dev/console').uid === process.getuid?.()
         ? [{ id: 'mac-terminal', name: 'Terminal', placements: ['window'], path }] : [];
     } catch { return [] }
   }
   if (process.platform === 'win32') {
-    const path = executable('wt.exe');
+    const path = graphical && executable('wt.exe');
     return path ? [{ id: 'windows-terminal', name: 'Windows Terminal', placements: ['window', 'tab', 'pane'], path }] : [];
   }
   if (process.platform !== 'linux') return [];
   const applications: TerminalApplication[] = [];
-  if (process.env.DISPLAY || process.env.WAYLAND_DISPLAY) {
+  const display = process.env.DISPLAY?.match(/^:(\d+)(?:\.\d+)?$/u);
+  const wayland = process.env.WAYLAND_DISPLAY;
+  const socket = (path: string) => { try { return statSync(path).isSocket() } catch { return false } };
+  const hasX = display ? socket('/tmp/.X11-unix/X' + display[1]) : Boolean(process.env.DISPLAY && process.env.SSH_CONNECTION);
+  const hasWayland = wayland && socket(isAbsolute(wayland) ? wayland : join(process.env.XDG_RUNTIME_DIR ?? '', wayland));
+  if (graphical && (hasX || hasWayland)) {
     for (const [id, name] of [['gnome-terminal', 'GNOME Terminal'], ['konsole', 'Konsole'],
       ['xfce4-terminal', 'Xfce Terminal'], ['x-terminal-emulator', 'Terminal'], ['xterm', 'XTerm']]) {
       const path = executable(id!);
@@ -45,7 +51,7 @@ export function terminalApplications(): TerminalApplication[] {
     }
   }
   const tmux = process.env.TMUX?.split(',')[0];
-  const path = tmux && existsSync(tmux) ? executable('tmux') : undefined;
+  const path = tmux && socket(tmux) ? executable('tmux') : undefined;
   if (path) applications.push({ id: 'tmux', name: 'tmux', placements: ['tab', 'pane'], path });
   return applications;
 }
@@ -61,7 +67,7 @@ export async function launchExternalTerminal(application: TerminalApplication, i
   if (!existsSync(cli)) throw new Error('找不到当前 Mokrew 的命令行入口');
   const directory = mkdtempSync(join(tmpdir(), 'mokrew-attach-'));
   const release = () => rmSync(directory, { force: true, recursive: true });
-  const args = [process.execPath, cli, 'terminal', 'attach', input.ticket];
+  const args = [process.execPath, cli, '--terminal-attach', input.ticket];
   const file = join(directory, process.platform === 'win32' ? 'Mokrew.cmd' : 'Mokrew.command');
   try {
     if (process.platform === 'win32') {

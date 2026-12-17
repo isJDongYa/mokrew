@@ -26,7 +26,7 @@ export async function connectSsh(client: Client, host: string | undefined, json:
   if (!host) {
     const state = await client.call<RuntimeConnection>('runtime.ssh.status', {}, signal);
     const hosts = state.hosts.map(safeTerminal).join('、');
-    return { data: { hosts: state.hosts }, text: '用法  mokrew connect <SSH 主机>'
+    return { data: { hosts: state.hosts }, text: '用法  mokrew connect <SSH 主机>  或  mk conn <SSH 主机>'
       + '\n已保存  ' + (hosts || '暂无 SSH 主机') };
   }
   if (!json) process.stderr.write('正在连接 ' + safeTerminal(host) + '…\n');

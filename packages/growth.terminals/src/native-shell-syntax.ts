@@ -1,3 +1,5 @@
+import type { CommandDiagnostic } from '@mokrew/contracts/schema';
+
 export interface NativeCall {
   words: (string | null)[];
   line: number;
@@ -11,5 +13,6 @@ export interface NativeShellSyntax {
   writes: { path: string | null; line: number }[];
   checkedStructure: boolean;
   singleCommand: boolean;
-  uncertainty?: string;
+  uncertainty?: CommandDiagnostic;
+  unsupported?: CommandDiagnostic;
 }

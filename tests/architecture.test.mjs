@@ -20,7 +20,7 @@ import { Seed } from '../dist/tree/node_modules/@mokrew/seed/dist/index.js';
 import { SeedJournal } from '../dist/tree/node_modules/@mokrew/seed/dist/seed-journal.js';
 import { Soil } from '../dist/tree/node_modules/@mokrew/soil/dist/index.js';
 import { digest, receiptIssuer, trait } from '../dist/tree/node_modules/@mokrew/trait/dist/index.js';
-import { Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
+import { connectLocal, Host } from '../dist/tree/node_modules/@mokrew/tree/dist/transport.js';
 import { Store } from '../dist/tree/node_modules/@mokrew/storage/dist/index.js';
 import { defaultWorkspaceDirectory } from '../dist/tree/node_modules/@mokrew/growth.workspaces/dist/default-directory.js';
 
@@ -107,6 +107,10 @@ test('workspace databases keep accepted messages and revisioned home drafts sepa
     const asset = host.runtime.resources.create('fixture.txt', Buffer.from('draft attachment'), { workspaceId: firstId });
     const sent = await save(firstId, 'Workspace one submitted text', [asset.id]);
     const edited = await save(firstId, 'Typing continued during submission', [asset.id]);
+    const restored = { kind: 'composer', slot: 'new', workspace: firstId, composerRevision: sent.revision };
+    await assert.rejects(host.runtime.dispatch('workbench.save', { ...restored, value: sent.value }), /其他窗口已修改草稿/u);
+    const same = await host.runtime.dispatch('workbench.save', { ...restored, value: edited.value });
+    assert.equal(same.revision, edited.revision);
     await save(otherId, 'Independent workspace draft');
     for (const slot of ['first-terminal', 'second-terminal']) {
       await host.runtime.dispatch('draft.edit', { kind: 'message', workspace: firstId, slot, body: slot });
@@ -566,6 +570,23 @@ test('local command resources are released after the owning process crashes', as
   }
 });
 
+test('the same local client rediscovers a restarted runtime after losing its original socket', async t => {
+  const home = scratch(t);
+  const first = await Host.open(home);
+  let client;
+  try {
+    client = await connectLocal(home, 'tui');
+    assert.ok(client);
+    assert.equal((await client.call('runtime.snapshot')).tree, first.runtime.store.read().treeId);
+  } finally { await first.close() }
+  await assert.rejects(client.call('runtime.snapshot'));
+  const next = await Host.open(home);
+  try {
+    assert.notEqual(first.address.socket, next.address.socket);
+    assert.equal((await client.call('runtime.snapshot')).tree, next.runtime.store.read().treeId);
+  } finally { await client.close(); await next.close() }
+});
+
 test('workbench event snapshots and scoped bytes use the selected entry with the same identity and sequence', async t => {
   const home = scratch(t);
   const host = await Host.open(home);
@@ -612,6 +633,13 @@ test('workbench event snapshots and scoped bytes use the selected entry with the
     assert.equal(bound('mokrew.cli', 'mokrew.entry', 'mokrew.entry'), false);
     const file = await fetch(resourceUrl, { headers: { ...headers, 'x-mokrew-entry': 'cli' } });
     assert.equal(await file.text(), 'scoped asset');
+    for (const [range, text, expected] of [['bytes=2-4', 'ope', '2-4'], ['bytes=-5', 'asset', '7-11'], ['bytes=7-', 'asset', '7-11']]) {
+      const part = await fetch(resourceUrl, { headers: { ...headers, 'x-mokrew-entry': 'cli', range } });
+      assert.equal(part.status, 206);
+      assert.equal(part.headers.get('content-range'), 'bytes ' + expected + '/12');
+      assert.equal(await part.text(), text);
+    }
+    assert.equal((await fetch(resourceUrl, { headers: { ...headers, 'x-mokrew-entry': 'cli', range: 'bytes=12-' } })).status, 416);
     assertEntry('cli');
     await read.cancel();
   } finally { stop.abort(); await host.close() }

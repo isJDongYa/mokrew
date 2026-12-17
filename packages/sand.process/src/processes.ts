@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { openShellTerminal } from './shell-terminal.js';
+import { openShellTerminal, supportsPty } from './shell-terminal.js';
 import { launchExternalTerminal, terminalApplications } from './external-terminal.js';
 
 const portableSpawn = createRequire(import.meta.url)('cross-spawn') as typeof spawn;
@@ -53,5 +53,5 @@ function openPipe(command: string, args: string[], cwd: string, env: NodeJS.Proc
 }
 
 export const processes = Object.freeze({ spawn, openTerminal, startCommand, probeCommand, openPipe,
-  openShellTerminal, launchExternalTerminal, terminalApplications });
+  openShellTerminal, supportsPty, launchExternalTerminal, terminalApplications });
 export type ProcessEnvironment = typeof processes;

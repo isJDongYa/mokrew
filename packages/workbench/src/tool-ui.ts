@@ -1,5 +1,6 @@
 import { integer, obj, str } from '@mokrew/contracts/json-values';
-import type { ApprovalTarget, ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, GoalCheck, ResultView, Session, ToolCall } from '@mokrew/contracts/schema';
+import { answerText } from '@mokrew/contracts/questions';
 import type { Label, Snapshot } from './workbench-ui.js';
 
 type Translate = (label: Label, params?: Record<string, string | number>) => string;
@@ -8,6 +9,8 @@ const toolLabels: Record<string, Label> = {
   file_list: 'listFiles', file_read: 'readFile', file_write: 'writeFile', file_search: 'toolFileSearch',
   file_replace: 'toolFileModify', file_mkdir: 'createFolder', file_replace_all: 'replaceAll', file_delete: 'moveToTrash',
   file_inspect: 'inspectFile', file_move: 'moveFile', image_view: 'toolViewImage',
+  media_inspect: 'mediaInspect', audio_listen: 'audioListen', video_watch: 'videoWatch',
+  image_generate: 'imageGenerate', audio_generate: 'audioGenerate',
   terminal_run: 'runCommand', internal_terminal_run: 'toolTerminalRunInternal', external_terminal_run: 'toolTerminalRunExternal',
   internal_terminal_list: 'toolTerminalList', external_terminal_list: 'toolTerminalList',
   internal_terminal_open: 'toolTerminalOpen', external_terminal_open: 'toolTerminalOpenExternal',
@@ -25,6 +28,7 @@ const toolLabels: Record<string, Label> = {
   document_edit: 'editDocument', document_save: 'saveDocument', document_create: 'toolDocumentCreate',
   session_create: 'createPeerSession', session_send: 'sendToSession', session_tree: 'readSessionTree',
   session_read_turns: 'readSessionTurns', session_wait: 'waitForSession', session_stop: 'stopSession',
+  ask_user: 'askUser',
   subtask_create: 'delegateTask', subtask_list: 'listSubtasks', subtask_read_turns: 'readSubtaskTurns',
   subtask_send: 'sendToSubtask', subtask_wait: 'waitForSubtask', subtask_stop: 'stopSubtask',
   skill_list: 'toolSkillList', skill_read: 'readSkill', skill_create: 'toolSkillCreate', skill_edit: 'toolSkillEdit', skill_delete: 'toolSkillDelete',
@@ -71,8 +75,10 @@ export function approvalCapability(target?: ApprovalTarget): [Label, Label] | un
 }
 
 export function toolSession(state: Snapshot | undefined, tool: ToolCall): Session | undefined {
-  if (!tool.result?.ok || !/^(session|subtask)_/u.test(tool.name)) return undefined;
-  const result = obj(tool.result.value);
+  if (!/^(session|subtask)_/u.test(tool.name)) return undefined;
+  // Stops identify an existing chat before the user has made a decision.
+  if (!tool.result?.ok && tool.name !== 'session_stop' && tool.name !== 'subtask_stop') return undefined;
+  const result = obj(tool.result?.value);
   const id = str(result.sessionId ?? result.id ?? tool.input.session);
   const found = id && state?.sessions.find(session => session.id === id);
   return found && !found.archive ? found : undefined;
@@ -101,6 +107,17 @@ export function documentToolView(session: Session, tool: ToolCall): ResultView |
   return previous;
 }
 
+export function terminalShellStatus(value: Record<string, unknown>, tr: Translate): string | undefined {
+  const external = value.presentation === 'external';
+  if (!external && value.presentation !== 'dock' && value.presentation !== 'window') return;
+  if (value.status === 'closed') return tr('terminalClosed');
+  if (value.active === false || value.status === 'exited') return tr('terminalShellExited');
+  const attachment = external && typeof value.attached === 'boolean' ? tr(value.attached ? 'terminalAttached' : 'terminalDetached') : undefined;
+  const status = value.status === 'running' ? tr('running') : value.status === 'idle' ? tr('toolIdle')
+    : value.status === 'busy' ? tr('terminalBusy') : value.status === 'starting' ? tr('terminalStarting') : undefined;
+  return [attachment, status].filter(Boolean).join(' · ') || undefined;
+}
+
 export function describeTool(state: Snapshot | undefined, session: Session, tool: ToolCall, tr: Translate) {
   const { input, result } = tool;
   const mcp = /^mcp__(.+?)__(.+)$/u.exec(tool.name);
@@ -110,7 +127,18 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
   const query = str(input.query ?? input.search);
   let target = str(input.path ?? input.url ?? input.query ?? input.command ?? input.resource ?? input.id) || '';
   const join = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
-  if (tool.name === 'file_search' || tool.name === 'file_replace_all') target = join(query, path);
+  if (tool.question) {
+    const { questions, answers } = tool.question;
+    target = answers?.some(Boolean) ? answers.flatMap(answer => answer ? [answerText(answer)] : []).join(' · ') : questions[0]!.question;
+  } else if (tool.name === 'file_search' || tool.name === 'file_replace_all') target = join(query, path);
+  else if (['audio_listen', 'video_watch', 'media_inspect'].includes(tool.name)) {
+    const value = obj(result?.value ?? result?.summary);
+    const name = state?.resources.find(resource => resource.id === input.resource)?.name || target;
+    const count = typeof value.start === 'number' && typeof value.end === 'number' ? value.end - value.start : undefined;
+    const detail = Array.isArray(value.frames) ? '#' + value.frames.map(f => obj(f).ordinal).join(', ') :
+      typeof value.duration === 'number' ? Number(value.duration.toFixed(4)) + ' s' : count ? '#' + (Number(value.start) + 1) + '–' + value.end : '';
+    target = join(name, detail);
+  }
   else if (tool.name === 'file_move') target = [path, str(input.to)].filter(Boolean).join(' → ');
   else if (/^(?:internal|external)_browser_/u.test(tool.name)) {
     const page = state?.browser.find(page => page.id === input.id && page.sessionId === session.id);
@@ -136,22 +164,69 @@ export function describeTool(state: Snapshot | undefined, session: Session, tool
     target = join(str(entry.directoryName ?? entry.name ?? input.name ?? input.id), path ?? str(entry.language ?? input.language));
   }
   else if (tool.name.startsWith('computer_')) target = tool.authorization?.targets[0]?.label || str(input.windowId ?? input.display) || '';
-  else if (tool.name.includes('_terminal_') && !isTerminalRun(tool.name)) {
+  else if (tool.name.includes('_terminal_')) {
     const value = obj(result?.value);
-    target = str(value.title ?? value.application ?? input.cwd ?? input.application ?? input.id) || '';
+    const number = integer(value.number ?? result?.summary?.number)
+      ?? state?.terminals.find(item => item.id === input.id && item.sessionId === session.id)?.number;
+    const terminal = number ? tr('terminalTab', { number }) : undefined;
+    if (isTerminalRun(tool.name)) target = join(terminal, str(input.command));
+    else if (tool.name === 'external_terminal_connect') {
+      const external = state?.externalTerminal;
+      target = str(value.application) || external?.candidates.find(item => item.id === input.application)?.name ||
+        (external?.pending?.sessionId === session.id ? external.pending.application.name : '');
+    } else if (tool.name === 'external_terminal_list') target = str(obj(obj(value.connection).application).name) || '';
+    else if (tool.name === 'external_terminal_open' && !terminal) target = str(input.cwd)
+      || state?.workspaces.find(item => item.id === session.workspaceId)?.path || '';
+    else target = terminal ?? str(value.title ?? input.cwd) ?? '';
   }
   if (tool.name === 'terminal_run' && !target) target = state?.workspaces.find(workspace => workspace.id === session.workspaceId)?.path ?? '';
 
-  const status = tool.state === 'done' ? result?.ok ? 'completed' : 'failed' : tool.state;
   const value = { ...obj(result?.summary), ...obj(result?.value) };
   const terminalJob = isTerminalRun(tool.name) || /_terminal_read$/u.test(tool.name) && input.runId !== undefined;
   const exit = terminalJob && typeof value.code === 'number' ? value.code : undefined;
   const signal = terminalJob ? str(value.signal) : undefined;
   const failure = result?.failure ?? tool.uncertainty;
-  const statusText = terminalJob && value.status === 'running' ? tr('toolTerminalJobActive')
-    : terminalJob && value.status === 'starting' ? tr('toolTerminalJobStarting')
-    : exit !== undefined && !failure ? tr('terminalExitStatus', { code: exit }) : (failure ? undefined : signal) ?? tr(
+  const status = tool.state !== 'done' ? tool.state
+    : terminalJob && value.status === 'uncertain' ? 'uncertain'
+    : !result?.ok || failure || tool.authorization?.decision === 'deny' ? 'failed'
+    : terminalJob && (value.status === 'running' || value.status === 'starting') ? 'running'
+    : signal || (exit !== undefined && exit !== 0) ? 'failed' : 'completed';
+  const shell = status === 'completed' && !terminalJob && tool.name.startsWith('external_terminal_')
+    ? terminalShellStatus(value, tr) : undefined;
+  const answered = tool.question?.answers;
+  const questionStatus = tool.question && tr(!answered ? 'questionWaiting' : answered.some(Boolean) ? 'questionAnswered' : 'questionSkipped');
+  const statusText = questionStatus ?? shell ?? (terminalJob && failure === 'timed-out' ? tr('toolTimedOut')
+    : terminalJob && value.status === 'interrupted' ? tr('toolInterrupted')
+    : terminalJob && value.status === 'uncertain' ? tr('uncertain')
+    : terminalJob && value.status === 'running' ? tr('toolTerminalJobActive')
+    : terminalJob && value.status === 'starting' ? tr('running')
+    : exit !== undefined && (!failure || value.status === 'exited') ? tr('terminalExitStatus', { code: exit }) : (failure ? undefined : signal) ?? tr(
     failure === 'timed-out' ? 'toolTimedOut' : failure === 'cancelled' ? 'toolCancelled'
-      : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status);
-  return { title, target, status, statusText };
+      : failure === 'interrupted' ? 'toolInterrupted' : status === 'permission' ? 'approvalWaiting' : status));
+  return { title, target, status, statusText } as const;
+}
+
+export function goalCheckLog(state: Snapshot | undefined, session: Session, check: GoalCheck, tr: Translate, language: string) {
+  const entries: { glyph?: string; text: string; statusText?: string }[] = [];
+  for (const { item, evidence } of check.result?.skipped ?? []) {
+    entries.push({ glyph: 'file-search', text: item + ' · ' + evidence });
+  }
+  const seen = new Set<string>();
+  for (const step of check.steps ?? []) {
+    if (step.kind !== 'assistant') continue;
+    for (const call of step.tools) {
+      if (call.name === 'goal_check_result') continue;
+      const parent = call.name === 'goal_read_parent_turns';
+      const { title, target, statusText } = describeTool(state, session, call, tr);
+      const text = parent ? tr('goalReadTurn') : target && call.name !== 'terminal_run' ? title + ' · ' + target : title;
+      const key = text + ' ' + statusText;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      entries.push({ glyph: parent ? 'messages-square' : call.name === 'terminal_run' ? 'terminal' : 'file-text', text, statusText });
+    }
+  }
+  if (check.usage?.total !== undefined) entries.push({ text: tr('goalUsage') + ' · ' + check.usage.total.toLocaleString(language) });
+  const missing = check.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
+  if (missing) entries.push({ text: tr('providerUnreported') + ' · ' + missing });
+  return entries;
 }

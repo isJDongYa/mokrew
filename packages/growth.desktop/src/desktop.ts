@@ -144,13 +144,13 @@ async function launch(): Promise<void> {
     const owner = authorize(event);
     if (fileReady.get(owner) && typeof path === 'string') pendingFiles.delete(path);
   });
-  ipcMain.handle('mokrew/terminal-window', async (event, id: unknown) => {
+  ipcMain.handle('mokrew/terminal-window', async (event, id: unknown, activate: unknown) => {
     const owner = authorize(event);
     if (typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(id)) throw new Error('终端 ID 无效');
     const key = owner.id + ':' + id;
     const existing = terminalWindows.get(key)?.child;
     if (existing && !existing.isDestroyed()) {
-      reveal(existing);
+      if (activate !== false) reveal(existing);
       return;
     }
     const child = new BrowserWindow({ title: 'Mokrew Terminal', width: 820, height: 510, minWidth: 360, minHeight: 220,
@@ -164,7 +164,7 @@ async function launch(): Promise<void> {
       if (new URL(destination).origin !== origin) navigation.preventDefault();
     });
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    if (!app.commandLine.hasSwitch('headless')) child.once('ready-to-show', () => child.show());
+    if (!headless) child.once('ready-to-show', () => activate === false ? child.showInactive() : child.show());
     const address = new URL(url);
     address.searchParams.set('terminal', id);
     try { await child.loadURL(address.href) }

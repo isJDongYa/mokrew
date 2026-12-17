@@ -120,6 +120,7 @@
           "model.add",
           "model.show",
           "model.use",
+          "model.media",
           "model.reviewText"
         ]
       }
@@ -139,6 +140,7 @@
           "session.stop",
           "session.permissionMode",
           "approval.resolve",
+          "question.answer",
           "approval.revoke",
           "session.archive.add",
           "session.archive.list",
@@ -146,6 +148,7 @@
           "session.archive.restore",
           "session.archive.delete",
           "goal.set",
+          "goal.edit",
           "goal.show",
           "goal.pause",
           "goal.resume",
@@ -295,6 +298,8 @@
           "draft.edit",
           "draft.add",
           "draft.set",
+          "draft.directive",
+          "draft.template",
           "draft.attach",
           "draft.detach",
           "draft.copy",

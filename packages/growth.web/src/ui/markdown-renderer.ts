@@ -1,4 +1,7 @@
-import { button, element, updateIconButton } from './dom.js';
+import { markdownPalette, palettes } from '@mokrew/workbench/theme/theme';
+import type { Theme } from '@mokrew/workbench/theme/theme';
+import { codeLanguageName } from './code-languages.js';
+import { button, element, icon, updateIconButton } from './dom.js';
 import { bindMarkdownAssets } from './markdown-assets.js';
 import type { MarkdownFile } from './markdown-assets.js';
 import { highlightMarkdownCode, markdownHtml } from './markdown-engine.js';
@@ -24,39 +27,41 @@ const plugins = window as MarkdownPlugins;
 const outlineMarkers = new Set(['[toc]', '[[toc]]', '[目录]', '[[目录]]']);
 const mermaidUrl = '/preview-mermaid/mermaid.esm.min.mjs';
 type Mermaid = typeof import('mermaid').default;
-type DiagramTheme = 'light' | 'dark';
 let mermaid: Promise<Mermaid> | undefined;
-let diagramStyle: { size: number; theme: DiagramTheme } | undefined;
+let diagramStyle: { size: number; theme: Theme } | undefined;
 let diagramQueue: Promise<unknown> = Promise.resolve();
-const diagramColors = {
-  light: {
-    darkMode: false, background: '#efede8', textColor: '#362e24', primaryColor: '#e2ded6',
-    primaryBorderColor: '#7a7367', primaryTextColor: '#362e24', lineColor: '#6b635a',
-    secondaryColor: '#e9e4da', tertiaryColor: '#f7f4ed',
-  },
-  dark: {
-    darkMode: true, background: '#171717', primaryColor: '#1e1e1e', primaryBorderColor: '#3a3a3a', primaryTextColor: '#e0e0e0',
-    lineColor: '#555555', secondaryColor: '#252525', tertiaryColor: '#2a2a2a',
-    mainBkg: '#1e1e1e', nodeBorder: '#3a3a3a', nodeTextColor: '#e0e0e0',
-    clusterBkg: '#1a1a1a', clusterBorder: '#2e2e2e', clusterTitleTextColor: '#999999',
-    edgeLabelBackground: '#1e1e1e', edgeLabelColor: '#bbbbbb', titleColor: '#e0e0e0',
-    actorBorder: '#3a3a3a', actorBkg: '#1e1e1e', actorTextColor: '#e0e0e0',
-    signalColor: '#555555', signalTextColor: '#bbbbbb', labelBoxBkgColor: '#1e1e1e',
-    labelBoxBorderColor: '#3a3a3a', labelTextColor: '#bbbbbb', loopTextColor: '#999999',
-    activationBorderColor: '#3a3a3a', activationBkgColor: '#252525', sequenceNumberColor: '#666666',
-    classText: '#e0e0e0', stateLabelColor: '#bbbbbb', stateBkg: '#1e1e1e', stateBorder: '#3a3a3a',
-    stateLabelBackground: '#1e1e1e', compositeBackground: '#1a1a1a', compositeBorder: '#2e2e2e',
-    dividerColor: '#2e2e2e', edgeColor: '#555555', transitionColor: '#555555',
-    sectionBkgColor: '#252525', sectionBkgColor2: '#1e1e1e', taskBorderColor: '#3a3a3a',
-    taskBkgColor: '#2a2a2a', taskTextColor: '#e0e0e0', taskTextOutsideColor: '#999999',
-    taskTextClickableColor: '#e0e0e0', activeTaskBorderColor: '#555555', activeTaskBkgColor: '#2e2e2e',
-    gridColor: '#222222', doneTaskBorderColor: '#3a3a3a', doneTaskBkgColor: '#222222',
-    critBorderColor: '#e8832f', critBkgColor: '#2a1f15', todayLineColor: '#e8832f',
-    fillType0: '#3a3a3a', fillType1: '#444444', fillType2: '#4e4e4e', fillType3: '#585858',
-    fillType4: '#626262', fillType5: '#6c6c6c', fillType6: '#767676', fillType7: '#808080',
-    requirementBackground: '#1e1e1e', requirementBorderColor: '#3a3a3a', requirementTextColor: '#e0e0e0',
-  },
-};
+
+function diagramColors(theme: Theme) {
+  const { text, accent } = palettes[theme];
+  const colors = markdownPalette(theme);
+  const background = colors['code-bg'];
+  const node = colors['table-bg'];
+  const border = colors.guide;
+  const line = colors.muted;
+  const highlight = colors['diagram-bg'];
+  const outline = colors['diagram-outline'];
+  return {
+    darkMode: theme === 'dark', background, textColor: text, lineColor: line, titleColor: colors.heading,
+    primaryColor: node, primaryBorderColor: border, primaryTextColor: text,
+    secondaryColor: highlight, secondaryBorderColor: outline, secondaryTextColor: colors.emphasis,
+    tertiaryColor: colors['code-head'], tertiaryBorderColor: border, tertiaryTextColor: text,
+    mainBkg: node, nodeBorder: border, nodeTextColor: text, clusterBkg: colors['code-head'],
+    clusterBorder: border, clusterTitleTextColor: text, edgeLabelBackground: background, edgeLabelColor: text,
+    actorBorder: border, actorBkg: node, actorTextColor: text, actorLineColor: line,
+    signalColor: line, signalTextColor: text, labelBoxBkgColor: node, labelBoxBorderColor: border,
+    labelTextColor: text, loopTextColor: text, activationBorderColor: outline, activationBkgColor: highlight,
+    noteBkgColor: highlight, noteBorderColor: outline, noteTextColor: colors.emphasis,
+    classText: text, stateLabelColor: text, stateBkg: node, stateBorder: border,
+    stateLabelBackground: node, compositeBackground: background, compositeBorder: border,
+    dividerColor: border, edgeColor: line, transitionColor: line,
+    sectionBkgColor: colors['code-head'], sectionBkgColor2: background, taskBorderColor: border,
+    taskBkgColor: node, taskTextColor: text, taskTextOutsideColor: text, taskTextClickableColor: colors.inline,
+    activeTaskBorderColor: outline, activeTaskBkgColor: highlight, gridColor: border,
+    doneTaskBorderColor: border, doneTaskBkgColor: colors['code-head'],
+    critBorderColor: outline, critBkgColor: highlight, todayLineColor: accent,
+    requirementBackground: node, requirementBorderColor: border, requirementTextColor: text,
+  };
+}
 
 function loadMermaid(): Promise<Mermaid> {
   mermaid ??= import(mermaidUrl).then(({ default: engine }: { default: Mermaid }) => engine).catch(error => {
@@ -66,7 +71,7 @@ function loadMermaid(): Promise<Mermaid> {
   return mermaid;
 }
 
-function drawMermaid(source: string, size: number, theme: DiagramTheme, stale: () => boolean) {
+function drawMermaid(source: string, size: number, theme: Theme, stale: () => boolean) {
   const drawing = diagramQueue.then(async () => {
     if (stale()) return;
     const engine = await loadMermaid();
@@ -78,7 +83,7 @@ function drawMermaid(source: string, size: number, theme: DiagramTheme, stale: (
       engine.initialize({
         startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true,
         theme: 'base', htmlLabels: true,
-        themeVariables: { ...diagramColors[theme], fontFamily: family, fontSize: size + 'px' },
+        themeVariables: { ...diagramColors(theme), fontFamily: family, fontSize: size + 'px' },
       });
       diagramStyle = { size, theme };
     }
@@ -86,6 +91,47 @@ function drawMermaid(source: string, size: number, theme: DiagramTheme, stale: (
   });
   diagramQueue = drawing.catch(() => {});
   return drawing;
+}
+
+// Only accent unstyled outputs when Mermaid supplies unambiguous directed edge IDs.
+function highlightFlowchartOutputs(graphic: Element, theme: Theme): boolean {
+  const prefix = graphic.id + '-flowchart-';
+  const nodes = new Map<string, Element>();
+  for (const node of graphic.querySelectorAll('.node')) {
+    if (node.id.startsWith(prefix)) nodes.set(node.id.slice(prefix.length).replace(/-\d+$/u, ''), node);
+  }
+  const ids = [...nodes.keys()];
+  const sources = new Set<string>();
+  const targets = new Set<string>();
+  for (const edge of graphic.querySelectorAll('.edgePaths .flowchart-link')) {
+    const pair = /^L_(.+)_\d+$/u.exec(edge.getAttribute('data-id') ?? '')?.[1];
+    if (!pair || !edge.hasAttribute('marker-end') || edge.hasAttribute('marker-start')) return false;
+    // A node ID can itself contain the underscore used between source and target.
+    const [source, ambiguous] = ids.filter(id => pair.startsWith(id + '_') && nodes.has(pair.slice(id.length + 1)));
+    if (!source || ambiguous) return false;
+    sources.add(source);
+    targets.add(pair.slice(source.length + 1));
+  }
+  const colors = markdownPalette(theme);
+  let changed = false;
+  for (const id of targets) {
+    const node = nodes.get(id);
+    if (sources.has(id) || !node?.classList.contains('default')) continue;
+    const shape = node.querySelector<SVGElement>(':scope > .label-container');
+    const label = node.querySelector<HTMLElement>('.nodeLabel');
+    if (!shape || !label || shape.style.cssText || label.style.cssText) continue;
+    shape.style.fill = colors['diagram-bg'];
+    shape.style.stroke = colors['diagram-outline'];
+    label.style.color = colors.emphasis;
+    const box = label.closest('foreignObject');
+    if (box && label.parentElement?.style.whiteSpace === 'nowrap') {
+      // Mermaid measured the label before the weight changed.
+      box.setAttribute('overflow', 'visible');
+      label.style.fontWeight = '700';
+    }
+    changed = true;
+  }
+  return changed;
 }
 
 function headingLink(heading: PreviewHeading, css: string, text?: string): HTMLAnchorElement {
@@ -205,6 +251,12 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
     releaseAssets = bindMarkdownAssets(app, template.content, options.file);
     body.append(template.content);
     renderOutline(body, article, app);
+    if (preview) {
+      const subtitle = body.querySelector(':scope > h1:first-child + p');
+      if (subtitle?.childNodes.length === 1 && subtitle.firstElementChild?.matches('em')) {
+        subtitle.classList.add('markdown-subtitle');
+      }
+    }
     for (const table of body.querySelectorAll('table')) {
       const scroll = element('div', 'markdown-table');
       table.replaceWith(scroll);
@@ -246,6 +298,9 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
       const diagram = language === 'mermaid';
       const block = element('div', diagram ? 'markdown-mermaid' : 'markdown-code-block');
       const meta = element('div', 'markdown-code-meta');
+      const label = element('span', 'markdown-code-label');
+      const name = language === 'text' ? app.tr('text') : codeLanguageName(language);
+      label.append(icon(diagram ? 'workflow' : 'code-xml'), element('span', '', name));
       let copyTimer: number | undefined;
       const copy = button(app.tr('copy'), () => app.act(async () => {
         await navigator.clipboard.writeText(source);
@@ -263,7 +318,7 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
         copyTimer = timer;
         copyTimers.add(timer);
       }), 'copy', 'markdown-code-copy');
-      meta.append(element('span', '', language), copy);
+      meta.append(label, copy);
       pre.replaceWith(block);
       block.append(meta, pre);
       if (diagram) {
@@ -281,12 +336,14 @@ export function renderMarkdown(app: Workbench, text: string, options: MarkdownOp
           try {
             const result = await drawMermaid(source, app.fonts.conversationSize, theme, stale);
             if (!result || stale()) return;
+            const graphic = new DOMParser().parseFromString(result.svg, 'image/svg+xml').documentElement;
+            const svg = result.diagramType === 'flowchart-v2' && highlightFlowchartOutputs(graphic, theme)
+              ? new XMLSerializer().serializeToString(graphic) : result.svg;
             if (url) { URL.revokeObjectURL(url); urls.delete(url) }
-            url = URL.createObjectURL(new Blob([result.svg], { type: 'image/svg+xml' }));
+            url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
             urls.add(url);
             const image = element('img', 'markdown-diagram');
             image.alt = app.tr('markdownDiagram');
-            const graphic = new DOMParser().parseFromString(result.svg, 'image/svg+xml').documentElement;
             const width = Number(graphic.getAttribute('viewBox')?.trim().split(/\s+/u)[2]);
             if (Number.isFinite(width) && width > 0) image.style.inlineSize = width + 'px';
             image.src = url;

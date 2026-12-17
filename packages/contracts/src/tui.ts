@@ -90,6 +90,7 @@ export interface TuiMarkdownRow {
 }
 
 export interface TuiSurface {
+  copy(text: string): boolean;
   textWidth(text: string): number;
   wrap(text: string, width: number): string[];
   graphemes(text: string): string[];

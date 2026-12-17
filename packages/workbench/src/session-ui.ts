@@ -1,10 +1,23 @@
-import { checkingGoal, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
-import type { ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Turn, Workspace } from '@mokrew/contracts/schema';
+import { checkingGoal, defaultPromptId, promptVariant, providerModels, selectedModel, selectedProviderId, sessionPermissionMode, turnRequestId } from '@mokrew/contracts/schema';
+import type { ApprovalTarget, GoalCheck, ModelSelection, PermissionMode, Receipt, Session, Template, TemplateSummary, Turn, Workspace } from '@mokrew/contracts/schema';
 import { diagnosticIsLive, diagnosticMessage, receiptLookupMs, sendConfirmationMs } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice, DiagnosticSnapshot, LiveDiagnostic } from '@mokrew/contracts/diagnostics';
 import type { ConversationReference } from '@mokrew/contracts/references';
 import type { SessionHome } from './workbench.js';
 import type { Label, Snapshot } from './workbench-ui.js';
+
+/** Include child tasks, but never prompt for a different conversation's form. */
+export function sessionInputs(state: Snapshot, session?: Session) {
+  if (!session) return [];
+  return (state.mcpInputs ?? []).filter(request => {
+    const seen = new Set<string>();
+    for (let id: string | undefined = request.sessionId; id && !seen.has(id); id = state.sessions.find(item => item.id === id)?.parentId) {
+      if (id === session.id) return true;
+      seen.add(id);
+    }
+    return false;
+  });
+}
 
 export type SendMode = 'send' | 'replace' | 'steer';
 export interface Submission {
@@ -29,6 +42,29 @@ export interface DraftInput {
   permissionMode?: PermissionMode;
 }
 
+export function systemPromptOption(entry: TemplateSummary, locale = 'zh-CN', boundLanguage?: string) {
+  const { id, name, variants } = entry;
+  const variant = boundLanguage ? variants?.find(item => item.language === boundLanguage) : promptVariant(variants ?? [], locale);
+  return { id, name, isDefault: id === defaultPromptId, language: boundLanguage ?? variant?.language,
+    available: !variants || Boolean(variant) };
+}
+
+export function selectedSystemPrompt(state: Pick<Snapshot, 'templates'>, session?: Session, homeId?: string, locale = 'zh-CN') {
+  const id = (session ? session.template?.id : homeId) ?? defaultPromptId;
+  const entry = state.templates.find(item => item.id === id);
+  const language = session?.template?.language;
+  if (entry) return systemPromptOption(entry, session?.promptLanguage ?? locale, language);
+  return { id, name: session?.template?.name ?? id, isDefault: id === defaultPromptId, language, available: false };
+}
+
+export async function readSystemPrompt(prompt: ReturnType<typeof selectedSystemPrompt>, locale: string,
+  load: (args: { id: string; language: string }) => Promise<Template>) {
+  if (!prompt.available) return;
+  const value = await load({ id: prompt.id, language: prompt.language ?? locale });
+  // Existing conversations keep their exact ID and language even if the catalog changes.
+  if (value.id === prompt.id && (!prompt.language || value.language === prompt.language)) return value;
+}
+
 export const composerPermissions = [
   ['read-only', 'permissionReadOnly'], ['approval', 'permissionApproval'], ['full', 'permissionFull'],
 ] as const satisfies readonly [PermissionMode, Label][];
@@ -41,9 +77,25 @@ export const composerActionLabels = {
 export function activeTurn(session?: Session): Turn | undefined {
   return session?.turns.find(turn => turn.id === session.activeTurnId);
 }
+const failureLabels = {
+  'model-configuration': 'turnConfigError', 'model-network': 'turnNetworkError', 'model-timeout': 'turnTimedOut',
+  'model-rate-limit': 'turnRateLimit', 'model-http': 'turnServiceError', 'system-prompt': 'turnPromptError',
+} as const satisfies Record<NonNullable<Turn['failureCode']>, Label>;
+
+export function turnOutcomeLabel(turn: Turn): Label | undefined {
+  if (turn.status !== 'failed' && turn.status !== 'stopped') return;
+  if (turn.steps.some(step => step.kind === 'assistant' && step.tools.some(tool => tool.uncertainty))) return 'turnUncertain';
+  if (turn.status === 'stopped') return 'turnStopped';
+  return turn.failureCode ? failureLabels[turn.failureCode] : 'turnFailed';
+}
+
 export function goalStateLabel(session: Session): Label {
+  if (session.goal?.pendingRequestId && session.goal.status === 'active') return 'goalQueued';
+  if (session.goal?.blockedTurnId) return 'goalRunFailed';
+  if (session.goal?.reason && session.turns.at(-1)?.goalCheck?.status === 'failed') return 'goalCheckFailed';
   switch (session.goal?.status) {
     case 'complete': return 'goalComplete';
+    case 'partial': return 'goalPartial';
     case 'paused': return 'goalPaused';
     case 'blocked': return 'goalBlocked';
     default: return checkingGoal(session) ? 'goalChecking' : 'goalRunning';
@@ -53,6 +105,7 @@ export function goalCheckLabel(check: GoalCheck): Label {
   if (check.status === 'running') return 'goalChecking';
   if (check.status === 'failed') return 'goalCheckFailed';
   if (check.status === 'stopped') return 'goalCheckStopped';
+  if (check.result?.outcome === 'partial') return 'goalPartial';
   if (check.result?.outcome === 'complete') return 'goalComplete';
   return check.result?.outcome === 'blocked' ? 'goalBlocked' : 'goalGap';
 }
@@ -87,7 +140,7 @@ export function composerButtons(value: DraftInput, session: Session | undefined,
   const retry = Boolean(value.submission);
   const canSend = Boolean(value.text.trim() || !value.directive && value.references.length) && hasModel && !(value.replace && session?.replacement);
   const action: keyof typeof composerActionLabels = busy ?? (waiting ? 'stop' : retry ? 'retry' : canSend ? value.replace ? 'replace' : active ? 'queue' : 'send'
-    : active || checkingGoal(session) ? 'stop' : 'send');
+    : !value.directive && (active || checkingGoal(session)) ? 'stop' : 'send');
   return { action, active, waiting, retry, busy, canSend, disabled: Boolean(busy || checkingReferences && action !== 'stop') || action === 'send' && !canSend,
     alternatives: Boolean(active && !value.directive && !busy && ['queue', 'replace', 'retry'].includes(action)) };
 }
@@ -213,10 +266,10 @@ export function resolveSessionHome(workspaces: readonly Workspace[], defaultWork
 
 export function pendingApproval(session?: Session) {
   const turn = activeTurn(session);
-  if (!session || turn?.status !== 'waiting') return undefined;
+  if (!session || session.replacement || turn?.status !== 'waiting') return undefined;
   for (const step of turn.steps) {
     if (step.kind !== 'assistant') continue;
-    const call = step.tools.find(tool => tool.state === 'permission' && tool.authorization);
+    const call = step.tools.find(tool => tool.state === 'permission' && tool.authorization && !tool.authorization.decision);
     if (call?.authorization) return { session, turn, call, request: call.authorization };
   }
 }
@@ -230,7 +283,6 @@ export function approvalOptions(pending: NonNullable<ReturnType<typeof pendingAp
 }
 
 export function approvalLabels(pending: NonNullable<ReturnType<typeof pendingApproval>>): { title: Label; allow: Label } {
-  if (pending.request.once && pending.call.name === 'session_stop') return { title: 'confirmSessionStop', allow: 'confirmStopAction' };
   return pending.request.once ? { title: 'approvalOnceRequired', allow: 'approvalAllowOnce' }
     : { title: 'approvalRequired', allow: 'approvalAllow' };
 }

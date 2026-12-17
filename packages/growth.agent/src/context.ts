@@ -1,5 +1,5 @@
-import type { ContextOptions, HistorySummary, ImagePart, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
-import { sessionPermissionMode } from '@mokrew/contracts/schema';
+import type { ContextOptions, HistorySummary, ImagePart, MediaCapabilities, MediaInput, Input, ModelMessage, ModelReply, ModelSelection, PermissionMode, Session, ToolDescription, Turn } from '@mokrew/contracts/schema';
+import { defaultPromptId, sessionPermissionMode } from '@mokrew/contracts/schema';
 import { DiagnosticError, diagnosticMessage } from '@mokrew/contracts/diagnostics';
 import type { DiagnosticNotice } from '@mokrew/contracts/diagnostics';
 import { resourceReferenceIds } from '@mokrew/contracts/references';
@@ -26,18 +26,27 @@ export class ContextBuilder {
     if (includeImages) for (const id of resourceReferenceIds(input.references)) {
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
       const asset = this.resources.get(id, scope);
-      if (images.has(asset.mime)) parts.push({ mime: asset.mime, data: this.resources.bytes(id, scope).toString('base64') });
+      if (!asset.mediaOrigin && images.has(asset.mime)) parts.push({ mime: asset.mime, data: this.resources.bytes(id, scope).toString('base64') });
     }
     const text = mode ? `${input.prompt}\n\n[CURRENT PERMISSION MODE]\n${mode}\n[/CURRENT PERMISSION MODE]` : input.prompt;
     return { role: 'user', text, images: parts.length ? parts : undefined };
   }
 
   private history(session: Session, select: ModelSelection,
-    current: { turn?: Turn; input?: Input; mode: PermissionMode }, includeImages: boolean, imageUnavailable: () => void): HistoryBlock[] {
+    current: { turn?: Turn; input?: Input; mode: PermissionMode }, includeImages: boolean, imageUnavailable: () => void, capabilities?: MediaCapabilities): HistoryBlock[] {
     const result: HistoryBlock[] = [];
-    const userMessage = (input: Input) => this.inputMessage(session, input, includeImages,
-      input === current.input ? current.mode : undefined);
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
+    const userMessage = (input: Input) => {
+      if (input !== current.input) return this.inputMessage(session, input, includeImages);
+      const { goal } = session;
+      if (goal?.revision && active?.goalId === goal.id && goal.status === 'active' &&
+        (active.goalRevisionAtStart !== goal.revision || (!input.directive && input.source.kind !== 'goal'))) {
+        const label = session.promptLanguage === 'en-US' ? 'Updated session goal. This supersedes the previous goal.'
+          : '会话目标已更新，请以此目标为准。';
+        input = { ...input, prompt: input.prompt + '\n\n' + label + '\n' + goal.objective };
+      }
+      return this.inputMessage(session, input, includeImages, current.mode);
+    };
     const latestDesktopFrame = active?.steps.flatMap(step => step.kind === 'assistant' ? step.tools : [])
       .findLast(call => desktopShots.has(call.name) && call.result?.resources?.length);
     for (const [index, turn] of session.turns.entries()) {
@@ -54,27 +63,83 @@ export class ContextBuilder {
         const required = live && ((step === latestAssistant && item.tools.length > 0) || item.tools.some(call => call.state !== 'done'));
         const messages: ModelMessage[] = [];
         result.push({ turn, position, priority: required ? 3 : priority, messages });
-        if (!item.text && !item.tools.length && !item.continuation) continue;
+        if (!item.text && !item.content?.length && !item.tools.length && !item.continuation) continue;
+        const refs = item.content?.flatMap(b => b.type === 'text' ? [] : [`[${b.type} resource=${b.resource} ${b.name}]`]);
+        let continuation = sameModel(item.continuationModel ?? turn.model, select) ? item.continuation : undefined;
+        if (refs?.length && continuation) {
+          const text = refs.join('\n');
+          if (Array.isArray(continuation.geminiParts)) continuation = { ...continuation,
+            geminiParts: [{ text }, ...continuation.geminiParts] };
+          else if (Array.isArray(continuation.responsesItems)) continuation = { ...continuation,
+            responsesItems: [{ role: 'assistant', content: text }, ...continuation.responsesItems] };
+        }
         messages.push({
-          role: 'assistant', text: item.text, calls: item.tools.map(({ id, name, input }) => ({ id, name, input })),
-          continuation: sameModel(item.continuationModel ?? turn.model, select) ? item.continuation : undefined,
+          role: 'assistant', text: item.content?.map(part => part.type === 'text' ? part.text :
+            `[${part.type} resource=${part.resource} ${part.name}]${part.transcript ?? ''}`).join('\n') || item.text, calls: item.tools.map(({ id, name, input }) => ({ id, name, input })),
+          continuation,
         });
         const previews = new Map<string, boolean>();
+        const media: MediaInput[] = [];
+        let inputBytes = 0;
+        const mediaLimit = capabilities?.maxInputBytes ?? 14 * 1024 * 1024;
         for (const call of item.tools) {
           const scope = { sessionId: session.id, workspaceId: session.workspaceId };
           const original = call.result;
-          if (!includeImages && turn === active && original?.resources?.some(id => images.has(this.resources.get(id, scope).mime))) imageUnavailable();
+          let note = '';
+          const selectedMedia = ['audio_listen', 'video_watch', 'image_view'].includes(call.name);
+          const observe = turn === active && (!selectedMedia || step === latestAssistant)
+            && call.name !== 'image_generate' && call.name !== 'audio_generate';
+          if (observe && !includeImages && original?.resources?.some(id => images.has(this.resources.get(id, scope).mime))) {
+            imageUnavailable();
+            note = '当前模型不支持图像，尚未看到图像。';
+          }
+          if (observe && (call.name === 'audio_listen' || call.name === 'video_watch')) {
+            const previous = media.length;
+            for (const id of original?.resources ?? []) {
+              const asset = this.resources.get(id, scope);
+              if (asset.mediaOrigin !== 'observation' || !/^(audio|video)\//u.test(asset.mime)) continue;
+              const type = asset.mime.startsWith('video/') ? 'video' : 'audio';
+              const sound = (original?.value as { includeAudio?: boolean } | undefined)?.includeAudio;
+              if (type === 'audio' ? !capabilities?.audioInput : !capabilities?.videoInput || sound && !capabilities.videoAudio) {
+                note = '模型不支持该原生媒体或所选音轨，未发送。请改用独立帧、单独音轨或本地数值分析，并说明实际依据。';
+                continue;
+              }
+              if (capabilities?.maxDuration && (asset.duration ?? 0) > capabilities.maxDuration) {
+                note = '超过模型时长上限，未发送。请分段读取。';
+                continue;
+              }
+              const bytes = this.resources.bytes(id, scope);
+              if (bytes.length + inputBytes > mediaLimit) {
+                note = '超过模型媒体大小上限，未发送。请分段读取。';
+                continue;
+              }
+              inputBytes += bytes.length;
+              media.push({ type, mime: asset.mime, data: bytes.toString('base64'), duration: asset.duration });
+            }
+            if (note) {
+              for (const skipped of media.splice(previous)) inputBytes -= Buffer.byteLength(skipped.data, 'base64');
+            }
+          }
+          if (observe && includeImages && selectedMedia && original?.resources?.length) {
+            const size = original.resources.reduce((sum, id) => {
+              const asset = this.resources.get(id, scope);
+              return sum + (images.has(asset.mime) ? (asset.size ?? this.resources.bytes(id, scope).length) : 0);
+            }, 0);
+            if (inputBytes + size > mediaLimit) note = '图像总量超过模型限制，未发送。请按较小宽度或更少帧读取。';
+            else inputBytes += size;
+          }
           messages.push({
             role: 'tool', callId: call.id, name: call.name,
-            result: original ?? { ok: false, failure: 'cancelled', text: call.state === 'uncertain' ? '操作结果不确定' : '调用在轮次结束前取消' },
+            result: original && note ? { ...original, text: original.text + '\n' + note } : original ?? { ok: false, failure: 'cancelled', text: call.state === 'uncertain' ? '操作结果不确定' : '调用在轮次结束前取消' },
           });
-          if (includeImages && turn === active) {
+          if (includeImages && observe && !note) {
             const desktop = desktopShots.has(call.name);
             if (!desktop || call === latestDesktopFrame) {
               for (const id of original?.resources ?? []) previews.set(id, desktop || previews.get(id) === true);
             }
           }
         }
+        if (media.length) messages.push({ role: 'user', text: '本轮工具选取的媒体片段，按调用顺序排列。', media });
         if (previews.size) {
           const scope = { sessionId: session.id, workspaceId: session.workspaceId };
           const visuals = [...previews].flatMap(([id, desktop]): ImagePart[] => {
@@ -100,6 +165,12 @@ export class ContextBuilder {
     let system: string;
     try { system = session.goalChecker ? session.systemPrompt : this.renderSystemPrompt(session) }
     catch (error) { throw new DiagnosticError('system-prompt', diagnosticMessage(error)) }
+    if (!session.goalChecker && session.template?.id === defaultPromptId) {
+      const available = tools.map(tool => tool.name).filter(name => /^(?:(?:internal_|external_)?(?:terminal|browser)|computer|web)_/u.test(name));
+      const en = session.promptLanguage === 'en-US';
+      system += (en ? '\n\nHost tools available for this request\n' : '\n\n本次请求可用的运行端工具\n')
+        + (available.join(', ') || (en ? 'None' : '无'));
+    }
     const active = session.turns.find(turn => turn.id === session.activeTurnId);
     const turn = active ?? session.turns.at(-1);
     const current = { turn, input: turn?.steps.findLast(step => step.kind === 'supplement')?.input ?? turn?.input,
@@ -120,15 +191,19 @@ export class ContextBuilder {
         .flatMap(block => block.messages);
       return { system, messages, ...requestBudget(messages, output), summaries: [], warnings: [] };
     }
-    if (model.vision === false) {
+    const vision = model.media?.imageInput ?? model.vision;
+    if (vision === false) {
       const scope = { workspaceId: session.workspaceId, sessionId: session.id };
       const inputs = active ? [active.input, ...active.steps.flatMap(step => step.kind === 'supplement' ? [step.input] : [])] : [];
-      if (inputs.some(input => resourceReferenceIds(input.references).some(id => images.has(this.resources.get(id, scope).mime)))) {
+      if (inputs.some(input => resourceReferenceIds(input.references).some(id => {
+        const asset = this.resources.get(id, scope);
+        return !asset.mediaOrigin && images.has(asset.mime);
+      }))) {
         throw new DiagnosticError('model-configuration', '此模型不支持图像引用，请选择有视觉能力的模型');
       }
     }
     let withheldImage = false;
-    const blocks = this.history(session, select, current, model.vision !== false, () => { withheldImage = true });
+    const blocks = this.history(session, select, current, vision !== false, () => { withheldImage = true }, model.media);
     const required = blocks.filter(block => block.priority === 3).flatMap(block => block.messages);
     const { inputBudget, outputBudget } = requestBudget(required, output);
     const { messages, summaries, warning } = await projectHistory({ session, select, signal, system, tools, blocks,

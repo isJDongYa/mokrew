@@ -1,17 +1,21 @@
-import { describeTool, isTerminalRun } from '@mokrew/workbench/tool-ui';
+import { describeTool, goalCheckLog, isTerminalRun } from '@mokrew/workbench/tool-ui';
 import { obj, str } from '@mokrew/contracts/json-values';
-import type { Input, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
+import type { GoalCheck, Input, Session, ToolCall, Turn } from '@mokrew/contracts/schema';
+import { questionHistory } from '@mokrew/contracts/questions';
 import { referenceLabel } from '@mokrew/contracts/references';
-import { goalCheckLabel } from '@mokrew/workbench/session-ui';
+import { goalCheckLabel, turnOutcomeLabel } from '@mokrew/workbench/session-ui';
 import type { TuiLineViewport, TuiMarkdownRow, TuiSurface } from '@mokrew/contracts/tui';
 import type { Label, Snapshot } from '@mokrew/workbench/workbench-ui';
-import type { Tone } from './view.js';
+import type { Marker, Tone } from './view.js';
 
 export interface OutputSource { resource: string; title: string; result?: boolean }
 export interface Row {
   text: string;
   tone?: Tone;
   wide?: boolean;
+  rightWidth?: number;
+  panel?: { kind: 'assistant' | 'detail' | 'aside'; width: number };
+  marker?: Marker;
   markdown?: TuiMarkdownRow;
   anchor?: { id: string; inset: number };
   disclosure?: string;
@@ -21,27 +25,47 @@ type Translator = (label: Label, values?: Record<string, string | number>) => st
 
 export const clean = (value: string): string => value.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
 
-function toolLine(snapshot: Snapshot, session: Session, tool: ToolCall, tr: Translator): string {
-  const { title, target, statusText } = describeTool(snapshot, session, tool, tr);
-  const description = target.replace(/[\r\n]+/g, ' ').replace(/https?:\/\/[^/\s:@]+:[^/\s@]+@/gi, 'https://••••@')
+function toolDescription(target: string): string {
+  return target.replace(/[\r\n]+/g, ' ').replace(/https?:\/\/[^/\s:@]+:[^/\s@]+@/gi, 'https://••••@')
     .replace(/((?:token|secret|api[_-]?key|password)[=: ]+)[^\s]+/gi, '$1••••').slice(0, 160);
-  return [title, description, statusText].filter(Boolean).join(' · ');
 }
 
-export function progress(snapshot: Snapshot, session: Session, turn: Turn, tr: Translator): Row {
-  const tools = turn.steps.findLast(step => step.kind === 'assistant');
-  const calls = tools?.kind === 'assistant' ? tools.tools : [];
-  const approval = calls.find(call => call.state === 'permission');
-  if (approval && turn.status === 'waiting') return { text: toolLine(snapshot, session, approval, tr), tone: 'accent' };
-  if (turn.status === 'stopping') return { text: tr('stopping'), tone: 'muted' };
-  const running = calls.filter(call => call.state === 'running');
-  const current = running.length ? running : turn.stage === 'tools' ? calls.filter(call => call.state === 'pending').slice(0, 1) : [];
-  if (current.length) {
-    const text = current.slice(0, 2).map(call => toolLine(snapshot, session, call, tr)).join(' ｜ ');
-    return { text: text + (current.length > 2 ? ' · +' + (current.length - 2) : ''), tone: 'accent' };
+function toolMarker(tool: ToolCall): Marker {
+  if (tool.state === 'uncertain' || tool.uncertainty) return { text: '?', tone: 'warning' };
+  if (tool.state === 'permission') return { text: '!', tone: 'warning' };
+  if (tool.question && !tool.question.answers) return { text: '?', tone: 'info' };
+  if (tool.state === 'running') return { text: '…', tone: 'info' };
+  if (tool.state === 'pending') return { text: '○', tone: 'muted' };
+  if (!tool.result?.ok || tool.result.failure) return { text: '×', tone: 'danger' };
+  if (isTerminalRun(tool.name)) {
+    const value = { ...obj(tool.result.summary), ...obj(tool.result.value) };
+    if (value.status === 'running' || value.status === 'starting') return { text: '…', tone: 'info' };
+    if (typeof value.code === 'number' && value.code !== 0 || value.signal) return { text: '×', tone: 'danger' };
   }
-  return { text: tr('generatingReply'), tone: 'muted' };
+  return { text: '✓', tone: 'success' };
 }
+
+function toolRow(snapshot: Snapshot, session: Session, tool: ToolCall, tr: Translator, open: boolean): Row {
+  const { title, target, statusText } = describeTool(snapshot, session, tool, tr);
+  const marker = toolMarker(tool);
+  return {
+    text: [title, toolDescription(target), statusText === tr('completed') ? '' : statusText].filter(Boolean).join(' · '),
+    tone: marker.tone === 'danger' || marker.tone === 'warning' ? marker.tone : 'secondary',
+    marker: { ...marker, open },
+  };
+}
+
+export function goalTone(label: Label): Tone {
+  switch (label) {
+    case 'goalBlocked': case 'goalCheckFailed': case 'goalRunFailed': return 'danger';
+    case 'goalComplete': return 'success';
+    case 'goalGap': case 'goalPartial': return 'warning';
+    case 'goalPaused': case 'goalQueued': case 'goalCheckStopped': return 'muted';
+    default: return 'info';
+  }
+}
+
+const timelineTextWidth = (width: number) => Math.max(2, width - 4);
 
 function settled(turn: Turn, activeId?: string): boolean {
   return turn.id !== activeId && (turn.status === 'complete' || turn.status === 'stopped' || turn.status === 'failed');
@@ -54,6 +78,7 @@ function sameInput(a: Input, b: Input): boolean {
 
 function sameTranscript(a: Turn, b: Turn): boolean {
   return a === b || a.id === b.id && a.status === b.status && sameInput(a.input, b.input)
+    && a.interruptedText === b.interruptedText && a.failureCode === b.failureCode
     && a.steps.length === b.steps.length && a.steps.every((step, index) => {
       const other = b.steps[index];
       return step === other || (step.kind === 'supplement' ? other?.kind === 'supplement' && sameInput(step.input, other.input)
@@ -82,6 +107,7 @@ export class ConversationBody {
 
   toggle(session: string, id: string): void {
     if (!this.shown.delete(id)) this.shown.add(id);
+    else this.shown.delete(id + ':log');
     this.caches.delete(session);
   }
 
@@ -90,15 +116,31 @@ export class ConversationBody {
       .map(markdown => ({ text: markdown.text, wide: markdown.wide, markdown, tone }));
   }
 
-  private request(input: Input, width: number): Row[] {
-    return [
-      ...(input.text ? this.prose(input.text, width, 'accent') : []),
-      ...input.references.flatMap(ref => this.surface.wrap('↳ ' + clean(referenceLabel(ref)), width)
-        .map(text => ({ text, tone: 'muted' as const }))),
-    ];
+  private request(input: Input, width: number, tr: Translator, status?: string): Row[] {
+    if (input.source.kind === 'goal') {
+      const label = '↳ ' + tr('goalContinuation');
+      const room = width - this.surface.textWidth(label) - 2;
+      const text = room < 4 ? label : '─'.repeat(Math.floor(room / 2)) + ' ' + label + ' ' + '─'.repeat(Math.ceil(room / 2));
+      return [{ text, tone: 'muted' }];
+    }
+    const rows: Row[] = [];
+    const limit = Math.min(80, Math.floor(width * .9));
+    const append = (value: string, tone: 'user' | 'muted') => {
+      const padding = tone === 'user' ? 2 : 0;
+      const lines = this.surface.wrap(clean(value).replaceAll('\t', '    '), limit - padding);
+      // Anchor the whole message on the right, keeping its wrapped lines left-aligned.
+      const rightWidth = lines.reduce((longest, line) => Math.max(longest, this.surface.textWidth(line)), 0) + padding;
+      for (const text of lines) rows.push({ text, tone, rightWidth });
+    };
+    if (input.directive === 'goal') append(tr('goal'), 'muted');
+    for (const ref of input.references) append('↳ ' + referenceLabel(ref), 'muted');
+    if (input.text.trim()) append(input.text, 'user');
+    if (status) append(status, 'muted');
+    return rows;
   }
 
   private details(snapshot: Snapshot, session: Session, turn: Turn, tool: ToolCall, width: number, tr: Translator): Row[] {
+    if (tool.question) return this.prose(questionHistory(tool.question, tr('questionSkipped')), width);
     const result = tool.result;
     const output = snapshot.terminalStreams[session.id];
     const live = output?.turnId === turn.id && output.callId === tool.id && tool.state === 'running' ? output.text : undefined;
@@ -117,7 +159,20 @@ export class ConversationBody {
     return [...rows, ...outputRows];
   }
 
-  private rows(snapshot: Snapshot, session: Session, turn: Turn, width: number, tr: Translator): Row[] {
+  private goalDetails(check: GoalCheck, width: number, tr: Translator): Row[] {
+    if (check.status === 'running') return this.prose(tr('goalCheckingNow'), width, 'muted');
+    if (check.status === 'failed') return this.prose(tr('goalCheckUnavailable'), width, 'danger');
+    const { result } = check;
+    const skipped = result?.skipped?.map(({ item, reason }) => item + ' · ' + reason);
+    const rows: Row[] = [];
+    for (const [label, items] of [['goalEvidence', result?.evidence], ['goalGaps', result?.gaps],
+      ['goalSkipped', skipped], ['goalNotes', result?.notes]] as const) {
+      if (items?.length) rows.push(...this.prose(tr(label) + '\n' + items.map(item => '- ' + item).join('\n'), width));
+    }
+    return rows;
+  }
+
+  private rows(snapshot: Snapshot, session: Session, turn: Turn, width: number, language: string, tr: Translator): Row[] {
     const rows: Row[] = [];
     const block = (id: string, content: Row[], separate = false) => {
       if (!content.length) return;
@@ -128,65 +183,79 @@ export class ConversationBody {
         inset += row.text.length;
       }
     };
+    // Replies have two cells of padding on either side. A detail rail takes the same
+    // four cells on the left, so wide code, tables and tool output share one pager.
+    const inner = timelineTextWidth(width);
+    const panel = (id: string, kind: 'assistant' | 'detail' | 'aside', content: Row[]) => {
+      const longest = content.reduce((max, row) => Math.max(max, this.surface.textWidth(row.text)), 0);
+      const frame = { kind, width: Math.min(inner, longest) };
+      for (const row of content) row.panel = frame;
+      block(id, content, kind === 'assistant');
+    };
+    const reply = (id: string, text: string) => panel(id, 'assistant', this.prose(text, inner, 'assistant'));
     const thought = (step: string, text?: string) => {
       if (!text?.trim()) return;
       const id = turn.id + ':thought:' + step;
       const show = this.shown.has(id);
-      block(id, [{ text: (show ? '▾ ' : '▸ ') + tr('modelReasoning'), tone: 'muted', disclosure: id }], true);
-      if (show) block(id + ':body', this.prose(text, width, 'muted'));
+      block(id, [{ text: tr('modelReasoning'), tone: 'muted', disclosure: id, marker: { text: show ? '▾' : '▸', tone: 'muted' } }], true);
+      if (show) panel(id + ':body', 'aside', this.prose(text, inner, 'muted'));
     };
-    const source = turn.input.source.kind === 'goal' ? 'goalContinuation' : turn.input.directive === 'goal' ? 'goal' : undefined;
-    block(turn.input.requestId, [...(source ? [{ text: tr(source), tone: 'muted' as const }] : []), ...this.request(turn.input, width)]);
+    block(turn.input.requestId, this.request(turn.input, width, tr));
     for (const [index, step] of turn.steps.entries()) {
-      if (step.kind === 'supplement') { block(step.input.requestId, this.request(step.input, width), true); continue }
+      if (step.kind === 'supplement') { block(step.input.requestId, this.request(step.input, width, tr), true); continue }
       const key = String(index);
       thought(key, step.reasoning);
-      if (step.text) block(turn.id + ':reply:' + key, this.prose(step.text, width), true);
+      if (step.text) reply(turn.id + ':reply:' + key, step.text);
       for (const tool of step.tools) {
         const id = turn.id + ':tool:' + tool.id;
         const show = this.shown.has(id);
-        block(id, [{ text: (show ? '▾ ' : '▸ ') + toolLine(snapshot, session, tool, tr), disclosure: id,
-          tone: tool.result?.ok === false ? 'danger' : tool.readOnly && tool.state === 'done' ? 'muted' : 'accent' }]);
+        block(id, [{ ...toolRow(snapshot, session, tool, tr, show), disclosure: id }], rows.at(-1)?.panel?.kind === 'assistant');
         if (show) {
-          const output = this.details(snapshot, session, turn, tool, width, tr);
-          block(id + ':body', output.length ? output : [{ text: tr('none'), tone: 'muted' }]);
+          const output = this.details(snapshot, session, turn, tool, inner, tr);
+          panel(id + ':body', 'detail', output.length ? output : [{ text: tr('none'), tone: 'muted' }]);
         }
       }
     }
-    for (const input of turn.supplements) block(input.requestId, [{ text: tr('received'), tone: 'muted' }, ...this.request(input, width)], true);
-    for (const input of turn.cancelledSupplements) block(input.requestId, this.request(input, width), true);
+    for (const input of turn.supplements) block(input.requestId, this.request(input, width, tr, tr('received')), true);
+    for (const input of turn.cancelledSupplements) block(input.requestId, this.request(input, width, tr), true);
     const stream = snapshot.streams[session.id];
-    if (stream?.turnId === turn.id && turn.stage === 'model') {
+    if (stream?.turnId === turn.id && turn.stage === 'model' && !settled(turn)) {
       const index = String(turn.steps.length);
       thought(index, stream.reasoning);
-      if (stream.text) block(turn.id + ':reply:' + index, this.prose(stream.text, width), true);
+      if (stream.text) reply(turn.id + ':reply:' + index, stream.text);
     }
     if (['running', 'waiting', 'stopping'].includes(turn.status)
       && (turn.stage === 'model' && !(stream?.turnId === turn.id && stream.text) || turn.status === 'stopping')) {
-      block(turn.id + ':progress', [progress(snapshot, session, turn, tr)], true);
+      const label = turn.status === 'stopping' ? 'stopping' : 'generatingReply';
+      block(turn.id + ':progress', [{ text: '… ' + tr(label), tone: 'muted' }], true);
+    }
+    if (turn.interruptedText) reply(turn.id + ':interrupted', turn.interruptedText);
+    const outcome = turnOutcomeLabel(turn);
+    if (outcome) {
+      const failed = turn.status === 'failed';
+      block(turn.id + ':outcome', [{ text: (failed ? '× ' : '■ ') + tr(outcome), tone: failed ? 'danger' : 'muted' }], true);
     }
     const check = turn.goalCheck;
     if (check) {
-      const id = turn.id + ':goal-check';
+      const id = turn.id + ':goal-check:' + check.turnId;
       const shown = this.shown.has(id);
-      block(id, [{ text: (shown ? '▾ ' : '▸ ') + tr('goalCheck') + ' · ' + tr(goalCheckLabel(check)), tone: 'muted', disclosure: id }], true);
+      const skipped = check.result?.skipped?.length;
+      const brief = !shown && [check.result?.gaps[0], skipped && tr('goalSkippedCount', { count: skipped })].filter(Boolean).join(' · ');
+      const label = goalCheckLabel(check);
+      const title = [tr('goalCheck'), tr(label), brief && clean(brief).replace(/\s+/gu, ' ')].filter(Boolean).join(' · ');
+      block(id, [{ text: title, tone: 'normal', disclosure: id,
+        marker: { text: '◎', tone: goalTone(label), open: shown } }], true);
       if (shown) {
-        if (check.usage?.total !== undefined) block(id + ':usage', [{ text: tr('goalUsage') + ' · ' + check.usage.total, tone: 'muted' }]);
-        const missing = check.usageAttempts?.filter(attempt => attempt.usage?.total === undefined).length;
-        if (missing) block(id + ':unreported', [{ text: tr('providerUnreported') + ' · ' + missing, tone: 'muted' }]);
-        for (const [label, items] of [['goalEvidence', check.result?.evidence], ['goalGaps', check.result?.gaps], ['goalNotes', check.result?.notes]] as const) {
-          if (items?.length) block(id + ':' + label, this.prose(tr(label) + '\n' + items.map(item => '- ' + item).join('\n'), width));
-        }
-        for (const step of check.steps ?? []) {
-          if (step.kind !== 'assistant') continue;
-          if (step.text) block(id + ':reply', this.prose(step.text, width));
-          for (const call of step.tools) {
-            const toolId = id + ':tool:' + call.id;
-            const open = this.shown.has(toolId);
-            block(toolId, [{ text: (open ? '▾ ' : '▸ ') + toolLine(snapshot, session, call, tr), tone: 'muted', disclosure: toolId }]);
-            if (open) block(toolId + ':body', this.details(snapshot, session, turn, call, width, tr));
-          }
-        }
+        const logId = id + ':log';
+        const log = goalCheckLog(snapshot, session, check, tr, language);
+        const audit = log.length > 0 && this.shown.has(logId);
+        const body = audit ? log.flatMap(({ text, statusText }) => {
+          const line = statusText ? toolDescription(text) + ' · ' + statusText : text;
+          return this.surface.wrap(clean(line), inner).map(text => ({ text, tone: 'muted' as const }));
+        }) : this.goalDetails(check, inner, tr);
+        if (!body.length && !log.length) body.push({ text: tr('goalNoLog'), tone: 'muted' });
+        panel(id + ':body', 'aside', body);
+        if (log.length) panel(logId, 'aside', [{ text: audit ? '← ' + tr('goalDetails') : tr('goalAudit') + ' →', tone: 'accent', disclosure: logId }]);
       }
     }
     rows.push({ text: '' });
@@ -220,7 +289,7 @@ export class ConversationBody {
     for (; count < session.turns.length; count++) {
       const turn = session.turns[count]!;
       if (!settled(turn, session.activeTurnId)) break;
-      const rows = this.rows(snapshot, session, turn, width, tr);
+      const rows = this.rows(snapshot, session, turn, width, language, tr);
       offsets.push({ id: turn.id, line: index.length });
       this.indexBlocks(blocks, rows, index.length);
       index.append(rows);
@@ -241,7 +310,7 @@ export class ConversationBody {
     let columns = history.columns;
     for (const turn of session.turns.slice(history.settled)) {
       offsets.push({ id: turn.id, line: history.index.length + tail.length });
-      const rows = this.rows(snapshot, session, turn, width, tr);
+      const rows = this.rows(snapshot, session, turn, width, language, tr);
       this.indexBlocks(blocks, rows, history.index.length + tail.length);
       tail.push(...rows);
       for (const row of rows) if (row.wide) columns = Math.max(columns, this.surface.textWidth(row.text));
@@ -264,7 +333,7 @@ export class ConversationBody {
       return rows;
     };
     return {
-      length: history.index.length + tail.length, columns,
+      length: history.index.length + tail.length, columns, textWidth: timelineTextWidth(width),
       locate(line: number) {
         const at = slice(line, line + 2).find(row => row.anchor)?.anchor;
         const turn = turnAt(line);

@@ -14,12 +14,13 @@ export function workspacePathLabel(path: string, root?: string): string {
   return path;
 }
 
-export function searchHitRow(hit: FileSearchHit, path: string, position: string, matcher: RegExp, open: () => void, preview?: string): HTMLButtonElement {
+export function searchHitRow(hit: FileSearchHit, path: string, position: string, matcher: RegExp, open: () => void,
+  { preview, contextBefore = 16 }: { preview?: string; contextBefore?: number } = {}): HTMLButtonElement {
   const row = button(path + ' · ' + position, open, undefined, 'search-hit');
   row.title = hit.path + ':' + hit.line + ':' + hit.column;
   const location = element('span', 'search-location', path);
   const line = element('span', 'search-excerpt');
-  const start = Math.max(0, hit.column - 17);
+  const start = Math.max(0, hit.column - 1 - contextBefore);
   const end = Math.min(hit.text.length, hit.column + hit.length + 120);
   const snippet = hit.text.slice(start, end).trim();
   if (start) line.append('…');

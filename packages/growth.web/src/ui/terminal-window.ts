@@ -9,6 +9,9 @@ import { installTypography } from './typography.js';
 export async function showTerminalWindow(id: string): Promise<void> {
   const host = document.querySelector<HTMLElement>('#workbench')!;
   const notice = document.querySelector<HTMLElement>('#notice')!;
+  // The normal activity rail and dock grid would share the terminal's height.
+  host.replaceChildren();
+  document.querySelector<HTMLElement>('#status')!.hidden = true;
   host.dataset.terminalWindow = '';
   host.hidden = false;
   const life = new AbortController();

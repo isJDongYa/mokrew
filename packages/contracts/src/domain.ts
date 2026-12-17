@@ -35,7 +35,7 @@ export const resources = trait<Pick<Resources, 'create' | 'get' | 'bytes' | 'des
   'mokrew.resources', 'mixed', 'create', 'get', 'bytes', 'describe', 'movedIn', 'stream', 'snapshot', 'prepareRead');
 export const toolResources = trait<Pick<Resources, 'create' | 'capture'>>('mokrew.resources', 'mixed', 'create', 'capture');
 export const modelSnapshot = trait<Pick<Models, 'snapshot'>>('mokrew.model', 'mixed', 'snapshot');
-export const modelSelection = trait<Pick<Models, 'validateSelection'>>('mokrew.model', 'mixed', 'validateSelection');
+export const modelSelection = trait<Pick<Models, 'validateSelection' | 'prepareRequest'>>('mokrew.model', 'mixed', 'validateSelection', 'prepareRequest');
 export const draftModels = trait<Pick<Models, 'setProvider' | 'validateSelection'>>(
   'mokrew.model', 'mixed', 'setProvider', 'validateSelection');
 export const modelRequests = trait<Pick<Models, 'prepareRequest' | 'request'>>('mokrew.model', 'mixed', 'prepareRequest', 'request');

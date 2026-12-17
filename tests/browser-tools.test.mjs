@@ -32,9 +32,13 @@ async function waitFor(check, message, milliseconds = 20_000) {
 test('browser tool availability follows the originating client and real connection', async () => {
   const tools = new Map();
   let installed = false;
+  let endpoint;
+  let online = false;
   let embedded = true;
   const owner = new Browser('/unused', '/unused', { register: value => tools.set(value.name, value) },
-    {}, {}, { chromeCandidate: () => installed, chromeEndpoint: () => undefined, hasEmbedded: () => embedded }, {}, () => {});
+    {}, {
+      request: async () => online ? Response.json({ webSocketDebuggerUrl: endpoint }) : Response.json({}, { status: 404 }),
+    }, { chromeCandidate: () => installed, chromeEndpoint: () => endpoint, hasEmbedded: () => embedded }, {}, () => {});
   try {
     const catalog = entry => [...tools.values()].filter(tool => tool.enabled?.({ entry })).map(tool => tool.name);
     assert.deepEqual(catalog('cli'), []);
@@ -43,11 +47,19 @@ test('browser tool availability follows the originating client and real connecti
     assert.ok(catalog('desktop').includes('internal_browser_open'));
     assert.equal(owner.externalBrowsers()[0].available, false);
     installed = true;
-    assert.deepEqual(catalog('cli'), ['external_browser_connect']);
-    assert.deepEqual(catalog('tui'), ['external_browser_connect']);
-    assert.deepEqual(catalog('web'), ['external_browser_connect']);
+    assert.equal(owner.externalBrowsers()[0].available, true);
+    assert.deepEqual(catalog('cli'), []);
+    assert.deepEqual(catalog('tui'), []);
+    assert.deepEqual(catalog('web'), []);
     embedded = false;
-    assert.deepEqual(catalog('desktop'), ['external_browser_connect']);
+    assert.deepEqual(catalog('desktop'), []);
+    endpoint = 'ws://127.0.0.1:9222/devtools/browser';
+    const probe = () => tools.get('external_browser_connect').probe({ entry: 'cli' }, AbortSignal.timeout(2000));
+    assert.equal(await probe(), false);
+    online = true;
+    assert.equal(await probe(), true);
+    online = false;
+    assert.equal(await probe(), false);
   } finally { await owner.close(); }
 });
 

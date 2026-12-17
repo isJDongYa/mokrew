@@ -41,7 +41,7 @@ export interface Entry {
   cursor(): EventCursor;
   subscribe(listener: (cursor: EventCursor) => void): () => void;
   recover(): Promise<void>;
-  asset(id: string, signal: AbortSignal): ReturnType<Resources['stream']>;
+  asset(id: string, signal: AbortSignal, range?: string): ReturnType<Resources['stream']>;
   acceptPeer(identity: string, token: string, data: Record<string, unknown>, signal: AbortSignal): ReturnType<Peers['accept']>;
 }
 export type ClientEntry = Pick<Entry, 'dispatch' | 'cursor' | 'subscribe' | 'asset'>;
@@ -63,7 +63,7 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
     owner.environment.subscribe(publish), owner.mcp.subscribe(publish), owner.diagnostics.subscribe(publish),
     owner.account.subscribe(publish), owner.files.subscribe(publish)];
   const actions = new Map<string, Operation>();
-  const clientBound = new Set(['message.send', 'message.retry', 'goal.set', 'tool.catalog', 'tool.invoke']);
+  const clientBound = new Set(['message.send', 'message.retry', 'goal.set', 'draft.submit', 'tool.catalog', 'tool.invoke']);
   const snapshot = (fileObserver?: unknown) => ({ ...project(owner, version, store, tree, [...actions.keys()], true, fileObserver), cursor: cursor() });
   for (const { trait: contract } of wiring.declaration.needs.filter(item => item.trait.id.endsWith('.operations'))) {
     const bound = wiring.use(contract as Trait<Record<string, Operation>>);
@@ -101,7 +101,7 @@ export function start(wiring: Wiring, { tree, store, version }: GrowthContext): 
       await owner.session.recover();
       void owner.mcp.warm();
     },
-    asset: (id, signal) => owner.resources.stream(id, signal),
+    asset: (id, signal, range) => owner.resources.stream(id, signal, range),
     acceptPeer: (identity, token, data, signal) => owner.peers.accept(identity, token, data, signal),
     release: () => {
       store.listeners.delete(publish);

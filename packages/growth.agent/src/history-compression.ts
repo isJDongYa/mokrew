@@ -47,7 +47,7 @@ function rawEvidence({ turn, position }: HistoryBlock): Evidence {
     input: turn.input.prompt, source: turn.input.source }));
   if (step.kind === 'supplement') return evidence(JSON.stringify({ turnId: turn.id, step: position,
     role: 'user', text: step.input.prompt, source: step.input.source }));
-  return evidence(JSON.stringify({ turnId: turn.id, step: position, role: 'assistant', text: step.text,
+  return evidence(JSON.stringify({ turnId: turn.id, step: position, role: 'assistant', text: step.text, media: step.content?.filter(part => part.type !== 'text'),
     tools: step.tools.map(({ id, name, input, result, state }) => ({ id, name, input, result, state })),
   }));
 }

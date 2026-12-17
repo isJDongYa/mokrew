@@ -15,6 +15,7 @@ type FileLocation = { line: number; column: number; length?: number };
 type Operation = { icon: string; color: 'read' | 'create' | 'change' | 'move' | 'remove' | 'run' };
 
 export function toolOperation({ name, input, readOnly }: ToolCall): Operation {
+  if (name === 'ask_user') return { icon: 'message-circle-question-mark', color: 'read' };
   if (name === 'file_write') return input.mode === 'create'
     ? { icon: 'file-plus', color: 'create' } : { icon: 'file-pen-line', color: 'change' };
   if (name === 'file_replace' || name === 'file_replace_all') return { icon: 'file-pen-line', color: 'change' };
@@ -22,6 +23,9 @@ export function toolOperation({ name, input, readOnly }: ToolCall): Operation {
   if (name === 'file_move') return { icon: 'arrow-right-left', color: 'move' };
   if (name === 'file_mkdir') return { icon: 'folder-plus', color: 'create' };
   if (name === 'file_list') return { icon: 'folder-open', color: 'read' };
+  if (name === 'video_watch') return { icon: 'film', color: 'read' };
+  if (name === 'audio_listen' || name === 'audio_generate') return { icon: 'audio-lines', color: name === 'audio_listen' ? 'read' : 'create' };
+  if (name === 'image_generate') return { icon: 'image', color: 'create' };
   if (name === 'image_view') return { icon: 'image', color: 'read' };
   if (name.startsWith('file_')) return { icon: name === 'file_search' ? 'search' : 'file-text', color: 'read' };
   if (name.startsWith('document_')) return { icon: 'file-text',
@@ -118,10 +122,13 @@ export function toolTarget(display: ToolDisplay, tool: ToolCall, defaultTarget: 
       return query ? [element('span', 'tool-target-text', query), element('span', 'tool-target-connector', '·'), target] : [target];
     }
   }
+  const terminal = name.includes('_terminal_')
+    ? app.state?.terminals.find(entry => entry.id === input.id && entry.sessionId === session.id) : undefined;
   if (isTerminalRun(name) && typeof input.command === 'string') {
+    const number = integer(value.number ?? result?.summary?.number) ?? terminal?.number;
     const command = element('code', 'tool-target-text tool-command-target', input.command.split('\n')[0]);
-    command.title = str(input.cwd) ?? root ?? '';
-    return [command];
+    command.title = str(value.cwd ?? result?.summary?.cwd ?? input.cwd) ?? terminal?.cwd ?? root ?? '';
+    return number ? [element('span', 'tool-target-connector', app.tr('terminalTab', { number })), command] : [command];
   }
   const related = toolSession(app.state, tool);
   if (related && related.id !== session.id) {
@@ -147,9 +154,6 @@ export function toolTarget(display: ToolDisplay, tool: ToolCall, defaultTarget: 
     const address = str(value.url ?? input.url ?? urls[0]);
     if (address) return [webTarget(address), ...(urls.length > 1 ? [element('span', 'tool-target-connector', '+' + (urls.length - 1))] : [])];
   }
-  if (name.includes('_terminal_')) {
-    const item = app.state?.terminals.find(entry => entry.id === input.id && entry.sessionId === session.id);
-    if (item) return [element('span', 'tool-target-text', item.title ?? workspacePathLabel(item.cwd, root))];
-  }
+  if (terminal && !terminal.number) return [element('span', 'tool-target-text', terminal.title ?? workspacePathLabel(terminal.cwd, root))];
   return defaultTarget ? [element('span', 'tool-target-text', defaultTarget.split('\n')[0])] : [];
 }

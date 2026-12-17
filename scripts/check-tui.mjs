@@ -20,24 +20,30 @@ process.env.MOKREW_TEST_RUNTIME_LOCK_PORT = String(lockProbe.address().port);
 await new Promise(resolve => lockProbe.close(resolve));
 const host = await Host.open(data);
 const runtime = host.runtime;
+const requestApproval = Promise.withResolvers();
 const release = Promise.withResolvers();
 const answer = 'Complete answer from the fixture.';
+const prompts = [];
 const provider = createServer(async (request, response) => {
   try {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
     const title = body.messages?.[0]?.content?.startsWith('根据第一条消息生成会话标题。');
+    if (!title) prompts.push(body.messages.find(item => item.role === 'system')?.content);
     response.setHeader('content-type', 'text/event-stream');
     const frame = (delta, finish) => response.write('data: ' + JSON.stringify({ choices: [{ delta, finish_reason: finish }] }) + '\n\n');
     if (title) frame({ content: 'Terminal fixture' }, 'stop');
     else if (body.messages.some(message => message.content === 'Reply with OK.')) frame({ content: 'OK' }, 'stop');
-    else if (body.messages.some(message => message.role === 'tool')) {
+    else if (body.messages.some(message => message.role === 'user' && message.content.startsWith('Queued follow-up'))) {
+      frame({ content: 'Queue drained.' }, 'stop');
+    } else if (body.messages.some(message => message.role === 'tool')) {
       frame({ content: 'Complete answer' });
       await release.promise;
       frame({ content: ' from the fixture.' }, 'stop');
     } else {
       frame({ content: 'Intermediate narration' });
+      await requestApproval.promise;
       frame({ tool_calls: [{ index: 0, id: 'write-fixture', type: 'function',
         function: { name: 'file_write', arguments: JSON.stringify({ path: 'ok.txt', mode: 'create', content: 'Approved' }) } }] }, 'tool_calls');
     }
@@ -48,7 +54,7 @@ provider.listen(0, '127.0.0.1');
 await once(provider, 'listening');
 
 const env = { ...process.env, MOKREW_DATA_DIR: data, MOKREW_SURFACE_DIR: join(root, 'surface'),
-  MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '', TERM_PROGRAM: '' };
+  MOKREW_RUNTIME_URL: '', MOKREW_RUNTIME_TOKEN: '', TERM_PROGRAM: '', COLORTERM: 'truecolor' };
 let terminal;
 let screen;
 let exit;
@@ -91,6 +97,9 @@ async function stop() {
 
 try {
   const project = await runtime.dispatch('workspace.add', { name: 'Selected workspace', path: workspace });
+  const prompt = await runtime.dispatch('template.save', { id: 'tui-review', name: '校对助手', language: 'zh-CN',
+    body: 'TUI review for {{ workspace.name }}.\n' + '自动换行'.repeat(25) + 'END-OF-LINE' });
+  const french = await runtime.dispatch('template.save', { id: 'tui-fr', name: '法语助手', language: 'fr', body: 'En français.' });
   await runtime.dispatch('provider.set', { id: 'fixture', protocol: 'openai-chat',
     url: 'http://127.0.0.1:' + provider.address().port + '/v1', key: 'test-only',
     customModels: [{ id: 'fixture', levels: [] }, ...Array.from({ length: 18 }, (_, index) => ({
@@ -112,18 +121,83 @@ try {
   await top('会话树');
   const sessionsBefore = runtime.snapshot().sessions.length;
 
+  terminal.write(':search\r');
+  await wait('切换会话');
+  terminal.write('Paged history\r');
+  await top('Paged history');
+  terminal.write(':copy\r');
+  await wait('模型回复');
+  terminal.write('\r');
+  await screen.wait(() => raw.includes('\x1b]52;c;' + Buffer.from('Historic reply 39').toString('base64').slice(0, 16)), 'Explicit copy uses OSC 52');
+  await runtime.dispatch('provider.set', { id: 'alternate', name: 'Alternate', protocol: 'openai-chat',
+    url: 'http://127.0.0.1:' + provider.address().port + '/v1', key: 'test-only', customModels: [{ id: 'second-chat-model', levels: [] }] });
+  await screen.wait(frame => /fixture ▾.*fixture ▾/u.test(frame), 'New provider arrived in the TUI snapshot');
+  terminal.write(':provider\r');
+  await wait('Alternate');
+  terminal.write('alternate\r');
+  await wait('second-chat-model ▾');
+  assert.equal(runtime.snapshot().sessions.find(item => item.id === history.id).model.providerId, 'alternate');
+  assert.equal(runtime.snapshot().defaultModel.providerId, 'fixture');
+  terminal.write(':edit\r');
+  await wait('Archived prompt 39');
+  await wait('替换');
+  terminal.write('\x1b');
+  await delay(100);
+  terminal.write(':edit\r');
+  await screen.wait(frame => !frame.includes('替换'), 'Cancel editing without changing history');
+  terminal.write('\x1b');
+  await delay(100);
+  terminal.write('\x1b');
+  await top('会话树');
   terminal.write('\x1bOQ');
   await wait('✓ 会话树');
   terminal.write('\x1b');
   await screen.wait(frame => !frame.includes('✓ 会话树'), 'Page switcher closed');
+  click('选择工作区');
+  await wait('✓ ' + project.name);
+  terminal.write('default\r');
+  await screen.wait(frame => !frame.includes('✓ ' + project.name), 'Select default workspace in the tree');
   terminal.write('n');
   await top('会话首页');
+  await wait('default ▾', 'New chat follows the workspace selected in the tree');
   click('default ▾');
   await wait('选择工作区');
   await wait(project.name);
   click(project.name);
   await wait(project.name + ' ▾');
   assert.equal(runtime.snapshot().sessions.length, sessionsBefore, 'Choosing a workspace leaves the chat as a draft');
+  click('默认系统提示词');
+  await wait('✓ 默认系统提示词');
+  await wait(prompt.name);
+  await wait('当前语言不可用');
+  click(french.name);
+  await delay(100);
+  assert.ok(screen.text().includes('✓ 默认系统提示词'), 'Unavailable prompts cannot replace the home selection');
+  assert.equal(screen.text().match(/默认助手/gu)?.length, 1, 'The bundled default is listed once');
+  assert.ok(!screen.text().includes('模板'));
+  click(prompt.name);
+  const selectedPrompt = '系统提示词 · ' + prompt.name;
+  await wait(selectedPrompt + ' ▾');
+  click(selectedPrompt);
+  await wait('✓ ' + prompt.name);
+  click('默认系统提示词');
+  await wait('默认系统提示词 ▾');
+  click('输入详情');
+  await wait('系统提示词 · 默认助手 ›');
+  terminal.write('\r');
+  await wait('mokrew-default');
+  await screen.wait(frame => /- 1\/\d+ \+/u.test(frame), 'A long prompt opens on the first page');
+  terminal.write('+');
+  await screen.wait(frame => /- 2\/\d+ \+/u.test(frame), 'The prompt source can be paged without editing it');
+  terminal.write('\x1b');
+  await wait('系统提示词 · 默认助手 ›');
+  terminal.write('\x1b');
+  await screen.wait(frame => !frame.includes('系统提示词 · 默认助手'), 'Returning from the preview preserves the default selection');
+  click('默认系统提示词');
+  await wait('✓ 默认系统提示词');
+  terminal.write('tui-review\r');
+  await wait(selectedPrompt + ' ▾', 'Filtering by ID selects the correct system prompt');
+  assert.equal(runtime.snapshot().sessions.length, sessionsBefore);
 
   terminal.write('\x1b[15~');
   await wait('完全');
@@ -149,7 +223,7 @@ try {
   await wait('✓ fixture', 'Reopening starts on the current value');
   terminal.write('lab/model-18\r');
   await wait('lab/model-18 ▾', 'Enter applies the filtered model');
-  assert.equal(runtime.snapshot().defaultModel.modelId, 'lab/model-18');
+  assert.equal(runtime.snapshot().defaultModel.modelId, 'fixture', 'Choosing a model for the home draft preserves the default');
   click('focused ▾');
   await wait('✓ focused', 'The thinking dropdown marks the active effort');
   terminal.write('\x1b[B');
@@ -166,33 +240,130 @@ try {
   terminal.write('\x1b');
   await screen.wait(frame => !frame.includes('✓ fixture'), 'The model dropdown closes with Escape');
   terminal.write('iWrite a fixture +-\r');
+  await wait('Intermediate narration');
+  terminal.write('\x1b[15~');
+  await wait('完全', 'The permission picker is available before the tool asks for approval');
+  requestApproval.resolve();
   await wait('请求授权', 'Approval dialog opens automatically for the current session');
   await wait('ok.txt');
+  await wait('允许创建「ok.txt」吗？');
+  assert.doesNotMatch(screen.text(), /Approved|查看写入内容|查看操作参数/u);
+  assert.ok(screen.text().includes('仅此文件 · 当前会话'));
+  assert.ok(!screen.text().includes('所在目录'), 'scope choices start collapsed');
+  click('仅此文件');
+  await wait('所在目录');
+  click('所在目录');
+  await wait('所在目录 · 当前会话');
+  click('工作区「');
+  await wait('下的所有会话');
+  assert.ok(screen.text().includes('允许并记住'));
+  assert.equal(existsSync(join(workspace, 'ok.txt')), false);
   assert.equal(runtime.snapshot().sessions.length, sessionsBefore + 1);
   const created = runtime.snapshot().sessions.find(item => item.id !== history.id);
   assert.equal(created.workspaceId, project.id);
+  assert.equal(created.template.id, prompt.id);
+  assert.ok(prompts[0].includes('TUI review for ' + project.name + '.'));
   assert.equal(created.permissionMode, 'approval');
   assert.ok(created.turns[0].input.text.endsWith('+-'));
   assert.ok(screen.text().includes('Intermediate narration'));
+  const pending = () => runtime.snapshot().sessions.find(item => item.id === created.id).turns[0].steps
+    .flatMap(step => step.tools ?? []).find(tool => tool.state === 'permission')?.authorization?.id;
+  const original = pending();
+  assert.ok(original);
+  terminal.write('\x1b[<0;2;2M');
+  await delay(120);
+  assert.ok(screen.text().includes('下的所有会话'), 'A backdrop click does not dismiss or reset the review');
+  terminal.write('\x1bOQ');
+  await wait('✓ 会话');
   terminal.write('\x1b');
-  await screen.wait(frame => frame.includes('等待授权') && !frame.includes('同意并记住'), 'Escape returns to the pending tool');
+  await wait('允许并记住', 'Closing the page menu restores the active review');
+  terminal.write('\x1b');
+  await top('会话树');
+  await wait('等待授权');
+  click('Paged history');
+  await wait('› 进入');
+  terminal.write('\r');
+  await top('Paged history');
+  await wait('Historic reply');
+  assert.ok(!screen.text().includes('允许并记住'));
+  terminal.write('\x1b');
+  await top('会话树');
+  click('等待授权');
+  await wait('› 进入');
+  terminal.write('\r');
+  await wait('允许并记住', 'Re-entering the session automatically restores the pending approval');
+  assert.equal(pending(), original);
   assert.ok(!existsSync(join(workspace, 'ok.txt')));
-  terminal.write('\x1b[15~');
-  await wait('同意并记住', 'F5 reopens the pending approval');
-  click('同意并记住');
+  assert.ok(screen.text().includes('仅此文件 · 当前会话'), 'reopening defaults to a narrow grant');
+  click('允许并记住');
   await wait('Complete answer', 'The reply is visible before the final event');
+  const streamed = screen.lines().findIndex(line => line.includes('Complete answer'));
+  const streamCell = screen.cell(screen.lines()[streamed].indexOf('Complete answer'), streamed);
   assert.ok(!screen.text().includes(answer));
+  const queued = await runtime.dispatch('message.send', { session: created.id, text: 'Queued follow-up' });
+  assert.equal(queued.state, 'queued');
+  await wait('排队消息 1');
+  assert.ok(screen.text().includes('1. Queued follow-up'));
   release.resolve();
   await wait(answer, 'Full final reply');
+  await wait('Queue drained.');
+  assert.ok(prompts.every(body => body.includes('TUI review for ' + project.name + '.')));
+  assert.ok(!screen.text().includes(selectedPrompt + ' ▾'));
+  click('输入详情');
+  await wait(selectedPrompt + ' ›');
+  click(selectedPrompt);
+  await wait('TUI review for {{ workspace.name }}.');
+  await wait('END-OF-LINE', 'The full source wraps long lines inside the read-only panel');
+  screen.resize(52, 20);
+  await screen.wait(frame => frame.includes('END-OF-LINE') && frame.split('\n').filter(line => line.includes('自动换行')).length >= 5,
+    'The read-only prompt reflows in a narrow terminal');
+  screen.resize(110, 32);
+  await screen.wait(frame => frame.includes('END-OF-LINE') && frame.split('\n').filter(line => line.includes('自动换行')).length === 3,
+    'Widening the terminal restores the larger line width');
+  terminal.write('\x1b');
+  await wait(selectedPrompt + ' ›');
+  terminal.write('\x1b');
+  await screen.wait(frame => !frame.includes(selectedPrompt), 'Returning to a session leaves the selector hidden');
+  assert.equal(runtime.snapshot().sessions.find(item => item.id === created.id).template.id, prompt.id);
+  assert.ok(!screen.text().includes('排队消息 1'));
   assert.equal(readFileSync(join(workspace, 'ok.txt'), 'utf8'), 'Approved');
   assert.match(screen.lines()[1], /─{8,}/u);
+  const startColumn = text => {
+    const line = screen.lines().find(line => line.includes(text));
+    assert.ok(line, 'Missing transcript text: ' + text);
+    return line.indexOf(text);
+  };
+  const left = startColumn('─'.repeat(8));
+  const right = left + screen.lines()[1].trim().length;
   assert.ok(screen.lines()[2].includes('Write a fixture +-'), 'The transcript starts immediately below its separator');
+  for (const message of ['Write a fixture +-', 'Queued follow-up']) {
+    assert.equal(startColumn(message) + message.length, right - 1, 'User messages share a right edge with one cell of padding');
+  }
+  const replyColumn = left + 2;
+  assert.equal(startColumn('Intermediate narration'), replyColumn, 'Assistant messages have their own inset');
+  assert.equal(startColumn('Queue drained.'), replyColumn);
+  const cell = (text, column) => screen.cell(column, screen.lines().findIndex(line => line.includes(text)));
+  const bubble = cell('Intermediate narration', replyColumn).getBgColor();
+  assert.equal(streamCell.getBgColor(), bubble, 'Streaming and settled replies share their bubble style');
+  const background = cell('Queue drained.', left - 1).getBgColor();
+  if (!cell('Queue drained.', replyColumn).isBgDefault()) {
+    assert.notEqual(bubble, background, 'The assistant bubble stands out from the timeline');
+    assert.equal(cell('Queue drained.', left).getBgColor(), bubble, 'Bubble padding has the same fill as its text');
+    assert.notEqual(cell('Write a fixture +-', right - 2).getBgColor(), bubble, 'User and assistant fills differ');
+  }
   assert.ok(!screen.text().split('\n').some(line => line.trim() === '对话'));
   assert.ok(!screen.text().includes('正在生成回复'));
   assert.ok(screen.text().includes('Intermediate narration'));
   await screen.wait(frame => frame.split('\n').some(line => line.includes('▸') && line.includes('ok.txt')), 'Tool details are collapsed');
+  const checkmark = cell('▸ ✓', left + 2).getFgColor();
   click('ok.txt');
   await screen.wait(frame => frame.split('\n').some(line => line.includes('▾') && line.includes('ok.txt')), 'Tool details open in the same timeline');
+  assert.equal(startColumn('▾ ✓'), left, 'Expanded tools show their outcome on the reply side');
+  assert.equal(cell('▾ ✓', left + 2).getFgColor(), checkmark, 'Focusing a disclosure preserves the tool status color');
+  assert.ok(screen.lines().some(line => line.startsWith(' '.repeat(left + 2) + '│ ')), 'Tool output has a rail');
+  if (!cell('Queue drained.', replyColumn).isBgDefault()) {
+    assert.notEqual(cell('│ ', left + 4).getBgColor(), bubble, 'Tool output does not look like a reply');
+  }
 
   terminal.write('\x1bOQ');
   await wait('✓ 会话');
@@ -208,6 +379,13 @@ try {
   assert.match(heading(), pager);
   assert.ok(!heading().includes('回到最新'));
   terminal.write('\x1b[6;2~');
+  await wait('↔ 2/3');
+  const codePage = () => screen.lines().find(line => /^\s*\d{60,}\s*$/u.test(line))?.trim();
+  assert.equal(codePage(), '0123456789'.repeat(10), 'The second code page starts after the bubble inset');
+  terminal.write('\x1b[6;2~');
+  await wait('↔ 3/3');
+  assert.equal(codePage(), '0123456789'.repeat(7), 'The last page includes all remaining columns');
+  terminal.write('\x1b[5;2~');
   await wait('↔ 2/3');
   terminal.write('\x1b[5;2~');
   await wait('↔ 1/3');
@@ -259,6 +437,112 @@ try {
   await top('Paged history');
   await screen.wait(atLatest, 'Restart retains the last-page position');
 
+  runtime.store.write(next => {
+    const session = next.sessions.find(item => item.id === history.id);
+    session.goal = { id: 'history-goal', objective: 'Review historic output', status: 'complete' };
+    const last = session.turns.at(-1);
+    last.steps.unshift({ kind: 'supplement', input: { ...last.input, requestId: 'extra', text: 'Added detail' } });
+    last.input = { ...last.input, directive: 'goal', text: last.input.text + '\n**原文**',
+      references: [{ kind: 'resource', id: 'brief', name: 'brief.md' }] };
+    const tool = (id, name) => ({ id, name, input: {}, state: 'done', result: { ok: true } });
+    session.turns.at(-1).goalCheck = { status: 'complete', sessionId: 'history-check', turnId: 'check',
+      result: { outcome: 'complete', evidence: ['Verified historic reply.'], gaps: [] }, usage: { total: 264 },
+      steps: [
+        { kind: 'assistant', text: 'Internal checker narration', tools: [tool('read', 'goal_read_parent_turns')] },
+        { kind: 'assistant', text: '', tools: [tool('again', 'goal_read_parent_turns'), tool('verdict', 'goal_check_result')] },
+      ] };
+  });
+  await wait('Review historic output');
+  assert.equal(startColumn('**原文**'), startColumn('Archived prompt 39'), 'Multiline prompts keep a common left edge and literal formatting');
+  assert.equal(startColumn('Added detail') + 'Added detail'.length, right - 1, 'Supplemental messages are right aligned');
+  assert.equal(startColumn('↳ brief.md') + '↳ brief.md'.length, right, 'Attachments sit above the user message on the right');
+  assert.equal(screen.lines().find(line => line.trim() === '目标')?.indexOf('目标'), right - 4);
+  click('目标检查');
+  await wait('Verified historic reply.');
+  assert.ok(screen.text().includes('Historic reply 39'), 'Expanded checks keep the associated reply on screen');
+  assert.ok(screen.text().includes('▾ ◎ 目标检查 · 已完成'));
+  assert.ok(screen.text().includes('│ • Verified historic reply.'), 'Evidence stays within the check');
+  const detailsOnly = () => {
+    assert.match(screen.text(), /检查记录/u);
+    assert.doesNotMatch(screen.text(), /Internal checker|goal_read_parent_turns|goal_check_result|读取会话轮次|目标检查用量/u);
+  };
+  detailsOnly();
+  click('检查记录');
+  await wait('返回详情');
+  assert.doesNotMatch(screen.text(), /Verified historic reply|Internal checker|goal_read_parent_turns|goal_check_result/u);
+  assert.equal(screen.text().match(/读取会话轮次 · 已完成/gu)?.length, 1, 'Repeated checks are summarized once');
+  assert.match(screen.text(), /目标检查用量 · 264/u);
+  click('返回详情');
+  await wait('Verified historic reply.');
+  detailsOnly();
+  click('检查记录');
+  await wait('返回详情');
+  click('目标检查 · 已完成');
+  await screen.wait(frame => !frame.includes('返回详情'), 'Collapse the check from its log');
+  click('目标检查 · 已完成');
+  await wait('Verified historic reply.');
+  detailsOnly();
+  const seen = new Set();
+  for (;;) {
+    for (const [row] of screen.text().matchAll(/(?:Archived prompt|Historic reply) \d+/gu)) seen.add(row);
+    const page = Number(heading().match(pager)?.[1]);
+    assert.ok(page >= 1);
+    if (page === 1) break;
+    terminal.write('\x1b[5~');
+    await screen.wait(() => heading().includes('- ' + (page - 1) + '/'), 'Previous page of the expanded transcript');
+  }
+  assert.equal(seen.size, 80, 'Paging after expansion must not skip a prompt or reply');
+  click('回到最新');
+  await wait('Verified historic reply.');
+  detailsOnly();
+
+  const updateCheck = (status, check) => runtime.store.write(next => {
+    const session = next.sessions.find(item => item.id === history.id);
+    session.goal.status = status;
+    session.turns.at(-1).goalCheck = { sessionId: 'history-check', ...check };
+  });
+  updateCheck('active', { turnId: 'retry', status: 'running' });
+  await wait('目标检查 · 检查中');
+  click('目标检查 · 检查中');
+  await wait('正在核对本轮结果和目标要求。');
+  assert.doesNotMatch(screen.text(), /Verified historic reply|检查记录/u);
+  updateCheck('blocked', { turnId: 'retry', status: 'failed' });
+  await wait('本轮检查未能得出结论，可以重新检查。');
+  assert.doesNotMatch(screen.text(), /正在核对|检查记录/u);
+  updateCheck('partial', { turnId: 'partial', status: 'complete',
+    result: { outcome: 'partial', evidence: ['Verified local copy.'], gaps: [],
+      skipped: [{ item: 'Remote copy', reason: 'Drive missing', evidence: 'Mount unavailable' }] } });
+  await wait('目标检查 · 部分完成 · 已跳过 1 项');
+  click('目标检查 · 部分完成');
+  await wait('Remote copy · Drive missing');
+  assert.doesNotMatch(screen.text(), /Mount unavailable/u);
+  click('检查记录');
+  await wait('Remote copy · Mount unavailable');
+  assert.doesNotMatch(screen.text(), /Drive missing|Verified local copy/u);
+  click('返回详情');
+  await wait('Verified local copy.');
+  click('Review historic output');
+  await wait('编辑目标');
+  terminal.write('\x1b');
+  await screen.wait(frame => !frame.includes('编辑目标'), 'Close goal menu');
+
+  runtime.store.write(next => {
+    const last = next.sessions.find(item => item.id === history.id).turns.at(-1);
+    last.input = { ...last.input, source: { kind: 'goal' }, directive: undefined, references: [], text: 'Internal continuation prompt' };
+    last.steps = [{ kind: 'assistant', reasoning: 'Collapsed explanation', text: 'Reviewing files', tools: [
+      { id: 'read', name: 'file_read', input: { path: 'missing.txt' }, state: 'done', result: { ok: false, text: 'File not found' } },
+      { id: 'exit', name: 'terminal_run', input: { command: 'test -f missing.txt' }, state: 'done', result: { ok: true, value: { code: 1 } } },
+    ] }];
+  });
+  await wait('自动续跑');
+  assert.match(screen.text(), /── ↳ 自动续跑 ──/u, 'Automatic continuation is a divider, not a user message');
+  assert.doesNotMatch(screen.text(), /Internal continuation prompt|Collapsed explanation/u);
+  assert.match(screen.text(), /▸ × .*missing\.txt · 未完成\s*\n\s*▸ × .*退出 1/u, 'Failed calls stay grouped, including non-zero command exits');
+  click('思考过程');
+  await wait('│ Collapsed explanation');
+  click('思考过程');
+  await screen.wait(frame => !frame.includes('Collapsed explanation'), 'Reasoning collapses again');
+
   const candidate = await runtime.dispatch('session.new', { name: 'Archive candidate', workspace: project.id });
   const removable = await runtime.dispatch('session.new', { name: 'Archive removal' });
   const removedArchive = await runtime.dispatch('session.archive.add', { id: removable.id });
@@ -269,8 +553,13 @@ try {
   await wait(candidate.name);
   await focusRow(candidate.name);
   terminal.write('\r');
-  await screen.wait(frame => frame.includes('› 进入') && frame.split('\n').some(line => /归档\s*│/u.test(line)), 'Enter on a session offers Enter and Archive');
-  terminal.write('\x1b[B\r');
+  await top(candidate.name);
+  terminal.write('\x1b');
+  await top('会话树');
+  await focusRow(candidate.name);
+  terminal.write('\x1b[21~');
+  await wait('重命名', 'F10 exposes session actions');
+  terminal.write('\x1b[A\r');
   await screen.wait(frame => !frame.includes(candidate.name), 'Archiving removes the session from the active tree');
   const archivedCandidate = runtime.snapshot().sessions.find(session => session.id === candidate.id);
   assert.equal(archivedCandidate.archive.workspaceId, project.id);
@@ -290,6 +579,7 @@ try {
   terminal.write('\r');
   await wait('› 还原');
   await wait('永久删除');
+  await wait('查看记录');
   terminal.write('\r');
   await screen.wait(frame => !frame.includes(candidate.name), 'Restoring removes the session from the archive page');
   assert.equal(runtime.snapshot().sessions.find(session => session.id === candidate.id).workspaceId, project.id);
@@ -360,8 +650,9 @@ try {
   click('保存');
   await screen.wait(() => runtime.snapshot().providers.some(entry => entry.name === 'PTY provider' && entry.url === url), 'Provider saved by TUI');
   await stop();
-  console.log('TUI verified grouped archives with timestamps, language settings, paging, anchored controls, streamed replies, tool disclosure, approval, and provider editing.');
+  console.log('TUI verified session search, scoped provider selection, edit and cancel, copy, keyboard navigation, system prompt selection, reset, model requests and read-only previews, grouped archives, language settings, paging, anchored controls, message bubbles, tool status and output rails, goal details and check logs, streamed replies, tool disclosure, approval, and provider editing.');
 } finally {
+  requestApproval.resolve();
   release.resolve();
   if (terminal) try { terminal.kill() } catch {}
   screen?.dispose();

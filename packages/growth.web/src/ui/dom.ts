@@ -19,6 +19,12 @@ export function resourceIcon(name: string, mime?: string): HTMLElement {
   if (mime?.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg|avif|heic|heif|bmp|tiff?)$/i.test(name)) {
     kind = 'image';
     glyph = 'file-image';
+  } else if (mime?.startsWith('audio/') || /\.(wav|mp3|m4a|ogg|flac|aac|opus|aiff)$/iu.test(name)) {
+    kind = 'audio';
+    glyph = 'file-audio';
+  } else if (mime?.startsWith('video/') || /\.(mp4|mov|mkv|webm|avi|m4v|ogv)$/iu.test(name)) {
+    kind = 'video';
+    glyph = 'file-video';
   } else if (mime === 'application/pdf' || /\.pdf$/i.test(name)) {
     kind = 'pdf';
     glyph = 'file-text';

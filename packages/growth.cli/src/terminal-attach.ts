@@ -14,8 +14,11 @@ export async function attachTerminal(ticket: string): Promise<void> {
   const signal = new AbortController();
   const close = () => signal.abort();
   const wasRaw = input.isRaw;
-  const wasPaused = input.isPaused();
+  // A fresh TTY has readableFlowing === null. isPaused() misses this case
+  // and leaves stdin referenced after the last data listener is removed.
+  const wasFlowing = input.readableFlowing;
   let offset = 0;
+  let title: string | undefined;
   let handle: string | undefined;
   let failure: unknown;
   let serial = Promise.resolve();
@@ -43,6 +46,11 @@ export async function attachTerminal(ticket: string): Promise<void> {
     const text = frame.data.slice(Math.max(0, offset - frame.offset));
     offset = frame.offset + frame.data.length;
     if (text && !output.write(text)) await once(output, 'drain', { signal: signal.signal });
+    const next = (frame.title ?? 'Mokrew').replace(/[\x00-\x1f\x7f-\x9f]/gu, '');
+    if (next !== title || /\x1b\](?:0|2);/u.test(text)) {
+      title = next;
+      output.write('\x1b]0;' + title + '\x07');
+    }
     if (!frame.active) close();
   };
   const update = () => {
@@ -59,7 +67,6 @@ export async function attachTerminal(ticket: string): Promise<void> {
   try {
     const starting = await client.call<Frame>('terminal.external.attach', { ticket });
     handle = starting.handle;
-    output.write('\x1b]0;' + (starting.title ?? 'Mokrew').replace(/[\x00-\x1f]/gu, '') + '\x07');
     input.setRawMode(true);
     raw = true;
     input.on('data', typed);
@@ -72,8 +79,7 @@ export async function attachTerminal(ticket: string): Promise<void> {
     await display(starting);
     resized();
     update();
-    await client.subscribe(update, signal.signal).catch(failed);
-    if (failure) throw failure;
+    if (!signal.signal.aborted) await client.subscribe(update, signal.signal).catch(failed);
   } finally {
     close();
     input.off('data', typed);
@@ -82,10 +88,18 @@ export async function attachTerminal(ticket: string): Promise<void> {
     output.off('resize', resized);
     process.off('SIGTERM', close);
     process.off('SIGHUP', close);
-    if (raw) input.setRawMode(wasRaw);
-    if (wasPaused) input.pause();
-    if (handle) await client.call('terminal.external.detach', { handle }, AbortSignal.timeout(1200)).catch(() => {});
+    if (raw) {
+      if (!wasFlowing) input.pause();
+      input.setRawMode(wasRaw);
+    }
+    if (handle) {
+      const detached = await client.call<boolean>('terminal.external.detach', { handle }, AbortSignal.timeout(1200)).catch(() => undefined);
+      // Revocation and an agent closing the terminal both invalidate the handle
+      // before the next read. Only a confirmed release is a normal remote exit.
+      if (detached === false) failure = undefined;
+    }
     await client.close();
     output.write('\x1b[?1049l\x1b[?25h\x1b[0m');
   }
+  if (failure) throw failure;
 }

@@ -1,8 +1,8 @@
 import { positive } from '@mokrew/contracts/file-text';
-import type { Session, Source, ToolResult, Turn } from '@mokrew/contracts/schema';
+import type { AssistantStep, Session, Source, ToolResult, Turn } from '@mokrew/contracts/schema';
 import { optionalString, string, turnRequestId } from '@mokrew/contracts/schema';
 import type { PreparedTool, ToolContext } from '@mokrew/contracts/tool';
-import { tool } from '@mokrew/contracts/tool';
+import { StaleToolError, tool } from '@mokrew/contracts/tool';
 import type { Sessions } from './sessions.js';
 
 type Args = Record<string, unknown>;
@@ -26,6 +26,11 @@ function source(context: ToolContext): Source {
   return { kind: 'session', sessionId: context.session.id, turnId: context.turnId };
 }
 
+function renderAssistant(step: AssistantStep) {
+  return step.content?.map(block => block.type === 'text' ? block.text : '[' + block.name + ' · resource=' + block.resource + ']'
+    + (block.transcript ? ' ' + block.transcript : '')).join('\n') ?? step.text;
+}
+
 function transcript(target: Session, args: Args) {
   const exact = optionalString(args.turnId, '轮次 ID');
   const limit = Math.min(positive(args.limit, 5, '轮次数量'), 20);
@@ -37,14 +42,14 @@ function transcript(target: Session, args: Args) {
     id: turn.id, number: start + index + 1, status: turn.status,
     startedAt: turn.startedAt, endedAt: turn.endedAt, input: turn.input,
     steps: turn.steps.flatMap<{ role: string; text: string }>(step => step.kind === 'supplement' ? [{ role: 'input', ...step.input }]
-      : step.text ? [{ role: 'assistant', text: step.text }] : []),
+      : step.text || step.content?.length ? [{ role: 'assistant', text: renderAssistant(step) }] : []),
   }));
   return { sessionId: target.id, name: target.name, total: target.turns.length,
     nextStart: !exact && start + turns.length < target.turns.length ? start + turns.length + 1 : undefined, turns };
 }
 
 function replies(turn?: Turn) {
-  return turn?.steps.flatMap(step => step.kind === 'assistant' && step.text ? [step.text] : []) ?? [];
+  return turn?.steps.flatMap(step => step.kind === 'assistant' && (step.text || step.content?.length) ? [renderAssistant(step)] : []) ?? [];
 }
 
 export function installSessionTools(owner: Sessions): void {
@@ -122,18 +127,24 @@ export function installSessionTools(owner: Sessions): void {
     }
   };
 
-  const stopTurn = (targetFor: Target, confirmOnce: boolean): Prepare => (args, context) => {
-    const target = targetFor(args.session, context);
+  const stopTurn = (targetFor: Target): Prepare => (args, context) => {
     const turnId = string(args.turnId, '要停止的轮次 ID');
+    // Preparation also runs when an approval is accepted. Never save a rule
+    // for a turn that has ended while the user was reviewing the request.
+    const activeTarget = (reference: unknown) => {
+      const target = targetFor(reference, context);
+      if (target.activeTurnId !== turnId) throw new StaleToolError('目标轮次已结束或变化');
+      return target;
+    };
+    const target = activeTarget(args.session);
     const workspace = owner.store.read().workspaces.find(item => item.id === target.workspaceId);
     return {
       canRetry: false,
-      confirmOnce,
       approvalTargets: [{ kind: 'operation', value: target.id + ':' + turnId,
         label: workspace ? workspace.name + ' · ' + target.name : target.name }],
       execute: async () => {
         context.signal.throwIfAborted();
-        if (targetFor(target.id, context).activeTurnId !== turnId) throw new Error('目标轮次已结束或变化');
+        activeTarget(target.id);
         const session = await owner.stop(target.id, '停用', turnId);
         const stopped = session.turns.find(turn => turn.id === turnId)?.status === 'stopped';
         return result({ sessionId: target.id, turnId, name: target.name, stopped });
@@ -167,8 +178,8 @@ export function installSessionTools(owner: Sessions): void {
       const session = owner.create(options);
       return result({ sessionId: session.id, name: session.name, workspaceId: session.workspaceId });
     });
-  add('session_stop', '仅在用户明确要求时，请求确认停止另一普通会话的指定活动轮次。',
-    { session: text, turnId: text }, ['session', 'turnId'], stopTurn(peer, true));
+  add('session_stop', '仅在用户明确要求时，停止另一普通会话的指定活动轮次。',
+    { session: text, turnId: text }, ['session', 'turnId'], stopTurn(peer));
 
   register('subtask_list', '查看自己委派的直属子会话和各自的执行状态。', {}, [],
     (_args, context) => result(owner.tree().filter(row => row.parentId === context.session.id).map(overview)), true);
@@ -182,5 +193,5 @@ export function installSessionTools(owner: Sessions): void {
   register('subtask_send', '给自己的直属子会话补充同一任务需要的资料，返回请求 ID。',
     { session: text, text, references }, ['session'], send(child, true));
   register('subtask_wait', '等待自己的直属子会话完成，返回状态与回复。超时可继续等待。', waitFields, [], waitFor(child), true);
-  add('subtask_stop', '停止自己的直属子会话的指定活动轮次。', { session: text, turnId: text }, ['session', 'turnId'], stopTurn(child, false));
+  add('subtask_stop', '停止自己的直属子会话的指定活动轮次。', { session: text, turnId: text }, ['session', 'turnId'], stopTurn(child));
 }

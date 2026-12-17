@@ -48,12 +48,21 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
   let readAgain = false;
   let disposed = false;
   let observer: ResizeObserver | undefined;
+  let pendingFocus = separateId;
+  const focusInput = () => {
+    if (!term || !pendingFocus || pendingFocus !== selected || root.hidden || !root.isConnected) return;
+    pendingFocus = undefined;
+    // A slow start must not take the cursor back from a composer or editor.
+    if (document.activeElement === document.body || header.contains(document.activeElement)) term.focus();
+  };
   const start = (cwd?: string) => app.act(async () => {
     if (add.disabled) return;
     add.disabled = restore.disabled = true;
     try {
       const item = await app.api<TerminalModel>('terminal.start', { ...scope, cwd });
       await app.refresh();
+      if (disposed) return;
+      pendingFocus = item.id;
       select(item.id);
       update();
     } finally { add.disabled = restore.disabled = false }
@@ -63,7 +72,7 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
   const placement = button(app.tr(separateId ? 'terminalDock' : 'terminalWindow'), () => {
     const id = selected;
     if (!id) return;
-    if (!separateId) app.openTerminalWindow(id);
+    if (!separateId && !app.openTerminalWindow(id)) return;
     app.act(async () => {
       await app.api('terminal.present', { ...scope, id, placement: separateId ? 'dock' : 'window' });
       await app.refresh();
@@ -81,6 +90,7 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
   }, { passive: false });
 
   const select = (id?: string) => {
+    if (selected === id) return;
     selected = id;
     if (!separateId) {
       if (id) localStorage.setItem(selection, id); else localStorage.removeItem(selection);
@@ -91,7 +101,7 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
   };
   const resize = () => {
     const id = selected;
-    if (!root.isConnected || !root.clientWidth || !root.clientHeight || !term || !id) return;
+    if (disposed || root.hidden || !root.isConnected || !root.clientWidth || !root.clientHeight || !term || !id) return;
     fit?.fit();
     const { cols, rows } = term;
     const measured = id + ':' + cols + ':' + rows;
@@ -145,7 +155,8 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
         (item.show ?? 0) > (latest?.show ?? lastShow) ? item : latest, undefined);
       if (request) {
         lastShow = request.show ?? lastShow;
-        if (selected !== request.id) select(request.id);
+        // Never redirect keystrokes from a terminal the user is typing in.
+        if (!root.contains(document.activeElement)) select(request.id);
       }
     }
     if (!items.some(item => item.id === selected) && selected !== items.at(-1)?.id) select(items.at(-1)?.id);
@@ -156,16 +167,20 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
     placement.hidden = !current;
     if (saved) restore.title = saved;
     const detached = current?.presentation === 'window' && !separateId;
-    const key = JSON.stringify([selected, items.map(({ id, cwd, active, exit }) => [id, cwd, active, exit?.code]), Boolean(detached)]);
+    const key = JSON.stringify([selected, items.map(({ id, number, cwd, active, exit }) => [id, number, cwd, active, exit?.code]), Boolean(detached)]);
     const tabsChanged = key !== rendered;
     if (tabsChanged) {
       rendered = key;
       const nodes = items.map((item, index) => {
-        const label = app.tr('terminalTab', { number: index + 1 });
+        const label = app.tr('terminalTab', { number: item.number ?? index + 1 });
         const terminal = element('div', 'tab terminal-tab');
         terminal.dataset.terminalId = item.id;
         terminal.dataset.active = String(item.id === selected);
-        const focus = button(label, () => { select(item.id); update() }, undefined, 'title');
+        const focus = button(label, () => {
+          pendingFocus = item.id;
+          select(item.id);
+          update();
+        }, undefined, 'title');
         focus.prepend(icon('square-terminal'));
         focus.title = item.cwd + (item.active ? '' : ' · ' + app.tr('terminalExited', { code: item.exit?.code ?? '—' }));
         if (item.id === selected) focus.setAttribute('aria-current', 'true');
@@ -179,10 +194,13 @@ export function createTerminalView(app: TerminalViewHost, tab: Tab, host: HTMLEl
       tabs.replaceChildren(...(nodes.length ? nodes : [element('h2', 'window-title', app.tr('terminal'))]));
       tabs.querySelector('.terminal-tab[data-active="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       root.hidden = !current || detached;
+      // A detached window owns the PTY geometry until it docks again.
+      if (root.hidden) terminalSize = '';
       empty.hidden = !root.hidden;
       empty.textContent = app.tr(detached ? 'terminalWindowHint' : 'noTerminals');
     }
     if (tabsChanged || fontChanged) resize();
+    focusInput();
     void updateText();
   };
   app.act(async () => {

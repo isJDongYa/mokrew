@@ -13,7 +13,14 @@ export function createExternalTerminalSettings(app: Workbench, root: HTMLElement
   });
   const update = () => {
     const status = app.state?.externalTerminal;
-    const key = JSON.stringify(status);
+    const terminals = app.state?.terminals.filter(item => item.presentation === 'external') ?? [];
+    const counts = {
+      attached: terminals.filter(item => item.active && item.attached).length,
+      detached: terminals.filter(item => item.active && !item.attached).length,
+      running: terminals.filter(item => item.status === 'running').length,
+      exited: terminals.filter(item => !item.active).length,
+    };
+    const key = JSON.stringify([status, counts]);
     if (key === rendered) return;
     rendered = key;
     if (status?.pending) {
@@ -23,16 +30,23 @@ export function createExternalTerminalSettings(app: Workbench, root: HTMLElement
       const buttons = element('div', 'actions');
       buttons.append(textButton(app.tr('cancel'), () => action('resolve', { id, allow: false }), 'x'),
         textButton(app.tr('connect'), () => action('resolve', { id, allow: true }), 'plug'));
-      view.replaceChildren(heading, ...(session ? [element('p', 'muted', session.name)] : []), buttons);
+      view.replaceChildren(heading, element('p', '', [session?.name, status.host].filter(Boolean).join(' · ')),
+        element('p', 'muted', app.tr('externalTerminalScope')), buttons);
     } else if (status?.connection) {
       const { application } = status.connection;
-      view.replaceChildren(element('p', '', application.name),
+      view.replaceChildren(element('p', '', [application.name, status.host, app.tr('externalConnected')].join(' · ')),
+        element('p', '', app.tr('externalTerminalCounts', counts)),
+        element('p', 'muted', app.tr('externalTerminalDetachHint')),
         textButton(app.tr('sshDisconnect'), () => action('disconnect', {}), 'unlink'));
-    } else if (status?.candidates.length) {
-      view.replaceChildren(...status.candidates.map(candidate => textButton(candidate.name, () => action('request', {
+    } else {
+      view.replaceChildren(element('p', '', [status?.host, app.tr('externalDisconnected')].filter(Boolean).join(' · ')));
+      if (terminals.length) view.append(element('p', '', app.tr('externalTerminalCounts', counts)));
+      if (counts.detached) view.append(element('p', 'muted', app.tr('externalTerminalResumeHint')));
+      if (status?.candidates.length) view.append(...status.candidates.map(candidate => textButton(candidate.name, () => action('request', {
         application: candidate.id, ...toolOwnerArgs(app.toolOwner),
       }), 'square-terminal')));
-    } else view.replaceChildren(element('p', 'muted', app.tr('noExternalTerminal')));
+      else view.append(element('p', 'muted', app.tr('noExternalTerminal')));
+    }
   };
   update();
   return { key: '', update };

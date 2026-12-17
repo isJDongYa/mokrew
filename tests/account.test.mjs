@@ -1,3 +1,5 @@
+import { spawn as pty } from 'node-pty';
+import { tuiScreen } from '../scripts/tui-screen.mjs';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -29,6 +31,10 @@ async function eventually(read, description) {
 test('the local runtime shares one encrypted device credential across CLI and GUI clients', { timeout: 90_000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'mokrew-account-'));
   const root = join(folder, 'runtime');
+  const coordination = createServer().listen(0, '127.0.0.1');
+  await once(coordination, 'listening');
+  process.env.MOKREW_TEST_RUNTIME_LOCK_PORT = String(coordination.address().port);
+  await new Promise(resolve => coordination.close(resolve));
   process.env.MOKREW_DEFAULT_WORKSPACE_DIR = join(folder, 'workspace');
   let host;
   let cli;
@@ -143,4 +149,27 @@ test('the local runtime shares one encrypted device credential across CLI and GU
   assert.equal(revoked, 1);
   assert.equal((await dispatch('account.status', 'desktop')).state, 'signed-out');
   assert.deepEqual(readdirSync(join(host.runtime.store.paths.credentials, 'entries')), []);
+
+  approved = false;
+  const terminal = pty(process.execPath, ['dist/tree/cli.js', 'tui'], { cols: 110, rows: 32, name: 'xterm-256color', env });
+  const screen = tuiScreen(terminal, 110, 32);
+  try {
+    await screen.wait(frame => frame.includes('F2'), 'TUI online');
+    terminal.write(':login\r');
+    await screen.wait(frame => frame.includes('ABCD-2345') && frame.includes('/activate'), 'TUI displays local device instructions');
+    assert.ok(!screen.text().includes(device));
+    approved = true;
+    await screen.wait(frame => frame.includes('Shared account'), 'TUI observes sign-in');
+    terminal.write('\x1b');
+    await delay(160);
+    terminal.write(':logout\r');
+    await screen.wait(frame => frame.includes('退出登录'), 'Confirm TUI sign-out');
+    terminal.write('\x1b[B\r');
+    await screen.wait(frame => frame.includes('未登录'), 'Account signs out in TUI');
+    assert.equal(revoked, 2);
+    assert.equal((await command('status')).account.state, 'signed-out');
+  } finally {
+    screen.dispose();
+    terminal.kill();
+  }
 });

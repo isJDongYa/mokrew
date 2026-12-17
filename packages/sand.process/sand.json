@@ -24,7 +24,7 @@
       "id": "sand.interactive-terminal",
       "version": 1,
       "interaction": "mixed",
-      "operations": ["openShellTerminal", "terminalApplications", "launchExternalTerminal"]
+      "operations": ["supportsPty", "openShellTerminal", "terminalApplications", "launchExternalTerminal"]
     },
     {
       "id": "sand.programs",

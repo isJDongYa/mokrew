@@ -17,6 +17,24 @@ Mokrew 是一款面向 **AI 办公与 AI 编程**的工作台。打开存放资�
 
 打开 Mokrew，选择一个工作区并配置模型提供商。可以把文件、目录或编辑器里的选区加到会话，也可以输入 `/技能` 选择本轮要用的技能。按任务选择只读、授权或完全模式，再发送你的要求。
 
+### 在会话里使用图片、音频和视频
+
+在「设置 → 模型提供商」打开某个提供商，点击模型旁的「多模态」，按实际接口开启输入、输出和工具调用。普通会话沿用当前模型。需要专用模型时，在目标模型上勾选「用作专用生成模型」的图片或音频。该模型只收到生成指令和明确选择的参考图。选择语音合成接口时，模型只负责朗读。
+
+- 添加本地文件引用后，智能体按需调用 `image_view`、`audio_listen` 或 `video_watch`。打开预览不会把文件发送给模型。`media_inspect` 用于查看轨道、时间基准和帧索引。
+- 可以要求「比较第 1356 到 1358 帧」或「查左声道第 12 秒附近的爆音」。工具的帧、轨道、声道和采样索引从 0 开始，区间包含起点、排除终点。视频按显示顺序定位，音频按原采样率解码。长片段可以分批读取。
+- 生成结果保存在运行端。点击图片可放大，音频按播放键后才出声。可以下载、另存到工作区或重新引用。视频仅用于读取和分析。
+- 音视频读取和缩放图片需要在**运行端**安装 `ffmpeg` 和 `ffprobe`，视频片段编码需要 `libx264`。可通过 `PATH` 或 `MOKREW_FFMPEG`、`MOKREW_FFPROBE` 指定可执行文件。SSH 连接时在远端配置。原尺寸图片读取和模型输出不依赖 FFmpeg。
+
+| 协议 | 音视频输入 | 图片与音频生成 |
+| --- | --- | --- |
+| Gemini GenerateContent | 内嵌音频、视频及其音轨 | 模型原生图片或音频 |
+| OpenAI Chat Completions | `input_audio`，兼容服务可选 `video_url` | 音频和兼容服务的图片回复，可选专用接口 |
+| OpenAI Responses | 通过独立帧或本地分析读取 | 内置图片生成，可选专用接口 |
+| Anthropic Messages | 通过独立帧或本地分析读取 | 可选择其他已配置的专用生成模型 |
+
+输入和生成能力取决于模型及服务实现。使用兼容服务时，先确认服务支持相应字段。媒体通过内嵌数据发送，默认每批最多 14 MiB，超出时工具会提示缩小范围。专用图片和朗读接口分别使用 `/images/generations` 和 `/audio/speech`。仅取回同源文件。服务以 HTTP 202 和同源可查询地址返回异步任务时，运行端会继续查询原任务。请求结果未知时不会自动重新提交生成。
+
 ### 从源码运行
 
 构建工具链版本记录在 `.node-version`。支持 macOS arm64、Windows x64 和 Linux x64。macOS 构建还需要 Xcode Command Line Tools。
@@ -43,39 +61,138 @@ GitHub Actions 在三个目标平台构建和运行测试。`v<版本>` 标签�
 
 ### 命令行
 
-每个终端会记住各自的工作区、会话、模型选择、列表编号和会话首页草稿。不同终端可以共用同一个运行端，也可以各自进入不同的会话。`session new` 打开当前工作区的会话首页，首条草稿被接收时才创建会话。列表里的序号可以直接用于对应的选择命令。
+`mokrew` 和 `mk` 可以互换。运行 `mk --help` 查看完整命令和简写对照，运行 `mk ss --help` 查看会话命令，运行 `mk ss ct --help` 查看轮次参数。各级命令都可以独立使用全称或简写。
+
+#### 开始会话
+
+每个终端独立记住工作区、会话、模型、列表编号和会话首页草稿。同一终端可以用上次列表显示的序号选择对应条目。脚本需要跨进程共用同一份选择和草稿时，可设置相同的 `MOKREW_CLI_CONTEXT`。
+
+先启动运行端。首次连接模型提供商时，用 `mk prov link <提供商> [API-Key]` 验证并保存连接。可以通过 `--key-stdin` 从标准输入读取密钥。自定义连接还需要提供 `--url`、`--protocol` 和 `--model`。
+
+已有提供商后，可以按下面的流程选择工作区和模型，然后发送第一条消息。请根据列表结果替换示例中的序号。
 
 ```sh
-mokrew workspace list
-mokrew workspace use 1
-mokrew session new
-mokrew provider list
-mokrew provider use 1
-mokrew session model list
-mokrew session model use 1
-mokrew message "请总结这份资料"
-mokrew reference ./brief.md
-mokrew message send
+mk start
+mk ws ls
+mk ws use 1
+mk ss new
+mk prov ls
+mk prov use 1
+mk ss mdl ls
+mk ss mdl use 1
+mk msg "请总结这份资料"
+mk ref ./brief.md
+mk msg send
 ```
 
-提供商通过 `mokrew provider link <提供商> [API-Key]` 连接，验证成功后会保存。自定义连接可以指定 `--url`、`--protocol` 和 `--model`，也可以用 `--key-stdin` 从标准输入读取密钥。`mokrew session thinking list` 显示当前模型的思考档位，`mokrew session thinking use <档位或序号>` 选择档位。
+`mk ss new` 打开会话首页，首条消息发送成功后才创建会话。用 `mk ss ls` 查看已有会话，`mk ss use 2` 切到列表中的第二个会话。用 `mk ss th ls` 查看当前模型的思考档位，`mk ss th use <档位或序号>` 选择档位。
 
-`mokrew session shelve` 归档当前会话，也可传入 `session list` 显示的序号或会话 ID。`mokrew archive list` 显示已归档的会话名、工作区和归档时间。`mokrew archive restore <序号或ID>` 还原会话，`mokrew archive delete <序号或ID>` 永久删除。
+#### 常用命令对照
 
-`mokrew skill list` 列出技能及其序号。可用 `mk ref skill 2` 或 `mk ref skill <技能ID>` 把技能加入当前草稿，作为发送后的本轮必用技能。
+| 操作 | 完整命令 | 简写 |
+| --- | --- | --- |
+| 查看最后一轮 | `mokrew session content` | `mk ss ct` |
+| 查看第一轮 | `mokrew session content 1` | `mk ss ct 1` |
+| 搜索会话 | `mokrew session list 关键词` | `mk ss ls 关键词` |
+| 查看会话树 | `mokrew session tree` | `mk ss tree` |
+| 重命名会话 | `mokrew session rename 名称` | `mk ss rename 名称` |
+| 更换空会话的工作区 | `mokrew session move 2` | `mk ss move 2` |
+| 查看消息队列 | `mokrew session queue` | `mk ss queue` |
+| 完整查看第一轮 | `mokrew session content 1 --full` | `mk ss ct 1 --full` |
+| 查看工具输出 | `mokrew session output <资源ID>` | `mk ss output <资源ID>` |
+| 列出全部轮次 | `mokrew session content list` | `mk ss ct ls` |
+| 查看当前会话状态 | `mokrew session status` | `mk ss st` |
+| 切换到授权模式 | `mokrew session permission approval` | `mk ss perm ask` |
+| 列出提供商 | `mokrew provider list` | `mk prov ls` |
+| 查看内置和已连接的提供商 | `mokrew provider list --all` | `mk prov ls --all` |
+| 测试当前提供商 | `mokrew provider test` | `mk prov test` |
+| 列出模型 | `mokrew session model list` | `mk ss mdl ls` |
+| 列出思考档位 | `mokrew session thinking list` | `mk ss th ls` |
+| 列出系统提示词 | `mokrew sysprompt list` | `mk sp ls` |
+| 为新会话选择第二项 | `mokrew sysprompt use 2` | `mk sp use 2` |
+| 查看当前系统提示词 | `mokrew sysprompt show` | `mk sp show` |
+| 恢复默认系统提示词 | `mokrew sysprompt reset` | `mk sp reset` |
+| 将上一条用户消息载入草稿 | `mokrew message edit` | `mk msg edit` |
+| 将草稿补充到运行中的轮次 | `mokrew message steer` | `mk msg steer` |
+| 发送当前草稿 | `mokrew message send` | `mk msg send` |
+| 移除第一条引用 | `mokrew reference remove 1` | `mk ref rm 1` |
+| 列出待授权请求 | `mokrew approval pending` | `mk ap pend` |
+| 回答提问 | `mokrew question answer` | `mk que ans` |
+| 列出归档会话 | `mokrew archive list` | `mk arc ls` |
+| 只读查看归档 | `mokrew archive show 1` | `mk arc show 1` |
+| 查看会话工具输入 | `mokrew session input list` | `mk ss in ls` |
 
-等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端会继续处理当前轮次。`mokrew session status` 查询运行状态，`mokrew session wait` 恢复等待，`mokrew session stop` 停止活动轮次。`mokrew session content` 查看最近一轮，`mokrew session content list` 列出轮次，随后可以用 `mokrew session content 1` 查看指定轮次。
+**`mk ss ct` 默认查看最后一轮**，包括请求、工具步骤和回复。用 `mk ss ct 1 3` 查看第一轮和第三轮，添加 `--tools` 查看工具输出预览。等待回复时按 Esc 或 Ctrl+C 可以回到终端，运行端继续执行。用 `mk ss wait` 恢复等待，用 `mk ss stop` 停止当前轮次。
 
-`mokrew approval pending` 列出当前会话待处理的授权。普通 CLI 命令和 `mokrew status` 使用已启动的运行端。`mokrew version` 可在服务关闭时运行。
+#### 系统提示词
 
-`mokrew start` 将本机运行端启动为后台常驻服务，等就绪后打印访问地址，再返回终端。运行端在线时，浏览器可以直接打开这个地址。桌面管理中心也可查看和复制访问地址。`mokrew stop` 等待服务退出。
+在会话首页运行 `mk sp ls` 查看列表，再用 `mk sp use 2` 选择第二项，也可以传名称或 ID。选择随当前终端和工作区的首页草稿保存。`mk sp reset` 恢复默认，保留草稿正文、引用和目标标记。`mk msg clear` 会清空整份草稿，包括系统提示词选择。
 
-桌面和 `mokrew tui` 共用同一个本机运行端。需要启动时，后台服务由实际启动它的桌面或 TUI 实例管理，随那个入口退出。运行 `mokrew start` 可以把已有实例原地转为常驻，保留地址、连接和会话。TUI 按 `:` 打开命令面板，输入 `quit` 后按 Enter 退出，也可使用 Ctrl+C。同一台机器只运行一个服务，正式版与开发版切换时先停止当前环境的服务。
+`mk sp show` 显示当前名称、语言和用途，`mk sp show --body` 查看变量替换前的原文。TUI 可在会话首页选择「系统提示词」，在「输入详情 → 系统提示词」查看原文。
+
+首条消息发送成功后，会话绑定选定的系统提示词。已有会话只能查看，每轮继续读取绑定的提示词及其语言版本。要换用其他提示词，请用 `mk ss new` 返回首页，新草稿默认使用「默认助手」。如需创建或编辑系统提示词，可在会话中请 Agent 操作。
+
+#### 草稿、引用与目标
+
+用 `mk msg edit` 载入上一条开轮消息和引用，再用 `mk msg 新正文` 修改。`mk msg send` 替换原轮次并重新执行，`mk msg clear` 取消编辑。任务运行期间，普通草稿可以用 `mk msg steer` 补充到当前轮次，用 `mk msg send` 排队等待下一轮。
+
+`mk msg` 查看当前草稿，`mk ref ls` 查看引用，`mk sk ls` 列出可用技能。用 `mk ref sk 2` 或 `mk ref sk <技能ID>` 将技能加入草稿，作为发送后这一轮的必用技能。正文或文件名与子命令同名时，用 `--` 分隔。例如 `mk msg -- send` 将正文设为 `send`，`mk ref -- ls` 引用名为 `ls` 的文件。
+
+```sh
+mk msg "修复登录失败并验证回归测试"
+mk goal set
+mk msg
+mk msg send
+```
+
+`mk goal set` 给当前草稿加上 `^goal` 标记，可以先标记再写正文。发送前用 `mk goal unset` 取消标记，正文和引用都会保留。只有 `mk msg send` 才会提交目标，提交时需要正文。发送后 CLI 会跟随目标检查和自动续跑。可用 `mk goal show` 查看目标，`mk goal edit <目标>` 编辑，`mk goal clear` 清除已提交的目标。
+
+#### 归档与还原
+
+`mk ss shelve` 归档当前会话，也可传入会话 ID 或 `mk ss ls` 显示的序号。`mk arc ls` 列出归档会话、所属工作区和归档时间。用 `mk arc restore <序号或ID>` 还原，`mk arc delete <序号或ID>` 永久删除。
+
+#### 权限与授权
+
+`mk ss perm` 查看当前权限模式。用 `mk ss perm ro` 切到只读模式，`mk ss perm ask` 切到授权模式，`mk ss perm full` 切到完全模式。
+
+授权只会暂停发出请求的会话。桌面和 Web 的授权面板占用该会话的输入区，仍可查看历史、使用编辑器和终端、切换会话。TUI 会自动弹出授权面板，按 Esc 返回会话树。切回原会话时，如果请求仍在等待，面板会重新显示。
+
+交互式 CLI 遇到授权时，按 `Y` 允许或 `N` 拒绝，随后自动继续等待回复。有多个选项时，按 `T` 切换授权对象，按 `S` 切换会话或工作区范围。按 Esc 退出等待后可以切换会话。用 `mk ss use <序号或ID>` 切回，或用 `mk ss wait` 恢复授权提示。当前会话需要先处理授权，才能修改草稿、目标、权限模式或模型。原草稿会保留，处理后需重新执行之前的命令。
+
+使用 `--json` 或管道时，CLI 不会询问按键。用 `mk ap pend` 列出请求，再用 `mk ap allow 1` 或 `mk ap deny 1` 处理第一项。可记住的授权默认仅适用于当前会话。要在工作区内共享，可在 `mk ap allow`、`mk ap ls` 和 `mk ap revoke` 后添加 `--scope workspace`。Agent 发起的外部终端连接也在当前会话通过 `mk ap pend` 查看，用 `mk ap allow 1` 或 `mk ap deny 1` 处理。连接确认不保存为会话授权规则。
+
+CLI 和 TUI 专注会话。Agent 能使用哪些终端和浏览器由实际执行任务的主机决定。SSH 会话使用远端环境。仅有 Shell 时可以执行一次性命令，有可用 PTY 时还支持后台持久终端。网页搜索和正文抓取无需图形浏览器。外部 Chrome 需要可连接的本机调试端点。
+
+会话工具请求必填信息时，用 `mk ss in ls` 查看本会话及其子任务的请求，使用 `mk ss in accept 1 --from form.json` 提交表单，或在网页操作完成后使用 `mk ss in accept 1` 确认。拒绝使用 `mk ss in decline 1`，之后用 `mk ss wait` 查看进度。Agent 主动提出的可选问题仍使用 `mk que ls` 和 `mk que ans`。
+
+#### 回答 AI 提问
+
+AI 可以用 `ask_user` 询问偏好，提问期间任务继续执行，也可以照常发送消息。每次提问是一组。组内每题都要回答或跳过，然后统一提交。不同组可以单独提交或整组跳过。整组跳过后不再提示，也不会触发新回复。任务进行中提交的回答会作为补充消息送入下一次模型请求，任务结束后提交则开始新一轮。提问不授予任何操作权限。
+
+桌面和 Web 可以在输入框上方展开或收起提问，TUI 按 F7 打开、Esc 收起。切换提问组会保留已填写的内容。CLI 用 `mk que ls` 列出各组，用 `mk que ans` 开始作答。输入 `:g` 刷新列表，`:g 2` 切到第二组，`:s` 跳过单题，`:send` 提交整组，`:skip` 跳过整组，`:q` 退出并放弃未提交的内容。也可以直接用 `mk que skip 2` 跳过上次列表中的第二组。
+
+脚本可以用 `mk que ls --json` 获取提问 ID，再用 `mk que ans <ID> --from answers.json` 按题目顺序一次提交整组。文件内容例如 `[{"selected":["研发团队"]},{"text":"包含下周计划"},null]`，其中 `null` 表示跳过该题。用 `--from -` 从标准输入读取。
+
+#### TUI 会话操作
+
+在会话树按 `/` 搜索，按 Enter 进入选中的会话，按 F10 或右键打开更多操作。选择工作区后按 `n` 在该工作区开始新草稿。在会话中按 F4 选模型，F5 选权限，F7 处理 AI 提问，F10 查看当前可用的操作。编辑输入时先按 Esc 返回导航。
+
+按 `:` 打开命令面板。用 `:new`、`:switch`、`:search`、`:workspace` 切换会话上下文。会话中的 `:provider`、`:model` 和 `:sysprompt` 分别对应提供商、模型和系统提示词。首页的模型选择按工作区保留，已有会话的选择只影响该会话。
+
+用 `:edit` 载入上一条用户消息，再次执行可取消编辑。`:copy` 可选择用户消息、模型回复或代码块，剪贴板需要终端支持并允许 OSC 52。`:approval` 可查看和撤销已保存的授权。待处理的会话授权会自动打开。
+
+本机运行端支持 `:login`、`:logout` 和 `:status`。连接 SSH 之后，账号仍由本机管理，会话任务由所选远端执行。
+
+#### 运行端与 SSH
+
+普通 CLI 命令和 `mk st` 使用已启动的运行端。`mk ver` 可在服务关闭时运行。
+
+`mk start` 将本机运行端启动为后台常驻服务，等就绪后打印访问地址，再返回终端。运行端在线时，浏览器可以直接打开这个地址。桌面管理中心也可查看和复制访问地址。`mk stop` 等待服务退出。
+
+桌面和 `mk tui` 共用同一个本机运行端。需要启动时，后台服务由实际启动它的桌面或 TUI 实例管理，随那个入口退出。运行 `mk start` 可以把已有实例原地转为常驻，保留地址、连接和会话。TUI 按 `:` 打开命令面板，输入 `quit` 后按 Enter 退出，也可使用 Ctrl+C。同一台机器只运行一个服务，正式版与开发版切换时先停止当前环境的服务。
 
 SSH 连接由本机运行端管理，需要本机可用的系统 SSH 客户端和目标机器可用的 SSH 服务。远端需安装 Mokrew，且 SSH 登录后可以运行 `mokrew`。连接时会复用远端已运行的服务，也可以启动远端已安装的 Mokrew。
 
-CLI 先执行 `mokrew start`，再执行 `mokrew connect devbox`。SSH 主机接受别名、`user@host` 和 `ssh://user@host:端口`。后续命令使用当前终端的目标，`mokrew status` 显示目标和连接状态。`mokrew disconnect` 切回本机。TUI 启动后用 `:connect` 选择主机，用 `:disconnect` 切回本机。桌面和 Web 在管理中心的「运行端」连接和断开，Web 继续打开本机的访问地址。
+CLI 先执行 `mk start`，再执行 `mk conn devbox`。SSH 主机接受别名、`user@host` 和 `ssh://user@host:端口`。后续命令使用当前终端的目标，`mk st` 显示目标和连接状态。`mk disc` 切回本机。TUI 启动后用 `:connect` 选择主机，用 `:disconnect` 切回本机。桌面和 Web 在管理中心的「运行端」连接和断开，Web 继续打开本机的访问地址。
 
-`mokrew stop` 断开本机持有的 SSH 连接并停止本机服务。要停止远端服务，在远端机器执行同一条命令。
-
-运行 `mokrew --help` 或 `mokrew <命令> --help` 查看完整用法。需要让多次脚本调用共用一个上下文时，可设置相同的 `MOKREW_CLI_CONTEXT`。简写包括 `ws`、`ss`、`msg`、`ref`、`session ct` 和 `ss perm`。
+`mk stop` 断开本机持有的 SSH 连接并停止本机服务。要停止远端服务，在远端机器执行同一条命令。

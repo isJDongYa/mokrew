@@ -10,6 +10,7 @@ import { say } from '@mokrew/workbench/workbench-ui';
 import { tabKey } from '@mokrew/workbench/workbench';
 import type { Tab } from '@mokrew/workbench/workbench';
 import { button, element, updateIconButton } from './dom.js';
+import { languageForExtension } from './code-languages.js';
 import { csvDecorations } from './csv-alignment.js';
 import { renderMarkdown } from './markdown-renderer.js';
 import type { RenderedMarkdown } from './markdown-renderer.js';
@@ -65,28 +66,20 @@ export interface EditorLocation { line: number; column: number; length?: number;
 interface MonacoApi { editor: typeof Monaco; languages: typeof MonacoLanguages }
 const readingExtensions = new Set(['txt', 'text', 'md', 'markdown', 'rst', 'log', 'latex', 'tex', 'asciidoc', 'adoc']);
 const codeNames = new Set(['dockerfile', 'makefile', 'jakefile']);
+const monacoBase = { dark: 'vs-dark', light: 'vs' } as const;
 let configuredMonaco: Promise<MonacoApi> | undefined;
 function monaco(): Promise<MonacoApi> {
   return configuredMonaco ??= vendorModules(['vs/editor/editor.main']).then(() => {
     const monaco = (window as Window & { monaco?: MonacoApi }).monaco;
     if (!monaco) throw new Error(say(document.documentElement.lang, 'loadEditor'));
     for (const theme of ['dark', 'light'] as const) monaco.editor.defineTheme(editorThemeName(theme), {
-      base: theme === 'dark' ? 'vs-dark' : 'vs', inherit: true,
+      base: monacoBase[theme], inherit: true,
       rules: buildMonacoSyntaxRules(CORE_THEME_PALETTES[theme]), colors: getMonacoThemeColors(theme),
     });
     return monaco;
   });
 }
 
-const languages: Record<string, [string, string]> = {
-  ts: ['typescript', 'TypeScript'], tsx: ['typescript', 'TypeScript JSX'], js: ['javascript', 'JavaScript'],
-  jsx: ['javascript', 'JavaScript JSX'], mjs: ['javascript', 'JavaScript'], cjs: ['javascript', 'JavaScript'],
-  py: ['python', 'Python'], rs: ['rust', 'Rust'], json: ['json', 'JSON'], jsonc: ['json', 'JSON with Comments'],
-  md: ['markdown', 'Markdown'], markdown: ['markdown', 'Markdown'], html: ['html', 'HTML'], css: ['css', 'CSS'],
-  scss: ['scss', 'SCSS'], sh: ['shell', 'Shell'], bash: ['shell', 'Shell'], yaml: ['yaml', 'YAML'], yml: ['yaml', 'YAML'],
-  toml: ['ini', 'TOML'], ini: ['ini', 'INI'], go: ['go', 'Go'], java: ['java', 'Java'], xml: ['xml', 'XML'], svg: ['xml', 'SVG'],
-  sql: ['sql', 'SQL'], swift: ['swift', 'Swift'], c: ['c', 'C'], cpp: ['cpp', 'C++'],
-};
 function registeredLanguage(path: string, installed: MonacoLanguages.ILanguageExtensionPoint[]) {
   const lower = path.replaceAll('\\', '/').toLowerCase();
   const name = lower.split('/').at(-1)!;
@@ -120,13 +113,14 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
   const name = tab.name.toLowerCase();
   const suffix = name.lastIndexOf('.');
   const extension = suffix >= 0 ? name.slice(suffix + 1) : '';
-  let [language, languageName] = languages[extension] ?? ['plaintext', app.tr('text')];
+  let [language, languageName] = languageForExtension(extension) ?? ['plaintext', app.tr('text')];
   let wrapByDefault = (suffix > 0 && readingExtensions.has(extension)) || (suffix < 0 && !codeNames.has(name));
   const isCsv = extension === 'csv';
   const previewFormat = extension === 'svg' ? 'svg' : language === 'markdown' ? 'markdown' : undefined;
   const previewLabel = previewFormat === 'svg' ? 'svgPreview' : previewFormat === 'markdown' ? 'markdownPreview' : undefined;
   host.classList.add('editor-pane');
   const root = element('div', 'editorHost');
+  const widgets = element('div', 'monaco-editor editor-widgets');
   const preview = element('div', 'editor-preview');
   const bar = element('div', 'actions panel-toolbar editor-toolbar');
   const status = element('div', 'editor-status');
@@ -438,7 +432,11 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       editorTheme = app.theme;
       fontPreferences = app.fonts;
       currentFont = displayFont();
+      // Keep Monaco's overflow widgets outside the clipped Dock, under the workbench's modal layer.
+      widgets.classList.add(monacoBase[editorTheme]);
+      document.querySelector('#workbench')!.append(widgets);
       editor = engine.editor.create(root, {
+        fixedOverflowWidgets: true, overflowWidgetsDomNode: widgets,
         value: buffer.text, language, theme: editorThemeName(editorTheme), automaticLayout: true,
         readOnly: Boolean(tab.readOnly),
         ...wrapping, ...currentFont, minimap: { enabled: false },
@@ -464,6 +462,7 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
       updateAlignment();
     } catch {
       if (disposed) return;
+      widgets.remove();
       fallback = element('textarea', 'fallback-editor');
       fallback.readOnly = Boolean(tab.readOnly);
       fallback.setAttribute('aria-label', tab.name);
@@ -577,13 +576,14 @@ export function createEditorPanel(app: Workbench, tab: Tab, host: HTMLElement): 
     key,
     update: () => {
       if (editor && editorTheme !== app.theme) {
+        widgets.classList.replace(monacoBase[editorTheme], monacoBase[app.theme]);
         editorTheme = app.theme;
         editor.updateOptions({ theme: editorThemeName(editorTheme) });
       }
       updateFont();
     },
     dispose: () => {
-      remember(); disposed = true; rendered?.dispose(); editor?.dispose();
+      remember(); disposed = true; rendered?.dispose(); editor?.dispose(); widgets.remove();
       if (alignTimer !== undefined) window.clearTimeout(alignTimer);
     },
     reveal,

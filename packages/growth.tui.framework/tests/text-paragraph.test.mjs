@@ -26,6 +26,15 @@ test('wraps styled lines without losing span styles', () => {
   assert.equal(wrapped[0].spans[1].style.bold, true);
 });
 
+test('closing punctuation wraps with the last styled character when both fit', () => {
+  const text = line([span('已经完成', style({ bold: true })), span('。')]);
+  const wrapped = wrapLine(text, 8);
+  assert.deepEqual(wrapped.map(row => row.plainText), ['已经完', '成。']);
+  assert.equal(wrapped[1].spans[0].style.bold, true);
+  assert.equal(wrapped[1].spans.length, 2);
+  assert.deepEqual(wrapLine(text, 2).map(row => row.plainText), ['已', '经', '完', '成', '。']);
+});
+
 test('paragraph renders wrapped and aligned text', () => {
   const buffer = Buffer.empty(12, 4);
 
