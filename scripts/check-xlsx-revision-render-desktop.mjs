@@ -71,20 +71,27 @@ export async function checkXlsxRevisionRender({ openOffice, activeDocument, reop
         clientX: box.left + 3, clientY: box.top + 3 }));
     })()`);
     await hit('reference the native worksheet cell', referenceAction);
-    const reference = await until(async () => (await referenceDraft()).find(item =>
-      item.documentId === id && item.anchor?.ranges?.join(',') === expected), 'a reference to ' + expected);
+    // A session composer may have its own workspace scope. Bind by this exact
+    // native document revision and address, then resolve content through its AST.
+    const reference = await until(async () => {
+      const drafts=await host.runtime.dispatch('workbench.list');
+      return drafts.filter(d=>d.kind==='composer').flatMap(d=>d.value.references??[]).find(item=>
+        item.documentId===id && item.revision===base.revision && item.anchor?.ranges?.length===1 &&
+        item.anchor.ranges[0]===expected);
+    }, 'a reference to ' + expected);
     assert.equal(reference.anchor.sheet, sheetId);
     assert.equal(reference.revision, base.revision);
     const inspected = await preview('xlsx-agent-ast', { selector: { scope: 'cell', sheetId, cell: expected } });
     assert.equal(inspected.xlsx.cell.reference, expected);
-    return reference;
+    assert.equal(reference.excerpt,undefined);
+    return {reference,resolved:inspected.xlsx.cell};
   }
   let formulaReference, contentReference;
   if (referenceDraft) {
     formulaReference = await captureReference(formula, 'B5');
     contentReference = await captureReference(worksheet + ' td[data-cell="D5"]', 'D5');
-    assert.equal(formulaReference.excerpt, '14');
-    assert.equal(contentReference.excerpt, '32');
+    assert.equal(formulaReference.resolved.value, 14);
+    assert.equal(contentReference.resolved.value, 32);
     passed('XLSX-A011', 'XLSX-A014', 'XLSX-E513');
   }
 
@@ -140,6 +147,16 @@ export async function checkXlsxRevisionRender({ openOffice, activeDocument, reop
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     assert.equal(await revision(), String(update.revision));
     await gridValue(sheetName, 'D5', '37');
+    const latePick=await evaluate(`(()=>{
+      const td=${ui(worksheet+' td[data-cell="D5"]')};
+      const rect=td.getBoundingClientRect();
+      const x=rect.left+rect.width/2, y=rect.bottom-4;
+      return {x,y,hit:document.elementFromPoint(x,y)?.closest('td[data-cell]')?.dataset.cell};
+    })()`);
+    assert.equal(latePick.hit,'D5');
+    const current=await preview('xlsx-agent-ast',{selector:{scope:'cell',sheetId,cell:latePick.hit}});
+    assert.equal(current.xlsx.cell.value,37);
+    assert.equal(await revision(),String(update.revision));
     await shot('xlsx-36-current-revision-after-delayed-grid');
     await assert.rejects(command(base.revision, setNumber('B5', 99)), /当前文档版本/u);
     assert.deepEqual(readFileSync(path), bytes);
@@ -161,13 +178,19 @@ export async function checkXlsxRevisionRender({ openOffice, activeDocument, reop
     assert.ok(await cellHeight() > beforeHeight + 15);
     const module = join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js');
     const { createXlsxDocumentSession } = await import(pathToFileURL(module).href);
-    const row = createXlsxDocumentSession(path, readFileSync(path)).ast().worksheets.get(sheetId).rows.find(row => row.index === 5);
+    const cold = createXlsxDocumentSession(path, readFileSync(path));
+    let row;
+    try {
+      row=cold.ast().worksheets.get(sheetId).rows.find(row => row.index === 5);
+      assert.ok(cold.apply(setNumber('B5',21)).changed);
+      assert.ok(cold.undo());
+    } finally {cold.close()}
     assert.equal(row.height, 42);
     await shot('xlsx-36-layout-ast-reopened');
     if (savedChecklistSamples) {
       copyFileSync(path, join(savedChecklistSamples, fixture));
       writeFileSync(join(savedChecklistSamples, 'xlsx-36-render-versions.json'),
-        JSON.stringify({ base: base.revision, displayed: update.revision, late: held, beforeHeight, nativeHeight: row.height,
+        JSON.stringify({ base: base.revision, displayed: update.revision, late: held, latePick, current:current.xlsx.cell, beforeHeight, nativeHeight: row.height,
           viewport: JSON.parse(viewport), formulaReference, contentReference }, null, 2) + '\n');
     }
     passed('XLSX-E026', 'XLSX-R405', 'XLSX-R406', 'XLSX-R407');

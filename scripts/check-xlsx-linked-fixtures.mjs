@@ -57,4 +57,17 @@ for(const year of ['1900','1904'])generate(parent,'date'+year,s=>{
  s.apply({kind:'workbook.setSheetState',sheetId:b,state:'veryHidden'});
  if(year==='1904')s.apply({kind:'workbook.setProperties',commandVersion:1,argumentProfile:'dateSystem=1904',dateSystem:year});
 });
+generate(parent,'display',s=>{
+ const commands=[];
+ const width=(column,width)=>commands.push({kind:'sheet.setColumnProperties',sheetId:a,min:column,max:column,width});
+ const format=(range,numberFormat)=>commands.push({kind:'sheet.setRangeStyle',sheetId:a,range,style:{numberFormat}});
+ width(4,22);width(5,7);width(6,3);width(7,22);
+ format('D2','yyyy-mm-dd');format('F2','yyyy-mm-dd');format('F1','0.00');format('G1','0.00');
+ s.apply({kind:'document.batch',commands});
+ s.apply({kind:'document.batch',commands:[set('D1',-1254.56),set('D2',60),formula('E1','1/83'),
+  formula('E2','-1/83'),set('F1',-1254.56),set('F2',60),set('G1',-1254.56),formula('G2','1/83')]});
+});
+generate('xlsx-31-cold-chain-rule-priorities.xlsx','priority',s=>{
+ s.apply({kind:'sheet.setDataValidation',sheetId:a,source:'base',type:'custom',showErrorMessage:true,ranges:['D5:D14'],formula1:'AND(ISNUMBER(D5),D5>0)'});
+},x=>x.replace(/(<x:dataValidation [^>]*xr:uid=")\{[^}]+\}/u,'$1{5912808E-99FB-3F29-7EC3-08CA58F1057C}'));
 console.log(JSON.stringify(report,null,2));

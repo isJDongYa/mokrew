@@ -346,6 +346,21 @@ try {
       ...(process.env.MOKREW_XLSX_SCENARIO==='storage' ? {
         storage: ['./check-xlsx-storage-desktop.mjs','storageFixtures','checkStorage'],
       } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='workbookEvents' ? {
+        workbookEvents: ['./check-xlsx-book-events-desktop.mjs','workbookEventFixtures','checkWorkbookEvents'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='ruleEvents' ? {
+        ruleEvents: ['./check-xlsx-rule-events-desktop.mjs','ruleEventFixtures','checkRuleEvents'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='valueLayout' ? {
+        valueLayout: ['./check-xlsx-value-layout-desktop.mjs','layoutValueFixtures','checkValueLayout'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='linked' ? {
+        linked: ['./check-xlsx-linked-desktop.mjs','linkedFixtures','checkLinked'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='evaluation' ? {
+        evaluation: ['./check-xlsx-recalculation-desktop.mjs','spreadsheetEvaluationFixtures','checkSpreadsheetEvaluation'],
+      } : {}),
       astPipeline: ['./check-xlsx-ast-pipeline-desktop.mjs', 'xlsxAstPipelineFixtures', 'checkXlsxAstPipeline'],
       revisionRender: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxRevisionRender'],
       viewportRevision: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxViewportRevision'],
@@ -1117,14 +1132,14 @@ try {
   const ui = selector => 'document.querySelector(' + JSON.stringify(selector) + ')';
   const toggleMax = active => evaluate(`${ui('[data-window=editor] .dock-nav-menu')}.click();
     ${ui('[role=menuitem][aria-label="' + (active ? '最大化' : '取消最大化') + '"]')}.click()`);
-  const openOffice = async (name, surface) => {
+  const openOffice = async (name, surface, timeout) => {
     const file = ui('.file-row[aria-label="' + name + '"]');
     await until(() => evaluate('Boolean(' + file + ')'), 'visible checklist file ' + name);
     await evaluate(file + '.click()');
     const active = ui('.tab[data-active=true] button[aria-label="' + name + '"]');
     const ready = 'Boolean(' + active + ' && ' + ui('.document-pane ' + surface) + ')';
     try {
-      await until(() => evaluate(ready), 'checklist surface ' + name);
+      await until(() => evaluate(ready), 'checklist surface ' + name, timeout);
     } catch (error) {
       const diagnostic = await evaluate(`({
         tab: document.querySelector('.tab[data-active=true] button')?.getAttribute('aria-label'),
@@ -1135,7 +1150,7 @@ try {
       throw new Error(`${error.message} (${JSON.stringify(diagnostic)})`, { cause: error });
     }
     await toggleMax(true);
-    await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && ' + ready), 'expanded checklist surface ' + name);
+    await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && ' + ready), 'expanded checklist surface ' + name, timeout);
   };
   const click = selector => evaluate(ui(selector) + '.click()');
   const mousePoint = selector => evaluate(`(() => {
@@ -1168,13 +1183,13 @@ try {
   const passed = (...ids) => console.log('Checklist UI ' + ids.join(' '));
   const waitForForm = () => until(() => evaluate('!' + ui('.form-popover')), 'the edit form closes after the fresh revision loads');
   const activeDocument = () => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
-  const saveDocument = async () => {
+  const saveDocument = async (timeout) => {
     const id = await activeDocument();
     const pending = ui('[data-view=document] .tab[data-active=true] .tab-dirty:not([hidden])');
     await until(() => evaluate('Boolean(' + pending + ')'), 'the editor displays the unsaved native revision');
     await click('.office-quick-actions button[aria-label="保存"]');
     await until(async () => !(await host.runtime.dispatch('document.status', { id })).dirty && await evaluate('!' + pending),
-      'the editor reloads the saved native revision');
+      'the editor reloads the saved native revision', timeout);
     await waitForForm();
   };
   const readable = async label => {
@@ -1196,14 +1211,14 @@ try {
     return actual;
   };
 
-  const reopenSavedOffice = async (name, surface) => {
+  const reopenSavedOffice = async (name, surface, timeout) => {
     const id = await activeDocument();
     const title = '.tab button.title[aria-label=' + JSON.stringify(name) + ']';
     await toggleMax(false);
     await hit('close the saved tab for ' + name, title + ' ~ .tab-close');
     await until(() => evaluate('!' + ui(title)), 'saved tab removed for ' + name);
     await host.runtime.dispatch('document.discard', { id });
-    await openOffice(name, surface);
+    await openOffice(name, surface, timeout);
     const reopened = await activeDocument();
     assert.notEqual(reopened, id);
     if (/\.xls[xm]$/iu.test(name) && (await host.runtime.dispatch('document.status', { id: reopened })).mode === 'edit') {
