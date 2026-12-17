@@ -11,8 +11,12 @@ const KINDS = new Set([
   'presentation.rotateShapes',
 ]);
 
+export function isPptxShapeArrangement(kind: string): boolean {
+  return KINDS.has(kind);
+}
+
 export function arrangePptxAstShapes(ast, command) {
-  if (!KINDS.has(command.kind)) return undefined;
+  if (!isPptxShapeArrangement(command.kind)) return undefined;
   const slideIndex = ast.presentation.slides.findIndex(({ id }) => id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
@@ -34,7 +38,10 @@ export function arrangePptxAstShapes(ast, command) {
     ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true, meta: dirtyNodeMeta(shape.meta) })
     : shape));
   const slides = [...ast.presentation.slides];
-  slides[slideIndex] = Object.freeze({ ...slide, elements, meta: dirtyNodeMeta(slide.meta) });
+  const directElements = slide.directElements && Object.freeze(slide.directElements.map(shape =>
+    changedIds.has(shape.id) ? Object.freeze({ ...shape, ...transforms.get(shape.id), transformExplicit: true,
+      ...(shape.meta && { meta: dirtyNodeMeta(shape.meta) }) }) : shape));
+  slides[slideIndex] = Object.freeze({ ...slide, elements, directElements, meta: dirtyNodeMeta(slide.meta) });
   const rootMeta = dirtyNodeMeta(ast.meta);
   const dirtyNodeIds = new Set(ast.dirtyNodeIds);
   let dirtyFields = ast.dirtyFields;

@@ -23,7 +23,11 @@ function rectangle(value: Fields) {
 async function imageBackground(fill: Fields, size: SlideSize, resourceUrl: ResourceUrl): Promise<string> {
   const id = stringValue(fill.resourceId);
   if (!id) return '';
-  const source = await resourceUrl(id);
+  const url = placedPictureUrl(fill,size,await resourceUrl(id));
+  return url ? 'url("' + url + '") 0 0 / 100% 100% no-repeat' : '';
+}
+
+export function placedPictureUrl(fill: Fields, size: SlideSize, source: string): string {
   if (!/^data:image\/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=]+$/u.test(source)) return '';
   const crop = rectangle(object(fill.sourceBounds));
   const target = rectangle(object(fill.stretchBounds));
@@ -31,7 +35,7 @@ async function imageBackground(fill: Fields, size: SlideSize, resourceUrl: Resou
   const tiled = fill.mode === 'tile';
   if (!tiled && crop.x === 0 && crop.y === 0 && crop.width === 1 && crop.height === 1
       && target.x === 0 && target.y === 0 && target.width === 1 && target.height === 1) {
-    return 'url("' + source + '") 0 0 / 100% 100% no-repeat';
+    return source;
   }
   const { width, height } = size;
   const tile = object(fill.tile);
@@ -51,7 +55,7 @@ async function imageBackground(fill: Fields, size: SlideSize, resourceUrl: Resou
     contents = `<defs><g id="tile">${image}</g><pattern id="paint" x="${x}" y="${y}" width="${w * (flipX ? 2 : 1)}" height="${h * (flipY ? 2 : 1)}" patternUnits="userSpaceOnUse"><use href="#tile"/>${horizontal}${vertical}${both}</pattern></defs><rect width="${width}" height="${height}" fill="url(#paint)"/>`;
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">${contents}</svg>`;
-  return 'url("' + svgUrl(svg) + '") 0 0 / 100% 100% no-repeat';
+  return svgUrl(svg);
 }
 
 function ordinaryBackground(fill: Fields, size: SlideSize): string {

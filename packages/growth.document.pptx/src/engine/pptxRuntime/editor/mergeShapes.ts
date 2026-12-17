@@ -7,12 +7,15 @@ import { visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import type { PptxShapeMergeBounds, PptxShapeMergeCommand, PptxShapeMergeWrite } from '../ast/mergeShapes.js';
 import { pptxLocalReferenceId, pptxTimingTargetReference } from '../ast/timingReferences.js';
 import { validateBounds } from '../presentation/editorXmlSupport.js';
+import { duplicatePptxAstDrawing } from './duplicateShape.js';
+import { replaceDrawingText } from './wholeText.js';
+import { splitShapeContours } from './shapeFragments.js';
 import { deletePptxAstShape } from './deleteShape.js';
 import { pointInParent } from './drawingFrame.js';
 
 type Canvas = typeof import('@napi-rs/canvas');
 type Shape = Readonly<{
-  id: string; type: string; textBox?: boolean; bounds: PptxShapeMergeBounds; rotation?: number;
+  id: string; name?: string; type: string; text?:string; textBox?: boolean; bounds: PptxShapeMergeBounds; rotation?: number;
   flipHorizontal?: boolean; flipVertical?: boolean; transformExplicit?: boolean;
   geometry?: ReturnType<typeof resolveDrawingShapeGeometry>;
   children?: readonly Shape[]; locks?: Readonly<Record<string, boolean>>;
@@ -23,7 +26,7 @@ type Contour = { kind: 'moveTo' | 'lnTo' | 'quadBezTo' | 'cubicBezTo' | 'close';
 const require = createRequire(import.meta.url);
 const emuPerPoint = 12_700;
 const locks = ['noMove', 'noResize', 'noEditPoints', 'noChangeShapeType'];
-const superseded = new Set(['transform', 'resetPlaceholderTransform', 'geometryAdjustments', 'geometryPathPoints']);
+const superseded = new Set(['transform', 'resetPlaceholderTransform', 'geometryAdjustments', 'geometryPathPoints', 'geometryPreset']);
 
 function locateShape(elements: readonly Shape[], id: string, parentId?: string): { shape: Shape; parentId?: string } | undefined {
   for (const shape of elements) {
@@ -145,10 +148,10 @@ function replaceShape(elements: readonly Shape[], shapeId: string, changes: Part
   return changed ? Object.freeze(next) : elements;
 }
 
-export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
+function planPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
   const ids = command.shapeIds;
   if (!Array.isArray(ids) || ids.length < 2 || new Set(ids).size !== ids.length
-    || !['union', 'intersect', 'subtract'].includes(command.operation)) throw new TypeError('Invalid shape merge operation');
+    || !['union', 'intersect', 'subtract', 'combine', 'fragment'].includes(command.operation)) throw new TypeError('Invalid shape merge operation');
   const slide = ast.presentation.slides.find((item: { id: string }) => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found');
   const located = ids.map(id => {
@@ -162,7 +165,7 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
   }
   const selected = new Set(ids.map(pptxLocalReferenceId));
   const consumed = new Set(ids.slice(1).map(pptxLocalReferenceId));
-  if (hasAttachedEndpoints(slide.elements, selected) || hasTimingTargets(slide.timing, consumed)) {
+  if (hasAttachedEndpoints(slide.elements, selected) || hasTimingTargets(slide.timing,command.operation==='fragment'?selected:consumed)) {
     throw new Error('Disconnect attached connectors or move effects from the other selected shapes before merging');
   }
   const models = located.map(({ shape }) => {
@@ -173,8 +176,19 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     return shape;
   });
   const canvas = require('@napi-rs/canvas') as Canvas;
-  const ops = { union: canvas.PathOp.Union, intersect: canvas.PathOp.Intersect, subtract: canvas.PathOp.Difference };
-  const merged = models.map(shape => shapeArea(canvas, shape)).reduce((left, right) => left.op(right, ops[command.operation])).asWinding();
+  const ops = { union:canvas.PathOp.Union, intersect:canvas.PathOp.Intersect, subtract:canvas.PathOp.Difference,
+    combine:canvas.PathOp.Xor };
+  const paths = models.map(shape => shapeArea(canvas,shape));
+  const operation = command.operation;
+  const pieces = operation==='fragment' ? splitShapeContours(canvas,paths)
+    : [paths.reduce((left,right)=>left.op(right,ops[operation])).asWinding()];
+  if (!pieces.length) throw new Error('The selected shapes do not produce a nonempty area');
+  const [firstPiece,...fragments] = pieces.map(shapePiece);
+  if (fragments.length && first.shape.text && first.shape.locks?.noTextEdit) throw new Error('PPTX fragment text is locked');
+  return { slide, shapeId:first.shape.id, ...firstPiece!, fragments, original:first.shape };
+}
+
+function shapePiece(merged: NativePath) {
   const [left, top, right, bottom] = merged.computeTightBounds();
   const svg = merged.toSVGString();
   if (!svg || ![left, top, right, bottom].every(Number.isFinite) || !(right > left && bottom > top)) {
@@ -186,7 +200,21 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
   }));
   const source = geometryDefinition(bounds, skiaDrawingContours(svg));
   const geometry = resolveDrawingShapeGeometry({ kind: 'custom', source, adjustments: source.adjustments }, bounds.width, bounds.height);
-  const shapeId = first.shape.id;
+  return { bounds, source, geometry };
+}
+
+export function previewPptxShapeMerge(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
+  const plan = planPptxShapeMerge(ast, command);
+  const outline = ({bounds,geometry}:ReturnType<typeof shapePiece>) => {
+    if (!('paths' in geometry)) throw new Error('The selected shapes have no drawable merge result');
+    return { bounds, view:geometry.view, paths:geometry.paths.map(path=>path.d) };
+  };
+  return { ...outline(plan), ...(plan.fragments.length ? {fragments:plan.fragments.map(outline)} : {}) };
+}
+
+export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape>[0], command: PptxShapeMergeCommand) {
+  const { slide, shapeId, bounds, source, geometry, fragments, original } = planPptxShapeMerge(ast, command);
+  const ids = command.shapeIds;
   const writer: PptxShapeMergeWrite = Object.freeze({
     kind: 'mergeShapeGeometry', slideId: slide.id, shapeId, sourceIds: Object.freeze([...ids]), bounds, geometry: source,
   });
@@ -199,12 +227,40 @@ export function editPptxAstMergeShapes(ast: Parameters<typeof deletePptxAstShape
     changes.push(...result.structuralChanges);
     for (const nodeId of result.changedNodeIds) changedNodeIds.add(nodeId);
   }
+  // Additional islands are first-class editable drawings. Reuse the native
+  // copy allocator and staged text mutation so styles and resources retain
+  // their original relationships. The first piece alone keeps the caption.
+  const additional = new Map<string,ReturnType<typeof shapePiece>>();
+  for (const [index,piece] of [...fragments].reverse().entries()) {
+    const duplicate = duplicatePptxAstDrawing(next,{kind:'presentation.duplicateShape',slideId:slide.id,shapeId,
+      name:(original.name || 'Shape')+' ('+(fragments.length-index+1)+')'}, {copyBounds:undefined,copyPlan:undefined,sourceEntries:undefined});
+    next = duplicate.ast;
+    const id = duplicate.inverse.shapeId;
+    const part:PptxShapeMergeWrite = Object.freeze({ kind:'mergeShapeGeometry',slideId:slide.id,shapeId:id,
+      sourceIds:Object.freeze([id]),bounds:piece.bounds,geometry:piece.source });
+    additional.set(id,piece);
+    next = Object.freeze({ ...next,shapeStructureEdits:Object.freeze([...next.shapeStructureEdits,part]) });
+    changes.push(...duplicate.structuralChanges);
+    for (const changed of duplicate.changedNodeIds) changedNodeIds.add(changed);
+    if (original.text) {
+      const target = next.presentation.slides.find((page:typeof slide)=>page.id===slide.id);
+      const clear = replaceDrawingText(next,target,{ kind:'presentation.setShapeText',slideId:slide.id,shapeId:id,
+        paragraphs:[{runs:[{text:''}]}] },undefined);
+      if (!clear || !('ast' in clear)) throw new Error('Unable to separate the fragment caption');
+      next = clear.ast;
+    }
+  }
   const nodeId = `pptx:shape:${slide.id}:${shapeId}`;
   const fields = next.dirtyFields[nodeId]?.filter((field: string) => !superseded.has(field)) ?? [];
   const updates = { bounds, geometry, rotation: 0, flipHorizontal: false, flipVertical: false, transformExplicit: true };
+  const replace = (elements:readonly Shape[]) => {
+    let result = replaceShape(elements,shapeId,updates);
+    for (const [id,piece] of additional) result = replaceShape(result,id,{ ...updates,bounds:piece.bounds,geometry:piece.geometry });
+    return result;
+  };
   const slides = next.presentation.slides.map((page: typeof slide) => page.id === slide.id ? Object.freeze({ ...page,
-    elements: replaceShape(page.elements, shapeId, updates),
-    ...(page.directElements ? { directElements: replaceShape(page.directElements, shapeId, updates) } : {}),
+    elements: replace(page.elements),
+    ...(page.directElements ? { directElements: replace(page.directElements) } : {}),
   }) : page);
   changedNodeIds.add(nodeId);
   return Object.freeze({

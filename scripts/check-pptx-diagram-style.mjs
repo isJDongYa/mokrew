@@ -107,3 +107,51 @@ test('PPTX-E218 PPTX-E219 save the native theme color and reset the authored qui
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'pptx-67-native-palette-reset-reopened.pptx'), reset);
 });
+
+test('SmartArt galleries keep ordered scheme colors, shadows and arrows across layout changes', () => {
+  const native = open(original);
+  let saved;
+  const colors = () => cards(source(native)).map(item=>item.fill.scheme);
+  try {
+    assert.throws(()=>command(native,'setDiagramPalette',{palette:'cycle17'}),/palette/u);
+    assert.throws(()=>command(native,'setDiagramPalette',{quickStyle:'invalid'}),/style/u);
+    assert.equal(command(native,'setDiagramPalette',{palette:'cycle135',quickStyle:'soft'}).changed,true);
+    assert.equal(command(native,'setDiagramPalette',{palette:'cycle135',quickStyle:'soft'}).changed,false);
+    const before = source(native);
+    assert.deepEqual(colors(),['accent1','accent3','accent5']);
+    assert.deepEqual(cards(before).map(item=>item.fill.color),['#B23E35','#9BBB59','#4BACC6']);
+    for (const [layout,direction,arrow] of [['vertical','rtl','upArrow'],['vertical','ltr','downArrow'],
+      ['horizontal','rtl','leftArrow'],['horizontal','ltr','rightArrow']]) {
+      assert.equal(command(native,'setDiagramLayout',{layout,direction}).changed,true);
+      assert.equal(command(native,'setDiagramLayout',{layout,direction}).changed,false);
+      const after = source(native);
+      assert.equal(after.appearance.layout,layout);
+      assert.equal(after.appearance.quickStyle,'soft');
+      assert.deepEqual(after.labels,before.labels);
+      assert.ok(after.drawing.some(item=>item.geometry?.preset===arrow));
+      assert.ok(cards(after).every(item=>item.effects.some(effect=>effect.type==='outerShdw')));
+      assert.deepEqual(colors(),['accent1','accent3','accent5']);
+      const [head,,tail] = cards(after);
+      const axis = layout==='vertical' ? 'y' : 'x';
+      assert.equal(head.bounds[axis] > tail.bounds[axis],direction==='rtl');
+    }
+    assert.equal(command(native,'setDiagramPalette',{quickStyle:'flat'}).changed,true);
+    assert.ok(cards(source(native)).every(item=>!item.effects.some(effect=>effect.type==='outerShdw')));
+    assert.equal(command(native,'setDiagramPalette',{quickStyle:'raised'}).changed,true);
+    assert.equal(command(native,'setDiagramPalette',{palette:'cycle345612'}).changed,true);
+    assert.deepEqual(colors(),['accent3','accent4','accent5']);
+    saved = native.serialize();
+  } finally { native.close(); }
+  const parts=unzipSync(saved);
+  assert.match(xml(parts,'data'),/csCatId="colorful"/u);
+  assert.match(xml(parts,'quickStyle'),/quickstyle\/raised/u);
+  assert.match(xml(parts,'colors'),/palette\/cycle345612/u);
+  const reopened = open(saved);
+  try {
+    assert.equal(source(reopened).appearance.quickStyle,'raised');
+    assert.deepEqual(cards(source(reopened)).map(item=>item.fill.scheme),['accent3','accent4','accent5']);
+    assert.equal(command(reopened,'resetDiagramStyle').changed,true);
+    assert.equal(command(reopened,'resetDiagramStyle').changed,false);
+    assert.ok(cards(source(reopened)).every(item=>item.fill.scheme==='accent1' && !item.effects.length));
+  } finally { reopened.close(); }
+});

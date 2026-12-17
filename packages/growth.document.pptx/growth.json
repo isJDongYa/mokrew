@@ -12,6 +12,8 @@
         "open",
         "project",
         "editable",
+        "preflight",
+        "compare",
         "apply",
         "undo",
         "redo",
@@ -26,11 +28,12 @@
       "id": "mokrew.document.create-pptx",
       "version": 1,
       "interaction": "call",
-      "operations": ["createBlankPptx"]
+      "operations": ["createBlankPptx", "recoverPptxDirectory"]
     }
   ],
   "needs": [],
   "environment": [
+    { "optional": true, "trait": { "id": "sand.canvas", "version": 1, "interaction": "call", "operations": ["context"] } },
     { "trait": { "id": "sand.process", "version": 1, "interaction": "mixed", "operations": ["spawn"] } },
     { "trait": { "id": "sand.file", "version": 1, "interaction": "call", "operations": ["existsSync"] } }
   ],

@@ -1,3 +1,4 @@
+import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,8 +26,11 @@ export function preparePptxNativeTableCopies(project) {
 
 export async function checkPptxNativeTablesDesktop(context) {
   const { activeDocument, evaluate, hit, host, openOffice, passed, project, readable, reopenSavedOffice,
-    resize, saveDocument, shot, toggleMax, ui, until, valueOf } = context;
+    resize, saveDocument, shot, toggleMax, ui, until, valueOf, call } = context;
   const showReaderPage = async page => {
+    if (await evaluate('Boolean(' + ui('button.document-mode[aria-label="只读"]') + ')')) {
+      await readable('enter reader view of the saved presentation');
+    }
     const switcher = '.document-reading-controls:not([hidden]) button[aria-label="单页查看"]';
     if (await evaluate(`${ui(switcher)}?.getAttribute('aria-pressed') === 'false'`)) {
       await hit('show one complete saved slide', switcher);
@@ -47,7 +51,8 @@ export async function checkPptxNativeTablesDesktop(context) {
       return table?.rows.length === ${rows} && table?.querySelectorAll('col').length === ${columns};
     })()`), 'the current slide displays a ' + rows + '×' + columns + ' native table');
     const edit = async () => {
-      await hit('enter editable presentation', caption('编辑') + '.document-mode');
+      const reader = caption('编辑') + '.document-mode';
+      if (await evaluate('Boolean(' + ui(reader) + ')')) await hit('enter editable presentation', reader);
       await until(() => evaluate('Boolean(' + ui('.document-body [data-slide-shape]') + ')'), 'the presentation edit surface is ready');
     };
     const page = async index => {
@@ -77,30 +82,87 @@ export async function checkPptxNativeTablesDesktop(context) {
     await edit();
     await page(2);
     await ribbonTab('插入');
-    await hit('open the table size grid', caption('表格'));
-    await hit('use three rows and four columns', '.office-slide-table-choice[data-rows="3"][data-columns="4"]');
-    await ready(2,3,4);
-    await until(() => evaluate('document.activeElement.matches("td[data-slide-cell$=\\":0:0\\"]")'), 'new table focuses its first blank cell');
-    await saveDocument();
-    const createdPath = join(project, nativeTableCreatedFixture);
-    assert.match(assertChanges(createdPath, 'ppt/slides/slide2.xml'), /<a:graphicData uri="http:\/\/schemas\.openxmlformats\.org\/drawingml\/2006\/table"><a:tbl>/u);
-    await hit('select the first saved table cell', table(2) + ' td');
-    await evaluate(`(() => {
-      const cell = ${ui(table(2) + ' td')};
-      cell.focus(); cell.dispatchEvent(new KeyboardEvent('keydown',{ key:'F2', bubbles:true }));
-      const inline = cell.querySelector('textarea.document-inline-input');
-      inline.value = 'Witness recorded';
-      inline.dispatchEvent(new KeyboardEvent('keydown',{ key:'Enter', bubbles:true, cancelable:true }));
+    const id = await activeDocument();
+    const state = () => host.runtime.dispatch('document.status', { id });
+    const original = await state();
+    const key = async (name, code, modifiers = 0) => {
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: code, modifiers });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code, modifiers });
+    };
+    const pickTable = async () => {
+      await hit('open the table size grid', caption('表格'));
+      await hit('choose drag placement', '.office-slide-table-picker button[aria-label="绘制表格"]');
+      await hit('use three rows and four columns', '.office-slide-table-choice[data-rows="3"][data-columns="4"]');
+      await until(() => evaluate('Boolean(' + ui('.document-body[data-slide-draw-tool="table"]') + ')'), 'arm table placement on the current slide');
+    };
+    await pickTable();
+    await key('Escape', 27);
+    await until(() => evaluate('!' + ui('.document-body[data-slide-draw-tool]')), 'cancel table placement');
+    assert.equal((await state()).revision, original.revision);
+    assert.equal(await evaluate('!' + ui(table(2))), true);
+
+    await pickTable();
+    const points = await evaluate(`(() => {
+      const canvas = ${ui(paper(2))}.getBoundingClientRect();
+      return [[.18, .20], [.61, .54]].map(([x, y]) => ({x: canvas.left + canvas.width * x, y: canvas.top + canvas.height * y}));
     })()`);
-    await until(() => evaluate(ui(table(2) + ' td') + '?.textContent === "Witness recorded"'), 'native inserted table cell supports editing');
+    await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...points[0], button: 'left', buttons: 1, clickCount: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...points[1], buttons: 1 });
+    await until(() => evaluate('Boolean(' + ui(paper(2) + ' .office-slide-table-placement') + ')'), 'preview the table grid while dragging');
+    assert.equal((await state()).revision, original.revision);
+    await shot('pptx-114-table-placement');
+    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...points[1], button: 'left', clickCount: 1 });
+    await ready(2,3,4);
+    const createdPath = join(project, nativeTableCreatedFixture);
+    const activeCell = (row, column) => until(() => evaluate(
+      'document.activeElement.matches(' + JSON.stringify(`td[data-slide-cell$=":${row}:${column}"]${slideTextEditor}`) + ')'),
+    `edit table cell ${row + 1}, ${column + 1} in place`);
+    const presentation = async () => (await host.runtime.dispatch('document.preview', { id })).content.presentation;
+    const nativeTable = async () => (await presentation()).slides[1].elements.find(item => item.type === 'table');
+    const selected = await nativeTable();
+    const size = (await presentation()).slideSize;
+    assert.ok(Math.abs(selected.bounds.x / size.width - .18) < .003);
+    assert.ok(Math.abs(selected.bounds.y / size.height - .20) < .003);
+    assert.ok(Math.abs(selected.bounds.width / size.width - .43) < .003);
+    assert.ok(Math.abs(selected.bounds.height / size.height - .34) < .003);
+    await activeCell(0, 0);
+    await call('Input.imeSetComposition', { text: '签收', selectionStart: 2, selectionEnd: 2 });
+    await until(() => evaluate('document.activeElement.textContent === "签收"'), 'render provisional IME text in the first cell');
+    await shot('pptx-114-table-first-cell-composition');
+    assert.equal((await nativeTable()).rows[0].cells[0].text, '');
+    await call('Input.insertText', { text: '签收' });
+    await key('Tab', 9);
+    await activeCell(0, 1);
+    assert.equal((await nativeTable()).rows[0].cells[0].text, '签收');
+    await call('Input.insertText', { text: 'Witness recorded' });
+    await key('Tab', 9, 8);
+    await activeCell(0, 0);
+    await key('Escape', 27);
+    const history = action => hit(action, '.office-quick-actions ' + caption(action) + ':not(:disabled)');
+    await history('撤销');
+    await until(async () => (await nativeTable())?.rows[0].cells[1].text === '', 'undo the second cell independently');
+    await history('撤销');
+    await until(async () => (await nativeTable())?.rows[0].cells[0].text === '', 'undo the committed composition');
+    await history('撤销');
+    await until(async () => !(await nativeTable()), 'undo the table insertion');
+    await history('重做');
+    await until(async () => (await nativeTable())?.id === selected.id, 'restore the placed table');
+    await history('重做');
+    await until(async () => (await nativeTable())?.rows[0].cells[0].text === '签收', 'redo the first cell');
+    await history('重做');
+    await until(async () => (await nativeTable())?.rows[0].cells[1].text === 'Witness recorded', 'redo the second cell');
     await saveDocument();
-    assert.match(assertChanges(createdPath, 'ppt/slides/slide2.xml'), /<a:t>Witness recorded<\/a:t>/u);
+    const savedSlide = assertChanges(createdPath, 'ppt/slides/slide2.xml');
+    assert.match(savedSlide, /<a:graphicData uri="http:\/\/schemas\.openxmlformats\.org\/drawingml\/2006\/table"><a:tbl>/u);
+    assert.match(savedSlide, /<a:t>签收<\/a:t>/u);
+    assert.match(savedSlide, /<a:t>Witness recorded<\/a:t>/u);
     capture(223, createdPath);
     await reopenSavedOffice(nativeTableCreatedFixture, paper(1));
-    await ready(2,3,4);
-    assert.equal(await evaluate(ui(table(2) + ' td') + '.textContent'), 'Witness recorded');
     await showReaderPage(2);
-    passed('PPTX-E223');
+    await ready(2,3,4);
+    assert.equal(await evaluate(ui(table(2) + ' td') + '.textContent'), '签收');
+    assert.equal(await evaluate(ui(table(2) + ' td:nth-child(2)') + '.textContent'), 'Witness recorded');
+    passed('PPTX-114', 'PPTX-E223');
     await shot('checklist-pptx-28-create-table');
     await toggleMax(false);
     await openOffice(name, paper(1));
@@ -116,7 +178,7 @@ export async function checkPptxNativeTablesDesktop(context) {
     const focus = (row,col) => until(() => evaluate(`document.activeElement.dataset.slideCell === "6:cell:${row}:${col}"`),
       'focus follows the new logical table track');
     const anchor = () => evaluate('Array.from(' + ui('[data-slide-cell="6:cell:1:1"]')
-      + '?.children ?? [], paragraph => paragraph.textContent).join("\\n")');
+      + '?.querySelectorAll(".slide-table-paragraph") ?? [], paragraph => paragraph.textContent).join("\\n")');
     await editUi(1,3,'向下插入行');
     await ready(1,6,5);
     await focus(2,3);
@@ -237,7 +299,7 @@ export async function checkPptxNativeTablesDesktop(context) {
     await until(() => evaluate(merged + '?.rowSpan === 2 && ' + merged + '?.colSpan === 3'), 'reverse-corner merge spans two rows and three columns');
     const contents = ['Pressure stable','Seal verified','WO record','Barrier fitted','Rotor isolated','Mate confirmed'];
     const appearance = await evaluate(`(() => {
-      const lines = Array.from(${merged}.querySelectorAll(':scope > .slide-table-paragraph'));
+      const lines = Array.from(${merged}.querySelectorAll('.slide-table-paragraph'));
       return lines.map(line => {
         const style = getComputedStyle(line.firstElementChild);
         return { text:line.textContent, weight:style.fontWeight, color:style.color, top:line.getBoundingClientRect().top };
@@ -254,14 +316,22 @@ export async function checkPptxNativeTablesDesktop(context) {
       link.dispatchEvent(click);
       return [link.href, link.target, link.rel, click.defaultPrevented, cell.getAttribute('aria-selected')];
     })()`), ['https://example.org/intake/work-order-2917','_blank','noopener noreferrer',true,'true']);
+    const inline = ui(cell(1,1,1) + slideTextEditor);
+    const focusedKey = async (key, windowsVirtualKeyCode) => {
+      for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode });
+    };
+    await evaluate(`${merged}.focus({ preventScroll: true })`);
+    await focusedKey('F2', 113);
+    await until(() => evaluate(`document.activeElement === ${inline}`), 'open the rich merged cell inline');
     assert.deepEqual(await evaluate(`(() => {
-      const cell = ${merged};
-      cell.dispatchEvent(new KeyboardEvent('keydown',{ key:'F2', bubbles:true }));
-      const inline = cell.querySelector('textarea.document-inline-input');
-      const state = [inline.readOnly, inline.value.split('\\n')];
-      inline.dispatchEvent(new KeyboardEvent('keydown',{ key:'Escape', bubbles:true, cancelable:true }));
-      return state;
-    })()`), [true,contents]);
+      const link = ${inline}.querySelector('[data-slide-text-protected]');
+      return [link.textContent, link.contentEditable, link.href];
+    })()`), ['WO record', 'false', 'https://example.org/intake/work-order-2917']);
+    const protectedStart = contents.slice(0, 2).reduce((offset, line) => offset + line.length + 1, 0);
+    await evaluate(selectSlideText(inline, protectedStart + 1, protectedStart + 3));
+    await call('Input.insertText', { text: 'forbidden' });
+    assert.deepEqual(await evaluate(`Array.from(${inline}.querySelectorAll('.slide-table-paragraph'), line => line.textContent)`), contents);
+    await focusedKey('Escape', 27);
     await save(228,1);
     await shot('checklist-pptx-29-merge-rich-cells');
     await undoGrid(merged + '?.rowSpan === 1');
@@ -302,6 +372,7 @@ export async function checkPptxNativeTablesDesktop(context) {
     copyFileSync(path,join(project,tableRangeReopened));
     await toggleMax(false);
     await openOffice(tableRangeReopened,paper(1));
+    await showReaderPage(2);
     await until(() => evaluate('Boolean(' + ui(cell(2,2,5)) + ')'), 'reopened canvas exposes the saved witness cell');
     assert.equal((await padding())[0],'0px');
     await shot('checklist-pptx-29-cell-margins');
@@ -310,6 +381,7 @@ export async function checkPptxNativeTablesDesktop(context) {
     for (const item of [228, 229, 230, 231]) {
       await openOffice(savedName(item), paper(1));
       const targetPage = item === 228 ? 1 : 2;
+      await showReaderPage(targetPage);
       const targetTable = ui(paper(targetPage) + ' [data-slide-shape="6"] .office-slide-table, '
         + paper(targetPage) + ' .office-slide-table');
       await until(() => evaluate(`Boolean(${targetTable})`), 'the saved native table is painted');
@@ -327,7 +399,6 @@ export async function checkPptxNativeTablesDesktop(context) {
         assert.ok(sizes.every(size => size > 0), JSON.stringify(sizes));
         assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, JSON.stringify(sizes));
       }
-      await showReaderPage(targetPage);
       await shot(`pptx-29-e${item}-reopened`);
       passed(`PPTX-E${item}`);
       await toggleMax(false);
@@ -345,7 +416,7 @@ export async function checkPptxNativeTablesDesktop(context) {
       await hit('enter editable presentation',caption('编辑') + '.document-mode');
       await until(() => evaluate('Boolean(' + ui('.document-body [data-slide-shape="6"]') + ')'), 'editable native table is mounted');
     };
-    const tab = () => hit('table tools ribbon', '[role=tab][aria-label="表格工具"]');
+    const tab = () => hit('table styles ribbon', '[role=tab][aria-label="表格样式"]');
     const brightness = (page,row,col,shape) => evaluate('getComputedStyle(' + ui(cell(page,row,col,shape)) + ').backgroundColor');
     const waitColor = (page,row,col,color) => until(async () => await brightness(page,row,col) === color, 'selected table displays ' + color);
     const page = async index => {
@@ -490,10 +561,9 @@ export async function checkPptxNativeTablesDesktop(context) {
     passed('PPTX-E234');
     await toggleMax(false);
     await openOffice(savedName(235),paper(1));
-    await page(2);
+    await showReaderPage(2);
     await waitColor(2,0,0,'rgb(115, 80, 155)');
     assert.equal(await brightness(2,2,3), 'rgb(246, 220, 171)');
-    await showReaderPage(2);
     await shot('pptx-30-e235-reopened');
     passed('PPTX-E235');
     await toggleMax(false);

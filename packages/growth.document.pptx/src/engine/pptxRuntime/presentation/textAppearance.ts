@@ -5,7 +5,7 @@ import { attribute, elementChildrenInNamespace, firstChildInNamespace, insertBef
 import { pptxDrawingEffectElement } from './pictureShapeEffects.js';
 
 const effectOrder = ['blur', 'fillOverlay', 'glow', 'innerShdw', 'outerShdw', 'prstShdw', 'reflection', 'softEdge'];
-const editableEffects = new Set(['glow', 'outerShdw', 'reflection']);
+const editableEffects = new Set(['glow', 'innerShdw', 'outerShdw', 'reflection']);
 const materials = ['matte', 'plastic', 'metal', 'warmMatte', 'flat', 'softmetal'];
 const bevels = ['circle', 'angle', 'relaxedInset', 'cross', 'coolSlant', 'softRound', 'convex', 'divot', 'riblet', 'hardEdge', 'artDeco', 'slope'];
 const cameras = ['orthographicFront', 'perspectiveFront', 'perspectiveRelaxed', 'perspectiveRelaxedModerately'];
@@ -16,6 +16,10 @@ const create = (profile, name, props = {}, children = []) => ooxmlElement(ooxmlN
 const child = (root, name, profile) => firstChildInNamespace(root, name, profile.drawingml);
 
 export function patchPptxTextEffect(properties, change, profile, following) {
+  if (change?.kind === 'clear' && change.settings === null) {
+    for (const kind of editableEffects) patchPptxTextEffect(properties,{kind,settings:null},profile,following);
+    return;
+  }
   if (!editableEffects.has(change?.kind)) throw new TypeError('Unsupported PPTX text effect');
   if (child(properties, 'effectDag', profile)) throw new Error('PPTX text uses a complex effect container');
   let group = child(properties, 'effectLst', profile);
@@ -76,6 +80,11 @@ export function patchPptxTextScene(layout, field, value, profile) {
   }
   const points = (part, label) => Math.round(checked(part, 0, 200, label) * 12_700);
   if (!materials.includes(value.material)) throw new TypeError('Unsupported PPTX 3D text material');
+  if (current && Object.keys(value).length === 1) {
+    if (attribute(current,'prstMaterial') === value.material) return false;
+    setOoxmlAttribute(current,ooxmlName('', 'prstMaterial', ''),value.material);
+    return true;
+  }
   const extrusion = create(profile, 'sp3d', {
     extrusionH: points(value.depth, 'text extrusion depth'), contourW: points(value.contour, 'text contour width'),
     prstMaterial: value.material,

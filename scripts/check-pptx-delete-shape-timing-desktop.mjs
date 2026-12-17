@@ -61,7 +61,20 @@ export async function checkPptxDeleteShapeTimingDesktop(context) {
   await mouseClick(draw(expected.deletedShape));
   await hit('delete only the selected native Intake gate', btn('删除对象') + ':not(:disabled)');
   report.unsaved = validate(await check());
-  await until(() => evaluate('!' + ui(draw(expected.deletedShape))), 'remove the old target from the actual editable canvas');
+  const removed = async () => {
+    await until(() => evaluate('!' + ui(draw(expected.deletedShape))), 'remove the old target from the actual editable canvas');
+    const status=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+    await until(() => evaluate(ui(page)+'.dataset.astRevision==='+JSON.stringify(String(status.astRevision))),
+      'paint the actual committed AST revision after deletion');
+    return {document:status.revision,ast:status.astRevision};
+  };
+  report.deleted = await removed();
+  await hit('undo native deletion','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await wait(draw(expected.deletedShape),'restore the removed shape to the canvas');
+  assert.deepEqual((await read()).animations.map(({id})=>id),expected.originalAnimations.map(({id})=>id));
+  await hit('redo native deletion','.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  validate(await check());
+  report.redone = await removed();
   assert.deepEqual(readFileSync(file),source);
   assert.equal(await evaluate(ui(connector) + '?.getAttribute("d")'), path);
   await shot('checklist-pptx-e518-timing-delete-unsaved');

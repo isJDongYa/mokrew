@@ -193,3 +193,209 @@ test('PPTX-C024/V010 preserves ChartEx and appearance relationships within their
     save('pptx-79-owned-chartex-and-compatibility-reopened.pptx', bytes);
   } finally { doc.close(); }
 });
+
+for (const [mode, count] of [['part', 1], ['workbook', 2]]) {
+  test('AB-04 edits the actual shared ' + mode + ' without changing unrelated owners', async () => {
+    const fixture = 'regressions/chart-ownership/pptx-07-shared-chart-' + mode + '.pptx';
+    const source = read(fixture);
+    const entries = readOoxmlArchive(source);
+    const doc = open(fixture);
+    const watch = (session, page) => session.preview({view:'pptx-agent-ast',
+      selector:{scope:'chart',page,shapeId:'5',detail:true}}).pptx.chart;
+    const { createHash } = await import('node:crypto');
+    const hash = data => createHash('sha256').update(data).digest('hex');
+    const trace = { fixture, sha256:hash(source), build:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(), edits:[] };
+    const sourceCell = (value,expected=42) => ({kind:'presentation.setEmbeddedWorkbookCells',slideId:primary,shapeId:'5',
+      dataScope:'shared',changes:[{sheet:'Chart Data',cell:'B2',expected,value}]});
+    const data = (name, value, dataScope) => ({kind:'presentation.setChartData',slideId:primary,shapeId:'5',dataScope,
+      series:[{index:0,values:[value,38,50],name},{index:1,values:[40,35,46]}]});
+    try {
+      const baseline = doc.ast();
+      for (const page of [2,3]) {
+        assert.deepEqual(watch(doc,page).sharedData,{ references:2,charts:count,defaultScope:'selection',sharedScope:'shared' });
+      }
+      assert.throws(() => doc.apply(data('wrong scope',45,'all')), /scope/);
+      assert.throws(() => doc.apply(sourceCell(67,31)), /Stale/);
+      assert.throws(() => doc.apply({kind:'document.batch',commands:[sourceCell(61),sourceCell(62)]}),/Stale/);
+      assert.strictEqual(doc.ast(),baseline);
+      const book = chart(doc,primary).sourceWorkbook.partPath;
+      const chartParts = new Set([primary,neighbor].map(id=>chart(doc,id).partPath));
+      assert.equal(chartParts.size,count);
+      for (const [step,cmd,expectedFirst,expectedSecond] of [
+        ['name',data('Joint series',42,'shared'),42,42],
+        ['cell',sourceCell(97),97,97],
+        ['local',data('Joint series',74,'selection'),74,97],
+      ]) {
+        const before = doc.ast();
+        doc.preflight(cmd);
+        assert.strictEqual(doc.ast(),before);
+        const applied = doc.apply(cmd);
+        assert.ok(applied.changed);
+        const after = doc.ast();
+        const check = session => {
+          for (const [id,wanted,page] of [[primary,expectedFirst,2],[neighbor,expectedSecond,3]]) {
+            const object = chart(session,id);
+            assert.equal(object.series[0].name,'Joint series');
+            assert.deepEqual(object.series[0].values,[wanted,38,50]);
+            assert.deepEqual(object.series[1].values,[40,35,46]);
+            assert.equal(object.workbookAst.sheets[0].cells.B2.value,wanted);
+            assert.equal(object.workbookAst.sheets[0].cells.B1.value,'Joint series');
+            assert.equal(watch(session,page).series.points.items[0].value,wanted);
+            assert.equal(watch(session,page).sharedData?.references,step==='local'?undefined:2);
+          }
+        };
+        check(doc);
+        assert.ok(doc.undo());assert.strictEqual(doc.ast(),before);
+        assert.ok(doc.redo());assert.strictEqual(doc.ast(),after);
+        const row = {step,command:cmd,changed:applied.changedNodeIds,outputs:[]};
+        for (const archiveMode of ['incremental','full']) {
+          const file = mode + '-' + step + '-' + archiveMode + '.pptx';
+          save(file,doc.serialize({archiveMode}));
+          const bytes = readFileSync(join(artifacts,file));
+          const saved = readOoxmlArchive(bytes), cold = open(fixture,bytes);
+          try {
+            check(cold);
+            const left = chart(cold,primary), right = chart(cold,neighbor);
+            assert.equal(left.partPath===right.partPath,step!=='local' && count===1);
+            assert.equal(left.sourceWorkbook.partPath===right.sourceWorkbook.partPath,step!=='local');
+            verifyWorkbook(saved,left,expectedFirst);
+            verifyWorkbook(saved,right,expectedSecond);
+            const changed = [...saved.keys()].filter(key=>!entries.get(key)||hash(entries.get(key))!==hash(saved.get(key)));
+            if (step!=='local') assert.deepEqual(changed.sort(),[book,...chartParts].sort());
+            assert.equal((await cold.validateSchema({})).invalidParts,0);
+            row.outputs.push({archiveMode,file,hash:hash(bytes),changed,paths:[left,right].map(c=>
+              ({chart:c.partPath,workbook:c.sourceWorkbook.partPath,name:c.series[0].name,value:c.series[0].values[0]}))});
+          } finally { cold.close(); }
+        }
+        trace.edits.push(row);
+      }
+      assert.throws(()=>doc.apply(sourceCell(20,74)),/shared chart workbook/);
+      assert.deepEqual(read(fixture),source);
+      assert.equal(doc.state().legacyFallbackCount,0);
+      save(mode+'-shared.json',JSON.stringify(trace,null,2)+'\n');
+    } finally { doc.close(); }
+  });
+}
+
+test('AB-04 only overlapping worksheet addresses invalidate another chart cache', async () => {
+  const { unzipSync, zipSync } = await import('fflate');
+  const { createHash } = await import('node:crypto');
+  const sha = data => createHash('sha256').update(data).digest('hex');
+  const fixture = 'regressions/chart-ownership/pptx-07-shared-chart-workbook.pptx';
+  const source = read(fixture);
+  const parts = unzipSync(source);
+  const path = 'ppt/slides/charts/chart2.xml';
+  // Both charts use the same worksheet, but the second has two data rows
+  // and starts at row 3. Rebuild its source ranges and caches together.
+  parts[path] = Buffer.from(Buffer.from(parts[path]).toString().replace(/<c:(cat|val)>[\s\S]*?<\/c:\1>/gu,
+    section => section.replace('$2:', '$3:').replace('ptCount val="3"', 'ptCount val="2"')
+      .replace(/<c:pt idx="0">[\s\S]*?<\/c:pt>/u, '').replace('pt idx="1"', 'pt idx="0"').replace('pt idx="2"', 'pt idx="1"')));
+  const input = zipSync(parts);
+  save('narrow-input.pptx',input);
+  const doc = open(fixture,input);
+  const evidence = { fixture,source:sha(source),derived:sha(input),outputs:[] };
+  const check = (d, value) => {
+    assert.deepEqual(chart(d,neighbor).series[0].values,[value,50]);
+    assert.deepEqual(chart(d,neighbor).series[1].values,[35,46]);
+    assert.deepEqual(chart(d,primary).series[0].values,[97,value,50]);
+    for (const id of [primary,neighbor]) {
+      const cells = chart(d,id).workbookAst.sheets[0].cells;
+      assert.equal(cells.B2.value,97); assert.equal(cells.B3.value,value);
+    }
+  };
+  try {
+    assert.deepEqual(chart(doc,neighbor).series[0].values,[38,50]);
+    for (const [cell,expected,value] of [['B2',42,97],['B3',38,66]]) {
+      const command = {kind:'presentation.setEmbeddedWorkbookCells',slideId:primary,shapeId:'5',dataScope:'shared',
+        changes:[{sheet:'Chart Data',cell,expected,value}]};
+      const before=doc.ast();
+      doc.preflight(command);assert.strictEqual(doc.ast(),before);
+      assert.ok(doc.apply(command).changed);
+      const after=doc.ast(), wanted=cell==='B2'?38:66;
+      check(doc,wanted);
+      assert.ok(doc.undo());assert.strictEqual(doc.ast(),before);
+      assert.ok(doc.redo());assert.strictEqual(doc.ast(),after);
+      for (const archiveMode of ['incremental','full']) {
+        const file='narrow-'+cell+'-'+archiveMode+'.pptx';
+        save(file,doc.serialize({archiveMode}));
+        const bytes=readFileSync(join(artifacts,file));
+        const updated=unzipSync(bytes);
+        assert.equal(sha(updated[path])===sha(parts[path]),cell==='B2');
+        const cold=open(fixture,bytes);
+        try {
+          check(cold,wanted);
+          assert.equal((await cold.validateSchema({})).invalidParts,0);
+          evidence.outputs.push({cell,archiveMode,file,sha256:sha(bytes),peerChanged:sha(updated[path])!==sha(parts[path]),
+            views:[primary,neighbor].map(id=>chart(cold,id).series[0].values)});
+        } finally { cold.close(); }
+      }
+    }
+    assert.equal(doc.state().legacyFallbackCount,0);
+  } finally { doc.close(); }
+  save('narrow-shared.json',JSON.stringify(evidence,null,2)+'\n');
+});
+
+test('AB-04 shared workbook edits survive removal, subset copies and later independent edits', async () => {
+  const { createHash } = await import('node:crypto');
+  const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
+  const evidence={build:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(),cases:[]};
+  for(const mode of ['part','workbook']) for(const operation of ['deleteSlide','deleteShape','duplicateBefore','duplicateAfter','duplicatePeer']){
+    const fixture='regressions/chart-ownership/pptx-07-shared-chart-'+mode+'.pptx';
+    const source=read(fixture),doc=open(fixture,source);
+    const row={fixture,operation,sha256:sha(source),commands:[],outputs:[]};
+    const apply=cmd=>{
+      const before=doc.ast();
+      assert.ok(doc.preflight(cmd).changed);assert.strictEqual(doc.ast(),before);
+      const result=doc.apply(cmd);
+      const after=doc.ast();
+      assert.ok(doc.undo());assert.strictEqual(doc.ast(),before);
+      assert.ok(doc.redo());assert.strictEqual(doc.ast(),after);
+      row.commands.push(cmd);
+      return result;
+    };
+    const shared=(expected,value)=>apply({kind:'presentation.setEmbeddedWorkbookCells',slideId:primary,shapeId:'5',
+      dataScope:'shared',changes:[{sheet:'Chart Data',cell:'B2',expected,value}]});
+    let copyId;
+    const duplicate=()=>{
+      const slideId=operation==='duplicatePeer'?neighbor:primary;
+      const result=apply({kind:'presentation.duplicateSlide',slideId,name:'Independent data snapshot'});
+      copyId=result.structuralChanges.find(change=>change.kind==='insert').nodeId.split(':').at(-1);
+    };
+    try {
+      if(operation==='duplicateBefore')duplicate();
+      shared(42,97);
+      if(operation.startsWith('delete'))apply({kind:'presentation.'+operation,slideId:primary,
+        ...(operation==='deleteShape'?{shapeId:'5'}:{})});
+      else {
+        if(!copyId)duplicate();
+        shared(97,84);
+      }
+      const expected=copyId?[[primary,84],[neighbor,84],[copyId,operation==='duplicateBefore'?42:97]]:[[neighbor,97]];
+      const verify=session=>{
+        for(const [slideId,value] of expected){
+          const obj=chart(session,slideId);
+          assert.equal(obj.series[0].values[0],value);
+          assert.equal(obj.workbookAst.sheets[0].cells.B2.value,value);
+          const view=session.preview({view:'pptx-agent-ast',selector:{scope:'chart',slideId,shapeId:obj.id,detail:true}});
+          assert.equal(view.pptx.chart.series.points.items[0].value,value);
+          assert.equal(view.pptx.chart.sharedData?.references,copyId&&slideId!==copyId?2:undefined);
+        }
+      };
+      verify(doc);
+      for(const archiveMode of ['incremental','full']){
+        const path='owner-'+mode+'-'+operation+'-'+archiveMode+'.pptx';
+        save(path,doc.serialize({archiveMode}));
+        const bytes=readFileSync(join(artifacts,path)),cold=open(path,bytes);
+        try {
+          verify(cold);
+          const parts=readOoxmlArchive(bytes);
+          for(const [id,value] of expected)verifyWorkbook(parts,chart(cold,id),value);
+          if(copyId)assert.notEqual(chart(cold,copyId).sourceWorkbook.partPath,chart(cold,primary).sourceWorkbook.partPath);
+          row.outputs.push({path,archiveMode,sha256:sha(bytes),expected});
+        } finally {cold.close();}
+      }
+    } finally {doc.close();}
+    evidence.cases.push(row);
+  }
+  save('shared-lifecycle.json',JSON.stringify(evidence,null,2)+'\n');
+});

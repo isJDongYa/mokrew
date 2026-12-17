@@ -3,12 +3,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
-import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { capturePptxTiming } from '../ast/timingModel.js';
 import { optionalAnimationFields } from '../presentation/animationSettings.js';
 import { PPTX_EDITABLE_ANIMATIONS } from '../presentation/editorConstants.js';
-import { firstChildInNamespace } from '../presentation/editorXmlSupport.js';
-import { applyPptxTimingTreeEdit } from './timingTree.js';
+import { attribute, descendants, firstChildInNamespace } from '../presentation/editorXmlSupport.js';
+import { applyPptxMediaTiming, applyPptxTimingTreeEdit } from './timingTree.js';
 
 const prefix = 'presentation.';
 const actionByCommand = Object.freeze({
@@ -17,6 +17,91 @@ const actionByCommand = Object.freeze({
   [prefix + 'moveAnimation']: 'move',
   [prefix + 'removeAnimation']: 'delete',
 });
+
+function timingContext(ast, slide) {
+  const profile = ast.source.conformance === 'strict'
+    ? { presentationml: OOXML_NAMESPACE.strictPresentationml, drawingml: OOXML_NAMESPACE.strictDrawingml }
+    : { presentationml: OOXML_NAMESPACE.presentationml, drawingml: OOXML_NAMESPACE.drawingml };
+  const slideName = ooxmlName(slide.timingPrefix ?? 'p', 'sld', profile.presentationml);
+  const slideRoot = cloneOoxmlNode(ooxmlElement(slideName, slide.timingAttributes ?? [], slide.timing ? [slide.timing] : []));
+  return { inspection: { profile }, slideRoot };
+}
+
+function projectTiming(slideRoot, profile, timing) {
+  const [projected] = processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES).children;
+  const effectiveTiming = firstChildInNamespace(projected, 'timing', profile.presentationml);
+  return capturePptxTiming(timing, effectiveTiming);
+}
+
+export function withPptxMediaTiming(result, slideId, shapeId, previous) {
+  const { ast } = result;
+  const slides = [...ast.presentation.slides];
+  const index = slides.findIndex(item => item.id === slideId);
+  const slide = slides[index];
+  const context = timingContext(ast, slide);
+  const { slideRoot, inspection: { profile } } = context;
+  applyPptxMediaTiming(context, findShape(slide.elements, shapeId), previous);
+  return publishTiming(result,slides,index,slideRoot,profile);
+}
+
+// Match unchanged paragraph prefixes and suffixes. Newly inserted leading
+// paragraphs must not acquire the explicit effects of the old first line.
+export function shiftParagraphTiming(before,result,command) {
+  if (!result?.changed || !command.slideId || !command.shapeId) return result;
+  const old=before.presentation.slides.find(s=>s.id===command.slideId);
+  if(!old?.animations.some(a=>a.targetShapeId===command.shapeId && a.paragraphStart!==undefined))return result;
+  const {ast}=result;
+  const slides=ast.presentation.slides;
+  const index=slides.findIndex(s=>s.id===command.slideId);
+  const slide=slides[index];
+  if(!slide || slide.timing!==old.timing) return result;
+  const paragraphs=s=>findShape(s.elements,command.shapeId)?.textBody?.paragraphs;
+  const a=paragraphs(old),b=paragraphs(slide);
+  if(!a || !b || a.length===b.length) return result;
+  const delta=b.length-a.length;
+  let start=0,last=a.length;
+  while(start<a.length && start<b.length && a[start].text===b[start].text) start++;
+  while(last>start && last+delta>start && a[last-1].text===b[last-1+delta].text) last--;
+  if(last===a.length)return result;
+  const {inspection:{profile},slideRoot}=timingContext(ast,slide);
+  const ns=profile.presentationml;
+  let changed=false;
+  for(const target of descendants(slideRoot,'spTgt')) {
+    if(target.name.namespaceUri!==ns || attribute(target,'spid')!==command.shapeId)continue;
+    const range=firstChildInNamespace(firstChildInNamespace(target,'txEl',ns),'pRg',ns);
+    if(!range)continue;
+    const from=Number(attribute(range,'st')),to=Number(attribute(range,'end'));
+    if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to>=a.length||to<last)continue;
+    const lower=from>=last?from+delta:from;
+    if(lower<0 || lower>to+delta)continue;
+    setOoxmlAttribute(range,ooxmlName('','st',''),String(lower));
+    setOoxmlAttribute(range,ooxmlName('','end',''),String(to+delta));
+    changed=true;
+  }
+  if (!changed)return result;
+  const id='pptx:slide:'+command.slideId;
+  return publishTiming({...result,
+    changedNodeIds:Object.freeze([...new Set([...result.changedNodeIds,id])]),
+    structuralChanges:Object.freeze([...result.structuralChanges,Object.freeze({kind:'property',nodeId:id,property:'paragraphTiming'})]),
+    inverse:Object.freeze({kind:'pptx.internal.restore',commandKind:command.kind}),
+  },[...slides],index,slideRoot,profile);
+}
+
+function publishTiming(result,slides,index,slideRoot,profile) {
+  const {ast}=result, slide=slides[index];
+  const timing = firstChildInNamespace(slideRoot, 'timing', profile.presentationml);
+  slides[index] = Object.freeze({ ...slide, ...projectTiming(slideRoot, profile, timing), meta: dirtyNodeMeta(slide.meta) });
+  const id = `pptx:slide:${slide.id}`;
+  const fields = Object.freeze([...new Set([...(ast.dirtyFields[id] ?? []), 'animations'])]);
+  return Object.freeze({
+    ...result,
+    ast: Object.freeze({
+      ...ast,
+      presentation: Object.freeze({ ...ast.presentation, slides: Object.freeze(slides) }),
+      dirtyFields: Object.freeze({ ...ast.dirtyFields, [id]: fields }),
+    }),
+  });
+}
 
 export function editPptxAstAnimation(ast, command) {
   const action = actionByCommand[command.kind];
@@ -30,11 +115,7 @@ export function editPptxAstAnimation(ast, command) {
   if (action !== 'insert' && !previous) throw new Error(`PPTX animation was not found: ${command.animationId}`);
   if (action === 'move' && command.position === beforeIndex) return noChange(ast);
 
-  const profile = ast.source.conformance === 'strict'
-    ? { presentationml: OOXML_NAMESPACE.strictPresentationml, drawingml: OOXML_NAMESPACE.strictDrawingml }
-    : { presentationml: OOXML_NAMESPACE.presentationml, drawingml: OOXML_NAMESPACE.drawingml };
-  const slideName = ooxmlName(slide.timingPrefix ?? 'p', 'sld', profile.presentationml);
-  const slideRoot = cloneOoxmlNode(ooxmlElement(slideName, slide.timingAttributes ?? [], slide.timing ? [slide.timing] : []));
+  const { inspection: { profile }, slideRoot } = timingContext(ast, slide);
   const requireShape = (id, purpose = 'shape') => {
     const found = findShape(slide.elements, id);
     if (!found) throw new Error(`PPTX ${purpose} was not found: ${id}`);
@@ -45,6 +126,7 @@ export function editPptxAstAnimation(ast, command) {
     slideRoot,
     requireShape,
     hasTextShape: id => !!requireShape(id).textBody,
+    textOf: id => requireShape(id).text,
     requireMediaBookmark(shapeId, name) {
       const media = requireShape(shapeId);
       if (!['audio', 'video'].includes(media.type)) throw new TypeError('PPTX media playback target is not audio or video');
@@ -54,9 +136,7 @@ export function editPptxAstAnimation(ast, command) {
   applyPptxTimingTreeEdit(context, command, previous);
   const timing = firstChildInNamespace(slideRoot, 'timing', profile.presentationml);
   if (isDeepStrictEqual(slide.timing, timing)) return noChange(ast);
-  const [projected] = processMarkupCompatibility({ kind: 'document', children: [slideRoot] }, SUPPORTED_PPTX_NAMESPACES).children;
-  const effectiveTiming = firstChildInNamespace(projected, 'timing', profile.presentationml);
-  const updatedTiming = capturePptxTiming(timing, effectiveTiming);
+  const updatedTiming = projectTiming(slideRoot, profile, timing);
   const { animations } = updatedTiming;
   const known = new Set(before.map(item => item.id));
   const animation = action === 'insert' ? animations.find(item => !known.has(item.id))
@@ -116,6 +196,9 @@ function inverseEdit(command, animationId, before, position) {
     case 'presentation.moveAnimation':
       return { kind: command.kind, slideId, animationId, position };
     case 'presentation.updateAnimation':
+      if(command.preset!==undefined||command.presetSubtype!==undefined) {
+        return {kind:'pptx.internal.restore',commandKind:command.kind};
+      }
       return {
         kind: command.kind, slideId, animationId,
         ...Object.fromEntries(['trigger', 'delayMs', 'durationMs', ...optionalAnimationFields]
@@ -125,13 +208,14 @@ function inverseEdit(command, animationId, before, position) {
           ? { trigger: before.trigger, triggerShapeId: before.triggerShapeId ?? null, ...before.mediaBookmarkTrigger } : {}),
       };
     default:
-      if (!PPTX_EDITABLE_ANIMATIONS[before.preset] || !before.behaviorTimeNodeId) {
+      if (!PPTX_EDITABLE_ANIMATIONS[before.preset] || PPTX_EDITABLE_ANIMATIONS[before.preset].tracks || !before.behaviorTimeNodeId) {
         return { kind: 'pptx.internal.restore', commandKind: command.kind };
       }
       return {
         kind: 'presentation.addAnimation', slideId, animationId, shapeId: before.targetShapeId, preset: before.preset,
         trigger: before.trigger, delayMs: before.delayMs, durationMs: before.durationMs, ...before.mediaBookmarkTrigger,
         ...Object.fromEntries(optionalAnimationFields.filter(field => before[field] !== undefined).map(field => [field, before[field]])),
+        ...(['fly-in','crawl-in','fly-out','crawl-out'].includes(before.preset)?{presetSubtype:before.presetSubtype}:{}),
         behaviorTimeNodeId: before.behaviorTimeNodeId, position,
       };
   }

@@ -1,3 +1,4 @@
+import { drawingInnerShadow, glyphInnerShadow } from './slide-inner-shadow.js';
 import { numeric, object, records, solidColor } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 
@@ -23,6 +24,8 @@ export function paintSlideTextEffects(node: HTMLElement, style: Fields, points: 
     const sample = shadow(effect);
     return `drop-shadow(${points(sample.x)} ${points(sample.y)} ${points(sample.radius * .5)} color-mix(in srgb, ${sample.color} ${sample.opacity * 100}%, transparent))`;
   });
+  const inner = effects.find(effect=>effect.type==='innerShdw');
+  if (inner) filter.unshift(glyphInnerShadow(node,style,inner));
   if (!filter.length && !reflections) return;
   node.style.display = 'inline-block';
   node.dataset.slideTextEffects = effects.map(effect => String(effect.type)).join(' ');
@@ -35,6 +38,8 @@ export function paintSlideTextEffects(node: HTMLElement, style: Fields, points: 
 }
 
 export function paintSvgTextEffects(glyphs: SVGElement, defs: SVGDefsElement, style: Fields) {
+  const inner = records(style.textEffects).find(effect=>effect.type==='innerShdw');
+  if (inner) glyphs.style.filter=drawingInnerShadow(defs,inner);
   const effects = records(style.textEffects).filter(effect => effect.type === 'outerShdw' || effect.type === 'glow');
   if (!effects.length) return;
   const id = 'slide-glyph-filter-' + crypto.randomUUID();
@@ -45,7 +50,8 @@ export function paintSvgTextEffects(glyphs: SVGElement, defs: SVGDefsElement, st
       'flood-color': sample.color, 'flood-opacity': sample.opacity }));
   }
   defs.append(filter);
-  glyphs.setAttribute('filter', 'url(#' + id + ')');
+  if (inner) glyphs.style.filter += ' url(#'+id+')';
+  else glyphs.setAttribute('filter', 'url(#' + id + ')');
 }
 
 function depthPlane(front: HTMLElement | SVGSVGElement, ink: string, id: string) {

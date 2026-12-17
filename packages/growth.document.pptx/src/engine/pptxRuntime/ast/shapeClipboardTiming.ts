@@ -25,10 +25,12 @@ function pruneTimeBranch(node, shapes) {
       else hasForeignShape = true;
     }
     for (const child of elementChildren(current)) {
-      if (timeLists.has(child.name.localName)) {
-        authoredChildTime ||= child.children.length > 0;
-        child.children = elementChildren(child).filter(entry => pruneTimeBranch(entry, shapes));
-        retainedChildTime ||= child.children.length > 0;
+      if (child.name.namespaceUri === node.name.namespaceUri && timeLists.has(child.name.localName)) {
+        authoredChildTime ||= elementChildren(child).length > 0;
+        child.children = child.children.filter(entry => entry.kind !== 'element' || pruneTimeBranch(entry, shapes));
+        // CT_TimeNodeList is optional, but requires a node whenever present.
+        if (elementChildren(child).length) retainedChildTime = true;
+        else removeNode(current, child);
       } else prune(child);
     }
   };
@@ -117,13 +119,18 @@ export function mergeSelectedTiming(source, targetRoot, shapeIds, copyNamespaces
     setOoxmlAttribute(node, plainName('id'), remap.get(previous));
   }
   for (const reference of descendants(source, 'tn')) {
+    if (reference.name.namespaceUri !== source.name.namespaceUri) continue;
     const nextId = remap.get(attribute(reference, 'val'));
     if (nextId) setOoxmlAttribute(reference, plainName('val'), nextId);
     else {
       const parent = findParent(source, reference);
       const condition = parent?.name.localName === 'cond' ? parent : undefined;
       if (!condition) throw new Error('PPTX copied timing refers to an unavailable time node');
-      removeNode(findParent(source, condition), condition);
+      const list = findParent(source, condition);
+      removeNode(list, condition);
+      // A copied branch may lose the only trigger on an unselected time
+      // node. None of the optional CT_TLTimeConditionList hosts allow zero.
+      if (!elementChildren(list).length) removeNode(findParent(source, list), list);
     }
   }
   if (!target) {

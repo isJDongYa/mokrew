@@ -1,4 +1,6 @@
 // @ts-nocheck
+import { pptxEffectById,pptxNumberProperty } from '@mokrew/document/drawing/pptx-timeline';
+import { effectivePptxTimingValue } from './timingDefaults.js';
 import { isDeepStrictEqual } from 'node:util';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -57,16 +59,28 @@ export function projectPptxAnimations(timing) {
       .find(({ name }) => name.namespaceUri === OOXML_NAMESPACE.powerpoint2010);
     const behaviorTimeNode = firstDescendant(behavior, 'cTn');
     const repeated = attribute(node, 'repeatCount');
+    const timeValue = name => effectivePptxTimingValue('CT_TLCommonTimeNodeData', name, attribute(node, name));
+    // A fade wrapper may delegate its duration to the nested behavior.
+    // Resolve that actual duration before applying the schema's zero.
+    const authoredDuration = attribute(node, 'dur') ?? (timed !== node ? attribute(behaviorTimeNode, 'dur') : undefined);
     const color = attribute(firstDescendant(firstChild(firstDescendant(node, 'animClr'), 'to'), 'srgbClr'), 'val');
     const build = builds.get(attribute(target, 'spid') + ':' + attribute(node, 'grpId'));
     const paragraphRange = firstDescendant(target, 'pRg');
+    const motion = firstDescendant(node, 'animMotion');
+    const angle = optionalInteger(attribute(motion,'rAng'));
+    const bounceTargets = elementChildren(firstChild(node,'childTnLst')).filter(child =>
+      child.name.namespaceUri === node.name.namespaceUri && ['anim','animRot','animScale','animMotion'].includes(child.name.localName));
+    const bounceHost = motion ?? bounceTargets[0];
+    const iterate=firstChild(node,'iterate');
+    const letters=attribute(iterate,'type')==='lt' && attribute(iterate,'backwards')!=='1' && attribute(iterate,'backwards')!=='true';
     output.push(Object.freeze(compact({
       id: attribute(node, 'id') ?? '',
       behaviorTimeNodeId: attribute(behaviorTimeNode, 'id'),
       presetId: integer(presetId, 0),
       presetClass: attribute(node, 'presetClass'),
-      presetSubtype: optionalInteger(attribute(node, 'presetSubtype')),
-      preset: animationPreset(attribute(node, 'presetClass'), integer(presetId, 0)),
+      presetSubtype: optionalInteger(timeValue('presetSubtype')),
+      preset: attribute(node,'presetClass')==='entr'&&presetId==='22'&&attribute(filter,'prLst')===pptxNumberProperty
+        ? 'count-up':animationPreset(attribute(node, 'presetClass'), integer(presetId, 0)),
       trigger: bookmarkTarget ? 'mediaBookmark' : shapeTrigger ? 'shapeClick' : animationTrigger(attribute(node, 'nodeType')),
       triggerShapeId: bookmarkTarget ? undefined : shapeTrigger,
       sequenceTrigger: shapeTrigger ? animationTrigger(attribute(node, 'nodeType')) : undefined,
@@ -75,24 +89,45 @@ export function projectPptxAnimations(timing) {
         bookmarkName: attribute(bookmarkTarget, 'bmkName') ?? '',
       }) : undefined,
       targetShapeId: attribute(target, 'spid'),
-      delayMs: duration(attribute(condition, 'delay')),
-      durationMs: duration(attribute(node, 'dur') ?? (timed !== node ? attribute(behaviorTimeNode, 'dur') : undefined)),
+      delayMs: condition ? duration(effectivePptxTimingValue('CT_TLTimeCondition', 'delay', attribute(condition, 'delay'))) : undefined,
+      durationMs: duration(effectivePptxTimingValue('CT_TLCommonTimeNodeData', 'dur', authoredDuration)),
       repeatCount: repeated,
       repeatTimes: animationPercentage(repeated),
       accelerate: animationPercentage(attribute(node, 'accel')),
       decelerate: animationPercentage(attribute(node, 'decel')),
+      ...bouncePercentage(node,'presetBounceEnd'),
+      ...bouncePercentage(bounceHost,'bounceEnd'),
       color: /^[0-9a-f]{6}$/iu.test(color ?? '') ? '#' + color.toUpperCase() : undefined,
-      motionPath: attribute(firstDescendant(node, 'animMotion'), 'path'),
+      // A preset hint alone cannot supply a target fill. A native fade with
+      // transition="none" still owns a click and an interval in the sequence.
+      timingOnly: attribute(node, 'presetClass') === 'emph' && presetId === '1'
+        && elementChildren(firstChild(node, 'childTnLst')).length === 1
+        && filter?.name.namespaceUri === node.name.namespaceUri && attribute(filter, 'filter') === 'fade'
+        && attribute(filter, 'transition') === 'none' && !firstDescendant(node, 'animClr')
+        && duration(authoredDuration) > 0 ? true : undefined,
+      motionPath: attribute(motion, 'path'),
+      motionOrigin: motion ? effectivePptxTimingValue('CT_TLAnimateMotionBehavior','origin',attribute(motion,'origin')) : undefined,
+      motionAngle: angle === undefined ? undefined : angle / 60000,
       paragraphBuild: attribute(build, 'build'),
+      textIntervalMs: letters ? optionalInteger(attribute(firstChild(iterate,'tmAbs'),'val')) : undefined,
       paragraphStart: optionalInteger(attribute(paragraphRange, 'st')),
       paragraphEnd: optionalInteger(attribute(paragraphRange, 'end')),
       autoReverse: optionalBoolean(attribute(node, 'autoRev')),
       fill: attribute(node, 'fill'),
-      restart: attribute(node, 'restart'),
+      restart: timeValue('restart'),
     })));
   };
   walk(timing);
   return Object.freeze(output);
+}
+
+function bouncePercentage(node,key) {
+  const value = node && getOoxmlAttribute(node,OOXML_NAMESPACE.powerpoint2010,key);
+  if (value === undefined) return {};
+  const text = value.trim();
+  const n = /^(?:[+]?[0-9]+|[+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)%)$/u.test(text)
+    ? animationPercentage(text) : undefined;
+  return n === undefined || n < 0 || n > 100 ? { [key+'Invalid']:value } : { [key]:n };
 }
 
 function animationPercentage(value) {
@@ -110,12 +145,8 @@ function animationTrigger(nodeType) {
 }
 
 function animationPreset(presetClass, presetId) {
-  const common = {
-    'entr:1': 'appear', 'entr:2': 'fly-in', 'entr:10': 'fade',
-    'exit:1': 'disappear', 'exit:2': 'fly-out', 'exit:10': 'fade-out',
-    'emph:1': 'change-fill-color', 'path:1': 'motion-path',
-  };
-  return common[`${presetClass}:${presetId}`] ?? `preset-${presetClass ?? 'unknown'}-${presetId}`;
+  if (presetClass==='path'&&presetId===1)return 'motion-path';
+  return pptxEffectById(presetClass,presetId)?.key ?? `preset-${presetClass ?? 'unknown'}-${presetId}`;
 }
 
 

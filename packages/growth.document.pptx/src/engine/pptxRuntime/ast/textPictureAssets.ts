@@ -1,7 +1,9 @@
 type ImageReference = { readonly textPaint?: { readonly resourceId?: string }; };
-type TextShape = { readonly children?: readonly TextShape[]; readonly textBody?: {
+type TextShape = {
+  readonly rows?: readonly { cells: readonly TextShape[] }[]; readonly children?: readonly TextShape[]; readonly textBody?: {
   readonly paragraphs: readonly {
     readonly runs: readonly ImageReference[];
+    readonly bullet?: { readonly resourceId?: string };
     readonly defaultRunProperties?: ImageReference;
     readonly endParagraphRunProperties?: ImageReference;
   }[];
@@ -32,10 +34,13 @@ export function pruneUnusedPptxTextPictures<T extends TextAssetSnapshot>(ast: T)
   const visit = (elements: readonly TextShape[]) => {
     for (const shape of elements) {
       for (const paragraph of shape.textBody?.paragraphs ?? []) {
+        const bullet = paragraph.bullet?.resourceId;
+        if (bullet && Object.hasOwn(assets, bullet)) used.add(bullet);
         for (const run of paragraph.runs) add(run);
         add(paragraph.defaultRunProperties);
         add(paragraph.endParagraphRunProperties);
       }
+      for (const row of shape.rows ?? []) visit(row.cells);
       if (shape.children) visit(shape.children);
     }
   };

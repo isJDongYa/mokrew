@@ -48,7 +48,8 @@ export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:Abort
     try {
       const data=await app.resourceBlob(stringValue(slide.resource));
       if(lifetime.aborted || revision!==request || !preview.open) return;
-      const box=object(slide.bounds);
+      const editable=numeric(slide.editableLabels);
+      const box=editable?{x:0,y:0,width,height}:object(slide.bounds);
       const image=element('img');
       image.alt=local('转换后的幻灯片','Converted slide')+' '+(index+1);
       image.style.insetInlineStart=numeric(box.x)/width*100+'%';
@@ -59,7 +60,8 @@ export function showPdfPptxConversion(app:Workbench,result:Fields,lifetime:Abort
       imageUrl=URL.createObjectURL(data);
       image.src=imageUrl;
       paper.append(image);
-      status.textContent='';
+      status.textContent=editable?local('可编辑文本框 '+editable+' 个，其余内容保留为图片。',
+        editable+' editable text boxes. Other content is a picture.'):local('此页以图片保留。','This page is kept as a picture.');
     } catch {
       if(revision===request && preview.open) status.textContent=local('无法读取生成的幻灯片。','The generated slide could not be loaded.');
     }

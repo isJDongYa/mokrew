@@ -18,7 +18,11 @@ export async function checkPptxSlideRelationshipsDesktop(context) {
     resize, until, shot, waitForForm, savedChecklistSamples, project, passed } = context;
   const wait = (selector, description) => until(() => evaluate('Boolean(' + ui(selector) + ')'), description);
   const seen = (selector, text) => until(() => evaluate(ui(selector) + '?.textContent.includes(' + JSON.stringify(text) + ')'), 'render ' + text);
-  const edit = () => hit('enter native presentation edit mode', '.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    const state = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+    if (state.mode !== 'edit') await hit('enter native presentation edit mode', '.document-mode[aria-label="编辑"]');
+    await wait(ribbon, 'native editing ribbon appears');
+  };
   const tab = label => ribbon + ' [role=tab][aria-label=' + JSON.stringify(label) + ']';
   const toPage = index => hit('open native page ' + index, '.office-nav [data-slide-number="' + index + '"]');
   const view = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;

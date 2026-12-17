@@ -1,3 +1,4 @@
+import { replaceSlideTextInput, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,9 +29,9 @@ export async function checkPptxShapeEditingDesktop(context) {
   const wait = (selector, label) => until(() => evaluate('Boolean(' + ui(selector) + ')'), label);
   const settle = () => evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
 
-  const pointer = (type, point, clickCount = 1) => call('Input.dispatchMouseEvent', {
+  const pointer = (type, point, clickCount = 1, modifiers = 0) => call('Input.dispatchMouseEvent', {
     type, ...point, button: type === 'mouseMoved' ? 'none' : 'left',
-    buttons: type === 'mouseReleased' ? 0 : 1, clickCount,
+    buttons: type === 'mouseReleased' ? 0 : 1, clickCount, modifiers,
   });
   const drag = async (first, last) => {
     await pointer('mousePressed', first);
@@ -125,8 +126,9 @@ export async function checkPptxShapeEditingDesktop(context) {
     await pointer('mousePressed', at, count);
     await pointer('mouseReleased', at, count);
   }
-  const editor = shapeNode(id) + ' textarea.document-inline-input';
-  await writeControl(editor, 'Intake north');
+  const editor = shapeNode(id) + ' ' + slideTextEditor;
+  await wait(editor, 'open the native text box');
+  await replaceSlideTextInput(context, editor, 'Intake north');
   const textEdited = await onShape(shape => shape.text === 'Intake north', 'update the existing native text body from the double-click editor');
   assert.equal(textEdited.textBody.paragraphs[0].runs[0].bold, intake.textBody.paragraphs[0].runs[0].bold);
   await until(() => evaluate(ui(shapeNode(id)) + '?.textContent === "Intake north"'), 'paint the newly edited text');
@@ -134,7 +136,7 @@ export async function checkPptxShapeEditingDesktop(context) {
 
   await focus(shapeNode(id));
   await key('ArrowRight', 39, 0, 3);
-  const nudged = await onShape(shape => shape.bounds.x === intake.bounds.x + 3 * unit, 'three repeat keys apply three separate native offsets');
+  const nudged = await onShape(shape => shape.bounds.x === intake.bounds.x + 3 * unit, 'three repeat steps apply one native offset');
   assert.deepEqual(nudged.bounds, { ...intake.bounds, x: intake.bounds.x + 3 * unit });
 
   const group = initial.slides[1].elements.find(shape => shape.name === 'Interlock assembly');
@@ -162,6 +164,66 @@ export async function checkPptxShapeEditingDesktop(context) {
   assert.ok(liveChild.bounds.x < child.bounds.x && liveChild.bounds.y !== child.bounds.y);
   await selected([child.id],2);
   await shot('checklist-pptx-18-shape-group-child-nudge');
+
+  const childNode = shapeNode(child.id, 2);
+  const grabs = await evaluate(`(() => {
+    const child = ${ui(childNode)};
+    const box = child.getBoundingClientRect(), points = [];
+    for (const u of [.15, .25, .35, .65, .75, .85]) for (const v of [.24, .35, .65, .76]) {
+      const x = box.left + box.width * u, y = box.top + box.height * v;
+      const hit = document.elementFromPoint(x, y);
+      if (child.contains(hit) && !hit.closest('button, [data-slide-text-offset], .office-slide-move-border')) points.push({ x, y });
+    }
+    return [points[0], points.at(-1)];
+  })()`);
+  assert.ok(grabs.every(Boolean) && grabs[1].x - grabs[0].x > 25, JSON.stringify(grabs));
+  const dragBase = await state();
+  const moves = [];
+  const sameGeometry = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+  const childModel = async () => (await deck()).slides[1].elements.find(shape => shape.id === group.id)
+    .children.find(shape => shape.id === child.id);
+  const movedBy = (rendered, baseline, dx, dy) => rendered && Math.abs(rendered.x - baseline.x - dx) <= 1
+    && Math.abs(rendered.y - baseline.y - dy) <= 1;
+  for (const [index, from] of grabs.entries()) {
+    const dx = index ? 45 : -38, dy = index ? -23 : 28;
+    const to = { x: from.x + dx, y: from.y + dy };
+    const initial = await screen(child.id, 2);
+    await pointer('mousePressed', from);
+    await pointer('mouseMoved', to, 1, 1);
+    const preview = await until(async () => {
+      const rendered = await screen(child.id, 2);
+      return movedBy(rendered, initial, dx, dy) && rendered;
+    }, 'retain the physical grab point on the mirrored child during preview');
+    assert.deepEqual((await childModel()).bounds, liveChild.bounds);
+    assert.equal((await state()).cursor, dragBase.cursor);
+    moves.push({ from, to, initial, preview, grabError: [preview.x - initial.x - dx, preview.y - initial.y - dy] });
+    if (!index) {
+      await key('Escape', 27);
+      await until(async () => movedBy(await screen(child.id, 2), initial, 0, 0), 'restore the unmodified child after canceling the first grab');
+      await shot('pptx-041-group-child-first-grab-canceled');
+    } else await shot('pptx-041-group-child-second-grab-preview');
+    await pointer('mouseReleased', to, 1, 1);
+    await settle();
+    await selected([child.id], 2);
+  }
+  const dragChild = await until(async () => {
+    const native = await childModel();
+    return !sameGeometry(native.bounds, liveChild.bounds) && native;
+  }, 'commit a single group-child move from the second grab point').catch(async cause => {
+    throw new Error(JSON.stringify({ before: dragBase.cursor, after: (await state()).cursor,
+      selection: await pageSelection(2), notice: await evaluate(`${ui('#notice')}?.textContent`) }), { cause });
+  });
+  assert.equal((await state()).cursor, dragBase.cursor + 1);
+  const target = moves.at(-1);
+  const groupDrop = await until(async () => {
+    const rendered = await screen(child.id, 2);
+    return movedBy(rendered, target.preview, 0, 0) && rendered;
+  }, 'match the committed geometry to the second grab preview');
+  for (const [label, expected] of [['撤销', liveChild.bounds], ['重做', dragChild.bounds]]) {
+    await hit(label, '.office-quick-actions ' + control(label));
+    await until(async () => sameGeometry((await childModel()).bounds, expected), 'replay the exact group-local native position');
+    await selected([child.id], 2);
+  }
 
   await hit('return to the native shape on page one', '.office-nav [data-slide-number="1"]');
   await wait(shapeNode(id), 'return to the edited object before opening properties');
@@ -193,6 +255,9 @@ export async function checkPptxShapeEditingDesktop(context) {
   const grip = await takeHandle();
   await drag(grip, { x:grip.x+22, y:grip.y+16 });
   const resized = await onShape(shape => shape.bounds.width>position.width && shape.bounds.height>position.height, 'resize from the native corner');
+  const { revision: afterCorner } = await state();
+  await until(() => evaluate(`${ui(canvas(1))}?.dataset.documentRevision === ${eq(String(afterCorner))}`),
+    'paint the committed corner resize before applying a new lock');
   assert.deepEqual([resized.bounds.x,resized.bounds.y], [position.x,position.y]);
   const afterResize = await until(async () => {
     const rendered = await screen(id);
@@ -206,10 +271,13 @@ export async function checkPptxShapeEditingDesktop(context) {
   const ratio = await onShape(shape => shape.locks.noChangeAspect && shape.bounds.width>resized.bounds.width
     && Math.abs(shape.bounds.height-resized.bounds.height*shape.bounds.width/resized.bounds.width)<=1,
   'hold the authored aspect ratio during the real handle drag');
+  const { revision: afterProportional } = await state();
+  await until(() => evaluate(`${ui(canvas(1))}?.dataset.documentRevision === ${eq(String(afterProportional))}`),
+    'paint the committed proportional resize');
   await shot('checklist-pptx-18-shape-precision-and-lock');
 
   await mouseClick('.office-properties:not([hidden]) ' + control('关闭窗格'));
-  await tab('对象格式');
+  await tab('绘图工具');
   await tool('旋转');
   await writeControl('.form-popover input[aria-label="角度"]', '18.375');
   await waitForForm();
@@ -235,8 +303,7 @@ export async function checkPptxShapeEditingDesktop(context) {
   await tool('选择窗格');
   const row = objectRow(id);
   await mouseClick(row + ' ' + control('重命名对象'));
-  await writeControl('.form-popover input[aria-label="对象名称"]', 'Intake north marker');
-  await waitForForm();
+  await writeControl(row + ' input[aria-label="对象名称"]', 'Intake north marker');
   await wait(row + ' button[aria-label="Intake north marker"]', 'show the new name at the original native selection ID');
   await mouseClick(row + ' ' + control('锁定对象位置'));
   await wait(row + ' ' + control('锁定对象位置') + '[aria-pressed=true]', 'lock the authored object position');
@@ -272,7 +339,10 @@ export async function checkPptxShapeEditingDesktop(context) {
       savedShape.flipVertical,savedShape.hidden,savedShape.locks.noMove,savedShape.locks.noChangeAspect],
     ['Intake north marker','Intake north',18.375,true,true,true,true,true]);
     const savedGroup = native.ast().presentation.slides[1].elements.find(shape => shape.id === group.id);
-    assert.deepEqual(savedGroup.children.find(shape => shape.id === child.id).bounds, liveChild.bounds);
+    assert.deepEqual(savedGroup.bounds, group.bounds);
+    assert.deepEqual(savedGroup.children.find(shape => shape.id === child.id).bounds, dragChild.bounds);
+    assert.deepEqual(savedGroup.children.filter(shape => shape.id !== child.id).map(shape => shape.bounds),
+      group.children.filter(shape => shape.id !== child.id).map(shape => shape.bounds));
     assert.equal((await native.validateSchema({})).invalidParts, 0);
   } finally { native.close() }
   await reopenSavedOffice(name, canvas(1));
@@ -292,17 +362,35 @@ export async function checkPptxShapeEditingDesktop(context) {
   assert.deepEqual(visuallyRestored.bounds, final.bounds);
   assert.deepEqual(readFileSync(file), saved);
   await shot('checklist-pptx-18-shape-cold-native-repaint');
+  await hit('open the changed group in the reopened presentation', '.office-nav [data-slide-number="2"]');
+  await wait(childNode, 'render the saved group child');
+  assert.deepEqual((await childModel()).bounds, dragChild.bounds);
+  await tab('放映');
+  await tool('从当前页放映');
+  const shown = await until(() => evaluate(`(() => {
+    const stage = ${ui('.office-slideshow[open] .office-slideshow-viewport .slide-surface')};
+    const child = stage?.querySelector('[data-presentation-shape=' + ${eq(eq(child.id))} + ']');
+    if (!child) return;
+    const page = stage.getBoundingClientRect(), rect = child.getBoundingClientRect();
+    return { x: (rect.left - page.left) / page.width, y: (rect.top - page.top) / page.height };
+  })()`), 'measure the native group child in playback');
+  assert.ok(Math.abs(shown.x - groupDrop.x / groupDrop.pageWidth) < .001 && Math.abs(shown.y - groupDrop.y / groupDrop.pageHeight) < .001,
+    JSON.stringify({ shown, groupDrop }));
+  await shot('pptx-041-group-child-saved-on-stage');
+  await hit('close the group playback', '.office-slideshow[open] button[aria-label="关闭"]');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive:true });
     copyFileSync(file, join(savedChecklistSamples, 'pptx-18-shape-editing-cold.pptx'));
     writeFileSync(join(savedChecklistSamples, 'pptx-18-shape-editing-proof.json'), JSON.stringify({
       chosen, id, rawNudge: [intake.bounds,nudged.bounds], group: { id:group.id, childId:child.id, expectedDistance,
-        before:groupBefore, after:groupedAfter, original:child.bounds, saved:liveChild.bounds },
+        before:groupBefore, after:groupedAfter, original:child.bounds, nudged:liveChild.bounds, saved:dragChild.bounds,
+        moves, groupDrop, shown },
       position, positioned, resized:resized.bounds, afterResize, ratio:ratio.bounds, matrices, coldMatrix,
       final: { bounds:final.bounds, rotation:final.rotation, flipHorizontal:final.flipHorizontal, flipVertical:final.flipVertical,
         text:final.text, name:final.name, hidden:final.hidden, locks:final.locks }, changed,
     }, null, 2) + '\n');
   }
   passed(...ids);
+  passed('PPTX-041 two real grab points inside a mirrored and rotated group, undo, redo, cold reopen and playback');
   await toggleMax(false);
 }

@@ -20,7 +20,8 @@ const open = (name, bytes = readFileSync(join(fixtures,name))) => createPptxDocu
 const track = (slide, id) => slide.elements.find(shape => shape.type === 'table' && shape.id === id);
 const palette = (deck, slide) => deck.tableStyles.themes[slide.tableStyleThemeKey ?? slide.theme.partPath];
 const readAgent = (session, slideId, shapeId, limits = {}) => session.preview({
-  view:'pptx-agent-ast', selector:{ scope:'table', slideId, shapeId, ...limits },
+  view:'pptx-agent-ast', selector:{ scope:'table', slideId, shapeId,
+    ...(limits.offset ? { snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot } : {}), ...limits },
 });
 const model = session => session.ast().presentation;
 

@@ -163,6 +163,7 @@ function build(name) {
     bundleWebEngine(directory, 'tiff-engine');
     bundleWebEngine(directory, 'pptx-picture-batch');
     bundleWebEngine(directory, 'slide-qr-engine');
+    bundleWebEngine(directory, 'slide-chinese-engine');
     bundleWebEngine(directory, 'office-print');
     bundleWebEngine(directory, 'sheet-picture-processing');
   }
@@ -182,6 +183,12 @@ function build(name) {
   }
   if (name === '@mokrew/sand.file' && process.platform === 'win32') {
     cpSync(join(directory, 'native', 'trash-windows.ps1'), join(directory, 'dist', 'trash-windows.ps1'));
+  }
+  if (name === '@mokrew/growth.desktop' && target.platform === 'darwin') {
+    const output = join(directory, 'dist', 'print-slides-macos');
+    execFileSync('/usr/bin/xcrun', ['--sdk', 'macosx', 'swiftc', '-O', '-target', target.arch + '-apple-macosx12.3',
+      join(directory, 'native', 'print-slides-macos.swift'), '-o', output], { stdio: 'inherit' });
+    execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', 'app.mokrew.desktop.printslides', output]);
   }
   if (name === '@mokrew/growth.computer') {
     const scripts = { darwin: [], win32: ['computer-windows.ps1'], linux: ['computer-linux.py', 'computer-wayland.py'] };

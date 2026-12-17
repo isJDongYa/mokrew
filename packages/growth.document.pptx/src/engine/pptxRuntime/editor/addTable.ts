@@ -1,39 +1,53 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
 import { createPptxTableShape } from '../ast/tableCreation.js';
-import { nonemptyString, validateBounds } from '../presentation/editorXmlSupport.js';
+import { pptxTableThemeColors } from '../presentation/drawingModel.js';
+import { nonemptyString } from '../presentation/editorXmlSupport.js';
+import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShapeEdits, withPptxContentPlaceholder } from './placeholderContent.js';
 
 export function addPptxAstTable(ast, command) {
   const slideIndex = ast.presentation.slides.findIndex(slide => slide.id === command.slideId);
   if (slideIndex < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[slideIndex];
-  const id = allocatePptxSlideShapeId(ast, slide, command.shapeId);
+  const placement = pptxContentPlacement(ast, slide, command, 'table');
+  const { id, bounds, placeholder } = placement;
   const name = command.name === undefined ? `Table ${id}` : nonemptyString(command.name, 'name');
   const parentNodeId = `pptx:slide:${slide.id}`;
   const nodeId = `pptx:shape:${slide.id}:${id}`;
-  const table = Object.freeze({
-    ...createPptxTableShape(id, name, validateBounds(command.bounds), command.rows, command.columns, command.cells,
-      ast.source.conformance === 'strict'),
+  const scheme = command.headerScheme;
+  let headerFill;
+  if (scheme !== undefined) {
+    if (typeof scheme !== 'string' || !/^accent[1-6]$/u.test(scheme)) throw new TypeError('Invalid PPTX table header accent');
+    const color = pptxTableThemeColors(slide.theme)[scheme];
+    if (!color) throw new Error('The selected table header color is unavailable in this theme');
+    headerFill = Object.freeze({kind:'solid',scheme,color});
+  }
+  const table = withPptxContentPlaceholder(Object.freeze({
+    ...createPptxTableShape(id, name, bounds, command.rows, command.columns, command.cells,
+      ast.source.conformance === 'strict',headerFill),
     meta: createNodeMeta({ nodeId, dirtyState: 'created' }),
-  });
+  }), placement);
   const slides = [...ast.presentation.slides];
   slides[slideIndex] = Object.freeze({
-    ...slide, elements: Object.freeze([...slide.elements, table]),
-    directElements: Object.freeze([...(slide.directElements ?? slide.elements), table]),
+    ...slide, elements: putPptxContentDrawing(slide.elements, table, placement),
+    directElements: putPptxContentDrawing(slide.directElements ?? slide.elements, table, placement),
     meta: createNodeMeta({ ...slide.meta, dirtyState: 'modified' }),
   });
   const meta = createNodeMeta({ ...ast.meta, dirtyState: 'modified' });
   const changedNodeIds = Object.freeze([parentNodeId, nodeId]);
-  const insertion = Object.freeze({ kind: 'insertTable', slideId: slide.id, shapeId: id, table });
+  const insertion = Object.freeze({ kind: 'insertTable', slideId: slide.id, shapeId: id, table, ...(placeholder ? { placeholder } : {}) });
   return Object.freeze({
     ast: Object.freeze({
       ...ast, meta, presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
+      ...withoutPptxPlaceholderShapeEdits(ast, slide.id, placement),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
       shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, insertion]),
     }),
     changed: true, changedNodeIds, reportChangedParts: true,
-    structuralChanges: Object.freeze([Object.freeze({ kind: 'insert', nodeId, parentNodeId, position: slide.elements.length })]),
-    inverse: Object.freeze({ kind: 'presentation.deleteShape', slideId: slide.id, shapeId: id }),
+    structuralChanges: Object.freeze([Object.freeze(placeholder
+      ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: 'table' }
+      : { kind: 'insert', nodeId, parentNodeId, position: slide.elements.length })]),
+    inverse: Object.freeze(placeholder ? { kind: 'pptx.internal.restore', commandKind: command.kind }
+      : { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: id }),
   });
 }

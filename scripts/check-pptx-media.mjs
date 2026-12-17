@@ -126,6 +126,11 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
     const changed = shape(session, 0, '90');
     const inserted = shape(session, 1, '92');
     const addedSound = shape(session, 1, '93');
+    assert.equal(changed.playback.repeatCountIndefinite,true);
+    assert.equal(inserted.playback.volume,50);
+    assert.equal(addedSound.playback.volume,50);
+    assert.ok(live.presentation.slides[1].timingNodeIds.length >= 3);
+    assert.ok(Object.isFrozen(live.presentation.slides[1].timing));
     assert.equal(initial.presentation.slides[0].elements.find(item => item.id === '90').resourceId, 'ppt/media/inspection-original.mp4');
     assert.equal(changed.relationshipId, 'rIdFixtureVideo');
     assert.notEqual(changed.resourceId, 'ppt/media/inspection-original.mp4');
@@ -137,7 +142,7 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
     assert.ok(batch.changedParts.includes(inserted.mediaCaptions[0].resourceId));
     assert.equal(session.preview().presentation.slides[1].elements.find(item => item.id === inserted.id).resourceId, inserted.resourceId);
     const agentView = session.preview({ view: 'pptx-agent-ast',
-      selector: { scope: 'shape', slideId: first.id, shapeId: changed.id, offset: 1, limit: 1 } });
+      selector: { scope: 'shape', slideId: first.id, shapeId: changed.id, snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 1, limit: 1 } });
     assert.equal(agentView.revision, session.state().revision);
     assert.equal(agentView.pptx.shape.resourceId, changed.resourceId);
     assert.equal(agentView.pptx.shape.media.mimeType, changed.mimeType);
@@ -166,6 +171,10 @@ test('PPTX-P223 PPTX-E293 PPTX-E294 PPTX-E295 PPTX-E296 PPTX-E297 PPTX-E298 PPTX
       assert.equal(video.mimeType, 'video/webm');
       assert.equal(addedVideo.type, 'video');
       assert.equal(addedAudio.type, 'audio');
+      assert.deepEqual(addedAudio.playback, addedSound.playback);
+      assert.deepEqual(addedVideo.playback, inserted.playback);
+      assert.deepEqual(video.playback, changed.playback);
+      assert.deepEqual(slides(reloaded)[1].timingNodeIds,live.presentation.slides[1].timingNodeIds);
       assert.deepEqual(addedVideo.mediaCaptions, inserted.mediaCaptions);
       assert.equal(addedVideo.mediaExtensionRelationshipId, inserted.mediaExtensionRelationshipId);
       assert.deepEqual(video.mediaCaptions, changed.mediaCaptions);

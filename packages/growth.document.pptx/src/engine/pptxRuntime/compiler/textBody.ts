@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { wrapPptxMathShape } from '../ast/mathDrawing.js';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
@@ -11,10 +12,10 @@ import {
 } from '../presentation/editorXmlSupport.js';
 
 /** Write the specific authored text subtree and preserve the rest of the source slide. */
-export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback) {
-  const context = slideEditContext(entries, slideId);
+export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, mathFallback, links, wrapMathShape = false, bound = undefined) {
+  const context = bound ?? slideEditContext(entries, slideId);
   const shape = requiredShape(context.slideRoot, shapeId);
-  const namespace = context.inspection.profile.presentationml;
+  const namespace = bound ? bound.slideRoot.name.namespaceUri : context.inspection.profile.presentationml;
   let previous = firstOoxmlElement(shape, namespace, 'txBody');
   if (!previous) {
     const sources = new WeakMap();
@@ -33,10 +34,41 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, m
   } else {
     insertBeforeNamedChildren(shape, written, ['extLst']);
   }
-  if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
+  if (wrapMathShape) {
+    const parent = findParent(context.slideRoot,shape);
+    if (!parent || shape.name.localName !== 'sp' || !mathFallback)
+      throw new Error('Inline equation requires a native text shape with a fallback');
+    const copy = cloneOoxmlNode(shape);
+    const oldBody = firstOoxmlElement(copy,namespace,'txBody');
+    if (!oldBody) throw new Error('Inline equation drawing has no direct text body');
+    copy.children.splice(copy.children.indexOf(oldBody),1,cloneOoxmlNode(mathFallback));
+    parent.children.splice(parent.children.indexOf(shape),1,wrapPptxMathShape(shape,copy));
+  } else if (mathFallback) writeMathFallback(context.slideRoot, shape, namespace, mathFallback);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  if (!bound) writeTextRelationships(context, written, oldRelationships, pictures, links);
+  else if (oldRelationships.size || referencedPptxRelationshipIds(written).size) throw new Error('Unexpected PPTX text relationship');
+}
+
+export function writeTextRelationships(context, written, oldRelationships, pictures, links) {
+  const { entries, slide } = context;
+  const slideId = slide.id;
   const nextRelationships = referencedPptxRelationshipIds(written);
   const additions = [];
+  for (const pending of Object.values(links ?? {})) {
+    if (!nextRelationships.has(pending.id)) continue;
+    // Created slides have no physical part name until structure is emitted.
+    let link = pending;
+    if (pending.targetSlideId) {
+      const page = context.inspection.parts.slides.find(item => item.id === pending.targetSlideId);
+      if (!page) throw new Error('PPTX text hyperlink has no live destination: ' + pending.targetSlideId);
+      link = { ...pending, target: relativeTarget(slide.partPath, page.partPath), resolvedTarget: page.partPath };
+    }
+    const previous = slide.relationships.find(rel => rel.id === link.id);
+    if (!previous) additions.push(link);
+    else if (previous.target !== link.target || previous.targetMode !== link.targetMode || previous.type !== link.type) {
+      throw new Error('PPTX text hyperlink conflicts with an existing relationship: ' + link.id);
+    }
+  }
   const overrides = {};
   const type = context.inspection.profile.documentRelationships + '/image';
   for (const [part, asset] of Object.entries(pictures ?? {})) {
@@ -57,7 +89,7 @@ export function writePptxTextBody(entries, slideId, shapeId, syntax, pictures, m
   }
   if (Object.keys(overrides).length) updateOoxmlContentTypes(entries, { overrides });
   if (additions.length || [...oldRelationships].some(id => !nextRelationships.has(id))) {
-    reconcilePptxTextRelationships(context, oldRelationships, additions);
+    reconcilePptxTextRelationships(context, oldRelationships, additions, ['slide']);
   }
 }
 

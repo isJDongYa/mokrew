@@ -59,3 +59,83 @@ test('PPTX-E051–E054 stages section split, name, move and merge through the na
     } finally { cold.close() }
   } finally { session.close() }
 });
+
+const { readOoxmlArchive, writeOoxmlArchive, readArchiveText, writeArchiveText } = await import(pathToFileURL(join(tree,
+  'node_modules/@mokrew/document/dist/opc/opc/package.js')));
+const { compareVersions } = await import(pathToFileURL(join(tree,
+  'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/ast/comparison.js')));
+
+test('Comparison distinguishes an authored Slide 1 from a changing display number', () => {
+  const file = join(fixtures, 'pptx-07-tables-and-charts.pptx');
+  const input = readFileSync(file);
+  function named(title) {
+    const archive = readOoxmlArchive(input);
+    const part = 'ppt/slides/slide1.xml';
+    const slide = readArchiveText(archive, part);
+    assert.ok(slide.includes('<p:cSld>'));
+    writeArchiveText(archive, part, slide.replace('<p:cSld>', '<p:cSld name="' + title + '">'));
+    return createPptxDocumentSession(file, writeOoxmlArchive(archive));
+  }
+  const inferred = createPptxDocumentSession(file, input), authored = named('Slide 1'), other = named('Slide 2');
+  function names(old, current) {
+    const snapshot = (doc, id) => ({ ast: doc.ast(), entries: doc.entries(), snapshot: id, origin: 'file' });
+    return compareVersions(snapshot(current, 'new'), snapshot(old, 'old'), { limit: 100 }, false)
+      .differences.items.filter(item => item.kind === 'slide' && item.field === 'name').map(({ before, after }) => [before, after]);
+  }
+  try {
+    assert.deepEqual(names(inferred, authored), [[null, 'Slide 1']]);
+    assert.deepEqual(names(authored, inferred), [['Slide 1', null]]);
+    assert.deepEqual(names(authored, other), [['Slide 1', 'Slide 2']]);
+    for (const doc of [inferred, authored]) {
+      doc.apply({ kind: 'presentation.addSlide', position: 0 });
+      const diff = doc.preview({ view: 'pptx-agent-ast', selector: { scope: 'comparison', limit: 100 } }).pptx;
+      assert.deepEqual(diff.counts, { 'slide-added': 1 });
+      const cold = createPptxDocumentSession(file, doc.serialize());
+      try { assert.deepEqual(names(doc, cold), []) } finally { cold.close() }
+    }
+  } finally { inferred.close(); authored.close(); other.close() }
+});
+
+test('Cross-file comparison resolves only complete, unique shape positions within one parent', () => {
+  const file = join(fixtures, 'pptx-02-shapes-groups-and-layering.pptx');
+  const doc = createPptxDocumentSession(file, readFileSync(file));
+  try {
+    const ast = doc.ast(), presentation = ast.presentation, slide = presentation.slides[0];
+    const version = (elements, snapshot) => ({
+      snapshot, origin: 'file', entries: doc.entries(),
+      ast: { ...ast, presentation: { ...presentation, slides: [{ ...slide, elements, directElements: elements }] } },
+    });
+    const rectangles = slide.elements.filter(n => n.id === '5' || n.id === '6');
+    const [a, b] = rectangles;
+    assert.equal(rectangles.length, 2);
+    const diff = (before, after) => compareVersions(version(after, 'b'), version(before, 'a'), { limit: 100 }, false).differences.items;
+    assert.deepEqual(diff(rectangles, rectangles), []);
+    const renamed = diff(rectangles, [{ ...b, id: '32' }, { ...a, id: '33', name: 'Renamed' }]);
+    assert(!renamed.some(row => row.requiresConfirmation || row.restore));
+    assert.equal(renamed.filter(row => row.kind === 'shape-moved').length, 1);
+    const change = renamed.find(row => row.kind === 'object' && row.field === 'name');
+    assert.equal(change.basis, 'content-and-position');
+    assert.equal(change.previousShapeId, '5');
+    assert.equal(change.shapeId, '33');
+    assert.equal(change.before, a.name);
+    assert.equal(change.after, 'Renamed');
+    // An unresolved bucket has to survive intact without arbitrary pairings.
+    for (const next of [
+      [a, { ...b, bounds: a.bounds }],
+      [{ ...a, bounds: b.bounds }, { ...b, bounds: a.bounds }],
+      [a, { ...b, bounds: { ...b.bounds, x: b.bounds.x + 1 } }],
+      [a, { ...b, bounds: undefined }],
+    ]) {
+      for (const rows of [diff(rectangles, next), diff(next, rectangles)]) {
+        const unresolved = rows.filter(row => row.kind === 'shape-ambiguous');
+        assert.equal(unresolved.length, 1);
+        assert.deepEqual(unresolved[0].before, ['5', '6']);
+        assert.deepEqual(unresolved[0].after, ['5', '6']);
+        assert.equal(unresolved[0].requiresConfirmation, true);
+        assert(!rows.some(row => row.restore || row.shapeId));
+      }
+    }
+  } finally {
+    doc.close();
+  }
+});

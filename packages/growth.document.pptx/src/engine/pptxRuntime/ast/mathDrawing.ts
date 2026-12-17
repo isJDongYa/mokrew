@@ -14,6 +14,16 @@ type Syntax = ReturnType<typeof createOfficeMath>;
 const element = (name: ReturnType<typeof ooxmlName>, attributes: ReturnType<typeof declare>[], children: Syntax[]): Syntax =>
   ({ kind: 'element', name, attributes, children });
 
+export function createPptxInlineMath(profile: Profile, input: string) {
+  const math = profile.presentationml === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictMath : OOXML_NAMESPACE.math;
+  const equation = createOfficeMath(math, input);
+  const formula = element(ooxmlName('a14','m',drawing2010), [declare('a14',drawing2010),declare('m',math)], [equation]);
+  const text = element(ooxmlName('a','t',profile.drawingml), [], []);
+  text.children.push({kind:'text',value:officeMathLinearSource(equation) ?? input});
+  const fallbackRun = element(ooxmlName('a','r',profile.drawingml), [declare('a',profile.drawingml)], [text]);
+  return {formula, fallbackRun};
+}
+
 /** Create one native math drawing and its existing-reader textual fallback with a shared shape identity. */
 export function createPptxMathDrawingMarkup(profile: Profile, shapeId: string, command: Command) {
   const math = profile.presentationml === OOXML_NAMESPACE.strictPresentationml ? OOXML_NAMESPACE.strictMath : OOXML_NAMESPACE.math;
@@ -34,6 +44,11 @@ export function createPptxMathDrawingMarkup(profile: Profile, shapeId: string, c
   }
   const formula = element(ooxmlName('a14', 'm', drawing2010), [declare('m', math)], [equation]);
   paragraph.children.splice(paragraph.children.indexOf(run), 1, formula);
+  return wrapPptxMathShape(shape,fallback);
+}
+
+// MS-ODRAWXML protects the complete drawing, even for one inline equation.
+export function wrapPptxMathShape(shape: Syntax, fallback: Syntax) {
   const choice = element(ooxmlName('mc', 'Choice', compatibility), [declare('a14', drawing2010),
     { name: ooxmlName('', 'Requires', ''), value: 'a14' }], [shape]);
   return element(ooxmlName('mc', 'AlternateContent', compatibility), [declare('mc', compatibility)], [

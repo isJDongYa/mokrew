@@ -16,7 +16,7 @@ const control = label => 'button[aria-label=' + JSON.stringify(label) + ']:not(:
 const edit = control('编辑') + '.document-mode';
 const form = '.form-popover form';
 const ribbon = '.document-ribbon:not([hidden])';
-const shapeTab = ribbon + ' [role=tab][aria-label="对象格式"]';
+const shapeTab = ribbon + ' [role=tab][data-office-tab="shape"]';
 const startingColor = [216, 32, 41];
 const updatedColor = [196, 64, 161];
 const middle = [25, 160, 93];

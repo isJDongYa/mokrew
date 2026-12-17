@@ -29,7 +29,7 @@ export function addPptxAstAttachment(ast, command, sourceEntries) {
   const folder = posix.dirname(ast.presentation.partPath);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   const relationships = new Set([
-    ...(ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath)?.relationships ?? []),
+    ...(ast.importedRelationships?.[slide.partPath] ?? ast.source.relationshipSets.find(set => set.sourcePart === slide.partPath)?.relationships ?? []),
     ...(ast.mediaSourcesBySlide?.[slide.id]?.relationships ?? []),
   ].map(relation => relation.id));
   const existingPart = candidate => sourceEntries?.has(candidate) || Object.hasOwn(ast.attachmentAssets ?? {}, candidate);
@@ -42,7 +42,7 @@ export function addPptxAstAttachment(ast, command, sourceEntries) {
   });
   const node = createPptxAttachmentShape(insertion, {
     target: relativeTarget(slide.partPath, thumbnail.partPath), naturalSize: pptxNaturalPictureSize(png, PPTX_ATTACHMENT_PNG_TYPE),
-  }, profile.relationshipAttributes + '/oleObject');
+  }, profile);
   const parentNodeId = `pptx:slide:${slide.id}`;
   const nodeId = `pptx:shape:${slide.id}:${shapeId}`;
   const changedNodeIds = Object.freeze([parentNodeId, nodeId]);

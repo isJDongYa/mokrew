@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -26,7 +26,13 @@ async function inWorkspace(run) {
   const runtime = new RunningTree(join(root, 'state'));
   try {
     const { id: workspaceId } = await runtime.dispatch('workspace.add', { path: workspace, name: 'PPTX draft review' });
-    const call = (action, data, scope = {}) => runtime.dispatch(action, { workspace: workspaceId, ...scope, ...data });
+    const call = async (action, data, scope = {}) => {
+      const args = { workspace: workspaceId, ...scope, ...data };
+      if (action === 'document.command' && args.revision === undefined) {
+        args.revision = (await runtime.dispatch('document.status', { workspace: workspaceId, ...scope, id: args.id })).revision;
+      }
+      return runtime.dispatch(action, args);
+    };
     const { id } = await call('document.open', { path });
     await call('document.mode', { id, edit: true });
     await run({ call, id, path, workspace, workspaceId, runtime });
@@ -147,10 +153,10 @@ test('PPTX-C010 acknowledges the persisted revision while subsequent edits remai
   let editDuringWrite;
   documents.files = {
     ...writeFiles,
-    atomicWrite(target, bytes, mode) {
-      writeFiles.atomicWrite(target, bytes, mode);
+    atomicWrite(target, bytes, mode, beforePublish) {
+      writeFiles.atomicWrite(target, bytes, mode, beforePublish);
       if (target === path && !editDuringWrite) {
-        editDuringWrite = documents.command(id, revision(id, proposal, other));
+        editDuringWrite = documents.command(id, { ...revision(id, proposal, other), revision: documents.get(id).revision });
       }
     },
   };
@@ -183,18 +189,26 @@ test('PPTX-C010 rejects a compiled snapshot superseded before the disk write', (
   const getEngine = documents.engine;
   const original = readFileSync(path);
   await call('document.command', revision(id, originalTitle, proposal));
-  documents.engine = async function (...args) {
-    const native = await getEngine.apply(this, args);
-    return Object.create(native, { serialize: { value: async (...serializeArgs) => {
-      const result = await native.serialize(...serializeArgs);
-      await call('document.command', revision(id, proposal, other));
-      return result;
-    } } });
-  };
+  // Keep the registered provider identity intact so the test actually reaches
+  // serialization instead of failing the provider replacement guard.
+  const native = await getEngine.call(documents, documents.get(id));
+  const resolve = documents.formatEngine;
+  const active = documents.engines.get(id);
+  let injected = false;
+  const wrapped = Object.create(native, { serialize: { value: async (...args) => {
+    const result = await native.serialize(...args);
+    injected = true;
+    await call('document.command', revision(id, proposal, other));
+    return result;
+  } } });
+  documents.formatEngine = format => format === 'pptx' ? wrapped : resolve(format);
+  documents.engines.set(id, { ...active, provider: wrapped });
   try {
-    await assert.rejects(call('document.save', { id }), /文档已被另一个操作修改/u);
+    await assert.rejects(call('document.save', { id }), /当前文档已变更，请重新保存/u);
+    assert.equal(injected, true);
   } finally {
-    documents.engine = getEngine;
+    documents.engines.set(id, active);
+    documents.formatEngine = resolve;
   }
   assert.deepEqual(readFileSync(path), original);
   assert.equal(await title(call, id), other);
@@ -207,3 +221,38 @@ test('PPTX-C010 rejects a compiled snapshot superseded before the disk write', (
   assert.equal(await title(call, reopened), other);
   evidence('pptx-36-retried-stale-compiled-save.pptx', finalized);
 }));
+
+test('PPTX-K-214/K-215 | A racing disk change after staging leaves the external file and live AST intact', () =>
+  inWorkspace(async ({ call, id, path, workspace, runtime }) => {
+    const documents = runtime.tree.startById('mokrew.documents');
+    const files = documents.files;
+    const external = readFileSync(join(fixtures, 'pptx-07-tables-and-charts.pptx'));
+    const pendingFiles = () => readdirSync(workspace).filter(name => name.endsWith('.tmp'));
+    await call('document.command', revision(id, originalTitle, proposal));
+    let staged = false;
+    documents.files = {
+      ...files,
+      atomicWrite(target, bytes, mode, verify) {
+        return files.atomicWrite(target, bytes, mode, () => {
+          if (target === path) {
+            staged = pendingFiles().length === 1;
+            writeFileSync(path, external);
+          }
+          verify?.();
+        });
+      },
+    };
+    try { await assert.rejects(call('document.save', { id }), { code: 'pptx-save-conflict' }); }
+    finally { documents.files = files; }
+    assert.ok(staged);
+    assert.deepEqual(pendingFiles(), []);
+    assert.deepEqual(readFileSync(path), external);
+    assert.equal(await title(call, id), proposal);
+    assert.equal((await call('document.status', { id })).dirty, true);
+    const copy = join(workspace, 'retry.pptx');
+    await call('document.save', { id, path: copy });
+    await call('document.discard', { id });
+    const opened = await call('document.open', { path: copy });
+    assert.equal(await title(call, opened.id), proposal);
+    assert.deepEqual(readFileSync(path), external);
+  }));

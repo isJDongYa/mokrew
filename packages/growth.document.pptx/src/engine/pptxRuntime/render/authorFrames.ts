@@ -1,0 +1,71 @@
+import { pageFrame } from '@mokrew/document/drawing/drawing-frame';
+import { pptxPictureCanvas } from '../presentation/pictureRaster.js';
+import { measurePptxText, type Props } from './textLayout.js';
+import { pageFonts } from './pageFonts.js';
+import { localFontGeneration } from './localFonts.js';
+import type { Source } from './pageRaster.js';
+
+// Keep authored objects separate from the derived, shape-local line records.
+// Browser-only effects, field expansion and unresolved fonts stay on the
+// existing interactive layout path until a complete line map is available.
+function supportsFrame(shape:Props) {
+  const body=shape.textBody, p=body?.properties;
+  if (!shape.bounds || !shape.text || shape.hidden || shape.type!=='shape' || !shape.textBox ||
+      shape.geometry?.preset && shape.geometry.preset!=='rect' ||
+      p?.overflow!=='text-autofit' || p.columns>1 || p.vertical && p.vertical!=='horizontal' ||
+      p.rotation || p.textWarp || p.textFormat3d || p.textRotation3d || shape.text.length>16000) return false;
+  return body.paragraphs.every((paragraph:Props)=> !paragraph.bullet && !paragraph.rightToLeft &&
+    paragraph.runs.length===1 && paragraph.runs.every((r:Props)=>r.text && !r.math && !r.break && !r.fieldId &&
+    !r.fieldType && !r.hyperlink && !r.hoverAction && !r.rightToLeft && !r.baseline && !r.textEffect &&
+    !/[\t\r\n\v\p{Script=Hebrew}\p{Script=Arabic}]/u.test(r.text)));
+}
+
+export function createFrameProjection() {
+  let key:WeakRef<Props>|undefined;
+  let generation=-1;
+  let measurements=new WeakMap<Props,Props>();
+  return (source:Source, presentation:Props, focus?:{slideId:string;shapeId:string})=>{
+    const current=localFontGeneration();
+    if (source.ast!==key?.deref() || generation!==current) {
+      key=new WeakRef(source.ast); generation=current;
+      measurements=new WeakMap();
+    }
+    const slides=presentation.slides.map((slide:Props,index:number)=>{
+      if (focus && slide.id!==focus.slideId) return slide;
+      const original=source.ast.presentation.slides[index];
+      const candidates=slide.elements?.filter((s:Props)=>(!focus || s.id===focus.shapeId) && supportsFrame(s)) ?? [];
+      if (!candidates.length) return slide;
+      const cached=!focus && measurements.get(original);
+      if (cached) return {...slide,textFrames:cached};
+      const frames:Record<string,unknown>=Object.create(null);
+      const typefaces=pageFonts(source,new Map());
+      try {
+        const context=pptxPictureCanvas(1,1);
+        const page={...presentation.slideSize,frame:pageFrame,sx:1,sy:1,
+          theme:slide.theme ?? {},remaining:100000,typefaces};
+        for (const shape of candidates) {
+          const {width,height}=shape.bounds;
+          if (!(width>0 && height>0) || page.remaining<shape.text.length) continue;
+          let box;
+          try {
+            box=measurePptxText(context,page,{x:0,y:0,width,height},shape.textBody);
+          } catch(error) {
+            // One unreadable run must not prevent the document from opening.
+            if (!(error instanceof RangeError)) throw error;
+            continue;
+          }
+          page.remaining-=shape.text.length;
+          if (!box.measured || box.limitations.length || box.fonts.some(f=>f.fallback || !f.digest) ||
+              !box.lines.length || box.lines.some(l=>l.start===undefined || l.end===undefined)) continue;
+          const lines=box.lines.map(l=>Object.freeze({start:l.start,end:l.end,paragraph:l.paragraph,x:l.baseline[0]!.x/width,
+            y:l.baseline[0]!.y/height,width:l.bounds.width/width}));
+          frames[shape.id]=Object.freeze({scale:box.scale,clipped:box.clippedRanges.length>0,
+            exhausted:box.fitExhausted===true,lines:Object.freeze(lines)});
+        }
+      } finally { typefaces.close() }
+      if (!focus) measurements.set(original,Object.freeze(frames));
+      return {...slide,textFrames:frames};
+    });
+    return {...presentation,slides};
+  };
+}

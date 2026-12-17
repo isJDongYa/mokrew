@@ -1,3 +1,4 @@
+import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
@@ -41,13 +42,13 @@ export async function checkPptxReviewActionsDesktop(context) {
   await evaluate(ui(menuNotes) + '.blur()');
   await until(async () => (await native()).slides[0].notes?.text === notesText, 'write native notes independent of comments and slide text');
   await hit('select the native title object', titleShape);
-  await tab('对象格式');
+  await tab('绘图工具');
   await hit('configure a native click action', action('单击跳转到幻灯片'));
   await fill('select', second.id);
   const hoverShape = first.elements.find(item => item.clickAction?.kind === 'external') ?? first.elements.find(item => item.name === 'Reference link');
   assert.ok(hoverShape?.id && hoverShape.id !== source.id);
   await hit('select the different native action button', shape(hoverShape.id));
-  await tab('对象格式');
+  await tab('绘图工具');
   await hit('configure a separate hover action', action('悬停跳转到幻灯片'));
   await fill('select', second.id);
   const edited = (await native()).slides[0];
@@ -155,9 +156,9 @@ export async function checkPptxReviewActionsDesktop(context) {
     await host.runtime.dispatch('model.use', { provider:'pptx-review-fixture', modelId:'pptx-review-fixture' });
     await hit('select the authored title', titleShape);
     await evaluate(ui(titleShape) + '.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true}))');
-    const input = titleShape + ' .document-inline-input';
+    const input = titleShape + ' ' + slideTextEditor;
     await until(() => evaluate('Boolean(' + ui(input) + ')'), 'activate actual native slide text');
-    await evaluate(`(() => {const field=${ui(input)}; field.setSelectionRange(0,${source.text.length}); field.dispatchEvent(new Event('select',{bubbles:true}));})()`);
+    await evaluate(selectSlideText(ui(input), 0, source.text.length));
     await until(() => evaluate('Boolean(' + ui(action('所选文字的翻译建议') + ':not([disabled])') + ')'), 'enable translation only with selected text');
     await hit('open translations for the selected native text', action('所选文字的翻译建议'));
     const request = '.office-slide-language-assistance[open] button[aria-label="请求建议"]';

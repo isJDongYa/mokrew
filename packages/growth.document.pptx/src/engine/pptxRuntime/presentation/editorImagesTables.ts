@@ -1,9 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorImagesTables.mjs
 import * as path from 'node:path';
+import { picturePlacementElement } from './pictureFillMarkup.js';
+import { reconcilePptxTextRelationships } from './editorTextTransition.js';
+import { preparePptxPictureFill } from '../compiler/shapePictureFill.js';
+import { pptxCropPercentage } from './coordinates.js';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { replaceTextBodyCharacters } from './editorXmlSupport.js';
+import { replaceTextBodyCharacters, referencedPptxRelationshipIds, textPaintElement } from './editorXmlSupport.js';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
@@ -19,33 +23,28 @@ import { inspectPptxPackage, pptxRelationshipsFor } from './package.js';
 import { groupTopLevelPptxShapes, ungroupTopLevelPptxShape } from './shapeGrouping.js';
 import { createPptxTableGraphicFrame } from './tableCreation.js';
 import { createPptxChart } from './chartCreation.js';
-import { cropDrawingFrame } from '../editor/drawingFrame.js';
+import { cropDrawingFrame, localDrawingBounds, validatedDrawingCrop } from '../editor/drawingFrame.js';
+import { replaceEditableCharacters, writePptxCellTextRange } from '../editor/textRange.js';
 import { arrangeTopLevelPptxShapes } from './shapeArrangement.js';
 import { validatePptxTransitionEffect } from './transitionValidation.js';
-import { distributePptxTableTracks, pptxTableMarginInEmu, preparePptxTableTrackClone, resizedPptxTableHeight } from './tableTracks.js';
+import { distributePptxTableTracks, pptxTableMarginInEmu, preparePptxTableTrackClone, resizedPptxTableHeight, validatePptxTableTrackSizes } from './tableTracks.js';
 import { normalizePptxTablePaint, PPTX_TABLE_CELL_LINES, PPTX_TABLE_FILLS, pptxTablePaintRegion } from './tablePaint.js';
 import { SLIDE_CONTENT_TYPE, NOTES_CONTENT_TYPE, COMMENTS_CONTENT_TYPE, COMMENT_AUTHORS_CONTENT_TYPE, LEGACY_COMMENT_PRESENCE_EXTENSION_URI, CHART_CONTENT_TYPE, IMAGE_FORMATS, VIDEO_FORMATS, AUDIO_FORMATS, SLIDE_SIZE_TYPES, CATEGORY_VALUE_CHARTS, INSERTABLE_PRESET_SHAPES, INSERTABLE_CONNECTOR_PRESETS, BASIC_ENTRANCE_ANIMATIONS, ANIMATION_TRIGGER_NODE_TYPES, SAFE_PPTX_TEXT_ACTIONS, PPTX_RELATIVE_SHAPE_ACTIONS, SECTION_EXTENSION_URI, MEDIA_EXTENSION_URI, MEDIA_RELATIONSHIP_TYPE } from './editorConstants.js';
-import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, percentageNumber, requiredBoolean, xmlToken } from './editorXmlSupport.js';
+import { slideEditContext, requiredSlide, requiredShape, drawingLockContext, setShapeLocks, directShapeIdentity, shapeLockEnabled, assertShapeUnlocked, explicitShapeTransform, assertShapeTransformUnlocked, selectedTopLevelShapes, assertShapeArrangementUnlocked, projectedArrangementBounds, allShapeNodes, shapeIdentity, placeholderType, ensureTextBody, createTextBody, replaceTextBodyParagraphs, paragraphElement, textCharacterPropertiesElement, tabStopListElement, highlightElement, runHyperlinkElement, textSpacingElement, bulletElement, textElement, ensureTransform, transformElement, ensureShapeProperties, setSolidFill, solidFillElement, setLine, removeFillChildren, replaceOrderedChildren, replaceString, distributeText, setElementText, validateParagraphs, validateBounds, allocateSlideId, allocateShapeId, allocateRelationshipId, allocateSiblingPart, allocatePart, relationshipPart, relativeTarget, deletePart, insertionPosition, existingPosition, insertElementAt, insertBeforeNamedChildren, ensureChild, findParent, removeNode, root, elementChildren, elementChildrenInNamespace, firstChildInNamespace, firstChild, allDescendants, descendants, firstDescendant, attribute, elementText, paragraphAlignment, validateColor, validatedId, nonemptyString, string, safeInteger, positiveSafeInteger, nonnegativeInteger, finite, textCoordinate32, positiveFinite, nonnegativeFinite, requiredBoolean, xmlToken } from './editorXmlSupport.js';
 export function applyPptxImageCropEdit(entries, command) {
   const context = slideEditContext(entries, command.slideId);
   const picture = requiredShape(context.slideRoot, command.shapeId);
   if (picture.name.localName !== 'pic') throw new TypeError(`PPTX shape is not an image: ${command.shapeId}`);
   assertShapeUnlocked(picture, 'noCrop', 'cropping');
-  if (!command.crop || typeof command.crop !== 'object' || Array.isArray(command.crop)) {
-    throw new TypeError('PPTX image crop must be an object');
-  }
-  const crop = {
-    left: percentageNumber(command.crop.left, 'crop.left'),
-    top: percentageNumber(command.crop.top, 'crop.top'),
-    right: percentageNumber(command.crop.right, 'crop.right'),
-    bottom: percentageNumber(command.crop.bottom, 'crop.bottom'),
-  };
-  if (crop.left + crop.right >= 100) throw new RangeError('PPTX horizontal image crop must leave visible content');
-  if (crop.top + crop.bottom >= 100) throw new RangeError('PPTX vertical image crop must leave visible content');
+  const crop = validatedDrawingCrop(command.crop);
   const blipFill = firstChild(picture, 'blipFill');
   if (!blipFill) throw new Error(`PPTX image has no blipFill: ${command.shapeId}`);
   const existing = firstChild(blipFill, 'srcRect');
-  if (command.resizeFrame === true && !shapeLockEnabled(picture, 'noMove') && !shapeLockEnabled(picture, 'noResize')) {
+  if (command.frame !== undefined) {
+    assertShapeUnlocked(picture, 'noMove', 'moving a crop frame');
+    assertShapeUnlocked(picture, 'noResize', 'resizing a crop frame');
+  }
+  if (command.frame !== undefined || command.resizeFrame === true && !shapeLockEnabled(picture, 'noMove') && !shapeLockEnabled(picture, 'noResize')) {
     function percent(side) {
       const value = attribute(existing, side) ?? '0';
       return value.endsWith('%') ? Number(value.slice(0, -1)) : Number(value) / 1000;
@@ -54,8 +53,8 @@ export function applyPptxImageCropEdit(entries, command) {
     const source = explicitShapeTransform(picture);
     const transform = ensureTransform(picture, context.inspection.profile);
     const truthy = key => ['1', 'true', 'on'].includes(attribute(transform, key));
-    const frame = cropDrawingFrame({ bounds: source, rotation: source.rotation,
-      flipHorizontal: truthy('flipH'), flipVertical: truthy('flipV') }, previous, crop);
+    const shape = { bounds: source, rotation: source.rotation, flipHorizontal: truthy('flipH'), flipVertical: truthy('flipV') };
+    const frame = command.frame === undefined ? cropDrawingFrame(shape, previous, crop) : localDrawingBounds(shape, command.frame);
     const offset = firstChild(transform, 'off'), extent = firstChild(transform, 'ext');
     for (const [element, fields] of [[offset, { x: frame.x, y: frame.y }], [extent, { cx: frame.width, cy: frame.height }]]) {
       for (const [name, value] of Object.entries(fields)) setOoxmlAttribute(element, ooxmlName('', name, ''), String(value));
@@ -67,7 +66,7 @@ export function applyPptxImageCropEdit(entries, command) {
   else {
     const attributes = Object.entries({ l: crop.left, t: crop.top, r: crop.right, b: crop.bottom })
       .filter(([, value]) => value !== 0)
-      .map(([localName, value]) => ({ name: ooxmlName('', localName, ''), value: String(Math.round(value * 1000)) }));
+      .map(([localName, value]) => ({ name: ooxmlName('', localName, ''), value: pptxCropPercentage(value, context.inspection.profile.drawingml) }));
     const drawing = context.inspection.profile.drawingml;
     const sourceRectangle = ooxmlElement(ooxmlName('a', 'srcRect', drawing), [
       { name: ooxmlName('xmlns', 'a', OOXML_NAMESPACE.xmlns), value: drawing }, ...attributes,
@@ -91,16 +90,14 @@ export function applyPptxImageFillModeEdit(entries, command) {
   const existingModes = elementChildren(blipFill).filter(({ name }) => name.localName === 'tile' || name.localName === 'stretch');
   const firstExistingIndex = existingModes.length > 0 ? blipFill.children.indexOf(existingModes[0]) : -1;
   for (const existing of existingModes) removeNode(blipFill, existing);
-  const drawing = context.inspection.profile.drawingml;
-  const fillMode = command.fillMode === 'tile'
-    ? ooxmlElement(ooxmlName('a', 'tile', drawing))
-    : ooxmlElement(ooxmlName('a', 'stretch', drawing), [], [ooxmlElement(ooxmlName('a', 'fillRect', drawing))]);
+  const fillMode = picturePlacementElement(context.inspection.profile,command.fillMode==='tile' ? command.tile : undefined);
   if (firstExistingIndex >= 0) blipFill.children.splice(Math.min(firstExistingIndex, blipFill.children.length), 0, fillMode);
   else insertBeforeNamedChildren(blipFill, fillMode, ['extLst']);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
-export function applyPptxTableCellTextEdit(entries, command) {
+
+export function applyPptxTableCellTextEdit(entries, command, writeLinks) {
   const context = slideEditContext(entries, command.slideId);
   const frame = requiredShape(context.slideRoot, command.shapeId);
   if (frame.name.localName !== 'graphicFrame') throw new TypeError(`PPTX shape is not a table: ${command.shapeId}`);
@@ -113,9 +110,17 @@ export function applyPptxTableCellTextEdit(entries, command) {
   if (!target) throw new Error(`PPTX table cell was not found: ${cellId}`);
   const textBody = firstChild(target, 'txBody');
   if (!textBody) throw new Error(`PPTX table cell has no text body: ${cellId}`);
-  if (command.kind === 'presentation.setTableCellCharacters') replaceTextBodyCharacters(textBody, command.paragraphs);
+  const oldLinks = referencedPptxRelationshipIds(textBody);
+  if (command.kind === 'presentation.setTableCellCharacters' && command.replacements !== undefined) {
+    assertShapeUnlocked(frame, 'noSelect', 'table text editing');
+    assertShapeUnlocked(frame, 'noTextEdit', 'table text editing');
+    replaceEditableCharacters(textBody, { rootName: context.slideRoot.name, scope: context.slideRoot.attributes },
+      context.inspection.profile, command.replacements);
+  } else if (command.kind === 'writeTableCellTextRange') writePptxCellTextRange(textBody, { ...command, kind: command.commandKind }, context.inspection.profile);
+  else if (command.kind === 'presentation.setTableCellCharacters') replaceTextBodyCharacters(textBody, command.paragraphs);
   else replaceTextBodyParagraphs(textBody, validateParagraphs(command.paragraphs), context.inspection.profile);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  writeLinks?.(context, textBody, oldLinks, command.textPictureAssets, command.textLinks);
 }
 
 export function applyPptxTableCellStyleEdit(entries, command) {
@@ -186,13 +191,19 @@ export function applyPptxTableRangeEdit(entries, command) {
 }
 
 export function applyPptxTablePaintEdit(entries, command) {
-  const { context, matrix } = tablePaintContext(entries, command.slideId, command.shapeId);
+  const { context, matrix, table } = tablePaintContext(entries, command.slideId, command.shapeId);
   if (command.kind === 'presentation.clearTableDirectStyle') {
     const cells = matrix.flatMap((row, rowIndex) => row.map((_, column) => ({
       row: rowIndex, column, fill: null,
       borders: Object.fromEntries(Object.keys(PPTX_TABLE_CELL_LINES).map(side => [side, null])),
     })));
-    return writeTablePaintCells(context, matrix, cells);
+    if (command.cellId === undefined) return writeTablePaintCells(context, matrix, cells);
+    const { row, column } = tableCellPosition(command.cellId, command.shapeId, matrix);
+    const cell = matrix[row][column];
+    if (['hMerge','vMerge'].some(k => ['1','true'].includes(attribute(cell,k)))) throw new Error('PPTX table paint needs a visible cell');
+    const rows = Number(attribute(cell,'rowSpan') ?? 1), columns = Number(attribute(cell,'gridSpan') ?? 1);
+    return writeTablePaintCells(context, matrix, cells.filter(c => c.row >= row && c.row < row + rows &&
+      c.column >= column && c.column < column + columns));
   }
   const paint = normalizePptxTablePaint(command);
   const { row, column } = tableCellPosition(command.cellId, command.shapeId, matrix);
@@ -202,7 +213,8 @@ export function applyPptxTablePaintEdit(entries, command) {
     horizontalMerge: ['1', 'true'].includes(attribute(cell, 'hMerge')),
     verticalMerge: ['1', 'true'].includes(attribute(cell, 'vMerge')),
   })));
-  const cells = pptxTablePaintRegion(structure, row, column, paint.border?.target).map(slot => ({
+  const rtl = ['1', 'true'].includes(attribute(firstChild(table, 'tblPr'), 'rtl'));
+  const cells = pptxTablePaintRegion(structure, row, column, paint.border?.target, command.borderSegment === true, rtl, paint.border?.range).map(slot => ({
     row: slot.row, column: slot.column, fill: paint.fill,
     borders: Object.fromEntries(slot.sides.map(side => [side, paint.border.line])),
   }));
@@ -211,7 +223,7 @@ export function applyPptxTablePaintEdit(entries, command) {
 
 export function writePptxTableCellPaint(entries, edit) {
   const { context, matrix } = tablePaintContext(entries, edit.slideId, edit.shapeId);
-  writeTablePaintCells(context, matrix, edit.cellPatches);
+  writeTablePaintCells(context, matrix, edit.cellPatches, edit.imageAsset);
 }
 
 function tablePaintContext(entries, slideId, shapeId) {
@@ -222,10 +234,12 @@ function tablePaintContext(entries, slideId, shapeId) {
   const data = firstChildInNamespace(graphics, 'graphicData', drawing);
   const table = firstChildInNamespace(data, 'tbl', drawing);
   if (frame.name.localName !== 'graphicFrame' || !table) throw new TypeError(`PPTX shape is not a table: ${shapeId}`);
-  return { context, matrix: tableCellMatrix(table) };
+  return { context, matrix: tableCellMatrix(table), table };
 }
 
-function writeTablePaintCells(context, matrix, cells) {
+function writeTablePaintCells(context, matrix, cells, asset) {
+  const previousIds = new Set(), relationships = [];
+  let picture;
   const { profile } = context.inspection;
   const drawing = profile.drawingml;
   const borderNames = Object.values(PPTX_TABLE_CELL_LINES);
@@ -241,6 +255,7 @@ function writeTablePaintCells(context, matrix, cells) {
     }
   };
   const fillElement = fill => {
+    if (fill.kind === 'gradient' || fill.kind === 'pattern') return textPaintElement(fill, profile);
     if (fill.kind === 'none') return ooxmlElement(name('noFill'));
     if (!fill.scheme) return solidFillElement(fill.color, fill.transparency, profile);
     const transforms = fill.transparency === undefined ? [] : [
@@ -258,8 +273,19 @@ function writeTablePaintCells(context, matrix, cells) {
       insertBeforeNamedChildren(cell, properties, ['extLst']);
     }
     if (fill !== undefined) {
+      const previous = firstChildInNamespace(properties, 'blipFill', drawing);
+      // Imported pictures can also be referenced by opaque compatibility data.
+      // Retire only relationships allocated by our table editor.
+      if (previous) for (const id of referencedPptxRelationshipIds(previous)) {
+        if (id.startsWith('rIdMokrewTable')) previousIds.add(id);
+      }
+      if (fill?.kind === 'image' && !picture) {
+        picture = preparePptxPictureFill(context, previous, fill, asset, relationships);
+        setOoxmlAttribute(picture, ooxmlName('xmlns', 'r', OOXML_NAMESPACE.xmlns), profile.relationshipAttributes);
+      }
       remove(properties, PPTX_TABLE_FILLS);
-      if (fill) insertBeforeNamedChildren(properties, declareDrawing(fillElement(fill)), ['extLst']);
+      if (fill) insertBeforeNamedChildren(properties, declareDrawing(
+        fill.kind === 'image' ? cloneOoxmlNode(picture) : fillElement(fill)), ['extLst']);
     }
     for (const [side, line] of lines) {
       const local = PPTX_TABLE_CELL_LINES[side];
@@ -276,6 +302,7 @@ function writeTablePaintCells(context, matrix, cells) {
     }
   }
   writeArchiveText(context.entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+  if (previousIds.size || relationships.length) reconcilePptxTextRelationships(context, previousIds, relationships);
 }
 
 export function applyPptxTableStyleEdit(entries, command) {
@@ -341,6 +368,7 @@ export function applyPptxTableStructureEdit(entries, command) {
   else if (command.kind === 'presentation.deleteTableColumn') deleteTableColumn(table, command, context.inspection.profile);
   else if (command.kind === 'presentation.setTableRowHeight') setTableRowHeight(table, command);
   else if (command.kind === 'presentation.setTableColumnWidth') setTableColumnWidth(table, command);
+  else if (command.kind === 'presentation.setTableTrackSizes') setTableTrackSizes(frame, table, command);
   else throw new Error(`Unsupported PPTX table structure command: ${command.kind}`);
   if (priorHeight !== undefined) {
     const extent = firstChild(firstChild(frame, 'xfrm'), 'ext');
@@ -349,6 +377,20 @@ export function applyPptxTableStructureEdit(entries, command) {
     setOoxmlAttribute(extent, ooxmlName('', 'cy', ''), String(height));
   }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+}
+
+function setTableTrackSizes(frame, table, command) {
+  assertShapeUnlocked(frame, 'noResize', 'resizing table tracks');
+  const tracks = [
+    [elementChildren(firstChild(table, 'tblGrid'), 'gridCol'), command.widths, 'w'],
+    [elementChildren(table, 'tr'), command.heights, 'h'],
+  ].filter(([, sizes]) => sizes !== undefined);
+  for (const [members, sizes] of tracks) validatePptxTableTrackSizes(sizes, members.length);
+  for (const [members, sizes, property] of tracks) {
+    for (const [index, member] of members.entries()) {
+      setOoxmlAttribute(member, ooxmlName('', property, ''), String(sizes[index]));
+    }
+  }
 }
 
 function tableRowsHeight(table) {

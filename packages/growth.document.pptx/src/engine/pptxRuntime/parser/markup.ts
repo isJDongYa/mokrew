@@ -1,6 +1,10 @@
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { capturePptxOpaqueMarkup, inactivePptxBranches, needsPptxAttributeLocations, type PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
+export type { PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
+import { matchedAlternative,type ChoiceInfo } from '../ast/slideAlternatives.js';
+import type { DrawingNode } from '../ast/drawingExtensions.js';
 import { pptxParseFailure } from './diagnostics.js';
 
 type MarkupName = { qualifiedName: string; namespaceUri: string; localName: string };
@@ -8,13 +12,14 @@ type MarkupNode = {
   kind: string; name: MarkupName; attributes: { name: MarkupName }[]; children: MarkupNode[];
 };
 type Location = { start: number; end: number };
-const understoodNamespaces: ReadonlySet<string> = SUPPORTED_PPTX_NAMESPACES;
 const nativeTimelines = new WeakMap<MarkupNode, MarkupNode>();
 const nativeTextBodies = new WeakMap<MarkupNode, MarkupNode>();
 const nativeSlideRoots = new WeakMap<MarkupNode, MarkupNode>();
 const nativePictureElements = new WeakMap<MarkupNode, MarkupNode>();
+const nativeAlternative=new WeakMap<MarkupNode, DrawingNode>();
+export const sourcePptxAlternative=(shape:MarkupNode)=>nativeAlternative.get(shape);
 const nativeDrawing3d = new WeakMap<MarkupNode, MarkupNode>();
-const pictureElements = new Set(['blip', 'alphaModFix', 'lum', 'clrChange', 'clrRepl', 'duotone', 'grayscl', 'biLevel', 'hsl', 'tint', 'fillOverlay']);
+const pictureElements = new Set(['graphicData', 'blip', 'hlinkClick', 'hlinkHover', 'alphaModFix', 'lum', 'clrChange', 'clrRepl', 'duotone', 'grayscl', 'biLevel', 'hsl', 'tint', 'fillOverlay']);
 const pictureFillNamespaces = new Set<string>([OOXML_NAMESPACE.presentationml, OOXML_NAMESPACE.strictPresentationml]);
 
 export function sourcePptxPictureMarkup(projected: MarkupNode): MarkupNode {
@@ -37,48 +42,49 @@ export function sourcePptxTextMarkup(projected: MarkupNode): MarkupNode {
 export function sourcePptxTimingMarkup(projected: MarkupNode): MarkupNode {
   return nativeTimelines.get(projected) ?? projected;
 }
-export type PptxOpaqueMarkup = Readonly<{
-  kind: 'unsupported-element' | 'unsupported-attribute' | 'inactive-compatibility-branch';
-  partPath: string;
-  name: string;
-  namespaceUri: string;
-  characterStart: number;
-  characterEnd: number;
-}>;
+// A read-only validation pass can inspect the source tree directly if no
+// compatibility directive exists at any depth. Check expanded names, including
+// attributes and default-namespace elements. For directive-free parts the
+// semantic tree is the source tree, so the source accessors above need no map.
+export function hasPptxCompatibilityMarkup(parent: { children: MarkupNode[] }): boolean {
+  const namespace = OOXML_NAMESPACE.markupCompatibility;
+  for (const child of parent.children) {
+    if (child.kind !== 'element') continue;
+    if (child.name.namespaceUri === namespace) return true;
+    for (const attr of child.attributes) if (attr.name.namespaceUri === namespace) return true;
+    if (hasPptxCompatibilityMarkup(child)) return true;
+  }
+  return false;
+}
 
 export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, partPath: string,
-  preserve?: (record: PptxOpaqueMarkup) => void) {
+  preserve?: (record: PptxOpaqueMarkup) => void,
+  inspectRaw?: (document: ReturnType<typeof parseOoxmlXml>, raw: string) => void) {
   const locations = new WeakMap<MarkupNode, Location>();
   const bytes = entries.get(partPath);
   try {
     if (!bytes) throw new Error(`PPTX markup part is missing: ${partPath}`);
     const raw = decodeOoxmlXmlSource(bytes);
-    const document = parseOoxmlXml(raw, partPath, { locations });
-    function preserveAt(kind: PptxOpaqueMarkup['kind'], node: MarkupNode, name = node.name): void {
-      const range = locations.get(node);
-      if (!range) return;
-      preserve?.(Object.freeze({
-        kind, partPath, name: name.qualifiedName, namespaceUri: name.namespaceUri,
-        characterStart: range.start, characterEnd: range.end,
-      }));
-    }
-    return processPptxMarkup(document, partPath, {
-      onScope(node: MarkupNode) {
-        if (node.name.namespaceUri && !understoodNamespaces.has(node.name.namespaceUri)) {
-          preserveAt('unsupported-element', node);
-        }
-      },
-      onUnknown(kind: string, name: MarkupName, node: MarkupNode) {
-        if (kind === 'attribute') preserveAt('unsupported-attribute', node, name);
-      },
+    const attributeLocations = new WeakMap();
+    const inactive = new WeakSet<MarkupNode>();
+    const saveInactive=inactivePptxBranches(inactive);
+    const alternatives=new WeakMap<MarkupNode,DrawingNode>();
+    const document = parseOoxmlXml(raw, partPath, {
+      locations, ...(preserve ? { attributeLocations, attributeLocationsForElement: needsPptxAttributeLocations } : {}),
+    });
+    inspectRaw?.(document, raw);
+    const projected = !hasPptxCompatibilityMarkup(document) ? document : processPptxMarkup(document, partPath, {
       onElement(original: MarkupNode, projected: MarkupNode) {
+        const selected=alternatives.get(original);
+        if(selected)nativeAlternative.set(projected,selected);
         if (['scene3d', 'sp3d'].includes(original.name.localName)
           && (original.name.namespaceUri === OOXML_NAMESPACE.drawingml || original.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml)) {
           nativeDrawing3d.set(projected, original);
         }
         if ((pictureElements.has(original.name.localName) && (original.name.namespaceUri === OOXML_NAMESPACE.drawingml
           || original.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml))
-          || (original.name.localName === 'blipFill' && pictureFillNamespaces.has(original.name.namespaceUri))) {
+          || (original.name.localName === 'pic' && (original.name.namespaceUri === OOXML_NAMESPACE.picture || original.name.namespaceUri === OOXML_NAMESPACE.strictPicture))
+          || (['spTree', 'blipFill', 'cNvPr', 'ph', 'nvPr', 'spPr', 'cNvPicPr', 'cNvCxnSpPr', 'cNvGrpSpPr'].includes(original.name.localName) && pictureFillNamespaces.has(original.name.namespaceUri))) {
           nativePictureElements.set(projected, original);
         }
         if (original.name.localName === 'sld'
@@ -96,25 +102,15 @@ export function readPptxMarkupPart(entries: ReadonlyMap<string, Uint8Array>, par
             || original.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml)) {
           nativeTextBodies.set(projected, original);
         }
-        for (const { name } of original.attributes) {
-          if (!projected.attributes.some(attribute => attribute.name.qualifiedName === name.qualifiedName)) {
-            preserveAt('unsupported-attribute', original, name);
-          }
-        }
       },
-      onAlternate(branches: { selected: number | 'fallback' | null }, node: MarkupNode) {
-        let choice = 0;
-        for (const child of node.children) {
-          if (child.kind !== 'element' || child.name.namespaceUri !== OOXML_NAMESPACE.markupCompatibility) continue;
-          if (child.name.localName === 'Choice' && branches.selected !== choice++) {
-            preserveAt('inactive-compatibility-branch', child);
-          }
-          if (child.name.localName === 'Fallback' && branches.selected !== 'fallback') {
-            preserveAt('inactive-compatibility-branch', child);
-          }
-        }
+      onAlternate(info:ChoiceInfo,original:MarkupNode) {
+        saveInactive(info,original);
+        const match=matchedAlternative(info,original as DrawingNode);
+        if(match)alternatives.set(match.picture,match.selected);
       },
     }, locations);
+    if (preserve) capturePptxOpaqueMarkup(document, raw, partPath, locations, attributeLocations, inactive, preserve);
+    return projected;
   } catch (cause) {
     throw pptxParseFailure('invalid-markup', cause, { partPath });
   }

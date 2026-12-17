@@ -108,7 +108,7 @@ if (process.argv.includes('--generate')) {
       assert.ok(ids.every(id => receipt.changedNodeIds.includes('pptx:shape:' + page(session).id + ':' + id)));
       assert.strictEqual(session.ast().source, baseline.source);
       assert.strictEqual(session.ast().presentation.slides[0], baseline.presentation.slides[0]);
-      assert.notStrictEqual(baseline.source, initialSource, 'setup deliberately inserted and retired a native shape');
+      assert.strictEqual(baseline.source, initialSource, 'inserting and retiring an identity must preserve the source snapshot');
       assert.equal(session.state().legacyFallbackCount, fallbacks);
       assert.deepEqual([copy.bounds.x - outer.bounds.x, copy.bounds.y - outer.bounds.y], [2250000,2600000]);
       const duplicated = connections(copy);

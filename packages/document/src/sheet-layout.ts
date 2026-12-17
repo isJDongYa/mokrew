@@ -187,6 +187,16 @@ export function sheetRangeAxis({start,end}: Pick<NonNullable<ReturnType<typeof s
   if (allRows && !allColumns) return 'column';
 }
 
+/** Resolve a zero-based point on one local row or column. A named range,
+ * external workbook or two-dimensional block has no unambiguous point. */
+export function sheetSeriesCell(area: ReturnType<typeof sheetRange>, point: number) {
+  if (!area?.sheet || !Number.isSafeInteger(point) || point < 0) return;
+  const { sheet, start, end } = area;
+  const rows = end.row - start.row, columns = end.column - start.column;
+  if ((rows && columns) || point > rows + columns) return;
+  return { sheet, reference: sheetColumn(start.column + (columns ? point : 0)) + (start.row + (rows ? point : 0)) };
+}
+
 export type SheetProtectionRanges = readonly { ranges: readonly string[]; verifier?: unknown; securityDescriptors?: readonly string[] }[];
 
 export function sheetCellWritable(protectedSheet: boolean, ranges: SheetProtectionRanges, row: number, column: number, locked = true): boolean {

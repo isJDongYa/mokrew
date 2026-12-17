@@ -1,0 +1,110 @@
+import type { SKRSContext2D } from '@napi-rs/canvas';
+import { pptxGraphemes } from '../ast/textBoundaries.js';
+
+type Point={start:number;x:number;glyph:number;family:string};
+type Piece=Readonly<{text:string;width:number;gap?:number}>;
+type Line=Readonly<{pieces:readonly Piece[];rtl:boolean;x:number}>;
+
+// Use the current graphics backend's optional shaped-run data. Its offsets are
+// UTF-8 byte indices; the document, editor and Agent address UTF-16. Reject a
+// partial or incompatible result rather than guessing at cluster boundaries.
+function shape(ctx:SKRSContext2D,text:string){
+  if(!text||text.length>4096)return;
+  const inspect=Reflect.get(ctx,'__debugTextLine');
+  if(typeof inspect!=='function')return;
+  try{
+    const source=inspect.call(ctx,text);
+    if(typeof source!=='string'||source.length>1_048_576)return;
+    const {width,runs}=JSON.parse(source);
+    if(!Number.isFinite(width)||width<=0||!Array.isArray(runs))return;
+    let offset=0,bytes=0;
+    const logical=new Map<number,number>();
+    for(const unit of text){
+      logical.set(bytes,offset);
+      offset+=unit.length;
+      bytes+=Buffer.byteLength(unit);
+    }
+    const points:Point[]=[];
+    for(const run of runs){
+      const {family,x,clusters,glyphs}=run;
+      if(typeof family!=='string'||!Array.isArray(x)||!Array.isArray(clusters)||!Array.isArray(glyphs)||
+        x.length!==glyphs.length||clusters.length!==x.length)return;
+      for(const [i,byteOffset] of clusters.entries()){
+        const start=logical.get(byteOffset),glyph=glyphs[i];
+        if(start===undefined||!Number.isFinite(x[i])||!Number.isSafeInteger(glyph)||glyph<1)return;
+        points.push({start,x:x[i],glyph,family});
+      }
+    }
+    if(!points.length)return;
+    return {points,width:width as number};
+  }catch{return}
+}
+
+// Only use the paragraph-wide shape to establish the visual order. Each
+// actual run is measured and painted in its own font, size and color below.
+export function visualPositions(ctx:SKRSContext2D,line:Line) {
+  const offsets:number[]=[];
+  let text='';
+  for(const piece of line.pieces){
+    if(!piece.text||piece.text.includes('\t'))return;
+    offsets.push(text.length);
+    text+=piece.text;
+  }
+  ctx.save();
+  ctx.font='16px Arial';
+  ctx.letterSpacing='0px';
+  ctx.direction=line.rtl?'rtl':'ltr';
+  const shaped=shape(ctx,text);
+  ctx.restore();
+  if(!shaped)return;
+  const ordered:number[]=[];
+  const seen=new Set<number>();
+  for(const point of shaped.points.sort((a,b)=>a.x-b.x)){
+    let lo=0,hi=offsets.length;
+    while(lo+1<hi){
+      const m=(lo+hi)>>>1;
+      if(offsets[m]!<=point.start)lo=m;else hi=m;
+    }
+    if(ordered.at(-1)===lo)continue;
+    if(seen.has(lo))return;
+    ordered.push(lo);seen.add(lo);
+  }
+  if(ordered.length!==line.pieces.length)return;
+  const positions:number[]=[];
+  let x=line.x;
+  for(const index of ordered){
+    const item=line.pieces[index]!;
+    positions[index]=x;
+    x+=item.width+(item.gap??0);
+  }
+  return positions;
+}
+
+export function shapedClusters(ctx:SKRSContext2D,piece:Piece) {
+  const shaped=shape(ctx,piece.text);
+  if(!shaped||Math.abs(shaped.width-piece.width)>.005)return;
+  const grapheme=new Map<number,number>();
+  for(const {index,segment} of pptxGraphemes.segment(piece.text)) {
+    for(let offset=0;offset<segment.length;offset++)grapheme.set(index+offset,index);
+  }
+  const groups=new Map<number,{x:number;ids:number[];family:string}>();
+  for(const point of shaped.points){
+    const index=grapheme.get(point.start);
+    if(index===undefined)return;
+    const value=groups.get(index)??{x:point.x,ids:[],family:point.family};
+    if(value.family!==point.family)return;
+    value.x=Math.min(point.x,value.x);
+    value.ids.push(point.glyph);
+    groups.set(index,value);
+  }
+  const edges=[...groups.values()].map(v=>v.x).sort((a,b)=>a-b);
+  if(!groups.has(0)||Math.abs(edges[0]!)>.005||edges.at(-1)!>=piece.width||
+      edges.some((x,i)=>i>0&&x<=edges[i-1]!))return;
+  const widths=new Map(edges.map((x,i)=>[x,(edges[i+1]??piece.width)-x]));
+  const indices=[...groups.keys()].sort((a,b)=>a-b);
+  return indices.map((index,i)=>{
+    const group=groups.get(index)!;
+    return {index,end:indices[i+1]??piece.text.length,left:group.x,width:widths.get(group.x)!,
+      glyphIds:group.ids,family:group.family};
+  });
+}

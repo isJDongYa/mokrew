@@ -18,6 +18,8 @@ type ZipEntry = {
   directoryOffset: number;
 };
 
+const endOfCentralDirectory = Buffer.from([0x50, 0x4b, 0x05, 0x06]);
+
 export function zipDirectory(input: Uint8Array, limits?: { maxPartUncompressedBytes: number; maxEntries: number }): ZipEntry[] {
   const verifyHeaders = limits !== undefined;
   const data = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
@@ -88,10 +90,19 @@ export function zipDirectory(input: Uint8Array, limits?: { maxPartUncompressedBy
     throw new Error('OOXML ZIP data descriptor conflicts with directory for part ' + name);
   }
   let trailer = data.length - 22;
-  const lowerBound = Math.max(0, trailer - 65535);
-  while (trailer >= lowerBound
-    && (number(trailer) !== 0x06054b50 || trailer + 22 + word(trailer + 20) !== data.length)) trailer--;
-  if (trailer < lowerBound) return invalid(data.length);
+  if (trailer < 0) return invalid(data.length);
+  if (number(trailer) !== 0x06054b50 || word(trailer + 20) !== 0) {
+    // Search only inside the maximum comment span. A signature in a comment
+    // is a candidate only when its declared length reaches the end of input.
+    const lowerBound = Math.max(0, trailer - 65535);
+    const tail = data.subarray(lowerBound);
+    do {
+      if (trailer <= lowerBound) return invalid(data.length);
+      const at = tail.lastIndexOf(endOfCentralDirectory, trailer - lowerBound - 1);
+      if (at < 0) return invalid(data.length);
+      trailer = lowerBound + at;
+    } while (trailer + 22 + word(trailer + 20) !== data.length);
+  }
   if (word(trailer + 4) || word(trailer + 6)) return invalid(trailer + 4);
   let count = word(trailer + 10);
   let position = number(trailer + 16);

@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('../packages/growth.document.pptx/src/engine/
 const boundaries = new Map([
   ['ast', new Set(['ast'])],
   ['parser', new Set(['parser', 'ast'])],
-  ['editor', new Set(['editor', 'parser', 'compiler', 'ast'])],
+  ['editor', new Set(['editor', 'parser', 'ast'])],
   ['render', new Set(['render', 'ast'])],
   ['compiler', new Set(['compiler', 'ast'])],
 ]);

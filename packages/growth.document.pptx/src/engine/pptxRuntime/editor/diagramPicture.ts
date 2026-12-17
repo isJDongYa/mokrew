@@ -1,11 +1,16 @@
 // @ts-nocheck
+import { picturePlacementElement } from '../presentation/pictureFillMarkup.js';
+import { pptxCropPercentage } from '../presentation/coordinates.js';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { removePptxPictureSources, writePptxPictureSourceMarkup } from '../ast/pictureCreation.js';
 import { isPictureBlipExtension } from '../ast/pictureEffectMarkup.js';
 import { readPptxResourceBytes } from '../ast/resourceBytes.js';
-import { allDescendants, firstChild, insertBeforeNamedChildren, referencedPptxRelationshipIds, removeNode, root } from '../presentation/editorXmlSupport.js';
+import { replacePptxDiagramNodes } from '../ast/textBody.js';
+import { stagePptxPictureFill } from './shapePictureFill.js';
+import { emptyPictureFillBounds } from '../ast/pictureFills.js';
+import { allDescendants, allocateRelationshipId, attribute, relativeTarget, firstChild, insertBeforeNamedChildren, referencedPptxRelationshipIds, removeNode, root } from '../presentation/editorXmlSupport.js';
 
 export function currentPptxDiagramPicture(ast, slide, shape, profile, sourceEntries) {
   const { embedded, link, vector, vectorLink, original } = shape.pictureSources ?? {};
@@ -35,15 +40,14 @@ export function currentPptxDiagramPicture(ast, slide, shape, profile, sourceEntr
   if (fields.includes('crop')) {
     const existing = raw.get(firstChild(projected,'srcRect'));
     const attributes = Object.entries({l:shape.crop.left,t:shape.crop.top,r:shape.crop.right,b:shape.crop.bottom})
-      .filter(([,value])=>value!==0).map(([key,value])=>({name:ooxmlName('',key,''),value:String(Math.round(value*1000))}));
+      .filter(([,value])=>value!==0).map(([key,value])=>({name:ooxmlName('',key,''),value:pptxCropPercentage(value, profile.drawingml)}));
     if (existing) replaceNativeChild(picture,existing,attributes.length ? ooxmlElement(ooxmlName('a','srcRect',profile.drawingml),attributes) : undefined);
     else if (attributes.length) insertBeforeNamedChildren(picture,ooxmlElement(ooxmlName('a','srcRect',profile.drawingml),attributes),['tile','stretch']);
   }
   if (fields.includes('fillMode')) {
     const mode = shape.fillMode;
     const existing = raw.get(firstChild(projected,'tile') ?? firstChild(projected,'stretch'));
-    const replacement = ooxmlElement(ooxmlName('a',mode,profile.drawingml),[],
-      mode === 'stretch' ? [ooxmlElement(ooxmlName('a','fillRect',profile.drawingml))] : []);
+    const replacement = picturePlacementElement(profile,mode==='tile' ? shape.tile : undefined);
     if (existing) replaceNativeChild(picture,existing,replacement);
     else picture.children.push(replacement);
   }
@@ -89,4 +93,77 @@ function bindMovedNamespaces(picture) {
     setOoxmlAttribute(picture,ooxmlName('xmlns',prefix,OOXML_NAMESPACE.xmlns),namespaceUri);
     visited.add(prefix);
   }
+}
+
+// A data model and its cached drawing have independent relationship spaces.
+// A coincident rId in the two files never establishes their ownership.
+export function replaceDiagramNodePicture(ast,slide,shape,docs,profile,command,sourceEntries,targeted) {
+  const node=shape.diagram.nodes.find(item=>item.id===command.nodeId);
+  if (!node?.editable || !node.picture || shape.locks?.noChangePicture || shape.locks?.noSelect) {
+    throw new Error('PPTX diagram node has no editable embedded picture');
+  }
+  if (command.imageResourceId!==undefined) {
+    const resource=command.imageResourceId;
+    if (command.dataBase64!==undefined || typeof resource!=='string' || !ast.resourcePaths.includes(resource)) {
+      throw new Error('PPTX diagram source resource is unavailable');
+    }
+    const bytes=readPptxResourceBytes(ast,sourceEntries,resource);
+    if (!bytes) throw new Error('PPTX diagram source resource is unavailable');
+    command={...command,dataBase64:Buffer.from(bytes).toString('base64'),mimeType:ast.resourceMimeTypes[resource]};
+  }
+  if (!command.dataBase64 || command.svgBase64 || command.replacementMode || command.focalPoint) {
+    throw new Error('A diagram node requires one embedded raster picture');
+  }
+  const staged=stagePptxPictureFill(ast,slide,undefined,command,{
+    placement:{mode:'stretch',stretchBounds:emptyPictureFillBounds},
+    partStem:'mokrew-diagram-'+slide.id+'-'+shape.id,relationshipStem:'rIdMokrewDiagram',
+  });
+  const path=staged.fill.partPath;
+  const bindings={};
+  const ids=new Set([node.id,...node.drawingIds]);
+  for(const slot of ['data','drawing']) {
+    const part=shape.diagramMarkup[slot];
+    const owner=root(docs[slot]);
+    const shapes=allDescendants(owner).filter(item=>item.name.localName===(slot==='data'?'pt':'sp')
+      && ids.has(attribute(item,'modelId')));
+    const images=shapes.flatMap(item=>{
+      const blip=firstChild(firstChild(firstChild(item,'spPr'),'blipFill'),'blip');
+      if (!blip) return [];
+      const id=blip.attributes.find(a=>a.name.namespaceUri===profile.relationshipAttributes && a.name.localName==='embed')?.value;
+      const relation=part.relationships.find(rel=>rel.id===id);
+      if (!relation || relation.targetMode!=='Internal' || !relation.type.endsWith('/image') ||
+          blip.attributes.some(a=>a.name.localName==='link') || allDescendants(blip).some(item=>item.name.localName==='svgBlip')) {
+        throw new Error('Unsupported linked or layered diagram picture');
+      }
+      return [{blip,relation}];
+    });
+    if (!images.length) continue;
+    if (images.some(item=>item.relation.resolvedTarget!==node.picture.resourceId)) {
+      throw new Error('The diagram node has multiple conflicting picture sources');
+    }
+    const available=part.relationships;
+    const id=allocateRelationshipId(available);
+    const edits=new Map();
+    for(const {blip} of images) {
+      const replacement=targeted?cloneOoxmlNode(blip):blip;
+      setOoxmlAttribute(replacement,ooxmlName('r','embed',profile.relationshipAttributes),id);
+      if(targeted) edits.set(blip,replacement);
+    }
+    if(targeted) docs[slot]=replacePptxDiagramNodes(docs[slot],edits);
+    const used=referencedPptxRelationshipIds(root(docs[slot]));
+    const retired=new Set(images.filter(i=>!used.has(i.relation.id)).map(i=>i.relation.id));
+    const replacement=Object.freeze({...images[0].relation,id,target:relativeTarget(part.partPath,path),resolvedTarget:path});
+    bindings[slot]={
+      relationships:Object.freeze([...available.filter(r=>!retired.has(r.id)),replacement]),
+      // Track only former owned image links. Other unknown dependencies survive.
+      retiredImageIds:Object.freeze([...new Set([...(part.retiredImageIds??[]),...retired])].filter(r=>r!==id)),
+    };
+  }
+  if (!bindings.drawing) throw new Error('The diagram picture has no native drawing reference');
+  const resources={
+    pictureFillAssets:Object.freeze({...ast.pictureFillAssets,[path]:staged.asset}),
+    resourcePaths:Object.freeze([...new Set([...ast.resourcePaths,path])].sort()),
+    resourceMimeTypes:Object.freeze({...ast.resourceMimeTypes,[path]:staged.asset.mimeType}),
+  };
+  return {bindings,resources};
 }

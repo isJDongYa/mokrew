@@ -1,3 +1,12 @@
+import { randomUUID } from 'node:crypto';
+
+// Allocate on copy once. Undo/redo, snapshots and both package writers share this value.
+export function newPptxDrawingId(): string {
+  return '{' + randomUUID().toUpperCase() + '}';
+}
+
+export const pptxIdentityExtension = '{AD3F1B77-4B8E-4380-A8D3-1A1C91765B30}';
+export const pptxIdentityNamespace = 'urn:mokrew:pptx:node-identity:1';
 export const PPTX_MAX_SLIDE_ID = 2_147_483_647;
 export const PPTX_MAX_SHAPE_ID = 4_294_967_295;
 
@@ -71,11 +80,58 @@ function collectRetired(existing: readonly string[], previous: readonly string[]
   return Object.freeze([...next].sort((a, b) => Number(a) - Number(b)));
 }
 
+// Compare native IDs in order, including children and embedded fallbacks.
+// Retain the full reconciliation path for duplicates, structural moves,
+// malformed IDs and any retired identities from an undo branch.
+function matchingNodes(old: Shape, next: Shape, seen: Set<string>): boolean {
+  if (old.id !== next.id || seen.has(next.id) ||
+      pptxNativeId(next.id, 1, PPTX_MAX_SHAPE_ID) === undefined) return false;
+  seen.add(next.id);
+  if (old.children || next.children) {
+    if (!old.children || !next.children || !matchingShapes(old.children, next.children, seen)) return false;
+  }
+  const previous = old.embeddedObject?.fallback;
+  const current = next.embeddedObject?.fallback;
+  return previous && current ? matchingNodes(previous, current, seen) : previous === current;
+}
+
+function matchingShapes(old: readonly Shape[], next: readonly Shape[], seen: Set<string>): boolean {
+  if (old.length !== next.length) return false;
+  for (let index = 0; index < next.length; index++) {
+    if (!matchingNodes(old[index]!, next[index]!, seen)) return false;
+  }
+  return true;
+}
+
+// An array of changed pages is usable only for an unchanged, unique ID
+// sequence. For any insertion, removal, move or duplicate the caller must
+// reconcile by ID, including page numbers and removed pages.
+export function changedPptxPagesInPlace(before: Snapshot, after: Snapshot, verifyShapes = false): string[] | undefined {
+  const old = before.presentation.slides;
+  const next = after.presentation.slides;
+  if (old.length !== next.length) return;
+  const changed: string[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < next.length; index++) {
+    const slide = next[index]!;
+    if (slide.id !== old[index]!.id || seen.has(slide.id)) return;
+    seen.add(slide.id);
+    if (old[index] !== slide) {
+      if (verifyShapes && old[index]!.elements !== slide.elements &&
+          !matchingShapes(old[index]!.elements, slide.elements, new Set())) return;
+      changed.push(slide.id);
+    }
+  }
+  return changed;
+}
+
 /** Persist identities lost between revisions, including nodes discarded from an undo branch. */
 export function retainPptxNodeIdentities<T extends Snapshot>(before: Snapshot, after: T): T {
   if (before === after) return after;
   const previous = before.retiredIdentities;
   const current = after.retiredIdentities;
+  if (previous === current && !current.slides.length && !Object.keys(current.shapes).length &&
+      changedPptxPagesInPlace(before, after, true)) return after;
   const oldSlides = new Map(before.presentation.slides.map(slide => [slide.id, slide]));
   const activeSlides = new Set(after.presentation.slides.map(slide => slide.id));
   const slides = collectRetired(current.slides, previous.slides, activeSlides, oldSlides.keys());

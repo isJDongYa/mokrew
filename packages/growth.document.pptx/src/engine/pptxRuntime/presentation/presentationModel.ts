@@ -1,10 +1,20 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/presentationModel.mjs
+import { pptxThumbnails } from './thumbnails.js';
+import { readRecentColors } from '../parser/documentDefaults.js';
+import { readPptxCustomXml } from '../parser/customXml.js';
+import { readPptxExtendedProperties } from '../parser/extendedProperties.js';
+import { pptxPackageProperties } from '../parser/customPropertyValue.js';
+import { readPptxLegacyThread } from './commentThread.js';
+import { readPptxSlideCreationId } from './slideCreationId.js';
+import { resolveSlideGeometry as resolveDrawingShapeGeometry } from '../presentation/slideGeometry.js';
+import { masterPlaceholderType, matchPptxSlot } from '../ast/placeholder.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readPptxMarkupPart, sourcePptxPictureMarkup, sourcePptxSlideMarkup, sourcePptxTextMarkup, sourcePptxTimingMarkup } from '../parser/markup.js';
 import { parsePptxSlideTransition } from '../parser/transition.js';
+import { readShowExtensions, readSlideShowRecording } from './showExtensions.js';
 import { parsePptxMediaPlayback } from '../parser/media.js';
 import { createPptxMathFallbackIndex } from '../parser/mathMarkup.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
@@ -24,9 +34,11 @@ import {
   PPTX_STANDARD_COLOR_MAP,
 } from './drawingModel.js';
 import { parsePptxViewProperties } from './viewProperties.js';
+import { designSlideTags } from '../ast/designMetadata.js';
 import { readPptxSlideChartExtensions } from './chartSourceProperties.js';
 import { readPptxSlideModels } from '../parser/model3d.js';
 import {
+  locateMissingCommentReferences,
   parsePptxModernCommentAuthors,
   parsePptxModernCommentsForSlide,
 } from './modernComments.js';
@@ -34,24 +46,29 @@ import { parsePptxChangesInfo, parsePptxRevisionInfo } from './collaborationMeta
 import { readPptxEmbeddedFont } from './embeddedFonts.js';
 import { readLegacyPptx } from './legacyVml.js';
 import { readPptxAttachedMetadata, readPptxHtmlPublication, readPptxLegacyWebProperties } from './legacyMetadata.js';
-import { DEFAULT_PPTX_PRINT_PROPERTIES, pptxHandoutPrintLayout } from '../ast/printProperties.js';
+import { DEFAULT_PPTX_PRINT_PROPERTIES, PPTX_HANDOUT_EXTENSION, pptxHandoutPrintLayout } from '../ast/printProperties.js';
 
 const DEFAULT_SLIDE_SIZE = Object.freeze({ width: 9_144_000, height: 5_143_500 });
 const DEFAULT_NOTES_SIZE = Object.freeze({ width: 6_858_000, height: 9_144_000 });
 const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
 const LEGACY_COMMENT_PRESENCE_EXTENSION_URI = '{19B8F6BF-5375-455C-9EA6-DF929625EA0E}';
 
-export function parsePptxPresentationModel(entries, addResource = () => '', inspection = inspectPptxPackage(entries),
+export function* parsePptxPresentationModelSteps(entries, addResource = () => '', inspection = inspectPptxPackage(entries),
   readMarkup = partPath => readPptxMarkupPart(entries, partPath), captureSlideText, captureSlideMedia, captureTextInheritance,
-  selectedSlideIds) {
+  selectedSlideIds, incomingMarkup, captureExtensions?) {
   const { packageModel, parts, profile } = inspection;
   const presentationRoot = root(readMarkup(parts.presentation));
   const defaultTextStyle = firstChild(presentationRoot, 'defaultTextStyle');
   const textStylesByPart = new Map();
   const settingsRoot = parts.presentationProperties && root(readMarkup(parts.presentationProperties.partPath));
+  const trackingList = firstChildInNamespace(settingsRoot,'extLst',profile.presentationml);
+  const trackingOptions = elementChildrenInNamespace(trackingList,'ext',profile.presentationml)
+    .filter(el=>attribute(el,'uri')?.toUpperCase()==='{FD5EFAAD-0ECE-453E-9831-46B23BE46B34}')
+    .flatMap(el=>elementChildrenInNamespace(el,'chartTrackingRefBased','http://schemas.microsoft.com/office/powerpoint/2012/main'));
+  const tracking = trackingOptions.length===1 && attribute(trackingOptions[0],'val');
   const slideSizeNode = firstChild(presentationRoot, 'sldSz');
   const notesSizeNode = firstChild(presentationRoot, 'notesSz');
-  const themes = new Map(parts.themes.map(({ partPath }) => [partPath, parsePptxTheme(entries, partPath)]));
+  const themes = new Map(parts.themes.map(({ partPath }) => [partPath, parsePptxTheme(entries, partPath, undefined, captureExtensions)]));
   const commentAuthors = parseLegacyCommentAuthors(entries, readMarkup, parts.commentAuthors);
   const modernCommentAuthors = parsePptxModernCommentAuthors(entries, packageModel, parts.presentation);
   const revisionInfo = parsePptxRevisionInfo(entries, packageModel, parts.presentation);
@@ -90,7 +107,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
       packageModel,
       profile,
       record,
-      rootName: 'sldMaster',
+      rootName: 'sldMaster', trackChanges: !!changesInfo,
       theme: themeRecord ? themes.get(themeRecord.partPath) : undefined,
       textStylesByPart,
       defaultTextStyle,
@@ -107,7 +124,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
       packageModel,
       profile,
       record,
-      rootName: 'sldLayout',
+      rootName: 'sldLayout', trackChanges: !!changesInfo,
       theme: master?.theme,
       masterColorMap: master?.theme?.colorMap,
       textStylesByPart,
@@ -138,33 +155,55 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     width: positiveNumber(attribute(slideSizeNode, 'cx'), DEFAULT_SLIDE_SIZE.width),
     height: positiveNumber(attribute(slideSizeNode, 'cy'), DEFAULT_SLIDE_SIZE.height),
   });
-  const slides = parts.slides.flatMap((record, index) => selectedSlideIds && !selectedSlideIds.has(record.id) ? [] : [parseSlide({
-    readMarkup,
-    slideSize,
-    addResource,
-    commentAuthors,
-    modernCommentAuthors,
-    entries,
-    index,
-    packageModel,
-    profile,
-    record,
-    themes,
-    notesMastersByPart,
-    layoutsByPart,
-    mastersByPart,
-    textStylesByPart,
-    defaultTextStyle,
-    captureSlideText,
-    captureSlideMedia,
-  })]);
+  const declarations=firstChildInNamespace(presentationRoot,'sldIdLst',profile.presentationml);
+  const designTags=new Map(elementChildrenInNamespace(declarations,'sldId',profile.presentationml)
+    .map(item=>[attribute(item,'id'),designSlideTags(item)]));
+  // Workbook ASTs are deeply immutable. Scope reuse to one parse and the
+  // original part path so that a later revision never inherits a stale book.
+  const drawingParts = { chartWorkbooks: new Map(), diagrams: new Map() };
+  const slides = [];
+  for (const [index, record] of parts.slides.entries()) {
+    if (selectedSlideIds && !selectedSlideIds.has(record.id)) continue;
+    yield;
+    const slideOptions = {
+      readMarkup,
+      slideSize,
+      addResource,
+      commentAuthors,
+      modernCommentAuthors,
+      drawingParts,
+      incomingMarkup,
+      entries,
+      index,
+      packageModel,
+      profile,
+      record:designTags.has(record.id) ? {...record,designTags:designTags.get(record.id)} : record,
+      themes,
+      notesMastersByPart,
+      layoutsByPart,
+      mastersByPart,
+      textStylesByPart,
+      defaultTextStyle,
+      captureSlideText,
+      captureSlideMedia,
+    };
+    try {
+      slides.push(parseSlide(slideOptions));
+    } catch (cause) {
+      if (!cause?.diagnostic?.missingCommentReferences) throw cause;
+      throw yield* locateMissingCommentReferences(cause, parts.slides, index, selectedSlideIds,
+        path => sourcePptxSlideMarkup(root(readMarkup(path))));
+    }
+  }
   const tableThemes = new Map(themes);
   for (const drawing of [...masters, ...layouts, ...slides]) if (drawing.theme) {
     tableThemes.set(pptxTableStyleThemeKey(drawing.theme), drawing.theme);
   }
   const tableStyles = parsePptxTableStyleCatalog(entries, parts.tableStyles, tableThemes, packageModel, addResource);
+  const declared = attribute(presentationRoot,'conformance');
   return Object.freeze({
     conformance: profile.conformance,
+    ...(declared!==undefined ? {declaredConformance:declared==='strict' || declared==='transitional' ? declared : 'unknown'} : {}),
     partPath: parts.presentation,
     slideSize,
     slideSizeType: attribute(slideSizeNode, 'type') ?? 'custom',
@@ -182,9 +221,13 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     tableStyles,
     sections: parseSections(presentationRoot),
     customShows: parseCustomShows(presentationRoot, slides, profile),
-    showProperties: parseShowProperties(firstChild(settingsRoot, 'showPr') ?? firstChild(presentationRoot, 'showPr')),
+    showProperties: parseShowProperties(firstChild(settingsRoot, 'showPr') ?? firstChild(presentationRoot, 'showPr'),
+      masters[0]?.theme ?? themes.values().next().value),
     ...(printProperties ? { printProperties } : {}),
-    viewProperties: parsePptxViewProperties(entries, parts.viewProperties, profile),
+    recentColors: readRecentColors(settingsRoot,profile),
+    ...(['1','0','true','false'].includes(tracking) ? {chartTrackingRefBased:boolean(tracking,false)} : {}),
+    viewProperties: parsePptxViewProperties(entries, parts.viewProperties, profile, presentationRoot,
+      masters[0]?.theme ?? themes.values().next().value, settingsRoot, captureExtensions),
     ...(revisionInfo ? { revisionInfo } : {}),
     ...(changesInfo ? { changesInfo } : {}),
     ...(attachedMetadata ? { attachedMetadata } : {}),
@@ -196,6 +239,7 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
     defaultTextStyle: parsePptxTextBody(defaultTextStyle, themes.values().next().value),
     properties: Object.freeze({
       firstSlideNumber: integer(attribute(presentationRoot, 'firstSlideNum'), 1),
+      ...imageSettings(settingsRoot),
       autoCompressPictures: boolean(attribute(presentationRoot, 'autoCompressPictures'), true),
       bookmarkIdSeed: integer(attribute(presentationRoot, 'bookmarkIdSeed'), 1),
       compatibilityMode: boolean(attribute(presentationRoot, 'compatMode'), false),
@@ -206,18 +250,26 @@ export function parsePptxPresentationModel(entries, addResource = () => '', insp
       strictFirstAndLastCharacters: boolean(attribute(presentationRoot, 'strictFirstAndLastChars'), true),
     }),
     package: Object.freeze({
-      properties: packageModel.properties,
+      properties: {
+        ...pptxPackageProperties(packageModel.properties, () => root(readMarkup(packageModel.propertyParts.custom))),
+        ...(packageModel.propertyParts.extended ? readPptxExtendedProperties(
+          root(readMarkup(packageModel.propertyParts.extended)), profile.conformance) : {}),
+      },
       propertyParts: packageModel.propertyParts,
-      specialParts: packageModel.specialParts,
+      specialParts: Object.freeze({ ...packageModel.specialParts, thumbnails: Object.freeze([...new Set(
+        pptxThumbnails(entries,packageModel).flatMap(ref => ref.partPath && entries.has(ref.partPath) ? [ref.partPath] : []),
+      )]) }),
+      customXml: readPptxCustomXml(entries,packageModel,profile),
     }),
   });
 }
 
-function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
+function parseSlide({ readMarkup, incomingMarkup, drawingParts, slideSize, addResource, commentAuthors, modernCommentAuthors, entries, index, packageModel, profile, record, themes,
   notesMastersByPart, layoutsByPart, mastersByPart, textStylesByPart, defaultTextStyle, captureSlideText, captureSlideMedia }) {
   const document = readMarkup(record.partPath);
   const slideRoot = root(document);
   const commonSlide = firstChild(slideRoot, 'cSld');
+  const creationId = readPptxSlideCreationId(commonSlide);
   const shapeTree = firstChild(commonSlide, 'spTree');
   const layout = record.layout ? layoutsByPart.get(record.layout.partPath) : undefined;
   const master = record.master ? mastersByPart.get(record.master.partPath) : undefined;
@@ -226,6 +278,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
   const textBoxes = captureSlideText ? Object.create(null) : undefined;
   const mathFallbacks = textBoxes ? createPptxMathFallbackIndex(sourcePptxSlideMarkup(slideRoot), profile) : undefined;
   const rawElements = parsePptxShapeTree({
+    ...drawingParts,
     entries,
     shapeTree,
     relationships: record.relationships,
@@ -243,7 +296,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
       textBoxes[id] = Object.freeze({
         syntax: syntax && freezePptxTextMarkup(syntax),
         ...(mathFallback ? { mathFallback: freezePptxTextMarkup(mathFallback) } : {}),
-        inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map(freezePptxTextMarkup)),
+        inheritedListStyles: Object.freeze((inheritedListStyles ?? []).map(style => style && freezePptxTextMarkup(style))),
         inheritedBoxProperties: Object.freeze({
           ...sources?.master?.textBody?.properties,
           ...sources?.layout?.textBody?.properties,
@@ -287,11 +340,12 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
       relationships: record.relationships, packageModel, addResource, theme })[0]) : undefined;
   const notes = parseNotes(entries, readMarkup, packageModel, record, profile, addResource, theme, notesMastersByPart);
   const comments = parseLegacyComments(entries, readMarkup, record, profile, commentAuthors);
-  const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships);
+  const chartExtensions = readPptxSlideChartExtensions(entries, record.relationships, sourcePptxSlideMarkup(slideRoot), packageModel);
   const models3d = readPptxSlideModels(sourcePptxSlideMarkup(slideRoot), profile.presentationml, { entries,
     relationshipMap: new Map(record.relationships.map(relation => [relation.id, relation])),
     contentTypes: packageModel.contentTypes, relationshipNamespace: profile.relationshipAttributes, addResource });
-  const modernComments = parsePptxModernCommentsForSlide(entries, packageModel, record, modernCommentAuthors, elements);
+  const modernComments = parsePptxModernCommentsForSlide(entries, packageModel, record, modernCommentAuthors, elements,
+    incomingMarkup, incomingMarkup?.has(record.partPath) ? undefined : sourcePptxSlideMarkup(slideRoot));
   const attachedMetadata = readPptxAttachedMetadata(entries, packageModel, profile, record.partPath, slideRoot, commonSlide);
   const directBackground = parsePptxBackground(commonSlide, theme, {
     entries, packageModel, addResource, relationshipMap: new Map(record.relationships.map(relation => [relation.id, relation])),
@@ -301,9 +355,12 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
   const inheritedBackgroundOrigin = layout?.background ? 'layout' : master?.background ? 'master' : 'default';
   return Object.freeze({
     id: record.id,
+    ...(record.designTags ? {designTags:record.designTags} : {}),
     relationshipId: record.relationshipId,
     partPath: record.partPath,
+    ...(creationId !== undefined ? { creationId } : {}),
     name: attribute(commonSlide, 'name') ?? `Slide ${index + 1}`,
+    ...(attribute(commonSlide, 'name') == null ? { inferredName: true } : {}),
     hidden: boolean(attribute(slideRoot, 'show'), true) === false,
     showMasterShapes: boolean(attribute(slideRoot, 'showMasterSp'), true),
     showMasterPlaceholderAnimations: boolean(attribute(slideRoot, 'showMasterPhAnim'), true),
@@ -326,6 +383,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
     ...(chartExtensions.length ? { chartExtensions } : {}),
     ...(models3d.length ? { models3d } : {}),
     ...(attachedMetadata ? { attachedMetadata } : {}),
+    ...readSlideShowRecording(slideRoot),
     ...parsePptxSlideTransition(slideRoot, record.partPath, record.relationships, addResource),
     ...(timing ? {
       timingPrefix: slideRoot.name.prefix,
@@ -336,7 +394,7 @@ function parseSlide({ readMarkup, slideSize, addResource, commentAuthors, modern
       })),
     } : {}),
     ...capturePptxTiming(timing && sourcePptxTimingMarkup(timing), timing),
-    customerData: parseRelationshipReferences(firstChild(slideRoot, 'custDataLst')),
+    customerData: parseRelationshipReferences(firstChild(commonSlide, 'custDataLst')),
     tags: parseRelationshipReferences(firstChild(commonSlide, 'tags')),
   });
 }
@@ -349,22 +407,15 @@ function attachMediaPlayback(elements, playbackByShapeId) {
   }));
 }
 
-function masterPlaceholderType(type) {
-  if (type === 'ctrTitle') return 'title';
-  return ['obj', 'chart', 'tbl', 'dgm', 'media', 'pic', 'clipArt'].includes(type) ? 'body' : type;
-}
-
 function findPlaceholderSources(placeholder, layoutElements, masterElements) {
-  const index = placeholder.index ?? 0;
-  const layoutsAtIndex = layoutElements.filter(candidate => candidate.placeholder && (candidate.placeholder.index ?? 0) === index);
-  const layout = layoutsAtIndex.length === 1 ? layoutsAtIndex[0]
-    : layoutsAtIndex.find(candidate => candidate.placeholder.type === placeholder.type);
+  const describe = shape => shape.placeholder;
+  const layoutMatch = matchPptxSlot(placeholder, layoutElements, describe, 'layout');
+  const layout = layoutMatch.shape;
   const type = layout?.placeholder.type ?? placeholder.type;
-  const matchingType = match => masterElements.filter(candidate => candidate.placeholder?.type === match);
-  const masterCandidates = matchingType(type);
-  const masters = masterCandidates.length ? masterCandidates : matchingType(masterPlaceholderType(type));
-  const master = masters.find(candidate => (candidate.placeholder.index ?? 0) === (layout?.placeholder.index ?? index)) ?? masters[0];
-  return { layout, master, type };
+  const masterMatch = matchPptxSlot(layout?.placeholder ?? placeholder, masterElements, describe, 'master');
+  const ambiguous = [layoutMatch, masterMatch].flatMap((match, i) => match.ambiguous.length
+    ? [Object.freeze({ layer: i ? 'master' : 'layout', shapeIds: Object.freeze(match.ambiguous.map(shape => shape.id)) })] : []);
+  return { layout, master: masterMatch.shape, type, ambiguous: ambiguous.length ? Object.freeze(ambiguous) : undefined };
 }
 
 function inheritedPlaceholderTextStyles(placeholder, layout, master, stylesByPart, defaultTextStyle, ownStyles) {
@@ -374,23 +425,25 @@ function inheritedPlaceholderTextStyles(placeholder, layout, master, stylesByPar
   const masterStyles = stylesByPart.get(master?.partPath);
   const type = masterPlaceholderType(sources.type);
   const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
+  // Retain empty slots. The paragraph cascade uses the same layer positions on open and after edits.
   return [layoutStyles?.placeholders.get(sources.layout?.id), masterStyles?.placeholders.get(sources.master?.id),
-    firstChild(ownStyles ?? masterStyles?.defaults, role), defaultTextStyle].filter(Boolean);
+    firstChild(ownStyles ?? masterStyles?.defaults, role), defaultTextStyle];
 }
 
 function resolveSlidePlaceholders(elements, layoutElements, masterElements, source = {}) {
   return Object.freeze(elements.map((element) => {
     if (!element.placeholder || element.placeholder.index === 0xffffffff) return element;
-    const { layout, master } = findPlaceholderSources(element.placeholder, layoutElements, masterElements);
+    const { layout, master, ambiguous } = findPlaceholderSources(element.placeholder, layoutElements, masterElements);
     const inherited = layout ? mergePlaceholder(master, layout) : master;
-    if (!inherited) return element;
+    if (!inherited && !ambiguous) return element;
     const identify = (item, partPath) => item && partPath ? Object.freeze({
       partPath, shapeId: item.id, type: item.placeholder.type, index: item.placeholder.index ?? 0,
+      ...(item.placeholder.extendedType ? { extendedType: item.placeholder.extendedType } : {}),
     }) : undefined;
     return Object.freeze({
       ...mergePlaceholder(inherited, element),
       placeholderSources: Object.freeze(compact({
-        direct: identify(element, source.directPartPath),
+        ambiguous, direct: identify(element, source.directPartPath),
         layout: identify(layout, source.layoutPartPath),
         master: identify(master, source.masterPartPath),
         transform: element.transformExplicit ? 'direct' : layout?.transformExplicit ? 'layout' : master?.transformExplicit ? 'master' : undefined,
@@ -417,15 +470,23 @@ function inheritedSlideElements(layout, master, showMasterShapes) {
 function mergePlaceholder(base, direct) {
   if (!base) return direct;
   if (!direct) return base;
+  const bounds = direct.transformExplicit ? direct.bounds : base.bounds;
+  // A placeholder may have no local xfrm. The paths, text rectangle and
+  // connection sites must all be evaluated in the inherited size together.
+  const source = direct.geometryExplicit === false ? base.geometry ?? direct.geometry : direct.geometry ?? base.geometry;
+  const geometry = source && bounds && (source !== direct.geometry || !direct.transformExplicit)
+    ? resolveDrawingShapeGeometry(source, bounds.width, bounds.height) : source;
+  // The layout can supply formatting, never the slide drawing's own identity.
+  const { modificationId, drawingCreationId, ...inherited } = base;
   return {
-    ...base,
+    ...inherited,
     ...direct,
-    bounds: direct.transformExplicit ? direct.bounds : base.bounds,
+    bounds,
     rotation: direct.transformExplicit ? direct.rotation : base.rotation,
     flipHorizontal: direct.transformExplicit ? direct.flipHorizontal : base.flipHorizontal,
     flipVertical: direct.transformExplicit ? direct.flipVertical : base.flipVertical,
     transformExplicit: direct.transformExplicit || base.transformExplicit,
-    geometry: direct.geometry ?? base.geometry,
+    geometry,
     fill: direct.fill ?? base.fill,
     line: direct.line ?? base.line,
     effects: direct.effects?.length ? direct.effects : base.effects,
@@ -462,7 +523,7 @@ export function pptxSlideTextInheritance(placeholder, layout, master, inheritanc
   const role = type === 'title' ? 'titleStyle' : type === 'body' || type === 'subTitle' ? 'bodyStyle' : 'otherStyle';
   return {
     styles: Object.freeze([layoutStyles?.placeholders[sources.layout?.id], masterStyles?.placeholders[sources.master?.id],
-      firstChild(masterStyles?.defaults, role), inheritance.defaults].filter(Boolean)),
+      firstChild(masterStyles?.defaults, role), inheritance.defaults]),
     properties: Object.freeze({
       ...sources.master?.textBody?.properties,
       ...sources.layout?.textBody?.properties,
@@ -479,7 +540,7 @@ export function pptxPartReference(part) {
 }
 
 function parseInheritedPart({ readMarkup, addResource, entries, packageModel, record, rootName, theme: baseTheme, masterColorMap, textStylesByPart,
-  master, defaultTextStyle }) {
+  master, defaultTextStyle, trackChanges }) {
   const document = readMarkup(record.partPath);
   const partRoot = root(document);
   const commonSlide = firstChild(partRoot, 'cSld');
@@ -489,8 +550,10 @@ function parseInheritedPart({ readMarkup, addResource, entries, packageModel, re
   const defaults = firstChild(partRoot, 'txStyles');
   const placeholders = textStylesByPart ? new Map() : undefined;
   if (placeholders) textStylesByPart.set(record.partPath, { defaults, placeholders });
+  const creationId = trackChanges ? readPptxSlideCreationId(commonSlide) : undefined;
   return Object.freeze({
     ...record,
+    ...(creationId !== undefined ? { creationId } : {}),
     ...(theme ? { theme } : {}),
     themeSource: slideThemeSource(relationships, partRoot, readMarkup, baseTheme?.partPath),
     name: attribute(commonSlide, 'name') ?? ({
@@ -626,6 +689,7 @@ function parseLegacyComments(entries, readMarkup, slideRecord, profile, commentA
         authorInitials: author?.initials,
         authorUserId: author?.userId,
         authorProviderId: author?.providerId,
+        threading: readPptxLegacyThread(comment),
         createdAt: attribute(comment, 'dt'),
         text,
         position: position ? Object.freeze({ x: number(attribute(position, 'x'), 0), y: number(attribute(position, 'y'), 0) }) : undefined,
@@ -708,7 +772,7 @@ function parseCustomShows(rootElement, slides, profile) {
   }));
 }
 
-function parseShowProperties(show) {
+function parseShowProperties(show, theme) {
   if (!show) return Object.freeze({
     mode: 'present', loop: false, showNarration: false, showAnimation: true, useTimings: true,
     selection: Object.freeze({ kind: 'all' }),
@@ -734,12 +798,19 @@ function parseShowProperties(show) {
     useTimings: boolean(attribute(show, 'useTimings'), true),
     selection,
     penColor: rawColor && /^[0-9a-f]{6}$/iu.test(rawColor) ? `#${rawColor.toUpperCase()}` : undefined,
+    ...readShowExtensions(show,theme),
   }));
 }
 
 function parsePrintProperties(element) {
   const defaults = DEFAULT_PPTX_PRINT_PROPERTIES;
+  const list = firstChildInNamespace(element, 'extLst', element.name.namespaceUri);
+  const slot = elementChildrenInNamespace(list, 'ext', element.name.namespaceUri)
+    .find(item => getOoxmlAttribute(item, '', 'uri') === PPTX_HANDOUT_EXTENSION);
+  const order = firstChildInNamespace(slot, 'order', PPTX_HANDOUT_EXTENSION);
+  const handoutOrder = order && getOoxmlAttribute(order, '', 'val');
   return Object.freeze({
+    ...(handoutOrder === 'row' || handoutOrder === 'column' ? { handoutOrder } : {}),
     printWhat: attribute(element, 'prnWhat') ?? defaults.printWhat,
     colorMode: attribute(element, 'clrMode') ?? defaults.colorMode,
     frameSlides: boolean(attribute(element, 'frameSlides'), defaults.frameSlides),
@@ -858,6 +929,23 @@ function positiveNumber(value, fallback) {
 function integer(value, fallback) {
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : fallback;
+}
+
+function imageSettings(root) {
+  if (!root) return {};
+  const p = root.name.namespaceUri;
+  const extensions = elementChildrenInNamespace(firstChildInNamespace(root, 'extLst', p), 'ext', p);
+  const read = (uri, name) => {
+    const matches = extensions.filter(item => attribute(item, 'uri')?.toUpperCase() === uri)
+      .flatMap(item => elementChildrenInNamespace(item, name, OOXML_NAMESPACE.powerpoint2010));
+    return matches.length === 1 ? attribute(matches[0], 'val')?.trim() : undefined;
+  };
+  const dpi = read('{D31A062A-798A-4329-ABDD-BBA856620510}', 'defaultImageDpi');
+  const discard = read('{E76CE94A-603C-4142-B9EB-6D1370010A27}', 'discardImageEditData');
+  return {
+    ...(dpi && /^\+?\d+$/u.test(dpi) && Number(dpi) <= 0xffffffff ? { defaultImageDpi: Number(dpi) } : {}),
+    ...(['true','false','1','0'].includes(discard) ? { discardImageEditData: boolean(discard, false) } : {}),
+  };
 }
 
 function boolean(value, fallback) {

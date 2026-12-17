@@ -80,6 +80,8 @@ export async function checkPptxDiagramStyleDesktop(context) {
   }
 
   await reopenSavedOffice(name, slide);
+  await hit('show a single reopened process slide', '.document-reading-controls button[aria-label="单页查看"]');
+  await hit('fit the reopened process to a visible reader page', '.document-reading-controls button[aria-label="适应整页"]');
   await until(yOrder, 'vertical SmartArt appears after save and reopen');
   await paint([155,187,89]);
   await shot('checklist-pptx-67-diagram-vertical-accent3-cold');
@@ -89,12 +91,15 @@ export async function checkPptxDiagramStyleDesktop(context) {
     const state = await model();
     return state.styleName === 'Simple' && state.appearance.palette === 'accent1' && await shadow() === 'none';
   }, 'native style resets to a simpler outline, palette, and shadow state');
+  await shot('pptx-67-style-reset-live-paint');
   await paint([178,62,53]);
   await until(yOrder, 'the reset keeps the chosen vertical layout');
   assert.equal((await model()).drawing.find(shape => shape.text === 'Pressure log').line.width, 2);
   await shot('checklist-pptx-67-diagram-style-reset');
   await saveDocument();
   await reopenSavedOffice(name, slide);
+  await hit('show the single reopened style-reset slide', '.document-reading-controls button[aria-label="单页查看"]');
+  await hit('fit the reopened style-reset paper', '.document-reading-controls button[aria-label="适应整页"]');
   await paint([178,62,53]);
   assert.equal((await model()).styleName, 'Simple');
   await until(yOrder, 'reset native style retains the vertical layout after cold reopen');

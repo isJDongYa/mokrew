@@ -1,3 +1,5 @@
+import type { PptxPropertyValue } from './customPropertyValue.js';
+
 export const PPTX_CUSTOM_PROPERTIES_NODE = 'pptx:presentation:custom-properties';
 
 export type PptxCustomProperty = Readonly<{
@@ -6,4 +8,5 @@ export type PptxCustomProperty = Readonly<{
   formatId: string;
   valueType: string;
   value: string | number | boolean;
+  typedValue?: PptxPropertyValue;
 }>;

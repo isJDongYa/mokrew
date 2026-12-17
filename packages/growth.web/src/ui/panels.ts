@@ -25,12 +25,14 @@ export interface Panel {
   saveWordTab?: (asCopy: boolean) => void;
   restoreViewport?: () => void;
   restoreLayoutFocus?: () => void;
-  flushEdits?: () => Promise<void>;
+  preserveViewport?: () => (() => void) | undefined;
+  flushEdits?: (reason?: 'close' | 'workspace') => Promise<void>;
   dispose?: () => void;
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;
   selectPage?: (id: string) => void;
   runSheetAction?: (action: import('./sheet-file-menu.js').SheetTabAction) => Promise<void>;
+  presentationFiles?: () => import('./dom.js').MenuAction[];
 }
 export const documentFormats = /\.(doc|docx|docm|dotx|dotm|xlsx|ppt|pptx|pptm|potx|potm|ppsx|ppsm|pdf)$/i;
 

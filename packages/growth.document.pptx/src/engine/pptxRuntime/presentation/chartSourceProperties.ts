@@ -1,7 +1,9 @@
 import { readArchiveText } from '@mokrew/document/opc/opc/package';
-import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { editableChartText, readChartTitle } from './chartAppearance.js';
 import { elementText } from './editorXmlSupport.js';
 import { pptxRelationshipsFor } from './package.js';
 
@@ -62,15 +64,81 @@ export function readPptxTransitionalChartProperties(entries: Entries, pkg: Packa
   });
   const declaration = child(child(root, 'printSettings'), 'legacyDrawingHF');
   const id = declaration && getOoxmlAttribute(declaration, OOXML_NAMESPACE.relationshipAttributes, 'id');
-  const relationship = (pptxRelationshipsFor(pkg, part) as Relationship[]).find(item =>
+  const relationship = (pptxRelationshipsFor(pkg, part) as readonly Relationship[]).find(item =>
     item.id === id && item.type === OOXML_NAMESPACE.relationshipAttributes + '/vmlDrawing');
   const legacy = linkedPart(entries, relationship);
   const legacyDrawing = id && Object.freeze({ relationshipId: id, ...legacy, ...(legacy ? {
-    imageParts: Object.freeze((pptxRelationshipsFor(pkg, legacy.partPath) as Relationship[])
+    imageParts: Object.freeze((pptxRelationshipsFor(pkg, legacy.partPath) as readonly Relationship[])
       .filter(item => item.type === OOXML_NAMESPACE.relationshipAttributes + '/image')
       .flatMap(item => { const link = linkedPart(entries,item); return link ? [link] : []; })),
   } : {}) });
   return values.length || legacyDrawing ? Object.freeze({ values: Object.freeze(values), ...(legacyDrawing ? { legacyDrawing } : {}) }) : undefined;
+}
+
+// Drawing anchors are carried in a separate part. The chart relationship and
+// the chartSpace reference must agree before attaching them to a visible plot.
+export function readPptxChartUserShapes(entries: Entries, pkg: PackageModel, part: string, root: XmlElement) {
+  const declaration = child(root, 'userShapes');
+  if (!declaration || root.name.localName !== 'chartSpace') return undefined;
+  const chart = root.name.namespaceUri;
+  const strict = chart === OOXML_NAMESPACE.strictChart;
+  if (!strict && chart !== OOXML_NAMESPACE.chart) return undefined;
+  const rel = strict ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
+  const relationshipId = getOoxmlAttribute(declaration, rel, 'id');
+  const relationships = pptxRelationshipsFor(pkg, part) as readonly Relationship[];
+  const target = linkedPart(entries, relationships.find(r => r.id === relationshipId && r.type === rel + '/chartUserShapes'));
+  if (!target || ooxmlContentTypeForPart(pkg.contentTypes, target.partPath)
+    !== 'application/vnd.openxmlformats-officedocument.drawingml.chartshapes+xml') return undefined;
+  const content = linkedXmlRoot(entries, target.partPath);
+  if (content?.name.namespaceUri !== chart || content.name.localName !== 'userShapes') return undefined;
+  const ns = chart + 'Drawing';
+  function object(node: XmlElement, depth = 0): Record<string, unknown> | undefined {
+    const kind = node.name.localName;
+    if (depth >= 64 || !['sp','pic','cxnSp','graphicFrame','grpSp'].includes(kind)) return undefined;
+    const nv = child(node, 'nv' + kind[0]!.toUpperCase() + kind.slice(1) + 'Pr');
+    const props = child(nv, 'cNvPr');
+    const id = attribute(props, 'id');
+    if (!id) return undefined;
+    const members = kind === 'grpSp' ? Object.freeze(nodes(node)
+      .map(member => object(member, depth + 1)).filter(Boolean)) : undefined;
+    return Object.freeze(compact({kind, id, name: attribute(props,'name'), members}));
+  }
+  function marker(node: XmlElement | undefined) {
+    if (!node) return undefined;
+    const coordinate = (key: string) => {
+      const childNode = child(node,key);
+      if (!childNode) return undefined;
+      const lexical = elementText(childNode).trim();
+      if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/u.test(lexical)) return undefined;
+      const value = Number(lexical);
+      return value >= 0 && value <= 1 ? value : undefined;
+    };
+    const x = coordinate('x');
+    const y = coordinate('y');
+    return x !== undefined && y !== undefined ? Object.freeze({x,y}) : undefined;
+  }
+  function extent(node: XmlElement | undefined, key: string) {
+    const raw = attribute(node,key)?.trim();
+    if (!raw || !/^[+-]?\d+$/u.test(raw)) return undefined;
+    const value = Number(raw);
+    return value >= 0 && value <= 27273042316900 ? value : undefined;
+  }
+  const anchors = (childOoxmlElements(content, ns, undefined) as XmlElement[]).flatMap(anchor => {
+    const kind = anchor.name.localName;
+    if (kind !== 'relSizeAnchor' && kind !== 'absSizeAnchor') return [];
+    const [start, end, shape, extra] = nodes(anchor);
+    if (!shape || extra || start?.name.localName !== 'from') return [];
+    const from = marker(start);
+    const element = object(shape);
+    if (!element || !from) return [];
+    const to = kind === 'relSizeAnchor' && end?.name.localName === 'to' ? marker(end) : undefined;
+    const ext = kind === 'absSizeAnchor' && end?.name.localName === 'ext' ? end : undefined;
+    const width = extent(ext, 'cx');
+    const height = extent(ext, 'cy');
+    if (!to && (width === undefined || height === undefined)) return [];
+    return [Object.freeze({kind, from, ...(to ? {to} : {width,height}), element})];
+  });
+  return Object.freeze({...target, anchors: Object.freeze(anchors)});
 }
 
 export function readPptxChartAxes(area: XmlElement | undefined) {
@@ -79,7 +147,17 @@ export function readPptxChartAxes(area: XmlElement | undefined) {
     const id = valueOf(axis,'axId');
     if (!type || !id) return [];
     const scaling = child(axis,'scaling');
-    return [Object.freeze(compact({ type, id, crossAxisId: valueOf(axis,'crossAx'),
+    const title = child(axis, 'title');
+    const display = child(axis, 'dispUnits');
+    const unitLabel = child(display, 'dispUnitsLbl');
+    return [Object.freeze(compact({ type, id,
+      ...(display ? { displayUnits: Object.freeze(compact({
+        builtIn: valueOf(display, 'builtInUnit'), custom: finite(valueOf(display, 'custUnit')),
+        label: unitLabel && readChartTitle(unitLabel),
+      })) } : {}),
+      tickLabelSkip: finite(valueOf(axis, 'tickLblSkip')), tickMarkSkip: finite(valueOf(axis, 'tickMarkSkip')),
+      ...(title ? { title:readChartTitle(title), titleEditable:editableChartText(title) } : {}),
+      crossAxisId: valueOf(axis,'crossAx'),
       position: positions.get(valueOf(axis,'axPos') ?? ''), hidden: truth(valueOf(axis,'delete')),
       reversed: valueOf(scaling,'orientation') === 'maxMin', minimum: finite(valueOf(scaling,'min')),
       maximum: finite(valueOf(scaling,'max')), logBase: finite(valueOf(scaling,'logBase')),
@@ -99,16 +177,24 @@ function readStylePart(entries: Entries, model: PackageModel, relation: Relation
 }
 
 export function readPptxChartStyleParts(entries: Entries, model: PackageModel, part: string) {
-  const relations = pptxRelationshipsFor(model,part) as Relationship[];
+  const relations = pptxRelationshipsFor(model,part) as readonly Relationship[];
   const read = (kind: string, localName: string) => readStylePart(entries,model,
     relations.find(relation => relation.type === chartStyleRelationship + kind), localName);
   const style = read('chartStyle','chartStyle');
   const palette = read('chartColorStyle','colorStyle');
   const drawing = new Set<string>([OOXML_NAMESPACE.drawingml, OOXML_NAMESPACE.strictDrawingml]);
   const color = new Set(['srgbClr','scrgbClr','hslClr','sysClr','schemeClr','prstClr']);
+  const roleRefs=(role:XmlElement)=>Object.freeze(nodes(role).flatMap(ref=>{
+    if (!['lnRef','fillRef','effectRef','fontRef'].includes(ref.name.localName)) return [];
+    const paint=(childOoxmlElements(ref,undefined,undefined) as XmlElement[]).find(el=>
+      drawing.has(el.name.namespaceUri) && color.has(el.name.localName));
+    return [Object.freeze({ref:ref.name.localName,index:attribute(ref,'idx'),
+      ...(paint ? {kind:paint.name.localName,value:attribute(paint,'val')} : {})})];
+  }));
   return Object.freeze({
     ...(style ? { stylePart: Object.freeze({ ...style.linked, id: attribute(style.element,'id'),
       elementStyles: Object.freeze(nodes(style.element).map(child => child.name.localName)),
+      roles:Object.freeze(nodes(style.element).map(child=>Object.freeze({role:child.name.localName,refs:roleRefs(child)}))),
     }) } : {}),
     ...(palette ? { colorStyle: Object.freeze({ ...palette.linked, id: attribute(palette.element,'id'),
       method: attribute(palette.element,'meth'), colors: Object.freeze((childOoxmlElements(palette.element, undefined, undefined) as XmlElement[])
@@ -145,14 +231,50 @@ export function readPptxChartExtension(root: XmlElement) {
   });
 }
 
-export function readPptxSlideChartExtensions(entries: Entries, relationships: readonly Relationship[]) {
-  return Object.freeze(relationships.flatMap(relation => {
-    if (relation.type !== chartExtensionRelationship) return [];
-    const target = linkedPart(entries, relation);
-    if (!target) return [];
-    const root = linkedXmlRoot(entries, target.partPath);
-    if (root?.name.namespaceUri !== chartExtensionNamespace || root.name.localName !== 'chartSpace') return [];
-    return [Object.freeze({ ...target, ...readPptxChartExtension(root) })];
+export function linkedPptxChartExtension(entries: Entries, pkg: PackageModel, relation: Relationship | undefined) {
+  if (relation?.type !== chartExtensionRelationship) return undefined;
+  const target = linkedPart(entries, relation);
+  if (!target || ooxmlContentTypeForPart(pkg.contentTypes, target.partPath) !== 'application/vnd.ms-office.chartex+xml') return undefined;
+  const root = linkedXmlRoot(entries, target.partPath);
+  if (root?.name.namespaceUri !== chartExtensionNamespace || root.name.localName !== 'chartSpace') return undefined;
+  return Object.freeze({ ...target, ...readPptxChartExtension(root) });
+}
+
+const chartNamespaces = new Set([...SUPPORTED_PPTX_NAMESPACES, chartExtensionNamespace]);
+
+export function readPptxSlideChartExtensions(entries: Entries, relationships: readonly Relationship[], slide: XmlElement, pkg: PackageModel) {
+  if (!relationships.some(relation => relation.type === chartExtensionRelationship)) return Object.freeze([]);
+  // Inspect the effective ChartEx choice independently of the rendered fallback.
+  // An unused relationship, even to a valid chart part, is not a slide object.
+  let selected: XmlElement | undefined;
+  try {
+    const document = processMarkupCompatibility({ kind: 'document', children: [slide] }, chartNamespaces);
+    selected = childOoxmlElements(document, slide.name.namespaceUri, 'sld')[0];
+  } catch {
+    // The optional choice can itself require unsupported markup.
+    return Object.freeze([]);
+  }
+  const strict = slide.name.namespaceUri === OOXML_NAMESPACE.strictPresentationml;
+  const drawing = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+  const rel = strict ? OOXML_NAMESPACE.strictRelationshipAttributes : OOXML_NAMESPACE.relationshipAttributes;
+  const hosts = new Map(relationships.map(item => [item.id,item]));
+  const frames: XmlElement[] = [];
+  function collect(tree: XmlElement | undefined) {
+    for (const shape of nodes(tree)) {
+      if (shape.name.localName === 'grpSp') collect(shape);
+      else if (shape.name.localName === 'graphicFrame') frames.push(shape);
+    }
+  }
+  collect(child(child(selected,'cSld'),'spTree'));
+  return Object.freeze(frames.flatMap(frame => {
+    const shapeId = attribute(child(child(frame,'nvGraphicFramePr'),'cNvPr'),'id');
+    const graphic = childOoxmlElements(frame, drawing, 'graphic')[0];
+    const data = child(graphic,'graphicData');
+    if (!shapeId || !data || attribute(data,'uri') !== chartExtensionNamespace) return [];
+    const reference = childOoxmlElements(data, chartExtensionNamespace, 'chart')[0];
+    const id = reference && getOoxmlAttribute(reference, rel, 'id');
+    const linked = id && linkedPptxChartExtension(entries, pkg, hosts.get(id));
+    return linked ? [Object.freeze({ shapeId, ...linked })] : [];
   }));
 }
 

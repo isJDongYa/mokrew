@@ -14,8 +14,13 @@ export function copiedPptxCommentId(id: string, slideId: string): string {
 }
 
 export function copyPptxModernCommentPart(entries: Map<string, Uint8Array>, original: string, target: string,
-  originalSlideId: string, copySlideId: string): void {
+  originalSlideId: string, copySlideId: string, creationId?: number): void {
   const document = parseOoxmlXml(readArchiveText(entries, original), original) as { children: XmlNode[] };
+  rebindPptxModernCommentPart(document, originalSlideId, copySlideId, creationId);
+  writeArchiveText(entries, target, serializeOoxmlXml(document));
+}
+
+export function rebindPptxModernCommentPart(document: { children: XmlNode[] }, originalSlideId: string, copySlideId: string, creationId?: number): void {
   const attribute = (name: string) => ooxmlName('', name, '');
   const visit = (nodes: XmlNode[]) => {
     for (const raw of nodes) {
@@ -25,6 +30,9 @@ export function copyPptxModernCommentPart(entries: Map<string, Uint8Array>, orig
       if (namespaceUri === namespace.powerpoint2013Command && localName === 'sldMk'
         && getOoxmlAttribute(node, '', 'sldId') === originalSlideId) {
         setOoxmlAttribute(node, attribute('sldId'), copySlideId);
+        if (creationId !== undefined && getOoxmlAttribute(node, '', 'cId') !== undefined) {
+          setOoxmlAttribute(node, attribute('cId'), String(creationId));
+        }
       }
       if (namespaceUri === namespace.powerpoint2018Comments && (localName === 'cm' || localName === 'reply')) {
         const id = getOoxmlAttribute(node, '', 'id');
@@ -34,5 +42,4 @@ export function copyPptxModernCommentPart(entries: Map<string, Uint8Array>, orig
     }
   };
   visit(document.children);
-  writeArchiveText(entries, target, serializeOoxmlXml(document));
 }

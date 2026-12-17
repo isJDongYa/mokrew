@@ -92,7 +92,9 @@ export async function checkPptxCommentMonikersDesktop({
   await shot('pptx-52-comment-monikers-context-free-page-anchor');
 
   const original = (await view()).slides[1].modernComments;
-  await hit('resolve the bodyless modern thread', card(drawingId) + ' button[aria-label="解决批注"]');
+  await evaluate(ui(card(drawingId)) + '.scrollIntoView({block:"nearest"})');
+  await hit('open the modern comment actions', card(drawingId) + ' button[aria-label="更多批注操作"]');
+  await hit('resolve the bodyless modern thread', '.overlay-layer [role="menuitem"][aria-label="解决批注"]');
   await show(card(drawingId) + ' .word-comment-resolved', '已解决');
   await saveDocument();
   await reopenSavedOffice(name, first);

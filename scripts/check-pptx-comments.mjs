@@ -313,11 +313,11 @@ test('PPTX parses optional thread and reply text and every ordered DrawingML and
     assert.deepEqual(page.comments.items[0].anchor, drawing.anchor);
     assert.equal(page.comments.nextOffset, 1);
     assert.equal(Object.hasOwn(page.comments.items[0], 'text'), false);
-    assert.deepEqual(read({ offset: 1, limit: 1 }).comments.items[0].anchor, text.anchor);
+    assert.deepEqual(read({ snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 1, limit: 1 }).comments.items[0].anchor, text.anchor);
     const notes = read({ commentId: drawing.meta.nodeId, limit: 1 });
     assert.equal(notes.replies.nextOffset, 1);
     assert.equal(Object.hasOwn(notes.replies.items[0], 'text'), false);
-    assert.equal(read({ commentId: drawing.id, offset: 1, limit: 1 }).replies.items[0].text, '');
+    assert.equal(read({ commentId: drawing.id, snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 1, limit: 1 }).replies.items[0].text, '');
     assert.deepEqual(session.serialize(), readFileSync(join(fixtures, multiName)));
     assert.equal((await session.validateSchema({})).invalidParts, 0);
   } finally { session.close() }

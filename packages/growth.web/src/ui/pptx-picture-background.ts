@@ -1,3 +1,4 @@
+import { findBackground } from '@mokrew/document/drawing/pptx-picture-effects';
 import { button, element, input, textButton } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
 import { decodePictureData, encodedPicture, pictureBitmap, pictureSurface } from './pptx-picture-batch.js';
@@ -5,53 +6,6 @@ import type { Workbench } from './web.js';
 
 type Frame = { mime: string; base64: string };
 type Result = ReturnType<typeof encodedPicture>;
-
-function findBackground(image: ImageData, tolerance: number) {
-  const { width,height,data } = image;
-  const bins = new Map<number,{ count:number; red:number; green:number; blue:number }>();
-  const perimeter = (visit: (index: number) => void) => {
-    for (let x=0; x<width; x++) { visit(x); visit((height-1)*width+x) }
-    for (let y=1; y<height-1; y++) { visit(y*width); visit(y*width+width-1) }
-  };
-  perimeter(index => {
-    const i=index*4;
-    if (data[i+3]! < 12) return;
-    const red=data[i]!,green=data[i+1]!,blue=data[i+2]!;
-    const bin = (red>>4)<<8 | (green>>4)<<4 | (blue>>4);
-    const row = bins.get(bin) ?? { count:0,red:0,green:0,blue:0 };
-    row.count++; row.red+=red; row.green+=green; row.blue+=blue;
-    bins.set(bin,row);
-  });
-  const ordered = [...bins.values()].sort((a,b) => b.count-a.count);
-  const largest = ordered[0]?.count ?? 1;
-  const palette = ordered.slice(0,6).filter(bin => bin.count > largest*.16)
-    .map(bin => [bin.red/bin.count,bin.green/bin.count,bin.blue/bin.count] as const);
-  const maximum = tolerance*tolerance*3;
-  const states = new Uint8Array(width*height);
-  const queue = new Uint32Array(states.length);
-  let read=0,write=0,removed=0;
-  function add(index: number) {
-    if (states[index]) return;
-    const i=index*4;
-    const r=data[i]!,g=data[i+1]!,b=data[i+2]!,a=data[i+3]!;
-    const similar = a<12 || palette.some(([red,green,blue]) =>
-      (r-red)**2+(g-green)**2+(b-blue)**2 <= maximum);
-    states[index] = similar ? 1 : 2;
-    if (!similar) return;
-    queue[write++] = index;
-    if (a>=12) removed++;
-  }
-  perimeter(add);
-  while (read<write) {
-    const index=queue[read++]!;
-    const column=index%width;
-    if (column) add(index-1);
-    if (column<width-1) add(index+1);
-    if (index>=width) add(index-width);
-    if (index+width<states.length) add(index+width);
-  }
-  return { mask:states,remaining:states.length-write,removed };
-}
 
 function paintMask(image: ImageData, mask: Uint8Array, boundary: boolean): void {
   const { width,data } = image;

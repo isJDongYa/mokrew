@@ -14,7 +14,7 @@ const tab = caption => ribbon + ' [role=tab][aria-label=' + JSON.stringify(capti
 
 export async function checkPptxChartOwnershipDesktop(context) {
   const { activeDocument, evaluate, hit, host, openOffice, passed, project, reopenSavedOffice,
-    resize, saveDocument, savedChecklistSamples, shot, ui, until, valueOf, waitForForm } = context;
+    resize, saveDocument, savedChecklistSamples, shot, ui, until, valueOf, waitForForm, mouseClick } = context;
   const ready = (selector, description) => until(() => evaluate('Boolean(' + ui(selector) + ')'), description);
   const deck = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
   const chart = (model, index) => model.slides[index - 1]?.elements.find(item => item.id === '5' && item.type === 'chart');
@@ -48,6 +48,17 @@ export async function checkPptxChartOwnershipDesktop(context) {
     })()`), 'open the native chart data grid');
     const field = form + ' input[aria-label="系列 1 · 数值 · 1"]';
     await ready(field, 'show the first cell of the series value column');
+    await mouseClick(form + ' [data-source-address="Chart Data!C3"]');
+    const source = await evaluate(`(() => {
+      const grid = ${ui(field)}.closest('form');
+      const c3 = grid.querySelector('[data-source-address="Chart Data!C3"]');
+      const clip = new DataTransfer();
+      clip.setData('text/plain', '67\\t99');
+      c3.dispatchEvent(new ClipboardEvent('paste', { clipboardData:clip, cancelable:true, bubbles:true }));
+      return [${ui(field)}.dataset.sourceAddress,c3.value,
+        grid.parentNode.querySelector('.office-slide-chart-data-source').textContent];
+    })()`);
+    assert.deepEqual(source,['Chart Data!B2','35','嵌入工作簿 · Chart Data!C3']);
     await valueOf(field, String(firstValue));
     await hit('edit the embedded chart values', form + ' button[type=submit]');
     await waitForForm();

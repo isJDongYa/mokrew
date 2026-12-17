@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { isPptxDiagramComposite } from '@mokrew/document/drawing/pptx-diagram-layouts';
 import { randomUUID } from 'node:crypto';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { allocatePptxDiagramParts, pptxDiagramCreationSlots } from '../ast/diagramCreation.js';
@@ -6,6 +7,7 @@ import { pptxDrawingMarkupProfile } from '../ast/drawingCreation.js';
 import { freezePptxTextMarkup } from '../ast/textBody.js';
 import { createPptxDiagramNodes } from '../presentation/diagramCreation.js';
 import { relativeTarget } from '../presentation/editorXmlSupport.js';
+import { pptxContentPlacement, withPptxContentPlaceholder } from './placeholderContent.js';
 import { removeDrawings } from './deleteShape.js';
 import { projectCurrentPptxDiagram } from './diagram.js';
 import { currentPptxDiagramPicture } from './diagramPicture.js';
@@ -20,23 +22,40 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
   const direct = slide.directElements ?? slide.elements;
   const directIds = new Set(direct.map(shape => shape.id));
   const picture = command.kind === 'presentation.convertPicturesToDiagram';
-  const ids = picture ? command.shapeIds : [command.shapeId];
+  const placement = command.placeholderId === undefined ? undefined : pptxContentPlacement(ast,slide,command,'diagram');
+  if (placement && (picture || !Array.isArray(command.labels) || command.labels.some(text => typeof text !== 'string' || !label(text)))) {
+    throw new TypeError('Choose a text diagram and provide a label for every placeholder node');
+  }
+  const ids = picture ? command.shapeIds : [placement?.id ?? command.shapeId];
   if (!Array.isArray(ids) || ids.length < (picture ? 2 : 1) || ids.length > 12 || new Set(ids).size !== ids.length) {
     throw new Error('Select a text list or between two and twelve embedded pictures');
   }
   const selected = slide.elements.filter(shape => ids.includes(shape.id));
-  if (selected.length !== ids.length || selected.some(shape => !directIds.has(shape.id) || shape.placeholder
+  if (selected.length !== ids.length || selected.some(shape => !directIds.has(shape.id) || shape.placeholder && !placement
     || shape.locks?.noSelect || shape.type !== (picture ? 'image' : 'shape')
     || shape.bounds.width <= 0 || shape.bounds.height <= 0)) {
     throw new Error('SmartArt conversion requires editable top-level objects with native bounds');
   }
   const anchor = selected[0];
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
-  const cards = picture ? selected.map(shape => ({
+  const cards = placement ? command.labels.map(text => ({ label:label(text), level:0 })) : picture ? selected.map(shape => ({
     label:label(shape.description || shape.title || shape.name), size:shape.bounds,
     ...currentPptxDiagramPicture(ast,slide,shape,profile,sourceEntries),
-  })) : (anchor.textBody?.paragraphs ?? []).map(item => label(item.text)).filter(Boolean).map(text => ({ label:text }));
+  })) : (anchor.textBody?.paragraphs ?? []).filter(item => item.text?.trim()).map(item => ({
+    label: item.text, level: item.level ?? 0,
+  }));
   if (cards.length < 2 || cards.length > 12) throw new Error('Select a text shape with two to twelve items');
+  const layout = command.layout;
+  if (layout !== undefined) {
+    if (picture ? layout !== 'picture' : !['process','hierarchy'].includes(layout) && !isPptxDiagramComposite(layout)) {
+      throw new TypeError('The diagram layout does not match the source objects');
+    }
+    if (layout === 'hierarchy' && !cards.some(card => card.level > 0)) {
+      for (const card of cards.slice(1)) card.level = 1;
+    } else if (!picture && layout !== 'hierarchy' && cards.some(card => card.level > 0)) {
+      throw new Error('Select a hierarchy layout to preserve a multi-level outline');
+    }
+  }
   const bounds = unionBounds(selected);
   const parts = allocatePptxDiagramParts(ast.source,slide.id,anchor.id);
   const relationshipIds = allocateDiagramRelationshipIds(ast,slide.id,anchor.id);
@@ -46,7 +65,7 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
     ...(anchor.description === undefined ? {} : {descr:anchor.description}),
   });
   const { graphic, documents, images } = createPptxDiagramNodes({
-    profile,selection:{ picture,cards,bounds },identity,ids:relationshipIds,
+    profile,selection:{ picture,cards,bounds,layout },identity,ids:relationshipIds,
     newId:() => '{' + randomUUID().toUpperCase() + '}',
   });
   const markup = Object.freeze(Object.fromEntries(Object.entries(documents).map(([slot, element]) => {
@@ -65,14 +84,16 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
   const diagram = projectCurrentPptxDiagram(ast,slide,markup,sourceEntries);
   const shapeKey = id => 'pptx:shape:' + slide.id + ':' + id;
   const slideKey = 'pptx:slide:' + slide.id;
-  const shape = Object.freeze({
+  const shape = withPptxContentPlaceholder(Object.freeze({
     type:'diagram',id:anchor.id,name:identity.name,title:anchor.title,description:anchor.description,
     decorative:anchor.decorative,hidden:anchor.hidden,clickAction:anchor.clickAction,hoverAction:anchor.hoverAction,
     bounds,rotation:0,flipHorizontal:false,flipVertical:false,transformExplicit:true,locks:Object.freeze({}),
     graphicUri:profile.drawingml.replace(/\/main$/u,'/diagram'),
     relationshipIds:Object.freeze(Object.entries(relationshipIds).filter(([slot])=>slot!=='drawing').map(([,id])=>id)),
     text:'',diagram,diagramMarkup:markup,meta:modified(anchor.meta),
-  });
+  }), placement ? { ...placement, source:{ ...anchor,
+    placeholderSources:Object.freeze({ ...anchor.placeholderSources, transform:'direct' }),
+  } } : {});
   const removed = new Set(selected.slice(1).map(item=>item.id));
   const changed = new Map();
   const replace = (elements, changes) => Object.freeze(removeDrawings(elements,removed,changes)
@@ -89,6 +110,7 @@ export function createPptxAstDiagram(ast, command, sourceEntries) {
   const edits = Object.freeze({
     kind:'insertDiagram',slideId:slide.id,shapeId:anchor.id,sourceIds:Object.freeze(selected.map(item=>item.id)),
     identity, syntax:freezePptxTextMarkup(graphic), markup, relationshipIds,
+    ...(placement ? { placeholder:placement.placeholder } : {}),
   });
   const text = ast.textBodiesBySlide[slide.id];
   const meta = modified(ast.meta);

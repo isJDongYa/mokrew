@@ -34,11 +34,11 @@ export async function checkPptxShapeLinkDesktop(context) {
   const shape = page + ' [data-slide-shape="2"]';
   await until(() => evaluate('Boolean(' + ui(shape) + ')'), 'the linked shape appears in edit mode');
   await mouseClick(shape);
-  await hit('show native drawing actions', '.document-ribbon:not([hidden]) [role=tab][aria-label="对象格式"]');
+  await hit('show native drawing actions', '.document-ribbon:not([hidden]) [role=tab][data-office-tab="shape"]');
   await hit('open the selected shape’s hyperlink dialog', '.document-ribbon:not([hidden]) button[aria-label="对象超链接"]:not(:disabled)');
   await evaluate(`(() => {
     const form = document.querySelector('.form-popover form');
-    form.querySelector('input[aria-label="网址"]').value = ${JSON.stringify(target)};
+    form.querySelector('input[aria-label="对象的网址或本机文件"]').value = ${JSON.stringify(target)};
     form.querySelector('input[aria-label="屏幕提示"]').value = ${JSON.stringify(tooltip)};
     form.requestSubmit();
   })()`);
@@ -71,6 +71,11 @@ export async function checkPptxShapeLinkDesktop(context) {
   assert.deepEqual(cold.sibling, original.sibling);
   const link = page + ' .office-slide-link[role=link][title=' + JSON.stringify(tooltip) + ']';
   await until(() => evaluate('Boolean(' + ui(link) + ')'), 'show the link and screen tip read from the cold file');
+  await evaluate(`${ui(link)}.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })`);
+  await until(() => evaluate(`(() => {
+    const node = ${ui(link)}, bounds = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(bounds.x + bounds.width/2, bounds.y + bounds.height/2));
+  })()`), 'bring the saved shape link into the visible canvas');
   // Record the call after a trusted click without starting a browser or making a request.
   await evaluate(`(() => {
     window.pptxExternalAudit = [];

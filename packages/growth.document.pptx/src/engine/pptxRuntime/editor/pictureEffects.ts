@@ -8,6 +8,7 @@ type EffectCommand = Readonly<{
   kind: string;
   transparency?: number;
   brightness?: number;
+  mapping?: 'none' | 'grayscale' | 'monochrome';
   contrast?: number;
   color?: string | null;
   sourceOpacity?: number;
@@ -54,6 +55,26 @@ export function editPptxPictureEffectMarkup(markup: PictureEffectMarkup, command
     if (!existing.length) return updatePptxPictureEffectMarkup(markup, replacements, effect);
     replacements.set(existing[0]!.node, effect);
     return updatePptxPictureEffectMarkup(markup, replacements);
+  }
+
+  if (command.kind === 'presentation.setImageLuminance' && command.mapping !== undefined) {
+    if (!['none','grayscale','monochrome'].includes(command.mapping) ||
+        command.brightness !== undefined || command.contrast !== undefined) {
+      throw new TypeError('Specify a picture recoloring mode separately from brightness and contrast');
+    }
+    const existing = effects.filter(({value}) => value.kind === 'grayscl' || value.kind === 'duotone');
+    for (const item of existing) replacements.set(item.node, undefined);
+    if (command.mapping === 'none') return existing.length ? updatePptxPictureEffectMarkup(markup, replacements) : markup;
+    const colors = command.mapping === 'grayscale' ? [] : [validateColor(command.color),'#FFFFFF'];
+    const kind = colors.length ? 'duotone' : 'grayscl';
+    const node = element(namespace, kind, {}, colors.map(color => element(namespace, 'srgbClr', {val:color.slice(1)})));
+    declareNamespace(node,namespace);
+    const value = colors.length ? {kind,colors:Object.freeze(colors.map(color=>Object.freeze({color})))} : {kind};
+    if (existing.length===1 && JSON.stringify(existing[0]!.value)===JSON.stringify(value)) return markup;
+    const effect = snapshotPptxPictureEffect(node,value);
+    if (!existing.length) return updatePptxPictureEffectMarkup(markup,replacements,effect);
+    replacements.set(existing[0]!.node,effect);
+    return updatePptxPictureEffectMarkup(markup,replacements);
   }
 
   if (command.kind === 'presentation.setImageLuminance') {

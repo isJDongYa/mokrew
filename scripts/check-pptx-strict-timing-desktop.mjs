@@ -60,7 +60,11 @@ export async function checkPptxStrictTimingDesktop(context) {
       })()`);
       const { transition } = await scoped(page);
       assert.ok(result && !result.mode, JSON.stringify([page,transition,result]));
-      assert.equal(result.duration,500);
+      // The seven reference slides specify med and omit an explicit duration.
+      // Match the 0.75 s External medium-speed reference used by the Ribbon.
+      assert.equal(transition.speed, 'med');
+      assert.equal(transition.durationMs, undefined);
+      assert.equal(result.duration, 750);
       assert.ok(result.rect.width > 150 && result.rect.height > 60, JSON.stringify(result.rect));
       const first = result.frames[0];
       const rest = result.frames.slice(1);
@@ -278,8 +282,13 @@ async function checkTransitionPixels(context) {
   };
   const near = (actual, expected) => assert.ok(actual.every((value,index) => Math.abs(value-expected[index]) < 12),
     JSON.stringify({actual,expected}));
+  // A full-width slide leaves no matte on either side. Keep both side
+  // probes on screen, outside the actual slide viewport.
+  await context.resize(1536,780);
   await openOffice(basename(pixels),canvas(1));
-  await hit('enter editor for two-color fixture','.document-mode[aria-label="编辑"]');
+  const mode = async () => (await context.host.runtime.dispatch('document.status', { id: await context.activeDocument() })).mode;
+  if ((await mode()) === 'read') await hit('enter editor for two-color fixture','.document-mode[aria-label="编辑"]');
+  await until(async () => (await mode()) === 'edit', 'two-color fixture is editable');
   await present();
   for (const [page, spokes, duration] of [[2,1,1000],[3,4,1000],[4,8,1000],[11,4,250]]) {
     const bounds = await reset();
@@ -322,7 +331,11 @@ async function checkTransitionPixels(context) {
     const colors = await paint(bounds,points);
     near(colors[0],pull ? red : yellow);
     near(colors[1],pull ? green : blue);
-    near((await paint({...bounds,left:bounds.left-6,width:5},[[.5,.5]]))[0],[32,33,38]);
+    const matte = await evaluate('getComputedStyle(' + ui(stage) + '.closest(".office-slideshow-stage")).backgroundColor');
+    assert.match(matte, /^rgb\(\d+, \d+, \d+\)$/u);
+    assert.ok(bounds.left>=6 && bounds.right+6<=1536,JSON.stringify(bounds));
+    near((await paint({...bounds,left:bounds.left-6,width:5},[[.5,.5]]))[0], matte.match(/\d+/gu).map(Number));
+    near((await paint({...bounds,left:bounds.right+1,width:5},[[.5,.5]]))[0], matte.match(/\d+/gu).map(Number));
     await shot('strict-transition-'+(pull?'pull':'cover')+'-source-layers');
     samples.push({page,pull,state,points,colors});
   }

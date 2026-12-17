@@ -37,6 +37,62 @@ const TRANSITION_EFFECT_SCHEMAS = Object.freeze({
   zoom: Object.freeze({ direction: IN_OUT_DIRECTIONS }),
 });
 
+// MS-PPTX §§5.1, 5.2. The file format also permits effects for which
+// slideshow playback uses the fallback supplied by the author.
+const LEFT_RIGHT = new Set(['l', 'r']);
+const SIDE = { direction: SIDE_DIRECTIONS };
+const HORIZONTAL = { direction: LEFT_RIGHT };
+const ORIENTED = { direction: ORIENTATIONS };
+const EXTENSIONS = Object.freeze({
+  conveyor: HORIZONTAL, ferris: HORIZONTAL, flip: HORIZONTAL, gallery: HORIZONTAL, switch: HORIZONTAL,
+  doors: ORIENTED, window: ORIENTED,
+  flash: {}, honeycomb: {}, pan: SIDE, vortex: SIDE,
+  warp: { direction: IN_OUT_DIRECTIONS },
+  flythrough: { direction: IN_OUT_DIRECTIONS, hasBounce: true },
+  glitter: { direction: SIDE_DIRECTIONS, pattern: new Set(['diamond', 'hexagon']) },
+  prism: { ...SIDE, isContent: true, isInverted: true },
+  reveal: { ...HORIZONTAL, throughBlack: true },
+  ripple: { direction: new Set([...CORNER_DIRECTIONS, 'center']) },
+  shred: { direction: IN_OUT_DIRECTIONS, pattern: new Set(['strip', 'rectangle']) },
+  wheelReverse: { spokes: true },
+  prstTrans: { invX: true, invY: true, preset: new Set(['fallOver', 'drape', 'curtains', 'wind', 'prestige', 'fracture',
+    'crush', 'peelOff', 'pageCurlDouble', 'pageCurlSingle', 'airplane', 'origami']) },
+  morph: {},
+});
+const EXTENSION_FLAGS = ['isContent', 'isInverted', 'invX', 'invY', 'hasBounce'];
+const EXTENSION_ATTRIBUTES = { direction: 'dir', throughBlack: 'thruBlk', preset: 'prst' };
+export const pptx2010TransitionAttributes = Object.freeze(Object.fromEntries(Object.entries(EXTENSIONS)
+  .filter(([key]) => !['prstTrans', 'morph'].includes(key))
+  .map(([key, schema]) => [key, Object.freeze(Object.fromEntries(
+    Object.keys(schema).map(name => [name, EXTENSION_ATTRIBUTES[name] ?? name])))])));
+
+export function editablePptxExtensionTransition(effect) {
+  return Object.hasOwn(EXTENSIONS, effect?.type)
+    && (effect.type !== 'prstTrans' || EXTENSIONS.prstTrans.preset.has(effect.preset));
+}
+
+export function validatePptxExtensionTransition(effect) {
+  if (!effect) return;
+  const schema = Object.hasOwn(EXTENSIONS, effect.type) ? EXTENSIONS[effect.type] : {};
+  for (const key of EXTENSION_FLAGS) validateBooleanProperty(effect, effect.type, schema, key);
+  validateEnumProperty(effect, effect.type, schema, 'pattern');
+  if (effect.preset !== undefined && effect.type !== 'prstTrans') throw new TypeError('PPTX preset requires prstTrans');
+  if (!editablePptxExtensionTransition(effect)) return;
+  validateEnumProperty(effect, effect.type, schema, 'direction');
+  validateEnumProperty(effect, effect.type, schema, 'orientation');
+  validateBooleanProperty(effect, effect.type, schema, 'throughBlack');
+  validateSpokes(effect, effect.type, schema);
+}
+
+// A type change is a replacement of the effect child. The slide timing and
+// sound belong to the parent transition, not to the old effect.
+export function patchPptxTransition(previous, patch) {
+  const prior = patch.type === undefined || patch.type === previous?.type ? previous :
+    Object.fromEntries(Object.entries(previous ?? {}).filter(([name]) =>
+      ['durationMs', 'advanceAfterMs', 'advanceOnClick', 'speed', 'sound', 'stopSound'].includes(name)));
+  return Object.fromEntries(Object.entries({ type: 'none', ...prior, ...patch }).filter(([, value]) => value !== null));
+}
+
 export function validatePptxTransitionEffect(transition) {
   const type = transition?.type;
   if (typeof type !== 'string' || type.length === 0) throw new TypeError('PPTX transition.type must be a non-empty string');

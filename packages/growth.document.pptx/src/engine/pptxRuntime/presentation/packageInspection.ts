@@ -1,8 +1,12 @@
+import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { inspectOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { inspectPptxRelationshipRules } from './relationshipPolicy.js';
+import { pptxThumbnails } from './thumbnails.js';
+import { pptxSchemaReport } from './schemaReport.js';
 import { inspectPptxPackage } from './package.js';
 import { inspectPresentationXmlSource } from './sourceInspection.js';
 
@@ -26,7 +30,7 @@ type Signature = {
   part?: unknown; origin?: string; status: string; signingTime?: string; timeFormat?: string; reason?: string;
   coverage?: SignatureReference[]; certificates?: SignatureCertificate[];
 };
-const sections = ['overview', 'parts', 'relationships', 'zip', 'compatibility', 'source-elements', 'source-attributes', 'signatures'] as const;
+const sections = ['overview', 'parts', 'relationships', 'zip', 'compatibility', 'source-elements', 'source-attributes', 'signatures', 'relationship-rules'] as const;
 type Section = typeof sections[number];
 const pageSize = 40;
 const vmlDrawingContentType = 'application/vnd.openxmlformats-officedocument.vmldrawing';
@@ -79,7 +83,7 @@ function inspectCompatibility(bytes: Uint8Array, part: string): Row[] {
 }
 
 export function inspectPptxSourceEntries(entries: Entries, sourceName: string, physical: readonly PhysicalEntry[],
-  request: Record<string, unknown>, signal?: AbortSignal) {
+  request: Record<string, unknown>, signal?: AbortSignal, coverReplaced = false) {
   signal?.throwIfAborted();
   const inspection = inspectPptxPackage(entries);
   const { packageModel, profile, parts, identity, contentType } = inspection;
@@ -105,20 +109,33 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
   }
   let rows: Row[] = [];
   if (section === 'overview') {
+    const thumbnails = pptxThumbnails(entries,packageModel);
+    const root = thumbnails.filter(ref=>!ref.source);
+    const active = root.filter(ref=>ref.partPath && entries.has(ref.partPath));
     const extension = /\.([^.]+)$/u.exec(sourceName)?.[1]?.toLowerCase();
     rows = [{ key: main, detail: { identity, family: profile.conformance, contentType, partCount: entries.size,
       slideCount: parts.slides.length, signatureCount: packageModel.specialParts.signatures.length,
-      thumbnail: packageModel.specialParts.thumbnails.join('\n'), mismatch: extension !== identity ? extension : undefined } }];
+      thumbnail: active.map(ref=>ref.partPath).join('\n'),
+      thumbnailType: active.map(ref=>ref.contentType).join('\n'), thumbnailCount: root.length,
+      partThumbnailCount: thumbnails.length-root.length, thumbnailProblems: thumbnails.reduce((n,ref)=>n+ref.problems.length,0),
+      thumbnailPolicy: active.length ? 'thumbnail-preserve' : 'thumbnail-no-create',
+      ...(active.length ? { thumbnailRefreshed: false, coverReplaced } : {}),
+      mismatch: extension !== identity ? extension : undefined } }];
     for (const [key, value] of Object.entries(packageModel.properties.core)) {
       if (typeof value === 'string' || typeof value === 'number') rows.push({ key, detail: { value } });
     }
+  } else if (section === 'relationship-rules') {
+    rows = inspectPptxRelationshipRules(entries,packageModel,signal);
   } else if (section === 'parts') {
     rows = [...entries].map(([key, bytes]) => ({ key, detail: { contentType: contentTypeFor(key), bytes: bytes.byteLength } }));
   } else if (section === 'relationships') {
+    const previews = new Map(pptxThumbnails(entries,packageModel).map(ref=>[ref.link,ref]));
     rows = packageModel.relationshipSets.flatMap(set => set.relationships.map((relationship: Relationship) => ({
       key: relationship.id, detail: { part: set.relationshipPart, source: set.sourcePart || '/', type: relationship.type,
         mode: relationship.targetMode, target: relationship.target, resolvedTarget: relationship.resolvedTarget,
-        diagnostic: relationship.diagnostic },
+        diagnostic: relationship.diagnostic,
+        ...(previews.has(relationship) ? { thumbnailType: previews.get(relationship)?.contentType,
+          thumbnailProblems: previews.get(relationship)?.problems.length } : {}) },
     })));
   } else if (section === 'zip') {
     rows = physical.map(({ name, ...detail }) => ({ key: name, detail }));
@@ -148,13 +165,11 @@ export function inspectPptxSourceEntries(entries: Entries, sourceName: string, p
   return { section, part: path, xmlParts, rows: filtered.slice(offset, offset + pageSize), total: filtered.length, offset, pageSize };
 }
 
-export async function validatePptxSchema(entries: Entries, request: Record<string, unknown>, signal?: AbortSignal) {
+export async function validatePptxSchema(source: Entries | Uint8Array, request: Record<string, unknown>, signal?: AbortSignal, original?: Entries) {
+  signal?.throwIfAborted();
+  const entries = source instanceof Uint8Array ? readOoxmlArchive(source, { packIri: true }) : source;
   const inspection = inspectPptxPackage(entries);
   const target = typeof request.part === 'string' ? request.part : undefined;
   if (target && !entries.has(target)) throw new Error('请选择当前演示文稿中的 XML 部件。');
-  const parts = [...entries.keys()].filter(path => !target || target === path).map(path => ({
-    path, contentType: ooxmlContentTypeForPart(inspection.packageModel.contentTypes, path) as string | undefined,
-  }));
-  const { validateOoxmlSchema } = await import('@mokrew/document/opc/ooxml/schemaValidation');
-  return validateOoxmlSchema(entries, parts, inspection.profile.conformance, signal);
+  return pptxSchemaReport(entries, inspection.packageModel, inspection.profile.conformance, request, signal, original);
 }

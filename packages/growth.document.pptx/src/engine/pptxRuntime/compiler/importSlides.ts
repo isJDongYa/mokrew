@@ -12,10 +12,13 @@ export function writePptxImportedSlides(entries, edit) {
     if (entries.has(part.partPath)) throw new Error('PPTX imported part already exists: ' + part.partPath);
     if (part.syntax) writeArchiveText(entries, part.partPath, serializeOoxmlXml(part.syntax));
     else entries.set(part.partPath, Buffer.from(part.bytes, 'base64'));
-    if (part.relationships.length) updateOoxmlRelationships(entries, part.partPath, { upsert: part.relationships });
+    if (part.relationships.length) updateOoxmlRelationships(entries, part.partPath, {
+      upsert: part.relationships, relationshipIdSyntax:'ncname',
+    });
   }
-  if (edit.commentAuthors) {
-    const { partPath, authors } = edit.commentAuthors;
+  for (const roster of [edit.commentAuthors, edit.modernCommentAuthors]) {
+    if (!roster) continue;
+    const { partPath, authors } = roster;
     const document = parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     for (const author of authors) insertBeforeNamedChildren(root(document), cloneOoxmlNode(author), ['extLst']);
     writeArchiveText(entries, partPath, serializeOoxmlXml(document));
@@ -48,7 +51,7 @@ export function writePptxImportedSlides(entries, edit) {
     const notesMasters = list('notesMasterIdLst', ['handoutMasterIdLst', 'sldIdLst', 'sldSz', 'notesSz']);
     notesMasters.children.push(declaration(notesMasters, 'notesMasterId', edit.notesMaster));
   }
-  const slides = list('sldIdLst', [
+  const slides = edit.slides.length && list('sldIdLst', [
     'sldSz', 'notesSz', 'smartTags', 'embeddedFontLst', 'custShowLst',
     'photoAlbum', 'custDataLst', 'kinsoku', 'defaultTextStyle', 'modifyVerifier', 'extLst',
   ]);

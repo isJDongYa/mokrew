@@ -7,6 +7,8 @@ export { DocumentDevice } from './canvas/documentDevice.js';
 
 export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
+  compare?(selector: DocumentFields, saved: boolean, other: NativeSession, signal: AbortSignal): unknown;
+  preflight?(command: DocumentFields, options?: { signal?: AbortSignal; checkQuality?: boolean }): unknown;
   apply(command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown;
   replay?(command: DocumentFields): unknown;
   historyInfo?(): { undo: number; redo: number; discarded: number };
@@ -20,6 +22,7 @@ export type NativeSession = {
   readWorkbookWindow?(request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
   readPreviewResource?(id: string): DocumentAsset;
   preview?(options?: DocumentFields): unknown;
+  projectionGuard?(request: DocumentFields): ((result: unknown) => void) | undefined;
   ast?(): { model?: unknown };
   acceptSaved(expected?:unknown): void;
   restoreCleanCursor?():void;
@@ -28,7 +31,7 @@ export type NativeSession = {
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession; deferredRedo?: number }
 export type TargetDecision = Readonly<{
-  rule: string; behavior: string; basis: 'standard' | 'document' | 'observed'; evidence?: string;
+  rule: string; behavior: string; basis: 'standard' | 'document' | 'observed' | 'local'; evidence?: string;
 }>;
 
 export function documentTarget(input: unknown): Readonly<DocumentTarget> {
@@ -48,7 +51,7 @@ export function documentTarget(input: unknown): Readonly<DocumentTarget> {
 export type FormatDriver = {
   device?: DocumentDevice;
   policy?(target: Readonly<DocumentTarget>): readonly TargetDecision[];
-  open(source: OpenDocument): Promise<NativeSession | undefined>;
+  open(source: OpenDocument, signal?: AbortSignal): Promise<NativeSession | undefined>;
   projection?(value: LiveDocument, request: DocumentFields, signal?: AbortSignal): Promise<unknown> | unknown;
   asset?(value: LiveDocument, resource: string, serialized: () => Promise<Uint8Array>): Promise<DocumentAsset | undefined>;
   render?(page: number, projection: () => Promise<unknown>, asset: (id: string) => Promise<DocumentAsset | undefined>, signal: AbortSignal): Promise<DocumentAsset>;
@@ -63,9 +66,10 @@ export class NativeFormat implements DocumentEngine {
 
   constructor(readonly format: Format, private readonly driver: FormatDriver) {}
   probe(name: string, signature?: Uint8Array): boolean { return documentFormat(name, signature) === this.format }
-  private async load({ modifyPassword, signal, ...source }: OpenDocument): Promise<LiveDocument> {
+  private async load({ modifyPassword, signal: sourceSignal, ...source }: OpenDocument, signal = sourceSignal): Promise<LiveDocument> {
+    // Cancellation belongs to this load, not the persisted document or its history.
     signal?.throwIfAborted();
-    const native = await this.driver.open(signal ? { ...source, signal } : source);
+    const native = await this.driver.open(signal && this.format === 'docx' ? { ...source, signal } : source, signal);
     if (native) {
       try {
         signal?.throwIfAborted();
@@ -88,7 +92,7 @@ export class NativeFormat implements DocumentEngine {
         if (this.format==='xlsx' && native.historyInfo && native.replay && source.cursor>=0 &&
             native.historyInfo().undo < source.history.length - source.cursor) {
           native.close();
-          const prefix = await this.load({...source, history:source.history.slice(0,source.cursor)});
+          const prefix = await this.load({...source, history:source.history.slice(0,source.cursor)}, signal);
           return {source, native:prefix.native, deferredRedo:source.cursor};
         }
         for (let i = source.history.length; i > source.cursor; i--) {
@@ -99,9 +103,9 @@ export class NativeFormat implements DocumentEngine {
     }
     return { source, native };
   }
-  async open(source: OpenDocument): Promise<void> {
+  async open(source: OpenDocument, signal?: AbortSignal): Promise<void> {
     let pending = this.opened.get(source.id);
-    if (!pending) { pending = this.load(source); this.opened.set(source.id, pending) }
+    if (!pending) { pending = this.load(source, signal); this.opened.set(source.id, pending) }
     try {
       const value = await pending;
       if (this.opened.get(source.id) !== pending) { value.native?.close(); throw new Error('文档已关闭') }
@@ -128,6 +132,12 @@ export class NativeFormat implements DocumentEngine {
       throw new Error('此演示文稿引擎不支持修改密码');
     }
     return native.assertEditable?.(modifyPassword);
+  }
+  preflight(id: string, command: DocumentFields, signal?: AbortSignal, checkQuality?: boolean): unknown {
+    const native = this.requireNative(id);
+    if (!native.preflight) throw new Error('当前格式不支持命令预检。');
+    native.assertEditable?.();
+    return native.preflight(command, { signal, checkQuality });
   }
   apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown {
     const native = this.requireNative(id);
@@ -160,9 +170,20 @@ export class NativeFormat implements DocumentEngine {
     current.deferredRedo=index+1;
     return true;
   }
+  async compare(id: string, otherId: string, selector: DocumentFields, savedSource: boolean, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const native = this.requireNative(id);
+    if (!native.compare) throw new Error('当前格式不支持稿件比较。');
+    const verify = native.projectionGuard?.({ view: 'pptx-agent-ast', selector, savedSource });
+    const result = native.compare(selector, savedSource, this.requireNative(otherId), signal);
+    signal.throwIfAborted();
+    verify?.(result);
+    return result;
+  }
   async project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
     const value = this.get(id);
+    const verify = value.native?.projectionGuard?.(request);
     if (request.view === 'document-policy') {
       const target = documentTarget(request.target);
       const decisions = this.driver.policy?.(target) ?? [];
@@ -179,6 +200,7 @@ export class NativeFormat implements DocumentEngine {
       : value.native?.preview?.({ resourceUrlBuilder: resourceUrl });
     const result = device?.required(request) ? await device.run(project, signal) : await project();
     signal?.throwIfAborted();
+    verify?.(result);
     return result;
   }
   // Only one ordinary save may be in flight per binding. Other compilations
@@ -213,6 +235,7 @@ export class NativeFormat implements DocumentEngine {
       : Promise.resolve(value.native?.readPreviewResource?.(resource));
   }
   render(id: string, page: number, signal: AbortSignal): Promise<DocumentAsset> {
+    if (this.format === 'pptx') return this.project(id, { view: 'pptx-agent-page', selector: { page } }, signal) as Promise<DocumentAsset>;
     const { render, device } = this.driver;
     if (!render) throw new Error('请指定此文档中的图像资源 ID');
     const draw = () => render(page, () => this.project(id, { page }, signal), resource => this.asset(id, resource), signal);

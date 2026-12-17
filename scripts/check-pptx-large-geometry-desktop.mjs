@@ -40,7 +40,7 @@ export async function checkPptxLargeGeometryDesktop(context) {
   await jump(statusTools, 160);
   const marker = page(160) + ' [data-slide-shape="9001"]';
   await hit('select the original native geometry object on page 160', marker);
-  await hit('open the actual geometry editor', ribbon + ' [role=tab][aria-label="对象格式"]');
+  await hit('open the actual geometry editor', ribbon + ' [role=tab][data-office-tab="shape"]');
   await hit('repair the invalid native extent', ribbon + ' button[aria-label="位置与尺寸"]');
   await valueOf('.form-popover input[aria-label="高（英寸）"]', '1.2');
   await hit('apply the corrected height using the native AST', '.form-popover button[type=submit]');

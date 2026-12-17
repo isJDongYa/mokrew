@@ -50,7 +50,11 @@ export async function checkPptxNativeChartAppearanceDesktop(context) {
   }, witness);
   const form = async (label, fields) => {
     const selector = '.form-popover form';
-    await hit(label, action(label));
+    const group = await evaluate(`${ui(action(label))}?.closest('[data-office-group]')?.dataset.officeGroup`);
+    if (group === 'compact') {
+      await evaluate(`${ui(action(label))}.closest('[data-office-group]').querySelector('.office-group-trigger').click()`);
+      await hit(label, '.office-group-popup button[aria-label="' + label + '"]:not(:disabled)');
+    } else await hit(label, action(label));
     for (const [field, value] of Object.entries(fields)) {
       const input = `${selector} [aria-label="${field}"]`;
       const kind = await until(() => evaluate(`${ui(input)}?.tagName`), `chart setting ${field}`);

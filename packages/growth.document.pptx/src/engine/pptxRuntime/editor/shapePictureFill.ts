@@ -39,11 +39,14 @@ type Snapshot = {
 type Command = {
   readonly slideId: string;
   readonly shapeId: string;
-  readonly fill?: { readonly mimeType?: unknown; readonly dataBase64?: unknown };
+  readonly fill?: {
+    readonly mode?: unknown; readonly mimeType?: unknown; readonly dataBase64?: unknown;
+    readonly transparency?: unknown; readonly crop?: unknown;
+  };
 };
 
 export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Command) {
-  const placement = normalizePictureFillPlacement(command.fill);
+
   const slide = ast.presentation.slides.find(item => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const shape = findShape(slide.elements, command.shapeId);
@@ -52,15 +55,19 @@ export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Co
   if (shape.locks?.noSelect) throw new Error('PPTX picture fill is locked (noSelect): ' + shape.id);
 
   const previous = shape.fill?.kind === 'image' ? shape.fill as ShapePictureFill : undefined;
-  const input = command.fill!;
+  const input = command.fill;
+  if (!input || typeof input !== 'object') throw new TypeError('PPTX picture fill requires a tile or stretch mode');
+  const updating = input.dataBase64 === undefined && input.mode === undefined
+    && (input.transparency !== undefined || input.crop !== undefined);
   if (input.dataBase64 === undefined) {
     const direct = findShape(slide.directElements ?? slide.elements, shape.id)?.fill;
     if (!previous || direct?.kind !== 'image') throw new Error('PPTX object has no picture fill to update');
   }
-  const { fill: nextFill, asset } = stagePptxPictureFill(ast, slide, previous, input, {
-    placement, partStem: 'mokrew-fill-' + slide.id + '-' + shape.id,
+  const { fill, asset } = updating ? {fill:previous!,asset:undefined} : stagePptxPictureFill(ast, slide, previous, input, {
+    placement:normalizePictureFillPlacement(input), partStem: 'mokrew-fill-' + slide.id + '-' + shape.id,
     relationshipStem: 'rIdMokrewPictureFill' + shape.id,
   });
+  const nextFill = editPictureFillProperties(fill,input);
   if (isDeepStrictEqual(previous, nextFill)) return undefined;
 
   const nodeId = 'pptx:shape:' + slide.id + ':' + shape.id;
@@ -82,7 +89,10 @@ export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Co
     dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, nodeId])]),
     dirtyFields: Object.freeze({
       ...ast.dirtyFields,
-      [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields[nodeId] ?? []), 'pictureFill'])]),
+      [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields[nodeId] ?? []), 'pictureFill',
+        ...(!updating ? ['pictureFillPlacement'] : []),
+        ...(input.transparency !== undefined ? ['pictureFillOpacity'] : []),
+        ...(input.crop !== undefined ? ['pictureFillCrop'] : [])])]),
     }),
     ...(asset && partPath ? {
       pictureFillAssets: Object.freeze({ ...ast.pictureFillAssets, [partPath]: asset }),
@@ -97,6 +107,34 @@ export function editPptxShapePictureFill<T extends Snapshot>(ast: T, command: Co
     structuralChanges: Object.freeze([Object.freeze({ kind: 'property', nodeId, property: 'fill', before: shape.fill, after: nextFill })]),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: 'presentation.setShapePictureFill' }),
   });
+}
+
+function editPictureFillProperties(fill: ShapePictureFill, input: NonNullable<Command['fill']>): ShapePictureFill {
+  const percent = (value:unknown) => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100)
+      throw new RangeError('PPTX picture fill percentages must be between 0 and 100');
+    return Math.round(value * 1000) / 1000;
+  };
+  let next = fill;
+  if (input.transparency !== undefined) {
+    if (fill.layeredOpacity) throw new Error('PPTX picture fill has multiple opacity effects');
+    next = Object.freeze({...next, transparency:percent(input.transparency)});
+  }
+  if (input.crop !== undefined) {
+    const crop=input.crop;
+    const keys={left:'l', top:'t', right:'r', bottom:'b'} as const;
+    const current = {...(fill.sourceBounds ?? emptyPictureFillBounds)};
+    if (!crop || typeof crop !== 'object' || Array.isArray(crop) || !Object.keys(crop).length)
+      throw new TypeError('PPTX picture fill crop must specify at least one edge');
+    for (const [edge,value] of Object.entries(crop)) {
+      if (!Object.hasOwn(keys,edge)) throw new TypeError('Unknown PPTX picture fill crop edge');
+      current[keys[edge as keyof typeof keys]]=percent(value);
+    }
+    if (current.l + current.r >= 100 || current.t + current.b >= 100)
+      throw new RangeError('PPTX picture fill crop removes the whole image');
+    next = Object.freeze({...next,sourceBounds:Object.freeze(current)});
+  }
+  return next;
 }
 
 function findShape(elements: readonly Shape[], id: string): Shape | undefined {

@@ -10,9 +10,13 @@ const ns = (prefix, value) => ({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPAC
 const attr = (localName, value) => ({ name: ooxmlName('', localName, ''), value: String(value) });
 const xmlId = value => ({ name: ooxmlName('xml', 'id', OOXML_NAMESPACE.xml), value });
 
-export function createPptxInkSyntax(points, color, width, bounds) {
+export function createPptxInkSyntax(points, color, width, bounds, highlighter = false, transparency = 62) {
+  if (!Number.isInteger(transparency) || transparency < 0 || transparency > 100) {
+    throw new TypeError('PPTX ink transparency must be a percentage between 0 and 100');
+  }
   if (!Array.isArray(points) || points.length < 2 || points.length > 8192 || points.some(point =>
-    !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1)) {
+    !point || !Number.isFinite(point.x) || !Number.isFinite(point.y) || point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1
+    || point.pressure !== undefined && (!Number.isFinite(point.pressure) || point.pressure < 0 || point.pressure > 1))) {
     throw new TypeError('PPTX ink requires 2 to 8192 normalized pen points');
   }
   if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/iu.test(color) || !Number.isFinite(width) || width < .1 || width > 100) {
@@ -21,7 +25,11 @@ export function createPptxInkSyntax(points, color, width, bounds) {
   const ink = (tag, attrs, children) => ooxmlElement(ooxmlName('', tag, INKML_NAMESPACE), attrs, children);
   const traceWidth = Math.max(1, bounds.width / 360);
   const traceHeight = Math.max(1, bounds.height / 360);
-  const trace = points.map(({ x, y }) => `${Math.round(x * traceWidth)} ${Math.round(y * traceHeight)}`).join(',');
+  const withPressure = !highlighter && points.some(point => point.pressure !== undefined);
+  const trace = points.map(({ x, y, pressure }) => {
+    const position = `${Math.round(x * traceWidth)} ${Math.round(y * traceHeight)}`;
+    return withPressure ? position + ' ' + Math.round((pressure ?? 1) * 100) : position;
+  }).join(',');
   const brushSize = (width * 2.54 / 72).toFixed(6);
   const channel = (name, maximum) => ink('channel', [
     attr('name', name), attr('type', 'integer'), attr('units', 'cm'), attr('max', Math.ceil(maximum)),
@@ -33,12 +41,19 @@ export function createPptxInkSyntax(points, color, width, bounds) {
   return freezePptxTextMarkup(ink('ink', [{ name: ooxmlName('', 'xmlns', OOXML_NAMESPACE.xmlns), value: INKML_NAMESPACE }], [
     ink('definitions', [], [
       ink('context', [xmlId('penContext')], [ink('inkSource', [], [
-        ink('traceFormat', [], [channel('X', traceWidth), channel('Y', traceHeight)]),
+        ink('traceFormat', [], [channel('X', traceWidth), channel('Y', traceHeight),
+          ...(withPressure ? [ink('channel', [attr('name', 'F'), attr('type', 'integer'), attr('units', '%'), attr('min', 0), attr('max', 100)])] : []),
+        ]),
         ink('channelProperties', [], [resolution('X'), resolution('Y')]),
       ])]),
       ink('brush', [xmlId('penBrush')], [
         ink('brushProperty', [attr('name', 'color'), attr('value', color.toUpperCase())]),
         brushDimension('width'), brushDimension('height'),
+        ...(highlighter ? [
+          ink('brushProperty', [attr('name', 'rasterOp'), attr('value', 'maskPen')]),
+          ink('brushProperty', [attr('name', 'transparency'), attr('value', transparency), attr('units', '%')]),
+          ink('brushProperty', [attr('name', 'ignorePressure'), attr('value', 'true')]),
+        ] : []),
       ]),
     ]),
     ink('trace', [xmlId('penTrace'), attr('contextRef', '#penContext'), attr('brushRef', '#penBrush')], [{ kind: 'text', value: trace }]),

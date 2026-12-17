@@ -107,9 +107,55 @@ function warpText(target: SVGGElement, defs: SVGDefsElement, source: SVGTextElem
   target.append(draw);
 }
 
+// Native SVG text hit testing includes each character cell, even a space.
+// Use the local ink after textPath layout or envelope clipping. A transparent
+// path adds selection for overhangs without enlarging the shape's own fill.
+async function wordArtHit(vector: SVGSVGElement, output: SVGGElement, signal: AbortSignal) {
+  await document.fonts.ready;
+  if (!vector.isConnected || signal.aborted) return;
+  const bounds = output.getBBox();
+  if (!(bounds.width > 0 && bounds.height > 0)) return;
+  const x = Math.floor(bounds.x) - 3, y = Math.floor(bounds.y) - 3;
+  const w = Math.ceil(bounds.width) + 6, h = Math.ceil(bounds.height) + 6;
+  const scale = Math.min(2, 2048 / Math.max(w, h), Math.sqrt(524288 / (w * h)));
+  if (!(scale > 0)) return;
+  const width = Math.ceil(w * scale), height = Math.ceil(h * scale);
+  const copy = vector.cloneNode(true) as SVGSVGElement;
+  copy.removeAttribute('style');
+  copy.setAttribute('width', String(width));
+  copy.setAttribute('height', String(height));
+  copy.setAttribute('viewBox', [x, y, width / scale, height / scale].join(' '));
+  const image = new Image();
+  image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
+  await image.decode();
+  if (!vector.isConnected || signal.aborted) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d');
+  if (!context) return;
+  context.drawImage(image, 0, 0);
+  const pixels = context.getImageData(0, 0, width, height).data;
+  const runs: string[] = [];
+  for (let row = 0; row < height; row++) {
+    let start = -1;
+    for (let col = 0; col <= width; col++) {
+      const ink = col < width && pixels[(row * width + col) * 4 + 3]! > 0;
+      if (ink && start < 0) start = col;
+      if (!ink && start >= 0) {
+        runs.push('M' + start + ' ' + row + 'h' + (col - start) + 'v1H' + start + 'Z');
+        start = -1;
+      }
+    }
+  }
+  if (runs.length) vector.append(svg('path', { 'data-slide-word-ink': '', d: runs.join(''),
+    transform: 'translate(' + x + ' ' + y + ') scale(' + (1 / scale) + ')',
+    'aria-hidden': 'true', fill: 'none', stroke: 'none', 'pointer-events': 'visibleFill' }));
+}
+
 export function slideWordArt(body: Fields, layout: Fields, paragraphs: Fields[], bounds: Fields,
   familyFor: (format: Fields) => string, fallbackColor: string, resource: (id: string) => Promise<string>,
-  hideFallback: () => void): SVGSVGElement | undefined {
+  hideFallback: () => void, editing?: AbortSignal): SVGSVGElement | undefined {
   const warp = object(layout.textWarp);
   const preset = stringValue(warp.preset);
   if (!preset || preset === 'textNoShape') return;
@@ -165,7 +211,11 @@ export function slideWordArt(body: Fields, layout: Fields, paragraphs: Fields[],
         warpText(output, defs, glyphs, paths[first]!, paths[first + 1]!, siblings.indexOf(sourceLines[index]!) * band, band, rect);
       }
     }
-    if (output.childNodes.length) hideFallback();
+    if (output.childNodes.length) {
+      hideFallback();
+      // A failed local decode must not disable the ordinary shape and text controls.
+      if (editing) void wordArtHit(vector, output, editing).catch(() => {});
+    }
   });
   return vector;
 }

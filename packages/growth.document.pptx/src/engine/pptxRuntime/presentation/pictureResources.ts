@@ -153,10 +153,17 @@ export function fitPptxPicture(slot: { x: number; y: number; width: number; heig
 }
 
 export function pptxNaturalPictureSize(bytes: Uint8Array, mime: string) {
+  return pptxPhysicalPictureSize(bytes, mime)?.naturalSize;
+}
+
+export function pptxPhysicalPictureSize(bytes: Uint8Array, mime: string) {
   const value = pptxPictureMeasurements(bytes, mime);
   if (!value) return undefined;
   const units = (pixels: number, dpi: number | undefined) => Math.max(1, Math.round(pixels * emuPerInch / (dpi && dpi > 0 ? dpi : defaultDpi)));
   const width = units(value.width, value.dpiX);
   const height = units(value.height, value.dpiY);
-  return width <= 27273042316900 && height <= 27273042316900 ? Object.freeze({ width, height }) : undefined;
+  if (width > 27273042316900 || height > 27273042316900) return undefined;
+  return { naturalSize: Object.freeze({ width, height }),
+    ...(value.dpiX || value.dpiY ? { sourceDpi: Object.freeze({ x: value.dpiX, y: value.dpiY }) } : {}) };
+
 }

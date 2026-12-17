@@ -63,7 +63,7 @@ test('PPTX-P183/P184/P185 reads native formulas, ordered typed caches, and an ac
     assert.deepEqual(first.sources.categories.cache.levels[0].map(point => point.value), ['North Pier', 'Outer Bay', 'Tide Beacon']);
     assert.deepEqual(first.sources.values.cache.levels[0], [{ index: 0, value: '42' }, { index: 1, value: '38' }, { index: 2, value: '50' }]);
     assert.deepEqual(native.series.sources.values.cache.points.items, [{ index: 0, text: '42' }, { index: 1, text: '38' }]);
-    assert.equal(chartQuery(session, { offset: 2 }).pptx.chart.series.sources.values.cache.points.items[0].text, '50');
+    assert.equal(chartQuery(session, { snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 2 }).pptx.chart.series.sources.values.cache.points.items[0].text, '50');
     assert.deepEqual(second.values, [40, 35, 46]);
     const nested = createXlsxDocumentSession('Chart Data.xlsx', session.readPart(chart.sourceWorkbook.partPath));
     try {

@@ -49,7 +49,7 @@ import type { DrawingBox } from './sheet-drawing-edit.js';
 import { positionValidationPrompt, type SheetValidationRule, type SheetValidationCollection } from './sheet-validation.js';
 import type { SheetConditionalRule } from './sheet-conditional-format.js';
 import { numeric, object, stringValue } from './office-ribbon.js';
-import { renderOfficeChart } from './office-chart.js';
+import { renderOfficeChart } from './sheet-chart-render.js';
 import { mountSheetChartViewport } from './sheet-chart-viewport.js';
 import { installSheetPictureHitTest, paintWorksheetPicture, paintWorksheetShape } from './sheet-drawing-source.js';
 import { renderSheetCamera, type SheetCameraPage } from './sheet-camera.js';

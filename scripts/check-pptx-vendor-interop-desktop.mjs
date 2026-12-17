@@ -37,7 +37,11 @@ export async function checkPptxVendorInteropDesktop(context) {
     assert.match(Buffer.from(archive['docProps/app.xml']).toString(), /<Application>Microsoft Office PowerPoint<\/Application>/u);
     return archive;
   };
-  const nativeEdit = () => hit('show native presentation authoring', '.document-mode[aria-label="编辑"]');
+  const nativeEdit = async () => {
+    const status = await host.runtime.dispatch('document.status', { id: await activeDocument() });
+    if (status.mode !== 'edit') await hit('show native presentation authoring', '.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui(ribbon) + ')'), 'render the native presentation ribbon');
+  };
   const tab = label => hit('show ' + label, ribbon + ' [role=tab][aria-label=' + JSON.stringify(label) + ']');
   const chooseSecond = async () => {
     await hit('select the vendor-authored second slide', '.office-nav [data-slide-number="2"]');
@@ -161,7 +165,7 @@ export async function checkPptxVendorInteropDesktop(context) {
   assert.deepEqual((await read('model3d',1)).models.items[0],original3d);
   await nativeEdit();
   await hit('select the vendor 3D companion on the canvas',slide(1) + ' [data-slide-shape="2"]');
-  await tab('图片格式');
+  await tab('图片工具');
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:storage});
   const output = join(storage,'model3d1.glb');
   try {

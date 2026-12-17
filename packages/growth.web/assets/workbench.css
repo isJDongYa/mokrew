@@ -374,6 +374,8 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .menu .icon { color: var(--muted) }
 .menu .danger .icon { color: inherit }
 .menu .shortcut { margin-inline-start: auto; color: var(--muted); font-size: var(--ui-font-small); white-space: nowrap }
+.menu .menu-disabled-label { display: grid; gap: 2px }
+.menu .menu-disabled-label small { color: var(--secondary); font-size: var(--ui-font-small) }
 .menu-label { color: var(--muted); padding: 5px 8px 6px; font-size: var(--ui-font-secondary); overflow-wrap: anywhere }
 .menu-separator { margin: 3px 4px; border: 0; border-block-start: 1px solid var(--line) }
 .menu--session .menu-label { border-block-end: 1px solid var(--line); font-weight: 550 }
@@ -387,6 +389,8 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .composer-reference-detail { flex: 1; min-inline-size: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; font-size: var(--ui-font-small) }
 .composer-reference-status.menu-label { border: 0 }
 .form-popover { inline-size: min(340px, calc(100vw - 12px)); padding: 13px }
+.form-popover-actions { justify-content: flex-end }
+.form-popover-error { margin: 0; color: var(--danger) }
 .form-popover fieldset:has(.office-flatten-option) { max-block-size: 260px; overflow: auto; min-inline-size: 0; border: 0; padding: 0 }
 .office-flatten-option { display: flex; align-items: flex-start; gap: 8px; padding-block: 5px; cursor: pointer }
 .office-flatten-option > span { min-inline-size: 0; overflow-wrap: anywhere }

@@ -1,5 +1,6 @@
+import { commitSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { unzipSync } from 'fflate';
@@ -90,12 +91,15 @@ export async function checkPptxCompanionSorterDesktop(context) {
     await hit('show General preferences', '.settings-tabs button[aria-label="常规"]');
     await hit('use the ' + label + ' app appearance', '.theme-options button[aria-label=' + JSON.stringify(label) + ']');
     await hit('persist the app preferences', '.management-footer .primary-button');
+    const expected = label === '浅色' ? 'light' : 'dark';
+    await until(() => evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(expected)}`),
+      'apply the persisted app theme');
     await hit('return to the current presentation', '.management-header button[aria-label="关闭管理中心"]');
   };
-  const paintedPixel = async selector => {
+  const paintedPixel = async (selector, point) => {
     const clip = await evaluate(`(() => {
       const r = ${ui(selector)}.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width * .936), y: Math.round(r.top + r.height * .857), width: 1, height: 1, scale: 1 };
+      return { x: Math.round(r.left + r.width * ${point.x}), y: Math.round(r.top + r.height * ${point.y}), width: 1, height: 1, scale: 1 };
     })()`);
     const { data } = await call('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: true, fromSurface: true });
     const image = await loadImage(Buffer.from(data, 'base64'));
@@ -106,14 +110,24 @@ export async function checkPptxCompanionSorterDesktop(context) {
   await setTheme('浅色');
   await wait(page(1), 'show the native presentation after an actual light-theme preference change');
   const light = await style(page(1), 'backgroundColor');
-  const reference = await paintedPixel(page(1));
+  const point = await until(() => evaluate(`(() => {
+    const paper = ${ui(page(1))};
+    const bounds = paper.getBoundingClientRect();
+    const shapes = [...paper.querySelectorAll('.slide-shape')].map(shape => shape.getBoundingClientRect());
+    for (const y of [.08, .24, .52, .76, .92]) for (const x of [.08, .24, .52, .76, .92]) {
+      const left = bounds.left + bounds.width * x, top = bounds.top + bounds.height * y;
+      if (!shapes.some(rect => left >= rect.left - 2 && left <= rect.right + 2 && top >= rect.top - 2 && top <= rect.bottom + 2)
+          && paper.contains(document.elementFromPoint(left, top))) return { x, y };
+    }
+  })()`), 'find a visible authored background pixel outside all slide objects');
+  const reference = await paintedPixel(page(1), point);
   assert.equal(light, 'rgb(203, 233, 242)');
   assert.deepEqual(reference, [203, 233, 242, 255]);
   await setTheme('深色');
   await wait(page(1), 'show the same native page under the dark app appearance');
   assert.equal(await evaluate('document.documentElement.dataset.theme'), 'dark');
   assert.equal(await style(page(1), 'backgroundColor'), light);
-  assert.deepEqual(await paintedPixel(page(1)), reference);
+  assert.deepEqual(await paintedPixel(page(1), point), reference);
   await shot('checklist-pptx-dark-native-color');
   passed('PPTX-V122');
 
@@ -182,24 +196,35 @@ export async function checkPptxCompanionSorterDesktop(context) {
       if (await evaluate('document.activeElement?.matches(' + JSON.stringify(selector) + ')')) return;
       await key('Tab');
     }
-    throw new Error('Keyboard focus could not reach ' + selector);
+    const state = await evaluate(`(() => {
+      const target = ${ui(selector)};
+      return { mounted: Boolean(target), hidden: !target?.getClientRects().length,
+        inInertRegion: Boolean(target?.closest('[inert]')), focused: document.activeElement?.outerHTML.slice(0, 160) };
+    })()`);
+    throw new Error('Keyboard focus could not reach ' + selector + ' ' + JSON.stringify(state));
   }
   await evaluate(ui(explorer) + '.focus()');
   await tabTo(target);
   await key('Enter');
+  await wait('.tab[data-active=true] button.title[aria-label=' + JSON.stringify(keyboard) + ']',
+    'open the keyboard-selected file in its own active tab');
   await seen(page(1), title);
   const keyboardId = await activeDocument();
-  await tabTo(mode);
-  await key('Enter');
+  const opened = await status(keyboardId);
+  assert.equal(opened.path, path);
+  if (opened.mode === 'read') {
+    await tabTo(mode);
+    await key('Enter');
+  }
   const editable = page(1) + ' [data-slide-shape="2"]';
   await wait(editable, 'show an editable native shape opened exclusively by keyboard');
   await tabTo(editable);
   await key('F2');
-  await wait('.document-inline-input', 'open the native inline editor with F2');
+  await wait(slideTextEditor, 'open the native inline editor with F2');
   const modifier = process.platform === 'darwin' ? 4 : 2;
   await key('a', modifier);
   await call('Input.insertText', { text: keyText });
-  await key('Enter');
+  await commitSlideText(context);
   await seen(page(1), keyText);
   assert.ok((await status(keyboardId)).dirty);
   await tabTo('.office-quick-actions button[aria-label="保存"]');
@@ -219,4 +244,55 @@ export async function checkPptxCompanionSorterDesktop(context) {
   capture(keyboard, 'pptx-06-keyboard-native-edit-reopened.pptx');
   await shot('checklist-pptx-keyboard-native-save-reopen');
   passed('PPTX-V124');
+}
+export const pptxTileFixtures = [pictures];
+
+export async function checkPptxTilingDesktop(context) {
+  const { activeDocument, host, openOffice, evaluate, hit, mouseClick, resize, ui, until, passed, savedChecklistSamples } = context;
+  await resize(1640, 980);
+  await openOffice(pictures, page(1));
+  await hit('edit slides', mode);
+  const id = await activeDocument();
+  const status = () => host.runtime.dispatch('document.status', { id });
+  const initial = await status();
+  await hit('view', ribbon + ' [role=tab][aria-label="视图"]');
+  const tool = name => hit(name, ribbon + ' button[aria-label="' + name + '"]');
+  await tool('打开第二视图');
+  await hit('go to second page', companion + ' button[aria-label="下一页"]');
+  const unchanged = async () => {
+    await until(() => evaluate(`${ui(page(1))}?.textContent.includes(${JSON.stringify(title)}) &&
+      ${ui(companionPage(2))}?.textContent.includes(${JSON.stringify(secondTitle)})`), 'independent pages');
+    assert.equal((await status()).revision, initial.revision);
+  };
+  const bounds = selector => evaluate(ui(selector) + '.getBoundingClientRect().toJSON()');
+  const evidence = [];
+  for (const [name, layout] of [['水平平铺', 'horizontal'], ['垂直平铺', 'vertical'], ['层叠', 'cascade']]) {
+    await tool('重排窗口');
+    await hit(name, '.menu [role=menuitem][aria-label="' + name + '"]');
+    await until(() => evaluate(ui(companion) + '?.dataset.arrangement==="' + layout + '"'), 'arrange ' + layout);
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
+    await unchanged();
+    const a = await bounds(main), b = await bounds(companion);
+    const focus = await evaluate(ui(companion) + '.contains(document.activeElement)');
+    evidence.push({ name, a, b, focus });
+    if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'window-layouts.json'), JSON.stringify(evidence));
+    assert.ok(focus && a.width >= 200 && b.width >= 200 && a.height >= 140 && b.height >= 140);
+    if (layout === 'horizontal') assert.ok(a.bottom <= b.top + 1 && Math.abs(a.left - b.left) < 2);
+    if (layout === 'vertical') assert.ok(a.right <= b.left + 1 && Math.abs(a.top - b.top) < 45);
+    if (layout === 'cascade') {
+      const bar = '.office-slide-primary-title';
+      assert.ok((await bounds(bar)).bottom <= b.top && b.left > a.left && a.bottom > b.top);
+      await mouseClick(bar);
+      assert.equal(await evaluate(ui('.office-center') + '.dataset.slideFront'), 'first');
+      const corner = { x: Math.round(b.right - 20), y: Math.round(b.top + b.height / 2) };
+      await context.call('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', buttons:1, clickCount:1, ...corner });
+      await context.call('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', buttons:0, clickCount:1, ...corner });
+      await until(() => evaluate(ui('.office-center') + '.dataset.slideFront==="second"'), 'raise the companion');
+    }
+  }
+  await hit('close the companion', companion + closeLabel);
+  await until(() => evaluate('!' + ui(companion) + ' && !' + ui('.office-slide-primary-title')), 'restore independent window');
+  assert.equal((await status()).revision, initial.revision);
+  assert.ok(await evaluate(ui(page(1)) + '.textContent.includes(' + JSON.stringify(title) + ')'));
+  passed('U-J12 U-J19–21');
 }

@@ -9,8 +9,8 @@ export function mountSlideRulers(app: Workbench, horizontal: HTMLElement, center
   getSurface: () => HTMLElement | undefined, dimensions: Fields, selection: () => readonly string[], signal: AbortSignal): () => void {
   const vertical = element('div', 'office-slide-ruler office-slide-ruler-y');
   const top = element('div', 'office-slide-ruler office-slide-ruler-x');
-  top.setAttribute('aria-label', officeLabel(app, ['水平标尺（英寸）', 'Horizontal ruler (in)']));
-  vertical.setAttribute('aria-label', officeLabel(app, ['垂直标尺（英寸）', 'Vertical ruler (in)']));
+  top.setAttribute('aria-label', officeLabel(app, ['水平标尺（厘米）', 'Horizontal ruler (cm)']));
+  vertical.setAttribute('aria-label', officeLabel(app, ['垂直标尺（厘米）', 'Vertical ruler (cm)']));
   horizontal.append(top);
   center.append(vertical);
   let frame = 0;
@@ -66,18 +66,24 @@ function draw(track: HTMLElement, origin: number, length: number, nativeLength: 
   const position = track.classList.contains('office-slide-ruler-x') ? 'left' : 'top';
   const fragment = document.createDocumentFragment();
   if (range > 0 && scale > 0) {
-    const major = scale >= 152 ? .5 : scale >= 44 ? 1 : Math.ceil(44 / scale);
-    const minor = scale * major >= 64 ? major / 8 : major / 4;
-    const start = Math.max(0, Math.ceil(-origin / (minor * scale)));
-    const finish = Math.floor(Math.min(range, (visible - origin) / scale) / minor);
-    for (let index = start; index <= finish; index++) {
-      const inches = index * minor;
-      const coordinate = origin + inches * scale;
-      const isMajor = Math.abs(inches / major - Math.round(inches / major)) < .0001;
-      const tick = element('span', 'office-slide-ruler-tick', isMajor ? String(inches) : undefined);
-      tick.style[position] = coordinate + 'px';
-      if (isMajor) tick.dataset.rulerInches = String(inches);
+    const pixelsPerCm = scale / 2.54;
+    const major = pixelsPerCm >= 80 ? .5 : pixelsPerCm >= 39 ? 1 : 2 * Math.ceil(19 / pixelsPerCm);
+    const divisions = pixelsPerCm * major >= 40 ? 8 : 4;
+    const minor = major / divisions;
+    const center = origin + length / 2;
+    const first = Math.ceil((Math.max(0, origin) - center) / (minor * pixelsPerCm));
+    const last = Math.floor((Math.min(visible, origin + length) - center) / (minor * pixelsPerCm));
+    const mark = (pixel: number, cm?: number) => {
+      const tick = element('span', 'office-slide-ruler-tick', cm === undefined ? undefined : String(Math.abs(cm)));
+      tick.style[position] = pixel + 'px';
+      if (cm !== undefined || pixel === origin) tick.dataset.rulerInches = String((pixel - origin) / scale);
+      if (cm !== undefined) tick.dataset.rulerCentimeters = String(cm);
       fragment.append(tick);
+    };
+    if (origin >= 0 && origin <= visible && Math.abs(center + first * minor * pixelsPerCm - origin) > .1) mark(origin);
+    for (let i = first; i <= last; i++) {
+      const cm = i * minor;
+      mark(center + cm * pixelsPerCm, i % divisions ? undefined : cm);
     }
     for (const coordinate of new Set(markers.flat().filter(value => value >= 0 && value <= visible))) {
       const marker = element('span', 'office-slide-ruler-object');

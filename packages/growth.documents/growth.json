@@ -17,6 +17,8 @@
       "interaction": "mixed",
       "operations": [
         "document.open",
+        "document.cancelPptxOpen",
+        "document.recoverPptx",
         "document.status",
         "document.sheetPresence",
         "document.preview",
@@ -36,6 +38,7 @@
         "document.pdfEdit",
         "document.save",
         "document.download",
+        "document.releasePptxEditor",
         "document.discard"
       ]
     },
@@ -149,6 +152,8 @@
           "open",
           "project",
           "editable",
+          "preflight",
+          "compare",
           "apply",
           "undo",
           "redo",
@@ -211,7 +216,8 @@
         "version": 1,
         "interaction": "call",
         "operations": [
-          "createBlankPptx"
+          "createBlankPptx",
+          "recoverPptxDirectory"
         ]
       },
       "optional": true
@@ -328,6 +334,8 @@
   ],
   "actions": [
     "document.open",
+    "document.cancelPptxOpen",
+    "document.recoverPptx",
     "document.status",
     "document.sheetPresence",
     "document.preview",
@@ -347,6 +355,7 @@
     "document.pdfEdit",
     "document.save",
     "document.download",
+    "document.releasePptxEditor",
     "document.discard"
   ]
 }

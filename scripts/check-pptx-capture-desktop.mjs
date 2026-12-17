@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { unzipSync } from 'fflate';
@@ -53,9 +53,17 @@ export async function checkPptxCaptureDesktop(context) {
   await resize(1550, 960);
   await openOffice(name, page);
   await hit('open the native presentation editor', '.document-mode[aria-label="编辑"]');
-  await tab('插入');
-  await hit('start the slide capture tool', ribbon + ' button[aria-label="幻灯片截图"]');
-  await until(() => px('drawing.width'), 'rasterize the actual slide into the capture editor');
+  const startCapture = async () => {
+    await until(() => evaluate(`(() => {
+      const tab = ${ui(ribbon + ' [role=tab][aria-label="插入"]')};
+      if (tab?.getAttribute('aria-selected') !== 'true') tab?.click();
+      const control = ${ui(ribbon + ' button[aria-label="幻灯片截图"]:not(:disabled)')};
+      control?.click();
+      return Boolean(control);
+    })()`), 'start the slide capture tool');
+    await until(() => px('drawing.width'), 'rasterize the actual slide into the capture editor');
+  };
+  await startCapture();
   await drag([[.04,.04],[.94,.85]]);
   const toolbar = async label => hit('select ' + label, button(label));
   await toolbar('截图文字');
@@ -117,14 +125,103 @@ export async function checkPptxCaptureDesktop(context) {
   const image = page + ' [data-slide-shape=' + JSON.stringify(picture.id) + ']';
   await hit('edit the saved capture', '.document-mode[aria-label="编辑"]');
   await hit('select the reopened native capture', image);
-  await tab('图片格式');
-  await hit('recognize text from the selected native picture', ribbon + ' button[aria-label="识别图片文字"]');
+  await tab('图片工具');
+  const recognize = async () => {
+    const button = 'button[aria-label="识别图片文字"]:not(:disabled)';
+    const target = ribbon + ' ' + button;
+    await until(() => evaluate('Boolean(' + ui(target) + ')'), 'selected picture exposes native OCR');
+    const compact = await evaluate(`${ui(target)}.closest('[data-office-group]')?.dataset.officeGroup === 'compact'`);
+    if (compact) await mouseClick(ribbon + ' .office-group-trigger[aria-label="图片"]');
+    await hit('recognize the selected native picture', compact ? '.office-group-popup ' + button : target);
+  };
+  await recognize();
   const pictureOcr = '.office-slide-ocr[open] textarea';
-  await until(() => evaluate(ui(pictureOcr) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'recognize text from the actual reopened native picture');
+  await until(() => evaluate(ui(pictureOcr) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'recognize text from the actual reopened native picture')
+    .catch(async error=>{throw new Error(await evaluate('JSON.stringify([' + ui(pictureOcr) + '?.value?.slice(0,150),document.querySelector("#notice")?.textContent])'),{cause:error})});
   await appendCorrection(pictureOcr, 'Reopened image verified');
   await shot('checklist-pptx-58-reopened-picture-ocr-correction');
+  const originalCount = (await objects()).length;
   await hit('close the editable OCR result', '.office-slide-ocr[open] button[aria-label="关闭"]');
+  assert.equal((await objects()).length, originalCount);
+  await hit('select the picture again', image);
+  await tab('图片工具');
+  await recognize();
+  await until(() => evaluate(ui(pictureOcr) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'wait for OCR');
+  await appendCorrection(pictureOcr, 'Explicit correction');
+  await hit('confirm OCR as editable text', '.office-slide-ocr[open] button[aria-label="插入为文本框"]');
+  await until(async ()=>(await objects()).some(s=>s.type==='shape' && s.text?.includes('Explicit correction')), 'insert the confirmed corrected text');
+  assert.equal((await objects()).length, originalCount + 1);
+  assert.equal((await objects()).find(s=>s.id===picture.id).resourceId,picture.resourceId);
+  await hit('undo only the new text', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async ()=>(await objects()).length===originalCount, 'retain the picture on undo');
   if (savedChecklistSamples) copyFileSync(join(project, name), join(output, 'pptx-58-annotated-capture-desktop-reopened.pptx'));
+  const history = label => hit(label, '.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+  const cropShape = value => evaluate(`(() => {
+    const select = ${ui(modal + ' select[aria-label="截图形状"]')};
+    select.value=${JSON.stringify(value)};
+    select.dispatchEvent(new Event('change', { bubbles:true }));
+    return select.value;
+  })()`);
+  await startCapture();
+  await toolbar('识别截图文字');
+  await until(() => evaluate(ui(availableText) + '?.value.toLowerCase().includes(' + JSON.stringify(title) + ')'), 'OCR inside capture');
+  await appendCorrection(availableText, 'Reviewed capture words');
+  await toolbar('插入为文本框');
+  const written = () => objects().then(list=>list.find(s=>s.type==='shape' && s.text?.includes('Reviewed capture words')));
+  await until(written,'corrected capture becomes editable text');
+  await history('撤销');
+  await until(async () => !(await written()),'undo corrected capture');
+  await history('重做');
+  await until(written,'redo corrected capture');
+  const deck = await document();
+  const regions=[];
+  for (const variant of ['rect','ellipse','rounded','free']) {
+    const old = await objects();
+    const points = variant==='free' ? [[.2,.4],[.4,.2],[.6,.4],[.4,.6],[.2,.4]] : [[.6,.6],[.2,.2]];
+    for (const cancel of [true,false]) {
+      await startCapture();
+      assert.equal(await cropShape(variant),variant);
+      if (variant==='free') assert.ok(await evaluate(ui(button('插入当前页')) + '.disabled'));
+      await drag(points);
+      await until(() => evaluate('!' + ui(button('插入当前页')) + '.disabled'), 'valid selected area '+variant);
+      if (cancel) {
+        await toolbar('关闭');
+        await until(()=>evaluate('!' + ui(modal)), 'dismiss the capture');
+        assert.deepEqual(await objects(), old);
+      } else await toolbar('插入当前页');
+    }
+    const added = await until(async ()=>(await objects()).find(o=>o.type==='image' && !old.some(p=>p.id===o.id)), 'insert '+variant);
+    for (const [field,expected] of Object.entries({x:.2,y:.2,width:.4,height:.4})) {
+      const actual = added.bounds[field] / deck.slideSize[['x','width'].includes(field)?'width':'height'];
+      assert.ok(Math.abs(actual-expected)<.005, JSON.stringify({variant,field,actual,expected}));
+    }
+    await history('撤销');
+    await until(async ()=>(await objects()).length===old.length,'undo '+variant);
+    await history('重做');
+    await until(async ()=>(await objects()).some(o=>o.resourceId===added.resourceId),'redo '+variant);
+    regions.push({variant,bounds:added.bounds,resource:added.resourceId,id:added.id});
+  }
+  await saveDocument();
+  await reopenSavedOffice(name,page);
+  const reopened = unzipSync(readFileSync(join(project,name)));
+  assert.ok(await written());
+  for (const item of regions) {
+    const current = (await objects()).find(o=>o.id===item.id);
+    assert.deepEqual(current.bounds,item.bounds);
+    assert.equal(current.resourceId,item.resource);
+    const img=await loadImage(reopened[item.resource]);
+    const pixels=createCanvas(img.width,img.height).getContext('2d');
+    pixels.drawImage(img,0,0);
+    const alpha = (x,y)=>pixels.getImageData(Math.floor(x*img.width),Math.floor(y*img.height),1,1).data[3];
+    item.size=[img.width,img.height];
+    item.alpha=[alpha(.01,.01),alpha(.5,.5),alpha(.17,.17)];
+    assert.deepEqual(item.alpha, [item.variant==='rect'?255:0,255,item.variant==='free'?0:255]);
+  }
+  assert.deepEqual(reopened['ppt/slides/slide2.xml'],original['ppt/slides/slide2.xml']);
+  if (savedChecklistSamples) {
+    copyFileSync(join(project,name),join(output,'pptx-58-regions.pptx'));
+    writeFileSync(join(output,'capture-regions.json'), JSON.stringify(regions,null,2)+'\n');
+  }
   await toggleMax(false);
   passed('PPTX-E209', 'PPTX-E262', 'PPTX-E315', 'PPTX-E316', 'PPTX-E317', 'PPTX-E318', 'PPTX-E319',
     'PPTX-E320', 'PPTX-E321', 'PPTX-E322');

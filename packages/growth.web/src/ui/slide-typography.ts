@@ -16,6 +16,23 @@ export async function readSlideTypography(fonts: readonly Fields[], read: (resou
   return { ...await readOfficeTypography(normalized,read,'Slide'), substitutions: new Map() };
 }
 
+const substitutions=new WeakMap<HTMLElement,SlideTypography>();
+
+export function refreshSlideFonts(root:HTMLElement) {
+  for (const run of root.querySelectorAll<HTMLElement>('[data-slide-font-missing]')) {
+    const name=run.dataset.slideFontMissing;
+    const typography=substitutions.get(run);
+    if (!name || !typography) continue;
+    typography.availability.delete(name.trim().toLowerCase());
+    if (!officeFontAvailable(name,typography.availability)) continue;
+    typography.substitutions.delete(name);
+    delete run.dataset.slideFontMissing;
+    delete run.dataset.slideFontSubstitute;
+    substitutions.delete(run);
+    paintSlideTypeface(run,name,typography);
+  }
+}
+
 export function paintSlideTypeface(element: HTMLElement, name: string, typography?: SlideTypography): void {
   if (!typography || isGenericOfficeFont(name)) { element.style.fontFamily = officeFontList([name]); return }
   const key = name.toLowerCase().trim();
@@ -30,6 +47,7 @@ export function paintSlideTypeface(element: HTMLElement, name: string, typograph
   }
   const substitute = officeFontSubstitutes(name).find(candidate => officeFontAvailable(candidate,typography.availability)) ?? 'sans-serif';
   typography.substitutions.set(name,substitute);
+  substitutions.set(element,typography);
   element.style.fontFamily = officeFontList([substitute,'sans-serif']);
   element.dataset.slideFontMissing = name;
   element.dataset.slideFontSubstitute = substitute;

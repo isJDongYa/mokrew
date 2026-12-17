@@ -26,12 +26,28 @@ const content = panel + ' .workbook-package-records';
 
 export async function checkPptxRelationshipsDesktop(context) {
   const { project, savedChecklistSamples, openOffice, reopenSavedOffice, saveDocument, evaluate, until, hit, ui, valueOf, resize, shot, toggleMax, passed } = context;
-  const edit = () => hit('edit the selected presentation', '.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    if (!(await evaluate('Boolean(' + ui(ribbon) + ')'))) await hit('edit the selected presentation', '.document-mode[aria-label="编辑"]');
+    await until(()=>evaluate('Boolean('+ui(ribbon+' .office-file-menu')+')'),'show edit toolbar');
+  };
   const close = () => hit('close the package inspector', panel + ' button[aria-label="关闭"]');
   const open = async () => {
     await hit('show the presentation File actions', ribbon + ' .office-file-menu');
     await hit('inspect the native package', '[role=menuitem][aria-label="检查演示文稿封装"]');
     await hit('show source relationship records', panel + ' [data-presentation-package-section="relationships"]');
+  };
+  const policy = async key => {
+    await hit('inspect owner and target rules',panel+' [data-presentation-package-section="relationship-rules"]');
+    await valueOf(panel+' input[type=search]',key);
+    await hit('locate the exact role '+key,panel+' button[aria-label="查找"]');
+    const implicit=key==='rServer'||key==='rRelationshipChanges';
+    const expected={ruleResult:'符合已检查规则',relationshipUse:implicit?'隐式':'显式',
+      roleCount:key==='rIdEmbeddedPrism'?'2':'1',referenceCount:implicit?'0':'1',
+      roleLimit:key==='rServer'?'1':key==='rIdEmbeddedPrism'?'按对象关联':'0..1'};
+    for(const [field,value] of Object.entries(expected)) {
+      await until(()=>evaluate(ui(content+' [data-package-field='+field+']')+'?.textContent === '+JSON.stringify(value)),
+        'verify '+key+' '+field+'='+value);
+    }
   };
   const relation = async (identifier, mode, target, type) => {
     await valueOf(panel + ' input[type=search]', identifier);
@@ -65,6 +81,8 @@ export async function checkPptxRelationshipsDesktop(context) {
     await open();
     await relation(key, mode, target, type);
     await shot('relationships-' + key + '-source');
+    await policy(key);
+    await shot('relationships-' + key + '-rules');
     await close();
     await hit('open the native Design controls', ribbon + ' [role=tab][aria-label="设计"]');
     await valueOf(ribbon + ' input[aria-label="背景颜色"]', '#b9d4e3');
@@ -83,6 +101,7 @@ export async function checkPptxRelationshipsDesktop(context) {
     await open();
     await relation(key, mode, target, type);
     await shot('relationships-' + key + '-cold-inspector');
+    await policy(key);
     await close();
     await toggleMax(false);
   }

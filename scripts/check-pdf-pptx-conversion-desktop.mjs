@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import {copyFileSync,existsSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
+import {readFileSync} from 'node:fs';
+import {tableDriver} from './check-pptx-table-menu-desktop.mjs';
+import {replaceSlideTextInput,slideTextEditor} from './check-pptx-text-input.mjs';
 
 const fixture='pdf-82-mixed-page-powerpoint-conversion.pdf';
 const converted=fixture.replace(/\.pdf$/u,'.pptx');
 export const pdfPptxConversionFixtures=[fixture];
 
-export async function checkPdfPptxConversionDesktop({openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,waitForForm,
-  shot,toggleMax,resize,passed,savedChecklistSamples,workspace}) {
+export async function checkPdfPptxConversionDesktop(context) {
+  const {openOffice,activeDocument,host,until,evaluate,ui,project,call,hit,valueOf,waitForForm,
+  shot,toggleMax,resize,passed,savedChecklistSamples,workspace}=context;
+  const original=readFileSync(join(project,fixture));
   const nativePdf='.pdf-stage[data-page="1"]:not([hidden]) canvas.pdf-page';
   const ribbon='.document-ribbon:not([hidden]) ';
   const modal='.pdf-pptx-conversion[open]';
@@ -21,7 +26,7 @@ export async function checkPdfPptxConversionDesktop({openOffice,activeDocument,h
     canvas.height=height;
     const context=canvas.getContext('2d');
     context.drawImage(image,0,0);
-    const color=Array.from(context.getImageData(Math.floor(width/2),Math.floor(height*3/4),1,1).data);
+    const color=Array.from(context.getImageData(Math.floor(width/2),Math.floor(height*(${page}===2?.59:.75)),1,1).data);
     return {color,top:parseFloat(image.style.insetBlockStart),height:parseFloat(image.style.blockSize)};
   })()`),'render the reopened native PowerPoint slide for PDF page '+page);
   await resize(1530,950);
@@ -39,8 +44,9 @@ export async function checkPdfPptxConversionDesktop({openOffice,activeDocument,h
   await hit('preview the next generated slide',modal+' button[aria-label="下一张幻灯片"]');
   const second=await sample(2);
   assert.deepEqual(second.color,[184,61,92,255]);
-  assert.ok(Math.abs(second.top-1643673/6350000*100)<0.002);
-  assert.ok(Math.abs(second.height-3062654/6350000*100)<0.002);
+  assert.equal(second.top,0);
+  assert.equal(second.height,100);
+  assert.match(await evaluate(ui(modal+' [role=status]')+'.textContent'),/可编辑文本框 1 个/);
   await shot('pdf-82-native-powerpoint-conversion-landscape');
   const saved=join(project,converted);
   await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:project});
@@ -50,7 +56,8 @@ export async function checkPdfPptxConversionDesktop({openOffice,activeDocument,h
   await hit('close conversion preview',modal+' button[aria-label="关闭"]');
   await toggleMax(false);
   await valueOf('select[aria-label="文件工作区"]',workspace.id);
-  await openOffice(converted,nativeSlide);
+  const {commit,finish,wait}=await tableDriver(context,'pdfPptxConversion',converted,1,
+    items=>items.map(({id,type,text,bounds,resourceId})=>({id,type,text,bounds,resourceId})));
   const {content:{presentation}}=await host.runtime.dispatch('document.preview',{id:await activeDocument(),view:'workbench'});
   assert.equal(presentation.slides.length,2);
   const pictures=presentation.slides.map(slide=>slide.elements.filter(shape=>shape.type==='image'));
@@ -62,6 +69,36 @@ export async function checkPdfPptxConversionDesktop({openOffice,activeDocument,h
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(saved,join(savedChecklistSamples,converted));
   }
+  const titles=presentation.slides.map(slide=>slide.elements.find(e=>e.type==='shape'&&e.text));
+  assert.deepEqual(titles.map(t=>t.text),['Harbor north portrait','Harbor south landscape']);
+  const shape=id=>nativeSlide+' [data-slide-shape="'+id+'"]';
+  const key=async(key,windowsVirtualKeyCode)=>{
+    for (const type of ['keyDown','keyUp'])await call('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode});
+  };
+  const focus=async id=>{
+    await hit('select converted drawing '+id,shape(id));
+    await evaluate(ui(shape(id))+'.focus({preventScroll:true})');
+  };
+  const replacement='Harbor west';
+  await commit('edit-text',async()=>{
+    await focus(titles[0].id);
+    await key('F2',113);
+    await wait(slideTextEditor,'edit converted PDF text');
+    await replaceSlideTextInput(context,slideTextEditor,replacement);
+  },async(before,after)=>{
+    assert.deepEqual(after,before.map(x=>x.id===titles[0].id?{...x,text:replacement}:x));
+    return {before:titles[0].text,after:replacement};
+  });
+  await commit('move-image',async()=>{
+    await focus(pictures[0][0].id);
+    await key('ArrowRight',39);
+  },async(before,after)=>{
+    const x=after.find(e=>e.type==='image').bounds.x;
+    assert(x>0);
+    assert.deepEqual(after,before.map(e=>e.type==='image'?{...e,bounds:{...e.bounds,x}}:e));
+    return {x};
+  });
+  await finish(['PDF-E215','U-S03'],{first,second,titles:titles.map(t=>t.text)});
+  assert.deepEqual(readFileSync(join(project,fixture)),original);
   await toggleMax(false);
-  passed('PDF-E215');
 }

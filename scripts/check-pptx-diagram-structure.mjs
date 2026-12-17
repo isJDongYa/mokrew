@@ -39,7 +39,7 @@ test('PPTX-E214 inserts beside a selected node and rewrites ordered semantic, re
     assert.equal(outcome.canInsert, true);
     assert.strictEqual(session.ast().source,initial.source);
     assert.strictEqual(session.ast().presentation.slides[1],initial.presentation.slides[1]);
-    assert.deepEqual(agent(session,1,{limit:1,offset:1}).nodes.items.map(value=>value.text),['Recheck pressure']);
+    assert.deepEqual(agent(session,1,{limit:1,snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset:1}).nodes.items.map(value=>value.text),['Recheck pressure']);
     assert.equal(session.state().legacyFallbackCount, 0);
     saved = session.serialize();
   } finally { session.close(); }

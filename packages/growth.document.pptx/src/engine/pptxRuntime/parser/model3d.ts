@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -64,6 +65,54 @@ function defaultSource(source: ReturnType<typeof sources>) {
   return source.embedded?.validRelationship ? source.embedded : source.linked?.validRelationship ? source.linked : source.embedded ?? source.linked;
 }
 
+const embeddedAnimation = 'http://schemas.microsoft.com/office/drawing/2018/animation/model3d';
+const animation = 'http://schemas.microsoft.com/office/drawing/2018/animation';
+const timeOffset = /^\d+(?:\.\d+)?(?:h|min|s|ms|µs|ns)?$/iu;
+
+function readAnimations(model: Element, bytes: Uint8Array | undefined) {
+  const list = children(model,pptxModel3dNamespace,'extLst')[0];
+  if (!list) return {};
+  const extensions = children(list).filter(item => item.name.localName === 'ext' &&
+    (item.name.namespaceUri === OOXML_NAMESPACE.drawingml || item.name.namespaceUri === OOXML_NAMESPACE.strictDrawingml));
+  const entries = extensions.flatMap(item => children(item,embeddedAnimation));
+  const poster = entries.find(item => item.name.localName === 'posterFrame');
+  const clip = entries.find(item => item.name.localName === 'embedAnim');
+  if (!poster && !clip) return {};
+  // Only inspect the GLB JSON directory. Never open glTF resource URIs.
+  let clips: unknown[] | undefined;
+  if (bytes && validGlb(bytes)) {
+    const size = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(12,true);
+    if (size <= 4 * 1024 * 1024) try {
+      const index = JSON.parse(Buffer.from(bytes.buffer, bytes.byteOffset + 20, size).toString('utf8'));
+      clips = Array.isArray(index?.animations) ? index.animations : [];
+    } catch { /* The model stays opaque. */ }
+  }
+  const reference = (entry: Element | undefined) => {
+    const id = read(entry,'animId');
+    if (!id || !/^\d+$/u.test(id) || Number(id)>0xffffffff) return;
+    const animationId = Number(id);
+    const target = clips?.[animationId];
+    const status = !bytes ? 'missing-model' as const : !clips ? 'unknown' as const :
+      !target || typeof target !== 'object' ? 'missing-clip' as const : 'matched' as const;
+    const clipName = target && typeof target === 'object' && 'name' in target && typeof target.name === 'string'
+      ? target.name.slice(0,1024) : undefined;
+    return { animationId, status, ...(clipName ? { clipName } : {}) };
+  };
+  const posterRef = reference(poster), clipRef = reference(clip);
+  const frame = read(poster,'frame');
+  const properties = children(clip,embeddedAnimation,'animPr')[0] ?? children(clip,animation,'animPr')[0];
+  const props: Record<string,string> = {};
+  for (const key of ['name','count','auto','length','offset','st','end']) {
+    const value = read(properties,key);
+    if (value !== undefined && (['name','count','auto'].includes(key) || timeOffset.test(value))) props[key]=value;
+  }
+  return {
+    ...(posterRef && frame && /^\d+$/u.test(frame) && Number(frame)<=100000 ?
+      { posterFrame:Object.freeze({ ...posterRef, frame:Number(frame)/1000 }) } : {}),
+    ...(clipRef && props.length ? { embeddedAnimation:Object.freeze({ ...clipRef, properties:Object.freeze(props) }) } : {}),
+  };
+}
+
 export function describePptxModel3d(model: Element, source: ModelSource): PptxModel3d {
   const native = sources(model, source, 'model');
   const primary = defaultSource(native);
@@ -72,6 +121,7 @@ export function describePptxModel3d(model: Element, source: ModelSource): PptxMo
   const image = defaultSource(rasterSources);
   const attribution = children(model, pptxModel3dNamespace, 'attrSrcUrl')[0];
   return Object.freeze({
+    ...readAnimations(model, native.embedded?.resourceId ? source.entries.get(native.embedded.resourceId) : undefined),
     relationshipId: primary?.relationshipId,
     relationshipType: primary?.relationshipType,
     targetMode: primary?.targetMode,
@@ -102,11 +152,57 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
   function leaves(node: Element, predicate: (node: Element) => boolean): Element[] {
     return children(node).flatMap(child => group(child) ? leaves(child, predicate) : predicate(child) ? [child] : []);
   }
-  function record(node: Element, fallbackId?: string) {
+  function display(node: Element) {
+    const properties = (parent: Element | undefined, names: string[]) => {
+      if (!parent) return;
+      return Object.freeze(Object.fromEntries(names.flatMap(key => {
+        const value = read(parent, key);
+        return value === undefined ? [] : [[key, value.slice(0, 128)]];
+      })));
+    };
+    const child = (p: Element | undefined, name: string) => children(p, pptxModel3dNamespace, name)[0];
+    const camera = child(node, 'camera'), transform = child(node, 'trans');
+    const xyz = ['x', 'y', 'z'], vector = ['dx', 'dy', 'dz'];
+    const ratio = (part: Element | undefined) => properties(part, ['n', 'd']);
+    const viewport = child(node, 'objViewport') ?? child(node, 'winViewport');
+    const projection = child(camera, 'orthographic');
+    const scaling = child(transform, 'scale');
+    const lights = children(node, pptxModel3dNamespace).filter(light =>
+      ['ambientLight', 'ptLight', 'spotLight', 'dirLight', 'unkLight'].includes(light.name.localName));
+    return Object.freeze({
+      camera: camera && Object.freeze({
+        position: properties(child(camera, 'pos'), xyz), up: properties(child(camera, 'up'), ['dx', 'dy', 'dz']),
+        lookAt: properties(child(camera, 'lookAt'), xyz), perspective: properties(child(camera, 'perspective'), ['fov']),
+        orthographic: projection && Object.freeze({ ...properties(projection, ['zoom']), size: ratio(child(projection, 'sz')) }),
+      }),
+      transform: transform && Object.freeze({
+        units: ratio(child(transform, 'meterPerModelUnit')),
+        preTranslation: properties(child(transform, 'preTrans'), vector),
+        scale: scaling && Object.freeze({ x: ratio(child(scaling, 'sx')), y: ratio(child(scaling, 'sy')), z: ratio(child(scaling, 'sz')) }),
+        rotation: properties(child(transform, 'rot'), ['ax', 'ay', 'az']),
+        postTranslation: properties(child(transform, 'postTrans'), vector),
+      }),
+      viewport: viewport && Object.freeze({ kind: viewport.name.localName, ...properties(viewport, ['viewportSz']) }),
+      ...(lights.length > 32 ? { lightCount: lights.length } : {}),
+      lighting: Object.freeze(lights.slice(0, 32).map(light => {
+        const color = children(child(light, 'clr'), a).find(input =>
+          ['srgbClr', 'scrgbClr', 'hslClr', 'schemeClr', 'prstClr', 'sysClr'].includes(input.name.localName));
+        return Object.freeze({
+          kind: light.name.localName, ...properties(light, ['enabled', 'rad', 'spotAng', 'angularRad']),
+          color: color && Object.freeze({ kind: color.name.localName,
+            ...properties(color, ['val', 'r', 'g', 'b', 'hue', 'sat', 'lum', 'lastClr']) }),
+          illuminance: ratio(child(light, 'illuminance')), intensity: ratio(child(light, 'intensity')),
+          position: properties(child(light, 'pos'), xyz), lookAt: properties(child(light, 'lookAt'), xyz),
+        });
+      })),
+    });
+  }
+  function record(node: Element, fallbackId?: string, pairedDrawing = false) {
     const model = modelFor(node);
     if (!model) return;
     const primaryDrawingId = shapeId(node, presentationNamespace);
-    output.push(Object.freeze({ drawingId: fallbackId ?? primaryDrawingId, primaryDrawingId, ...describePptxModel3d(model, source) }));
+    output.push(Object.freeze({ drawingId: fallbackId ?? primaryDrawingId, primaryDrawingId, pairedDrawing,
+      display: display(model), ...describePptxModel3d(model, source) }));
   }
   function visit(node: Element) {
     if (group(node)) {
@@ -121,7 +217,9 @@ export function readPptxSlideModels(slide: Element, presentationNamespace: strin
         const frames = leaves(choice, candidate => Boolean(modelFor(candidate)));
         for (const [index, candidate] of frames.entries()) {
           const id = shapeId(candidate, presentationNamespace);
-          record(candidate, aliases.includes(id) ? id : aliases.length === frames.length ? aliases[index] : undefined);
+          const single = children(node).length === 2 && children(choice).length === 1 && children(choice)[0] === candidate &&
+            children(fallback).length === 1 && children(fallback)[0]?.name.localName === 'pic' && aliases.length === 1 && !!aliases[0] && !!id;
+          record(candidate, aliases.includes(id) ? id : aliases.length === frames.length ? aliases[index] : undefined, single);
         }
         leaves(choice, child => child.name.namespaceUri === mc && child.name.localName === 'AlternateContent').forEach(visit);
       }

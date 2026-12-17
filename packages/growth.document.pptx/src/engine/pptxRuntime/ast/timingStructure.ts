@@ -1,5 +1,6 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { effectivePptxSlideTransition } from './transitionMarkup.js';
+import { effectivePptxTimingAttributes, type PptxTimingValues } from './timingDefaults.js';
 import { pptxTimingChildTypes } from './timingSchema.js';
 
 type XmlName = { qualifiedName: string; namespaceUri: string; localName: string };
@@ -11,6 +12,7 @@ type TimingNode = {
   parentType?: string;
   partPath: string;
   path: string;
+  effectiveAttributes?: PptxTimingValues;
   attributes: readonly { name: XmlName; value: string }[];
   text?: string;
   children: readonly TimingNode[];
@@ -92,7 +94,9 @@ function parseTimingNode(node: XmlElement, nativeType: string, parentType: strin
   });
   const text = node.children.flatMap(child => !isElement(child) && (child.kind === 'text' || child.kind === 'cdata')
     ? [child.value ?? ''] : []).join('');
+  const effectiveAttributes = effectivePptxTimingAttributes(nativeType, node.attributes);
   return {
+    ...(effectiveAttributes ? { effectiveAttributes } : {}),
     kind: nativeType, name: node.name, parentType, partPath, path, children,
     attributes: node.attributes.filter(({ name }) => name.namespaceUri !== OOXML_NAMESPACE.xmlns),
     ...(text.trim() ? { text } : {}),

@@ -1,0 +1,110 @@
+import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { parseOoxmlXml, cloneOoxmlNode, ooxmlElement, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { extensionSites, type DrawingExtension, type DrawingNode } from '../ast/drawingExtensions.js';
+import { drawingPartSites, inkActionSites, inkContextSites } from '../ast/drawingContent.js';
+import { root, firstDescendant, requiredShape, slideEditContext, insertBeforeNamedChildren, removeNode, pairedModelDrawing, elementChildrenInNamespace, firstChildInNamespace } from '../presentation/editorXmlSupport.js';
+
+type Edit = DrawingExtension & { operation:'show'|'hide'|'remove'; legacySignatureId?:boolean };
+const order=['fill','line','effects','scene','format'];
+const successors=['ln','effectLst','effectDag','scene3d','sp3d','extLst'];
+
+function removeSite(sites:ReturnType<typeof drawingPartSites>,summary:DrawingExtension['summary']) {
+  const matches=sites.filter(site=>site.summary.host===summary.host&&site.summary.kind===summary.kind&&site.summary.uri===summary.uri
+    &&site.summary.attributes.relationshipId===summary.attributes.relationshipId);
+  const site=matches[0];
+  if(matches.length!==1||!site?.summary.removable)throw new Error('PPTX drawing content is missing or ambiguous');
+  const {owner,remove,replacement}=site;
+  if (!replacement) return removeNode(owner,remove);
+  const fallback=firstChildInNamespace(remove,'Fallback',OOXML_NAMESPACE.markupCompatibility);
+  const copy=cloneOoxmlNode(replacement);
+  // Namespace bindings on the retired MC wrapper are no longer inherited.
+  for (const container of [fallback,remove]) for (const decl of container.attributes) {
+    if(decl.name.namespaceUri===OOXML_NAMESPACE.xmlns && !copy.attributes.some((item:DrawingNode['attributes'][0])=>
+      item.name.namespaceUri===decl.name.namespaceUri&&item.name.localName===decl.name.localName)){
+      setOoxmlAttribute(copy,decl.name,decl.value);
+    }
+  }
+  owner.children.splice(owner.children.indexOf(remove),1,copy);
+}
+
+export function writeDrawingExtensions(entries: Map<string,Uint8Array>, slideId: string, shapeId: string, edits: readonly Edit[]) {
+  const context=slideEditContext(entries,slideId);
+  const drawing=requiredShape(context.slideRoot,shapeId);
+  let writeSlide=false;
+  for (const change of edits) {
+    const { summary, operation }=change;
+    if (change.partPath && operation==='remove' && ['traceGroup','chartDrawing'].includes(summary.host)) {
+      const syntax=parseOoxmlXml(readArchiveText(entries,change.partPath),change.partPath);
+      const sites=summary.host==='traceGroup'?inkContextSites(root(syntax)):drawingPartSites(root(syntax),true);
+      removeSite(sites,summary);
+      writeArchiveText(entries,change.partPath,serializeOoxmlXml(syntax));
+      continue;
+    }
+    writeSlide=true;
+    if(summary.host==='gvml' && operation==='remove'){
+      removeSite(drawingPartSites(firstDescendant(drawing,'graphicData')),summary);
+      continue;
+    }
+    if(summary.host==='inkAlternative'&&operation==='remove'){
+      removeSite(inkActionSites(firstDescendant(context.slideRoot,'spTree')).get(shapeId)??[],summary);
+      continue;
+    }
+    if (summary.kind==='animPr' && operation==='remove') {
+      const paired = pairedModelDrawing(context.slideRoot,drawing);
+      const list=firstChildInNamespace(paired?.model,'extLst','http://schemas.microsoft.com/office/drawing/2017/model3d');
+      const matches=elementChildrenInNamespace(list,'ext',context.inspection.profile.drawingml)
+        .flatMap((ext:DrawingNode)=>elementChildrenInNamespace(ext,'embedAnim','http://schemas.microsoft.com/office/drawing/2018/animation/model3d')
+          .map((marker:DrawingNode)=>({ext,marker})));
+      if(matches.length!==1)throw new Error('PPTX model animation is missing or ambiguous');
+      // animPr is mandatory in CT_EmbeddedAnimation. Remove the binding,
+      // retaining the poster selector, raster, model and other extensions.
+      removeNode(matches[0].ext,matches[0].marker);
+      if (!matches[0].ext.children.some((node:DrawingNode)=>node.kind==='element')) removeNode(list,matches[0].ext);
+      continue;
+    }
+    const matches=extensionSites(drawing).filter(({host,kind,uri})=>summary.host===host && summary.kind===kind && summary.uri===uri);
+    const site=matches[0];
+    if (!site || matches.length!==1) throw new Error('Cannot locate the authored PPTX extension');
+    const { owner, list, ext, marker, rule, a }=site;
+    if (operation==='remove' && change.legacySignatureId && summary.kind==='signatureLine') {
+      marker.attributes=marker.attributes.filter(item=>item.name.localName!=='id' ||
+        item.name.namespaceUri!=='http://schemas.microsoft.com/office/thememl/2012/main');
+      continue;
+    }
+    if (operation==='remove' && rule.removable) {
+      removeNode(ext,marker);
+      if (!ext.children.some(node=>node.kind==='element')) removeNode(list,ext);
+      if (!list.children.some(node=>node.kind==='element')) removeNode(owner,list);
+      continue;
+    }
+    if (!rule.active || !('exposed' in change) || !change.exposed) throw new Error('Unsupported PPTX property');
+    const { field,exposed }=change;
+    const previous=owner.children.find(node=>node.kind==='element' && node.name.namespaceUri===a && rule.active!.includes(node.name.localName));
+    if (previous) removeNode(owner,previous);
+    // hiddenFill/hiddenEffects are containers. The other three markers
+    // carry their line, scene or shape attributes on the marker itself.
+    if (change.authoredVisible && operation==='hide') {
+      const native=cloneOoxmlNode(exposed);
+      if (field==='fill'||field==='effects') marker.children=[native];
+      else {
+        native.name=marker.name;
+        for (const decl of marker.attributes.filter(item=>item.name.namespaceUri===OOXML_NAMESPACE.xmlns))
+          setOoxmlAttribute(native,decl.name,decl.value);
+        ext.children[ext.children.indexOf(marker)]=native;
+      }
+    }
+    const child=(name:string):DrawingNode=>ooxmlElement(ooxmlName('a',name,a));
+    let next:DrawingNode | undefined;
+    if (operation==='show') next=cloneOoxmlNode(exposed);
+    else if (field==='fill') next=child('noFill');
+    else if (field==='line') { next=child('ln');next.children.push(child('noFill')); }
+    else if (field==='effects') next=child('effectLst');
+    if (next) {
+      setOoxmlAttribute(next,ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns),a);
+      const index=order.indexOf(field!);
+      insertBeforeNamedChildren(owner,next,successors.slice(index+(index>=2?1:0)));
+    }
+  }
+  if(writeSlide)writeArchiveText(entries,context.slide.partPath,serializeOoxmlXml(context.slideDocument));
+}

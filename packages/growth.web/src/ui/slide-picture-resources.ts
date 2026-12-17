@@ -33,15 +33,32 @@ const exportStyles = [
   'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'fill', 'fill-rule', 'vector-effect',
 ] as const;
 
-function exportClone(node: Element, ancestors = false): Element {
+// Sample the rendered video in the same task as its animation styles. A DOM
+// clone alone loses the decoded frame and can restart a media request.
+function videoFrame(video: HTMLVideoElement): HTMLImageElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const context = canvas.getContext('2d');
+  if (!context || !canvas.width || !canvas.height || video.seeking || video.readyState < 2) {
+    throw new Error('Video frame is not ready');
+  }
+  context.drawImage(video, 0, 0);
+  const frame = document.createElement('img');
+  frame.src = canvas.toDataURL('image/png');
+  return frame;
+}
+
+function exportClone(node: Element, ancestors = false, playback = false): Element {
   const computed = getComputedStyle(node);
-  const clone = node instanceof HTMLCanvasElement ? document.createElement('img') : node.cloneNode(false) as Element;
+  const clone = playback && node instanceof HTMLVideoElement ? videoFrame(node)
+    : node instanceof HTMLCanvasElement ? document.createElement('img') : node.cloneNode(false) as Element;
   if (node instanceof HTMLCanvasElement) clone.setAttribute('src', node.toDataURL('image/png'));
   else if (node instanceof HTMLImageElement) {
     const source = node.currentSrc || node.getAttribute('src') || '';
     if (source.startsWith('data:image/')) clone.setAttribute('src', source);
     else clone.removeAttribute('src');
-  } else if (node instanceof HTMLVideoElement) {
+  } else if (node instanceof HTMLVideoElement && !playback) {
     clone.removeAttribute('src');
   }
   const style = (clone as HTMLElement | SVGElement).style;
@@ -58,14 +75,16 @@ function exportClone(node: Element, ancestors = false): Element {
     style.borderColor = 'transparent';
     return clone;
   }
+  if (playback && node instanceof HTMLVideoElement) return clone;
   for (const child of Array.from(node.childNodes)) {
     if (!(child instanceof Element)) clone.append(child.cloneNode());
-    else if (!child.matches('button, textarea, .office-slide-resize-handles, .slide-text-selection')) clone.append(exportClone(child));
+    else if (playback && child.matches('audio, track')) continue;
+    else if (!child.matches('button, textarea, .office-slide-resize-handles, .slide-text-selection')) clone.append(exportClone(child, false, playback));
   }
   return clone;
 }
 
-export async function exportSlideObjectImage(node: HTMLElement, surface: HTMLElement): Promise<Blob> {
+export async function exportSlideObjectImage(node: HTMLElement, surface: HTMLElement, pageScale?: number, playback = false): Promise<Blob> {
   const fullSlide = node === surface;
   const origin = surface.getBoundingClientRect();
   const bounds = node.getBoundingClientRect();
@@ -77,8 +96,10 @@ export async function exportSlideObjectImage(node: HTMLElement, surface: HTMLEle
   const top = (bounds.top - origin.top) / scaleY;
   let sizeX = Math.max(1, bounds.width / scaleX);
   let sizeY = Math.max(1, bounds.height / scaleY);
-  await Promise.all(Array.from(node.querySelectorAll('img')).map(image => image.decode().catch(() => {})));
-  let tree = exportClone(node);
+  // A mounted slide has decoded its resources. Yielding before capturing a
+  // live surface would mix two points in the timeline if a slide changes.
+  if (!playback) await Promise.all(Array.from(node.querySelectorAll('img')).map(image => image.decode().catch(() => {})));
+  let tree = exportClone(node, false, playback);
   for (let parent = fullSlide ? null : node.parentElement; parent && parent !== surface; parent = parent.parentElement) {
     const branch = exportClone(parent, true);
     branch.append(tree);
@@ -99,7 +120,10 @@ export async function exportSlideObjectImage(node: HTMLElement, surface: HTMLEle
   }
   sizeX += padding * 2;
   sizeY += padding * 2;
-  const density = Math.min(fullSlide ? 1 : 2, 4096 / Math.max(sizeX, sizeY), Math.sqrt(8_000_000 / (sizeX * sizeY)));
+  const density = fullSlide && pageScale !== undefined ? pageScale
+    : Math.min(fullSlide ? 1 : 2, 4096 / Math.max(sizeX, sizeY), Math.sqrt(8_000_000 / (sizeX * sizeY)));
+  if (!Number.isFinite(density) || density <= 0 || density * Math.max(sizeX, sizeY) > 8192
+    || sizeX * sizeY * density * density > (fullSlide ? 36_000_000 : 24_000_000)) throw new RangeError('Reduce the slide output scale');
   const pixelsX = Math.max(1, Math.round(sizeX * density));
   const pixelsY = Math.max(1, Math.round(sizeY * density));
   const xml = new XMLSerializer().serializeToString(content);

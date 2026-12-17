@@ -47,7 +47,7 @@ export async function checkPptxSvgPaintDesktop(scenario) {
   await expectedPixel(working, body, fillBefore, 'authored CSS provides the input shape fill');
   await expectedPixel(working, route, strokeBefore, 'currentColor supplies the authored dashed stroke');
   await hit('open SVG paint editing', 'button.document-mode[aria-label="编辑"]');
-  const tab = '[role=tab][aria-label="图片格式"]';
+  const tab = '[role=tab][aria-label="图片工具"]';
   const selectGraphic = async () => {
     const selector = node(1, working.id) + '[data-slide-shape]';
     await until(() => evaluate(`Boolean(${ui(selector)})`), 'the SVG picture enters edit mode before selection');

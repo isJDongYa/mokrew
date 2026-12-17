@@ -1,3 +1,5 @@
+import { isStraightDrawingLinePreset } from '@mokrew/document/drawing/drawing-line';
+import { pptxBayer as bayer, pptxHatchPaths as hatchPaths } from '@mokrew/document/drawing/pptx-table-style';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { slideGradientPaint } from './slide-gradient.js';
@@ -17,19 +19,6 @@ const endPaths: Record<string,string> = {
   oval: 'M 0 .5 A .5 .5 0 0 1 1 .5 A .5 .5 0 0 1 0 .5 Z',
   arrow: 'M 0 0 L 1 .5 0 1',
 };
-const hatchPaths: Record<string, [string, number]> = {
-  ltHorz: ['M 0 4 H 8', 1], dkHorz: ['M 0 4 H 8', 3], narHorz: ['M 0 2 H 8 M 0 6 H 8', 1],
-  ltVert: ['M 4 0 V 8', 1], dkVert: ['M 4 0 V 8', 3], narVert: ['M 2 0 V 8 M 6 0 V 8', 1],
-  ltDnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 1], dkDnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 3],
-  wdDnDiag: ['M 0 0 L 8 8 M -8 0 L 0 8 M 8 0 L 16 8', 2],
-  ltUpDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 1], dkUpDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 3],
-  wdUpDiag: ['M 0 8 L 8 0 M -8 8 L 0 0 M 8 8 L 16 0', 2],
-  horz: ['M 0 4 H 8', 1], vert: ['M 4 0 V 8', 1],
-  cross: ['M 0 4 H 8 M 4 0 V 8', 1],
-  diagCross: ['M -4 0 L 4 8 M 4 0 L 12 8 M -4 8 L 4 0 M 4 8 L 12 0', 1],
-  upDiag: ['M -4 8 L 4 0 M 4 8 L 12 0', 1], dnDiag: ['M -4 0 L 4 8 M 4 0 L 12 8', 1],
-};
-const bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 let nextPaint = 0;
 
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}) {
@@ -91,12 +80,28 @@ export function shapePaint(defs: SVGDefsElement, paint: Fields, width: number, h
     const id = 'slide-image-fill-' + ++nextPaint;
     const tile = object(paint.tile);
     const tiled = paint.mode === 'tile';
-    const tileWidth = tiled ? Math.max(1, (numeric(paint.width) || width) * (numeric(tile.scaleX) || 100) / 100) : width;
-    const tileHeight = tiled ? Math.max(1, (numeric(paint.height) || height) * (numeric(tile.scaleY) || 100) / 100) : height;
+    const crop = object(paint.sourceBounds);
+    const left = numeric(crop.l) / 100, top = numeric(crop.t) / 100;
+    const visibleWidth = 1 - left - numeric(crop.r) / 100, visibleHeight = 1 - top - numeric(crop.b) / 100;
+    if (visibleWidth <= 0 || visibleHeight <= 0) return fallback;
+    const tileWidth = tiled ? Math.max(1, (numeric(paint.width) || width) * visibleWidth * (numeric(tile.scaleX) || 100) / 100) : width;
+    const tileHeight = tiled ? Math.max(1, (numeric(paint.height) || height) * visibleHeight * (numeric(tile.scaleY) || 100) / 100) : height;
     const pattern = svg('pattern', { id, patternUnits: 'userSpaceOnUse', width: tileWidth, height: tileHeight,
       x: numeric(tile.offsetX), y: numeric(tile.offsetY) });
-    const image = svg('image', { width: tileWidth, height: tileHeight, preserveAspectRatio: 'none' });
-    void resourceUrl(paint.resourceId).then(url => image.setAttribute('href', url)).catch(() => {});
+    const image = svg('image', { width: tileWidth / visibleWidth, height: tileHeight / visibleHeight,
+      x:-left * tileWidth / visibleWidth, y:-top * tileHeight / visibleHeight,
+      opacity:opacity(paint), preserveAspectRatio:'none' });
+    const tint=stringValue(paint.diagramTint);
+    if (/^#[a-f0-9]{6}$/iu.test(tint)) {
+      const filter=svg('filter',{id:id+'-tint','color-interpolation-filters':'sRGB'});
+      const columns=[1,3,5].map(index=>parseInt(tint.slice(index,index+2),16)/255);
+      const rows=columns.map(channel=>[.299*(1-channel),.587*(1-channel),.114*(1-channel),0,channel].join(' '));
+      filter.append(svg('feColorMatrix',{type:'matrix',values:[...rows,'0 0 0 1 0'].join(' ')}));
+      defs.append(filter);
+      image.setAttribute('filter','url(#'+id+'-tint)');
+    }
+    const ready = resourceUrl(paint.resourceId).then(url => image.setAttribute('href', url)).catch(() => {});
+    track?.(ready);
     pattern.append(image);
     defs.append(pattern);
     return 'url(#' + id + ')';
@@ -122,7 +127,7 @@ function lineMarker(defs: SVGDefsElement, end: Fields, stroke: string) {
 
 export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSize: (value: number) => string,
   resourceUrl: (resource: string) => Promise<string>, orientation?: DOMMatrixReadOnly,
-  track?: (request: Promise<unknown>) => void): SVGSVGElement | undefined {
+  track?: (request: Promise<unknown>) => void, strokeFrame?: DOMMatrixReadOnly): SVGSVGElement | undefined {
   const geometry = object(shape.geometry);
   const view = object(geometry.view);
   const width = numeric(view.width), height = numeric(view.height);
@@ -135,6 +140,31 @@ export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSi
   const defs = svg('defs');
   vector.append(defs);
   const line = object(shape.line);
+  // The container unit already includes horizontal group scaling. For
+  // anisotropic transforms paint multi-segment strokes in their EMU frame.
+  // A straight connector can have a zero extent or a minimum-sized viewport.
+  // Its normal scale is the area factor divided by the tangent scale, taken
+  // from the drawing coordinates before any viewport rounding.
+  let strokeSize = pointSize, dashSize = pointSize, localStroke = false;
+  if (strokeFrame) {
+    const { a, b, c, d } = strokeFrame;
+    const distorted = Math.abs(Math.hypot(a, b) - 1) > 1e-8 || Math.abs(Math.hypot(c, d) - 1) > 1e-8
+      || Math.abs(a * c + b * d) > 1e-8;
+    if (distorted && isStraightDrawingLinePreset(geometry.preset)) {
+      const bounds = object(shape.bounds);
+      const x = numeric(bounds.width), y = numeric(bounds.height) * (geometry.preset === 'lineInv' ? -1 : 1);
+      const length = Math.hypot(x, y);
+      const scaled = Math.hypot(a * x + c * y, b * x + d * y);
+      if (length > 0 && scaled > 0 && Number.isFinite(scaled)) {
+        const tangent = scaled / length, normal = Math.abs(a * d - b * c) / tangent;
+        strokeSize = value => pointSize(value * normal);
+        dashSize = value => pointSize(value * tangent);
+      }
+    } else if (distorted) {
+      localStroke = true;
+      strokeSize = dashSize = value => value * 12_700 + 'px';
+    }
+  }
   const thickness = numeric(line.width) || (shape.type === 'connector' ? .75 : 0);
   const outlines = effectiveFill.kind === 'gradient' || line.kind === 'gradient' ? paths.filter(path => path.fill !== 'none').map(path => stringValue(path.d)) : [];
   const fill = shapePaint(defs, effectiveFill, width, height, numeric(shape.rotation), resourceUrl, 'none', 12_700, outlines, orientation, track);
@@ -153,9 +183,9 @@ export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSi
       : tint && fill.startsWith('#') ? 'color-mix(in srgb, ' + fill + ', ' + tint[0] + ' ' + tint[1] + '%)' : fill;
     if (path.stroke !== false && stroke !== 'none') {
       outline.style.stroke = stroke;
-      outline.style.strokeWidth = pointSize(thickness || .75);
-      outline.setAttribute('vector-effect', 'non-scaling-stroke');
-      if (dash.length) outline.style.strokeDasharray = dash.map(value => pointSize(value * (thickness || .75))).join(' ');
+      outline.style.strokeWidth = strokeSize(thickness || .75);
+      if (!localStroke) outline.setAttribute('vector-effect', 'non-scaling-stroke');
+      if (dash.length) outline.style.strokeDasharray = dash.map(value => dashSize(value * (thickness || .75))).join(' ');
       outline.setAttribute('stroke-linecap', line.cap === 'rnd' ? 'round' : line.cap === 'sq' ? 'square' : 'butt');
       outline.setAttribute('stroke-linejoin', line.join === 'round' || line.join === 'bevel' ? line.join : 'miter');
       if (typeof line.miterLimit === 'number') outline.setAttribute('stroke-miterlimit', String(Math.max(1, line.miterLimit / 100)));
@@ -165,4 +195,25 @@ export function slideShapeGeometry(shape: Fields, effectiveFill: Fields, pointSi
     vector.append(outline);
   }
   return vector;
+}
+
+export function mountSlideStrokeHitArea(vector: SVGSVGElement, signal: AbortSignal): void {
+  const area = svg('g');
+  area.classList.add('office-slide-stroke-hit');
+  const paths = [...vector.querySelectorAll<SVGPathElement>(':scope > path')].flatMap(path => {
+    if (!path.style.stroke || path.style.stroke === 'none') return [];
+    const hit = svg('path', {
+      d: path.getAttribute('d') ?? '', stroke: 'transparent', 'stroke-width': 8,
+      'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke', fill: 'none',
+    });
+    area.append(hit);
+    return [{ path, hit }];
+  });
+  if (!paths.length) return;
+  vector.append(area);
+  const geometry = new MutationObserver(() => {
+    for (const { path, hit } of paths) hit.setAttribute('d', path.getAttribute('d') ?? '');
+  });
+  for (const { path } of paths) geometry.observe(path, { attributes: true, attributeFilter: ['d'] });
+  signal.addEventListener('abort', () => { geometry.disconnect(); area.remove() }, { once: true });
 }

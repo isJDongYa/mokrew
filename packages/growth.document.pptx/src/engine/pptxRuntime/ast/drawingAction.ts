@@ -19,6 +19,7 @@ export type PptxDrawingAction = Readonly<{
   kind: 'external' | 'slide' | 'relative' | 'native' | 'unresolved';
   target?: string;
   targetSlideId?: string;
+  requiresRebind?: true;
   jump?: RelativeJump;
   tooltip?: string;
   rawAction?: string;
@@ -72,4 +73,19 @@ function integer(value: string | undefined, signed = false): number | undefined 
   if (value === undefined || !(signed ? /^-?\d+$/u : /^\d+$/u).test(value)) return undefined;
   const numeric = Number(value);
   return Number.isSafeInteger(numeric) ? numeric : undefined;
+}
+
+
+// File actions are serialized as inert presentation metadata. They never
+// enter the web-link opener or the document resource reader.
+export function localPptxFileAction(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 2048 || !/^file:\/\/\/(?!\/)/iu.test(value)
+    || /[\\\u0000-\u001f\u007f]|%(?:0[0-9a-f]|1[0-9a-f]|7f|5c|2f)/iu.test(value)) {
+    throw new TypeError('Expected an absolute local file URI');
+  }
+  const parsed = new URL(value);
+  if (parsed.protocol !== 'file:' || parsed.hostname || parsed.pathname.length < 2 || parsed.search) {
+    throw new TypeError('Only a local file can be linked');
+  }
+  return parsed.href;
 }

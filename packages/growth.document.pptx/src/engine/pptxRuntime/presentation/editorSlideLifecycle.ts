@@ -1,6 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorSlideLifecycle.mjs
 import { PPTX_MODERN_COMMENTS_CONTENT_TYPE, PPTX_MODERN_COMMENTS_RELATIONSHIP } from './modernComments.js';
+import { writePptxSlideCreationId } from './slideCreationId.js';
+import { slideDesignTagUri } from '../ast/designMetadata.js';
 import { copyPptxModernCommentPart } from './modernCommentCopies.js';
 import { clonePptxOwnedChartPart, detachedPptxChartWorkbooks, isPptxChartRelationship } from './ownedChartParts.js';
 import * as path from 'node:path';
@@ -47,6 +49,7 @@ function duplicateSlide(entries, command) {
   const sourceName = attribute(firstChild(root(sourceDocument), 'cSld'), 'name')
     ?? `Slide ${inspection.parts.slides.findIndex(({ id }) => id === source.id) + 1}`;
   setOoxmlAttribute(commonSlide, ooxmlName('', 'name', ''), command.name ?? `${sourceName} (Copy)`);
+  if (command.creationId !== undefined) writePptxSlideCreationId(commonSlide, command.creationId);
   writeArchiveText(entries, partPath, serializeOoxmlXml(copyDocument));
 
   const sourceRelationshipPart = relationshipPart(source.partPath);
@@ -65,14 +68,27 @@ function duplicateSlide(entries, command) {
       targetMode: 'Internal',
     }],
   });
-  cloneOwnedSlideParts(entries, inspection, source, partPath, slideId);
+  cloneOwnedSlideParts(entries, inspection, source, partPath, slideId, command.creationId);
 
   const main = parseOoxmlXml(readArchiveText(entries, inspection.parts.presentation), inspection.parts.presentation);
   const mainRoot = root(main);
   const slideList = firstChild(mainRoot, 'sldIdLst') ?? ensureChild(mainRoot, 'sldIdLst', mainRoot.name.prefix, inspection.profile.presentationml);
   const declaration = slideDeclaration(slideList, inspection.profile.relationshipAttributes, slideId, relationshipId);
+  const prior=elementChildren(slideList,'sldId').find(el=>attribute(el,'id')===source.id);
+  const priorList=firstChild(prior,'extLst');
+  if(priorList) {
+    const tags=cloneOoxmlNode(priorList);
+    tags.children=elementChildren(tags,'ext').filter(el=>el.name.namespaceUri===slideList.name.namespaceUri &&
+      attribute(el,'uri')?.toUpperCase()===slideDesignTagUri);
+    if(tags.children.length) {
+      for (const decl of prior.attributes) if(decl.name.namespaceUri===OOXML_NAMESPACE.xmlns &&
+        !tags.attributes.some(a=>a.name.namespaceUri===OOXML_NAMESPACE.xmlns && a.name.localName===decl.name.localName))
+        tags.attributes.push({...decl});
+      declaration.children.push(tags);
+    }
+  }
   insertElementAt(slideList, 'sldId', position, declaration);
-  insertSectionMembership(mainRoot, slideList, source.id, slideId);
+  if (command.sectionId === undefined) insertSectionMembership(mainRoot, slideList, source.id, slideId);
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
 }
 
@@ -89,7 +105,7 @@ function insertSectionMembership(presentationRoot, primarySlideList, sourceSlide
   }
 }
 
-function cloneOwnedSlideParts(entries, inspection, source, newSlidePart, newSlideId) {
+function cloneOwnedSlideParts(entries, inspection, source, newSlidePart, newSlideId, creationId) {
   const charts = new Map();
   for (const relationship of source.relationships) {
     if (isPptxChartRelationship(relationship.type) && relationship.targetMode === 'Internal'
@@ -108,7 +124,7 @@ function cloneOwnedSlideParts(entries, inspection, source, newSlidePart, newSlid
     const legacy = relationship.type === documentRelationships + '/comments';
     if ((!notes && !legacy && !modern) || relationship.targetMode !== 'Internal' || !entries.has(relationship.resolvedTarget)) continue;
     const clonedPart = allocateSiblingPart(entries, relationship.resolvedTarget, notes ? 'notesSlide' : 'comments');
-    if (modern) copyPptxModernCommentPart(entries, relationship.resolvedTarget, clonedPart, source.id, newSlideId);
+    if (modern) copyPptxModernCommentPart(entries, relationship.resolvedTarget, clonedPart, source.id, newSlideId, creationId);
     else entries.set(clonedPart, new Uint8Array(entries.get(relationship.resolvedTarget)));
     const sourceRels = relationshipPart(relationship.resolvedTarget);
     const clonedRels = relationshipPart(clonedPart);
@@ -155,6 +171,22 @@ function moveSlide(entries, command) {
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(document));
 }
 
+export function writePptxSlideOrder(entries, presentationPart, slideIds) {
+  const document = parseOoxmlXml(readArchiveText(entries, presentationPart), presentationPart);
+  const list = firstChild(root(document), 'sldIdLst');
+  const declarations = elementChildren(list, 'sldId');
+  const byId = new Map(declarations.map(node => [attribute(node, 'id'), node]));
+  const ordered = slideIds.map(id => byId.get(id));
+  if (ordered.length !== declarations.length || ordered.some(node => !node) || new Set(ordered).size !== ordered.length) {
+    throw new Error('PPTX slide order does not match the presentation declarations');
+  }
+  if (ordered.every((node, index) => node === declarations[index])) return;
+  const replacing = new Set(declarations);
+  let index = 0;
+  list.children = list.children.map(child => replacing.has(child) ? ordered[index++] : child);
+  writeArchiveText(entries, presentationPart, serializeOoxmlXml(document));
+}
+
 function deleteSlide(entries, command) {
   const inspection = inspectPptxPackage(entries);
   if (inspection.parts.slides.length <= 1) throw new Error('PPTX presentation must retain at least one slide');
@@ -175,6 +207,20 @@ function deleteSlide(entries, command) {
   const detachedCharts = owned.filter(rel => isPptxChartRelationship(rel.type)).map(rel => rel.resolvedTarget);
   const ownedParts = [...new Set(owned.map(rel => rel.resolvedTarget))];
   ownedParts.push(...detachedPptxChartWorkbooks(inspection.packageModel, detachedCharts, new Set([slide.partPath, ...ownedParts])));
+  const retiring = new Set([slide.partPath,...ownedParts]);
+  for (const data of command.retiredCustomXml ?? []) {
+    if (inspection.packageModel.relationshipSets.some(set => !retiring.has(set.sourcePart)
+      && set.relationships.some(rel => rel.targetMode === 'Internal' && rel.resolvedTarget === data.partPath))) {
+      throw new Error('PPTX custom data still has a live owner');
+    }
+    ownedParts.push(data.partPath);
+    if (data.propertiesPart) {
+      if (!isExclusivelyReferencedBy(inspection.packageModel,data.propertiesPart,data.partPath)) {
+        throw new Error('PPTX custom data properties still have a live owner');
+      }
+      ownedParts.push(data.propertiesPart);
+    }
+  }
   for (const partPath of ownedParts) deletePart(entries, partPath);
   deletePart(entries, slide.partPath);
   updateOoxmlContentTypes(entries, {
@@ -336,10 +382,15 @@ function addSlide(entries, command) {
   writeArchiveText(entries, inspection.parts.presentation, serializeOoxmlXml(main));
 }
 
-function setSlideHidden(entries, command) {
-  const context = slideEditContext(entries, command.slideId);
-  const hidden = requiredBoolean(command.hidden, 'hidden');
-  setOoxmlAttribute(context.slideRoot, ooxmlName('', 'show', ''), hidden ? '0' : undefined);
+function setSlideHidden(entries, command, bound) {
+  const context = bound ?? slideEditContext(entries, command.slideId);
+  if (command.kind === 'presentation.setSlideMasterShapes') {
+    const visible = requiredBoolean(command.showMasterShapes, 'showMasterShapes');
+    setOoxmlAttribute(context.slideRoot, ooxmlName('', 'showMasterSp', ''), visible ? undefined : '0');
+  } else {
+    const hidden = requiredBoolean(command.hidden, 'hidden');
+    setOoxmlAttribute(context.slideRoot, ooxmlName('', 'show', ''), hidden ? '0' : undefined);
+  }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 
@@ -349,6 +400,18 @@ function setSlideLayout(entries, command) {
   const layoutPartPath = nonemptyString(command.layoutPartPath, 'layoutPartPath');
   const layout = inspection.parts.slideLayouts.find(({ partPath }) => partPath === layoutPartPath);
   if (!layout) throw new Error(`PPTX slide layout was not found: ${layoutPartPath}`);
+  if (command.resetColorMap) {
+    const document = parseOoxmlXml(readArchiveText(entries, slide.partPath),slide.partPath);
+    const override = firstChildInNamespace(root(document),'clrMapOvr',inspection.profile.presentationml);
+    const mapping = firstChildInNamespace(override,'overrideClrMapping',inspection.profile.drawingml);
+    if (mapping) {
+      const prefix = mapping.name.prefix ?? 'a';
+      const inherit = ooxmlElement(ooxmlName(prefix,'masterClrMapping',inspection.profile.drawingml),
+        mapping.attributes.filter(attr=>attr.name.qualifiedName==='xmlns' || attr.name.prefix==='xmlns'));
+      override.children.splice(override.children.indexOf(mapping),1,inherit);
+      writeArchiveText(entries,slide.partPath,serializeOoxmlXml(document));
+    }
+  }
   const relationshipType = `${inspection.profile.documentRelationships}/slideLayout`;
   const existing = slide.relationships.find(({ type }) => type === relationshipType);
   if (existing?.resolvedTarget === layout.partPath) return;

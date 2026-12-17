@@ -69,7 +69,7 @@ export async function checkPptxPicturesDesktop({ activeDocument, call, evaluate,
 
   await selectPage(1);
   await mouseClick(node(1, installed.id));
-  await tab('图片格式');
+  await tab('图片工具');
   await chooseImage('替换图片');
   await until(async () => {
     const ready = await picture(1, 'Gauge original');
@@ -105,7 +105,7 @@ export async function checkPptxPicturesDesktop({ activeDocument, call, evaluate,
   const at = await mousePoint(node(1, spare.id));
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1, modifiers: 8 });
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1, modifiers: 8 });
-  await tab('图片格式');
+  await tab('图片工具');
   await submit('批量裁剪', { '左 (%)': '28', '上 (%)': '6', '右 (%)': '14', '下 (%)': '5' });
   await until(async () => {
     const [a, b, c] = await Promise.all(['Gauge original', 'Gauge spare', 'Gauge locked'].map(name => picture(1, name)));
@@ -226,7 +226,7 @@ export async function checkPptxPictureResourcesDesktop({ activeDocument, call, e
     return { width:bmp.width, height:bmp.height, center:rgba(Math.floor(bmp.width/2),Math.floor(bmp.height/2)), edge:rgba(0,0), dark,
       left:rgba(Math.round(bmp.width*.20), Math.round(bmp.height*.28)) };
   })()`);
-  await select(1, north, '图片格式');
+  await select(1, north, '图片工具');
   await raster(1, north.id, 'image/svg+xml');
   await download('下载图片源文件', 0, 'North marker.svg');
   assert.match(await evaluate('window._slideDownloads[0].blob.text()'), /width="240" height="120"/u);
@@ -236,32 +236,32 @@ export async function checkPptxPictureResourcesDesktop({ activeDocument, call, e
   assert.ok(picturePng.width > 150 && picturePng.height > 90);
   assert.ok(picturePng.left[1] >= 100 && picturePng.left[1] <= 130 && picturePng.left[2] < 125, JSON.stringify(picturePng));
   assert.ok(picturePng.width / picturePng.height < 1.9, 'the PNG uses the cropped 350 × 195 object only');
-  await select(1, ellipse, '对象格式');
+  await select(1, ellipse, '绘图工具');
   await download('导出选中对象图片', 2, 'Status seal.png');
   const ellipsePng = await exported(2);
   assert.ok(Math.abs(ellipsePng.width / ellipsePng.height - 1) < .04);
   assert.deepEqual(ellipsePng.center, [223,171,80,255]);
   assert.equal(ellipsePng.edge[3], 0, 'outside the ellipse remains transparent');
-  await select(1, title, '对象格式');
+  await select(1, title, '绘图工具');
   await download('导出选中对象图片', 3, 'Title.png');
   const titlePng = await exported(3);
   assert.ok(titlePng.dark > 100, 'native text is painted in the exported object');
   await evaluate('window._restoreSlideDownloads()');
   passed('PPTX-E200');
 
-  await select(1, north, '图片格式');
+  await select(1, north, '图片工具');
   const prior = await measure(node(1, north.id), 'width');
   await action('还原原始尺寸');
   await until(async () => (await picture(1, north.name)).bounds.width === 2286000 && (await measure(node(1,north.id), 'width')) < prior * .80,
     'restoring SVG size updates both native xfrm and canvas');
   assert.deepEqual((await picture(1,north.name)).crop, north.crop);
   await selectPage(2);
-  await select(2, photo, '图片格式');
+  await select(2, photo, '图片工具');
   await action('还原原始尺寸');
   await until(async () => (await picture(2, photo.name)).bounds.width === photo.naturalSize.width, 'restore uses the photo layer DPI');
   passed('PPTX-E199');
 
-  await select(2, peer, '图片格式');
+  await select(2, peer, '图片工具');
   assert.equal(await evaluate(`${ui('button[aria-label="还原原始尺寸"]')}?.disabled`), true, 'an authored aspect lock prevents changing its ratio');
   const chooseVector = async label => {
     await action(label);
@@ -274,7 +274,7 @@ export async function checkPptxPictureResourcesDesktop({ activeDocument, call, e
     await until(() => evaluate('!' + pathPicker), 'SVG chosen and native transaction completed');
   };
   await selectPage(1);
-  await select(1, north, '图片格式');
+  await select(1, north, '图片工具');
   await chooseVector('替换矢量图形');
   await until(async () => (await picture(1, north.name))?.pictureSources.vector.resourceId !== north.pictureSources.vector.resourceId,
     'the same graphic has the replacement asset');
@@ -370,7 +370,7 @@ export async function checkPptxPictureAppearanceDesktop({ activeDocument, evalua
   const selectable = node(1, working.id) + '[data-slide-shape]';
   await until(() => evaluate(`Boolean(${ui(selectable)})`), 'the picture is selectable in edit mode');
   await mouseClick(selectable);
-  await tab('图片格式');
+  await tab('图片工具');
   await submit('设置透明色', { '目标颜色': '#ff00ff', '匹配不透明度 (%)': '100' });
   await until(async () => {
     const sample = await pixels(1, working.id, [[20, 20], [140, 20], [260, 20]]);
@@ -422,4 +422,106 @@ export async function checkPptxPictureAppearanceDesktop({ activeDocument, evalua
   await shot('checklist-pptx-imported-picture-effects');
   await toggleMax(false);
   await resize(1280, 900);
+}
+
+export const pptxPictureExportFixtures = ['pptx-35-picture-native-glow-shadow-reflection.pptx'];
+export async function checkPptxPictureExportDesktop({ activeDocument, evaluate, hit, host, mouseClick, openOffice, project, resize, shot, ui, until, passed }) {
+  const { createHash } = await import('node:crypto');
+  const { resolve } = await import('node:path');
+  const { pathToFileURL } = await import('node:url');
+  const { createPptxDocumentSession } = await import(pathToFileURL(resolve('dist/tree/node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')));
+  const name=pptxPictureExportFixtures[0], path=join(project,name);
+  const source=readFileSync(path);
+  const d=createPptxDocumentSession(name,source);
+  const target={shapeId:'4',slideId:'256'};
+  d.apply({kind:'presentation.setImageCrop',...target,crop:{left:18,top:0,right:10,bottom:0}});
+  d.apply({kind:'presentation.setPictureEffect',...target,effect:'outerShdw',
+    settings:{radius:8,color:'#19263B',opacity:85,direction:0,distance:22}});
+  const bytes=d.serialize();
+  d.close();
+  writeFileSync(path,bytes);
+  const original=unzipSync(source)['ppt/media/image1.png'];
+  const paper='.document-body .slide-surface[data-document-page="1"]:not([hidden])';
+  const image=paper+' [data-slide-shape="4"]';
+  const action=label=>hit(label,'.document-ribbon:not([hidden]) button[aria-label="'+label+'"]:not(:disabled)');
+  await resize(1640,1030);
+  await openOffice(name,paper);
+  await hit('edit the native picture','.document-mode[aria-label="编辑"]');
+  await hit('select cropped picture',image);
+  await until(()=>evaluate('Boolean('+ui(image+' [data-picture-shadow]')+')'),'paint the outer shadow before exporting');
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const before=await status();
+  await evaluate(`(()=>{
+    const create=URL.createObjectURL,click=HTMLAnchorElement.prototype.click,blobs=new Map();
+    window.capturedPictures=[];
+    URL.createObjectURL=function(blob){const url=create.call(URL,blob);blobs.set(url,blob);return url};
+    HTMLAnchorElement.prototype.click=function(){
+      if (blobs.has(this.href)&&this.download) window.capturedPictures.push(blobs.get(this.href));
+      else click.call(this);
+    };
+    window.restoreCapture=()=>{URL.createObjectURL=create;HTMLAnchorElement.prototype.click=click};
+  })()`);
+  try {
+    await action('下载图片源文件');
+    await until(()=>evaluate('window.capturedPictures.length===1'),'download original picture');
+    await hit('object format tools','[role=tab][aria-label="对象格式"]');
+    await action('导出选中对象图片');
+    await until(()=>evaluate('window.capturedPictures.length===2'),'download picture with effects');
+    const content=await evaluate(`(async()=>{
+      const [raw,png]=window.capturedPictures;
+      const source=await raw.arrayBuffer();
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',source)),x=>x.toString(16).padStart(2,'0')).join('');
+      const image=await createImageBitmap(png),c=document.createElement('canvas');
+      c.width=image.width;c.height=image.height;
+      const ctx=c.getContext('2d');
+      ctx.drawImage(image,0,0);
+      const pixels=ctx.getImageData(0,0,c.width,c.height).data;
+      let transparent=0,shadow=0,opaque=0;
+      for(let i=0;i<pixels.length;i+=4){
+        if(pixels[i+3]===0) transparent++;
+        else if(pixels[i+3]===255) opaque++;
+        else if(pixels[i+2]>pixels[i] && pixels[i+2]<120)shadow++;
+      }
+      return {digest,width:c.width,height:c.height,transparent,shadow,opaque};
+    })()`);
+    assert.equal(content.digest,createHash('sha256').update(original).digest('hex'));
+    assert.ok(content.width>150 && content.height>100 && content.opaque>500 && content.transparent>500 && content.shadow>200,JSON.stringify(content));
+    const after=await status();
+    assert.deepEqual([after.revision,after.cursor,after.dirty],[before.revision,before.cursor,before.dirty]);
+    assert.deepEqual(readFileSync(path),bytes);
+    await shot('checklist-pptx-35-export-includes-crop-and-shadow');
+  } finally { await evaluate('window.restoreCapture()') }
+  // Ignore selection overlays. Compare normalized object positions, source
+  // pixels, cropping and effect ownership across all three live surfaces.
+  const inspect=selector=>until(()=>evaluate(`(() => {
+    const surface=${ui(selector)};
+    if (!surface) return;
+    const objects=[...surface.querySelectorAll('.slide-shape')];
+    if (!objects.length || objects.some(obj=>[...obj.querySelectorAll('img')].some(img=>!img.complete || !img.naturalWidth))) return;
+    return objects.map(obj=>({
+      frame:[obj.style.left,obj.style.top,obj.style.width,obj.style.height],
+      text:[...obj.querySelectorAll('.slide-text-paragraph')].map(p=>p.innerText).join(''),
+      shadow:!!obj.querySelector('[data-picture-shadow]'),
+      images:[...obj.querySelectorAll('img')].map(img=>{
+        const canvas=document.createElement('canvas');canvas.width=32;canvas.height=18;
+        canvas.getContext('2d').drawImage(img,0,0,32,18);
+        return [img.style.left,img.style.width,img.naturalWidth,img.naturalHeight,canvas.toDataURL()];
+      })
+    }));
+  })()`),'load picture comparison surface '+selector);
+  const full=await inspect(paper);
+  const thumbnail=await inspect('.office-nav [data-slide-number="1"] .slide-surface');
+  assert.equal(full.length,7);
+  assert.deepEqual(full.map(x=>x.shadow),[false,false,true,false,false,false,false]);
+  assert.deepEqual(thumbnail,full);
+  await hit('choose the show controls','.document-ribbon:not([hidden]) [role=tab][aria-label="放映"]');
+  await mouseClick('.document-ribbon:not([hidden]) button[aria-label="演讲者视图"]');
+  await until(()=>evaluate('Boolean('+ui('.form-popover select[aria-label="放映屏幕"]')+')'),'choose a native display');
+  await mouseClick('.form-popover button[type=submit]');
+  const presenter=await inspect('.office-slideshow[open] .office-presenter-current .slide-surface');
+  assert.deepEqual(presenter,full);
+  await shot('pptx-35-presenter-current');
+  await hit('close the presenter','.office-slideshow[open] button[aria-label="关闭"]');
+  assert.equal((await status()).revision,before.revision);
+  passed('K199 35 native shadow, crop, seven frames and normalized image pixels across editor, thumbnail and presenter');
 }

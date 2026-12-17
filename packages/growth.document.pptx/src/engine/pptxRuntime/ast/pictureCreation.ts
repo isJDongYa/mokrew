@@ -1,10 +1,11 @@
 // @ts-nocheck
+import { pptxCropPercentage } from '../presentation/coordinates.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { drawingNamespaces } from './drawingCreation.js';
 import { imageBytes, relationshipAttributeValue, relationshipReferences } from '../presentation/editorSlideLifecycle.js';
 import {
-  elementChildren, ensureChild, firstChild, firstChildInNamespace, removeNode, transformElement,
+  attribute, elementChildren, elementChildrenInNamespace, ensureChild, firstChild, firstChildInNamespace, removeNode, transformElement,
 } from '../presentation/editorXmlSupport.js';
 import { isPptxSvg, PPTX_SVG_EXTENSION_URI, PPTX_SVG_MIME, pptxPictureMeasurements } from '../presentation/pictureResources.js';
 
@@ -25,7 +26,7 @@ export function preparePptxPictureInput(command) {
 }
 
 export function createPptxPictureMarkup(profile, shape, blip) {
-  const { id, name, bounds, description } = shape;
+  const { id, name, bounds, description, crop } = shape;
   const p = profile.presentationml;
   const a = profile.drawingml;
   return ooxmlElement(ooxmlName('p', 'pic', p), [
@@ -42,6 +43,8 @@ export function createPptxPictureMarkup(profile, shape, blip) {
     ]),
     ooxmlElement(ooxmlName('p', 'blipFill', p), [], [
       blip,
+      ...(crop ? [ooxmlElement(ooxmlName('a', 'srcRect', a), Object.entries(crop).map(([key, value]) =>
+        ({ name: plain(key), value: pptxCropPercentage(value / 1000, a) })))] : []),
       ooxmlElement(ooxmlName('a', 'stretch', a), [], [ooxmlElement(ooxmlName('a', 'fillRect', a))]),
     ]),
     ooxmlElement(ooxmlName('p', 'spPr', p), [], [
@@ -85,4 +88,29 @@ export function removePptxPictureSources(blip) {
     if (staleSources.length && !elementChildren(extension).length) removeNode(extensions, extension);
   }
   return oldIds.filter(Boolean);
+}
+
+/** Update only the active relationship bindings in a cloned AST or in its
+ * materialized counterpart, retaining the original and alternate renditions. */
+export function replacePptxPictureBlip(blip, profile, edit) {
+  const [raster, vector] = edit.sources;
+  const retired = [];
+  if (edit.preserveOriginal) {
+    // Only the display rendition was recompressed. Keep the original
+    // image relationship and the complete imgProps effect stack intact.
+    retired.push(relationshipAttributeValue(blip, 'embed'));
+    writePptxPictureSourceMarkup(blip, profile, raster.relationshipId);
+  } else if (edit.kind === 'paintPicture') {
+    const drawing = profile.drawingml;
+    const svgExtension = elementChildrenInNamespace(firstChildInNamespace(blip, 'extLst', drawing), 'ext', drawing)
+      .find(item => attribute(item, 'uri')?.replace(/[{}]/gu, '').toUpperCase() === PPTX_SVG_EXTENSION_URI.slice(1, -1));
+    const svg = firstChildInNamespace(svgExtension, 'svgBlip', OOXML_NAMESPACE.drawingSvg);
+    if (!svg || !vector) throw new Error('PPTX graphic must reference the current embedded SVG');
+    retired.push(...[relationshipAttributeValue(blip, 'embed'), relationshipAttributeValue(svg, 'embed')].filter(Boolean));
+    writePptxPictureSourceMarkup(blip, profile, raster.relationshipId, vector.relationshipId, svg);
+  } else {
+    retired.push(...removePptxPictureSources(blip));
+    writePptxPictureSourceMarkup(blip, profile, raster.relationshipId, vector?.relationshipId);
+  }
+  return retired;
 }

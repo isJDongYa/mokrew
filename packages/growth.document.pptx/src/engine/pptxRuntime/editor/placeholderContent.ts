@@ -1,0 +1,54 @@
+// @ts-nocheck
+import { pptxPlaceholderContent } from '@mokrew/document/drawing/pptx-placeholders';
+import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
+import { validateBounds } from '../presentation/editorXmlSupport.js';
+
+export function pptxContentPlacement(ast, slide, command, kind) {
+  if (command.placeholderId === undefined) {
+    return { id: allocatePptxSlideShapeId(ast, slide, command.shapeId), bounds: validateBounds(command.bounds) };
+  }
+  const source = slide.elements.find(shape => shape.id === command.placeholderId);
+  if (!source || !pptxPlaceholderContent(source).includes(kind)
+      || !(slide.directElements ?? slide.elements).some(shape => shape.id === source.id)) {
+    throw new Error('The target is no longer an empty PPTX content placeholder');
+  }
+  if (command.shapeId !== undefined && command.shapeId !== source.id) {
+    throw new Error('PPTX content insertion must keep the placeholder identity');
+  }
+  return { id: source.id, bounds: validateBounds(source.bounds), source,
+    placeholder: Object.freeze({ id: source.id, rotation: source.rotation,
+      flipHorizontal: source.flipHorizontal, flipVertical: source.flipVertical }) };
+}
+
+export function withPptxContentPlaceholder(drawing, placement) {
+  const source = placement.source;
+  if (!source) return drawing;
+  return Object.freeze({
+    description: source.description, decorative: source.decorative, clickAction: source.clickAction, hoverAction: source.hoverAction,
+    ...(drawing.type !== 'chart' ? { title: source.title } : {}),
+    ...drawing,
+    placeholder: source.placeholder, placeholderSources: source.placeholderSources,
+    rotation: source.rotation, flipHorizontal: source.flipHorizontal, flipVertical: source.flipVertical,
+  });
+}
+
+export function putPptxContentDrawing(elements, drawing, placement) {
+  return Object.freeze(placement?.placeholder
+    ? elements.map(element => element.id === drawing.id ? drawing : element)
+    : [...elements, drawing]);
+}
+
+export function withoutPptxPlaceholderShapeEdits(ast, slideId, placement) {
+  if (!placement?.placeholder) return {};
+  const id = placement.id;
+  const nodeId = `pptx:shape:${slideId}:${id}`;
+  const { [nodeId]: fields, ...remaining } = ast.dirtyFields ?? {};
+  const compatible = (fields ?? []).filter(field => ['hidden', 'title', 'description', 'decorative', 'clickAction', 'hoverAction'].includes(field));
+  const dirtyFields = Object.freeze(compatible.length ? { ...remaining, [nodeId]: Object.freeze(compatible) } : remaining);
+  const source = ast.textBodiesBySlide?.[slideId];
+  if (!source || !Object.hasOwn(source.boxes, id)) return { dirtyFields };
+  const { [id]: _removed, ...boxes } = source.boxes;
+  return { dirtyFields, textBodiesBySlide: Object.freeze({
+    ...ast.textBodiesBySlide, [slideId]: Object.freeze({ ...source, boxes: Object.freeze(boxes) }),
+  }) };
+}

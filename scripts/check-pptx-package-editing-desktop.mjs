@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { writeFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
@@ -79,7 +81,30 @@ export async function checkPptxPackageEditingDesktop(context) {
   assert.match(fallback.toString(), /q:stamp = '&#x41;'/u);
   assert.match(fallback.toString(), /<!\[CDATA\[FR-91: preserve & transfer\]\]>/u);
   await approve();
+  const schema = '.presentation-schema-dialog[open]';
+  const readFormat = async () => {
+    const reply = await context.host.runtime.dispatch('document.preview', {
+      id: await context.activeDocument(), view: 'pptx-agent-ast',
+      selector: { scope: 'delivery', issueKind: 'package-format', page: 1 },
+    });
+    return reply.content.pptx;
+  };
+  assert.equal((await readFormat()).format.verdict, 'not-validated');
+  await fileMenu('验证 XML 模式');
+  await text(schema, '原文件已有 1 条，新增 0 条');
+  await text(schema, '第 1 页');
+  await text(schema, 'inspection.xml.rels');
+  const { format, issues, status: blocked } = await readFormat();
+  assert.equal(blocked, 'blocked');
+  assert.equal(format.basis, 'serialized-package');
+  assert.deepEqual(format.origins, { inherited: 1, introduced: 0, unclassified: 0 });
+  assert.equal(issues.items[0].target.relationshipId, 'invalidExampleUri');
+  await text(schema, format.sha256.slice(0, 12));
+  await shot('pptx-nt08-source-issue-after-edit');
+  await close(schema);
   await saveDocument();
+  const actual = createHash('sha256').update(readFileSync(join(project, opaque))).digest('hex');
+  assert.equal(actual, format.sha256);
   await reopenSavedOffice(opaque, surface);
   await showTop();
   await text(surface, approved);
@@ -87,6 +112,20 @@ export async function checkPptxPackageEditingDesktop(context) {
   assert.deepEqual(fallbackBranch(), fallback);
   assert.deepEqual(future(), futureChoice);
   await shot('checklist-pptx-36-opaque-fallback-edit-reopened');
+  await edit();
+  await fileMenu('验证 XML 模式');
+  await text(schema, '原文件已有 1 条，新增 0 条');
+  const cold = await readFormat();
+  assert.equal(cold.format.sourceHash, actual);
+  assert.equal(cold.format.sha256, actual);
+  assert.equal(cold.issues.items[0].diagnosticId, issues.items[0].diagnosticId);
+  await close(schema);
+  if (savedChecklistSamples) {
+    mkdirSync(savedChecklistSamples, { recursive: true });
+    writeFileSync(join(savedChecklistSamples, 'standard-format-delivery-desktop.json'), JSON.stringify({
+      fixture: opaque, format, issues, actual, reopened: cold.format, confirmed: cold.issues.items[0].diagnosticId,
+    }, null, 2) + '\n');
+  }
   saveReceipt(opaque, 'pptx-36-opaque-fallback-desktop-reopened.pptx');
   await toggleMax(false);
   passed('PPTX-V017', 'PPTX-V519');
@@ -94,6 +133,49 @@ export async function checkPptxPackageEditingDesktop(context) {
   await openOffice(strict, surface);
   await text(surface, 'Strict channel survey');
   await edit();
+  const quality = '.slide-quality[open]';
+  const status = async () => context.host.runtime.dispatch('document.status', { id: await context.activeDocument() });
+  const docId = await context.activeDocument();
+  const draft = await context.host.runtime.dispatch('document.preview', { id: docId, view: 'workbench' });
+  const page = draft.content.presentation.slides[0];
+  const title = page.elements.find(shape => shape.text === 'Strict channel survey');
+  await context.host.runtime.dispatch('document.command', { id: docId, revision: draft.document.revision, command: {
+    kind: 'presentation.setShapeTransform', slideId: page.id, shapeId: title.id, bounds: { ...title.bounds, x: -180000 },
+  } });
+  await until(() => present('.editor-status .slide-dirty-status:not([hidden])'), 'publish the unsaved slide change');
+  const beforeReview = await status();
+  await fileMenu('检查演示文稿内容');
+  await text(quality, '按页面对象边界检查');
+  await until(() => present(quality + ' select[aria-label="问题类型"]'), 'offer issue filters');
+  assert.ok(await present(quality + ' button[aria-label="导出检查结果"]'));
+  await valueOf(quality + ' select[aria-label="问题类型"]', 'overflow');
+  const issue = quality + ' [data-issue="overflow"]';
+  await text(issue, '0.50 cm');
+  await shot('pptx-k248-slide-bounds-review');
+  const downloads = mkdtempSync(join(tmpdir(), 'mokrew-pptx-review-'));
+  try {
+    await context.call('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads });
+    await hit('export the filtered report for the unsaved revision', quality + ' button[aria-label="导出检查结果"]');
+    const reportPath = join(downloads, strict + '.review.json');
+    await until(() => existsSync(reportPath), 'write a local content inspection report');
+    const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+    assert.equal(report.filter, 'overflow');
+    assert.equal(report.issues.total, 1);
+    assert.equal(report.issues.items[0].shapeId, title.id);
+    assert.equal(report.issues.items[0].excess.left, 180000);
+    assert.ok(report.unchecked.includes('glyph-coverage'));
+  } finally {
+    await context.call('Page.setDownloadBehavior', { behavior: 'default' });
+    rmSync(downloads, { recursive: true, force: true });
+  }
+  await hit('locate the reported title on its slide', issue + ' button');
+  await until(() => present(surface + ' [data-slide-shape="' + title.id + '"].office-active-object'), 'select the inspected shape');
+  const afterReview = await status();
+  assert.equal(beforeReview.revision, afterReview.revision);
+  assert.equal(beforeReview.cursor, afterReview.cursor);
+  await context.host.runtime.dispatch('document.command', { id: docId, revision: afterReview.revision, direction: 'undo' });
+  await until(() => evaluate('!' + ui('.editor-status .slide-dirty-status:not([hidden])')), 'undo the temporary out-of-bounds move');
+  assert.equal((await status()).dirty, false);
   const enterProperty = async (name, value, kind = 'lpwstr') => {
     await fileMenu('自定义属性');
     await valueOf(properties + ' input[aria-label="属性名称"]', name);
@@ -123,7 +205,6 @@ export async function checkPptxPackageEditingDesktop(context) {
   assert.match(Buffer.from(nativeParts['_rels/.rels']).toString(), /purl\.oclc\.org\/ooxml\/officeDocument\/relationships\/customProperties/u);
   assert.match(Buffer.from(nativeParts['ppt/slides/slide1.xml']).toString(), /purl\.oclc\.org\/ooxml\/presentationml\/main/u);
   await fileMenu('验证 XML 模式');
-  const schema = '.presentation-schema-dialog[open]';
   await text(schema + ' [role=status]', 'Strict · 已检查');
   await text(schema + ' [role=status]', '模式验证通过');
   await shot('checklist-pptx-37-saved-strict-schema');

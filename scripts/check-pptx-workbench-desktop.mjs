@@ -20,6 +20,62 @@ const field = reader + ' input[aria-label="页码"]';
 const liveTab = '[data-view=document] .tab[data-active=true]';
 export const pptxWorkbenchFixtures = [file];
 
+// Exercise two Dock moves inside a single renderer task, even on faster machines.
+// ResizeObserver can sample the same wide size on either side of this sequence.
+async function checkReaderDockRoundTrip({ evaluate, ui, until, savedChecklistSamples }) {
+  const measure = `(() => {
+    const viewport = ${ui(pane)}, style = getComputedStyle(viewport);
+    const available = viewport.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const slides = [...viewport.querySelectorAll('.document-pages > .slide-surface:not([hidden])')].map(node => {
+      const {width, height} = node.getBoundingClientRect();
+      return {number: Number(node.dataset.documentPage), width, height};
+    });
+    return {at: performance.now(), available, slides, scroll: viewport.scrollHeight - viewport.clientHeight,
+      current: ${ui(field)}.value, zoom: ${ui(reader + ' input[data-zoom]')}.value,
+      continuous: ${ui(box(reader, '连续查看'))}.getAttribute('aria-pressed'),
+      widthFit: ${ui(box(reader, '适应宽度'))}.getAttribute('aria-pressed')};
+  })()`;
+  const snapshots = await evaluate(`(async () => {
+    const frames = [];
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    await frame(); await frame();
+    const before = ${measure};
+    ${ui('[data-window=editor] .dock-nav-menu')}.click();
+    ${ui('[role=menuitem][aria-label="取消最大化"]')}.click();
+    ${ui(box(reader, '更多阅读工具'))}.click();
+    ${ui(box('.slide-view-overflow', '适应整页'))}.click();
+    ${ui(box('.slide-view-overflow', '适应宽度'))}.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+    const narrow = ${measure};
+    ${ui('[data-window=editor] .dock-nav-menu')}.click();
+    ${ui('[role=menuitem][aria-label="最大化"]')}.click();
+    const restored = ${measure};
+    for (let i = 0; i < 3; i++) {
+      const time = await frame();
+      frames.push({time, ...${measure}});
+    }
+    return {before, narrow, restored, frames};
+  })()`);
+  const fits = state => state.continuous === 'true' && state.widthFit === 'true'
+    && state.current === '1' && state.slides.length === 5
+    && state.slides.every(({number,width,height}, i) => number === i + 1 && height > 0 && Math.abs(width - state.available) <= 2);
+  const { before, narrow, restored, frames } = snapshots;
+  try {
+    assert.ok(fits(before) && before.scroll > 1_000, 'start with five fitted slides in the wide reader');
+    assert.ok(fits(narrow) && narrow.available < before.available, 'fit all five slides to the narrow Dock');
+    assert.equal(restored.available, before.available);
+    assert.ok(frames[0].time < frames[1].time && frames[1].time < frames[2].time);
+    await until(async () => {
+      snapshots.final = await evaluate(measure);
+      return fits(snapshots.final) && snapshots.final.available === before.available && snapshots.final.scroll > 1_000;
+    }, 'refit every continuous slide after narrowing and widening the Dock within one frame');
+  } finally {
+    if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'pptx-14-reader-dock-geometry.json'),
+      JSON.stringify(snapshots, null, 2) + '\n');
+    console.log('PPTX reader Dock geometry', JSON.stringify(snapshots));
+  }
+}
+
 export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, evaluate, hit, host, mouseClick, mousePoint, openOffice,
   passed, project, readable, referenceDraft, reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot,
   toggleMax, tree, ui, until, valueOf, waitForForm }) {
@@ -59,6 +115,9 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
   await shot('checklist-pptx-14-reader-status-and-top-tools');
   passed('PPTX-U007');
 
+  if (process.env.MOKREW_PPTX_WORKBENCH_SAME_FRAME === '1') {
+    await checkReaderDockRoundTrip({ evaluate, ui, until, savedChecklistSamples });
+  }
   await toggleMax(false);
   const moreReading = box(reader, '更多阅读工具');
   const readingOptions = '.slide-view-overflow';
@@ -81,7 +140,10 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
 
   await hit('show continuous actual presentation pages', box(reader, '连续查看'));
   await chooseReaderPage(1);
-  const scroll = await evaluate(ui(pane) + '.scrollHeight - ' + ui(pane) + '.clientHeight');
+  const scroll = await until(async () => {
+    const distance = await evaluate(ui(pane) + '.scrollHeight - ' + ui(pane) + '.clientHeight');
+    return distance > 1_000 && distance;
+  }, 'wait for continuous reader pages to finish sizing');
   assert.ok(scroll > 1_000);
   await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...await mousePoint(pane), deltaX: 0, deltaY: scroll * 2 });
   await readerPage(5);
@@ -185,14 +247,20 @@ export async function checkPptxWorkbenchDesktop({ activeDocument, call, click, e
     { format: 'pptx', slideId: slides[3].id, shapes: ['2'] });
   const owner = await status(id);
   assert.equal(reference.revision, owner.revision);
-  let reply = await host.runtime.dispatch('tool.invoke', { workspace: owner.workspaceId, session: owner.sessionId, homeWorkspace: owner.homeWorkspaceId,
-    name: 'document_read', input: { id, pptx: { scope: 'shape', slideId: reference.anchor.slideId, shapeId: reference.anchor.shapes[0] } } });
+  const agentSession = host.runtime.snapshot().sessions.find(item => item.name === 'Desktop fixture session');
+  const workspace = host.runtime.snapshot().workspaces.find(item => item.path === project);
+  assert.ok(agentSession && workspace);
+  const scope = { workspace: workspace.id, session: agentSession.id };
+  const agent = await host.runtime.dispatch('document.open', { ...scope, path: filePath });
+  let reply = await host.runtime.dispatch('tool.invoke', { ...scope,
+    name: 'document_read', input: { id: agent.id, pptx: { scope: 'shape', slideId: reference.anchor.slideId, shapeId: reference.anchor.shapes[0] } } });
   if (reply.detailResource) reply = JSON.parse(host.runtime.resources.bytes(reply.detailResource).toString());
   assert.equal(reply.ok, true, reply.text);
   const { content } = JSON.parse(reply.text);
   assert.equal(content.pptx.shape.nodeId, `pptx:shape:${slides[3].id}:2`);
   assert.equal(content.pptx.shape.text, caption(4));
-  assert.equal(content.revision, owner.astRevision);
+  assert.equal(content.revision, (await host.runtime.dispatch('document.status', { ...scope, id: agent.id })).astRevision);
+  await host.runtime.dispatch('document.discard', { ...scope, id: agent.id });
   passed('PPTX-U014');
 
   const undo = box(ribbon + ' .office-quick-actions', '撤销');

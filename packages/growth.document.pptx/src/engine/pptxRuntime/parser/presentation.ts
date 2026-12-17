@@ -7,27 +7,49 @@ import { PPTX_MAX_SHAPE_ID, pptxNativeId } from '../ast/nodeIdentity.js';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { PPTX_PRESENTATION_AST_KIND } from '../ast/model.js';
 import { inspectPptxPackage } from '../presentation/package.js';
-import { parsePptxPresentationModel } from '../presentation/presentationModel.js';
-import { readPptxMarkupPart, sourcePptxSlideMarkup, type PptxOpaqueMarkup } from './markup.js';
-import { capturePptxTypefaces } from './typefaces.js';
+import { finishSteps } from '../workSteps.js';
+import { parsePptxPresentationModelSteps } from '../presentation/presentationModel.js';
+import { processPptxMarkup, readPptxMarkupPart, sourcePptxSlideMarkup, type PptxOpaqueMarkup } from './markup.js';
+import { capturePptxTypefaces, pptxPartTypefaces } from './typefaces.js';
+import { captureComparisonExtensions, type ComparisonExtension } from '../ast/comparisonExtensions.js';
 import { parsePptxModificationVerifier } from './modifyVerifier.js';
 
-export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
-  selectedSlideIds?: ReadonlySet<string>) {
+export function parsePptxPresentationAst(...args: Parameters<typeof parsePptxPresentationAstSteps>) {
+  return finishSteps(parsePptxPresentationAstSteps(...args));
+}
+
+export function* parsePptxPresentationAstSteps(entries: ReadonlyMap<string, Uint8Array>, inspection = inspectPptxPackage(entries),
+  selectedSlideIds?: ReadonlySet<string>, incomingMarkup?: ReadonlyMap<string, unknown>,
+  inspectSlide?: (partPath: string, syntax: unknown) => void) {
   const resourcePaths = new Set<string>();
+  const typefaces = new Map<string, readonly string[]>();
   const resourceMimeTypes: Record<string, string> = {};
   const opaqueMarkup: PptxOpaqueMarkup[] = [];
+  const comparisonExtensions: ComparisonExtension[] = [];
+  const indexedParts = new Set<string>();
+  const capture = (document, path) => {
+    if (indexedParts.has(path)) return;
+    indexedParts.add(path);
+    captureComparisonExtensions(document,path,comparisonExtensions);
+  };
   const textBodiesBySlide = Object.create(null);
   const mediaSourcesBySlide = Object.create(null);
   let textInheritance;
   let modifyVerifier;
   const authoredShapeIdsBySlide = Object.create(null);
   const authoredGroupShapeIdsBySlide = Object.create(null);
+  const drawingWrappers = Object.create(null);
   const masterDesignIdentities = Object.create(null);
   const layoutParts = new Set(inspection.parts.slideLayouts.map(({ partPath }) => partPath));
   const slideIdsByPart = new Map(inspection.parts.slides.map(({ id, partPath }) => [partPath, id]));
   const readMarkup = partPath => {
-    const document = readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item));
+    const syntax = incomingMarkup?.get(partPath);
+    const document = syntax ? processPptxMarkup(syntax, partPath)
+      : readPptxMarkupPart(entries, partPath, item => opaqueMarkup.push(item), (document, raw) => {
+        if (slideIdsByPart.has(partPath)) inspectSlide?.(partPath, document);
+        else if (raw.includes('extLst')) capture(document,partPath);
+        typefaces.set(partPath, /\btypeface\s*=/u.test(raw) ? pptxPartTypefaces(document) : []);
+      });
     if (partPath === inspection.parts.presentation) {
       const namespace = inspection.profile.presentationml;
       const root = firstOoxmlElement(document, namespace, 'presentation');
@@ -39,12 +61,23 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
       const identities = rawDrawingIdentities(sourcePptxSlideMarkup(root), inspection.profile.presentationml);
       if (slideId !== undefined) {
         authoredShapeIdsBySlide[slideId] = identities.shapeIds;
+        const wrappers = [];
+        // Capture indivisible runs while the parser still has the original compatibility tree.
+        visitOoxmlElements(sourcePptxSlideMarkup(root), parent => {
+          if (!['spTree', 'grpSp'].includes(parent.name.localName)) return;
+          for (const child of parent.children) {
+            if (child.kind !== 'element' || child.name.namespaceUri === inspection.profile.presentationml) continue;
+            const members = rawDrawingIdentities(child, inspection.profile.presentationml).shapeIds;
+            if (members.length > 1) wrappers.push(members);
+          }
+        });
+        if (wrappers.length) drawingWrappers[slideId] = Object.freeze(wrappers);
         authoredGroupShapeIdsBySlide[slideId] = identities.groups;
       } else masterDesignIdentities[partPath] = Object.freeze({ shapeIds: identities.shapeIds, indices: identities.placeholders });
     }
     return document;
   };
-  const presentationModel = parsePptxPresentationModel(entries, (partPath: string, mimeType?: string) => {
+  const presentationModel = yield* parsePptxPresentationModelSteps(entries, (partPath: string, mimeType?: string) => {
     const normalized = normalizePartPath(partPath);
     if (!normalized) return '';
     resourcePaths.add(normalized);
@@ -53,7 +86,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
   }, inspection, readMarkup,
   (slideId, text) => { textBodiesBySlide[slideId] = text; },
   (slideId, media) => { mediaSourcesBySlide[slideId] = media; },
-  inherited => { textInheritance = inherited; }, selectedSlideIds);
+  inherited => { textInheritance = inherited; }, selectedSlideIds, incomingMarkup, capture);
   const slides = Object.freeze(presentationModel.slides.map((slide) => Object.freeze({
     ...slide,
     elements: decorateElements(slide.elements, slide),
@@ -84,7 +117,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     }))),
     meta: cleanNodeMeta('pptx:presentation', presentationModel.partPath),
   });
-  const source = buildPptxSource(entries, inspection, resourcePaths, resourceMimeTypes, opaqueMarkup);
+  const source = buildPptxSource(entries, inspection, resourcePaths, resourceMimeTypes, opaqueMarkup, comparisonExtensions);
   return Object.freeze({
     kind: PPTX_PRESENTATION_AST_KIND,
     meta: presentation.meta,
@@ -92,6 +125,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     textBodiesBySlide: Object.freeze(textBodiesBySlide),
     textInheritance,
     mediaSourcesBySlide: Object.freeze(mediaSourcesBySlide),
+    drawingWrappers: Object.freeze(drawingWrappers),
     authoredShapeIdsBySlide: Object.freeze(authoredShapeIdsBySlide),
     authoredGroupShapeIdsBySlide: Object.freeze(authoredGroupShapeIdsBySlide),
     masterDesignIdentities: Object.freeze(masterDesignIdentities),
@@ -102,7 +136,7 @@ export function parsePptxPresentationAst(entries: ReadonlyMap<string, Uint8Array
     }),
     source,
     ...(modifyVerifier ? { modifyVerifier } : {}),
-    authoredTypefaces: capturePptxTypefaces(entries, source.parts),
+    ...capturePptxTypefaces(entries, source.parts, typefaces),
     resourcePaths: Object.freeze([...resourcePaths].sort()),
     resourceMimeTypes: Object.freeze(resourceMimeTypes),
     dirtyNodeIds: Object.freeze([]),
@@ -135,8 +169,12 @@ function rawDrawingIdentities(root, namespace) {
       const index = Number(node.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'idx')?.value ?? 0);
       if (Number.isSafeInteger(index) && index >= 0 && index <= 0xffffffff) placeholders.add(index);
     }
-    if (node.name.localName === 'grpSp') {
-      const identity = firstOoxmlElement(firstOoxmlElement(node, namespace, 'nvGrpSpPr'), namespace, 'cNvPr');
+    // A graphic frame can own nested native drawings too (OLE preview p:pic).
+    // Reserve their identities in the AST before any copy is serialized.
+    if (node.name.localName === 'grpSp' || node.name.localName === 'graphicFrame') {
+      const grouped = node.name.localName === 'grpSp';
+      const container = firstOoxmlElement(node, namespace, grouped ? 'nvGrpSpPr' : 'nvGraphicFramePr');
+      const identity = firstOoxmlElement(container, namespace, 'cNvPr');
       const groupId = readId(identity);
       if (!valid(groupId)) return;
       const descendants = groups.get(groupId) ?? new Set<string>();
@@ -145,7 +183,7 @@ function rawDrawingIdentities(root, namespace) {
         const id = readId(child);
         if (valid(id)) descendants.add(id);
       });
-      groups.set(groupId, descendants);
+      if (grouped || descendants.size > 1) groups.set(groupId, descendants);
     }
   });
   return {
@@ -173,7 +211,8 @@ function decorateElements(elements, slide) {
 }
 
 function buildPptxSource(entries: ReadonlyMap<string, Uint8Array>, inspection: ReturnType<typeof inspectPptxPackage>,
-  resources: ReadonlySet<string>, mimeTypes: Readonly<Record<string, string>>, opaqueMarkup: PptxOpaqueMarkup[]) {
+  resources: ReadonlySet<string>, mimeTypes: Readonly<Record<string, string>>, opaqueMarkup: PptxOpaqueMarkup[],
+  comparisonExtensions: ComparisonExtension[]) {
   const { packageModel, profile, identity, contentType, parts } = inspection;
   const { defaults, overrides } = packageModel.contentTypes;
   const standard = PPTX_EDITOR_STANDARD_PROFILE.ecma;
@@ -193,8 +232,10 @@ function buildPptxSource(entries: ReadonlyMap<string, Uint8Array>, inspection: R
       ? Object.freeze({ part1: standard.part1, part2: standard.part2, part3: standard.part3 }) : standard,
     presentationPart: parts.presentation,
     presentationPropertiesPart: parts.presentationProperties?.partPath,
+    viewPropertiesPart: parts.viewProperties?.partPath,
     contentTypes, parts: partRecords, resources: resourceRecords,
     relationshipSets: packageModel.relationshipSets,
     opaqueMarkup: Object.freeze(opaqueMarkup),
+    comparisonExtensions: Object.freeze(comparisonExtensions),
   });
 }

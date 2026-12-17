@@ -50,9 +50,10 @@ function compareLiveTiming(document, archive) {
       inspector.push(...page.rows);
     }
     const agent = [];
-    let offset = 0;
+    let offset = 0, snapshot;
     do {
-      const response = document.preview({ view: 'pptx-agent-ast', selector: { scope: 'timing', slideId, detail: true, offset, limit: 100 } });
+      const response = document.preview({ view: 'pptx-agent-ast', selector: { scope: 'timing', slideId, detail: true, offset, limit: 100, snapshot } });
+      snapshot ??= response.snapshot;
       assert.equal(response.revision, document.state().revision);
       assert.equal(response.pptx.nodes.total, expected.length);
       agent.push(...response.pptx.nodes.items);

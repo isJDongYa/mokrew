@@ -21,3 +21,50 @@ export function freezePptxTextMarkup<T extends MarkupNode>(node: T): Readonly<T>
   }
   return Object.freeze(node);
 }
+
+// Replace disjoint nodes in a frozen diagram part. Unchanged branches and
+// the old revision remain shared. Each replacement belongs to this edit.
+export function replacePptxDiagramNodes(source: MarkupNode, edits: ReadonlyMap<MarkupNode, MarkupNode>): MarkupNode {
+  if (!Object.isFrozen(source)) throw new Error('Diagram source must be immutable');
+  let replaced = 0;
+  const visit = (node: MarkupNode): MarkupNode => {
+    const edit = edits.get(node);
+    if (edit) {
+      replaced++;
+      return freezePptxTextMarkup(edit);
+    }
+    if (!node.children?.length) return node;
+    let children: MarkupNode[] | undefined;
+    for (let index = 0; index < node.children.length; index++) {
+      const child = node.children[index]!;
+      const next = visit(child);
+      if (next === child) continue;
+      children ??= node.children.slice();
+      children[index] = next;
+    }
+    return children ? Object.freeze({ ...node, children: Object.freeze(children) }) : node;
+  };
+  const updated = visit(source);
+  if (replaced !== edits.size) throw new Error('Missing or overlapping diagram edit targets');
+  return updated;
+}
+
+// Apply CT_TextBodyProperties defaults only after the layout/master cascade.
+// This is a point-based projection. Never use its values as authored markup.
+const defaults = Object.freeze({
+  verticalOverflow: 'overflow', horizontalOverflow: 'overflow', vertical: 'horizontal', wrap: 'square',
+  leftInset: 7.2, topInset: 3.6, rightInset: 7.2, bottomInset: 3.6, columns: 1, columnSpacing: 0,
+  rightToLeftColumns: false, fromWordArt: false, anchor: 'top', anchorCenter: false,
+  forceAntiAlias: false, compatibleLineSpacing: false,
+});
+const strictDefaults = Object.freeze({ ...defaults, rotation: 0, spaceFirstLastParagraph: false });
+
+export function effectivePptxBodyProperties(
+  properties?: Readonly<Record<string, unknown>>, strict = false,
+): Readonly<Record<string, unknown>> {
+  const base = strict ? strictDefaults : defaults;
+  if (!properties) return base;
+  const result: Record<string, unknown> = { ...base };
+  for (const [name, value] of Object.entries(properties)) if (value !== undefined) result[name] = value;
+  return Object.freeze(result);
+}

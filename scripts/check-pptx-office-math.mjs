@@ -51,7 +51,7 @@ test('PPTX-P192 resolves the MCE math shape and retains native fractions, supers
     const overview = read(session, '4').pptx.equations;
     assert.deepEqual(overview.items.map(({ paragraph, equation, name, display }) => [paragraph, equation, name, display]),
       [[0, 0, 'oMathPara', 'block']]);
-    const source = read(session, '4', { paragraph: 0, equation: 0, address: '0.0', offset: 1, limit: 1 }).pptx;
+    const source = read(session, '4', { paragraph: 0, equation: 0, address: '0.0', snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 1, limit: 1 }).pptx;
     assert.equal(source.node.name, 'f');
     assert.equal(source.children.total, 2);
     assert.deepEqual(source.children.items.map(({ address, name }) => [address, name]), [['0.0.1', 'den']]);

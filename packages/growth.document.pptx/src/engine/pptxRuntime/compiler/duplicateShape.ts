@@ -1,23 +1,32 @@
 // @ts-nocheck
+import { writePptxDrawingId } from '../presentation/drawingCreationId.js';
+import { remapPptxCopiedImages } from '../ast/copiedImages.js';
+import { writePptxClipboardDependencies } from './clipboardPaste.js';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import {
-  allDescendants, allShapeNodes, attribute, directShapeIdentity, findParent, firstChild, removeNode,
-  requiredShape, slideEditContext,
+  allDescendants, allShapeNodes, attribute, directShapeIdentity, ensureTransform, findParent, firstChild, removeNode,
+  insertBeforeNamedChildren, requiredShape, slideEditContext, pairedModelDrawing, synchronizeModelFrame,
 } from '../presentation/editorXmlSupport.js';
 
 export function writePptxGroupCopy(entries, edit) {
   const context = slideEditContext(entries, edit.slideId);
   const source = requiredShape(context.slideRoot, edit.shapeId);
-  const parent = findParent(context.slideRoot, source);
-  if (source.name.localName !== 'grpSp' || !parent || !['spTree', 'grpSp', 'Choice', 'Fallback'].includes(parent.name.localName)) {
+  const original = edit.pairedModel ? pairedModelDrawing(context.slideRoot, source)?.wrapper : source;
+  if (!original) throw new Error('PPTX model could not be paired with its preview');
+  const parent = findParent(context.slideRoot, original);
+  if (!parent || !['spTree', 'grpSp', 'Choice', 'Fallback'].includes(parent.name.localName)) {
     throw new Error(`PPTX copied group has no native drawing parent: ${edit.shapeId}`);
   }
-  const duplicate = cloneOoxmlNode(source);
+  const envelope = cloneOoxmlNode(original);
+  const duplicate = edit.pairedModel ? firstChild(firstChild(envelope, 'Fallback'), 'pic') : envelope;
+  const pair = edit.pairedModel && pairedModelDrawing(envelope, duplicate);
+  if (edit.pairedModel && !pair) throw new Error('PPTX model copy has an ambiguous fallback');
   const shapeIds = new Map(Object.entries(edit.identities));
   const liveIds = new Set(edit.availableShapeIds);
   const present = new Set();
-  for (const element of [duplicate, ...allShapeNodes(duplicate)]) {
+  for (const element of [envelope, ...allShapeNodes(envelope)]) {
+    if (element.name.namespaceUri !== context.inspection.profile.presentationml) continue;
     const identity = directShapeIdentity(element);
     if (!identity) continue;
     const sourceId = attribute(identity, 'id');
@@ -25,6 +34,8 @@ export function writePptxGroupCopy(entries, edit) {
     const copyId = shapeIds.get(sourceId);
     if (!copyId) throw new Error(`PPTX copied group has no assigned AST identity for drawing: ${sourceId}`);
     present.add(sourceId);
+    const creation = edit.drawingCreationIds?.[sourceId];
+    if (creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
     setOoxmlAttribute(identity, plain('id'), copyId);
   }
   if (edit.activeShapeIds.some(id => !present.has(id))) {
@@ -38,13 +49,36 @@ export function writePptxGroupCopy(entries, edit) {
     else if (!liveIds.has(sourceId)) removeNode(findParent(duplicate, endpoint), endpoint);
   }
   setOoxmlAttribute(directShapeIdentity(duplicate), plain('name'), edit.name);
-  if (edit.offsetX || edit.offsetY) {
-    const offset = firstChild(firstChild(firstChild(duplicate, 'grpSpPr'), 'xfrm'), 'off');
-    if (!offset) throw new Error('PPTX duplicated group requires an explicit transform');
-    setOoxmlAttribute(offset, plain('x'), String(Number(attribute(offset, 'x') ?? 0) + edit.offsetX));
-    setOoxmlAttribute(offset, plain('y'), String(Number(attribute(offset, 'y') ?? 0) + edit.offsetY));
+  if (pair) setOoxmlAttribute(directShapeIdentity(pair.frame), plain('name'), edit.name);
+  if (edit.bounds) {
+    const transform = source.name.localName === 'grpSp'
+      ? firstChild(firstChild(duplicate, 'grpSpPr'), 'xfrm') : ensureTransform(duplicate, context.inspection.profile);
+    const offset = firstChild(transform, 'off'), extent = firstChild(transform, 'ext');
+    if (!offset || !extent) throw new Error('PPTX duplicated drawing requires an explicit transform');
+    for (const field of ['x','y']) setOoxmlAttribute(offset, plain(field), String(edit.bounds[field]));
+    setOoxmlAttribute(extent, plain('cx'), String(edit.bounds.width));
+    setOoxmlAttribute(extent, plain('cy'), String(edit.bounds.height));
+    if (pair) synchronizeModelFrame(pair, transform);
   }
-  parent.children.splice(parent.children.indexOf(source) + 1, 0, duplicate);
+  if (edit.pictures) {
+    remapPptxCopiedImages(duplicate, context.inspection.profile.relationshipAttributes, new Map(edit.pictures.links));
+    writePptxClipboardDependencies(entries, context, edit.pictures);
+  }
+  if (edit.append) insertBeforeNamedChildren(parent, envelope, ['extLst']);
+  else parent.children.splice(parent.children.indexOf(original) + 1, 0, envelope);
+  writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
+}
+
+// A copied slide can include object insertions or copies that existed only
+// in the source AST at copy time. Re-key them after materializing that snapshot.
+export function writePptxCopiedSlideDrawingIds(entries, edit) {
+  const context = slideEditContext(entries, edit.allocatedSlideId);
+  for (const drawing of allShapeNodes(context.slideRoot)) {
+    if (drawing.name.namespaceUri !== context.inspection.profile.presentationml) continue;
+    const identity = directShapeIdentity(drawing);
+    const creation = identity && edit.drawingCreationIds[attribute(identity, 'id')];
+    if (creation) writePptxDrawingId(identity, context.inspection.profile.drawingml, creation);
+  }
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }
 

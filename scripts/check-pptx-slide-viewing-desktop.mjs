@@ -36,7 +36,7 @@ export async function checkPptxSlideViewingDesktop(context) {
   };
   const visible = scope => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(scope)}), page =>
     page.getClientRects().length ? Number(page.dataset.documentPage) : 0).filter(Boolean)`);
-  const mounted = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(viewport + ' .document-pages > .slide-surface')}),
+  const mounted = () => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(viewport + ' .document-pages .slide-surface[data-document-page]')}),
     surface => Number(surface.dataset.documentPage))`);
   const current = scope => evaluate(ui(pageField(scope)) + '?.value');
   const rendered = async (scope, number) => {
@@ -144,9 +144,10 @@ export async function checkPptxSlideViewingDesktop(context) {
   await wait(titleObject + '.office-active-object', 'focus the object on the mounted slide');
   await jump(footer, 4);
   assert.deepEqual(await mounted(), [4]);
+  assert.equal(await evaluate(`Boolean(${ui(page(4) + ' .office-active-object')})`), false);
   await jump(footer, 5);
   assert.deepEqual(await mounted(), [5]);
-  assert.equal(await evaluate('Boolean(' + ui(titleObject + '.office-active-object') + ')'), false);
+  await wait(titleObject + '.office-active-object', 'restore the still-visible native object selected on the original slide');
 
   const fit = async (name, axis) => {
     await activate(button(footer, name), 'measure the native slide using ' + name);
@@ -155,10 +156,15 @@ export async function checkPptxSlideViewingDesktop(context) {
       const sizes = await evaluate(`(() => {
         const view = ${ui(viewport)};
         const style = getComputedStyle(view);
-        const rect = ${target}.getBoundingClientRect();
+        const paper = ${target};
+        const rect = paper.getBoundingClientRect();
+        const workspace = paper.closest('.office-slide-workspace');
+        const padding = workspace && getComputedStyle(workspace);
         return { canvasWidth: rect.width, canvasHeight: rect.height,
-          availableWidth: view.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
-          availableHeight: view.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom),
+          availableWidth: view.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+            - (padding ? parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight) : 0),
+          availableHeight: view.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+            - (padding ? parseFloat(padding.paddingTop) + parseFloat(padding.paddingBottom) : 0),
           ratioLabel: ${ui(zoomField(footer))}.value };
       })()`);
       const widthFit = Math.abs(sizes.canvasWidth - sizes.availableWidth) <= 2;
@@ -274,7 +280,17 @@ export async function checkPptxSlideViewingDesktop(context) {
     card => card.dataset.sorterSlide)`);
   assert.deepEqual(reopenedHidden, ['257', '259', '260']);
   await shot('checklist-pptx-viewing-grid-reopened-native-marks');
-  await activate(button(sorter, '关闭'), 'leave the cold grid');
+  await evaluate(ui(card(2)) + '.scrollIntoView({block:"nearest"})');
+  const jumpToCard = await mousePoint(card(2));
+  for (const clickCount of [1,2]) {
+    await call('Input.dispatchMouseEvent', { type:'mousePressed',...jumpToCard,button:'left',buttons:1,clickCount });
+    await call('Input.dispatchMouseEvent', { type:'mouseReleased',...jumpToCard,button:'left',clickCount });
+  }
+  await until(()=>evaluate('!'+ui(sorter)),'double click leaves the grid');
+  await rendered(footer,3);
+  assert.deepEqual(await mounted(), [3]);
+  assert.equal(await evaluate(ui(thumb(3))+'.getAttribute("aria-current")'),'page');
+  passed('U-J01 U-J02 selected slide survives return to normal view');
   await activate('.document-mode[aria-label="只读"]', 'open the saved deck as a reader');
   await wait(pageField(reader), 'show reader page controls after reopening');
   await jump(reader, 5);
@@ -313,6 +329,12 @@ export async function checkPptxSlideViewingDesktop(context) {
   assert.equal((await status()).dirty, false);
   assert.deepEqual(readFileSync(file), saved);
   await shot('checklist-pptx-viewing-dock-resize-page-preserved');
+  const scrollPoint = await mousePoint(viewport);
+  await call('Input.dispatchMouseEvent', { type:'mouseWheel', ...scrollPoint, deltaY:-9999, deltaX:0 });
+  await rendered(reader,1);
+  await jump(reader,6);
+  await rendered(reader,6);
+  assert.equal((await status()).dirty,false);
 
   const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
     'node_modules/@mokrew/growth.document.pptx/dist/engine/pptxRuntime/session.js')).href);

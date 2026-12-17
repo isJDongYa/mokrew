@@ -3,10 +3,8 @@ import {
   childOoxmlElements, firstOoxmlElement, getOoxmlAttribute,
   ooxmlElement, ooxmlName, setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/xmlAst';
-import { pptxNativeId } from '../ast/nodeIdentity.js';
+import { pptxNativeId, pptxIdentityExtension as EXTENSION_URI, pptxIdentityNamespace as IDENTITY_NAMESPACE } from '../ast/nodeIdentity.js';
 
-const EXTENSION_URI = '{AD3F1B77-4B8E-4380-A8D3-1A1C91765B30}';
-const IDENTITY_NAMESPACE = 'urn:mokrew:pptx:node-identity:1';
 type XmlName = ReturnType<typeof ooxmlName>;
 type XmlAttribute = { name: XmlName; value: string };
 type XmlElement = { name: XmlName; attributes: XmlAttribute[]; children: unknown[] };

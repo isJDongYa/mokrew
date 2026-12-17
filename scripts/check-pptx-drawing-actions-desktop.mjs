@@ -125,11 +125,11 @@ export async function checkPptxDrawingActionsDesktop(context) {
   const sourceProof = await play('source', original, 'Read the inert guide');
   await hit('select the first slide in the editor', '.office-nav [data-slide-number="1"]');
   await clickVisible(first + ' [data-slide-shape="6"]');
-  await hit('open the drawing format tab', ribbon + ' [role=tab][aria-label="对象格式"]');
+  await hit('open the drawing format tab', ribbon + ' [role=tab][data-office-tab="shape"]');
   await hit('open the hyperlink form', ribbon + ' button[aria-label="对象超链接"]:not(:disabled)');
   await evaluate(`(() => {
     const form = ${ui('.form-popover form')};
-    form.querySelector('input[aria-label="网址"]').value = ${JSON.stringify(revised)};
+    form.querySelector('input[aria-label="对象的网址或本机文件"]').value = ${JSON.stringify(revised)};
     form.querySelector('input[aria-label="屏幕提示"]').value = 'Read the edited inert guide';
     form.requestSubmit();
   })()`);

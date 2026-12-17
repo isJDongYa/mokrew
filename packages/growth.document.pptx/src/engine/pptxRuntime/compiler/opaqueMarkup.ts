@@ -1,0 +1,76 @@
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { OOXML_NAMESPACE, SUPPORTED_PPTX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { decodeOoxmlXmlSource, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import { capturePptxOpaqueMarkup, inactivePptxBranches, requiresPptxOpaqueOwner, type PptxOpaqueMarkup } from '../ast/opaqueMarkup.js';
+
+function key(record: PptxOpaqueMarkup) {
+  // Introducing an Office transition or timing choice wraps the native owner.
+  // Match that active subtree at its old address, keeping the physical path for
+  // diagnostics and requiring the same extension identity and fingerprint.
+  const parent = record.kind !== 'inactive-compatibility-branch' && record.scope.mc === OOXML_NAMESPACE.markupCompatibility
+    ? record.parent.replace(/^(\/[^/]+)\/mc:AlternateContent\[\d+\]\/mc:Choice\[0\](?=\/(?:[^/:]+:)?(?:transition|timing)\[0\])/u, '$1')
+    : record.parent;
+  return JSON.stringify([parent, record.kind, record.namespaceUri, record.name]);
+}
+
+export function encodePptxXmlSource(text: string, template: Uint8Array) {
+  const little = template[0] === 255 && template[1] === 254 || template[0] === 60 && template[1] === 0;
+  const big = template[0] === 254 && template[1] === 255 || template[0] === 0 && template[1] === 60;
+  const bom = template[0] === 255 || template[0] === 254 || template[0] === 239 && template[1] === 187 && template[2] === 191;
+  const bytes = Buffer.from((bom ? '\ufeff' : '') + text, big || little ? 'utf16le' : 'utf8');
+  return big ? bytes.swap16() : bytes;
+}
+
+// Run only during explicit compilation. Compare projected native syntax before
+// substituting source lexemes so edits to active children are never undone.
+export function restorePptxOpaqueMarkup(output: Map<string, Uint8Array>, original: ReadonlyMap<string, Uint8Array>,
+  records: readonly PptxOpaqueMarkup[] | undefined) {
+  const parts = new Map<string, PptxOpaqueMarkup[]>();
+  for (const record of records ?? []) {
+    const part = record.partPath;
+    if (!output.has(part) || original.get(part) === output.get(part)) continue;
+    const group = parts.get(part) ?? [];
+    group.push(record);
+    parts.set(part, group);
+  }
+  for (const [part, expected] of parts) {
+    const bytes = output.get(part)!;
+    // Materialization may clone an intact part into a new Buffer. Matching
+    // bytes already contain the exact original lexemes and inactive branches.
+    const sourceBytes = original.get(part);
+    if (sourceBytes && Buffer.compare(bytes, sourceBytes) === 0) continue;
+    const raw = decodeOoxmlXmlSource(bytes);
+    const locations = new WeakMap(), attributeLocations = new WeakMap(), inactive = new WeakSet();
+    const document = parseOoxmlXml(raw, part, { locations, attributeLocations });
+    processMarkupCompatibility(document, SUPPORTED_PPTX_NAMESPACES, { onAlternate: inactivePptxBranches(inactive) });
+    const byKey = new Map<string, PptxOpaqueMarkup[]>();
+    capturePptxOpaqueMarkup(document, raw, part, locations, attributeLocations, inactive, record => {
+      const id = key(record), list = byKey.get(id) ?? [];
+      list.push(record);
+      byKey.set(id, list);
+    });
+    const edits: { start: number; end: number; text: string }[] = [];
+    const seen = new Map<string, number>();
+    for (const source of expected) {
+      const id = key(source), index = seen.get(id) ?? 0;
+      seen.set(id, index + 1);
+      const current = byKey.get(id)?.[index];
+      const equivalent = current && current.fingerprint === source.fingerprint;
+      if (requiresPptxOpaqueOwner(source) && (!current || (!equivalent && source.boundary !== 'wrapper'))) {
+        throw new Error('PPTX 编译会丢失或更改保留扩展。' + part + ' ' + source.parent + ' ' + source.name);
+      }
+      if (!current || !equivalent || source.lexical === current.lexical) continue;
+      if (Object.keys(source.scope).some(prefix => current.scope[prefix] !== source.scope[prefix])) continue;
+      edits.push({ start: current.characterStart, end: current.characterEnd, text: source.lexical });
+    }
+    if (!edits.length) continue;
+    const result: string[] = [];
+    let offset = 0;
+    for (const change of edits.sort((a, b) => a.start - b.start || b.end - a.end)) {
+      if (change.start < offset) continue; // Restoring the parent also restored this child.
+      result.push(raw.slice(offset, change.start), change.text);
+      offset = change.end;
+    }
+    output.set(part, encodePptxXmlSource(result.join('') + raw.slice(offset), bytes));
+  }
+}

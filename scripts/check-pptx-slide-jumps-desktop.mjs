@@ -22,6 +22,7 @@ export async function checkPptxSlideJumpsDesktop(context) {
   const starting = metadata.originOrder;
   const moved = metadata.orderAfterMovingSecondToLast;
   const read = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
+  const status = async () => host.runtime.dispatch('document.status', { id: await activeDocument() });
   const ids = deck => deck.slides.map(page => page.id);
   const signature = deck => metadata.actions.map(action => {
     const source = deck.slides.find(slide => slide.id === action.sourceId);
@@ -83,9 +84,29 @@ export async function checkPptxSlideJumpsDesktop(context) {
 
   await hit('select the slide about to be dragged', row(2));
   await seen(slide(2), '257');
+  const beforeDelete=await status();
+  await evaluate(ui(row(2))+'.focus({preventScroll:true})');
+  assert.equal(await evaluate('document.activeElement==='+ui(row(2))),true);
+  for (const type of ['rawKeyDown','keyUp']) await call('Input.dispatchKeyEvent', {
+    type, key:'Backspace', code:'Backspace', windowsVirtualKeyCode:8,
+  });
+  const notice=await until(()=>evaluate('(() => {const n='+ui('#notice')+'?.textContent;return n?.includes("incoming slide action")&&n})()'),
+    'explain the live hyperlink blocking deletion of slide 257').catch(async error => {
+      throw new Error(JSON.stringify({notice:await evaluate(ui('#notice')+'?.textContent'),order:ids(await read())}),{cause:error});
+    });
+  assert.equal((await status()).revision,beforeDelete.revision);
+  assert.deepEqual(ids(await read()),starting);
+  assert.deepEqual(signature(await read()),actions);
+  observations.deletion={notice,untouched:true};
+  await shot('pptx-jump-blocked-target-deletion');
   await until(() => evaluate(ui(row(2)) + '?.draggable === true && ' + ui(row(3)) + '?.draggable === true'),
     'both visible slide thumbnails accept native dragging');
-  const from = await mousePoint(row(2)), to = await mousePoint(row(3));
+  const beforeDrag = await status();
+  const from = await mousePoint(row(2));
+  const to = await evaluate(`(() => {
+    const box = ${ui(row(3))}.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height * .75 };
+  })()`);
   await evaluate(`(() => {
     window.pptxDragEvents = [];
     const navigation = document.querySelector('.office-nav');
@@ -105,7 +126,7 @@ export async function checkPptxSlideJumpsDesktop(context) {
       call('Input.dispatchMouseEvent', { type:'mouseMoved', x:from.x, y:from.y + 12, button:'left', buttons:1 }),
     ]);
     dragPayload = intercepted.data;
-    assert.ok(dragPayload.items.some(item => item.mimeType === 'text/plain' && item.data === titles['257']));
+    assert.ok(dragPayload.items.some(item => item.mimeType === 'application/x-mokrew-pptx-slide' && item.data === titles['257']));
     await call('Input.dispatchDragEvent', { type:'dragEnter', ...to, data:dragPayload });
     await call('Input.dispatchDragEvent', { type:'dragOver', ...to, data:dragPayload });
     await until(() => evaluate(ui(row(3)) + '?.dataset.slideDrop === "after"'), 'the native thumbnail displays its after-drop indicator');
@@ -123,8 +144,15 @@ export async function checkPptxSlideJumpsDesktop(context) {
   const drag = await evaluate('window.pptxDragEvents');
   assert.ok(drag.some(event => event.type === 'dragstart' && event.trusted && event.page === '2'), JSON.stringify(drag));
   assert.ok(drag.some(event => event.type === 'drop' && event.trusted && event.page === '3'), JSON.stringify(drag));
+  assert.equal((await status()).cursor, beforeDrag.cursor + 1);
   await seen(slide(3), '257');
   await until(() => evaluate(ui(row(3)) + '?.getAttribute("aria-current") === "page"'), 'the selected thumbnail follows its native slide identity');
+  for (const [label, expected, active] of [['撤销', starting, 2], ['重做', moved, 3]]) {
+    await hit('apply native slide reorder history', '.office-quick-actions button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)');
+    await until(async () => JSON.stringify(ids(await read())) === JSON.stringify(expected), 'restore the exact native slide order');
+    await seen(slide(active), '257');
+    await until(() => evaluate(ui(row(active)) + '?.getAttribute("aria-current") === "page"'), 'keep the moved slide active across history');
+  }
   observations.drag = drag;
   assert.deepEqual(readFileSync(file), sourceBytes, 'the unsaved revision is only in the snapshot');
   assert.deepEqual(signature(await read()), actions);

@@ -68,7 +68,10 @@ export async function checkPptxCustomShowsDesktop(context) {
       return stage?.dataset.slideId === ${JSON.stringify(id)} && stage.innerText.includes(${JSON.stringify(title)})
         && ${ui(picker)}.value === ${JSON.stringify(String(occurrence))};
     })()`), 'actual displayed show page ' + number + ' at occurrence ' + occurrence);
-    return { page: number, position: occurrence, slideId: id, title };
+    const hidden = await evaluate(`[...document.querySelectorAll('.office-slideshow[open] [role=status]')]
+      .some(node=>!node.hidden && node.textContent.includes('隐藏幻灯片'))`);
+    assert.equal(hidden,number===3);
+    return { page: number, position: occurrence, slideId: id, title, hidden };
   };
   const play = async (pages, customName) => {
     if (customName) {
@@ -108,16 +111,39 @@ export async function checkPptxCustomShowsDesktop(context) {
   const range = { kind: 'range', start: 4, end: 5 };
 
   await edit();
+  const defaultPlayback = await play([2,4]);
+  await hit('loop past the hidden slide in the default range',next);
+  defaultPlayback.push(await observe(2,0));
+  await hit('go backwards in the default range',previous);
+  defaultPlayback.push(await observe(4,1));
+  await closeShow();
   await hit('create a custom show', button('新建放映方案') + ':not(:disabled)');
   await configure({ 名称: name, '页号（逗号分隔）': '5，2，3，5，1' });
   const created = await untilState(current => current.customShows.find(show => show.name === name), 'the added native show is projected');
   assert.deepEqual(created.slideIds, sourceIds(createdPages));
   assert.deepEqual(readFileSync(file), sourceBytes);
+  const replay = label => hit(label + ' custom show creation','.office-quick-actions button[aria-label="'+label+'"]:not(:disabled)');
+  await replay('撤销');
+  await untilState(current => current.customShows.every(show => show.id !== created.id),'remove the created show');
+  await replay('重做');
+  await untilState(current => current.customShows.some(show => show.id === created.id),'restore the created show');
+  assert.deepEqual((await state()).customShows,[...source.customShows,created]);
   const createdBytes = await saveAndReopen();
   const coldCreated = await state();
   assert.deepEqual(coldCreated.customShows, [...source.customShows, created]);
   await edit();
   const creationPlayback = await play(createdPages, name);
+  const hiddenPlayback = [];
+  await hit('wrap the custom show',next);
+  hiddenPlayback.push(await observe(5,0));
+  await hit('backwards from the first custom occurrence',previous);
+  hiddenPlayback.push(await observe(1,4));
+  await context.valueOf(picker,'2');
+  hiddenPlayback.push(await observe(3,2));
+  await hit('return to the preceding custom occurrence',previous);
+  hiddenPlayback.push(await observe(2,1));
+  await hit('enter the hidden page from its preceding occurrence',next);
+  hiddenPlayback.push(await observe(3,2));
   await shot('checklist-pptx-created-custom-show-cold');
   await closeShow();
 
@@ -157,12 +183,16 @@ export async function checkPptxCustomShowsDesktop(context) {
   await closeShow();
 
   const boundedPlayback = await play([4, 5]);
-  assert.equal(await evaluate(ui(next) + '.disabled'), true);
+  const end = button('结束放映', dialog);
+  await until(() => evaluate('Boolean(' + ui(end + ':not(:disabled)') + ')'), 'the final ranged slide exposes the actual end-of-show control');
   await hit('return to the first page in the range', previous + ':not(:disabled)');
   await observe(4, 0);
   assert.equal(await evaluate(ui(previous) + '.disabled'), true);
   await shot('checklist-pptx-bounded-unlooped-show-cold');
-  await closeShow();
+  await hit('advance to the last occurrence',next);
+  boundedPlayback.push(await observe(5,1));
+  await hit('finish playback from its actual last page',end);
+  await until(() => evaluate('!' + ui(dialog)),'finish the unlooped show');
 
   await hit('enable looping', button('循环播放') + '[aria-pressed="false"]');
   await untilState(current => current.showProperties.loop === true, 'native continuous loop is on');
@@ -232,11 +262,11 @@ export async function checkPptxCustomShowsDesktop(context) {
     for (const { suffix, bytes } of packages) writeFileSync(join(savedChecklistSamples, 'pptx-09-custom-show-' + suffix + '.pptx'), bytes);
     writeFileSync(join(savedChecklistSamples, 'pptx-09-custom-show-with-annotation.pptx'), annotationBytes);
     writeFileSync(join(savedChecklistSamples, 'custom-show-proof.json'), JSON.stringify({
-      source: source.showProperties, created, updated, range, creationPlayback, updatedPlayback,
+      source: source.showProperties, created, updated, range, defaultPlayback, creationPlayback, hiddenPlayback, updatedPlayback,
       jump: { ...jump, trusted: true }, boundedPlayback, loopedPlayback, recordedInk,
       archives: packages.map(({ suffix, parts }) => ({ suffix, parts })),
     }, null, 2) + '\n');
   }
-  passed('PPTX-E306', 'PPTX-E307', 'PPTX-E308', 'PPTX-E309', 'PPTX-E313');
+  passed('PC-064', 'PL-02', 'PPTX-E306', 'PPTX-E307', 'PPTX-E308', 'PPTX-E309', 'PPTX-E313');
   await toggleMax(false);
 }

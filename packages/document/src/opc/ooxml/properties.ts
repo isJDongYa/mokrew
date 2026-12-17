@@ -23,7 +23,11 @@ const XMLNS_NAMESPACE = 'http://www.w3.org/2000/xmlns/';
 export const CUSTOM_PROPERTY_FORMAT_ID = '{D5CDD505-2E9C-101B-9397-08002B2CF9AE}';
 const customTextTypes = new Set(['lpwstr', 'lpstr', 'bstr']);
 
-type PropertyDraftOptions = { model?: ReturnType<typeof parseOoxmlPackageModel>; xmlParts?: OoxmlPartDrafts; preserveUnnamedProperties?: boolean };
+type PropertyDraftOptions = { model?: ReturnType<typeof parseOoxmlPackageModel>; xmlParts?: OoxmlPartDrafts;
+    preserveUnnamedProperties?: boolean;
+    allowUnnamedCustomProperties?: boolean;
+    customValue?: (name: string, namespace: string, prefix: string) => {kind:'element';name:ReturnType<typeof ooxmlName>} | undefined;
+};
 
 export function applyOoxmlCustomPropertyCommand(entries, command: Record<string, unknown>, options?: PropertyDraftOptions) {
     const { name, mutation } = normalizeOoxmlCustomPropertyCommand(command);
@@ -51,14 +55,14 @@ function editableCustomValue(type: unknown, value: unknown): { type: string; val
     throw new TypeError('自定义属性值与选定类型不匹配');
 }
 
-export function updateOoxmlPackageProperties(entries, update, { model: currentModel, xmlParts, preserveUnnamedProperties }: PropertyDraftOptions = {}) {
+export function updateOoxmlPackageProperties(entries, update, { model: currentModel, xmlParts, customValue, preserveUnnamedProperties, allowUnnamedCustomProperties }: PropertyDraftOptions = {}) {
     const propertyEntries = {
         core: Object.entries(update.core ?? {}),
         extended: Object.entries(update.extended ?? {}),
         custom: update.custom instanceof Map ? [...update.custom] : Object.entries(update.custom ?? {}),
     };
     validatePropertyUpdate(propertyEntries);
-    const model = currentModel ?? parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true });
+    const model = currentModel ?? parseOoxmlPackageModel(entries, { allowEquivalentDefaults: true, allowUnnamedCustomProperties });
     const changedParts = new Set();
     const requestedKinds = ['core', 'extended', 'custom'].filter((kind) => propertyEntries[kind].length > 0);
     const paths = { ...model.propertyParts };
@@ -98,7 +102,7 @@ export function updateOoxmlPackageProperties(entries, update, { model: currentMo
     if (update.extended && paths.extended && editExtendedProperties(entries, paths.extended, update.extended, xmlParts)) {
         changedParts.add(paths.extended);
     }
-    if (propertyEntries.custom.length && paths.custom && editCustomProperties(entries, paths.custom, propertyEntries.custom, xmlParts, preserveUnnamedProperties))
+    if (propertyEntries.custom.length && paths.custom && editCustomProperties(entries, paths.custom, propertyEntries.custom, xmlParts, customValue, preserveUnnamedProperties || allowUnnamedCustomProperties))
         changedParts.add(paths.custom);
     return Object.freeze({
         changed: changedParts.size > 0,
@@ -168,7 +172,7 @@ function editSimpleProperties(entries, partPath, rootNamespace, rootLocalName, u
     if (changed) writePropertyPart(entries, partPath, document, xmlParts);
     return changed;
 }
-function editCustomProperties(entries, partPath, update, xmlParts, preserveUnnamedProperties = false) {
+function editCustomProperties(entries, partPath, update, xmlParts, customValue, preserveUnnamedProperties = false) {
     const document = xmlParts ? xmlParts.read(partPath) : parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find(node => node.kind === 'element');
     const namespace = root?.name.namespaceUri;
@@ -227,13 +231,14 @@ function editCustomProperties(entries, partPath, update, xmlParts, preserveUnnam
             changed = true;
         }
         const text = customPropertyText(mutation);
+        const structured = customValue?.(name, valueNamespace, valuePrefix());
         if (existing) {
             const valueElement = childOoxmlElements(existing)[0];
-            if (!valueElement
+            if (structured || !valueElement
                 || valueElement.name.namespaceUri !== valueNamespace
                 || valueElement.name.localName !== mutation.type
                 || elementText(valueElement) !== text) {
-                existing.children = [customValueElement(mutation.type, text, valueNamespace, valuePrefix())];
+                existing.children = [structured ?? customValueElement(mutation.type, text, valueNamespace, valuePrefix())];
                 changed = true;
             }
             continue;
@@ -255,7 +260,7 @@ function editCustomProperties(entries, partPath, update, xmlParts, preserveUnnam
             { name: ooxmlName('', 'fmtid', ''), value: CUSTOM_PROPERTY_FORMAT_ID },
             { name: ooxmlName('', 'pid', ''), value: String(propertyId) },
             { name: ooxmlName('', 'name', ''), value: name },
-        ], [customValueElement(mutation.type, text, valueNamespace, valuePrefix())]);
+        ], [structured ?? customValueElement(mutation.type, text, valueNamespace, valuePrefix())]);
         root.children.push(property);
         byName.set(name, property);
         changed = true;

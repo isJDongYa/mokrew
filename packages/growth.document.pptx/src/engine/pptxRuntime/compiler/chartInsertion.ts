@@ -6,7 +6,8 @@ import { CHART_WORKBOOK_TYPE } from '@mokrew/document/drawing/chart-creation';
 import type { PptxChartInsertion } from '../ast/chartInsertion.js';
 import { createPptxChart } from '../presentation/chartCreation.js';
 import { CHART_CONTENT_TYPE } from '../presentation/editorConstants.js';
-import { firstDescendant, insertBeforeNamedChildren, relationshipPart, relativeTarget, slideEditContext } from '../presentation/editorXmlSupport.js';
+import { firstDescendant, relationshipPart, relativeTarget, slideEditContext } from '../presentation/editorXmlSupport.js';
+import { writePptxContentDrawing } from './placeholderContent.js';
 
 export function writePptxChartInsertion(entries: Map<string, Uint8Array>, insertion: PptxChartInsertion): void {
   const { slideId, shapeId, name, bounds, chartPart, workbookPart, relationshipId, workbookRelationshipId, seed } = insertion;
@@ -33,6 +34,6 @@ export function writePptxChartInsertion(entries: Map<string, Uint8Array>, insert
     id: relationshipId, type: profile.documentRelationships + '/chart',
     target: relativeTarget(context.slide.partPath, chartPart), targetMode: 'Internal',
   }] });
-  insertBeforeNamedChildren(tree, created.frame, ['extLst']);
+  writePptxContentDrawing(tree, created.frame, insertion.placeholder);
   writeArchiveText(entries, context.slide.partPath, serializeOoxmlXml(context.slideDocument));
 }

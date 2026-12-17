@@ -1,3 +1,4 @@
+import { commitSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,6 +7,8 @@ import { unzipSync } from 'fflate';
 const name = 'New native dispatch.pptx';
 const copy = 'Verified dispatch copy.pptx';
 const title = 'Quay inspection completed.';
+const placeholderTitle = 'Dispatch handover';
+const contentLayoutPart = 'ppt/slideLayouts/slideLayout2.xml';
 const projectSource = 'pptx-06-embedded-pictures-and-links.pptx';
 const page = index => '.document-body .slide-surface[data-document-page="' + index + '"]';
 const ribbon = '.document-ribbon:not([hidden])';
@@ -17,7 +20,7 @@ const tab = label => ribbon + ' [role=tab][aria-label=' + JSON.stringify(label) 
 export const pptxNewViewFixtures = [projectSource];
 
 export async function checkPptxNewAndViewDesktop(context) {
-  const { host, project, activeDocument, openOffice, evaluate, valueOf, ui, click, hit, toggleMax, resize,
+  const { host, project, activeDocument, openOffice, reopenSavedOffice, evaluate, valueOf, ui, click, hit, toggleMax, resize,
     until, shot, readable, passed, savedChecklistSamples, mouseClick, call } = context;
   const wait = (selector, description) => until(() => evaluate('Boolean(' + ui(selector) + ')'), description);
   const seen = (selector, text) => until(() => evaluate(ui(selector) + '?.textContent.includes(' + JSON.stringify(text) + ')'), 'render ' + text);
@@ -60,6 +63,7 @@ export async function checkPptxNewAndViewDesktop(context) {
   const inspection = unzipSync(initial);
   assert.match(Buffer.from(inspection['ppt/presentation.xml']).toString(), /sldId id="256"/u);
   assert.match(Buffer.from(inspection['ppt/slideLayouts/slideLayout1.xml']).toString(), /type="blank"/u);
+  assert.match(Buffer.from(inspection[contentLayoutPart]).toString(), /type="obj"/u);
   await shot('checklist-pptx-61-native-blank-created');
   capture(path, 'pptx-61-native-blank-presentation.pptx');
 
@@ -68,24 +72,83 @@ export async function checkPptxNewAndViewDesktop(context) {
   await hit('open the presentation insertion tools', tab('插入'));
   await hit('draw the first editable native text object', command('文本框'));
   await mouseClick(page(1));
-  const inline = '.document-inline-input';
+  const inline = slideTextEditor;
   await wait(inline, 'enter the original blank presentation’s newly drawn shape');
   await call('Input.insertText', { text: title });
-  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', ...enter });
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+  await commitSlideText(context);
   await seen(page(1), title);
   assert.deepEqual(readFileSync(path), initial);
   passed('PPTX-E030');
 
-  await hit('add an independent real page to the draft', command('新建幻灯片'));
+  const editingId = await activeDocument();
+  const revision = async () => (await host.runtime.dispatch('document.status', { id: editingId })).revision;
+  const addPage = command('新建幻灯片选项');
+  const layoutPicker = '.office-slide-layout-picker';
+  await hit('open the Home slide commands', tab('开始'));
+  await wait(ribbon + ' button[aria-label="删除幻灯片"]:disabled[aria-description="演示文稿至少保留一页"]',
+    'explain why the last native slide stays in the deck');
+  await hit('open the layout gallery for the first slide', command('版式'));
+  const contentChoice = layoutPicker + ' [data-layout-part=' + JSON.stringify(contentLayoutPart) + ']';
+  await wait(contentChoice + ' [data-layout-placeholder="title"]', 'preview the native title slot in the layout gallery');
+  await hit('apply Title and Content to the first slide', contentChoice);
+  const projection = async id => (await host.runtime.dispatch('document.preview', { id, view: 'workbench' })).content.presentation;
+  const first = await until(async () => {
+    const slide = (await projection(editingId)).slides[0];
+    if (slide.layout.partPath === contentLayoutPart && slide.elements.some(node => node.placeholder?.type === 'title')) return slide;
+  }, 'materialize the selected title and content placeholders on the first native slide');
+  assert.equal(first.elements.find(node => node.id === '2').text, title);
+  const titleId = first.elements.find(node => node.placeholder?.type === 'title').id;
+  const firstTitle = page(1) + ' [data-slide-shape=' + JSON.stringify(titleId) + '] .slide-text-box';
+  await wait(firstTitle + '[data-slide-empty-text]', 'show the empty native title prompt in the first slide');
+  await wait(page(1) + ' [data-slide-content-placeholder="obj"] [data-slide-placeholder-insert="table"]', 'show the related content insertion actions');
+  await mouseClick(firstTitle);
+  await until(() => evaluate(`document.activeElement === ${ui(firstTitle + slideTextEditor)}`), 'place the caret in the first slide title');
+  await call('Input.insertText', { text: placeholderTitle });
+  await commitSlideText(context);
+  await until(async () => (await projection(editingId)).slides[0].elements.find(node => node.id === titleId).text === placeholderTitle,
+    'write the title to the first slide placeholder');
+  await seen(firstTitle, placeholderTitle);
+  await shot('pptx-107-first-slide-with-authored-title-and-content');
+  const beforeInsert = await revision();
+  await hit('open the real new-slide layout gallery', addPage);
+  await wait(layoutPicker, 'show the layout gallery before adding a slide');
+  await evaluate(ui(layoutPicker + ' [role=menuitem]') + '.focus()');
+  for (const type of ['keyDown', 'keyUp']) {
+    await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  }
+  await until(() => evaluate('!' + ui(layoutPicker)), 'cancel the layout gallery without adding a slide');
+  assert.equal(await revision(), beforeInsert);
+  await hit('open the new-slide gallery again', addPage);
+  await hit('insert a blank slide from the gallery', layoutPicker + ' [role=menuitem][aria-label="空白"]');
   const firstPage = statusTools + ' input[aria-label="页码"]';
-  const right = statusTools + ' button[aria-label="下一页"]:not(:disabled)';
-  await hit('navigate from the existing slide to the next page using its status bar', right);
-  await until(() => evaluate(ui(firstPage) + '?.value === "2" && ' + ui(statusTools + ' .pdf-total') + '?.textContent.trim() === "/ 2"'),
-    'show actual current and total native page numbers in the editor footer');
+  try {
+    const result = await until(() => evaluate(`(() => {
+      const message = ${ui('#notice')}?.textContent.trim();
+      if (message) return { message };
+      return ${ui(firstPage)}?.value === '2' && ${ui(statusTools + ' .pdf-total')}?.textContent.trim() === '/ 2'
+        && Boolean(${ui(page(2) + ':not([hidden])[data-document-revision]')}) && { ready: true };
+    })()`), 'make the inserted slide active and paint it at the native size');
+    assert.ok(result.ready, result.message);
+  } catch (cause) {
+    const state = await host.runtime.dispatch('document.status', { id: editingId });
+    const screen = await evaluate(`({
+      page: ${ui(firstPage)}?.value,
+      notice: ${ui('#notice')}?.innerText,
+      slides: Array.from(document.querySelectorAll('.document-body .slide-surface[data-document-page]'), slide => ({
+        page: slide.dataset.documentPage, revision: slide.dataset.documentRevision, id: slide.dataset.slideId
+      }))
+    })`);
+    throw new Error(JSON.stringify({ revision: state.revision, cursor: state.cursor, beforeInsert, screen }), { cause });
+  }
   await shot('checklist-pptx-61-editor-status-page-number');
   passed('PPTX-E041');
+
+  const history = action => hit(action, '.office-quick-actions button[aria-label="' + action + '"]:not(:disabled)');
+  await history('撤销');
+  await until(() => evaluate(ui(firstPage) + '?.value === "1" && !' + ui(page(2))), 'undo slide insertion and return to the original slide');
+  await history('重做');
+  await until(() => evaluate(ui(firstPage) + '?.value === "2" && Boolean(' + ui(page(2) + ':not([hidden])') + ')'), 'redo slide insertion and restore page 2');
+  passed('PPTX-107 create, cancel, add slide and history');
 
   await hit('switch the editor status bar to continuous slides', statusTools + ' button[aria-label="连续查看"]');
   await wait(page(1) + ':not([hidden])', 'continuous view includes the preceding native slide');
@@ -128,22 +191,35 @@ export async function checkPptxNewAndViewDesktop(context) {
   assert.deepEqual(readFileSync(path), initial);
   const clone = unzipSync(readFileSync(alternate));
   assert.match(Buffer.from(clone['ppt/slides/slide1.xml']).toString(), /Quay inspection completed\./u);
+  assert.match(Buffer.from(clone['ppt/slides/slide1.xml']).toString(), /Dispatch handover/u);
+  assert.match(Buffer.from(clone['ppt/slides/_rels/slide1.xml.rels']).toString(), /\.\.\/slideLayouts\/slideLayout2\.xml/u);
   assert.ok(clone['ppt/slides/slide2.xml']);
   capture(alternate, 'comparison-61-saved-as-native-presentation.pptx');
-  if (await evaluate('document.querySelectorAll(".dock").length === 1')) await toggleMax(false);
-  const old = '.tab button.title[aria-label=' + JSON.stringify(name) + '] ~ .tab-close';
-  if (await evaluate('Boolean(' + ui(old) + ')')) {
-    await click(old);
-    await until(() => evaluate('!' + ui(old)), 'close the previous Save As editor');
-  }
-  await host.runtime.dispatch('document.discard', { id: prior });
-  await showFiles();
-  await hit('open the saved presentation copy from the workspace', '.file-row[aria-label=' + JSON.stringify(copy) + ']');
-  await wait('.tab[data-active=true] button[aria-label=' + JSON.stringify(copy) + ']', 'select the saved copy as the active tab');
+  await wait('.tab[data-active=true] button[aria-label=' + JSON.stringify(copy) + ']', 'rebind the current editor to the saved copy');
+  await reopenSavedOffice(copy, page(1));
   await seen(page(1), title);
+  await seen(page(1), placeholderTitle);
+  const reopened = (await projection(await activeDocument())).slides[0];
+  const nativeTitle = reopened.elements.find(node => node.id === titleId);
+  assert.equal(nativeTitle.placeholder.type, 'title');
+  assert.equal(nativeTitle.placeholderSources.layout.partPath, contentLayoutPart);
+  assert.equal(nativeTitle.textBody.paragraphs[0].defaultRunProperties.fontSize, 32);
   assert.notEqual(await activeDocument(), prior);
   await shot('checklist-pptx-61-native-save-as-reopened');
   passed('PPTX-E031');
+  await edit();
+  await wait('.document-mode[aria-label="只读"]:not([aria-busy])', 'settle the saved first slide editor');
+  await hit('select the first saved slide', '.office-nav [data-slide-number="1"]');
+  await wait('.office-nav [data-slide-number="1"][aria-current="page"]', 'confirm the first saved slide is current');
+  await hit('open slideshow controls', tab('放映'));
+  await mouseClick(command('从当前页放映'));
+  const stage = '.office-slideshow[open] .office-slideshow-viewport .slide-surface';
+  await seen(stage, placeholderTitle);
+  await seen(stage, title);
+  await shot('pptx-107-first-slide-title-in-actual-show');
+  await hit('leave the slideshow', '.office-slideshow[open] button[aria-label="关闭"]');
+  await readable('return to the saved presentation reader');
+  passed('PPTX-107 first-slide native layout, title editing, save and actual slideshow');
 
   const full = readTools + ' button[aria-label="全屏阅读"]';
   await wait(full, 'offer full-screen reading in the native presentation viewer');

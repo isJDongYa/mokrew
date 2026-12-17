@@ -77,3 +77,87 @@ export async function checkPptxNotesPageDesktop(context) {
   }
   passed('PPTX-E340');
 }
+
+export const notesGuideFixtures=['regressions/xsd-vendor-transitions/ms-pptx-guide-attributes.pptx'];
+
+export async function checkPptxNotesGuides(context) {
+  const {activeDocument,evaluate,hit,host,openOffice,passed,project,reopenSavedOffice,resize,saveDocument,savedChecklistSamples,shot,ui,until}=context;
+  const {writeFileSync}=await import('node:fs');
+  const {pptxGuideDesktopDriver}=await import('./check-pptx-slide-guides-desktop.mjs');
+  const g=pptxGuideDesktopDriver(context);
+  const name=notesGuideFixtures[0].split('/').at(-1);
+  const file=join(project,name);
+  const source=unzipSync(readFileSync(file));
+  const read=async()=> (await host.runtime.dispatch('document.preview',{id:await activeDocument(),
+    view:'pptx-agent-ast',selector:{scope:'overview',detail:true}})).content.pptx.viewProperties;
+  const toolbar='.office-slide-notes-page[open]';
+  const cmd=label=>hit(label,toolbar+' button[aria-label="'+label+'"]:not(:disabled)');
+  const open=async()=>{
+    await g.tab('视图');
+    await hit('open notes independent of the slide',action('备注页'));
+    await g.wait(paper,'render the notes canvas');
+  };
+  const line=paper+' > .office-slide-guide';
+  const inspect=()=>evaluate(`[...document.querySelectorAll('${line}')].map(n=>[n.dataset.slideGuideId,n.dataset.orientation,n.style.top,n.style.left])`);
+  const record=[];
+  await resize(1540,1000);
+  await openOffice(name,page(1));
+  await g.edit();
+  const original=await read();
+  assert.equal(original.showNotesGuides,false);
+  assert.equal(original.showGuides,true);
+  assert.deepEqual(original.guides.items.map(g=>g.id),[101,102]);
+  assert.deepEqual(original.notesGuides.items.map(g=>g.id),[201]);
+  record.push(original);
+  await open();
+  assert.deepEqual(await inspect(),[]);
+  await cmd('备注页参考线');
+  const starting=await inspect();
+  assert.equal(starting.length,1);
+  assert.deepEqual(starting[0].slice(0,2),['201','horizontal']);
+  await cmd('添加垂直参考线');
+  assert.equal((await inspect()).length,2);
+  await cmd('关闭');
+  await until(()=>evaluate('!'+ui(toolbar)),'cancel the guide draft');
+  assert.deepEqual(await read(),original);
+  await open();
+  await cmd('添加垂直参考线');
+  await cmd('应用备注');
+  await until(async()=> (await read()).notesGuides.total===2,'commit notes guides');
+  await g.painted();
+  const changed=await read();
+  assert.equal(changed.showNotesGuides,true);
+  assert.deepEqual(changed.guides,original.guides);
+  assert.deepEqual(changed.notesGuides.items[0],original.notesGuides.items[0]);
+  assert.equal(changed.notesGuides.items[1].orientation,'vertical');
+  await g.history('撤销');
+  await until(async()=> (await read()).notesGuides.total===1,'undo notes guides');
+  await g.painted();
+  assert.deepEqual(await read(),original);
+  await g.history('重做');
+  await until(async()=> (await read()).notesGuides.total===2,'redo notes guides');
+  await g.painted();
+  assert.deepEqual(await read(),changed);
+  await saveDocument();
+  const saved=unzipSync(readFileSync(file));
+  const changes=Object.keys(source).filter(key=>!Buffer.from(source[key]).equals(saved[key])).sort();
+  assert.deepEqual(changes,['ppt/presentation.xml','ppt/viewProps.xml']);
+  assert.match(strFromU8(saved['ppt/viewProps.xml']),/<p:notesViewPr>.*?showGuides="1"/su);
+  await reopenSavedOffice(name,page(1));
+  await g.edit();
+  const cold=await read();
+  assert.deepEqual(cold.notesGuides.items.map(g=>[g.id,g.orientation,g.position]),
+    changed.notesGuides.items.map(g=>[g.id,g.orientation,g.position]));
+  assert.deepEqual(cold.guides,original.guides);
+  await open();
+  const lines=await inspect();
+  assert.deepEqual(lines.map(l=>l.slice(0,2)),[['201','horizontal'],['202','vertical']]);
+  assert.ok(Math.abs(parseFloat(lines[1][3])-50)<.1);
+  await shot('pptx-notes-guides-reopened');
+  await cmd('关闭');
+  if(savedChecklistSamples){
+    copyFileSync(file,join(savedChecklistSamples,name));
+    writeFileSync(join(savedChecklistSamples,'notes-guides.json'),JSON.stringify({original,changed,cold,lines,changes},null,2));
+  }
+  passed('HX-17 notes and slide guides');
+}

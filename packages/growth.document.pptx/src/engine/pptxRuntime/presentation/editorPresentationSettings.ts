@@ -2,6 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorPresentationSettings.mjs
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { writeShowExtensions } from './showExtensions.js';
 import { openPptxPresentationPropertiesPart } from './presentationPropertiesPart.js';
 import {
   cloneOoxmlNode,
@@ -93,6 +94,7 @@ export function applyPptxShowPropertiesEdit(entries, command) {
       { name: ooxmlName('', 'val', ''), value: penColor.slice(1) },
     ]));
   }
+  writeShowExtensions(show, profile.drawingml, command, command.dirty ?? []);
   properties.write();
   if (legacy) {
     removeNode(presentation, legacy);

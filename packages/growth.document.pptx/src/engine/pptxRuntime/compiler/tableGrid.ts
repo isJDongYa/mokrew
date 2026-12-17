@@ -3,7 +3,7 @@ import { writeArchiveText } from '@mokrew/document/opc/opc/package';
 import { cloneOoxmlNode, ooxmlName, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { clearTableCell, tableCellMatrix, writePptxMergedCellParagraphs } from '../presentation/editorImagesTables.js';
 import { attribute, elementChildren, firstChild, firstDescendant, removeNode, requiredShape, slideEditContext } from '../presentation/editorXmlSupport.js';
-import { preparePptxTableTrackClone } from '../presentation/tableTracks.js';
+import { preparePptxTableTrackClone, writePptxTableTrackId } from '../presentation/tableTracks.js';
 
 export function writePptxTableGrid(entries, edit) {
   const { slideId, shapeId, table, gridChange, mergedText, promotions, clearedCells, mergeChanged, frameHeight } = edit;
@@ -13,14 +13,21 @@ export function writePptxTableGrid(entries, edit) {
   if (frame.name.localName !== 'graphicFrame' || !native) throw new Error(`PPTX shape is not a table: ${shapeId}`);
   const { profile } = context.inspection;
   const grid = firstChild(native, 'tblGrid');
+  for (const change of edit.gridChanges ?? []) changeTrackMarkup(native, grid, change, [], profile);
   if (gridChange) changeTrackMarkup(native, grid, gridChange, promotions, profile);
   const rows = elementChildren(native, 'tr');
   const columns = elementChildren(grid, 'gridCol');
   if (rows.length !== table.rows.length || columns.length !== table.columns.length) {
     throw new Error(`PPTX table grid does not match its AST: ${shapeId}`);
   }
-  for (const [index, row] of rows.entries()) writeSize(row, 'h', table.rows[index].height);
-  for (const [index, column] of columns.entries()) writeSize(column, 'w', table.columns[index].width);
+  for (const [index, row] of rows.entries()) {
+    writeSize(row, 'h', table.rows[index].height);
+    writePptxTableTrackId(row, 'row', table.rows[index].nativeId);
+  }
+  for (const [index, column] of columns.entries()) {
+    writeSize(column, 'w', table.columns[index].width);
+    writePptxTableTrackId(column, 'column', table.columns[index].nativeId);
+  }
 
   if (mergeChanged) {
     const matrix = tableCellMatrix(native);
@@ -46,10 +53,17 @@ function changeTrackMarkup(table, grid, change, promotions, profile) {
   const rowChange = collection === 'rows';
   const container = rowChange ? table : grid;
   const tracks = rowChange ? previousRows : elementChildren(grid, 'gridCol');
-  if (kind === 'insert') {
+  if (kind === 'move') {
+    const source = tracks[template];
+    removeNode(container, source);
+    insertAt(container, tracks.filter(track => track !== source), position, source);
+    return;
+  }
+  if (kind === 'insert' || kind === 'duplicate') {
     const clone = cloneOoxmlNode(tracks[template]);
     preparePptxTableTrackClone(clone, tracks, rowChange ? 'row' : 'column', nativeTrackId);
     insertAt(container, tracks, position, clone);
+    if (kind === 'duplicate') return;
     if (rowChange) {
       for (const cell of elementChildren(clone, 'tc')) clearTableCell(cell, profile);
     } else {
@@ -62,6 +76,7 @@ function changeTrackMarkup(table, grid, change, promotions, profile) {
     return;
   }
 
+  if (kind !== 'delete') throw new Error('Unknown PPTX table track change');
   removeNode(container, tracks[position]);
   if (!rowChange) {
     for (const [row, cells] of previousCells.entries()) removeNode(previousRows[row], cells[position]);

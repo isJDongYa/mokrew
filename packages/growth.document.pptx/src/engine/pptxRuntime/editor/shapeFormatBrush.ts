@@ -10,16 +10,16 @@ import { firstChild } from '../presentation/editorXmlSupport.js';
 import { prepareClipboardGraph } from './clipboardPaste.js';
 import { copyNamespaces, directShapes, remapRelationshipAttributes } from './shapeClipboard.js';
 
-const replacements = new Set(['fill', 'line', 'effects', 'pictureFill', 'drawing3dMarkup']);
+const replacements = new Set(['resetFill', 'resetLine', 'resetTheme', 'fill', 'line', 'effects', 'pictureFill', 'drawing3dMarkup']);
 const brushTargets = new Set(['shape', 'connector', 'group', 'image', 'video', 'audio']);
 
-export function paintPptxAstShapeFormat(ast, command, sourceEntries) {
+export function paintPptxAstShapeFormat(ast, command, sourceEntries, drawingFragment) {
   const slide = ast.presentation.slides.find(item => item.id === command.slideId);
   if (!slide) throw new Error('PPTX slide was not found: ' + command.slideId);
   const target = findDrawing(slide.elements, command.shapeId);
   if (!target) throw new Error('PPTX shape was not found: ' + command.shapeId);
   if (!brushTargets.has(target.type)) throw new Error('PPTX format painting requires drawing objects with native shape properties');
-  const data = decodePptxShapeClipboard(command.dataBase64);
+  const data = decodePptxShapeClipboard(command.dataBase64, drawingFragment);
   const profile = pptxDrawingMarkupProfile(ast.source.conformance);
   const { source, manifest } = data;
   if (manifest.conformance !== ast.source.conformance || source.name.namespaceUri !== profile.presentationml) {
@@ -48,7 +48,8 @@ export function paintPptxAstShapeFormat(ast, command, sourceEntries) {
     entries: new Map([...sourceEntries, ...graph.entries]),
     packageModel: {
       contentTypes: { defaults: { ...destination.contentTypes.defaults, ...graph.model.contentTypes.defaults },
-        overrides: { ...destination.contentTypes.overrides, ...graph.model.contentTypes.overrides } },
+        overrides: { ...destination.contentTypes.overrides, ...graph.model.contentTypes.overrides },
+        overrideKeys: graph.model.contentTypes.overrideKeys },
       relationshipSets: [...destination.relationshipSets, ...graph.model.relationshipSets],
     },
     addResource(partPath, mime) {
@@ -117,7 +118,7 @@ function replaceDrawing(elements, id, appearance, metadata = false) {
   return changed ? Object.freeze(next) : elements;
 }
 
-function templateAppearance(ast, sources) {
+export function templateAppearance(ast, sources) {
   const shape = (parts, reference) => reference && findDrawing(parts.find(part => part.partPath === reference.partPath)?.elements,
     reference.shapeId);
   const layout = shape(ast.presentation.layouts, sources?.layout);

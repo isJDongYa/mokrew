@@ -10,6 +10,7 @@ interface PickerOptions {
   title: string;
   accept: string;
   workspace?: string;
+  initialDirectory?: string;
   confirm(paths: [string, ...string[]]): Promise<unknown>;
   accepted?(): void | Promise<void>;
   cancelled?(): void;
@@ -17,7 +18,7 @@ interface PickerOptions {
 export type PathPickerOptions = PickerOptions & (
   { kind: 'directory' }
   | { kind: 'file'; multiple?: boolean; extra?: HTMLElement; path?: string; extensions?:readonly string[]; accepts?(name: string): boolean }
-  | { kind: 'save'; name: string; path?: string }
+  | { kind: 'save'; name: string; path?: string; notice?: string; nativePresentation?: boolean }
 );
 
 const locationLabels = {
@@ -152,6 +153,12 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   if (multiple) list.setAttribute('aria-multiselectable', 'true');
   list.tabIndex = 0;
   const empty = element('div', 'path-picker-empty');
+  if (options.kind === 'save' && options.notice) {
+    const notice = element('div', 'path-picker-notice', options.notice);
+    notice.id = 'path-picker-notice';
+    dialog.setAttribute('aria-describedby', notice.id);
+    main.append(notice);
+  }
   main.append(error, list, empty);
   body.append(locations, main);
 
@@ -177,6 +184,10 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   const cancel = button(app.tr('cancel'), dismiss, undefined, 'path-picker-action');
   const accept = button(options.accept, () => { void commit() }, undefined, 'path-picker-action path-picker-accept');
   const actions = element('div', 'path-picker-actions');
+  const chooseNative = options.kind === 'save' && options.nativePresentation ? window.mokrew?.presentationSavePath : undefined;
+  const native = chooseNative ? button(app.language === 'zh' ? '系统另存为…' : 'System Save As…',
+    () => { void commit(true) }, undefined, 'path-picker-action path-picker-native-save') : undefined;
+  if (native) actions.append(native);
   actions.append(cancel, accept);
   footer.append(details, actions);
   dialog.append(grip, header, toolbar, body, footer);
@@ -216,6 +227,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     up.disabled = busy() || !listing?.parent;
     refresh.disabled = busy();
     accept.disabled = busy() || changed || !paths.length;
+    if (native) native.disabled = accept.disabled || !app.localRuntime;
     close.disabled = cancel.disabled = saving;
     if (filename) filename.disabled = saving;
     if (extra) extra.inert = saving;
@@ -354,14 +366,34 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
       if (request === current) { request = undefined; sync() }
     }
   }
-  async function commit(): Promise<void> {
+  async function commit(useNative = false): Promise<void> {
     if (accept.disabled || busy()) return;
     const [first, ...rest] = choices();
     if (!first) return;
     saving = true;
     report();
     sync();
-    try { if (await options.confirm([first, ...rest]) === keepPathPickerOpen) return }
+    try {
+      let target = first;
+      if (useNative) {
+        if (!chooseNative || !filename || !app.localRuntime) return;
+        const choice = await chooseNative(first, app.language === 'zh');
+        if (!choice || !dialog.open || !app.localRuntime) return;
+        if (choice.directory !== listing?.path) {
+          const next = await app.api<PathListing>('workspace.browse', { path: choice.directory, workspace: options.workspace });
+          if (!dialog.open || !app.localRuntime) return;
+          if (next.file) throw new Error(app.tr('pickerNeedsFolder'));
+          listing = next;
+          address.value = address.title = next.path;
+          drawEntries(next);
+        }
+        filename.value = choice.name;
+        const [selectedPath] = choices();
+        if (!selectedPath) return;
+        target = selectedPath;
+      }
+      if (await options.confirm([target, ...rest]) === keepPathPickerOpen) return;
+    }
     catch (failure) { report(failure); return }
     finally { saving = false; sync() }
     confirmed = true;
@@ -392,6 +424,6 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   dialog.showModal();
   if (filename) { filename.focus(); filename.select() }
   else list.focus();
-  void navigate(options.kind === 'file' ? options.path : undefined);
+  void navigate(options.initialDirectory ?? (options.kind === "file" ? options.path : undefined));
   return true;
 }

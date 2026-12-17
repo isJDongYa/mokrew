@@ -17,7 +17,7 @@ const bronze = [231, 189, 128];
 
 export async function checkPptxDrawingOrderDesktop(context) {
   const { activeDocument, call, evaluate, hit, host, openOffice, passed, project, reopenSavedOffice,
-    resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until } = context;
+    resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until, valueOf } = context;
   const enterEdit = () => hit('edit the native PowerPoint drawing', button('编辑') + '.document-mode');
   const view = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
   const canvasIds = () => evaluate(`[...${ui(page)}.children].flatMap(node => node.dataset.slideTextObject?.startsWith('slide:')
@@ -55,14 +55,14 @@ export async function checkPptxDrawingOrderDesktop(context) {
 
   async function move(id, action) {
     await hit('select the drawing to move', shape(id));
-    await hit('display object formatting', tab('对象格式'));
+    await hit('display object formatting', ribbon + ' [data-office-tab=shape]');
     await hit('show the four native layer changes', ribbon + ' ' + button('图层顺序'));
     await hit(action, '[role="menuitem"][aria-label=' + JSON.stringify(action) + ']');
   }
 
-  async function readingLabels() {
+  async function readingLabels(selector = page) {
     const { root } = await call('DOM.getDocument', { depth: 0 });
-    const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector: page });
+    const { nodeId } = await call('DOM.querySelector', { nodeId: root.nodeId, selector });
     const { node } = await call('DOM.describeNode', { nodeId });
     const { nodes } = await call('Accessibility.getFullAXTree');
     const index = new Map(nodes.map(item => [item.nodeId, item]));
@@ -86,7 +86,12 @@ export async function checkPptxDrawingOrderDesktop(context) {
   const results = [];
   for (const [caption, order, color, name, item] of cases) {
     await enterEdit();
+    const before=(await canvasIds()).join(',');
     await move('5', caption);
+    await waitOrder(order);
+    await hit('undo '+caption,'.office-quick-actions '+button('撤销')+':not(:disabled)');
+    await waitOrder(before);
+    await hit('redo '+caption,'.office-quick-actions '+button('重做')+':not(:disabled)');
     await waitOrder(order);
     await saveDocument();
     await reopenSavedOffice(layers, page);
@@ -131,6 +136,23 @@ export async function checkPptxDrawingOrderDesktop(context) {
   await waitOrder(order);
   await until(async () => (await accessibleOrder()).join() === [closure, route].join(), 'read the saved accessibility tree order');
   const accessible = await accessibleOrder();
+  const pageTwo = '.office-center .document-body .slide-surface[data-document-page="2"]:not([hidden])';
+  const link = pageTwo + ' [data-slide-text-object="slide:58"]';
+  await valueOf('.slide-picker', '2');
+  const keyboard = await until(() => evaluate(`(() => {
+    const target = ${ui(link)};
+    if (!target) return;
+    target.focus({preventScroll:true});
+    return { focused: document.activeElement === target, tabIndex: target.tabIndex, label: target.getAttribute('aria-label') };
+  })()`), 'reach the informative linked illustration on page two');
+  assert.equal(keyboard.focused, true);
+  assert.equal(keyboard.tabIndex, 0);
+  assert.match(keyboard.label, /Gate A picture legend/u);
+  assert.ok((await readingLabels(pageTwo)).some(label => label.includes('Gate A picture legend')));
+  for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await until(() => evaluate(ui('.slide-picker') + '?.value === "3"'), 'activate the authored link with a real keyboard event');
+  await valueOf('.slide-picker', '1');
+  await until(async () => (await accessibleOrder()).join() === [closure, route].join(), 'return to the reopened order on the original slide');
   await enterEdit();
   await hit('display the reopened review ribbon', tab('审阅'));
   await hit('open the saved reading order', ribbon + ' ' + button('阅读顺序'));
@@ -140,7 +162,7 @@ export async function checkPptxDrawingOrderDesktop(context) {
   await shot('pptx-27-drawing-order-reading-pane-reopened');
   saveWitness(readingOrder, 'pptx-27-drawing-order-reading-pane-desktop');
   if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'pptx-drawing-order-observations.json'),
-    JSON.stringify({ layers: results, inkOrder, spoken, accessible }, null, 2) + '\n');
+    JSON.stringify({ layers: results, inkOrder, spoken, accessible, keyboard }, null, 2) + '\n');
   passed('PPTX-E207');
   await toggleMax(false);
 }

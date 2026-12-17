@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
 import { createCanvas, loadImage } from '@napi-rs/canvas';
@@ -162,5 +162,37 @@ export async function checkPptxShapeAppearanceDesktop(context) {
     mkdirSync(savedChecklistSamples,{recursive:true});
     copyFileSync(path,join(savedChecklistSamples,'pptx-73-shape-appearance-desktop-reopened.pptx'));
   }
+  const measured=[];
+  const inspect = async changed => {
+    await until(async () => ((await item(2,4)).fill.transparency===50) === changed,'shape fill history');
+    const current=(await item(2,4)).fill;
+    assert.equal(current.sourceBounds.l,changed?50:0);
+    const sample=[[.3,.3],[.7,.3],[.3,.7],[.7,.7]];
+    const expected=changed ? [colors[1],colors[1],colors[3],colors[3]].map(rgb =>
+      rgb.map((v,i)=>(v+[251,251,246][i])/2)) : colors;
+    let actual;
+    await until(async () => {
+      actual=await spots(shape(2,4),sample);
+      return actual.every((pixel,index)=>close(pixel,expected[index],7));
+    },'actual pixels of cropped and half-transparent picture fill, state '+changed);
+    measured.push({changed,current,actual});
+  };
+  await choose(2,4);
+  await form('调整图片填充',{'左侧裁切 (%)':50,'填充透明度 (%)':50});
+  await inspect(true);
+  for(const [name,changed] of [['撤销',false],['重做',true]]){
+    await hit(name,'.office-quick-actions button[aria-label="'+name+'"]:not(:disabled)');
+    await inspect(changed);
+  }
+  await saveDocument();
+  await reopenSavedOffice(name,paper(1));
+  await edit();
+  await jump(2);
+  await inspect(true);
+  if (savedChecklistSamples) {
+    copyFileSync(path,join(savedChecklistSamples,'picture-fill-reopened.pptx'));
+    writeFileSync(join(savedChecklistSamples,'picture-fill.json'),JSON.stringify(measured,null,2)+'\n');
+  }
+  passed('PC-131');
   passed('PPTX-E178','PPTX-E181','PPTX-E182','PPTX-E183','PPTX-E184');
 }

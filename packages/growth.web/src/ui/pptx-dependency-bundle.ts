@@ -1,5 +1,6 @@
 import { button, element, input, textButton } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
+import { openPathPicker } from './path-picker.js';
 import type { Workbench } from './web.js';
 
 type Scope = { id: string; workspace?: string };
@@ -18,7 +19,7 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
   download: (asset: Blob, name: string) => void,
 ): Promise<void> {
   const label = (zh: string,en: string) => officeLabel(app,[zh,en]);
-  const { content } = await app.api<{ content: { assets: Asset[] } }>('document.preview',
+  const { content } = await app.api<{ content: { assets: Asset[]; external: string[]; embedded: string[] } }>('document.preview',
     { ...scope,view:'presentation-dependencies' },signal);
   signal.throwIfAborted();
   const dialog = element('dialog','office-dependency-bundle');
@@ -29,6 +30,13 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
   header.append(element('strong','',title),button(app.tr('close'),close,'x'));
   const rows = element('div','office-dependency-bundle-assets');
   if (!content.assets.length) rows.append(element('p','',label('当前文稿没有嵌入的媒体或字体','This presentation has no embedded media or fonts')));
+  if (content.external.length) rows.append(element('p','',label('不访问或打包外部引用，共 ','External references excluded without fetching · ') + content.external.length));
+  for (const target of content.embedded) {
+    const description = label('嵌入文档，保留在原稿内','Embedded document, retained in the presentation');
+    const row = element('section','office-dependency-bundle-row');
+    row.append(element('strong','',target),element('small','',description));
+    rows.append(row);
+  }
   const picks: { asset: Asset; check: HTMLInputElement; notice: HTMLTextAreaElement | undefined }[] = [];
   for (const asset of content.assets) {
     const row = element('section','office-dependency-bundle-row');
@@ -101,4 +109,34 @@ export async function openPptxDependencyBundle(app: Workbench, scope: Scope, sig
   sync();
   document.body.append(dialog);
   dialog.showModal();
+}
+export async function packagePresentation(app:Workbench,scope:Scope,source:{name:string;path?:string;revision:unknown},
+  archive:boolean,signal:AbortSignal) {
+  const {content}=await app.api<{content:{paths:string[];excluded:number}}>('document.preview',
+    {...scope,view:'presentation-handoff'},signal);
+  signal.throwIfAborted();
+  const title=officeLabel(app,archive?['将演示文档打包成压缩文件','Package as ZIP']:['打包成文件夹','Package as folder']);
+  const modal=element('dialog','office-dependency-bundle pptx-handoff');
+  modal.setAttribute('aria-label',title);
+  const list=element('ul','office-dependency-bundle-assets');
+  for(const name of [source.name,...content.paths])list.append(element('li','',name));
+  const label=officeLabel(app,['将复制当前文稿及所列本机相对链接文件，请确认可以分发。未复制的外部引用数为 ',
+    'The presentation and listed relative files will be copied. Confirm redistribution rights. External references excluded: ']);
+  const accept=officeLabel(app,['确认打包','Package']);
+  const close=()=>modal.close();
+  const footer=element('footer','office-row');
+  footer.append(button(app.tr('cancel'),close),textButton(accept,()=>{
+    close();
+    const name=source.name.replace(/\.pptx$/iu,'')+officeLabel(app,['-打包','-package'])+(archive?'.zip':'');
+    openPathPicker(app,{kind:'save',name,title,accept,path:source.path,workspace:scope.workspace,
+      async confirm([path]){
+        await app.api('document.save',{...scope,copy:'pptx-handoff',path,archive,paths:content.paths,revision:source.revision},signal);
+      },
+    });
+  },'package'));
+  modal.append(element('strong','',title),element('p','',label+content.excluded),list,footer);
+  signal.addEventListener('abort',close,{once:true});
+  modal.addEventListener('close',()=>{signal.removeEventListener('abort',close);modal.remove()},{once:true});
+  document.body.append(modal);
+  modal.showModal();
 }

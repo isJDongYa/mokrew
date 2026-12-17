@@ -1,4 +1,4 @@
-export function attachmentThumbnail(name: string): string {
+export function attachmentThumbnail(name: string, style: 'document'|'note' = 'document'): string {
   const canvas = document.createElement('canvas');
   canvas.width = 420;
   canvas.height = 68;
@@ -20,6 +20,10 @@ export function attachmentThumbnail(name: string): string {
   context.moveTo(37, 17);
   context.lineTo(37, 26);
   context.lineTo(46, 26);
+  if (style === 'note') {
+    context.strokeStyle='#036855';
+    for(const y of [31,37,43]){context.moveTo(26,y);context.lineTo(40,y)}
+  }
   context.stroke();
   context.fillStyle = '#202938';
   context.font = '22px system-ui';

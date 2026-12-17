@@ -1,13 +1,15 @@
 import { bindWordMenu } from './word-menu.js';
 import {checkPictureExport,savePictureFiles} from './sheet-picture-export.js';
 import {installSheetWindows} from './sheet-windows.js';
+import { spawn } from 'node:child_process';
+import { installPresentationMenu } from './presentation-menu.js';
 import { wordPrintOptions } from './word-print.js';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { mkdirSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu, MenuItem, screen, shell } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, MenuItem, screen, shell, systemPreferences } from 'electron';
 import type { IpcMainInvokeEvent } from 'electron';
 import { storagePaths } from '@mokrew/tree/transport';
 import { openInteractiveRuntime } from '@mokrew/tree/runtime-service';
@@ -58,6 +60,26 @@ function prepareDesktopData(): void {
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   app.setPath('userData', profile);
   app.setPath('sessionData', profile);
+}
+
+// AppKit can show the panel, including Save as PDF, without an installed
+// printer. Pass the same paged document used for export over a private pipe.
+function showSlidePrintPanel(owner: BrowserWindow, pdf: Uint8Array, sheets: number): Promise<boolean> {
+  if (owner.isDestroyed()) throw new Error('The presentation window was closed.');
+  return new Promise((resolve, reject) => {
+    const helper = spawn(fileURLToPath(new URL('./print-slides-macos', import.meta.url)), [String(sheets)],
+      { stdio: ['pipe', 'ignore', 'ignore'] });
+    const cancel = () => helper.kill();
+    owner.once('closed', cancel);
+    helper.once('error', reject);
+    helper.once('close', code => {
+      owner.removeListener('closed', cancel);
+      if (code === 0 || code === 1) resolve(code === 0);
+      else reject(new Error('Could not print the prepared slide pages.'));
+    });
+    helper.stdin.on('error', reject);
+    helper.stdin.end(pdf);
+  });
 }
 
 async function launch(): Promise<void> {
@@ -157,6 +179,151 @@ async function launch(): Promise<void> {
     })().finally(() => { closingFiles = undefined; });
     return closingFiles;
   };
+  // Only the requesting workbench's main frame can consume this short-lived
+  // intent. A separate native confirmation precedes either video source.
+  type Capture = {
+    mode:'capture'; expires:number; token:string; hidden:boolean; cancelled:boolean; hideWindow:boolean;
+    restore?: ReturnType<typeof setTimeout>;
+  };
+  const recordingIntent = new WeakMap<BrowserWindow, { mode: 'show' | 'screen'; expires: number } | Capture>();
+  const capturing = new WeakMap<BrowserWindow,Capture>();
+  function finishCapture(owner:BrowserWindow,capture:Capture) {
+    if (capturing.get(owner)!==capture) return;
+    capturing.delete(owner);
+    if(recordingIntent.get(owner)===capture) recordingIntent.delete(owner);
+    clearTimeout(capture.restore);
+    if(capture.hidden && !owner.isDestroyed()) {owner.show();owner.focus()}
+  }
+  ipcMain.handle('mokrew/presentation-recording', (event, mode: unknown) => {
+    const owner = authorize(event);
+    if (mode !== 'show' && mode !== 'screen') throw new Error('无效的录制来源');
+    recordingIntent.set(owner, { mode, expires: Date.now() + 5000 });
+  });
+  primary.webContents.session.setDisplayMediaRequestHandler((request, respond) => {
+    const owner = [primary, localFileWindow].find(candidate => candidate && !candidate.isDestroyed()
+      && candidate.webContents.mainFrame === request.frame);
+    const valid = () => owner && !owner.isDestroyed() && request.frame && !request.frame.detached
+      && owner.webContents.mainFrame === request.frame && !request.frame.parent
+      && request.frame.url.startsWith(origin + '/');
+    const intent = owner && recordingIntent.get(owner);
+    if (owner) recordingIntent.delete(owner);
+    if (!owner || !intent || !valid() || intent.expires < Date.now() || !request.userGesture
+      || request.audioRequested || !request.videoRequested) { respond(null); return }
+    void (async () => {
+      if (intent.mode==='capture') {
+        if (process.platform==='darwin') {
+          const status=systemPreferences.getMediaAccessStatus('screen');
+          if (status==='denied'||status==='restricted') {
+            // macOS can report denied before this application has asked for
+            // access for the first time. Never request it implicitly.
+            const blocked=status==='restricted';
+            const result=await dialog.showMessageBox(owner,{
+              type:'warning', title:'屏幕截图', message:blocked?'系统已限制屏幕录制':'尚未获得屏幕录制权限',
+              detail:(intent.hideWindow?'截取时将暂时隐藏当前窗口。':'截图会包含当前窗口。')+
+                (blocked?'请联系设备管理员。':'如已拒绝，请在系统设置的隐私与安全性中允许屏幕录制。'),
+              buttons:blocked?['取消']:['取消','请求系统权限'],defaultId:0,cancelId:0,noLink:true,
+            });
+            if (blocked||result.response!==1||!valid()||capturing.get(owner)!==intent) {
+              intent.cancelled=true;
+              return null;
+            }
+          }
+        }
+        // Display labels and dimensions do not contain screenshots. Obtain a
+        // video source only after the user explicitly chooses a display.
+        const displays=screen.getAllDisplays();
+        const choice=await dialog.showMessageBox(owner,{
+          type:'question', title:'屏幕截图',message:'允许截取一次所选屏幕？',
+          detail:(intent.hideWindow?'截取时将暂时隐藏当前窗口。':'截图会包含当前窗口。')+
+            '截取后可选择区域或识别文字，确认插入前不会更改文稿。',
+          buttons:['取消',...displays.map((d,i)=>(d.label||'屏幕 '+(i+1))+' ('+d.size.width+' × '+d.size.height+')')],
+          defaultId:0,cancelId:0,noLink:true,
+        });
+        const selected=displays[choice.response-1];
+        if (!selected) {intent.cancelled=true;return null}
+        const validCapture=()=>valid() && capturing.get(owner)===intent &&
+          screen.getAllDisplays().some(d=>d.id===selected.id);
+        if (!validCapture())return null;
+        const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:0,height:0},fetchWindowIcons:false});
+        const video=sources.find(source=>source.display_id===String(selected.id)) ??
+          (sources.length===1 && displays.length===1 && !sources[0]?.display_id ? sources[0] : undefined);
+        if(!video || !validCapture())return null;
+        if(intent.hideWindow) {
+          intent.hidden=true;
+          owner.hide();
+          intent.restore=setTimeout(()=>finishCapture(owner,intent),9000);
+        }
+        await delay(intent.hideWindow?350:150);
+        return validCapture()?{video}:null;
+      }
+      const show = intent.mode === 'show';
+      const sources = show ? [] : await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+      if (!valid() || !show && !sources.length) return null;
+      const choice = await dialog.showMessageBox(owner, {
+        type: 'question', title: show ? '演讲实录' : '屏幕录制',
+        message: show ? '允许录制此窗口中的放映区域？' : '选择要分享的屏幕',
+        detail: show ? '停止放映时结束录制，可预览、保存或放弃。' : '下一步会预览整个所选屏幕。确认区域并开始后才会录制。',
+        buttons: show ? ['取消', '允许录制放映'] : ['取消', ...sources.map(source => {
+          const display = screen.getAllDisplays().find(item=>String(item.id)===source.display_id);
+          return display ? (display.label || source.name)+' ('+display.size.width+' × '+display.size.height+')' : source.name;
+        })],
+        cancelId: 0, defaultId: 0, noLink: true,
+      });
+      if (!valid() || choice.response < 1) return null;
+      if (show) return request.frame ? { video: request.frame } : null;
+      const video = sources[choice.response - 1];
+      if (!video || video.display_id && !screen.getAllDisplays().some(item=>String(item.id)===video.display_id)) return null;
+      return {video};
+    })().then(respond, () => respond(null));
+  });
+  ipcMain.handle('mokrew/presentation-capture', (event,hideWindow:unknown)=>{
+    const owner=authorize(event);
+    if (typeof hideWindow!=='boolean' || !owner.isFocused())return;
+    const prior=capturing.get(owner);
+    if (prior) {
+      if (prior.expires>Date.now())return;
+      finishCapture(owner,prior);
+    }
+    const capture:Capture={mode:'capture',token:randomUUID(),expires:Date.now()+5000,hideWindow,hidden:false,cancelled:false};
+    recordingIntent.set(owner,capture);
+    capturing.set(owner,capture);
+    return capture.token;
+  });
+  ipcMain.handle('mokrew/presentation-capture-end',(event,token:unknown)=>{
+    const owner=authorize(event);
+    const capture=capturing.get(owner);
+    if (!capture || token!==capture.token)return;
+    finishCapture(owner,capture);
+    if (capture.cancelled)return 'cancelled';
+    if (process.platform==='darwin' && ['denied','restricted'].includes(systemPreferences.getMediaAccessStatus('screen'))) {
+      throw new Error('无法截取屏幕，请在系统设置中检查屏幕录制权限。');
+    }
+    return 'closed';
+  });
+  const choosingPresentationPath = new Set<BrowserWindow>();
+  ipcMain.handle('mokrew/presentation-save-path', async (event, candidate: unknown, chinese: unknown) => {
+    const owner = authorize(event);
+    if (!connection.local || !fileReady.get(owner) || choosingPresentationPath.has(owner)) throw new Error('当前窗口不能选择本机路径');
+    if (typeof candidate !== 'string' || !isAbsolute(candidate) || candidate.includes('\0')
+      || !/^\.(?:pptx|pptm|potx|potm|ppsx|ppsm)$/iu.test(extname(candidate))) throw new Error('演示文稿另存路径无效');
+    const extension = extname(candidate).slice(1).toLowerCase();
+    choosingPresentationPath.add(owner);
+    try {
+      const result = await dialog.showSaveDialog(owner, {
+        title: chinese === true ? '演示文稿另存为' : 'Save Presentation As',
+        message: chinese === true ? '请选择新文件名，已有的其他文件不会被覆盖。' : 'Choose a new name. Other existing files will not be overwritten.',
+        defaultPath: candidate,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+        properties: ['createDirectory', 'showOverwriteConfirmation'],
+      });
+      if (result.canceled || !result.filePath || !fileReady.get(owner) || authorize(event) !== owner) return null;
+      if (extname(result.filePath).toLowerCase() !== '.' + extension) throw new Error('另存路径须使用相同格式');
+      // The workbench still authorizes and saves the document via its original owner and revision.
+      return { directory: dirname(result.filePath), name: basename(result.filePath) };
+    } finally {
+      choosingPresentationPath.delete(owner);
+    }
+  });
   ipcMain.handle('mokrew/presentation-displays', event => {
     const owner = authorize(event);
     const active = screen.getDisplayMatching(owner.getBounds()).id;
@@ -171,6 +338,8 @@ async function launch(): Promise<void> {
     presentationWindow = { owner, displayId, frameName, expires: Date.now() + 5000 };
     return frameName;
   });
+  const presentationMenu=installPresentationMenu(installCli);
+  ipcMain.handle('mokrew/presentation-menu',(event,payload:unknown)=>presentationMenu(authorize(event),payload));
   ipcMain.handle('mokrew/connection', event => {
     const terminal = [...terminalWindows.values()].find(item => item.child.webContents === event.sender);
     const owner = terminal && trustedFrame(event) ? terminal.owner : authorize(event);
@@ -247,14 +416,16 @@ async function launch(): Promise<void> {
     return macCheckWordGrammar(texts, language);
   });
   let printing = false;
-  const preparedPrintOutput = (owner: BrowserWindow, scope: 'word' | 'pdf' | 'all') => owner.webContents.executeJavaScript(`
-    (() => Boolean((${scope !== 'pdf'} && document.querySelector('.word-print-preview[open]')
+  const preparedPrintOutput = (owner: BrowserWindow, scope: 'word' | 'pdf' | 'slide' | 'all') => owner.webContents.executeJavaScript(`
+    (() => Boolean((${scope === 'word' || scope === 'all'} && document.querySelector('.word-print-preview[open]')
       && document.body.querySelector(':scope > .word-print-export > .print-page > .word-print-paper'))
       || (${scope === 'all'} && document.querySelector('.spreadsheet-print-preview[open],.sheet-print-output[open]')
         && document.body.querySelector(':scope > .sheet-print-export > .print-page > .sheet-paper-surface'))
-      || (${scope === 'all'} && document.querySelector('.office-slide-print-preview[open]')
+      || (${scope === 'all'} && document.querySelector('dialog.pptx-publish[open][data-exporting]')
         && document.body.querySelector(':scope > .slide-print-export > .print-page > .office-slide-print-paper'))
-      || (${scope !== 'word'} && document.querySelector('.pdf-print-preview[open]')
+      || (${scope === 'slide' || scope === 'all'} && document.querySelector('.office-slide-print-preview[open]')
+        && document.body.querySelector(':scope > .slide-print-export > .print-page > .office-slide-print-paper'))
+      || (${scope === 'pdf' || scope === 'all'} && document.querySelector('.pdf-print-preview[open]')
         && document.body.querySelector(':scope > .pdf-print-export > .print-page > .pdf-print-surface'))))()
   `) as Promise<boolean> | undefined;
   ipcMain.handle('mokrew/word-printers', async event => {
@@ -263,12 +434,29 @@ async function launch(): Promise<void> {
   });
   ipcMain.handle('mokrew/word-print', async (event, value: unknown, format: unknown) => {
     const owner = authorize(event);
-    const scope = format === 'pdf' ? 'pdf' : 'word';
+    const scope = format === 'pdf' || format === 'slide' ? format : 'word';
     if (printing) throw new Error('A print operation is already in progress.');
     printing = true;
     try {
       if (!await preparedPrintOutput(owner, scope)) throw new Error('The document print preview is unavailable.');
       const opts = wordPrintOptions(value, await event.sender.getPrintersAsync());
+      if (scope === 'slide') {
+        const sizes = await event.sender.executeJavaScript(`
+          Array.from(document.querySelectorAll('body > .slide-print-export > .print-page'), sheet =>
+            [parseFloat(sheet.style.width), parseFloat(sheet.style.minHeight)])
+        `) as [number, number][];
+        const paper = sizes[0];
+        if (!paper || !paper.every(side => Number.isFinite(side) && side > 0)
+          || sizes.some(([width,height]) => width !== paper[0] || height !== paper[1])) {
+          throw new Error('The slide print preview has no consistent paper size.');
+        }
+        if (process.platform === 'darwin' && !opts.silent) {
+          const pdf = await event.sender.printToPDF({ printBackground: true, preferCSSPageSize: true });
+          return await showSlidePrintPanel(owner, pdf, sizes.length);
+        }
+        const micronsPerPixel = 25_400 / 96;
+        opts.pageSize = { width: Math.round(paper[0] * micronsPerPixel), height: Math.round(paper[1] * micronsPerPixel) };
+      }
       return await new Promise<boolean>((resolve, reject) => event.sender.print(opts, (success, reason) => {
         if (success || reason === 'Print job canceled') resolve(success);
         else reject(new Error(reason || 'Unable to print the selected pages.'));
@@ -309,6 +497,7 @@ async function launch(): Promise<void> {
   };
   const configureWorkbench = (owner: BrowserWindow): void => {
     const contents = owner.webContents;
+    let openingAudience: { frameName: string; displayId: number } | undefined;
     contents.on('did-start-navigation', (_event, _url, inPage, mainFrame) => {
       if (mainFrame && !inPage) fileReady.delete(owner);
     });
@@ -329,8 +518,21 @@ async function launch(): Promise<void> {
         openExternalLink(url);
         return { action: 'deny' };
       });
-      if (process.platform === 'darwin' && !headless && details.url === 'about:blank'
-        && details.frameName.startsWith('mokrew-presentation-')) child.setSimpleFullScreen(true);
+      if (details.frameName !== openingAudience?.frameName || details.url !== 'about:blank') return;
+      const { displayId } = openingAudience;
+      openingAudience = undefined;
+      const disconnect = (_event: Electron.Event, display: Electron.Display) => {
+        if (display.id === displayId && !child.isDestroyed()) child.close();
+      };
+      screen.on('display-removed', disconnect);
+      child.once('closed', () => screen.off('display-removed', disconnect));
+      const screenForAudience = screen.getAllDisplays().find(display => display.id === displayId);
+      if (!screenForAudience) child.close();
+      else if (!headless) {
+        child.setBounds(screenForAudience.bounds);
+        child.show();
+        if (process.platform === 'darwin') child.setSimpleFullScreen(true);
+      }
     });
     contents.setWindowOpenHandler(({ url, frameName }) => {
       const view=wordWindows.get(frameName);
@@ -345,11 +547,13 @@ async function launch(): Promise<void> {
         const reservation = presentationWindow;
         presentationWindow = undefined;
         const display = screen.getAllDisplays().find(item => item.id === reservation.displayId);
-        if (display && Date.now() <= reservation.expires) return { action: 'allow', overrideBrowserWindowOptions: {
-          ...display.bounds, frame: false, backgroundColor: '#2f2f2f', show: !headless,
-          ...(process.platform === 'darwin' && !headless ? { simpleFullscreen: true } : {}),
-          webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
-        } };
+        if (display && Date.now() <= reservation.expires) {
+          openingAudience = { frameName, displayId: display.id };
+          return { action: 'allow', overrideBrowserWindowOptions: {
+            ...display.bounds, frame: false, backgroundColor: '#2f2f2f', show: false,
+            webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+          } };
+        }
       }
       openExternalLink(url);
       return { action: 'deny' };

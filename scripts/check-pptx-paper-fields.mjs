@@ -133,7 +133,7 @@ test('PPTX-E075/E076/E341 keeps ordered notes and handout edits in the native AS
       assert.deepEqual(roster.pptx.paperSize, resized);
       assert.deepEqual([roster.pptx.masters.total, roster.pptx.masters.nextOffset], [2, 1]);
       assert.equal(roster.pptx.masters.items[0].kind, 'notes');
-      assert.equal(read({ offset: 1, limit: 1 }).pptx.masters.items[0].kind, 'handout');
+      assert.equal(read({ snapshot: current.preview({ view: 'pptx-agent-ast' }).snapshot, offset: 1, limit: 1 }).pptx.masters.items[0].kind, 'handout');
       const notes = read({ masterPartPath: notesMaster.partPath, shapeId: header.id }).pptx;
       assert.equal(notes.shape.nodeId, `pptx:auxiliary-master:${notesMaster.partPath}:shape:${header.id}`);
       assert.deepEqual(notes.shape.bounds, noteBounds);

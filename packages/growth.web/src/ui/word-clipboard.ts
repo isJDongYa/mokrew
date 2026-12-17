@@ -94,7 +94,7 @@ function formatCss(color: string): string | undefined {
   if (/^#[\da-f]{6}$/iu.test(serialized)) return serialized.slice(1).toUpperCase();
 }
 
-function directClipboardFormat(node: HTMLElement): Fields {
+function directClipboardFormat(node: HTMLElement, maxFontSize?: number): Fields {
   const style = node.style;
   const tag = node.tagName;
   const format: Fields = {};
@@ -113,7 +113,7 @@ function directClipboardFormat(node: HTMLElement): Fields {
   if (family && !['inherit','initial','serif','sans-serif','monospace','unset'].includes(family)) format.fontFamily = family;
   const ink = formatCss(style.color || node.getAttribute('color') || '');
   if (ink) format.color = ink;
-  return allowedFormat(format);
+  return allowedFormat(format, maxFontSize);
 }
 
 function namedStyle(value: string | undefined): ClipboardRun['named'] {
@@ -128,7 +128,7 @@ function namedStyle(value: string | undefined): ClipboardRun['named'] {
   } catch { /* Clipboard markup may come from another application. */ }
 }
 
-function richRuns(html: string, mode: WordPasteMode, lists:(ClipboardList|undefined)[]): ClipboardRun[] {
+export function officeClipboardRuns(html: string, mode: WordPasteMode, maxFontSize?: number, lists:(ClipboardList|undefined)[] = []): ClipboardRun[] {
   if (!html || html.length > 3_000_000) return [];
   const template = document.createElement('template');
   template.innerHTML = html;
@@ -154,7 +154,7 @@ function richRuns(html: string, mode: WordPasteMode, lists:(ClipboardList|undefi
     if (node.tagName === 'BR') { append('\n'); return }
     const block = blocks.has(node.tagName);
     if (block && output.length) separateBlock = true;
-    const style = { ...format, ...directClipboardFormat(node) };
+    const style = { ...format, ...directClipboardFormat(node, maxFontSize) };
     if (mode === 'destination') for (const key of ['fontFamily', 'fontSize', 'color', 'characterSpacing']) delete style[key];
     const inherited = mode === 'source' ? namedStyle(node.dataset.echoWordStyle) ?? named : undefined;
     const href = node.tagName === 'A' ? clipboardHref(node.getAttribute('href')) : link;
@@ -409,7 +409,7 @@ export async function wordPasteCommands(clipboard: WordClipboardData, mode: Word
   let offset = selection.startOffset;
   let consumed = false;
   const lists:(ClipboardList|undefined)[]=[];
-  const formatted = mode !== 'plain' && clipboard.html ? richRuns(clipboard.html, mode, lists) : [];
+  const formatted = mode !== 'plain' && clipboard.html ? officeClipboardRuns(clipboard.html, mode, undefined, lists) : [];
   const plain = normalizeNewlines(clipboard.plain);
   if (formatted.length) {
     const runs = importedRuns(formatted, styles, commands);

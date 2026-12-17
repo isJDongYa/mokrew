@@ -10,7 +10,7 @@ import { unzipSync } from 'fflate';
 import { entryName } from '@mokrew/contracts/entries';
 import type { EntryName } from '@mokrew/contracts/entries';
 import { peerEntry, surfaceEntry } from '@mokrew/contracts/domain';
-import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode, pptxModifyPasswordRequiredCode } from '@mokrew/contracts/document-engine';
+import { pptxDirectoryErrorCode, officePasswordRequiredCode, pdfCertificateRequiredCode, pdfPasswordRequiredCode, pptxModifyPasswordRequiredCode } from '@mokrew/contracts/document-engine';
 import { pdfExternalXrefName, pdfExternalXrefRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { errorText, record, string } from '@mokrew/contracts/schema';
@@ -333,7 +333,7 @@ function handle(entries: ServerEntries, token: string, httpEnabled: boolean, pla
         && 'fileName' in error && typeof error.fileName === 'string' && pdfExternalXrefName.test(error.fileName))
         json(res, 400, { error: errorText(error), code: error.code, fileName: error.fileName });
       else if (error instanceof Error && 'code' in error && (error.code === pdfPasswordRequiredCode || error.code === pdfCertificateRequiredCode
-        || error.code === officePasswordRequiredCode || error.code === pptxModifyPasswordRequiredCode))
+        || error.code === officePasswordRequiredCode || error.code === pptxDirectoryErrorCode || error.code === pptxModifyPasswordRequiredCode))
         json(res, 400, { error: errorText(error), code: error.code });
       else json(res, 400, { error: errorText(error) });
     }

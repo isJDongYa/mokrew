@@ -8,6 +8,8 @@ export type PptxChartCache = Readonly<{
 export type PptxChartSource = Readonly<{
   kind: 'strRef' | 'numRef' | 'multiLvlStrRef' | 'strLit' | 'numLit' | 'literal';
   formula?: string;
+  autoCat?:boolean;
+  references?:Readonly<{formula?:string;full?:string;level?:string}>;
   cache?: PptxChartCache;
   literal?: string;
 }>;
@@ -16,10 +18,19 @@ export type PptxChartSeriesSources = Readonly<Partial<Record<
 
 type PptxChartEditTarget = Readonly<{ slideId: string; shapeId: string }>;
 export type PptxChartSourceEdit = PptxChartEditTarget & (Readonly<{
+  kind: 'chartSeriesOrder';
+  indices: readonly number[];
+  bindings?: readonly Readonly<{ nameFormula: string; categoryFormula: string; valueFormula: string;
+    name: string; categories: readonly string[]; values: readonly number[] }>[];
+}> | Readonly<{
   kind: 'chartSeriesSource';
+  pointIndices?: readonly number[];
   seriesIndex: number;
   formula: string;
-  values: readonly number[];
+  categoryFormula?: string;
+  categories?: readonly string[];
+  references?:PptxChartSource['references'];
+  values: readonly (number|'')[];
 }> | Readonly<{
   kind: 'insertChartSeries';
   seriesIndex: number;
@@ -34,11 +45,34 @@ export function withChartCache(source: PptxChartSource, values: readonly (number
   if (source.kind === 'literal') return Object.freeze({ ...source, literal: String(values[0] ?? '') });
   if (source.kind === 'multiLvlStrRef') return source;
   const kind = source.cache?.kind ?? (source.kind === 'strRef' ? 'strCache' : source.kind === 'numRef' ? 'numCache' : source.kind);
-  const points = Object.freeze(values.map((value, index) => Object.freeze({ index, value: String(value) })));
+  const numeric = kind === 'numCache' || kind === 'numLit';
+  const before = source.cache?.levels[0];
+  const points: PptxChartPoint[] = [];
+  for (let index = 0; index < values.length; index++) {
+    if (!(index in values) || (numeric && values[index] === '')) continue;
+    const value = String(values[index]);
+    // Missing points and noncanonical numbers may have equal projected
+    // values. Reuse a point only at the exact native index and spelling.
+    const point = before?.[points.length];
+    points.push(point?.index === index && point.value === value && Object.isFrozen(point)
+      ? point : Object.freeze({ index, value }));
+  }
   return Object.freeze({ ...source, cache: Object.freeze({
     kind, count: values.length,
     ...(source.cache?.formatCode === undefined && kind !== 'numCache' && kind !== 'numLit'
       ? {} : { formatCode: source.cache?.formatCode ?? 'General' }),
-    levels: Object.freeze([points]),
+    levels: Object.freeze([Object.freeze(points)]),
   }) });
 }
+
+type PptxLabelRange = Readonly<{ formula:string; points?:readonly PptxChartPoint[] }>;
+export type PptxChartLabels = Readonly<{
+  fields?: readonly (PptxLabelRange & { id:string })[];
+  forSave?:boolean; showRange?:boolean; geometry?:string;
+  layout?:Readonly<{x?:string;y?:string;width?:string;height?:string}>;
+  showLeaderLines?:boolean; leaderLineWidth?:string; text?:string;
+}>;
+export type PptxChartLabelExtensions = Readonly<{
+  range?:PptxLabelRange; group?:PptxChartLabels;
+  points?:readonly (PptxChartLabels & { index:number })[];
+}>;

@@ -27,6 +27,7 @@
     "katex": "0.16.46",
     "lucide-static": "1.83.0",
     "monaco-editor": "0.52.2",
+    "opencc-js": "1.4.2",
     "pdfjs-dist": "6.1.200",
     "qrcode": "1.5.4"
   },

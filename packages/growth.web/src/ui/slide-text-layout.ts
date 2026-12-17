@@ -1,5 +1,15 @@
+import { slideFramePainter, type SlideFrame } from './slide-author-frames.js';
+import { refreshSlideFonts } from './slide-typography.js';
+import { solvePptxTextFit } from '@mokrew/document/drawing/pptx-text-fit';
 import type { Fields } from './office-ribbon.js';
 import type { SlideTabLayout } from './slide-tabs.js';
+import { setSlideInlineSelection, slideInlineSelection } from './slide-inline-text.js';
+
+export const slideTextAutofits = [
+  ['none', ['不自动适应', 'Do not autofit']],
+  ['text-autofit', ['缩小文字以适应', 'Shrink text to fit']],
+  ['shape-autofit', ['调整形状大小以适应', 'Resize shape to fit text']],
+] as const;
 
 const textWritingModes: Record<string, [string, string]> = {
   horizontal: ['horizontal-tb','mixed'],
@@ -60,14 +70,17 @@ export function configureSlideTextBox(box: HTMLElement, layout: Fields, pointSiz
 }
 
 export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fields,
-  configured: ReturnType<typeof configureSlideTextBox>, indicator?: HTMLElement, signal?: AbortSignal,
-  paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map()): void {
+  configured: ReturnType<typeof configureSlideTextBox>, showClipping?: (clipped: boolean) => void, signal?: AbortSignal,
+  paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map(), measured?: unknown, source = '') {
+  let pending:Promise<unknown>|undefined;
+  let frame=measured as SlideFrame | undefined;
+  const makePainter=()=>frame?.lines?.length && source ? slideFramePainter(box,shape,frame,source) : undefined;
+  let paint=makePainter();
   const horizontal = configured.direction === 'horizontal';
   const blockMinimum = horizontal ? 'minHeight' : 'minWidth';
   const sizing = layout.overflow === 'shape-autofit';
   const shrinking = layout.overflow === 'text-autofit';
   const initialScale = configured.scale;
-  const paragraphs = configured.verticalColumns ? [...box.children] : [];
   const columns = configured.verticalColumns ? Array.from({ length: configured.columns }, () => {
     const column = box.ownerDocument.createElement('div');
     column.className = 'slide-text-column';
@@ -80,6 +93,7 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
   let deferredColumns = columns.length > 0;
   function flowColumns() {
     if (!deferredColumns) return;
+    const paragraphs = [...box.querySelectorAll('.slide-text-paragraph')];
     // Unassigned paragraphs would create implicit grid rows and change the column sizes.
     if (columns[0]?.parentElement !== box) box.replaceChildren(...columns);
     let index = 0;
@@ -110,20 +124,55 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     deferredColumns = columns.length > 0;
   };
   const check = () => {
-    if (!box.clientWidth || !box.clientHeight) return;
+    if (pending || !box.clientWidth || !box.clientHeight || box.hasAttribute('data-slide-text-composing')
+      || box.querySelector(':scope > .document-inline-input')) return;
+    const selection = box.hasAttribute('data-slide-inline-editor') ? slideInlineSelection(box) : undefined;
+    const wasMeasured = box.dataset.slideTextOwner==='engine';
+    if (frame && paint?.paint()) {
+      if (selection && !wasMeasured) setSlideInlineSelection(box,selection);
+      box.toggleAttribute('data-slide-fit-exhausted',frame.exhausted);
+      box.toggleAttribute('data-slide-text-clipped',frame.clipped);
+      showClipping?.(frame.clipped);
+      return;
+    }
+    if (wasMeasured && selection) setSlideInlineSelection(box,selection);
     deferredColumns = columns.length > 0;
     if (shrinking) {
-      scale(initialScale);
-      if (exceeds()) {
-        let low = .01, high = initialScale;
-        for (let index = 0; index < 9; index++) {
-          const candidate = (low+high)/2;
+      const prior = box.style.getPropertyValue('--slide-text-scale');
+      const exhausted = box.hasAttribute('data-slide-fit-exhausted');
+      const clipped = box.hasAttribute('data-slide-text-clipped');
+      const groups = columns.length ? [box, ...columns].map(n=>[n,[...n.childNodes]] as const) : [];
+      const tabs = paragraphTabs.size ? [...box.querySelectorAll<HTMLElement>('[data-slide-tab]')].map(
+        tab=>[tab,tab.style.cssText] as const) : [];
+      try {
+        const solution = solvePptxTextFit(initialScale, candidate => {
           scale(candidate);
-          if (exceeds()) high = candidate;
-          else low = candidate;
-        }
-        scale(low);
+          return geometry();
+        }, size => !exceeds(size), configured.columns > 1 || !horizontal);
+        // The last trial may be too big. Reflow the winning candidate before
+        // publishing positions, clipping and the logical caret.
+        scale(solution.scale);
+        const {x,y}=geometry();
+        const cut = x > 1 && layout.horizontalOverflow !== 'overflow'
+          || y > 1 && layout.verticalOverflow !== 'overflow';
+        box.toggleAttribute('data-slide-fit-exhausted', solution.exhausted);
+        box.toggleAttribute('data-slide-text-clipped', cut);
+        box.removeAttribute('data-slide-fit-unavailable');
+        showClipping?.(cut);
+      } catch (error) {
+        box.style.setProperty('--slide-text-scale', prior);
+        for (const [group,children] of groups) group.replaceChildren(...children);
+        for (const [tab,css] of tabs) tab.style.cssText=css;
+        box.toggleAttribute('data-slide-fit-exhausted', exhausted);
+        box.toggleAttribute('data-slide-text-clipped', clipped);
+        box.setAttribute('data-slide-fit-unavailable','');
+        showClipping?.(clipped);
+        deferredColumns = columns.length > 0;
+        box.dispatchEvent(new CustomEvent('slide-text-measure-error',{detail:error}));
+      } finally {
+        if (selection && columns.length) setSlideInlineSelection(box,selection);
       }
+      return;
     } else if (sizing) {
       shape.style[blockMinimum] = '';
       // More block extent lets multi-column text return from excess columns.
@@ -141,24 +190,87 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     const clipped = x > 1 && layout.horizontalOverflow !== 'overflow'
       || y > 1 && layout.verticalOverflow !== 'overflow';
     box.toggleAttribute('data-slide-text-clipped', clipped);
-    if (indicator) indicator.hidden = !clipped;
+    showClipping?.(clipped);
+    if (selection) setSlideInlineSelection(box, selection);
   };
+  if (measured) box.addEventListener('slide-resize-frame', event=>{
+    const selection=box.hasAttribute('data-slide-inline-editor') ? slideInlineSelection(box) : undefined;
+    pending=undefined;
+    paint?.clear();
+    frame=((event as CustomEvent).detail ?? measured) as SlideFrame;
+    paint=makePainter();
+    check();
+    if (selection) setSlideInlineSelection(box,selection);
+  },{signal});
+  box.addEventListener('slide-text-layout', check, { signal });
   observeSlideTextLayout(box, check, signal, sizing ? shape.parentElement : undefined);
+
+  // Restore the single logical run before patching its text. Keep the last
+  // confirmed scale while the engine measures the candidate revision.
+  return (content:string, probe?:Promise<unknown>, restore=false)=>{
+    paint?.clear();
+    source=content;
+    pending=probe;
+    frame=restore ? measured as SlideFrame : undefined;
+    paint=makePainter();
+    if (!probe) return;
+    const accept=(data?:unknown)=>{
+      if (pending!==probe || signal?.aborted || !box.isConnected) return;
+      pending=undefined;
+      frame=data as SlideFrame|undefined;
+      paint=makePainter();
+      check();
+    };
+    void probe.then(accept,()=>accept());
+  };
+}
+
+// One font observer per document. A font can be requested long after the
+// first ready promise resolved. Wait for a complete face load before reflow.
+const fontObservers = new WeakMap<Document,Set<WeakRef<() => void>>>();
+function watchSlideFonts(doc:Document, schedule:()=>void) {
+  let callbacks=fontObservers.get(doc);
+  if (!callbacks) {
+    const listeners=new Set<WeakRef<()=>void>>();
+    fontObservers.set(doc,listeners);
+    callbacks=listeners;
+    const refresh=()=>{
+      for (const weak of listeners) {
+        const notify=weak.deref();
+        if (notify) notify();
+        else listeners.delete(weak);
+      }
+    };
+    doc.fonts.addEventListener('loadingdone',refresh);
+    doc.fonts.addEventListener('loadingerror',refresh);
+  }
+  const entry=new WeakRef(schedule);
+  callbacks.add(entry);
+  // The observer's disconnect hook keeps the callback alive for its
+  // lifetime. The document itself never retains abandoned thumbnails.
+  return ()=>{ if(entry.deref()===schedule) callbacks.delete(entry) };
 }
 
 export function observeSlideTextLayout(root: HTMLElement, check: () => void, signal?: AbortSignal, parent?: HTMLElement | null): void {
   let pending = 0;
   const update = () => {
     pending = 0;
-    if (!root.isConnected || signal?.aborted) { observer.disconnect(); return }
+    if (!root.isConnected || signal?.aborted) { observer.disconnect(); stopFonts(); return }
     check();
   };
   const schedule = () => { if (!pending && !signal?.aborted) pending = requestAnimationFrame(update) };
+  const onFonts=()=>{ if (!signal?.aborted && root.isConnected) refreshSlideFonts(root); schedule() };
+  const stopFonts=watchSlideFonts(root.ownerDocument,onFonts);
   const observer = new ResizeObserver(schedule);
   observer.observe(root);
   if (parent) observer.observe(parent);
-  void root.ownerDocument.fonts.ready.then(schedule);
-  signal?.addEventListener('abort', () => { observer.disconnect(); cancelAnimationFrame(pending) }, { once: true });
+  // Reading FontFaceSet.ready can force layout. Finish inserting this batch
+  // of slide shapes first, then observe the fonts used by the completed DOM.
+  // Keep the initial frame and the follow-up when web fonts finish loading.
+  queueMicrotask(() => {
+    if (!signal?.aborted) void root.ownerDocument.fonts.ready.then(schedule);
+  });
+  signal?.addEventListener('abort', () => { observer.disconnect(); stopFonts(); cancelAnimationFrame(pending) }, { once: true });
   schedule();
 }
 

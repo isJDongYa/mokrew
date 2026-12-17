@@ -69,7 +69,7 @@ const wordPrintCss = `
   .word-print-output .office-slide-print-paper { margin: 0; box-shadow: none }
 `;
 
-function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], word: boolean): string {
+function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], word: boolean, slides = false): string {
   const paperSizes = new Map<string, string>();
   const doc = target.ownerDocument;
   for (const page of pages) {
@@ -83,7 +83,9 @@ function mountPrintPages(target: HTMLElement, pages: readonly PrintablePage[], w
     sheet.style.width = `${width}px`;
     sheet.style.minHeight = `${height}px`;
     sheet.style.setProperty('page', identifier);
-    sheet.append(doc.importNode(page.node, true));
+    // Snapshot slide canvases and reveal single-view sheets in the same copy.
+    // Keep the preview attached, including when mounting into a print iframe.
+    sheet.append(slides ? printableClone(page.node) : doc.importNode(page.node, true));
     target.append(sheet);
   }
   return [...paperSizes].map(([size, name]) => `@page ${name} { size: ${size}; margin: 0 }`).join('\n');
@@ -105,10 +107,18 @@ export function printWordPagesWithSettings(name: string, pages: readonly Printab
 }
 
 export function printPdfPagesWithDevice(name: string, pages: readonly PrintablePage[], signal: AbortSignal, deviceName: string) {
+  return printWithDevice(name, pages, signal, deviceName, 'pdf');
+}
+
+export function printSlidePagesWithDevice(name: string, pages: readonly PrintablePage[], signal: AbortSignal, deviceName: string) {
+  return printWithDevice(name, pages, signal, deviceName, 'slide');
+}
+
+function printWithDevice(name: string, pages: readonly PrintablePage[], signal: AbortSignal, deviceName: string, format: 'pdf' | 'slide') {
   return withPrintPages(name, pages, signal, async () => {
     if (!window.mokrew?.wordPrint) throw new Error('Desktop printing is unavailable.');
-    return window.mokrew.wordPrint({ deviceName, copies: 1, collate: true, duplex: 'simplex', background: true }, 'pdf');
-  }, 'pdf');
+    return window.mokrew.wordPrint({ deviceName, copies: 1, collate: true, duplex: 'simplex', background: true }, format);
+  }, format);
 }
 
 async function withPrintPages<T>(name: string, pages: readonly PrintablePage[], signal: AbortSignal,
@@ -116,7 +126,7 @@ async function withPrintPages<T>(name: string, pages: readonly PrintablePage[], 
   const word = format === 'word' || format === 'slide';
   const output = element('div', 'office-print-export ' + (word ? 'word-print-output ' : '') + format + '-print-export');
   output.setAttribute('aria-hidden', 'true');
-  const paperRules = mountPrintPages(output, pages, word || format === 'pdf');
+  const paperRules = mountPrintPages(output, pages, word || format === 'pdf', format === 'slide');
   if (format==='word') {
     // The preview is still mounted. A PDF destination must belong to the
     // exported DOM, including when a range excludes the linked page.
@@ -263,9 +273,13 @@ export async function exportSheetPrintPdf(name: string, pages: readonly Printabl
   if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', new Uint8Array(bytes));
 }
 
-export async function exportSlidePrintPdf(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
+export async function slidePrintBytes(name: string, pages: readonly PrintablePage[], signal: AbortSignal) {
   if (!window.mokrew?.wordPrintPdf || !pages.length) throw new Error('Presentation PDF output is unavailable.');
-  const bytes = await withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'slide');
+  return withPrintPages(name, pages, signal, () => window.mokrew!.wordPrintPdf(), 'slide');
+}
+
+export async function exportSlidePrintPdf(name: string, pages: readonly PrintablePage[], signal: AbortSignal): Promise<void> {
+  const bytes = await slidePrintBytes(name,pages,signal);
   if (!signal.aborted) downloadPrintedFile(name.replace(/\.[^.]+$/u, '') + '.pdf', 'application/pdf', new Uint8Array(bytes));
 }
 
@@ -338,7 +352,7 @@ export async function printOfficePages(name: string, pages: readonly PrintablePa
   }
   for (const face of fonts) target.fonts.add(face);
   const stylesheet = target.createElement('style');
-  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word);
+  stylesheet.textContent = (word ? wordPrintCss : printableCss) + mountPrintPages(target.body, pages, word, format === 'slide');
   target.head.append(stylesheet);
   const dispose = () => frame.remove();
   window.addEventListener('afterprint', dispose, { once: true });

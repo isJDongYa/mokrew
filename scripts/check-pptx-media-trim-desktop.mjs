@@ -21,10 +21,14 @@ export async function checkPptxMediaTrimDesktop(context) {
   const file = join(project, fixture);
   const model = async item => (await host.runtime.dispatch('document.preview', { id: await activeDocument() }))
     .content.presentation.slides[0].elements.find(element => element.id === item.id);
-  const edit = () => hit('open native editing mode', '.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    await hit('open native editing mode', '.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui(first + ' [data-slide-shape="90"]') + ' && '
+      + ui('.document-mode[aria-label="只读"]:not([aria-busy])') + ')'), 'mount native media in the editable canvas');
+  };
   const select = async item => {
     await hit('select the native ' + item.element, `${first} [data-slide-shape="${item.id}"]`);
-    await hit('open media playback ribbon', ribbon + ' [role=tab][aria-label="媒体播放"]');
+    await hit('open media playback ribbon', ribbon + ' [role=tab][data-office-tab="media"]');
   };
   const configure = async (label, values, applied) => {
     await hit(label, `${ribbon} [aria-label=${JSON.stringify(label)}]:not(:disabled)`);
@@ -66,7 +70,8 @@ export async function checkPptxMediaTrimDesktop(context) {
   const readings = item => evaluate(`(() => {
     const node = ${ui(media(item))};
     return node && { paused: node.paused, ended: node.ended, currentTime: node.currentTime, duration: node.duration,
-      seeking: node.seeking, decodedWidth: node.videoWidth, seeks: window.trimTrace.filter(entry => entry.name === ${JSON.stringify(item.name)}) };
+      seeking: node.seeking, decodedWidth: node.videoWidth,
+      seeks: window.trimTrace.filter(entry => entry.player === node).map(({before, after}) => ({before, after})) };
   })()`);
   const boundary = (item, reading, index) => {
     const point = reading.seeks[index];
@@ -87,7 +92,7 @@ export async function checkPptxMediaTrimDesktop(context) {
     const descriptor = Object.getOwnPropertyDescriptor(prototype, 'currentTime');
     window.trimTrace = [];
     Object.defineProperty(prototype, 'currentTime', { ...descriptor, set(value) {
-      window.trimTrace.push({ name: this.getAttribute('aria-label'), before: descriptor.get.call(this), after: value });
+      window.trimTrace.push({ player: this, before: descriptor.get.call(this), after: value });
       return descriptor.set.call(this, value);
     } });
   })()`);
@@ -182,7 +187,36 @@ export async function checkPptxMediaTrimDesktop(context) {
   assert.ok((await host.runtime.dispatch('document.status', { id: await activeDocument() })).revision > revision);
   await until(() => evaluate('window.previousTrimPlayer.paused && !window.previousTrimPlayer.hasAttribute("src")'),
     'the superseded revision stops and releases the playing media');
-  const proof = { stopped, looped, held, late, tone };
+  await select(video);
+  const status = async () => host.runtime.dispatch('document.status', { id: await activeDocument() });
+  const beforeCancel = await status();
+  await hit('cancel video trim', ribbon + ' [aria-label="剪裁媒体"]:not(:disabled)');
+  await evaluate(`(() => {
+    const form = ${ui('.form-popover form')};
+    form.querySelector('input').value = '770';
+    form.querySelector('input').focus();
+  })()`);
+  for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await waitForForm();
+  assert.equal((await status()).revision, beforeCancel.revision);
+  assert.deepEqual((await model(video)).mediaTrim, trim(video));
+  const fromCue = { ...video, startMs: 770, endMs: 0 };
+  await setTrim(fromCue);
+  await saveDocument();
+  const final = unzipSync(readFileSync(file));
+  const film = 'ppt/media/inspection-original.mp4';
+  assert.ok(final[film]?.length);
+  assert.deepEqual(final[film], secondSave[film]);
+  await reopenSavedOffice(fixture, canvas);
+  assert.deepEqual((await model(video)).mediaTrim, trim(fromCue));
+  await evaluate('void (window.trimTrace.length = 0)');
+  await play(fromCue);
+  await until(async () => (await readings(fromCue))?.seeks.length > 0, 'seek to the 770 ms cue');
+  const cue = await readings(fromCue);
+  opensAt(fromCue, cue);
+  assert.equal(Math.round(cue.duration * 1000), 3200);
+  assert.equal(Math.round(cue.duration * 1000) - fromCue.startMs - fromCue.endMs, 2430);
+  const proof = { stopped, looped, held, late, tone, cue };
   if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, 'pptx-55-media-trim-desktop.json'), JSON.stringify(proof, null, 2) + '\n');
   console.log(JSON.stringify(proof));
   passed('PPTX-E521');

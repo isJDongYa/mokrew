@@ -1,12 +1,15 @@
 // @ts-nocheck
+import { localPptxFileAction } from '../ast/drawingAction.js';
 import { randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { allocatePptxSlideShapeId } from '../ast/nodeIdentity.js';
+import { pptxMediaPlaybackDefaults } from '../ast/mediaPlayback.js';
+import { withPptxMediaTiming } from './interactiveAnimations.js';
 import { AUDIO_FORMATS, IMAGE_FORMATS, VIDEO_FORMATS } from '../presentation/editorConstants.js';
 import { audioBytes, imageBytes, videoBytes } from '../presentation/editorSlideLifecycle.js';
-import { nonemptyString, string, validateBounds } from '../presentation/editorXmlSupport.js';
+import { nonemptyString, string } from '../presentation/editorXmlSupport.js';
+import { pptxContentPlacement, putPptxContentDrawing, withoutPptxPlaceholderShapeEdits, withPptxContentPlaceholder } from './placeholderContent.js';
 
 const actions = Object.freeze({
   'presentation.addAudio': { mediaType: 'audio', type: 'insert' },
@@ -14,6 +17,8 @@ const actions = Object.freeze({
   'presentation.replaceAudio': { mediaType: 'audio', type: 'source' },
   'presentation.replaceVideo': { mediaType: 'video', type: 'source' },
   'presentation.setMediaPoster': { type: 'poster' },
+  'presentation.deleteMediaCaption': { mediaType: 'video', type: 'track' },
+  'presentation.moveMediaCaption': { mediaType: 'video', type: 'track' },
   'presentation.addMediaCaption': { mediaType: 'video', type: 'caption' },
 });
 const crop = Object.freeze({ left: 0, top: 0, right: 0, bottom: 0 });
@@ -25,7 +30,10 @@ export function editPptxMediaResource(ast, command) {
   if (index < 0) throw new Error(`PPTX slide was not found: ${command.slideId}`);
   const slide = ast.presentation.slides[index];
   const inserted = action.type === 'insert';
-  const current = inserted ? newMediaShape(ast, slide, command, action.mediaType) : findShape(slide.elements, command.shapeId);
+  const placement = inserted ? pptxContentPlacement(ast, slide, command, action.mediaType) : undefined;
+  const placeholder = placement?.placeholder;
+  const current = inserted ? withPptxContentPlaceholder(newMediaShape(command, action.mediaType, placement), placement)
+    : findShape(slide.elements, command.shapeId);
   if (!current) throw new Error(`PPTX shape was not found: ${command.shapeId}`);
   if (!['audio', 'video'].includes(current.type) || action.mediaType && current.type !== action.mediaType) {
     throw new TypeError(`PPTX shape is not ${action.mediaType ?? 'audio or video'}: ${current.id}`);
@@ -36,7 +44,8 @@ export function editPptxMediaResource(ast, command) {
   const group = action.type === 'insert' || action.type === 'source'
     ? editSource(ast, slide, current, pending, command, occupied, sourceInfo, inserted)
     : action.type === 'poster' ? editPoster(ast, slide, current, command.poster, occupied)
-      : editCaption(ast, slide, current, pending, command, occupied);
+      : action.type === 'track' ? editTrackOrder(current, pending, command)
+        : editCaption(ast, slide, current, pending, command, occupied);
   if (!group) return undefined;
 
   const { field, properties, change, asset } = group;
@@ -45,23 +54,28 @@ export function editPptxMediaResource(ast, command) {
   const targetMeta = createNodeMeta({
     nodeId, ...current.meta, dirtyState: inserted || current.meta?.dirtyState === 'created' ? 'created' : 'modified',
   });
-  const elements = editElementList(slide.elements, current.id, inserted, current, properties, targetMeta);
-  const direct = editElementList(slide.directElements ?? slide.elements, current.id, inserted, current, properties);
+  const elements = inserted ? putPptxContentDrawing(slide.elements, Object.freeze({ ...current, ...properties, meta: targetMeta }), placement)
+    : editElementList(slide.elements, current.id, properties, targetMeta);
+  const direct = inserted ? putPptxContentDrawing(slide.directElements ?? slide.elements, Object.freeze({ ...current, ...properties }), placement)
+    : editElementList(slide.directElements ?? slide.elements, current.id, properties);
   const slides = [...ast.presentation.slides];
   slides[index] = Object.freeze({ ...slide, elements, directElements: direct });
-  const changes = Object.freeze({ ...pending, ...change, ...(inserted ? { inserted: slide.elements.length } : {}) });
+  const changes = Object.freeze({ ...pending, ...change, ...(inserted ? { inserted: slide.elements.length } : {}),
+    ...(placeholder ? { placeholder } : {}) });
   const mediaResourceChanges = Object.freeze({
     ...ast.mediaResourceChanges,
     [slide.id]: Object.freeze({ ...ast.mediaResourceChanges?.[slide.id], [current.id]: changes }),
   });
   const changedNodeIds = Object.freeze(inserted ? [`pptx:slide:${slide.id}`, nodeId] : [nodeId]);
-  return Object.freeze({
+  const preserved = withoutPptxPlaceholderShapeEdits(ast, slide.id, placement);
+  const dirtyFields = preserved.dirtyFields ?? ast.dirtyFields;
+  const result = Object.freeze({
     ast: Object.freeze({
-      ...ast, meta,
+      ...ast, ...preserved, meta,
       presentation: Object.freeze({ ...ast.presentation, meta, slides: Object.freeze(slides) }),
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
       dirtyFields: Object.freeze({
-        ...ast.dirtyFields, [nodeId]: Object.freeze([...new Set([...(ast.dirtyFields[nodeId] ?? []), 'mediaResources'])]),
+        ...dirtyFields, [nodeId]: Object.freeze([...new Set([...(dirtyFields[nodeId] ?? []), 'mediaResources'])]),
       }),
       mediaResourceChanges,
       ...(inserted ? { shapeStructureEdits: Object.freeze([...ast.shapeStructureEdits, Object.freeze({
@@ -75,21 +89,25 @@ export function editPptxMediaResource(ast, command) {
     }),
     changed: true,
     changedNodeIds,
-    structuralChanges: Object.freeze([Object.freeze(inserted
+    structuralChanges: Object.freeze([Object.freeze(placeholder
+      ? { kind: 'property', nodeId, property: 'type', before: 'shape', after: current.type }
+      : inserted
       ? { kind: 'insert', nodeId, parentNodeId: changedNodeIds[0], position: slide.elements.length }
       : { kind: 'property', nodeId, property: field, before: current[field], after: properties[field] })]),
-    inverse: Object.freeze(inserted ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: current.id }
+    inverse: Object.freeze(inserted && !placeholder ? { kind: 'presentation.deleteShape', slideId: slide.id, shapeId: current.id }
       : { kind: 'pptx.internal.restore', commandKind: command.kind }),
   });
+  return inserted ? withPptxMediaTiming(result, slide.id, current.id) : result;
 }
 
-function newMediaShape(ast, slide, command, type) {
+function newMediaShape(command, type, { id, bounds }) {
   return Object.freeze({
-    id: allocatePptxSlideShapeId(ast, slide, command.shapeId),
+    id,
     type,
+    playback: pptxMediaPlaybackDefaults(type),
     name: nonemptyString(command.name, 'name'),
     ...(command.alt ? { description: string(command.alt, 'alt') } : {}),
-    bounds: validateBounds(command.bounds),
+    bounds,
     transformExplicit: true,
     locks: Object.freeze({ noChangeAspect: true }),
     crop,
@@ -97,13 +115,26 @@ function newMediaShape(ast, slide, command, type) {
 }
 
 function editSource(ast, slide, shape, pending, command, occupied, info, inserted) {
+  if (command.externalSource !== undefined) {
+    if (!inserted || shape.type !== 'video' || command.dataBase64 !== undefined)
+      throw new TypeError('A linked local video cannot also contain embedded data');
+    const externalSource = localPptxFileAction(command.externalSource);
+    if (!/\.(mp4|webm)$/iu.test(externalSource) || new URL(externalSource).hash)
+      throw new TypeError('A local MP4 or WebM file is required');
+    const id = reserveRelationship(occupied,shape.id,'Source');
+    return {
+      field:'externalSource', change:{ source:Object.freeze({legacyRelationshipId:id,externalSource}) },
+      properties:{externalSource,relationshipId:id,mediaLegacyRelationshipId:id},
+    };
+  }
   const bytes = shape.type === 'audio' ? audioBytes(command) : videoBytes(command);
   const extension = (shape.type === 'audio' ? AUDIO_FORMATS : VIDEO_FORMATS)[command.mimeType];
   const asset = makeAsset(ast, slide.id, shape.id, shape.type, extension, command.mimeType, bytes);
   if (shape.resourceId === asset.path && shape.mimeType === command.mimeType) return undefined;
   const roles = pending.source ?? (inserted ? { legacyRelationshipId: reserveRelationship(occupied, shape.id, 'Source') }
     : replacementRoles(info, shape, occupied));
-  const source = Object.freeze({ ...roles, resourceId: asset.path });
+  const source = Object.freeze({ legacyRelationshipId:roles.legacyRelationshipId,
+    extensionRelationshipId:roles.extensionRelationshipId, resourceId:asset.path });
   const legacyRelationshipId = source.legacyRelationshipId ?? shape.mediaLegacyRelationshipId;
   const extensionRelationshipId = source.extensionRelationshipId ?? shape.mediaExtensionRelationshipId;
   const relationshipId = legacyRelationshipId ?? extensionRelationshipId;
@@ -164,6 +195,40 @@ function editPoster(ast, slide, shape, input, occupied) {
   };
 }
 
+function editTrackOrder(shape, pending, command) {
+  const captionId = nonemptyString(command.captionId, 'caption id');
+  const tracks = [...(shape.mediaCaptions ?? [])];
+  const index = tracks.findIndex(track => track.id === captionId);
+  if (index < 0) throw new Error('PPTX media caption was not found: ' + captionId);
+  if (tracks.some(track => !track.id) || new Set(tracks.map(track => track.id)).size !== tracks.length) {
+    throw new Error('PPTX media caption identity is missing or ambiguous');
+  }
+  if (command.kind === 'presentation.moveMediaCaption') {
+    const { position } = command;
+    if (!Number.isSafeInteger(position) || position < 0 || position >= tracks.length) {
+      throw new RangeError('PPTX media caption position is out of range');
+    }
+    if (position === index) return undefined;
+    tracks.splice(position, 0, tracks.splice(index, 1)[0]);
+  } else {
+    tracks.splice(index, 1);
+  }
+  const order = Object.freeze(tracks.map(track => track.id));
+  const captions = Object.freeze((pending.captions ?? []).filter(item => order.includes(item.id)));
+  const removePendingExtension = !!pending.captionMediaRelationshipId && !captions.length;
+  return {
+    field: 'mediaCaptions',
+    change: {
+      captions, captionOrder: order,
+      ...(removePendingExtension ? { captionMediaRelationshipId: undefined } : {}),
+    },
+    properties: {
+      mediaCaptions: Object.freeze(tracks),
+      ...(removePendingExtension ? { mediaExtensionRelationshipId: undefined } : {}),
+    },
+  };
+}
+
 function editCaption(ast, slide, shape, pending, command, occupied) {
   const label = nonemptyString(command.label, 'caption label');
   const language = command.language === undefined ? undefined : Intl.getCanonicalLocales(command.language)[0];
@@ -187,6 +252,7 @@ function editCaption(ast, slide, shape, pending, command, occupied) {
     field: 'mediaCaptions', asset,
     change: {
       captions: Object.freeze([...(pending.captions ?? []), caption]),
+      ...(pending.captionOrder ? { captionOrder: Object.freeze([...pending.captionOrder, caption.id]) } : {}),
       ...(captionMediaRelationshipId ? { captionMediaRelationshipId } : {}),
     },
     properties: {
@@ -250,8 +316,7 @@ function findShape(elements, id) {
   }
 }
 
-function editElementList(elements, id, inserted, current, properties, meta) {
-  if (inserted) return Object.freeze([...elements, Object.freeze({ ...current, ...properties, ...(meta ? { meta } : {}) })]);
+function editElementList(elements, id, properties, meta) {
   let changed = false;
   const next = elements.map(shape => {
     if (shape.id === id) {
@@ -259,7 +324,7 @@ function editElementList(elements, id, inserted, current, properties, meta) {
       return Object.freeze({ ...shape, ...properties, ...(meta ? { meta } : {}) });
     }
     if (!shape.children) return shape;
-    const children = editElementList(shape.children, id, false, current, properties, meta);
+    const children = editElementList(shape.children, id, properties, meta);
     if (children === shape.children) return shape;
     changed = true;
     return Object.freeze({ ...shape, children });

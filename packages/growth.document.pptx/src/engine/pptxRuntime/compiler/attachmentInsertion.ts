@@ -4,7 +4,7 @@ import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { ooxmlName, serializeOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { writeArchiveText } from '@mokrew/document/opc/opc/package';
-import { PPTX_OLE_GRAPHIC_URI } from '../ast/attachmentCreation.js';
+import { PPTX_OLE_GRAPHIC_URI, attachmentPictureFill } from '../ast/attachmentCreation.js';
 import type { PptxAttachmentInsertion } from '../ast/attachmentCreation.js';
 import { firstDescendant, insertBeforeNamedChildren, relativeTarget, slideEditContext, transformElement } from '../presentation/editorXmlSupport.js';
 
@@ -59,8 +59,7 @@ function attachmentMarkup(attachment: PptxAttachmentInsertion, profile: {
   const identity = (id: string) => presentation('cNvPr', [plain('id', id), plain('name', name), plain('descr', name)]);
   const picture = presentation('pic', [], [
     presentation('nvPicPr', [], [identity(fallbackId), presentation('cNvPicPr'), presentation('nvPr')]),
-    presentation('blipFill', [], [drawing('blip', [relationship('embed', thumbnail.relationshipId)]),
-      drawing('stretch', [], [drawing('fillRect')])]),
+    attachmentPictureFill(profile, thumbnail.relationshipId) as XmlElement,
     presentation('spPr', [], [transform('a', a), drawing('prstGeom', [plain('prst', 'rect')], [drawing('avLst')])]),
   ]);
   const object = presentation('oleObj', [relationship('id', source.relationshipId), plain('name', name), plain('progId', 'Package'),

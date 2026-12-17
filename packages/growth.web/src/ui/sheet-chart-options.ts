@@ -5,7 +5,7 @@ import type {Workbench} from './web.js';
 import type {RangePicker} from './sheet-page-setup.js';
 import {gridPickButton} from './sheet-tool-controls.js';
 import {numeric,object,records,stringValue,type Fields} from './office-ribbon.js';
-import {renderOfficeChart} from './office-chart.js';
+import {renderOfficeChart} from './sheet-chart-render.js';
 
 export function sheetChartOptions(app:Workbench,anchor:HTMLElement,mode:'data'|'styles'|'layout'|'format',
   drawing:Fields,reference:string,rows:boolean,canReshape:boolean,pick:RangePicker,

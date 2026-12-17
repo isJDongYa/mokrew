@@ -8,12 +8,13 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { PPTX_DEFAULT_DESIGN_COLOR_MAP, PPTX_DEFAULT_DESIGN_COLORS, PPTX_DESIGN_MASTER_ID_MIN,
   PPTX_LAYOUT_PLACEHOLDER_TYPES } from '../ast/masterDesign.js';
-import { pptxTypefaceAttribute, pptxTypefaceKey, pptxTypefacePart, pptxTypefaceRoot } from '../ast/typefaces.js';
+import { pptxMatchesTypeface, pptxTypefaceAttribute, pptxTypefaceKey, pptxTypefacePart, pptxTypefaceRoot } from '../ast/typefaces.js';
 import {
   allocateRelationshipId, allDescendants, allShapeNodes, deletePart, elementChildrenInNamespace, firstChildInNamespace, insertBeforeNamedChildren,
   insertElementAt, relativeTarget, relationshipPart, removeNode, requiredShape, root, shapeIdentity, slideEditContext,
   transformElement, validateBounds, validateColor,
 } from '../presentation/editorXmlSupport.js';
+import { applyPptxSlideBackgroundEdit } from '../presentation/editorTextTransition.js';
 import { inspectPptxPackage, pptxRelationshipsFor } from '../presentation/package.js';
 
 const PART_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.';
@@ -206,7 +207,27 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       const colors = Object.entries(PPTX_DEFAULT_DESIGN_COLOR_MAP).map(([key, value]) => plain(key, value));
       const layoutRel = 'rId1';
       const list = p('sldLayoutIdLst', [], [declaration('sldLayoutId', allocateId(), layoutRel)]);
-      save(master, document('sldMaster', name, [], [p('clrMap', colors), list]));
+      const design = document('sldMaster', name, [], [p('clrMap', colors), list]);
+      const tree = child(child(root(design), 'cSld'), 'spTree');
+      for (const sample of plan.masterSamples ?? []) {
+        const paragraphs = sample.textBody.paragraphs.map(paragraph => a('p', [], [
+          a('pPr', [plain('lvl', paragraph.level), plain('marL', paragraph.marginLeft * 12700), plain('algn', 'l')]),
+          ...paragraph.runs.map(run => a('r', [], [
+            a('rPr', [plain('lang', run.language), plain('sz', run.fontSize * 100)]),
+            a('t', [], [{ kind: 'text', value: run.text }]),
+          ])),
+        ]));
+        tree.children.push(p('sp', [], [
+          p('nvSpPr', [], [
+            p('cNvPr', [plain('id', sample.id), plain('name', sample.name)]),
+            p('cNvSpPr', [], [a('spLocks', [plain('noGrp', 1)])]),
+            p('nvPr', [], [p('ph', [plain('type', sample.placeholder.type), plain('idx', sample.placeholder.index)])]),
+          ]),
+          p('spPr', [], [transformElement(sample.bounds, profile)]),
+          p('txBody', [], [a('bodyPr'), a('lstStyle'), ...paragraphs]),
+        ]));
+      }
+      save(master, design);
       blankLayout(layout, master, 'Blank', 'blank');
       updateOoxmlRelationships(entries, master, { upsert: [
         { id: layoutRel, type: type('slideLayout'), target: relativeTarget(master, layout) },
@@ -281,11 +302,60 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
 
   function setPresentationTheme() {
     const { partPath } = required(inspection.parts.themes, command.themePartPath, 'theme');
-    for (const master of plan?.masterPaths
-      ? plan.masterPaths.map(path => required(inspection.parts.slideMasters, path, 'slide master'))
-      : inspection.parts.slideMasters) {
+    const available = [...inspection.parts.slideMasters, ...inspection.parts.notesMasters, ...inspection.parts.handoutMasters];
+    const targets = plan?.masterPaths ?? (command.masterPartPath ? [command.masterPartPath] : undefined);
+    for (const master of targets ? targets.map(path => required(available, path, 'master')) : inspection.parts.slideMasters) {
       const current = rels(master.partPath).find(relation => relation.type === type('theme'));
       if (current?.resolvedTarget === partPath) continue;
+      if (command.component) {
+        if (!current) throw new Error('Cannot change a theme component without a base theme');
+        const document = load(current.resolvedTarget);
+        const slot = { colors: 'clrScheme', fonts: 'fontScheme', effects: 'fmtScheme' }[command.component];
+        const source = root(load(partPath));
+        const schemes = child(source, 'themeElements', dml);
+        const donor = child(schemes, slot, dml);
+        const destination = child(root(document), 'themeElements', dml);
+        const previousScheme = child(destination, slot, dml);
+        if (!donor || !previousScheme || !slot) throw new Error('Missing PPTX theme component: ' + command.component);
+        const replacement = structuredClone(donor);
+        // Prefixes on the imported subtree can be inherited from either ancestor.
+        for (const ancestor of [schemes, source]) {
+          for (const attr of ancestor.attributes) {
+            if (attr.name.namespaceUri === OOXML_NAMESPACE.xmlns && !replacement.attributes.some(item =>
+              item.name.namespaceUri === OOXML_NAMESPACE.xmlns && item.name.localName === attr.name.localName)) {
+              replacement.attributes.push(attr);
+            }
+          }
+        }
+        let output = current.resolvedTarget;
+        if (plan ? plan.parts.length : hasExternalUse(new Set([output]), [master.partPath])) {
+          output = copyTheme(master.partPath, new Map());
+          updateOoxmlRelationships(entries, master.partPath, { upsert: [{
+            ...current, target: relativeTarget(master.partPath, output),
+          }] });
+        }
+        const relationships = rels(current.resolvedTarget);
+        const imports = new Map();
+        for (const node of [replacement, ...allDescendants(replacement)]) {
+          for (const attr of node.attributes) {
+            if (attr.name.namespaceUri !== rel || !attr.value) continue;
+            const link = rels(partPath).find(item => item.id === attr.value);
+            if (!link) throw new Error('Missing PPTX theme resource: ' + attr.value);
+            const existing = relationships.find(item => item.type === link.type && item.targetMode === link.targetMode
+              && item.resolvedTarget === link.resolvedTarget && (link.targetMode !== 'External' || item.target === link.target));
+            if (!existing && !imports.has(link.id)) {
+              imports.set(link.id, { ...link, id: allocateRelationshipId([...relationships, ...imports.values()]),
+                target: link.targetMode === 'External' ? link.target : relativeTarget(output, link.resolvedTarget) });
+            }
+            attr.value = existing?.id ?? imports.get(link.id).id;
+          }
+        }
+        if (imports.size) updateOoxmlRelationships(entries, output, { upsert: [...imports.values()] });
+        destination.children.splice(destination.children.indexOf(previousScheme), 1, replacement);
+        save(output, document);
+        record('property', master.partPath, command.component);
+        continue;
+      }
       if (current) updateOoxmlRelationships(entries, master.partPath, { upsert: [{
         id: current.id, type: current.type, target: relativeTarget(master.partPath, partPath),
       }] });
@@ -331,9 +401,10 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
   }
 
   function replacePresentationFonts() {
-    const from = pptxTypefaceKey(validatedName(command.from));
+    const from = command.all === true ? null : pptxTypefaceKey(validatedName(command.from));
     const destination = validatedName(command.to);
     for (const part of previous.keys()) {
+      if (command.partPaths && !command.partPaths.includes(part)) continue;
       if (!pptxTypefacePart(part, ooxmlContentTypeForPart(packageModel.contentTypes, part))) continue;
       const document = load(part);
       const parent = root(document);
@@ -341,7 +412,7 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
       let changed = false;
       for (const element of allDescendants(parent)) {
         const family = pptxTypefaceAttribute(element)?.value;
-        if (family !== undefined && pptxTypefaceKey(family) === from) {
+        if (family !== undefined && pptxMatchesTypeface(family, from)) {
           changed = set(element, 'typeface', destination) || changed;
         }
       }
@@ -428,10 +499,10 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
         p('nvSpPr', [], [
           p('cNvPr', [plain('id', shapeId), plain('name', 'Placeholder ' + placeholderId)]),
           p('cNvSpPr', [], [a('spLocks', [plain('noGrp', 1)])]),
-          p('nvPr', [], [p('ph', [plain('type', kind), plain('idx', placeholderId)])]),
+          p('nvPr', [], [p('ph', [plain('type', kind), plain('idx', placeholderId), ...(command.vertical ? [plain('orient', 'vert')] : [])])]),
         ]),
         p('spPr', [], [transformElement(bounds, profile)]),
-        p('txBody', [], [a('bodyPr'), a('lstStyle'), a('p')]),
+        p('txBody', [], [a('bodyPr', command.vertical ? [plain('vert', 'eaVert')] : []), a('lstStyle'), a('p')]),
       ]);
       insertBeforeNamedChildren(tree, shape, ['extLst']);
       save(partPath, document);
@@ -475,6 +546,17 @@ export function writePptxSlideDesign(previous, ast, command, plan) {
     case 'presentation.deleteSlideLayout': editLayout(); break;
     case 'presentation.addLayoutPlaceholder':
     case 'presentation.setLayoutPlaceholder': editPlaceholder(); break;
+    case 'presentation.setSlideBackground': {
+      const target = command.layoutPartPath !== undefined
+        ? required(inspection.parts.slideLayouts, command.layoutPartPath, 'slide layout')
+        : required(inspection.parts.slideMasters, command.masterPartPath, 'slide master');
+      const slideDocument = load(target.partPath);
+      applyPptxSlideBackgroundEdit(entries, command, undefined, {
+        entries, inspection, slide: target, slideDocument, slideRoot: root(slideDocument),
+      });
+      record('property', target.partPath, 'background');
+      break;
+    }
     case 'presentation.setPresentationTheme': setPresentationTheme(); break;
     case 'presentation.setSlideMasterPalette': editMasterPalette(); break;
     case 'presentation.replacePresentationFonts': replacePresentationFonts(); break;

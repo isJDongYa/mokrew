@@ -13,7 +13,12 @@ export const pptxNativeChartEditingFixtures = [insertionFixture, 'regressions/' 
 export async function checkPptxNativeChartEditingDesktop(context) {
   const { activeDocument, call, evaluate, hit, host, mouseClick, openOffice, passed, project, reopenSavedOffice,
     resize, saveDocument, savedChecklistSamples, shot, toggleMax, ui, until, valueOf, waitForForm } = context;
-  const edit = () => hit('enter presentation editor', '.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    const action = '.document-mode[aria-label="编辑"]';
+    if (await evaluate(`Boolean(${ui(action)})`)) await hit('enter presentation editor', action);
+    await until(() => evaluate(`Boolean(${ui('.document-mode[aria-label="只读"]:not([aria-busy])')})`),
+      'finish opening native chart editing');
+  };
   const tab = label => hit(label, `[role=tab][aria-label="${label}"]`);
   const openSlide = async page => {
     const navigation = `.office-nav [data-slide-number="${page}"]`;
@@ -52,7 +57,12 @@ export async function checkPptxNativeChartEditingDesktop(context) {
   }, witness);
   const form = async (label, fields) => {
     const selector = '.form-popover form';
-    await hit(label, ribbon(label, 'button'));
+    const target = ribbon(label, 'button');
+    await until(() => evaluate(`Boolean(${ui(target)})`), label);
+    if (await evaluate(`${ui(target)}.closest('[data-office-group]')?.dataset.officeGroup === 'compact'`)) {
+      await evaluate(`${ui(target)}.closest('[data-office-group]').querySelector('.office-group-trigger').click()`);
+      await hit(label, '.office-group-popup button[aria-label="' + label + '"]');
+    } else await hit(label, target);
     for (const [field, value] of Object.entries(fields)) {
       const input = `${selector} [aria-label="${field}"]`;
       const kind = await until(() => evaluate(`${ui(input)}?.tagName`), `chart setting ${field}`);
@@ -161,4 +171,8 @@ export async function checkPptxNativeChartEditingDesktop(context) {
   assert.equal(labels.series.pointLabels.items[0].index, 2);
   assert.equal(labels.series.pointLabels.items[0].text, 'Witness check');
   passed('PPTX-E244');
+  if (await evaluate("document.querySelectorAll('.dock').length === 1")) {
+    await toggleMax(false);
+    await until(() => evaluate("document.querySelectorAll('.dock').length > 1"), 'restore the project tree after chart edits');
+  }
 }

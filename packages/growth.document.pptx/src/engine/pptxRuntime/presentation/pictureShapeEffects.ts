@@ -31,7 +31,10 @@ export function writePptxDrawingObjectEffect(entries, command, { validateLocks =
   const context = slideEditContext(entries,command.slideId);
   const shape = requiredShape(context.slideRoot,command.shapeId);
   const profile = context.inspection.profile;
-  if (command.kind === 'presentation.setShapeEffect') {
+  const table = command.table && firstDescendant(shape,'tbl');
+  if (table) {
+    if (shape.name.localName !== 'graphicFrame') throw new TypeError('PPTX table effects need a graphic frame');
+  } else if (command.kind === 'presentation.setShapeEffect') {
     if (shape.name.localName !== 'sp') throw new TypeError('PPTX shape effects require a drawing shape');
   } else {
     const nonVisual = firstChild(firstChild(shape,'nvPicPr'),'nvPr');
@@ -43,7 +46,13 @@ export function writePptxDrawingObjectEffect(entries, command, { validateLocks =
   if (validateLocks) assertShapeUnlocked(shape, 'noSelect', 'drawing effects');
   const effect = command.effect;
   if (!isPptxDrawingEffect(effect)) throw new TypeError('Unsupported PPTX drawing effect');
-  const properties = firstChildInNamespace(shape,'spPr',profile.presentationml);
+  let properties = table ? firstChildInNamespace(table,'tblPr',profile.drawingml)
+    : firstChildInNamespace(shape,'spPr',profile.presentationml);
+  if (table && !properties && command.source !== null) {
+    properties = ooxmlElement(ooxmlName('a','tblPr',profile.drawingml),
+      [{ name:ooxmlName('xmlns','a',OOXML_NAMESPACE.xmlns), value:profile.drawingml }]);
+    insertBeforeNamedChildren(table,properties,['tblGrid','tr']);
+  }
   if (!properties || firstChildInNamespace(properties,'effectDag',profile.drawingml)) {
     throw new Error('PPTX drawing object has a complex effect container');
   }
@@ -64,7 +73,7 @@ export function writePptxDrawingObjectEffect(entries, command, { validateLocks =
     if (previous && serializeOoxmlXml({ children:[previous] }) === serializeOoxmlXml({ children:[next] })) return shapeIdentity(shape);
     if (!list) {
       list = ooxmlElement(name('effectLst'),[xmlns]);
-      insertBeforeNamedChildren(properties,list,['scene3d','sp3d','extLst']);
+      insertBeforeNamedChildren(properties,list,table ? ['tableStyle','tableStyleId','extLst'] : ['scene3d','sp3d','extLst']);
     }
     if (previous) list.children.splice(list.children.indexOf(previous),1,next);
     else insertBeforeNamedChildren(list,next,pptxDrawingEffectOrder.slice(pptxDrawingEffectOrder.indexOf(effect) + 1));

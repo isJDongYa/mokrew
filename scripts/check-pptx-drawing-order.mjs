@@ -76,7 +76,12 @@ for (const { file, slideId, shapeId, position, before, after, label } of cases) 
       try {
         assert.deepEqual(ids(slide(reopened, slideId).directElements), after);
         assert.deepEqual(ids(slide(reopened, slideId).elements), after);
-        assert.equal((await reopened.validateSchema({})).invalidParts, 0);
+        const report = await reopened.validateSchema({});
+        const uri = label === 'compatibility' ? [
+          ['invalid-target-uri', 'package/hall/inspection.xml', 'invalidExampleUri', 'https://example.com/a%Q0', 'inherited'],
+        ] : [];
+        assert.equal(report.invalidParts, uri.length);
+        assert.deepEqual(report.issues.map(i => [i.code, i.sourcePart, i.relationshipId, i.target, i.origin]), uri);
       } finally { reopened.close(); }
       output('pptx-drawing-order-' + label + '-reopened.pptx', compiled);
     } finally { doc.close(); }

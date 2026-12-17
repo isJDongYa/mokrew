@@ -26,10 +26,16 @@ export async function checkPptxTransitionCompatibilityDesktop(context) {
     id: await activeDocument(), view:'pptx-agent-ast', selector:{ scope:'timing', page },
   })).content.pptx;
   const activate = () => hit('open the native Transitions ribbon', control('切换', '[role=tab]'));
-  const edit = () => hit('enter the native slide editor', '.document-mode[aria-label="编辑"]');
+  const edit = async () => {
+    await hit('enter the native slide editor', '.document-mode[aria-label="编辑"]');
+    await until(() => evaluate('Boolean(' + ui('.document-mode[aria-label="只读"]:not([aria-busy])') + ')'),
+      'finish restoring the editor view before moving to another slide');
+  };
   const go = async (page, title) => {
-    await hit('select slide ' + page, '.office-nav [data-slide-number="' + page + '"]');
-    await until(() => evaluate(ui(slide(page)) + '?.textContent.includes(' + JSON.stringify(title) + ')'),
+    const thumbnail = '.office-nav [data-slide-number="' + page + '"]';
+    await hit('select slide ' + page, thumbnail);
+    await until(() => evaluate(`${ui(thumbnail)}?.getAttribute('aria-current') === 'page'
+      && ${ui(slide(page))}?.textContent.includes(${JSON.stringify(title)})`),
       'render authored content of slide ' + page);
   };
   const value = selector => evaluate(ui(selector) + '?.value');
@@ -95,17 +101,29 @@ export async function checkPptxTransitionCompatibilityDesktop(context) {
   assert.equal(created.transitionFallback.type, 'push');
   assert.equal(created.transitionFallback.direction, 'l');
   assert.equal(created.transition.advanceAfterMs, 3500);
+  const preview = control('预览切换');
+  assert.match(await evaluate(ui(preview) + '.title'), /匹配 [1-9]/u);
+  const match = await evaluate(`(() => {
+    ${ui(preview)}.click();
+    const surface = ${ui(slide(2))};
+    const objects = [...surface.querySelectorAll('[data-slide-text-object]')].flatMap(node => node.getAnimations())
+      .filter(a => a.effect.getKeyframes().every(f => f.translate && f.scale));
+    return { mode: surface.dataset.transitionPlayback, count: objects.length };
+  })()`);
+  assert.equal(match.mode,'object');
+  assert.ok(match.count > 0);
+  await until(() => evaluate('!' + ui(slide(2)) + '.dataset.transitionPlayback'), 'remove every morph track after preview');
   assert.deepEqual(readFileSync(path), original);
   await saveDocument();
   await reopenSavedOffice(name, slide(1));
+  const cold = await scoped(4);
+  assert.deepEqual(cold.transition, copied.transition);
+  assert.deepEqual(cold.transitionFallback, copied.transitionFallback);
   await edit();
   await go(4, targetSlide);
   await activate();
   await see(effect, 'morph');
   await see(matching, 'byChar');
-  const cold = await scoped(4);
-  assert.deepEqual(cold.transition, copied.transition);
-  assert.deepEqual(cold.transitionFallback, copied.transitionFallback);
   await shot('pptx-97-cold-copied-morph');
   await go(2, genericSlide);
   await see(matching, 'byObject');

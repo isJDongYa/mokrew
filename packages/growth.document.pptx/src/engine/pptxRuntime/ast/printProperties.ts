@@ -1,6 +1,9 @@
 import { posix } from 'node:path';
 
 export const PPTX_HANDOUT_COUNTS = Object.freeze([1, 2, 3, 4, 6, 9]);
+// PML CT_PrintProperties stores the count in prnWhat. Its extLst is the
+// extension point for the paper grid direction, independent of slide order.
+export const PPTX_HANDOUT_EXTENSION = 'urn:mokrew:pptx:handout-order:1';
 export const PPTX_PRINT_PROPERTIES_NODE = 'pptx:presentation:print-properties';
 export const PPTX_PRINT_ATTRIBUTES = Object.freeze({
   printWhat: 'prnWhat',
@@ -11,6 +14,7 @@ export const PPTX_PRINT_ATTRIBUTES = Object.freeze({
 });
 export type PptxPrintProperties = Readonly<{
   printWhat: string;
+  handoutOrder?: 'row' | 'column';
   colorMode: string;
   frameSlides: boolean;
   printHiddenSlides: boolean;
@@ -26,7 +30,10 @@ export const DEFAULT_PPTX_PRINT_PROPERTIES: PptxPrintProperties = Object.freeze(
 
 export function pptxHandoutPrintLayout(properties: PptxPrintProperties | undefined, partPath?: string) {
   const count = Number(properties?.printWhat.match(/^handouts([1-9])$/u)?.[1]);
-  return Object.freeze(PPTX_HANDOUT_COUNTS.includes(count) ? { count, ...(partPath ? { partPath } : {}) } : { count: 6 });
+  return Object.freeze({
+    ...(PPTX_HANDOUT_COUNTS.includes(count) ? { count, ...(partPath ? { partPath } : {}) } : { count: 6 }),
+    ...(properties?.handoutOrder ? { order: properties.handoutOrder } : {}),
+  });
 }
 
 export function allocatePptxPresentationPropertiesPath(presentationPart: string, paths: Iterable<string>): string {

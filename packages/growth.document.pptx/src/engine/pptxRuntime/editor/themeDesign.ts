@@ -3,7 +3,7 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 import { PPTX_DEFAULT_DESIGN_COLORS } from '../ast/masterDesign.js';
 import { copyPptxThemeProjection, pptxTableStyleThemeKey, projectPptxSchemeColors,
   projectPptxTableStyleCatalog } from '../presentation/drawingModel.js';
-import { pptxPartReference, projectPptxSlideTheme,
+import { pptxPartReference, projectPptxSlideTheme, projectPptxNotesDrawing,
   resolvePptxSlidePlaceholders } from '../presentation/presentationModel.js';
 import { validateColor } from '../presentation/editorXmlSupport.js';
 import { isPptxThemeShared, newPptxDesignPlan, refreshProjectedFontFaces } from './masterDesign.js';
@@ -21,14 +21,46 @@ export function editPptxAstThemeDesign(ast, command, sourceEntries) {
     if (!changes) return unchanged(ast);
     const { command: normalized, ...updated } = changes;
     return finish(ast, updated, normalized, emptyPlan(),
-      [{ nodeId: 'pptx:presentation', property: 'typefaces', before: normalized.from, after: normalized.to }]);
+      (normalized.changedSlides ?? [null]).map(id=>({ nodeId:id ? 'pptx:slide:' + id : 'pptx:presentation',
+        property:'typefaces', before:normalized.from, after:normalized.to })));
   }
   const { presentation } = ast;
   const plan = newPptxDesignPlan(ast);
   if (command.kind === 'presentation.setPresentationTheme') {
     const theme = presentation.themes.find(part => part.partPath === command.themePartPath);
     if (!theme) throw new Error('PPTX theme was not found: ' + command.themePartPath);
-    const affected = presentation.masters.filter(master => master.theme?.partPath !== theme.partPath);
+    const masters = command.masterPartPath === undefined ? presentation.masters :
+      [...presentation.masters, ...presentation.notesMasters, ...presentation.handoutMasters]
+        .filter(master => master.partPath === command.masterPartPath);
+    if (command.masterPartPath !== undefined && masters.length !== 1) throw new Error('PPTX theme target master was not found');
+    if (command.component !== undefined) {
+      if (!command.masterPartPath || !['colors', 'fonts', 'effects'].includes(command.component)) {
+        throw new TypeError('Theme components require a specific PPTX master and a valid scheme');
+      }
+      const [target] = masters;
+      const base = presentation.themes.find(candidate => candidate.partPath === target.theme?.partPath);
+      if (!base) throw new Error('Cannot change a theme component without a base theme');
+      if (base === theme) return unchanged(ast);
+      const fork = isPptxThemeShared(ast, base.partPath, target.partPath);
+      const partPath = fork ? plan.part('theme', 'theme') : base.partPath;
+      const colors = command.component === 'colors' ? theme.colors : base.colors;
+      const format = command.component === 'effects' ? theme : base;
+      const font = command.component === 'fonts' ? theme : base;
+      const scheme = copyPptxThemeProjection(format, { ...base, partPath,
+        colorSchemeName: command.component === 'colors' ? theme.colorSchemeName : base.colorSchemeName, colors,
+        fontSchemeName: font.fontSchemeName, fonts: font.fonts, supplementalFonts: font.supplementalFonts,
+        formatSchemeName: format.formatSchemeName, effectStyles: projectPptxSchemeColors(format.effectStyles, { colors }),
+      }, true);
+      const themes = Object.freeze(fork ? [...presentation.themes, scheme] :
+        presentation.themes.map(t => t === base ? scheme : t));
+      const origins = ast.themeCopyOrigins ?? {};
+      const themeCopyOrigins = fork ? Object.freeze({ ...origins, [partPath]: origins[base.partPath] ?? base.partPath }) : origins;
+      const projected = reprojectDesign({ ...ast, themeCopyOrigins }, new Map([[target.partPath, scheme]]), themes, sourceEntries);
+      return finish(ast, { ...projected, themeCopyOrigins }, command,
+        { ...plan, masterPaths: Object.freeze([target.partPath]) },
+        [{ nodeId: 'pptx:design:' + target.partPath, property: command.component, before: base.partPath, after: theme.partPath }]);
+    }
+    const affected = masters.filter(master => master.theme?.partPath !== theme.partPath);
     if (!affected.length) return unchanged(ast);
     for (const master of affected) {
       if (!master.theme) plan.relation(master.partPath, theme.partPath, 'Theme');
@@ -96,6 +128,10 @@ function reprojectDesign(ast, replacements, themes, sourceEntries) {
   };
   const masters = new Map(presentation.masters.map(master => [master.partPath, replacements.has(master.partPath)
     ? projectPart(master, undefined, replacements.get(master.partPath)) : master]));
+  const auxiliary = parts => Object.freeze(parts.map(master => replacements.has(master.partPath)
+    ? projectPart(master, undefined, replacements.get(master.partPath)) : master));
+  const notesMasters = auxiliary(presentation.notesMasters);
+  const handoutMasters = auxiliary(presentation.handoutMasters);
   const layouts = new Map(presentation.layouts.map(layout => {
     const masterPath = layout.master?.partPath;
     return [layout.partPath, replacements.has(masterPath) ? projectPart(layout, masters.get(masterPath)) : layout];
@@ -104,6 +140,14 @@ function reprojectDesign(ast, replacements, themes, sourceEntries) {
   const slides = Object.freeze(presentation.slides.map(slide => {
     const masterPath = slide.master?.partPath;
     const layoutPath = slide.layout?.partPath;
+    if (replacements.has(slide.notes?.master?.partPath)) {
+      const master = notesMasters.find(item => item.partPath === slide.notes.master.partPath);
+      const notes = slide.notes;
+      const theme = projectPptxSlideTheme(notes.themeSource, undefined, master, master.theme);
+      const directElements = projectElements(notes.directElements ?? notes.elements ?? [], theme);
+      return Object.freeze({ ...slide, notes: Object.freeze({ ...notes, theme, directElements,
+        ...projectPptxNotesDrawing(directElements, master, notes.partPath, notes.showMasterShapes !== false) }) });
+    }
     if (!replacements.has(masterPath)) return slide;
     const { nextSlide, text, resources: slideResources } = projectPptxSlideDesign({ ...design, dirtyFields }, slide,
       layouts.get(layoutPath), masters.get(masterPath), oldLayouts.get(layoutPath), oldMasters.get(masterPath), sourceEntries);
@@ -125,7 +169,7 @@ function reprojectDesign(ast, replacements, themes, sourceEntries) {
     entries: sourceEntries, packageModel: design.source, addResource,
   });
   return {
-    presentation: { ...presentation, themes, masters: Object.freeze([...masters.values()]),
+    presentation: { ...presentation, themes, notesMasters, handoutMasters, masters: Object.freeze([...masters.values()]),
       layouts: Object.freeze([...layouts.values()]), slides, tableStyles },
     textBodiesBySlide: Object.freeze(textBodies), dirtyFields: Object.freeze(dirtyFields),
     ...(resources.size ? {

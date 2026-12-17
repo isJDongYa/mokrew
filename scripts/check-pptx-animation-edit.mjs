@@ -102,3 +102,63 @@ test('PPTX-E281 PPTX-E289 PPTX-E290 PPTX-E292 edit the live timing AST, compile 
     assert.deepEqual(readFileSync(fixture), original);
   } finally { session.close() }
 });
+
+test('PPTX AN-01/AN-05 fly-in creates editable vertical motion in the timing AST and survives recompilation', async () => {
+  const path = join(fixtures, 'pptx-07-tables-and-charts.pptx');
+  const session = createPptxDocumentSession(path, readFileSync(path));
+  let reopened;
+  try {
+    const source = session.ast().presentation.slides[0];
+    const slideId = source.id;
+    session.apply({ kind: 'presentation.addAnimation', slideId, shapeId: '2', preset: 'fly-in', trigger: 'onClick' });
+    const effect = session.ast().presentation.slides[0].animations[0];
+    assert.equal(effect.preset, 'fly-in');
+    assert.equal(effect.presetId, 2);
+    assert.equal(effect.presetClass, 'entr');
+    session.apply({ kind: 'presentation.updateAnimation', slideId, animationId: effect.id, delayMs: 200, durationMs: 750 });
+    const updated = session.ast().presentation.slides[0];
+    assert.equal(updated.animations.length, 1);
+    assert.equal(updated.animations[0].durationMs, 750);
+    assert.equal(updated.animations[0].delayMs, 200);
+    const xml = Buffer.from(session.entries().get(source.partPath)).toString();
+    assert.match(xml, /<p:anim [^>]*calcmode="lin"[^>]*valueType="num"/u);
+    assert.match(xml, /<p:attrName>ppt_y<\/p:attrName>/u);
+    assert.match(xml, /<p:strVal val="1\+#ppt_h\/2"\/>/u);
+    assert.match(xml, /<p:strVal val="#ppt_y"\/>/u);
+    const bytes = session.serialize();
+    reopened = createPptxDocumentSession('fly-in.pptx', bytes);
+    assert.deepEqual(reopened.preview().presentation.slides[0].animations, updated.animations);
+    const schema = await reopened.validateSchema({ part: source.partPath });
+    assert.equal(schema.checkedParts, 1);
+    assert.equal(schema.issueCount, 0, JSON.stringify(schema.issues));
+    session.undo();
+    session.undo();
+    assert.equal(session.ast().presentation.slides[0].animations.length, 0);
+    session.redo();
+    session.redo();
+    assert.deepEqual(session.ast().presentation.slides[0].animations, updated.animations);
+  } finally { reopened?.close(); session.close() }
+});
+
+test('PPTX AN-03 the gallery writes all seven additional entrances as native editable effects', async () => {
+  const path = join(fixtures, 'pptx-07-tables-and-charts.pptx');
+  const session = createPptxDocumentSession(path, readFileSync(path));
+  const presets = ['blinds', 'wipe', 'box', 'crawl-in', 'strips', 'diamond', 'wheel'];
+  let reopened;
+  try {
+    const { id: slideId, partPath } = session.ast().presentation.slides[0];
+    for (const preset of presets) session.apply({ kind: 'presentation.addAnimation', slideId, shapeId: '2', preset });
+    const source = session.ast().presentation.slides[0].animations;
+    assert.deepEqual(source.map(item => item.preset), presets);
+    assert.equal(source[3].durationMs, 2500);
+    const xml = Buffer.from(session.entries().get(partPath)).toString();
+    for (const filter of ['blinds(horizontal)', 'wipe(up)', 'box(out)', 'strips(downRight)', 'diamond(out)', 'wheel(4)']) {
+      assert.ok(xml.includes('filter="' + filter + '"'), filter);
+    }
+    reopened = createPptxDocumentSession('entrances.pptx', session.serialize());
+    assert.deepEqual(reopened.ast().presentation.slides[0].animations, source);
+    const schema = await reopened.validateSchema({ part: partPath });
+    assert.equal(schema.checkedParts, 1);
+    assert.equal(schema.issueCount, 0, JSON.stringify(schema.issues));
+  } finally { reopened?.close(); session.close() }
+});

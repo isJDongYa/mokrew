@@ -1,3 +1,4 @@
+import { drawingInnerShadow } from './slide-inner-shadow.js';
 import { numeric, solidColor } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 
@@ -162,6 +163,11 @@ export function mountPptxDrawingShapeEffects(
   const blurred = blur && drawingBlur(host,blur,rect);
   if (blurred) vector.dataset.shapeBlur = 'true';
   const filters = shadowAndGlow(vector,find('outerShdw'),find('glow'),length,'shape');
+  const inner = find('innerShdw'), defs=vector.querySelector('defs');
+  if (inner && defs) {
+    filters.unshift(drawingInnerShadow(defs,inner,{width:numeric(rect.width)/12700,height:numeric(rect.height)/12700}));
+    vector.dataset.shapeInnerShadow='true';
+  }
   if (feather) filters.unshift(feather);
   if (blurred) filters.unshift(blurred);
   if (filters.length) vector.style.filter = filters.join(' ');

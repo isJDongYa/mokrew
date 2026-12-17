@@ -15,6 +15,17 @@ export interface ToolContext {
   onTerminalCompletion?: (outcome: Promise<ToolResult>) => void;
   signal: AbortSignal;
 }
+// Only these in-process replies have a text field defined to be the exact
+// JSON representation of their value. A caller cannot opt in with a JSON key.
+// The weak membership is consumed once and never retains the session or AST.
+const pptxSelections = new WeakSet<ToolResult>();
+export function pptxSelectionReply(value: unknown, views: NonNullable<ToolResult['views']>): ToolResult {
+  const result = Object.freeze({ ok:true, get text() { return JSON.stringify(value) }, value, views });
+  pptxSelections.add(result);
+  return result;
+}
+export const takePptxSelectionReply = (result:ToolResult) => pptxSelections.delete(result);
+
 export interface PreparedTool {
   question?: import('./questions.js').QuestionRequest;
   canRetry: boolean;

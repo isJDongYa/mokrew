@@ -40,13 +40,20 @@ export async function checkPptxCanvasPositionDesktop(context) {
   if (clipboardOnly) return checkPptxClipboardDesktop(context);
   if (formatBrushOnly) return checkPptxFormatBrushDesktop(context);
   if (gradientOnly) return checkPptxGradientDesktop(context);
-  const { activeDocument, call, evaluate, host, mousePoint, openOffice, passed, project, reopenSavedOffice,
+  const { activeDocument, call, evaluate, hit, host, mousePoint, openOffice, passed, project, reopenSavedOffice,
     resize, saveDocument, savedChecklistSamples, shot, toggleMax, tree, ui, until, waitForForm } = context;
   const artifactFiles = new Map();
   const presentation = async () =>
     (await host.runtime.dispatch('document.preview', { id: await activeDocument() })).content.presentation;
   const documentStatus = async () => host.runtime.dispatch('document.status', { id: await activeDocument() });
-  const edit = () => click('.document-mode[aria-label="编辑"]', 'open the active presentation editor');
+  const edit = async () => {
+    const enter = '.document-mode[aria-label="编辑"]';
+    const ready = '.document-mode[aria-label="只读"]:not([aria-busy])';
+    await until(() => evaluate(`Boolean(${ui(enter)}?.getClientRects().length || ${ui(ready)}?.getClientRects().length)`),
+      'show the active presentation mode control');
+    if (await evaluate(`Boolean(${ui(enter)}?.getClientRects().length)`)) await click(enter, 'open the active presentation editor');
+    await until(() => evaluate(`Boolean(${ui(ready)}?.getClientRects().length)`), 'show the active editor');
+  };
   const tab = label => click(ribbon + ' [role=tab][aria-label=' + JSON.stringify(label) + ']', 'show the ' + label + ' ribbon');
   const read = fixture => readFileSync(join(project, fixture));
   const visible = selector => evaluate(ui(selector) + '?.getClientRects().length');
@@ -160,18 +167,58 @@ export async function checkPptxCanvasPositionDesktop(context) {
   const centerTarget = arrangementSource.slides[0].elements.find(item => item.name === 'Archive marker');
   assert.ok(centerTarget && targets.every(Boolean));
 
+  const statusOfMenu = async labels => {
+    await clickTool('对齐对象');
+    const states = await evaluate(`[
+      ${labels.map(label => `${ui(menu(label))}?.disabled`).join(', ')}
+    ]`);
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    }
+    return states;
+  };
+  const replayArrangement = async (ids, before, after, cursor) => {
+    assert.equal((await documentStatus()).cursor, cursor + 1);
+    for (const [label, expected, position] of [['撤销', before, cursor], ['重做', after, cursor + 1]]) {
+      await hit(label + ' one native arrangement transaction', '.office-quick-actions' + command(label));
+      await until(async () => {
+        const bounds = await Promise.all(ids.map(async id => (await shape(id)).bounds));
+        return JSON.stringify(bounds) === JSON.stringify(expected);
+      }, 'restore every drawing from the arrangement transaction');
+      assert.equal((await documentStatus()).cursor, position);
+    }
+  };
+  const selectedFrame = async ids => until(() => evaluate(`(() => {
+    const frame = ${ui(slide + ' > .office-slide-selection-frame')};
+    if (!frame?.getClientRects().length) return;
+    const rect = frame.getBoundingClientRect();
+    const boxes = [${ids.map(id => `${ui(drawing(id))}.getBoundingClientRect()`).join(', ')}];
+    const edges = [Math.min(...boxes.map(box => box.left)), Math.min(...boxes.map(box => box.top)),
+      Math.max(...boxes.map(box => box.right)), Math.max(...boxes.map(box => box.bottom))];
+    const drawn = [rect.left, rect.top, rect.right, rect.bottom];
+    return drawn.every((edge, i) => Math.abs(edge - edges[i]) <= .8) ? drawn : undefined;
+  })()`), 'update the outline of the actual arranged selection');
   await edit();
+  await selectForArrange(targets.slice(0, 2));
+  const pairMenu = await statusOfMenu(['左对齐', '水平分布', '垂直分布']);
+  assert.deepEqual(pairMenu, [false, true, true]);
   await selectForArrange([centerTarget]);
+  const singleMenu = await statusOfMenu(['左对齐', '水平分布', '相对页面水平居中', '相对页面垂直居中']);
+  assert.deepEqual(singleMenu, [true, true, false, false]);
+  const centerXCursor = (await documentStatus()).cursor;
   await arrange('相对页面水平居中');
-  await until(async () => {
+  const horizontallyCentered = await until(async () => {
     const bounds = (await shape(centerTarget.id)).bounds;
-    return Math.abs(bounds.x + bounds.width / 2 - dimensions.width / 2) <= 1;
+    return Math.abs(bounds.x + bounds.width / 2 - dimensions.width / 2) <= 1 && bounds;
   }, 'center one native shape against the authored page width');
+  await replayArrangement([centerTarget.id], [centerTarget.bounds], [horizontallyCentered], centerXCursor);
+  const centerYCursor = (await documentStatus()).cursor;
   await arrange('相对页面垂直居中');
   const centered = await until(async () => {
     const item = await shape(centerTarget.id);
     return Math.abs(item.bounds.y + item.bounds.height / 2 - dimensions.height / 2) <= 1 ? item.bounds : undefined;
   }, 'center one native shape against the authored page height');
+  await replayArrangement([centerTarget.id], [horizontallyCentered], [centered], centerYCursor);
   await sameVisualGeometry(centerTarget.id, dimensions);
   await shot('checklist-pptx-centered-live-slide');
   const centeredFile = await saveCold(arrangement, authoredArrangement, [nativePart], 'pptx-18-centered-cold.pptx');
@@ -191,6 +238,7 @@ export async function checkPptxCanvasPositionDesktop(context) {
     const originalGeometry = ordered.map(visualBounds);
     const first = originalGeometry[0][axis];
     const last = originalGeometry[2][axis] + originalGeometry[2][extent];
+    const cursor = (await documentStatus()).cursor;
     await arrange(label);
     const result = await until(async () => {
       const shapes = await Promise.all(ordered.map(target => shape(target.id)));
@@ -203,6 +251,8 @@ export async function checkPptxCanvasPositionDesktop(context) {
       return { bounds: shapes.map(shape => shape.bounds), gaps, ids: shapes.map(shape => shape.id) };
     }, 'equalize the actual intervals along ' + axis);
     for (const target of targets) await sameVisualGeometry(target.id, dimensions);
+    await selectedFrame(result.ids);
+    await replayArrangement(result.ids, ordered.map(item => item.bounds), result.bounds, cursor);
     await shot('checklist-pptx-distributed-' + axis);
     const saved = await saveCold(arrangement, prior, [nativePart], 'pptx-18-distributed-' + axis + '-cold.pptx');
     assert.deepEqual(await Promise.all(result.ids.map(async id => (await shape(id)).bounds)), result.bounds);
@@ -225,6 +275,7 @@ export async function checkPptxCanvasPositionDesktop(context) {
     const expected = center ? (start + end) / 2 : start;
     const coordinate = box => box[axis] + (center ? box[extent] / 2 : 0);
     assert.ok(original.some(box => Math.abs(coordinate(box) - expected) > 2));
+    const cursor = (await documentStatus()).cursor;
     await arrange(label);
     const aligned = await until(async () => {
       const items = await Promise.all(targets.map(target => shape(target.id)));
@@ -239,6 +290,9 @@ export async function checkPptxCanvasPositionDesktop(context) {
     }, 'align the actual selected objects against their selection ' + kind);
     const live = await Promise.all(targets.map(target => sameVisualGeometry(target.id, dimensions)));
     assert.ok(live.every(box => Math.abs(coordinate(box) - coordinate(live[0])) <= 2));
+    const outline = await selectedFrame(targets.map(target => target.id));
+    assert.equal(await evaluate(`Boolean(${ui(slide + ' :is(.office-slide-smart-guide,.office-slide-spacing-guide)')})`), false);
+    await replayArrangement(targets.map(target => target.id), before.map(item => item.bounds), aligned, cursor);
     await shot('checklist-pptx-' + kind + '-live');
     const saved = await saveCold(arrangement, prior, [nativePart], 'pptx-18-' + kind + '-cold.pptx');
     assert.deepEqual(await Promise.all(targets.map(async target => (await shape(target.id)).bounds)), aligned);
@@ -248,8 +302,37 @@ export async function checkPptxCanvasPositionDesktop(context) {
     await shot('checklist-pptx-' + kind + '-cold');
     prior = saved.bytes;
     alignments.push({ kind, axis, expected, targets: targets.map(target => target.id), native: aligned,
-      live: live.map(coordinate), cold: cold.map(coordinate) });
+      live: live.map(coordinate), cold: cold.map(coordinate), outline, cursor });
   }
+  await edit();
+  const verifyTarget = targets[0].id;
+  const verifiedNative = (await shape(verifyTarget)).bounds;
+  await selectForArrange([await shape(verifyTarget)]);
+  await tab('视图');
+  await clickTool('属性窗格');
+  const geometryPanel = '.office-properties:not([hidden]) .office-slide-geometry-fields';
+  const panelPosition = await until(() => evaluate(`(() => {
+    const panel = ${ui(geometryPanel)};
+    return panel && [Number(panel.querySelector('input[aria-label="左（pt）"]').value),
+      Number(panel.querySelector('input[aria-label="上（pt）"]').value)];
+  })()`), 'show the arranged native coordinates in the properties pane');
+  assert.ok(Math.abs(panelPosition[0] * 12700 - verifiedNative.x) <= 1);
+  assert.ok(Math.abs(panelPosition[1] * 12700 - verifiedNative.y) <= 1);
+  assert.equal((await presentation()).slides[0].layout.partPath, arrangementSource.slides[0].layout.partPath);
+  await tab('放映');
+  await clickTool('从当前页放映');
+  const arrangementShow = '.office-slideshow[open]';
+  const playedPosition = await until(() => evaluate(`(() => {
+    const page = ${ui(arrangementShow + ' .slide-surface')};
+    const shape = page?.querySelector('[data-presentation-shape="${verifyTarget}"]');
+    if (!shape) return;
+    const screen = page.getBoundingClientRect(), box = shape.getBoundingClientRect();
+    return [(box.left - screen.left) / screen.width, (box.top - screen.top) / screen.height];
+  })()`), 'verify the arranged native drawing in the reopened show');
+  assert.ok(Math.abs(playedPosition[0] - verifiedNative.x / dimensions.width) <= .001);
+  assert.ok(Math.abs(playedPosition[1] - verifiedNative.y / dimensions.height) <= .001);
+  await shot('pptx-057-arranged-objects-reopened-playback');
+  await hit('close the arranged slide show', arrangementShow + command('关闭'));
   await toggleMax(false);
 
   const authoredGuides = read(guidance);
@@ -297,19 +380,42 @@ export async function checkPptxCanvasPositionDesktop(context) {
   const guideCoordinate = 2133600;
   const guideWidth = (await presentation()).slideSize.width;
   async function dragToGuide(bias) {
-    const point = await mousePoint(drawing('5'));
+    const revision = (await documentStatus()).revision;
+    await until(() => evaluate(`${ui(slide)}?.dataset.documentRevision === ${JSON.stringify(String(revision))}`),
+      'complete the native slide redraw before starting a drag');
+    await settleLayout();
+    const point = await until(() => evaluate(`(() => {
+      const shape = ${ui(drawing('5'))};
+      const box = shape?.getBoundingClientRect();
+      if (!box?.width) return;
+      for (const along of [.3, .5, .7]) for (const down of [.25, .5, .75]) {
+        const point = { x: box.left + box.width * along, y: box.top + box.height * down };
+        const target = document.elementFromPoint(point.x, point.y);
+        if (target?.closest('[data-slide-shape]') === shape && !target.closest('button, video, audio')) return point;
+      }
+    })()`), 'find the nearest genuinely hit-tested part of the shape');
     const calibration = await evaluate(`(() => {
       const page = ${ui(slide)}.getBoundingClientRect();
       const box = ${ui(drawing('5'))}.getBoundingClientRect();
       return { left: box.left - page.left, width: page.width };
     })()`);
     const end = { x: point.x + guideCoordinate / guideWidth * calibration.width - calibration.left + bias, y: point.y };
+    const hit = await evaluate(`(() => {
+      const node = document.elementFromPoint(${point.x}, ${point.y});
+      return { target: node?.outerHTML.slice(0, 180), editing: Boolean(${ui(drawing('5') + ' [data-slide-inline-editor]')}),
+        active: document.activeElement?.outerHTML.slice(0, 160) };
+    })()`);
     await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', buttons: 1, clickCount: 1 });
-    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: (point.x + end.x) / 2, y: point.y, buttons: 1 });
-    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, buttons: 1 });
-    const translated = await evaluate(ui(drawing('5')) + '?.style.translate');
-    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
-    return { point, end, translated, ...calibration };
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: (point.x + end.x) / 2, y: point.y, button: 'left', buttons: 1 });
+    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
+    try {
+      const translated = await until(() => evaluate(ui(drawing('5')) + '?.style.translate'), 'render the guide drag before releasing the pointer');
+      return { point, end, translated, ...calibration };
+    } catch (cause) {
+      throw new Error(JSON.stringify({ point, end, calibration, hit }), { cause });
+    } finally {
+      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
+    }
   }
   await sameVisualGeometry('5', (await presentation()).slideSize);
   await dragToGuide(11);
@@ -334,8 +440,21 @@ export async function checkPptxCanvasPositionDesktop(context) {
 
   await edit();
   await fitPage();
-  await click(drawing('5'), 'select the same shape before rotating it');
-  await tab('对象格式');
+  const objectPoint = await until(() => evaluate(`(() => {
+    const node = ${ui(drawing('5'))}, box = node?.getBoundingClientRect();
+    if (!box?.width) return;
+    for (const along of [.2, .8, .5]) for (const down of [.18, .78, .5]) {
+      const point = { x: box.left + box.width * along, y: box.top + box.height * down };
+      const hit = document.elementFromPoint(point.x, point.y);
+      if (hit?.closest('[data-slide-shape]') === node && !hit.closest('[data-slide-text-offset], button')) return point;
+    }
+  })()`), 'locate the shape fill outside the glyphs before rotating');
+  for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', {
+    type, ...objectPoint, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1,
+  });
+  await until(() => evaluate(`Boolean(${ui(drawing('5') + '.office-active-object')}) &&
+    !${ui(drawing('5') + ' [data-slide-inline-editor]')}`), 'rotate the selected object in object mode');
+  await tab('绘图工具');
   await clickTool('旋转');
   const angle = form + ' input[aria-label="角度"]';
   await until(() => visible(angle), 'show the actual native rotation input');
@@ -382,12 +501,14 @@ export async function checkPptxCanvasPositionDesktop(context) {
   const trigger = target('Transfer trigger');
   const destination = target('Transfer destination');
   await edit();
+  const rulerHistoryStart = await documentStatus();
   await fitPage();
   await click(drawing(trigger.id), 'select the native trigger object for measurement');
   await tab('视图');
   await clickTool('标尺');
-  async function verifyRulers(item) {
+  async function verifyRulers(item, size = rulerDeck.slideSize) {
     const expected = visualBounds(item);
+    let lastMeasurement;
     return until(async () => {
       const measurement = await evaluate(`(() => {
         const page = ${ui(slide)}?.getBoundingClientRect();
@@ -407,9 +528,10 @@ export async function checkPptxCanvasPositionDesktop(context) {
             edges: [object[lead], object[trail]], numbered, markers };
         });
       })()`);
+      lastMeasurement = measurement;
       if (!measurement) return;
       for (const [index, data] of measurement.entries()) {
-        const length = index ? rulerDeck.slideSize.height : rulerDeck.slideSize.width;
+        const length = index ? size.height : size.width;
         const first = (index ? expected.y : expected.x) / emuPerInch;
         const last = first + (index ? expected.height : expected.width) / emuPerInch;
         const pixelsPerInch = data.length * emuPerInch / length;
@@ -421,9 +543,47 @@ export async function checkPptxCanvasPositionDesktop(context) {
           || Math.abs(edge.inches - data.markers[at].inches) > .0007)) return;
       }
       return measurement;
-    }, 'align numeric inch ticks and visible object edges with the actual slide geometry');
+    }, 'align numeric inch ticks and visible object edges with the actual slide geometry').catch(async cause => {
+      const state = await evaluate(`({
+        tracks: [...document.querySelectorAll('.office-slide-ruler')].map(node =>
+          ({ hidden: node.hidden, count: node.children.length, frame: node.getBoundingClientRect().toJSON() })),
+        active: [...${ui(slide)}.querySelectorAll('.office-active-object')].map(node => node.dataset.slideShape),
+        focus: document.activeElement?.className,
+      })`);
+      await shot('pptx-052-ruler-mapping-diagnostic');
+      throw new Error(JSON.stringify({ item: item.id, expected, size, lastMeasurement, state }), { cause });
+    });
   }
   const initialRulers = await verifyRulers(trigger);
+  assert.ok(initialRulers.every(axis => axis.numbered.some(tick => tick.inches === 0 && Math.abs(tick.pixel - axis.origin) <= .1)));
+  await clickTool('属性窗格');
+  await fitPage();
+  const property = key => '.office-properties:not([hidden]) .office-slide-geometry-fields input[aria-label=' + JSON.stringify(key) + ']';
+  const propertyPosition = await evaluate(`[Number(${ui(property('左（pt）'))}.value), Number(${ui(property('上（pt）'))}.value)]`);
+  const propertiesRuler = await verifyRulers(trigger);
+  assert.ok(propertyPosition.every((pt, axis) => Math.abs(pt / 72 - propertiesRuler[axis].markers[0].inches) <= .0007));
+  const grab = await mousePoint(drawing(trigger.id));
+  const native = await documentStatus();
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...grab, button: 'left', buttons: 1, clickCount: 1 });
+  const pull = { x: grab.x + 39, y: grab.y + 24 };
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...pull, button: 'left', buttons: 1, modifiers: 1 });
+  const draftMove = await until(() => evaluate(`(() => {
+    const page = ${ui(slide)}.getBoundingClientRect();
+    const transform = ${ui(drawing(trigger.id))}.style.translate;
+    if (transform) { const [x,y] = transform.split(' ').map(parseFloat); return [x / page.width, y / page.height] }
+  })()`), 'move the object while the two ruler tracks remain visible');
+  const draft = { ...trigger, bounds: { ...trigger.bounds,
+    x: trigger.bounds.x + draftMove[0] * rulerDeck.slideSize.width, y: trigger.bounds.y + draftMove[1] * rulerDeck.slideSize.height } };
+  const movingRulers = await verifyRulers(draft);
+  assert.equal((await documentStatus()).revision, native.revision);
+  assert.deepEqual((await shape(trigger.id)).bounds, trigger.bounds);
+  await shot('pptx-052-ruler-marks-during-object-drag');
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  }
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pull, button: 'left', clickCount: 1 });
+  await verifyRulers(trigger);
+  await click('.office-properties:not([hidden])' + command('关闭窗格'), 'close the geometry pane');
   await setZoom(77);
   const fractionalRulers = await verifyRulers(trigger);
   await setZoom(185);
@@ -446,8 +606,50 @@ export async function checkPptxCanvasPositionDesktop(context) {
   const changedSelectionRulers = await verifyRulers(destination);
   await clickTool('标尺');
   await until(() => evaluate('!document.querySelector(".office-slide-ruler-x:not([hidden]),.office-slide-ruler-y:not([hidden])")'), 'hide both rulers');
+  assert.equal((await documentStatus()).revision, rulerHistoryStart.revision);
+  assert.equal((await documentStatus()).cursor, rulerHistoryStart.cursor);
   assert.equal((await documentStatus()).dirty, false);
   assert.deepEqual(read(measuring), authoredRuler);
+  await clickTool('标尺');
+  await tab('设计');
+  await clickTool('宽高比');
+  await click(menu('标准 4:3'), 'resize the native page to 4:3 while showing the ruler');
+  const getWidth = width => until(async () => {
+    const size = (await presentation()).slideSize;
+    return size.width === width ? size : undefined;
+  }, 'load the requested native page width');
+  const standard = await getWidth(10 * emuPerInch);
+  assert.deepEqual((await presentation()).slides[0].elements.map(item => item.bounds), rulerDeck.slides[0].elements.map(item => item.bounds));
+  await fitPage();
+  const resizedRulers = await verifyRulers(destination, standard);
+  await shot('pptx-052-ruler-after-page-size-change');
+  await hit('undo the native page size', '.office-quick-actions' + command('撤销'));
+  await getWidth(rulerDeck.slideSize.width);
+  await verifyRulers(destination);
+  await hit('redo the native page size', '.office-quick-actions' + command('重做'));
+  await getWidth(standard.width);
+  await verifyRulers(destination, standard);
+  await saveCold(measuring, authoredRuler, ['ppt/presentation.xml'], 'pptx-19-standard-rulers-reopened.pptx');
+  assert.deepEqual((await presentation()).slideSize, standard);
+  assert.equal((await presentation()).slides[0].layout.partPath, rulerDeck.slides[0].layout.partPath);
+  await edit();
+  await tab('视图');
+  if (!await evaluate('Boolean(document.querySelector(".office-slide-ruler-x:not([hidden])")?.getClientRects().length)')) await clickTool('标尺');
+  await fitPage();
+  const coldDestination = await shape(destination.id);
+  assert.deepEqual(coldDestination.bounds, destination.bounds);
+  await selectForArrange([coldDestination]);
+  await fitPage();
+  const coldRulers = await verifyRulers(coldDestination, standard);
+  await tab('放映');
+  await clickTool('从当前页放映');
+  const show = '.office-slideshow[open]';
+  const aspect = await until(() => evaluate(`(() => {
+    const rect = ${ui(show + ' .slide-surface')}?.getBoundingClientRect();
+    return rect?.height ? rect.width / rect.height : undefined;
+  })()`), 'measure the reopened native page size in actual playback');
+  assert.ok(Math.abs(aspect - 4 / 3) < .002);
+  await hit('close the actual slide show', show + command('关闭'));
   await toggleMax(false);
 
   const { createPptxDocumentSession } = await import(pathToFileURL(join(tree,
@@ -466,9 +668,13 @@ export async function checkPptxCanvasPositionDesktop(context) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     for (const [name, { bytes }] of artifactFiles) writeFileSync(join(savedChecklistSamples, name), bytes);
     writeFileSync(join(savedChecklistSamples, 'canvas-position-proof.json'), JSON.stringify({
-      centered, distributions, alignments, gridSize, guideBeforeDrag, unsnapped, snapped, rotated: { bounds: rotated.bounds, rotation: rotated.rotation },
-      ruler: { initialRulers, fractionalRulers, beforeScroll, afterScroll, scrolledRulers, changedSelectionRulers },
+      centered, distributions, alignments, arrangement: { pairMenu, singleMenu, panelPosition, playedPosition },
+      gridSize, guideBeforeDrag, unsnapped, snapped, rotated: { bounds: rotated.bounds, rotation: rotated.rotation },
+      ruler: { initialRulers, fractionalRulers, beforeScroll, afterScroll, scrolledRulers, changedSelectionRulers,
+        movingRulers, propertyPosition, resizedRulers, coldRulers, aspect },
     }, null, 2) + '\n');
   }
   passed('PPTX-E110', 'PPTX-E111', 'PPTX-E112', 'PPTX-E113', 'PPTX-E114', 'PPTX-E115', 'PPTX-E116', 'PPTX-E117', 'PPTX-E118');
+  passed('PPTX-052 ruler zero, property units, drag projection, zoom and changed native page size');
+  passed('PPTX-057 native scope, disabled menu options, outlines, property coordinates, undo and reopened show');
 }

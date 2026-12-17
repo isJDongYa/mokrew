@@ -136,6 +136,13 @@ export async function checkPptxPictureProcessingDesktop(context) {
   },'compressed and original photographs both render on their original frames');
   await shot('checklist-pptx-80-selected-photo-compression');
 
+  const cleanupFirst = process.env.MOKREW_PPTX_SCENARIO === 'pictureCleanup';
+  if (cleanupFirst) {
+    await saveDocument();
+    assert.equal(unzipSync(readFileSync(path))[originalBackgroundPart],undefined);
+    if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'pptx-80-before-import.pptx'));
+    passed('Unreferenced picture is discarded when saved before importing the same image');
+  }
   await jump(3);
   await hit('open the inserts tab',ribbon + '[role=tab][data-office-tab=insert]');
   await hit('import multiple pictures as slides',button('图片逐页导入'));
@@ -150,11 +157,15 @@ export async function checkPptxPictureProcessingDesktop(context) {
   await evaluate(row(labelImage) + '.click(); ' + row(aerialImage) + '.dispatchEvent(new MouseEvent("click",{ bubbles:true, metaKey:true }))');
   await hit('confirm two selected pictures', picker + ' .path-picker-accept:not(:disabled)');
   await until(async () => (await deck()).slides.length===6,'each selected picture creates one native slide');
+  const importedPages=(await deck()).slides;
+  assert.deepEqual(importedPages.slice(3,5).map(page=>page.name),[labelImage,aerialImage]);
+  await until(()=>evaluate('Boolean('+ui(paper(4))+' && '+ui('.office-nav [data-slide-number="4"][aria-current="page"]')+')'),
+    'the first imported picture becomes active after the original third slide');
   const checkImported = async () => {
     for (const [page,expected] of [[4,labelImage],[5,aerialImage]]) {
       await jump(page);
       const selected = (await deck()).slides[page-1];
-      assert.equal(selected.name,expected);
+      assert.equal(selected.name,expected,JSON.stringify((await deck()).slides.map(s=>[s.id,s.name])));
       assert.equal(selected.elements.length,1);
       const [picture] = selected.elements;
       assert.equal(picture.name,expected);
@@ -171,7 +182,16 @@ export async function checkPptxPictureProcessingDesktop(context) {
   await saveDocument();
   const saved = unzipSync(readFileSync(path));
   assert.match(strFromU8(saved['ppt/slides/slide1.xml']),/<a:clrChange[^>]*useA="1"[^>]*>/u);
-  assert.equal(saved[originalBackgroundPart],undefined);
+  assert.doesNotMatch(strFromU8(saved['ppt/slides/_rels/slide1.xml.rels']), /background-inspection\.png/u);
+  // Picture import reuses identical media already available in the package.
+  const importedBackground = (await deck()).slides[3].elements[0].resourceId;
+  if (!cleanupFirst) assert.equal(importedBackground,originalBackgroundPart);
+  assert.equal((await deck()).slides[4].elements[0].resourceId,sourceAerialPart);
+  for (const part of [originalBackgroundPart,sourceAerialPart]) {
+    const matching = Object.keys(saved).filter(name=>name.startsWith('ppt/media/') && Buffer.from(saved[name]).equals(Buffer.from(original[part])));
+    assert.deepEqual(matching,[part===originalBackgroundPart ? importedBackground : part]);
+  }
+  assert.ok(strFromU8(saved['ppt/slides/_rels/slide5.xml.rels']).includes('../'+importedBackground.slice(4)));
   assert.ok(Buffer.from(saved[sourceAerialPart]).equals(Buffer.from(original[sourceAerialPart])));
   assert.ok(saved[compressed.resourceId].byteLength < saved[sourceAerialPart].byteLength*.38);
   const edited = saved[(await item(1,5)).resourceId];

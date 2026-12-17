@@ -106,3 +106,158 @@ test('PPTX-P221 PPTX-P222 PPTX-P223 PPTX-P224 PPTX-P225 PPTX-P227 native and Age
     } finally { cold.close() }
   } finally { session.close() }
 });
+
+const packageModule = path => import(pathToFileURL(join(tree, 'node_modules/@mokrew/document/dist/opc', path)));
+const { readOoxmlArchive, writeOoxmlArchive, readArchiveText, writeArchiveText } = await packageModule('opc/package.js');
+const { parseOoxmlPackageModel } = await packageModule('ooxml/packageModel.js');
+const video = (doc, slideId) => doc.ast().presentation.slides.find(page => page.id === slideId).elements.find(item => item.id === '90');
+const relationsFor = (doc, slideId) => {
+  const page = doc.ast().presentation.slides.find(item => item.id === slideId);
+  return parseOoxmlPackageModel(doc.entries()).relationshipSets.find(set => set.sourcePart === page.partPath).relationships;
+};
+const commitEdit = (handle, command) => {
+  const before = handle.ast().presentation;
+  assert.equal(handle.apply(command).changed, true, command.kind);
+  const after = handle.ast().presentation;
+  assert.ok(handle.undo());
+  assert.deepEqual(handle.ast().presentation, before);
+  assert.ok(handle.redo());
+  assert.deepEqual(handle.ast().presentation, after);
+};
+async function reopenBoth(doc, name, verify) {
+  mkdirSync(output, { recursive: true });
+  for (const archiveMode of ['incremental', 'full']) {
+    const path = join(output, name + '-' + archiveMode + '.pptx');
+    writeFileSync(path, doc.serialize({ archiveMode }));
+    const reopened = createPptxDocumentSession(path, readFileSync(path));
+    try {
+      const schema = await reopened.validateSchema({ purpose: 'source' });
+      assert.equal(schema.invalidParts, 0, JSON.stringify(schema.issues));
+      verify(reopened);
+    } finally { reopened.close() }
+  }
+}
+
+test('HX-03 MX-060 retain authored alternate blobs when moving, adding and deleting caption tracks', async () => {
+  const doc = createPptxDocumentSession(fixture, source);
+  const slideId = slide(doc).id;
+  const target = { slideId, shapeId: '90' };
+  const read = session => video(session, slideId).mediaCaptions;
+  const initial = read(doc);
+  const [zh, en] = initial;
+  const remove = track => commitEdit(doc, { ...target, kind: 'presentation.deleteMediaCaption', captionId: track.id });
+  const move = (track, position) => commitEdit(doc, { ...target, kind: 'presentation.moveMediaCaption', captionId: track.id, position });
+  const verify = (handle, expected) => {
+    assert.deepEqual(read(handle), expected);
+    const agent = handle.preview({ view: 'pptx-agent-ast', selector: { scope: 'shape', ...target } });
+    assert.deepEqual(agent.pptx.shape.media.captions.items, expected);
+  };
+  try {
+    assert.equal(initial.length, 2);
+    const before = doc.ast();
+    assert.throws(() => doc.apply({ ...target, kind: 'presentation.deleteMediaCaption', captionId: 'absent' }), /not found/u);
+    assert.throws(() => doc.apply({ ...target, kind: 'presentation.moveMediaCaption', captionId: zh.id, position: 2 }), /out of range/u);
+    assert.strictEqual(doc.ast(), before);
+    move(en, 0);
+    verify(doc, [en, zh]);
+    await reopenBoth(doc, 'tracks-moved', cold => {
+      verify(cold, [en, zh]);
+      assert.deepEqual(cold.readPart(captionPart), doc.readPart(captionPart));
+      assert.match(decode(cold.readPart(slidePart)), /r:embed="rIdFixtureCaptions" r:link="rIdLinkedTrack"/u);
+    });
+    const bytes = Buffer.from('WEBVTT\n\n00:00:00.100 --> 00:00:00.700\nNouveau texte\n');
+    commitEdit(doc, { ...target, kind: 'presentation.addMediaCaption', label: 'Français', language: 'fr-CA',
+      dataBase64: bytes.toString('base64') });
+    const fr = read(doc).at(-1);
+    move(fr, 1);
+    remove(zh);
+    verify(doc, [en, fr]);
+    await reopenBoth(doc, 'tracks-remove-zh', cold => {
+      verify(cold, [en, fr]);
+      assert.match(decode(cold.readPart(slidePart)), /r:embed="rIdFixtureCaptions" r:link="rIdLinkedTrack"/u);
+      // The external track still references the embedded Chinese fallback.
+      assert.deepEqual(cold.readPart(captionPart), doc.readPart(captionPart));
+      assert.deepEqual(Buffer.from(cold.readPart(fr.resourceId)), bytes);
+      assert.equal(relationsFor(cold, slideId).find(link => link.id === en.relationshipId).targetMode, 'External');
+    });
+    remove(en);
+    await reopenBoth(doc, 'tracks-remove-en', cold => {
+      verify(cold, [fr]);
+      assert.ok(!cold.entries().has(captionPart));
+      assert.ok(!relationsFor(cold, slideId).some(link => [en.relationshipId, zh.relationshipId].includes(link.id)));
+      assert.deepEqual(Buffer.from(cold.readPart(fr.resourceId)), bytes);
+    });
+    remove(fr);
+    await reopenBoth(doc, 'tracks-clear', cold => {
+      verify(cold, []);
+      assert.ok(!cold.entries().has(captionPart) && !cold.entries().has(fr.resourceId));
+      assert.deepEqual(cold.readPart(videoPart), doc.readPart(videoPart));
+    });
+  } finally { doc.close() }
+});
+
+test('HX-01 same-name video link and embedded payload belong to the slide, released after the last copy', async () => {
+  const archive = readOoxmlArchive(source);
+  const external = 'https://example.invalid/inspection-original.mp4';
+  writeArchiveText(archive, relations, readArchiveText(archive, relations).replace('https://example.invalid/compatibility.mp4', external));
+  const doc = createPptxDocumentSession(fixture, writeOoxmlArchive(archive));
+  const slideId = slide(doc).id;
+  const check = (cold, id) => {
+    const media = video(cold, id);
+    assert.equal(media.resourceId, videoPart);
+    assert.equal(media.mimeType, 'video/mp4');
+    assert.equal(media.posterResourceId, 'ppt/media/inspection-original.png');
+    const edges = relationsFor(cold, id);
+    const legacy = edges.find(link => link.id === media.relationshipId);
+    const current = edges.find(link => link.id === media.mediaExtensionRelationshipId);
+    assert.deepEqual([legacy.type.split('/').at(-1), legacy.targetMode, legacy.target], ['video', 'External', external]);
+    assert.deepEqual([current.type.split('/').at(-1), current.targetMode, current.resolvedTarget], ['media', 'Internal', videoPart]);
+    assert.deepEqual(Buffer.from(cold.entries().get(videoPart)), Buffer.from(archive.get(videoPart)));
+  };
+  try {
+    commitEdit(doc, { kind: 'presentation.duplicateSlide', slideId });
+    const copy = doc.ast().presentation.slides.at(-1).id;
+    await reopenBoth(doc, 'video-same-name', cold => { check(cold, slideId); check(cold, copy) });
+    commitEdit(doc, { kind: 'presentation.deleteShape', slideId, shapeId: '90' });
+    await reopenBoth(doc, 'video-shared', cold => {
+      check(cold, copy);
+      assert.ok(!relationsFor(cold, slideId).some(link => link.target === external || link.resolvedTarget === videoPart));
+    });
+    commitEdit(doc, { kind: 'presentation.deleteShape', slideId: copy, shapeId: '90' });
+    await reopenBoth(doc, 'video-unreferenced', cold => {
+      assert.equal(cold.entries().has(videoPart), false);
+      assert.equal(cold.entries().has(captionPart), false);
+      assert.equal(cold.entries().has(audioPart), true);
+      assert.ok(!relationsFor(cold, copy).some(link => link.target === external || link.resolvedTarget === videoPart));
+    });
+  } finally { doc.close() }
+});
+
+test('HX-10 replace the primary video without changing the copied slide, timeline or linked fallback', async () => {
+  const doc = createPptxDocumentSession(fixture, source);
+  const slideId = slide(doc).id;
+  const original = video(doc, slideId);
+  const replacement = readFileSync(join(fixtureRoot, 'pptx-55-replacement-local.webm'));
+  try {
+    commitEdit(doc, { kind: 'presentation.duplicateSlide', slideId });
+    const copy = doc.ast().presentation.slides.at(-1).id;
+    commitEdit(doc, { kind: 'presentation.replaceVideo', slideId, shapeId: '90', name: 'Replacement WebM',
+      mimeType: 'video/webm', dataBase64: replacement.toString('base64') });
+    const updated = video(doc, slideId).resourceId;
+    assert.notEqual(updated, videoPart);
+    await reopenBoth(doc, 'video-replaced', cold => {
+      for (const id of [slideId, copy]) {
+        const shape = video(cold, id);
+        const part = id === copy ? videoPart : updated;
+        assert.equal(shape.resourceId, part);
+        assert.deepEqual(shape.mediaCaptions, original.mediaCaptions);
+        assert.deepEqual(shape.mediaBookmarks, original.mediaBookmarks);
+        assert.deepEqual(shape.mediaTrim, original.mediaTrim);
+        const edges = relationsFor(cold, id);
+        assert.equal(edges.find(edge => edge.id === shape.relationshipId).target, 'https://example.invalid/compatibility.mp4');
+        assert.equal(edges.find(edge => edge.id === shape.activeMediaRelationshipId).resolvedTarget, part);
+        assert.deepEqual(Buffer.from(cold.entries().get(part)), id === copy ? Buffer.from(doc.readPart(videoPart)) : replacement);
+      }
+    });
+  } finally { doc.close() }
+});

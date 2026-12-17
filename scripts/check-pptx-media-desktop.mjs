@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
+import { pptxGuideDesktopDriver } from './check-pptx-slide-guides-desktop.mjs';
 
 const name = 'pptx-55-audio-video-captions.pptx';
 const videoName = 'pptx-55-replacement-local.webm';
@@ -9,6 +10,183 @@ const posterName = 'pptx-55-replacement-poster.png';
 const captionName = 'pptx-55-harbor-english.vtt';
 const audioName = 'pptx-53-harbor-cue.wav';
 export const pptxMediaFixtures = [name, videoName, posterName, captionName, audioName];
+export const pptxMediaEditingFixtures = [name];
+
+export async function checkPptxMediaEditingDesktop(context) {
+  const { call, evaluate, hit, mouseClick, mousePoint, passed, project, reopenSavedOffice, resize, saveDocument,
+    savedChecklistSamples, shot, ui, until } = context;
+  const { deck, status, drawing, open, edit, hitShape, history, nextFrame, painted, mouse, tab, tool, wait } = pptxGuideDesktopDriver(context);
+  const canvas = '.document-body .slide-surface[data-document-page="1"]:not([hidden])';
+  const shape = id => canvas + ' [data-slide-shape="' + id + '"]';
+  const player = (id, tag) => shape(id) + ' .office-slide-media-frame > ' + tag;
+  const controls = id => shape(id) + ' .office-slide-media-controls:not([hidden])';
+  const slider = (id, name) => controls(id) + ' input[aria-label=' + JSON.stringify(name) + ']:not(:disabled)';
+  const play = (id, name = '播放预览') => controls(id) + ' button[aria-label=' + JSON.stringify(name) + ']';
+  const selected = id => wait(shape(id) + '.office-active-object', 'keep native media ' + id + ' selected');
+  const select = async id => {
+    const point = await hitShape(id);
+    await mouse('mousePressed', point);
+    await mouse('mouseReleased', point);
+    await selected(id);
+  };
+  const fieldState = id => evaluate(`(() => {
+    const media = ${ui(player(id, id === '90' ? 'video' : 'audio'))};
+    return media && { duration: media.duration, time: media.currentTime, paused: media.paused, volume: media.volume,
+      muted: media.muted, controls: media.controls };
+  })()`);
+  const key = async (key, code, virtual) => {
+    for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: virtual });
+  };
+  const dragRange = async (selector, from, to) => {
+    const bounds = await evaluate(`${ui(selector)}.getBoundingClientRect().toJSON()`);
+    const point = ratio => ({ x: bounds.x + bounds.width * ratio, y: bounds.y + bounds.height / 2 });
+    await mouse('mousePressed', point(from));
+    for (let index = 1; index <= 5; index++) await mouse('mouseMoved', point(from + (to - from) * index / 5));
+    assert.equal(await evaluate(`Boolean(${ui('.office-slide-gesture-readout, .office-slide-marquee')})`), false);
+    await mouse('mouseReleased', point(to));
+    await nextFrame();
+  };
+  const navigate = async index => {
+    const row = '.office-nav [data-slide-number="' + index + '"]';
+    await mouseClick(row);
+    await wait(row + '[aria-current="page"]', 'visit actual slide ' + index);
+  };
+  const native = join(project, name);
+  const source = readFileSync(native);
+
+  await resize(1660, 980);
+  await open(name);
+  const before = await status();
+  const originalLayout = (await deck()).slides[0].layout.partPath;
+  const originalVideo = await drawing('90');
+  const originalAudio = await drawing('91');
+  await select('90');
+  const seek = slider('90', '播放进度');
+  await wait(seek, 'read media metadata before starting the selected clip');
+  assert.equal((await fieldState('90')).paused, true);
+  assert.equal((await fieldState('90')).controls, false);
+  assert.equal(await evaluate(`Boolean(${ui(controls('91'))})`), false);
+  await dragRange(seek, .2, .74);
+  const seeked = await until(async () => {
+    const media = await fieldState('90');
+    return media?.paused && media.time / media.duration > .61 && media.time / media.duration < .85 && media;
+  }, 'seek the paused clip by dragging the actual timeline');
+  assert.equal(await evaluate(`document.activeElement === ${ui(seek)}`), true);
+  await key('ArrowLeft', 'ArrowLeft', 37);
+  await until(async () => (await fieldState('90')).time < seeked.time, 'let the focused timeline consume the arrow key');
+  await key('Escape', 'Escape', 27);
+  assert.equal(await evaluate(`document.activeElement === ${ui(shape('90'))}`), true);
+  const volume = slider('90', '预览音量');
+  await dragRange(volume, .75, .34);
+  const changedVolume = await fieldState('90');
+  assert.ok(changedVolume.volume >= .18 && changedVolume.volume <= .43, JSON.stringify(changedVolume));
+  assert.equal(changedVolume.muted, false);
+  await key('ArrowRight', 'ArrowRight', 39);
+  await until(async () => (await fieldState('90')).volume > changedVolume.volume, 'let the focused volume input consume ArrowRight');
+  await mouseClick(play('90'));
+  await until(async () => (await fieldState('90')).paused === false, 'play through the selected media preview button');
+  await wait(play('90', '暂停预览'), 'expose the pause state to the keyboard');
+  await key(' ', 'Space', 32);
+  await until(async () => (await fieldState('90')).paused, 'pause the preview with Space while the preview button holds focus');
+  await selected('90');
+  assert.equal((await status()).revision, before.revision);
+  assert.deepEqual((await drawing('90')).bounds, originalVideo.bounds);
+  assert.deepEqual((await drawing('90')).playback, originalVideo.playback);
+  await shot('pptx-095-video-preview-slider-and-resize-handles');
+  await evaluate(`window.pptxVideoPreview = ${ui(player('90', 'video'))}`);
+  await select('91');
+  await until(() => evaluate('window.pptxVideoPreview.paused && !window.pptxVideoPreview.isConnected && !window.pptxVideoPreview.hasAttribute("src")'),
+    'release the previous selected video preview');
+  await wait(slider('91', '播放进度'), 'prepare the audio timeline when the audio icon is selected');
+  await mouseClick(play('91'));
+  await until(async () => (await fieldState('91')).paused === false, 'play the real audio resource');
+  await evaluate(`window.pptxAudioPreview = ${ui(player('91', 'audio'))}`);
+  await navigate(2);
+  await until(() => evaluate('window.pptxAudioPreview.paused && !window.pptxAudioPreview.isConnected && !window.pptxAudioPreview.hasAttribute("src")'),
+    'stop and release audio after switching slides');
+  assert.equal((await status()).revision, before.revision);
+  await navigate(1);
+  await painted();
+  await select('90');
+  const handle = shape('90') + ' > .office-slide-resize-handles button[data-direction="se"]';
+  await wait(handle, 'show the selected video corner handle');
+  const corner = await mousePoint(handle);
+  const moved = { x: corner.x + 45, y: corner.y + 32 };
+  await mouse('mousePressed', corner);
+  await mouse('mouseMoved', moved);
+  await wait('.office-slide-gesture-readout', 'render the video size draft without writing to the presentation');
+  assert.equal((await status()).revision, before.revision);
+  assert.deepEqual((await drawing('90')).bounds, originalVideo.bounds);
+  await mouse('mouseReleased', moved);
+  const resized = await until(async () => {
+    const bounds = (await drawing('90')).bounds;
+    return bounds.width > originalVideo.bounds.width && bounds.height > originalVideo.bounds.height && bounds;
+  }, 'commit the media resize through the native geometry');
+  assert.equal((await status()).cursor, before.cursor + 1);
+  for (const [label, expected] of [['撤销', originalVideo.bounds], ['重做', resized]]) {
+    await history(label);
+    await until(async () => JSON.stringify((await drawing('90')).bounds) === JSON.stringify(expected), label + ' the media size');
+    await painted();
+  }
+  assert.deepEqual((await drawing('91')).bounds, originalAudio.bounds);
+  assert.deepEqual((await drawing('90')).playback, originalVideo.playback);
+  await select('90');
+  await tab('插入');
+  await tool('动作设置');
+  const form = '.form-popover form';
+  await wait(form + ' select', 'offer native media action on click');
+  assert.deepEqual(await evaluate(`Array.from(${ui(form)}.querySelectorAll('select'), s =>
+    !!s.querySelector('option[value="media"]'))`), [true, false]);
+  await context.valueOf(form + ' select', 'media');
+  await mouseClick(form + ' button[type="submit"]');
+  await until(async () => (await drawing('90')).clickAction?.actionSetting?.kind === 'media',
+    'apply a media click action using the action dialog');
+  await painted();
+  await saveDocument();
+  const original = unzipSync(source), saved = unzipSync(readFileSync(native));
+  assert.deepEqual(Object.keys(saved).sort(), Object.keys(original).sort());
+  assert.deepEqual(Object.keys(original).filter(part => !Buffer.from(saved[part]).equals(Buffer.from(original[part]))), ['ppt/slides/slide1.xml']);
+  await reopenSavedOffice(name, canvas);
+  assert.deepEqual((await drawing('90')).bounds, resized);
+  assert.equal((await drawing('90')).clickAction.rawAction, 'ppaction://media');
+  assert.deepEqual((await drawing('90')).playback, originalVideo.playback);
+  assert.equal((await deck()).slides[0].layout.partPath, originalLayout);
+  const slideSize = (await deck()).slideSize;
+  await edit();
+  await tab('放映');
+  await tool('从当前页放映');
+  const showPaper = '.office-slideshow[open] .office-slideshow-viewport .slide-surface';
+  const showVideo = showPaper + ' [data-presentation-shape="90"]';
+  await wait(showVideo, 'paint the resized media in an actual slideshow from the reopened file');
+  const stage = await evaluate(`(() => {
+    const slide = ${ui(showPaper)}.getBoundingClientRect();
+    const video = ${ui(showVideo)}.getBoundingClientRect();
+    return { width: video.width / slide.width, height: video.height / slide.height };
+  })()`);
+  assert.ok(Math.abs(stage.width - resized.width / slideSize.width) < .001, JSON.stringify(stage));
+  assert.ok(Math.abs(stage.height - resized.height / slideSize.height) < .001, JSON.stringify(stage));
+  const poster = await evaluate(`(() => {
+    const region = ${ui(showVideo + ' .office-slide-media-frame')};
+    const rect = region.getBoundingClientRect();
+    const x = rect.left + rect.width * .2, y = rect.top + rect.height * .25;
+    const target = document.elementFromPoint(x, y);
+    return region.contains(target) && !target.closest('button') && {x,y};
+  })()`);
+  assert.ok(poster, 'click the poster outside the play button');
+  await mouse('mousePressed', poster);
+  await mouse('mouseReleased', poster);
+  await until(() => evaluate(`${ui(showVideo + ' video')}?.videoWidth > 0 && ${ui(showVideo + ' video')}.currentTime > .04`),
+    'decode the original resource at the resized audience geometry');
+  await shot('pptx-095-reopened-video-resized-in-slideshow');
+  if (savedChecklistSamples) {
+    copyFileSync(native, join(savedChecklistSamples, 'pptx-095-media-resized-reopened.pptx'));
+    writeFileSync(join(savedChecklistSamples, 'pptx-095-media-editing-proof.json'), JSON.stringify({
+      seeked, changedVolume, resized, stage, originalLayout, original: originalVideo.bounds, previewRevision: before.revision,
+    }, null, 2) + '\n');
+  }
+  await hit('close the audience presentation', '.office-slideshow[open] button[aria-label="关闭"]');
+  passed('PPTX-095 selected video and audio editor controls, focused time and volume, native resize and reopened poster click playback');
+}
 
 export async function checkPptxMediaDesktop(context) {
   const { openOffice, reopenSavedOffice, saveDocument, activeDocument, resize, hit, mouseClick, ui, evaluate, until,
@@ -40,7 +218,7 @@ export async function checkPptxMediaDesktop(context) {
   };
   const selectMedia = async id => {
     await hit('select the native media shape ' + id, active(1) + ' [data-slide-shape="' + id + '"]');
-    await hit('show the media playback ribbon for ' + id, tab('媒体播放'));
+    await hit('show the media playback ribbon for ' + id, ribbon + ' [role=tab][data-office-tab=media]');
   };
   const configure = async (label, values, applied) => {
     await hit('open ' + label, command(label));
@@ -69,6 +247,7 @@ export async function checkPptxMediaDesktop(context) {
   await navigate(2);
   await hit('show the Insert toolbar', tab('插入'));
   await attach('视频', videoName, async () => (await read())[1].elements.some(shape => shape.mimeType === 'video/webm'));
+  await hit('return from Video Tools to the Insert ribbon', tab('插入'));
   await attach('音频', audioName, async () => (await read())[1].elements.some(shape => shape.mimeType === 'audio/wav'));
   await navigate(1);
   await selectMedia('90');
@@ -142,6 +321,13 @@ export async function checkPptxMediaDesktop(context) {
     return track.readyState === 2 && track.track.cues?.[0]?.text === 'Gate four is clear.';
   })()`), 'the replacement video loads the newly associated subtitle');
   await shot('checklist-pptx-55-native-video-audio-captions');
+  const capturePlayers = () => evaluate(`window.pptxPreviousPlayers = [...document.querySelectorAll(
+    ${JSON.stringify(dialog + ' .office-slide-media')})]; window.pptxPreviousPlayers.length`);
+  const playersReleased = () => until(() => evaluate(`window.pptxPreviousPlayers.every(player =>
+    player.paused && !player.hasAttribute('src') && !player.isConnected)`), 'release audio and video from the previous slideshow surface');
+  assert.equal(await capturePlayers(), 2);
+  await mouseClick(dialog + ' button[aria-label="下一页"]');
+  await playersReleased();
   await hit('exit the slideshow', dialog + ' button[aria-label="关闭"]');
 
   const insertions = (await read())[1].elements.filter(shape => shape.mimeType === 'video/webm' || shape.mimeType === 'audio/wav');
@@ -159,7 +345,9 @@ export async function checkPptxMediaDesktop(context) {
     })()`), 'decode and play the actual inserted ' + shape.type + ' on the reopened slide');
   }
   await shot('checklist-pptx-55-inserted-media-reopened');
+  assert.equal(await capturePlayers(), 2);
   await hit('exit the slide with the inserted media', dialog + ' button[aria-label="关闭"]');
+  await playersReleased();
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
     copyFileSync(join(project, name), join(savedChecklistSamples, 'pptx-55-media-desktop-reopened.pptx'));

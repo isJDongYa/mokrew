@@ -12,7 +12,7 @@ const clipboardStyle = ['fontFamily', 'asciiFont', 'eastAsiaFont', 'complexScrip
 
 const styleKey = (name: string) => name.normalize('NFKC').toLowerCase();
 
-export function allowedFormat(format: Fields): Fields {
+export function allowedFormat(format: Fields, maxFontSize = 400): Fields {
   const clean: Fields = {};
   for (const key of clipboardStyle) {
     const value = format[key];

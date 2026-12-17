@@ -58,6 +58,29 @@ export async function checkPptxVmlGroupClipDesktop(context) {
   await shot('checklist-pptx-84-explicit-group-clip');
 
   await hit('open native editor', 'button.document-mode[aria-label="编辑"]');
+  const zoom = '.slide-status-tools input[data-zoom]';
+  await until(()=>evaluate(`Boolean(${ui(zoom)} && ${ui(fallback)}?.complete)`), 'load editable slide and zoom controls');
+  await context.valueOf('.slide-status-tools input[data-zoom]','135%');
+  await until(()=>evaluate(`parseFloat(${ui(zoom)}.value) === 135`), 'set a 135 percent zoom');
+  const hits = await evaluate(`(() => {
+    const img = ${ui(fallback)}, child = ${ui(standardChild)}, group = ${ui(group)};
+    const sample = (node,x,y) => {
+      node.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+      const box = node.getBoundingClientRect();
+      const px = box.left + box.width*x, py = box.top + box.height*y;
+      if (px < 0 || px >= innerWidth || py < 0 || py >= innerHeight) return;
+      return document.elementsFromPoint(px,py).some(t=>node.contains(t));
+    };
+    // Test the browser's mask itself even when legacy content is locked.
+    const previous=img.style.pointerEvents;
+    img.style.pointerEvents='auto';
+    try {
+      return {inside:sample(img,.20,.67),cut:sample(img,.80,.67),corner:sample(img,.02,.025),
+        overflow:sample(child,.85,.5),beyond:child.getBoundingClientRect().left+child.getBoundingClientRect().width*.85>group.getBoundingClientRect().right};
+    } finally {img.style.pointerEvents=previous}
+  })()`);
+  assert.deepEqual(hits,{inside:true,cut:false,corner:false,overflow:true,beyond:true});
+  await hit('restore the full frame after checking hit targets', '.slide-status-tools button[aria-label="适应整页"]');
   await hit('change the adjacent native title', '.document-ribbon:not([hidden]) button[aria-label="替换文字"]');
   await evaluate(`(() => {
     const form = ${ui('.form-popover form')};

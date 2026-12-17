@@ -3,7 +3,7 @@ import type { SheetMerge } from '@mokrew/document/sheet-layout';
 import { bindPageKeys, createPageControls, pageMode, pageNumber } from './document-pages.js';
 import { button, element, input } from './dom.js';
 import { paintWorksheetPicture,paintWorksheetShape,worksheetGroupPicture,worksheetMemberImages } from './sheet-drawing-source.js';
-import { renderOfficeChart } from './office-chart.js';
+import { renderOfficeChart } from './sheet-chart-render.js';
 import { applySheetCell } from './sheet-cell.js';
 import type { Cell, SheetRows } from './sheet-cell.js';
 import type { Workbench } from './web.js';

@@ -11,7 +11,8 @@ import type { DiagnosticSource } from '@mokrew/workbench/session-ui';
 import { officePasswordRequiredCode, pdfCertificateRequiredCode, pdfExternalXrefRequiredCode, pdfPasswordRequiredCode } from '@mokrew/contracts/pdf-protection';
 import { isOfficeSaveConflictCode } from '@mokrew/contracts/document-version';
 import { requestDocumentPassword, requestPdfCertificate } from './pdf-protection.js';
-import { pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
+import { offerPresentationRecovery } from './pptx-recovery.js';
+import { pptxDirectoryErrorCode, pptxModifyPasswordRequiredCode } from '@mokrew/contracts/presentation-protection';
 import { extent, followEvents, sessionDraftKey, shrinkingDocks, tabKey, toolOwnerArgs, toolOwnerKey } from '@mokrew/workbench/workbench';
 import type { Direction, Rect, SessionHome, Tab, ToolOwner } from '@mokrew/workbench/workbench';
 import { captureWindowLayout, changeWindowLayout, displayedDocks, dockNumbers, editorTab, initialWindowLayout,
@@ -43,6 +44,7 @@ import { showTerminalWindow } from './terminal-window.js';
 import { keepPathPickerOpen, openPathPicker } from './path-picker.js';
 import { rememberWordDocument } from './word-open-document.js';
 import { rememberWorkbook, showSheetTabMenu, workbookTab } from './sheet-file-menu.js';
+import { failedSlideTexts, slideTextDraftsFor } from './slide-text-drafts.js';
 import type { WordPrintSettings } from './office-print.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
@@ -55,6 +57,8 @@ declare global {
     openLocalFiles?(paths: string[]): Promise<void>;
     prepareFileWindow?(local: boolean): Promise<void>;
     fileWindowReady?(local: boolean): Promise<void>;
+    setPresentationMenu?(value:string|null):Promise<void>;
+    onPresentationCommand?(callback:(token:string,id:string)=>void):()=>void;
     onLocalFiles?(handler: () => void): void;
     nextLocalFile?(): Promise<string | undefined>;
     completeLocalFile?(path: string): Promise<void>;
@@ -63,7 +67,10 @@ declare global {
     saveSheetPictures?(items:{name:string;bytes:Uint8Array}[]):Promise<{directory:string;saved:string[];conflicts:string[];error?:string}|undefined>;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
-    wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
+    wordPrint(settings: WordPrintSettings, format?: 'pdf' | 'slide'): Promise<boolean>;
+    presentationCapture?(hide: boolean): Promise<Uint8Array<ArrayBuffer> | undefined>;
+    presentationRecording?(mode: 'show' | 'screen'): Promise<void>;
+    presentationSavePath?(path: string, chinese: boolean): Promise<{ directory: string; name: string } | null>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string, activate: boolean): Promise<void>;
@@ -106,7 +113,7 @@ const windowEntries = [
 
 type EditorFile = Tab & { pinned?: boolean };
 interface EditorTabs { files: EditorFile[]; activeFile?: string }
-type OpenDocument = { id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
+type OpenDocument = { revision: number; readOnlyRecommended?: boolean; id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
 type InspectedFile = FileKind & { path: string; name: string; readOnly?: boolean; sha256?: string; size?: number; modifiedAt?: string };
 interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
 interface MountedWindow { body: HTMLElement; panel: Panel; language?: string }
@@ -161,6 +168,11 @@ export class Workbench {
   private refreshAgain = false;
   private eventSignal?: AbortController;
   private readonly fileObserver = crypto.randomUUID();
+  private readonly pptxEditors = new Map<string, string>();
+  private pptxNavigation = 0;
+  private cancelPptxOpen?: () => void;
+  private readonly pptxOpenFailures = new WeakSet<Error>();
+  private pptxOpenNotice?: number;
   private readonly fileObservers = new Map<HTMLElement, FileObservation[]>();
   private observationTimer?: number;
   private observationRegistration = '';
@@ -215,6 +227,7 @@ export class Workbench {
   private readonly editorLocations = new Map<string, EditorLocation>();
   private readonly dirtyDocuments = new Set<string>();
   readonly worksheetBeforeSave=new Map<string,()=>Promise<void>>();
+  private readonly pinnedPresentations = new Set<string>();
   private readonly drafts = new Map<string, ComposerDraft>();
   private readonly locations = new Map<string, { terminal?: string; browser?: string }>();
   private readonly storedEditors: Record<string, EditorTabs> = {};
@@ -331,6 +344,9 @@ export class Workbench {
   }
   openDocumentTabs(): readonly Tab[] {
     return this.editorTabs()?.files.filter(file => file.type === 'document' && file.resource) ?? [];
+  }
+  openPresentationTabs(owner = this.toolOwner): readonly Tab[] {
+    return (this.editorTabs(owner)?.files ?? []).filter(tab=>tab.type==='document' && tab.resource && /\.pptx$/iu.test(tab.name));
   }
   activeEditorFile(): Tab | undefined {
     const editor = this.editorTabs();
@@ -479,7 +495,7 @@ export class Workbench {
     entry.update?.();
   }
   async flushWorkbench(): Promise<void> {
-    await this.windows.get('editor')?.panel.flushEdits?.();
+    await this.windows.get('editor')?.panel.flushEdits?.('workspace');
     await Promise.allSettled([this.pendingFonts, this.pendingEditorModes, ...this.writes.values(),
       ...[...this.pendingDrafts.keys()].map(id => this.flushDraft(id))]);
   }
@@ -505,7 +521,7 @@ export class Workbench {
       const error = new Error(body.error ?? String(response.status));
       if (body.code === pdfExternalXrefRequiredCode) throw Object.assign(error, { code: body.code, fileName: body.fileName });
       throw body.code === pdfPasswordRequiredCode || body.code === pdfCertificateRequiredCode || body.code === officePasswordRequiredCode
-        || body.code === pptxModifyPasswordRequiredCode || isOfficeSaveConflictCode(body.code) || body.code === 'ENOENT' || body.code === 'ENOTDIR'
+        || body.code === pptxDirectoryErrorCode || body.code === pptxModifyPasswordRequiredCode || isOfficeSaveConflictCode(body.code) || body.code === 'ENOENT' || body.code === 'ENOTDIR'
         ? Object.assign(error, { code: body.code }) : error;
     }
     return body.result;
@@ -556,6 +572,7 @@ export class Workbench {
     this.noticeError = message instanceof Error ? message : undefined;
     if (this.timer) clearTimeout(this.timer);
     this.timer = window.setTimeout(() => this.clearNotice(), 5000);
+    this.pptxOpenNotice = message instanceof Error && this.pptxOpenFailures.has(message) ? this.timer : undefined;
   }
   dismissError(error: Error): void {
     if (this.noticeError === error) this.clearNotice();
@@ -563,6 +580,7 @@ export class Workbench {
   private clearNotice(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
+    this.pptxOpenNotice = undefined;
     this.noticeError = undefined;
     notice.textContent = '';
   }
@@ -947,13 +965,20 @@ export class Workbench {
     this.mutate({ type: 'show', window });
     if (window === 'editor') this.windows.get('editor')?.panel.reveal?.();
   }
-  private async openEditorTab(tab: Tab): Promise<void> {
+  private nextNavigation() {
+    this.cancelPptxOpen?.();
+    this.cancelPptxOpen = undefined;
+    return ++this.pptxNavigation;
+  }
+  private async openEditorTab(tab: Tab, currentRequest?: () => boolean): Promise<void> {
+    if (!currentRequest) this.nextNavigation();
     const owner = this.requireToolOwner(toolOwnerKey(tab) ? tab : undefined);
     const ownerKey = toolOwnerKey(owner)!;
     const file = { ...tab, ...owner };
     const key = tabKey(file);
     const current = this.windows.get('editor')?.panel;
     if (toolOwnerKey(this.toolOwner) === ownerKey && current?.key !== key) await current?.flushEdits?.();
+    if (currentRequest && !currentRequest()) return;
     const editor = this.content.editors[ownerKey] ??= { files: [] };
     if (!editor.files.some(item => tabKey(item) === key)) editor.files.push(file);
     editor.activeFile = key;
@@ -1106,9 +1131,13 @@ export class Workbench {
   async openPath(path: string, workspaceId?: string, location?: EditorLocation, requestedOwner?: ToolOwner, readOnly?: boolean): Promise<void> {
     const owner = this.requireToolOwner(requestedOwner);
     const tree = this.state?.tree;
+    const request = this.nextNavigation();
     workspaceId ??= owner.sessionId ? this.session(owner.sessionId)?.workspaceId : owner.homeWorkspaceId;
     const file = await this.inspectPath(path, workspaceId);
     if (tree !== this.state?.tree) return;
+    const presentation = /\.pptx$/iu.test(file.name);
+    const current = () => !presentation || request === this.pptxNavigation && tree === this.state?.tree;
+    if (!current()) return;
     const localFile = file.path;
     if (/\.(mp3|wav|ogg|aac|flac|m4a|opus|aiff|mp4|m4v|webm|ogv|mov|mkv|avi)$/iu.test(file.name)) {
       const preview = output<{ mime: string; base64?: string }>(await invoke(this, 'file_inspect', { path: localFile, preview: true }, workspaceId));
@@ -1131,23 +1160,62 @@ export class Workbench {
       const status = await this.api<OpenDocument>('document.status', this.documentScope(tab)).catch(() => undefined);
       return { tab, key, dirty: status?.dirty };
     }));
-    if (tree !== this.state?.tree) return;
+    if (tree !== this.state?.tree || !current()) return;
     const recovered = alreadyOpen ? undefined : legacy.find(item => item.dirty);
     const retired = new Set(legacy.filter(item => item.dirty === false).map(item => item.key));
     let tab: Tab;
+    let releaseUnused: (() => void) | undefined;
     if (file.kind === 'document') {
       const scope = { workspace: workspaceId, ...toolOwnerArgs(owner) };
       const recovery = recovered?.tab.type === 'document' ? recovered : undefined;
       const args = recovery ? { ...this.documentScope(recovery.tab), draft: recovery.tab.resource } : scope;
-      const value = await this.requestDocument(file.name, { ...args, path: localFile, editor: true });
+      const priorClient = this.pptxEditors.get(localFile);
+      const pptxEditorClient = presentation ? priorClient ?? crypto.randomUUID() : undefined;
+      // Keep listening for the original response. If the server has already
+      // published the document we still need its id to release this tab's lease.
+      if (pptxEditorClient && !priorClient) this.cancelPptxOpen = () => {
+        void this.api('document.cancelPptxOpen', { ...scope, path: localFile, client: pptxEditorClient }).catch(() => undefined);
+      };
+      const value = await this.requestDocument(file.name, { ...args, path: localFile, editor: true, pptxEditorClient }).finally(() => {
+        if (request === this.pptxNavigation) this.cancelPptxOpen = undefined;
+      }).catch(error => {
+        if (!current()) return;
+        if (!recovery && tree === this.state?.tree && error?.code === pptxDirectoryErrorCode && /\.pptx$/iu.test(file.name)) {
+          return offerPresentationRecovery(this, file.name, localFile, error.message, scope,
+            path => this.openPath(path, workspaceId, undefined, owner));
+        }
+        if (presentation && error instanceof Error) this.pptxOpenFailures.add(error);
+        throw error;
+      });
       if (!value || tree !== this.state?.tree) return;
+      // An open may still finish after a different tab has been
+      // chosen. Retire only this request's lease, never another window's tab.
+      if (pptxEditorClient && !priorClient) releaseUnused = () => {
+        if (this.pptxEditors.get(localFile) === pptxEditorClient) {
+          if (Object.values(this.content.editors).some(editor => editor.files.some(file => file.resource === value.id))) return;
+          this.pptxEditors.delete(localFile);
+        }
+        void this.api('document.releasePptxEditor', {
+          ...scope, id: value.id, client: pptxEditorClient, revision: value.revision,
+        }).catch(() => undefined);
+      };
+      if (!current()) { releaseUnused?.(); return }
+      // Retire only the preceding PPTX open failure. A newer notice, even
+      // one with identical wording, belongs to its own operation.
+      if (presentation && this.pptxOpenNotice !== undefined && this.pptxOpenNotice === this.timer) {
+        clearTimeout(this.timer);
+        this.pptxOpenNotice = this.timer = undefined;
+        notice.textContent = '';
+      }
       tab = { type: 'document', resource: value.id, name: value.name, ...scoped };
       if (recovery && recovery.tab.resource === value.id) retired.add(recovery.key);
-      const preferred = scoped.readOnly ? 'read' : this.editorMode(value.format);
+      const preferred = scoped.readOnly || value.readOnlyRecommended ? 'read' : this.editorMode(value.format);
       if (!alreadyOpen && !value.dirty && preferred && preferred !== value.mode) {
         // A protected document can still be previewed when its remembered mode needs a password.
         await this.api('document.mode', { ...scope, id: value.id, edit: preferred === 'edit' }).catch(() => undefined);
       }
+      if (!current()) { releaseUnused?.(); return }
+      if (pptxEditorClient) this.pptxEditors.set(localFile, pptxEditorClient);
     } else {
       tab = { type: 'editor', resource: localFile, name: file.name, ...scoped };
       const key = tabKey(tab);
@@ -1166,7 +1234,8 @@ export class Workbench {
       }
     }
     if (tree !== this.state?.tree) return;
-    await this.openEditorTab(tab);
+    await this.openEditorTab(tab, current);
+    if (!current()) { releaseUnused?.(); return }
     if (file.kind === 'document' && file.format === 'docx' && tree === this.state?.tree) {
       rememberWordDocument(this, workspaceId, localFile, file);
     }
@@ -1402,13 +1471,13 @@ export class Workbench {
     });
   }
 
-  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string; format?: string },
-    accepted: () => void | Promise<void>, expectedExtension?: string): void {
+  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string; format?: string; revision?: number },
+    accepted: () => void | Promise<void>, expectedExtension?: string, notice?:string): void {
     const extension = document.format === 'docx'
       ? (expectedExtension && /^\.do[ct][xm]$/iu.test(expectedExtension) ? expectedExtension : /\.do[ct][xm]$/iu.exec(document.name)?.[0] ?? '.docx')
       : undefined;
     const name = extension ? document.name.replace(/\.do[ct][xm]$/iu, extension) : document.name;
-    openPathPicker(this, { kind: 'save', title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
+    openPathPicker(this, { kind: 'save', notice, nativePresentation: document.format === 'pptx' && this.localRuntime, title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
       name, path: document.path, confirm: async ([path]) => {
         const prepare=scope.id&&this.worksheetBeforeSave.get(scope.id);
         if(prepare)await prepare();
@@ -1418,7 +1487,7 @@ export class Workbench {
           : undefined;
         if (replaceWordTarget && !await this.confirmWordReplacement(replaceWordTarget.path)) return keepPathPickerOpen;
         const saved = await this.api<{ name: string; path: string }>('document.save', {
-          ...scope, path, ...(replaceWordTarget ? {replaceWordTarget} : {}),
+          ...scope, path, ...(document.format === 'pptx' ? {revision:document.revision} : {}), ...(replaceWordTarget ? {replaceWordTarget} : {}),
         });
         let moved = false;
         for (const editor of Object.values(this.content.editors)) {
@@ -1439,16 +1508,18 @@ export class Workbench {
       }, accepted });
   }
 
-  form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; selectText?: boolean;
+  form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; disabled?:boolean; enabledWhen?: { id:string; value:string }; step?: string; min?:string; selectText?: boolean;
     options?: { value: string; label: string }[]; decorateInput?:(control:HTMLInputElement)=>HTMLElement }[],
     run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm'),
-    decorate?: (form: HTMLFormElement, read: () => Record<string, string>) => (() => void) | undefined): void {
+    decorate?: (form: HTMLFormElement, read: () => Record<string, string>) => (() => void) | undefined,
+    dialog?: {label:string;restoreFocus?:()=>void}, accepted?:()=>void): () => void {
     const panel = element('div', 'menu form-popover');
     const form = element('form');
     const inputs = fields.map(spec => {
       const control = spec.options ? element('select') : spec.type === 'textarea' ? element('textarea') : input('', spec.value, spec.type);
       if (control instanceof HTMLSelectElement) control.append(...(spec.options ?? []).map(item => new Option(item.label, item.value)));
       if (control instanceof HTMLInputElement && spec.step) control.step = spec.step;
+      if (control instanceof HTMLInputElement && spec.min) control.min = spec.min;
       if (spec.value !== undefined) control.value = spec.value;
       control.setAttribute('aria-label', spec.label);
       if (spec.decorateInput && control instanceof HTMLInputElement) {
@@ -1456,11 +1527,36 @@ export class Workbench {
         view.append(element('span','',spec.label),spec.decorateInput(control));
         return {id:spec.id,control,view};
       }
+      if (spec.disabled) control.disabled=true;
       return { id: spec.id, control, view: field(spec.label, control) };
+    });
+    fields.forEach(({enabledWhen},index)=>{
+      if (!enabledWhen) return;
+      const source = inputs.find(input=>input.id===enabledWhen.id)?.control;
+      const target = inputs[index]!.control;
+      const refresh = () => { target.disabled = source?.value !== enabledWhen.value };
+      source?.addEventListener('input',refresh);
+      source?.addEventListener('change',refresh);
+      refresh();
     });
     const submit = element('button', 'primary-button', accept);
     submit.type = 'submit';
-    form.append(...inputs.map(item => item.view), submit);
+    const restoreDialogFocus = () => queueMicrotask(() => {
+      if (!dialog) return;
+      if (dialog.restoreFocus) dialog.restoreFocus();
+      else if (document.activeElement === document.body && anchor instanceof HTMLElement) anchor.focus({ preventScroll: true });
+    });
+    form.append(...inputs.map(item => item.view));
+    const cancel = dialog ? button(this.tr('cancel'), () => dismiss(), undefined, 'flat-button') : undefined;
+    const error = dialog ? element('p', 'form-popover-error') : undefined;
+    if (dialog && cancel && error) {
+      panel.setAttribute('aria-label', dialog.label);
+      const actions = element('div', 'actions form-popover-actions');
+      actions.append(cancel, submit);
+      error.setAttribute('role', 'alert');
+      error.hidden = true;
+      form.append(error, actions);
+    } else form.append(submit);
     panel.append(form);
     const read = () => Object.fromEntries(inputs.map(item => [item.id, item.control.value]));
     const close = decorate?.(form, read);
@@ -1468,16 +1564,32 @@ export class Workbench {
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
+      if (cancel) cancel.disabled = true;
+      if (error) error.hidden = true;
+      if (dialog) panel.setAttribute('aria-busy', 'true');
       this.act(async () => {
         try {
           await run(read());
-          if (panel.isConnected) this.popups.close();
-        } finally { submit.disabled = false }
+          if (panel.isConnected) {
+            dismiss();
+            accepted?.();
+          } else if (dialog) restoreDialogFocus();
+        } catch (failure) {
+          if (!error || !panel.isConnected) throw failure;
+          error.textContent = failure instanceof Error ? failure.message : String(failure);
+          error.hidden = false;
+        } finally {
+          submit.disabled = false;
+          if (cancel) cancel.disabled = false;
+          if (dialog) panel.removeAttribute('aria-busy');
+        }
       });
     });
-    this.popups.open(anchor, panel, true, false, 'bottom', close);
+    const dismiss = dialog ? this.popups.dialog(anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor, panel, restoreDialogFocus)
+      : this.popups.open(anchor, panel, true, false, 'bottom', close);
     const focused = inputs.find(({ control }) => control === document.activeElement);
     if (focused?.control instanceof HTMLInputElement && fields.find(spec => spec.id === focused.id)?.selectText) focused.control.select();
+    return dismiss;
   }
   preferences(): Preferences {
     return { theme: this.theme, language: this.language };
@@ -1490,17 +1602,16 @@ export class Workbench {
     await this.refresh();
   }
   private showPreferences(preference: Preferences): boolean {
-    if (this.language === preference.language && this.theme === preference.theme) return false;
-    // A full dock render detaches the editable paper. Blink then loses the
-    // native marked range even if the DOM selection is restored afterwards.
-    // DOCX chrome and open menus already follow the root theme through CSS.
-    const keepPaper = this.language === preference.language &&
-      !!board.querySelector('.document-pane[data-office-format="docx"] .document-body[data-word-paper-editor]');
-    this.theme = preference.theme;
-    this.language = preference.language;
-    document.documentElement.dataset.theme = this.theme;
-    document.documentElement.lang = this.language;
-    return !keepPaper;
+    if (this.theme !== preference.theme) {
+      this.theme = preference.theme;
+      document.documentElement.dataset.theme = this.theme;
+    }
+    const languageChanged = this.language !== preference.language;
+    if (languageChanged) {
+      this.language = preference.language;
+      document.documentElement.lang = this.language;
+    }
+    return languageChanged;
   }
   private async readLocalControls(signal?: AbortSignal): Promise<void> {
     const revision = ++this.fontRevision;
@@ -1700,7 +1811,7 @@ export class Workbench {
         editor.activeFile = next && tabKey(next);
       }
     }
-    for (const key of keys) { this.dirtyDocuments.delete(key); this.editorLocations.delete(key) }
+    for (const key of keys) { this.pinnedPresentations.delete(key); this.dirtyDocuments.delete(key); this.editorLocations.delete(key) }
     this.popups.closeAll();
     this.saveContent();
     this.render();
@@ -1710,8 +1821,30 @@ export class Workbench {
       if (draft && (discarded || draft.text === draft.original)) void this.saveEditor(key, null);
     }
   }
+  closePresentationTab(tab:Tab):void { this.closeTabs([tab]) }
+  presentationWindows() {
+    const editor=this.editorTabs();
+    if(!editor)return [];
+    return editor.files.map(file=>({
+      label:file.name,checked:tabKey(file)===editor.activeFile,run:()=>this.selectEditorTab(editor,file),
+    }));
+  }
+  private selectEditorTab(editor:EditorTabs,file:Tab) {
+    this.nextNavigation();
+    this.act(async()=>{
+      const key=tabKey(file);
+      if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
+      if (this.editorTabs() !== editor || !editor.files.includes(file)) return;
+      editor.activeFile = key;
+      rememberWorkbook(this,file);
+      this.saveContent();
+      this.popups.closeAll();
+      this.render();
+    });
+  }
   private closeTabs(tabs: Tab[], onClosed?: () => void): void {
     if (!tabs.length) return;
+    this.nextNavigation();
     if (tabs.length > 1 && tabs.some(wordTab)) {
       // Each decision applies to one file. Cancel (including Save As) and
       // failures deliberately don't advance to the next dirty document.
@@ -1734,15 +1867,31 @@ export class Workbench {
       const panel = this.windows.get('editor')?.panel;
       const closing = panel && tabs.some(tab => tabKey(tab) === panel.key) ? panel : undefined;
       const restore = closing?.preserveCloseSelection?.();
-      if (closing) await closing.flushEdits?.();
+      if (closing) await closing.flushEdits?.('close');
       const items = await Promise.all(tabs.map(async tab => {
         const scope = this.documentScope(tab);
         const document = tab.type === 'document' ? await this.api<OpenDocument & { revision: number; docxRecovery?:{source?:string} }>('document.status', scope) : undefined;
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
-        return { tab, scope, document, draft };
+        const slideDrafts = tab.type === 'document' && tab.resource ? slideTextDraftsFor(this, tab.resource) : [];
+        return { tab, scope, document, draft, slideDrafts };
       }));
-      const dirty = items.filter(({ document, draft }) => document?.dirty || draft && draft.text !== draft.original);
-      if (!dirty.length) { finish(false); return }
+      const dirty = items.filter(({ document, draft, slideDrafts }) => document?.dirty || draft && draft.text !== draft.original || slideDrafts.length);
+      if (!dirty.length) {
+        finish(false);
+        for (const { tab, scope, document: status } of items) {
+          if (!status || !tab.localFile || !tab.resource) continue;
+          const client = this.pptxEditors.get(tab.localFile);
+          if (!client || Object.values(this.content.editors).some(editor =>
+            editor.files.some(file => file.resource === tab.resource))) continue;
+          this.pptxEditors.delete(tab.localFile);
+          // Let the host inspect current editor lists. A reopen gets a new lease.
+          const writes = Object.keys(this.content.editors).map(key => this.writes.get('editors:' + key));
+          void Promise.all(writes).then(() => this.api('document.releasePptxEditor', {
+            ...scope, client, revision: status.revision,
+          })).catch(() => undefined); // An older host keeps its presentation cache.
+        }
+        return;
+      }
       if (document.querySelector('.editor-close-dialog[open]')) return;
       const word = dirty.length===1 && dirty[0]?.document?.format==='docx';
       const dialog = element('dialog', 'editor-close-dialog');
@@ -1762,7 +1911,10 @@ export class Workbench {
       const discard = button(word || workbooks ? (chinese?'不保存':"Don't Save") : this.tr('discard'), () => {
         dismiss();
         this.act(async () => {
-          for (const item of dirty) if (item.document?.dirty) await this.api('document.discard', { ...item.scope, revision: item.document.revision });
+          for (const item of dirty) {
+            if (item.document?.dirty) await this.api('document.discard', { ...item.scope, revision: item.document.revision });
+            for (const draft of item.slideDrafts) failedSlideTexts.get(this)?.delete(draft.key);
+          }
           finish(true);
         });
       }, undefined, 'flat-button');
@@ -1775,17 +1927,18 @@ export class Workbench {
           return;
         }
         if (item.document?.dirty) {
+          const { format, revision } = item.document;
           const save = async (path?: string) => {
             const prepare=item.scope.id&&this.worksheetBeforeSave.get(item.scope.id);
             if(prepare)await prepare();
-            await this.api('document.save', { ...item.scope, path, ...(word?{revision:item.document?.revision}:{}) });
+            await this.api('document.save', { ...item.scope, path, ...(format==='pptx'?{revision}:{}), ...(word?{revision:item.document?.revision}:{}) });
             await saveNext(index + 1);
           };
           if (word && (!item.document.path || item.document.docxRecovery?.source===item.document.path)) {
             const name=item.document.path ? item.tab.name.replace(/(\.[^.]+)$/u,'-recovered$1') : item.tab.name;
             this.saveDocumentAs(item.scope,{name,path:item.document.path,format:'docx'},()=>saveNext(index+1));
           } else if (item.document.path) await save();
-          else this.saveDocumentAs(item.scope, { name: item.tab.name }, () => saveNext(index + 1));
+          else this.saveDocumentAs(item.scope, { name: item.tab.name, format, revision }, () => saveNext(index + 1));
           return;
         }
         const draft = item.draft!;
@@ -1804,6 +1957,10 @@ export class Workbench {
         dismiss();
         this.act(() => saveNext(0));
       }, undefined, 'primary-button');
+      const retained = dirty.some(item => item.slideDrafts.length > 0);
+      save.disabled = retained;
+      if (retained) dialog.append(element('p', 'muted', this.language === 'zh'
+        ? '保存前，请在演示文稿状态栏恢复文字草稿。' : 'Recover the text drafts from the presentation status bar before saving.'));
       if (workbooks) {
         dialog.classList.add('sheet-close-dialog');
         const prompt = dirty.length === 1
@@ -1942,7 +2099,7 @@ export class Workbench {
     // Document batch actions must never close those unrelated tabs.
     const files = wordTab(tab) ? open.filter(item=>item.type==='document') : open;
     const closable = files.filter(file=>!pinnedWordTab(file));
-    const others = closable.filter(file => tabKey(file) !== tabKey(tab));
+    const others = closable.filter(file => tabKey(file) !== tabKey(tab) && !this.pinnedPresentations.has(tabKey(file)));
     if (workbookTab(tab)) {
       const right = files.slice(files.indexOf(tab) + 1);
       showSheetTabMenu(this, tab, anchor, {
@@ -1986,7 +2143,40 @@ export class Workbench {
       ],{caption:tab.name});
       return;
     }
+    const key=tabKey(tab);
+    const presentation=tab.type==='document'&&/\.pptx$/iu.test(tab.name);
+    const extra:MenuAction[]=[];
+    if (presentation) {
+      const t=(zh:string,en:string)=>this.language.startsWith('zh')?zh:en;
+      const pinned=this.pinnedPresentations.has(key);
+      const position=files.indexOf(tab);
+      const following=files.slice(position+1).filter(f=>!this.pinnedPresentations.has(tabKey(f)));
+      const path=tab.path;
+      const locate=t('打开文件位置','Show file location');
+      if (path) extra.push({label:locate,icon:'folder-open',run:()=>openPathPicker(this,{
+        kind:'file',title:locate,workspace:tab.workspaceId,initialDirectory:path,accept:this.tr('confirm'),
+        confirm:async([chosen])=>this.openPath(chosen,tab.workspaceId,undefined,tab),
+      })});
+      const panel=this.windows.get('editor')?.panel;
+      if (panel&&this.editorTabs()?.activeFile===key) {
+        const actions=panel.presentationFiles?.()??[];
+        const targets=[t('保存演示文稿副本','Save presentation copy'),t('输出为 PDF','Export to PDF'),
+          t('批量输出图片','Export images in batches'),t('文档属性','Document properties')];
+        extra.push(...actions.filter(item=>targets.includes(item.label)));
+      }
+      extra.push({label:pinned?t('取消固定标签','Unpin tab'):t('固定标签','Pin tab'),icon:'pin',run:()=>{
+        if (position<0 || files[position]!==tab) return;
+        if (pinned) this.pinnedPresentations.delete(key);
+        else this.pinnedPresentations.add(key);
+        files.sort((a,b)=>Number(this.pinnedPresentations.has(tabKey(b)))-Number(this.pinnedPresentations.has(tabKey(a))));
+        this.saveContent();
+        this.render();
+      }});
+      extra.push({label:t('关闭右侧标签','Close tabs to the right'),separated:true,
+        disabled:!following.length,run:()=>this.closeTabs(following)});
+    }
     this.popups.menu(anchor, [
+      ...extra,
       { label: this.tr('close'), icon: 'x', run: () => this.closeTabs([tab]) },
       { label: this.tr('closeOtherFiles'), disabled: !others.length, run: () => this.closeTabs(others) },
       { label: this.tr('closeAllFiles'), disabled: !closable.length, run: () => this.closeTabs(closable) },
@@ -2121,16 +2311,7 @@ export class Workbench {
     row.setAttribute('data-editor-tabs', '');
     this.windowHandle(row, dock);
     const tabs = element('div', 'tabs');
-    const select = (file: Tab) => this.act(async () => {
-      const key = tabKey(file);
-      if (editor.activeFile !== key) await this.windows.get('editor')?.panel.flushEdits?.();
-      if (this.editorTabs() !== editor || !editor.files.includes(file)) return;
-      editor.activeFile = key;
-      rememberWorkbook(this, file);
-      this.saveContent();
-      this.popups.closeAll();
-      this.render();
-    });
+    const select = (file: Tab) => this.selectEditorTab(editor,file);
     for (const file of editor.files) {
       const key = tabKey(file);
       const active = key === editor.activeFile;
@@ -2149,11 +2330,13 @@ export class Workbench {
         label.setAttribute('aria-label', file.name + ' · ' + context);
       }
       if (file.pinned) tab.dataset.pinned = 'true';
-      label.replaceChildren(file.pinned ? icon('pin') : resourceIcon(file.name), copy);
+      const pinned=this.pinnedPresentations.has(key);
+      if(pinned)tab.dataset.presentationPinned='true';
+      label.replaceChildren(pinned || file.pinned?icon('pin'):resourceIcon(file.name), copy);
       if (active) label.setAttribute('aria-current', 'true');
-      const pinned=pinnedWordTab(file);
-      if (pinned) tab.dataset.wordPinned='true';
-      const close = pinned
+      const pinnedWord=pinnedWordTab(file);
+      if (pinnedWord) tab.dataset.wordPinned='true';
+      const close = pinnedWord
         ? button(this.language==='en'?'Unpin':'取消固定',()=>this.toggleWordPin(file),'pin','word-tab-unpin')
         : button(this.tr('close'), () => this.closeTabs([file]), 'x', 'tab-close');
       if (active && file.type === 'document') close.addEventListener('mousedown', event => {
@@ -2189,6 +2372,7 @@ export class Workbench {
         const to = editor.files.indexOf(file);
         this.draggedFile = undefined;
         if (from < 0 || from === to || !!editor.files[from]!.pinned !== !!file.pinned) return;
+        if (this.pinnedPresentations.has(tabKey(editor.files[from]!))!==pinned) return;
         const [moved] = editor.files.splice(from, 1);
         editor.files.splice(to, 0, moved!);
         this.saveContent();
@@ -2285,11 +2469,13 @@ export class Workbench {
     }
     this.renderActivity(); this.renderStatus();
     const nodes = document.createDocumentFragment();
+    let restoreEditorViewport: (() => void) | undefined;
     if (!docks.length) nodes.append(element('p', 'empty-dock-actions muted', this.tr('showWorkbenchWindow')));
     for (const dock of docks) {
       const node = element('section', 'dock');
       const tab = this.windowContent(dock.window);
       const { body, panel } = this.mount(dock.window, tab);
+      if (dock.window === 'editor') restoreEditorViewport = panel.preserveViewport?.();
       node.dataset.dock = String(dock.id);
       node.dataset.focused = String(dock.id === this.layout.focus);
       node.dataset.window = dock.window;
@@ -2323,6 +2509,7 @@ export class Workbench {
     restoreEditor?.();
     // Chromium can clear nested scroll positions while a dock moves through the staging fragment.
     for (const dock of docks) this.windows.get(dock.window)?.panel.restoreViewport?.();
+    restoreEditorViewport?.();
     this.scheduleFileObservation();
     for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
     for (const dock of docks) this.windows.get(dock.window)?.panel.update?.();

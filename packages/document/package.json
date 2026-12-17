@@ -35,6 +35,14 @@
       "types": "./src/sheet-layout.ts",
       "default": "./dist/sheet-layout.js"
     },
+    "./drawing/pptx-diagram-layouts": {
+      "types": "./src/drawing/pptx-diagram-layouts.ts",
+      "default": "./dist/drawing/pptx-diagram-layouts.js"
+    },
+    "./drawing/pptx-chart-types": {
+      "types": "./src/drawing/pptx-chart-types.ts",
+      "default": "./dist/drawing/pptx-chart-types.js"
+    },
     "./drawing/chart-creation": {
       "types": "./src/drawing/chartCreation.ts",
       "default": "./dist/drawing/chartCreation.js"
@@ -58,6 +66,62 @@
     "./drawing/shape-geometry-core": {
       "types": "./src/drawing/shape-geometry-core.ts",
       "default": "./dist/drawing/shape-geometry-core.js"
+    },
+    "./drawing/pptx-picture-export": {
+      "types": "./src/drawing/pptx-picture-export.ts",
+      "default": "./dist/drawing/pptx-picture-export.js"
+    },
+    "./drawing/pptx-picture-effects": {
+      "types": "./src/drawing/pptx-picture-effects.ts",
+      "default": "./dist/drawing/pptx-picture-effects.js"
+    },
+    "./drawing/pptx-drawing-presets": {
+      "types": "./src/drawing/pptx-drawing-presets.ts",
+      "default": "./dist/drawing/pptx-drawing-presets.js"
+    },
+    "./drawing/drawing-line": {
+      "types": "./src/drawing/drawing-line.ts",
+      "default": "./dist/drawing/drawing-line.js"
+    },
+    "./drawing/drawing-frame": {
+      "types": "./src/drawing/drawing-frame.ts",
+      "default": "./dist/drawing/drawing-frame.js"
+    },
+    "./drawing/pptx-text-fit": {
+      "types": "./src/drawing/pptx-text-fit.ts",
+      "default": "./dist/drawing/pptx-text-fit.js"
+    },
+    "./drawing/pptx-reading-order": {
+      "types": "./src/drawing/pptx-reading-order.ts",
+      "default": "./dist/drawing/pptx-reading-order.js"
+    },
+    "./drawing/office-chart": {
+      "types": "./src/drawing/office-chart.ts",
+      "default": "./dist/drawing/office-chart.js"
+    },
+    "./drawing/slide-chart-scene": {
+      "types": "./src/drawing/slide-chart-scene.ts",
+      "default": "./dist/drawing/slide-chart-scene.js"
+    },
+    "./drawing/pptx-table-style": {
+      "types": "./src/drawing/pptx-table-style.ts",
+      "default": "./dist/drawing/pptx-table-style.js"
+    },
+    "./drawing/pptx-timeline": {
+      "types": "./src/drawing/pptx-timeline.ts",
+      "default": "./dist/drawing/pptx-timeline.js"
+    },
+    "./drawing/pptx-show": {
+      "types": "./src/drawing/pptx-show.ts",
+      "default": "./dist/drawing/pptx-show.js"
+    },
+    "./drawing/pptx-transition": {
+      "types": "./src/drawing/pptx-transition.ts",
+      "default": "./dist/drawing/pptx-transition.js"
+    },
+    "./drawing/pptx-placeholders": {
+      "types": "./src/drawing/pptx-placeholders.ts",
+      "default": "./dist/drawing/pptx-placeholders.js"
     },
     "./drawing/shape-geometry": {
       "types": "./src/drawing/shapeGeometry.ts",

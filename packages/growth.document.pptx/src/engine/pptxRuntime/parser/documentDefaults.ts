@@ -1,0 +1,30 @@
+import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import type { RecentColor } from '../ast/documentDefaults.js';
+
+type Element = { name: { namespaceUri: string; localName: string } };
+const components: Record<RecentColor['kind'], readonly string[]> = {
+  srgbClr:['val'], scrgbClr:['r','g','b'], hslClr:['hue','sat','lum'],
+  schemeClr:['val'], sysClr:['val','lastClr'], prstClr:['val'],
+};
+
+export function readRecentColors(settings: Element | undefined, profile: { presentationml:string; drawingml:string }) {
+  if (!settings) return undefined;
+  const list = childOoxmlElements(settings, profile.presentationml, 'clrMru')[0];
+  if (!list) return undefined;
+  const colors: RecentColor[] = [];
+  for (const node of childOoxmlElements(list,profile.drawingml,undefined) as Element[]) {
+    const kind = node.name.localName as RecentColor['kind'];
+    if (!Object.hasOwn(components,kind)) continue;
+    const fields: Record<string,string> = {};
+    for (const key of components[kind]) {
+      const raw = getOoxmlAttribute(node,'',key);
+      if (raw !== undefined) fields[key] = raw;
+    }
+    const transforms = childOoxmlElements(node,profile.drawingml,undefined).map((el: Element) => {
+      const value = getOoxmlAttribute(el,'','val');
+      return Object.freeze({ name: el.name.localName, ...(value === undefined ? {} : { value }) });
+    });
+    colors.push(Object.freeze({ kind, components:Object.freeze(fields), transforms:Object.freeze(transforms) }));
+  }
+  return Object.freeze(colors);
+}

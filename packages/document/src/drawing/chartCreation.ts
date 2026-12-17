@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { ooxmlElement, ooxmlName, serializeOoxmlXml } from '../opc/ooxml/xmlAst.js';
 import { createChartWorkbook, officeChartSeriesReferences } from './chartWorkbookCreation.js';
-export { CHART_WORKBOOK_TYPE, createChartWorkbook, officeChartSeriesReferences, stagedOfficeChartWorksheet } from './chartWorkbookCreation.js';
+export { CHART_WORKBOOK_TYPE, createChartWorkbook, officeChartSeriesReferences, newChartWorkbookAst, stagedOfficeChartWorksheet } from './chartWorkbookCreation.js';
 export type { OfficeChartSeriesData } from './chartWorkbookCreation.js';
 
 const XMLNS = 'http://www.w3.org/2000/xmlns/';

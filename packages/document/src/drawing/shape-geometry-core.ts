@@ -1,4 +1,5 @@
 import { drawingShapePresets } from './shapePresets.js';
+import { upArrow } from './upArrow.js';
 import { textWarpPresets } from './textWarpPresets.js';
 
 export type Guide = { name: string; formula: string };
@@ -16,6 +17,13 @@ export type GeometryDefinition = {
   textRectangle?: TextRectangle;
   paths: GeometryPath[];
 };
+export type DrawingPathCommand = PathCommand;
+export type DrawingPathPointMode = 'corner' | 'smooth' | 'symmetric';
+export type DrawingPathEdit =
+  | { action: 'move'; path: number; step: number; point: number; x?: number; y?: number }
+  | { action: 'insert'; path: number; step: number; position: number }
+  | { action: 'delete'; path: number; step: number }
+  | { action: 'mode'; path: number; step: number; mode: DrawingPathPointMode };
 type Coordinate = (input: string | undefined) => number;
 
 const units = 60000 * 180 / Math.PI;
@@ -112,6 +120,7 @@ export function hasDrawingShapePreset(name: string): boolean {
   return Object.hasOwn(drawingShapePresets, name);
 }
 const geometryDefinition = ({ preset, source }: DrawingGeometrySource) => source
+  ?? (preset === 'upArrow' ? upArrow : undefined)
   ?? (preset && hasDrawingShapePreset(preset) ? drawingShapePresets[preset] : undefined);
 
 export function resolveDrawingShapeGeometry(geometry: DrawingGeometrySource, width: number, height: number) {
@@ -154,6 +163,183 @@ export function resolveDrawingShapeGeometry(geometry: DrawingGeometrySource, wid
       };
     }).filter(path => path.d),
   });
+}
+
+type NativePoint = { x: number; y: number };
+type PathAddress = { step: number; point: number };
+const pointCommands = new Set(['moveTo', 'lnTo', 'quadBezTo', 'cubicBezTo']);
+const subtract = (a: NativePoint, b: NativePoint) => ({ x: a.x - b.x, y: a.y - b.y });
+const plus = (a: NativePoint, b: NativePoint) => ({ x: a.x + b.x, y: a.y + b.y });
+const multiply = (point: NativePoint, scale: number) => ({ x: point.x * scale, y: point.y * scale });
+const distance = ({ x, y }: NativePoint) => Math.hypot(x, y);
+const interpolate = (a: NativePoint, b: NativePoint, at: number) => plus(a, multiply(subtract(b, a), at));
+
+export function drawingPathControls(commands: readonly DrawingPathCommand[], step: number): PathAddress[] {
+  const controls: PathAddress[] = [];
+  const current = commands[step];
+  const following = commands[step + 1];
+  if (current?.kind === 'quadBezTo' || current?.kind === 'cubicBezTo')
+    controls.push({ step, point: current.points.length - 2 });
+  if (following?.kind === 'quadBezTo' || following?.kind === 'cubicBezTo')
+    controls.push({ step: step + 1, point: 0 });
+  return controls;
+}
+
+export function drawingPathPointMode(point: NativePoint, before: NativePoint, after: NativePoint): DrawingPathPointMode {
+  const left = subtract(before, point), right = subtract(after, point);
+  const a = distance(left), b = distance(right);
+  if (!a || !b || left.x * right.x + left.y * right.y >= 0
+    || Math.abs(left.x * right.y - left.y * right.x) / (a * b) > .018) return 'corner';
+  return Math.abs(a - b) <= Math.max(1, Math.max(a, b) * .012) ? 'symmetric' : 'smooth';
+}
+
+export function canDeleteDrawingPathPoint(commands: readonly DrawingPathCommand[], step: number): boolean {
+  if (!pointCommands.has(commands[step]?.kind ?? '')) return false;
+  let start = step;
+  while (start > 0 && commands[start]!.kind !== 'moveTo') start--;
+  let end = step + 1;
+  while (end < commands.length && !['moveTo', 'close'].includes(commands[end]!.kind)) end++;
+  const minimum = commands[end]?.kind === 'close' ? 3 : 2;
+  const remaining = new Set(commands.slice(start, end).flatMap((part, index) => {
+    const endpoint = part.points.at(-1);
+    return endpoint && index + start !== step ? [endpoint.x + ',' + endpoint.y] : [];
+  }));
+  return remaining.size >= minimum
+    && (step !== start || Boolean(commands[step + 1]?.points.length));
+}
+
+export function editDrawingCustomPath(geometry: DrawingGeometrySource, width: number, height: number,
+  edit: DrawingPathEdit): DrawingGeometrySource | undefined {
+  const definition = geometry.source;
+  const path = definition?.paths[edit.path];
+  const selected = path?.commands[edit.step];
+  if (geometry.kind !== 'custom' || !definition || !path || !selected
+    || !Number.isSafeInteger(edit.path) || !Number.isSafeInteger(edit.step)) throw new Error('The custom path segment is unavailable');
+  const coordinate = coordinateResolver(width, height, definition, geometry.adjustments);
+  const commands = [...path.commands];
+  const resolve = (position: Point): NativePoint => ({ x: coordinate(position.x), y: coordinate(position.y) });
+  const authored = (position: NativePoint): Point => {
+    if (!Number.isFinite(position.x) || !Number.isFinite(position.y)
+      || Math.max(Math.abs(position.x), Math.abs(position.y)) > 27273042316900) throw new RangeError('The path coordinate is outside the supported range');
+    return { x: String(Math.round(position.x)), y: String(Math.round(position.y)) };
+  };
+  const location = ({ step, point }: PathAddress) => resolve(commands[step]!.points[point]!);
+  const endpoint = (step: number) => commands[step]?.points.at(-1);
+  const setPoint = ({ step, point }: PathAddress, position: NativePoint) => {
+    const command = commands[step]!;
+    const points = [...command.points];
+    points[point] = authored(position);
+    commands[step] = { ...command, points };
+  };
+  const segment = (step: number) => {
+    const first = endpoint(step - 1);
+    const command = commands[step];
+    if (!first || !command || !['lnTo', 'quadBezTo', 'cubicBezTo'].includes(command.kind)) return;
+    return [resolve(first), ...command.points.map(resolve)];
+  };
+  const cubic = (step: number) => {
+    const command = commands[step]!;
+    const vertices = segment(step);
+    if (!vertices) throw new Error('The adjacent curve segment cannot be changed');
+    if (command.kind === 'cubicBezTo') return;
+    const start = vertices[0]!, end = vertices.at(-1)!;
+    const c1 = vertices.length === 2 ? interpolate(start, end, 1 / 3) : interpolate(start, vertices[1]!, 2 / 3);
+    const c2 = vertices.length === 2 ? interpolate(start, end, 2 / 3) : interpolate(end, vertices[1]!, 2 / 3);
+    commands[step] = { kind: 'cubicBezTo', points: [authored(c1), authored(c2), command.points.at(-1)!] };
+  };
+
+  if (edit.action === 'move') {
+    const original = selected.points[edit.point];
+    if (!original || !Number.isSafeInteger(edit.point) || !pointCommands.has(selected.kind)
+      || ![edit.x, edit.y].every(value => value === undefined || Number.isSafeInteger(value)))
+      throw new TypeError('The custom path point is unavailable');
+    const was = resolve(original);
+    const next = { x: edit.x ?? was.x, y: edit.y ?? was.y };
+    if (next.x === was.x && next.y === was.y) return;
+    const address = { step: edit.step, point: edit.point };
+    if (edit.point === selected.points.length - 1) {
+      const delta = subtract(next, was);
+      for (const control of drawingPathControls(commands, edit.step)) setPoint(control, plus(location(control), delta));
+    } else if (selected.kind === 'cubicBezTo') {
+      const anchorStep = edit.point === 0 ? edit.step - 1 : edit.step;
+      const anchor = endpoint(anchorStep);
+      const controls = drawingPathControls(commands, anchorStep);
+      const other = controls.find(item => item.step !== address.step || item.point !== address.point);
+      if (anchor && other && controls.length === 2 && controls.every(control => commands[control.step]!.kind === 'cubicBezTo')) {
+        const origin = resolve(anchor);
+        const mode = drawingPathPointMode(origin, was, location(other));
+        const direction = subtract(next, origin);
+        const length = distance(direction);
+        if (mode !== 'corner' && length > 0) {
+          const opposite = mode === 'symmetric' ? length : distance(subtract(location(other), origin));
+          setPoint(other, plus(origin, multiply(direction, -opposite / length)));
+        }
+      }
+    }
+    const current = commands[edit.step]!;
+    const points = [...current.points];
+    const updated = authored(next);
+    points[edit.point] = { x: edit.x === undefined ? original.x : updated.x, y: edit.y === undefined ? original.y : updated.y };
+    commands[edit.step] = { ...current, points };
+  } else if (edit.action === 'insert') {
+    if (!(edit.position > 0 && edit.position < 1)) throw new RangeError('Choose a position inside a path segment');
+    if (selected.kind === 'close') {
+      const first = commands.slice(0, edit.step).findLast(command => command.kind === 'moveTo')?.points[0];
+      const last = endpoint(edit.step - 1);
+      if (!first || !last) throw new Error('The closing edge is unavailable');
+      commands.splice(edit.step, 0, { kind: 'lnTo', points: [authored(interpolate(resolve(last), resolve(first), edit.position))] });
+    } else {
+      let level = segment(edit.step);
+      if (!level) throw new Error('The selected path segment cannot be split');
+      const left: NativePoint[] = [], right: NativePoint[] = [];
+      while (level.length > 1) {
+        left.push(level[0]!);
+        right.unshift(level.at(-1)!);
+        level = level.slice(1).map((point, index) => interpolate(level![index]!, point, edit.position));
+      }
+      left.push(level[0]!);
+      right.unshift(level[0]!);
+      const tail = right.slice(1).map(authored);
+      tail[tail.length - 1] = selected.points.at(-1)!;
+      commands.splice(edit.step, 1, { kind: selected.kind, points: left.slice(1).map(authored) }, { kind: selected.kind, points: tail });
+    }
+  } else if (edit.action === 'delete') {
+    if (!canDeleteDrawingPathPoint(commands, edit.step)) throw new Error('The path needs its remaining vertices');
+    if (selected.kind === 'moveTo') {
+      commands.splice(edit.step, 2, { kind: 'moveTo', points: [endpoint(edit.step + 1)!] });
+    } else commands.splice(edit.step, 1);
+  } else if (edit.action === 'mode') {
+    if (!['corner', 'smooth', 'symmetric'].includes(edit.mode) || !segment(edit.step) || !segment(edit.step + 1))
+      throw new Error('Point modes require two adjacent line or curve segments');
+    cubic(edit.step);
+    cubic(edit.step + 1);
+    const [incoming, outgoing] = drawingPathControls(commands, edit.step);
+    const pivot = resolve(endpoint(edit.step)!);
+    const left = location(incoming!), right = location(outgoing!);
+    const current = drawingPathPointMode(pivot, left, right);
+    const a = distance(subtract(left, pivot)), b = distance(subtract(right, pivot));
+    if (edit.mode === 'corner') {
+      if (current !== 'corner') {
+        const tangent = subtract(right, pivot);
+        const angle = Math.PI / 36;
+        setPoint(outgoing!, plus(pivot, { x: tangent.x * Math.cos(angle) - tangent.y * Math.sin(angle),
+          y: tangent.x * Math.sin(angle) + tangent.y * Math.cos(angle) }));
+      }
+    } else {
+      const direction = subtract(right, left);
+      const length = distance(direction);
+      if (!length) throw new Error('The point has no usable tangent');
+      const unit = multiply(direction, 1 / length);
+      const equal = Math.max(1, (a + b) / 2);
+      const before = edit.mode === 'symmetric' ? equal : Math.max(1, a);
+      const after = edit.mode === 'symmetric' ? equal : Math.abs(a - b) <= Math.max(1, equal * .015) ? equal * 1.25 : Math.max(1, b);
+      setPoint(incoming!, plus(pivot, multiply(unit, -before)));
+      setPoint(outgoing!, plus(pivot, multiply(unit, after)));
+    }
+  } else throw new TypeError('Unknown custom path operation');
+  const paths = [...definition.paths];
+  paths[edit.path] = { ...path, commands };
+  return { ...geometry, source: { ...definition, paths } };
 }
 
 type HandleAxis = { axis: 'x' | 'y' | 'radius' | 'angle'; name: string; current: number; min: number; max: number };

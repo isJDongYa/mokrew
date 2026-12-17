@@ -46,7 +46,7 @@ function verifyAgent(session, page) {
   assert.equal(first.pptx.scope,'model3d');
   assert.equal(first.pptx.models.total,2);
   assert.deepEqual(first.pptx.models.items.map(model=>model.primaryDrawingId),['77']);
-  assert.deepEqual(read({ offset:1,limit:1 }).pptx.models.items.map(model=>model.primaryDrawingId),['78']);
+  assert.deepEqual(read({ snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset:1,limit:1 }).pptx.models.items.map(model=>model.primaryDrawingId),['78']);
   assert.deepEqual(read({ shapeId:'77' }).pptx.models,read({ shapeId:'87' }).pptx.models);
   assert.equal(read({ shapeId:'78' }).pptx.models.items[0].sources.linked.target,sourceLink);
 }

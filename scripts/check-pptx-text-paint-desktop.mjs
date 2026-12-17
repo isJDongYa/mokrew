@@ -1,3 +1,4 @@
+import { selectSlideText, slideTextEditor } from './check-pptx-text-input.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,7 +23,7 @@ export async function checkPptxTextPaintDesktop(context) {
   const select = async number => {
     await hit('select slide ' + number, '.office-nav [data-slide-number="' + number + '"]');
     await hit('select editable drawing on slide ' + number, node(number));
-    await tab('对象格式');
+    await tab('绘图工具');
   };
   const fitReader = async () => {
     const singlePage = '.document-reading-controls button[aria-label="单页查看"]';
@@ -34,8 +35,15 @@ export async function checkPptxTextPaintDesktop(context) {
     await until(() => evaluate('Boolean(' + control + ')'), 'reader slide navigation is present');
     await evaluate(`${control}.value = ${JSON.stringify(String(number))}; ${control}.dispatchEvent(new Event('change', { bubbles: true }))`);
   };
+  const paintCommand = async label => {
+    await until(() => evaluate('Boolean(' + ui(button(label)) + ')'), 'ready character paint button');
+    if (await evaluate(`${ui(button(label))}.closest('[data-office-group]')?.dataset.officeGroup === 'compact'`)) {
+      await hit('open the condensed WordArt controls', '.office-group-trigger[aria-label="艺术字"]');
+      await hit(label, '.office-group-popup button[aria-label="' + label + '"]:not(:disabled)');
+    } else await hit(label, button(label));
+  };
   const form = async (label, values) => {
-    await hit(label, button(label));
+    await paintCommand(label);
     await until(() => evaluate('Boolean(document.querySelector(".form-popover form"))'), label + ' popover');
     await evaluate(`(() => {
       const form = document.querySelector('.form-popover form');
@@ -76,14 +84,10 @@ export async function checkPptxTextPaintDesktop(context) {
   await edit();
   await select(1);
   await evaluate(`${ui(node(1))}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-  const inline = ui(node(1) + ' .document-inline-input');
+  const inline = ui(node(1) + ' ' + slideTextEditor);
   await until(() => evaluate('Boolean(' + inline + ')'), 'the real inline editor is available for selecting one styling range');
-  await evaluate(`(() => {
-    const input = ${inline};
-    input.setSelectionRange(0, 10);
-    input.dispatchEvent(new Event('select', { bubbles: true }));
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  })()`);
+  await evaluate(selectSlideText(inline, 0, 10));
+  await evaluate(`${inline}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))`);
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   const expectedRange = 'TERMINAL 7';
   await form('文字渐变', { '起始颜色': '#9f1d49', '结束颜色': '#174f9e', '角度（度）': '0' });
@@ -102,7 +106,7 @@ export async function checkPptxTextPaintDesktop(context) {
   await shot('checklist-pptx-76-pattern-glyphs');
 
   await select(3);
-  await hit('select a local image for picture-filled glyphs', button('文字图片填充'));
+  await paintCommand('文字图片填充');
   const picker = '.path-picker[open]';
   const file = picker + ' .path-picker-row[data-path=' + JSON.stringify(bitmapPath) + ']';
   await until(() => evaluate('Boolean(' + ui(file) + ')'), 'the unified picker lists the real extracted texture');

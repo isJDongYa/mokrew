@@ -2,7 +2,7 @@
 import { validateColor } from './editorXmlSupport.js';
 
 export const pptxDrawingEffectOrder = Object.freeze(['blur', 'fillOverlay', 'glow', 'innerShdw', 'outerShdw', 'prstShdw', 'reflection', 'softEdge']);
-const supported = new Set(['outerShdw', 'softEdge', 'glow', 'reflection']);
+const supported = new Set(['innerShdw', 'outerShdw', 'softEdge', 'glow', 'reflection']);
 
 export const isPptxDrawingEffect = effect => supported.has(effect);
 
@@ -32,7 +32,7 @@ export function normalizePptxDrawingEffect(effect, settings) {
     attrs:effect === 'glow' ? { rad:radius } : {
       blurRad:radius, dist:unit(settings.distance,400,'shadow distance'),
       dir:Math.round(effectNumber(settings.direction,0,360,'shadow direction')*60000)%21600000,
-      algn:'ctr', rotWithShape:1,
+      ...(effect==='outerShdw'?{algn:'ctr',rotWithShape:1}:{}),
     },
     color:{ rgb,opacity },
   };

@@ -7,10 +7,22 @@ const sections = {
   overview: ['概况', 'Overview'], parts: ['部件', 'Parts'], relationships: ['关系', 'Relationships'],
   zip: ['源 ZIP 条目', 'Source ZIP entries'], compatibility: ['兼容性', 'Compatibility'],
   'source-elements': ['源元素', 'Source elements'], 'source-attributes': ['源属性', 'Source attributes'], signatures: ['签名', 'Signatures'],
+  'relationship-rules': ['关系规则', 'Relationship rules'],
 } satisfies Record<string, Caption>;
 const details: Record<string, Caption> = {
   identity: ['文件身份', 'File identity'], family: ['一致性类别', 'Conformance'], contentType: ['内容类型', 'Content type'],
   partCount: ['部件数', 'Number of parts'], slideCount: ['幻灯片数', 'Number of slides'], signatureCount: ['签名数', 'Number of signatures'],
+  ruleResult: ['关系规则检查', 'Relationship check'], roleIssues: ['待核字段', 'Fields for review'],
+  sourceKind: ['来源角色', 'Source role'], targetRoot: ['目标根元素', 'Target root element'],
+  allowedOwners: ['允许来源', 'Allowed sources'], allowedModes: ['允许模式', 'Allowed modes'],
+  allowedTypes: ['允许的内容类型', 'Allowed content types'], expectedRoot: ['目标根要求', 'Expected target root'],
+  relationshipUse: ['引用方式', 'Reference kind'], referenceElements: ['命中的引用属性', 'Matching reference attributes'],
+  referenceCount: ['引用次数', 'Reference count'], roleCount: ['来源下同类关系数', 'Same-role links from this source'],
+  roleLimit: ['来源下数量约束', 'Cardinality for this source'],
+  thumbnailType: ['缩略图内容类型', 'Thumbnail content type'], thumbnailCount: ['包缩略图关系数', 'Package thumbnail links'],
+  partThumbnailCount: ['部件缩略图关系数', 'Part thumbnail links'], thumbnailProblems: ['缩略图问题数', 'Thumbnail issues'],
+  thumbnailPolicy: ['缩略图保存策略', 'Thumbnail save policy'], thumbnailRefreshed: ['本次重新生成缩略图', 'Thumbnail regenerated this session'],
+  coverReplaced: ['首张幻灯片已更换', 'First slide replaced'],
   thumbnail: ['缩略图', 'Thumbnail'], mismatch: ['与封装不符的后缀', 'File extension differs from package'], bytes: ['字节数', 'Bytes'],
   source: ['来源', 'Source'], target: ['目标', 'Target'], part: ['部件', 'Part'], type: ['类型', 'Type'],
   resolvedTarget: ['解析后的目标', 'Resolved target'], mode: ['目标模式', 'Target mode'], diagnostic: ['诊断', 'Diagnostic'],
@@ -33,8 +45,22 @@ const values: Record<string, Caption> = {
   'integrity-valid': ['完整性通过，证书未验证', 'Integrity valid, certificate untrusted'],
   invalid: ['无效', 'Invalid'], unavailable: ['无法验证', 'Unavailable'], untrusted: ['证书未验证', 'Certificate untrusted'],
   match: ['摘要一致', 'Digest matches'], mismatch: ['摘要不一致', 'Digest mismatch'],
+  'role-review': ['需复核', 'Needs review'], 'role-matched': ['符合已检查规则', 'Matches checked rules'],
+  'role-unknown': ['未登记，原样保留', 'Unregistered, preserved'], 'per-object': ['按对象关联', 'Per object'],
+  'package-or-part': ['包或部件', 'Package or part'], 'diagram-data-reference': ['图示数据引用', 'Diagram data reference'],
+  'compatibility-only': ['兼容分支', 'Compatibility only'], example: ['示例拼写', 'Example spelling'],
+  explicit: ['显式', 'Explicit'], implicit: ['隐式', 'Implicit'], package: ['包级', 'Package'],
+  'thumbnail-preserve': ['保留原图，可能与当前封面不同', 'Preserve original, which may differ from the cover'],
+  'thumbnail-no-create': ['不自动创建', 'Do not generate automatically'],
   'invalid-external-uri': ['外部关系的 URI 无效', 'Invalid external relationship URI'],
   fallback: ['回退分支', 'Fallback'], none: ['无', 'None'],
+};
+const relationshipWarnings:Record<string,Caption>={
+  owner:['来源不符','Source mismatch'], mode:['目标模式不符','Mode mismatch'],
+  'content-type':['内容类型不符','Content type mismatch'], 'target-root':['目标根不符','Target root mismatch'],
+  cardinality:['超出数量限制','Cardinality exceeded'], reference:['未找到显式引用','No explicit reference found'],
+  'missing-reference':['未找到属性引用的关系','Referenced relationship missing'],
+  'missing-required':['缺少必需关系','Required relationship missing'], 'missing-target':['目标缺失','Missing target'],
 };
 type Row = { key: string; detail: Record<string, string | number | boolean | null | undefined> };
 const signatureStates = {
@@ -116,7 +142,10 @@ export function openPresentationPackageInspection(app: Workbench, scope: Fields,
       const caption = details[key];
       const label = caption ? local(caption) : key;
       const coded = typeof value === 'string' && Object.hasOwn(values, value) ? values[value] : undefined;
-      const content = coded ? local(coded) : typeof value === 'boolean'
+      const content = key==='roleIssues' && typeof value==='string' ? value.split(' ').map(code=>{
+        const known = relationshipWarnings[code] ?? values[code];
+        return known ? local(known) : code;
+      }).join(' · ') : coded ? local(coded) : typeof value === 'boolean'
         ? value ? local(['是', 'Yes']) : local(['否', 'No']) : String(value);
       const item = element('dd', '', content);
       item.dataset.packageField = key;

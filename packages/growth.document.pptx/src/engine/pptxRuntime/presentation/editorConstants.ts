@@ -1,5 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.pptx/src/pptxRuntime/presentation/editorConstants.mjs
+import { pptxInsertableConnectorPresets, pptxInsertableShapePresets } from '@mokrew/document/drawing/pptx-drawing-presets';
+
+import { pptxEffectPresets,pptxNumberEffect } from '@mokrew/document/drawing/pptx-timeline';
+
 export const SLIDE_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml';
 export const NOTES_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml';
 export const COMMENTS_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.presentationml.comments+xml';
@@ -33,22 +37,16 @@ export const CATEGORY_VALUE_CHARTS = new Set([
   'line3DChart', 'ofPieChart', 'pieChart', 'pie3DChart', 'radarChart', 'stockChart',
   'surfaceChart', 'surface3DChart',
 ]);
-export const INSERTABLE_PRESET_SHAPES = new Set([
-  'rect', 'roundRect', 'ellipse', 'triangle', 'rtTriangle', 'diamond', 'hexagon',
-  'chevron', 'rightArrow', 'leftArrow', 'star5',
-]);
-export const INSERTABLE_CONNECTOR_PRESETS = new Set([
-  'straightConnector1', 'bentConnector2', 'bentConnector3', 'bentConnector4', 'bentConnector5',
-  'curvedConnector2', 'curvedConnector3', 'curvedConnector4', 'curvedConnector5',
-]);
-export const BASIC_ENTRANCE_ANIMATIONS = Object.freeze({
-  appear: Object.freeze({ presetId: 1, presetClass: 'entr', effect: 'appear' }),
-  fade: Object.freeze({ presetId: 10, presetClass: 'entr', effect: 'fade' }),
-});
+export const INSERTABLE_PRESET_SHAPES = new Set(pptxInsertableShapePresets);
+export const INSERTABLE_CONNECTOR_PRESETS = new Set(pptxInsertableConnectorPresets);
+const nativeAnimations=Object.fromEntries(pptxEffectPresets.map(item=>[item.key,Object.freeze({
+  ...item,effect:item.colorAttribute?'color':item.key,
+})]));
+export const BASIC_ENTRANCE_ANIMATIONS = Object.freeze(Object.fromEntries(
+  Object.entries(nativeAnimations).filter(([,item])=>item.presetClass==='entr')));
 export const PPTX_EDITABLE_ANIMATIONS = Object.freeze({
-  ...BASIC_ENTRANCE_ANIMATIONS,
-  'change-fill-color': Object.freeze({ presetId: 1, presetClass: 'emph', effect: 'color' }),
-  'fade-out': Object.freeze({ presetId: 10, presetClass: 'exit', effect: 'fade' }),
+  ...nativeAnimations,
+  'count-up': Object.freeze({...pptxNumberEffect,effect:'count-up'}),
   'motion-path': Object.freeze({ presetId: 1, presetClass: 'path', effect: 'path' }),
 });
 export const ANIMATION_TRIGGER_NODE_TYPES = Object.freeze({
@@ -68,6 +66,7 @@ export const SAFE_PPTX_TEXT_ACTIONS = new Set([
 ]);
 export { PPTX_RELATIVE_SHAPE_ACTIONS } from '../ast/drawingAction.js';
 export const SECTION_EXTENSION_URI = '{521415D9-36F7-43E2-AB2F-B90AF26B5E84}';
+export const MEDIA_NARRATION_URI = '{42D2F446-02D8-4167-A562-619A0277C38B}';
 export const MEDIA_EXTENSION_URI = '{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}';
 export const MEDIA_RELATIONSHIP_TYPE = 'http://schemas.microsoft.com/office/2007/relationships/media';
 

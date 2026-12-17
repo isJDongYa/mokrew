@@ -2,7 +2,7 @@ import { element } from './dom.js';
 import { object,stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { resolveSheetPaper } from './sheet-print-view.js';
-import { renderOfficeChart } from './office-chart.js';
+import { renderOfficeChart } from './sheet-chart-render.js';
 import { paintWorksheetPicture,paintWorksheetShape,worksheetGroupPicture,worksheetMemberImages } from './sheet-drawing-source.js';
 import { paintSavedSlicer } from './sheet-slicer.js';
 import { exportSlideObjectImage } from './slide-picture-resources.js';

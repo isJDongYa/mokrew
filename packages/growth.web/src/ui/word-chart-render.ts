@@ -1,7 +1,7 @@
 import { element } from './dom.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
-import { paintPptxChart } from './pptx-chart-rendering.js';
+import { renderOfficeChart as renderSlideChart } from './office-chart.js';
 import { chartDateAxis, paintChartEquationLabels, paintLinearTrendline, paintRadarChart, paintStockChart, readChartTrendlines } from './office-chart-special.js';
 import type { ChartSeries } from './office-chart-special.js';
 import { chartDataLabelOptions, chartValueScales, paintChartDataLabels, paintFixedErrorBars } from './office-chart-presentation.js';
@@ -75,8 +75,7 @@ export function renderOfficeChart(chart: Fields, theme: Fields = {}, regions?: O
   }
   if (!series.length) return canvas;
   if (appearance.plot === 'column' || appearance.plot === 'line') {
-    paintPptxChart(context,width,height,series,appearance,theme,customColors);
-    return canvas;
+    return renderSlideChart(chart,theme);
   }
   const kind = stringValue(chart.chartType ?? plots[0]?.type ?? chart.type).toLowerCase();
   const first = series[0]!;

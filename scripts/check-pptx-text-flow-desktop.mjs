@@ -161,7 +161,14 @@ export async function checkPptxTextFlowDesktop(context) {
   await shot('checklist-pptx-45-autofit-and-overflow');
 
   await hit('open editable layout',caption('编辑') + '.document-mode');
-  await jump(2);
+  // The reader picker is removed when editing. Wait for the actual
+  // thumbnail navigation so a late reader click cannot count as an edit.
+  const second='.office-nav:not([hidden]) [data-slide-number="2"]';
+  await exists(editor + 'button','editing ribbon');
+  await hit('navigate to editable page two',second);
+  await exists(second+'[aria-current="page"]','page two selected in the navigator');
+  await exists(page(2),'native slide 2 in edit mode');
+  await ready();
   await hit('select existing column text',shape(2,7) + '[data-slide-shape]');
   await hit('edit column layout', editor + caption('文本分栏') + ':not(:disabled)');
   await evaluate(`(() => {

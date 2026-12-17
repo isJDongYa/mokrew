@@ -1,6 +1,6 @@
 import { percentageNumber, validateColor } from './editorXmlSupport.js';
 
-type Paint = Readonly<{ color: string; transparency?: number }>;
+type Paint = Readonly<{ color: string; transparency?: number; scheme?: string }>;
 type ColorStop = Paint & Readonly<{ position: number }>;
 type Fill = (Paint & Readonly<{ kind: 'solid' }>) | Readonly<{
   kind: 'gradient'; angle: number; stops: readonly ColorStop[]; rotateWithShape: true; scaled: true;
@@ -25,7 +25,7 @@ export function normalizeSlideBackground(value: unknown): Fill {
     return Object.freeze({ kind: 'pattern', preset: paint.preset, foreground: color(record(paint.foreground)), background: color(record(paint.background)) });
   }
   if (paint.kind !== undefined && paint.kind !== 'solid') throw new TypeError('Unsupported PPTX slide background fill');
-  return Object.freeze({ kind: 'solid', ...color(paint) });
+  return Object.freeze({ kind: 'solid', ...color(paint), ...(typeof paint.scheme === 'string' ? { scheme: paint.scheme } : {}) });
 }
 
 function record(value: unknown): Record<string, unknown> {

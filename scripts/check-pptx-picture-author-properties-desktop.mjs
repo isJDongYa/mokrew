@@ -85,8 +85,11 @@ export async function checkPptxPictureAuthorPropertiesDesktop(context) {
       { kind:'biLevel', threshold:65 }, { kind:'clrRepl', to:{ color:'#35667F' } },
       { kind:'fillOverlay', blend:'mult', fill:{ kind:'solid', color:'#F0DDB2', transparency:15 } },
     ]);
-    const agent = (await host.runtime.dispatch('document.preview', { id:await activeDocument(), view:'pptx-agent-ast',
-      selector:{ scope:'shape', page:2, shapeId:processed, offset:1, limit:2 } })).content.pptx.shape;
+    const query = { id:await activeDocument(), view:'pptx-agent-ast' };
+    const selector = { scope:'shape', page:2, shapeId:processed };
+    const { snapshot } = (await host.runtime.dispatch('document.preview', { ...query, selector: { ...selector, limit: 1 } })).content;
+    const agent = (await host.runtime.dispatch('document.preview', { ...query,
+      selector:{ ...selector, snapshot, offset:1, limit:2 } })).content.pptx.shape;
     assert.deepEqual(agent.crop, projection);
     assert.equal(agent.transparency, 40);
     assert.deepEqual(agent.pictureEffects, { total:4, offset:1, nextOffset:3, items:plate.pictureEffects.slice(1,3) });

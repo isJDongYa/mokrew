@@ -1,8 +1,7 @@
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import {
-  CUSTOM_PROPERTY_FORMAT_ID,
-  normalizeOoxmlCustomPropertyCommand,
-} from '@mokrew/document/opc/ooxml/properties';
+import { CUSTOM_PROPERTY_FORMAT_ID } from '@mokrew/document/opc/ooxml/properties';
+import { pptxScalarPropertyTypes } from '../ast/customPropertyValue.js';
+import { customPropertyChange } from './customPropertyValue.js';
 import { PPTX_CUSTOM_PROPERTIES_NODE, type PptxCustomProperty } from '../ast/customProperties.js';
 
 type NodeMeta = ReturnType<typeof createNodeMeta>;
@@ -17,13 +16,35 @@ type CustomPropertyDocument = {
   readonly customPropertyIdHighWater?: number;
 };
 
-export function editPptxCustomProperty<Doc extends CustomPropertyDocument>(ast: Doc, command: Record<string, unknown>) {
-  const { name, mutation } = normalizeOoxmlCustomPropertyCommand(command);
+// Keep legacy scalar receipts intact. Structured values may contain embedded
+// files, including through several levels of variant, vector and array.
+function propertyReceipt(item?: PptxCustomProperty) {
+  if (!item || pptxScalarPropertyTypes.has(item.valueType)) return item;
+  const {name, propertyId, formatId, valueType} = item;
+  return Object.freeze({name, propertyId, formatId, valueType});
+}
+
+export function editPptxCustomProperty<Doc extends CustomPropertyDocument>(ast: Doc, command: Record<string, unknown>, recovering = false) {
+  const { name, mutation } = customPropertyChange(command);
   const documentPackage = ast.presentation.package;
   const previousProperties = documentPackage.properties.custom;
   const index = previousProperties.findIndex(property => property.name === name);
   const previous = previousProperties[index];
-  if (mutation === null ? !previous : previous?.valueType === mutation.type && previous.value === mutation.value) {
+  if (command.createOnly !== undefined && typeof command.createOnly !== 'boolean') {
+    throw new TypeError('PPTX createOnly must be boolean');
+  }
+  if (command.createOnly && previous) throw new Error('已存在同名自定义属性，请选择现有属性后修改。');
+  if (command.expectedPropertyId !== undefined && previous?.propertyId !== command.expectedPropertyId ||
+      command.expectedValueType !== undefined && previous?.valueType !== command.expectedValueType) {
+    throw new Error('自定义属性身份或类型已变化，请重新读取。');
+  }
+  // Pre-existing history allowed type changes by name. Only trusted replay
+  // may recover one without the newly required previous type.
+  if (!recovering && previous && mutation && previous.valueType !== mutation.type && command.expectedValueType !== previous.valueType) {
+    throw new Error('同名自定义属性类型冲突，变更类型时须指定 expectedValueType。');
+  }
+  if (mutation === null ? !previous : previous?.valueType === mutation.type && previous.value === mutation.value
+      && JSON.stringify(previous.typedValue) === JSON.stringify(mutation.typedValue)) {
     return undefined;
   }
   let lastPropertyId = ast.customPropertyIdHighWater
@@ -38,6 +59,7 @@ export function editPptxCustomProperty<Doc extends CustomPropertyDocument>(ast: 
     formatId: previous?.formatId ?? CUSTOM_PROPERTY_FORMAT_ID,
     valueType: mutation.type,
     value: mutation.value,
+    ...(mutation.typedValue ? {typedValue:mutation.typedValue} : {}),
   });
   const custom = [...previousProperties];
   if (previous) custom.splice(index, 1, ...(nextProperty ? [nextProperty] : []));
@@ -68,7 +90,7 @@ export function editPptxCustomProperty<Doc extends CustomPropertyDocument>(ast: 
     changed: true,
     changedNodeIds: Object.freeze([nodeId]),
     structuralChanges: Object.freeze([Object.freeze({
-      kind: 'property', nodeId, property: name, before: previous, after: nextProperty ?? undefined,
+      kind: 'property', nodeId, property: name, before: propertyReceipt(previous), after: propertyReceipt(nextProperty ?? undefined),
     })]),
     inverse: Object.freeze({ kind: 'pptx.internal.restore', commandKind: command.kind }),
   });

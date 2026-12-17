@@ -4,17 +4,24 @@ import type { Workbench } from './web.js';
 
 export type SlideAudience = { window: Window; root: HTMLElement };
 
-export async function selectSlideAudience(app: Workbench, anchor: HTMLElement, open: (audience: SlideAudience) => void): Promise<void> {
+export async function selectSlideAudience(app: Workbench, anchor: HTMLElement, open: (audience: SlideAudience) => void,
+  context: { valid: () => boolean; restoreFocus: () => void }, preferredDisplay?: string): Promise<void> {
   const bridge = window.mokrew;
   if (!bridge?.presentationDisplays) return;
   const displays = await bridge.presentationDisplays();
-  if (!anchor.isConnected || !displays.length) return;
+  if (!anchor.isConnected || !context.valid() || !displays.length) return;
   app.form(anchor, [{ id: 'display', label: officeLabel(app, ['放映屏幕', 'Audience display']),
-    value: String(displays.find(display => !display.current)?.id ?? displays[0]!.id),
+    value: String(displays.find(d => String(d.id) === preferredDisplay)?.id ?? displays.find(display => !display.current)?.id ?? displays[0]!.id),
     options: displays.map((display, index) => ({ value: String(display.id),
       label: `${display.label || officeLabel(app, ['屏幕', 'Display']) + ' ' + (index + 1)} · ${display.width} × ${display.height}` })),
   }], async ({ display }) => {
+    if (!context.valid()) return;
+    const available = await bridge.presentationDisplays();
+    if (!context.valid()) return;
+    if (!available.some(d => String(d.id) === display)) throw new Error(officeLabel(app,
+      ['放映屏幕已断开，请重新选择。', 'The display was disconnected. Select a display again.']));
     const frameName = await bridge.presentationWindow(Number(display));
+    if (!context.valid()) return;
     const child = window.open('about:blank', frameName);
     if (!child) throw new Error(officeLabel(app, ['无法打开所选屏幕的放映画面', 'Could not open the selected audience display']));
     child.document.title = officeLabel(app, ['mokrew 放映', 'mokrew Slide Show']);
@@ -34,7 +41,7 @@ export async function selectSlideAudience(app: Workbench, anchor: HTMLElement, o
     child.document.body.append(root);
     child.document.body.classList.add('office-slideshow-audience-body');
     try { open({ window: child, root }) } catch (error) { child.close(); throw error }
-  });
+  }, undefined, undefined, { label: officeLabel(app, ['放映屏幕', 'Audience display']), restoreFocus: context.restoreFocus });
 }
 
 export function mountSlidePresenter(app: Workbench) {

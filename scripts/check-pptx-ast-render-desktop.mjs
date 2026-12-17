@@ -34,6 +34,10 @@ export async function checkPptxAstRenderDesktop({
   const [{ createPptxDocumentSession }, { projectPptxPresentationAst }] = await Promise.all([
     module('session.js'), module('render/presentationProjection.js'),
   ]);
+  const { readOfficeSelection } = await import(pathToFileURL(
+    join(tree, 'node_modules/@mokrew/growth.documents/dist/reference-selection.js')).href);
+  const excerpt = reference => readOfficeSelection(async fields =>
+    (await dispatch('document.preview', { ...fields, id: reference.documentId })).content, reference.anchor, true);
   const command = async command => dispatch('document.command', {
     id: await activeDocument(), revision: (await status()).revision, command,
   });
@@ -44,7 +48,7 @@ export async function checkPptxAstRenderDesktop({
     if (savedChecklistSamples) writeFileSync(join(savedChecklistSamples, file), JSON.stringify(details, null, 2) + '\n');
   };
   async function enterEdit() {
-    await hit('open the presentation editor', edit);
+    if ((await status()).mode !== 'edit') await hit('open the presentation editor', edit);
     await until(async () => (await status()).mode === 'edit', 'enter native edit mode');
     await loaded(page(1), (await status()).revision);
   }
@@ -57,6 +61,10 @@ export async function checkPptxAstRenderDesktop({
     await shown(target ?? page(number), 'paint the requested slide ' + number);
     await loaded(page(number), (await status()).revision);
   }
+  async function openFirst(file) {
+    await openOffice(file, surface + '[data-document-page]');
+    await jump(1);
+  }
   async function contextReference(selector, documentId, slideId, shapeId) {
     await evaluate(`(() => {
       const target = ${ui(selector)};
@@ -67,7 +75,14 @@ export async function checkPptxAstRenderDesktop({
     await hit('capture the rendered native PPTX selection', addReference);
     return until(async () => (await referenceDraft()).find(ref =>
       ref.documentId === documentId && ref.anchor?.slideId === slideId && ref.anchor?.shapes?.includes(shapeId)),
-    'reference resolves to AST shape ' + shapeId);
+    'reference resolves to AST shape ' + shapeId).catch(async cause => {
+      const notice = await evaluate(`${ui('#notice')}?.innerText`);
+      const drafts = (await dispatch('workbench.list')).filter(item => item.kind === 'composer').map(item => ({
+        workspaceId: item.workspaceId, session: Boolean(item.sessionId),
+        targets: (item.value.references ?? []).filter(ref => ref.documentId === documentId).map(ref => ref.anchor),
+      }));
+      throw new Error(`Could not capture selection ${slideId}/${shapeId}: ${JSON.stringify({ notice, drafts })}`, { cause });
+    });
   }
   async function geometry(selector) {
     return evaluate(`(() => {
@@ -83,11 +98,15 @@ export async function checkPptxAstRenderDesktop({
     const native = createPptxDocumentSession(path, disk);
     const root = native.ast();
     const beforePure = JSON.stringify(root);
-    assert.equal(projectPptxPresentationAst({ ast: root, filePath: layers }).presentation, root.presentation);
+    const { presentation: projected } = projectPptxPresentationAst({ ast: root, filePath: layers });
+    assert.deepEqual(projected.slides.map(slide => slide.id), root.presentation.slides.map(slide => slide.id));
+    assert.deepEqual(projected.layouts.map(layout => layout.partPath), root.presentation.layouts.map(layout => layout.partPath));
+    assert.ok(root.presentation.layouts.some(layout => Object.hasOwn(layout, 'themeSource')));
+    assert.ok(projected.layouts.every(layout => !Object.hasOwn(layout, 'themeSource')));
     assert.equal(JSON.stringify(root), beforePure);
     native.close();
 
-    await openOffice(layers, page(1));
+    await openFirst(layers);
     const before = await get();
     await loaded(page(1), before.document.revision);
     const deck = before.content.presentation;
@@ -147,7 +166,7 @@ export async function checkPptxAstRenderDesktop({
   }
 
   async function checkGroupSelection() {
-    await openOffice(layers, page(1));
+    await openFirst(layers);
     await enterEdit();
     await jump(3, shape(3, '5'));
     const grouped = await get();
@@ -163,14 +182,14 @@ export async function checkPptxAstRenderDesktop({
     const hitSelection = await contextReference(target, grouped.document.id, grouped.content.presentation.slides[2].id, '5');
     assert.deepEqual(hitSelection.anchor.shapes, ['5']);
     assert.equal(hitSelection.revision, grouped.document.revision);
-    assert.equal(hitSelection.excerpt, 'Channel A');
+    assert.equal(await excerpt(hitSelection), 'Channel A');
     await shot('pptx-02-transformed-child-selection');
     writeProof('pptx-02-group-hit.json', { hitSelection, point });
     passed('PPTX-R404', 'PPTX-R412');
   }
 
   async function checkTextSelection() {
-    await openOffice(text, page(1));
+    await openFirst(text);
     await enterEdit();
     await jump(2, shape(2, '6'));
     const editing = await get();
@@ -195,7 +214,7 @@ export async function checkPptxAstRenderDesktop({
     const captured = await contextReference(shape(2, '6') + ' .slide-text-box', editing.document.id,
       editing.content.presentation.slides[1].id, '6');
     assert.deepEqual(captured.anchor.range, { shapeId:'6', start:selection.start, end:selection.end });
-    assert.equal(captured.excerpt, selection.expected);
+    assert.equal(await excerpt(captured), selection.expected);
     await shot('pptx-03-canvas-range-across-runs');
     writeProof('pptx-03-canvas-text-range.json', { selection, captured });
     passed('PPTX-R405', 'PPTX-R416');
@@ -203,7 +222,7 @@ export async function checkPptxAstRenderDesktop({
 
   async function checkResources() {
     const path = join(project, missing);
-    await openOffice(missing, page(1));
+    await openFirst(missing);
     await picture(page(1) + ' img');
     await jump(2, shape(2, '5') + '[data-slide-resource-state="missing"]');
     assert.equal(await evaluate(ui(shape(2, '5') + ' [role="img"]') + '?.textContent.trim()'), '图片资源不可用');
@@ -225,44 +244,63 @@ export async function checkPptxAstRenderDesktop({
 
     const reopened = await activeDocument();
     const native = createPptxDocumentSession(path, readFileSync(path));
+    // Give the detached tree an image absent from the on-disk document and
+    // the reader cache. Rendering must resolve its live handle through Editor.
+    const source = native.ast().resourcePaths.find(path => path.endsWith('.png'));
+    const image = native.readPreviewResource(source);
+    const receipt = native.apply({ kind:'presentation.addImage', slideId:native.ast().presentation.slides[0].id,
+      name:'Detached image', bounds:{ x:200000, y:200000, width:1200000, height:900000 },
+      mimeType:image.mimeType, dataBase64:image.bytes.toString('base64') });
     const ast = native.ast();
+    const inserted = ast.presentation.slides[0].elements.find(item => item.name === 'Detached image');
+    assert.ok(receipt.resourceChanges.added.includes(inserted.resourceId));
     const usable = new Map(ast.resourcePaths.map(id => {
       const resource = native.readPreviewResource(id);
       return [id, { mime:resource.mimeType, base64:resource.bytes.toString('base64') }];
     }));
     native.close();
     const oldPath = path + '.render-ast-fixture';
-    const dispatchOriginal = host.runtime.dispatch;
+    // Desktop HTTP actions resolve the Documents service directly. Intercept
+    // the same boundary for the canvas and the resource loader.
+    const service = host.runtime.tree.startById('mokrew.documents');
+    const originalPreview = service.preview;
+    const originalResource = service.previewResource;
     const requests = { projections:0, resources:[] };
     let removed = false;
-    host.runtime.dispatch = async function(action, args, ...rest) {
-      if (args?.id === reopened) {
-        if (action === 'document.preview' && (!args.view || args.view === 'workbench')) {
-          const document = await dispatchOriginal.call(this, 'document.status', {id:reopened});
-          if (!removed) { renameSync(path, oldPath); removed = true }
-          requests.projections++;
-          return { document, content:projectPptxPresentationAst({ ast, filePath:missing, revision:document.astRevision }) };
-        }
-        if (action === 'document.resource') {
-          assert.ok(usable.has(args.resource), 'resource handle belongs to the supplied AST');
-          const document = await dispatchOriginal.call(this, 'document.status', { id:reopened });
-          assert.equal(args.revision, document.revision);
-          requests.resources.push(args.resource);
-          return usable.get(args.resource);
-        }
+    service.preview = async function(id, args, ...rest) {
+      if (id !== reopened || (args.view && args.view !== 'workbench')) {
+        return originalPreview.call(this, id, args, ...rest);
       }
-      return dispatchOriginal.call(this, action, args, ...rest);
+      const document = await dispatch('document.status', {id:reopened});
+      if (!removed) { renameSync(path, oldPath); removed = true }
+      requests.projections++;
+      return { document, content:projectPptxPresentationAst({ ast, filePath:missing, revision:document.astRevision,
+        resourceUrlBuilder: (_file, part) => 'echo-resource:' + part }) };
+    };
+    service.previewResource = async function(id, resource, revision) {
+      if (id !== reopened) return originalResource.call(this, id, resource, revision);
+      assert.ok(usable.has(resource), 'resource handle belongs to the supplied AST');
+      const document = await dispatch('document.status', { id:reopened });
+      assert.equal(revision, document.revision);
+      requests.resources.push(resource);
+      return usable.get(resource);
     };
     try {
-      const changed = await dispatchOriginal.call(host.runtime, 'document.mode', {id:reopened, edit:true});
+      await hit('request the detached presentation in the editor', edit);
+      await until(async () => (await status()).mode === 'edit', 'enter the editor for the detached AST');
+      const changed = await status();
       await until(() => requests.projections, 'new render is served by the detached AST');
+      await until(() => evaluate('!(' + ui(reading) + ') && Boolean(' + ui(mini(1)) + ')'),
+        'the editor has replaced the reader navigation');
       await jump(1);
       await loaded(page(1), changed.revision);
       await picture(page(1) + ' img');
-      assert.ok(requests.resources.length);
+      await until(() => requests.resources.includes(inserted.resourceId), 'a new image handle was read from the detached AST');
+      await picture(shape(1, inserted.id) + ' img');
       await shot('pptx-69-detached-ast-and-resource-handles');
     } finally {
-      host.runtime.dispatch = dispatchOriginal;
+      service.previewResource = originalResource;
+      service.preview = originalPreview;
       if (removed) renameSync(oldPath, path);
     }
     writeProof('pptx-69-source-free-render.json', { resourcePaths: ast.resourcePaths, ...requests, sourceUnavailableDuringRender: removed });
@@ -270,20 +308,34 @@ export async function checkPptxAstRenderDesktop({
   }
 
   async function checkLateRender() {
-    await openOffice(pictures, page(1));
+    await openFirst(pictures);
+    if ((await status()).mode === 'edit') await hit('enter the reader before the resource race',
+      'button.document-mode[aria-label="只读"]');
+    await shown(reading, 'prepare the native reader controls');
     if (await evaluate(ui(singleView) + '?.getAttribute("aria-pressed")') !== 'true') {
       await hit('use only the currently requested slide', singleView);
     }
     await picture(page(1) + ' img');
-    const readingRevision = (await status()).revision;
+    const sourceId = await activeDocument();
     const released = await evaluate(`(() => {
       const native = window.fetch;
+      const suffix = ':document-slide:' + ${JSON.stringify(sourceId)};
+      const key = Object.keys(localStorage).find(key => key.endsWith(suffix));
+      if (!key) throw new Error('Source reader has no saved slide state');
+      const treeKey = key.slice(0, -suffix.length);
       const marker = window.pptxRenderFixture = { opened:false, pending:false, aborted:false, revisions:[], restore(){window.fetch=native} };
       window.fetch = async (url,init) => {
         const payload = url === '/api/action' && typeof init?.body === 'string' && JSON.parse(init.body);
-        if (payload?.action !== 'document.resource' || payload.args.resource !== 'ppt/media/image2.png') return native(url,init);
+        if (payload?.action === 'document.open' && payload.args.path?.endsWith('/' + ${JSON.stringify(pictures)})) {
+          const response = await native(url,init);
+          const id = (await response.clone().json()).result?.id;
+          if (id) localStorage.setItem(treeKey + ':document-slide:' + id + ':mode', 'single');
+          return response;
+        }
+        if (payload?.action !== 'document.resource' || payload.args.resource !== 'ppt/media/image2.png'
+            || !Number.isInteger(payload.args.revision)) return native(url,init);
         marker.revisions.push(payload.args.revision);
-        if (payload.args.revision <= ${readingRevision} || marker.pending) return native(url,init);
+        if (marker.readingRevision === undefined || payload.args.revision <= marker.readingRevision || marker.pending) return native(url,init);
         marker.pending = true;
         init.signal?.addEventListener('abort',()=>{marker.aborted=true},{once:true});
         const result = await native(url,init);
@@ -294,36 +346,86 @@ export async function checkPptxAstRenderDesktop({
     })()`);
     assert.equal(released, true);
     try {
+      await reopenSavedOffice(pictures, page(1));
+      await picture(page(1) + ' img');
+      assert.equal(await evaluate('Boolean(' + ui(page(2)) + ')'), false);
+      await evaluate('window.pptxRenderFixture.readingRevision=' + (await status()).revision);
       await enterEdit();
       const before = await get();
-      await hit('request slide two at the older native revision', '[data-slide-number="2"]');
+      await hit('request slide two at the older native revision', '.office-nav [data-slide-number="2"]');
       await until(() => evaluate('window.pptxRenderFixture.opened'), 'retain an actual old native resource response');
-      const update = await command({ kind:'presentation.setSlideBackground', slideId:before.content.presentation.slides[1].id,
-        background:{ kind:'solid', color:'#F2EBE5' } });
+      const originalSlide = before.content.presentation.slides[1];
+      const layoutPart = 'ppt/slideLayouts/slideLayout3.xml';
+      assert.notEqual(originalSlide.layout.partPath, layoutPart);
+      const update = await command({ kind:'document.batch', commands: [
+        { kind:'presentation.setSlideLayout', slideId:originalSlide.id, layoutPartPath:layoutPart },
+        { kind:'presentation.setSlideBackground', slideId:originalSlide.id, background:{ kind:'solid', color:'#F2EBE5' } },
+      ] });
       await loaded(page(2), update.revision);
+      await loaded(mini(2), update.revision);
       await picture(page(2) + ' img');
       assert.equal(await evaluate('getComputedStyle(' + ui(page(2)) + ').backgroundColor'),'rgb(242, 235, 229)');
+      const edited = (await get()).content.presentation.slides[1];
+      const slot = edited.elements.find(item => item.placeholderSources?.layout?.partPath === layoutPart);
+      assert.equal(edited.layout.partPath, layoutPart);
+      assert.ok(slot);
+      const emptySlot = shape(2, slot.id) + ' [data-slide-empty-text]';
+      await shown(emptySlot, 'paint the new layout slot in the editor');
+      assert.equal(await evaluate(`${ui(mini(2))}.dataset.slideId`), originalSlide.id);
       await evaluate('window.pptxRenderFixture.release()');
       await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
       assert.equal(await version(page(2)), String(update.revision));
+      assert.equal(await version(mini(2)), String(update.revision));
+      assert.equal(await evaluate(`Boolean(${ui(emptySlot)})`), true);
       assert.equal(await evaluate('getComputedStyle(' + ui(page(2)) + ').backgroundColor'),'rgb(242, 235, 229)');
       const trace = await evaluate('({aborted:window.pptxRenderFixture.aborted,revisions:window.pptxRenderFixture.revisions})');
       assert.equal(trace.aborted,true);
       assert.ok(trace.revisions.includes(before.document.revision) && trace.revisions.includes(update.revision));
+      await hit('navigate away from the revised layout', '.office-nav [data-slide-number="1"]');
+      await loaded(page(1), update.revision);
+      assert.equal(await evaluate(`${ui(page(1))}.dataset.slideId`), before.content.presentation.slides[0].id);
+      assert.equal(await evaluate(`Boolean(${ui(page(1) + ' [data-slide-empty-text]')})`), false);
+      await hit('return to the page with the revised native layout', '.office-nav [data-slide-number="2"]');
+      await shown(emptySlot, 'revisit the same logical layout slot after the stale response');
       await shot('pptx-69-new-version-after-late-resource-response');
+      for (const [label, expected] of [['撤销', originalSlide.layout.partPath], ['重做', layoutPart]]) {
+        await hit(label + ' the one native layout and background change',
+          `.office-quick-actions button[aria-label="${label}"]:not(:disabled)`);
+        await until(async () => (await get()).content.presentation.slides[1].layout.partPath === expected,
+          'replay the native layout revision');
+        await loaded(page(2), (await status()).revision);
+        assert.equal(await evaluate(`Boolean(${ui(emptySlot)})`), expected === layoutPart);
+      }
       await saveDocument();
       await reopenSavedOffice(pictures, page(1));
       await jump(2);
       await picture(page(2) + ' img');
       assert.equal(await evaluate('getComputedStyle(' + ui(page(2)) + ').backgroundColor'),'rgb(242, 235, 229)');
+      const cold = (await get()).content.presentation.slides[1];
+      assert.equal(cold.layout.partPath, layoutPart);
+      assert.equal(cold.master.partPath, edited.master.partPath);
+      assert.equal(cold.elements.find(item => item.id === slot.id)?.placeholderSources.layout.partPath, layoutPart);
+      await jump(1);
+      await enterEdit();
+      await jump(2);
+      await hit('display the native slideshow commands', '.document-ribbon [role=tab][aria-label="放映"]');
+      await hit('play the corrected source slide', '.document-ribbon button[aria-label="从当前页放映"]');
+      const stage = '.office-slideshow[open] .office-slideshow-stage';
+      await until(() => evaluate(`${ui(stage)}?.dataset.slideId === ${JSON.stringify(originalSlide.id)}
+        && ${ui(stage + ' img')}?.naturalWidth > 1`), 'display the reopened authored image in real playback');
+      assert.equal(await evaluate(`Boolean(${ui(stage + ' [data-slide-empty-text]')})`), false);
+      await shot('pptx-014-layout-and-media-after-reopen-in-show');
+      await hit('close real playback', '.office-slideshow[open] button[aria-label="关闭"]');
       saveWitness(pictures);
-      writeProof('pptx-69-render-version-race.json', { before:before.document.revision, after:update.revision, trace });
+      writeProof('pptx-69-render-version-race.json', { before:before.document.revision, after:update.revision, trace,
+        page: originalSlide.id, previousLayout: originalSlide.layout.partPath, layout: cold.layout.partPath,
+        master: cold.master.partPath, slot: slot.id });
       passed('PPTX-R407');
     } finally { await evaluate('window.pptxRenderFixture?.release?.(); window.pptxRenderFixture?.restore()') }
   }
 
   async function checkPreviewConsistency() {
-    await openOffice(layers, page(1));
+    await openFirst(layers);
     await enterEdit();
     const id = await activeDocument();
     const before = await get();
@@ -429,7 +531,7 @@ export async function checkPptxAstRenderDesktop({
         });
       })()`), 'paint the replacement text within the visible canvas');
     };
-    await openOffice(layers, page(1));
+    await openFirst(layers);
     await enterEdit();
     await shown(shape(1, oldId), 'render the original high-ID drawing');
     const { id: slideId } = (await get()).content.presentation.slides[0];
@@ -465,7 +567,9 @@ export async function checkPptxAstRenderDesktop({
 
   async function checkSlideLineage() {
     const sameName = 'Same authored page name';
-    const drawingId = '9';
+    // The previous identity scenario retires shape 9 in this same saved file.
+    // Track the title, which retains its ID in both isolated and combined runs.
+    const drawingId = '2';
     const inspect = async (slideId, shapeId) => (await dispatch('document.preview', {
       id: await activeDocument(), view: 'pptx-agent-ast',
       selector: { scope: shapeId ? 'shape' : 'slide', slideId, ...(shapeId ? { shapeId } : {}) },
@@ -491,7 +595,7 @@ export async function checkPptxAstRenderDesktop({
         return false;
       })()`), 'draw the unchanged native object on slide ' + number);
     };
-    await openOffice(layers, page(1));
+    await openFirst(layers);
     await enterEdit();
     const initial = (await get()).content;
     const { id: sourceId } = initial.presentation.slides[0];

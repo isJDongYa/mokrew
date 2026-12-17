@@ -71,7 +71,7 @@ test('PPTX-E213 edits the matched DrawingML semantic and cached label and preser
     assert.strictEqual(diagramAt(session,0).diagramMarkup.layout,shape.diagramMarkup.layout);
     assert.notStrictEqual(diagramAt(session,0).diagramMarkup.data,shape.diagramMarkup.data);
     assert.equal(shape.diagram.nodes.find(item => item.id === node.id).text,'Gate review');
-    const current = readDiagram(session,1,{ limit:1,offset:1,detail:true });
+    const current = readDiagram(session,1,{ limit:1,snapshot: session.preview({ view: 'pptx-agent-ast' }).snapshot, offset:1,detail:true });
     assert.equal(current.pptx.nodes.items[0].text,revised);
     assert.equal(current.pptx.nodes.nextOffset,2);
     assert.equal(current.pptx.connections.items.length,1);
@@ -143,8 +143,10 @@ test('PPTX-E213 forks a shared native model and cache before changing only the s
     const initial = diagramAt(shared, 0);
     assert.equal(diagramAt(shared, 2).diagram.parts.data, native('data1'));
     const node = initial.diagram.nodes.find(node => node.text === 'Gate review');
-    assert.equal(shared.apply({ kind: 'presentation.setDiagramNodeText', slideId: slide.id, shapeId: initial.id,
-      nodeId: node.id, text: revised }).changed, true);
+    const edit = shared.apply({ kind: 'presentation.setDiagramNodeText', slideId: slide.id, shapeId: initial.id,
+      nodeId: node.id, text: revised });
+    assert.equal(edit.changed, true);
+    assert.deepEqual(edit.changedParts,['[Content_Types].xml',first,firstLinks,native('data3'),native('drawing3')].sort());
     bytes = shared.serialize();
   } finally { shared.close(); }
 
@@ -158,7 +160,9 @@ test('PPTX-E213 forks a shared native model and cache before changing only the s
     assert.deepEqual(peer.labels, ['Intake check', 'Gate review', 'Dispatch']);
     assert.ok(selected.labels.includes(revised));
     assert.ok(selected.drawing.some(shape => shape.text === revised));
-    assert.ok(peer.drawing.some(shape => shape.text === 'Prior review'));
+    assert.ok(peer.drawing.some(shape => shape.text === 'Gate review'));
+    assert.equal(peer.textConflicts[0].cachedText,'Prior review');
+    assert.equal(selected.textConflicts, undefined);
   } finally { reopened.close(); }
   mkdirSync(output, { recursive: true });
   writeFileSync(join(output, 'pptx-60-shared-diagram-after-native-edit.pptx'), bytes);
@@ -180,6 +184,9 @@ test('PPTX-E213 forks a graph whose drawing relationship belongs to the shared d
     assert.equal(change.changed,true);
     assert.strictEqual(diagramAt(session,2),peer);
     saved=session.serialize();
+    const left=unzipSync(source), right=unzipSync(saved);
+    const changed=Object.keys(right).filter(part=>!left[part] || !Buffer.from(left[part]).equals(Buffer.from(right[part])));
+    assert.deepEqual(change.changedParts,changed.sort());
   } finally { session.close(); }
   const cold = open(saved);
   try {

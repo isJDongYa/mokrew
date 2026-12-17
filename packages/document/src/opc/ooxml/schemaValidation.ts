@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { ParseOption, XmlDocument, XmlLibError, XsdValidator, xmlRegisterInputProvider } from 'libxml2-wasm';
 import { OOXML_NAMESPACE } from './namespaces.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml } from './xmlAst.js';
 import { prepareOoxmlSchemaXml } from './schemaXml.js';
+export { prepareOoxmlSchemaXml };
 
 export type OoxmlSchemaFamily = 'strict' | 'transitional';
 
@@ -17,7 +19,7 @@ type Issue = { part: string; detail: string; line?: number; column?: number; xpa
 
 const schemaRoot = 'mokrew-schema:///';
 const assetRoot = new URL('../../../assets/ooxml-schemas/', import.meta.url);
-const profiles = new Map<OoxmlSchemaFamily, SchemaProfile>();
+const profiles = new Map<string, SchemaProfile>();
 const schemaFiles = new Map<string, Uint8Array>();
 const readOptions = ParseOption.XML_PARSE_NONET | ParseOption.XML_PARSE_NO_XXE;
 const xmlNamespaceSchema = '<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="http://www.w3.org/XML/1998/namespace">'
@@ -65,13 +67,24 @@ function wordBinaryAttributes(schema: string): string {
     + '<xsd:pattern value="' + pattern + '"/></xsd:restriction></xsd:simpleType></xsd:attribute>');
 }
 
-export function ooxmlSchemaProfile(family: OoxmlSchemaFamily): SchemaProfile {
-  const existing = profiles.get(family);
+// Additional editions must use distinct resolver URLs as their imported
+// schemas have the same file names and target namespaces as the bundled set.
+export function ooxmlSchemaProfile(family: OoxmlSchemaFamily, iso2026?: Uint8Array): SchemaProfile {
+  const key = iso2026 ? 'iso-2026/' + family : family;
+  if (iso2026) {
+    const expected = family === 'strict'
+      ? '5eb6200de11595c3e9c75d40261773475342ca368286af380a60914eb2e724b0'
+      : '734d2acb903c1a4b625dbce8c22ef8e8fc329c16cd9e6dde8cb79a9ccbd484f2';
+    if (createHash('sha256').update(iso2026).digest('hex') !== expected) {
+      throw new Error('ISO/IEC 29500:2026 schema archive checksum mismatch for ' + family);
+    }
+  }
+  const existing = profiles.get(key);
   if (existing) return existing;
   initializeSchemaResolver();
   const label = family === 'strict' ? 'Strict' : 'Transitional';
-  const archive = unzipSync(readFileSync(new URL('OfficeOpenXML-XMLSchema-' + label + '.zip', assetRoot)));
-  const prefix = schemaRoot + family + '/';
+  const archive = unzipSync(iso2026 ?? readFileSync(new URL('OfficeOpenXML-XMLSchema-' + label + '.zip', assetRoot)));
+  const prefix = schemaRoot + key + '/';
   const paths = new Map<string, string>();
   schemaFiles.set(prefix + 'xml.xsd', strToU8(xmlNamespaceSchema));
   for (const [name, bytes] of Object.entries(archive)) {
@@ -92,7 +105,7 @@ export function ooxmlSchemaProfile(family: OoxmlSchemaFamily): SchemaProfile {
   }
   const namespaces = new Set([...paths.keys(), OOXML_NAMESPACE.xml, OOXML_NAMESPACE.xmlns]);
   const result = { paths, namespaces, validators: new Map<string, XsdValidator>() };
-  profiles.set(family, result);
+  profiles.set(key, result);
   return result;
 }
 
@@ -142,12 +155,21 @@ function validatorFor(profile: SchemaProfile, path: string): XsdValidator {
   } finally { xml.dispose() }
 }
 
-export function validateOoxmlSchema(entries: ReadonlyMap<string, Uint8Array>, parts: readonly Part[], family: OoxmlSchemaFamily, signal?: AbortSignal) {
-  const profile = ooxmlSchemaProfile(family);
+export function validateOoxmlSchema(entries: ReadonlyMap<string, Uint8Array>, parts: readonly Part[], family: OoxmlSchemaFamily,
+  signal?: AbortSignal, options?: {
+    iso2026?: Uint8Array;
+    onSchema?: (part: string, schema: string) => void;
+    validateProjection?: (part: string, projection: string, emit: (issue: Issue) => void, source: ReturnType<typeof parseOoxmlXml>) => void;
+    validateLexical?: (part: string, projection: string, emit: (issue: Issue) => void) => void;
+    onSkip?: (part: string, namespace?: string) => void;
+    onIssue?: (issue: Issue) => void;
+  }) {
+  const profile = ooxmlSchemaProfile(family, options?.iso2026);
   const issues: Issue[] = [];
   let checkedParts = 0, skippedParts = 0, invalidParts = 0, issueCount = 0;
   const addIssue = (issue: Issue) => {
     issueCount += 1;
+    options?.onIssue?.(issue);
     if (issues.length < 100) issues.push(issue);
   };
   for (const { path, contentType } of parts) {
@@ -164,9 +186,11 @@ export function validateOoxmlSchema(entries: ReadonlyMap<string, Uint8Array>, pa
       schema = root?.name?.namespaceUri ? profile.paths.get(root.name.namespaceUri) : undefined;
       if (!schema) {
         skippedParts += 1;
+        options?.onSkip?.(path, root?.name?.namespaceUri);
         continue;
       }
       if (root?.name?.localName === 'MapInfo' && schema.endsWith('/sml.xsd')) schema = mapInfoSchema(schema);
+      options?.onSchema?.(path, schema.slice(schema.lastIndexOf('/') + 1));
       prepared = prepareOoxmlSchemaXml(source, profile.namespaces);
     } catch (error) {
       invalidParts += 1;
@@ -179,7 +203,11 @@ export function validateOoxmlSchema(entries: ReadonlyMap<string, Uint8Array>, pa
     let xml: XmlDocument | undefined;
     try {
       xml = XmlDocument.fromString(prepared, { url: path, option: readOptions });
+      const previous = issueCount;
+      options?.validateProjection?.(path, prepared, addIssue, source);
       validator.validate(xml);
+      options?.validateLexical?.(path, prepared, addIssue);
+      if (issueCount > previous) invalidParts++;
     } catch (error) {
       invalidParts += 1;
       const details = error instanceof XmlLibError ? error.details : [];

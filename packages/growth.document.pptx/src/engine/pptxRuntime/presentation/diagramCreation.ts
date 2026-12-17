@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { isPptxDiagramComposite, pptxDiagramComposite } from '@mokrew/document/drawing/pptx-diagram-layouts';
 import { processDiagramLayout } from '@mokrew/document/drawing/process-diagram';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode, ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
@@ -41,13 +42,16 @@ function makeElements(prefix, namespace) {
 
 function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
   const picture = selection.picture;
-  const title = picture ? 'Captioned pictures' : 'Horizontal process';
-  const layoutId = picture ? pictureLayout : processDiagramLayout;
+  const outline = !picture && selection.cards.some(card => card.level > 0);
+  const composite = isPptxDiagramComposite(selection.layout) ? pptxDiagramComposite(selection.layout, selection.cards.length) : undefined;
+  const category = composite ? selection.layout : outline ? 'hierarchy' : picture ? 'picture' : 'process';
+  const title = composite ? composite.title : outline ? 'Hierarchy' : picture ? 'Captioned pictures' : 'Horizontal process';
+  const layoutId = composite ? composite.id : outline ? 'urn:microsoft.com/office/officeart/2005/8/layout/hierarchy1' : picture ? pictureLayout : processDiagramLayout;
   const scheme = (role, transforms = []) => a('schemeClr', { val: role }, transforms);
   const fill = role => a('solidFill', {}, [scheme(role)]);
-  const textBody = (make, tag, label) => make(tag, {}, [
+  const textBody = (make, tag, label, level) => make(tag, {}, [
     a('bodyPr', { anchor: 'ctr', wrap: 'square' }), a('lstStyle'),
-    a('p', {}, [a('pPr', { algn: 'ctr' }), a('r', {}, [a('rPr', { sz: 1500 }, [fill('lt1')]), textElement(label, profile)])]),
+    a('p', {}, [a('pPr', { algn: 'ctr', ...(level === undefined ? {} : { lvl: level }) }), a('r', {}, [a('rPr', { sz: 1500 }, [fill('lt1')]), textElement(label, profile)])]),
   ]);
   const style = (make, line = 1) => make('style', {}, [
     a('lnRef', { idx: line }), a('fillRef', { idx: 1 }), a('effectRef', { idx: 0 }), a('fontRef', { idx: 'minor' }, [scheme('lt1')]),
@@ -66,13 +70,16 @@ function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
     presStyleLbl: role, presStyleIdx: index, presStyleCnt: selection.cards.length });
   const edge = (modelId, type, srcId, destId, srcOrd, extra = {}) => d('cxn', { modelId, type, srcId, destId, srcOrd, destOrd: 0, ...extra });
   const root = newId(), present = newId(), flow = newId(), backdrop = newId();
-  const points = [point(root, 'doc', { loTypeId: layoutId, loCatId: 'process', qsTypeId: simpleStyle, qsCatId: 'simple',
-    csTypeId: basePalette, csCatId: 'accent1' }, [d('spPr')]), assoc(present, root, 'CompostProcess', 'node0'),
-  assoc(flow, root, 'linearProcess', 'node0')];
-  const links = [edge(newId(), 'presOf', root, present, 0), edge(newId(), 'presParOf', present, flow, picture ? 0 : 1)];
+  const points = [point(root, 'doc', { loTypeId: layoutId, loCatId: category, qsTypeId: simpleStyle, qsCatId: 'simple',
+    csTypeId: basePalette, csCatId: 'accent1' }, [d('spPr')]), assoc(present, root, composite ? 'composite' : outline ? 'hierChild1' : 'CompostProcess', 'node0')];
+  const links = [edge(newId(), 'presOf', root, present, 0)];
+  if (!outline && !composite) {
+    points.push(assoc(flow, root, 'linearProcess', 'node0'));
+    links.push(edge(newId(), 'presParOf', present, flow, picture ? 0 : 1));
+  }
   const { width, height } = selection.bounds;
   const shapes = [];
-  if (!picture) {
+  if (!picture && !outline && !composite) {
     points.push(assoc(backdrop, root, 'arrow', 'bgShp'));
     links.push(edge(newId(), 'presParOf', present, backdrop, 0));
     shapes.push(cardShape(backdrop, 'rightArrow', { x: Math.round(width * .07), y: 0, width: Math.round(width * .86), height },
@@ -82,7 +89,7 @@ function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
   const number = selection.cards.length;
   const spacing = width / number;
   const cardWidth = Math.max(1, Math.round(spacing * .93));
-  for (const [index, card] of selection.cards.entries()) {
+  for (const [index, card] of (outline || composite ? [] : selection.cards).entries()) {
     const semantic = newId(), label = newId(), parent = newId(), sibling = newId(), relationship = newId();
     const x = Math.round(spacing * (index + .035));
     const pictureId = picture ? newId() : undefined;
@@ -131,20 +138,24 @@ function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
     ...(!picture ? [d('forEach', { name: 'nextCard', axis: 'followSib', ptType: 'sibTrans', cnt: 1 }, [layoutShape('rect', 'sibTrans')])] : []),
   ]);
   const flowLayout = d('layoutNode', { name: 'linearProcess' }, [direction, d('presOf'), d('constrLst'), d('ruleLst'), loop]);
-  const layout = d('layoutDef', { uniqueId: layoutId }, [
-    d('title', { val: title }), d('desc', { val: title }), d('catLst', {}, [d('cat', { type: 'process', pri: 1000 })]),
+  const layout = composite ? makeComposite({ d, a, composite, category, selection, point, assoc, edge, cardShape,
+    points, links, shapes, root, present, textBody, fill, scheme, newId }) : outline ? makeOutline({ profile, a, d, s, layoutId, title, selection, point, assoc, edge, cardShape,
+    points, links, shapes, root, present, textBody, fill, style, newId }) : d('layoutDef', { uniqueId: layoutId }, [
+    d('title', { val: title }), d('desc', { val: title }), d('catLst', {}, [d('cat', { type: category, pri: 1000 })]),
     d('layoutNode', { name: 'CompostProcess' }, [d('alg', { type: 'composite' }), d('presOf'), d('constrLst'), d('ruleLst'),
       ...(!picture ? [layoutShape('rightArrow', 'arrow')] : []), flowLayout]),
   ]);
+  const roles = outline ? ['node0','node2','node3','node4','fgAcc0','fgAcc2','fgAcc3','fgAcc4',
+    'parChTrans1D2','parChTrans1D3','parChTrans1D4'] : ['node0','node1','bgShp'];
   const palette = d('colorsDef', { uniqueId: basePalette }, [
     d('title', { val: 'Accent 1' }),
-    ...['node0', 'node1', 'bgShp'].map(name => d('styleLbl', { name }, [
+    ...roles.map(name => d('styleLbl', { name }, [
       d('fillClrLst', { meth: 'repeat' }, [scheme('accent1')]), d('linClrLst', { meth: 'repeat' }, [scheme('lt1')]),
       d('effectClrLst'), d('txLinClrLst'), d('txFillClrLst', {}, [scheme('lt1')]), d('txEffectClrLst'),
     ])),
   ]);
   const quickStyle = d('styleDef', { uniqueId: simpleStyle }, [d('title', { val: 'Simple' }),
-    ...['node0', 'node1', 'bgShp'].map(name => d('styleLbl', { name }, [style(d)]))]);
+    ...roles.map(name => d('styleLbl', { name }, [style(d)]))]);
   const data = d('dataModel', {}, [d('ptLst', {}, points), d('cxnLst', {}, links), d('bg'), d('whole'),
     d('extLst', {}, [a('ext', { uri: cacheNamespace }, [s('dataModelExt', { relId: drawingId, minVer: profile.drawingml.replace(/\/main$/u, '/diagram') })])])]);
   const extent = { cx: width, cy: height };
@@ -152,4 +163,131 @@ function makeDiagramParts({ profile, a, d, s }, selection, drawingId, newId) {
     s('grpSpPr', {}, [a('xfrm', {}, [a('off', { x: 0, y: 0 }), a('ext', extent), a('chOff', { x: 0, y: 0 }), a('chExt', extent)])]),
     ...shapes])]);
   return { documents: { data, layout, quickStyle, colors: palette, drawing }, images: [...images.values()] };
+}
+
+// Preserve the source outline as native parOf edges. Presentation nodes describe
+// the separate label, background, subtree and connector layers of each entry.
+function makeOutline({ profile, a, d, s, layoutId, title, selection, point, assoc, edge, cardShape,
+  points, links, shapes, root, present, textBody, fill, style, newId }) {
+  const { width, height } = selection.bounds;
+  const document = { id: root, branch: present, level: -1, depth: 0, children: [] };
+  const ancestors = [document];
+  const entries = selection.cards.map(card => {
+    while (ancestors.length > 1 && ancestors.at(-1).level >= card.level) ancestors.pop();
+    const parent = ancestors.at(-1);
+    const entry = { ...card, parent, id:newId(), branch:newId(), depth:parent.depth+1,
+      ordinal:parent.children.length, children:[] };
+    parent.children.push(entry);
+    ancestors.push(entry);
+    return entry;
+  });
+  const depth = Math.max(...entries.map(entry => entry.depth));
+  const column = width * .94 / entries.filter(entry => !entry.children.length).length;
+  const row = height * .9 / depth;
+  const w = Math.max(1, Math.round(Math.min(column * .85, width * .29)));
+  const h = Math.max(1, Math.round(Math.min(row * .69, height * .23)));
+  let cursor = width * .03 + column / 2;
+  function arrange(entry) {
+    const children = entry.children.map(arrange);
+    const x = children.length ? (children[0] + children.at(-1)) / 2 : cursor;
+    if (!children.length) cursor += column;
+    entry.box = { x:Math.round(x - w/2), y:Math.round(height*.05 + (entry.depth-1)*row), width:w, height:h };
+    return x;
+  }
+  document.children.forEach(arrange);
+  const presentEdge = (from, to, n) => links.push(edge(newId(),'presParOf',from,to,n));
+  function connector(id, parent, child) {
+    const from = parent.x + w/2, to = child.x + w/2, y = parent.y + h, x = Math.min(from,to)-12700;
+    const cx = Math.abs(from-to) + 25400, cy = child.y-y;
+    const bounds = { x:Math.round(x), y, width:cx, height:cy };
+    const vertices = [[from-x,0],[from-x,cy/2],[to-x,cy/2],[to-x,cy]];
+    const path = a('path',{w:cx,h:cy,fill:'none'}, vertices.map(([u,v],index) =>
+      a(index ? 'lnTo' : 'moveTo',{},[a('pt',{x:Math.round(u),y:Math.round(v)})])));
+    shapes.push(s('sp',{modelId:id},[
+      s('nvSpPr',{},[s('cNvPr',{id:0,name:''}),s('cNvSpPr')]),
+      s('spPr',{},[transformElement(bounds,profile),
+        a('custGeom',{},[a('avLst'),a('gdLst'),a('ahLst'),a('cxnLst'),a('rect',{l:'l',t:'t',r:'r',b:'b'}),a('pathLst',{},[path])]),
+        a('noFill'),a('ln',{w:19050},[fill('accent1')])]),style(s),
+    ]));
+  }
+  for (const item of entries) {
+    const { parent, branch, id, ordinal, label, level, box } = item;
+    const connection = newId(), par = newId(), sib = newId();
+    const group = newId(), composite = newId(), background = newId(), caption = newId();
+    const role = Math.min(4,item.depth), variant = role === 1 ? '' : String(role), index = role === 1 ? 0 : role;
+    points.push(point(id,undefined,undefined,[textBody(d,'t',label,level)]),
+      point(par,'parTrans',undefined,[],{cxnId:connection}),point(sib,'sibTrans',undefined,[],{cxnId:connection}),
+      assoc(group,id,'hierRoot'+role,'node0'),assoc(composite,id,'composite'+variant,'node0'),
+      assoc(background,id,'background'+variant,'node'+index),assoc(caption,id,'text'+variant,'fgAcc'+index),
+      assoc(branch,id,'hierChild'+Math.min(5,item.depth+1),'node0'));
+    links.push(edge(connection,'parOf',parent.id,id,ordinal,{parTransId:par,sibTransId:sib}),
+      edge(newId(),'presOf',id,caption,0));
+    if (parent !== document) {
+      const line = newId();
+      points.push(assoc(line,par,role===2?'Name10':role===3?'Name17':'Name23','parChTrans1D'+role));
+      presentEdge(parent.branch,line,ordinal*2);
+      connector(line,parent.box,box);
+    }
+    presentEdge(parent.branch,group,parent===document ? ordinal : ordinal*2+1);
+    presentEdge(group,composite,0);
+    presentEdge(group,branch,1);
+    presentEdge(composite,background,0);
+    presentEdge(composite,caption,1);
+    shapes.push(cardShape(background,'rect',box,fill('accent1')),cardShape(caption,'rect',box,a('noFill'),label));
+  }
+
+  function subtree(n) {
+    const role = Math.min(4,n), variant = role === 1 ? '' : String(role), index = role === 1 ? 0 : role;
+    const part = (name,type,styleLbl) => d('layoutNode',{name:name+variant,styleLbl},[
+      d('alg',{type}),d('shape',{type:'rect'}),d('presOf'),d('constrLst'),d('ruleLst')]);
+    const card = d('layoutNode',{name:'composite'+variant},[d('alg',{type:'composite'}),d('presOf'),d('constrLst'),d('ruleLst'),
+      part('background','sp','node'+index),part('text','tx','fgAcc'+index)]);
+    const node = d('layoutNode',{name:'hierRoot'+role},[d('alg',{type:'hierRoot'}),d('presOf'),d('constrLst'),d('ruleLst'),card,
+      ...(n < depth ? [subtree(n+1)] : [])]);
+    return d('layoutNode',{name:'hierChild'+Math.min(5,n)},[d('alg',{type:'hierChild'}),d('presOf'),d('constrLst'),d('ruleLst'),
+      d('forEach',{axis:'ch',ptType:'node'},[node])]);
+  }
+  return d('layoutDef',{uniqueId:layoutId},[d('title',{val:title}),d('desc',{val:title}),
+    d('catLst',{},[d('cat',{type:'hierarchy',pri:1000})]), subtree(1)]);
+}
+
+// Bind each fixed slot to an individual semantic node. Layout constraints are
+// relative to the composite frame so a consumer can also regenerate the cache.
+function makeComposite({ d, a, composite, category, selection, point, assoc, edge, cardShape,
+  points, links, shapes, root, present, textBody, fill, scheme, newId }) {
+  const { width, height } = selection.bounds;
+  const constraints = [], slots = [];
+  const place = (box, name, semantic, index, label) => {
+    const background = label === undefined;
+    const role = background ? 'bgShp' : 'node1';
+    const id = newId();
+    points.push(assoc(id, semantic, name, role, index));
+    links.push(edge(newId(), 'presParOf', present, id, slots.length));
+    if (!background) links.push(edge(newId(), 'presOf', semantic, id, 0));
+    for (const [type, refType, fact] of [['l','w',box.x],['t','h',box.y],['w','w',box.width],['h','h',box.height]]) {
+      constraints.push(d('constr', { type, for:'ch', forName:name, refType, fact:Number(fact.toFixed(9)) }));
+    }
+    const node = d('layoutNode', { name, styleLbl:role }, [
+      d('alg', { type:background?'sp':'tx' }), d('shape', { type:box.preset }), d('presOf'), d('constrLst'), d('ruleLst'),
+    ]);
+    slots.push(background ? node : d('forEach', { name:'select' + name, axis:'ch', ptType:'node', st:index+1, cnt:1 }, [node]));
+    const bounds = {
+      x:Math.round(box.x * width), y:Math.round(box.y * height),
+      width:Math.max(1,Math.round(box.width * width)), height:Math.max(1,Math.round(box.height * height)),
+    };
+    const paint = background ? a('solidFill', {}, [scheme('accent1', [a('alpha', { val:50000 })])]) : fill('accent1');
+    shapes.push(cardShape(id, box.preset, bounds, paint, label));
+  };
+  if (composite.backdrop) place(composite.backdrop,'background',root,0);
+  for (const [index,card] of selection.cards.entries()) {
+    const semantic = newId(), parent = newId(), sibling = newId(), relationship = newId();
+    points.push(point(semantic, undefined, undefined, [textBody(d, 't', card.label)]),
+      point(parent,'parTrans',undefined,[],{cxnId:relationship}), point(sibling,'sibTrans',undefined,[],{cxnId:relationship}));
+    links.push(edge(relationship,'parOf',root,semantic,index,{parTransId:parent,sibTransId:sibling}));
+    place(composite.cards[index],'card'+(index+1),semantic,index,card.label);
+  }
+  return d('layoutDef', { uniqueId:composite.id }, [
+    d('title',{val:composite.title}), d('desc',{val:composite.title}), d('catLst',{},[d('cat',{type:category,pri:1000})]),
+    d('layoutNode',{name:'composite'},[d('alg',{type:'composite'}),d('presOf'),d('constrLst',{},constraints),d('ruleLst'),...slots]),
+  ]);
 }

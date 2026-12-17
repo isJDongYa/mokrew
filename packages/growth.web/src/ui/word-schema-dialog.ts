@@ -31,7 +31,8 @@ export function openOfficeSchemaValidation(app: Workbench, scope: Record<string,
   document.body.append(dialog);
   dialog.showModal();
 
-  void app.api('document.preview', { ...scope, view }, signal).then(reply => {
+  const target = format === 'pptx' ? { purpose: 'delivery', ...scope, view } : { ...scope, view };
+  void app.api('document.preview', target, signal).then(reply => {
     if (signal.aborted) return;
     const result = object(object(reply).content);
     const family = result.family === 'strict' ? 'Strict' : 'Transitional';
@@ -42,9 +43,30 @@ export function openOfficeSchemaValidation(app: Workbench, scope: Record<string,
       family + ' · ' + checked + ' XML parts checked'];
     const verdict: Caption = invalid
       ? [invalid + ' 个部件有错误', invalid + ' parts have errors']
-      : ['模式验证通过', 'Schema validation passed'];
+      : result.verdict === 'no-matching-xml-schema'
+        ? ['没有匹配的 XML 模式', 'No matching XML schema']
+        : result.verdict === 'graphic-payloads-skipped'
+          ? ['部分图形内容未验证', 'Some graphic payloads were not validated']
+          : ['模式验证通过', 'Schema validation passed'];
     const edition = format === 'docx' ? stringValue(result.edition) : '';
     status.textContent = (edition ? edition + ' · ' : '') + local(heading) + ' · ' + local(verdict);
+    const delivery = format === 'pptx' ? object(result.delivery) : {};
+    const diagnostics = records(delivery.diagnostics);
+    if (delivery.summary) {
+      const summary = object(delivery.summary), origins = object(summary.origins);
+      const edition = summary.edition === 'iso-2026' ? 'ISO 2026' : 'ECMA 2016';
+      const digest = stringValue(summary.sha256);
+      const version = element('p', 'muted', local([
+        '输出版本 ' + numeric(summary.revision) + ' · ' + edition + ' · SHA-256 ' + digest.slice(0, 12),
+        'Output revision ' + numeric(summary.revision) + ' · ' + edition + ' · SHA-256 ' + digest.slice(0, 12),
+      ]));
+      version.title = digest;
+      body.append(version);
+      if (invalid) body.append(element('p', '', local([
+        '原文件已有 ' + numeric(origins.inherited) + ' 条，新增 ' + numeric(origins.introduced) + ' 条，来源待核 ' + numeric(origins.unclassified) + ' 条。',
+        'Inherited ' + numeric(origins.inherited) + ', introduced ' + numeric(origins.introduced) + ', unclassified ' + numeric(origins.unclassified) + '.',
+      ])));
+    }
     if (skipped) body.append(element('p', 'muted', local([
       skipped + ' 个部件的命名空间不在已加载的模式范围内。',
       skipped + ' parts have namespaces outside the loaded schemas.',
@@ -53,8 +75,17 @@ export function openOfficeSchemaValidation(app: Workbench, scope: Record<string,
     if (!invalid) return;
     const issues = records(result.issues);
     const list = element('ul', 'word-schema-issues');
-    for (const issue of issues) {
+    for (const [index, issue] of issues.entries()) {
       const item = element('li');
+      const diagnostic = diagnostics[index];
+      if (diagnostic) {
+        const source = diagnostic.origin === 'inherited' ? local(['原文件已有', 'Inherited'])
+          : diagnostic.origin === 'introduced' ? local(['编辑后新增', 'Introduced']) : local(['来源待核', 'Unclassified']);
+        const page = diagnostic.page ? local(['第 ' + diagnostic.page + ' 页', 'Slide ' + diagnostic.page]) : '';
+        const changes = records(object(diagnostic.operations).items).map(op => '#' + numeric(op.revision) + ' ' + stringValue(op.kind));
+        const actions = changes.length > 1 ? [local(['相关操作', 'Related edits']), ...changes] : changes;
+        item.append(element('strong', '', [source, page, ...actions].filter(Boolean).join(' · ')));
+      }
       const position = numeric(issue.line) > 0 ? ':' + stringValue(issue.line) : '';
       const pointer = typeof issue.xpath === 'string' ? ' · ' + issue.xpath : '';
       const category = format === 'docx' ? schemaIssueLabel(issue, local) + ' · ' : '';
