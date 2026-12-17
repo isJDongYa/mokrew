@@ -1374,14 +1374,53 @@ try {
       ...(process.env.MOKREW_DOCX_SCENARIO==='kinsokuGrid' ? {
         kinsokuGrid: ['./check-docx-text-breaks-desktop.mjs','kinsokuFiles','checkKinsokuGrid'],
       } : {}),
+      ...(['paperBase','paperNote','paperWidth'].includes(process.env.MOKREW_DOCX_SCENARIO) ? {
+        [process.env.MOKREW_DOCX_SCENARIO]: ['./check-docx-paper-causes-desktop.mjs','paperInputs','checkPaperCauses'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='printTargets' ? {
+        printTargets: ['./check-docx-print-targets-desktop.mjs','targetFiles','checkPrintTargets'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='tabLine' ? {
         tabLine: ['./check-docx-text-breaks-desktop.mjs','tabAlignmentFiles','checkTabLine'],
       } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='bidirectionalHits' ? {
         bidirectionalHits: ['./check-docx-text-breaks-desktop.mjs','bidirectionalFiles','checkBidirectionalHits'],
       } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='floatFeedback' ? {
+        floatFeedback: ['./check-docx-text-breaks-desktop.mjs','anchorFiles','checkFloatFeedback'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='fontCoverage' ? {
+        fontCoverage: ['./check-docx-font-coverage-desktop.mjs','coverageFiles','checkFontCoverage'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='balancedColumns' ? {
+        balancedColumns: ['./check-docx-balanced-columns-desktop.mjs','columnFiles','checkBalancedColumns'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='noteFragment' ? {
+        noteFragment: ['./check-docx-note-fragment-desktop.mjs','attachmentFiles','checkNoteFragment'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='releasePage' ? {
+        releasePage: ['./check-docx-viewport-desktop.mjs','releaseFiles','checkReleasePage'],
+      } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='anchorContour' ? {
         anchorContour: ['./check-docx-text-breaks-desktop.mjs','anchorFiles','checkAnchorContour'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='chartMissingBook' ? {
+        chartMissingBook: ['./check-docx-embedded-rejection-desktop.mjs','chartFiles','checkWithoutCalculation'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='runExtension' ? {
+        runExtension: ['./check-docx-run-extension-desktop.mjs','runFiles','checkRunExtension'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='dualViewDraft' ? {
+        dualViewDraft: ['./check-docx-shared-viewport-desktop.mjs','dualFiles','checkSharedViewport'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='printAfterClose' ? {
+        printAfterClose: ['./check-docx-retained-print-desktop.mjs','printFiles','checkPrintLifetime'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='verticalTrial' ? {
+        verticalTrial: ['./check-docx-vertical-trial-desktop.mjs','verticalFiles','checkVerticalTrial'],
+      } : {}),
+      ...(process.env.MOKREW_DOCX_SCENARIO==='routeBaseline' ? {
+        routeBaseline: ['./check-docx-route-baseline-desktop.mjs','routeFiles','checkRouteBaseline'],
       } : {}),
       ...(process.env.MOKREW_DOCX_SCENARIO==='keepEnvelope' ? {
         keepEnvelope: ['./check-docx-paragraph-geometry-desktop.mjs','keepFiles','checkKeepEnvelope'],
