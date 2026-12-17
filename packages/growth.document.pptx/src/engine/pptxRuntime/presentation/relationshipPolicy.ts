@@ -1,3 +1,4 @@
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { ooxmlContentTypeForPart } from '@mokrew/document/opc/ooxml/packageModel';
 import { childOoxmlElements, decodeOoxmlXmlSource, parseOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { pptxRelationshipRules, ruleForPptxOwner } from './relationshipRules.js';
@@ -8,11 +9,20 @@ type Model = {
   relationshipSets: readonly { sourcePart:string; relationshipPart:string; relationships:readonly Link[] }[];
 };
 type Element = { name: {localName:string;namespaceUri:string}; attributes:{name:Element['name']; value:string}[] };
-type Part = { root:string; mime:string; references:Map<string,string[]>; invalidXml?:boolean };
+type Part = { root:string; namespace?:string; mime:string; references:Map<string,string[]>; invalidXml?:boolean };
 type Row = { key:string; detail:Record<string,string|number|undefined> };
 const unqualified = new Set(['dataModelExt:relId','textdata:id']);
-const relationNamespaces = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/relationships',
-  'http://purl.oclc.org/ooxml/officeDocument/relationships']);
+const relationNamespaces = new Set<string>([OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes]);
+const pmlRoots = new Set(['presentation','presentationPr','cmAuthorLst','cmLst','handoutMaster','notesMaster',
+  'notes','sld','sldLayout','sldMaster','sldSyncPr','tagLst','viewPr']);
+function presentationNamespace(type:string) {
+  if (type.startsWith(OOXML_NAMESPACE.relationshipAttributes+'/')) return OOXML_NAMESPACE.presentationml;
+  if (type.startsWith(OOXML_NAMESPACE.strictRelationshipAttributes+'/')) return OOXML_NAMESPACE.strictPresentationml;
+}
+// The same master can be used from many slides. Count distinct package targets,
+// then check the required owner as well as the individual relationship sets.
+const primaryOwners = new Map([['notesMaster','presentation'],['slideMaster','presentation'],
+  ['slide','presentation'],['slideLayout','sldMaster']]);
 const partPath = (link: Link) => link.resolvedTarget.split(/[?#]/u,1)[0]!;
 function accepts(media:string,mime:string) {
   const type=mime.toLowerCase().split(';')[0]!.trim();
@@ -30,6 +40,7 @@ function extract(path:string,bytes:Uint8Array|undefined,mime:string):Part {
     const doc=parseOoxmlXml(decodeOoxmlXmlSource(bytes),path);
     const [root]=childOoxmlElements(doc,undefined,undefined) as Element[];
     data.root=root?.name.localName ?? '';
+    data.namespace=root?.name.namespaceUri;
     visitOoxmlElements(doc,(element:Element)=>{
       for (const attribute of element.attributes) {
         const name=element.name.localName+':'+attribute.name.localName;
@@ -58,9 +69,21 @@ export function inspectPptxRelationshipRules(entries:ReadonlyMap<string,Uint8Arr
     return parts.get(path)!;
   };
   const customXml=new Set<string>();
+  const masterPaths=new Set<string>();
+  const declared=new Map<string,Set<string>>();
   for (const set of model.relationshipSets) {
     for (const link of set.relationships) {
-      if (link.targetMode==='Internal' && pptxRelationshipRules.get(link.type)?.role==='customXml') customXml.add(partPath(link));
+      if (link.targetMode!=='Internal') continue;
+      const role=pptxRelationshipRules.get(link.type)?.role;
+      if (!role) continue;
+      const path=partPath(link);
+      if (role==='customXml') customXml.add(path);
+      if (role==='notesMaster') masterPaths.add(path);
+      if (primaryOwners.has(role) && primaryOwners.get(role)===read(set.sourcePart).root) {
+        const paths=declared.get(role) ?? new Set<string>();
+        paths.add(path);
+        declared.set(role,paths);
+      }
     }
   }
   const rows:Row[]=[];
@@ -121,12 +144,30 @@ export function inspectPptxRelationshipRules(entries:ReadonlyMap<string,Uint8Arr
       const issues:string[]=[];
       if (spec.owners!=='*' && !spec.owners.split(' ').includes(sourceKind)) issues.push('owner');
       if (!spec.mode.split('/').includes(link.targetMode)) issues.push('mode');
+      const expected=presentationNamespace(link.type);
+      if (expected && pmlRoots.has(sourceKind) && !customXml.has(set.sourcePart) && owner.namespace!==expected) {
+        issues.push('owner-namespace');
+      }
       if (link.diagnostic) issues.push(link.diagnostic);
       if (target) {
         if (!entries.has(partPath(link))) issues.push('missing-target');
         else {
           if (!accepts(spec.media,target.mime)) issues.push('content-type');
           if (target.invalidXml || spec.targetRoot && target.root!==spec.targetRoot) issues.push('target-root');
+          else if (expected && pmlRoots.has(spec.targetRoot) && target.namespace!==expected) {
+            detail.expectedNamespace=expected;
+            detail.targetNamespace=target.namespace;
+            issues.push('target-namespace');
+          }
+          const requiredOwner=primaryOwners.get(spec.role);
+          if (requiredOwner && !declared.get(spec.role)?.has(partPath(link))) {
+            detail.requiredOwner=requiredOwner;
+            issues.push('missing-primary-owner');
+          }
+          if (spec.role==='notesMaster' && masterPaths.size>1) {
+            detail.packagePartCount=masterPaths.size;
+            issues.push('package-cardinality');
+          }
         }
       }
       if ((spec.count==='0..1'||spec.count==='1') && count>1) issues.push('cardinality');
