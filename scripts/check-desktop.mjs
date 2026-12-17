@@ -599,6 +599,7 @@ try {
       pdfClipboardRouting: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfClipboardRoutingDesktop'],
       pdfModeDrafts: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeRoutingFixtures', 'checkPdfModeDraftsDesktop'],
       pdfModeHover: ['./check-pdf-mode-routing-desktop.mjs', 'pdfModeHoverFixtures', 'checkPdfModeHoverDesktop'],
+      pdfSharedWidget: ['./check-pdf-shared-widget-desktop.mjs','sharedWidgetFixtures','checkSharedWidget'],
       pdfCoreDesign: ['./check-pdf-form-validation-desktop.mjs','pdfCoreDesignFixtures','checkPdfCoreDesignDesktop'],
       pdfFormCalculations: ['./check-pdf-form-validation-desktop.mjs', 'pdfFormCalculationFixtures', 'checkPdfFormCalculationsDesktop'],
       pdfTextResize: ['./check-pdf-direct-edit-desktop.mjs', 'pdfTextResizeFixtures', 'checkPdfTextResizeDesktop'],
