@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/hyperlink.mjs
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { localHyperlink } from './localHyperlink.js';
 import { getOoxmlAttribute, childOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseXlsxCellRangeReference } from './cellReference.js';
@@ -102,7 +102,7 @@ export function formulaXlsxHyperlink(target, sourcePath) {
     let localPath;
     if (policy.activation === 'confirmation-required') {
         try {
-            if (policy.scheme === 'file') localPath = fileURLToPath(new URL(destination));
+            if (policy.scheme === 'file') localPath = localHyperlink(destination);
             else if (!policy.scheme && sourcePath) localPath = resolve(dirname(sourcePath), destination);
         } catch { /* Invalid or platform-specific local path. */ }
     }

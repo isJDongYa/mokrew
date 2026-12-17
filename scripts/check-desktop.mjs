@@ -397,6 +397,8 @@ try {
       clipboardSettings: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardSettings'],
       clipboardPicture: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardPicture'],
       painterOptions: ['./check-xlsx-painter-options-desktop.mjs','painterFixtures','checkPainterOptions'],
+      conversionMenu: ['./check-xlsx-conversions-desktop.mjs','conversionFixtures','checkConversionMenu'],
+      caseMenu: ['./check-xlsx-conversions-desktop.mjs','conversionFixtures','checkCaseMenu'],
       cellSpacing: ['./check-xlsx-cell-alignment-desktop.mjs','alignmentFixtures','checkCellSpacing'],
       numberPalette: ['./check-xlsx-home-numbers-desktop.mjs','numberFixtures','checkNumberPalette'],
       numberDates: ['./check-xlsx-home-numbers-desktop.mjs','numberFixtures','checkNumberDates'],

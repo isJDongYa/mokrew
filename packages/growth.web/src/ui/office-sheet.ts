@@ -1260,12 +1260,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       ])),
       tools.group(['数字与样式', 'Numbers and styles'], tools.rows([
         numberSelector(),
-        tools.menu(['数据类型转换','Convert data types'],'repeat-2',[
-          ...rangeTools.textMenus.slice(2),
-          {label:tools.label(['转换为数值…','Convert to numbers…']),run:()=>tools.app.act(()=>transformSelection({operation:'to-number'}))},
-          {label:tools.label(['文本转超链接','Convert text to hyperlinks']),run:rangeTools.toLinks},
-          {label:tools.label(['转换为文本…','Convert to text…']),run:()=>tools.app.act(()=>transformSelection({operation:'to-text'}))},
-        ],true,'position'),
+        tools.menu(['数据类型转换','Convert data types'],'repeat-2',
+          rangeTools.conversions(operation=>transformSelection({operation})),true,'position'),
         tools.action(['自定义格式', 'Custom number format'], 'hash', anchor => {
           const selection = selected();
           if (selection) editNumberFormat(anchor, selection);

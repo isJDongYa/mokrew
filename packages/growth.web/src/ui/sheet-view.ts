@@ -73,7 +73,7 @@ type SavedWorkbookView = { name: string; guid: string; activeSheet: number };
 type SavedSheetView = SheetView & { guid: string; scale?:number; selection?: NonNullable<SheetView['selections']>[number] & {ranges?:string[]} };
 type SheetTable = FormulaTable & { id:string; headerRowCount?:number; totalsRowCount?:number; totalsRowShown?:boolean;
   filter?:WorksheetAutoFilter; sortState?:WorksheetSortState; columns:{name:string;totalsRowFunction?:string}[] };
-type IgnoredSheetError = Fields & {ranges:string[];evalError?:boolean};
+type IgnoredSheetError = Fields & {ranges:string[];evalError?:boolean;numberStoredAsText?:boolean};
 type Sheet = { id: string; name: string; kind?: string; maxRow: number; maxColumn: number; layout?: SheetLayout; state?: string;
   spills?: { anchor: string; range: string; blocked: boolean }[];
   outlineGroups?: SheetOutlineGroup[]; backgroundResourceId?: string; usedCell?: Address; tabColorRgb?: string; printSettings?: WorksheetPageBreaks; customViews?: SavedSheetView[]; macroLocale?: string;
@@ -1549,6 +1549,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       }
     }
   }
+  function numericText(cell:Cell):boolean {
+    return cell.textKind==='text'&&!cell.formula&&!cell.richText&&cell.style?.numberFormat!=='@'&&
+      /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu.test(scalar(cell.value));
+  }
   function editableText(cell:Cell|undefined):string {
     if(cell?.cellImage && !cell.formula)return '';
     const raw=cell?.formulaBarValue??scalar(cell?.value);
@@ -1649,7 +1653,8 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       ? showSourceAddress(entry) : [current?.sheet.name,useR1C1 ? r1c1Address(active) : id,...describeCell(active,cell)].filter(Boolean).join(' · '));
     if (!entry) {
       const value=editableText(cell);
-      formulaBar.value=resultTarget?scalar(cell?.value):cell?.formula?showFormula(value,active):value;
+      formulaBar.value=resultTarget?scalar(cell?.value):cell?.formula?showFormula(value,active):
+        cell&&numericText(cell)?"'"+value:value;
     }
     formulaBar.readOnly = !!resultTarget || Boolean(drawnSelection) || writing || !(entry?.writable ?? writable());
     formulaBar.title = resultTarget?label('计算结果（只读）','Result (read only)'):formulaBar.readOnly && options.editable
@@ -2848,6 +2853,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     const target = currentEntry();
     const selection = selectionAnchor();
     if (!target?.writable || !selection || entry || writing || wizardSheet) return;
+    const cell=cells.get(target.cell);
+    if (seed===undefined&&cell&&numericText(cell)) {
+      if(control===formulaBar)target.original="'"+target.original;
+      else target.textOnly=true;
+    }
     entry = { ...target, selection, input: control, mode: seed === '' && control === cellInput ? 'input' : 'edit' };
     if (group.has(target.sheetId)) entry.groupedSheets = [...group].filter(id=>id!==target.sheetId);
     closeQuickFormat?.();
@@ -3233,7 +3243,9 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       badge.append(icon(/geography|location|country|city/i.test(named.value) ? 'globe' : 'table-2'));
       td.append(badge);
     }
-    if (sheet && model?.textKind==='error' && !model.cellImage) paintErrorIndicator(td,sheet,model,position);
+    if (sheet && model && !model.cellImage && (model.textKind==='error'||!print&&numericText(model))) {
+      paintErrorIndicator(td,sheet,model,position);
+    }
     if (model?.temporal) td.dataset.temporalKind = model.temporal.kind;
     const diagnostic = model?.styleDiagnostic;
     if (diagnostic) {
@@ -3431,12 +3443,15 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     return control;
   }
   function paintErrorIndicator(node:HTMLTableCellElement,sheet:Sheet,model:Cell,position:Address): void {
-    if (sheet.ignoredErrors?.some(rule=>rule.evalError && rule.ranges.some(ref=>{
+    const stored=model.textKind==='text';
+    const flag=stored?'numberStoredAsText':'evalError';
+    if (sheet.ignoredErrors?.some(rule=>rule[flag] && rule.ranges.some(ref=>{
       const bounds=sheetRange(ref);
       return bounds && selectionContains(bounds,position.row,position.column);
     }))) return;
-    const code = scalar(model.value);
+    const code = stored?'numberStoredAsText':scalar(model.value);
     const description = ({
+      numberStoredAsText:label('数字以文本形式存储','Number stored as text'),
       '#DIV/0!':label('公式除以零或空白值','The formula divides by zero or a blank value'),
       '#VALUE!':label('公式遇到不支持的值类型','The formula encountered an unsupported value type'),
       '#REF!':label('公式引用的位置无效','The formula points to an invalid reference'),
@@ -3445,18 +3460,22 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       '#NUM!':label('计算结果超出数值范围','The calculation is outside the numeric range'),
       '#SPILL!':label('数组结果无法放入目标区域','The array result cannot fit in its destination'),
     } as Record<string,string>)[code] ?? label('请检查当前单元格的值和公式','Review the value and formula for this cell');
-    const caption = label('检查单元格错误 ','Inspect cell error ')+model.ref+' · '+code;
+    const caption = stored?description+' · '+model.ref:label('检查单元格错误 ','Inspect cell error ')+model.ref+' · '+code;
     const marker = button(caption,()=>{
       if (entry || writing || composing || current?.sheet.id!==sheet.id) return;
       const edit = changeAxis && !sheet.protection?.sheet;
       app.popups.menu(marker,[
         {label:description,icon:'circle-alert',disabled:true,run:()=>{}},
+        ...(edit && stored && scalar(model.value).replace(/[^0-9]/gu,'').length<=15&&Number.isFinite(Number(model.value)) ? [{
+          label:label('转换为数字','Convert to number'),icon:'hash',
+          run:()=>app.act(()=>changeAxis({kind:'sheet.setCell',sheet:sheet.id,cell:model.ref,value:Number(model.value)})),
+        }] : []),
         ...(edit ? [{
           label: label('编辑单元格','Edit cell'),icon:'pencil',run:()=>{ choose(position,true); startEntry(cellInput) },
         },{
           label: label('忽略此错误检查','Ignore this error check'),icon:'eye-off',
           run:()=>app.act(()=>changeAxis({kind:'sheet.setIgnoredErrors',sheetId:sheet.id,
-            errors:[...(sheet.ignoredErrors ?? []),{ranges:[model.ref],evalError:true}]})),
+            errors:[...(sheet.ignoredErrors ?? []),{ranges:[model.ref],[flag]:true}]})),
         }] : []),
       ],{caption,restoreFocus:marker});
     },undefined,'worksheet-error-check');

@@ -48,7 +48,7 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     const cells=records(data.cells);
     if(!cells.length)throw new Error(label('请选择较小的连续区域','Choose a smaller continuous range'));
     if(cells.some(c=>c.unavailable))throw new Error(label('源区域有尚未计算的公式','The source contains unevaluated formulas'));
-    return cells.map(c=>({value:scalar(c),ref:sheetColumn(Number(c.column))+c.row}));
+    return cells.map(c=>({value:scalar(c),formula:!!c.formula,ref:sheetColumn(Number(c.column))+c.row}));
   };
   const remove=(scope:string)=>tools.app.act(async()=>{
     const selection=active();
@@ -105,18 +105,47 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     const selection=active();
     const commands:Fields[]=[];
     for(const range of selection.ranges??[selection.range]){
-      for(const {ref,value} of await source(selection.sheet,range)){
-        if(typeof value!=='string')continue;
+      for(const {ref,value,formula} of await source(selection.sheet,range)){
+        if(formula||typeof value!=='string')continue;
         const text=value.trim();
-        const target=/^(?:https?:\/\/|mailto:|file:\/\/)/iu.test(text)?text:/^www\./iu.test(text)?'https://'+text:
+        const target=/^\/(?!\/)/u.test(text)?'file://'+text.split('/').map(encodeURIComponent).join('/'):
+          /^(?:https?:\/\/|mailto:|file:\/\/)/iu.test(text)?text:/^www\./iu.test(text)?'https://'+text:
           /^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(text)?'mailto:'+text:undefined;
-        if(target)commands.push({kind:'sheet.setHyperlink',sheetId:selection.sheet,range:ref,target,display:value});
+        if(target)commands.push({kind:'sheet.setHyperlink',sheetId:selection.sheet,range:ref,target,display:value},
+          {kind:'sheet.setRangeStyle',sheetId:selection.sheet,range:ref,
+            style:{font:{underline:'single',color:{kind:'theme',index:10}}}});
       }
     }
     verify(selection);
-    if(!commands.length)throw new Error(label('未找到有效网址或电子邮箱','No web or email addresses found'));
+    if(!commands.length)throw new Error(label('未找到有效本地地址、网址或电子邮箱','No file, web or email addresses found'));
     await batch(commands);
   });
+
+  function conversions(preview:(op:'to-number'|'to-text')=>Promise<void>):MenuAction[] {
+    const target=selected();
+    const disabled=!target||target.writable===false;
+    const convert=(operation:'to-number'|'to-text')=>tools.app.act(async()=>{
+      const selection=active();
+      const ranges=selection.ranges??[selection.range];
+      // Keep explicit previews for mixed areas, skipped cells and long identifiers.
+      if(ranges.length!==1||selection.range!==selection.cell||
+        (operation==='to-number'&&selection.value.replace(/[^0-9]/gu,'').length>15))return preview(operation);
+      const plan=await read({view:'selection-edit',sheet:selection.sheet,ranges,operation});
+      verify(selection);
+      const commands=records(plan.commands);
+      if(commands.length!==1||Array.isArray(plan.skipped)&&plan.skipped.length)return preview(operation);
+      await batch(commands);
+    });
+    const [round,script,formula,literal,value]=textTools('convert');
+    return [
+      {label:label('数字转为文本型数字','Number to numeric text'),icon:'type',disabled,run:()=>convert('to-text')},
+      {label:label('文本型数字转为数字','Numeric text to number'),icon:'hash',disabled,run:()=>convert('to-number')},
+      {label:label('文本转超链接','Convert text to hyperlinks'),icon:'link',disabled,run:toLinks},
+      value!,formula!,literal!,round!,
+      branch('转英文大小写','Change letter case',textTools('changeCase')),
+      branch('转换中英文符号','Convert punctuation',textTools('punctuation').reverse()),script!,
+    ];
+  }
 
   const compute=async(anchor:HTMLElement,op:Operation)=>{
     const selection={...active()},sheet=selection.sheet,range=selection.range;
@@ -426,5 +455,5 @@ export function rangeOperations(tools:OfficeTools,read:Read,sheets:Fields[],sele
     openAdvancedFilter({tools,anchor,sheetId,sheetName,reference,tableId,prior,pick,read,scalar,
       verify:()=>verify(selection),batch});
   }
-  return {clear,remove,compute,compare,toLinks,convertChinese,advanced,textMenus,fillTools,active,batch};
+  return {clear,remove,compute,compare,conversions,convertChinese,advanced,textMenus,fillTools,active,batch};
 }

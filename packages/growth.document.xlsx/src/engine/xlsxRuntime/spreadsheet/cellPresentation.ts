@@ -2,6 +2,7 @@
 // Pure cell presentation functions. Neither the renderer nor the archive
 // reader is required to compute a style from an already bound AST.
 import { evaluateXlsxConditionalFormatting } from './dataSemantics.js';
+import { localHyperlink } from './localHyperlink.js';
 import { XLSX_INDEXED_COLORS } from './styleColor.js';
 import { defaultXlsxStylesModel, resolveDifferentialFont, resolveFont } from './styles.js';
 export function previewConditionalVisual(visual) {
@@ -443,6 +444,8 @@ function spreadsheetColumnNameToNumber(name) {
 export function projectWorksheetHyperlinks(semanticHyperlinks) {
     return semanticHyperlinks.flatMap((hyperlink) => {
         const range = parseSpreadsheetRange(hyperlink.reference);
+        const localPath = hyperlink.kind==='external' && hyperlink.activation==='confirmation-required'
+            ? localHyperlink(hyperlink.target) : undefined;
         return range ? [{
                 ref: hyperlink.reference,
                 ...range,
@@ -452,6 +455,7 @@ export function projectWorksheetHyperlinks(semanticHyperlinks) {
                 ...(hyperlink.tooltip !== undefined ? { tooltip: hyperlink.tooltip } : {}),
                 ...(hyperlink.display !== undefined ? { display: hyperlink.display } : {}),
                 activation: hyperlink.activation,
+                ...(localPath ? { localPath } : {}),
             }] : [];
     });
 }
