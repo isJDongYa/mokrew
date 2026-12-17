@@ -136,7 +136,9 @@ export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial
         bounds.style.width=values.width*scale+'px';
         bounds.style.height=values.height*scale+'px';
         const fontSize=numeric(plan.fontSize)*scale;
-        for(const line of records(plan.lines)) {
+        const unfitted=records(plan.unfitted);
+        const rejected=new Set(unfitted.map(line=>numeric(line.line)));
+        for(const [index,line] of records(plan.lines).entries()) {
           const show=element('span','pdf-text-block-line',stringValue(line.text));
           show.style.left=numeric(line.x)*scale+'px';
           show.style.top=-numeric(line.y)*scale+'px';
@@ -148,14 +150,19 @@ export function showPdfTextBlockLayout(tools:OfficeTools, target:Fields, initial
           show.dataset.paragraph=String(line.paragraph);
           if(paragraphs[numeric(line.paragraph)]?.align==='justify' && !line.final)show.style.textAlignLast='justify';
           show.style.fontSize=fontSize+'px';
-          const exceeds=numeric(line.x)+numeric(line.width)>values.width+.01 || -numeric(line.y)+numeric(plan.fontSize)>values.height+.01;
-          show.classList.toggle('pdf-text-block-overflow',exceeds);
+          show.classList.toggle('pdf-text-block-overflow',rejected.has(index));
+          show.dataset.start=String(line.start);
+          show.dataset.end=String(line.end);
           bounds.append(show);
         }
         const overflow=plan.overflow===true;
         bounds.toggleAttribute('data-overflow',overflow);
         status.textContent=overflow ? label(['文字超出边界，请调整范围或缩短文字','Text exceeds the boundary. Adjust the area or shorten the text.'])
           : label(['文字位于指定边界内','The text fits inside the selected boundary']);
+        if(overflow&&unfitted.length){
+          status.textContent+=' · '+label(['首个未容纳行范围','First line outside the boundary'])+
+            ' ['+numeric(unfitted[0]!.start)+', '+numeric(unfitted[0]!.end)+')';
+        }
         if(!overflow) { proposed={command,revision}; commit.disabled=false; }
       } catch(error) {
         if(!cancel.aborted) status.textContent=error instanceof Error ? error.message : String(error);

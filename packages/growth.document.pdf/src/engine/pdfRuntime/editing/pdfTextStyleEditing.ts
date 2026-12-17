@@ -198,9 +198,12 @@ export function planPdfTextStyle(model:Pdf, command:StyleCommand, inspect?:'layo
     reflow=measurePdfTextBlock(run.font,textState,command.layout!,{model,target:key+':'+operation});
     if (inspect==='layout') {
       const {lines,usedWidth,usedHeight,overflow}=reflow;
-      return {objects:[],layout:{lines:lines.map(({text,x,y,width,start,end,final,paragraph})=>({text,x,y,width,start,end,final,paragraph})),work:reflow.work,paragraphs:reflow.params,usedWidth,usedHeight,overflow,fontSize:textState.fontSize}};
+      return {objects:[],layout:{lines:lines.map(({text,x,y,width,start,end,final,paragraph})=>({text,x,y,width,start,end,final,paragraph})),work:reflow.work,paragraphs:reflow.params,usedWidth,usedHeight,overflow,unfitted:reflow.unfitted,fontSize:textState.fontSize}};
     }
-    if (reflow.overflow) throw new Error('新文字超出了选定文字块。请扩大范围或缩短文字。');
+    if (reflow.overflow) {
+      const first=reflow.unfitted[0]!;
+      throw new Error('新文字超出了选定文字块。首个未容纳行范围 ['+first.start+', '+first.end+')。请扩大范围或缩短文字。');
+    }
   }
   const parts=[{codes:[] as number[],advance:0},{codes:[] as number[],advance:0},{codes:[] as number[],advance:0}];
   let offset=0;

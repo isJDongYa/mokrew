@@ -218,5 +218,16 @@ export function measurePdfTextBlock(font:Font,state:TextState,layout:PdfTextBloc
   const work={strategy:prior?'incremental':'full',firstChanged,processed,stop,reused:lines.length-processed,
     stableAfter:processed && stop<lines.length?stop:undefined};
   if(owner)layouts.set(owner.model,{key,text:normalized,rows:structuredClone(rows)});
-  return {lines,params,work,usedWidth,usedHeight,overflow:usedWidth>layout.width+.01||usedHeight>layout.height+.01};
+  // Offsets share the normalized UTF-16 coordinates used by line selection.
+  // Report entire line-break units: clipping midway through a glyph is not a
+  // legal partial fit. Preserve empty trailing paragraphs as caret ranges.
+  const unfitted=lines.flatMap((line,index)=>{
+    const across=line.x+line.width>layout.width+.01;
+    const below=-line.y+state.fontSize>layout.height+.01;
+    const trailing=index===lines.length-1 && usedHeight>layout.height+.01;
+    if(!across&&!below&&!trailing)return [];
+    return [{start:line.start,end:line.end,line:index,
+      reason:across&&below?'both':across?'width':below?'height':'spacing'}];
+  });
+  return {lines,params,work,usedWidth,usedHeight,overflow:unfitted.length>0,unfitted};
 }
