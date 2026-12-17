@@ -847,6 +847,7 @@ try {
       nativeModel3d: ['./check-pptx-native-model3d-desktop.mjs', 'pptxNativeModel3dFixtures', 'checkPptxNativeModel3dDesktop'],
       lateFrame: ['./check-pptx-late-frame-desktop.mjs', 'lateFrameFixtures', 'checkLateFrame'],
       slideWindows: ['./check-pptx-view-pair-desktop.mjs', 'slideWindowsFixtures', 'checkSlideWindows'],
+      taskLifetime: ['./check-pptx-task-lifetime-desktop.mjs', 'taskLifetimeFixtures', 'checkTaskLifetime'],
       flowViews: ['./check-pptx-flow-views-desktop.mjs', 'flowViewFixtures', 'checkFlowViews'],
       measureEnvironment: ['./check-pptx-measurement-desktop.mjs', 'measureSamples', 'checkMeasurement'],
       fixedTextCopy: ['./check-pptx-fixed-text-desktop.mjs', 'fitCopyFixtures', 'checkFixedTextCopy'],

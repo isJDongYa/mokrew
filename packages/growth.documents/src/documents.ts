@@ -1,4 +1,4 @@
-import { DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
+import { type Binding, DocumentSessions, astRequest, branchHistory, historyNode } from './document-session.js';
 import type { FileEnvironment, ManagedCredentialEnvironment } from '@mokrew/contracts/environment';
 import type { Operations } from '@mokrew/contracts/operations';
 import { documentEngine, pdfAccessPermissions } from '@mokrew/contracts/document-engine';
@@ -1511,7 +1511,21 @@ export class Documents {
     }
     const extension = extname(target).toLowerCase();
     let bytes: Buffer;
-    if (extension === '.pptx' && Array.isArray(request.pictures)) {
+    if (extension === '.png' && request.slideId !== undefined) {
+      if (typeof request.snapshot !== 'string' || typeof request.slideId !== 'string' || !request.slideId ||
+          request.base64 !== undefined) throw new Error('请指定同一快照中的幻灯片。');
+      const provider = await this.engine(source);
+      const verify = this.sessions.guard(source, provider);
+      const page = record(await provider.project(id, { view:'presentation-print-page',
+        slideId:request.slideId, snapshot:request.snapshot, target:request.target }, signal));
+      verify(this.get(id));
+      if (page.slideId !== request.slideId || page.snapshot !== request.snapshot) {
+        throw new Error('导出页与文稿快照不一致。');
+      }
+      bytes = Buffer.from(string(page.base64, '页面输出'), 'base64');
+      if (versionOf(bytes) !== page.sha256 || bytes.subarray(0,8).toString('hex') !== '89504e470d0a1a0a')
+        throw new Error('导出页校验失败。');
+    } else if (extension === '.pptx' && Array.isArray(request.pictures)) {
       const engine = await this.engine(source);
       let result: Buffer | undefined;
       await engine.project(id,{ view:'presentation-assembly', pictures:request.pictures,pages:request.pages,
@@ -2002,17 +2016,28 @@ export class Documents {
   // A clean tab close may shed the parsed tree, never the persistent record.
   // The next preview rebuilds the same id through engine() and refreshSource().
   releasePptxEditor(id: string, client: unknown, revision: unknown): { released: boolean } {
+    const binding = this.engines.get(id);
+    const release = () => this.releaseIdlePresentation(id, revision, binding);
+    if (!this.presentationEditors.detach(id, client, () => { release() })) return { released: false };
+    return release();
+  }
+
+  private releaseIdlePresentation(id: string, revision: unknown, binding: Binding | undefined) {
     const state = this.store.read();
     const entry = state.documents?.find(doc => doc.id === id);
     const live = this.engines.get(id);
-    if (!this.presentationEditors.detach(id, client) || !entry?.shared || entry.format !== 'pptx'
+    if (!entry?.shared || entry.format !== 'pptx'
       || !entry.liveSource || !entry.path || entry.revision !== revision || entry.pending
       || entry.cursor !== entry.cleanCursor || entry.history.length || entry.protectedHistory
       || entry.password || entry.modifyPasswordCredential || entry.recoveryBase || this.pptxRequests.has(id)
-      || !live || live.provider !== this.formatEngine('pptx') || hasPresentationReferences(state, id)
-      || !this.files.existsSync(entry.path) || versionOf(this.files.readFileSync(entry.path)) !== entry.version) {
+      || !live || live !== binding || live.provider !== this.formatEngine('pptx') || hasPresentationReferences(state, id)) {
       return { released: false };
     }
+    // The file could have changed or disappeared while a writer was active.
+    // An unverified source must stay resident, including on an I/O failure.
+    try {
+      if (versionOf(this.files.readFileSync(entry.path)) !== entry.version) return { released: false };
+    } catch { return { released: false } }
     live.provider.close(id);
     this.engines.delete(id);
     this.originals.delete(id);

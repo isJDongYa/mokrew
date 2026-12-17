@@ -3,7 +3,7 @@ import type { State } from '@mokrew/contracts/schema';
 // A shared local editor can be visible in different windows and workspaces.
 // Separate ownership from document history. A caller without a client id
 // may be a legacy window, so its live entry must stay resident.
-interface Users { clients: Set<string>; busy: number; unknown: boolean }
+interface Users { clients: Set<string>; busy: number; unknown: boolean; idle?: () => void }
 export class PptxEditorUse {
   private readonly users = new Map<string, Users>();
   private readonly opening = new Map<string, { path: string; controller: AbortController }>();
@@ -28,9 +28,11 @@ export class PptxEditorUse {
   }
 
   attach(id: string, client: unknown) {
-    const users = this.users.get(id) ?? { clients: new Set<string>(), busy: 0, unknown: false };
+    const users: Users = this.users.get(id) ?? { clients: new Set<string>(), busy: 0, unknown: false };
     if (typeof client === 'string' && /^[0-9a-f-]{36}$/iu.test(client)) users.clients.add(client);
     else users.unknown = true;
+    // A newly opened window supersedes the previous close request.
+    delete users.idle;
     this.users.set(id, users);
   }
 
@@ -45,7 +47,14 @@ export class PptxEditorUse {
       if (user) held.add(user);
     }
     for (const user of held) user.busy++;
-    const release = () => { for (const user of held) user.busy-- };
+    const release = () => {
+      for (const user of held) {
+        if (--user.busy || !user.idle) continue;
+        const idle = user.idle;
+        delete user.idle;
+        idle();
+      }
+    };
     try {
       const value = run();
       if (value instanceof Promise) return value.finally(release);
@@ -57,16 +66,24 @@ export class PptxEditorUse {
     }
   }
 
-  detach(id: string, client: unknown) {
+  detach(id: string, client: unknown, whenIdle?: () => void) {
     const users = this.users.get(id);
     if (!users || typeof client !== 'string' || !users.clients.delete(client)) return false;
-    return !users.unknown && !users.clients.size && users.busy === 0;
+    if (users.unknown || users.clients.size) return false;
+    if (!users.busy) return true;
+    users.idle = whenIdle;
+    return false;
   }
 
-  forget(id: string) { this.users.delete(id) }
+  forget(id: string) {
+    const users = this.users.get(id);
+    if (users) delete users.idle;
+    this.users.delete(id);
+  }
   clear() {
     for (const { controller } of this.opening.values()) controller.abort();
     this.opening.clear();
+    for (const users of this.users.values()) delete users.idle;
     this.users.clear();
   }
 }
