@@ -26,7 +26,11 @@ export function worksheetTabStrip(app: Workbench,tabs: HTMLElement,model: Model)
   const first = button(label('第一张工作表','First worksheet'),()=>model.choose(model.tabs[0]!.index),'chevrons-left');
   const last = button(label('最后一张工作表','Last worksheet'),()=>model.choose(model.tabs.at(-1)!.index),'chevrons-right');
   first.disabled = last.disabled = model.tabs.length < 2;
-  nav.append(first,before,after,last,all);
+  nav.append(first,before,after,last);
+  const extra=element('div','worksheet-tab-navigation worksheet-tab-list');
+  extra.append(all);
+  const labels=element('div','worksheet-tab-labels');
+  labels.append(tabs,...(model.add?[model.add]:[]));
   const splitter = element('div','worksheet-tab-separator');
   splitter.tabIndex = 0;
   splitter.setAttribute('role','separator');
@@ -41,7 +45,7 @@ export function worksheetTabStrip(app: Workbench,tabs: HTMLElement,model: Model)
   rail.setAttribute('aria-orientation','horizontal');
   rail.setAttribute('aria-valuemin','0');
   rail.setAttribute('aria-label',label('工作表水平滚动','Scroll worksheet horizontally'));
-  root.append(nav,tabs,...(model.add?[model.add]:[]),splitter,rail);
+  root.append(nav,labels,extra,splitter,rail);
 
   let share = Number(localStorage.getItem(model.storage)) || 45;
   let drag: {pointer:number; x:number; start:number; width:number} | undefined;

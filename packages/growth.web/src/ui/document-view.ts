@@ -1,3 +1,4 @@
+import {openTabMenu} from './sheet-tab-menu.js';
 import {askMerge,mergePreference} from './sheet-merge-actions.js';
 import {bindSheetWindow,nativeSheetGroup,notifySheetRevision} from './sheet-window-state.js';
 import {worksheetZoomEdits} from './sheet-zoom-state.js';
@@ -1047,7 +1048,11 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       }
       if (movedSheetCursor && !restoredSheet) {
         const created = newWorksheetSelection(mutation, sheets());
-        if (created) sheetView?.restoreSelection(created);
+        if (created) {
+          sheetView?.restoreSelection(created);
+          if (mutation.kind==='workbook.addSheet'&&window.document.activeElement===window.document.body&&host.isConnected)
+            sheetView?.focus();
+        }
       }
       if (changedSheetInteraction) {
         const source = sheetHistory.get(previousCursor)?.before;
@@ -8722,56 +8727,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           ...(editable ? { axisCommand: command => tools.dispatch(command) } : {}),
           ...(editable ? { resizeTable:(sheetId,tableId,range)=>tools.dispatch({kind:'sheet.manageStructuredTable',action:'resize',sheetId,tableId,range}) } : {}),
           tabCommands,
-          ...(editable ? { sheetTools: (anchor, item) => {
-            if (!item && !tabCommands) return;
-            if (!item) {
-              const names = new Set(sheets().map(sheet=>text(sheet.name).toLocaleLowerCase()));
-              let index = names.size + 1;
-              while (names.has('sheet'+index)) index++;
-              app.form(anchor, [{ id: 'name', label: local(['工作表名', 'Sheet name']), value: 'Sheet' + index, selectText:true }],
-                values => tools.dispatch({ kind: 'workbook.addSheet', name: values.name }));
-              return;
-            }
-            const order = sheets();
-            const position = order.findIndex(entry=>entry.id===item.id);
-            const lastVisible = order.filter(entry=>entry.state !== 'hidden' && entry.state !== 'veryHidden').length <= 1;
-            const move = (next: number) => app.act(() => tabCommands?.move(item.id,next));
-            const actions:MenuAction[] = [
-              { label:local(['新建工作表','New worksheet']),icon:'plus',run:()=>app.form(anchor,[
-                {id:'name',label:local(['工作表名','Sheet name']),value:duplicateName('Sheet'+(order.length+1)),selectText:true},
-              ],values=>tools.dispatch({kind:'workbook.addSheet',name:values.name})) },
-              { label: local(['向左移动工作表','Move sheet left']), icon:'arrow-left', disabled:position<=0,
-                run:()=>move(position-1) },
-              { label: local(['向右移动工作表','Move sheet right']), icon:'arrow-right', disabled:position<0 || position>=order.length-1,
-                run:()=>move(position+1) },
-              { label: local(['工作表标签颜色','Sheet tab color']), icon:'palette', run:()=>app.form(anchor,[
-                {id:'color',label:local(['标签颜色','Tab color']),type:'color',value:'#'+(item.tabColorRgb?.slice(2) ?? '53869f')},
-              ],values => tools.dispatch({kind:'sheet.setTabColor',sheetId:item.id,rgb:'FF'+values.color?.slice(1)})) },
-              { label:local(['标签字号','Tab font size']),icon:'type',run:()=>{},
-                children:[10,11,12,14,16,18].map(size=>({label:String(size)+' px',checked:sheetView?.tabSize()===size,run:()=>sheetView?.setTabSize(size)})) },
-              { label:local(['取消隐藏','Unhide']),icon:'eye',disabled:!order.some(s=>s.state==='hidden'),run:()=>{},
-                children:order.filter(s=>s.state==='hidden').map(s=>({label:text(s.name),run:()=>command({command:{kind:'workbook.setSheetState',sheetId:s.id,state:'visible'}})})) },
-              { label: local(['清除标签颜色','Clear tab color']), icon:'eraser', disabled:!item.tabColorRgb,
-                run:()=>command({command:{kind:'sheet.setTabColor',sheetId:item.id,rgb:null}}) },
-              { label: app.tr('rename'), icon: 'pencil', run: () => app.form(anchor, [{ id: 'name', label: app.tr('name'), value: item.name }],
-                values => tabCommands?.rename(item.id,values.name ?? '')) },
-              { label: local(['复制工作表', 'Duplicate sheet']), icon: 'copy', run: () => app.form(anchor, [{ id: 'name', label: app.tr('name'), value: duplicateName(item.name) }],
-                values => tools.dispatch({ kind: 'workbook.copySheet', sheetId: item.id, name: values.name })) },
-              { label: local(['复制到其他工作簿', 'Copy to another workbook']), icon: 'files', run: () => copySheetToWorkbook(item.id,anchor) },
-              { label: local(['隐藏工作表', 'Hide sheet']), icon: 'eye-off',
-                disabled: lastVisible,
-                run: () => command({ command: { kind: 'workbook.setSheetState', sheetId: item.id, state: 'hidden' } }) },
-              { label: local(['删除工作表', 'Delete sheet']), icon: 'trash-2', danger: true, disabled: lastVisible, run: () => command({ command: { kind: 'workbook.deleteSheet', sheetId: item.id } }) },
-            ];
-            if (!tabCommands) {
-              const reason=finalized ? local(['工作簿已定稿','Workbook marked as final'])
-                : local(['工作簿结构受保护','Workbook structure is protected']);
-              const locked = actions.map(action=>action.icon==='type' ? action : {...action,disabled:true,children:undefined});
-              app.popups.menu(anchor,[{label:reason,disabled:true,run:()=>{}},...locked]);
-              return;
-            }
-            app.popups.menu(anchor,actions,{ caption:lastVisible ? local(['至少保留一张可见工作表','Keep at least one worksheet visible']) : undefined });
-          } } : {}),
+          ...(editable ? {sheetTools:(anchor,item,named)=>openTabMenu({
+            view,commands:tabCommands,order:sheets(),finalized,duplicateName,copyTo:copySheetToWorkbook,
+            theme:obj(obj(snapshot.workbook).theme),tabSize:()=>sheetView?.tabSize()??12,setTabSize:n=>sheetView?.setTabSize(n),
+          },anchor,item,named)} : {}),
         });
         if (restoreSelection) sheetView.restoreSelection(restoreSelection);
         sheetPresence.notify();

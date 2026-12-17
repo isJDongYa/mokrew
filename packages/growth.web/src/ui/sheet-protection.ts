@@ -40,7 +40,7 @@ export async function rangePasswordVerifier(view:OfficeView,sheetId:string,passw
   return verifier;
 }
 
-export function protectionAction(view:OfficeView,sheetId:string|undefined,protection:Fields,book:boolean,unlock:boolean) {
+export function protectionAction(view:OfficeView,sheetId:string|undefined,protection:Fields,book:boolean,unlock:boolean,owner?:HTMLElement) {
   const {tools}=view;
   const caption:Caption=book ? unlock?['取消工作簿结构保护','Unprotect workbook structure']:['保护工作簿结构','Protect workbook structure']
     : unlock?['取消工作表保护','Unprotect sheet']:['保护工作表','Protect sheet'];
@@ -53,7 +53,7 @@ export function protectionAction(view:OfficeView,sheetId:string|undefined,protec
     : {kind:'sheet.setProtection',sheetId,protection:null};
   const glyph=book ? unlock?'shield-off':'shield' : unlock?'lock-open':'lock';
   if(unlock && !prior) return tools.command(caption,glyph,protectedNow ? remove : undefined);
-  return tools.action(caption,glyph,anchor=>openProtectionDialog(view,sheetId,anchor.getBoundingClientRect(),
+  return tools.action(caption,glyph,anchor=>openProtectionDialog(view,sheetId,(owner??anchor).getBoundingClientRect(),
     {book,unlock,prior,remove,caption}),{disabled:(!book && !sheetId) || unlock!==protectedNow || !supported || Boolean(!unlock && prior)});
 }
 

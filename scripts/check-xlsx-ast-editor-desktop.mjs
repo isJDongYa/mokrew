@@ -194,10 +194,11 @@ export async function checkXlsxAstEditor(context) {
   const originalSheet = await retiredSheet();
   await evaluate(ui(retiredTab) + ".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
   await hit('remove the original worksheet', '[role=menuitem][aria-label="删除工作表"]');
+  await hit('confirm removing the original worksheet','.sheet-tab-dialog[open] button[aria-label="删除"]');
   await until(() => evaluate('!' + ui(retiredTab)), 'the old worksheet tab is removed from rendering');
   await gridValue('Linked summary', 'B2', '#REF!');
   const addSameName = async () => {
-    await hit('create a worksheet using the former label', '.worksheet-new-tab');
+    await evaluate(ui('.worksheet-new-tab')+'.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}))');
     const input = '.form-popover input[aria-label="工作表名"]';
     await supports(input, 'worksheet name field is visible');
     await evaluate("(() => { const input = " + ui(input) + "; input.value = 'Retired'; "

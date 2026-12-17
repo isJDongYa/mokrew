@@ -196,7 +196,7 @@ type SheetOptions = {
   copyChart?: (sheet:string,drawingId:string,width:number,height:number)=>Promise<void>;
   retainDrawing?: { sheet: string; id: string; seriesIndex?:number; previous?:string[] };
   traces?: readonly SheetTrace[];
-  sheetTools?: (anchor: HTMLElement, sheet?: Sheet) => void;
+  sheetTools?: (anchor: HTMLElement, sheet?: Sheet,named?:boolean) => void;
   tabCommands?: Parameters<typeof worksheetTabInteractions>[3];
   group?: { sheets: readonly string[]; changed(sheets: string[]): void };
   axisCommand?: SheetAxisCommand;
@@ -668,6 +668,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   }
   toolbar.append(views);
   const entryStatus = element('span', 'worksheet-entry-status');
+  let renamingTab=false;
   const traceNavigation = element('div','worksheet-trace-navigation');
   traceNavigation.hidden = true;
   if (options.clearTrace) options.statusTools.append(traceNavigation);
@@ -1168,7 +1169,11 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     changeSheet(index);
   }
   const addTab = options.sheetTools ? button(label('新建工作表','New sheet'),
-    event => options.sheetTools?.(event.currentTarget as HTMLElement),'plus','worksheet-new-tab') : undefined;
+    event=>options.sheetTools?.(event.currentTarget as HTMLElement,undefined,event.shiftKey),'plus','worksheet-new-tab') : undefined;
+  if(addTab){
+    addTab.dataset.hint=label('新建工作表 · 右键指定名称','New worksheet · Right-click to specify a name');
+    addTab.oncontextmenu=event=>{event.preventDefault();if(!addTab.disabled)options.sheetTools?.(addTab,undefined,true)};
+  }
   if (addTab) addTab.disabled=!options.tabCommands;
   const tabStrip = worksheetTabStrip(app,tabs,{
     tabs:available.map(({index},i)=>({control:tabButtons[i]!,index})),
@@ -1187,7 +1192,10 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   wrapper.append(tabStrip.root);
   if (options.tabCommands) worksheetTabInteractions(app, tabs, available.map(({sheet,index}, i) => ({
     control:tabButtons[i]!, id:sheet.id, name:sheet.name, index,
-  })), options.tabCommands, options.signal);
+  })), options.tabCommands, options.signal,options.sheets,active=>{
+    renamingTab=active;
+    updateFormula();
+  });
   const sheetStorage = () => options.storage + ':' + current?.sheet.id + (customViewGuid ? ':' + customViewGuid : '');
   const rtl = () => effectiveView()?.rightToLeft === true;
   function scrollLimits(pane:GridPane,axis:'column'|'row'): {physical:number;logical:number} {
@@ -1679,7 +1687,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     grid.classList.toggle('worksheet-editing', entry?.input === cellInput);
     const entryMode = writing ? 'committing' : point ? 'point' : entry?.mode ?? 'ready';
     grid.dataset.entryMode = entryMode;
-    const statusText = entry?.formulaIssue ?? {
+    const statusText = renamingTab ? label('编辑状态','Editing') : entry?.formulaIssue ?? {
       ready: label('就绪', 'Ready'), input: label('输入', 'Enter'), edit: label('编辑', 'Edit'),
       point: label('取址', 'Point'), committing: label('提交中', 'Applying'),
     }[entryMode];

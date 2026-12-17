@@ -17,12 +17,13 @@ const newTitle='Local readings (2)';
 const clipboardMarker='Draft inspection copied without saving origin';
 
 export async function checkXlsxWorksheetTransfer({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,resize,
-  project,savedChecklistSamples,host,call,pressEnter,mouseClick,mousePoint,ui,passed,valueOf}) {
+  project,savedChecklistSamples,host,call,pressEnter,mouseClick,mousePoint,ui,passed,valueOf},viaDialog=false) {
   const wait=(selector,caption)=>until(()=>evaluate('Boolean('+ui(selector)+')'),caption);
   const visible=(ref,value)=>until(()=>evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(value)),ref+' renders '+value);
   async function clickReady(selector,caption) {
     await until(()=>evaluate(`new Promise(resolve=>{
       const entry=${ui(selector)};
+      if(entry?.closest(".path-picker"))entry.scrollIntoView({block:"center"});
       requestAnimationFrame(()=>requestAnimationFrame(()=>{
         if (!entry?.isConnected || entry!==${ui(selector)} || entry.closest('.menu')?.getAnimations().some(item=>item.playState==='running')) {
           resolve(false);
@@ -91,11 +92,20 @@ export async function checkXlsxWorksheetTransfer({openOffice,reopenSavedOffice,s
     await call('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
     await call('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'right',buttons:2,clickCount:1});
     await call('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'right',clickCount:1});
-    await clickReady(item('复制到其他工作簿'),'copy worksheet to a real second file');
+    if(viaDialog){
+      await clickReady(item('移动或复制工作表…'),'open worksheet transfer settings');
+      const dialog='.sheet-tab-dialog[open]';
+      const book=dialog+' select[aria-label="工作簿"]';
+      await wait(book,'destination selector');
+      await valueOf(book,'other');
+      const copy=dialog+' input[aria-label="建立副本"]';
+      assert.ok(await evaluate(ui(copy)+'.checked&&'+ui(copy)+'.disabled'));
+      await clickReady(dialog+' button[aria-label="确定"]','choose the second workbook');
+    }else await clickReady(item('复制到其他工作簿'),'copy worksheet to a real second file');
     await wait(address,'managed destination workbook chooser is available');
     await evaluate(`(() => { const address=${ui(address)}; address.value=${JSON.stringify(project)}; address.form.requestSubmit() })()`);
     await wait(targetRow,'destination workbook is listed in the picker');
-    await evaluate(ui(targetRow)+'.scrollIntoView({block:"nearest"})');
+    await evaluate(ui(targetRow)+'.scrollIntoView({block:"center"})');
     await clickReady(targetRow,'destination workbook exists in the picker');
     await clickReady(picker+' .path-picker-accept','open the copy settings for the selected workbook');
     await wait(copyName,'the new name and insertion settings are visible before a native copy');
@@ -202,4 +212,9 @@ export async function checkXlsxWorksheetTransfer({openOffice,reopenSavedOffice,s
   if (savedChecklistSamples) copyFileSync(targetFile,join(savedChecklistSamples,'xlsx-visual-120-hidden-copy-reopened.xlsx'));
   console.log('XLSX-120: positioned visible and hidden copies, external-scope rejection, unchanged source and target on failure, history and native reopen checked.');
   passed('XLSX-E111');
+}
+
+export async function checkTabTransfer(ctx){
+  await checkXlsxWorksheetTransfer(ctx,true);
+  console.log('Verified U-P09 transfer via destination dialog');
 }

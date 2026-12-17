@@ -171,10 +171,10 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
     await call('Input.dispatchMouseEvent',{type:'mouseMoved',...at});
     return await evaluate(ui(add)+'?.matches(":hover")') ? at : undefined;
   },'the fixed new-sheet button remains a distinct hovered target in the narrow strip');
-  await mouse('mousePressed',addPoint,1);
+  await mouse('mousePressed',addPoint,1,8);
   assert.ok(await evaluate(ui(add)+'?.matches(":active")'));
-  await mouse('mouseReleased',addPoint,0);
-  await wait(field,'the add button opens its form while the narrow navigation arrows remain separate');
+  await mouse('mouseReleased',addPoint,0,8);
+  await wait(field,'Shift-click opens the named sheet form while the narrow navigation arrows remain separate');
   assert.deepEqual(await evaluate(`[${ui(field)}.value,${ui(field)}.selectionStart,${ui(field)}.selectionEnd]`),['Sheet7',0,6]);
   await hit('add the default sheet in the narrow strip','.form-popover button[type=submit]');
   await waitForForm();
@@ -263,7 +263,8 @@ export async function checkXlsxVisualTabs({activeDocument,call,evaluate,gridValu
   await until(async()=>!(await order()).includes(duplicate),'undo removes the duplicated tab');
   await history('重做');
   await active(duplicate);
-  await mouseClick(add);
+  const more=await mousePoint(add);
+  await mouse('mousePressed',more,1,8);await mouse('mouseReleased',more,0,8);
   await wait(field,'the fixed add button opens the default sheet name');
   assert.deepEqual(await evaluate(`[${ui(field)}.value,${ui(field)}.selectionStart,${ui(field)}.selectionEnd]`),['Sheet8',0,6]);
   await hit('submit the default new worksheet','.form-popover button[type=submit]');

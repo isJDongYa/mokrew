@@ -114,7 +114,7 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
   await graph();
   await hit('enter worksheet edit mode','.document-mode[aria-label="编辑"]');
   await wait(names,'editable worksheet tools have mounted');
-  await hit('add worksheet from the tab strip','.worksheet-new-tab');
+  await openContext(initial);await clickReady(item('新建工作表'),'name the new worksheet');
   await fillForm('Daily notes');
   await wait(tab('Daily notes'),'new native worksheet tab appears');
 
@@ -158,12 +158,14 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
   await isActive(renamed);
   await openContext(renamed);
   await clickReady(item('工作表标签颜色'),'worksheet tab color menu item');
+  await clickReady('.sheet-tab-palette button[aria-label="其他颜色…"]','choose custom tab color');
   await fillForm('#087f77','标签颜色');
   await until(async()=>(await sourceView()).tabColorRgb?.toUpperCase()==='FF087F77','worksheet tab color is set in the native model');
   await until(()=>evaluate(ui(tab(renamed))+'?.style.getPropertyValue("--sheet-tab-color").toLowerCase()==="#087f77"'),
     'native tab color is painted');
   await openContext('Retired');
   await clickReady(item('删除工作表'),'delete worksheet menu item');
+  await clickReady('.sheet-tab-dialog[open] button[aria-label="删除"]','confirm removing the worksheet');
   await until(()=>evaluate('!'+ui(tab('Retired'))),'deleted worksheet tab disappears');
   assert.equal((await gridSource(summary)).B2.formula,'#REF!');
   assert.equal((await gridSource(summary)).B2.value,'#REF!');

@@ -1,4 +1,4 @@
-import { element, input } from './dom.js';
+import { button, element, input } from './dom.js';
 import type { Workbench } from './web.js';
 
 type SheetTab = { control: HTMLButtonElement; id: string; name: string; index: number };
@@ -8,7 +8,7 @@ type Commands = {
   copy(id: string, index: number): Promise<void>;
 };
 
-export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs: readonly SheetTab[], commands: Commands, signal: AbortSignal) {
+export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs: readonly SheetTab[], commands: Commands, signal: AbortSignal,allSheets:readonly Pick<SheetTab,'id'|'name'>[],status:(active:boolean)=>void) {
   let renaming: HTMLInputElement | undefined;
   let drag: { pointer:number; start:number; x:number; y:number; sheet:SheetTab; copy:boolean;
     target?:SheetTab; after?:boolean; moving?:boolean } | undefined;
@@ -37,7 +37,9 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
       const edit = input(app.tr('name'),sheet.name);
       edit.classList.add('worksheet-tab-name');
       edit.style.minInlineSize = Math.max(92,sheet.control.offsetWidth) + 'px';
-      edit.maxLength = 31;
+      edit.style.fontSize=sheet.control.style.fontSize;
+      edit.style.minBlockSize=sheet.control.offsetHeight+'px';
+      status(true);
       renaming = edit;
       sheet.control.hidden = true;
       sheet.control.after(edit);
@@ -45,20 +47,44 @@ export function worksheetTabInteractions(app: Workbench, bar: HTMLElement, tabs:
         if (renaming !== edit) return;
         renaming = undefined;
         edit.remove();
+        if (!signal.aborted) status(false);
         sheet.control.hidden = false;
         if (restore) sheet.control.focus({ preventScroll: true });
       };
-      let saving = false;
+      let saving = false,warning = false;
       const submit = (restore: boolean, cancel = false) => {
-        if (saving || renaming !== edit) return;
+        if (warning || saving || renaming !== edit) return;
         const name = edit.value.trim();
         if (cancel || name === sheet.name) { close(restore); return }
-        if (!name || /[\\/?*:\[\]]/u.test(name) || /^'|'$/u.test(name) ||
-            tabs.some(item=>item!==sheet && item.name.toLocaleLowerCase()===name.toLocaleLowerCase())) {
-          if (!restore) {close(false);return}
-          edit.setCustomValidity(app.language.startsWith('zh')?'请输入唯一、有效的工作表名。':'Enter a valid, unique worksheet name.');
-          app.alert(edit.validationMessage);
-          edit.focus();
+        const duplicate=allSheets.some(item=>item.id!==sheet.id&&item.name.toLocaleLowerCase('und')===name.toLocaleLowerCase('und'));
+        if(duplicate||!name||[...name].length>31||/[\u0000-\u001f\\/?*:\[\]]/u.test(name)||/^'|'$/u.test(name)){
+          if(!restore){close(false);return}
+          const t=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
+          const title=duplicate?t('工作表名称重复','Duplicate worksheet name'):t('工作表名称无效','Invalid worksheet name');
+          const message=duplicate?t('此工作簿已有名为「'+name+'」的工作表，请使用其他名称。','A sheet named “'+name+'” already exists in this workbook.'):
+            t('名称不能为空，最多 31 个字符。不能含有 : \\ / ? * [ ]，也不能以单引号开头或结尾。',
+              'Enter 1 to 31 characters. Avoid : \\ / ? * [ ] and leading or trailing apostrophes.');
+          edit.setCustomValidity(message);
+          app.alert(message);
+          const alert=element('dialog','sheet-settings sheet-tab-dialog');
+          alert.setAttribute('role','alertdialog');alert.setAttribute('aria-label',title);
+          const dismiss=()=>{
+            alert.close();warning=false;
+            if(renaming===edit&&edit.isConnected){edit.focus();edit.select()}
+          };
+          const ok=button(t('确定','OK'),dismiss,undefined,'primary-button');
+          const actions=element('footer','sheet-settings-actions');actions.append(ok);
+          alert.append(element('strong','',title),element('p','',message),actions);
+          document.body.append(alert);
+          warning=true;
+          const abort=()=>alert.close();
+          signal.addEventListener('abort',abort,{once:true});
+          alert.oncancel=()=>close(true);
+          alert.onclose=()=>{
+            alert.remove();warning=false;
+            signal.removeEventListener('abort',abort);
+          };
+          alert.showModal();ok.focus();
           return;
         }
         saving = true;

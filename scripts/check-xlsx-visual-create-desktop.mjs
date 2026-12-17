@@ -91,7 +91,7 @@ export async function checkXlsxVisualCreate({activeDocument, call, evaluate, hit
   await hit('redo adding the first formula',action('重做'));
   await visible('C1','84');
   await active('C2');
-  await hit('create a second worksheet from the tab strip','.worksheet-new-tab');
+  await evaluate(ui('.worksheet-new-tab')+'.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}))');
   await wait(form+' input','the new worksheet name can be entered');
   assert.equal(await evaluate(ui(form+' input')+'.value'),'Sheet2');
   await valueOf(form+' input','Release notes');

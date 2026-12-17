@@ -2859,8 +2859,9 @@ button.worksheet-pivot-group { z-index: 2; inline-size: 14px; block-size: 14px; 
   display: flex; position: relative; flex: none; align-items: stretch; min-inline-size: 0; min-block-size: 27px;
   background: var(--chrome); border-block-start: 1px solid var(--line);
 }
+.worksheet-tab-labels { display:flex; flex:0 1 var(--worksheet-tab-width,45%); min-inline-size:26px }
 .worksheet-tabs {
-  display: flex; flex: 0 1 var(--worksheet-tab-width,45%); min-inline-size: 0;
+  display:flex; flex:0 1 auto; min-inline-size:0;
   gap: 0; overflow: auto hidden; scrollbar-width: none;
 }
 .worksheet-tab-navigation { display: flex; flex: none }
@@ -2879,17 +2880,17 @@ button.worksheet-pivot-group { z-index: 2; inline-size: 14px; block-size: 14px; 
 }
 .worksheet-tab-scrollbar::-webkit-scrollbar-thumb:hover { background: var(--sheet-heading-ink) }
 .worksheet-tab {
-  flex: none; padding: 1px 10px; border: 0; border-radius: 0;
-  background: transparent; color: var(--muted); font-size: 11px;
+  flex:none; padding:1px 10px; border:0; border-radius:0; min-block-size:calc(1em + 14px);
+  background:transparent; color:var(--muted); font-size:11px;
 }
 .worksheet-tab { box-shadow: inset 0 -2px var(--sheet-tab-color, transparent) }
-.worksheet-tab[aria-selected="true"] {
-  color: var(--text); background: var(--raised);
-  box-shadow: inset 0 -2px var(--sheet-tab-color, var(--focus)), inset 0 1px var(--focus);
+.worksheet-tab:hover { background:var(--raised) }
+.worksheet-tabs .worksheet-tab[data-grouped] { background:var(--sheet-surface); color:var(--sheet-ink,#1e2525) }
+.worksheet-tabs .worksheet-tab[aria-selected="true"] {
+  color:#077446; background:var(--sheet-surface); font-weight:600;
+  box-shadow: inset 0 -3px var(--sheet-tab-color, transparent);
 }
-.worksheet-tab[data-grouped] { background: var(--accent-fill); color: var(--text) }
 .worksheet-group-status { max-inline-size: 32ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.worksheet-tab:hover { background: var(--raised) }
 .worksheet-tab > svg { inline-size: 13px; block-size: 13px }
 .worksheet-grid-controls[hidden] { display: none }
 .worksheet-custom-views { max-inline-size: 160px; flex: none; overflow: hidden; text-overflow: ellipsis }
@@ -4775,7 +4776,7 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 .sheet-ribbon .office-group-slot[data-sheet-home=data] { order:1; background:none }
 .sheet-ribbon .office-group-slot[data-sheet-home=edit] { background:linear-gradient(var(--line),var(--line)) right center / 1px calc(100% - 14px) no-repeat }
 .sheet-ribbon [data-sheet-home=clipboard] .office-action-label,
-.sheet-ribbon [data-sheet-home=cells] .office-action:not([data-office-command-id="Rows and columns"]) .office-action-label,
+.sheet-ribbon [data-sheet-home=cells] .office-action:not([data-office-command-id="Rows and columns"]):not([data-office-command-id="Worksheet"]) .office-action-label,
 .sheet-ribbon [data-sheet-home=styles] .office-action-label { display:none }
 .sheet-ribbon [data-sheet-home=clipboard] .office-group-controls { gap:2px }
 .sheet-ribbon [data-sheet-home=clipboard] .office-primary { min-inline-size:36px; padding-inline:4px }
@@ -5854,3 +5855,14 @@ body:has(.sheet-table-resize-dialog) :is(.worksheet-table-boundary,.worksheet-ta
 .sheet-axes-dialog .sheet-settings-actions { margin-block:4px 0 }
 .sheet-axes-dialog .sheet-settings-actions button { min-inline-size:78px }
 .sheet-axes-dialog .sheet-number-status:empty { display:none }
+
+.worksheet-tab-labels .worksheet-tab-name { min-inline-size:1em; color:var(--sheet-ink,#1e2525); background:var(--sheet-surface); outline:none; border:1px solid var(--sheet-heading-ink); border-radius:0; margin:0 }
+.worksheet-grid:has(.worksheet-pane:only-child) .worksheet-scroll::-webkit-scrollbar { height:0 }
+.sheet-tab-dialog { inline-size:min(392px,94vw) }
+.sheet-tab-dialog .sheet-settings-actions button { min-inline-size:80px }
+.sheet-tab-dialog .sheet-number-status:empty { display:none }
+.sheet-tab-palette { min-inline-size:min(240px,94vw); padding:9px }
+.sheet-tab-palette strong { padding:6px 3px 3px; font-size:12px }
+.sheet-tab-swatches { display:grid; grid-template-columns:repeat(10,20px); gap:2px; padding:2px }
+.sheet-tab-swatches button { border-radius:2px; color:transparent; font-size:0; padding:0; min-inline-size:0; inline-size:20px; min-block-size:20px }
+.sheet-tab-swatches button:is(:hover,[aria-pressed=true],:focus-visible) { outline:2px solid var(--focus); outline-offset:-1px }
