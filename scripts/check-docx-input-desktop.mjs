@@ -42,6 +42,9 @@ export async function checkDocxInput({ openOffice, reopenSavedOffice, saveDocume
   await openOffice(source, paper(2));
   await click(mode('编辑'));
   await observe(editing);
+  // The initial read-only paper can be replaced once embedded fonts settle.
+  // Take real drag coordinates from the editable paper on a stable frame.
+  await evaluate('document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true)))))');
   await start(paragraph(2),0);
   const mac = await evaluate('navigator.platform.startsWith("Mac")');
   await key('ArrowRight',mac ? 1 : 2);

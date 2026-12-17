@@ -79,6 +79,7 @@ export async function checkCrossPageSelection(ctx){
     assert.deepEqual(ranges,[[...flags(4,false),...flags(4,bold)],flags(10,bold),[...flags(4,bold),...flags(4,false)]]);
     return value;
   };
+  await test.pages('cross-initial');
   await drag();
   const first=await current('drag',false);
   await shot('cross-table-drag');
@@ -93,6 +94,7 @@ export async function checkCrossPageSelection(ctx){
   await test.reopen();
   report.saved=copy.check();
   assert.notEqual(report.saved,report.input);
+  await test.pages('cross-reading');
   await drag();
   report.reading=await until(async()=>{
     const range=await test.read({scope:'selection'}).catch(()=>undefined);
