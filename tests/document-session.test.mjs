@@ -8,6 +8,31 @@ import { RunningTree } from '../dist/tree/node_modules/@mokrew/tree/dist/startup
 import { DocumentSessions, astRequest } from '../dist/tree/node_modules/@mokrew/growth.documents/dist/document-session.js';
 import { NativeFormat } from '../dist/tree/node_modules/@mokrew/document/dist/native.js';
 
+test('small Agent catalogues keep all document AST selectors and edit constraints', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'mokrew-document-catalogue-')));
+  const app = new RunningTree(join(root, 'state'));
+  t.after(async () => {
+    await app.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const catalogue = async inputBudget => {
+    const { tools } = await app.tools.requestCatalogue({ mode: 'full', inputBudget }, new AbortController().signal);
+    return Object.fromEntries(tools.map(({ name, parameters }) => [name, parameters]));
+  };
+  const small = await catalogue(23_592);
+  const full = await catalogue(128_000);
+  for (const name of ['document_read', 'document_edit', 'document_render']) {
+    const withoutHelp = JSON.stringify(full[name], (key, value) =>
+      key === 'description' && typeof value === 'string' ? undefined : value);
+    assert.deepEqual(small[name], JSON.parse(withoutHelp));
+    assert.ok(Buffer.byteLength(withoutHelp) < Buffer.byteLength(JSON.stringify(full[name])));
+  }
+  for (const key of ['word', 'xlsx', 'pptx', 'pdf']) {
+    assert.ok(small.document_read.properties[key].properties.scope);
+  }
+  assert.deepEqual(small.document_edit.required, ['id', 'revision']);
+});
+
 test('an expired callback cannot cross a rebind or a revision, closing drains writes per session', async () => {
   const engine = {};
   const sessions = new DocumentSessions(() => engine);

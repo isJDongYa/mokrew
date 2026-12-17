@@ -1597,7 +1597,19 @@ test('the session keeps its locale and renders workspace fields while the messag
   await runtime.dispatch('session.permissionMode', { id: chat.id, mode: 'full' });
   const followUp = await runtime.dispatch('message.send', { session: chat.id, language: 'zh-CN', text: 'Follow up' });
   await runtime.dispatch('message.wait', { requestId: followUp.requestId });
-  assert.equal(received[1].system, received[0].system);
+  // The prompt body is stable. The host-tool footer is per request and
+  // must describe exactly the capabilities exposed under its permission mode.
+  const body = request => {
+    const hostTools = request.tools.filter(name =>
+      ['web_', 'computer_', 'terminal_', 'external_terminal_', 'internal_terminal_',
+        'browser_', 'external_browser_', 'internal_browser_'].some(prefix => name.startsWith(prefix)));
+    const footer = '\n\nHost tools available for this request\n' + hostTools.join(', ');
+    assert.ok(request.system.endsWith(footer));
+    return request.system.slice(0, -footer.length);
+  };
+  assert.equal(body(received[1]), body(received[0]));
+  assert.ok(!received[0].tools.includes('internal_terminal_open'));
+  assert.ok(received[1].tools.includes('internal_terminal_open'));
   assert.equal(received[1].latest, 'Follow up' + permissionBlock('full'));
   assert.equal(received[1].firstUser, completed.turn.input.prompt);
   assert.ok(received[1].tools.includes('file_write'));
@@ -1605,7 +1617,7 @@ test('the session keeps its locale and renders workspace fields while the messag
   const fromVirtual = await runtime.dispatch('message.send', { session: chat.id, text: 'Check the workspace' });
   const result = await runtime.dispatch('message.wait', { requestId: fromVirtual.requestId });
   assert.equal(result.receipt.state, 'complete', result.turn.error);
-  assert.equal(received[2].system, received[0].system.replace(workspaceBlock(workspace), workspaceBlock({ ...workspace, path: null })));
+  assert.equal(received[2].system, received[1].system.replace(workspaceBlock(workspace), workspaceBlock({ ...workspace, path: null })));
   assert.match(received[2].system, /absolute `cwd`/);
   assert.equal((await runtime.dispatch('session.show', { id: chat.id })).workspaceId, workspace.id);
   const chinese = await runtime.dispatch('session.new', { language: 'zh-CN', name: '中文任务' });

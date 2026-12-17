@@ -30,7 +30,7 @@ import { hasPresentationReferences, PptxEditorUse } from './pptxEditorUse.js';
 import type { Store } from '@mokrew/storage';
 import type { ToolKit } from '@mokrew/growth.tools/toolkit';
 import { pptxSelectionReply, sessionOwner, tool, ToolExecutionError } from '@mokrew/contracts/tool';
-import type { ToolContext } from '@mokrew/contracts/tool';
+import type { Tool, ToolContext } from '@mokrew/contracts/tool';
 import { PdfLiveAccess } from './pdf-live-access.js';
 import { PdfCertificateRegistry } from './pdf-certificates.js';
 import { readWordVersion, WordFileBackups } from './word-versions.js';
@@ -41,6 +41,20 @@ import { pdfReadSelectorSchema, pdfSnapshotIdentity, readPdfSnapshot } from './p
 import { readOfficeSelection } from './reference-selection.js';
 
 type Fields = Record<string, unknown>;
+// With all four engines installed, detailed field descriptions alone can
+// trigger history compression on a short turn in a 32K context window. Keep
+// the validation schema and every AST selector identical in both catalogues.
+function documentTool(...args: Parameters<typeof tool>): Tool {
+  const definition = tool(...args);
+  const full = definition.parameters;
+  const compact: Fields = JSON.parse(JSON.stringify(full, (key, value) =>
+    key === 'description' && typeof value === 'string' ? undefined : value));
+  return {
+    ...definition,
+    parametersFor: ({ inputBudget }) => inputBudget !== undefined && inputBudget < 32_768 ? compact : full,
+  };
+}
+
 // Use the same snapshot identity for indirect and explicit DOCX reads.
 const wordReads = channel('mokrew.docx.source');
 function wordReadSource(entry: {id:string; revision:number} | {path:string; version:string}, route:string, scope?:unknown) {
@@ -3342,7 +3356,7 @@ export class Documents {
         return { ok: true, text: JSON.stringify(value), value, views: [{ type: 'document', resource: value.id, name: value.name, path: value.path }] };
       });
     }, true));
-    this.tools.register(tool('document_read', '按 id 阅读当前文档，或按 path 阅读已保存的文件。用 word、pdf、pptx 或 xlsx 指定 AST 范围。', {
+    this.tools.register(documentTool('document_read', '按 id 阅读当前文档，或按 path 阅读已保存的文件。用 word、pdf、pptx 或 xlsx 指定 AST 范围。', {
       id: text, path: text, page: { type: 'integer' }, word: wordReadSelectorSchema, pdf: pdfReadSelectorSchema,
       pptx: pptxReadSelectorSchema, xlsx: xlsxAgentSelectorSchema,
     }, [], (args, context) => {
@@ -3441,7 +3455,7 @@ export class Documents {
         }),
       };
     }, true));
-    this.tools.register(tool('document_render', '按 id 渲染当前稿或按 path 渲染保存稿。支持 PDF 页、PPTX 整页和 Office 图像资源。PPTX 省略 resource 生成本机页面 PNG，返回字体、主题、资源和结果摘要。', {
+    this.tools.register(documentTool('document_render', '按 id 渲染当前稿或按 path 渲染保存稿。支持 PDF 页、PPTX 整页和 Office 图像资源。PPTX 省略 resource 生成本机页面 PNG，返回字体、主题、资源和结果摘要。', {
       id: text, path: text, page: { type: 'integer' }, resource: text,
       slideId: text, width: { type: 'integer', minimum: 1, maximum: 4096 }, height: { type: 'integer', minimum: 1, maximum: 4096 },
       compareSaved: { type: 'boolean', description: '对比当前 PPTX 与保存版本的同一页，返回高亮差异图。' },
@@ -3519,7 +3533,7 @@ export class Documents {
         return { ok: true, text: JSON.stringify(result), value: result, views: [view], ...sensitive };
       }), [target ? { kind: 'file', value: target } : { kind: 'operation', value: value.id, label: value.name }]);
     };
-    this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
+    this.tools.register(documentTool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
       id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
       previewOnly:{type:'boolean',description:'PDF edit 可先生成候选 AST，返回影响页、节点、编译可行性与警告，不改变当前版本。'},
       previewPage:{type:'integer',minimum:1,description:'预演时可选的候选页渲染页号。'},
