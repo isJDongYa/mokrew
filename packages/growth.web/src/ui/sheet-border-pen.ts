@@ -34,7 +34,7 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
       const side=(Object.keys(dist) as Edge[]).sort((a,b)=>dist[a]-dist[b])[0]!;
       return {...addr,side,box,distance:dist[side]};
     };
-    const color=mode==='erase'?'#d65036':pen.color;
+    const color=mode==='erase'?'var(--worksheet-paper, white)':pen.color;
     const stroke=mode==='erase'?{style:'none'}:{style:pen.style,color:{kind:'rgb',rgb:'FF'+pen.color.slice(1).toUpperCase()}};
     const rect=(a:Hit,b:Hit)=>{
       const vertical=a.side==='left'||a.side==='right';
@@ -44,6 +44,27 @@ export function borderDrawingMenu(tools:OfficeTools,sheet:string|undefined,grid:
       Object.assign(preview.style,{left:(trace?x:Math.min(a.box.left,b.box.left))+'px',top:(trace?y:Math.min(a.box.top,b.box.top))+'px',
         borderColor:color,width:(trace&&vertical?0:Math.max(a.box.right,b.box.right)-Math.min(a.box.left,b.box.left))+'px',
         height:(trace&&!vertical?0:Math.max(a.box.bottom,b.box.bottom)-Math.min(a.box.top,b.box.top))+'px'});
+      preview.replaceChildren();
+      preview.dataset.pen=mode;
+      if(mode==='grid' && !trace){
+        const left=Math.min(a.box.left,b.box.left),top=Math.min(a.box.top,b.box.top);
+        const right=Math.max(a.box.right,b.box.right),bottom=Math.max(a.box.bottom,b.box.bottom);
+        const xs=new Set<number>(),ys=new Set<number>();
+        for(const cell of root.querySelectorAll<HTMLElement>('td[data-cell]')){
+          const box=cell.getBoundingClientRect();
+          if(box.right<=left||box.bottom<=top||box.left>=right||box.top>=bottom)continue;
+          if(box.right<right-0.5)xs.add(box.right-left-1);
+          if(box.bottom<bottom-0.5)ys.add(box.bottom-top-1);
+        }
+        for(const [positions,vertical] of [[xs,true],[ys,false]] as const){
+          for(const at of positions){
+            const line=element('span','worksheet-border-stroke');
+            Object.assign(line.style,vertical?{left:at+'px',top:0,width:'1px',height:'100%'}:{top:at+'px',left:0,height:'1px',width:'100%'});
+            line.style.backgroundColor=color;
+            preview.append(line);
+          }
+        }
+      }
       const range=(x:number,y:number,u:number,v:number)=>sheetColumn(Math.min(x,u))+Math.min(y,v)+':'+sheetColumn(Math.max(x,u))+Math.max(y,v);
       if(!trace){
         const area=range(a.column,a.row,b.column,b.row);

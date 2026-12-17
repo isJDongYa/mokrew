@@ -363,6 +363,8 @@ function importPresetCellStyle(root, namespaceUri, target, name) {
 function mergeStylePatch(base, patch) {
     const output = { ...stripIndex(base ?? {}), ...patch };
     for (const [key, value] of Object.entries(patch)) {
+        // A new color is a complete choice. The previous source, tint and index belong together.
+        if ((key === 'color' || key === 'foreground' || key === 'background') && value?.kind) continue;
         if (value && typeof value === 'object' && !Array.isArray(value)
             && base?.[key] && typeof base[key] === 'object' && !Array.isArray(base[key])) {
             output[key] = { ...base[key], ...value };

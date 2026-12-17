@@ -7,7 +7,7 @@ type CellStyle = SheetTextStyle & {
   horizontalMode?:string; horizontal?: string; wrapText?: boolean; borderTop?: string; borderRight?: string; borderBottom?: string; borderLeft?: string;
   fontVerticalAlign?: string;
   numberFormat?: string;
-  conditionalUnderline?: string; conditionalStrike?: boolean;
+  underlineStyle?:string; conditionalUnderline?: string; conditionalStrike?: boolean;
   diagonalBorder?: { up: boolean; down: boolean; style: string; color: string; width: number };
 };
 export type SheetBorderSide = 'borderTop' | 'borderRight' | 'borderBottom' | 'borderLeft';
@@ -101,6 +101,17 @@ export function paintSheetText(container: HTMLElement, cell: Cell, size: SheetCe
   if (style.readingOrder === 2 || style.readingOrder === 1) block.dir = style.readingOrder === 2 ? 'rtl' : 'ltr';
   else block.dir = 'auto';
   font(block, { fontFamily: 'Calibri', fontSize: 11, ...style });
+  if (!layout.angle && cell.style?.underlineStyle?.endsWith('Accounting') && style.textDecoration?.includes('underline')) {
+    block.style.textDecorationLine=style.textDecoration.replace('underline','').trim()||'none';
+    const rule=document.createElement('span');
+    rule.className='worksheet-accounting-underline';
+    const double=cell.style.underlineStyle==='doubleAccounting';
+    const pad=3*pageScale;
+    Object.assign(rule.style,{position:'absolute',left:pad+'px',right:pad+'px',
+      top:Math.max(0,Math.min(size.height-1,y+boxHeight)*pageScale-(double?3:1))+'px',
+      borderBottom:double?'3px double':'1px solid',pointerEvents:'none'});
+    container.append(rule);
+  }
   if (style.fontVerticalAlign === 'superscript' || style.fontVerticalAlign === 'subscript') {
     block.dataset.fontScript = style.fontVerticalAlign;
   }

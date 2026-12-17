@@ -1,3 +1,4 @@
+import { sheetInstalledFonts, sheetFontMatch, sheetThemeFonts, sheetPinnedFonts } from './sheet-font-catalog.js';
 import { splitTool } from './sheet-style-actions.js';
 import { button, element, icon, input } from './dom.js';
 import { object, records, solidColor, stringValue } from './office-ribbon.js';
@@ -8,10 +9,10 @@ import type { Cell } from './sheet-cell.js';
 type Paint = NonNullable<Cell['style']>;
 export type SheetFormatPreview = (paint?: Paint) => void;
 export type SheetPalette = { theme:Fields; storage:string; preview:SheetFormatPreview };
-type FormatChoice = { value:string; label:string; paint?:Paint };
+type FormatChoice = { value:string; label:string; paint?:Paint; scheme?:'major'|'minor'; group?:string };
 type FormatPicker = {
   caption:Caption; value:string; mixed:boolean; choices:FormatChoice[];
-  apply?:(value:string)=>void; preview?:SheetFormatPreview;
+  apply?:(value:string,scheme?:'major'|'minor')=>void; fontCatalog?:SheetPalette; requireInput?:boolean; preview?:SheetFormatPreview;
   parse?:(value:string)=>FormatChoice|undefined; invalid?:Caption; gallery?:boolean;
   familyStyle?:(name:string,bold:boolean,italic:boolean)=>void;
 };
@@ -39,7 +40,10 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
     control.focus({preventScroll:true});
     const panel = pickerPanel(label,spec.gallery ? 'sheet-style-gallery' : 'sheet-format-list');
     if (spec.familyStyle) panel.classList.add('sheet-font-list');
-    const entry = input(tools.label(['搜索或输入','Search or type']));
+    const entry = input(tools.label(spec.fontCatalog?['输入字体名称、首字母或拼音','Search by name, initials or pinyin']:['搜索或输入','Search or type']));
+    const pins=spec.fontCatalog && sheetPinnedFonts(spec.fontCatalog.storage+':pinned-fonts');
+    const themed=spec.fontCatalog?sheetThemeFonts(spec.fontCatalog.theme,tools):[];
+    const all=[...spec.choices];
     entry.placeholder = summary;
     const list = element('div','sheet-format-options');
     list.id = 'sheet-format-items-' + ++pickerSequence;
@@ -63,12 +67,13 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
     const commit = (choice:FormatChoice) => {
       close();
       control.focus({preventScroll:true});
-      spec.apply?.(choice.value);
+      spec.apply?.(choice.value,choice.scheme);
     };
     function track(index:number): void {
       cursor = index;
-      const active = list.children[index] as HTMLElement | undefined;
-      for (const node of list.children) node.toggleAttribute('data-active',node===active);
+      const options=list.querySelectorAll<HTMLElement>('[role=option]');
+      const active=options[index];
+      for (const node of options) node.toggleAttribute('data-active',node===active);
       if (!active) {
         entry.removeAttribute('aria-activedescendant');
         spec.preview?.();
@@ -91,18 +96,26 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
       })),{nested:true,restoreFocus:entry,onClose:()=>anchor.setAttribute('aria-expanded','false')});
     }
     function paintChoices(): void {
+      entry.removeAttribute('aria-invalid');
       const query = entry.value.trim().toLocaleLowerCase();
-      const matches = spec.choices.filter(choice=>!query || choice.label.toLocaleLowerCase().includes(query));
+      const matches = all.filter(choice=>!query || choice.label.toLocaleLowerCase().includes(query)
+        || (spec.fontCatalog && sheetFontMatch(choice.value,query)));
       const custom = query && spec.parse?.(entry.value);
       if (custom && !matches.some(choice=>choice.value===custom.value)) matches.push(custom);
       choices = spec.gallery && !expanded && !query ? matches.slice(0,12) : matches;
       more.hidden = choices.length===matches.length;
+      if (pins && !query) {
+        const fixed=pins.get();
+        choices=[...themed.map(option=>({...option,group:tools.label(['主题字体','Theme fonts'])})),
+          ...fixed.map(value=>({value,label:value,paint:{fontFamily:value},group:tools.label(['已固定字体','Pinned fonts'])})),
+          ...choices.filter(entry=>!fixed.includes(entry.value)).map(entry=>({...entry,group:tools.label(['所有字体','All fonts'])}))];
+      }
       list.replaceChildren(...choices.map((choice,index)=>{
         const pick = button(choice.label,()=>commit(choice),undefined,'sheet-format-choice');
         pick.id = list.id + '-' + index;
         pick.dataset.styleChoice = choice.value;
         pick.setAttribute('role','option');
-        pick.setAttribute('aria-selected',String(!spec.mixed && choice.value===spec.value));
+        pick.setAttribute('aria-selected',String(!spec.mixed && !choice.scheme && choice.value===spec.value));
         pick.tabIndex = -1;
         pick.addEventListener('pointerdown',event=>event.preventDefault());
         pick.addEventListener('pointerenter',()=>spec.preview?.(choice.paint));
@@ -121,32 +134,69 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
           arrow.addEventListener('click',event=>{ event.stopPropagation(); openFamily(pick,choice) });
           pick.append(arrow);
         }
-        return pick;
+        if (!pins) return pick;
+        const row=element('div','sheet-font-row');
+        if (choice.group && choice.group!==choices[index-1]?.group) row.append(element('div','sheet-font-heading',choice.group));
+        if (choice.scheme) pick.dataset.fontScheme=choice.scheme;
+        else {
+          const pinned=pins.get().includes(choice.value);
+          const pin=button(tools.label(pinned?['取消固定','Unpin']:['固定','Pin'])+' '+choice.value,()=>{
+            pins.toggle(choice.value);
+            paintChoices();
+            entry.focus({preventScroll:true});
+            list.scrollTop=0;
+          },'pin','sheet-font-pin');
+          pin.setAttribute('aria-pressed',String(pinned));
+          pin.dataset.fontPin=choice.value;
+          row.append(pin);
+        }
+        row.append(pick);
+        return row;
       }));
       status.textContent = choices.length ? '' : tools.label(['没有匹配项','No matches']);
       track(-1);
+      if (query && pins && choices.length) {
+        const exact=choices.findIndex(choice=>choice.value.toLocaleLowerCase()===query);
+        track(Math.max(exact,0));
+      }
     }
     entry.addEventListener('input',paintChoices);
     entry.addEventListener('keydown',event=>{
       if (event.isComposing) return;
       if (event.key==='ArrowRight' && spec.familyStyle && cursor>=0) {
         event.preventDefault();
-        openFamily(list.children[cursor] as HTMLElement, choices[cursor]!);
+        openFamily(list.querySelectorAll<HTMLElement>('[role=option]')[cursor]!, choices[cursor]!);
       } else if (event.key==='ArrowDown' || event.key==='ArrowUp') {
         event.preventDefault();
         if (!choices.length) return;
-        const next = cursor<0 ? event.key==='ArrowDown' ? 0 : choices.length-1 : cursor+(event.key==='ArrowDown' ? 1 : -1);
+        const selected=spec.requireInput && cursor<0 && !spec.mixed ? choices.findIndex(item=>item.value===spec.value) : cursor;
+        const next = selected<0 ? event.key==='ArrowDown' ? 0 : choices.length-1 : selected+(event.key==='ArrowDown' ? 1 : -1);
         track((next+choices.length)%choices.length);
       } else if (event.key==='Enter') {
         event.preventDefault();
         const exact = entry.value.trim().toLocaleLowerCase();
         const chosen = choices[cursor] ?? (exact ? choices.find(choice=>choice.label.toLocaleLowerCase()===exact)
-          ?? spec.parse?.(entry.value) ?? (choices.length===1 ? choices[0] : undefined) : current);
+          ?? spec.parse?.(entry.value) ?? (!spec.requireInput && choices.length===1 ? choices[0] : undefined) : spec.requireInput?undefined:current);
         if (chosen) commit(chosen);
-        else status.textContent = tools.label(spec.invalid ?? ['请选择一项','Choose an option']);
+        else {
+          status.setAttribute('aria-live','assertive');
+          entry.setAttribute('aria-invalid','true');
+          status.textContent = tools.label(spec.invalid ?? ['请选择一项','Choose an option']);
+          entry.select();
+        }
       }
     });
     paintChoices();
+    if (spec.fontCatalog) void sheetInstalledFonts().then(families=>{
+      if (!panel.isConnected) return;
+      const known=new Set(all.map(choice=>choice.value.toLowerCase()));
+      for (const value of families) if (!known.has(value.toLowerCase())) {
+        all.push({value,label:value,paint:{fontFamily:value}});
+        known.add(value.toLowerCase());
+      }
+      panel.dataset.installedFonts=String(families.length);
+      if (families.length && !entry.value) paintChoices();
+    });
     if (spec.parse) {
       const box=control.getBoundingClientRect();
       entry.classList.add('sheet-in-place');
@@ -159,6 +209,10 @@ export function sheetFormatPicker(tools:OfficeTools, spec:FormatPicker): HTMLBut
       spec.preview?.();
       control.setAttribute('aria-expanded','false');
     });
+    if (spec.fontCatalog) {
+      entry.placeholder=entry.getAttribute('aria-label')??summary;
+      entry.focus({preventScroll:true});
+    }
     if (spec.parse) {
       entry.select();
       list.querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'});
@@ -291,11 +345,11 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
       panel.append(group);
     };
     panel.append(option(special,false));
-    colorGroup(['工作簿主题','Workbook theme'],records(palette.theme.palette).flatMap(item=>{
+    const bases=records(palette.theme.palette).flatMap(item=>{
       const color = solidColor(item.color),role = stringValue(item.role);
       return color && typeof item.index==='number' ? [{key:'theme:'+item.index,
         label:tools.label(themeLabels[role] ?? [role,role])+' · '+color,swatch:color,source:{kind:'theme',index:item.index}}] : [];
-    }));
+    });
     const theme=records(palette.theme.palette);
     const variants=Array.from({length:5},(_,i)=>theme.flatMap(item=>{
       const shade=records(item.variants)[i],role=stringValue(item.role);
@@ -307,9 +361,42 @@ export function sheetColorPicker(tools:OfficeTools, role:'fill'|'font', style:Fi
       return [{key:'theme:'+item.index+':'+shade.tint,label:name,swatch:color,
         source:{kind:'theme',index:item.index,tint:shade.tint}}];
     })).flat();
-    colorGroup(['主题变体','Theme variants'],variants);
+    const colors=[...bases,...variants];
+    const link=(color:Color)=>Number(color.source?.index)>=10;
+    colorGroup(['工作簿主题','Workbook theme'],colors.filter(color=>!link(color)));
     colorGroup(['标准色','Standard colors'],standardColors.flatMap(hex=>explicitColor(hex) ?? []));
     colorGroup(['最近使用的颜色','Recent colors'],recent());
+    colorGroup(['链接颜色','Link colors'],colors.filter(link));
+    const other=button(tools.label(['其他颜色…','More colors…']),()=>{
+      const child=pickerPanel(tools.label(['其他颜色','More colors']),'sheet-color-dialog');
+      const sample=element('span','sheet-color-sample');
+      const form=element('form','sheet-color-custom');
+      const value=input(tools.label(['颜色值','Color value']),visible);
+      value.maxLength=9;
+      const update=()=>{
+        const next=explicitColor(value.value);
+        sample.style.backgroundColor=next?.swatch??'transparent';
+        value.setAttribute('aria-invalid',String(!next));
+        preview(next);
+      };
+      const ok=button(tools.label(['确定','OK']),()=>{},undefined,'flat-button');
+      ok.type='submit';
+      const cancel=button(tools.label(['取消','Cancel']),()=>leave(),undefined,'flat-button');
+      form.append(value,ok,cancel);
+      child.append(sample,form);
+      const leave=tools.app.popups.open(other,child,false,false,'right',()=>{preview();other.focus({preventScroll:true})});
+      value.addEventListener('input',update);
+      form.addEventListener('submit',event=>{
+        event.preventDefault();
+        const color=explicitColor(value.value);
+        if(!color){update();value.select();return}
+        leave();
+        choose(color);
+      });
+      update();value.focus({preventScroll:true});value.select();
+    },undefined,'sheet-color-action');
+    other.setAttribute('aria-haspopup','dialog');
+    panel.append(other);
     const custom = element('form','sheet-color-custom');
     const field = input(tools.label(['自定义颜色','Custom color']),visible);
     field.placeholder = '#RRGGBB';

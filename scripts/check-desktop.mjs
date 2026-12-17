@@ -206,6 +206,9 @@ try {
     const modules = {
       styles: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyles'],
       styleContext: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyleContext'],
+      cellPaint: ['./check-xlsx-cell-paint-desktop.mjs', 'cellPaintFixtures', 'checkCellPaint'],
+      cellEdges: ['./check-xlsx-cell-edges-desktop.mjs', 'cellEdgeFixtures', 'checkCellEdges'],
+      fontPalette: ['./check-xlsx-font-palette-desktop.mjs', 'fontPaletteFixtures', 'checkXlsxFontPalette'],
       formatPickers: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxFormatPickers'],
       quickFormat: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxQuickFormat'],
       formulas: ['./check-xlsx-scalar-functions-desktop.mjs', 'xlsxFormulaFixtures', 'checkXlsxFormulas'],

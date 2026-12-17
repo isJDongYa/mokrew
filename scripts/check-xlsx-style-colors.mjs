@@ -422,3 +422,24 @@ for label,data,valid in json.load(sys.stdin):
       assert.equal(result.status,0,String(result.stderr));
     });
 }
+
+test('a replacement color cannot inherit a previous theme tint',()=>{
+  const session=blank('replace-color.xlsx',opts);
+  const apply=color=>session.apply({kind:'sheet.setRangeStyle',sheetId,range:'D4',
+    style:{font:{color},fill:{pattern:'darkGrid',foreground:color,background:color}}});
+  const verify=doc=>{
+    const style=model(doc).cellPresentations.get('D4').resolvedStyle;
+    for(const swatch of [style.font.color,style.fill.foreground,style.fill.background]){
+      assert.equal(swatch.kind,'rgb');
+      assert.equal(swatch.rgb,'FFFF0000');
+      assert.equal(swatch.tint,undefined);
+    }
+  };
+  try {
+    apply({kind:'theme',index:6,tint:.6});
+    apply({kind:'rgb',rgb:'FFFF0000'});
+    verify(session);
+    const saved=read(session.serialize());
+    try {verify(saved)}finally{saved.close()}
+  } finally { session.close() }
+});

@@ -1,10 +1,10 @@
 import { sheetColumn, sheetRange, sheetRangeAxis } from '@mokrew/document/sheet-layout';
-import { borderControl, splitTool, styleRanges } from './sheet-style-actions.js';
+import { borderControl, splitTool, styleRanges, sheetFontSizes } from './sheet-style-actions.js';
 import { element } from './dom.js';
 import type { Anchor, MenuAction } from './dom.js';
 import { numeric, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeOption, OfficeTools } from './office-ribbon.js';
-import { fontSizes, typefaces } from './office-workbench.js';
+import { typefaces } from './office-workbench.js';
 import type { SheetSelection } from './office-workbench.js';
 import type { createSheetClipboard, SheetPasteMode } from './sheet-clipboard.js';
 import type { Cell } from './sheet-cell.js';
@@ -55,9 +55,14 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
   mixed: SheetSelection['mixedStyles'] = [],borderItems:()=>MenuAction[]=()=>[]) {
   const dispatch = (fields: Fields | undefined) => { if (fields) tools.app.act(() => tools.dispatch(fields)) };
   const allowed = Boolean(styleCommand({}));
+  const lineKey=palette.storage+':underline';
+  const remembered=localStorage.getItem(lineKey);
   const toggle = (property: FontToggle, caption: Caption, icon: string) => {
     const {pressed,uncertain,format} = sheetFontToggle(style,mixed,property);
-    const control = sheetStyleButton(tools,caption,icon,styleCommand,format,{pressed,compact:true});
+    const apply=property==='underline'&&!pressed&&['double','doubleAccounting'].includes(remembered??'')
+      ? {font:{underline:remembered}} : format;
+    const control = sheetStyleButton(tools,caption,icon,styleCommand,apply,{pressed,compact:true});
+    if (property==='underline') control.dataset.underline=remembered??'single';
     if (uncertain) control.setAttribute('aria-pressed','mixed');
     if(property==='strike')return control;
     const key = property[0]!.toUpperCase();
@@ -69,8 +74,11 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
   const borders=borderControl(tools,styleCommand,palette.storage,mixed.includes('border'),borderItems());
   const line=mixed.includes('underline')?'':stringValue(style.underlineStyle)||(!sheetFontFlags(style).underline?'none':style.textDecorationStyle==='double'?'double':'single');
   const options=tools.menu(['下划线样式','Underline style'],'chevron-down',[
-    ['single','单下划线','Single underline'],['double','双下划线','Double underline'],['doubleAccounting','会计用双下划线','Double accounting underline'],['none','无下划线','No underline'],
-  ].map(([value,zh,en])=>tools.item([zh!,en!],styleCommand({font:{underline:value}}),value===line?'check':undefined)),true,'position');
+    ['single','下划线','Single underline'],['double','双下划线','Double underline'],['doubleAccounting','会计用双下划线','Double accounting underline'],
+  ].map(([value,zh,en])=>({
+    label:tools.label([zh!,en!]),checked:value===line,
+    run:()=>{localStorage.setItem(lineKey,value!);dispatch(styleCommand({font:{underline:value}}))},
+  })),true,'position');
   options.disabled=!allowed;
   const fill = sheetColorPicker(tools,'fill',style,mixed.includes('fill'),palette,allowed
     ? color=>dispatch(styleCommand({fill:color ? {pattern:'solid',foreground:color} : {pattern:'none'}})) : undefined);
@@ -88,12 +96,12 @@ export function sheetFontControls(tools: OfficeTools, style: Fields, styleComman
   if (family && !names.some(choice=>choice.value===family)) names.unshift(fontChoice(family));
   return [
     sheetFormatPicker(tools,{caption:['字体','Font family'],value:family,mixed:mixed.includes('fontFamily'),choices:names,
-      parse:raw=>raw.trim() && raw.trim().length<=255 ? fontChoice(raw.trim()) : undefined,preview:palette.preview,
+      fontCatalog:palette,preview:palette.preview,
       familyStyle:allowed ? (name,bold,italic)=>dispatch(styleCommand({font:{name,bold,italic,scheme:'none'}})) : undefined,
-      apply:allowed ? value=>dispatch(styleCommand({font:{name:value,scheme:'none'}})) : undefined}),
+      apply:allowed ? (value,scheme)=>dispatch(styleCommand({font:{name:value,scheme:scheme??'none'}})) : undefined}),
     sheetFormatPicker(tools,{caption:['字号','Font size'],value:points,mixed:mixed.includes('fontSize'),
-      choices:[...new Set([...fontSizes.map(([value])=>value),...(size(points) ? [points] : [])])].sort((a,b)=>Number(a)-Number(b)).map(sizeChoice),
-      parse:size,invalid:['字号必须介于 1 和 409 磅之间','Font size must be between 1 and 409 pt'],preview:palette.preview,
+      choices:sheetFontSizes.map(points=>sizeChoice(String(points))),requireInput:true,
+      parse:size,invalid:['字号无效，请输入 1 到 409 之间的数值','Font size must be between 1 and 409 pt'],preview:palette.preview,
       apply:allowed ? value=>dispatch(styleCommand({font:{size:Number(value)}})) : undefined}),
     toggle('bold',['加粗','Bold'],'bold'),
     toggle('italic',['斜体','Italic'],'italic'),

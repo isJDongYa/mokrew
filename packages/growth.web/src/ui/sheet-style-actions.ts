@@ -3,14 +3,14 @@ import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { element } from './dom.js';
 import { numeric, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTools } from './office-ribbon.js';
-import { fontSizes } from './office-workbench.js';
+export const sheetFontSizes=[8,9,10,11,12,14,16,18,20,22,24,26,28,36,48,72] as const;
 import type { SheetSelection } from './office-workbench.js';
 
 export type StyleCommand = (patch: Fields|null)=>Fields|undefined;
 
 export function stepSize(tools:OfficeTools, style:Fields, command:StyleCommand, up:boolean) {
   const size=numeric(style.fontSize) || Number(style.fontSize) || 11;
-  const sizes=[1,...fontSizes.map(([size])=>Number(size)),409];
+  const sizes=[1,...sheetFontSizes,409];
   const next=(up?sizes:sizes.reverse()).find(value=>up ? value>size : value<size);
   const control=tools.command(up?['增大字号','Grow font']:['减小字号','Shrink font'],up?'zoom-in':'zoom-out',
     next ? command({font:{size:next}}) : undefined,{compact:true});
@@ -111,11 +111,12 @@ export function styleRanges(selection:Pick<SheetSelection,'sheet'|'range'|'range
 export function borderControl(tools:OfficeTools,command:StyleCommand,storage:string,mixed:boolean,extra:MenuAction[]=[]) {
   const key=storage+':range-border';
   const choices:[string, Caption][]=[
+    ['none',['无框线','No borders']],
     ['all',['▦ 所有框线','▦ All borders']],['outside',['□ 外侧框线','□ Outside borders']],
     ['thickOutside',['粗匣框线','Thick box border']],['table',['全表框线','Table borders']],
-    ['inside',['┼ 内部框线','┼ Inside borders']],['bottom',['⊔ 下框线','Bottom border']],
+    ['bottom',['⊔ 下框线','Bottom border']],
     ['top',['上框线','Top border']],['left',['左框线','Left border']],['right',['右框线','Right border']],
-    ['none',['无框线','No borders']],
+    ['inside',['┼ 内部框线','┼ Inside borders']],
   ];
   const apply=(id:string)=>{
     const patch=command({rangeBorder:borderPreset(id)});
@@ -123,9 +124,18 @@ export function borderControl(tools:OfficeTools,command:StyleCommand,storage:str
     localStorage.setItem(key,id);
     tools.app.act(()=>tools.dispatch(patch));
   };
-  const selected=choices.find(([id])=>id===localStorage.getItem(key))??choices[0]!;
+  const selected=choices.find(([id])=>id===localStorage.getItem(key))??choices[1]!;
   const main=tools.action(['边框','Borders'],'grid-2x2',()=>apply(selected[0]),{disabled:!command({}),compact:true});
   main.dataset.hint=tools.label(selected[1]);
+  main.dataset.borderPreset=selected[0];
+  const mark=element('span','sheet-border-sample');
+  mark.setAttribute('aria-hidden','true');
+  for(const edge of outerEdges) {
+    const on=['all','outside','thickOutside','table',edge].includes(selected[0]);
+    mark.style.setProperty('border-'+edge,on?(['table','thickOutside'].includes(selected[0])?'2px solid':'1px solid'):'1px dotted');
+  }
+  if(['all','inside','table'].includes(selected[0]))mark.dataset.interior='';
+  main.replaceChildren(mark);
   if (mixed) main.setAttribute('aria-pressed','mixed');
   const arrow=tools.menu(['边框预设','Border presets'],'chevron-down',[...choices.map(([id,label])=>({
     label:tools.label(label),icon:selected[0]===id?'check':undefined,run:()=>apply(id),
