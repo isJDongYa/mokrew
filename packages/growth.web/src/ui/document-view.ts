@@ -4073,7 +4073,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const restoreProperty=pdfPropertyFocus && document?.revision!==pdfPropertyFocus.revision && !pdfReselect;
     if (!document || properties.hidden || focusInInspector && !restoreProperty
       && (document.format !== 'pptx' || active.matches('input,select,textarea'))) return;
-    if (document.format==='pdf' && pdfReviewVisible && inspector.querySelector('[data-pdf-review-menu-open]')) return;
+    if (document.format==='pdf' && pdfReviewVisible) {
+      if (inspector.querySelector('[data-pdf-review-menu-open]')) return;
+      // A modal reply owns focus outside the inspector. A late page refresh
+      // must leave its anchor mounted until the document or revision changes.
+      const reply=inspector.querySelector<HTMLElement>('[data-pdf-review-reply]');
+      if (reply && document.mode==='edit' && reply.dataset.pdfReviewReply===document.id+':'+document.revision) return;
+    }
     const focusedRow = focusInInspector ? active.closest<HTMLElement>('[data-slide-object]')?.dataset.slideObject : undefined;
     const focusedIndex = focusInInspector ? [...active.parentElement?.children ?? []].indexOf(active) : -1;
     const heading = propertiesTitle.querySelector('span');
@@ -4373,6 +4379,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         },showReviewAnnotation,downloadDocumentResource,pdfExpandedThreads,renderInspector,pdfReviewDisplay,
         {hidden:hidePdfReview,toggle:togglePdfReviewVisibility,excerpt:item=>pdfReader?.markupExcerpt(item)},
         document.mode==='edit' && snapshot.pdfCertifiedAnnotationsOnly!==true && obj(snapshot.pdfAccess).annotate!==false ? {
+          revisionKey:document.id+':'+document.revision,
           selection:selectedPdfAnnotations,
           changed:()=>pdfReader?.refreshAnnotationBatch(),
           async apply(edits) {

@@ -464,6 +464,12 @@ try {
   const pdfScenarios = [];
   if (process.env.MOKREW_PDF_SCENARIO) {
     const modules = {
+      ...(process.env.MOKREW_PDF_SCENARIO==='linkedHighlight' ? {
+        linkedHighlight: ['./check-pdf-markup-pairs-desktop.mjs','linkedSample','checkLinkedHighlight'],
+      } : {}),
+      ...(process.env.MOKREW_PDF_SCENARIO==='rotatedHighlight' ? {
+        rotatedHighlight: ['./check-pdf-markup-pairs-desktop.mjs','rotatedSample','checkRotatedHighlight'],
+      } : {}),
       ...(process.env.MOKREW_PDF_SCENARIO==='graphicsRevisions' ? {
         graphicsRevisions: ['./check-pdf-graphics-desktop.mjs','graphicsSamples','checkGraphics'],
       } : {}),

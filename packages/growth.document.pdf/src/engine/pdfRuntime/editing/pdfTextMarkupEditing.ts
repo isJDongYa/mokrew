@@ -67,7 +67,12 @@ export function createPdfTextMarkupAppearanceStream(markupType, quadPoints, colo
                 }),
             }),
         }),
-        Group: dict({ S: name('Transparency'), CS: name('DeviceRGB'), I: true }),
+        // A highlighter must multiply against the existing page. An isolated
+        // group would first blend it with an empty backdrop, then paint it
+        // onto the page with Normal compositing.
+        ...(markupType === 'Highlight' ? {} : {
+            Group: dict({ S: name('Transparency'), CS: name('DeviceRGB'), I: true }),
+        }),
     });
 }
 

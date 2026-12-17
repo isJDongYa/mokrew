@@ -36,6 +36,7 @@ export function pdfReviewAnnotations(index: Fields[], author='',display?:PdfRevi
 export function mountPdfReview(app: Workbench, target: HTMLElement, index: Fields[], selected: string, author: string,
   filter: (author: string) => void, show: (annotation: Fields) => void, download: (id: string, name: string) => Promise<void>,
   expanded: Set<string>, refresh: () => void, display:PdfReviewDisplay, visibility:{hidden:boolean;toggle:()=>Promise<void>;excerpt?:(item:Fields)=>string|undefined}, batch?: {
+    revisionKey:string;
     selection:Set<string>;
     changed:()=>void;
     apply:(commands:Fields[])=>Promise<void>;
@@ -131,6 +132,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     dialog.append(heading,form);
     const detach=new MutationObserver(()=>{if (!panel.isConnected && dialog.open) dialog.close()});
     dialog.addEventListener('close',()=>{
+      delete panel.dataset.pdfReviewReply;
       detach.disconnect();
       dialog.remove();
       if (anchor.isConnected && document.activeElement===document.body) anchor.focus({preventScroll:true});
@@ -151,6 +153,7 @@ export function mountPdfReview(app: Workbench, target: HTMLElement, index: Field
     document.body.append(dialog);
     detach.observe(target.ownerDocument.body,{childList:true,subtree:true});
     dialog.showModal();
+    if (batch) panel.dataset.pdfReviewReply=batch.revisionKey;
     contents.focus();
   }
   const clear=button(local('清除批注多选','Clear annotation selection'),()=>{

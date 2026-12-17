@@ -2269,7 +2269,13 @@ export async function checkPdfLocalReviewFocusDesktop(ctx){
   await hit('close search',panel+action('关闭查找结果'));
   await hit('original note',cardFor(pinCaption));await startReply();
   await until(()=>evaluate(ui(body)+'?.value==="Hold until clearance"'),'keep text while switching');
+  await evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))');
+  assert.equal(await evaluate('document.activeElement==='+ui(body)+'&&'+ui(body)+'?.value==="Hold until clearance"'),true);
   await hit('discard reply','dialog.pdf-review-reply[open] '+action('取消'));
+  await until(()=>evaluate('!'+ui(body)),'discard the restored reply');
+  await startReply();
+  await until(()=>evaluate('document.activeElement==='+ui(body)+'&&'+ui(body)+'?.value===""'),'discarded reply stays empty');
+  await hit('close empty reply','dialog.pdf-review-reply[open] '+action('取消'));
   assert.equal(await cursor(ctx),0);
   assert.deepEqual(await annotations(ctx),initial);
   assert.deepEqual(readFileSync(join(project,C)),source);
