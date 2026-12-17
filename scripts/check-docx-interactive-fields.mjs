@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { unzipSync } from 'fflate';
-import { autoTextName, autoTextValue, interactiveFieldFixtures, routingAnswer, terminalDefault } from './docx-interactive-field-cases.mjs';
+import { glossaryFields, autoTextName, autoTextValue, interactiveFieldFixtures, routingAnswer, terminalDefault } from './docx-interactive-field-cases.mjs';
 import { createDocxDocumentSession as open } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
 const samples = resolve(process.argv[2] ?? '../../test_echo_code/test1');
@@ -44,6 +44,14 @@ test('DOCX-V023 ASK writes a native bookmarked response and updates the matching
   assert.equal(cacheByPrefix(reopened, 'Repeated reporting period:'), routingAnswer);
   assert.equal(cacheByPrefix(reopened, 'Frozen reporting period:'), 'Signed earlier');
   assert.equal(field(reopened, 'ASK ').result, routingAnswer);
+  const refs=bodyFields(reopened).filter(f=>/^REF\s+RoutingPeriod\b/iu.test(f.instruction));
+  assert.equal(refs.length,3);
+  const refresh={kind:'word.refreshFields',fieldIds:refs.map(f=>f.id),report:true};
+  const before=reopened.ast();
+  const result=reopened.apply(refresh);
+  assert.deepEqual(result.diagnostics.map(d=>d.reason),['field-unchanged','field-unchanged','field-locked']);
+  assert.equal(reopened.ast(),before);
+  assert.deepEqual(reopened.serialize(),saved);
   const bookmark = reopened.ast().word.bookmarks.find(item => item.name === 'RoutingPeriod');
   assert.equal(bookmark.startParagraphId, ask.paragraphId);
   assert.equal(bookmark.endParagraphId, ask.paragraphId);
@@ -93,4 +101,43 @@ test('DOCX-V026 filters a native AUTOTEXTLIST by style, retains the tip, and per
     mkdirSync(output, { recursive: true });
     writeFileSync(join(output, 'interactive-field-register-native-saved.docx'), saved);
   }
+});
+
+test('WF-005 AUTOTEXT preserves rich runs and leaves missing or locked caches intact',()=>{
+  const input=glossaryFields(initial);
+  const session=open(name,input);
+  const originalFields=bodyFields(session);
+  const values=s=>bodyFields(s).map(f=>f.result);
+  const expected=['OLD','OLD','Locked','OLD','OLD','Locked'];
+  assert.deepEqual(values(session).slice(0,6),expected);
+  const check=s=>{
+    const next=values(s);
+    assert.deepEqual(next.slice(0,6),[autoTextValue,'OLD','Locked',autoTextValue,'OLD','Locked']);
+    assert.deepEqual(next.slice(6),originalFields.slice(6).map(f=>f.result));
+    assert.deepEqual(bodyFields(s).map(f=>f.instruction),originalFields.map(f=>f.instruction));
+    for(const i of [0,3]){
+      const p=s.ast().word.blocks.find(p=>p.id===bodyFields(s)[i].paragraphId);
+      const span=p.runs.findIndex(r=>r.text==='Check the ');
+      assert.notEqual(span,-1);
+      assert.equal(p.runs[span].bold,true);
+      assert.equal(p.runs[span].color,'#234599');
+      assert.equal(p.runs[span+1].italic,true);
+    }
+  };
+  const refresh=s=>s.apply({kind:'word.refreshFields',report:true,fieldIds:bodyFields(s).slice(0,6).map(f=>f.id)});
+  const result=refresh(session);
+  assert.deepEqual(result.changedParts,['word/document.xml']);
+  check(session);
+  assert.ok(session.undo());
+  assert.deepEqual(session.serialize(),input);
+  assert.ok(session.redo());
+  check(session);
+  const saved=session.save();
+  const reopened=open(name,saved);
+  check(reopened);
+  const original=unzipSync(input),after=unzipSync(saved);
+  for(const path of Object.keys(original))if(path!=='word/document.xml')assert.deepEqual(after[path],original[path],path);
+  assert.deepEqual(refresh(reopened).changedParts,[]);
+  assert.deepEqual(reopened.serialize(),saved);
+  if(output)writeFileSync(join(output,'wf005.docx'),saved);
 });

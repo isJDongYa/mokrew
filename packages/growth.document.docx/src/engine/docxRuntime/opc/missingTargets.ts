@@ -1,7 +1,8 @@
 import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import type { DocxArchiveReader } from '../ast/xmlPart.js';
 
-export type MissingDocxTarget = Readonly<{ part: string; id: string; target: string }>;
+import type { MissingDocxTarget } from '../ast/nativeReferences.js';
+export type { MissingDocxTarget } from '../ast/nativeReferences.js';
 
 export function findMissingDocxTargets(entries: DocxArchiveReader,
   sets: ReturnType<typeof parseOoxmlPackageModel>['relationshipSets']): MissingDocxTarget[] {

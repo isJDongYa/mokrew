@@ -1,13 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part09.mjs
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { nextDocumentIdentifierBytes } from '@mokrew/document/opc/opc/documentIdentifier';
+import { nextDocumentIdentifierBytes } from './wordIdentifiers.js';
 import { insertWordSetting } from './wordSettingsOrder.js';
 import { wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
 import { OOXML_NAMESPACE, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, parseOoxmlXml, serializeOoxmlXml, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/index';
-import { createOoxmlPartLookup, officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
+import { createOoxmlPartLookup, opcPartComparisonKey, officePackageFromArchive, readArchiveText, writeArchiveText, } from '@mokrew/document/opc/opc/package';
 import { syntheticWordParagraphId } from '../../wordIdentifiers.js';
 import { findWordCustomXmlParent, parseWordCustomXmlStores, resolveWordCustomXmlBinding, setWordCustomXmlSelectionValue, } from '../../parser/customXmlBinding.js';
 import { parseWordAltChunkSource, } from '../../parser/wordAltChunk.js';
@@ -36,14 +36,16 @@ const CHART_PLOT_LOCAL_NAMES = new Set([
     'scatterChart', 'stockChart', 'surfaceChart', 'surface3DChart',
 ]);
 
-function requireWordDrawing(context, drawingId, requiredDescendant) {
+function requireWordDrawing(context, drawingId, requiredDescendant, selectedRelationship) {
     if (!drawingId || drawingId.length > 512)
         throw new TypeError('DOCX drawingId is invalid');
     const placements = descendantElementsByLocalName(context.root, 'docPr')
         .filter((element) => getOoxmlAttribute(element, undefined, 'id') === drawingId)
         .map((element) => findParent(context.root, element))
         .filter((element) => Boolean(element))
-        .filter((element) => descendantElementsByLocalName(element, requiredDescendant).length > 0);
+        .filter((element) => descendantElementsByLocalName(element, requiredDescendant).some(node =>
+            !selectedRelationship || node.attributes.some(a => a.name.localName==='id' && a.value===selectedRelationship &&
+                [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes].includes(a.name.namespaceUri))));
     if (placements.length !== 1) {
         throw new Error(placements.length === 0
             ? `DOCX drawing was not found: ${drawingId}`
@@ -60,7 +62,7 @@ function patchChartSeriesName(series, name, prefix, namespaceUri) {
         let cache = directDrawingChild(stringReference, 'strCache');
         if (!cache) {
             cache = chartElement(prefix, namespaceUri, 'strCache');
-            stringReference.children.push(cache);
+            insertBeforeDrawingChildren(stringReference, cache, new Set(['extLst']));
         }
         replaceChartCachePoints(cache, [name], false, prefix, namespaceUri);
         return;
@@ -73,11 +75,11 @@ function patchChartSeriesName(series, name, prefix, namespaceUri) {
     setElementText(value, name);
 }
 
-function patchChartSeriesValues(series, localName, values, numeric, prefix, namespaceUri) {
+function patchChartSeriesValues(series, localName, values, numeric, prefix, namespaceUri, preserveGaps = false) {
     if (values.length < 1 || values.length > 1_000_000) {
         throw new TypeError(`DOCX chart ${localName} must contain between 1 and 1,000,000 values`);
     }
-    if (numeric && values.some((value) => typeof value !== 'number' || !Number.isFinite(value))) {
+    if (numeric && values.some((value) => !(preserveGaps && value === null) && !Number.isFinite(value))) {
         throw new TypeError(`DOCX chart ${localName} contains a non-finite number`);
     }
     if (!numeric && values.some((value) => typeof value !== 'string' || value.length > 32_767)) {
@@ -97,22 +99,33 @@ function patchChartSeriesValues(series, localName, values, numeric, prefix, name
     let cache = directDrawingChild(reference, cacheName);
     if (!cache && (reference.name.localName === 'numRef' || reference.name.localName === 'strRef')) {
         cache = chartElement(prefix, namespaceUri, cacheName);
-        reference.children.push(cache);
+        insertBeforeDrawingChildren(reference, cache, new Set(['extLst']));
     }
     replaceChartCachePoints(cache ?? reference, values, numeric, prefix, namespaceUri);
 }
 
 function replaceChartCachePoints(cache, values, numeric, prefix, namespaceUri) {
-    cache.children = cache.children.filter((node) => node.kind !== 'element'
-        || (node.name.localName !== 'pt' && node.name.localName !== 'ptCount'));
-    const insertIndex = cache.children.findIndex((node) => node.kind === 'element' && node.name.localName === 'extLst');
-    const nodes = [
-        chartElement(prefix, namespaceUri, 'ptCount', [unqualifiedAttribute('val', String(values.length))]),
-        ...values.map((value, index) => chartElement(prefix, namespaceUri, 'pt', [
-            unqualifiedAttribute('idx', String(index)),
-        ], [chartElement(prefix, namespaceUri, 'v', [], [textNode(String(value))])])),
-    ];
-    cache.children.splice(insertIndex < 0 ? cache.children.length : insertIndex, 0, ...nodes);
+    // Per-point number formats belong to the original idx. Cache order is
+    // not reliable when the workbook is sparse or the producer sorted points.
+    const points = new Map();
+    cache.children = cache.children.filter(node => {
+        if (node.kind !== 'element' || node.name.namespaceUri !== namespaceUri) return true;
+        if (node.name.localName === 'ptCount') return false;
+        if (node.name.localName !== 'pt') return true;
+        const idx = Number(getOoxmlAttribute(node, undefined, 'idx'));
+        if (Number.isSafeInteger(idx) && idx >= 0) points.set(idx, node);
+        return false;
+    });
+    const nodes = [chartElement(prefix, namespaceUri, 'ptCount', [unqualifiedAttribute('val', String(values.length))])];
+    values.forEach((value, index) => {
+        if (value === null) return;
+        const point = points.get(index) ?? chartElement(prefix, namespaceUri, 'pt', [unqualifiedAttribute('idx', String(index))]);
+        setElementText(ensureDrawingChild(point, prefix, namespaceUri, 'v'), String(value));
+        nodes.push(point);
+    });
+    const at = cache.children.findIndex(node => node.kind === 'element' && node.name.localName === 'extLst');
+    const index = at < 0 ? cache.children.length : at;
+    cache.children = cache.children.slice(0, index).concat(nodes, cache.children.slice(index));
 }
 
 function resizeChartFormula(formula, length) {
@@ -128,12 +141,13 @@ function directDrawingChild(parent, localName) {
     return parent && childOoxmlElements(parent).find(({ name }) => name.localName === localName);
 }
 
-function ensureDrawingChild(parent, prefix, namespaceUri, localName) {
+function ensureDrawingChild(parent, prefix, namespaceUri, localName, before) {
     const existing = directDrawingChild(parent, localName);
     if (existing)
         return existing;
     const child = chartElement(prefix, namespaceUri, localName);
-    parent.children.push(child);
+    if (before) insertBeforeDrawingChildren(parent, child, new Set(before));
+    else parent.children.push(child);
     return child;
 }
 
@@ -156,6 +170,8 @@ function textContentInEngine(parent) {
 }
 
 function chartLegendPositionValue(position) {
+    if (!['bottom', 'left', 'right', 'top', 'top-right'].includes(position))
+        throw new TypeError('Unknown chart legend position');
     return position === 'bottom' ? 'b'
         : position === 'left' ? 'l'
             : position === 'right' ? 'r'
@@ -168,7 +184,8 @@ function patchDrawingPlacementAttributes(placement, kind) {
             distT: '0', distB: '0', distL: '0', distR: '0', simplePos: '0', relativeHeight: '0',
             behindDoc: '0', locked: '0', layoutInCell: '1', allowOverlap: '1',
         }))
-            setOoxmlAttribute(placement, ooxmlName('', name, ''), value);
+            if (!name.startsWith('dist') || getOoxmlAttribute(placement, '', name) === undefined)
+                setOoxmlAttribute(placement, ooxmlName('', name, ''), value);
     }
     else {
         for (const name of ['simplePos', 'relativeHeight', 'behindDoc', 'locked', 'layoutInCell', 'allowOverlap']) {
@@ -187,7 +204,14 @@ function patchDrawingExtent(placement, width, height) {
         setOoxmlAttribute(extent, ooxmlName('', 'cx', ''), String(pointsToEmu(width)));
     if (height !== undefined)
         setOoxmlAttribute(extent, ooxmlName('', 'cy', ''), String(pointsToEmu(height)));
-    for (const transformExtent of descendantElementsByLocalName(placement, 'ext')) {
+    const graphicData = descendantElementsByLocalName(placement, 'graphicData')[0];
+    const group = graphicData && childOoxmlElements(graphicData).find(node => node.name.localName === 'wgp');
+    const groupTransform = group && childOoxmlElements(group)
+        .find(node => node.name.localName === 'grpSpPr');
+    // Resizing a group changes its parent viewport, leaving each child's transform and the group's chExt intact.
+    const transformExtents = group ? (groupTransform ? descendantElementsByLocalName(groupTransform, 'ext') : [])
+        : descendantElementsByLocalName(placement, 'ext');
+    for (const transformExtent of transformExtents) {
         if (getOoxmlAttribute(transformExtent, undefined, 'cx') === undefined
             && getOoxmlAttribute(transformExtent, undefined, 'cy') === undefined)
             continue;
@@ -301,7 +325,7 @@ function ensurePartRelationship(entries, sourcePartPath, type, target, targetMod
     const existing = childOoxmlElements(root).filter((element) => element.name.localName === 'Relationship');
     const matching = existing.find((element) => getOoxmlAttribute(element, undefined, 'Type') === type
         && getOoxmlAttribute(element, undefined, 'Target') === target
-        && (targetMode === undefined || getOoxmlAttribute(element, undefined, 'TargetMode') === targetMode));
+        && (getOoxmlAttribute(element, undefined, 'TargetMode') ?? 'Internal') === (targetMode ?? 'Internal'));
     const matchingId = getOoxmlAttribute(matching, undefined, 'Id');
     if (matchingId)
         return matchingId;
@@ -391,14 +415,21 @@ function removeWordDocumentSetting(entries, documentPartPath, context, localName
     writeWordSettingsPart(entries, context, settings);
 }
 
+function findContentTypeOverride(root, partName) {
+    const key = opcPartComparisonKey(partName.slice(1));
+    return childOoxmlElements(root, OOXML_NAMESPACE.contentTypes, 'Override').find(element => {
+        const name = getOoxmlAttribute(element, undefined, 'PartName');
+        return name && opcPartComparisonKey(name.slice(1)) === key;
+    });
+}
+
 function ensureContentTypeOverride(entries, partName, contentType, partChanges?) {
     const partPath = '[Content_Types].xml';
     const document = partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Types');
     if (!root)
         throw new Error('OOXML content types root is missing');
-    const existing = childOoxmlElements(root).find((element) => element.name.localName === 'Override'
-        && getOoxmlAttribute(element, undefined, 'PartName') === partName);
+    const existing = findContentTypeOverride(root, partName);
     if (existing) {
         if (getOoxmlAttribute(existing, undefined, 'ContentType') === contentType)
             return;
@@ -420,31 +451,60 @@ function removeContentTypeOverride(entries, partName, partChanges?) {
     const root = document.children.find((node) => (node.kind === 'element' && node.name.localName === 'Types'));
     if (!root)
         throw new Error('OOXML content types root is missing');
-    const override = childOoxmlElements(root).find((element) => (element.name.localName === 'Override'
-        && getOoxmlAttribute(element, undefined, 'PartName') === partName));
+    const override = findContentTypeOverride(root, partName);
     if (override)
         removeNode(root, override);
     if (partChanges) partChanges.write(partPath, document);
     else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
 }
 
-function ensureImageContentType(entries, extension, mimeType, partChanges?) {
+// Drawing identities, names and geometry belong to the individual instance.
+// Only share an OPC part when its bytes and effective declared media type match.
+export function reusableWordPicture(entries, directory, mimeType, bytes, partChanges?) {
+    let types;
+    for (const file of entries.keys()) {
+        if (path.posix.dirname(file) !== directory || !/^[a-z0-9_][a-z0-9_.-]*[.](png|gif|jpe?g)$/iu.test(path.posix.basename(file))) continue;
+        const data = entries.get(file);
+        if (data?.byteLength !== bytes.byteLength || Buffer.compare(data, bytes) !== 0) continue;
+        if (!types) {
+            const manifest = '[Content_Types].xml';
+            const document = partChanges?.read(manifest) ?? parseOoxmlXml(readArchiveText(entries, manifest), manifest);
+            types = document.children.find(node => node.kind === 'element' && node.name.localName === 'Types');
+            if (!types) break;
+        }
+        const key = opcPartComparisonKey(file);
+        let declarations = childOoxmlElements(types, OOXML_NAMESPACE.contentTypes, 'Override').filter(node => {
+            const name = getOoxmlAttribute(node, undefined, 'PartName');
+            return name?.startsWith('/') && opcPartComparisonKey(name.slice(1)) === key;
+        });
+        if (!declarations.length) {
+            const extension = path.posix.extname(file).slice(1).toLowerCase();
+            declarations = childOoxmlElements(types, OOXML_NAMESPACE.contentTypes, 'Default')
+                .filter(node => getOoxmlAttribute(node, undefined, 'Extension')?.toLowerCase() === extension);
+        }
+        if (declarations.length === 1 && getOoxmlAttribute(declarations[0], undefined, 'ContentType') === mimeType) return file;
+    }
+}
+
+function ensureImageContentType(entries, extension, mimeType, imagePath, partChanges?) {
     const partPath = '[Content_Types].xml';
     const document = partChanges?.read(partPath) ?? parseOoxmlXml(readArchiveText(entries, partPath), partPath);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'Types');
     if (!root)
         throw new Error('OOXML content types root is missing');
-    const defaults = childOoxmlElements(root).filter((element) => element.name.localName === 'Default');
+    const defaults = childOoxmlElements(root, OOXML_NAMESPACE.contentTypes, 'Default');
     const existing = defaults.find((element) => getOoxmlAttribute(element, undefined, 'Extension')?.toLowerCase() === extension);
-    if (existing) {
-        setOoxmlAttribute(existing, ooxmlName('', 'ContentType', ''), mimeType);
+    // A default belongs to every part with that extension. Never change an
+    // existing resource's type just to register a single new drawing.
+    const name = '/' + imagePath;
+    if (findContentTypeOverride(root, name) || existing && getOoxmlAttribute(existing, undefined, 'ContentType') !== mimeType) {
+        return ensureContentTypeOverride(entries, name, mimeType, partChanges);
     }
-    else {
-        root.children.push(ooxmlElement(ooxmlName(root.name.prefix, 'Default', root.name.namespaceUri), [
-            unqualifiedAttribute('Extension', extension),
-            unqualifiedAttribute('ContentType', mimeType),
-        ]));
-    }
+    if (existing) return;
+    root.children.push(ooxmlElement(ooxmlName(root.name.prefix, 'Default', root.name.namespaceUri), [
+        unqualifiedAttribute('Extension', extension),
+        unqualifiedAttribute('ContentType', mimeType),
+    ]));
     if (partChanges) partChanges.write(partPath, document);
     else writeArchiveText(entries, partPath, serializeOoxmlXml(document));
 }
@@ -492,6 +552,19 @@ function ensureWordChild(context, parent, localName, index) {
     if (existing)
         return existing;
     const child = wordElement(context, localName);
+    // A paste can introduce spacing, alignment and pagination together.
+    // Insert each missing paragraph property in CT_PPr order, preserving
+    // existing properties (including revision or section tails) in place.
+    if (index === undefined && isWord(parent, 'pPr')) {
+        insertWordPropertyChild(context, parent, child);
+        return child;
+    }
+    // CT_Row permits tblPrEx only before trPr. Preserve its position even
+    // when whitespace or comments separate the row's property elements.
+    if (localName === 'trPr' && isWord(parent, 'tr')) {
+        const exception = directWordChild(parent, 'tblPrEx');
+        index = exception ? parent.children.indexOf(exception) + 1 : 0;
+    }
     parent.children.splice(index ?? parent.children.length, 0, child);
     return child;
 }
@@ -657,13 +730,14 @@ function sanitizeImageName(value, extension) {
 }
 
 function uniquePartPath(entries, directory, fileName) {
+    const lookup = createOoxmlPartLookup(entries);
     let candidate = path.posix.join(directory, fileName);
-    if (!entries.has(candidate))
+    if (!lookup(candidate))
         return candidate;
     const extension = path.posix.extname(fileName);
     const base = fileName.slice(0, -extension.length);
     let suffix = 2;
-    while (entries.has(candidate))
+    while (lookup(candidate))
         candidate = path.posix.join(directory, `${base}-${suffix++}${extension}`);
     return candidate;
 }
@@ -708,10 +782,11 @@ function pointsToEmu(value) {
 }
 
 function pointsToSignedEmu(value) {
-    if (!Number.isFinite(value) || value < -100_000 || value > 100_000) {
+    const emu = Math.round(value * 12_700);
+    if (!Number.isFinite(value) || emu < -2147483648 || emu > 2147483647) {
         throw new TypeError('DOCX drawing position is outside the supported range');
     }
-    return Math.round(value * 12_700);
+    return emu;
 }
 
 function numberValue(value) {

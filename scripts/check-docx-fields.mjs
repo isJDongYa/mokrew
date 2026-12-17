@@ -26,6 +26,10 @@ function refresh(session, fields) {
       .map(block => [block.id, { label: block.text?.startsWith('Reserve record ') ? '7' : '8', section: 2, sectionPages: 2 }])) } });
 }
 const checked = open(path, bytes);
+const properties=checked.ast().container.properties.extended;
+assert.deepEqual([properties.Characters,properties.Words],[1240,261]);
+for(const label of ['Character statistic','Word statistic'])assert.equal(namedField(checked,label).field.result,'Pending');
+assert.deepEqual(checked.serialize(),bytes);
 const changed = refresh(checked);
 assert.equal(changed.changed, true);
 assert.deepEqual(changed.changedParts, ['word/document.xml']);

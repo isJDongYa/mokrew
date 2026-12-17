@@ -1,5 +1,41 @@
+import { wordFragmentEnd } from './word-paragraph-flow.js';
+
 type Measure = (entry: HTMLElement) => number;
 type Split = { part?: HTMLElement; rest?: HTMLElement; height?: number };
+const atomicContent = 'img, video, audio, math, svg, [id]';
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+// Use the same entry, label and paragraph geometry as a real split. Preserve
+// the initial tab and formatting of the first visible grapheme. An indivisible
+// first block needs its entire height before the reference can land here.
+export function measureWordFootnoteStart(entry: HTMLElement, measure: Measure): number {
+  const content = entry.querySelector<HTMLElement>('.word-note-content')!;
+  const first = content.firstElementChild;
+  if (!(first instanceof HTMLElement)) return measure(entry);
+  const part = entry.cloneNode(false) as HTMLElement;
+  const body = content.cloneNode(false) as HTMLElement;
+  part.append(entry.firstElementChild!.cloneNode(true), body);
+  if (first.tagName === 'P' && !first.querySelector(atomicContent)) {
+    const walker = document.createTreeWalker(first, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      const segment = graphemes.segment(node.data).containing(node.data.search(/\S/u));
+      if (!segment) continue;
+      const end = segment.index + segment.segment.length;
+      if (end === node.length && !walker.nextNode()) break;
+      const range = document.createRange();
+      range.selectNodeContents(first);
+      range.setEnd(node, end);
+      const prefix = first.cloneNode(false) as HTMLElement;
+      prefix.style.marginBottom = '0';
+      prefix.append(range.cloneContents());
+      body.append(prefix);
+      return measure(part);
+    }
+  }
+  body.append(first.cloneNode(true));
+  return measure(part);
+}
 
 export function fitWordFootnote(entry: HTMLElement, room: number, measure: Measure): Split {
   const height = measure(entry);
@@ -25,24 +61,17 @@ export function fitWordFootnote(entry: HTMLElement, room: number, measure: Measu
   }
   if (!content.childNodes.length) return { rest: entry };
   if (!source.childNodes.length) return { part, height: measure(part) };
-  const continuation = document.createElement('span');
-  continuation.className = 'word-note-back';
-  continuation.textContent = label.textContent;
-  continuation.setAttribute('aria-hidden', 'true');
-  continuation.style.visibility = 'hidden';
-  label.replaceWith(continuation);
-  entry.dataset.wordFootnoteContinuation = '';
+  markWordFootnoteContinuation(entry);
   return { part, rest: entry, height: measure(part) };
 }
 
 function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fits: () => boolean): [HTMLElement, HTMLElement] | undefined {
-  if (paragraph.querySelector('img, video, audio, math, svg, [id]')) return;
+  if (paragraph.querySelector(atomicContent)) return;
   const points: { node: Text; offset: number }[] = [];
   const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
-  const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
   while (walker.nextNode()) {
     const node = walker.currentNode as Text;
-    for (const { index, segment } of segmenter.segment(node.data)) points.push({ node, offset: index + segment.length });
+    for (const { index, segment } of graphemes.segment(node.data)) points.push({ node, offset: index + segment.length });
   }
   points.pop();
   if (!points.length) return;
@@ -78,10 +107,23 @@ function splitNoteParagraph(paragraph: HTMLElement, destination: HTMLElement, fi
   range.selectNodeContents(paragraph);
   range.setStart(node, start);
   const tail = paragraph.cloneNode(false) as HTMLElement;
+  tail.dataset.wordFragmentStart = String(wordFragmentEnd(prefix));
+  prefix.dataset.wordContinues = '';
   tail.removeAttribute('id');
   tail.removeAttribute('data-list-marker');
   tail.style.marginTop = '0';
   tail.style.textIndent = '0';
   tail.append(range.cloneContents());
   return [prefix, tail];
+}
+
+export function markWordFootnoteContinuation(entry:HTMLElement):void {
+  const label = entry.firstElementChild!;
+  const continuation = document.createElement('span');
+  continuation.className = 'word-note-back';
+  continuation.textContent = label.textContent;
+  continuation.setAttribute('aria-hidden', 'true');
+  continuation.style.visibility = 'hidden';
+  label.replaceWith(continuation);
+  entry.dataset.wordFootnoteContinuation = '';
 }

@@ -1,3 +1,4 @@
+import { appendWordSchemaNotes, schemaIssueLabel } from './word-schema-notes.js';
 import type { WordSourceAttribute, WordSourceAttributes } from '@mokrew/contracts/word-conformance';
 import { button, element, field, input, textButton } from './dom.js';
 import { numeric, object, officeLabel, records, stringValue } from './office-ribbon.js';
@@ -44,7 +45,7 @@ export function mountWordSourceAttributes(app: Workbench, scope: Fields, view: H
     card.dataset.wordSourceAttribute = row.authoredName;
     const header = element('div', 'word-source-attribute-heading');
     header.append(element('code', 'word-source-name', row.authoredName),
-      element('span', 'muted word-source-position', label([
+      element('span', 'muted word-source-position', row.origin === 'ast' ? label(['当前稿属性', 'Current AST attribute']) : label([
         '第 ' + row.line + ' 行 · 第 ' + row.column + ' 列', 'Line ' + row.line + ' · Column ' + row.column,
       ])));
     const raw = element('pre', 'word-inspection-field-source word-source-value',
@@ -150,15 +151,16 @@ export function mountWordSourceAttributes(app: Workbench, scope: Fields, view: H
       const kind = data.family === 'strict' ? 'Strict' : 'Transitional';
       const count = numeric(data.issueCount);
       const issues = records(data.issues);
-      message.textContent = selected + ' · ' + kind + ' · ' + (numeric(data.invalidParts)
+      message.textContent = selected + ' · ' + stringValue(data.edition) + ' · ' + kind + ' · ' + (numeric(data.invalidParts)
         ? label([count + ' 个模式问题', count + ' schema issues'])
         : numeric(data.checkedParts) ? label(['验证通过', 'Schema validation passed'])
           : label(['此部件的命名空间未纳入文档模式', 'The part namespace is outside the document schema']));
+      appendWordSchemaNotes(schema, data, label);
       if (issues.length) {
         const notes = element('ul', 'word-schema-issues');
         for (const item of issues) {
           const issue = element('li');
-          const at = [stringValue(item.xpath), stringValue(item.line)].filter(Boolean).join(' · ');
+          const at = [schemaIssueLabel(item, label), stringValue(item.xpath), stringValue(item.line)].filter(Boolean).join(' · ');
           if (at) issue.append(element('code', '', at));
           issue.append(element('span', '', stringValue(item.detail)));
           notes.append(issue);

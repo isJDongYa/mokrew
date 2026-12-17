@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -108,11 +109,12 @@ export async function checkDocxGridTable({ openOffice, activeDocument, reopenSav
 
   await waitPage(2);
   await until(() => exists(paper(2)+' '+paragraph(6)), 'the compact vertical grid lives on the annex page');
-  await evaluate(q(paper(2)+' '+paragraph(6))+'.scrollIntoView({block:"nearest"});'+q(paper(2)+' '+paragraph(6))+'.focus({preventScroll:true})');
+  await evaluate(q(paper(2)+' '+paragraph(6))+'.scrollIntoView({block:"center"})');
+  await mouseClick(paper(2)+' '+paragraph(6)+' .word-run');
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
-  await hit('open page layout commands',locale('布局'));
+  await hit('open page layout commands',locale('页面'));
   assert.ok(Math.abs((await grid()).height-24)<.3,'18pt authored grid pitch is painted in the vertical annex');
-  await hit('open the native section grid form',command('Paper and grid'));
+  await clickWordRibbon({evaluate,mouseClick,until},command('Paper and grid'));
   assert.equal(await evaluate(q(field('网格类型'))+'.value'),'lines');
   await valueOf(field('网格类型'),'linesAndChars');
   await valueOf(field('网格行距（pt）'),'24');

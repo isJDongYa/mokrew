@@ -14,10 +14,10 @@ export async function checkDocxCoverPage(context) {
   const paper = '.document-body .office-page';
   const cover = paper + '[data-document-page="1"]';
   const content = paper + '[data-document-page="2"]';
-  const option = '.form-popover [aria-label="封面文档部件"]';
-  const openInsert = async () => {
-    await hit('Edit Word', 'button.document-mode[aria-label="编辑"]');
-    await hit('Open Insert ribbon', '[role=tab][aria-label="插入"]');
+  const option = 'dialog.word-settings [aria-label="封面文档部件"]';
+  const openTab = async (tab='插入') => {
+    if (!await evaluate('Boolean('+ui('.document-ribbon:not([hidden])')+')')) await hit('Edit Word', 'button.document-mode[aria-label="编辑"]');
+    await hit('Open '+tab+' ribbon', '[role=tab][aria-label="'+tab+'"]');
   };
   const choose = async label => {
     await hit('Open the document’s native cover gallery', '.document-ribbon button[aria-label="封面"]:not(:disabled)');
@@ -25,8 +25,8 @@ export async function checkDocxCoverPage(context) {
     const options = await evaluate(`Object.fromEntries([...${ui(option)}.options].map(item => [item.text, item.value]))`);
     assert.deepEqual(Object.keys(options), ['Dock intake cover', 'Follow-up cover']);
     await valueOf(option, options[label]);
-    await evaluate(ui('.form-popover form') + '.requestSubmit()');
-    await waitForForm();
+    await hit('Apply native cover','dialog.word-settings button[type=submit]');
+    await until(()=>evaluate('!document.querySelector("dialog.word-settings")'),'Cover dialog closed after insertion');
   };
   const checkPaper = async (title, picture) => {
     await until(() => evaluate(`(() => {
@@ -47,7 +47,7 @@ export async function checkDocxCoverPage(context) {
   const path = join(project, name);
   const baseline = unzipSync(readFileSync(path));
   assert.equal(await evaluate(`document.querySelectorAll(${q(paper)}).length`), 1);
-  await openInsert();
+  await openTab();
   await choose('Dock intake cover');
   await checkPaper(coverTitle, true);
   await shot('docx-83-inserted-native-cover');
@@ -64,7 +64,7 @@ export async function checkDocxCoverPage(context) {
   await checkPaper(coverTitle, true);
   await shot('docx-83-reopened-native-cover');
 
-  await openInsert();
+  await openTab('页面');
   await choose('Follow-up cover');
   await checkPaper(replacementTitle, false);
   assert.equal(await evaluate(`${ui(cover)}.innerText.includes(${q(coverTitle)})`), false);
@@ -77,6 +77,18 @@ export async function checkDocxCoverPage(context) {
   await reopenSavedOffice(name, '.office-page');
   await checkPaper(replacementTitle, false);
   await shot('docx-83-reopened-replaced-cover');
+  await openTab('页面');
+  const absent=()=>evaluate('!document.querySelector(".document-body").innerText.includes('+q(replacementTitle)+') && document.querySelector(".office-page").innerText.includes('+q(bodyTitle)+')');
+  await hit('Remove the native cover','.document-ribbon button[aria-label="删除封面"]:enabled');
+  await until(absent,'Cover removed and body restored on first page');
+  await hit('Undo cover removal','.document-ribbon button[aria-label="撤销"]:enabled');
+  await checkPaper(replacementTitle,false);
+  await hit('Redo cover removal','.document-ribbon button[aria-label="重做"]:enabled');
+  await until(absent,'Redo removes only cover');
+  await saveDocument();
+  await reopenSavedOffice(name,'.office-page');
+  await until(absent,'Cover remains absent after reopening');
+  await shot('docx-83-removed-cover');
   await toggleMax(false);
   passed('DOCX-E146');
 }

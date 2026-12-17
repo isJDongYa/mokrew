@@ -1,26 +1,65 @@
 import { element } from './dom.js';
-import { renderOfficeChart } from './office-chart.js';
+import { renderOfficeChart, type OfficeChartRegion } from './office-chart.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
+import { bindWordChartParts, type WordChartPartOptions } from './word-chart-parts.js';
 
-export function renderWordChart(drawing: Fields, unavailable: string): HTMLElement {
-  const chart = object(drawing.chart);
+// The DOCX AST keeps sparse caches compact. Restore their original slots
+// only for rendering and the editable grid, never as a workbook write.
+function pointSlots(series:Fields, axis:'category'|'value'):unknown[] {
+  const values = series[axis === 'category' ? 'categories' : 'values'];
+  if (!Array.isArray(values)) return [];
+  const indexes = series[axis+'Indexes'];
+  if (!Array.isArray(indexes)) return values;
+  const count = Number(series[axis+'PointCount']);
+  if (!Number.isSafeInteger(count) || count < 0 || count > 100_000) return [];
+  const data = new Array<unknown>(count).fill(null);
+  indexes.forEach((index,i) => {
+    if (Number.isInteger(index) && index >= 0 && index < count) data[index] = values[i];
+  });
+  return data;
+}
+
+export function renderWordChart(drawing: Fields, unavailable: string, edit?: WordChartPartOptions): HTMLElement {
+  const original = object(drawing.chart);
+  // Only cached, ungrouped ChartEx columns without special layout
+  // instructions qualify. Keep the source projection and editor untouched.
+  const columns = original.format === 'chartex' && original.renderAs === 'clustered-column';
+  const chart: Fields = columns ? { ...original, format:'classic', displayBlanksAs:'gap',
+    plots: records(original.plots).map(plot => ({ ...plot, type:'bar', direction:'column' })) } : original;
   const plots = records(chart.plots);
   const supported = chart.format === 'classic' && plots.length === 1
     && (['line', 'pie'].includes(stringValue(plots[0]?.type)) || plots[0]?.type === 'bar' && plots[0]?.direction === 'column')
     && !['stacked', 'percentStacked'].includes(stringValue(plots[0]?.grouping));
   const frame = element('span', 'word-chart');
+  if (edit) frame.contentEditable = 'false';
   frame.style.width = (numeric(drawing.width) || 480) + 'pt';
   frame.style.height = (numeric(drawing.height) || 240) + 'pt';
   if (supported && records(plots[0]?.series).some(series => Array.isArray(series.values) && series.values.length)) {
-    const canvas = renderOfficeChart({ ...chart, name: drawing.name, seriesLegend: true });
+    const regions: OfficeChartRegion[] | undefined = edit && [];
+    const series = records(plots[0]?.series).map(item => {
+      const values = pointSlots(item,'value'), categories = pointSlots(item,'category');
+      const labels = { ...object(plots[0]?.dataLabels), ...object(item.dataLabels) };
+      // A missing workbook cell has a positional slot but no number to
+      // label. Keep explicit zeroes visible and never mutate the AST cache.
+      if (Object.keys(labels).length && values.includes(null)) {
+        const points = records(labels.points).filter(point => values[numeric(point.index)] !== null);
+        values.forEach((value,index) => { if (value === null) points.push({index,hidden:true}) });
+        labels.points = points;
+      }
+      return { ...item, values, categories, dataLabels: labels };
+    });
+    const canvas = renderOfficeChart({ ...chart, plots: [{ ...plots[0], series }],
+      name: drawing.name, seriesLegend: true }, undefined, regions);
     const image = element('img');
     image.src = canvas.toDataURL();
     image.alt = canvas.getAttribute('aria-label') ?? '';
     image.draggable = false;
-    if (drawing.alt) image.setAttribute('aria-description', stringValue(drawing.alt));
+    const description = [stringValue(drawing.alt), canvas.getAttribute('aria-description')].filter(Boolean).join(' · ');
+    if (description) image.setAttribute('aria-description', description);
     frame.append(image);
+    if (edit && !columns && regions?.length) bindWordChartParts(frame, regions, plots[0]?.type === 'pie' ? { ...edit, moveLegend: undefined } : edit);
   } else {
     const placeholder = element('span', 'word-chart-fallback', stringValue(chart.title || drawing.name) || unavailable);
     placeholder.setAttribute('role', 'img');
@@ -64,7 +103,7 @@ export function wordChartRibbon(view: OfficeView, drawing: Fields, readOnly: boo
   const classic = chart.format === 'classic';
   const editableSeries = classic && object(chart.workbook).kind === 'embedded'
     ? plots.flatMap((plot, plotIndex) => records(plot.series).flatMap((series, seriesIndex) => {
-      const cached = Array.isArray(series.values) ? series.values : [];
+      const cached = pointSlots(series,'value');
       return series.valueFormula && cached.length ? [{ plotIndex, seriesIndex, series, cached }] : [];
     })) : [];
   const disabled = readOnly || !drawingId;
@@ -78,21 +117,53 @@ export function wordChartRibbon(view: OfficeView, drawing: Fields, readOnly: boo
     const field = source
       ? { id: 'range', label: ['工作表区域', 'Worksheet range'] as Caption, value: stringValue(series.valueFormula) }
       : { id: 'values', label: ['数据值（每行一个）', 'Values, one per line'] as Caption, type: 'textarea' as const, value: cached.join('\n') };
-    return tools.form(caption, source ? 'table-2' : 'list-ordered', [field], values => {
+    const control: HTMLButtonElement = tools.form(caption, source ? 'table-2' : 'list-ordered', [field], values => {
       const data = source ? { valueFormula: values.range?.trim() } : {
-        values: (values.values ?? '').trim().split(/\r?\n/u).map(row => row.trim() ? Number(row) : NaN),
+        values: (cached.includes(null) ? values.values ?? '' : (values.values ?? '').trim()).split(/\r?\n/u)
+          .map((row,i) => row.trim() ? Number(row) : cached[i] === null ? null : NaN),
       };
       return update({ embeddedSeries: { plotIndex, seriesIndex, ...data } });
+    }, 'element', source ? undefined : (form): undefined => {
+      // The chart can be drilled down after the ribbon is built. Resolve
+      // the highlighted point when the form opens, within this document.
+      const root = control.closest('.document-ribbon')?.parentElement;
+      const active = root?.querySelector<HTMLElement>('.document-body [data-word-chart][data-selected]');
+      if (!active || active.dataset.wordChart !== drawingId || plotIndex !== 0) return;
+      const part = active.querySelector<HTMLElement>('.word-chart-part-outline:not([hidden])')?.dataset.wordChartPart;
+      const match = /^point:(\d+):(\d+)$/u.exec(part ?? '');
+      if (!match || Number(match[1]) !== seriesIndex) return;
+      const index = Number(match[2]), area = form.querySelector('textarea');
+      const rows = area?.value.split('\n');
+      if (!area || !rows || index >= rows.length) return;
+      const from = rows.slice(0, index).reduce((total, line) => total + line.length + 1, 0);
+      const to = from + rows[index]!.length;
+      queueMicrotask(() => {
+        if (!area.isConnected) return;
+        area.focus({ preventScroll: true });
+        area.setSelectionRange(from, to);
+      });
     });
+    return control;
   });
   return { ...tools.tab('word-chart', ['图表设计', 'Chart design'],
     tools.group(['图表', 'Chart'],
       tools.form(['图表标题', 'Chart title'], 'text', [
         { id: 'title', label: ['标题', 'Title'], value: stringValue(chart.title) },
       ], disabled || !chart.format ? undefined : values => update({ title: values.title ?? '' })),
-      tools.menu(['更改图表类型', 'Change chart type'], 'chart-column', types)),
+      tools.menu(['更改图表类型', 'Change chart type'], 'chart-column', types),
+      ...(classic && records(chart.axes).some(axis=>Number(axis.id)<0)
+        ? [tools.command(['修复轴编号','Repair axis IDs'],'rotate-cw',disabled?undefined:update({repairAxisIds:true}))] : [])),
     ...(!disabled && editableSeries.length ? [
       tools.group(['数据来源', 'Data source'], ...editSeries(true)),
-      tools.group(['编辑数据', 'Edit data'], ...editSeries(false)),
+      tools.group(['编辑数据', 'Edit data'], ...editSeries(false),
+      ...editableSeries.flatMap(({plotIndex,seriesIndex,series,cached})=>{
+        if(!series.categoryFormula||series.categoryIndexes||!Array.isArray(series.categories)||series.categories.length!==cached.length||
+            !series.categories.every(v=>typeof v==='string'&&!/[\r\n]/u.test(v)))return [];
+        const title=stringValue(series.name)||String(seriesIndex+1);
+        return [tools.form(['分类标签 · '+title,'Categories · '+title],'list-ordered',[
+          {id:'labels',label:['分类（每行一个，共用此区域的系列将同步）','One category per line, shared series update together'],
+            type:'textarea',value:series.categories.join('\n')},
+        ],values=>update({embeddedSeries:{plotIndex,seriesIndex,categories:(values.labels??'').split(/\r?\n/u)}}))];
+      })),
     ] : [])), contextual: true };
 }

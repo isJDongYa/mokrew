@@ -1,0 +1,298 @@
+// @ts-nocheck
+import { reidentifyWordDrawing, remapCopiedDrawingExtensions } from './wordNativeVersions.js';
+import { checkWordReferenceCycle } from '../wordLinkedEdits.js';
+import { newWordPart } from './wordNodes.js';
+import {posix} from 'node:path';
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+import {parseInkMl} from '@mokrew/document/opc/ooxml/ink-ml';
+import {readOoxmlArchive} from '@mokrew/document/opc/opc/package';
+import {resolveOoxmlInternalRelationshipTarget} from '@mokrew/document/opc/ooxml/packageModel';
+import {OOXML_NAMESPACE, ooxmlName, childOoxmlElements, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute} from '@mokrew/document/opc/ooxml/index';
+import {docxStage} from '../../diagnostics.js';
+import {parseDocxDocumentAst} from '../../parser/document.js';
+import {findRelatedWordPart} from './wordDocumentEditor.part03.js';
+import {requireParagraph} from './wordDocumentEditor.part04.js';
+import {nextNumericId} from './wordDocumentEditor.part05.js';
+import {descendantElementsByLocalName, directWordChild, ensureContentTypeOverride, ensurePartRelationship, isWord,
+  randomWordId, uniquePartPath, wordName, wordRelationshipNamespace, wordValElement} from './wordDocumentEditor.part09.js';
+
+const styleRefs=new Set(['pStyle','rStyle','tblStyle','basedOn','next','link','styleLink','numStyleLink']);
+const unsupported=new Set(['altChunk','object','subDoc','footnoteReference','endnoteReference','commentReference',
+  'commentRangeStart','commentRangeEnd','dataBinding','permStart','permEnd','ins','del','moveFrom','moveTo']);
+const xmlns='http://www.w3.org/2000/xmlns/';
+const rootOf=doc=>childOoxmlElements(doc)[0];
+const children=(parent,kind)=>parent?childOoxmlElements(parent).filter(node=>isWord(node,kind)):[];
+// Decode only the supplied document here. Destination edits always use its current draft.
+const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
+function readDonor(base64,cache) {
+  const bytes=Buffer.from(base64,'base64');
+  const key=digest(bytes);
+  if (cache?.has(key)) return cache.get(key);
+  docxStage('external-source-start');
+  try {
+    const archive=readOoxmlArchive(bytes);
+    const ast=parseDocxDocumentAst(archive,'import.docx');
+    const donor={archive,ast,key};
+    if (cache) {
+      cache.clear();
+      cache.set(key,donor);
+    }
+    return donor;
+  } finally {
+    docxStage('external-source-end');
+  }
+}
+function clone(node,owner) {
+  const copy=cloneOoxmlNode(node);
+  for (const attr of owner.attributes) if (attr.name.namespaceUri===xmlns&&
+      !copy.attributes.some(a=>a.name.namespaceUri===xmlns&&a.name.localName===attr.name.localName)) copy.attributes.push({...attr});
+  // A prefix declared ignorable on the donor's root still scopes a picture
+  // extension after importing into a document with a different root.
+  const mc=OOXML_NAMESPACE.markupCompatibility;
+  const inherited=owner.attributes.find(a=>a.name.namespaceUri===mc&&a.name.localName==='Ignorable');
+  if (inherited) {
+    const local=copy.attributes.find(a=>a.name.namespaceUri===mc&&a.name.localName==='Ignorable');
+    const valid=inherited.value.split(/\s+/u).filter(prefix=>{
+      const binding=a=>a.name.namespaceUri===xmlns&&a.name.localName===prefix;
+      return owner.attributes.find(binding)?.value===copy.attributes.find(binding)?.value;
+    });
+    if(local)local.value=[...new Set([...local.value.split(/\s+/u),...valid])].join(' ');
+    else if(valid.length)copy.attributes.push({...inherited,value:valid.join(' ')});
+  }
+  return copy;
+}
+
+// Resolve references in the source package and allocate new identities in the destination, including nested style dependencies.
+export function insertWordDocument(entries,dest,context,command) {
+  if (typeof command.base64!=='string'||command.base64.length>Math.ceil(20*1024*1024/3)*4) throw new Error('DOCX file exceeds 20 MiB');
+  const {archive,ast,key}=readDonor(command.base64,context.partChanges.importCache);
+  checkWordReferenceCycle(ast,command.destination,command.sourceName);
+  const styleKey=key.slice(0,20);
+  const stagedStyles=[];
+  const pkg=ast.container;
+  const relationships=new Map(pkg.relationshipSets.map(set=>[set.sourcePart,set.relationships]));
+  const donorParts=new Map(ast.xmlParts.map(part=>[part.path,part.tree]));
+  const src=pkg.documentPart, root=rootOf(ast.mainPart.tree);
+  if (root.name.namespaceUri!==context.wordNamespace||pkg.identity!=='document') throw new Error('请选择与当前格式一致的 DOCX 文件');
+  const body=directWordChild(root,'body');
+  if (!body) throw new Error('Missing DOCX body');
+  const blocks=childOoxmlElements(body).filter(node=>!isWord(node,'sectPr'));
+  if (!blocks.length) throw new Error('该文档没有可插入的正文');
+  const ns=context.wordNamespace, rel=wordRelationshipNamespace(context), draft=context.partChanges;
+  const read=(node,key)=>node&&getOoxmlAttribute(node,ns,key);
+  const write=(node,key,value)=>setOoxmlAttribute(node,wordName(context,key),String(value));
+  const token=randomWordId();
+  const parts=new Map();
+  function part(name) {
+    if (parts.has(name)) return parts.get(name);
+    const pattern=new RegExp('/'+name+'$','u');
+    const source=relationships.get(src)?.find(item=>item.targetMode==='Internal'&&pattern.test(item.type))?.resolvedTarget;
+    if (!source||!archive.has(source)) return;
+    if (!donorParts.has(source)) throw new Error('无法读取插入文档的部件 '+source);
+    const target=findRelatedWordPart(entries,dest,pattern,draft)??uniquePartPath(entries,posix.dirname(dest),name+'.xml');
+    const tree=draft.has(target)?draft.read(target):newWordPart(ns,name);
+    if (!draft.has(target)) {
+      ensurePartRelationship(entries,dest,rel+'/'+name,posix.relative(posix.dirname(dest),target),undefined,draft);
+      ensureContentTypeOverride(entries,'/'+target,'application/vnd.openxmlformats-officedocument.wordprocessingml.'+name+'+xml',draft);
+    }
+    const item={source,original:rootOf(donorParts.get(source)),target,tree,destination:rootOf(tree)};
+    parts.set(name,item);
+    return item;
+  }
+  const styleIds=new Map(),numIds=new Map(),abstractIds=new Map(),relationIds=new Map(),bookmarkIds=new Map(),names=new Map();
+  const used=(node,key)=>new Set(descendantElementsByLocalName(context.root,node).map(el=>getOoxmlAttribute(el,node==='docPr'?'':ns,key)));
+  const controlIds=new Set(descendantElementsByLocalName(context.root,'sdtPr')
+    .map(pr=>read(directWordChild(pr,'id'),'val')).filter(Boolean));
+  let controlNumber=1;
+  const drawingIds=used('docPr','id'), bookmarks=used('bookmarkStart','id');
+  function style(old) {
+    if (!old||styleIds.has(old)) return styleIds.get(old)??old;
+    const styles=part('styles');
+    const def=children(styles?.original,'style').find(s=>read(s,'styleId')===old);
+    if (!def) return old;
+    const id='Import'+styleKey+'_'+styleIds.size;
+    styleIds.set(old,id);
+    const copy=clone(def,styles.original);
+    write(copy,'styleId',id);
+    const name=directWordChild(copy,'name');
+    if (name) write(name,'val',(read(name,'val')||old).slice(0,215)+' · '+styleKey.slice(0,8));
+    copy.attributes=copy.attributes.filter(a=>a.name.localName!=='default');
+    walk(copy,styles.source,styles.target);
+    stagedStyles.push(copy);
+    return id;
+  }
+  const pictureBullets=new Map();
+  function pictureBullet(old) {
+    if (pictureBullets.has(old)) return pictureBullets.get(old);
+    const numbering=part('numbering');
+    const def=children(numbering?.original,'numPicBullet').find(n=>read(n,'numPicBulletId')===old);
+    if (!def) throw new Error('找不到图片项目符号');
+    const used=new Set([...pictureBullets.values(),...children(numbering.destination,'numPicBullet').map(n=>read(n,'numPicBulletId'))]);
+    const id=nextNumericId(used,1);
+    pictureBullets.set(old,id);
+    const copy=clone(def,numbering.original);
+    write(copy,'numPicBulletId',id);
+    walk(copy,numbering.source,numbering.target);
+    for (const shape of descendantElementsByLocalName(copy,'shape')) {
+      const key=shape.attributes.find(a=>a.name.localName==='id');
+      if (key) key.value='bullet'+token+'_'+id;
+    }
+    numbering.destination.children.unshift(copy);
+    return id;
+  }
+  function list(old,abstract) {
+    if (!old||!abstract&&old==='0') return old;
+    const map=abstract?abstractIds:numIds;
+    if (map.has(old)) return map.get(old);
+    const numbering=part('numbering');
+    const type=abstract?'abstractNum':'num',key=type+'Id';
+    const def=children(numbering?.original,type).find(n=>read(n,key)===old);
+    if (!def) throw new Error('找不到原文档中的编号定义');
+    const allocated=new Set([...map.values(),...children(numbering.destination,type).map(n=>read(n,key))]);
+    const id=nextNumericId(allocated,1);
+    map.set(old,id);
+    const copy=clone(def,numbering.original);
+    write(copy,key,id);
+    const nsid=directWordChild(copy,'nsid');
+    if (nsid) write(nsid,'val',randomWordId());
+    walk(copy,numbering.source,numbering.target);
+    const all=numbering.destination.children;
+    const next=all.findIndex(n=>n.kind==='element'&&(abstract&&isWord(n,'num')||isWord(n,'numIdMacAtCleanup')));
+    all.splice(next<0?all.length:next,0,copy);
+    return id;
+  }
+  function relationship(owner,target,old,node,attribute) {
+    const ink=node.name.namespaceUri===OOXML_NAMESPACE.word2010 && node.name.localName==='contentPart' && attribute==='id';
+    const key=owner+'#'+old+(ink?'#ink':'');
+    if (relationIds.has(key)) return relationIds.get(key);
+    const relation=relationships.get(owner)?.find(item=>item.id===old);
+    let address;
+    if (ink) {
+      const media=relation?.type===rel+'/customXml' && relation.targetMode!=='External' && relation.resolvedTarget;
+      const mime=media && pkg.parts.find(p=>p.path===media)?.contentType;
+      const data=media && donorParts.get(media);
+      if (!data || mime?.split(';')[0].trim().toLowerCase()!=='application/inkml+xml' || relationships.get(media)?.length || !parseInkMl(data,media))
+        throw new Error('原稿墨迹部件关系无效或包含无法复制的关联数据');
+      const file=uniquePartPath(entries,'customXml','ink-'+randomWordId()+'.xml');
+      draft.write(file,cloneOoxmlNode(data));
+      ensureContentTypeOverride(entries,'/'+file,mime,draft);
+      address=posix.relative(posix.dirname(target),file);
+    } else if (relation?.type===rel+'/image'&&relation.targetMode!=='External') {
+      const media=resolveOoxmlInternalRelationshipTarget(owner,relation.target);
+      const mime=pkg.parts.find(p=>p.path===media)?.contentType;
+      if (!mime?.startsWith('image/')||!archive.has(media)) throw new Error('原稿图片关系不完整');
+      const bytes=archive.get(media), folder=posix.join(posix.dirname(dest),'media');
+      const basename='import-'+digest(bytes).slice(0,32)+posix.extname(media);
+      let file=posix.join(folder,basename);
+      if (!entries.has(file) || !Buffer.from(bytes).equals(entries.get(file))) {
+        file=uniquePartPath(entries,folder,basename);
+        entries.set(file,bytes);
+        ensureContentTypeOverride(entries,'/'+file,mime,draft);
+      }
+      address=posix.relative(posix.dirname(target),file);
+    } else if (relation?.type===rel+'/hyperlink'&&relation.targetMode==='External') address=relation.target;
+    else throw new Error('正文含有暂不支持的关联部件，可改为插入附件');
+    const id=ensurePartRelationship(entries,target,relation.type,address,relation.targetMode,draft);
+    relationIds.set(key,id);
+    return id;
+  }
+  const paragraphIds=new Set(descendantElementsByLocalName(context.root,'p')
+    .map(p=>getOoxmlAttribute(p,OOXML_NAMESPACE.word2010,'paraId')));
+  function walk(node,owner,target) {
+    const kind=node.name.localName;
+    if (node.name.namespaceUri===ns) {
+      if (unsupported.has(kind)) throw new Error('原稿含有修订、注释或嵌入部件，请先处理这些内容或插入附件');
+      if (styleRefs.has(kind)&&read(node,'val')) write(node,'val',style(read(node,'val')));
+      if (kind==='lvlPicBulletId') write(node,'val',pictureBullet(read(node,'val')));
+      if (kind==='numId'||kind==='abstractNumId') write(node,'val',list(read(node,'val'),kind==='abstractNumId'));
+      if (kind==='sdtPr') {
+        const id=directWordChild(node,'id');
+        const previous=read(id,'val');
+        if (previous && !controlIds.has(previous)) controlIds.add(previous);
+        else {
+          const key=nextNumericId(controlIds,controlNumber);
+          controlIds.add(key);
+          controlNumber=Number(key)+1;
+          if (id) write(id,'val',key);
+          else node.children.push(wordValElement(context,'id',key));
+        }
+      }
+      if (kind==='bookmarkStart'||kind==='bookmarkEnd') {
+        const id=read(node,'id');
+        if (!bookmarkIds.has(id)) {
+          const next=nextNumericId(bookmarks,0);
+          bookmarks.add(next);bookmarkIds.set(id,next);
+        }
+        write(node,'id',bookmarkIds.get(id));
+        if (kind==='bookmarkStart') write(node,'name',names.get(read(node,'name')));
+      }
+      if (kind==='hyperlink'&&names.has(read(node,'anchor'))) write(node,'anchor',names.get(read(node,'anchor')));
+      if (kind==='pPr') node.children=node.children.filter(child=>child.kind!=='element'||!isWord(child,'sectPr'));
+    }
+    for (const attr of node.attributes) {
+      if (attr.name.namespaceUri===rel) attr.value=relationship(owner,target,attr.value,node,attr.name.localName);
+      if (node.name.localName==='docPr'&&attr.name.localName==='id') {
+        attr.value=nextNumericId(drawingIds,1);drawingIds.add(attr.value);
+      }
+      if (attr.name.namespaceUri===OOXML_NAMESPACE.word2010&&['paraId','textId'].includes(attr.name.localName)) attr.value=randomWordId();
+    }
+    reidentifyWordDrawing(node);
+    // A paragraph without a native ID used to reuse its ordinal in the source
+    // and collide with a stabilized destination paragraph after insertion.
+    if (owner===src && isWord(node,'p')) {
+      let id=randomWordId();
+      while (paragraphIds.has(id)) id=randomWordId();
+      paragraphIds.add(id);
+      setOoxmlAttribute(node,ooxmlName('w14','paraId',OOXML_NAMESPACE.word2010),id);
+    }
+    for (const child of childOoxmlElements(node)) walk(child,owner,target);
+  }
+  const existingNames=used('bookmarkStart','name');
+  for (const start of descendantElementsByLocalName(body,'bookmarkStart')) {
+    const name=read(start,'name');
+    names.set(name,existingNames.has(name)?'_Import'+token+'_'+names.size:name);
+  }
+  const imported=blocks.map(block=>{
+    const copy=clone(block,root);
+    walk(copy,src,dest);
+    return copy;
+  });
+  remapCopiedDrawingExtensions(imported);
+  if (stagedStyles.length) {
+    const {destination}=parts.get('styles');
+    const existing=new Map(children(destination,'style').map(s=>[read(s,'styleId'),s]));
+    const collided=stagedStyles.some(style=>{
+      const prior=existing.get(read(style,'styleId'));
+      return prior && !isDeepStrictEqual(prior,style);
+    });
+    // The user may have customized an imported base style. Never overwrite
+    // it or attach fresh text to a dependency graph with a changed meaning.
+    if (collided) {
+      const renamed=new Map();
+      for (const style of stagedStyles) {
+        const old=read(style,'styleId');
+        let id=old+'_'+token;
+        while (existing.has(id)) id+='_';
+        renamed.set(old,id);
+        write(style,'styleId',id);
+      }
+      function remap(node) {
+        if (node.name.namespaceUri===ns && styleRefs.has(node.name.localName)) {
+          const next=renamed.get(read(node,'val'));
+          if (next) write(node,'val',next);
+        }
+        for (const child of childOoxmlElements(node)) remap(child);
+      }
+      for (const item of [...imported,...stagedStyles]) remap(item);
+    }
+    const missing=stagedStyles.filter(style=>!existing.has(read(style,'styleId')));
+    if (missing.length) destination.children.push(...missing);
+    else parts.delete('styles');
+  }
+  for (const {target,tree} of parts.values()) draft.write(target,tree);
+  const anchor=command.afterParagraphId?requireParagraph(context,command.afterParagraphId):directWordChild(context.body,'sectPr');
+  const index=anchor?context.body.children.indexOf(anchor):context.body.children.length;
+  if (index<0) throw new Error('请选择正文段落');
+  context.body.children.splice(index+Number(!!command.afterParagraphId),0,...imported);
+}

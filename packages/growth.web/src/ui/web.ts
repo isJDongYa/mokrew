@@ -39,12 +39,13 @@ import { AccountControl } from './account.js';
 import type { ManagementPage, Preferences, SettingsSection } from './management.js';
 import { installTypography, readingSizeChanged } from './typography.js';
 import { showTerminalWindow } from './terminal-window.js';
-import { openPathPicker } from './path-picker.js';
+import { keepPathPickerOpen, openPathPicker } from './path-picker.js';
+import { rememberWordDocument } from './word-open-document.js';
 import type { WordPrintSettings } from './office-print.js';
 import type { RuntimeConnection } from '@mokrew/contracts/server';
 
 declare global {
-  interface Window { flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
+  interface Window { confirmMokrewWordExit?: () => Promise<boolean>; flushMokrewWorkbench?: () => Promise<void>; mokrew?: {
     connection(): Promise<{ token: string; local: boolean; browserHostToken?: string; scope?: string }>;
     localFilePath?(file: File): string;
     openLocalFiles?(paths: string[]): Promise<void>;
@@ -53,14 +54,20 @@ declare global {
     onLocalFiles?(handler: () => void): void;
     nextLocalFile?(): Promise<string | undefined>;
     completeLocalFile?(path: string): Promise<void>;
+    wordWindow?(action:'reserve'|'tile'|'stack'|'reset'|'cascade',frame?:string):Promise<string>;
+    wordClip?():Promise<string>;
     wordPrintPdf(): Promise<Uint8Array>;
     wordPrinters(): Promise<{ name: string; displayName: string }[]>;
     wordPrint(settings: WordPrintSettings, format?: 'pdf'): Promise<boolean>;
     presentationDisplays(): Promise<{ id: number; label: string; width: number; height: number; current: boolean }[]>;
     presentationWindow(displayId: number): Promise<string>;
     terminalWindow(id: string, activate: boolean): Promise<void>;
+    publishWordMenu?(token:string,version:number,rows:[string,string,string,boolean,boolean|null][]):Promise<void>;
+    onWordMenu?(handler:(token:string,version:number,index:number)=>void):()=>void;
+    wordDictionaries?(): Promise<string[]>;
     wordSuggestions?(word: string, language: string): Promise<string[]>;
     checkSpelling?(words: string[], language: string): Promise<{ word:string; suggestions:string[] }[]>;
+    checkWordGrammar?(texts: string[], language: string): Promise<{ start: number; length: number; description: string; suggestions: string[] }[][]>;
     spellingLanguageOverride?: boolean;
     presentBrowser(id: string, bounds?: { x: number; y: number; width: number; height: number }): Promise<void>;
   } }
@@ -93,13 +100,17 @@ const windowEntries = [
 
 interface EditorTabs { files: Tab[]; activeFile?: string }
 type OpenDocument = { id: string; name: string; path?: string; mode: EditorMode; format: EditorFormat; dirty: boolean };
-type InspectedFile = FileKind & { path: string; name: string; readOnly?: boolean; sha256?: string };
+type InspectedFile = FileKind & { path: string; name: string; readOnly?: boolean; sha256?: string; size?: number; modifiedAt?: string };
 interface WindowContent { session?: string; home?: SessionHome; editors: Record<string, EditorTabs>; extension?: Tab }
-interface MountedWindow { body: HTMLElement; panel: Panel }
+interface MountedWindow { body: HTMLElement; panel: Panel; language?: string }
 function retained<T>(key: string, fallback: T): T {
   try { const text = localStorage.getItem(key); return text ? JSON.parse(text) as T : fallback }
   catch { return fallback }
 }
+const wordTab = (tab:Tab) => tab.type==='document' && /\.do[ct][xm]$/iu.test(tab.name);
+type WordFileTab = Tab & {wordPinned?:boolean; wordDraftOrigin?:string};
+const pinnedWordTab = (tab:WordFileTab) => wordTab(tab) && tab.wordPinned === true;
+
 function restoreEditor(data?: Partial<EditorTabs>, owner: ToolOwner = {}): EditorTabs {
   const files = new Map<string, Tab>();
   let activeFile: string | undefined;
@@ -138,6 +149,7 @@ function revealActiveTab(strip: HTMLElement): void {
 export class Workbench {
   private token = '';
   private timer?: number;
+  private noticeError?: Error;
   private updating?: Promise<void>;
   private refreshAgain = false;
   private eventSignal?: AbortController;
@@ -206,6 +218,7 @@ export class Workbench {
   private preview?: HTMLElement;
   private management?: ReturnType<typeof createManagement>;
   private managementReturn?: HTMLElement;
+  private restoreWordSettings?: () => void;
   private terminalShow = 0;
   private readonly terminalPopups = new Map<string, Window>();
   private compact = false;
@@ -305,6 +318,9 @@ export class Workbench {
   private editorTabs(owner = this.toolOwner): EditorTabs | undefined {
     const key = toolOwnerKey(owner);
     return key ? this.content.editors[key] : undefined;
+  }
+  openDocumentTabs(): readonly Tab[] {
+    return this.editorTabs()?.files.filter(file => file.type === 'document' && file.resource) ?? [];
   }
   activeEditorFile(): Tab | undefined {
     const editor = this.editorTabs();
@@ -527,8 +543,18 @@ export class Workbench {
   }
   alert(message: unknown): void {
     notice.textContent = diagnosticMessage(message);
+    this.noticeError = message instanceof Error ? message : undefined;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => { notice.textContent = '' }, 5000);
+    this.timer = window.setTimeout(() => this.clearNotice(), 5000);
+  }
+  dismissError(error: Error): void {
+    if (this.noticeError === error) this.clearNotice();
+  }
+  private clearNotice(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = undefined;
+    this.noticeError = undefined;
+    notice.textContent = '';
   }
   act(run: () => void | Promise<unknown>): void {
     void Promise.resolve().then(run).catch(error => this.alert(error));
@@ -1116,9 +1142,42 @@ export class Workbench {
     }
     if (tree !== this.state?.tree) return;
     await this.openEditorTab(tab);
+    if (file.kind === 'document' && file.format === 'docx' && tree === this.state?.tree) {
+      rememberWordDocument(this, workspaceId, localFile, file);
+    }
     this.windows.get('editor')?.panel.update?.();
     for (const key of retired) if (this.editors.has(key)) await this.saveEditor(key, null);
   }
+  private creatingWordDraft=false;
+  async newWordDraft(origin:Tab, initialText?:string, wordTemplate?:string) {
+    if (this.creatingWordDraft) return;
+    this.creatingWordDraft=true;
+    try {
+      const owner=this.requireToolOwner(toolOwnerKey(origin)?origin:undefined);
+      const names=new Set(this.editorTabs(owner)?.files.map(f=>f.name));
+      const base=this.language==='en'?'Document':'文字文稿';
+      let index=1;
+      while(names.has(base+index+'.docx'))index++;
+      const name=base+index+'.docx';
+      const scope={workspace:origin.workspaceId,...toolOwnerArgs(owner)};
+      const value=await this.requestDocument(name,{...scope,editor:true,newWordDraft:name,...(wordTemplate?{wordTemplate}:{})});
+      if (!value) return;
+      const address={...scope,id:value.id};
+      const edit=await this.api<{revision:number}>('document.mode',{...address,edit:true});
+      if(initialText){
+        const {wordPasteCommands}=await import('./word-clipboard.js');
+        const preview=await this.api<{content:{word:{blocks:{id:string}[]}}}>('document.preview',{...address,view:'workbench'});
+        const paragraphId=preview.content.word.blocks[0]!.id;
+        const commands=await wordPasteCommands({plain:initialText},'plain',{paragraphId,startOffset:0,endOffset:0},[]);
+        await this.api('document.command',{...address,revision:edit.revision,command:{kind:'document.batch',commands}});
+      }
+      const draft:WordFileTab={type:'document',resource:value.id,name:value.name,workspaceId:origin.workspaceId,
+        sessionId:owner.sessionId,homeWorkspaceId:owner.homeWorkspaceId};
+      if (wordTab(origin)) draft.wordDraftOrigin=tabKey(origin);
+      await this.openEditorTab(draft);
+    } finally { this.creatingWordDraft=false }
+  }
+
   private documentScope(tab: Tab) {
     return { id: tab.resource, workspace: tab.workspaceId, ...toolOwnerArgs(tab) };
   }
@@ -1296,11 +1355,44 @@ export class Workbench {
     }
   }
 
-  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string },
-    accepted: () => void | Promise<void>): void {
+  private confirmWordReplacement(path: string): Promise<boolean> {
+    const english = this.language === 'en';
+    const dialog = element('dialog','word-settings word-replace-file');
+    const title = english ? 'Replace existing document?' : '替换同名文档？';
+    dialog.setAttribute('aria-label',title);
+    const target = element('p','',path);
+    target.style.overflowWrap = 'anywhere';
+    const cancel = button(this.tr('cancel'), () => dialog.close(), undefined, 'flat-button');
+    const replace = button(english ? 'Replace' : '替换', () => dialog.close('replace'), undefined, 'primary-button');
+    const footer = element('div','word-settings-footer');
+    footer.append(cancel, replace);
+    dialog.append(element('h2','',title),target,element('p','',english
+      ? 'This file already exists. Replacing it will overwrite its contents.'
+      : '文件已存在。替换后，目标文件的内容将被当前文档覆盖。'),footer);
+    return new Promise(resolve => {
+      dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue === 'replace') };
+      document.body.append(dialog);
+      dialog.showModal();
+      cancel.focus();
+    });
+  }
+
+  saveDocumentAs(scope: { id?: string; workspace?: string } & ReturnType<typeof toolOwnerArgs>, document: { name: string; path?: string; format?: string },
+    accepted: () => void | Promise<void>, expectedExtension?: string): void {
+    const extension = document.format === 'docx'
+      ? (expectedExtension && /^\.do[ct][xm]$/iu.test(expectedExtension) ? expectedExtension : /\.do[ct][xm]$/iu.exec(document.name)?.[0] ?? '.docx')
+      : undefined;
+    const name = extension ? document.name.replace(/\.do[ct][xm]$/iu, extension) : document.name;
     openPathPicker(this, { kind: 'save', title: this.tr('saveAs'), accept: this.tr('save'), workspace: scope.workspace,
-      name: document.name, path: document.path, confirm: async ([path]) => {
-        const saved = await this.api<{ name: string; path: string }>('document.save', { ...scope, path });
+      name, path: document.path, confirm: async ([path]) => {
+        if (extension && !/\.do[ct][xm]$/iu.test(path)) path += extension;
+        const replaceWordTarget = document.format === 'docx'
+          ? await this.api<{path:string;version:string;revision:number}|null>('document.save', {...scope, path, checkWordTarget:true})
+          : undefined;
+        if (replaceWordTarget && !await this.confirmWordReplacement(replaceWordTarget.path)) return keepPathPickerOpen;
+        const saved = await this.api<{ name: string; path: string }>('document.save', {
+          ...scope, path, ...(replaceWordTarget ? {replaceWordTarget} : {}),
+        });
         let moved = false;
         for (const editor of Object.values(this.content.editors)) {
           editor.files = editor.files.map(tab => {
@@ -1320,7 +1412,8 @@ export class Workbench {
   }
 
   form(anchor: Anchor, fields: { id: string; label: string; value?: string; type?: string; step?: string; options?: { value: string; label: string }[] }[],
-    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm')): void {
+    run: (form: Record<string, string>) => unknown | Promise<unknown>, accept = this.tr('confirm'),
+    decorate?: (form: HTMLFormElement, read: () => Record<string, string>) => (() => void) | undefined): void {
     const panel = element('div', 'menu form-popover');
     const form = element('form');
     const inputs = fields.map(spec => {
@@ -1335,18 +1428,20 @@ export class Workbench {
     submit.type = 'submit';
     form.append(...inputs.map(item => item.view), submit);
     panel.append(form);
+    const read = () => Object.fromEntries(inputs.map(item => [item.id, item.control.value]));
+    const close = decorate?.(form, read);
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (submit.disabled) return;
       submit.disabled = true;
       this.act(async () => {
         try {
-          await run(Object.fromEntries(inputs.map(item => [item.id, item.control.value])));
+          await run(read());
           if (panel.isConnected) this.popups.close();
         } finally { submit.disabled = false }
       });
     });
-    this.popups.open(anchor, panel);
+    this.popups.open(anchor, panel, true, false, 'bottom', close);
   }
   preferences(): Preferences {
     return { theme: this.theme, language: this.language };
@@ -1360,11 +1455,16 @@ export class Workbench {
   }
   private showPreferences(preference: Preferences): boolean {
     if (this.language === preference.language && this.theme === preference.theme) return false;
+    // A full dock render detaches the editable paper. Blink then loses the
+    // native marked range even if the DOM selection is restored afterwards.
+    // DOCX chrome and open menus already follow the root theme through CSS.
+    const keepPaper = this.language === preference.language &&
+      !!board.querySelector('.document-pane[data-office-format="docx"] .document-body[data-word-paper-editor]');
     this.theme = preference.theme;
     this.language = preference.language;
     document.documentElement.dataset.theme = this.theme;
     document.documentElement.lang = this.language;
-    return true;
+    return !keepPaper;
   }
   private async readLocalControls(signal?: AbortSignal): Promise<void> {
     const revision = ++this.fontRevision;
@@ -1440,6 +1540,11 @@ export class Workbench {
     if (fonts.conversationSize !== previous.conversationSize) document.dispatchEvent(new Event(readingSizeChanged));
     this.management?.update();
   }
+  openWordSettings(): void {
+    if (this.management) return;
+    this.restoreWordSettings=this.windows.get('editor')?.panel.preserveCloseSelection?.();
+    this.openManagement('settings');
+  }
   openManagement(page: ManagementPage = 'home', section?: SettingsSection): void {
     if (!this.management) {
       this.managementReturn = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -1460,6 +1565,9 @@ export class Workbench {
     this.managementReturn = undefined;
     if (saved?.isConnected) saved.focus({ preventScroll: true });
     else this.account.railButton().focus({ preventScroll: true });
+    const restore=this.restoreWordSettings;
+    this.restoreWordSettings=undefined;
+    restore?.();
   }
   windowLabel(window: WindowKind): string {
     return this.tr(windowEntries.find(item => item.id === window)!.label);
@@ -1547,9 +1655,12 @@ export class Workbench {
     }
     for (const editor of Object.values(this.content.editors)) {
       const index = editor.files.findIndex(file => tabKey(file) === editor.activeFile);
+      const active:WordFileTab|undefined=editor.files[index];
+      const origin=active && !active.path && !active.localFile && wordTab(active) ? active.wordDraftOrigin : undefined;
       editor.files = editor.files.filter(file => !keys.has(tabKey(file)));
       if (editor.activeFile && keys.has(editor.activeFile)) {
-        const next = editor.files[Math.min(Math.max(0, index), editor.files.length - 1)];
+        const parent=origin ? editor.files.find(file=>tabKey(file)===origin) : undefined;
+        const next = parent ?? editor.files[Math.min(Math.max(0, index), editor.files.length - 1)];
         editor.activeFile = next && tabKey(next);
       }
     }
@@ -1563,34 +1674,58 @@ export class Workbench {
       if (draft && (discarded || draft.text === draft.original)) void this.saveEditor(key, null);
     }
   }
-  private closeTabs(tabs: Tab[]): void {
+  private closeTabs(tabs: Tab[], onClosed?: () => void): void {
     if (!tabs.length) return;
-    if (!tabs.some(tab => tab.type === 'editor' || tab.type === 'document')) { this.removeTabs(tabs, false); return }
+    if (tabs.length > 1 && tabs.some(wordTab)) {
+      // Each decision applies to one file. Cancel (including Save As) and
+      // failures deliberately don't advance to the next dirty document.
+      const pending = tabs.filter(file=>!pinnedWordTab(file));
+      const advance = () => {
+        let next = pending.shift();
+        while (next && !this.editorTabs(next)?.files.includes(next)) next = pending.shift();
+        if (next) this.closeTabs([next], advance);
+        else onClosed?.();
+      };
+      advance();
+      return;
+    }
+    const finish = (discarded:boolean) => {
+      this.removeTabs(tabs,discarded);
+      onClosed?.();
+    };
+    if (!tabs.some(tab => tab.type === 'editor' || tab.type === 'document')) { finish(false); return }
     this.act(async () => {
       const panel = this.windows.get('editor')?.panel;
-      if (panel && tabs.some(tab => tabKey(tab) === panel.key)) await panel.flushEdits?.();
+      const closing = panel && tabs.some(tab => tabKey(tab) === panel.key) ? panel : undefined;
+      const restore = closing?.preserveCloseSelection?.();
+      if (closing) await closing.flushEdits?.();
       const items = await Promise.all(tabs.map(async tab => {
         const scope = this.documentScope(tab);
-        const document = tab.type === 'document' ? await this.api<{ dirty: boolean; path?: string; revision: number }>('document.status', scope) : undefined;
+        const document = tab.type === 'document' ? await this.api<OpenDocument & { revision: number; docxRecovery?:{source?:string} }>('document.status', scope) : undefined;
         const draft = tab.type === 'editor' ? this.editorBuffer(tabKey(tab)) : undefined;
         return { tab, scope, document, draft };
       }));
       const dirty = items.filter(({ document, draft }) => document?.dirty || draft && draft.text !== draft.original);
-      if (!dirty.length) { this.removeTabs(tabs, false); return }
+      if (!dirty.length) { finish(false); return }
       if (document.querySelector('.editor-close-dialog[open]')) return;
+      const word = dirty.length===1 && dirty[0]?.document?.format==='docx';
       const dialog = element('dialog', 'editor-close-dialog');
       dialog.setAttribute('aria-label', this.tr('unsavedChanges'));
       const dismiss = () => { dialog.close(); dialog.remove() };
       const list = element('ul');
       for (const { tab } of dirty) list.append(element('li', '', tab.name));
       const buttons = element('div', 'actions');
-      const cancel = button(this.tr('cancel'), dismiss, undefined, 'flat-button');
-      cancel.autofocus = true;
-      const discard = button(this.tr('discard'), () => {
+      const cancelClose = () => {
+        dismiss();
+        if (closing === this.windows.get('editor')?.panel) restore?.();
+      };
+      const cancel = button(this.tr('cancel'), cancelClose, undefined, 'flat-button');
+      cancel.autofocus = !word;
+      const discard = button(word ? (this.language==='en'?"Don't Save":'不保存') : this.tr('discard'), () => {
         dismiss();
         this.act(async () => {
           for (const item of dirty) if (item.document?.dirty) await this.api('document.discard', { ...item.scope, revision: item.document.revision });
-          this.removeTabs(tabs, true);
+          finish(true);
         });
       }, undefined, 'flat-button');
       const saveNext = async (index: number): Promise<void> => {
@@ -1598,15 +1733,18 @@ export class Workbench {
         if (!item) {
           const changed = dirty.find(({ draft }) => draft && draft.original !== draft.text);
           if (changed) throw new Error(changed.tab.name + ' · ' + this.tr('unsavedChanges'));
-          this.removeTabs(tabs, false);
+          finish(false);
           return;
         }
         if (item.document?.dirty) {
           const save = async (path?: string) => {
-            await this.api('document.save', { ...item.scope, path });
+            await this.api('document.save', { ...item.scope, path, ...(word?{revision:item.document?.revision}:{}) });
             await saveNext(index + 1);
           };
-          if (item.document.path) await save();
+          if (word && (!item.document.path || item.document.docxRecovery?.source===item.document.path)) {
+            const name=item.document.path ? item.tab.name.replace(/(\.[^.]+)$/u,'-recovered$1') : item.tab.name;
+            this.saveDocumentAs(item.scope,{name,path:item.document.path,format:'docx'},()=>saveNext(index+1));
+          } else if (item.document.path) await save();
           else this.saveDocumentAs(item.scope, { name: item.tab.name }, () => saveNext(index + 1));
           return;
         }
@@ -1622,24 +1760,153 @@ export class Workbench {
         if (draft.text !== draft.original) throw new Error(item.tab.name + ' · ' + this.tr('unsavedChanges'));
         await saveNext(index + 1);
       };
-      const save = button(this.tr('saveAndClose'), () => {
+      const save = button(this.tr(word?'save':'saveAndClose'), () => {
         dismiss();
         this.act(() => saveNext(0));
       }, undefined, 'primary-button');
-      buttons.append(cancel, discard, save);
+      if (word) {
+        dialog.dataset.wordClose='';
+        const close=button(this.tr('close'),cancelClose,'x','word-close-cancel');
+        close.title=this.tr('close');
+        dialog.append(close);
+        save.autofocus=true;
+        buttons.append(discard,cancel,save);
+        dialog.addEventListener('keydown',event=>{
+          if (event.key==='Enter' && event.target===dialog) { event.preventDefault(); save.click() }
+          event.stopPropagation();
+        });
+      } else buttons.append(cancel, discard, save);
       dialog.append(element('strong', '', this.tr('unsavedChanges')), list, buttons);
-      dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss() });
+      dialog.addEventListener('cancel', event => { event.preventDefault(); cancelClose() });
       document.body.append(dialog);
       dialog.showModal();
+      if (word) save.focus();
     });
   }
+  private async saveWordTab(tab:Tab,asCopy:boolean):Promise<void> {
+    const key=tabKey(tab);
+    const panel=this.windows.get('editor')?.panel;
+    if (panel?.key===key && panel.saveWordTab) return panel.saveWordTab(asCopy);
+    const scope=this.documentScope(tab);
+    const doc=await this.api<OpenDocument & {revision:number;docxRecovery?:{source?:string}}>('document.status',scope);
+    if (doc.format!=='docx' || !this.editorTabs(tab)?.files.includes(tab)) return;
+    if (asCopy || !doc.path || doc.docxRecovery?.source===doc.path) {
+      const name=!asCopy && doc.path ? doc.name.replace(/(\.[^.]+)$/u,'-recovered$1') : doc.name;
+      this.saveDocumentAs(scope,{...doc,name},()=>this.markTabDirty(tab,false));
+      return;
+    }
+    if (doc.dirty) {
+      const saved=await this.api<OpenDocument>('document.save',{...scope,revision:doc.revision});
+      this.markTabDirty(tab,saved.dirty);
+    }
+  }
+  // An application quit does not close individual tabs. Keep the session and
+  // other views intact until the user has decided about this window's drafts.
+  async confirmWordExit():Promise<boolean> {
+    const editor=this.windows.get('editor');
+    if(!editor?.body.isConnected || !editor.body.getClientRects().length)return true;
+    const keys=new Set([...board.querySelectorAll<HTMLElement>('.tab[data-file-tab]')].filter(el=>el.getClientRects().length).map(el=>el.dataset.tabKey));
+    const tabs=this.editorTabs()?.files.filter(tab=>wordTab(tab)&&keys.has(tabKey(tab)))??[];
+    if(!tabs.length)return true;
+    const active=tabs.some(tab=>tabKey(tab)===editor.panel.key);
+    const focus=document.activeElement;
+    const control=active&&focus instanceof HTMLInputElement&&editor.body.contains(focus)?focus:undefined;
+    const restore=control?()=>control.focus({preventScroll:true}):active?editor.panel.preserveCloseSelection?.():undefined;
+    try {
+      const pending=active?await editor.panel.pendingWordExit?.():undefined;
+      if(pending==='composing')return false;
+      const status=(tab:Tab)=>this.api<OpenDocument & {revision:number}>('document.status',this.documentScope(tab));
+      const states=await Promise.all(tabs.map(async tab=>({tab,doc:await status(tab)})));
+      const dirty=states.filter(({doc,tab})=>doc.format==='docx'&&
+        (doc.dirty||pending==='draft'&&tabKey(tab)===editor.panel.key));
+      if(!dirty.length)return true;
+      if(document.querySelector('dialog[open]'))return false;
+      const answer=await new Promise<'cancel'|'discard'|'save'>(resolve=>{
+        const dialog=element('dialog','editor-close-dialog word-close-dialog');
+        dialog.dataset.wordExit='';
+        dialog.setAttribute('aria-label',this.tr('unsavedChanges'));
+        const list=element('ul');
+        for(const {tab} of dirty)list.append(element('li','',tab.name));
+        const choose=(choice:'cancel'|'discard'|'save')=>{dialog.close();dialog.remove();resolve(choice)};
+        const actions=element('div','actions');
+        const cancel=button(this.tr('cancel'),()=>choose('cancel'),undefined,'flat-button');
+        const discard=button(this.language==='en'?"Don't Save":'不保存',()=>choose('discard'),undefined,'flat-button');
+        const save=button(this.tr('save'),()=>choose('save'),undefined,'primary-button');
+        actions.append(discard,cancel,save);
+        dialog.addEventListener('cancel',e=>{e.preventDefault();choose('cancel')});
+        dialog.addEventListener('keydown',e=>e.stopPropagation());
+        dialog.append(element('strong','',this.tr('unsavedChanges')),list,actions);
+        document.body.append(dialog);dialog.showModal();cancel.focus();
+      });
+      if(answer==='cancel'){restore?.();return false}
+      if(this.windows.get('editor')!==editor)return false;
+      for(const {tab,doc} of dirty) {
+        if(!this.editorTabs()?.files.includes(tab))return false;
+        const current=await status(tab);
+        if(current.revision!==doc.revision || current.id!==doc.id)return false;
+        if(answer==='save'){
+          await this.saveWordTab(tab,false);
+          // A draft opens Save As. Return control to the picker. A failed or
+          // cancelled save may never turn into permission to close the app.
+          if(document.querySelector('dialog[open]') || (await status(tab)).dirty)return false;
+        }
+      }
+      return true;
+    }catch(error){this.report(error);restore?.();return false}
+  }
+  wordFileCommands(tab:Tab):MenuAction[] {
+    const files=this.editorTabs(tab)?.files.filter(wordTab)??[];
+    if(!files.includes(tab))return [];
+    const closable=files.filter(file=>!pinnedWordTab(file));
+    return [
+      {label:this.tr('close'),disabled:pinnedWordTab(tab),run:()=>this.closeTabs([tab])},
+      {label:this.language==='en'?'Close all documents':'关闭所有文档',disabled:!closable.length,
+        run:()=>this.closeTabs(closable)},
+      {label:this.language==='en'?'Save all documents':'保存所有文档',run:()=>this.act(async()=>{
+        // A draft opens a picker. Leave it active instead of stacking pickers.
+        const failed:string[]=[];
+        for(const file of [...files].sort((a,b)=>Number(!!b.path)-Number(!!a.path))){
+          if(!this.editorTabs(tab)?.files.includes(file))continue;
+          try {await this.saveWordTab(file,false)}
+          catch(error) {failed.push(file.name+' · '+errorText(error))}
+          if(!file.path || document.querySelector('dialog[open]'))break;
+        }
+        if(failed.length)throw new Error(failed.join('\n'));
+      })},
+    ];
+  }
+  private toggleWordPin(tab: WordFileTab): void {
+    if (!wordTab(tab) || !this.editorTabs(tab)?.files.includes(tab)) return;
+    if (tab.wordPinned) delete tab.wordPinned;
+    else tab.wordPinned=true;
+    this.saveContent();
+    this.render();
+  }
   private tabMenu(tab: Tab, anchor: Anchor): void {
-    const files = this.editorTabs(tab)?.files ?? [];
-    const others = files.filter(file => tabKey(file) !== tabKey(tab));
+    const open = this.editorTabs(tab)?.files ?? [];
+    // The file strip can also contain the repository, editors and media.
+    // Document batch actions must never close those unrelated tabs.
+    const files = wordTab(tab) ? open.filter(item=>item.type==='document') : open;
+    const closable = files.filter(file=>!pinnedWordTab(file));
+    const others = closable.filter(file => tabKey(file) !== tabKey(tab));
+    if (wordTab(tab)) {
+      const right=files.slice(files.findIndex(file=>tabKey(file)===tabKey(tab))+1).filter(file=>!pinnedWordTab(file));
+      const pin=pinnedWordTab(tab);
+      this.popups.menu(anchor,[
+        {label:this.tr('save'),icon:'save',sample:()=>element('span','word-tab-save'),run:()=>this.act(()=>this.saveWordTab(tab,false))},
+        {label:this.tr('saveAs'),icon:'save-all',sample:()=>element('span','word-tab-save-as'),run:()=>this.act(()=>this.saveWordTab(tab,true))},
+        {label:this.language==='en'?(pin?'Unpin':'Pin tab'):(pin?'取消固定':'固定标签'),icon:'pin',run:()=>this.toggleWordPin(tab)},
+        {label:this.tr('close'),icon:'x',separated:true,disabled:pin,run:()=>this.closeTabs([tab])},
+        {label:this.language==='en'?'Close others':'关闭其他',disabled:!others.length,run:()=>this.closeTabs(others)},
+        {label:this.language==='en'?'Close to the right':'关闭右侧',disabled:!right.length,run:()=>this.closeTabs(right)},
+        {label:this.language==='en'?'Close all':'关闭全部',disabled:!closable.length,run:()=>this.closeTabs(closable)},
+      ],{caption:tab.name});
+      return;
+    }
     this.popups.menu(anchor, [
       { label: this.tr('close'), icon: 'x', run: () => this.closeTabs([tab]) },
       { label: this.tr('closeOtherFiles'), disabled: !others.length, run: () => this.closeTabs(others) },
-      { label: this.tr('closeAllFiles'), run: () => this.closeTabs([...files]) },
+      { label: this.tr('closeAllFiles'), disabled: !closable.length, run: () => this.closeTabs(closable) },
     ]);
   }
   private place(node: HTMLElement, rect: Rect): void {
@@ -1799,7 +2066,15 @@ export class Workbench {
       }
       label.replaceChildren(resourceIcon(file.name), copy);
       if (active) label.setAttribute('aria-current', 'true');
-      const close = button(this.tr('close'), () => this.closeTabs([file]), 'x', 'tab-close');
+      const pinned=pinnedWordTab(file);
+      if (pinned) tab.dataset.wordPinned='true';
+      const close = pinned
+        ? button(this.language==='en'?'Unpin':'取消固定',()=>this.toggleWordPin(file),'pin','word-tab-unpin')
+        : button(this.tr('close'), () => this.closeTabs([file]), 'x', 'tab-close');
+      if (active && file.type === 'document') close.addEventListener('mousedown', event => {
+        const current = this.windows.get('editor')?.panel;
+        if (event.button === 0 && current?.key === key && current.preserveCloseSelection) event.preventDefault();
+      });
       const dirty = element('span', 'tab-dirty');
       dirty.title = this.tr('unsavedChanges');
       dirty.setAttribute('role', 'img');
@@ -1835,6 +2110,25 @@ export class Workbench {
         this.render();
       });
       tabs.append(tab);
+    }
+    const currentWord=editor.files.find(file=>tabKey(file)===editor.activeFile && file.type==='document' && /\.docx$/iu.test(file.name));
+    if(currentWord){
+      const plus=button(this.language==='en'?'New Word document':'新建文字文稿',()=>this.act(()=>this.newWordDraft(currentWord)),'plus','word-new-draft');
+      plus.dataset.wordNewDraft='';
+      const choices=button(this.language==='en'?'New document options':'新建文稿选项',()=>{
+        const restore=this.windows.get('editor')?.panel.preserveCloseSelection?.();
+        choices.setAttribute('aria-expanded','true');
+        this.popups.menu(choices,[{label:this.language==='en'?'Word document':'文字',icon:'file-text',
+          run:()=>this.act(()=>this.newWordDraft(currentWord))}],{onClose:()=>{
+          choices.setAttribute('aria-expanded','false');
+          restore?.();
+        }});
+      },'chevron-down','word-draft-options');
+      choices.setAttribute('aria-haspopup','menu');
+      for(const control of [plus,choices])control.addEventListener('mousedown',event=>{
+        if (event.button===0) event.preventDefault();
+      });
+      tabs.append(plus,choices);
     }
     if (!editor.files.length) tabs.append(element('h2', 'window-title', this.tr('editor')));
     const step = (direction: number) => tabs.scrollBy({ left: direction * Math.max(65, tabs.clientWidth * .75), behavior: 'instant' });
@@ -1873,14 +2167,16 @@ export class Workbench {
   private mount(window: WindowKind, tab: Tab): MountedWindow {
     const home = this.sessionHome();
     const key = window === 'session' && !tab.resource ? this.homeDraftKey(home) : tabKey(tab);
+    const language = window === 'editor' && tab.type === 'document' && /\.(?:docx|docm|dotx|dotm)$/iu.test(tab.name)
+      ? this.language : undefined;
     const previous = this.windows.get(window);
-    if (previous?.panel.key === key) return previous;
+    if (previous?.panel.key === key && previous.language === language) return previous;
     previous?.panel.dispose?.();
     const body = element('div', 'view');
     const panel = window === 'sessions' ? createTreeView(this, body)
       : window === 'session' ? createSessionView(this, tab, body) : createPanel(this, tab, body);
     panel.key = key;
-    const mounted = { body, panel };
+    const mounted = { body, panel, language };
     this.windows.set(window, mounted);
     return mounted;
   }
@@ -1888,6 +2184,7 @@ export class Workbench {
   render(rebuild = false): void {
     if (!this.state) return;
     const focused = document.activeElement instanceof HTMLElement && board.contains(document.activeElement) ? document.activeElement : undefined;
+    const restoreEditor = rebuild ? undefined : this.windows.get('editor')?.panel.preserveDockLayout?.();
     if (rebuild) {
       for (const window of this.windows.values()) window.panel.dispose?.();
       this.windows.clear();
@@ -1938,6 +2235,7 @@ export class Workbench {
       nodes.append(node);
     }
     board.replaceChildren(nodes);
+    restoreEditor?.();
     this.scheduleFileObservation();
     for (const strip of board.querySelectorAll<HTMLElement>('.tabs')) updateTabOverflow(strip, true);
     for (const dock of docks) this.windows.get(dock.window)?.panel.update?.();
@@ -1952,5 +2250,6 @@ if (standalone) {
 } else {
   const workbench = new Workbench();
   window.flushMokrewWorkbench = () => workbench.flushWorkbench();
+  window.confirmMokrewWordExit = () => workbench.confirmWordExit();
   workbench.connect();
 }

@@ -11,6 +11,17 @@ const output = resolve(process.argv[3] ?? 'dist/test-results/docx-vector-icons')
 const tree = resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const { createDocxDocumentSession: open } = await import(pathToFileURL(
   join(tree, 'node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js')).href);
+const unsafeSvg = [
+    '<?xml-stylesheet href="https://example.invalid/paint.css"?><svg xmlns="http://www.w3.org/2000/svg"/>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid/raster.png"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><use xml:base="https://example.invalid/" href="#x"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><script>void(0)</script></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><use href="https://example.invalid/wire.svg"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" onload="void(0)"><path d="M0 0L1 1"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><path style="fill: url(https://example.invalid/paint.svg)"/></svg>',
+    '<not-svg xmlns="http://www.w3.org/2000/svg"/>',
+  ];
 const legend = 'docx-96-water-shift-icon-legend.docx';
 const vectorName = 'docx-96-intake-signal.svg';
 const svg = readFileSync(join(fixtures, vectorName));
@@ -41,22 +52,17 @@ test('DOCX-E183 inserts an editable native picture with an Office SVG source and
     const reopened = open(path, readFileSync(path));
     assert.deepEqual(icon(reopened), active);
     assert.deepEqual((await reopened.validateSchema()).issues, [], filename);
-    files[active.vectorPartPath] = Buffer.from('<svg>');
-    const previousOffice = open(filename, zipSync(files));
-    assert.equal(icon(previousOffice).resourceId, active.fallbackResourceId);
+    for(const rejected of ['<svg>', ...unsafeSvg]){
+      files[active.vectorPartPath] = Buffer.from(rejected);
+      const previousOffice = open(filename, zipSync(files));
+      assert.equal(icon(previousOffice).resourceId, active.fallbackResourceId);
+    }
   }
 });
 
 test('unsafe or non-SVG image payloads are rejected before the native revision changes', () => {
   const session = open(legend, readFileSync(join(fixtures, legend)));
-  const invalid = [
-    '<svg xmlns="http://www.w3.org/2000/svg"><script>void(0)</script></svg>',
-    '<svg xmlns="http://www.w3.org/2000/svg"><use href="https://example.invalid/wire.svg"/></svg>',
-    '<svg xmlns="http://www.w3.org/2000/svg" onload="void(0)"><path d="M0 0L1 1"/></svg>',
-    '<svg xmlns="http://www.w3.org/2000/svg"><path style="fill: url(https://example.invalid/paint.svg)"/></svg>',
-    '<not-svg xmlns="http://www.w3.org/2000/svg"/>',
-  ];
-  for (const source of invalid) assert.throws(() => session.apply({ ...command, svgBase64: Buffer.from(source).toString('base64') }), /static SVG/u);
+  for (const source of unsafeSvg) assert.throws(() => session.apply({ ...command, svgBase64: Buffer.from(source).toString('base64') }), /static SVG/u);
   assert.throws(() => session.apply({ ...command, base64: svg.toString('base64') }), /PNG compatibility/u);
   assert.equal(session.state().revision, 0);
   assert.equal(icon(session), undefined);

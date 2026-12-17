@@ -3,7 +3,7 @@ import { parseWordFieldInstruction } from './wordFieldSyntax.js';
 type InputField = { kind: 'ask' | 'fill'; prompt: string; bookmark?: string; defaultValue?: string; once: boolean };
 type AutoTextList = { kind: 'autoTextList'; literal: string; style?: string; tip?: string };
 type GlossaryEntry = {
-  id: string; name: string; gallery?: string; types?: string[]; styleId?: string;
+  id: string; name: string; category?: string; gallery?: string; types?: string[]; styleId?: string;
   blocks: Array<{ type: string; text?: string; styleId?: string }>;
 };
 type Style = { id: string; name: string };
@@ -21,10 +21,11 @@ export function readWordInteractiveField(source: string): InputField | AutoTextL
     if (!field || [...field.switches.keys()].some(key => !['d', 'o', '*'].includes(key))) return undefined;
     const ask = opcode === 'ASK';
     const [first, second] = field.args;
-    const prompt = ask ? second : first;
+    const prompt = ask ? second : first ?? '';
     const bookmark = ask ? first : undefined;
-    if (field.args.length !== (ask ? 2 : 1) || !prompt || ask && !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/u.test(bookmark ?? '')) return undefined;
-    return { kind: ask ? 'ask' : 'fill', prompt, bookmark, defaultValue: readSwitch(field, 'd'), once: field.switches.has('o') };
+    if (ask ? field.args.length !== 2 || !prompt || !/^[A-Za-z_][A-Za-z0-9_]{0,39}$/u.test(bookmark ?? '')
+      : field.args.length > 1) return undefined;
+    return { kind: ask ? 'ask' : 'fill', prompt:prompt ?? '', bookmark, defaultValue: readSwitch(field, 'd'), once: field.switches.has('o') };
   }
   if (opcode !== 'AUTOTEXTLIST') return undefined;
   const field = parseWordFieldInstruction(source, ['s', 't']);
@@ -50,7 +51,7 @@ export function wordFieldAutoTextOptions(field: AutoTextList, paragraphStyle: st
     || item.types?.some(type => /^(?:autotext|autotxt)$/iu.test(type))).flatMap(item => {
     if (!item.blocks.length || item.blocks.some(block => block.type !== 'paragraph')) return [];
     const text = item.blocks.map(block => block.text ?? '').join('\n');
-    return text.trim() ? [{ id: item.id, name: item.name, text, styleId: item.styleId ?? item.blocks[0]?.styleId }] : [];
+    return text.trim() ? [{ id: item.id, name: item.name, category:item.category, text, styleId: item.styleId ?? item.blocks[0]?.styleId }] : [];
   });
   const requested = field.style ?? paragraphStyle;
   const restricted = available.filter(item => equivalent(item.styleId, requested));

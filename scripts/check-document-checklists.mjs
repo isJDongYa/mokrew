@@ -1637,14 +1637,24 @@ test('DOCX-E159 averages a selected column range and keeps other tracks and cell
   });
   writeResult('valve-distributed-columns.docx', file);
 });
-test('DOCX-E161 persists both AutoFit modes and releases fixed track and cell preferences', () => {
+test('DOCX-E161 releases fixed tracks and retains proportional cells only when fitting the window', () => {
   for (const mode of ['contents', 'window']) {
     const file = nativeChange('docx', valveLayoutFixture, session => valveEdit(session, 'autoFitTable', { mode }), session => {
       const table = valveTables(session)[1];
       assert.equal(table.layout, 'autofit');
       assert.deepEqual(table.width, mode === 'contents' ? { type: 'auto' } : { type: 'percent', value: 100 });
       assert.deepEqual(table.columnWidths, [0, 0, 0, 0]);
-      assert.ok(valveCells(table).every(cell => cell.width.type === 'auto'));
+      if (mode === 'contents') {
+        assert.ok(valveCells(table).every(cell => cell.width.type === 'auto'));
+      } else {
+        // The authored 90,150,80,95 pt grid has cumulative edges rounded to 1/50%.
+        const edges = [0,1084,2892,3855,5000];
+        for (const cell of valveCells(table)) {
+          const first = cell.gridColumnIndex;
+          const end = first + (cell.colSpan ?? 1);
+          assert.deepEqual(cell.width,{type:'percent',value:(edges[end] - edges[first])/50});
+        }
+      }
       assert.equal(valveText(table.rows[2].cells[0]), 'Deferred valve check');
     });
     writeResult('valve-autofit-' + mode + '.docx', file);
@@ -10362,7 +10372,8 @@ test('DOCX-P264/P265/P266/P267/P268/P269/P270/P271 DOCX-E195/E196/E199 reads OMM
   assert.equal(treeText(node(math(8),'f','num')),'sourceLevel');
   assert.equal(session.state().legacyFallbackCount,0);
   assert.equal(session.state().nativeAst,true);
-  assert.equal(session.state().revision,3);
+  assert.equal(session.state().revision,5,'three commands, one undo and one redo publish five versions');
+  assert.equal(session.state().cursor,3);
   const bytes=session.serialize();
   writeResult('docx-33-native-edited.docx',bytes);
   const reopened=createDocxDocumentSession('native-edited.docx',bytes);

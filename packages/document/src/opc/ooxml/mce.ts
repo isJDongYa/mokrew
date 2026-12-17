@@ -78,7 +78,8 @@ function selectAlternateContent(alternateContent, context, supportedNamespaces, 
         if (options.validateOrder && (!requires.length || requires.some(value => !value.namespace))) {
             throw new Error('MCE Choice Requires must name declared namespace prefixes');
         }
-        return { element, context: branch, requires, supported: requires.length > 0 && requires.every(({ namespace }) => supportedNamespaces.has(namespace)) };
+        return { element, context: branch, requires, supported: requires.length > 0 && requires.every(({ namespace }) => supportedNamespaces.has(namespace))
+            && (options.supportsChoice?.(element, requires) ?? true) };
     });
     const chosen = branches.findIndex(branch => branch.supported);
     options.onAlternate?.({ choices: branches.map(({ requires, supported }) => ({ requires, supported })),

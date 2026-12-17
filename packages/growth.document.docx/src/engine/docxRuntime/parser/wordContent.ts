@@ -1,10 +1,15 @@
 // @ts-nocheck
+import { createHash } from 'node:crypto';
 import { officePackageFromArchive } from '@mokrew/document/opc/opc/package';
 import { getMimeTypeByPartPath, normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { extname } from 'node:path';
 import { parseWordContent } from './word.js';
+import { isWordSvgResource } from '../wordVectorIcon.js';
 import { docxStandardProfile } from '../ast/packageView.js';
 
+// Document-scoped face caches must distinguish equal filenames and
+// different font programs. Resources are immutable through AST history.
+const fontDigests=new WeakMap<Uint8Array,string>();
 export function parseDocxWordContent(entries, filePath, container, readXmlPart) {
   const resources = {};
   const addResource = partPath => {
@@ -16,7 +21,17 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
   const { documentPart, identity, contentType, contentTypes, parts, missingTargets, invalidExternalUris, properties,
     specialParts, signatureInspection, auxiliary } = container;
   const relationshipsBySource = new Map(container.relationshipSets.map(({ sourcePart, relationships }) => [sourcePart, relationships]));
-  const word = parseWordContent({ ...officePackageFromArchive(entries), readXmlPart, relationshipsBySource }, addResource, documentPart);
+  const office = officePackageFromArchive(entries);
+  const isSvgPart = path => isWordSvgResource(entries.get(office.resolvePartPath(path)));
+  const partTypes = new Map(parts.map(({path,contentType}) => [path,contentType]));
+  const word = parseWordContent({ ...office, isSvgPart, readXmlPart, relationshipsBySource, partTypes }, addResource, documentPart);
+  for(const font of [...word.fonts,...(word.glossaryDefinitions?.fonts??[])])for(const variant of font.embeddings??[]){
+    const bytes=entries.get(variant.partPath);
+    if(!bytes)continue;
+    const digest=fontDigests.get(bytes)??createHash('sha256').update(bytes).digest('hex');
+    fontDigests.set(bytes,digest);
+    variant.sha256=digest;
+  }
   const standard = docxStandardProfile(word.documentFamily);
   const expectedExtension = { document: '.docx', macroDocument: '.docm', template: '.dotx', macroTemplate: '.dotm' }[identity];
   return {
@@ -27,7 +42,10 @@ export function parseDocxWordContent(entries, filePath, container, readXmlPart) 
       documentPart, identity, contentType, partCount: parts.length, expectedExtension,
       extensionMismatch: extname(filePath).toLowerCase() !== expectedExtension,
       schemaFamily: word.documentFamily, standard, missingTargets, invalidExternalUris,
-      contentTypeDiagnostics: contentTypes.diagnostics ?? [], properties,
+      ...(word.partDiagnostics ? {partDiagnostics:word.partDiagnostics} : {}),
+      contentTypeDiagnostics: [...(contentTypes.diagnostics ?? []),
+        ...parts.filter(part=>part.retainedDigest).map(part=>({code:'missing-content-type',part:part.path}))], properties,
+      ...(container.coreDiagnostics?.length ? {coreDiagnostics:container.coreDiagnostics} : {}),
       thumbnails: specialParts.thumbnails, signatures: signatureInspection.signatures,
       signatureOrigins: signatureInspection.origins, macros: specialParts.macros,
       embeddedObjects: specialParts.embeddedObjects, auxiliary,

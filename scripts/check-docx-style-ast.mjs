@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync } from 'fflate';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
@@ -165,4 +165,164 @@ test('a Strict DOCX creates linked theme and style parts in one transaction', as
   verify(reopened.ast());
   assert.deepEqual((await reopened.validateSchema()).issues, []);
   witness('docx-37-strict-style-theme-ast.docx', saved);
+});
+
+test('DOCX-K-085 removal of explicit false restores live inheritance on 18, through two cold saves',()=>{
+  const name='docx-18-named-style-inheritance.docx';
+  const s=open(name);
+  const bold=session=>paragraph(session.ast(),'Transfer entry').runs.map(run=>run.bold);
+  assert.deepEqual(bold(s),[false,true,false]);
+  assert.equal(style(s.ast(),'MeasurementBase').runFormat.bold,true);
+  const clear={kind:'word.updateStyle',styleId:'TransferNote',runFormat:{bold:null}};
+  const original=s.ast();
+  s.apply(clear);
+  assert.deepEqual(bold(s),[true,true,true]);
+  assert.ok(!Object.hasOwn(style(s.ast(),'TransferNote').runFormat,'bold'));
+  assert.ok(s.undo());assert.strictEqual(s.ast(),original);
+  assert.ok(s.redo());assert.deepEqual(bold(s),[true,true,true]);
+  const one=s.save(), reopened=open(name,one);
+  assert.deepEqual(bold(reopened),bold(s));
+  const p=paragraph(reopened.ast(),'Transfer entry');
+  const direct={kind:'word.setRunFormat',paragraphId:p.id,startOffset:0,endOffset:1};
+  reopened.apply({...direct,format:{bold:false}});
+  assert.equal(paragraph(reopened.ast(),'Transfer entry').runs[0].directFormat.bold,false);
+  reopened.apply({...direct,format:{clear:true}});
+  const cleared=paragraph(reopened.ast(),'Transfer entry').runs[0];
+  assert.equal(cleared.bold,true);
+  assert.equal(Object.hasOwn(cleared.directFormat,'bold'),false);
+  reopened.apply({kind:'word.updateStyle',styleId:'MeasurementBase',runFormat:{bold:false}});
+  const after=bold(reopened);
+  assert.equal(after[0],false);assert.equal(after.at(-1),false);
+  assert.equal(after.filter(Boolean).length,1);
+  assert.ok(reopened.undo());assert.ok(bold(reopened).every(Boolean));
+  assert.ok(reopened.redo());assert.deepEqual(bold(reopened),after);
+  const two=reopened.save(), cold=open(name,two);
+  // Source byte spans change when edited XML is emitted. All logical IDs,
+  // authored properties, inheritance and content must be identical.
+  const semantic=s=>JSON.parse(JSON.stringify(s.ast().word,(key,value)=>key==='sourceSpan'?undefined:value));
+  assert.deepEqual(semantic(cold),semantic(reopened));
+  assert.deepEqual(bold(cold),after);
+  witness('18-inherited.docx',one);witness('18-parent-changed.docx',two);
+  for(const session of [s,reopened,cold])session.close();
+});
+
+test('DOCX-K-086 diagnostics for cyclic, missing, duplicate and incompatible style references on a copy of 18',()=>{
+  const name='docx-18-named-style-inheritance.docx',entries=unzipSync(source(name)),part='word/styles.xml';
+  const definition=(id,parent)=>'<w:style w:type="paragraph" w:styleId="'+id+'"><w:name w:val="'+id+'"/><w:basedOn w:val="'+parent+'"/></w:style>';
+  const extra=[['LoopA','LoopB'],['LoopB','LoopA'],['Orphan','Lost'],['Conflict','Normal'],
+    ['Conflict','TransferNote'],['WrongKind','ReadingEmphasis']].map(args=>definition(...args)).join('');
+  entries[part]=Buffer.from(raw(entries[part]).replace('</w:styles>',extra+'</w:styles>'));
+  const sample=Buffer.from(zipSync(entries)),session=open(name,sample),reference=open(name);
+  const query=(s,id)=>s.read({scope:'styles',id}).word.style;
+  const validate=s=>{
+    for(const id of ['LoopA','LoopB'])assert.equal(query(s,id).inheritanceCycle,true);
+    assert.equal(query(s,'Conflict').duplicateId,true);
+    assert.equal(query(s,'WrongKind').invalidParentType,'ReadingEmphasis');
+    assert.equal(query(s,'Orphan').missingParent,'Lost');
+    assert.deepEqual(paragraph(s.ast(),'Transfer entry').runs,paragraph(reference.ast(),'Transfer entry').runs);
+  };
+  validate(session);
+  const before=session.ast();
+  const rename={kind:'word.updateStyle',styleId:'TransferNote',name:'交班记录'};
+  for(const command of [{...rename,styleId:'Conflict'},{...rename,basedOn:'Conflict'}]){
+    assert.throws(()=>session.apply(command),{code:'docx-ambiguous-style',styleId:'Conflict'});
+    assert.strictEqual(session.ast(),before);
+  }
+  session.apply(rename);
+  assert.equal(query(session,'TransferNote').name,rename.name);
+  assert.ok(session.undo());assert.strictEqual(session.ast(),before);
+  assert.ok(session.redo());validate(session);
+  const saved=session.save(),cold=open(name,saved);
+  validate(cold);
+  assert.equal(query(cold,'TransferNote').name,rename.name);
+  assert.equal(paragraph(cold.ast(),'Transfer entry').styleId,'TransferNote');
+  assert.equal((raw(unzipSync(saved)[part]).match(/w:styleId="Conflict"/gu)??[]).length,2);
+  witness('18-style-graph.docx',saved);
+  for(const s of [session,cold,reference])s.close();
+});
+
+test('DOCX applies a character style to a range without replacing text, paragraph styles or direct properties', () => {
+  const name = 'docx-18-named-style-inheritance.docx';
+  const bytes = source(name), session = open(name,bytes);
+  const before = session.ast(), first = paragraph(before,'Transfer entry');
+  const direct = first.runs[1];
+  assert.equal(direct.styleId,'ReadingEmphasis');
+  const startOffset = first.runs[0].text.length - 1;
+  const endOffset = startOffset + direct.text.length + 2;
+  const change = styleId => ({kind:'word.setRunFormat',paragraphId:first.id,startOffset,endOffset,format:{styleId}});
+  for (const id of ['MissingCharacterStyle','TransferNote','']) {
+    assert.throws(()=>session.apply(change(id)));
+    assert.equal(session.ast(),before);
+  }
+  const verify = (ast,id) => {
+    const line = paragraph(ast,'Transfer entry');
+    assert.equal(line.styleId,first.styleId);
+    assert.equal(line.text,first.text);
+    assert.deepEqual(line.runs.filter(run=>run.styleId===id).map(run=>run.text).join(''),
+      id ? first.text.slice(startOffset,endOffset) : first.text);
+    const middle = line.runs.find(run=>run.text===direct.text);
+    assert.deepEqual(middle.directFormat,direct.directFormat);
+    assert.equal(middle.fontSize,21);
+    assert.deepEqual(paragraph(ast,'Sibling transfer').runs,paragraph(before,'Sibling transfer').runs);
+  };
+  session.apply(change('Emphasis'));
+  verify(session.ast(),'Emphasis');
+  assert.ok(session.undo());
+  assert.equal(session.ast(),before);
+  assert.ok(session.redo());
+  verify(session.ast(),'Emphasis');
+  const saved = nativePackage(session,bytes,session.ast(),['word/document.xml']);
+  const cold = open(name,saved);
+  verify(cold.ast(),'Emphasis');
+  cold.apply(change(null));
+  verify(cold.ast(),undefined);
+  assert.ok(cold.undo());
+  verify(cold.ast(),'Emphasis');
+  assert.ok(cold.redo());
+  const cleared = open(name,cold.save());
+  verify(cleared.ast(),undefined);
+  cold.close();
+  cleared.close();
+  witness('18-character-style.docx',saved);
+});
+
+test('DOCX direct RGB, theme and automatic colors replace the whole inherited color on a styled heading', () => {
+  const name = 'docx-73-south-reach-cell-border-priorities.docx';
+  const bytes = source(name), session = open(name,bytes);
+  const before = session.ast(), heading = paragraph(before,'South reach');
+  const attrs = run => [run.color,run.themeColor,run.themeTint,run.themeShade];
+  const inherited = attrs(heading.runs[0]);
+  assert.deepEqual(inherited,['#17375E','text2',undefined,'BF']);
+  const change = (startOffset,endOffset,color,themeColor=null) => ({
+    kind:'word.setRunFormat',paragraphId:heading.id,startOffset,endOffset,format:{color,themeColor},
+  });
+  const commands = [change(0,5,'#4F81BD'),change(6,11,'#4F81BD','accent1'),change(12,22,'auto')];
+  session.apply({kind:'document.batch',commands});
+  const verify = (ast,accent) => {
+    const block = paragraph(ast,'South reach');
+    assert.equal(block.text,heading.text);
+    assert.equal(block.styleId,heading.styleId);
+    const all = block.runs.flatMap(run=>run.text.split('').map(()=>attrs(run)));
+    assert.deepEqual(all[0],['#4F81BD',undefined,undefined,undefined]);
+    assert.deepEqual(all[6],[accent,'accent1',undefined,undefined]);
+    assert.deepEqual(all[12],[undefined,undefined,undefined,undefined]);
+    for (const index of [5,11,22,23]) assert.deepEqual(all[index],inherited);
+  };
+  verify(session.ast(),'#4F81BD');
+  assert.ok(session.undo());
+  assert.equal(session.ast(),before);
+  assert.ok(session.redo());
+  verify(session.ast(),'#4F81BD');
+  const saved = nativePackage(session,bytes,session.ast(),['word/document.xml']);
+  const cold = open(name,saved);
+  verify(cold.ast(),'#4F81BD');
+  cold.apply({kind:'word.setDocumentTheme',colors:{accent1:'#B44918'}});
+  verify(cold.ast(),'#B44918');
+  cold.apply(change(12,22,null));
+  const cleared = open(name,cold.save());
+  const restored = paragraph(cleared.ast(),'South reach').runs.find(run=>run.text.includes('inspection'));
+  assert.deepEqual(attrs(restored),inherited);
+  cold.close();
+  cleared.close();
+  witness('73-direct-font-colors.docx',saved);
 });

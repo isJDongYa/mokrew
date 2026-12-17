@@ -1,19 +1,33 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/session.mjs
+import { readOfficeFileAttachment } from '@mokrew/document/opc/ooxml/embeddedFile';
+import { createBlankDocxAst } from '../../blank.js';
+import { checkDocxReference, resolveDocxReferences } from '@mokrew/contracts/docx-reference';
+import { docxPaginationVersion } from './ast/layout.js';
+import { readDocxAgentOverview, readDocxAgentView } from './ast/agentView.js';
+import { checkTextTarget, textPositionChanges } from './ast/textPositions.js';
+import { docxFailure } from './failure.js';
+import { docxRead, docxStage } from './diagnostics.js';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { nextDocumentGuid } from '@mokrew/document/opc/opc/documentIdentifier';
+import { planWordFragment } from '@mokrew/document/docx/clipboard-paste';
+import { nextDocumentIdentifierBytes, withWordIdentifiers } from './editor/native/wordIdentifiers.js';
 import { documentFormat } from '@mokrew/contracts/file-format';
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { createOoxmlPartLookup, readOoxmlArchive, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createOoxmlPartLookup, copyOoxmlArchiveInput, writeOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { extname } from 'node:path';
 import { decryptOfficeOpenXmlPackage, encryptOfficeOpenXmlPackage, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
 import { parseDocxDocumentAst } from './parser/document.js';
 import { projectDocxDocumentAst } from './render/projection.js';
 import { prepareDocxCommand } from './editor/commands.js';
-import { compileDocxArchive, compileDocxPackageEntries } from './compiler/package.js';
+import { compileDocxArchive, compileDocxPackageEntries, compileDocxWorkbook } from './compiler/package.js';
 import { projectWordReviewNodes } from './editor/native/wordDocumentEditor.js';
+import { joinsTyping, typingRun } from './editor/typing.js';
+import { editInlineParagraph, inlineParagraphProjection } from './editor/inlineTransaction.js';
 import { editDocxParts, supportsDocxPartEdit } from './editor/transaction.js';
+import { readDocxArchive } from './opc/archiveLimits.js';
+import { docxArchiveView } from './opc/archiveView.js';
+import { readDocxXmlPart } from './parser/xmlPart.js';
 import { createDocxXmlPartDraft } from './ast/xmlPart.js';
 import { exportWordMailMerge } from './wordMailMergeOutput.js';
 import { projectWordMailMergeRecord } from './wordMailMergeRuntime.js';
@@ -28,123 +42,553 @@ const officeEntropy = { bytes: randomBytes };
 
 export function createDocxDocumentSession(filePath, input, options = {}) {
   if (documentFormat(filePath) !== 'docx') throw new Error('Word document session requires a Word document extension');
-  const originalBytes = Buffer.from(input);
-  let sourceEntries = readOoxmlArchive(originalBytes);
-  let documentAst = parseDocxDocumentAst(sourceEntries, filePath);
-  const originalAst = documentAst;
+  const {signal, ...settings} = options;
+  signal?.throwIfAborted();
+  const { entries, compressed, bytes } = readSource(input, {signal, archiveLimits:settings.archiveLimits});
+  signal?.throwIfAborted();
+  let ast;
+  try { ast = parseDocxDocumentAst(entries, filePath, [], undefined, [], undefined, signal) }
+  catch (error) {
+    signal?.throwIfAborted();
+    throw openFailure(error, 'parse');
+  }
+  signal?.throwIfAborted();
+  return sessionFromAst(filePath, ast, entries, compressed, bytes, settings);
+}
+
+function openFailure(error, stage) {
+  const detail = String(error?.message ?? error);
+  const code = /limit exceeded/u.test(detail) ? 'docx-resource-limit'
+    : stage === 'archive' ? 'docx-invalid-archive' : 'docx-invalid-document';
+  // Preserve a more specific OPC failure (including its byte offset). Clients
+  // can use the broader category to decide whether recovery is appropriate.
+  if (error instanceof Error && typeof error.code === 'string') {
+    return Object.assign(error,{category:code,stage});
+  }
+  return Object.assign(new Error(detail,{cause:error}), {code,category:code,stage});
+}
+
+function readSource(input, {signal, archiveLimits} = {}) {
+  docxStage('parse-input');
+  signal?.throwIfAborted();
+  const compressed = new Map();
+  try {
+    // The ZIP reader can return views of its input for compressed payloads.
+    // Pin a private buffer after checking the budget, before parsing entries.
+    const bytes = copyOoxmlArchiveInput(input, archiveLimits);
+    const entries = readDocxArchive(bytes, archiveLimits, signal, (part, record) => compressed.set(part, record));
+    return { entries, compressed, bytes };
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw openFailure(error,'archive');
+  }
+}
+
+// Start an unsaved document without manufacturing a backing ZIP. Templates
+// retain all their parts and relationships. Only the main content type changes.
+export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Uint8Array, options = {}) {
+  if (extname(filePath).toLowerCase() !== '.docx') throw new Error('A new DOCX draft needs a .docx destination');
+  if (template === undefined) return sessionFromAst(filePath, createBlankDocxAst(), new Map(), new Map(), undefined, options);
+  const { entries, compressed } = readSource(template, options);
+  const input = parseDocxDocumentAst(entries, 'Template.dotx');
+  if (input.container.identity !== 'template' || input.container.signatureInspection.signatures.length)
+    throw new Error('A DOCX draft requires an unsigned, macro-free DOTX template');
+  const part = input.xmlParts.find(part => part.path === '[Content_Types].xml');
+  const draft = createDocxXmlPartDraft(part);
+  const root = draft.tree.children.find(node => node.kind === 'element');
+  const path = '/' + input.mainPart.path;
+  const item = root.children.find(node => node.kind === 'element' && node.name.localName === 'Override'
+    && node.attributes.some(attr => attr.name.localName === 'PartName' && attr.value === path));
+  const type = item?.attributes.find(attr => attr.name.localName === 'ContentType');
+  if (!type || type.value !== input.container.contentType) throw new Error('Cannot locate DOTX main part declaration');
+  type.value = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+  const parts = input.xmlParts.map(value => value === part ? draft.commit() : value);
+  const ast = parseDocxDocumentAst(entries, filePath, parts, input.sourceMissingTargets,
+    input.embeddedWorkbooks, input.sourceReferenceProblems);
+  if (ast.container.identity !== 'document') throw new Error('Invalid template content type');
+  return sessionFromAst(filePath, ast, entries, compressed, undefined, options);
+}
+
+function sessionFromAst(filePath, documentAst, sourceEntries, compressed, originalBytes, options) {
+  let originals = { entries: sourceEntries, compressed };
+  let originalAst = documentAst;
   const reviewProjections = new WeakMap();
+  const lifetime = new AbortController();
+  const childEditors=new Set<()=>void>();
+  let plans = new WeakMap();
+  let layoutRequest: AbortController | undefined;
+  const layoutCounts={started:0,projected:0,published:0,cancelled:0};
+  const yieldLayout=()=>new Promise<void>(resolve=>setImmediate(resolve));
+  function activeSignal(signal) {
+    requireOpen();
+    return signal ? AbortSignal.any([lifetime.signal,signal]) : lifetime.signal;
+  }
   const sourceAttributes = inspectWordSourceAttributes();
   let history = [];
   let cursor = 0;
-  let cleanCursor = 0;
+  // A host that stores its own command log must retain matching undo depth.
+  // Standalone clients can bound native snapshots without affecting their
+  // original bytes, the published version, or an outstanding save receipt.
+  const budget = (value,name) => {
+    if (value === undefined) return Infinity;
+    if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('Invalid DOCX ' + name);
+    return value;
+  };
+  const maxEntries = budget(options.maxUndoEntries,'maxUndoEntries');
+  const maxResourceBytes = budget(options.maxUndoResourceBytes,'maxUndoResourceBytes');
+  function historyUsage(trim = false) {
+    const pinned = new Set();
+    const retained = new Set();
+    const blobs = (entries,add) => {
+      for (const [name,bytes] of entries) if (/^(?:.*\/)?(?:media|fonts|embeddings)\//iu.test(name)) add(bytes);
+    };
+    blobs(originals?.entries ?? [],bytes=>pinned.add(bytes));
+    blobs(sourceEntries,bytes=>pinned.add(bytes));
+    let retainedBytes = 0;
+    // A snapshot shared with the current or original package costs no
+    // additional media. Count the remaining buffers only once per identity.
+    const include = bytes => {
+      if (!pinned.has(bytes) && !retained.has(bytes)) {
+        retained.add(bytes);
+        retainedBytes += bytes.byteLength;
+      }
+    };
+    for (let i=history.length-1;i>=0;i--) {
+      blobs(history[i].after.sourceEntries,include);
+      blobs(history[i].before.sourceEntries,include);
+      if (trim && (retainedBytes>maxResourceBytes || history.length-i>maxEntries)) {
+        history.splice(0,i+1);
+        cursor-=i+1;
+        break;
+      }
+    }
+    if (!trim) return Object.freeze({undo:cursor,redo:history.length-cursor,
+      retainedResources:retained.size,retainedBytes,maxEntries,maxResourceBytes});
+  }
+  // Published versions never rewind. History navigation restores the exact immutable
+  // state, so a new branch at the same depth cannot inherit an old save point.
+  let revision = 0;
+  const stateIds = new WeakMap([[documentAst, 0]]);
+  let nextStateId = 1;
+  // After undo and a new branch the published cursor can fall outside the
+  // replay log. Its recovery base then differs from the on-disk document.
+  let savedStateId = originalBytes && !options.recoveryBaseIsDirty ? 0 : -1;
+  const outputs = new WeakMap();
+  let outputSequence = 0;
+  let confirmedSequence = 0;
+  let typing;
+  // Joining adjacent insertions is a property of the live editing sequence.
+  // Never infer it solely from an author's name in a previously opened file.
+  let trackedInsertion;
+  const retries = new Map();
+  function requireOpen() {
+    if (!documentAst) throw Object.assign(new Error('DOCX session is closed'), { code:'docx-closed' });
+  }
+  function publish(ast) {
+    if (!stateIds.has(ast)) stateIds.set(ast, nextStateId++);
+    revision++;
+    docxStage('publish', revision);
+  }
   let encryptedSource = options.encryptedSource === true;
-  let sourceByteLength = options.sourceByteLength ?? originalBytes.length;
+  let sourceByteLength = options.sourceByteLength ?? originalBytes?.length ?? 0;
   let lastSerialized;
-  const sessionId = `docx:${nextDocumentGuid()}`;
-  const sourceDigest = sha256Hex(originalBytes);
+  // Keep one parsed donor for consecutive inserts in this session only.
+  const importCache = new Map();
+  const sessionId = `docx:${randomUUID()}`;
+  const snapshotKey = () => JSON.stringify([sessionId,revision]);
+  const sourceDigest = originalBytes ? sha256Hex(originalBytes) : undefined;
 
-  const snapshot = () => Object.freeze({ ast: documentAst, sourceEntries });
-  const materializedEntries = () => compileDocxPackageEntries(documentAst.xmlParts, sourceEntries);
+  const snapshot = () => {
+    requireOpen();
+    return Object.freeze({ ast: documentAst, sourceEntries });
+  };
+  const materializedEntries = () => {
+    requireOpen();
+    return compileDocxPackageEntries(documentAst.xmlParts, sourceEntries, 'incremental', documentAst.embeddedWorkbooks);
+  };
   const restore = (value) => {
     documentAst = value.ast;
     sourceEntries = value.sourceEntries;
   };
-  const state = () => Object.freeze({
-    id: sessionId, filePath, format: 'docx', sourceHash: sourceDigest,
-    revision: cursor, dirty: cursor !== cleanCursor,
-    canUndo: cursor > 0, canRedo: cursor < history.length,
-    nativeAst: true, legacyFallbackCount: 0,
-  });
-  const applyOne = (working, command) => {
-    assertWordReadOnlyRangeEdit(working.ast.word, command);
+  const state = () => {
+    requireOpen();
+    return Object.freeze({
+      id: sessionId, filePath, format: 'docx', sourceHash: sourceDigest,
+      revision, cursor, stateId: stateIds.get(documentAst), savedStateId, dirty: stateIds.get(documentAst) !== savedStateId,
+      canUndo: cursor > 0, canRedo: cursor < history.length,
+      nativeAst: true, legacyFallbackCount: 0,
+    });
+  };
+  const applyOne = (working, command, adjacentId) => {
+    if (command.kind === 'word.pasteParagraphs' && command.fragment !== undefined) {
+      const { paragraphId, startOffset, endOffset, target, expectedText, fragment, styleMode = 'source' } = command;
+      const { word } = working.ast;
+      const host = word.blocks.find(p => p.id === paragraphId && p.type === 'paragraph');
+      if (!host || !Number.isInteger(startOffset) || !Number.isInteger(endOffset)
+          || startOffset < 0 || endOffset < startOffset || endOffset > host.text.length
+          || command.paragraphs !== undefined || !['source', 'destination'].includes(styleMode)) {
+        throw new Error('Invalid DOCX clipboard destination');
+      }
+      if (word.trackChanges) throw new Error('Turn off change tracking before pasting a DOCX fragment');
+      if (!fragment || JSON.stringify(fragment).length > 16_000_000) throw new Error('Invalid DOCX clipboard fragment');
+      const selection = { paragraphId, startOffset, endOffset, target, expectedText };
+      checkTextTarget(word, { kind: 'word.editTextSelection', ...selection });
+      const commands = planWordFragment(fragment, styleMode, selection, word.styleSheet?.styles ?? [],
+        endOffset < host.text.length, word.bookmarks.map(mark => mark.name),
+        () => 'word:para:' + nextDocumentIdentifierBytes(4).toString('hex').toUpperCase());
+      // Run only the typed edits produced by the planner. Keep the draft private
+      // until every imported reference has been validated against its new owner.
+      const batch = { kind: 'document.batch', commands };
+      const steps = [];
+      for (const child of validateDocumentBatch(batch)) {
+        const prior = working.ast.word;
+        assertWordReadOnlyRangeEdit(prior, child);
+        working = applyOne(working, child);
+        steps.push({ ...working.result, positionChanges: textPositionChanges(prior, working.ast.word, child) });
+      }
+      return { ...working, result: mergeChangeResults(batch, steps) };
+    }
+    checkTextTarget(working.ast.word, command);
     const wordCommand = command.kind.startsWith('word.');
     if (!wordCommand && !supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
     const change = wordCommand ? prepareDocxCommand(working.ast, command, { filePath, sourceByteLength }) : undefined;
     const { ast: _plannedAst, writeCommand = command, skipWrite, ...metadata } = change ?? {};
-    if (skipWrite) return { ...working, result: partChangeResult(command, []) };
-    const edit = editDocxParts(working.ast, working.sourceEntries, writeCommand, options.clock);
+    if (skipWrite) {
+      const result = partChangeResult(command, []);
+      return { ...working, result: metadata.diagnostics?.length
+        ? Object.freeze({ ...result, diagnostics: metadata.diagnostics }) : result };
+    }
+    const local = editInlineParagraph(working.ast, writeCommand);
+    if (local === working.ast) return { ...working, result: partChangeResult(command, []) };
+    if (local) {
+      docxStage('native-operation',writeCommand.kind);
+      docxStage('project-paragraph');
+      const parts = [local.mainPart.path];
+      const result = command.kind === 'word.editTextSelection'
+        ? { ...metadata, changedParts: Object.freeze(parts), changed: true, ast: local }
+        : { ...partChangeResult(command, parts), ...metadata, changed: true, ast: local };
+      return { ...working, ast: local, result: Object.freeze(result) };
+    }
+    const native = writeCommand.kind === 'word.insertDocumentContent' ? {...writeCommand, destination: filePath}
+      : writeCommand.kind === 'word.setParagraph' ? {...writeCommand, adjacentInsertionId: adjacentId} : writeCommand;
+    const edit = editDocxParts(working.ast, working.sourceEntries, native, options.clock, importCache);
     if (!edit.changedParts.length) return { ...working, result: partChangeResult(command, []) };
-    const ast = parseDocxDocumentAst(edit.entries, filePath, edit.xmlParts, working.ast.sourceMissingTargets);
+    const ast = parseDocxDocumentAst(edit.entries, filePath, edit.xmlParts, working.ast.sourceMissingTargets, edit.embeddedWorkbooks, working.ast.sourceReferenceProblems);
     const result = { ...partChangeResult(command, edit.changedParts), ...metadata, changed: true, ast };
     return { ast, sourceEntries: edit.entries, result: Object.freeze(result) };
   };
-  const execute = (command) => {
+  const execute = (command, signal?) => {
+    requireOpen();
     const commands = command.kind === 'document.batch' ? validateDocumentBatch(command) : [command];
     let working = { ast: documentAst, sourceEntries };
     const results = [];
-    for (const nested of commands) {
-      working = applyOne(working, nested);
-      results.push(working.result);
+    for (const [index, input] of commands.entries()) {
+      signal?.throwIfAborted();
+      // A backwards selection has a trailing anchor. Validate permissions,
+      // change the text and derive the resulting caret in document order.
+      const nested = input.kind === 'word.splitAtSelection' && input.startOffset > input.endOffset
+        ? { ...input, startOffset: input.endOffset, endOffset: input.startOffset } : input;
+      const operation = /^(?:word|document)\.[a-zA-Z0-9]{1,80}$/.test(nested.kind) ? nested.kind : 'invalid';
+      docxStage('command-start', operation);
+      try {
+        const before = working.ast;
+        assertWordReadOnlyRangeEdit(before.word, nested);
+        // Finishing review is a single undo step. Only allow stopping as the
+        // last step after resolving every change, never before an untracked edit.
+        const finishesReview = index === 1 && commands.length === 2 && commands[0].kind === 'word.resolveRevisions'
+          && results[0].changed && before.word.revisions.length === 0;
+        if (nested.materializeDirect === true || (before.word.trackChanges && commands.length > 1
+          && nested.kind === 'word.setTrackChanges' && nested.enabled === false && !finishesReview))
+          throw new Error('Turn off change tracking explicitly before editing untracked text');
+        const adjacent = command.kind === 'word.setParagraph' && trackedInsertion?.revision === revision
+          && trackedInsertion.paragraphId === nested.paragraphId && stateIds.get(documentAst) !== savedStateId
+          ? trackedInsertion.id : undefined;
+        working = withWordIdentifiers(before, operation, () => applyOne(working, nested, adjacent));
+        docxStage(working.result.changed ? 'command-changed' : 'command-noop');
+        results.push(working.result.changed ? { ...working.result,
+          positionChanges: working.result.positionChanges ?? textPositionChanges(before.word, working.ast.word, nested) } : working.result);
+      } catch (error) {
+        docxStage('command-rejected');
+        if (command.kind !== 'document.batch') throw error;
+        throw Object.assign(new Error('DOCX batch command ' + (index + 1) + ' (' + nested.kind + '): ' + error.message,
+          { cause: error }), { commandIndex: index, commandKind: nested.kind,
+            target: Object.freeze(Object.fromEntries(['paragraphId','tableId','rowId','cellId','drawingId','sectionId',
+              'contentControlId','fieldId','noteId','commentId','startOffset','endOffset']
+              .filter(key=>nested[key]!==undefined).map(key=>[key,nested[key]]))) });
+      } finally {
+        docxStage('command-end', operation);
+      }
     }
+    signal?.throwIfAborted();
     return { working, result: mergeChangeResults(command, results) };
   };
-  const mutate = (command, { derived = false } = {}) => {
+  const checkWritable = command => {
+    requireOpen();
     if (command.kind !== 'document.removeDigitalSignatures' && documentAst.container.signatureInspection.signatures.length) {
-      throw new Error('This OOXML package is digitally signed and is read-only until its signatures are explicitly removed');
+      throw Object.assign(new Error('This OOXML package is digitally signed and is read-only until its signatures are explicitly removed'),
+        { code:'docx-signed' });
     }
+  };
+  const conflict = expectedRevision => Object.assign(new Error('DOCX revision conflict'),
+    { code:'docx-revision-conflict', expectedRevision, revision, action:'refresh' });
+  const mutate = (command, { derived = false, signal, prepared, typingGroup, mergeTyping, wordParagraphUpdate, typingCount } = {}) => {
+    checkWritable(command);
     const before = snapshot();
     const historyBefore = derived ? [...history] : undefined;
-    const { working, result } = execute(command);
-    if (!result.changed) return Object.freeze({ changed: false, changedParts: Object.freeze([]), revision: cursor,
+    const baseRevision = revision;
+    const { working, result } = prepared ?? execute(command, signal);
+    requireOpen();
+    signal?.throwIfAborted();
+    if (revision !== baseRevision) throw conflict(baseRevision);
+    if (!result.changed) return Object.freeze({ ...result, revision, baseRevision, stateId: stateIds.get(documentAst),
       ...(derived ? { rollback: () => undefined } : {}) });
+    const paragraphUpdate = wordParagraphUpdate && command.kind === 'word.editTextSelection'
+      ? inlineParagraphProjection(documentAst, working.ast, command.paragraphId) : undefined;
+    const next = !derived && !prepared ? typingRun(command,typingGroup,baseRevision+1,outputSequence,typingCount) : undefined;
+    const merge = mergeTyping !== false && cursor > 0 && cursor === history.length && stateIds.get(documentAst) !== savedStateId
+      && joinsTyping(typing,next,command.startOffset);
+    if (merge) next.count+=typing.count;
+    typing=next;
+    trackedInsertion = undefined;
+    if (!derived && command.kind === 'word.setParagraph' && documentAst.word.trackChanges) {
+      const prior = new Map(documentAst.word.revisions.map(item => [item.id, item.text]));
+      const changes = working.ast.word.revisions.filter(item => item.paragraphId === command.paragraphId
+        && (!prior.has(item.id) || prior.get(item.id) !== item.text));
+      if (changes.length === 1 && changes[0].type === 'insert') {
+        trackedInsertion = { id: changes[0].id, paragraphId: command.paragraphId, revision: baseRevision + 1 };
+      }
+    }
     documentAst = working.ast;
     sourceEntries = working.sourceEntries;
+    publish(documentAst);
+    const receipt = Object.freeze({ ...result, revision, baseRevision, stateId: stateIds.get(documentAst),
+      ...(paragraphUpdate ? {paragraphUpdate} : {}),
+      ...(next ? {typingGroup:next.id,historyMerged:merge} : {}) });
     if (!derived) {
-      history = history.slice(0, cursor);
-      history.push(Object.freeze({ before, after: snapshot(), command, result }));
+      if (merge) {
+        history[cursor-1] = Object.freeze({before:history[cursor-1].before, after:snapshot()});
+        if (maxResourceBytes !== Infinity) historyUsage(true);
+        return receipt;
+      }
+      if (cursor < history.length) history.length = cursor;
+      history.push(Object.freeze({ before, after: snapshot() }));
       cursor += 1;
-      return Object.freeze({ ...result, revision: cursor });
+      if (maxResourceBytes !== Infinity) historyUsage(true);
+      else if (cursor>maxEntries) {
+        history.splice(0,cursor-maxEntries);
+        cursor=maxEntries;
+      }
+      return receipt;
     }
     if (history[cursor - 1]) history[cursor - 1] = Object.freeze({ ...history[cursor - 1], after: snapshot() });
     if (history[cursor]) history[cursor] = Object.freeze({ ...history[cursor], before: snapshot() });
     let active = true;
-    return Object.freeze({ ...result, revision: cursor, rollback() {
+    return Object.freeze({ ...receipt, rollback() {
       if (!active) return;
+      if (revision !== receipt.revision || !documentAst) throw new Error('DOCX derived rollback is stale');
       active = false;
       restore(before);
       history = historyBefore;
+      publish(documentAst);
     } });
   };
-  const serializePackage = () => documentAst === originalAst ? Buffer.from(originalBytes) : compileDocxArchive(documentAst, sourceEntries);
-
-  const recordSerialized = output => {
-    lastSerialized = { ast: documentAst, byteLength: output.length };
+  const serializePackage = (encrypt?) => {
+    const { ast, sourceEntries: resources } = snapshot();
+    // A compiler listener or an encryption provider can re-enter the editor.
+    // Bind the acknowledgement to the *input* and order requests by start,
+    // even when a newer serialization completes before this one.
+    const stateId = stateIds.get(ast);
+    const sequence = ++outputSequence;
+    if (originalBytes && ast === originalAst) resources.validate?.();
+    const plain = originalBytes && ast === originalAst ? Buffer.from(originalBytes)
+      : compileDocxArchive(ast, resources, 'incremental', originals);
+    const output = encrypt ? encrypt(plain) : plain;
+    requireOpen();
+    const token = Object.freeze({ stateId, byteLength: output.length, sequence });
+    outputs.set(output, token);
+    if (sequence > confirmedSequence && (!lastSerialized || lastSerialized.sequence < sequence)) lastSerialized = token;
     return output;
   };
-  const acceptSaved = () => {
-    if (lastSerialized?.ast === documentAst) sourceByteLength = lastSerialized.byteLength;
-    cleanCursor = cursor;
+  const acceptSaved = (output?) => {
+    requireOpen();
+    // During history replay the driver acknowledges the recorded snapshot without serializing.
+    const token = output === undefined ? lastSerialized : outputs.get(output);
+    if (output !== undefined && !token) throw new Error('Unknown DOCX output');
+    if (token && token.sequence <= confirmedSequence) return;
+    if (token) {
+      confirmedSequence = token.sequence;
+      sourceByteLength = token.byteLength;
+    }
+    typing = undefined;
+    savedStateId = token ? token.stateId : stateIds.get(documentAst);
+    if (token === lastSerialized) lastSerialized = undefined;
   };
 
+  const submit = (command, context = {}, derived = false, prepared = undefined) => {
+    requireOpen();
+    const { expectedRevision, sessionId: owner, requestId, signal } = context;
+    signal?.throwIfAborted();
+    if (owner !== undefined && owner !== sessionId) throw Object.assign(new Error('DOCX session mismatch'), {code:'docx-session-mismatch'});
+    let digest;
+    if (requestId !== undefined) {
+      if (derived || typeof requestId !== 'string' || !requestId || requestId.length > 256) throw new TypeError('Invalid DOCX request ID');
+      digest = sha256Hex(Buffer.from(JSON.stringify([expectedRevision, command, context.typingGroup,context.typingCount,context.wordParagraphUpdate])));
+      const previous = retries.get(requestId);
+      if (previous) {
+        if (previous.digest !== digest) throw new Error('DOCX request ID conflict');
+        return previous.receipt;
+      }
+    }
+    if (expectedRevision !== undefined && expectedRevision !== revision) {
+      throw conflict(expectedRevision);
+    }
+    const result = mutate(resolveDocxReferences(command,snapshotKey()), { signal, derived, prepared,
+      typingGroup:context.typingGroup, mergeTyping:context.mergeTyping, wordParagraphUpdate:context.wordParagraphUpdate, typingCount:context.typingCount });
+    const receipt = Object.freeze({ ...result, sessionId, ...(requestId ? { requestId } : {}) });
+    if (requestId !== undefined) {
+      if (retries.size >= 128) retries.delete(retries.keys().next().value);
+      retries.set(requestId, { digest, receipt });
+    }
+    return receipt;
+  };
+
+  // Keep staged resources private. A plan is valid only for the exact
+  // committed version that produced it, even if undo returns the same nodes.
+  const plan = (command, context = {}) => {
+    const {signal, sessionId: owner, expectedRevision = revision, requestId} = context;
+    checkWritable(command);
+    signal?.throwIfAborted();
+    if (owner !== undefined && owner !== sessionId) throw Object.assign(new Error('DOCX session mismatch'), {code:'docx-session-mismatch'});
+    if (expectedRevision !== revision) throw conflict(expectedRevision);
+    if (requestId !== undefined && retries.has(requestId)) throw new Error('DOCX request ID already committed');
+    const operation = structuredClone(resolveDocxReferences(command,snapshotKey()));
+    const key = {};
+    const contents = (operation?.kind === 'document.batch' && Array.isArray(operation.commands) ? operation.commands : [operation]).some(item =>
+      ['word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(item?.kind));
+    const pagination = contents ? docxPaginationVersion(documentAst) : undefined;
+    plans.set(key,{...execute(operation,signal),operation});
+    let confirmed;
+    const current = () => {
+      requireOpen();
+      const draft=plans.get(key);
+      if (!draft) throw Object.assign(new Error('DOCX preview is no longer active'), {code:'docx-preview-closed'});
+      signal?.throwIfAborted();
+      if (expectedRevision !== revision) {
+        plans.delete(key);
+        throw conflict(expectedRevision);
+      }
+      if (contents && docxPaginationVersion(documentAst) !== pagination) {
+        plans.delete(key);
+        throw Object.assign(new Error('目录预览的分页结果已过期，请重新分页后更新。'), {code:'docx-layout-stale',retryable:true});
+      }
+      return draft;
+    };
+    const summary = current().result;
+    return Object.freeze({
+      ...summary, sessionId, baseRevision:expectedRevision,
+      ast: () => current().working.ast,
+      discard() { plans.delete(key); },
+      confirm() {
+        requireOpen();
+        if (confirmed) return confirmed;
+        const checked = current();
+        confirmed = submit(checked.operation,{signal,sessionId,expectedRevision,requestId},false,checked);
+        plans.delete(key);
+        return confirmed;
+      },
+    });
+  };
   const session = {
     state,
-    ast: () => documentAst,
-    apply: (command) => mutate(command),
-    applyDerived: (command) => mutate(command, { derived: true }),
+    editAttachedDocx(drawingId:string) {
+      requireOpen();
+      const object=documentAst.word.blocks.find(block=>block.drawingKind==='embedded-object'&&block.drawingId===drawingId);
+      const file=object?.attachmentName && sourceEntries.get(object.partPath);
+      const payload=file&&readOfficeFileAttachment(file);
+      if(!payload||!/[.]docx$/iu.test(payload.name)||payload.name!==object.attachmentName)
+        throw new Error('Select an embedded DOCX file attachment');
+      const expectedRevision=revision;
+      let child=createDocxDocumentSession(payload.name,Buffer.from(payload.bytes),{clock:options.clock,archiveLimits:options.archiveLimits});
+      const cancel=()=>{
+        childEditors.delete(cancel);
+        child?.close();
+        child=undefined;
+      };
+      childEditors.add(cancel);
+      const current=()=>{
+        requireOpen();
+        if(!child)throw Object.assign(new Error('DOCX attachment editor closed'),{code:'docx-closed'});
+        return child;
+      };
+      return Object.freeze({
+        read:selector=>current().read(selector),
+        apply:command=>current().apply(command),
+        undo:()=>current().undo(),redo:()=>current().redo(),cancel,
+        confirm:()=>{
+          const editor=current();
+          if(revision!==expectedRevision)throw conflict(expectedRevision);
+          if(!editor.state().dirty){cancel();return {changed:false}}
+          // Explicit child save. The parent still owns an unsaved AST and a
+          // single history entry. Failed validation keeps the child open.
+          const bytes=editor.save();
+          const result=session.apply({kind:'word.replaceFileAttachment',drawingId,fileName:payload.name,
+            base64:Buffer.from(bytes).toString('base64')},{sessionId,expectedRevision});
+          cancel();
+          return result;
+        },
+      });
+    },
+    plan(command,context?) {
+      try {return plan(command,context)} catch(error) {docxFailure(error)}
+    },
+    historyUsage: () => historyUsage(),
+    read(selector?,signal?) {
+      signal=activeSignal(signal);
+      const key = snapshotKey();
+      try {
+        const result=selector===undefined ? readDocxAgentOverview(documentAst,key,signal)
+          : readDocxAgentView(session.reviewAst(selector?.reviewMode),selector,key,signal);
+        requireOpen();
+        return result;
+      } catch(error) {docxFailure(error)}
+    },
+    ast() { requireOpen(); return documentAst; },
+    apply(command,context?) {
+      try {return submit(command,context)} catch(error) {docxFailure(error)}
+    },
+    applyDerived(command,context?) {
+      try {return submit(command,context,true)} catch(error) {docxFailure(error)}
+    },
     undo() {
+      requireOpen();
       if (!cursor) return false;
       restore(history[cursor - 1].before);
       cursor -= 1;
+      publish(documentAst);
       return true;
     },
     redo() {
+      requireOpen();
       if (cursor >= history.length) return false;
       restore(history[cursor].after);
       cursor += 1;
+      publish(documentAst);
       return true;
     },
     serialize() {
+      requireOpen();
       if (encryptedSource) throw new Error('This session came from an encrypted source; use serializeEncrypted to avoid exposing plaintext');
-      return recordSerialized(serializePackage());
+      return serializePackage();
     },
     save() {
+      requireOpen();
       if (encryptedSource) throw new Error('This session came from an encrypted source; use saveEncrypted to avoid silently writing plaintext');
-      const output = recordSerialized(serializePackage());
-      acceptSaved();
+      const output = serializePackage();
+      acceptSaved(output);
       return output;
     },
     serializeEncrypted(encryptionOptions = {}) {
-      return recordSerialized(encryptOfficeOpenXmlPackage(serializePackage(), {
+      return serializePackage(plain => encryptOfficeOpenXmlPackage(plain, {
         ...encryptionOptions,
         cryptography: encryptionOptions.cryptography ?? options.cryptography ?? officeCryptography,
         entropy: encryptionOptions.entropy ?? options.entropy ?? officeEntropy,
@@ -152,16 +596,18 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
     },
     saveEncrypted(encryptionOptions = {}) {
       const output = session.serializeEncrypted(encryptionOptions);
-      acceptSaved();
+      acceptSaved(output);
       encryptedSource = true;
       return output;
     },
     saveAs(targetPath) {
-      if (extname(filePath).toLowerCase() !== extname(targetPath).toLowerCase()) throw new Error(`Cannot save Word session as ${targetPath}`);
+      requireOpen();
+      if (documentAst.preview.wordPackage.expectedExtension !== extname(targetPath).toLowerCase()) throw new Error(`Cannot save Word session as ${targetPath}`);
       return session.save();
     },
     acceptSaved,
     async convertConformance(target, publish, password, signal) {
+      signal=activeSignal(signal);
       const { convertWordConformance } = await import('./wordConformanceConversion.js');
       signal?.throwIfAborted();
       const source = documentAst.word.documentFamily;
@@ -177,50 +623,88 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
       return report;
     },
     async validateSchema(signal?: AbortSignal, partPath?: string) {
-      const { validateWordSchema } = await import('./wordSchemaValidation.js');
+      signal=activeSignal(signal);
+      const { validateDocxEdition } = await import('./wordSchemaEdition.js');
       signal?.throwIfAborted();
       const entries = materializedEntries();
       const { parts } = readWordPackage(entries);
       const selected = partPath === undefined ? parts : parts.filter(item => item.path === partPath);
       if (partPath !== undefined && !selected.length) throw new Error('当前 Word 文档中没有此部件');
-      return validateWordSchema(entries, selected, documentAst.word.documentFamily === 'strict' ? 'strict' : 'transitional', signal);
+      const result=validateDocxEdition(entries, selected, documentAst.word.documentFamily === 'strict' ? 'strict' : 'transitional', documentAst.xmlParts, signal);
+      requireOpen();
+      return result;
     },
     inspectSourceAttributes(request, signal) {
       signal?.throwIfAborted();
-      const entries = materializedEntries();
+      requireOpen();
       const mainPart = documentAst.container.documentPart;
-      const types = new Map(documentAst.container.parts.map(part => [part.path, part.contentType]));
-      const parts = wordSourceParts([...entries.keys()].map(path => ({ path, contentType: types.get(path) })), mainPart);
+      const parts = wordSourceParts(documentAst.source.parts.map(({ path, contentType }) => ({ path, contentType })), mainPart);
       const working = state().dirty;
       if (request.part === undefined) return { kind: 'parts', parts, mainPart, working };
       const chosen = parts.find(part => part.path === request.part);
       if (!chosen) throw new Error('请选择当前 Word 文档中的 XML 部件');
-      return sourceAttributes(entries, chosen, working, request, signal);
+      const xml = documentAst.xmlParts.find(part => part.path === chosen.path) ?? readDocxXmlPart(chosen.path, sourceEntries);
+      return sourceAttributes(xml, sessionId + '/' + revision, chosen, working, request, signal);
     },
     exportMailMerge(request, resourceUrlBuilder, signal) {
+      requireOpen();
       if (encryptedSource) throw new Error('Export from an explicitly decrypted DOCX copy before merging recipients');
-      return exportWordMailMerge(documentAst, sourceEntries, filePath, request, options.clock, signal, resourceUrlBuilder);
+      return exportWordMailMerge(documentAst, sourceEntries, filePath, request, options.clock, activeSignal(signal), resourceUrlBuilder);
     },
     previewMailMerge(request = {}, resourceUrlBuilder) {
+      requireOpen();
       return projectWordMailMergeRecord(documentAst, sourceEntries, filePath, request, options.clock, resourceUrlBuilder);
     },
-    previewWordFieldLayout(command, resourceUrlBuilder) {
+    layoutStatus() {
+      return {...layoutCounts,pending:layoutRequest?1:0};
+    },
+    async scheduleWordFieldLayout(command, resourceUrlBuilder, signal) {
+      const caller=activeSignal(signal);
+      caller.throwIfAborted();
+      const expectedRevision=revision;
+      const next=new AbortController();
+      const active=AbortSignal.any([caller,next.signal]);
+      const input=structuredClone(command);
+      layoutRequest?.abort();
+      layoutRequest=next;
+      layoutCounts.started++;
+      try {
+        // Multiple pagination requests in a single turn only need one draft.
+        await yieldLayout();
+        active.throwIfAborted();
+        if(revision!==expectedRevision)throw conflict(expectedRevision);
+        layoutCounts.projected++;
+        const result=session.previewWordFieldLayout(input,resourceUrlBuilder,active);
+        await yieldLayout();
+        active.throwIfAborted();
+        if(revision!==expectedRevision)throw conflict(expectedRevision);
+        layoutCounts.published++;
+        return result;
+      } catch(error) {
+        if(active.aborted)layoutCounts.cancelled++;
+        throw error;
+      } finally {
+        if(layoutRequest===next)layoutRequest=undefined;
+      }
+    },
+    previewWordFieldLayout(command, resourceUrlBuilder, signal) {
+      requireOpen();
       if (!command || !['word.refreshFields', 'word.insertHeadingContents', 'word.updateHeadingContents', 'word.refreshReferencedContents'].includes(command.kind)) {
         throw new Error('Select a DOCX pagination field or contents edit');
       }
       if (documentAst.container.signatureInspection.signatures.length) throw new Error('The signed DOCX must remain unchanged');
-      const next = execute(command).working.ast;
-      return projectDocxDocumentAst(next, filePath, resourceUrlBuilder);
+      const preview = plan(command,{signal});
+      try { return projectDocxDocumentAst(preview.ast(), filePath, resourceUrlBuilder) }
+      finally { preview.discard() }
     },
     previewReferencedWord(request) {
-      const source = readWordReferencedDocument(documentAst, request);
+      requireOpen();
+      const source = readWordReferencedDocument(documentAst, request, filePath);
       return projectDocxDocumentAst(source, request.sourceName, () => '');
     },
-    preview(previewOptions = {}) {
-      const { reviewMode, resourceUrlBuilder } = previewOptions;
-      if (reviewMode !== 'final' && reviewMode !== 'original' || !documentAst.word.revisions.length) {
-        return projectDocxDocumentAst(documentAst, filePath, resourceUrlBuilder);
-      }
+    reviewAst(reviewMode) {
+      requireOpen();
+      if (reviewMode !== 'final' && reviewMode !== 'original' || !documentAst.word.revisions.length) return documentAst;
       let previews = reviewProjections.get(documentAst);
       if (!previews) reviewProjections.set(documentAst, previews = new Map());
       let projection = previews.get(reviewMode);
@@ -230,35 +714,67 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
         projectWordReviewNodes(sourceEntries, source.path, draft.tree, documentAst.word.revisions,
           reviewMode === 'final' ? 'accept' : 'reject');
         const parts = documentAst.xmlParts.map(part => part === source ? draft.commit() : part);
-        projection = parseDocxDocumentAst(sourceEntries, filePath, parts, documentAst.sourceMissingTargets);
+        projection = parseDocxDocumentAst(sourceEntries, filePath, parts, documentAst.sourceMissingTargets, documentAst.embeddedWorkbooks, documentAst.sourceReferenceProblems);
         previews.set(reviewMode, projection);
       }
-      const result = projectDocxDocumentAst(projection, filePath, resourceUrlBuilder);
-      return { ...result, word: { ...result.word, revisions: documentAst.word.revisions } };
+      return projection;
+    },
+    preview(previewOptions = {}) {
+      const { reviewMode, resourceUrlBuilder } = previewOptions;
+      const projection = session.reviewAst(reviewMode);
+      const projected = projectDocxDocumentAst(projection, filePath, resourceUrlBuilder);
+      const result = encryptedSource
+        ? { ...projected, wordPackage: { ...projected.wordPackage, encryptedSource: true } }
+        : projected;
+      if (projection === documentAst) return result;
+      return { ...result, word: { ...result.word, revisions: documentAst.word.revisions,
+        ...(reviewMode === 'original' ? { reviewAnchors: originalReviewAnchors(documentAst.word, projection.word) } : {}) } };
     },
     readPart(partPath) {
       const normalized = normalizePartPath(partPath);
       if (!normalized) throw new Error(`Invalid OOXML part path: ${partPath}`);
-      const entries = materializedEntries();
+      requireOpen();
+      const child = documentAst.embeddedWorkbooks.find(item => item.path === normalized);
+      if (child) return Buffer.from(compileDocxWorkbook(child, sourceEntries));
+      const entries = docxArchiveView(sourceEntries, new Map(documentAst.xmlParts.map(part => [part.path, part])));
       const bytes = entries.get(createOoxmlPartLookup(entries)(normalized));
       if (!bytes) throw new Error(`OOXML part is missing: ${partPath}`);
       return Buffer.from(bytes);
     },
-    readPreviewResource(resourceId) {
-      const normalized = normalizePartPath(resourceId);
-      if (!normalized || normalized !== resourceId) throw new Error(`Invalid OOXML preview resource path: ${resourceId}`);
-      const preview = session.preview({ resourceUrlBuilder: () => '' });
-      const resource = preview.resources[normalized];
-      if (!resource) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
-      const bytes = session.readPart(normalized);
-      const embedding = preview.word?.fonts?.flatMap(font => font.embeddings).find(font => font?.partPath === normalized);
-      return Object.freeze(embedding ? readWordFontPart(bytes, resource.mimeType, embedding.fontKey)
-        : { bytes, mimeType: resource.mimeType });
+    readPreviewResource(resourceId, nodeRef?) {
+      requireOpen();
+      try {
+        checkDocxReference(nodeRef,snapshotKey(),'resources',resourceId);
+      return docxRead('preview-resource', () => {
+        const normalized = normalizePartPath(resourceId);
+        if (!normalized || normalized !== resourceId) throw new Error(`Invalid OOXML preview resource path: ${resourceId}`);
+        requireOpen();
+        const resource = Object.hasOwn(documentAst.preview.resources, normalized)
+          ? documentAst.preview.resources[normalized] : undefined;
+        if (!resource) throw new Error(`OOXML preview resource was not found: ${resourceId}`);
+        docxStage('read-resource');
+        requireOpen();
+        const binary = sourceEntries.get(createOoxmlPartLookup(sourceEntries)(normalized));
+        if (!binary) throw new Error('Missing DOCX resource: ' + resourceId);
+        // The caller owns its copy. In particular a font decoder must not mutate a snapshot.
+        const bytes = Buffer.from(binary);
+        const embedding = [documentAst.word, documentAst.word.glossaryDefinitions]
+          .flatMap(owner=>owner?.fonts??[]).flatMap(font => font.embeddings).find(font => font?.partPath === normalized);
+        return Object.freeze(embedding ? readWordFontPart(bytes, embedding.contentType ?? resource.mimeType, embedding.fontKey)
+          : { bytes, mimeType: resource.mimeType });
+      });
+      } catch(error) {docxFailure(error)}
     },
     entries: () => materializedEntries(),
     close() {
-      sourceEntries = new Map(); documentAst = undefined; history = [];
-      cursor = 0; cleanCursor = 0;
+      if (!documentAst) return;
+      for(const cancel of childEditors)cancel();
+      documentAst=undefined;
+      plans=new WeakMap();
+      lifetime.abort(Object.assign(new Error('DOCX session is closed'),{code:'docx-closed'}));
+      importCache.clear();
+      originalBytes = undefined; originalAst = undefined; originals = undefined; compressed.clear();
+      sourceEntries = new Map(); history = []; cursor = 0; retries.clear(); lastSerialized = undefined; typing=undefined;
     },
   };
   return Object.freeze(session);
@@ -266,6 +782,7 @@ export function createDocxDocumentSession(filePath, input, options = {}) {
 
 export async function createDocxDocumentSessionWithPassword(filePath, input, options = {}) {
   const { password, maxDecryptedBytes, maxEncryptedBytes, maxSpinCount, cryptography = officeCryptography, ...rest } = options;
+  rest.signal?.throwIfAborted();
   const decrypted = await decryptOfficeOpenXmlPackage(input, {
     password, cryptography,
     ...(maxDecryptedBytes === undefined ? {} : { maxDecryptedBytes }),
@@ -279,6 +796,44 @@ export function inspectDocxContainer(input) {
   const compound = inspectOfficeCompoundContainer(input);
   if (!compound) return Object.freeze({ kind: 'ooxml' });
   return Object.freeze({ kind: compound.kind, ...(compound.kind === 'encrypted' ? { method: compound.method, version: compound.version } : {}) });
+}
+
+// Original view omits inserted paragraphs and rows. Anchor their markup
+// to a surviving neighbour in source order without modifying either AST.
+function originalReviewAnchors(source, original) {
+  const present = new Set();
+  const collect = node => {
+    if (node.type === 'paragraph') present.add(node.id);
+    for (const child of node.blocks ?? node.rows ?? node.cells ?? []) collect(child);
+  };
+  collect(original);
+  const paragraphs = [];
+  const start = new Map();
+  const visit = node => {
+    const index = paragraphs.length;
+    if (node.type === 'paragraph') {
+      paragraphs.push(node.id);
+      start.set(node.id, index);
+    }
+    for (const marker of node.reviewMarkers ?? []) start.set(marker.id, index);
+    for (const child of node.blocks ?? node.rows ?? node.cells ?? []) visit(child);
+  };
+  visit(source);
+  const near = [];
+  let previous;
+  for (const [i, id] of paragraphs.entries()) {
+    if (present.has(id)) previous = id;
+    near[i] = previous;
+  }
+  const first = near.findIndex(Boolean);
+  if (first > 0) near.fill(near[first], 0, first);
+  const anchors = [];
+  for (const change of source.revisions) {
+    const pos = start.get(change.paragraphId) ?? start.get(change.id);
+    const paragraphId = pos !== undefined && near[pos];
+    if (paragraphId) anchors.push({ id: change.id, paragraphId });
+  }
+  return anchors;
 }
 
 function validateDocumentBatch(command) {
@@ -304,14 +859,26 @@ function partChangeResult(command, changedParts) {
 }
 
 function mergeChangeResults(command, results) {
+  // A single text edit has no batch envelope or duplicate part/node IDs.
+  // Keep the same public receipt without allocating four flattened arrays.
+  const only = results[0];
+  if (command.kind === 'word.editTextSelection' && only.changed && only.changedParts.length === 1
+    && only.changedNodeIds?.length === 1 && !only.diagnostics) {
+    return Object.freeze({ changed: true, changedParts: only.changedParts, changedNodeIds: only.changedNodeIds,
+      structuralChanges: only.structuralChanges, positionChanges: Object.freeze(only.positionChanges), inverse: only.inverse });
+  }
   const changed = results.filter((result) => result.changed);
-  if (!changed.length) return Object.freeze({ changed: false, changedParts: Object.freeze([]) });
+  const diagnostics = results.some(r => r.diagnostics?.length)
+    ? { diagnostics: Object.freeze(results.flatMap(r => r.diagnostics ?? [])) } : {};
+  if (!changed.length) return Object.freeze({ changed: false, changedParts: Object.freeze([]), ...diagnostics });
   const unique = (values) => Object.freeze([...new Set(values)]);
   return Object.freeze({
     changed: true,
+    ...diagnostics,
     changedParts: unique(changed.flatMap(({ changedParts = [] }) => changedParts)),
     changedNodeIds: unique(changed.flatMap(({ changedNodeIds = [] }) => changedNodeIds)),
     structuralChanges: Object.freeze(changed.flatMap(({ structuralChanges = [] }) => structuralChanges)),
+    positionChanges: Object.freeze(changed.flatMap(({ positionChanges = [] }) => positionChanges)),
     inverse: command.kind === 'document.batch'
       ? Object.freeze({ kind: 'document.batch', commands: Object.freeze(changed.map(({ inverse }) => inverse).reverse()) })
       : changed[0].inverse,

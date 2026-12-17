@@ -1,6 +1,8 @@
+import { editThemeDrawingOptions } from '../../wordDrawingOptions.js';
+import { wordNodes } from './wordNodes.js';
 import { posix } from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
-  parseOoxmlXml, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
+  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import type { OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { findRelatedWordPart } from './wordDocumentEditor.part03.js';
 import { ensureContentTypeOverride, ensurePartRelationship } from './wordDocumentEditor.part09.js';
@@ -12,22 +14,87 @@ const elements = 'themeElements';
 const raw = (name: string) => ooxmlName('', name, '');
 type ThemePartChanges = OoxmlPartDrafts & { inspect: OoxmlPartDrafts['read'] };
 
-function defaults(namespace: string): string {
-  const colors = wordThemeSlots.map(slot => '<a:'+slot+'><a:srgbClr val="'+wordDefaultPalette[slot]+'"/></a:'+slot+'>').join('');
-  const fonts = ['major','minor'].map((group,index) =>
-    '<a:'+group+'Font><a:latin typeface="'+(index ? 'Arial' : 'Georgia')+'"/><a:ea typeface=""/><a:cs typeface=""/></a:'+group+'Font>').join('');
-  const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>';
-  const lines = [6350,12700,19050].map(width => '<a:ln w="'+width+'">'+fill+'</a:ln>').join('');
-  return '<a:theme xmlns:a="'+namespace+'" name="mokrew"><a:themeElements>'
-    +'<a:clrScheme name="mokrew">'+colors+'</a:clrScheme><a:fontScheme name="mokrew">'+fonts+'</a:fontScheme>'
-    +'<a:fmtScheme name="mokrew"><a:fillStyleLst>'+fill.repeat(3)+'</a:fillStyleLst><a:lnStyleLst>'+lines+'</a:lnStyleLst>'
-    +'<a:effectStyleLst>'+'<a:effectStyle><a:effectLst/></a:effectStyle>'.repeat(3)+'</a:effectStyleLst>'
-    +'<a:bgFillStyleLst>'+fill.repeat(3)+'</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>';
+function defaults(namespace: string) {
+  const { node, declarations } = wordNodes({ a:namespace });
+  const colors = wordThemeSlots.map(slot => node('a:' + slot,{},[node('a:srgbClr',{val:wordDefaultPalette[slot]})]));
+  const fonts = ['major','minor'].map((group,index) => node('a:' + group + 'Font',{},[
+    node('a:latin',{typeface:index ? 'Arial' : 'Georgia'}), node('a:ea',{typeface:''}), node('a:cs',{typeface:''}),
+  ]));
+  const fill = () => node('a:solidFill',{},[node('a:schemeClr',{val:'phClr'})]);
+  const lines = [6350,12700,19050].map(w => node('a:ln',{w},[fill()]));
+  const scheme = { name:'mokrew' };
+  const formatting = node('a:fmtScheme',scheme,[
+    node('a:fillStyleLst',{},[fill(),fill(),fill()]), node('a:lnStyleLst',{},lines),
+    node('a:effectStyleLst',{},lines.map(() => node('a:effectStyle',{},[node('a:effectLst')]))),
+    node('a:bgFillStyleLst',{},[fill(),fill(),fill()]),
+  ]);
+  const root = node('a:theme',{...declarations,...scheme},[node('a:themeElements',{},[
+    node('a:clrScheme',scheme,colors), node('a:fontScheme',scheme,fonts), formatting,
+  ])]);
+  return { kind:'document', children:[root] } as ReturnType<ThemePartChanges['read']>;
+}
+
+const effectStyles = {
+  minimal:{name:'Minimal',width:[6350,12700,19050],depth:0,blur:0,alpha:0},
+  soft:{name:'Soft',width:[12700,19050,25400],depth:19050,blur:38100,alpha:24000},
+  raised:{name:'Raised',width:[19050,31750,44450],depth:38100,blur:63500,alpha:41000},
+} as const;
+type EffectStyle = keyof typeof effectStyles;
+
+function replaceEffects(elements:WordThemeElement, key:EffectStyle) {
+  const ns=elements.name.namespaceUri;
+  const matrix=firstOoxmlElement(elements,ns,'fmtScheme') as WordThemeElement|undefined;
+  const lns=matrix&&firstOoxmlElement(matrix,ns,'lnStyleLst');
+  const styles=matrix&&firstOoxmlElement(matrix,ns,'effectStyleLst');
+  const lines=lns?childOoxmlElements(lns,ns,'ln'):[];
+  const effects:WordThemeElement[]=styles?childOoxmlElements(styles,ns,'effectStyle'):[];
+  if(!matrix || lines.length<3 || effects.length<3)
+    throw new Error('文档主题未定义完整的轮廓与效果样式');
+  const preset=effectStyles[key];
+  function create(host:WordThemeElement, local:string, attrs:Record<string,string|number>={}){
+    const node=ooxmlElement(ooxmlName(host.name.prefix,local,ns)) as unknown as WordThemeElement;
+    for(const [name,value] of Object.entries(attrs))setOoxmlAttribute(node,raw(name),String(value));
+    return node;
+  }
+  for(const [i,width] of preset.width.entries()) {
+    const style=effects[i]!;
+    if(firstOoxmlElement(style,ns,'effectDag'))
+      throw new Error('主题含有效果图，无法安全替换阴影。请单独修改配色或字体。');
+    setOoxmlAttribute(lines[i],raw('w'),String(width));
+    let list=firstOoxmlElement(style,ns,'effectLst') as WordThemeElement|undefined;
+    if(!list&&preset.depth){
+      list=create(style,'effectLst');
+      style.children.unshift(list);
+    }
+    if(!list)continue;
+    const shadows=childOoxmlElements(list,ns,'outerShdw');
+    if(shadows.length>1)throw new Error('主题的同一效果样式包含多个外阴影');
+    const previous=shadows[0];
+    if(!preset.depth){
+      if(previous)list.children.splice(list.children.indexOf(previous),1);
+      continue;
+    }
+    const shadow=create(list,'outerShdw',{dist:preset.depth*(i+1),blurRad:preset.blur*(i+1),dir:2700000,rotWithShape:0});
+    const ink=create(shadow,'srgbClr',{val:'000000'});
+    ink.children.push(create(ink,'alpha',{val:preset.alpha}));
+    shadow.children.push(ink);
+    if(previous)list.children.splice(list.children.indexOf(previous),1,shadow);
+    else {
+      const after=list.children.findIndex(item=>'name' in item && item.name.namespaceUri===ns &&
+        ['prstShdw','reflection','softEdge'].includes(item.name.localName));
+      list.children.splice(after<0?list.children.length:after,0,shadow);
+    }
+  }
+  setOoxmlAttribute(matrix,raw('name'),preset.name);
 }
 
 const keys = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : [];
 const fontFace = (value: unknown) => typeof value === 'string' && value.length <= 64 && !/[\u0000-\u001f\u007f]/u.test(value);
 export function wordThemeRequest(command: Record<string,unknown>) {
+  if (command.drawingOptions !== undefined &&
+      Object.keys(command).some(key => !['kind','drawingOptions'].includes(key))) {
+    throw new TypeError('Edit detailed theme properties separately from a palette replacement');
+  }
   const colors = Object.fromEntries(keys(command.colors).map(([slot, value]) => {
     if (!wordThemeSlots.some(name=>name===slot) || typeof value !== 'string' || !/^#?[0-9a-f]{6}$/iu.test(value)) {
       throw new TypeError('Invalid DOCX theme color');
@@ -46,7 +113,9 @@ export function wordThemeRequest(command: Record<string,unknown>) {
   for (const name of [command.colorName,command.fontName]) {
     if (name !== undefined && (!fontFace(name) || !String(name).trim())) throw new TypeError('Enter a name for the Word theme scheme');
   }
-  return { colors, fonts, colorName: typeof command.colorName === 'string' ? command.colorName.trim() : undefined,
+  if (command.effects!==undefined && (typeof command.effects!=='string'||!Object.hasOwn(effectStyles,command.effects)))
+    throw new TypeError('Invalid DOCX theme effects');
+  return { colors, fonts, effects:command.effects as EffectStyle|undefined, colorName: typeof command.colorName === 'string' ? command.colorName.trim() : undefined,
     fontName: typeof command.fontName === 'string' ? command.fontName.trim() : undefined };
 }
 
@@ -55,6 +124,15 @@ export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemeP
   const update = wordThemeRequest(command);
   let path = findRelatedWordPart(entries, main, /\/theme$/u, changes);
   const namespace = strict ? OOXML_NAMESPACE.strictDrawingml : OOXML_NAMESPACE.drawingml;
+  if (command.drawingOptions !== undefined) {
+    if (!path || !changes.has(path)) throw new Error('The DOCX theme no longer exists');
+    const theme = changes.read(path);
+    const root = wordThemeRoot(theme);
+    if (!root || root.name.namespaceUri !== namespace) throw new Error('Inconsistent DOCX theme root');
+    editThemeDrawingOptions(root,command.drawingOptions);
+    changes.write(path,theme);
+    return;
+  }
   if (!path) {
     const parent = posix.dirname(main);
     let index = 1;
@@ -63,7 +141,7 @@ export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemeP
     ensurePartRelationship(entries, main, office + '/theme', posix.relative(parent, path), undefined, changes);
   }
   const existing = changes.has(path);
-  const theme = existing ? changes.read(path) : parseOoxmlXml(defaults(namespace), path);
+  const theme = existing ? changes.read(path) : defaults(namespace);
   if (!existing) ensureContentTypeOverride(entries, '/' + path, themeMime, changes);
   const root = wordThemeRoot(theme);
   if (!root) throw new Error('The DOCX theme part has no DrawingML theme root');
@@ -95,6 +173,7 @@ export function writeWordTheme(entries: Map<string, Uint8Array>, changes: ThemeP
     }
   }
   if (update.colorName) setOoxmlAttribute(colors,raw('name'),update.colorName);
+  if (update.effects) replaceEffects(style,update.effects);
   if (update.fontName) setOoxmlAttribute(fonts,raw('name'),update.fontName);
   changes.write(path, theme);
 }

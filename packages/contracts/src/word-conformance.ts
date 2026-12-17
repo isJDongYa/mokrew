@@ -11,12 +11,14 @@ export type WordConversion = {
   source: WordConformance;
   target: WordConformance;
   ready: boolean;
+  parts?: { part:string; contentType?:string; disposition:'preserve'|'convert'|'blocked'; normalizedValues:number }[];
   changes: { part: string; namespaces: number; relationships: number; onOff: number }[];
   issues: WordConversionIssue[];
   issueCount: number;
 };
 
 export type WordSourceAttribute = {
+  origin?: 'ast';
   element: string;
   attribute: string;
   authoredName: string;

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { forgetPlacementEdit } from './wordNativeVersions.js';
 import {
   OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/index';
@@ -13,9 +14,74 @@ import {
 } from './wordDocumentEditor.part09.js';
 
 const wrapTypes = new Set(wordAnchorWraps.values());
+const relativePositions = {
+  positionH: new Set(['page', 'margin', 'column', 'character', 'leftMargin', 'rightMargin', 'insideMargin', 'outsideMargin']),
+  positionV: new Set(['page', 'margin', 'paragraph', 'line', 'topMargin', 'bottomMargin', 'insideMargin', 'outsideMargin']),
+};
+
+const wrapKeys = ['left','top','right','bottom'];
+const coord = value => Number.isSafeInteger(value) && value >= -27273042329600 && value <= 27273042316900;
+function patchWordDrawingWrap(placement, command) {
+  const wp = placement.name.namespaceUri;
+  const wrap = childOoxmlElements(placement, wp).find(node => wordAnchorWraps.has(node.name.localName));
+  const flag = (node, name, value) => setOoxmlAttribute(node, ooxmlName('', name, ''), String(value));
+  const tag = name => ooxmlName(placement.name.prefix, name, wp);
+  if (command.wrapSide !== undefined) {
+    if (!['wrapSquare','wrapTight','wrapThrough'].includes(wrap?.name.localName)
+        || !['left','right','largest','bothSides'].includes(command.wrapSide))
+      throw new TypeError('Invalid DOCX text wrapping side');
+    flag(wrap, 'wrapText', command.wrapSide);
+  }
+  if (command.wrapPolygon !== undefined) {
+    const points = command.wrapPolygon;
+    if (!['wrapTight','wrapThrough'].includes(wrap?.name.localName) || !Array.isArray(points) || points.length < 3
+        || points.some(p => !coord(p?.x) || !coord(p?.y))) throw new TypeError('Invalid DOCX text wrapping polygon');
+    let polygon = childOoxmlElements(wrap, wp, 'wrapPolygon')[0];
+    if (!polygon) { polygon = ooxmlElement(tag('wrapPolygon')); wrap.children.push(polygon); }
+    flag(polygon, 'edited', 1);
+    polygon.children = points.map(({x,y}, i) => {
+      const point = ooxmlElement(tag(i ? 'lineTo' : 'start'));
+      flag(point, 'x', x); flag(point, 'y', y);
+      return point;
+    });
+  }
+  for (const [field, patch] of [['distance', command.wrapDistances], ['effect', command.effectExtent]]) {
+    if (patch === undefined) continue;
+    if (!patch || typeof patch !== 'object' || !Object.keys(patch).length || Object.keys(patch).some(k=>!wrapKeys.includes(k)))
+      throw new TypeError('Invalid DOCX drawing ' + field);
+    let effect;
+    if (field === 'effect') {
+      effect = (wrap && childOoxmlElements(wrap, wp, 'effectExtent')[0]) ?? childOoxmlElements(placement, wp, 'effectExtent')[0];
+      if (!effect) {
+        const extent = childOoxmlElements(placement, wp, 'extent')[0];
+        if (!extent) throw new Error('Missing DOCX drawing extent');
+        effect = ooxmlElement(tag('effectExtent'));
+        for (const key of 'ltrb') flag(effect, key, 0);
+        placement.children.splice(placement.children.indexOf(extent)+1, 0, effect);
+      }
+    }
+    for (const [i, name] of wrapKeys.entries()) {
+      if (patch[name] === undefined) continue;
+      const unit = patch[name];
+      const emu = Math.round(unit * 12700);
+      if (!Number.isFinite(unit) || (effect ? !coord(emu) : unit < 0 || emu > 4294967295))
+        throw new TypeError('Invalid DOCX drawing ' + field + ' in points');
+      const key = 'ltrb'[i];
+      if (effect) flag(effect, key, emu);
+      else {
+        const attr = 'dist' + key.toUpperCase();
+        // A wrap-specific distance overrides the corresponding anchor value.
+        flag(getOoxmlAttribute(wrap, '', attr) !== undefined ? wrap : placement, attr, emu);
+      }
+    }
+  }
+}
 
 export function patchWordAnchorOptions(anchor, command) {
-  if (!isWordDrawingAnchor(anchor)) return;
+  if (!isWordDrawingAnchor(anchor)) {
+    if (anchor.name.localName === 'inline') patchWordDrawingWrap(anchor, command);
+    return;
+  }
   const wp = anchor.name.namespaceUri;
   const prefix = anchor.name.prefix;
   const name = localName => ooxmlName(prefix, localName, wp);
@@ -29,13 +95,17 @@ export function patchWordAnchorOptions(anchor, command) {
     if (wordAnchorWraps.get(previous?.name.localName) !== command.wrap) {
       const wrap = drawingWrapElement(command.wrap, prefix, wp);
       if (previous) {
-        const previousOutline = childOoxmlElements(previous, wp, 'wrapPolygon')[0];
+        // Modes such as top-and-bottom cannot serialize a polygon or a text side.
+        // Keep them on this AST node only until the user switches back, so another
+        // picture with the same drawing ID cannot inherit them.
+        const previousOutline = childOoxmlElements(previous, wp, 'wrapPolygon')[0] ?? previous.formerOutline;
         const newOutline = childOoxmlElements(wrap, wp, 'wrapPolygon')[0];
         if (previousOutline && newOutline) wrap.children[wrap.children.indexOf(newOutline)] = previousOutline;
-        const side = getOoxmlAttribute(previous, '', 'wrapText');
+        else if (previousOutline) wrap.formerOutline = previousOutline;
+        const side = getOoxmlAttribute(previous, '', 'wrapText') ?? previous.formerWrapSide;
         if (side && getOoxmlAttribute(wrap, '', 'wrapText') !== undefined) {
           setOoxmlAttribute(wrap, ooxmlName('', 'wrapText', ''), side);
-        }
+        } else if (side) wrap.formerWrapSide = side;
         const distances = command.wrap === 'square' ? 'LTRB' : command.wrap === 'top-bottom' ? 'TB'
           : command.wrap === 'none' ? '' : 'LR';
         for (const axis of 'LTRB') {
@@ -45,6 +115,10 @@ export function patchWordAnchorOptions(anchor, command) {
         }
         const effect = childOoxmlElements(previous, wp, 'effectExtent')[0];
         if (effect && ['square', 'top-bottom'].includes(command.wrap)) wrap.children.push(effect);
+        else if (effect && !childOoxmlElements(anchor,wp,'effectExtent').length) {
+          const extent = childOoxmlElements(anchor,wp,'extent')[0];
+          if (extent) anchor.children.splice(anchor.children.indexOf(extent)+1, 0, effect);
+        }
         anchor.children[anchor.children.indexOf(previous)] = wrap;
       } else {
         const docPr = childOoxmlElements(anchor, wp, 'docPr')[0];
@@ -53,16 +127,36 @@ export function patchWordAnchorOptions(anchor, command) {
       }
     }
   }
-  for (const [kind, field, percentName] of [
-    ['positionH', 'horizontalOffset', 'pctPosHOffset'], ['positionV', 'verticalOffset', 'pctPosVOffset'],
+  patchWordDrawingWrap(anchor, command);
+  for (const [kind, field, referenceField, percentName] of [
+    ['positionH', 'horizontalOffset', 'horizontalRelativeFrom', 'pctPosHOffset'],
+    ['positionV', 'verticalOffset', 'verticalRelativeFrom', 'pctPosVOffset'],
   ]) {
-    if (command[field] === undefined) continue;
+    const reference = command[referenceField];
+    const value = command[field];
+    const horizontal = kind === 'positionH';
+    const align = command[horizontal ? 'horizontalAlignment' : 'verticalAlignment'];
+    if (value === undefined && reference === undefined && align === undefined) continue;
+    if (align !== undefined && (value !== undefined ||
+        ![horizontal ? 'left' : 'top', horizontal ? 'right' : 'bottom', 'center', 'inside', 'outside'].includes(align)))
+      throw new TypeError('DOCX drawing axis requires an alignment or an offset, never both');
     const position = childOoxmlElements(anchor, wp, kind)[0];
     if (!position) throw new Error('DOCX drawing position is missing');
-    const previous = childOoxmlElements(position).find(node => ['posOffset', 'align', percentName].includes(node.name.localName));
-    const offset = ooxmlElement(name('posOffset'), [], [{ kind: 'text', value: String(pointsToSignedEmu(command[field])) }]);
-    if (previous) position.children[position.children.indexOf(previous)] = offset;
-    else position.children.push(offset);
+    if (reference !== undefined) {
+      if (!relativePositions[kind].has(reference)) throw new TypeError('Invalid DOCX drawing position reference');
+      setOoxmlAttribute(position, ooxmlName('', 'relativeFrom', ''), reference);
+      setOoxmlAttribute(anchor, ooxmlName('', 'simplePos', ''), '0');
+    }
+    if (value === undefined && align === undefined) continue;
+    const matches = childOoxmlElements(position).filter(node => node.name.namespaceUri === wp
+      ? ['posOffset', 'align'].includes(node.name.localName)
+      : node.name.namespaceUri === OOXML_NAMESPACE.word2010Drawing && node.name.localName === percentName);
+    if (matches.length > 1) throw new Error('Ambiguous DOCX drawing position');
+    const child = ooxmlElement(name(align === undefined ? 'posOffset' : 'align'), [],
+      [{ kind: 'text', value: align ?? String(pointsToSignedEmu(value)) }]);
+    if (matches.length) position.children[position.children.indexOf(matches[0])] = child;
+    else position.children.push(child);
+    setOoxmlAttribute(anchor, ooxmlName('', 'simplePos', ''), '0');
   }
 }
 
@@ -75,9 +169,26 @@ export function moveWordPictureAnchor(context, command) {
   const destination = requireParagraph(context, command.paragraphId);
   if (!source || !findParent(context.body, destination)) throw new Error('DOCX picture anchor must stay in the body story');
   if (source === destination) return;
-  const drawing = findParent(source, anchor);
-  const run = drawing && findParent(source, drawing);
-  if (!run || !isWord(run, 'r') || !isWord(drawing, 'drawing')) throw new Error('DOCX picture anchor is outside a drawing run');
+  let drawing = findParent(source, anchor);
+  let run = drawing && findParent(source, drawing);
+  if (!run || !isWord(drawing, 'drawing')) throw new Error('DOCX picture anchor is outside a drawing run');
+  // The fallback picture belongs to the same object and moves with its
+  // selected branch. Do not pick up arbitrary siblings from another choice.
+  if(run.name.namespaceUri===OOXML_NAMESPACE.markupCompatibility && run.name.localName==='Choice'){
+    const alternate=findParent(source,run);
+    const branches=alternate && childOoxmlElements(alternate);
+    if(!alternate || alternate.name.namespaceUri!==OOXML_NAMESPACE.markupCompatibility ||
+       alternate.name.localName!=='AlternateContent' || !branches.every(branch=>{
+         const children=childOoxmlElements(branch);
+         return branch.name.namespaceUri===OOXML_NAMESPACE.markupCompatibility &&
+           ['Choice','Fallback'].includes(branch.name.localName) && children.length===1 &&
+           (isWord(children[0],'drawing')||isWord(children[0],'pict'));
+       }))throw new Error('Cannot move a compound DOCX picture alternative');
+    drawing=alternate;
+    run=findParent(source,drawing);
+  }
+  if (!run || !isWord(run, 'r')) throw new Error('DOCX picture anchor is outside a drawing run');
+  forgetPlacementEdit(anchor);
   const offset = validatedTextOffset(command.offset ?? 0, wordVisibleTextLength(destination), 'offset');
   const { before, after } = splitWordChildrenAtOffset(context, destination.children, offset);
   const properties = directWordChild(run, 'rPr');
@@ -135,4 +246,29 @@ export function shiftWordPictureLayer(context, command) {
   const second = candidates.indexOf(adjacent);
   [candidates[first], candidates[second]] = [candidates[second], candidates[first]];
   for (const [index, item] of candidates.entries()) setLayer(item, index);
+}
+
+export function reorderWordDrawingLayer(context, anchor, command) {
+  if (typeof command.layerTarget !== 'string' || command.layerTarget === command.drawingId
+    || !['above', 'below'].includes(command.layerPosition)) throw new TypeError('Invalid DOCX drawing layer drop');
+  if (!isWordDrawingAnchor(anchor)) throw new Error('Only floating DOCX drawings have a stacking order');
+  const origin = readWordDrawingAnchor(anchor);
+  if (origin.locked) throw new Error('DOCX drawing anchor is locked');
+  const nodes = descendantElementsByLocalName(context.body, 'anchor').filter(isWordDrawingAnchor)
+    .map((node, order) => ({ node, order, anchor: readWordDrawingAnchor(node),
+      id: getOoxmlAttribute(childOoxmlElements(node, node.name.namespaceUri, 'docPr')[0], '', 'id') }))
+    .filter(item => item.anchor.behindText === origin.behindText)
+    .sort((a, b) => a.anchor.relativeHeight - b.anchor.relativeHeight || a.order - b.order);
+  const moved = nodes.find(item => item.node === anchor);
+  const reordered = nodes.filter(item => item !== moved);
+  const target = reordered.findIndex(item => item.id === command.layerTarget);
+  if (!moved || target < 0) throw new Error('DOCX layer target must share the drawing stacking plane');
+  reordered.splice(target + (command.layerPosition === 'above' ? 1 : 0), 0, moved);
+  if (reordered.every((item, index) => item === nodes[index])) return;
+  const original = nodes.map(item => item.anchor.relativeHeight);
+  const unique = new Set(original).size === original.length;
+  for (const [index, item] of reordered.entries()) {
+    const height = unique ? original[index] : index;
+    if (height !== item.anchor.relativeHeight) setOoxmlAttribute(item.node, ooxmlName('', 'relativeHeight', ''), String(height));
+  }
 }

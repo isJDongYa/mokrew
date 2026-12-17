@@ -87,6 +87,14 @@ export function openWordDocumentInspection(app: Workbench, scope: Fields, name: 
     };
     table(['保存在文件中的批注', 'Comments in the source'], comments, 'comment');
     table(['保存在文件中的修订', 'Tracked changes in the source'], revisions, 'revision');
+    if(apply && (comments.length || revisions.length || records(object(report.people).reviewers).length)) {
+      body.append(element('p','muted',local(['替换批注和修订作者，清除姓名缩写和人员在线标识。保留正文、日期、文件属性和其他扩展。可撤销。',
+        'Replace review authors and remove initials and presence IDs. Keep document text, dates, properties and other extensions. You can undo this.'])),
+        button(local(['匿名化审阅者','Anonymize reviewers']),()=>app.act(async()=>{
+          await apply({kind:'word.anonymizeReviewers',confirm:true});
+          dialog.close();
+        }),undefined,'text-button'));
+    }
     const printFields = records(report.printFields);
     if (printFields.length) {
       const group = element('section', 'word-inspection-section');
@@ -243,4 +251,34 @@ export function openOfficeCustomProperties(app: Workbench, name: string, values:
     field(valueLabel, value), status, actions);
   body.append(form);
   selectProperty();
+}
+
+export function openWordCoreProperties(app:Workbench, name:string, values:Fields, signal:AbortSignal, apply:Apply) {
+  const panel = openPanel(app,['标题和作者','Title and author'],name,signal);
+  if (!panel) return;
+  const {body,local,dialog} = panel;
+  const form = element('form','pdf-signing-form');
+  const controls = (['title','creator'] as const).map(key=>{
+    const label = local(key==='title'?['标题','Title']:['作者','Author']);
+    const original = stringValue(values[key]);
+    const control = input(label,original);
+    control.maxLength=32767;
+    form.append(field(label,control));
+    return {key,control,original};
+  });
+  const actions = element('div','pdf-signing-actions');
+  const save = element('button','primary-button',local(['应用','Apply']));
+  save.type='submit';
+  actions.append(button(local(['取消','Cancel']),()=>dialog.close(),undefined,'flat-button'),save);
+  form.addEventListener('submit',event=>{
+    event.preventDefault();
+    const commands = controls.flatMap(({key,control,original})=>control.value===original ? [] : [{
+      kind:'word.setCoreProperty',name:key,...(control.value ? {value:control.value} : {remove:true}),
+    }]);
+    dialog.close();
+    if (commands.length) app.act(()=>apply({kind:'document.batch',commands}));
+  });
+  form.append(actions);
+  body.append(form);
+  controls[0]?.control.focus();
 }

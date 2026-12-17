@@ -120,14 +120,16 @@ test('DOCX relay cabinet page Stories share one native AST transaction and reope
     storyEdit(sectionId, 'setText', { story: 'header', type: 'first', paragraph: 99, slot: 0, text: 'invalid' }),
   ])), /paragraph was not found/u);
   assert.strictEqual(session.ast(), before);
-  assert.equal(session.state().revision, 0);
+  assert.equal(session.state().revision, 2, 'undo publishes a new revision, failed batch does not');
+  assert.equal(session.state().cursor, 0);
+  assert.equal(session.state().dirty, false);
   assert.deepEqual(session.serialize(), input);
 
   const receipt = session.apply(batch(relayPageStoryCommands(sectionId)));
   const after = session.ast();
   const roles = assertRelay(after.word);
   assertRelay(session.preview().word);
-  assert.equal(receipt.revision, 1);
+  assert.equal(receipt.revision, 3);
   assert.ok(receipt.changedNodeIds.includes(after.word.sections[1].meta.nodeId));
   assert.equal(session.state().legacyFallbackCount, 0);
   assert.deepEqual([...receipt.changedParts].sort(), [
@@ -177,7 +179,8 @@ test('DOCX relay cabinet page Stories share one native AST transaction and reope
   for (const [kind, type, text] of [['header', 'first', relayPageStoryText.first], ['footer', 'even', relayPageStoryText.even]]) {
     const pageStory = variant(word.sections[1], kind, type);
     const story = word.stories.find(value => value.kind === kind && value.partPath === pageStory.partPath);
-    assert.deepEqual(story.references, [{ sectionId: word.sections[1].id, slot: type, inherited: false }]);
+    assert.deepEqual(story.references, [{ sectionId: word.sections[1].id, sourceSectionId: word.sections[1].id,
+      slot: type, inherited: false }]);
     assert.ok(story.blockIds.every(id => !body.blockIds.includes(id)));
     assert.equal(pageStory.textParagraphs[0][0], text);
   }

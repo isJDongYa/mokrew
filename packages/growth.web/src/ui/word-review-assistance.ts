@@ -1,17 +1,14 @@
 import { selectedModel } from '@mokrew/contracts/schema';
 import { button, element, textButton } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
-import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
-type Range = { paragraphId: string; startOffset: number; endOffset: number };
-export type WordReviewSource = { text: string; revision: number; range?: Range };
+type WordReviewSource = { text: string; revision: number };
 type Suggestion = { text: string; reason: string };
 
 export function createWordReviewAssistance(app: Workbench, session: string | undefined, options: {
   changed: () => void;
   canWrite: (revision: number) => boolean;
-  write: (command: Fields) => Promise<void>;
   replaceTranslation?: (translation: string) => Promise<void>;
 }) {
   const label = (chinese: string, english: string) => officeLabel(app, [chinese, english]);
@@ -39,8 +36,7 @@ export function createWordReviewAssistance(app: Workbench, session: string | und
   const status = element('p', 'muted word-assistance-status');
   status.setAttribute('role', 'status');
   const request = textButton(label('请求建议', 'Request suggestions'), () => { void suggest() }, 'sparkles');
-  const apply = textButton(options.replaceTranslation ? label('替换所选文字', 'Replace selected text')
-    : label('插为修订', 'Insert as revision'), () => app.act(insert), 'file-pen-line');
+  const apply = textButton(label('替换所选文字', 'Replace selected text'), () => app.act(insert), 'file-pen-line');
   settings.append(mode, language);
   body.append(model, settings, element('strong', '', label('选区原文', 'Selected source')), source, request, status, results, apply);
   pane.append(heading, body);
@@ -67,7 +63,7 @@ export function createWordReviewAssistance(app: Workbench, session: string | und
     const translation = mode.value === 'translate';
     language.hidden = !translation;
     request.disabled = !selection || !current || !current.text.trim() || current.text.length > 4_000 || Boolean(pending) || writing;
-    apply.hidden = !(current?.range || options.replaceTranslation) || !choices.length;
+    apply.hidden = !options.replaceTranslation || !choices.length;
     apply.disabled = writing || selected < 0 || !current || !options.canWrite(current.revision);
   }
 
@@ -129,15 +125,12 @@ export function createWordReviewAssistance(app: Workbench, session: string | und
   async function insert(): Promise<void> {
     const suggestion = choices[selected];
     const selection = current;
-    if (!selection || !(selection.range || options.replaceTranslation) || !suggestion || writing || !options.canWrite(selection.revision)) return;
+    if (!selection || !options.replaceTranslation || !suggestion || writing || !options.canWrite(selection.revision)) return;
     writing = true;
     update();
     try {
-      if (options.replaceTranslation) await options.replaceTranslation(suggestion.text);
-      else await options.write({ kind: 'word.replaceTextAsRevision', ...selection.range, expected: selection.text,
-        text: suggestion.text, revisionAuthor: 'mokrew' });
-      if (current === selection) status.textContent = options.replaceTranslation ? label('已替换所选文字', 'Replaced selected text')
-        : label('已插为修订', 'Inserted as a revision');
+      await options.replaceTranslation(suggestion.text);
+      if (current === selection) status.textContent = label('已替换所选文字', 'Replaced selected text');
     } finally { writing = false; update() }
   }
 

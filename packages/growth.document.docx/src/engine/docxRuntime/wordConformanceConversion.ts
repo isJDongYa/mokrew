@@ -2,6 +2,7 @@ import type { WordConformance, WordConversion, WordConversionIssue } from '@mokr
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, parseOoxmlXml, serializeOoxmlXml, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { wordDecimal, wordTextScale } from './parser/wordSchemaValues.js';
 import { readWordPackage } from './parser/wordPackage.js';
 import { validateWordSchema, wordSchemaConversion } from './wordSchemaValidation.js';
 
@@ -21,13 +22,48 @@ const standardRelations = new Set([
   'extended-properties', 'custom-properties', 'printerSettings',
 ]);
 
+// Transitional dml-chart has whole-number alternatives to these Strict
+// percentages. Restrict conversion to chart elements' unqualified val.
+const chartPercentages = new Set(['hPercent','depthPercent','thickness','gapWidth','gapDepth',
+  'overlap','bubbleScale','holeSize','secondPieSize','lblOffset']);
+const tableWidths = new Set(['tblW','tblInd','tblCellSpacing','tcW','wBefore','wAfter']);
+
+// Transitional table widths without a percent sign use fiftieths of a percent,
+// whereas a run's w:w uses whole percentages. Never round a source measure.
+function strictPercentage(element: XmlElement, attribute: XmlAttribute): string | undefined {
+  if (element.name.namespaceUri===ns.chart) {
+    if (attribute.name.qualifiedName !== 'val' || !/^[+-]?\d+$/u.test(attribute.value.trim())) return undefined;
+    const value=Number(attribute.value);
+    return Number.isSafeInteger(value) ? value+'%' : undefined;
+  }
+  if (attribute.name.namespaceUri!==ns.wordprocessingml || attribute.value.includes('%')) return undefined;
+  if (element.name.localName==='zoom' && attribute.name.localName==='percent') {
+    const value=wordDecimal(attribute.value);
+    if (value!==undefined) return value+'%';
+  }
+  if (element.name.localName==='w' && attribute.name.localName==='val') {
+    const value=wordTextScale(attribute.value,ns.wordprocessingml);
+    if (value!==undefined) return value+'%';
+  }
+  if (attribute.name.localName==='w' && tableWidths.has(element.name.localName)
+      && element.attributes.some(a=>a.name.namespaceUri===ns.wordprocessingml && a.name.localName==='type' && a.value==='pct')) {
+    const steps=wordDecimal(attribute.value);
+    if (steps===undefined) return undefined;
+    const value=Math.abs(steps);
+    const fraction=String((value%50)*2).padStart(2,'0').replace(/0+$/u,'');
+    return (steps<0?'-':'')+Math.floor(value/50)+(fraction?'.'+fraction:'')+'%';
+  }
+}
+
 const lexicalBoolean = new Map([['on', 'true'], ['off', 'false']]);
 
 export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>, source: WordConformance, target: WordConformance,
   signal?: AbortSignal): { report: WordConversion; output?: ReadonlyMap<string, Uint8Array> } {
   const model = readWordPackage(entries);
   const report: WordConversion = { source, target, ready: false, changes: [], issues: [], issueCount: 0 };
+  const blocked = new Set<string>();
   const add = (reason: WordConversionIssue['reason'], part: string, detail: string, line?: number) => {
+    blocked.add(part);
     report.issueCount++;
     if (report.issues.length < 100) report.issues.push({ reason, part, detail, ...(line ? { line } : {}) });
   };
@@ -46,6 +82,7 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
   const wordNamespace = word(source);
   const drawingNamespace = source === 'strict' ? ns.strictDrawingml : ns.drawingml;
   const output = new Map(entries);
+  const percentages = new Map<string,number>();
 
   const scanSchema = (family: WordConformance, archive: ReadonlyMap<string, Uint8Array>,
     reason: 'source-schema' | 'target-schema') => {
@@ -90,6 +127,15 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
         const normalizeOnOff = target === 'strict' && sourceWord && (onOff.has(local) || checkboxDefaults.has(element));
         const relationship = element.name.namespaceUri === ns.relationships && local === 'Relationship';
         const relationshipId = relationship && element.attributes.find(attribute => attribute.name.qualifiedName === 'Id')?.value;
+        // Read the type before any namespace renaming (attribute order is insignificant).
+        const chartPercent = element.name.namespaceUri===ns.chart && chartPercentages.has(local);
+        if (target==='strict' && (sourceWord || chartPercent)) for (const attribute of element.attributes) {
+          const value = strictPercentage(element,attribute);
+          if (value!==undefined) {
+            attribute.value=value;
+            percentages.set(path,(percentages.get(path)??0)+1);
+          }
+        }
         for (const attribute of element.attributes) {
           const attributeName = attribute.name;
           if (path === model.documentPart && local === 'document' && element.name.namespaceUri === wordNamespace
@@ -101,6 +147,9 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
             && local === 'graphicData' && attributeName.qualifiedName === 'uri') {
             const next = namespaces.get(attribute.value);
             if (next) { attribute.value = next; change.namespaces++; }
+          }
+          if (relationship && attributeName.qualifiedName === 'Type' && attribute.value.startsWith(targetRelation)) {
+            add('relationship',path,relationshipId+' · inconsistent source family · '+attribute.value);
           }
           if (relationship && attributeName.qualifiedName === 'Type' && attribute.value.startsWith(sourceRelation)) {
             const role = attribute.value.slice(sourceRelation.length);
@@ -142,6 +191,11 @@ export function convertWordConformance(entries: ReadonlyMap<string, Uint8Array>,
       add('identity', model.documentPart, error instanceof Error ? error.message : String(error));
     }
   }
+  const changes = new Map(report.changes.map(item=>[item.part,item]));
+  report.parts = model.parts.map(({path,contentType})=>({
+    part:path,contentType,normalizedValues:(changes.get(path)?.onOff??0)+(percentages.get(path)??0),
+    disposition:blocked.has(path)?'blocked':changes.has(path)?'convert':'preserve',
+  }));
   report.ready = report.issueCount === 0;
   return { report, ...(report.ready ? { output } : {}) };
 }

@@ -1,16 +1,18 @@
 // @ts-nocheck
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 
+import { wordMeasure } from './parser/wordSchemaValues.js';
+
 export const wordAnchorWraps = new Map([
   ['wrapNone', 'none'], ['wrapSquare', 'square'], ['wrapTight', 'tight'],
   ['wrapThrough', 'through'], ['wrapTopAndBottom', 'top-bottom'],
 ]);
-const wp14 = 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing';
+const wp14 = OOXML_NAMESPACE.word2010Drawing;
 const wpFamily = new Set([OOXML_NAMESPACE.wordprocessingDrawing, OOXML_NAMESPACE.strictWordprocessingDrawing]);
 const text = child => child?.children.filter(node => node.kind === 'text' || node.kind === 'cdata').map(node => node.value).join('').trim();
 const integer = token => typeof token === 'string' && /^[+-]?\d+$/u.test(token) && Number.isSafeInteger(Number(token)) ? Number(token) : undefined;
 const scalar = (node, name) => integer(getOoxmlAttribute(node, '', name));
-const distance = (node, name) => (scalar(node, name) ?? 0) / 12700;
+const distance = (node, name) => wordMeasure(getOoxmlAttribute(node, '', name), 12700, {signed:true}) ?? 0;
 const attr = (node, name) => getOoxmlAttribute(node, '', name);
 const on = (node, name) => ['1', 'true', 'on'].includes(attr(node, name));
 const child = (node, name) => node && childOoxmlElements(node, node.name.namespaceUri, name)[0];
@@ -19,15 +21,52 @@ export function isWordDrawingAnchor(node) {
   return !!node && node.name.localName === 'anchor' && wpFamily.has(node.name.namespaceUri);
 }
 
+function percentage(token) {
+  if (!token) return undefined;
+  if (/^-?\d+(?:\.\d+)?%$/u.test(token)) {
+    const value=Number(token.slice(0,-1));
+    return Number.isFinite(value)?value:undefined;
+  }
+  const value=integer(token);
+  return value!==undefined && value>=-2147483648 && value<=2147483647 ? value/1000 : undefined;
+}
+
 function axis(position, percentName) {
   const relativeFrom = attr(position, 'relativeFrom');
   if (!relativeFrom) return undefined;
   const align = text(child(position, 'align'));
   const offset = integer(text(child(position, 'posOffset')));
-  const token = text(childOoxmlElements(position, wp14, percentName)[0]);
-  const percent = token?.endsWith('%') ? Number(token.slice(0, -1)) : (integer(token) ?? Number.NaN) / 1000;
+  const offsets=childOoxmlElements(position, wp14, percentName);
+  const percent=offsets.length===1 ? percentage(text(offsets[0])) : undefined;
   return { relativeFrom, ...(align ? { align } : {}), ...(offset !== undefined ? { offset: offset / 12700 } : {}),
     ...(Number.isFinite(percent) ? { percent } : {}) };
+}
+
+function relativeSize(anchor, suffix) {
+  const groups=childOoxmlElements(anchor,wp14,'sizeRel'+suffix);
+  if (groups.length!==1) return;
+  const container=groups[0], relativeFrom=attr(container,'relativeFrom');
+  const sides=suffix==='H'?['leftMargin','rightMargin']:['topMargin','bottomMargin'];
+  if(!['margin','page','insideMargin','outsideMargin',...sides].includes(relativeFrom))return;
+  const values=childOoxmlElements(container,wp14,suffix==='H'?'pctWidth':'pctHeight');
+  if(values.length!==1)return;
+  const percent=percentage(text(values[0]));
+  // A zero percentage requests the fixed wp:extent fallback.
+  if (relativeFrom && Number.isFinite(percent) && percent > 0) return {relativeFrom, percent};
+}
+
+export function readInlineDrawingMargins(node) {
+  if (node?.name.localName !== 'inline' || !wpFamily.has(node.name.namespaceUri)) return {};
+  const effect = child(node, 'effectExtent');
+  const sides = ['left', 'top', 'right', 'bottom'];
+  const margins = sides.flatMap((side,i) => {
+    const key = 'dist' + 'LTRB'[i];
+    return attr(node,key) === undefined ? [] : [[side,distance(node,key)]];
+  });
+  return {
+    ...(margins.length ? { wrapDistances: Object.fromEntries(margins) } : {}),
+    ...(effect ? { effectExtent: Object.fromEntries(sides.map((side,i) => [side,distance(effect,'ltrb'[i])])) } : {}),
+  };
 }
 
 export function readWordDrawingAnchor(node) {
@@ -41,9 +80,13 @@ export function readWordDrawingAnchor(node) {
       const y = scalar(point, 'y');
       return x !== undefined && y !== undefined ? [{ x, y }] : [];
     }) : [];
+  const relativeWidth = relativeSize(node, 'H');
+  const relativeHeightSize = relativeSize(node, 'V');
   const simple = child(node, 'simplePos');
   const effect = child(wrap, 'effectExtent') ?? child(node, 'effectExtent');
   return {
+    ...(relativeWidth ? {relativeWidth} : {}),
+    ...(relativeHeightSize ? {relativeHeightSize} : {}),
     horizontal: axis(child(node, 'positionH'), 'pctPosHOffset'),
     vertical: axis(child(node, 'positionV'), 'pctPosVOffset'),
     ...(on(node, 'simplePos') && simple ? { simple: { x: distance(simple, 'x'), y: distance(simple, 'y') } } : {}),

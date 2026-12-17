@@ -158,7 +158,7 @@ export function requestPdfCertificate<T>(app: Workbench, name: string, workspace
 }
 
 export function openOfficePackageProtection(app: Workbench, scope: Record<string, unknown>, source: Source,
-  signal: AbortSignal, openSaved: (path: string) => Promise<void>, format: 'docx' | 'xlsx' | 'pptx' = 'docx'): void {
+  signal: AbortSignal, openSaved: (path: string) => Promise<void>, format: 'docx' | 'xlsx' | 'pptx' = 'docx'): HTMLDialogElement | undefined {
   if (signal.aborted || document.querySelector('.office-package-protection[open]')) return;
   const local: Captioner = label => officeLabel(app, label);
   const [prefix, title]: [string, Caption] = format === 'xlsx' ? ['workbook', ['保护工作簿副本', 'Protect a workbook copy']]
@@ -208,6 +208,7 @@ export function openOfficePackageProtection(app: Workbench, scope: Record<string
   document.body.append(dialog);
   dialog.showModal();
   password.focus();
+  return dialog;
 }
 
 export function openPdfProtection(app: Workbench, scope: Record<string, unknown>, source: Source, state: Protection,

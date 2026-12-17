@@ -3,13 +3,34 @@ import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxm
 
 const gridLimit = 1000;
 
-export function wordTableRowGrid(row, columns?: number) {
+// Table rows and cells may be wrapped, but nested tables own their own grid.
+// Keep the enclosing controls so a format change can respect content locks.
+export function wordTableMembers(parent, kind, wrappers, controls = []) {
+  const ns = parent.name.namespaceUri;
+  const members = [];
+  for (const node of childOoxmlElements(parent)) {
+    if (node.name.namespaceUri !== ns) continue;
+    if (node.name.localName === kind) {
+      if (controls.length) wrappers?.set(node, controls);
+      members.push(node);
+    } else if (node.name.localName === 'customXml') {
+      members.push(...wordTableMembers(node, kind, wrappers, controls));
+    } else if (node.name.localName === 'sdt') {
+      const content = childOoxmlElements(node, ns, 'sdtContent')[0];
+      if (content) members.push(...wordTableMembers(content, kind, wrappers, [...controls, node]));
+    }
+  }
+  return members;
+}
+
+export function wordTableRowGrid(row, columns?: number, members?: readonly unknown[]) {
   const ns = row.name.namespaceUri;
   const children = childOoxmlElements(row).filter(child => child.name.namespaceUri === ns);
   const properties = children.find(child => child.name.localName === 'trPr');
   const get = (name: string) => properties && childOoxmlElements(properties).find(child => child.name.namespaceUri === ns && child.name.localName === name);
   const gridValue = (name: string) => boundedGridCount(getOoxmlAttribute(get(name), ns, 'val')) ?? 0;
-  const cells = children.filter(child => child.name.localName === 'tc');
+  const cells = members ?? (children.some(n => ['customXml','sdt'].includes(n.name.localName))
+    ? wordTableMembers(row, 'tc') : children.filter(child => child.name.localName === 'tc'));
   const occupied = cells.reduce((sum, cell) => sum + wordTableCellSpan(cell), 0);
   const beforeValue = gridValue('gridBefore');
   const before = columns === undefined || beforeValue < columns ? beforeValue : 0;

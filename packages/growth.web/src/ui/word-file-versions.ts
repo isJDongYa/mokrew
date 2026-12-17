@@ -4,10 +4,12 @@ import { button, element, textButton } from './dom.js';
 import { officeLabel } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
 import { openPathPicker } from './path-picker.js';
+import { openWordComparison, type WordComparison } from './word-compare-dialog.js';
 import type { Workbench } from './web.js';
 
 type Source = { path?: string; name: string; revision: number };
 type Kind = 'word-backup' | 'word-reviewed' | 'xlsx-backup' | 'pptx-backup';
+export type WordVersionPage = 'backup' | 'manage' | 'history';
 
 export function confirmOfficeDraftRestore(app: Workbench, root: HTMLElement, versions: WordSourceVersions,
   signal: AbortSignal, format: keyof typeof officeSourceVersionViews): Promise<boolean> {
@@ -59,10 +61,12 @@ export function saveOfficeVersionCopy(app: Workbench, scope: Fields, source: Sou
 }
 
 export function openOfficeFileVersions(app: Workbench, scope: Fields, source: Source, signal: AbortSignal,
-  opened: (path: string) => Promise<void>, format: 'docx' | 'xlsx' | 'pptx', compare?: (version: string) => void): void {
+  opened: (path: string) => Promise<void>, format: 'docx' | 'xlsx' | 'pptx', compare?: (version: string) => void,
+  page?: WordVersionPage): HTMLDialogElement | undefined {
   if (signal.aborted || document.querySelector('.word-file-versions[open]')) return;
   const local = (label: Caption) => officeLabel(app, label);
-  const label = local(['文件版本', 'File versions']);
+  const label = local(page==='backup' ? ['本地备份','Local backup'] : page==='manage' ? ['备份管理','Manage backups']
+    : page==='history' ? ['本地历史版本','Local version history'] : ['文件版本', 'File versions']);
   const formatClass = format === 'docx' ? '' : ' ' + format + '-file-versions';
   const dialog = element('dialog', 'pdf-scan-preview pdf-signing-dialog word-file-versions' + formatClass);
   dialog.setAttribute('aria-label', label);
@@ -114,13 +118,55 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
     if (content.backup) stamp(list, ['上次保存前备份', 'Backup before last save'], content.backup);
     body.append(list);
     const actions = element('div', 'pdf-signing-actions');
+    let restore: HTMLButtonElement | undefined;
     if (content.backup) {
       const backup = content.backup;
-      actions.append(textButton(local(['恢复备份副本', 'Recover backup copy']), () =>
+      restore=textButton(local(['恢复备份副本', 'Recover backup copy']), () =>
         saveOfficeVersionCopy(app, scope, source, backupKind, active, async path => {
           dialog.close();
           await opened(path);
-        }, backup), 'history'));
+        }, backup), 'history');
+      actions.append(restore);
+    }
+    if (format === 'docx' && content.source.kind==='file') {
+      const versions=element('div','word-local-versions');
+      versions.setAttribute('role','group');
+      versions.setAttribute('aria-label',local(['选择预览版本','Select version to preview']));
+      const entries: {kind:'backup'|'disk'; title:Caption; file:WordFileVersion}[]=[];
+      if (content.backup) entries.push({kind:'backup',title:['上次保存前备份','Backup before last save'],file:content.backup});
+      if (content.disk.state==='available') entries.push({kind:'disk',title:['当前磁盘版本','Current disk version'],file:content.disk.file});
+      let selected=entries[0];
+      const choices=entries.map(entry=>{
+        const name=local(entry.title);
+        const item=button(name,()=>{
+          selected=entry;
+          for (const other of choices) other.setAttribute('aria-pressed',String(other===item));
+          if(restore)restore.hidden=entry.kind!=='backup';
+        });
+        item.dataset.wordVersion=entry.kind;
+        item.setAttribute('aria-pressed',String(selected===entry));
+        const time=entry.file.modifiedAt ? new Date(entry.file.modifiedAt).toLocaleString(app.language) : '';
+        item.append(element('small','muted',[time,entry.file.size+' B',entry.file.version.slice(0,12)].filter(Boolean).join(' · ')));
+        return item;
+      });
+      versions.append(...choices);
+      if(!content.backup)body.append(element('p','muted',local(['尚无上次保存前的本地备份。','No previous local backup is available.'])));
+      if(choices.length){
+        body.append(versions);
+        let preview:ReturnType<typeof openWordComparison>|undefined;
+        active.addEventListener('abort',()=>preview?.dispose(),{once:true});
+        actions.prepend(textButton(local(['预览所选版本','Preview selected version']),()=>{
+          if(!selected || active.aborted)return;
+          const {kind,title,file}=selected;
+          preview=openWordComparison(app,{
+            title:['本地版本预览','Local version preview'],columns:[['当前编辑稿','Current draft'],title],
+            editable:()=>false,
+            read:(granularity,signal)=>app.api<WordComparison>('document.preview',{
+              ...scope,view:'compare-word-file-version',versionSource:kind,version:file.version,revision:content.revision,granularity,
+            },signal),
+          });
+        },'eye'));
+      }
     }
     if (compare && content.conflict && content.disk.state === 'available') {
       const version = content.disk.file.version;
@@ -133,4 +179,5 @@ export function openOfficeFileVersions(app: Workbench, scope: Fields, source: So
   }).catch(error => {
     if (!active.aborted) status.textContent = error instanceof Error ? error.message : String(error);
   });
+  return dialog;
 }

@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/engine/wordDocumentEditor.part05.mjs
+import { wordPicture } from './wordDrawingFrame.js';
+import { newWordPart, wordNodes } from './wordNodes.js';
 import { patchWordParagraphBorders, patchWordParagraphDirection } from './paragraphSurface.js';
 import * as path from 'node:path';
 import { resolveOfficeDocumentPart } from '@mokrew/document/opc/projection/xml';
@@ -15,7 +17,7 @@ import { replaceMovedParagraphKind, resolveWordRevision, resolveWordTableStructu
 import { importWordMathAstNode, importedMathQualifiedName, existingNamespacePrefix, stableNamespacePrefix, validXmlLocalName, validatedWordHyperlink, createRun, validateWordLastRenderedPageBreakEdit, validateWordDynamicBlockEdit, wordDynamicBlockElementName, validateWordHyphenEdit, validateWordPositionalTabEdit, validateWordRubyEdit, createWordRuby, validateWordBreakEdit, createTable, setWordTableProperties, setWordTableRowProperties, setWordTableCellProperties, patchTrackedWordProperties, patchWordTableProperties, patchWordTableRowProperties, patchWordTableCellProperties, patchWordPropertyValue, patchWordPropertyToggle, patchWordTableWidth, patchWordPointMeasure, patchWordShading, patchWordBorders, patchWordCellMargins, validatedPointValue, validatedShortToken, validatedOoxmlColor, validateWordTableTextDirection, insertWordPropertyChild, insertWordTableRow, deleteWordTableRow, insertWordTableColumn, deleteWordTableColumn, nextWordStructuralRevision, markWordTableRowRevision, markWordTableCellRevision, markWordTableColumnDeletion, mergeWordTableCells, splitWordTableCell } from './wordDocumentEditor.part06.js';
 import { tableCellsForExactGridRange, tableCellAtGridColumn, setTableCellVerticalMerge, tableCellVerticalMerge, ensureWordTableGrid, tableRowGridColumnCount, tableCellGridSpan, setTableCellGridSpan, insertWordTableCellAtGridColumn, deleteWordTableCellAtGridColumn, createTableCell, validatedStructureIndex, createPageBreak, insertBodyBlock, patchSectionLayout, insertWordSectionBreak, deleteWordSectionBreak, setWordHeaderFooter, wordPageNumberField, deleteWordHeaderFooter, wordStoryReferenceInsertionIndex, insertWordNote, updateWordNote, updateWordNoteSpecialStory, nextWordSpecialNoteId, deleteWordNote, openWordNotesPart, ensureWordNotesPart, ensureWordSpecialNoteSettings, createWordNoteElement, createWordSpecialNote, requireWordNote, directWordChildrenInEngine, validatedWordNoteText, validatedWordSectionIndex, validatedPageLength, addWordImage, patchWordImageProperties, updateWordChart, updateWordChartEx } from './wordDocumentEditor.part07.js';
 import { patchChartExSeriesName, ensureChartExSeriesData, patchChartExDimension, replaceChartExLevelPoints, insertBeforeDrawingChildren, updateWordDiagram, WORDPROCESSING_INK_URI, INKML_NAMESPACE, insertWordInk, updateWordInk, deleteWordInkDrawing, requireWordInkTarget, findWordInkTargets, validateWordInkEdit, createInkMlPart, patchInkMlBrush, patchInkMlTraces, inkBrushProperties, inkTraceFormatChannels, inkChannelsForTraces, inkTraceText, formatInkNumber, validatedOptionalDrawingText, updateWordLegacyDrawing, deleteWordLegacyDrawing, requireWordLegacyDrawing, patchVmlShapeStyle, vmlParentGroupCoordinateSpace, vmlGroupCoordinateSpace, parseVmlStyleDeclarations, engineVmlLayoutLength, roundVmlCoordinate, patchVmlTextBoxProperties, patchVmlTextBoxText, patchVmlWrap, patchVmlStyleAttribute, replaceWordOlePart, replaceWordOleLinkTarget, replaceWordOlePreview, replacePartRelationshipTarget, removeRelationshipAndUnusedPart, removePartIfUnreferenced, archivePartIsReferenced, sourcePartPathFromRelationships, getRelationshipId, closestAncestor, closestAncestorByLocalName, pruneEmptyLegacyContainers, validatedDrawingLength, validatedDrawingOffset, validatedDrawingRotation, validatedDrawingColor, validatedMimeType, decodeBinaryPart } from './wordDocumentEditor.part08.js';
-import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension, escapeXml } from './wordDocumentEditor.part09.js';
+import { safePartExtension, sanitizePartFileName, CHART_PLOT_LOCAL_NAMES, requireWordDrawing, patchChartSeriesName, patchChartSeriesValues, replaceChartCachePoints, resizeChartFormula, validateDrawingText, directDrawingChild, ensureDrawingChild, chartElement, setElementText, textNode, textContentInEngine, chartLegendPositionValue, patchDrawingPlacementAttributes, patchDrawingExtent, reorderDrawingPlacementChildren, drawingWrapElement, drawingWrapFromPlacement, drawingOffsetFromPlacement, addImageRelationship, ensurePartRelationship, relationshipTargetById, partRelationshipById, removePartRelationship, nextWordStoryPartPath, ensureWordDocumentSetting, removeWordDocumentSetting, ensureContentTypeOverride, removeContentTypeOverride, ensureImageContentType, patchValChild, patchToggleChild, patchNumericProperty, ensureWordChild, directWordChild, removeDirectWordChild, wordElement, wordValElement, wordAttribute, wordName, attribute, unqualifiedAttribute, wordRelationshipNamespace, ensureIgnorableNamespace, ensureNamespace, isWord, insertAfter, removeNode, findParent, findAncestor, visit, descendantElementsByLocalName, decodeImage, sanitizeImageName, uniquePartPath, relationshipPartPath, assertGridSize, randomWordId, deterministicWordIdentifier, pointUpdate, pointsToTwips, pointsToEmu, pointsToSignedEmu, numberValue, normalizeColor, positiveDimension } from './wordDocumentEditor.part09.js';
 
 function repositionWordProtectedZeroWidthRuns(context, paragraph, runs, protectedRuns) {
     if (protectedRuns.length === 0)
@@ -160,6 +162,7 @@ function sliceWordTextRunEdits(runs, start, end) {
 }
 
 function wordVisibleTextValue(node) {
+    if (node.kind === 'element' && (isWord(node,'pPr') || isWord(node,'rPr'))) return '';
     if (node.kind === 'text' || node.kind === 'cdata')
         return '';
     if (node.kind !== 'element')
@@ -298,8 +301,29 @@ function patchParagraphFormat(context, paragraph, format) {
     } else {
         patchValChild(context, properties, 'pStyle', format.styleId);
     }
+    if (format.outlineLevel !== undefined) {
+        if (!Number.isInteger(format.outlineLevel) || format.outlineLevel < 0 || format.outlineLevel > 9) throw new Error('Invalid Word outline level');
+        patchValChild(context, properties, 'outlineLvl', String(format.outlineLevel));
+    }
     patchValChild(context, properties, 'jc', format.alignment === 'justify' ? 'both' : format.alignment);
+    const relative=(value,reset,signed=false)=>{
+        if (value===undefined) return reset?null:undefined;
+        if (value===null) return null;
+        if (!Number.isFinite(value)||value<(signed?-1584:0)||value>1584) throw new Error('Invalid relative paragraph measurement');
+        return String(Math.round(value*100));
+    };
+    const auto = (value, manual) => {
+        if (value === undefined) return manual !== undefined ? '0' : undefined;
+        if (value === null) return null;
+        if (typeof value !== 'boolean') throw new Error('Invalid automatic paragraph spacing');
+        return value ? '1' : '0';
+    };
+    patchToggleChild(context, properties, 'contextualSpacing', format.contextualSpacing);
     patchNumericProperty(context, properties, 'spacing', {
+        beforeAutospacing:auto(format.spaceBeforeAuto,format.spaceBefore ?? format.spaceBeforeLines),
+        afterAutospacing:auto(format.spaceAfterAuto,format.spaceAfter ?? format.spaceAfterLines),
+        beforeLines:relative(format.spaceBeforeLines,format.spaceBefore!==undefined),
+        afterLines:relative(format.spaceAfterLines,format.spaceAfter!==undefined),
         before: pointUpdate(format.spaceBefore),
         after: pointUpdate(format.spaceAfter),
         line: format.lineSpacing === null
@@ -310,12 +334,18 @@ function patchParagraphFormat(context, paragraph, format) {
         lineRule: effectiveLineRule,
     });
     patchNumericProperty(context, properties, 'ind', {
+        start: pointUpdate(format.startIndent),
+        end: pointUpdate(format.endIndent),
         left: pointUpdate(format.leftIndent),
         right: pointUpdate(format.rightIndent),
         firstLine: pointUpdate(typeof format.hangingIndent === 'number' ? null : format.firstLineIndent),
         hanging: pointUpdate(typeof format.firstLineIndent === 'number' ? null : format.hangingIndent),
-        firstLineChars: format.firstLineIndent !== undefined || format.hangingIndent !== undefined ? null : undefined,
-        hangingChars: format.firstLineIndent !== undefined || format.hangingIndent !== undefined ? null : undefined,
+        leftChars: relative(format.leftChars,format.leftIndent!==undefined,true),
+        rightChars: relative(format.rightChars,format.rightIndent!==undefined,true),
+        startChars: relative(format.startChars,format.startIndent!==undefined,true),
+        endChars: relative(format.endChars,format.endIndent!==undefined,true),
+        firstLineChars: relative(format.firstLineChars,format.firstLineIndent!==undefined||format.hangingIndent!==undefined),
+        hangingChars: relative(format.hangingChars,format.firstLineIndent!==undefined||format.hangingIndent!==undefined),
     });
     patchToggleChild(context, properties, 'keepNext', format.keepWithNext);
     patchToggleChild(context, properties, 'keepLines', format.keepLines);
@@ -323,6 +353,10 @@ function patchParagraphFormat(context, paragraph, format) {
     patchToggleChild(context, properties, 'pageBreakBefore', format.pageBreakBefore);
     patchWordParagraphDirection(context, properties, format.bidi);
     patchValChild(context, properties, 'textDirection', format.textDirection);
+    if (format.textAlignment !== undefined && format.textAlignment !== null &&
+        !['auto','top','center','baseline','bottom'].includes(format.textAlignment)) throw new Error('Invalid paragraph text alignment');
+    patchValChild(context, properties, 'textAlignment', format.textAlignment);
+    patchToggleChild(context, properties, 'suppressLineNumbers', format.suppressLineNumbers);
     patchToggleChild(context, properties, 'kinsoku', format.kinsoku);
     patchToggleChild(context, properties, 'wordWrap', format.wordWrap);
     patchToggleChild(context, properties, 'overflowPunct', format.overflowPunctuation);
@@ -433,8 +467,10 @@ function requireParagraphListNumberingId(context, format) {
 function ensureWordListDefinitions(entries, documentPartPath, context) {
     const wordDirectory = path.posix.dirname(documentPartPath);
     const partChanges = context.partChanges;
-    const related = findRelatedWordPart(entries, documentPartPath, /\/numbering$/u, partChanges);
-    const numberingPath = related ?? path.posix.join(wordDirectory, 'numbering.xml');
+    const conventional = path.posix.join(wordDirectory, 'numbering.xml');
+    const related = partChanges ? partChanges.definitionPart('numbering', conventional)
+        : findRelatedWordPart(entries, documentPartPath, /\/numbering$/u);
+    const numberingPath = related ?? conventional;
     const numberingDocument = openWordNumberingDraft(entries, numberingPath, context);
     const root = numberingDocument.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
@@ -477,8 +513,10 @@ function ensureWordCustomListDefinition(context, definition, levelIndex) {
     validateWordListDefinition(definition);
     const wordDirectory = path.posix.dirname(context.partPath);
     const partChanges = context.partChanges;
-    const related = findRelatedWordPart(context.entries, context.partPath, /\/numbering$/u, partChanges);
-    const numberingPath = related ?? path.posix.join(wordDirectory, 'numbering.xml');
+    const conventional = path.posix.join(wordDirectory, 'numbering.xml');
+    const related = partChanges ? partChanges.definitionPart('numbering', conventional)
+        : findRelatedWordPart(context.entries, context.partPath, /\/numbering$/u);
+    const numberingPath = related ?? conventional;
     const numberingDocument = openWordNumberingDraft(context.entries, numberingPath, context);
     const root = numberingDocument.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
     if (!root)
@@ -551,7 +589,7 @@ function openWordNumberingDraft(entries, numberingPath, context) {
     if ((context.partChanges ?? entries).has(numberingPath)) {
         return context.partChanges?.read(numberingPath) ?? parseOoxmlXml(readArchiveText(entries, numberingPath), numberingPath);
     }
-    return parseOoxmlXml(`<w:numbering xmlns:w="${context.wordNamespace}"/>`, numberingPath);
+    return newWordPart(context.wordNamespace, 'numbering');
 }
 
 function writeWordNumberingDraft(entries, numberingPath, document, partChanges) {
@@ -629,7 +667,7 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
     const mediaDirectory = path.posix.join(path.posix.dirname(numberingPath), 'media');
     const partPath = uniquePartPath(context.entries, mediaDirectory, requestedName);
     context.entries.set(partPath, bytes);
-    ensureImageContentType(context.entries, extension, picture.mimeType, context.partChanges);
+    ensureImageContentType(context.entries, extension, picture.mimeType, partPath, context.partChanges);
     const relationshipId = ensurePartRelationship(context.entries, numberingPath, context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
         ? 'http://purl.oclc.org/ooxml/officeDocument/relationships/image'
         : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image', path.posix.relative(path.posix.dirname(numberingPath), partPath), undefined, context.partChanges);
@@ -647,24 +685,42 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
     const height = positiveDimension(picture.height, 12);
     const cx = Math.round(width * 12_700);
     const cy = Math.round(height * 12_700);
-    const name = escapeXml(requestedName);
-    let xml;
-    if (strict) {
-        ensureNamespace(root, 'wp', OOXML_NAMESPACE.strictWordprocessingDrawing);
-        ensureNamespace(root, 'a', OOXML_NAMESPACE.strictDrawingml);
-        ensureNamespace(root, 'pic', OOXML_NAMESPACE.strictPicture);
-        xml = `<w:numPicBullet xmlns:w="${context.wordNamespace}" xmlns:r="${relationshipNamespace}" xmlns:wp="${OOXML_NAMESPACE.strictWordprocessingDrawing}" xmlns:a="${OOXML_NAMESPACE.strictDrawingml}" xmlns:pic="${OOXML_NAMESPACE.strictPicture}" w:numPicBulletId="${id}"><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="${name}"/><a:graphic><a:graphicData uri="${OOXML_NAMESPACE.strictPicture}"><pic:pic><pic:nvPicPr><pic:cNvPr id="0" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${relationshipId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:numPicBullet>`;
-    }
-    else {
-        ensureNamespace(root, 'v', OOXML_NAMESPACE.vml);
-        ensureNamespace(root, 'o', OOXML_NAMESPACE.officeVml);
-        const shapeId = `_x0000_i${1_000 + Number(id)}`;
-        xml = `<w:numPicBullet xmlns:w="${context.wordNamespace}" xmlns:r="${relationshipNamespace}" xmlns:v="${OOXML_NAMESPACE.vml}" xmlns:o="${OOXML_NAMESPACE.officeVml}" w:numPicBulletId="${id}"><w:pict><v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/><v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas><v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/><o:lock v:ext="edit" aspectratio="t"/></v:shapetype><v:shape id="${shapeId}" type="#_x0000_t75" style="width:${width}pt;height:${height}pt" o:bullet="t"><v:imagedata r:id="${relationshipId}" o:title="${name}"/></v:shape></w:pict></w:numPicBullet>`;
-    }
-    const parsed = parseOoxmlXml(xml);
-    const element = parsed.children.find((node) => node.kind === 'element');
-    if (!element)
-        throw new Error('DOCX picture bullet could not be created');
+    const extra = strict
+        ? { wp:OOXML_NAMESPACE.strictWordprocessingDrawing, a:OOXML_NAMESPACE.strictDrawingml, pic:OOXML_NAMESPACE.strictPicture }
+        : { v:OOXML_NAMESPACE.vml, o:OOXML_NAMESPACE.officeVml };
+    for (const [prefix, uri] of Object.entries(extra)) ensureNamespace(root, prefix, uri);
+    const { node, declarations } = wordNodes({ w:context.wordNamespace, r:relationshipNamespace, ...extra });
+    const bulletGraphic = strict
+        ? wordPicture(node, {}, OOXML_NAMESPACE.strictPicture, relationshipId, Number(id), requestedName, cx, cy)
+        : node('w:pict', {}, [
+            node('v:shapetype', {
+                id:'_x0000_t75', coordsize:'21600,21600', 'o:spt':'75', 'o:preferrelative':'t',
+                path:'m@4@5l@4@11@9@11@9@5xe', filled:'f', stroked:'f',
+            }, [
+                node('v:stroke',{joinstyle:'miter'}),
+                node('v:formulas',{},[
+                    'if lineDrawn pixelLineWidth 0',
+                    'sum @0 1 0',
+                    'sum 0 0 @1',
+                    'prod @2 1 2',
+                    'prod @3 21600 pixelWidth',
+                    'prod @3 21600 pixelHeight',
+                    'sum @0 0 1',
+                    'prod @6 1 2',
+                    'prod @7 21600 pixelWidth',
+                    'sum @8 21600 0',
+                    'prod @7 21600 pixelHeight',
+                    'sum @10 21600 0',
+                ].map(eqn => node('v:f',{eqn}))),
+                node('v:path',{'o:extrusionok':'f',gradientshapeok:'t','o:connecttype':'rect'}),
+                node('o:lock',{'v:ext':'edit',aspectratio:'t'}),
+            ]),
+            node('v:shape', {id:'_x0000_i' + (1000 + Number(id)), type:'#_x0000_t75',
+                style:'width:' + width + 'pt;height:' + height + 'pt', 'o:bullet':'t'}, [
+                node('v:imagedata',{'r:id':relationshipId,'o:title':requestedName}),
+            ]),
+        ]);
+    const element = node('w:numPicBullet', { ...declarations, 'w:numPicBulletId':id }, [bulletGraphic]);
     const firstNumberingDefinition = root.children.findIndex((node) => node.kind === 'element' && (node.name.localName === 'abstractNum' || node.name.localName === 'num'));
     root.children.splice(firstNumberingDefinition < 0 ? root.children.length : firstNumberingDefinition, 0, element);
     return id;
@@ -672,9 +728,12 @@ function addNumberingPictureBullet(context, root, numberingPath, picture) {
 
 function pruneGeneratedWordListDefinitions(context) {
     const { entries, partChanges } = context;
-    const numberingPath = findRelatedWordPart(entries, context.partPath, /\/numbering$/u, partChanges)
-        ?? path.posix.join(path.posix.dirname(context.partPath), 'numbering.xml');
-    if (!(partChanges ?? entries).has(numberingPath))
+    // The parser binds exactly one validated definition part to this owner.
+    // A conventional filename may also belong to an unrelated or rejected
+    // part. An ordinary text edit must neither parse nor prune that payload.
+    const numberingPath = partChanges ? partChanges.numberingPart
+        : findRelatedWordPart(entries, context.partPath, /\/numbering$/u, partChanges);
+    if (!numberingPath || !(partChanges ?? entries).has(numberingPath))
         return;
     const document = openWordNumberingDraft(entries, numberingPath, context);
     const root = document.children.find((node) => node.kind === 'element' && node.name.localName === 'numbering');
@@ -776,6 +835,8 @@ function referencedWordNumberingIds(context, numberingPath) {
             || !partPath.endsWith('.xml'))
             continue;
         try {
+            // A retained opaque part may reference this list. Keep the definition if the scan cannot prove it unused.
+            if (context.partChanges && !context.partChanges.peek(partPath)) return undefined;
             collect(context.partChanges?.peek(partPath) ?? parseOoxmlXml(readArchiveText(context.entries, partPath), partPath));
         } catch {
             // A retained malformed part makes the reference scan incomplete.
@@ -850,14 +911,19 @@ function findCompatibleNumbering(root, wordNamespace, format) {
     return undefined;
 }
 
-function createListAbstract(context, id, format) {
+function createListAbstract(context, id, format, definitions) {
     const abstract = wordElement(context, 'abstractNum', [wordAttribute(context, 'abstractNumId', id)]);
     abstract.children.push(wordValElement(context, 'multiLevelType', 'hybridMultilevel'));
     const bulletCharacters = ['•', 'o', '▪'];
     for (let level = 0; level < 9; level += 1) {
-        const left = 720 * (level + 1);
+        const custom = definitions?.[level];
+        const left = custom ? Math.round(custom.indent*20) : 720 * (level + 1);
         const levelElement = wordElement(context, 'lvl', [wordAttribute(context, 'ilvl', String(level))]);
-        levelElement.children.push(wordValElement(context, 'start', '1'), wordValElement(context, 'numFmt', format === 'bullet' ? 'bullet' : 'decimal'), wordValElement(context, 'lvlText', format === 'bullet'
+        levelElement.children.push(wordValElement(context, 'start', String(custom?.start??1)), wordValElement(context, 'numFmt', custom?.format??(format === 'bullet' ? 'bullet' : 'decimal')),
+            ...(custom && level ? [wordValElement(context,'lvlRestart',String(custom.restart))] : []),
+            ...(custom?.styleId ? [wordValElement(context,'pStyle',custom.styleId)] : []),
+            ...(custom ? [wordValElement(context,'suff',custom.suffix)]:[]),
+            wordValElement(context, 'lvlText', custom ? custom.pattern : format === 'bullet'
             ? bulletCharacters[level % bulletCharacters.length]
             : Array.from({ length: level + 1 }, (_, index) => `%${index + 1}`).join('.') + '.'), wordValElement(context, 'lvlJc', 'left'), wordElement(context, 'pPr', [], [
             wordElement(context, 'tabs', [], [
@@ -868,10 +934,13 @@ function createListAbstract(context, id, format) {
             ]),
             wordElement(context, 'ind', [
                 wordAttribute(context, 'left', String(left)),
-                wordAttribute(context, 'hanging', '360'),
+                wordAttribute(context, 'hanging', custom ? String(Math.round(custom.hanging*20)) : '360'),
             ]),
         ]));
-        if (format === 'bullet') {
+        if (custom?.font) {
+            levelElement.children.push(wordElement(context,'rPr',[],[wordElement(context,'rFonts',
+                ['ascii','hAnsi','eastAsia'].map(name=>wordAttribute(context,name,custom.font)))]));
+        } else if (format === 'bullet' && !custom) {
             levelElement.children.push(wordElement(context, 'rPr', [], [
                 wordElement(context, 'rFonts', [
                     wordAttribute(context, 'ascii', 'Symbol'),
@@ -922,9 +991,10 @@ function createEditableRunNode(context, edit) {
     if (!edit.href)
         return run;
     const href = validatedWordHyperlink(edit.href);
+    const tip = typeof edit.linkTip === 'string' && edit.linkTip ? [wordAttribute(context, 'tooltip', edit.linkTip)] : [];
     if (href.startsWith('#')) {
         return wordElement(context, 'hyperlink', [
-            wordAttribute(context, 'anchor', href.slice(1)),
+            wordAttribute(context, 'anchor', href.slice(1)), ...tip,
         ], [run]);
     }
     const relationshipType = context.wordNamespace === OOXML_NAMESPACE.strictWordprocessingml
@@ -934,7 +1004,7 @@ function createEditableRunNode(context, edit) {
     const relationshipNamespace = wordRelationshipNamespace(context);
     ensureNamespace(context.root, 'r', relationshipNamespace);
     return wordElement(context, 'hyperlink', [
-        attribute(ooxmlName('r', 'id', relationshipNamespace), relationshipId),
+        attribute(ooxmlName('r', 'id', relationshipNamespace), relationshipId), ...tip,
     ], [run]);
 }
 

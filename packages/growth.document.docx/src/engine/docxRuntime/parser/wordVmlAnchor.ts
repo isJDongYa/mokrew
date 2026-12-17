@@ -25,6 +25,28 @@ const attr = (node: Node, key: string, namespace = ''): string | undefined => ge
 const int = (value?: string) => value && /^[+-]?\d+$/u.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
 const enabled = (value?: string) => value === undefined || !['0','f','false','off','no'].includes(value.toLowerCase());
 
+// Keep authored border lengths as decimal strings. The legacy schema uses
+// positiveInteger with no upper bound. A missing edge is distinct from an
+// explicit type of "none", and each edge can use its own Office color.
+export function readWordVmlBorders(shape:Node) {
+  const edges=quadrants.flatMap(side=>{
+    const name='border'+side;
+    const color=attr(shape,name+'color',ns.officeVml);
+    const nodes:Node[]=childOoxmlElements(shape,ns.wordVml,name);
+    return nodes.map(node=>{
+      const type=attr(node,'type'),width=attr(node,'width'),shadow=attr(node,'shadow');
+      return {
+        side,
+        ...(type!==undefined?{type}:{}),
+        ...(width!==undefined&&/^\+?0*[1-9]\d*$/u.test(width.trim())?{width}:{}),
+        ...(shadow==='t'||shadow==='true'?{shadow:true}:shadow==='f'||shadow==='false'?{shadow:false}:{}),
+        ...(color!==undefined?{color}:{}),
+      };
+    });
+  });
+  return edges.length?edges:undefined;
+}
+
 export function wordVmlWrap(shape: Node, style: ReadonlyMap<string,string>) {
   const node = childOoxmlElements(shape, ns.wordVml, 'wrap')[0];
   const type = attr(node,'type') ?? style.get('mso-wrap-mode');

@@ -1,0 +1,111 @@
+import { button, element, icon } from './dom.js';
+import type { Caption } from './office-ribbon.js';
+
+export type WordObjectItem = { id: string; name: string; layer: number; plane?: 'front' | 'behind'; hidden: boolean; locked: boolean };
+
+export function wordObjectPane(items: WordObjectItem[], selected: string | undefined, options: {
+  label: (caption: Caption) => string;
+  select: (id: string, additive: boolean) => void;
+  grouped?: readonly string[];
+  children?:(item:WordObjectItem)=>{id:string;name:string;selected:boolean}[];
+  selectChild?:(id:string,member:string,additive:boolean)=>void;
+  visibility: (item: WordObjectItem) => void;
+  reorder?: (id: string, target: string, above: boolean) => void;
+}): HTMLElement {
+  const list = element('ol', 'word-object-pane');
+  list.setAttribute('aria-label', options.label(['文档对象', 'Document objects']));
+  const rows = new Map<HTMLElement, WordObjectItem>();
+  let drag: { item: WordObjectItem; start: number; id: number; grip: HTMLButtonElement;
+    row?: HTMLElement; above?: boolean; moving: boolean } | undefined;
+  function finish() {
+    const previous = drag;
+    drag = undefined;
+    previous?.row?.removeAttribute('data-word-object-drop');
+    if (previous?.grip.hasPointerCapture(previous.id)) previous.grip.releasePointerCapture(previous.id);
+    return previous;
+  }
+  for (const item of items) {
+    const row = element('li', 'word-object-row');
+    row.dataset.wordObject = item.id;
+    row.dataset.wordObjectLayer = String(item.layer);
+    row.dataset.wordObjectVisible = String(!item.hidden);
+    const active = item.id === selected || options.grouped?.includes(item.id);
+    row.dataset.wordObjectActive = String(Boolean(active));
+    const name = button(item.name, event => options.select(item.id, event.metaKey || event.ctrlKey || event.shiftKey), undefined, 'word-object-name');
+    name.textContent = item.name;
+    name.disabled = item.hidden;
+    name.setAttribute('aria-pressed', String(Boolean(active)));
+    const visibility = button(options.label(item.hidden ? ['显示对象', 'Show object'] : ['隐藏对象', 'Hide object']),
+      () => options.visibility(item), item.hidden ? 'eye-off' : 'eye');
+    visibility.setAttribute('aria-pressed', String(!item.hidden));
+    visibility.addEventListener('pointerdown', event => event.preventDefault());
+    const locked = element('span', 'word-object-lock');
+    if (item.locked) {
+      locked.append(icon('lock'));
+      locked.setAttribute('role', 'img');
+      locked.setAttribute('aria-label', options.label(['锚点已锁定', 'Locked anchor']));
+      locked.title = locked.getAttribute('aria-label')!;
+    }
+    const grip = button(options.label(['调整叠放顺序', 'Change stacking order']), () => {}, 'grip-vertical');
+    grip.disabled = !item.plane || item.locked || !options.reorder || !items.some(peer => peer !== item && peer.plane === item.plane);
+    grip.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || drag || grip.disabled) return;
+      event.preventDefault();
+      drag = { item, start: event.clientY, id: event.pointerId, grip, moving: false };
+    });
+    grip.addEventListener('lostpointercapture', finish);
+    grip.addEventListener('keydown', event => {
+      if (grip.disabled || !options.reorder || event.isComposing || event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      const peers = items.filter(peer => peer.plane === item.plane);
+      const above = event.key === 'ArrowUp';
+      const target = peers[peers.indexOf(item) + (above ? -1 : 1)];
+      if (!target) return;
+      event.preventDefault();
+      options.reorder(item.id, target.id, above);
+    });
+    row.append(grip, name, visibility, locked);
+    rows.set(row, item);
+    list.append(row);
+    for(const child of options.children?.(item)??[]){
+      const sub=element('li','word-object-child');
+      const name=button(child.name,event=>options.selectChild?.(item.id,child.id,event.metaKey||event.ctrlKey||event.shiftKey),'corner-down-right');
+      name.append(element('span','',child.name));
+      name.dataset.wordObjectChild=child.id;
+      name.setAttribute('aria-pressed',String(child.selected));
+      name.disabled=item.hidden || item.locked;
+      sub.append(name);
+      list.append(sub);
+    }
+  }
+  list.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    if (!drag.moving) {
+      if (Math.abs(drag.start - event.clientY) < 4) return;
+      drag.moving = true;
+      drag.grip.setPointerCapture(event.pointerId);
+    }
+    event.preventDefault();
+    const row = list.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-word-object]');
+    const item = row && rows.get(row);
+    drag.row?.removeAttribute('data-word-object-drop');
+    drag.row = undefined;
+    if (!row || !item || item.id === drag.item.id || item.plane !== drag.item.plane) return;
+    const rect = row.getBoundingClientRect();
+    drag.above = event.clientY < rect.top + rect.height / 2;
+    drag.row = row;
+    row.dataset.wordObjectDrop = drag.above ? 'above' : 'below';
+  });
+  list.addEventListener('pointerup', event => {
+    if (drag?.id !== event.pointerId) return;
+    const result = finish();
+    const target = result?.row && rows.get(result.row);
+    if (result?.moving && target) options.reorder?.(result.item.id, target.id, result.above === true);
+  });
+  list.addEventListener('pointercancel', finish);
+  list.addEventListener('keydown', event => {
+    if (!drag || event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    finish();
+  });
+  return list;
+}

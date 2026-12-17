@@ -121,6 +121,13 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
     'removing the original header mark leaves the inheriting section watermarked');
   assert.equal(await story(1),headerText);
   assert.equal(await story(2),headerText);
+  await hit('check watermarks in output','.document-ribbon:not([hidden]) button[aria-label="导出 PDF"]');
+  await until(()=>evaluate('document.querySelectorAll(".word-print-sheets .word-print-paper").length>=2'),'print both sections');
+  const preview=await evaluate('Array.from(document.querySelectorAll(".word-print-sheets .word-print-paper"),paper=>({header:paper.querySelector("header")?.textContent,watermarks:paper.querySelectorAll("[data-word-watermark]").length,pages:[...paper.querySelectorAll("[data-word-page-field]")].map(el=>el.textContent)}))');
+  assert.deepEqual(preview.slice(0,2).map(p=>p.watermarks),[0,1]);
+  assert.ok(preview.slice(0,2).every(p=>p.header?.includes(headerText)));
+  await shot('section-watermark-output');
+  await evaluate('document.querySelector("dialog.word-print-preview[open]").close()');
   await saveDocument();
 
   const finalArchive=saved();
@@ -141,9 +148,16 @@ export async function checkDocxWatermark({openOffice,reopenSavedOffice,saveDocum
   await shot('docx-77-section-watermark-isolated-reopen');
   copy('docx-watermark-final-saved.docx');
   passed('DOCX-E145');
+  passed('DOCX-K-197');
 
   await enterDesign();
-  await evaluate(q(center(2))+'.scrollIntoView({block:"center"});'+q(center(2))+'.focus({preventScroll:true})');
+  await evaluate(`(()=>{
+    const p=${q(center(2))};
+    p.scrollIntoView({block:'center'});
+    p.closest('.document-body').focus({preventScroll:true});
+    getSelection().collapse(p,0);
+    p.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,button:0}));
+  })()`);
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   await hit('remove the final section watermark',action('Remove section watermark'));
   const noPictures = () => evaluate('!'+q(watermark(1))+'&&!'+q(watermark(2)));

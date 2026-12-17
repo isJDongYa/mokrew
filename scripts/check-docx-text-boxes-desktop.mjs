@@ -9,7 +9,8 @@ export async function checkDocxTextBoxes({ openOffice, reopenSavedOffice, saveDo
   hit, click, mouseClick, valueOf, toggleMax, resize, waitForForm, project, savedChecklistSamples, ui, call }) {
   const [name] = textBoxFixtures;
   const paper = '.document-body .office-page';
-  const frame = label => paper + ' .word-text-box[aria-label=' + JSON.stringify(label) + ']';
+  const created = new Map();
+  const frame = label => created.get(label) ?? paper + ' .word-text-box[aria-label=' + JSON.stringify(label) + ']';
   const tab = label => '[role=tab][aria-label=' + JSON.stringify(label) + ']';
   const menu = label => '.document-ribbon button[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
   const field = label => '.form-popover [aria-label=' + JSON.stringify(label) + ']';
@@ -29,19 +30,36 @@ export async function checkDocxTextBoxes({ openOffice, reopenSavedOffice, saveDo
     })()`), 'show the actual text-box content ' + expected);
   }
   async function addBox(title, value) {
-    await hit('open Word Insert tools for text boxes', tab('插入'));
-    await hit('insert a native Word text box', menu('插入文本框'));
-    await until(() => evaluate('Boolean(' + ui(field('名称')) + ')'), 'show the native text box form');
-    for (const [label, setting] of [['名称', title], ['文本', value], ['宽（pt）', '172'], ['高（pt）', '34']]) {
-      await valueOf(field(label), setting);
+    await mouseClick(paper + ' p[data-paragraph="word:para:E0000001"]');
+    await until(() => evaluate('Boolean(' + ui('.document-ribbon [data-office-tab=insert]') + ')'), 'show Insert on the ribbon');
+    await mouseClick('.document-ribbon [data-office-tab=insert]');
+    await until(() => evaluate('Boolean(' + ui(menu('插入文本框')) + ')'), 'show the text box placement command');
+    await mouseClick(menu('插入文本框'));
+    const boxes = () => evaluate(`Array.from(document.querySelectorAll('.office-page [data-word-text-box]'), el => el.dataset.wordTextBox)`);
+    const previous = await boxes();
+    await until(() => evaluate("Boolean(document.querySelector('[data-word-place-text-box]'))"), 'arm placement on paper');
+    const rect = await evaluate(`(() => {
+      const page = document.querySelector('.document-body .office-page');
+      const r = page.getBoundingClientRect();
+      const unit = r.width / page.offsetWidth / .75;
+      return { x:r.left + .59 * r.width, y:r.top + r.height * ${created.size ? .45 : .35},
+        w:172 * unit, h:34 * unit };
+    })()`);
+    const send = (type,x,y) => call('Input.dispatchMouseEvent',{type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+    await send('mousePressed',rect.x,rect.y);
+    await send('mouseMoved',rect.x+rect.w,rect.y+rect.h);
+    await send('mouseReleased',rect.x+rect.w,rect.y+rect.h);
+    await until(async () => (await boxes()).some(id => !previous.includes(id)), 'insert a new floating text box');
+    const id = (await boxes()).find(id => !previous.includes(id));
+    created.set(title, paper + ' .word-text-box[data-word-text-box=' + JSON.stringify(id) + ']');
+    await until(() => evaluate('Boolean(' + ui(frame(title) + '[data-word-text-edit]') + ')'), 'place the caret in the new box');
+    if (value) {
+      await call('Input.insertText', {text:value});
+      await story(title, value);
     }
-    await click('.form-popover form button[type=submit]');
-    await waitForForm();
-    await until(() => evaluate('Boolean(' + ui(frame(title)) + ')'), 'new native text box appears');
-    await evaluate(ui(frame(title)) + '.scrollIntoView({ block: "center" })');
   }
 
-  await resize(1600, 1000);
+  await resize(1760, 1002);
   await openOffice(name, paper);
   await story('Text box Start of flow', before);
   await story('Text box Continuation', later);
@@ -54,24 +72,40 @@ export async function checkDocxTextBoxes({ openOffice, reopenSavedOffice, saveDo
   await shot('docx-41-source-linked-boxes');
 
   await hit('edit text boxes in the native Word editor', 'button.document-mode[aria-label="编辑"]');
+  await until(() => evaluate('Boolean(' + ui('.document-ribbon [data-office-tab=insert]') + ')'), 'load Word editing tools');
   await addBox(heading, 'Awaiting clearance');
   const primary = frame(heading);
-  await mouseClick(primary);
+  const press = async (key, code, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent', {type,key,code,windowsVirtualKeyCode});
+  };
+  await press('Escape','Escape',27);
   await selected(primary);
   await evaluate(ui(primary) + '.focus({ preventScroll: true })');
-  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'F2', code: 'F2', windowsVirtualKeyCode: 113 });
-  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'F2', code: 'F2', windowsVirtualKeyCode: 113 });
-  const editor = primary + ' .document-inline-input';
-  await until(() => evaluate('Boolean(' + ui(editor) + ')'), 'open direct text editing inside the shape');
+  await press('F2','F2',113);
+  await until(() => evaluate('Boolean(' + ui(primary + '[data-word-text-edit]') + ')'), 'open direct text editing inside the shape');
   await evaluate(`(() => {
-    const editor = ${ui(editor)};
-    editor.value = ${JSON.stringify(rows)};
-    editor.blur();
+    const p = ${ui(primary + ' [data-word-paper-text]')};
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
   })()`);
-  await story(heading, 'Valve opening checked.');
+  for (const [i,text] of rows.split('\n').entries()) {
+    if (i) {
+      await press('Enter','Enter',13);
+      await until(() => evaluate(`(${ui(primary)})?.querySelectorAll('[data-word-paper-text]').length === ${i+1}`), 'insert a new paragraph in the box');
+    }
+    await call('Input.insertText',{text});
+    await story(heading,text);
+  }
+  await press('Escape','Escape',27);
   await addBox(end, '');
+  await press('Escape','Escape',27);
   await evaluate(ui(primary) + '.scrollIntoView({ block: "center" })');
+  // The interior owns the text caret. Escape promotes it to the frame.
   await mouseClick(primary);
+  if (await evaluate('Boolean(' + ui(primary + '[data-word-text-edit]') + ')')) await press('Escape','Escape',27);
   await selected(primary);
   await hit('display the native link controls', tab('文本框'));
   await hit('link to the newly added empty text box', menu('链接到空文本框'));
@@ -87,7 +121,13 @@ export async function checkDocxTextBoxes({ openOffice, reopenSavedOffice, saveDo
   const xml = Buffer.from(saved['word/document.xml']).toString();
   assert.match(xml, /<[\w.-]+:linkedTxbx[^>]*id="[^"]+"[^>]*seq="1"/u);
   assert.equal((xml.match(/Approval transferred\./gu) ?? []).length, 1);
+  const storyId = await evaluate(ui(primary) + '.dataset.textBoxStory');
+  assert.ok(storyId && storyId !== '7');
   await reopenSavedOffice(name, paper);
+  // Read mode exposes native story and sequence, not editing-only handles.
+  for (const [sequence,label] of [heading,end].entries()) {
+    created.set(label, paper + ' [data-text-box-story="' + storyId + '"][data-text-box-sequence="' + sequence + '"]');
+  }
   await story(heading, 'Valve opening checked.');
   await story(end, 'Approval transferred.');
   await story('Text box Continuation', later);

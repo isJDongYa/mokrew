@@ -94,7 +94,7 @@ export async function checkDocxVersions(context) {
   if (verifyWriteFailure) passed('DOCX-E020', 'DOCX-V100');
   const savedVersion = hash(bytes(register));
   await edit();
-  await fileAction('文件版本');
+  await fileAction('备份与恢复');
   await contains(versions, '文件来源', file(register), '当前磁盘版本', savedVersion, '上次保存前备份', hash(original));
   await shot('checklist-docx-61-disk-and-backup-versions');
   await hit('open the restored Word copy picker', button(versions, '恢复备份副本'));
@@ -200,7 +200,7 @@ export async function checkDocxVersions(context) {
   await until(() => evaluate('Boolean(' + ui(title(external)) + ')'), 'the shared source is the active Word tab');
   await toggleMax(true);
   await edit();
-  await fileAction('文件版本');
+  await fileAction('备份与恢复');
   await contains(versions, '共享来源', file(external), '共享资源 ID', attachment.id, '编辑器基准版本',
     '当前磁盘版本', diskVersion, hash(original), '文件时间');
   assert.equal(await evaluate('Boolean(' + ui(button(versions, '恢复备份副本')) + ')'), false);

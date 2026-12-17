@@ -49,7 +49,25 @@ export function wordEmbeddedObjectTools(view: OfficeView, word: Fields, afterPar
       run: () => pick(stringValue(object.drawingId)),
     })));
   }, { disabled: !editable || !objects.length });
-  return [add, select];
+  const body:Caption=['插入文件内容','Insert text from file'];
+  const content=tools.action(body,'file-input',anchor=>view.file(body,anchor,['docx'],async data=>{
+    await tools.dispatch({kind:'word.insertDocumentContent',sourceName:data.name,base64:data.base64,afterParagraphId});
+  }),{disabled:!editable||inTable});
+  content.title=tools.label(['在当前段落后插入本地 DOCX 正文，沿用当前页面设置。','Insert a local DOCX after this paragraph using the current page layout.']);
+  add.title=tools.label(['保留本地文件作为附件。','Keep the local file as an attachment.']);
+  const attachments=objects.filter(o=>o.attachmentName);
+  const update:Caption=['替换附件文件','Replace attachment file'];
+  const change=tools.action(update,'paperclip',anchor=>{
+    const pick=(target:Fields)=>view.file(update,anchor,[],async data=>{
+      await tools.dispatch({kind:'word.replaceFileAttachment',drawingId:target.drawingId,fileName:data.name,base64:data.base64,
+        previewImage:{fileName:'attachment-preview.png',mimeType:'image/png',base64:attachmentThumbnail(data.name)}});
+    });
+    if(attachments.length===1)pick(attachments[0]!);
+    else tools.app.popups.menu(anchor.getBoundingClientRect(),attachments.map(target=>({
+      label:stringValue(target.attachmentName),run:()=>pick(target),
+    })));
+  },{disabled:!editable||!attachments.length});
+  return [content,add,select,...(attachments.length?[change]:[])];
 }
 
 function embeddedObjects(blocks: Fields[]): Fields[] {

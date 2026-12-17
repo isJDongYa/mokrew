@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
@@ -32,25 +32,16 @@ export async function checkDocxNoteAst({ activeDocument, evaluate, hit, host, op
   await openOffice(name, paper);
   const activeId = await activeDocument();
   const { content } = await snapshot();
-  const entry = host.runtime.store.read().documents.find(item => item.id === activeId);
-  const scope = {
-    workspace: entry.workspaceId,
-    ...(entry.homeWorkspaceId ? { homeWorkspace: entry.homeWorkspaceId } : {}),
-    ...(entry.sessionId ? { session: entry.sessionId } : {}),
-  };
   const applyBatch = async commands => {
-    const latest = await snapshot();
-    const result = await host.runtime.dispatch('tool.invoke', {
-      ...scope,
-      name: 'document_edit',
-      input: { id: activeId, revision: latest.document.revision, command: { kind: 'document.batch', commands } },
-    });
-    assert.equal(result.ok, true, result.text);
-    assert.equal(result.value.revision, latest.document.revision + 1);
+    const latest=await snapshot();
+    await host.runtime.dispatch('document.command', { id:activeId, revision:latest.document.revision,
+      command:{kind:'document.batch',commands} });
+    assert.equal((await snapshot()).document.revision,latest.document.revision+1);
   };
   await until(async () => (await references('footnote')).length === 2, 'Paint both authored footnote anchors');
   assert.deepEqual(await references('footnote'), [['footnote:1', '1'], ['footnote:2', '2']]);
   await hit('Enable DOCX editor', 'button.document-mode[aria-label="编辑"]');
+  await until(()=>evaluate('Boolean(document.querySelector(".document-body[data-word-paper-editor]"))'),'The document is in paper edit mode');
 
   const paragraph = text => {
     const target = content.word.blocks.find(node => node.text?.startsWith(text));
@@ -104,6 +95,7 @@ export async function checkDocxNoteAst({ activeDocument, evaluate, hit, host, op
       oneBacklink: surface.querySelectorAll('[data-word-note-back="footnote:2"]').length === 1,
     };
   })()`);
+  const phases=[];
   const verifyPage = async () => {
     await rendered(retained, retainedText);
     await rendered('.word-note-entry:has(' + backlink('endnote', '1') + ')', endText);
@@ -118,8 +110,23 @@ export async function checkDocxNoteAst({ activeDocument, evaluate, hit, host, op
     assert.deepEqual(result.labels, Array.from({ length: 108 }, (_, index) => index + 1));
     assert.ok(result.continuation.every(({ width, page }, index) => width > 400
       && (index === 0 || page === result.continuation[index - 1].page + 1)));
+    phases.push(result);
   };
   await verifyPage();
+  const prefix='前文核对记录。'.repeat(12);
+  const beforeParagraph=content.word.blocks[1];
+  const leading='p[data-paragraph="'+beforeParagraph.id+'"]';
+  await applyBatch([{kind:'word.editTextSelection',paragraphId:beforeParagraph.id,startOffset:0,endOffset:0,text:prefix}]);
+  await rendered(leading,prefix);
+  await verifyPage();
+  for (const direction of ['undo','redo','undo']) {
+    await host.runtime.dispatch('document.command',{id:activeId,direction});
+    await until(async()=>Boolean(await textAt(leading,prefix))===(direction==='redo'),'preceding edit '+direction);
+    await verifyPage();
+  }
+  assert.deepEqual(phases[0],phases[2]);
+  assert.deepEqual(phases[1],phases[3]);
+  assert.deepEqual(phases[0],phases[4]);
   await scroll(noteBodies + ' [data-word-note-separator="continuation-separator"]');
   await shot('docx-12-note-ast-continuation-before-save');
   await saveDocument();
@@ -141,6 +148,7 @@ export async function checkDocxNoteAst({ activeDocument, evaluate, hit, host, op
   await shot('docx-12-note-ast-reopened');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples, { recursive: true });
+    writeFileSync(join(savedChecklistSamples,'k193-continuation.json'),JSON.stringify(phases,null,2));
     copyFileSync(file, join(savedChecklistSamples, 'docx-12-notes-ast-reopened.docx'));
   }
   await toggleMax(false);

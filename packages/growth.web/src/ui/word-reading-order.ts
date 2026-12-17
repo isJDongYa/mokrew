@@ -39,7 +39,7 @@ function describeTable(table: HTMLTableElement, prefix: string): void {
   }
 }
 
-export function wordReadingOrder(pages: HTMLElement[], id: string, local: (caption: Caption) => string) {
+export function wordReadingOrder(pages: HTMLElement[], id: string, local: (caption: Caption) => string, editable = false) {
   const prefix = 'word-' + id;
   const backlinks = new Map<string, HTMLAnchorElement>();
   const destinations = new Map<HTMLAnchorElement, HTMLAnchorElement>();
@@ -75,6 +75,7 @@ export function wordReadingOrder(pages: HTMLElement[], id: string, local: (capti
       entry.setAttribute('aria-label', noteLabel);
       backlink.id = prefix + '-backlink-' + key;
       backlink.setAttribute('role', 'doc-backlink');
+      if (editable) { backlink.contentEditable = 'false'; backlink.tabIndex = 0 }
       backlink.setAttribute('aria-label', local(isFootnote ? ['返回脚注引用', 'Return to footnote reference']
         : ['返回尾注引用', 'Return to endnote reference']) + ' ' + number);
       backlinks.set(key, backlink);
@@ -86,7 +87,10 @@ export function wordReadingOrder(pages: HTMLElement[], id: string, local: (capti
     if (!backlink) continue;
     reference.id = prefix + '-reference-' + index;
     reference.href = '#' + backlink.closest<HTMLElement>('.word-note-entry')!.id;
+    const preview = backlink.closest('.word-note-entry')?.querySelector('.word-note-content')?.textContent?.trim();
+    if (preview) reference.title = preview.length > 160 ? preview.slice(0, 157) + '…' : preview;
     reference.setAttribute('role', 'doc-noteref');
+    if (editable) { reference.contentEditable = 'false'; reference.tabIndex = 0 }
     destinations.set(reference, backlink);
     if (origins.has(backlink)) continue;
     origins.set(backlink, reference);

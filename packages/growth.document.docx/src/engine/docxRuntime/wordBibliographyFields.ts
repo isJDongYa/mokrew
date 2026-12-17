@@ -10,6 +10,35 @@ const bibliographyOptionalSwitches = ['f'];
 const EnglishLocale = /^(?:1033|en(?:-us)?)$/iu;
 const supportedSources = new Set(['Book', 'JournalArticle']);
 
+type SourceSelection = { tag: string; pages?: string };
+
+function sourceTag(tag: unknown): string {
+  if (typeof tag !== 'string' || !tag.trim() || tag.length > 255 || /[\u0000-\u001f]/u.test(tag))
+    throw new TypeError('A DOCX citation requires a source tag');
+  return tag;
+}
+
+export function citationInstruction(selections: SourceSelection[]): string {
+  if (!Array.isArray(selections) || !selections.length) throw new TypeError('Select a citation source');
+  const references = new Map<string,string>();
+  for (const item of selections) {
+    const tag = sourceTag(item?.tag);
+    if (item.pages !== undefined && (typeof item.pages !== 'string' || item.pages.length > 255 || /[\u0000-\u001f]/u.test(item.pages)))
+      throw new TypeError('Invalid citation page locator');
+    const pages = item.pages?.trim() ?? '';
+    if (references.has(tag) && references.get(tag) !== pages) throw new Error('Specify the page range once for each source');
+    references.set(tag, pages);
+  }
+  return 'CITATION ' + [...references].map(([tag, pages]) =>
+    JSON.stringify(tag) + (pages ? ' \\p ' + JSON.stringify(pages) : '')).join(' \\m ');
+}
+
+export function bibliographyInstruction(tags?: string[]): string {
+  if (tags === undefined) return 'BIBLIOGRAPHY';
+  if (!Array.isArray(tags) || !tags.length) throw new TypeError('Select a bibliography source');
+  return 'BIBLIOGRAPHY' + [...new Set(tags)].map(tag => ' \\m ' + JSON.stringify(sourceTag(tag))).join('');
+}
+
 function citationReferences(instruction: string): CitationReference[] | undefined {
   const field = parseWordFieldInstruction(instruction, citationValueSwitches);
   if (field?.command !== 'CITATION' || field.args.length !== 1 || !field.args[0]) return undefined;

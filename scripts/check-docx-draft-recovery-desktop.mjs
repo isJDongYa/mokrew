@@ -120,7 +120,7 @@ export async function checkDocxSessionDraft({ openOffice, reopenSavedOffice, act
   const path = join(project, draftFile);
   const before = readFileSync(path);
   const first = await host.runtime.dispatch('session.new', { name: 'Word draft owner', workspace: workspace.id });
-  const second = await host.runtime.dispatch('session.new', { name: 'Independent Word reader', workspace: workspace.id });
+  const second = await host.runtime.dispatch('session.new', { name: 'Word draft in another conversation', workspace: workspace.id });
   const rail = view => '#activity [data-rail-view=' + JSON.stringify(view) + ']';
   const panel = view => '[data-window=' + JSON.stringify(view) + ']';
   const activate = async view => {
@@ -162,11 +162,22 @@ export async function checkDocxSessionDraft({ openOffice, reopenSavedOffice, act
   await activate('files');
   await openOffice(draftFile, paper);
   const secondId = await activeDocument();
-  assert.notEqual(secondId, firstId);
+  assert.equal(secondId, firstId, 'the desktop editor uses one native draft per local file');
   await contains(originalTitle);
+  await contains(draft);
+  assert.equal(await dirty(secondId), true);
+  assert.deepEqual(readFileSync(path), before);
+  await shot('docx-84-second-conversation-shared-draft');
+
+  await toggleMax(false);
+  await openOffice(externalFile, paper);
+  assert.notEqual(await activeDocument(), firstId);
+  await contains(externalTitle);
   await contains(draft, false);
-  assert.equal(await dirty(secondId), false);
-  await shot('docx-84-second-conversation-original');
+  await hit('return to the unsaved local file tab', tab(draftFile));
+  await contains(draft);
+  assert.equal(await activeDocument(), firstId);
+  assert.deepEqual(readFileSync(path), before);
 
   await toggleMax(false);
   await showChat(first);
@@ -185,7 +196,7 @@ export async function checkDocxSessionDraft({ openOffice, reopenSavedOffice, act
   await contains(draft);
   if (savedChecklistSamples) copyFileSync(path, join(savedChecklistSamples, 'docx-session-draft-reopened.docx'));
   await shot('docx-84-conversation-draft-saved-reopened');
-  passed('DOCX-E024');
+  passed('DOCX-UI-039-shared-local-draft-and-separate-file-tabs');
 
   await toggleMax(false);
   await activate('sessions');

@@ -4,7 +4,37 @@ import { findParagraphLocation } from '../ast/documentTree.js';
 const sectionStarts = new Set(['continuous', 'nextPage', 'oddPage', 'evenPage']);
 
 export function prepareDocxBreakEdit(ast, command) {
+  if (command.kind === 'word.insertPageBreak') {
+    // Standalone page-break paragraphs belong to the body. Resolve the anchor
+    // in the current AST, never by treating the last cell as the table end.
+    const { afterParagraphId, tableId, position } = command;
+    if (position !== undefined && position !== 'before' && position !== 'after')
+      throw new TypeError('Invalid DOCX page break position');
+    if (afterParagraphId !== undefined && tableId !== undefined)
+      throw new Error('Choose one DOCX page break anchor');
+    const target = tableId === undefined ? afterParagraphId : tableId;
+    if (target === undefined) {
+      if (position !== undefined) throw new Error('A positioned page break requires an anchor');
+      return; // The existing anchorless command appends at the document end.
+    }
+    const type = tableId === undefined ? 'paragraph' : 'table';
+    const anchor = typeof target === 'string' && ast.word.blocks.find(block =>
+      block.type === type && block.id.toLowerCase() === target.toLowerCase());
+    if (!anchor) throw new Error('Select a body paragraph or table for a DOCX page break');
+    return describeEdit(ast, command, 'insert', anchor.meta.nodeId, [anchor.meta.nodeId]);
+  }
   if (command.kind === 'word.insertHardBreak') return prepareHardBreak(ast, command);
+  if (command.kind === 'word.deleteHardBreak') {
+    const location = typeof command.paragraphId === 'string' && findParagraphLocation(ast.word.blocks, command.paragraphId);
+    const run = location?.paragraph.runs.find(item => item.hardBreakOrdinal === command.ordinal && item.break?.kind === command.breakType);
+    if (!location || location.container !== ast.word.blocks || location.paragraph.parentContentControlId
+      || !Number.isSafeInteger(command.ordinal) || !['page', 'column'].includes(command.breakType)
+      || !run || run.field || run.revision || ast.word.trackChanges) {
+      throw new Error('Select an editable DOCX page or column break');
+    }
+    const nodeId = location.paragraph.meta.nodeId;
+    return describeEdit(ast, { ...command, paragraphId: location.paragraph.id }, 'remove', nodeId, [nodeId]);
+  }
   if (command.kind !== 'word.insertSectionBreak' && command.kind !== 'word.deleteSectionBreak') return;
   const { sections, blocks } = ast.word;
   if (command.kind === 'word.deleteSectionBreak') {
@@ -14,6 +44,8 @@ export function prepareDocxBreakEdit(ast, command) {
       sections.slice(index).map(section => section.meta.nodeId));
   }
 
+  if (command.blankOrientation !== undefined && (!['landscape','portrait'].includes(command.blankOrientation) ||
+      command.sectionStart !== 'nextPage' || ast.word.trackChanges)) throw new Error('Cannot insert an oriented page here');
   if (!sectionStarts.has(command.sectionStart)) throw new TypeError('Invalid DOCX section start');
   const paragraphId = command.paragraphId ?? command.afterParagraphId;
   const paragraphIndex = blocks.findIndex(block => block.type === 'paragraph' && block.id.toLowerCase() === paragraphId?.toLowerCase());
@@ -31,7 +63,8 @@ export function prepareDocxBreakEdit(ast, command) {
   }
   const nodeId = section.meta.nodeId;
   if (offset !== undefined) {
-    return describeEdit(ast, { ...command, paragraphId: paragraph.id }, 'insert', nodeId, [paragraph.meta.nodeId, nodeId]);
+    return describeEdit(ast, { ...command, paragraphId: paragraph.id,
+      ...(command.blankOrientation ? {atDocumentEnd:paragraphIndex===blocks.length-1 && offset===paragraph.text.length} : {}) }, 'insert', nodeId, [paragraph.meta.nodeId, nodeId]);
   }
   return describeEdit(ast, command, 'insert', nodeId,
     [...sections.slice(index).map(item => item.meta.nodeId), 'docx:word:section:' + sections.length],

@@ -5,7 +5,7 @@ import { attachmentDocument, attachmentName, attachmentFixtures, fallbackImage, 
 
 export { attachmentFixtures };
 
-export async function checkDocxAttachments({ openOffice, reopenSavedOffice, saveDocument, activeDocument, host,
+export async function checkDocxAttachments({ mouseClick, call, openOffice, reopenSavedOffice, saveDocument, activeDocument, host,
   evaluate, until, shot, passed, hit, toggleMax, resize, project, savedChecklistSamples, ui }) {
   const paper = '.document-body .office-page';
   const ribbon = '.document-ribbon:not([hidden])';
@@ -62,7 +62,10 @@ export async function checkDocxAttachments({ openOffice, reopenSavedOffice, save
   assert.equal(embedded.drawAspect, 'icon');
   await shot('docx-87-native-file-attachment');
 
-  await hit('Choose an embedded object to replace just its fallback', control('替换对象后备图'));
+  await mouseClick(control('查找命令'));
+  await present('.office-command-search input','command search ready');
+  await call('Input.insertText',{text:'替换对象后备图'});
+  await mouseClick('.office-command-result[aria-label="替换对象后备图"]');
   await hit('Select the original Word object', '[role=menuitem][aria-label="Archive capsule verification scan"]');
   await pick(fallbackImage);
   await imagePainted(existingImage, 660, 240);

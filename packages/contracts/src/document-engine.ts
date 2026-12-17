@@ -12,6 +12,7 @@ export interface OpenDocument {
   name: string;
   path?: string;
   bytes: Uint8Array;
+  signal?: AbortSignal;
   password?: string;
   modifyPassword?: string;
   pdfRecipient?: { bundle: Uint8Array; password: string };
@@ -36,7 +37,7 @@ export interface DocumentEngine {
   open(source: OpenDocument): Promise<void>;
   project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
   editable(id: string, modifyPassword?: string): boolean | void;
-  apply(id: string, command: DocumentFields): unknown;
+  apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown;
   undo(id: string): boolean;
   redo(id: string): boolean;
   serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array>;
@@ -58,7 +59,7 @@ export interface ScanPdfEngine {
 export const scanPdfEngine = trait<ScanPdfEngine>('mokrew.document.scan-pdf', 'call', 'inspectScanImage', 'composeScanPdf');
 
 export interface CreateDocxEngine {
-  createBlankDocx(): Uint8Array;
+  createBlankDocx(template?:Uint8Array): Uint8Array;
 }
 export const createDocxEngine = trait<CreateDocxEngine>('mokrew.document.create-docx', 'call', 'createBlankDocx');
 export interface CreateXlsxEngine {
@@ -73,7 +74,12 @@ export const createPptxEngine = trait<CreatePptxEngine>('mokrew.document.create-
 export interface CreatePdfEngine { createBlankPdf(): Uint8Array }
 export const createPdfEngine = trait<CreatePdfEngine>('mokrew.document.create-pdf', 'call', 'createBlankPdf');
 
-export type PrintedPage = { label: string; width: number; height: number };
+export type WordPdfProperties = { title?: string; author?: string; subject?: string; keywords?: string };
+export type PrintedPage = {
+  label: string; width: number; height: number;
+  wordProperties?: WordPdfProperties;
+  wordOutline?: { title: string; level: number; top: number }[];
+};
 export interface PrintPdfEngine {
   labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[]): Uint8Array;
   rasterPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[], signal: AbortSignal): Promise<{ label: string; base64: string }[]>;

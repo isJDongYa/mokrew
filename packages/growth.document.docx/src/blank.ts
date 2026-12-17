@@ -1,21 +1,62 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
-import { writeOoxmlArchive, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
+import { changedDocxXmlPart, type DocxXmlPart } from './engine/docxRuntime/ast/xmlPart.js';
+import { parseDocxDocumentAst } from './engine/docxRuntime/parser/document.js';
+import { compileDocxArchive } from './engine/docxRuntime/compiler/package.js';
+
+type Child = Element | { kind: 'text'; value: string };
+const indent = (spaces = 4): Child => ({ kind: 'text', value: '\n' + ' '.repeat(spaces) });
+type Element = {
+  kind: 'element'; name: ReturnType<typeof ooxmlName>;
+  attributes: { name: ReturnType<typeof ooxmlName>; value: string }[];
+  children: Child[];
+};
+function elements(ns: string, prefix = '') {
+  return (name: string, attributes: Record<string, string> = {}, children: Child[] = []): Element => ({
+    kind: 'element', name: ooxmlName(prefix, name, ns), children,
+    attributes: Object.entries(attributes).map(([key, value]) => {
+      const [part, local] = key.split(':');
+      const namespace = part === 'xmlns' ? 'http://www.w3.org/2000/xmlns/' : local ? ns : '';
+      return { name: ooxmlName(local ? part : '', local ?? part, namespace), value };
+    }),
+  });
+}
+
+function part(path: string, root: Element): DocxXmlPart {
+  const tree = { kind: 'document', declaration: { version: '1.0', encoding: 'UTF-8', standalone: 'yes' }, children: [root] };
+  return changedDocxXmlPart(path, tree as unknown as DocxXmlPart['tree']);
+}
+
+/** Blank documents start as native nodes, using exactly the same semantic model as an opened document. */
+export function createBlankDocxAst() {
+  const types = elements(OOXML_NAMESPACE.contentTypes);
+  const rel = elements(OOXML_NAMESPACE.relationships);
+  const w = elements(OOXML_NAMESPACE.wordprocessingml, 'w');
+  const parts = [
+    part('[Content_Types].xml', types('Types', { xmlns: OOXML_NAMESPACE.contentTypes }, [
+      indent(), types('Default', { Extension: 'rels', ContentType: 'application/vnd.openxmlformats-package.relationships+xml' }),
+      indent(), types('Default', { Extension: 'xml', ContentType: 'application/xml' }),
+      indent(), types('Override', { PartName: '/word/document.xml',
+        ContentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml' }),
+      indent(2),
+    ])),
+    part('_rels/.rels', rel('Relationships', { xmlns: OOXML_NAMESPACE.relationships }, [
+      indent(), rel('Relationship', { Id: 'rId1', Type: OOXML_NAMESPACE.relationshipAttributes + '/officeDocument', Target: 'word/document.xml' }),
+      indent(2),
+    ])),
+    part('word/document.xml', w('document', { 'xmlns:w': OOXML_NAMESPACE.wordprocessingml }, [
+      indent(), w('body', {}, [w('p'), w('sectPr', {}, [
+        w('pgSz', { 'w:w': '11906', 'w:h': '16838' }),
+        indent(), w('pgMar', { 'w:top': '1440', 'w:right': '1440', 'w:bottom': '1440', 'w:left': '1440',
+          'w:header': '720', 'w:footer': '720', 'w:gutter': '0' }),
+        indent(),
+      ])]),
+      indent(2),
+    ])),
+  ];
+  return parseDocxDocumentAst(new Map(), 'Untitled.docx', parts, []);
+}
 
 export function createBlankDocx(): Uint8Array {
-  const parts = new Map<string, Uint8Array>();
-  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
-  writeArchiveText(parts, '[Content_Types].xml', xml + `<Types xmlns="${OOXML_NAMESPACE.contentTypes}">
-    <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-    <Default Extension="xml" ContentType="application/xml"/>
-    <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-  </Types>`);
-  writeArchiveText(parts, '_rels/.rels', xml + `<Relationships xmlns="${OOXML_NAMESPACE.relationships}">
-    <Relationship Id="rId1" Type="${OOXML_NAMESPACE.relationshipAttributes}/officeDocument" Target="word/document.xml"/>
-  </Relationships>`);
-  writeArchiveText(parts, 'word/document.xml', xml + `<w:document xmlns:w="${OOXML_NAMESPACE.wordprocessingml}">
-    <w:body><w:p/><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>
-    <w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>
-    </w:sectPr></w:body>
-  </w:document>`);
-  return writeOoxmlArchive(parts);
+  return compileDocxArchive(createBlankDocxAst(), new Map());
 }

@@ -1,5 +1,10 @@
 // @ts-nocheck
-import { readWordVmlAnchor, wordVmlWrap } from './wordVmlAnchor.js';
+import { officeChild, wordOpenType } from './wordOfficeFeatures.js';
+import { internalDocxTarget } from '../opc/internalTarget.js';
+import { chartExChoiceSupport } from './wordChartEx.js';
+import { chartExNamespace } from '../wordChartDrawing.js';
+import { cacheNamespace } from '../fieldCache.js';
+import { readWordVmlAnchor, readWordVmlBorders, wordVmlWrap } from './wordVmlAnchor.js';
 import { wordBoolean, wordDecimal, wordHex, wordMeasure, wordTextScale } from './wordSchemaValues.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part04.mjs
 import { resolveWordThemeColor } from './wordTheme.js';
@@ -69,6 +74,7 @@ function parseRunProperties(node, themeFonts) {
         ...underlineProperty(directWordChild(node, 'u')),
         ...onOffProperty(strike ?? doubleStrike, 'strike'),
         ...onOffProperty(doubleStrike, 'doubleStrike'),
+        ...optional('emphasis', wordAttribute(directWordChild(node, 'em'), 'val')),
         ...(capitalization ? { capitalization } : {}),
         ...onOffProperty(directWordChild(node, 'outline'), 'outline'),
         ...onOffProperty(directWordChild(node, 'shadow'), 'shadow'),
@@ -89,11 +95,14 @@ function parseRunProperties(node, themeFonts) {
         ...optional('bidiLanguage', wordAttribute(language, 'bidi')),
         ...onOffProperty(directWordChild(node, 'rtl'), 'rightToLeft'),
         ...onOffProperty(directWordChild(node, 'cs'), 'complexScript'),
+        ...onOffProperty(directWordChild(node, 'snapToGrid'), 'snapToGrid'),
         ...(eastAsianLayout ? { eastAsianLayout } : {}),
         ...(fontSize !== undefined ? { fontSize } : {}),
         ...(complexScriptFontSize !== undefined ? { complexScriptFontSize } : {}),
         ...(kerning !== undefined ? { kerning } : {}),
         ...(characterSpacing !== undefined ? { characterSpacing } : {}),
+        ...optional('fitGroup',wordAttribute(directWordChild(node,'fitText'),'id')),
+        ...optional('fitWidth', points(wordAttribute(directWordChild(node, 'fitText'), 'val'))),
         ...(scaling !== undefined ? { scaling } : {}),
         ...(position !== undefined ? { position } : {}),
         ...optional('color', color),
@@ -105,7 +114,12 @@ function parseRunProperties(node, themeFonts) {
         ...(shading ? { shading: { ...shading, ...wordFormattingAttributes(shadingElement, ['themeColor', 'themeTint', 'themeShade', 'themeFill', 'themeFillTint', 'themeFillShade']) } } : {}),
         ...(border ? { border } : {}),
         ...optional('glyphFill', glyphFill),
-        ...optional('glyphOutline', outlineColor && outlineColor !== 'none' ? { color: outlineColor, width } : outlineColor),
+        ...wordOpenType(node),
+        ...(word2010Child(node,'shadow')?{glyphShadow:true}:{}),
+        ...(word2010Child(node,'glow')?{glyphGlow:true}:{}),
+        ...(word2010Child(node,'reflection')?{glyphReflection:true}:{}),
+        ...(word2010Child(node,'props3d')?{glyphDepth:true}:{}),
+        ...optional('glyphOutline', outlineColor && outlineColor !== 'none' ? { ...(typeof outlineColor==='object'?outlineColor:{color:outlineColor}), width } : outlineColor),
         ...(['superscript', 'subscript', 'baseline'].includes(verticalAlign) ? { verticalAlign } : {}),
     };
 }
@@ -124,8 +138,14 @@ function word2010Child(parent, name) {
 
 function glyphEffectColor(effect) {
     if (word2010Child(effect, 'noFill')) return 'none';
-    const color = word2010Child(word2010Child(effect, 'solidFill'), 'srgbClr');
-    return color && hexColor(getOoxmlAttribute(color, OOXML_NAMESPACE.word2010, 'val'));
+    const list = word2010Child(word2010Child(effect,'gradFill'),'gsLst');
+    const stops = list ? childOoxmlElements(list) : [];
+    const first = word2010Child(stops[0]??word2010Child(effect,'solidFill'),'srgbClr');
+    const read = node=>node&&hexColor(getOoxmlAttribute(node,OOXML_NAMESPACE.word2010,'val'));
+    const color=read(first),endColor=read(word2010Child(stops.at(-1),'srgbClr'));
+    const alpha=Number(getOoxmlAttribute(word2010Child(first,'alpha'),OOXML_NAMESPACE.word2010,'val'));
+    const transparency=Number.isFinite(alpha)?Math.min(100,Math.max(0,100-alpha/1000)):0;
+    return color && (endColor||transparency) ? {color,...(endColor?{endColor}:{}),transparency} : color;
 }
 
 function runCapitalization(node) {
@@ -211,6 +231,16 @@ function parsePageLayout(section, relationships, context) {
     const lineNumbering = directWordChild(section, 'lnNumType');
     const pageBorders = directWordChild(section, 'pgBorders');
     const grid = directWordChild(section, 'docGrid');
+    const manuscriptAttr = key => grid && getOoxmlAttribute(grid, OOXML_NAMESPACE.mokrewWordIdentifiers, 'manuscript_' + key);
+    const manuscriptRows = Number(manuscriptAttr('rows')), manuscriptColumns = Number(manuscriptAttr('columns'));
+    const manuscript = grid && wordAttribute(grid, 'type') === 'linesAndChars'
+        && [manuscriptRows,manuscriptColumns].every(n => Number.isInteger(n) && n >= 1 && n <= 100)
+        && /^[0-9a-f]{6}$/iu.test(manuscriptAttr('color'))
+        && ['portrait','landscape'].includes(manuscriptAttr('previousOrientation'))
+        && ['lrTb','tbRl','tbRlV','btLr','tbLrV','lrTbV'].includes(manuscriptAttr('previousDirection'))
+        ? {rows:manuscriptRows, columns:manuscriptColumns, color:manuscriptAttr('color'),
+           previousOrientation:manuscriptAttr('previousOrientation'), previousDirection:manuscriptAttr('previousDirection')}
+        : undefined;
     const textDirection = wordAttribute(directWordChild(section, 'textDirection'), 'val');
     const verticalAlignment = wordAttribute(directWordChild(section, 'vAlign'), 'val');
     const rightToLeftGutter = directWordChild(section, 'rtlGutter');
@@ -228,6 +258,7 @@ function parsePageLayout(section, relationships, context) {
             ...optional('spacing', points(wordAttribute(column, 'space'))),
         })) : [];
     return {
+        ...optional('footnoteColumns', wordDecimal(wordAttribute(officeChild(section, OOXML_NAMESPACE.word2012, 'footnoteColumns'), 'val'))),
         width: roundPoint(width),
         height: roundPoint(height),
         orientation: orientationValue === 'landscape' || orientationValue === 'portrait'
@@ -259,6 +290,7 @@ function parsePageLayout(section, relationships, context) {
                 type: wordAttribute(grid, 'type') ?? 'default',
                 ...optional('linePitch', points(wordAttribute(grid, 'linePitch'))),
                 ...optional('characterSpace', numberAttribute(grid, 'charSpace')),
+                ...optional('manuscript', manuscript),
             } } : {}),
         ...(pageBorders ? { pageBorders: {
                 display: wordAttribute(pageBorders, 'display') ?? 'allPages',
@@ -297,8 +329,9 @@ function wordPageBorderImages(edge, side, relationships, context) {
         const id = relationshipAttribute(edge, name);
         if (!id) return [];
         const match = relationships?.get(id);
-        const resourceId = match?.targetMode !== 'External' && match?.type.endsWith('/image')
-            && context?.pkg.hasPart(match.target) ? context.addResource(match.target) : undefined;
+        const target = internalDocxTarget(match);
+        const resourceId = target && match.type.endsWith('/image')
+            && context?.pkg.hasPart(target) ? context.addResource(target) : undefined;
         return [[name === 'id' ? 'image' : name, { id, ...optional('resourceId', resourceId) }]];
     }));
 }
@@ -326,12 +359,44 @@ function nextListMarker(context, numberingId, level) {
         if (referencedLevel > level) return '';
         const referencedDefinition = context.numbering.get(numberingId)?.get(referencedLevel);
         const value = counters[referencedLevel] ?? referencedDefinition?.start ?? 0;
+        // A list started at a nested level may display a parent before its own
+        // first paragraph. That displayed prefix consumes the parent start value.
+        if (referencedLevel < level && referencedDefinition) counters[referencedLevel] ??= value;
         return definition.legal ? String(value) : formatListCounter(value, referencedDefinition?.format ?? 'decimal', referencedDefinition?.customFormat);
     });
     if (!text) return undefined;
+    // Build each context from the numbering definitions, including ancestors
+    // omitted by a level's display pattern. Keep punctuation and numeral styles.
+    const referenceNumbers = [];
+    if (definition.format !== 'bullet') {
+        const parts = [];
+        for (let index = 0; index <= level; index++) {
+            const style = context.numbering.get(numberingId)?.get(index);
+            if (!style || style.format === 'none' || style.format === 'bullet') continue;
+            const pattern = style.levelText;
+            const token = '%' + (index + 1);
+            const start = pattern.indexOf(token);
+            if (start < 0) continue;
+            const prefix = pattern.slice(0, start);
+            const local = /%[1-9]/u.test(prefix) ? pattern.slice(start) : pattern;
+            const value = counters[index] ?? style.start ?? 0;
+            const formatted = definition.legal || style.legal ? String(value) : formatListCounter(value, style.format, style.customFormat);
+            const previous = parts.at(-1);
+            if (previous && /%[1-9]/u.test(prefix)) {
+                const joiner = prefix.split(/%[1-9]/u).at(-1);
+                previous.text = previous.text.replace(/[.、。:：)）-]+$/u, '') + joiner;
+            }
+            parts.push({ index, text: local.replaceAll(token, formatted) });
+        }
+        for (let first = 0; first <= level; first++) {
+            const label = parts.filter(part => part.index >= first).map(part => part.text).join('');
+            referenceNumbers.push((label || text).replace(/[.。]$/u, ''));
+        }
+    }
     return {
         kind: 'text',
         text,
+        ...(referenceNumbers.length ? { referenceNumbers } : {}),
         numberFormat: definition.format,
         fieldCounters: counters.slice(),
         ...optional('customNumberFormat', definition.customFormat),
@@ -466,10 +531,22 @@ function parsePart(pkg, partPath, families, compatibility = {}) {
         if (ordinals && Object.hasOwn(indices, name) && isWord(element, name)) ordinals.set(element, indices[name]++);
     }
     try {
-        return processMarkupCompatibility(document, SUPPORTED_DOCX_NAMESPACES, { ...callbacks, validateOrder: true,
-            onElement: sourceNodes && ((source, projected) => {
-                sourceNodes.set(projected, { span: locations?.get(source), index: ordinals.get(source) });
-            }),
+        const visit = pkg.namespaceAudit?.visitPart(partPath);
+        return processMarkupCompatibility(document, new Set([...SUPPORTED_DOCX_NAMESPACES,cacheNamespace,chartExNamespace]), { ...callbacks, validateOrder: true,
+            supportsChoice: chartExChoiceSupport(pkg, partPath),
+            onAlternate(decision, node) {
+                if (node.children.some(child => (child.kind === 'text' || child.kind === 'cdata') && child.value.trim()))
+                    throw new Error('MCE AlternateContent cannot contain text outside a Choice or Fallback');
+                callbacks.onAlternate?.(decision, node);
+            },
+            onElement(source, projected) {
+                // Valid Choice and Fallback wrappers are consumed by the selector.
+                if (source.name.namespaceUri === OOXML_NAMESPACE.markupCompatibility
+                    && (source.name.localName === 'Choice' || source.name.localName === 'Fallback'))
+                    throw new Error('MCE ' + source.name.localName + ' must be a direct child of AlternateContent');
+                visit?.(projected);
+                sourceNodes?.set(projected, { span: locations?.get(source), index: ordinals.get(source), source });
+            },
         });
     } catch (error) {
         throw new Error(`${partPath}: ${error.message}`, { cause: error });
@@ -484,7 +561,9 @@ function rootElement(document, localName) {
 }
 
 function relatedPart(relationships, suffix, pkg, fallback) {
-    const target = [...relationships.values()].find((relationship) => relationship.type.endsWith(suffix))?.target;
+    const relation = [...relationships.values()].find((relationship) => relationship.type.endsWith(suffix));
+    if (relation?.targetMode === 'External') return undefined;
+    const target = internalDocxTarget(relation);
     if (target && pkg.hasPart(target))
         return target;
     return pkg.hasPart(fallback) ? fallback : undefined;
@@ -660,6 +739,7 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
     const height = vmlLayoutLength(style.get('height'), 'vertical', coordinateSpace);
     const shapeId = getOoxmlAttribute(shape, undefined, 'id');
     const textBox = directVmlChildren(shape, 'textbox')[0];
+    const story = textBox && directWordChild(textBox, 'txbxContent');
     const group = shape.name.localName === 'group';
     const fill = directVmlChildren(shape, 'fill')[0];
     const stroke = directVmlChildren(shape, 'stroke')[0];
@@ -689,6 +769,7 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
         drawingKind: group ? 'canvas' : textBox ? 'text-box' : 'shape',
         compatibilityMode: 'vml',
         placement,
+        ...optional('legacyBorders', readWordVmlBorders(shape)),
         ...optional('anchor', !coordinateSpace && placement === 'floating' ? readWordVmlAnchor(shape, style, vmlLengthPoints) : undefined),
         ...optional('shapeId', shapeId),
         ...optional('drawingId', shapeId),
@@ -700,7 +781,7 @@ function parseVmlDrawingSurface(shape, coordinateSpace, parentDrawingId) {
         ...optional('verticalOffset', vmlLayoutLength(style.get('margin-top') ?? style.get('top'), 'vertical', coordinateSpace)),
         ...optional('rotation', numericStyleValue(style.get('rotation'))),
         ...optional('wrap', parseVmlWrap(shape)),
-        ...optional('text', textBox ? visibleText(textBox) || undefined : undefined),
+        ...optional('text', story ? visibleText(story) || undefined : undefined),
         ...optional('geometry', group ? 'group' : getOoxmlAttribute(shape, undefined, 'type')
             ?? shape.name.localName),
         ...optional('coordinateOrigin', coordinateOrigin),

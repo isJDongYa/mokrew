@@ -94,6 +94,8 @@ export function textContent(node) {
     return `${node.text}${node.children.map((child) => textContent(child)).join('')}`;
 }
 export function parseXmlPart(pkg, partPath) {
+    const tree = pkg.peekXmlTree?.(partPath);
+    if (tree) return projectOoxmlXmlDocument(tree);
     const xml = pkg.readText(partPath);
     return xml ? parseXmlDocument(xml) : null;
 }

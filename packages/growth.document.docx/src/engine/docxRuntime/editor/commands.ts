@@ -1,5 +1,9 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/documentAst.mjs
+import { selectedChartRelationship } from '../wordChartDrawing.js';
+import { bindDerivedPlan, fieldEditPlan } from './derivedPlan.js';
+import { fieldSourceStamp } from '../fieldCache.js';
+import { checkWordGridEdit } from '../ast/tableGrid.js';
 import { equivalentWordMathLinear } from '../wordMathLinear.js';
 import { wordRevisionsInScope } from '@mokrew/document/docx/revision-selection';
 import { isWordTextBoxCommand } from './native/wordTextBoxEditing.js';
@@ -20,23 +24,31 @@ import { applyWordListCommand } from './wordListCommands.js';
 import { isWordTableLayoutEdit } from './native/wordTableLayoutEditing.js';
 import { isWordTextSelectionEdit } from './native/wordTextSelection.js';
 import { isWordTableContentEdit } from './native/wordTableContentEditing.js';
+import { planSourceChange } from './native/wordBibliographyEditing.js';
 import { isWordBibliographyStyle } from '../wordBibliography.js';
-import { evaluateWordBibliography } from '../wordBibliographyFields.js';
-import { wordHeadingContentsOptions } from '../wordContentsGroups.js';
-import { nativeIndexEntryInstruction } from '../wordReferenceEntries.js';
+import { bibliographyInstruction, citationInstruction, evaluateWordBibliography, wordBibliographicSourceTags } from '../wordBibliographyFields.js';
+import { wordHeadingContentsOptions, wordContentsLevel } from '../wordContentsGroups.js';
+import { readWordReferenceEntry,nativeIndexEntryInstruction } from '../wordReferenceEntries.js';
 import { readWordInteractiveField, validatedWordFieldAnswer, wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordFieldInstruction } from '../wordFieldSyntax.js';
-import { readWordMergeInput, wordMailMergeMappings } from '../wordMailMergeSource.js';
-import { evaluateWordFieldResults, evaluateWordReferenceField } from '../wordFieldEvaluation.js';
+import { greetingWithFallback } from '../wordMailMergeRules.js';
+import { defaultWordMergeMappings, readWordMergeInput, wordMailMergeMappings } from '../wordMailMergeSource.js';
+import { evaluateWordFieldResults, evaluateWordReferenceField, validFormText } from '../wordFieldEvaluation.js';
 
-import { prepareWordLinkedFieldCache, readWordReferencedDocument, wordReferencedHeadingRows } from './wordLinkedEdits.js';
+import { prepareWordLinkedFieldCache, readWordReferenceTarget, wordReferencedHeadingRows } from './wordLinkedEdits.js';
 import { readWordDatabaseInstruction, refreshWordDatabaseValues } from '../wordDatabaseFields.js';
 import { assertDocxDocumentAst, freezeDocxTree } from '../ast/documentAst.js';
 
 export function prepareDocxCommand(ast, command, fieldContext = {}) {
   assertDocxDocumentAst(ast);
+  // Range validation and edit permissions run before command planning.
+  // Most keystrokes only need the metadata of one existing paragraph.
+  if (command.kind === 'word.editTextSelection') {
+    const found = findParagraph(ast.word.blocks, command.paragraphId);
+    if (!found) throw new Error('Word paragraph was not found');
+    return reparseParagraphChange(ast, command, found.paragraph);
+  }
   if (command.kind === 'word.editList') return applyWordListCommand(ast, command);
-  if (command.kind === 'word.applyListEdits') throw new Error('Apply DOCX lists through word.editList');
   if (command.kind === 'word.setSectionWatermark') {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX watermarks');
     const section = command.sectionId === undefined ? undefined : ast.word.sections.find(section=>section.id===command.sectionId);
@@ -50,7 +62,15 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.editPageStory') {
     const section = ast.word.sections.find(section => section.id === command.sectionId);
     if (command.action !== 'oddEven' && !section) throw new Error(`DOCX section does not exist: ${command.sectionId}`);
-    if (ast.word.trackChanges && ['setText', 'insertPageNumber'].includes(command.action)) {
+    if (section && ['header','footer'].includes(command.story) && command.type && command.action !== 'link') {
+      for (let i=ast.word.sections.indexOf(section); i>=0; i--) {
+        const owner = ast.word.sections[i];
+        if (ast.word.partDiagnostics?.some(issue => issue.role === command.story && issue.sectionId === owner.id && issue.variant === command.type))
+          throw new Error('Cannot edit a DOCX page story with an invalid section reference');
+        if (owner[command.story+'s']?.some(item => item.type === command.type && !item.inherited)) break;
+      }
+    }
+    if (ast.word.trackChanges && ['setText', 'editRange', 'insertPageNumber', 'deletePageNumbers', 'clearStory', 'decorate'].includes(command.action)) {
       throw new Error('Turn off change tracking before editing DOCX page story contents');
     }
     return reparseWordChange(ast, command, section?.meta.nodeId ?? ast.meta.nodeId, 'replace');
@@ -70,11 +90,39 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
       assertBodyTableInsertion(ast, command.afterParagraphId);
       return reparseWordChange(ast, command, ast.meta.nodeId, 'insert');
     }
-    return reparseWordChange(ast, command, `docx:drawing:${command.drawingId}`, 'replace');
+    // AlternateContent may reuse a drawing ID in the primary and fallback
+    // branches. Bind the writer to the relationship selected by this AST.
+    const active = [];
+    function scan(blocks) {
+      for (const block of blocks) {
+        for (const {image} of block.runs ?? []) {
+          if (image?.drawingKind === 'chart' && image.drawingId === command.drawingId && image.chart)
+            active.push(image.relationshipId);
+        }
+        for (const row of block.rows ?? []) for (const cell of row.cells) scan(cell.blocks);
+      }
+    }
+    scan(ast.word.blocks);
+    if (active.length > 1) throw new Error('DOCX chart drawingId is not unique');
+    if (!active[0] && ast.word.compatibility?.alternateContent?.length)
+      throw new Error('DOCX chart drawing is not in the selected compatibility branch');
+    const change = reparseWordChange(ast, command, `docx:drawing:${command.drawingId}`, 'replace');
+    return Object.freeze({...change, writeCommand: {...command, [selectedChartRelationship]:active[0]}});
+
   }
   if (['word.updateDiagram', 'word.refreshDiagramDrawing', 'word.insertDiagramNode', 'word.changeDiagramLevel'].includes(command.kind)) {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX SmartArt');
     return reparseWordChange(ast, command, `docx:drawing:${command.drawingId}`, 'replace');
+  }
+  if (command.kind==='word.insertDiagram'||command.kind==='word.editLocalDiagram') {
+    if (ast.word.trackChanges||ast.word.settings?.documentProtection?.enforcement) throw new Error('当前文档禁止图示编辑');
+    if (command.kind==='word.insertDiagram') {
+      assertBodyTableInsertion(ast,command.afterParagraphId);
+      return reparseWordChange(ast,command,ast.meta.nodeId,'insert');
+    }
+    const existing=ast.word.blocks.find(b=>b.diagram&&b.drawingId===command.drawingId);
+    if (!existing||existing.name!=='Mokrew '+command.layout)throw new Error('图示已变更');
+    return reparseWordChange(ast,command,'docx:drawing:'+command.drawingId,'replace');
   }
   if (command.kind === 'word.insertInk' || command.kind === 'word.updateInk') {
     if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) throw new Error('This DOCX does not allow editing ink');
@@ -86,7 +134,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   }
   if (isWordTextBoxCommand(command)) {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX text boxes');
-    if (command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') {
+    if (command.kind === 'word.insertShape' || command.kind === 'word.insertTextBox' || command.kind === 'word.insertWordArt') {
       assertBodyTableInsertion(ast, command.afterParagraphId);
       return reparseWordChange(ast, command, ast.meta.nodeId, 'insert');
     }
@@ -113,23 +161,44 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     const scope = command.scope;
     const author = scope && typeof scope.author === 'string';
     const range = scope && typeof scope.range === 'object' && scope.range !== null;
-    if (Boolean(author) === Boolean(range) || !['accept', 'reject'].includes(command.resolution)) {
+    const selected=Array.isArray(scope?.ids);
+    if ([author,range,selected].filter(Boolean).length!==1 || !['accept', 'reject'].includes(command.resolution)) {
       throw new TypeError('DOCX revision batch requires an author or a source range and a resolution');
     }
-    const revisionIds = wordRevisionsInScope(ast.word, scope);
+    const revisionIds = selected ? [...new Set(scope.ids)] : wordRevisionsInScope(ast.word, scope);
+    if (selected) {
+      const remaining = new Set(ast.word.revisions.filter(r=>r.type!=='move-to'||!r.pairedRevisionId).map(r=>r.id));
+      if (revisionIds.some(id=>!remaining.has(id))) throw new Error('The selected revisions have changed');
+    }
     if (!revisionIds.length) return Object.freeze({ ...noChange(ast), skipWrite: true });
     return Object.freeze({
       ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
       writeCommand: { kind: 'word.resolveRevisions', resolution: command.resolution, revisionIds },
     });
   }
-  if (['word.insertMath', 'word.editMathSlot', 'word.writeMathLinear'].includes(command.kind)) {
+  if (command.kind==='word.moveMath') {
+    const {blocks,settings,trackChanges}=ast.word;
+    const source=blocks.find(p=>p.type==='paragraph' && p.id===command.paragraphId);
+    const target=blocks.find(p=>p.type==='paragraph' && p.id===command.destination);
+    const equation=source?.runs.find(r=>r.math?.ordinal===command.ordinal);
+    if(!source||!target||!equation||equation.revision||source.parentContentControlId||target.parentContentControlId
+        ||trackChanges||settings?.documentProtection?.enforcement) throw new Error('Select an editable body equation');
+    const start=source.runs.slice(0,source.runs.indexOf(equation)).reduce((i,r)=>i+r.text.length,0);
+    const end=start+equation.text.length;
+    if(source===target&&command.offset>=start&&command.offset<=end)return Object.freeze({...noChange(ast),skipWrite:true});
+    const offset=source===target&&command.offset>end?command.offset-equation.text.length:command.offset;
+    return reparseWordChange(ast,{...command,offset},source.meta.nodeId,'replace');
+  }
+  if (['word.insertMath', 'word.editMathSlot', 'word.writeMathLinear','word.setMathFont','word.toggleMathNumber'].includes(command.kind)) {
+    if (ast.word.settings?.documentProtection?.enforcement && ['word.setMathFont','word.toggleMathNumber'].includes(command.kind)) throw new Error('Cannot change a protected formula');
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX equations');
     const paragraph = typeof command.paragraphId === 'string' && findParagraph(ast.word.blocks, command.paragraphId)?.paragraph;
     if (!paragraph) throw new Error('DOCX equation requires a document source paragraph');
     if (command.kind !== 'word.insertMath') {
       const math = paragraph.runs.find(run => run.math?.ordinal === command.ordinal)?.math;
       if (!math) throw new Error('DOCX equation is not available in that source paragraph');
+      if(command.kind==='word.toggleMathNumber' && (!ast.word.blocks.includes(paragraph) || paragraph.parentContentControlId))
+        throw new Error('Select an editable body equation');
       if (command.kind === 'word.writeMathLinear' && typeof math.linear === 'string' && math.linear === command.expected
         && typeof command.text === 'string' && command.text.trim() && equivalentWordMathLinear(math.linear, command.text)) {
         return Object.freeze({ ...noChange(ast), skipWrite: true });
@@ -137,14 +206,40 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     }
     return reparseWordChange(ast, command, paragraph.meta.nodeId, command.kind === 'word.insertMath' ? 'insert' : 'replace');
   }
+  if (command.kind === 'word.anonymizeReviewers') {
+    if (command.confirm !== true) throw new Error('Confirm anonymizing review authors and removing presence identifiers');
+    if (!ast.word.comments.length && !ast.word.revisions.length && !ast.word.people?.records?.length)
+      return Object.freeze({...noChange(ast),skipWrite:true});
+    return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
+  }
   if (command.kind === 'word.setTrackChanges') return setTrackChanges(ast, command);
   if (command.kind === 'word.setDocumentProtection') return setDocumentProtection(ast, command);
   if (command.kind === 'word.setEditableRange') {
     return reparseWordChange(ast, command, ast.meta.nodeId, command.remove === true ? 'remove' : 'insert');
   }
-  if (command.kind === 'word.insertFileAttachment' || command.kind === 'word.setEmbeddedObjectPreview') {
+  if (command.kind === 'word.materializeAltChunk') {
+    // The imported document is parsed at open. An edit may only use the
+    // selected AST projection, never reparse or fetch its original payload.
+    const matches = [];
+    function collect(blocks) {
+      for (const block of blocks) {
+        if (block.type === 'alt-chunk' && block.id === command.altChunkId) matches.push(block);
+        if (block.type === 'table') for (const row of block.rows) for (const cell of row.cells) collect(cell.blocks);
+      }
+    }
+    collect(ast.word.blocks);
+    if (matches.length !== 1) throw new Error('DOCX altChunk relationship is invalid or ambiguous');
+    const [chunk] = matches;
+    if (!chunk.materializable) throw new Error('DOCX altChunk content type cannot be materialized: ' + chunk.contentType);
+    const materialized = chunk.blocks.map(block => block.type === 'table'
+      ? { type: 'table', rows: block.rows.map(row => row.cells.map(cell => cell.blocks[0].runs)) }
+      : block);
+    return Object.freeze({ ...reparseWordChange(ast, command, chunk.meta?.nodeId ?? ast.meta.nodeId, 'replace'),
+      writeCommand: { kind: 'word.materializeAltChunk', altChunkId: chunk.id, partPath: chunk.partPath, materialized } });
+  }
+  if (command.kind === 'word.insertDocumentContent' || command.kind === 'word.insertFileAttachment' || command.kind === 'word.setEmbeddedObjectPreview' || command.kind==='word.replaceFileAttachment') {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing DOCX attachments');
-    if (command.kind === 'word.insertFileAttachment') {
+    if (command.kind === 'word.insertFileAttachment' || command.kind === 'word.insertDocumentContent') {
       const target = command.afterParagraphId && findParagraphLocation(ast.word.blocks, command.afterParagraphId);
       if (command.afterParagraphId !== undefined && (!target || target.container !== ast.word.blocks)) {
         throw new Error('DOCX file attachments must be inserted in the document body');
@@ -157,13 +252,34 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return reparseWordChange(ast, command, 'docx:drawing:' + command.drawingId, 'remove');
   }
   if (command.kind === 'word.insertContentControl') {
-    assertBodyTableInsertion(ast, command.afterParagraphId);
+    if (command.controlType === 'repeating-section') {
+      if (ast.word.settings?.documentProtection?.enforcement || ast.word.trackChanges)
+        throw new Error('Stop protection and tracking before grouping DOCX controls');
+      for (const id of [command.firstControlId, command.lastControlId]) {
+        const [control, duplicate] = ast.word.contentControls.filter(item=>item.contentControlId === id);
+        if (!control || duplicate || control.parentContentControlId || control.dataBinding || control.lock)
+          throw new Error('Select unbound, unlocked top-level DOCX controls to create a repeating section');
+      }
+    }
+    if (command.afterParagraphId !== undefined && ['text', 'rich-text'].includes(command.controlType)) {
+      const target = findParagraphLocation(ast.word.blocks, command.afterParagraphId);
+      if (!target || target.container !== ast.word.blocks && (!target.cellId || target.paragraph.parentContentControlId))
+        throw new Error('Select a body paragraph or an ordinary table cell for the text control');
+    } else assertBodyTableInsertion(ast, command.afterParagraphId);
     return reparseWordChange(ast, command, ast.meta.nodeId, 'insert');
   }
   if (['word.updateContentControl', 'word.updateContentControlOptions', 'word.insertRepeatingSectionItem', 'word.deleteRepeatingSectionItem'].includes(command.kind)) {
     const control = ast.word.contentControls.find(item => item.contentControlId === command.contentControlId);
     if (!control) throw new Error(`DOCX content control was not found: ${command.contentControlId}`);
-    if (control.lock === 'content' || control.lock === 'both') throw new Error('DOCX content control content is locked');
+    if (command.newPlaceholder !== undefined && (ast.word.settings?.documentProtection?.enforcement || ast.word.trackChanges))
+      throw new Error('Stop protection and tracking before editing a content control placeholder');
+    const changingLock = command.kind === 'word.updateContentControlOptions' && command.contentLocked !== undefined;
+    if (changingLock) {
+      if (typeof command.contentLocked !== 'boolean' || command.options !== undefined || command.selectedValue !== undefined)
+        throw new Error('Change the DOCX control lock separately from its contents');
+      if (control.parentContentControlId || ast.word.settings?.documentProtection?.enforcement || ast.word.trackChanges)
+        throw new Error('Choose an unprotected top-level DOCX control to change its lock');
+    } else if (control.lock === 'content' || control.lock === 'both') throw new Error('DOCX content control content is locked');
     return reparseWordChange(ast, command, `docx:${control.contentControlId}`, 'replace');
   }
   if (command.kind === 'word.applyComparisonEdits') {
@@ -173,7 +289,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     const changedNodeIds = new Set();
     const structuralChanges = [];
     for (const edit of command.edits) {
-      if (!edit || !['text', 'run-format', 'paragraph-format', 'insert-paragraph', 'delete-paragraph'].includes(edit.kind)) {
+      if (!edit || !['text', 'run-format', 'paragraph-format', 'insert-paragraph', 'delete-paragraph', 'move-paragraph'].includes(edit.kind)) {
         throw new TypeError('Invalid DOCX comparison edit');
       }
       if (edit.kind === 'insert-paragraph') {
@@ -182,7 +298,10 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
         continue;
       }
       const source = typeof edit.paragraphId === 'string' && findParagraph(ast.word.blocks, edit.paragraphId)?.paragraph;
-      if (!source || source.text !== edit.expected) throw new Error('DOCX comparison source changed');
+      if (!source || source.text !== edit.expected) throw Object.assign(new Error('DOCX comparison source changed'),{
+        code:'docx-comparison-conflict', paragraphId:edit.paragraphId, changeIndex:command.edits.indexOf(edit),
+        expected:edit.expected, current:source?.text, action:'refresh',
+      });
       changedNodeIds.add(source.meta.nodeId);
       structuralChanges.push(Object.freeze({ kind: edit.kind === 'delete-paragraph' ? 'remove' : 'replace', nodeId: source.meta.nodeId }));
     }
@@ -222,11 +341,24 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     });
   }
   if (command.kind === 'word.setLastRenderedPageBreaks') return setLastRenderedPageBreaks(ast, command);
+  if (command.kind === 'word.renameBookmark') {
+    const target=ast.word.bookmarks.find(item=>item.id===command.bookmarkId);
+    if (!target || typeof command.name!=='string' || ast.word.bookmarks.some(item=>item!==target &&
+        item.name.toLocaleLowerCase()===command.name.trim().toLocaleLowerCase())) throw new Error('书签不存在或新名称重复。');
+    return reparseWordChange(ast, command, 'docx:bookmark:'+target.id, 'replace');
+  }
   const bookmark = applyDocxBookmarkCommand(ast, command);
   if (bookmark) return bookmark;
   const sectionBreak = prepareDocxBreakEdit(ast, command);
   if (sectionBreak) return sectionBreak;
   if (command.kind === 'word.setRunFormat') return formatRunSelection(ast, command);
+  if (command.kind === 'word.setHyperlinkTarget') {
+    const found = findParagraph(ast.word.blocks, command.paragraphId);
+    if (!found || ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('The Word hyperlink requires an editable paragraph without change tracking');
+    }
+    return reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
+  }
   if (command.kind === 'word.setParagraphColumnBreak') {
     const location = typeof command.paragraphId === 'string' && findParagraphLocation(ast.word.blocks, command.paragraphId);
     if (!location || location.container !== ast.word.blocks) throw new Error('DOCX paragraph column breaks require a body paragraph');
@@ -234,7 +366,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return reparseParagraphChange(ast, command, location.paragraph);
   }
   if (command.kind === 'word.setParagraphFormat' && command.paragraphFormat
-      && ['styleId', 'borders', 'shading', 'tabStops'].some(name => Object.hasOwn(command.paragraphFormat, name))
+      && ['styleId', 'borders', 'shading', 'tabStops', 'outlineLevel', 'textAlignment', 'suppressLineNumbers'].some(name => Object.hasOwn(command.paragraphFormat, name))
       && !paragraphCommandOwnsPackageResources(command)) {
     const found = findParagraph(ast.word.blocks, command.paragraphId);
     if (!found) throw new Error(`DOCX paragraph was not found: ${command.paragraphId}`);
@@ -245,14 +377,55 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return reparseParagraphChange(ast, command, found.paragraph);
   }
   if (command.kind === 'word.insertTable') {
-    assertBodyTableInsertion(ast, command.afterParagraphId);
+    const target = command.afterParagraphId !== undefined && findParagraphLocation(ast.word.blocks, command.afterParagraphId);
+    if (command.afterParagraphId !== undefined && !target) throw new Error('DOCX table insertion paragraph was not found');
+    if (target?.cellId) {
+      const table = findTable(ast.word.blocks, target.tableId);
+      const row = table?.rows.find(item => item.id === target.rowId);
+      const cell = row?.cells.find(item => item.id === target.cellId);
+      if (!cell || cell.verticalMerge === 'continue') throw new Error('Select a visible DOCX cell to insert a nested table');
+      return reparseWordChange(ast, command, cell.meta.nodeId, 'insert');
+    }
     return reparseWordChange(ast, command, ast.meta.nodeId, 'insert');
   }
   if (isWordTextSelectionEdit(command)) {
+    if (command.kind === 'word.transformText' && (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement)) {
+      throw new Error('请先停止修订并解除保护，再转换文字。');
+    }
     if (command.kind === 'word.replaceFoundRanges') return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
     const found = findParagraph(ast.word.blocks, command.paragraphId);
     if (!found) throw new Error('Word paragraph was not found');
-    return reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
+    const change = reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'replace');
+    if (command.kind === 'word.replaceTextAsRevision' && command.endParagraphId !== undefined) {
+      const start = findParagraphLocation(ast.word.blocks, command.paragraphId);
+      const end = findParagraphLocation(ast.word.blocks, command.endParagraphId);
+      if (!end || end.container !== start.container || end.index < start.index) throw new Error('Word revision range no longer matches its paragraphs');
+      const blocks = start.container.slice(start.index, end.index + 1);
+      if (blocks.some(block => block.type !== 'paragraph' || block.contentControl)) throw new Error('修订选区不能跨表格或控件');
+      const ids = blocks.map(block => block.meta.nodeId);
+      return Object.freeze({ ...change, changedNodeIds: Object.freeze(ids),
+        structuralChanges: Object.freeze(ids.map(nodeId => Object.freeze({ kind: 'replace', nodeId }))) });
+    }
+    if (command.kind === 'word.joinParagraphs' && command.deleteTableIds !== undefined) {
+      if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement
+        || !Array.isArray(command.deleteTableIds) || !command.deleteTableIds.length)
+        throw new Error('Deleting a DOCX table requires an editable, unprotected range');
+      const first = ast.word.blocks.indexOf(found.paragraph);
+      const last = ast.word.blocks.findIndex(block=>block.id===command.nextParagraphId);
+      const tables = ast.word.blocks.slice(first+1,last);
+      if (first < 0 || last <= first || tables.length !== command.deleteTableIds.length
+        || tables.some((table,i)=>table.type!=='table' || table.id !== command.deleteTableIds[i]))
+        throw new Error('The selected DOCX tables have changed');
+      for (const table of tables) checkWordGridEdit(table,command);
+      const removed = [...tables,ast.word.blocks[last]].map(node=>node.meta.nodeId);
+      return Object.freeze({...change,changedNodeIds:Object.freeze([...change.changedNodeIds,...removed]),
+        structuralChanges:Object.freeze([...change.structuralChanges,...removed.map(nodeId=>Object.freeze({kind:'delete',nodeId}))])});
+    }
+    if (command.kind !== 'word.splitAtSelection' || command.followNextStyle !== true) return change;
+    const style = ast.word.styleSheet?.styles.find(style => style.id === found.paragraph.styleId && style.type === 'paragraph');
+    const next = style?.nextStyle;
+    const nextParagraphStyle = next && next !== style.id && command.endOffset === found.paragraph.text.length ? next : undefined;
+    return Object.freeze({ ...change, writeCommand: { ...command, nextParagraphStyle } });
   }
   if (isWordTableContentEdit(command)) {
     if (ast.word.trackChanges) throw new Error('Turn off change tracking before reorganizing DOCX table content');
@@ -264,7 +437,18 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (TABLE_GRID_EDITS.has(command.kind) || isWordTableLayoutEdit(command)) {
     const table = typeof command.tableId === 'string' && findTable(ast.word.blocks, command.tableId);
     if (!table) throw new Error(`DOCX table was not found: ${command.tableId}`);
+    if (TABLE_GRID_EDITS.has(command.kind)) checkWordGridEdit(table,command);
     if (ast.word.trackChanges && isWordTableLayoutEdit(command)) throw new Error('Turn off change tracking before changing DOCX table layout');
+    if (command.kind === 'word.deleteLastTableBand' || command.kind === 'word.deleteTable') {
+      if (ast.word.settings?.documentProtection?.enforcement) throw new Error('受保护的表格不可删除。');
+      checkWordGridEdit(table,command);
+    }
+    if (command.kind === 'word.reorderTableBand' && ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('此 Word 文档已启用保护，无法拖动重排行列。');
+    }
+    if (command.kind === 'word.setTableBorderEdge' && ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('The Word table border is not editable');
+    }
     return reparseWordChange(ast, command, table.meta.nodeId, 'replace');
   }
   if (ast.word.trackChanges && ['word.setParagraph', 'word.setParagraphs', 'word.setParagraphFormat'].includes(command.kind)) {
@@ -272,9 +456,59 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (command.paragraphId && !paragraph) throw new Error(`DOCX paragraph was not found: ${command.paragraphId}`);
     return reparseWordChange(ast, command, paragraph?.meta.nodeId ?? ast.meta.nodeId, 'replace');
   }
+  if (command.kind === 'word.updateNote' && command.moveTo !== undefined
+    && (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement)) {
+    throw new Error('A protected or tracked note reference cannot be moved');
+  }
+  // Reject direct submissions before tracked edits switch to the native writer.
+  // A validated parent command can still supply these plans as its writeCommand.
+  if (command.kind === 'word.applyListEdits') throw new Error('Apply DOCX lists through word.editList');
+  if (command.kind === 'word.applyBibliographyStyle') throw new Error('Use a DOCX bibliography style command');
+  if (command.kind === 'word.writeCaption' || command.kind === 'word.writeCaptionReference') throw new Error('Use a DOCX caption command');
+  if (command.kind === 'word.writeDatabaseCache') throw new Error('Refresh the DOCX DATABASE field from a chosen source');
+  if (command.kind === 'word.writeLinkedFieldCache') throw new Error('Refresh linked DOCX fields from an explicitly chosen source');
+  if (command.kind === 'word.writeHeadingContents') throw new Error('Use a DOCX table of contents command');
+  if (command.kind === 'word.flattenMailMergeFields') throw new Error('Export DOCX mail merge results to a new document');
+  if (command.kind === 'word.writeMailMergeRecipientRules') throw new Error('Edit the inclusion state of a DOCX mail recipient');
+  if (command.kind === 'word.applyFieldEdits') throw new Error('Use a DOCX field edit or refresh command');
+  if (command.kind === 'word.deleteSection') {
+    const index = ast.word.sections.findIndex(section => section.id === command.sectionId);
+    if (index <= 0) throw new Error('Select a section after the first section');
+    if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
+      throw new Error('Cannot delete an entire section while tracking or protected');
+    }
+    return reparseWordChange(ast, command, ast.word.sections[index].meta.nodeId, 'remove');
+  }
+  // Tracked edits can fall through to raw handlers. Do not bypass field
+  // locks or remove a result without recording a revision in that path.
+  if (command.kind === 'word.setGreetingFallback') {
+    const target = ast.word.fields.find(field=>field.id===command.fieldId && field.sourcePartPath===ast.container.documentPart);
+    if (target?.mergeField?.kind !== 'greeting' || target.hiddenByParent || target.locked)
+      throw new Error('Select an unlocked greeting field');
+    command = {kind:'word.updateField', fieldId:target.id, instruction:greetingWithFallback(target.instruction,command.fallback)};
+  }
+  if (command.kind === 'word.fillLegacyFormField') {
+    const protection = ast.word.settings?.documentProtection;
+    if (ast.word.trackChanges || (protection?.enforcement && protection.edit !== 'forms'))
+      throw new Error('Cannot fill a DOCX form while tracking changes or protected');
+    if (typeof command.value !== 'string' || typeof command.fieldId !== 'string' ||
+        Object.keys(command).some(key=>!['kind','fieldId','value'].includes(key)))
+      throw new Error('A DOCX form fill accepts only a field id and value');
+  }
+  if ((command.kind === 'word.deleteField' || command.kind === 'word.updateField')
+    && (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement)) {
+    throw new Error('Cannot edit a DOCX field while tracking changes or protected');
+  }
   if (ast.word.trackChanges) return undefined;
   const note = applyDocxNoteCommand(ast, command);
   if (note) return note;
+  if (command.kind === 'word.editNoteRange') {
+    const notes = command.noteType === 'footnote' ? ast.word.footnotes : command.noteType === 'endnote' ? ast.word.endnotes : [];
+    if (ast.word.settings?.documentProtection?.enforcement || !notes.some(item => item.id === command.noteId)) {
+      throw new Error('The Word note is not editable');
+    }
+    return reparseWordChange(ast, command, 'docx:' + command.noteType + ':' + command.noteId, 'replace');
+  }
   const paragraphLifecycle = prepareDocxParagraphLifecycleEdit(ast, command);
   if (paragraphLifecycle) return paragraphLifecycle;
   const blockStructure = prepareDocxBlockMove(ast, command);
@@ -284,9 +518,15 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.setTableProperties') return setTableProperties(ast, command);
   if (command.kind === 'word.setTableRowProperties') return setTableRowProperties(ast, command);
   if (command.kind === 'word.setTableCellProperties') return setTableCellProperties(ast, command);
+  if (command.kind === 'word.patchTableCellBorders') {
+    const table = findTable(ast.word.blocks, command.tableId);
+    const cell = table?.rows.flatMap(row => row.cells).find(item => item.id === command.cellId);
+    if (!cell || ast.word.settings?.documentProtection?.enforcement) throw new Error('The Word table border is not editable');
+    return reparseWordChange(ast, command, cell.meta.nodeId, 'replace');
+  }
   if (command.kind === 'word.setDocumentTheme') {
     const change = wordThemeRequest(command);
-    if (!Object.keys(change.colors).length && !Object.keys(change.fonts).length && !change.colorName && !change.fontName) {
+    if (command.drawingOptions===undefined && !Object.keys(change.colors).length && !Object.keys(change.fonts).length && !change.colorName && !change.fontName && !change.effects) {
       return Object.freeze({ ...noChange(ast), skipWrite: true });
     }
     return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
@@ -294,7 +534,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   if (command.kind === 'word.setPageBackground') {
     const current = ast.word.pageBackground?.toUpperCase();
     const requested = typeof command.color === 'string' ? command.color.replace(/^#/u, '').toUpperCase() : undefined;
-    if (requested && current === requested && !ast.word.pageBackgroundTheme) return Object.freeze({ ...noChange(ast), skipWrite: true });
+    if (command.image === undefined && requested && current === requested && !ast.word.pageBackgroundTheme && !command.themeColor && !command.gradient && !ast.word.pageBackgroundGradient) return Object.freeze({ ...noChange(ast), skipWrite: true });
     return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
   }
   if (command.kind === 'word.setSectionPageBorders' || command.kind === 'word.setSectionLineNumbers') {
@@ -303,31 +543,39 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (!section) throw new Error('DOCX section was not found');
     return reparseWordChange(ast, command, section.meta.nodeId, 'replace');
   }
-  if (command.kind === 'word.setBibliographyStyle') {
-    if (!isWordBibliographyStyle(command.style)) throw new Error('Unsupported DOCX bibliography style');
+  if (command.kind === 'word.setBibliographyStyle' || command.kind === 'word.updateBibliographySource') {
     const bibliography = ast.word.bibliography;
     if (!bibliography) throw new Error('DOCX bibliography source store is unavailable');
-    if (bibliography.style === command.style) return Object.freeze({ ...noChange(ast), skipWrite: true });
-    const requested = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart
-      && /^(?:CITATION|BIBLIOGRAPHY)(?:\s|$)/iu.test(field.instruction)).map(field => field.id);
+    const sourceEdit=command.kind==='word.updateBibliographySource';
+    if(sourceEdit && ast.word.trackChanges)throw new Error('Turn off change tracking before editing a source');
+    const style=sourceEdit?bibliography.style:command.style;
+    if (!isWordBibliographyStyle(style)) throw new Error('Unsupported DOCX bibliography style');
+    const change=sourceEdit?planSourceChange(bibliography,command):undefined;
+    if (sourceEdit?!change:bibliography.style===style) return Object.freeze({ ...noChange(ast), skipWrite: true });
+    const requested = ast.word.fields.filter(field => {
+      if(field.sourcePartPath!==ast.container.documentPart || !/^(?:CITATION|BIBLIOGRAPHY)(?:\s|$)/iu.test(field.instruction))return false;
+      if(!change)return true;
+      const tags=wordBibliographicSourceTags(field.instruction);
+      if(tags?.length)return tags.includes(change.source.tag);
+      return /^BIBLIOGRAPHY(?:\s|$)/iu.test(field.instruction);
+    }).map(field => field.id);
     const updates = requested.length ? evaluateWordFieldResults({
-      ...ast, word: { ...ast.word, bibliography: { ...bibliography, style: command.style } },
+      ...ast, word: { ...ast.word, bibliography: change?.bibliography ?? { ...bibliography, style } },
     }, { fieldIds: requested }) : { writes: [], unresolved: [] };
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
       diagnostics: Object.freeze(updates.unresolved.map(id => ({ id, reason: 'field-value-unavailable' }))),
-      writeCommand: { kind: 'word.applyBibliographyStyle', style: command.style,
-        stores: bibliography.stores.map(({ partPath }) => partPath), edits: nativeWordFieldEdits(updates.writes) },
+      writeCommand: bindDerivedPlan(ast, { kind: 'word.applyBibliographyStyle', style, source:change?.source,
+        stores: change?[]:bibliography.stores.map(({ partPath }) => partPath), edits: nativeWordFieldEdits(updates.writes) }),
     });
   }
   if (command.kind === 'word.insertCitation' || command.kind === 'word.insertBibliography') {
     const found = findParagraph(ast.word.blocks, command.paragraphId);
     if (!found || ast.word.trackChanges) throw new Error('Select an editable DOCX paragraph before inserting a citation or bibliography');
-    const tag = command.sourceTag;
     const citation = command.kind === 'word.insertCitation';
-    if (citation && (typeof tag !== 'string' || !tag || tag.length > 255 || /[\u0000-\u001f]/u.test(tag))) {
-      throw new TypeError('A DOCX citation requires a source tag');
-    }
-    const instruction = citation ? 'CITATION ' + JSON.stringify(tag) : 'BIBLIOGRAPHY';
+    if (citation && command.sources !== undefined && (command.sourceTag !== undefined || command.pages !== undefined))
+      throw new TypeError('Conflicting citation source selections');
+    const instruction = citation ? citationInstruction(command.sources === undefined
+      ? [{ tag: command.sourceTag, pages: command.pages }] : command.sources) : bibliographyInstruction(command.sourceTags);
     const result = evaluateWordBibliography(ast.word.bibliography, instruction);
     if (result === undefined) throw new Error('DOCX citation or bibliography could not be resolved with the selected style');
     return Object.freeze({ ...reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert'),
@@ -335,17 +583,18 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
         paragraphId: command.paragraphId, offset: command.offset, instruction, result },
     });
   }
-  if (command.kind === 'word.applyBibliographyStyle') throw new Error('Use a DOCX bibliography style command');
   if (command.kind === 'word.insertCaption' || command.kind === 'word.insertCaptionReference') return editWordCaption(ast, command);
-  if (command.kind === 'word.writeCaption' || command.kind === 'word.writeCaptionReference') throw new Error('Use a DOCX caption command');
-  if (command.kind === 'word.convertFootnoteToEndnote') {
-    const note = ast.word.footnotes.find(note => note.id === command.noteId);
+  if (command.kind === 'word.updateNoteSpecialStory') return reparseWordChange(ast,command,ast.meta.nodeId,'replace');
+  if (command.kind === 'word.convertFootnoteToEndnote' || command.kind === 'word.convertEndnoteToFootnote') {
+    const notes = command.kind === 'word.convertEndnoteToFootnote' ? ast.word.endnotes : ast.word.footnotes;
+    const note = notes.find(note => note.id === command.noteId);
     const paragraph = note?.paragraphId && findParagraph(ast.word.blocks, note.paragraphId)?.paragraph;
-    if (!paragraph || ast.word.trackChanges) throw new Error('Select a DOCX body footnote and turn off change tracking before converting it');
+    if (!paragraph || ast.word.trackChanges) throw new Error('Select a DOCX body note and turn off change tracking before converting it');
     return reparseWordChange(ast, command, paragraph.meta.nodeId, 'replace');
   }
   if (command.kind === 'word.insertCoverPage') {
     if (ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) throw new Error('The DOCX cover cannot be edited while protected or tracked');
+    if (command.remove === true) return reparseWordChange(ast, command, ast.meta.nodeId, 'remove');
     const ordinal = ast.word.glossary.findIndex(entry => entry.id === command.entryId);
     const entry = ast.word.glossary[ordinal];
     if (!entry?.blocks.length || !['coverpg', 'cover pages'].includes(entry.gallery?.trim().toLowerCase())) {
@@ -367,7 +616,6 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     }
     return reparseWordChange(ast, command, 'docx:' + control.contentControlId, 'replace');
   }
-  if (command.kind === 'word.writeDatabaseCache') throw new Error('Refresh the DOCX DATABASE field from a chosen source');
   if (command.kind === 'word.refreshDatabaseField') {
     const field = ast.word.databaseFields?.find(item => item.id === command.fieldId);
     if (!field || field.locked || ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
@@ -377,27 +625,38 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (!declaration) throw new Error('The DOCX DATABASE declaration does not point to a supported local data source');
     const rows = refreshWordDatabaseValues(declaration, command.sourceName, command.base64);
     return Object.freeze({ ...reparseWordChange(ast, command, 'docx:' + field.id, 'replace'),
-      writeCommand: { kind: 'word.writeDatabaseCache', ordinal: field.ordinal, instruction: field.instruction, rows },
+      writeCommand: bindDerivedPlan(ast, { kind: 'word.writeDatabaseCache', ordinal: field.ordinal, instruction: field.instruction, rows,
+        stamp:fieldSourceStamp(Buffer.from(command.base64,'base64'),command.sourceName,command,field.instruction) }),
     });
   }
-  if (command.kind === 'word.writeLinkedFieldCache') throw new Error('Refresh linked DOCX fields from an explicitly chosen source');
   if (command.kind === 'word.refreshLinkedField') {
-    const writeCommand = prepareWordLinkedFieldCache(ast, command);
+    const writeCommand = bindDerivedPlan(ast, prepareWordLinkedFieldCache(ast, command, fieldContext.filePath));
     return Object.freeze({ ...reparseWordChange(ast, command, 'docx:' + command.fieldId, 'replace'), writeCommand });
   }
   if (command.kind === 'word.insertHeadingContents' || command.kind === 'word.updateHeadingContents' || command.kind === 'word.refreshReferencedContents') {
-    return editWordHeadingContents(ast, command);
+    return editWordHeadingContents(ast, command, fieldContext.filePath);
   }
-  if (command.kind === 'word.writeHeadingContents') throw new Error('Use a DOCX table of contents command');
   if (command.kind === 'word.markIndexEntry' || command.kind === 'word.insertIndex') {
     const found = findParagraph(ast.word.blocks, command.paragraphId);
     if (!found || ast.word.trackChanges) throw new Error('Select an editable DOCX paragraph before adding an index field');
     const marker = command.kind === 'word.markIndexEntry';
     const type = typeof command.identifier === 'string' ? command.identifier.trim() : '';
     if (type && !/^\p{L}$/u.test(type)) throw new Error('DOCX index type must be a letter');
+    const columns=command.columns??1;
+    if(!marker && (!Number.isInteger(columns)||columns<1||columns>4 ||
+        command.sortBy!==undefined&&!['pinyin','stroke'].includes(command.sortBy))) throw new Error('Invalid DOCX index settings');
+    const matching=marker?[]:ast.word.fields.filter(field=>field.referenceEntry?.kind==='index' &&
+      field.sourcePartPath===ast.container.documentPart && field.referenceEntry.identifier.toLowerCase()===(type||'i').toLowerCase());
+    const sortCode=command.sortBy==='pinyin'?'2052':command.sortBy==='stroke' &&
+      matching.some(field=>field.referenceEntry.entry.some(item=>/\p{Script=Han}/u.test(item)))?'133124':'';
     const instruction = marker ? nativeIndexEntryInstruction(command.entry, command.subentry, type, command.crossReference)
-      : 'INDEX' + (type ? ' \\f ' + JSON.stringify(type) : '') + (command.runIn === true ? ' \\r' : '');
-    const result = marker ? '' : evaluateWordReferenceField(ast, instruction, command);
+      : 'INDEX' + (type ? ' \\f ' + JSON.stringify(type) : '') + (command.runIn === true ? ' \\r' : '')
+        + (columns>1?' \\c "'+columns+'"':'')+(sortCode?' \\z "'+sortCode+'"':'')
+        + (command.rightAlign===true && command.runIn!==true?' \\e "\t"':'');
+    // An empty index is still an editable INDEX field. A later update can
+    // populate it after the first XE marker has been added.
+    const empty = !matching.length;
+    const result = marker || empty ? '' : evaluateWordReferenceField(ast, instruction, command);
     if (result === undefined) throw new Error('No available DOCX index entries for the current page layout');
     return Object.freeze({ ...reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert'),
       writeCommand: { kind: 'word.insertField', representation: 'complex', marker,
@@ -408,8 +667,6 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return editWordInteractiveField(ast, command);
   }
 
-  if (command.kind === 'word.flattenMailMergeFields') throw new Error('Export DOCX mail merge results to a new document');
-  if (command.kind === 'word.writeMailMergeRecipientRules') throw new Error('Edit the inclusion state of a DOCX mail recipient');
   if (command.kind === 'word.setMailMergeRecipientIncluded') {
     if (ast.word.settings?.documentProtection?.enforcement) throw new Error('The DOCX document is protected from mail merge configuration changes');
     const source = ast.word.mailMergeSource;
@@ -417,18 +674,36 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     if (source?.kind !== 'table' || !Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= source.records.length || typeof include !== 'boolean') {
       throw new Error('Select a recipient from the available DOCX mail merge source');
     }
+    if (source.recipientProblem) throw new Error('Invalid DOCX recipient data relationship: ' + source.recipientProblem);
     const excluded = new Set(source.excludedRecords);
     if (include) excluded.delete(ordinal); else excluded.add(ordinal);
-    const writeCommand = { kind: 'word.writeMailMergeRecipientRules', source, excluded: [...excluded].sort((first, second) => first - second) };
+    const writeCommand = bindDerivedPlan(ast, { kind: 'word.writeMailMergeRecipientRules', source,
+      excluded: Object.freeze([...excluded].sort((first, second) => first - second)) });
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), writeCommand });
   }
   if (command.kind === 'word.setMailMergeSource' || command.kind === 'word.setMailMergeMappings') {
     if (ast.word.settings?.documentProtection?.enforcement) throw new Error('The DOCX document is protected from mail merge configuration changes');
-    if (command.kind === 'word.setMailMergeSource') readWordMergeInput(command.sourceName, command.dataBase64);
     const source = ast.word.mailMergeSource;
-    if (command.kind === 'word.setMailMergeMappings' && source?.kind !== 'table') throw new Error('Select a CSV or TSV data source before mapping DOCX merge fields');
-    const writeCommand = command.kind === 'word.setMailMergeMappings'
-      ? { ...command, mappings: wordMailMergeMappings(command.mappings, source.columns), mergeColumns: source.columns } : command;
+    if (command.kind === 'word.setMailMergeSource') {
+      if (command.clear === true) {
+        if (command.sourceName !== undefined || command.dataBase64 !== undefined)
+          throw new Error('Cannot select and disconnect a DOCX mail merge source in the same command');
+        if (!source && !ast.word.settings?.mailMerge) return Object.freeze({ ...noChange(ast), skipWrite: true });
+        return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'remove'), writeCommand: command });
+      }
+      const { table } = readWordMergeInput(command.sourceName, command.dataBase64);
+      const next = defaultWordMergeMappings(table.columns);
+      const missing = source?.kind === 'table' ? Object.keys(source.mappings).filter(role => source.mappings[role] !== next[role]) : [];
+      // Report only predefined role names. Never include a recipient row or the old source bytes.
+      const diagnostics = missing.map(role => Object.freeze({ reason: 'merge-mapping-reset', role }));
+      return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), writeCommand: command,
+        ...(diagnostics.length ? { diagnostics: Object.freeze(diagnostics) } : {}) });
+    }
+    if (source?.kind !== 'table') throw new Error('Select a CSV or TSV data source before mapping DOCX merge fields');
+    const mergeAliases = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart &&
+      field.mergeField?.kind === 'column').map(field=>field.mergeField.name);
+    const mappings = wordMailMergeMappings(command.mappings, source.columns, mergeAliases);
+    const writeCommand = { ...command, mappings, mergeColumns: source.columns, mergeAliases };
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), writeCommand });
   }
   if (command.kind === 'word.insertField') {
@@ -437,28 +712,97 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
     return reparseWordChange(ast, command, found.paragraph.meta.nodeId, 'insert');
   }
   if (command.kind === 'word.refreshFields') {
-    const { writes, unresolved } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, sourceByteLength: fieldContext.sourceByteLength });
-    if (!writes.length) return Object.freeze({ ...noChange(ast), skipWrite: true });
+    const { writes, unresolved, problems } = evaluateWordFieldResults(ast, { ...command, filePath: fieldContext.filePath, sourceByteLength: fieldContext.sourceByteLength });
+    const skipped = command.report === true && new Set(unresolved);
+    const targets = command.report === true && command.fieldIds && new Set(command.fieldIds);
+    const updatedFields = command.report === true && new Set(writes.map(write => write.paragraphId + '/' + write.ordinal));
+    const diagnostics = Object.freeze(command.report === true ? ast.word.fields.filter(field =>
+      field.sourcePartPath===ast.container.documentPart && (!targets || targets.has(field.id))).map(field=>{
+      const {id,instruction,ordinal,paragraphId,sourcePartPath}=field;
+      const updated=updatedFields.has(paragraphId + '/' + ordinal);
+      const directive=/^(?:PRINT|PRIVATE|ADVANCE)(?:\s|$)/iu.test(instruction.trim());
+      const reason=field.locked?'field-locked':problems.get(id)??(updated?'field-updated':skipped.has(id)
+        ?directive?'field-directive-preserved':'field-unsupported-or-unresolved':'field-unchanged');
+      const message=reason==='field-formula-division-by-zero'
+        ? (/^zh(?:-|$)/iu.test(command.locale ?? ast.word.defaultLanguage ?? '') ? '公式的除数不能为零' : 'Cannot divide by zero')
+        : undefined;
+      return Object.freeze({id,paragraphId,ordinal,sourcePartPath,reason,updated,...(message ? {message} : {})});
+    }) : unresolved.map(id => Object.freeze({ id, reason: problems.get(id) ?? 'field-value-unavailable' })));
+    if (!writes.length) return Object.freeze({ ...noChange(ast), diagnostics, skipWrite: true });
     const edits = nativeWordFieldEdits(writes);
-    return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
-      diagnostics: Object.freeze(unresolved.map(id => ({ id, reason: 'field-value-unavailable' }))),
-      writeCommand: { kind: 'word.applyFieldEdits', edits },
+    for (const edit of edits) {
+      if (!/^AUTOTEXT\s/iu.test(edit.instruction)) continue;
+      const name = parseWordFieldInstruction(edit.instruction)?.args[0]?.toLowerCase();
+      const entry = ast.word.glossary?.find(item=>item.name.toLowerCase() === name);
+      edit.glossaryRuns = glossaryFieldRuns(entry, edit.changes.result);
+    }
+    return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'), diagnostics,
+      writeCommand: fieldEditPlan(ast, edits),
     });
   }
-  if (command.kind === 'word.updateField' || command.kind === 'word.deleteField') {
+  if (command.kind === 'word.updateField' || command.kind === 'word.deleteField' || command.kind === 'word.fillLegacyFormField') {
     const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
     if (!field) throw new Error('DOCX body field was not found');
+    if (field.preserveReason) throw new Error('Cannot rewrite preserved DOCX field: ' + field.preserveReason);
     if (field.locked && command.kind === 'word.updateField' && command.locked !== false && (command.result !== undefined || command.instruction !== undefined)) {
       throw new Error('Unlock the DOCX field before changing its contents');
     }
     const { paragraphId, ordinal, instruction } = field;
-    const edit = { paragraphId, ordinal, instruction, remove: command.kind === 'word.deleteField', changes: command };
-    return Object.freeze({ ...reparseWordChange(ast, command, `docx:${field.id}`, edit.remove ? 'remove' : 'replace'),
-      writeCommand: { kind: 'word.applyFieldEdits', edits: [edit] },
+    const remove = command.kind === 'word.deleteField';
+    if (remove) {
+      if (command.keepResult !== undefined && typeof command.keepResult !== 'boolean') throw new TypeError('DOCX keepResult must be boolean');
+      if (field.locked || field.hiddenByParent || field.nestedFieldIds?.length) {
+        throw new Error('Cannot remove a locked or nested DOCX field');
+      }
+    }
+    const form = field.legacyForm;
+    if (command.kind === 'word.fillLegacyFormField') {
+      if (!form || field.locked || field.hiddenByParent || field.nestedFieldIds?.length || field.representation !== 'complex')
+        throw new Error('Select an enabled, unlocked DOCX form field');
+      command = { kind:'word.updateField', fieldId:field.id, result:command.value };
+    }
+    const edits = [{ paragraphId, ordinal, instruction, remove, changes: command }];
+    if (form && !remove && (command.result !== undefined || command.instruction !== undefined)) {
+      if (form.enabled === false) throw new Error('The DOCX form field is disabled');
+      if (command.instruction !== undefined && command.instruction !== instruction) throw new Error('Cannot change the type of a DOCX form field');
+      if (command.result !== undefined) {
+        const value = command.result;
+        if (typeof value !== 'string') throw new TypeError('Invalid DOCX form value');
+        if (form.type === 'checkbox') {
+          if (value !== '☒' && value !== '☐') throw new Error('Choose a DOCX checkbox state');
+          edits[0].formState = { type:'checkBox', key:'checked', value:value === '☒' ? '1' : '0' };
+        } else if (form.type === 'dropdown') {
+          const index = form.options.indexOf(value);
+          if (index < 0 || index !== form.options.lastIndexOf(value)) throw new Error('Choose a unique DOCX dropdown value');
+          edits[0].formState = { type:'ddList', key:'result', value:String(index) };
+        } else if (!validFormText(form, value)) throw new Error('Invalid DOCX text form type or length');
+      }
+    }
+    if (!remove && field.hiddenByParent && (command.instruction !== undefined && command.instruction !== instruction
+      || command.result !== undefined && command.result !== field.result)) {
+      // Keep the displayed parent result until an explicit refresh. Persist
+      // its stale state even if the edited operand is no longer visible.
+      const parents = ast.word.fields.filter(parent => parent.paragraphId === paragraphId && parent.nestedFieldIds?.length);
+      const affected = new Set([field.id]);
+      for (const parent of parents) {
+        if (!parent.nestedFieldIds.some(id => affected.has(id))) continue;
+        if (parent.locked) throw new Error('Unlock the containing DOCX field before changing its contents');
+        affected.add(parent.id);
+        edits.push({ paragraphId, ordinal:parent.ordinal, instruction:parent.instruction, changes:{dirty:true} });
+      }
+    }
+    return Object.freeze({ ...reparseWordChange(ast, command, `docx:${field.id}`, remove ? 'remove' : 'replace'),
+      writeCommand: fieldEditPlan(ast, edits),
     });
   }
-  if (command.kind === 'word.applyFieldEdits') throw new Error('Use a DOCX field edit or refresh command');
-  if (command.kind === 'word.setSectionLayout') return setSectionLayout(ast, command);
+  if (command.kind === 'word.setSectionLayout') {
+    if (command.mirrorMargins !== undefined || command.gutterAtTop !== undefined ||
+        command.bordersDoNotSurroundHeader!==undefined || command.bordersDoNotSurroundFooter!==undefined || command.alignBordersAndEdges!==undefined || command.textDirection !== undefined || command.noteNumbering !== undefined) {
+      setSectionLayout(ast,command);
+      return reparseWordChange(ast,command,ast.meta.nodeId,'replace');
+    }
+    return setSectionLayout(ast, command);
+  }
   if (command.kind === 'word.replaceText') return replaceText(ast, command);
   if (paragraphCommandOwnsPackageResources(command)) return undefined;
   const edits = command.kind === 'word.setParagraph'
@@ -504,7 +848,12 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
 }
 
 function formatRunSelection(ast, command) {
-  validateWordRunFormat(command.format);
+  validateWordRunFormat(command.format, true);
+  const { styleId } = command.format;
+  if (styleId !== undefined && styleId !== null) {
+    const style = ast.word.styleSheet?.styles.find(item => item.id === styleId && item.type === 'character');
+    if (!style || style.locked || style.duplicateId) throw new Error('DOCX character style is unavailable: ' + styleId);
+  }
   const found = findParagraph(ast.word.blocks, command.paragraphId);
   if (!found) throw new Error(`DOCX paragraph was not found: ${command.paragraphId}`);
   const { startOffset, endOffset } = command;
@@ -528,15 +877,22 @@ function editWordCaption(ast, command) {
       && /^SEQ(?:\s|$)/iu.test(field.instruction));
     const source = field && findParagraph(ast.word.blocks, field.paragraphId)?.paragraph;
     if (source?.styleId !== 'Caption' || source.id === found.id) throw new Error('Select a native caption in another paragraph');
-    const bookmark = ast.word.bookmarks.find(item => item.startParagraphId === source.id && item.endParagraphId === source.id
+    const part = command.referencePart ?? 'full';
+    if (!['full','number'].includes(part) || command.hyperlink !== undefined && typeof command.hyperlink !== 'boolean')
+      throw new Error('Invalid DOCX caption reference options');
+    const result = part === 'number' ? field.result : source.text;
+    if (!result || field.hiddenByParent || field.preserveReason) throw new Error('The selected DOCX caption number is unavailable');
+    const bookmark = part === 'full' && ast.word.bookmarks.find(item => item.startParagraphId === source.id && item.endParagraphId === source.id
       && item.startOffset === 0 && item.endOffset === source.text.length && /^[a-z_][a-z0-9_]{0,39}$/iu.test(item.name));
-    const result = source.text;
     return Object.freeze({ ...reparseWordChange(ast, command, found.meta.nodeId, 'insert'),
-      writeCommand: { kind: 'word.writeCaptionReference', sourceParagraphId: source.id, paragraphId: found.id,
-        offset: command.offset, bookmark: bookmark?.name, result },
+      writeCommand: bindDerivedPlan(ast, { kind: 'word.writeCaptionReference', sourceParagraphId: source.id, paragraphId: found.id,
+        offset: command.offset, bookmark: bookmark?.name, result, hyperlink: command.hyperlink !== false,
+        ...(part === 'number' ? { sequenceOrdinal: field.ordinal, sequenceInstruction: field.instruction } : {}) }),
     });
   }
-  if (!['table', 'picture', 'chart'].includes(command.objectKind)
+  if (!['table', 'picture', 'chart', 'equation', 'paragraph'].includes(command.objectKind)
+    || command.objectKind === 'paragraph' && command.objectId !== found.id
+    || command.objectKind === 'equation' && (command.objectId !== found.id || !found.runs.some(run => run.math || run.equation))
     || typeof command.objectId !== 'string' || !command.objectId || command.objectId.length > 512) {
     throw new Error('Select a picture, chart or table before inserting a DOCX caption');
   }
@@ -545,7 +901,12 @@ function editWordCaption(ast, command) {
   const placement = command.placement ?? 'after';
   if (!/^[\p{L}_][\p{L}\p{M}\p{N}_-]{0,39}$/u.test(label) || text.length > 4096
     || /[\u0000-\u001f]/u.test(text) || !['before', 'after'].includes(placement)) throw new Error('Invalid DOCX caption label or placement');
-  const instruction = 'SEQ ' + label + ' \\* ARABIC';
+  const format = command.format ?? 'ARABIC';
+  if (!['ARABIC','ROMAN','roman','ALPHABETIC','alphabetic'].includes(format)) throw new Error('Invalid caption number format');
+  const level = command.restartLevel;
+  if (level !== undefined && (!Number.isInteger(level) || level < 1 || level > 9))
+    throw new Error('Invalid caption restart heading level');
+  const instruction = 'SEQ ' + label + (level === undefined ? '' : ' \\s ' + level) + ' \\* ' + format;
   const probe = { id: 'word:caption-sequence', sourcePartPath: ast.container.documentPart,
     paragraphId: found.id, ordinal: placement === 'before' ? -1 : Number.MAX_SAFE_INTEGER, instruction, result: '' };
   const projected = { ...ast, word: { ...ast.word, fields: [...ast.word.fields, probe] } };
@@ -553,18 +914,31 @@ function editWordCaption(ast, command) {
   const number = writes[0]?.result;
   if (!number) throw new Error('DOCX caption sequence could not be calculated');
   return Object.freeze({ ...reparseWordChange(ast, command, found.meta.nodeId, 'insert'),
-    writeCommand: { kind: 'word.writeCaption', objectKind: command.objectKind, objectId: command.objectId,
-      placement, label, text, instruction, number },
+    writeCommand: bindDerivedPlan(ast, { kind: 'word.writeCaption', objectKind: command.objectKind, objectId: command.objectId,
+      placement, label, text, instruction, number, omitLabel:command.omitLabel===true, omitSpace:command.omitSpace===true }),
   });
 }
 
-function editWordHeadingContents(ast, command) {
+function editWordHeadingContents(ast, command, filePath) {
   if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing a DOCX table of contents');
   const inserting = command.kind === 'word.insertHeadingContents';
   const tables = ast.word.contentsTables ?? [];
-  const table = inserting ? undefined : tables.find(item => item.id === command.tableId);
+  const manualTables=ast.word.manualContents??[];
+  const remove=command.kind==='word.updateHeadingContents'&&command.scope==='remove';
+  const table = inserting ? undefined : (remove?[...tables,...manualTables]:tables).find(item => item.id === command.tableId);
+  if (command.manual!==undefined && (typeof command.manual!=='boolean'||!inserting))
+    throw new TypeError('Manual contents can only be inserted, not refreshed');
+  if(command.contentsPage!==undefined&&(!inserting||!['classic','simple'].includes(command.contentsPage)))
+    throw new TypeError('Invalid DOCX contents page mode');
+  if(command.before!==undefined&&(!inserting||typeof command.before!=='boolean'||!command.afterParagraphId))
+    throw new TypeError('Choose a body paragraph for the table of contents');
   if (!inserting && (!table || table.locked)) throw new Error('The DOCX table of contents is unavailable or locked');
-  if (!inserting && command.scope === 'pages') {
+  if (remove) {
+    return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
+      writeCommand:bindDerivedPlan(ast,{kind:'word.writeHeadingContents',remove:true,manual:table.manual===true,
+        startParagraphId:table.startParagraphId,previousInstruction:table.instruction}) });
+  }
+  if (command.kind === 'word.updateHeadingContents' && command.scope === 'pages') {
     const paragraphs = new Set(table.paragraphIds);
     const fieldIds = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart
       && paragraphs.has(field.paragraphId) && /^PAGEREF(?:\s|$)/iu.test(field.instruction) && !field.locked).map(field => field.id);
@@ -572,7 +946,7 @@ function editWordHeadingContents(ast, command) {
     const { writes } = evaluateWordFieldResults(ast, { ...command, fieldIds });
     if (!writes.length) return Object.freeze({ ...noChange(ast), skipWrite: true });
     return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
-      writeCommand: { kind: 'word.applyFieldEdits', edits: nativeWordFieldEdits(writes) },
+      writeCommand: fieldEditPlan(ast, nativeWordFieldEdits(writes)),
     });
   }
   const referenced = command.kind === 'word.refreshReferencedContents';
@@ -582,11 +956,33 @@ function editWordHeadingContents(ast, command) {
   if (referenced && references.length !== 1) throw new Error('Select one reference document for this table of contents');
   const maxDepth = command.depth ?? 3;
   if (inserting && (!Number.isInteger(maxDepth) || maxDepth < 1 || maxDepth > 9)) throw new Error('DOCX table of contents depth must be between 1 and 9');
-  const instruction = table?.instruction ?? ('TOC \\o "1-' + maxDepth + '" \\h \\z \\u');
+  const optionsDraft = command.contentsOptions;
+  let instruction = table?.instruction ?? ('TOC \\o "1-' + maxDepth + '" \\h \\z \\u');
+  if (optionsDraft) {
+    if (!Number.isInteger(maxDepth) || maxDepth<1 || maxDepth>9) throw new RangeError('Invalid DOCX heading level');
+    const mapping = [];
+    for (const {styleId,level} of optionsDraft.styles ?? []) {
+      const style = ast.word.styles.find(style=>style.type==='paragraph' && style.id===styleId);
+      const name = style?.name ?? style?.id;
+      if (!name || /[,;"\\\r\n]/u.test(name) || !Number.isInteger(level) || level<1 || level>9) throw new Error('Invalid DOCX style mapping');
+      mapping.push(name,level);
+    }
+    if (optionsDraft.caption && !/^[\p{L}_][\p{L}\p{M}\p{N}_-]{0,39}$/u.test(optionsDraft.caption)) throw new Error('Invalid caption label');
+    instruction = optionsDraft.caption ? 'TOC \\c "' + optionsDraft.caption + '"' : 'TOC \\o "1-' + maxDepth + '" \\u'
+      + (mapping.length ? ' \\t "' + mapping.join(',') + '"' : '');
+    if(optionsDraft.entryId){
+      if(!/^[A-Z]$/u.test(optionsDraft.entryId))throw new Error('Invalid contents entry identifier');
+      instruction='TOC \\f '+optionsDraft.entryId;
+    }else if(optionsDraft.styleOnly){
+      if(!mapping.length)throw new Error('请选择题注样式');
+      instruction='TOC \\t "'+mapping.join(',')+'"';
+    }
+    instruction += (optionsDraft.hyperlinks ? ' \\h' : '') + (optionsDraft.pages === false ? ' \\n' : '') + ' \\z';
+  }
   const options = wordHeadingContentsOptions(instruction);
   if (!options) throw new Error('This DOCX table of contents uses entry types that cannot be rebuilt');
   const afterParagraphId = inserting ? command.afterParagraphId : undefined;
-  const excluded = new Set(tables.flatMap(item => item.paragraphIds));
+  const excluded = new Set([...tables,...manualTables].flatMap(item=>item.ownerParagraphIds??item.paragraphIds));
   if (afterParagraphId && (excluded.has(afterParagraphId)
     || !ast.word.blocks.some(block => block.type === 'paragraph' && block.id === afterParagraphId && !block.contentControl))) {
     throw new Error('Place the table of contents directly in the DOCX document body');
@@ -599,24 +995,82 @@ function editWordHeadingContents(ast, command) {
   const firstColumn = pageLayout.columns?.items?.[0]?.width;
   const width = firstColumn ?? (innerWidth - (columnCount - 1) * (pageLayout.columns?.spacing ?? 0)) / columnCount;
   const tabStop = Math.round(Math.min(Math.max(width * 20, 240), 31680));
+  if (command.manual) {
+    if(optionsDraft || command.depth!==undefined&&command.depth!==3) throw new Error('Manual contents use three editable rows');
+    const prefix=command.language==='en'?'Heading ':'标题 ';
+    const rows=[1,2,3].map(level=>({level,referenced:true,text:prefix+level,page:String(level)}));
+    return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'insert'),
+      writeCommand:bindDerivedPlan(ast,{kind:'word.writeHeadingContents',manual:true,rows,tabStop,afterParagraphId,
+        contentsPage:command.contentsPage,before:command.before===true,english:command.language==='en'}) });
+  }
+  // Refresh only this label's SEQ fields in the same transaction as the table.
+  // An ordinary TOC, other labels, and unrelated fields must keep their results.
+  const sequence = options.caption ? ast.word.fields.filter(field =>
+    field.sourcePartPath === ast.container.documentPart && !field.locked && !excluded.has(field.paragraphId)
+    && /^SEQ\s+"?([^\s"]+)/iu.exec(field.instruction)?.[1].toLowerCase() === options.caption.toLowerCase()) : [];
+  const sequenceWrites = sequence.length ? evaluateWordFieldResults(ast, { fieldIds: sequence.map(field => field.id) }).writes : [];
+  const refreshed = new Map(sequenceWrites.map(write => [write.paragraphId + ':' + write.ordinal, write.result]));
+  const results = new Map(sequence.map(field => [field.id, refreshed.get(field.paragraphId + ':' + field.ordinal)]));
   const rows = [];
+  const entries = new Map();
+  if(options.entryId)for(const field of ast.word.fields){
+    if(field.sourcePartPath!==ast.container.documentPart)continue;
+    const entry=readWordReferenceEntry(field.instruction);
+    if(entry?.kind!=='contents'||entry.identifier?.toUpperCase()!==options.entryId.toUpperCase())continue;
+    if(!entries.has(field.paragraphId))entries.set(field.paragraphId,[]);
+    entries.get(field.paragraphId).push(entry);
+  }
   for (const block of ast.word.blocks) {
     if (block.type !== 'paragraph' || excluded.has(block.id)) continue;
-    const level = block.outlineLevel === undefined ? undefined : block.outlineLevel + 1;
-    if (!level || level < options.levels[0] || level > options.levels[1]) continue;
-    const text = block.runs.filter(run => !run.hidden && !run.noteReference).map(run => run.text).join('').replace(/\s+/gu, ' ').trim();
+    if(options.entryId){
+      for(const entry of entries.get(block.id)??[]){
+        const omit=entry.omitPage||options.omit&&entry.level>=options.omit[0]&&entry.level<=options.omit[1];
+        const page=omit?undefined:command.pagination?.paragraphs?.[block.id]?.label;
+        if(!omit&&(!page||typeof page!=='string'||page.length>30))throw new Error('请先完成全文分页');
+        rows.push({paragraphId:block.id,level:entry.level,text:entry.text,page});
+      }
+      continue;
+    }
+    const level = wordContentsLevel(block,ast.word.styles,options);
+    if (!level) continue;
+    const text = block.runs.filter(run => !run.hidden && !run.noteReference).map(run => {
+      const value = results.get(run.fieldId);
+      return value === undefined ? run.text : run.fieldContinuation ? '' : value;
+    }).join('').replace(/\s+/gu, ' ').trim();
     if (!text) continue;
     const noPage = options.omit && level >= options.omit[0] && level <= options.omit[1];
     const page = noPage ? undefined : command.pagination?.paragraphs?.[block.id]?.label;
     if (!noPage && (typeof page !== 'string' || !page || page.length > 30)) throw new Error('Paginate the full DOCX before building its table of contents');
     rows.push({ paragraphId: block.id, level, text, page });
   }
-  if (referenced) rows.push(...wordReferencedHeadingRows(readWordReferencedDocument(ast, command), options, command.referencePagination));
+  const target = referenced ? readWordReferenceTarget(ast, command, filePath) : undefined;
+  if (target) rows.push(...wordReferencedHeadingRows(target.document, options, command.referencePagination));
   if (!rows.length || rows.length > 1000) throw new Error('A DOCX table of contents requires between 1 and 1,000 matching headings');
   return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, inserting ? 'insert' : 'replace'),
-    writeCommand: { kind: 'word.writeHeadingContents', instruction, rows, tabStop, afterParagraphId,
-      startParagraphId: table?.startParagraphId, hyperlinks: options.hyperlinks },
+    writeCommand: bindDerivedPlan(ast, { kind: 'word.writeHeadingContents', instruction, previousInstruction:table?.instruction, rows, tabStop, afterParagraphId,
+      ...(target ? { reference: target.reference } : {}),
+      contentsPage:inserting ? command.contentsPage : undefined, before:command.before===true,english:command.language==='en',
+      sequenceEdits: nativeWordFieldEdits(sequenceWrites),
+      replaceTabs:!!optionsDraft,leader:optionsDraft?.leader ?? table?.leader, alignRight:optionsDraft?.alignRight ?? table?.alignRight,
+      startParagraphId: table?.startParagraphId, hyperlinks: options.hyperlinks }),
   });
+}
+
+// A field result is inline. Project only the source text and explicit run
+// formatting, never relationship IDs, drawing references or nested fields.
+function glossaryFieldRuns(entry, result) {
+  const runs = [];
+  const keys = ['fontFamily','fontSize','bold','italic','underline','strike','color','highlight','superscript','subscript'];
+  for (const paragraph of entry?.blocks ?? []) {
+    if (paragraph.type !== 'paragraph') return;
+    if (runs.length) runs.push({text:'\n'});
+    for (const run of paragraph.runs ?? []) {
+      const next = {text:run.text};
+      for (const key of keys) if (run.directFormat?.[key] !== undefined) next[key] = run.directFormat[key];
+      runs.push(next);
+    }
+  }
+  if (runs.length && runs.map(run=>run.text).join('') === result) return runs;
 }
 
 function editWordInteractiveField(ast, command) {
@@ -636,6 +1090,9 @@ function editWordInteractiveField(ast, command) {
   if (result === undefined) throw new Error('The requested DOCX field entry is unavailable');
   const edit = { paragraphId: current.paragraphId, ordinal: current.ordinal, instruction: current.instruction,
     changes: { result, dirty: false, ...(answerBookmark ? { answerBookmark } : {}) } };
+  if (parsed.kind === 'autoTextList') {
+    edit.glossaryRuns = glossaryFieldRuns(ast.word.glossary.find(item=>item.id === command.entryId), result);
+  }
   const matching = answerBookmark ? ast.word.fields.filter(field => {
     if (field.sourcePartPath !== ast.container.documentPart || field.locked || !/^REF(?:\s|$)/iu.test(field.instruction)) return false;
     const target = parseWordFieldInstruction(field.instruction)?.args[0];
@@ -645,7 +1102,7 @@ function editWordInteractiveField(ast, command) {
     ...ast, word: { ...ast.word, fields: ast.word.fields.map(field => field.id === current.id ? { ...field, result } : field) },
   }, { fieldIds: matching }).writes) : [];
   return Object.freeze({ ...reparseWordChange(ast, command, 'docx:' + current.id, 'replace'),
-    writeCommand: { kind: 'word.applyFieldEdits', edits: [edit, ...related] },
+    writeCommand: fieldEditPlan(ast, [edit, ...related]),
   });
 }
 
@@ -720,7 +1177,7 @@ function settingsChange(ast, { field, before, after, inverse }) {
 
 const SECTION_LAYOUT_FIELDS = Object.freeze([
   'orientation', 'pageWidth', 'pageHeight', 'margins', 'gutter',
-  'headerDistance', 'footerDistance', 'columns', 'sectionStart', 'pageNumberStart', 'grid',
+  'headerDistance', 'footerDistance', 'columns', 'sectionStart', 'pageNumberStart', 'pageNumberFormat', 'verticalAlignment', 'grid',
 ]);
 
 function setSectionLayout(ast, command) {
@@ -766,6 +1223,15 @@ function setSectionLayout(ast, command) {
   if (command.sectionStart !== undefined) pageLayout.sectionStart = command.sectionStart;
   if (command.pageNumberStart === null) delete pageLayout.pageNumberStart;
   else if (command.pageNumberStart !== undefined) pageLayout.pageNumberStart = command.pageNumberStart;
+  for (const [key, accepted] of [
+    ['pageNumberFormat', ['decimal','decimalZero','upperRoman','lowerRoman','upperLetter','lowerLetter','numberInDash','none']],
+    ['verticalAlignment', ['top','center','bottom','both']],
+  ]) {
+    if (command[key] === undefined) continue;
+    if (command[key] === null) delete pageLayout[key];
+    else if (accepted.includes(command[key])) pageLayout[key] = command[key];
+    else throw new TypeError('Unsupported DOCX section property: ' + key);
+  }
   if (JSON.stringify(before) === JSON.stringify(pageLayout)) return noChange(ast);
 
   const inverse = { kind: 'word.setSectionLayout', sectionId: section.id };
@@ -775,7 +1241,7 @@ function setSectionLayout(ast, command) {
     else if (field === 'margins') inverse.margins = Object.fromEntries(
       Object.keys(command.margins).map((side) => [side, before.margins[side]]),
     );
-    else if (field === 'pageNumberStart' || field === 'grid') inverse[field] = before[field] ?? null;
+    else if (['pageNumberStart','pageNumberFormat','verticalAlignment','grid'].includes(field)) inverse[field] = before[field] ?? null;
     else inverse[field] = structuredClone(before[field]);
   }
   return Object.freeze({
@@ -793,9 +1259,9 @@ function roundTwipPoint(value) {
   return Math.round(value * 20) / 20;
 }
 
-const TABLE_FIELDS = Object.freeze(['width', 'alignment', 'layout', 'indent', 'cellSpacing', 'shading', 'borders']);
+const TABLE_FIELDS = Object.freeze(['width', 'alignment', 'layout', 'indent', 'cellSpacing', 'cellMargins', 'shading', 'borders']);
 const ROW_FIELDS = Object.freeze(['height', 'heightRule', 'repeatHeader', 'cantSplit']);
-const CELL_FIELDS = Object.freeze(['width', 'verticalAlign', 'textDirection', 'shading', 'borders', 'margins']);
+const CELL_FIELDS = Object.freeze(['width', 'verticalAlign', 'textDirection', 'shading', 'borders', 'margins', 'fitText']);
 const TABLE_GRID_EDITS = new Set(['word.insertTableRow', 'word.deleteTableRow', 'word.insertTableColumn',
   'word.deleteTableColumn', 'word.mergeTableCells', 'word.splitTableCell']);
 
@@ -806,7 +1272,7 @@ function assertBodyTableInsertion(ast, paragraphId) {
 }
 
 function setTableProperties(ast, command) {
-  if (command.properties?.styleId !== undefined) return undefined;
+  if (command.properties?.styleId !== undefined || command.properties?.look !== undefined || command.properties?.description !== undefined || command.properties?.caption !== undefined) return undefined;
   const table = findTable(ast.word.blocks, command.tableId);
   if (!table) throw new Error(`DOCX table was not found: ${command.tableId}`);
   return tablePropertyChange(ast, command, table, 'table', TABLE_FIELDS);
@@ -873,6 +1339,9 @@ function applyDirectPropertyPatch(current, patch, fields) {
 function mergeTablePropertyLayer(inherited, direct, kind) {
   const merged = { ...inherited, ...direct };
   if (inherited.borders || direct.borders) merged.borders = { ...(inherited.borders ?? {}), ...(direct.borders ?? {}) };
+  if (kind === 'table' && (inherited.cellMargins || direct.cellMargins)) {
+    merged.cellMargins = { ...(inherited.cellMargins ?? {}), ...(direct.cellMargins ?? {}) };
+  }
   if (kind === 'cell' && (inherited.margins || direct.margins)) {
     merged.margins = { ...(inherited.margins ?? {}), ...(direct.margins ?? {}) };
   }
@@ -1098,7 +1567,7 @@ const DIRECT_RUN_FORMAT_KEYS = Object.freeze([
   'fontFamily', 'eastAsiaFont', 'complexScriptFont', 'language',
   'eastAsiaLanguage', 'bidiLanguage', 'rightToLeft', 'complexScript',
   'eastAsianLayout', 'fontSize', 'complexScriptFontSize', 'kerning',
-  'characterSpacing', 'scaling', 'position', 'color', 'highlight', 'highlightName', 'verticalAlign', 'glyphFill', 'glyphOutline',
+  'characterSpacing', 'fitWidth','scaling', 'position', 'color', 'highlight', 'highlightName', 'shading', 'border', 'verticalAlign', 'glyphFill', 'glyphOutline', 'glyphShadow','glyphGlow','glyphReflection','glyphDepth',
 ]);
 
 function canonicalRun(run) {

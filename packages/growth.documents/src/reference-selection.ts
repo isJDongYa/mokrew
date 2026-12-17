@@ -7,42 +7,10 @@ const list = (value: unknown): Fields[] => Array.isArray(value) ? value.map(fiel
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
 const unavailable = () => new Error('文档选区已失效，请重新选择');
 
-function *wordNodes(blocks: Fields[]): Generator<Fields> {
-  for (const block of blocks) {
-    yield block;
-    for (const row of list(block.rows)) for (const cell of list(row.cells)) {
-      yield cell;
-      yield* wordNodes(list(cell.blocks));
-    }
-    for (const drawing of [...list(block.drawings), ...list(block.runs).flatMap(run => [fields(run.image), fields(run.drawing)])]) {
-      const id = drawing.drawingId ?? drawing.id;
-      if (id) yield { ...drawing, id };
-    }
-  }
-}
-
-async function wordSelection(project: Project, anchor: Extract<OfficeAnchor, { format: 'docx' }>): Promise<string> {
-  const word = fields(fields(await project({ view: 'workbench', reviewMode: anchor.reviewMode })).word);
-  const nodes = [...wordNodes(list(word.blocks))];
-  if (anchor.start && anchor.end) {
-    const paragraphs = nodes.filter(node => node.type === 'paragraph');
-    const first = paragraphs.findIndex(node => node.id === anchor.start!.paragraphId);
-    const last = paragraphs.findIndex(node => node.id === anchor.end!.paragraphId);
-    if (first < 0 || last < first || anchor.start.offset > text(paragraphs[first]?.text).length
-      || anchor.end.offset > text(paragraphs[last]?.text).length || first === last && anchor.end.offset < anchor.start.offset) throw unavailable();
-    return paragraphs.slice(first, last + 1).map((node, index) =>
-      text(node.text).slice(index === 0 ? anchor.start!.offset : 0, first + index === last ? anchor.end!.offset : undefined)).join('\n');
-  }
-  const ids = anchor.nodes ?? [];
-  const table = nodes.find(node => node.id === anchor.tableId && node.type === 'table');
-  const cells = list(table?.rows).flatMap(row => list(row.cells));
-  const bounds = ids.map(id => cells.findIndex(cell => cell.id === id));
-  const selected = bounds.length === 2 && bounds.every(index => index >= 0)
-    ? cells.slice(Math.min(...bounds), Math.max(...bounds) + 1)
-    : ids.map(id => nodes.find(node => node.id === id));
-  if (selected.some(node => !node)) throw unavailable();
-  return selected.flatMap(node => [text(node?.text), ...[...wordNodes(list(node?.blocks))].map(block => text(block.text))])
-    .filter(Boolean).join('\n');
+async function wordSelection(project: Project, anchor: Extract<OfficeAnchor, { format: 'docx' }>, materialize: boolean) {
+  const result = fields(await project({ view: 'word-reference-selection', anchor, materialize }));
+  if (typeof result.text !== 'string') throw unavailable();
+  return result.text;
 }
 
 function slideShapes(elements: Fields[]): Fields[] {
@@ -128,7 +96,7 @@ async function pdfSelection(project: Project, anchor: Extract<OfficeAnchor, { fo
 export async function readOfficeSelection(project: Project, anchor: OfficeAnchor, materialize: boolean): Promise<string | undefined> {
   let excerpt: string;
   switch (anchor.format) {
-    case 'docx': excerpt = await wordSelection(project, anchor); break;
+    case 'docx': excerpt = await wordSelection(project, anchor, materialize); break;
     case 'pptx': excerpt = await slideSelection(project, anchor); break;
     case 'pdf': excerpt = await pdfSelection(project, anchor); break;
     case 'xlsx': excerpt = text(fields(await project({ view: 'selection-reference', sheet: anchor.sheet, ranges: anchor.ranges, materialize })).text); break;

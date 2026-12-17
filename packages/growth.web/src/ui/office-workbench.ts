@@ -4,17 +4,49 @@ import type { WordRevisionRange } from '@mokrew/document/docx/revision-selection
 import { button, element } from './dom.js';
 import { OfficeTools } from './office-ribbon.js';
 import type { Caption, Fields } from './office-ribbon.js';
+import type { WordTypography } from './word-typography.js';
 import type { WordListRange } from './word-list-marker.js';
 import type { WordCellRange, WordTableMetrics } from './word-table-selection.js';
 
-export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'layers' | 'notes';
-export type OfficeFile = { path: string; name: string; mime: string; base64: string };
+export type OfficeDisplay = 'navigation' | 'properties' | 'ruler' | 'guides' | 'grid' | 'marks' | 'fieldShading' | 'layers' | 'notes';
+export type OfficeFile = { sourceSha256?: string; path: string; name: string; mime: string; base64: string };
 export type OfficeView = {
   tools: OfficeTools;
   pageTools: HTMLElement;
   show: (area: OfficeDisplay) => boolean;
   toggle: (area: OfficeDisplay) => void;
   search: (replace?: boolean) => void;
+  wordObjects?: {
+    active: () => boolean; toggle: () => void; boxActive: () => boolean;
+    toggleBox: () => void; toggleCells: () => void;
+    arrangement: () => {
+      count:number; group?:Fields; ungroup?:Fields;
+      aligned:(axis:'x'|'y',edge:0|.5|1|'distribute')=>Fields|undefined;
+      turn:(by:number)=>Fields|undefined;
+    };
+  };
+  previewWordBackground?: (color?: string) => void;
+  previewWordParagraphSurface?: (paragraphIds: string[], format?: Fields) => void;
+  readonly wordTypography?: WordTypography;
+  previewWordFont?: (format?: Fields, paragraph?: boolean) => void;
+  wordPictureImage?: (drawingId:string)=>HTMLImageElement|null;
+  previewWordWrap?: (drawingId: string, wrap?: string) => void;
+  wordStyles?: ReturnType<typeof import('./word-style-pane.js').wordStylePane>;
+  wordTaskPane?:(name:'properties'|'styles'|'objects')=>void;
+  wordLinkLocation?:()=>{path?:string;workspace?:string};
+  wordFullScreen?:()=>void;
+  wordClip?:(target:Fields)=>void;
+  wordPen?:ReturnType<typeof import('./word-draw-tools.js').bindWordPen>;
+  wordSectionNavigation?:()=>void;
+  wordExportPdf?:()=>void;
+  wordNavigationPane?:(mode:'outline'|'pages'|'sections'|'bookmarks'|'find')=>void;
+  wordNavigationPosition?:()=> 'left'|'right'|'hidden';
+  wordDockNavigation?:(position:'left'|'right'|'hidden')=>void;
+  wordSwitchTab?: (id:'mailings'|'reference'|'draw'|'review'|'layout'|'developer')=>void;
+  wordStepNote?: (type:'footnote'|'endnote',direction:-1|1)=>void;
+  wordGoTo?: (anchor:HTMLElement)=>void;
+  selectWordTablePart?: (scope: 'cell' | 'row' | 'column' | 'table') => void;
+  holdWordColorTarget?: () => (() => void) | undefined;
   sheetData: (kind:'shareRange'|'surveyIntake',request:Fields) => Promise<Fields>;
   sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
   sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
@@ -25,22 +57,27 @@ export type OfficeView = {
     export: (mapId: string) => Promise<{ name: string; xml: string }>;
   };
   navigate: (page: number) => void;
-  file: (caption: Caption, anchor: HTMLElement, accept: readonly string[], run: (data: OfficeFile) => Promise<void>) => void;
+  file: (caption: Caption, anchor: HTMLElement, accept: readonly string[], run: (data: OfficeFile) => Promise<void>, purpose?: 'word-field') => void;
   files: (caption: Caption, accept: readonly string[], run: (data: OfficeFile[]) => Promise<void>) => void;
 };
 
 export type WordSelection = {
+  webLayout?: boolean;
   paragraph?: Fields;
   picture?: Fields;
   chart?: Fields;
   diagram?: Fields;
+  shape?: Fields;
   textBox?: Fields;
   textBoxes?: Fields[];
   floatingPeers?: string[];
   start?: number;
   end?: number;
+  typingFormat?: Fields;
   listRange?: WordListRange;
   revisionRange?: WordRevisionRange;
+  nestedTextRange?: boolean;
+  backward?: boolean;
   cellRange?: WordCellRange;
   tableMetrics?: WordTableMetrics;
   table?: Fields;
@@ -106,6 +143,7 @@ export function officeViewTools(view: OfficeView, areas: readonly OfficeDisplay[
     guides: [['参考线', 'Guides'], 'grid-2x2'],
     grid: [['网格', 'Grid'], 'grid-3x3'],
     marks: [['显示格式标记', 'Show formatting marks'], 'pilcrow'],
+    fieldShading: [['显示域底纹', 'Show field shading'], 'braces'],
     layers: [['图层', 'Layers'], 'layers'],
     notes: [['显示讲者备注', 'Show speaker notes'], 'notebook-pen'],
   } as const;

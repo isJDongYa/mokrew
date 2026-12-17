@@ -1,11 +1,24 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/wordAltChunk.mjs
+import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 import iconv from 'iconv-lite';
 import { parse as parseHtml } from 'parse5';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
 export function parseWordAltChunkSource(pkg, partPath) {
     const contentType = officeContentTypeForPart(pkg, partPath) ?? 'application/octet-stream';
     const sourceKind = altChunkSourceKind(contentType);
+    if (sourceKind === 'wordprocessingml' && (pkg.peekXmlTree || pkg.readXmlPart)) {
+        try {
+            const native = pkg.peekXmlTree?.(partPath);
+            if (native) return parseWordprocessingMlAltChunk(native, contentType, pkg, partPath);
+            const part = pkg.readXmlPart?.(partPath);
+            if (part) return parseWordprocessingMlAltChunk(part.tree, contentType, pkg, partPath);
+        } catch (error) {
+            const bytes = pkg.readBuffer(partPath);
+            if (!bytes) throw error;
+            return retainedWordChunk(bytes, contentType, sourceKind, error);
+        }
+    }
     const buffer = pkg.readBuffer(partPath);
     if (!buffer)
         throw new Error(`DOCX altChunk part is missing: ${partPath}`);
@@ -30,17 +43,9 @@ export function parseWordAltChunkSource(pkg, partPath) {
         return parseRtfAltChunk(source, contentType);
     if (sourceKind === 'wordprocessingml') {
         try {
-            return parseWordprocessingMlAltChunk(source, contentType);
+            return parseWordprocessingMlAltChunk(parseOoxmlXml(source, 'altChunk'), contentType, pkg, partPath);
         } catch (error) {
-            return {
-                contentType,
-                sourceKind,
-                sourceAst: { kind: 'element', name: 'retained', attributes: { contentType, byteLength: String(buffer.byteLength) }, children: [] },
-                text: '',
-                materializable: false,
-                materialized: [],
-                recovery: { state: 'source-retained', detail: error instanceof Error ? error.message : String(error) },
-            };
+            return retainedWordChunk(buffer, contentType, sourceKind, error);
         }
     }
     const paragraphs = source.replace(/\r\n?/gu, '\n').split('\n').map((text) => ({
@@ -84,10 +89,9 @@ function decodeAltChunkText(buffer, contentType) {
     return iconv.decode(buffer, iconv.encodingExists(charset) ? charset : 'utf-8').replace(/^\uFEFF/u, '');
 }
 function officeContentTypeForPart(pkg, partPath) {
-    const source = pkg.readText('[Content_Types].xml');
-    if (!source)
-        return undefined;
-    const document = parseOoxmlXml(source, '[Content_Types].xml');
+    const types = '[Content_Types].xml';
+    if (!pkg.hasPart(types)) return undefined;
+    const document = pkg.peekXmlTree?.(types) ?? pkg.readXmlPart?.(types)?.tree ?? parseOoxmlXml(pkg.readText(types), types);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root)
         return undefined;
@@ -353,17 +357,43 @@ function parseRtfAltChunk(source, contentType) {
         text, materializable: true, materialized,
     };
 }
-function parseWordprocessingMlAltChunk(source, contentType) {
-    const document = parseOoxmlXml(source, 'altChunk');
+function retainedWordChunk(buffer, contentType, sourceKind, error) {
+    return {
+    contentType,
+    sourceKind,
+    sourceAst: { kind: 'element', name: 'retained', attributes: { contentType, byteLength: String(buffer.byteLength) }, children: [] },
+    text: '',
+    materializable: false,
+    materialized: [],
+    recovery: { state: 'source-retained', detail: error instanceof Error ? error.message : String(error) },
+};
+}
+function parseWordprocessingMlAltChunk(document, contentType, pkg, partPath) {
     const root = document.children.find((node) => node.kind === 'element');
     if (!root)
         throw new Error('DOCX WordprocessingML altChunk root is missing');
-    const body = findWordDescendant(root, 'body') ?? root;
+    const body = isWordElement(root,'body') ? root : isWordElement(root,'document') && findWordDescendant(root, 'body');
+    if (!body) throw new Error('DOCX WordprocessingML altChunk body is missing');
+    const links = parseRelationships(pkg, partPath);
+    let materializable = true;
+    function href(id) {
+        const link = links.get(id);
+        if (!link || ![OOXML_NAMESPACE.relationshipAttributes,OOXML_NAMESPACE.strictRelationshipAttributes]
+            .some(base => link.type === base + '/hyperlink')) throw new Error('DOCX altChunk hyperlink is unresolved: '+id);
+        // The part is the base URI. An internal package target cannot be
+        // flattened into an external link when replacing the chunk.
+        if (link.targetMode !== 'External') {
+            const path = link.target.split(/[?#]/u,1)[0];
+            if (!pkg.hasPart(path)) throw new Error('DOCX altChunk hyperlink target is missing: '+id);
+            materializable = false;
+        }
+        return link.target;
+    }
     const materialized = childOoxmlElements(body).flatMap((element) => {
         if (isWordElement(element, 'p'))
-            return [{ type: 'paragraph', runs: wordMlRuns(element) }];
+            return [{ type: 'paragraph', runs: wordMlRuns(element, href) }];
         if (isWordElement(element, 'tbl')) {
-            const rows = childOoxmlElements(element).filter((row) => isWordElement(row, 'tr')).map((row) => childOoxmlElements(row).filter((cell) => isWordElement(cell, 'tc')).map((cell) => wordMlRuns(cell)));
+            const rows = childOoxmlElements(element).filter((row) => isWordElement(row, 'tr')).map((row) => childOoxmlElements(row).filter((cell) => isWordElement(cell, 'tc')).map((cell) => wordMlRuns(cell, href)));
             return [{ type: 'table', rows }];
         }
         return [];
@@ -374,16 +404,19 @@ function parseWordprocessingMlAltChunk(source, contentType) {
         text: materialized.map((block) => block.type === 'paragraph'
             ? block.runs.map(({ text }) => text).join('')
             : block.rows.flatMap((row) => row.map((cell) => cell.map(({ text }) => text).join(''))).join('\t')).join('\n'),
-        materializable: true, materialized,
+        materializable, materialized,
     };
 }
-function wordMlRuns(parent) {
+function wordMlRuns(parent, href) {
     const output = [];
     const visit = (element, format) => {
         if (isWordElement(element, 'hyperlink')) {
             const anchor = getOoxmlAttribute(element, element.name.namespaceUri, 'anchor');
+            const id = getOoxmlAttribute(element, OOXML_NAMESPACE.relationshipAttributes, 'id')
+                ?? getOoxmlAttribute(element, OOXML_NAMESPACE.strictRelationshipAttributes, 'id');
+            const target = id ? href(id) : anchor ? '#' + anchor : undefined;
             for (const child of childOoxmlElements(element))
-                visit(child, { ...format, ...(anchor ? { href: `#${anchor}` } : {}) });
+                visit(child, { ...format, ...(target ? { href:target } : {}) });
             return;
         }
         if (isWordElement(element, 'r')) {

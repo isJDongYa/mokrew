@@ -1,9 +1,18 @@
 // @ts-nocheck
+import { fieldSourceStamp } from '../fieldCache.js';
+import { docxStage } from '../diagnostics.js';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
 import { parseDocxDocumentAst } from '../parser/document.js';
 import { readWordLinkedField, readWordLinkedSource, wordLinkedPicture } from '../wordLinkedFields.js';
 
-export function prepareWordLinkedFieldCache(ast, command) {
+// Resolve an explicitly supplied linked source independently of the editing target.
+function linkedDocument(bytes, name) {
+  docxStage('external-source-start');
+  try { return parseDocxDocumentAst(readOoxmlArchive(bytes), name) }
+  finally { docxStage('external-source-end') }
+}
+
+export function prepareWordLinkedFieldCache(ast, command, filePath) {
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
   if (!field || field.locked || field.hiddenByParent || ast.word.trackChanges || ast.word.settings?.documentProtection?.enforcement) {
     throw new Error('Select an unlocked Word body field with editing permitted');
@@ -11,7 +20,8 @@ export function prepareWordLinkedFieldCache(ast, command) {
   const item = readWordLinkedField(field.instruction);
   if (!item || item.mode === 'reference' || item.omitPictureCache) throw new Error('This DOCX linked field has no supported cached value');
   const bytes = readWordLinkedSource(item, command.sourceName, command.base64);
-  const start = { paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction };
+  const start = { paragraphId: field.paragraphId, ordinal: field.ordinal, instruction: field.instruction,
+    stamp:fieldSourceStamp(bytes,command.sourceName,command,field.instruction) };
   if (item.mode === 'picture') {
     const image = wordLinkedPicture(bytes);
     if (!image.width || !image.height || image.width > 50_000 || image.height > 50_000) throw new Error('Invalid linked picture dimensions');
@@ -25,8 +35,8 @@ export function prepareWordLinkedFieldCache(ast, command) {
     const value = new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/\r\n?/gu, '\n');
     runs = [{ text: value }];
   } else {
-    const entries = readOoxmlArchive(bytes);
-    const source = parseDocxDocumentAst(entries, item.name);
+    const source = linkedDocument(bytes, item.name);
+    checkWordReferenceCycle(source, filePath, item.name);
     runs = readWordLinkedRuns(source, item.bookmark, item.mode === 'link');
   }
   if (!runs.length || runs.length > 2000 || runs.reduce((sum, run) => sum + run.text.length, 0) > 200_000
@@ -71,21 +81,62 @@ function importedRunFormat(run) {
   return { bold, italic, underline, strike, doubleStrike, color, fontSize, fontFamily, highlight, verticalAlign };
 }
 
-export function readWordReferencedDocument(ast, command) {
+function subDocuments(ast) {
+  // Only a subDoc anchor in the selected document content is a reference.
+  // A spare relationship left in the package must not create a cycle or a preview.
+  return (ast.container.auxiliary?.subdocuments ?? [])
+    .filter(rel => rel.targetMode === 'External' && rel.id && rel.target)
+    .map(rel => {
+      let target;
+      try { target = decodeURIComponent(rel.target) } catch { return }
+      if (/["\x00-\x1f]/u.test(target)) return;
+      const field = readWordLinkedField('RD "' + target.replaceAll('\\', '/') + '"');
+      return field && { ...field, relationshipId: rel.id };
+    }).filter(Boolean);
+}
+
+// Only inspect the supplied AST. Never follow a link or resolve a path on disk.
+export function checkWordReferenceCycle(source, destination, donor) {
+  const name = path => String(path ?? '').split(/[\\/]/u).at(-1).normalize('NFC');
+  const parent = name(destination), child = name(donor);
+  const refs = [...subDocuments(source), ...source.word.fields.map(f => readWordLinkedField(f.instruction))
+    .filter(field => field && field.mode !== 'picture')];
+  const match = refs.find(field => [parent.toLowerCase(),child.toLowerCase()].includes(field.name.toLowerCase()));
+  if (match) throw new Error('DOCX 循环引用 ' + [parent, child || '导入的文档', match.name].join(' → '));
+}
+
+export function readWordReferencedDocument(ast, command, filePath) {
+  if (command.relationshipId) {
+    const ref = subDocuments(ast).find(item => item.relationshipId === command.relationshipId);
+    if (!ref) throw new Error('Select a local DOCX subdocument relationship');
+    const source = linkedDocument(readWordLinkedSource(ref, command.sourceName, command.base64), ref.name);
+    checkWordReferenceCycle(source, filePath, ref.name);
+    return source;
+  }
+  return readWordReferenceTarget(ast, command, filePath).document;
+}
+
+export function readWordReferenceTarget(ast, command, filePath) {
   const field = ast.word.fields.find(item => item.id === command.fieldId && item.sourcePartPath === ast.container.documentPart);
   if (!field || field.locked || field.hiddenByParent) throw new Error('Select an available DOCX reference document field');
   const parsed = readWordLinkedField(field.instruction);
   if (!parsed || parsed.mode !== 'reference') throw new Error('Select a DOCX RD field');
   const source = readWordLinkedSource(parsed, command.sourceName, command.base64);
-  return parseDocxDocumentAst(readOoxmlArchive(source), parsed.name);
+  const stamp = fieldSourceStamp(source, command.sourceName, command, field.instruction);
+  const doc = linkedDocument(source, parsed.name);
+  checkWordReferenceCycle(doc, filePath, parsed.name);
+  return { document: doc, reference: { stamp, paragraphId: field.paragraphId,
+    ordinal: field.ordinal, instruction: field.instruction } };
 }
+
+import { wordContentsLevel } from '../wordContentsGroups.js';
 
 export function wordReferencedHeadingRows(source, options, pagination) {
   const skip = new Set(source.word.contentsTables?.flatMap(item => item.paragraphIds) ?? []);
   return source.word.blocks.flatMap(block => {
     if (block.type !== 'paragraph' || skip.has(block.id)) return [];
-    const level = block.outlineLevel === undefined ? undefined : block.outlineLevel + 1;
-    if (!level || level < options.levels[0] || level > options.levels[1]) return [];
+    const level = wordContentsLevel(block,source.word.styles,options);
+    if (!level) return [];
     const text = block.runs.filter(run => !run.hidden && !run.noteReference).map(run => run.text).join('').replace(/\s+/gu, ' ').trim();
     if (!text) return [];
     const omit = options.omit && level >= options.omit[0] && level <= options.omit[1];

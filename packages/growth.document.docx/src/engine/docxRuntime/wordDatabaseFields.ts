@@ -1,4 +1,5 @@
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/index';
+import { localFieldSource } from './wordLinkedFields.js';
 import { parseWordFieldInstruction } from './wordFieldSyntax.js';
 import { readWordMergeInput } from './wordMailMergeSource.js';
 import { wordFieldText, wordFieldValue, type WordFieldElement } from './wordFieldNodes.js';
@@ -49,7 +50,7 @@ export function readWordDatabaseInstruction(instruction: string) {
   const source = flag('d');
   const query = flag('s');
   if (typeof source !== 'string' || typeof query !== 'string' || source.length > 1024 || query.length > 2048
-    || /[\x00-\x1f]/u.test(source) || /^[a-z][a-z0-9+.-]+:/iu.test(source) && !/^([a-z]:[\\/]|file:)/iu.test(source)) return undefined;
+    || /[\x00-\x1f]/u.test(source) || !localFieldSource(source)) return undefined;
   const name = source.split(/[\\/]/u).at(-1);
   if (!name || !/\.(?:csv|tsv)$/iu.test(name)) return undefined;
   const first = flag('f') === undefined ? 1 : Number(flag('f'));

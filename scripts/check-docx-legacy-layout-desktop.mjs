@@ -42,6 +42,7 @@ export async function checkDocxLegacyLayout(context) {
   const header=paper+' > header[data-word-story="header"]';
   await until(()=>evaluate('Boolean('+ui(header)+')'),'the original Word header remains editable');
   await evaluate(ui(header)+'.dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))');
+  await hit('open the active page story settings',header+'[data-word-story-active] [aria-label="页眉页脚设置"]');
   const toggle=story+' input[aria-label="奇偶页不同"]';
   await until(()=>evaluate('Boolean('+ui(toggle)+')'),'the original Word settings dialog is displayed');
   assert.equal(await evaluate(ui(toggle)+'.checked'),false);
@@ -50,6 +51,7 @@ export async function checkDocxLegacyLayout(context) {
     'update the native settings part');
   await click(story+' button[aria-label="关闭"]');
   await until(()=>evaluate('!'+ui(story)),'finish editing the parity option');
+  await hit('leave header editing','[data-word-story-active] button[aria-label="关闭页眉页脚编辑"]');
   await saveDocument();
 
   const after=unzipSync(readFileSync(file));

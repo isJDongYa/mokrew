@@ -8,7 +8,7 @@ export { controlDesignFixtures };
 
 export async function checkDocxControlDesign(context) {
   const { openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, click,
-    valueOf, toggleMax, resize, project, savedChecklistSamples, ui, waitForForm, activeDocument, host } = context;
+    valueOf, toggleMax, resize, project, savedChecklistSamples, ui, waitForForm, activeDocument, host, mouseClick, mousePoint, call } = context;
   const [mapping, protectedForm] = controlDesignFixtures;
   const q = JSON.stringify;
   const pane = '.office-page';
@@ -20,7 +20,8 @@ export async function checkDocxControlDesign(context) {
   const expectText = (wanted, reason) => until(() => evaluate(`[...document.querySelectorAll(${q(root)})]
       .some(page => page.innerText.includes(${q(wanted)}))`), reason);
   const openDesign = async () => {
-    await hit('Edit Word contents', 'button.document-mode[aria-label="编辑"]');
+    const edit = 'button.document-mode[aria-label="编辑"]';
+    if (await evaluate('Boolean(' + ui(edit) + ')')) await hit('Edit Word contents', edit);
     await hit('Open Developer ribbon', controls);
   };
   const openMapping = async () => {
@@ -64,8 +65,27 @@ export async function checkDocxControlDesign(context) {
   await valueOf(control('绑定目标'), boundPath);
   assert.equal(await evaluate(`${ui('[data-word-xml-target-preview]')}.textContent`), namedStation);
   await shot('docx-76-xml-mapping-targets');
+  const original=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const mapped=async()=>{
+    const {content}=await host.runtime.dispatch('document.preview',{id:original.id});
+    return content.word.contentControls.find(c=>c.title==='Inspection station');
+  };
+  await click(target + ' [aria-label="关闭"]');
+  await until(()=>evaluate('!'+ui(target)),'cancel pending XML mapping');
+  assert.equal((await mapped()).dataBinding,undefined);
+  assert.equal((await host.runtime.dispatch('document.status',{id:original.id})).revision,original.revision);
+  await openMapping();
+  await valueOf(controlsList,ids['Inspection station']);
+  await valueOf(control('XML 部件'),boundStoreId);
+  await valueOf(control('绑定目标'),boundPath);
   await hit('Bind native XML target to the selected content control', target + ' button[aria-label="绑定到控件"]:not(:disabled)');
   await expectText('Inspection station: ' + namedStation, 'The actual paper paints the newly bound store value');
+  await mouseClick('.office-quick-actions button[aria-label="撤销"]');
+  await until(async()=>!(await mapped()).dataBinding,'undo binding');
+  await expectText('Inspection station: Choose station','show the original cache');
+  await mouseClick('.office-quick-actions button[aria-label="重做"]');
+  await until(async()=>(await mapped()).dataBinding?.xpath===boundPath,'redo binding');
+  await expectText('Inspection station: '+namedStation,'restore the linked value');
   await saveDocument();
   const mappedNative = readFileSync(join(project, mapping));
   const mappedArchive = unzipSync(mappedNative);
@@ -87,20 +107,108 @@ export async function checkDocxControlDesign(context) {
   await openOffice(protectedForm, pane);
   await openDesign();
   const allowed = name => root + ' [data-word-fill-control][aria-label=' + q(name) + ']';
-  const fill = async (label, value) => {
-    await hit('Fill ' + label, allowed(label));
-    const field = control(label, '.form-popover');
-    await until(() => evaluate('Boolean(' + ui(field) + ')'), 'Allowed control has a single value editor');
-    await valueOf(field, value);
-    await evaluate(ui('.form-popover form') + '.requestSubmit()');
-    await waitForForm();
+  const operator = allowed('Shift operator');
+  const complete = allowed('Handover complete');
+  const locked = root + ' .word-paper-control[title="此内容控件已锁定"]';
+  const state = async () => host.runtime.dispatch('document.status', { id: await activeDocument() });
+  const focus = selector => evaluate('document.activeElement === ' + ui(selector));
+  const key = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+    for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode, modifiers });
   };
-  assert.equal(await evaluate(`Boolean(${ui(allowed('Supervisory approval'))} || ${ui(root + ' [contenteditable="true"]')})`), false);
-  await fill('Shift operator', enteredOperator);
-  await fill('Handover complete', 'true');
+  assert.equal(await evaluate(`Boolean(${ui(allowed('Supervisory approval'))} || ${ui('.document-body[data-word-paper-editor]')})`), false);
+  assert.ok(await evaluate(ui(operator) + '.isContentEditable'));
+  await mouseClick(operator);
+  await key('Tab', 9);
+  await until(() => focus(complete), 'Tab reaches the next permitted control in paper order');
+  await key('Tab', 9, 8);
+  await until(() => focus(operator), 'Shift+Tab returns to the first permitted control');
+  const beforeLocked = await state();
+  const originalLine = await evaluate(ui(operator)+'.closest("p").textContent');
+  const blocked=[];
+  for(const attempt of ['delete','replace','paste']){
+    await mouseClick(operator);
+    const selected=await evaluate(`(()=>{
+      const node=${ui(operator)}, p=node.closest('p');
+      const range=new Range();
+      if(${q(attempt)}==='delete')range.selectNode(node);
+      else if(${q(attempt)}==='replace'){
+        const prefix=document.createTreeWalker(p,NodeFilter.SHOW_TEXT).nextNode();
+        const value=document.createTreeWalker(node,NodeFilter.SHOW_TEXT).nextNode();
+        range.setStart(prefix,Math.max(0,prefix.length-1));range.setEnd(value,2);
+      }else range.selectNodeContents(p);
+      const selection=getSelection();
+      selection.removeAllRanges();selection.addRange(range);
+      return {requested:range.toString(),visible:selection.toString()};
+    })()`);
+    assert.ok(selected.visible.length>0);
+    if(attempt==='replace')assert.equal(selected.requested,' In');
+    else assert.ok(selected.requested.includes('Initial operator'));
+    if(attempt==='delete')await key('Delete',46);
+    else if(attempt==='replace')await call('Input.insertText',{text:'跨边界'});
+    else await evaluate(`(()=>{
+      const data=new DataTransfer();
+      data.setData('text/plain','整段粘贴\\n第二段');
+      const target=${ui(operator)}.closest('p');
+      target.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+      target.dispatchEvent(new InputEvent('beforeinput',{inputType:'insertFromPaste',dataTransfer:data,bubbles:true,cancelable:true}));
+    })()`);
+    await evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    const now=await state();
+    assert.equal(now.cursor,beforeLocked.cursor,attempt);
+    assert.equal(now.revision,beforeLocked.revision,attempt);
+    assert.equal(await evaluate(ui(operator)+'.closest("p").textContent'),originalLine,attempt);
+    blocked.push({attempt,selected,revision:now.revision});
+  }
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'k211-form-boundaries.json'),JSON.stringify(blocked,null,2));
+  await shot('docx-76-cross-control-rejections');
+  assert.ok(await evaluate(ui(locked) + '.title.includes("锁定")'));
+  await mouseClick(locked);
+  assert.equal(await evaluate(ui(locked) + '.isContentEditable'), false);
+  await call('Input.insertText', { text: 'SCOPE CHECK' });
+  assert.equal((await state()).cursor, beforeLocked.cursor);
+  const ordinary = await evaluate(`(() => {
+    const node = [...document.querySelectorAll(${q(root + ' p')})]
+      .find(paragraph => paragraph.textContent.trim() && !paragraph.querySelector('.word-paper-control'));
+    node.scrollIntoView({ block: 'center' });
+    const run = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+    const range = new Range();
+    range.setStart(run, 0);
+    range.setEnd(run, 1);
+    const box = range.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', {
+    type, ...ordinary, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1,
+  });
+  await call('Input.insertText', { text: 'BODY PROTECTION CHECK' });
+  assert.equal((await state()).cursor, beforeLocked.cursor);
+  assert.equal(await evaluate('document.querySelector(".document-body").textContent.includes("BODY PROTECTION CHECK")'), false);
+  const protection = 'button.document-mode[aria-label="只读"]';
+  await mouseClick(operator);
+  await mouseClick(protection);
+  await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'protected document enters reading mode');
+  assert.equal(await evaluate('Boolean(' + ui(operator) + ')'), false);
+  await mouseClick('button.document-mode[aria-label="编辑"]');
+  await until(() => evaluate(ui(operator) + '?.isContentEditable'), 'the latest form permissions restore the editable field');
+  assert.equal(await evaluate('Boolean(' + ui('.document-body[data-word-paper-editor]') + ')'), false);
+  assert.equal((await state()).cursor, beforeLocked.cursor);
+  await shot('docx-76-protected-paper-mode-restored');
+  await mouseClick(operator);
+  const primary = process.platform === 'darwin' ? 4 : 2;
+  await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65,
+    modifiers: primary, commands: ['selectAll'] });
+  await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: primary });
+  assert.equal(await evaluate('getSelection().toString()'), await evaluate(ui(operator) + '.textContent'));
+  await call('Input.insertText', { text: enteredOperator });
   await expectText('Shift operator: ' + enteredOperator, 'The permitted text field paints the new value');
+  await mouseClick(complete);
   await expectText('☒', 'The permitted checkbox paints the checked state');
+  await mouseClick('.office-quick-actions button[aria-label="撤销"]');
+  await until(() => evaluate(ui(complete) + '.getAttribute("aria-checked") === "false"'), 'Undo restores unchecked state');
+  await mouseClick('.office-quick-actions button[aria-label="重做"]');
+  await until(() => evaluate(ui(complete) + '.getAttribute("aria-checked") === "true"'), 'Redo restores checked state');
   await expectText('Fixed review record', 'Protected supervisory content remains present');
+  assert.equal(await evaluate('document.querySelector(".document-body").textContent.includes("SCOPE CHECK")'), false);
   await shot('docx-76-filled-protected-form');
   await saveDocument();
   const filled = readFileSync(join(project, protectedForm));
@@ -114,6 +222,28 @@ export async function checkDocxControlDesign(context) {
   await expectText('☒', 'The native reopened checkbox retains its checked state');
   await expectText('Fixed review record', 'The native locked supervisory control is preserved');
   await shot('docx-76-reopened-protected-form');
+  await openDesign();
+  const stopped = '.document-ribbon:not([hidden]) button[aria-label="停止保护"]:not(:disabled)';
+  await until(() => mousePoint(stopped).catch(() => undefined), 'the stop-protection command is visible after the ribbon updates');
+  await mouseClick(stopped);
+  await until(() => evaluate('Boolean(' + ui('.document-body[data-word-paper-editor]') + ')'), 'disabling document protection immediately enables body editing');
+  assert.equal(await evaluate(ui(locked) + '.isContentEditable'), false, 'the inline content lock still applies');
+  await hit('undo removal of form protection', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(() => evaluate('!' + ui('.document-body[data-word-paper-editor]')), 'undo returns to only the editable form controls');
+  await hit('redo removal of form protection', '.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await until(() => evaluate('Boolean(' + ui('.document-body[data-word-paper-editor]') + ')'), 'redo recomputes the latest permissions');
+  await saveDocument();
+  const unrestricted = unzipSync(readFileSync(join(project, protectedForm)));
+  assert.doesNotMatch(Buffer.from(unrestricted['word/settings.xml']).toString(), /w:documentProtection\b/u);
+  assert.deepEqual(unrestricted['word/document.xml'], entries['word/document.xml']);
+  assert.deepEqual(unrestricted['customXml/item76.xml'], entries['customXml/item76.xml']);
+  await reopenSavedOffice(protectedForm, pane);
+  await openDesign();
+  await until(() => evaluate('Boolean(' + ui('.document-body[data-word-paper-editor]') + ')'), 'the reopened unprotected document allows body editing');
+  await expectText('Fixed review record', 'the content lock and source text survive removal of document protection');
+  await shot('docx-76-permissions-recalculated-reopened');
+  copy('docx-76-saved-without-document-protection.docx', readFileSync(join(project, protectedForm)));
+  passed('DOCX-093-protected-tab-order-lock-and-permission-changes', 'DOCX-UI-037-protected-form-read-and-edit');
   await toggleMax(false);
 
   const linkedRepeat = 'sample1-content-controls-e2e.docx';

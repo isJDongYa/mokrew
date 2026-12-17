@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync,mkdirSync,readFileSync } from 'node:fs';
+import { copyFileSync,mkdirSync,readFileSync,writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
@@ -16,25 +16,36 @@ export const wordSourceLexicalFixtures=[strict,transitional,invalid];
 
 export async function checkDocxSourceLexicals(context) {
   const { openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,click,valueOf,toggleMax,project,savedChecklistSamples,
-    ui,waitForForm,passed }=context;
+    ui,waitForForm,passed,host,activeDocument }=context;
   const shown=(selector,value)=>until(()=>evaluate(ui(selector)+'?.innerText.includes('+JSON.stringify(value)+')'),'paint '+value);
   const webMode='.document-reading-controls button[aria-label="网页布局"]';
+  const readings=[];
   async function paintedLayout(root, web, good) {
     await shown(root,'Calibrated specimen');
     const selector=JSON.stringify(root);
     const state=await evaluate(`(() => {
       const root=document.querySelector(${selector});
-      const leaf=fragment=>Array.from(root.querySelectorAll('span')).find(span=>!span.children.length && span.innerText.trim()===fragment);
+      const runOf=fragment=>Array.from(root.querySelectorAll('span')).find(span=>span.textContent.trim()===fragment);
       const p=Array.from(root.querySelectorAll('p')).find(paragraph=>paragraph.textContent.startsWith('Public log entry'));
-      const specimen=leaf('Calibrated specimen');
+      const specimen=runOf('Calibrated specimen');
       return {
         weights: specimen && [getComputedStyle(specimen).fontWeight,specimen.style.getPropertyValue('--run-size'),specimen.style.color],
         shownText: p?.innerText, sourceText:p?.textContent,
         tables:Array.from(root.querySelectorAll('.grid-table'),table=>table.style.width),
+        rendered:Array.from(root.querySelectorAll('.grid-table'),table=>table.getBoundingClientRect().width*parseFloat(root.style.inlineSize)/root.getBoundingClientRect().width),
+        bottom:parseFloat(root.style.getPropertyValue('--page-bottom')),
       };
     })()`);
+    readings.push({web,good,...state});
+    if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'physical-units.json'),JSON.stringify(readings,null,2));
     assert.deepEqual(state.weights,good?['700','16pt','rgb(65, 102, 147)']:['400','','']);
     assert.deepEqual(state.tables,good?['62.5%','216pt']:['360pt','216pt']);
+    if (!web && good) {
+      assert.equal(state.bottom,8,'-6pt fixes the bottom text edge 8 CSS pixels from the page border');
+      const [pct,absolute]=state.rendered;
+      assert.ok(Math.abs(pct-(8.5-2)*96*.625)<1,JSON.stringify(state.rendered));
+      assert.ok(Math.abs(absolute-216*4/3)<1,JSON.stringify(state.rendered));
+    }
     for (const marker of ['Suppress this in paginated and web layouts.','Suppress this through the character style.']) {
       assert.ok(state.sourceText.includes(marker),marker);
       assert.equal(state.shownText.includes(marker),false,marker);
@@ -47,13 +58,29 @@ export async function checkDocxSourceLexicals(context) {
     const path=join(project,name);
     const source=unzipSync(readFileSync(path));
     await hit('enter native Word editing',editing);
+    const id=await activeDocument();
+    const status=()=>host.runtime.dispatch('document.status',{id});
+    const initial=await status();
+    const checkHistory=async changed=>until(async()=>{
+      const state=await status();
+      if(state.cursor!==initial.cursor+Number(changed))return false;
+      const {content}=await host.runtime.dispatch('document.preview',{id});
+      return content.word.blocks.filter(b=>b.text===amendment).length===Number(changed)
+        &&await evaluate('Array.from(document.querySelectorAll(".document-body p[data-paragraph]"),p=>p.textContent).includes('+JSON.stringify(amendment)+')')===changed;
+    },'source settings and inserted paragraph agree in the AST and on paper');
     await hit('open the native insert ribbon','[role=tab][aria-label="插入"]');
     await hit('add a native paragraph after the source settings','.document-ribbon button[aria-label="插入段落"]');
     await until(()=>evaluate('Boolean('+ui('.form-popover textarea')+')'),'show the source paragraph editor');
     await valueOf('.form-popover textarea',amendment);
     await click('.form-popover button[type=submit]');
     await waitForForm();
+    await checkHistory(true);
+    await hit('undo paragraph insertion','.office-quick-actions button[aria-label="撤销"]');
+    await checkHistory(false);
+    await hit('redo paragraph insertion','.office-quick-actions button[aria-label="重做"]');
+    await checkHistory(true);
     await saveDocument();
+    assert.equal((await status()).dirty,false);
     const written=unzipSync(readFileSync(path));
     assert.deepEqual(Object.keys(source).filter(part=>!Buffer.from(source[part]).equals(Buffer.from(written[part]))),['word/document.xml']);
     const before=Buffer.from(source['word/document.xml']).toString();

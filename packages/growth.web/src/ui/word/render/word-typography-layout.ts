@@ -2,18 +2,74 @@ import { element } from '../../dom.js';
 import type { Fields } from '../../office-ribbon.js';
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const words=new Intl.Segmenter(undefined,{granularity:'word'});
+
+// Keep real text in the editable DOM. Scale each word from its logical start,
+// and reserve its painted advance before resolving tabs or measuring lines.
+export function scaleWordText(span:HTMLElement,percent:number) {
+  if(!Number.isFinite(percent)||percent<1||percent>600||percent===100)return;
+  const walker=document.createTreeWalker(span,NodeFilter.SHOW_TEXT);
+  const nodes:Text[]=[];
+  for(let node=walker.nextNode();node;node=walker.nextNode())nodes.push(node as Text);
+  for(const node of nodes){
+    const fragments=document.createDocumentFragment();
+    for(const {segment} of words.segment(node.data)){
+      if(/[\t\r\n]/u.test(segment)){
+        fragments.append(segment);
+        continue;
+      }
+      const part=element('span','word-scaled-text',segment);
+      part.dataset.wordScale=String(percent);
+      part.style.display='inline-block';
+      part.style.whiteSpace='pre';
+      part.style.textIndent='0';
+      part.style.transform='scaleX('+(percent/100)+')';
+      part.style.textDecoration='inherit';
+      fragments.append(part);
+    }
+    node.replaceWith(fragments);
+  }
+}
+
+export function fitWordText(span:HTMLElement,width:number,group:string) {
+  if(!(width>0)||!span.textContent||/[\t\r\n]/u.test(span.textContent))return;
+  const part=element('span','word-scaled-text');
+  part.dataset.wordScale='100';
+  part.dataset.fitWidth=String(width);
+  if(group)part.dataset.fitGroup=group;
+  Object.assign(part.style,{display:'inline-block',whiteSpace:'pre',textIndent:'0',textDecoration:'inherit'});
+  part.append(...Array.from(span.childNodes));
+  span.append(part);
+}
+
+export function measureScaledWordText(nodes:HTMLElement[]){
+  // A fitText id spans adjacent differently formatted runs in the same paragraph.
+  // Measure the untransformed advances once and give every member the same scale.
+  let group:{id:string;parent:Element|null;width:number;target:number}|undefined;
+  const chunks=nodes.map(node=>{
+    const style=getComputedStyle(node),width=parseFloat(style.width);
+    const id=node.dataset.fitGroup??'',target=Number(node.dataset.fitWidth)*4/3;
+    if(target>0){
+      const parent=node.closest('p');
+      if(!id||group?.id!==id||group.parent!==parent||group.target!==target)group={id,parent,width:0,target};
+      group.width+=width;
+    }else group=undefined;
+    return {node,rtl:style.direction==='rtl',width,group};
+  });
+  for(const {node,rtl,width,group} of chunks){
+    const ratio=group&&group.width>0?group.target/group.width:Number(node.dataset.wordScale)/100;
+    const advance=width*(ratio-1);
+    if(!Number.isFinite(advance))continue;
+    if(group)node.style.transform='scaleX('+ratio+')';
+    node.style.transformOrigin=rtl?'right center':'left center';
+    node.style.marginInlineEnd=advance+'px';
+  }
+}
 const brackets = new Map([
   ['none', ['','']], ['round',['(',')']], ['square',['[',']']], ['angle',['〈','〉']], ['curly',['{','}']],
 ]);
 
-const verticalParagraphs = new Map<string, { mode: 'vertical-lr' | 'vertical-rl'; orientation: 'mixed' | 'upright'; reverse?: true }>([
-  ['tbRl', { mode: 'vertical-rl', orientation: 'mixed' }], ['rl', { mode: 'vertical-rl', orientation: 'mixed' }],
-  ['tbRlV', { mode: 'vertical-rl', orientation: 'upright' }], ['rlV', { mode: 'vertical-rl', orientation: 'upright' }],
-  ['tbLrV', { mode: 'vertical-lr', orientation: 'upright' }], ['lrV', { mode: 'vertical-lr', orientation: 'upright' }],
-  ['btLr', { mode: 'vertical-lr', orientation: 'mixed', reverse: true }], ['lr', { mode: 'vertical-lr', orientation: 'mixed', reverse: true }],
-]);
-
-export function wordVerticalParagraph(flow: string) { return verticalParagraphs.get(flow) }
+export { docxVerticalParagraph as wordVerticalParagraph } from '@mokrew/document/docx/reflow';
 
 export function paintWordEastAsianLayout(node: HTMLElement, layout: Fields, verticalParagraph: boolean, turnedGlyphs: boolean): void {
   const content = node.textContent;

@@ -64,13 +64,13 @@ export async function checkDocxPackage(context) {
     + 'const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);'
     + 'p.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));'
     + 'return p.classList.contains("office-active-object"); })()'), 'select the native Word text ' + phrase);
-  const bold = async (phrase, name, from = 0, to = 7, formatted = phrase.slice(from, to)) => {
+  const bold = async (phrase, name, from = 0, to = 7, formatted = phrase.slice(from, to), persist = saveDocument) => {
     await edit();
     await hit('open the Word Home ribbon', '[role=tab][aria-label="开始"]');
     await chooseParagraph(phrase, from, to);
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
     await hit('format the selected source run', '.document-ribbon button[aria-label^="加粗"]:not(:disabled)');
-    await saveDocument();
+    await persist();
     await reopenSavedOffice(name, paper);
     await until(() => evaluate('(() => {const paragraph = ' + paragraphFor(phrase)
       + '; return Boolean(paragraph && Array.from(paragraph.children).some(run => run.textContent.includes('
@@ -184,7 +184,8 @@ export async function checkDocxPackage(context) {
   await append(mutation);
   await saveDocument();
   await click(fileMenu);
-  await hit('apply password to a Word copy', '[role=menuitem][aria-label="保护 Word 副本"]');
+  await hit('expand document encryption', '.word-file-expand[aria-label="文档加密的更多选项"]');
+  await hit('apply password to a Word copy', '.word-file-submenu [role=menuitem][aria-label="密码加密"]');
   const protect = '.word-protection-dialog[open]';
   const newPassword = protect + ' input[aria-label="新打开密码"]';
   await until(() => evaluate('Boolean(' + ui(newPassword) + ')'), 'show the Word password choice');
@@ -257,9 +258,41 @@ export async function checkDocxPackage(context) {
 
   await openOffice(incorrectExtension, paper);
   await visibleText('Package Custody Register');
-  await bold('Registry witness', incorrectExtension);
   await edit();
   await packageDetails('实际类型应使用的扩展名', '.docx');
+  const correctName = incorrectExtension.replace(/\.docm$/, '.docx');
+  const wrongPath = join(project, incorrectExtension), correctPath = join(project, correctName);
+  const beforeSave = readFileSync(wrongPath);
+  await bold('Registry witness', correctName, 0, 7, 'Registr', async () => {
+    const id = await activeDocument();
+    const status = () => host.runtime.dispatch('document.status', {id});
+    const draft = await status();
+    assert.ok(draft.dirty);
+    const picker = '.path-picker[open]';
+    for (const cancel of [true, false]) {
+      await click('.office-quick-actions button[aria-label="保存"]');
+      const accept = picker + ' .path-picker-accept:not(:disabled)';
+      await until(() => evaluate('Boolean(' + ui(accept) + ')'), 'show correct Word destination');
+      assert.equal(await evaluate(ui(picker + ' .path-picker-details input') + '.value'), correctName);
+      assert.equal(existsSync(correctPath), false);
+      if (cancel) await shot('docx-41-correct-extension');
+      await click(cancel ? picker + ' [aria-label="取消"]' : accept);
+      await until(() => evaluate('!' + ui(picker)), 'close corrected Word destination');
+      assert.deepEqual(readFileSync(wrongPath), beforeSave);
+      if (cancel) {
+        const current = await status();
+        assert.ok(current.dirty);
+        assert.equal(current.revision, draft.revision);
+        assert.equal(current.path, wrongPath);
+      }
+    }
+    await until(async () => (await status()).path === correctPath && !(await status()).dirty, 'save corrected copy');
+    const files = unzipSync(readFileSync(correctPath));
+    assert.ok(Buffer.from(files['[Content_Types].xml']).toString().includes('wordprocessingml.document.main+xml'));
+    assert.deepEqual(files['word/media/image1.png'], unzipSync(beforeSave)['word/media/image1.png']);
+  });
+  savingCopy(correctName);
+  await shot('docx-41-corrected-reopened');
   await toggleMax(false);
   const originalDir = join(mediaFixture, '__echoink_document_fixtures__', 'docx');
   for (const [name, message] of [[legacy, '旧版二进制 Word'], [invalidCrc, 'ZIP checksum']]) {

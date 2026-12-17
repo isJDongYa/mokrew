@@ -71,7 +71,7 @@ export function parseOoxmlPackageModel(entries, limits = {}) {
         properties: Object.freeze({
             core: Object.freeze(parseSimpleProperties(entries, propertyParts.core, readXmlPart)),
             extended: Object.freeze(parseSimpleProperties(entries, propertyParts.extended, readXmlPart, true)),
-            custom: Object.freeze(parseCustomProperties(entries, propertyParts.custom, readXmlPart)),
+            custom: Object.freeze(parseCustomProperties(entries, propertyParts.custom, readXmlPart, limits.projectCustomProperties)),
         }),
         specialParts: Object.freeze({
             macros: relatedParts(entries, relationshipSets, ({ type }) => type.endsWith('/vbaProject')),
@@ -304,10 +304,11 @@ function parseSimpleProperties(entries, partPath, readXmlPart, coerce) {
 const corePropertiesNamespace = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
 const corePropertyNamespaces = new Set([corePropertiesNamespace, 'http://purl.org/dc/elements/1.1/', 'http://purl.org/dc/terms/']);
 const extendedPropertyNamespaces = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/extended-properties', 'http://purl.oclc.org/ooxml/officeDocument/extendedProperties']);
-function parseCustomProperties(entries, partPath, readXmlPart) {
+function parseCustomProperties(entries, partPath, readXmlPart, project) {
     if (!partPath || !entries.has(partPath))
         return [];
     const document = readXmlPart(partPath);
+    if (project) return project(document);
     const root = document.children.find((node) => node.kind === 'element');
     if (!root)
         return [];

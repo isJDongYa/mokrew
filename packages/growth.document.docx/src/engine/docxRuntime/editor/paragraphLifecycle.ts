@@ -12,6 +12,9 @@ export function prepareDocxParagraphLifecycleEdit(ast, command) {
 }
 
 function insertParagraph(ast, command) {
+  if (command.position!==undefined && (!['before','after'].includes(command.position) || !command.afterParagraphId)) {
+    throw new TypeError('DOCX paragraph position requires a paragraph anchor and before or after');
+  }
   if (typeof command.text !== 'string') throw new TypeError('DOCX paragraph text must be a string');
   if (command.text.length > 5_000_000) throw new RangeError('DOCX paragraph text is too long');
   const id = command.paragraphId === undefined

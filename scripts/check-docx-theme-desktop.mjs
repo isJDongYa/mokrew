@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { chooseWorkbenchTheme } from './check-docx-visual-desktop.mjs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 
@@ -34,6 +35,31 @@ export async function checkDocxTheme({ openOffice,activeDocument,reopenSavedOffi
   await openOffice(name,paper);
   await awaitPaint(2,'rgb(55, 102, 152)');
   const originalTint=(await rendered(6))[0];
+  const source=readFileSync(join(project,name));
+  const id73=await activeDocument();
+  const compareTheme=async mode=>{
+    await chooseWorkbenchTheme({hit,until,evaluate},mode);
+    await awaitPaint(2,'rgb(55, 102, 152)');
+    const paint=await evaluate(`(async()=>{
+      await document.fonts.ready;
+      const page=${q(paper)}, style=getComputedStyle(page);
+      const runs=[...page.querySelectorAll('p[data-paragraph] .word-run:not(:empty)')].map(node=>{
+        const s=getComputedStyle(node),r=node.getBoundingClientRect();
+        return [node.textContent,s.color,s.fontFamily,s.fontSize,s.backgroundColor,s.borderColor,r.width,r.height];
+      });
+      return {paper:[style.backgroundColor,style.width,style.height],runs};
+    })()`);
+    assert.ok(paint.runs.length>=7);
+    const reply=await host.runtime.dispatch('document.preview',{id:id73,view:'word-agent-ast',selector:{scope:'digest'}});
+    const {layout,...digest}=reply.content.word;
+    const {revision,dirty,cursor}=await host.runtime.dispatch('document.status',{id:id73});
+    assert.deepEqual(readFileSync(join(project,name)),source);
+    await shot('docx-73-app-'+mode);
+    return {paint,digest,revision,dirty,cursor};
+  };
+  const light=await compareTheme('light'),dark=await compareTheme('dark');
+  assert.deepEqual(dark,light);
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'k088-themes.json'),JSON.stringify({dark,light},null,2));
   const pageColor = () => evaluate(q(paper)+'.style.backgroundColor');
   const originalPaper = await pageColor();
   assert.match(originalPaper,/^rgb\(/u,'the themed paper tint is authored and visible');

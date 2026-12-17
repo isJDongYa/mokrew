@@ -1,3 +1,4 @@
+import { drawingIdentity } from './wordNativeVersions.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode } from './wordDocumentEditor.part03.js';
@@ -8,19 +9,20 @@ type XmlAttribute = { name: XmlName; value: string };
 type Xml = { kind: 'element'; name: XmlName; attributes: XmlAttribute[]; children: (Xml | {kind:'text';value:string})[] };
 type Rect = { x: number; y: number; width: number; height: number };
 type Context = { root: Xml; body: Xml; wordNamespace: string };
-type Command = { kind: string; drawingIds?: string[]; drawingId?: string };
+type Command = { kind: string; drawingIds?: string[]; drawingId?: string; operation?: string };
 type FloatingShape = {
   drawing: Xml; anchor: Xml; data: Xml; shape: Xml; identity: Xml; position: Rect; z: number; coordinateSpace: string;
 };
 
 const grouped = 'word.groupShapes';
 const ungrouped = 'word.ungroupShapes';
+const transformMembers = 'word.transformGroupMembers';
 const wpg = ns.wordprocessingGroup;
 const wsh = ns.wordprocessingShape;
 const foreground = new Set<string>([wsh, ns.picture, ns.strictPicture, wpg]);
 const placement = new Set<string>([ns.wordprocessingDrawing, ns.strictWordprocessingDrawing]);
 
-export const isWordShapeGroupCommand = (command: Command) => command.kind === grouped || command.kind === ungrouped;
+export const isWordShapeGroupCommand = (command: Command) => command.kind === grouped || command.kind === ungrouped || command.kind===transformMembers;
 const child = (node: Xml | undefined, local: string): Xml | undefined => node && childOoxmlElements(node, undefined, local)[0];
 const children = (node: Xml): Xml[] => childOoxmlElements(node, undefined, undefined);
 const attr = (node: Xml | undefined, local: string): string | undefined => getOoxmlAttribute(node, undefined, local);
@@ -46,7 +48,7 @@ function drawingPlacement(drawing: Xml): FloatingShape | undefined {
   const bases = [attr(h,'relativeFrom'),attr(v,'relativeFrom')];
   const wrap = anchor && children(anchor).find(node=>['wrapNone','wrapSquare','wrapTopAndBottom'].includes(node.name.localName));
   if (!anchor || !identity || !data || !shape || boolean(attr(anchor,'locked')) || boolean(attr(anchor,'simplePos'))
-    || bases.some(base=>base!=='page' && base!=='margin') || !wrap) return;
+    || !(bases.every(base=>base==='page' || base==='margin') || bases[0]==='column' && bases[1]==='paragraph') || !wrap) return;
   const [width,height] = point(anchor,'extent','cx','cy');
   const x = scalar(xmlText(child(h,'posOffset'))), y = scalar(xmlText(child(v,'posOffset')));
   if (![x,y,width,height].every(Number.isSafeInteger) || !(width>0 && height>0)) return;
@@ -87,7 +89,7 @@ function frameSource(frame: FloatingShape, child: Xml, box: Rect, id: string, na
   const anchor = children(output).find(node=>placement.has(node.name.namespaceUri) && node.name.localName==='anchor')!;
   const identity = childAt(anchor,'docPr');
   set(anchor,'relativeHeight',z);
-  anchor.attributes = anchor.attributes.filter(item=>!['anchorId','editId'].includes(item.name.localName));
+  anchor.attributes = anchor.attributes.filter(item=>!drawingIdentity(anchor,item.name));
   const attributes = alternate?.attributes ?? [];
   set(identity,'id',id); set(identity,'name',name);
   identity.children = alternate ? cloneOoxmlNode(alternate).children : [];
@@ -163,6 +165,58 @@ function eligible(context: Context, frame: FloatingShape): boolean {
   return foreground.has(shape.name.namespaceUri);
 }
 
+// Inspect the selected subtree, including locked descendants of nested groups.
+export function checkDrawingLocks(root: Xml, operations: string[]) {
+  const pending=[root];
+  while(pending.length) {
+    const item=pending.pop()!;
+    if(['spLocks','picLocks','grpSpLocks','graphicFrameLocks','cxnSpLocks'].includes(item.name.localName)
+        && operations.some(key=>boolean(attr(item,key)))) throw new Error('绘图成员已锁定，无法执行此操作');
+    for(const nested of children(item))pending.push(nested);
+  }
+}
+
+function transformChildren(parts:Xml[],command:Command) {
+  const ids=command.drawingIds;
+  if (!Array.isArray(ids) || !ids.length || ids.length!==new Set(ids).size || ids.some(id=>typeof id!=='string'||!id))
+    throw new Error('请选择要修改的组内对象');
+  const members=ids.map(id=>{
+    const matching=parts.filter(part=>attr(leafIdentity(part),'id')===id);
+    if (matching.length!==1) throw new Error('组内对象已更改，请重新选择');
+    checkDrawingLocks(matching[0]!,['noSelect',command.operation?.endsWith('clockwise')?'noRot':'noMove']);
+    const transform=drawingTransform(matching[0]!)!;
+    const [x,y]=point(transform,'off','x','y');
+    const [width,height]=point(transform,'ext','cx','cy');
+    if (![x,y,width,height].every(Number.isSafeInteger)||width<=0||height<=0) throw new Error('组内对象缺少几何尺寸');
+    return {transform,x,y,width,height};
+  });
+  const operation=command.operation;
+  if (operation==='clockwise' || operation==='counterclockwise') {
+    for (const item of members) {
+      const degrees=scalar(attr(item.transform,'rot')??'0')+(operation==='clockwise'?90:-90)*60000;
+      if (!Number.isSafeInteger(degrees)) throw new Error('组内对象的旋转角度无效');
+      set(item.transform,'rot',((degrees%21600000)+21600000)%21600000);
+    }
+    return;
+  }
+  if (!operation || !['left','right','top','bottom','center','middle','distributeX','distributeY'].includes(operation))
+    throw new Error('请选择对齐或分布方式');
+  const distribute=operation.startsWith('distribute');
+  if (members.length<(distribute?3:2)) throw new Error('所选的组内对象数量不足');
+  const axis=['left','right','center','distributeX'].includes(operation)?'x':'y';
+  const size=axis==='x'?'width':'height';
+  members.sort((a,b)=>a[axis]-b[axis]);
+  const first=members[0]![axis], last=Math.max(...members.map(i=>i[axis]+i[size]));
+  const gap=(last-first-members.reduce((sum,i)=>sum+i[size],0))/(members.length-1);
+  const scale=operation==='center'||operation==='middle' ? .5 : operation==='right'||operation==='bottom'?1:0;
+  let offset=first;
+  for(const item of members){
+    item[axis]=distribute?offset:first+(last-first-item[size])*scale;
+    setBox(item.transform,item);
+    offset+=item[size]+gap;
+  }
+}
+
 export function writeWordShapeGrouping(context: Context, command: Command): void {
   const drawingNs = [ns.wordprocessingDrawing,ns.strictWordprocessingDrawing];
   const drawings = [ns.wordprocessingml,ns.strictWordprocessingml].flatMap(namespace=>
@@ -172,7 +226,7 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
   const listed = drawings.flatMap(drawing=>drawingPlacement(drawing) ?? []);
   const find = (id: string): FloatingShape => {
     const matches = listed.filter(frame=>attr(frame.identity,'id')===id && eligible(context,frame));
-    if (matches.length!==1) throw new Error('只能组合相对于页面定位的浮动形状或图片');
+    if (matches.length!==1) throw new Error('请选用位置可确定、锚点未锁定的浮动形状或图片');
     return matches[0]!;
   };
   if (command.kind === grouped) {
@@ -181,8 +235,16 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
       throw new TypeError('请选择至少两个不同的浮动图形');
     }
     const members = ids.map(find).sort((first,last)=>first.z-last.z || drawings.indexOf(first.drawing)-drawings.indexOf(last.drawing));
+    for(const item of members)checkDrawingLocks(item.shape,['noSelect','noGrp','noMove']);
     if (members.some(item=>item.coordinateSpace!==members[0]!.coordinateSpace)) {
       throw new Error('请组合定位方式和文字环绕一致的浮动图形');
+    }
+    if (members[0]!.coordinateSpace.startsWith('column:paragraph:')) {
+      const paragraph=(member:FloatingShape)=>findAncestor(context.root,member.drawing,(node:Xml)=>isWord(node,'p'));
+      const owner=paragraph(members[0]!);
+      if (!owner || members.some(member=>paragraph(member)!==owner)) {
+        throw new Error('相对于栏和段落定位的对象需要锚定到同一段落');
+      }
     }
     const groupId=allocateId(used);
     const left=Math.min(...members.map(item=>item.position.x));
@@ -227,6 +289,8 @@ export function writeWordShapeGrouping(context: Context, command: Command): void
     || parts.some(node=>!foreground.has(node.name.namespaceUri) || !drawingTransform(node))) throw new Error('此组含有暂时无法拆分的对象');
   const scaleX=group.position.width/innerW, scaleY=group.position.height/innerH;
   const turn=scalar(attr(transform,'rot'))||0;
+  if (command.kind===transformMembers) { transformChildren(parts,command); return }
+  checkDrawingLocks(group.shape,['noSelect','noUngrp','noMove',...(turn?['noRot']:[])]);
   const flipX=boolean(attr(transform,'flipH')) ? -1 : 1;
   const flipY=boolean(attr(transform,'flipV')) ? -1 : 1;
   const radians=turn*Math.PI/10800000;

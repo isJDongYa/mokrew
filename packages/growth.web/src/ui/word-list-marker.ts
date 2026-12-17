@@ -1,7 +1,7 @@
 import { element } from './dom.js';
 import { object, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
-import { wordFontFamily } from './word-typography.js';
+import { wordFontFamily, wordSymbolGlyph } from './word-typography.js';
 import type { WordTypography } from './word-typography.js';
 import { wordSourceOffset } from './word/render/word-paragraph-flow.js';
 
@@ -55,6 +55,9 @@ export function renderWordListMarker(block: Fields, style: Fields, typography: W
       image.style.verticalAlign = 'text-bottom';
       span.append(image);
     }
-  } else span.dataset.listMarker = value;
+  } else {
+    span.dataset.listMarker = value.replace(/[\uf020-\uf0ff]/gu,
+      char => wordSymbolGlyph(family, char.codePointAt(0)) ?? char);
+  }
   return span;
 }

@@ -1,8 +1,9 @@
 // @ts-nocheck
-import { childOoxmlElements } from '@mokrew/document/opc/ooxml/index';
+import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { splitWordChildrenAtOffset } from './wordDocumentEditor.part02.js';
 import { requireParagraph, requireTable, tableRows } from './wordDocumentEditor.part04.js';
 import { createParagraph, wordVisibleTextValue } from './wordDocumentEditor.part05.js';
+import { copyWordTable } from './wordTableLayoutEditing.js';
 import { createTable } from './wordDocumentEditor.part06.js';
 import { insertBodyBlock } from './wordDocumentEditor.part07.js';
 import { directWordChild, findParent, isWord } from './wordDocumentEditor.part09.js';
@@ -13,6 +14,12 @@ const child = (node, name) => node && directWordChild(node, name);
 
 export function writeWordTableContentEdit(context, command) {
     if (command.kind === 'word.pasteTable') {
+        if (command.tableId !== undefined && command.text === undefined) {
+            const source = requireTable(context, command.tableId);
+            const copy = copyWordTable(context, source, command.afterParagraphId);
+            insertBodyBlock(context, command.afterParagraphId, copy);
+            return;
+        }
         if (typeof command.text !== 'string' || command.text.length > 1_000_000 || !command.text.includes('\t')) {
             throw new TypeError('Clipboard must contain tab-separated table cells');
         }
@@ -29,10 +36,11 @@ export function writeWordTableContentEdit(context, command) {
         const end = context.body.children.indexOf(last);
         if (start < 0 || end < start) throw new Error('Select a range of consecutive body paragraphs');
         const paragraphs = childOoxmlElements({ children: context.body.children.slice(start, end + 1) });
-        paragraphs.forEach(assertPlainParagraph);
+        for (const paragraph of paragraphs) assertPlainParagraph(paragraph, command.kind==='word.sortParagraphs'?context.wordNamespace:undefined);
         if (command.kind === 'word.sortParagraphs') {
             if (paragraphs.length < 2) throw new Error('Select at least two paragraphs to sort');
-            const ordered = sortBy(paragraphs, wordVisibleTextValue, command);
+            const skip = command.headers === 'first' ? 1 : 0;
+            const ordered = [...paragraphs.slice(0,skip), ...sortBy(paragraphs.slice(skip), wordVisibleTextValue, command)];
             let next = 0;
             for (let index = start; index <= end; index++) {
                 if (context.body.children[index].kind === 'element') context.body.children[index] = ordered[next++];
@@ -82,13 +90,13 @@ export function writeWordTableContentEdit(context, command) {
         if (!Number.isSafeInteger(column) || column < 0 || column >= widths.length || nonrectangular) {
             throw new RangeError('Choose a column in a rectangular DOCX table');
         }
-        // Moving native rows retains their IDs, formatting, and cells. Cross-row review boundaries need a separate edit model.
-        const forbidden = new Set(['bookmarkStart', 'bookmarkEnd', 'commentRangeStart', 'commentRangeEnd', 'permStart', 'permEnd',
-            'moveFromRangeStart', 'moveFromRangeEnd', 'moveToRangeStart', 'moveToRangeEnd', 'ins', 'del']);
-        const scan = element => forbidden.has(element.name.localName) || childOoxmlElements(element).some(scan);
-        if (rows.some(scan)) throw new Error('Resolve DOCX review ranges before sorting the table');
+        // Move only self-contained annotations. A start in a different row,
+        // an external end or a detached reference cannot travel with the row.
+        assertSortableRows(rows);
         let headers = 0;
         while (headers < rows.length && on(child(child(rows[headers], 'trPr'), 'tblHeader'))) headers++;
+        if (command.headers === 'first') headers = 1;
+        if (command.headers === 'none') headers = 0;
         const keys = new Map(rows.map((row, index) => [row, cells[index][column].children.map(wordVisibleTextValue).join('\n')]));
         const ordered = [...rows.slice(0, headers), ...sortBy(rows.slice(headers), node => keys.get(node), command)];
         let next = 0;
@@ -128,16 +136,59 @@ function requiredSeparator(separator) {
     if (separator === 'tab') return '\t';
     if (separator === 'comma') return ',';
     if (separator === 'paragraph') return '\n';
-    throw new TypeError('DOCX table separator must be tab, comma, or paragraph');
+    if (typeof separator==='string' && separator.length===1 && !/[\u0000-\u001f\ud800-\udfff]/u.test(separator)) return separator;
+    throw new TypeError('请选择制表符、段落、逗号或一个自定义分隔字符。');
 }
 
-function assertPlainParagraph(paragraph) {
+function assertSortableRows(rows) {
+    const blocked=new Set(['permStart','permEnd','moveFromRangeStart','moveFromRangeEnd','moveToRangeStart',
+        'moveToRangeEnd','moveFrom','moveTo','ins','del','tbl','sdt']);
+    const marks=new Map();
+    const reject=()=>{throw new Error('Resolve DOCX review ranges, nested tables or locked controls before sorting the table')};
+    function visit(node,row) {
+        const tag=node.name.localName;
+        if (blocked.has(tag) && isWord(node,tag)) reject();
+        if (['bookmarkStart','bookmarkEnd','commentRangeStart','commentRangeEnd','commentReference'].includes(tag) && isWord(node,tag)) {
+            const id=node.attributes.find(a=>a.name.localName==='id')?.value;
+            if (!id) reject();
+            const key=(tag.startsWith('bookmark')?'b':'c')+id;
+            const record=marks.get(key)??{row,tags:new Set()};
+            if(record.row!==row || record.tags.has(tag)) reject();
+            record.tags.add(tag);
+            marks.set(key,record);
+        }
+        for(const child of childOoxmlElements(node))visit(child,row);
+    }
+    for(const row of rows)visit(row,row);
+    for(const [key,{tags}] of marks){
+        if(key.startsWith('b')?tags.size!==2:tags.size!==3)reject();
+    }
+}
+
+function assertPlainParagraph(paragraph, bookmarkNamespace) {
+    // Sorting moves whole paragraphs. Only ranges closed within that same
+    // paragraph can travel safely, never an endpoint of a spanning bookmark.
+    const bookmarks = new Set();
+    if (typeof bookmarkNamespace==='string') {
+        const starts = new Set(),seen = new Set();
+        for (const mark of childOoxmlElements(paragraph)) {
+            const first=isWord(mark,'bookmarkStart');
+            if (!first&&!isWord(mark,'bookmarkEnd')) continue;
+            const id=getOoxmlAttribute(mark,bookmarkNamespace,'id');
+            if (!id || (first ? seen.has(id) : !starts.has(id))) throw new Error('Invalid bookmark in sorted paragraph');
+            if (first) {starts.add(id);seen.add(id)}
+            else starts.delete(id);
+            bookmarks.add(mark);
+        }
+        if (starts.size) throw new Error('Cannot sort a bookmark spanning paragraphs');
+    }
     const props = child(paragraph, 'pPr');
     const unsupportedRun = node => isWord(node, 'rPr') ? Boolean(child(node, 'rPrChange'))
         : !['t', 'tab', 'cr', 'br', 'noBreakHyphen', 'softHyphen'].some(name => isWord(node, name));
+    const editable=node=>isWord(node,'r') && !childOoxmlElements(node).some(unsupportedRun);
     if (!isWord(paragraph, 'p') || child(props, 'sectPr') || child(props, 'pPrChange')
-        || childOoxmlElements(paragraph).some(node => node !== props && (!isWord(node, 'r')
-            || childOoxmlElements(node).some(unsupportedRun)))) {
+        || childOoxmlElements(paragraph).some(node => node !== props && !bookmarks.has(node) && !editable(node)
+            && !(isWord(node,'hyperlink') && childOoxmlElements(node).every(editable)))) {
         throw new Error('This operation requires ordinary text paragraphs without section breaks or embedded objects');
     }
 }
@@ -186,18 +237,53 @@ function makeTable(context, rows) {
     return table;
 }
 
+// Only sort unambiguous calendar dates. Invalid dates keep their input order at the end.
+function dateKey(text) {
+    const match = /^(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})日?$/u.exec(text);
+    if (!match) return NaN;
+    const [, year, month, day] = match.map(Number);
+    const date = new Date(0);
+    date.setUTCFullYear(year, month - 1, day);
+    return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day
+        ? date.getTime() : NaN;
+}
+
 function sortBy(values, key, command) {
-    if (command.order !== 'ascending' && command.order !== 'descending') throw new TypeError('Invalid DOCX sort order');
-    if (command.dataType !== 'text' && command.dataType !== 'number') throw new TypeError('Invalid DOCX sort data type');
-    const direction = command.order === 'ascending' ? 1 : -1;
-    const collator = new Intl.Collator(command.locale || 'en', { sensitivity: 'base' });
-    const numeric = command.dataType === 'number';
-    const decorated = values.map(value => {
-        const text = key(value).trim();
-        const number = text ? Number(text) : NaN;
-        return { value, text, number, empty: numeric ? !Number.isFinite(number) : !text };
+    // Decorate once. Equal records retain the paragraph's original order, including its pPr.
+    const fields = command.keys ?? [{ column: 0, order: command.order, dataType: command.dataType }];
+    if (!Array.isArray(fields) || !fields.length || fields.length > 3) throw new TypeError('Invalid DOCX sort keys');
+    const separator = requiredSeparator(command.separator ?? 'tab');
+    const keys = fields.map(field => {
+        if (!Number.isInteger(field.column) || field.column < 0 || field.column > 256) throw new TypeError('Invalid DOCX sort column');
+        return sortKey({ ...field, caseSensitive: command.caseSensitive, locale: command.locale });
     });
-    return decorated.sort((a, b) => Number(a.empty) - Number(b.empty)
-        || (a.empty ? 0 : direction * (numeric ? a.number - b.number : collator.compare(a.text, b.text))))
-        .map(item => item.value);
+    const decorated = values.map(value => {
+        const text = key(value);
+        const parts = text.split(separator);
+        return { value, keys: keys.map((k,i) => k.read(fields[i].column ? parts[fields[i].column - 1] ?? '' : text)) };
+    });
+    return decorated.sort((a,b) => {
+        for (let i=0; i<keys.length; i++) {
+            const order = keys[i].compare(a.keys[i],b.keys[i]);
+            if (order) return order;
+        }
+        return 0;
+    }).map(item=>item.value);
+}
+
+function sortKey(command) {
+    if (command.order !== 'ascending' && command.order !== 'descending') throw new TypeError('Invalid DOCX sort order');
+    if (!['text','number','date','pinyin','stroke'].includes(command.dataType)) throw new TypeError('Invalid DOCX sort data type');
+    const direction = command.order === 'ascending' ? 1 : -1;
+    const locale = command.dataType === 'stroke' ? 'zh-Hans-u-co-stroke'
+        : command.dataType === 'pinyin' ? 'zh-Hans-u-co-pinyin' : command.locale || 'en';
+    const collator = new Intl.Collator(locale, { sensitivity: command.caseSensitive === true ? 'variant' : 'base' });
+    const numeric = command.dataType === 'number' || command.dataType === 'date';
+    const read = raw => {
+        const text = raw.trim();
+        const number = command.dataType === 'date' ? dateKey(text) : text ? Number(text) : NaN;
+        return { text, number, empty: numeric ? !Number.isFinite(number) : !text };
+    };
+    return { read, compare: (a,b) => Number(a.empty) - Number(b.empty)
+        || (a.empty ? 0 : direction * (numeric ? a.number - b.number : collator.compare(a.text, b.text))) };
 }

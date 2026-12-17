@@ -8,7 +8,7 @@ export type WordWatermarkNode = { host: WordWatermarkXmlElement; owner: WordWate
 type Axis = { relative: string; align?: string; offset?: number };
 type Watermark = {
   kind: 'text' | 'picture'; text?: string; resourceId?: string; name: string; width: number; height: number;
-  opacity: number; rotation: number; behind: boolean; bold?: boolean; color?: string; font?: string; fontSize?: number; x: Axis; y: Axis;
+  opacity: number; washout?:boolean; rotation: number; behind: boolean; bold?: boolean; color?: string; font?: string; fontSize?: number; x: Axis; y: Axis;
 };
 type Relation = { target: string; targetMode?: string; type: string };
 
@@ -89,6 +89,7 @@ function drawingMark(mark: WordWatermarkNode): Omit<Watermark,'kind'|'resourceId
   const ink = content ? descend(content,'color',wordNS)[0] : undefined;
   const font = content ? descend(content,'rFonts',wordNS)[0] : undefined;
   const size = content ? descend(content,'sz',wordNS)[0] : undefined;
+  const lum=descend(anchor,'lum')[0];
   const filter = descend(anchor,'alphaModFix')[0] ?? descend(anchor,'alpha')[0];
   const axis = (name: 'positionH'|'positionV'): Axis => {
     const item = descend(anchor,name,drawingNS)[0];
@@ -100,6 +101,7 @@ function drawingMark(mark: WordWatermarkNode): Omit<Watermark,'kind'|'resourceId
   return {
     text:writes, name:attribute(info,'name') ?? 'Drawing watermark',
     width:fixed(attribute(extent,'cx'),12700) || 360, height:fixed(attribute(extent,'cy'),12700) || 105,
+    ...(lum && attribute(lum,'bright')==='70000' && attribute(lum,'contrast')==='-70000'?{washout:true}:{}),
     opacity:opacity(filter && (attribute(filter,'amt') ?? getOoxmlAttribute(filter,undefined,'val')), mark.relationshipId ? .27 : .2,100000),
     rotation:rotation > 180 ? rotation - 360 : rotation,
     color:ink && getOoxmlAttribute(ink,ink.name.namespaceUri,'val'),

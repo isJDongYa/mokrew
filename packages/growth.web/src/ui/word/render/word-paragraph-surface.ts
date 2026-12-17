@@ -63,7 +63,39 @@ function drawEdge(paragraph: HTMLElement, side: typeof sides[number], border: Fi
   const horizontal = side === 'top' || side === 'bottom';
   edge.style.setProperty(horizontal ? 'inset-inline' : 'inset-block', '0');
   const stroke = stringValue(border.style).toLowerCase();
+  if (horizontal && paragraph.closest('.word-page-story') && drawStoryRule(edge,stroke,border)) {
+    paragraph.append(edge);
+    return;
+  }
   const style = stroke === 'double' || stroke === 'triple' ? 'double' : /dash/u.test(stroke) ? 'dashed' : stroke === 'dotted' ? 'dotted' : 'solid';
   edge.style.setProperty('border-' + side, width(border) + 'pt ' + style + ' ' + (solidColor(border.color) || 'currentColor'));
   paragraph.append(edge);
+}
+
+// Keep decorative rules inside the header/footer's reserved paragraph border
+// area. Empty spans cannot leak extra characters into a selection or a field.
+function drawStoryRule(edge:HTMLElement,stroke:string,border:Fields):boolean {
+  const fill = solidColor(border.color) || 'currentColor';
+  const size = width(border);
+  const bands:Record<string,string> = {
+    triple:'currentColor 0 20%,transparent 20% 40%,currentColor 40% 60%,transparent 60% 80%,currentColor 80% 100%',
+    thickthinmediumgap:'currentColor 0 50%,transparent 50% 75%,currentColor 75% 100%',
+    thinthickmediumgap:'currentColor 0 25%,transparent 25% 50%,currentColor 50% 100%',
+    threedemboss:'color-mix(in srgb,currentColor 65%,black) 0 35%,currentColor 35% 60%,color-mix(in srgb,currentColor 25%,white) 60% 100%',
+  };
+  if (Object.hasOwn(bands,stroke)) edge.style.backgroundImage='linear-gradient(to bottom,'+bands[stroke]+')';
+  else if (stroke==='dotdash') edge.style.backgroundImage='repeating-linear-gradient(to right,currentColor 0 5pt,transparent 5pt 7pt,currentColor 7pt 8pt,transparent 8pt 10pt)';
+  else if (stroke==='dashdotstroked') edge.style.backgroundImage='repeating-linear-gradient(120deg,currentColor 0 1.5pt,transparent 1.5pt 3pt)';
+  else if (stroke==='wave'||stroke==='doublewave') {
+    const lines=stroke==='wave'?['M0 3 Q3 -1 6 3 T12 3']:['M0 2 Q3 -1 6 2 T12 2','M0 6 Q3 3 6 6 T12 6'];
+    const path='<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8" viewBox="0 0 12 8" preserveAspectRatio="none"><path fill="none" stroke="black" stroke-width="1.5" d="'+lines.join(' ')+'"/></svg>';
+    edge.style.maskImage='url("data:image/svg+xml,'+encodeURIComponent(path)+'")';
+    edge.style.maskSize='7pt 100%';
+    edge.style.backgroundColor='currentColor';
+  } else return false;
+  edge.dataset.wordStoryRule=stroke;
+  edge.style.color=fill;
+  edge.style.height=size+'pt';
+  edge.style.printColorAdjust='exact';
+  return true;
 }

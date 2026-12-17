@@ -1,3 +1,4 @@
+import {assertVmlTitleDiagnostic,validateQualifiedVmlTitle} from './docx-vml-image-title.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,6 +23,7 @@ test('DOCX-P186 P187 P188 P193 retain VML placement, wraps, signed measurement l
   const source=join(fixtures,filename);
   const path=join(base,filename);
   copyFileSync(source,path);
+  await validateQualifiedVmlTitle(readFileSync(source),tree);
   process.env.MOKREW_DEFAULT_WORKSPACE_DIR=join(base,'default');
   const runtime=new RunningTree(join(base,'state'));
   try {
@@ -54,7 +56,8 @@ test('DOCX-P186 P187 P188 P193 retain VML placement, wraps, signed measurement l
         type:'http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate',
         target:oldTemplate,targetMode:'External' });
       assert.equal(settings.flags.linkStyles,true);
-      assert.equal((await preview(id,'word-schema-validation')).invalidParts,0);
+      assertVmlTitleDiagnostic(await preview(id,'word-schema-validation'),
+        '/w:document/w:body/w:p[2]/w:r[2]/w:pict/v:shape/v:imagedata');
       return word;
     };
     const id=(await call('document.open',{ path })).id;

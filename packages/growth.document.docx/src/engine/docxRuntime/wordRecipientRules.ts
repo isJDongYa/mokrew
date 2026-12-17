@@ -1,5 +1,6 @@
 import { childOoxmlElements, getOoxmlAttribute, OOXML_NAMESPACE, parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
 import { parseRelationships } from '@mokrew/document/opc/projection/xml';
+import { internalDocxTarget } from './opc/internalTarget.js';
 import type { DocxXmlPart } from './ast/xmlPart.js';
 
 type Key = { column: number; tag: string };
@@ -10,38 +11,89 @@ type Relationship = { id: string; type: string; target: string; resolvedTarget?:
 export type WordMergePartReader = {
   readText(path: string): string | undefined | null;
   hasPart?(path: string): boolean;
+  partTypes?: ReadonlyMap<string, string>;
   readXmlPart?(path: string, maxSourceCharacters: number): DocxXmlPart | undefined;
   relationshipsBySource?: ReadonlyMap<string, readonly Relationship[]>;
 };
 export const maxWordRecipientRuleCharacters = 5 * 1024 * 1024;
 
 const microsoftWordNamespace = 'http://schemas.microsoft.com/office/word/2006/wordml';
-const wordNamespaces = new Set([OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml, microsoftWordNamespace]);
-const links = [OOXML_NAMESPACE.relationshipAttributes, OOXML_NAMESPACE.strictRelationshipAttributes];
+export const wordMergeRelationshipNamespace = (wordNamespace: string) =>
+  wordNamespace === OOXML_NAMESPACE.strictWordprocessingml ? OOXML_NAMESPACE.strictRelationshipAttributes
+    : wordNamespace === OOXML_NAMESPACE.wordprocessingml ? OOXML_NAMESPACE.relationshipAttributes : undefined;
+
+export function wordMergeReferenceId(element: WordChild) {
+  if (!element) return;
+  const namespace = wordMergeRelationshipNamespace(element.name.namespaceUri);
+  if (namespace) return getOoxmlAttribute(element, namespace, 'id');
+}
+
+// The recipient part and the reference in mail-merge settings use both names in published documents.
+export function wordMergeRelationshipRole(type: string, wordNamespace: string) {
+  const namespace = wordMergeRelationshipNamespace(wordNamespace);
+  if (!namespace) return;
+  if (type === namespace + '/mailMergeSource') return 'data';
+  if (type === namespace + '/mailMergeHeaderSource') return 'header';
+  if (type === namespace + '/recipientData' || type === namespace + '/mailMergeRecipientData') return 'recipients';
+}
 
 export function readWordMergeRelationship(pkg: WordMergePartReader, settingsPart: string, id: string) {
   if (!pkg.relationshipsBySource) return parseRelationships(pkg, settingsPart).get(id) as Relationship | undefined;
-  const relation = pkg.relationshipsBySource.get(settingsPart)?.find(item => item.id === id);
+  const matches = pkg.relationshipsBySource.get(settingsPart)?.filter(item => item.id === id);
+  if (matches?.length !== 1) return;
+  const relation = matches[0];
   return relation && { ...relation, target: relation.resolvedTarget ?? relation.target };
 }
 
-export function parseWordRecipientRules(pkg: WordMergePartReader, settingsPart: string, odso: WordChild) {
-  if (!odso) return [];
-  const link = childOoxmlElements(odso, odso.name.namespaceUri, 'recipientData')[0];
-  if (!link) return [];
-  const id = links.map(namespace => getOoxmlAttribute(link, namespace, 'id')).find(Boolean);
-  const relation = id ? readWordMergeRelationship(pkg, settingsPart, id) : undefined;
-  if (!relation || relation.targetMode === 'External' || !/\/(?:recipientData|mailMergeRecipientData)$/u.test(relation.type)) return [];
+const standardType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.mailMergeRecipientData+xml';
+const legacyType = 'application/vnd.ms-word.mailMergeRecipientData+xml';
+export type WordRecipientProblem = 'ambiguous' | 'unresolved' | 'invalid-target' | 'invalid-part';
+type RecipientBinding = { path?: string; root?: NonNullable<WordChild>; problem?: WordRecipientProblem };
+
+// A missing selection means all rows. An invalid selection cannot imply consent
+// to merge all rows, even when the embedded table itself parses successfully.
+export function wordRecipientBinding(pkg: WordMergePartReader, settingsPart: string, odso: WordChild): RecipientBinding {
+  if (!odso) return {};
+  const wordNamespace = odso.name.namespaceUri;
+  const references = childOoxmlElements(odso, wordNamespace, 'recipientData');
+  if (!references.length) return {};
+  if (references.length !== 1) return { problem: 'ambiguous' };
+  const id = wordMergeReferenceId(references[0]);
+  const relation = id && readWordMergeRelationship(pkg, settingsPart, id);
+  if (!relation || wordMergeRelationshipRole(relation.type, wordNamespace) !== 'recipients')
+    return { problem: 'unresolved' };
+  const path = internalDocxTarget(relation);
+  if (!path || (relation.targetMode !== undefined && relation.targetMode !== 'Internal'))
+    return { problem: 'invalid-target' };
+  const type = pkg.partTypes?.get(path);
+  const legacy = type === legacyType;
+  if (pkg.partTypes) {
+    if (!legacy && type !== standardType) return { problem: 'invalid-part' };
+    for (const [other, contentType] of pkg.partTypes) {
+      if (other !== path && (contentType === standardType || contentType === legacyType)
+          && (!pkg.hasPart || pkg.hasPart(other))) return { problem: 'ambiguous' };
+    }
+  }
   let document;
   if (pkg.readXmlPart && pkg.hasPart) {
-    if (!pkg.hasPart(relation.target)) return [];
-    document = pkg.readXmlPart(relation.target, maxWordRecipientRuleCharacters)?.tree;
+    if (!pkg.hasPart(path)) return { problem: 'invalid-target' };
+    document = pkg.readXmlPart(path, maxWordRecipientRuleCharacters)?.tree;
   } else {
-    const source = pkg.readText(relation.target);
-    if (source && source.length <= maxWordRecipientRuleCharacters) document = parseOoxmlXml(source, relation.target);
+    const source = pkg.readText(path);
+    if (source && source.length <= maxWordRecipientRuleCharacters) document = parseOoxmlXml(source, path);
   }
-  if (!document) return [];
-  const root = [...wordNamespaces].map(namespace => childOoxmlElements(document, namespace, 'recipients')[0]).find(Boolean);
+  if (!document) return { problem: 'invalid-part' };
+  const root = [OOXML_NAMESPACE.wordprocessingml, OOXML_NAMESPACE.strictWordprocessingml, microsoftWordNamespace]
+    .map(namespace => childOoxmlElements(document, namespace, 'recipients')[0]).find(Boolean);
+  if (!root) return { problem: 'invalid-part' };
+  const ns = root.name.namespaceUri;
+  if (ns !== microsoftWordNamespace && ns !== wordNamespace) return { problem: 'invalid-part' };
+  if (pkg.partTypes && legacy !== (ns === microsoftWordNamespace)) return { problem: 'invalid-part' };
+  return { path, root };
+}
+
+export function parseWordRecipientRules(pkg: WordMergePartReader, settingsPart: string, odso: WordChild) {
+  const { root } = wordRecipientBinding(pkg, settingsPart, odso);
   if (!root) return [];
   const ns = root.name.namespaceUri;
   const rules: WordRecipientRule[] = [];

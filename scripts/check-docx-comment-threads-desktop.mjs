@@ -147,7 +147,7 @@ export async function checkDocxCommentThreads({ openOffice, reopenSavedOffice, s
   await select('42');
   await assertActive('42');
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
-  await hit('open the thread deletion action', card('42') + ' ' + action('删除批注线程'));
+  await hit('open the thread deletion action', card('42') + ' ' + action('更多批注操作'));
   await hit('confirm deleting that thread', '[role=menuitem][aria-label="删除批注线程"]');
   const remaining = c => !['42', '43', '44', '92'].some(removed => c.some(comment => comment.id === removed))
     && c.find(comment => comment.id === '18')?.replyToCommentId === '14'

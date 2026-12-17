@@ -89,12 +89,18 @@ export interface MenuAction {
   label: string;
   icon?: string;
   shortcut?: string;
+  sample?: () => HTMLElement;
   danger?: boolean;
   disabled?: boolean;
+  disabledReason?: string;
   checked?: boolean;
+  checkbox?: boolean;
   separated?: boolean;
+  preview?: (active: boolean) => void;
   run: () => void;
   children?: MenuAction[];
+  hoverOpen?: boolean;
+  splitLabel?: string;
 }
 interface Layer { element: HTMLElement; passive: boolean; restore?: HTMLElement; cleanup: () => void }
 type PopupOptions = {
@@ -105,6 +111,7 @@ type PopupOptions = {
   passive?: boolean;
   preserveFocus?: boolean;
   owner?: HTMLElement;
+  boundary?: HTMLElement;
 };
 
 export class Popups {
@@ -113,7 +120,7 @@ export class Popups {
   private hintTimer?: number;
   constructor(readonly host: HTMLElement) {
     document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       if (this.layers.length) {
         event.preventDefault(); event.stopPropagation(); this.close(true);
       }
@@ -174,11 +181,12 @@ export class Popups {
     side: 'bottom' | 'right' = 'bottom', onClose?: () => void, passive = false): () => void {
     return this.present(anchor, body, { replace, modal, side, onClose, passive });
   }
-  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void, owner?: HTMLElement): () => void {
-    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner });
+  toolbar(anchor: () => Rect | undefined, body: HTMLElement, onClose?: () => void, owner?: HTMLElement,
+    boundary?: HTMLElement): () => void {
+    return this.present(anchor, body, { side: 'top', preserveFocus: true, onClose, owner, boundary });
   }
   private present(anchor: Anchor | (() => Rect | undefined), body: HTMLElement, {
-    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner,
+    replace = true, modal = false, side = 'bottom', onClose, passive = false, preserveFocus = false, owner, boundary,
   }: PopupOptions): () => void {
     if (!passive) this.hideHint();
     if (replace) this.closeAll();
@@ -190,8 +198,18 @@ export class Popups {
     }
     body.style.visibility = 'hidden';
     layer.append(body);
-    this.host.append(layer);
+    const wordLayers = document.fullscreenElement?.querySelector<HTMLElement>(':scope > [data-word-full-overlays]');
+    (wordLayers ?? this.host).append(layer);
     const restore = !passive && document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    const wordParent = side === 'right' && anchor instanceof HTMLElement && anchor.closest('[data-word-menu]')
+      && anchor.matches('[aria-haspopup="menu"]') ? anchor : undefined;
+    wordParent?.setAttribute('aria-expanded', 'true');
+    const wordTrigger = !passive && anchor instanceof HTMLElement && anchor.hasAttribute('data-word-split-arrow')
+      ? anchor : restore?.hasAttribute('data-word-split-arrow') ? restore : undefined;
+    if (wordTrigger) {
+      wordTrigger.setAttribute('aria-expanded', 'true');
+      wordTrigger.setAttribute('aria-haspopup', body.getAttribute('role') === 'menu' ? 'menu' : 'dialog');
+    }
     const update = () => {
       if (anchor instanceof HTMLElement && (!anchor.isConnected || !anchor.getClientRects().length)) {
         if (this.layers.at(-1)?.element === layer) this.close();
@@ -199,8 +217,14 @@ export class Popups {
       }
       const rect = typeof anchor === 'function' ? anchor() : anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor;
       const view = window.visualViewport;
-      const viewport = view ? { x: view.offsetLeft, y: view.offsetTop, width: view.width, height: view.height }
+      let viewport = view ? { x: view.offsetLeft, y: view.offsetTop, width: view.width, height: view.height }
         : { x: 0, y: 0, width: innerWidth, height: innerHeight };
+      if (boundary) {
+        const bounds = boundary.getBoundingClientRect();
+        const x = Math.max(viewport.x, bounds.left), y = Math.max(viewport.y, bounds.top);
+        viewport = { x, y, width: Math.max(0, Math.min(viewport.x + viewport.width, bounds.right) - x),
+          height: Math.max(0, Math.min(viewport.y + viewport.height, bounds.bottom) - y) };
+      }
       if (!rect || rect.x > viewport.x + viewport.width || rect.y > viewport.y + viewport.height
         || rect.x + rect.width < viewport.x || rect.y + rect.height < viewport.y) {
         if (this.layers.at(-1)?.element === layer) this.close();
@@ -208,6 +232,10 @@ export class Popups {
       }
       const area = menuRect(rect, { width: Math.max(passive || preserveFocus ? 0 : 140, body.scrollWidth + 2), height: body.scrollHeight + 2 },
         viewport, { point: typeof anchor !== 'function' && !(anchor instanceof HTMLElement), gap: 4, padding: 6, side });
+      if (wordParent) {
+        wordParent.dataset.wordSubmenu = area.x < rect.x ? 'left' : 'right';
+        body.style.minInlineSize = Math.min(area.width, 164) + 'px';
+      }
       body.style.left = area.x + 'px';
       body.style.top = area.y + 'px';
       body.style.maxWidth = area.width + 'px';
@@ -220,6 +248,7 @@ export class Popups {
     };
     const observer = new ResizeObserver(update);
     observer.observe(body);
+    if (boundary) observer.observe(boundary);
     if (body.childElementCount === 1 && body.firstElementChild) observer.observe(body.firstElementChild);
     if (anchor instanceof HTMLElement) observer.observe(anchor);
     window.addEventListener('resize', update);
@@ -235,19 +264,38 @@ export class Popups {
         window.visualViewport?.removeEventListener('resize', update);
         window.visualViewport?.removeEventListener('scroll', update);
         if (preserveFocus) document.removeEventListener('pointerdown', outside, true);
+        wordTrigger?.setAttribute('aria-expanded', 'false');
+        if (wordParent) {
+          wordParent.setAttribute('aria-expanded', 'false');
+          delete wordParent.dataset.wordSubmenu;
+        }
         onClose?.();
       },
     };
     this.layers.push(entry);
     if (preserveFocus) document.addEventListener('pointerdown', outside, true);
     update();
-    if (!passive && !preserveFocus) body.querySelector<HTMLElement>('input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
+    if (!passive && !preserveFocus) body.querySelector<HTMLElement>(wordTrigger
+      ? 'input:not([type="hidden"]):enabled, textarea:enabled, select:enabled, button:enabled'
+      : 'input:not([type="hidden"]), textarea, button:not([disabled])')?.focus();
     return () => this.remove(entry);
   }
   menu(anchor: Anchor, actions: MenuAction[], options: {
-    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement;
+    caption?: string; session?: boolean; nested?: boolean; toolbar?: HTMLElement; preserveFocus?: boolean; onClose?: () => void;
+    word?: boolean;
   } = {}): void {
     const panel = element('div', 'menu' + (options.session ? ' menu--session' : ''));
+    if (options.word || (anchor instanceof HTMLElement && anchor.closest('[data-word-menu], [data-word-ribbon], .document-pane[data-office-format="docx"]'))) {
+      panel.dataset.wordMenu = '';
+    }
+    let previewing: MenuAction['preview'];
+    let hoverTimer:number|undefined;
+    let hovered:HTMLButtonElement|undefined;
+    const canHover=actions.some(item=>item.hoverOpen);
+    const closeHovered=()=>{
+      window.clearTimeout(hoverTimer);
+      if (hovered) this.close();
+    };
     panel.setAttribute('role', 'menu');
     if (options.caption) panel.append(element('div', 'menu-label', options.caption));
     for (const item of actions) {
@@ -257,19 +305,89 @@ export class Popups {
         panel.append(separator);
       }
       const entry = button(item.label, () => {
-        if (item.children?.length) this.menu(entry, item.children, {
+        if (canHover) closeHovered();
+        if (!item.splitLabel && item.children?.length) this.menu(entry, item.children, {
           nested: true, session: options.session,
         });
         else { this.closeAll(); item.run?.() }
       }, undefined, item.danger ? 'danger' : '');
       if (item.icon) entry.prepend(icon(item.icon));
+      if (item.sample) entry.append(item.sample());
       entry.disabled = item.disabled === true;
-      entry.setAttribute('role', item.checked === undefined ? 'menuitem' : 'menuitemradio');
+      if (entry.disabled && item.disabledReason) {
+        entry.title = item.disabledReason;
+        entry.setAttribute('aria-description', item.disabledReason);
+      }
+      entry.setAttribute('role', item.checked === undefined ? 'menuitem' : item.checkbox ? 'menuitemcheckbox' : 'menuitemradio');
+      if (item.checkbox) {
+        const check=icon('check');
+        check.style.visibility=item.checked?'visible':'hidden';
+        entry.prepend(check);
+      }
       if (item.checked !== undefined) entry.setAttribute('aria-checked', String(item.checked));
       if (item.shortcut) entry.append(element('kbd', 'shortcut', item.shortcut));
+      if (item.preview && !entry.disabled) {
+        const preview = item.preview;
+        const enter = () => {
+          if (previewing === preview) return;
+          previewing?.(false);
+          previewing = preview;
+          preview(true);
+        };
+        const leave = () => {
+          if (previewing !== preview) return;
+          previewing = undefined;
+          preview(false);
+        };
+        entry.addEventListener('pointerenter', enter);
+        entry.addEventListener('pointerleave', leave);
+        entry.addEventListener('focus', enter);
+        entry.addEventListener('blur', leave);
+      }
+      if (item.children?.length && item.splitLabel) {
+        const pair=element('div','menu-split-action');
+        const choices=item.children;
+        const more=button(item.splitLabel,()=>{
+          more.setAttribute('aria-expanded','true');
+          this.menu(more,choices,{nested:true,session:options.session,
+            onClose:()=>more.setAttribute('aria-expanded','false')});
+        },'chevron-down');
+        more.setAttribute('role','menuitem');
+        more.setAttribute('aria-haspopup','menu');
+        more.setAttribute('aria-expanded','false');
+        more.disabled=choices.every(action=>action.disabled);
+        entry.addEventListener('keydown',event=>{
+          if (event.key!=='ArrowRight' || more.disabled) return;
+          event.preventDefault();event.stopPropagation();
+          more.focus();more.click();
+        });
+        pair.append(entry,more);
+        panel.append(pair);
+        continue;
+      }
       if (item.children?.length) {
         entry.setAttribute('aria-haspopup', 'menu');
+        if (panel.hasAttribute('data-word-menu')) entry.setAttribute('aria-expanded', 'false');
         entry.append(icon('chevron-right'));
+      }
+      if (canHover) {
+        entry.addEventListener('pointerenter',event=>{
+          if (event.pointerType!=='mouse') return;
+          window.clearTimeout(hoverTimer);
+          if (entry===hovered) return;
+          hoverTimer=window.setTimeout(()=>{
+            if (!entry.isConnected || !entry.matches(':hover')) return;
+            closeHovered();
+            if (!item.hoverOpen || !item.children?.length || entry.disabled) return;
+            hovered=entry;
+            entry.setAttribute('aria-expanded','true');
+            this.menu(entry,item.children,{nested:true,preserveFocus:true,onClose:()=>{
+              entry.setAttribute('aria-expanded','false');
+              hovered=undefined;
+            }});
+          },140);
+        });
+        entry.addEventListener('pointerleave',()=>window.clearTimeout(hoverTimer));
       }
       panel.append(entry);
     }
@@ -291,7 +409,11 @@ export class Popups {
     });
     const body = options.toolbar ? element('div', 'menu-with-toolbar') : panel;
     if (options.toolbar) body.append(options.toolbar,panel);
-    this.open(anchor, body, !options.nested, false, options.nested ? 'right' : 'bottom');
+    this.present(anchor, body, { replace: !options.nested, side: options.nested ? 'right' : 'bottom',
+      preserveFocus: options.preserveFocus, onClose: () => {
+        window.clearTimeout(hoverTimer);
+        previewing?.(false); options.onClose?.();
+      } });
     if (options.toolbar) panel.querySelector<HTMLElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }
 }

@@ -1,5 +1,5 @@
 type StoryKind = 'body' | 'header' | 'footer' | 'footnote' | 'endnote' | 'comment' | 'text-box' | 'note-separator';
-type StoryUse = { sectionId: string; slot: string; inherited: boolean };
+type StoryUse = { sectionId: string; sourceSectionId?: string; slot: string; inherited: boolean };
 type StoryFrame = { drawingId: string; paragraphId?: string; sequence?: number };
 type WordStory = {
   id: string;
@@ -25,12 +25,41 @@ type Drawing = {
 };
 type Block = {
   id?: string;
-  runs?: { image?: Drawing }[];
+  runs?: { image?: Drawing; text?: string }[];
   rows?: { cells?: { blocks?: Block[] }[] }[];
   blocks?: Block[];
 };
 type SeparateStory = { id: string; blocks: Block[]; paragraphId?: string; startParagraphId?: string };
 type PageStory = { partPath: string; type: string; inherited?: boolean; blocks: Block[] };
+type Slot = Pick<PageStory, 'type' | 'inherited' | 'partPath'>;
+type Sections = readonly {id:string; headers?:readonly Slot[]; footers?:readonly Slot[]}[];
+const origins = new WeakMap<Sections, Map<string, string>>();
+
+// A reused part can be explicitly selected again in a later section. Follow
+// contiguous inherited slots only, keeping the current AST's sections as key.
+export function storySource(sections: Sections, sectionId: string, kind: 'header' | 'footer', slot: string) {
+  let owners = origins.get(sections);
+  if (!owners) {
+    owners = new Map();
+    let prior = new Map<string,string>();
+    for (const section of sections) {
+      const next = new Map<string,string>();
+      for (const side of ['header','footer'] as const) {
+        for (const use of (side==='header'?section.headers:section.footers) ?? []) {
+          const id = side+':'+use.type+':'+use.partPath;
+          const source = use.inherited ? prior.get(id) : section.id;
+          if (!source) continue;
+          owners.set(section.id+':'+side+':'+use.type,source);
+          next.set(id,source);
+        }
+      }
+      prior = next;
+    }
+    origins.set(sections,owners);
+  }
+  return owners.get(sectionId+':'+kind+':'+slot);
+}
+
 type Word = {
   blocks: Block[];
   sections: { id: string; headers: PageStory[]; footers: PageStory[] }[];
@@ -47,7 +76,7 @@ type Package = {
   }[];
 };
 
-export function wordStories(word: Word, container: Package): WordStory[] {
+export function wordStories(word: Word, container: Package, blocksByStory?: Map<string, Block[]>): WordStory[] {
   const result: WordStory[] = [];
   const pageStories = new Map<string, WordStory>();
   const shapeStories = new Map<string, WordStory>();
@@ -68,13 +97,23 @@ export function wordStories(word: Word, container: Package): WordStory[] {
         if (!child) {
           child = { id, kind: 'text-box', partPath: story.partPath, ownerStoryId: story.id, blockIds: [], frames: [] };
           shapeStories.set(id, child);
+          blocksByStory?.set(id, []);
         }
         child.frames!.push({ drawingId, paragraphId: block.id, sequence: box?.sequence });
         if (box?.paragraphs?.length) {
           for (const [ordinal, paragraph] of box.paragraphs.entries()) {
-            child.blockIds.push(id + ':paragraph:' + (paragraph.nativeId ?? ordinal));
+            const baseId = id + ':paragraph:' + (paragraph.nativeId ?? ordinal);
+            const paragraphId = child.blockIds.includes(baseId) ? baseId + ':frame:' + drawingId : baseId;
+            child.blockIds.push(paragraphId);
+            blocksByStory?.get(id)?.push(Object.assign({ type: 'paragraph', text: '', runs: [], drawingId, ordinal },
+              paragraph, { id: paragraphId }));
           }
-        } else if (!box && shape.text) child.blockIds.push(id + ':paragraph:0');
+        } else if (!box && shape.text) {
+          const paragraphId = id + ':paragraph:0';
+          child.blockIds.push(paragraphId);
+          blocksByStory?.get(id)?.push(Object.assign({ id: paragraphId }, { type: 'paragraph', text: shape.text,
+            drawingId, ordinal: 0, runs: [{ text: shape.text }] }));
+        }
       }
       if (block.blocks) indexBlocks(block.blocks, story);
       for (const row of block.rows ?? []) for (const cell of row.cells ?? []) indexBlocks(cell.blocks ?? [], story);
@@ -84,6 +123,7 @@ export function wordStories(word: Word, container: Package): WordStory[] {
   function add(kind: StoryKind, key: string, partPath: string, blocks: Block[], anchorParagraphId?: string): WordStory {
     const story = { id: 'word:story:' + kind + (key ? ':' + key : ''), kind, partPath, blockIds: [],
       ...(anchorParagraphId ? { anchorParagraphId } : {}) };
+    blocksByStory?.set(story.id, blocks);
     indexBlocks(blocks, story);
     result.push(story);
     return story;
@@ -104,7 +144,8 @@ export function wordStories(word: Word, container: Package): WordStory[] {
           story.references = [];
           pageStories.set(key, story);
         }
-        story.references!.push({ sectionId: section.id, slot: data.type, inherited: data.inherited === true });
+        story.references!.push({ sectionId: section.id, sourceSectionId:storySource(word.sections,section.id,kind,data.type),
+          slot: data.type, inherited: data.inherited === true });
       }
     }
   }

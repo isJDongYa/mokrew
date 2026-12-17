@@ -30,6 +30,7 @@ export async function checkDocxVmlAnchors(context) {
   async function verifyPaint(mark) {
     for (const [selector] of placed) await until(()=>evaluate('Boolean('+ui(selector)+')'),'display the native VML placement');
     await until(()=>evaluate(ui(picture+' img')+'?.naturalWidth === 160'),'paint the historical VML image');
+    await hit('set the Word page to its original zoom', '.word-zoom-controls button[aria-label="原始大小"]');
     await until(()=>evaluate('Math.abs('+ui(paper)+'.getBoundingClientRect().width - 816) < 1.5'),'display the complete 100% paper');
     const positions=await evaluate(`(() => {
       const requested=${JSON.stringify(placed.map(item=>item[0]))};
@@ -64,6 +65,7 @@ export async function checkDocxVmlAnchors(context) {
     assert.ok(counts.every(count=>count>45),JSON.stringify(counts));
   }
 
+  await context.resize(1560, 1150);
   await openOffice(filename,paper);
   await shown(paper,'Archival legacy anchor ledger');
   await verifyPaint('checklist-docx-82-vml-anchor-source');

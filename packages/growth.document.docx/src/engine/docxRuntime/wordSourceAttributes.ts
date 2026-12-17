@@ -1,6 +1,7 @@
 import type { WordSourceAttribute, WordSourceAttributes, WordSourcePart } from '@mokrew/contracts/word-conformance';
 import { sha256Hex } from '@mokrew/document/metadata/sha256';
-import { parseOoxmlXml } from '@mokrew/document/opc/ooxml/index';
+import { originalDocxXmlPartBytes, type DocxXmlPart } from './ast/xmlPart.js';
+import { sourceAttributeLocations } from './parser/xmlPart.js';
 import { decodeOoxmlXmlSource } from '@mokrew/document/opc/ooxml/xmlAst';
 export { decodeOoxmlXmlSource as decodeWordSourceXml } from '@mokrew/document/opc/ooxml/xmlAst';
 
@@ -26,10 +27,11 @@ export function wordSourceParts(parts: readonly WordSourcePart[], mainPart: stri
 
 function isElement(node: Node): node is Element { return node.kind === 'element' }
 
-function readSource(bytes: Uint8Array, part: string) {
-  const source = decodeOoxmlXmlSource(bytes);
-  const locations = new WeakMap<Attribute, Location>();
-  const parsed = parseOoxmlXml(source, part, { attributeLocations: locations }) as { children: Node[] };
+function readSource(part: DocxXmlPart) {
+  const bytes = originalDocxXmlPartBytes(part);
+  const locations = bytes ? sourceAttributeLocations(part) : undefined;
+  const source = locations && bytes ? decodeOoxmlXmlSource(bytes) : '';
+  const parsed = part.tree as { children: Node[] };
   const lineStarts = [0];
   for (const match of source.matchAll(/\r\n|[\r\n]/gu)) lineStarts.push(match.index! + match[0].length);
   return { source, locations, children: parsed.children, lineStarts };
@@ -37,7 +39,7 @@ function readSource(bytes: Uint8Array, part: string) {
 
 type Source = ReturnType<typeof readSource>;
 
-function* listAttributes(nodes: Node[], locations: WeakMap<Attribute, Location>, parent?: Path): Generator<Record> {
+function* listAttributes(nodes: Node[], locations?: WeakMap<object, Location>, parent?: Path, cursor = { ordinal: 0 }): Generator<Record> {
   const counts = new Map<string, number>();
   for (const owner of nodes) {
     if (!isElement(owner)) continue;
@@ -46,11 +48,12 @@ function* listAttributes(nodes: Node[], locations: WeakMap<Attribute, Location>,
     counts.set(name, occurrence);
     const path = { parent, segment: owner.name.qualifiedName + '[' + occurrence + ']' };
     for (const attribute of owner.attributes) {
-      const location = locations.get(attribute);
+      const location = locations ? locations.get(attribute)
+        : { start: cursor.ordinal++, valueStart: 0, valueEnd: attribute.value.length };
       if (!location) throw new Error('无法定位源 XML 属性 ' + attribute.name.qualifiedName);
       yield { owner, path, occurrence, attribute, location };
     }
-    yield* listAttributes(owner.children, locations, path);
+    yield* listAttributes(owner.children, locations, path, cursor);
   }
 }
 
@@ -85,24 +88,22 @@ function offsetFrom(value: unknown): number {
 function projectRow(source: Source, row: Record, path: string): WordSourceAttribute {
   const { start, valueStart, valueEnd } = row.location;
   return { element: expandedName(row.owner.name), attribute: expandedName(row.attribute.name), authoredName: row.attribute.name.qualifiedName,
-    elementPath: path, occurrence: row.occurrence, ...positionOf(source.lineStarts, start), position: start,
-    preview: chunk(source.source, valueStart, valueEnd, previewSize), quote: source.source.charAt(valueStart - 1), length: valueEnd - valueStart };
+    elementPath: path, occurrence: row.occurrence, ...(source.locations ? positionOf(source.lineStarts, start) : { origin: 'ast' as const, line: 0, column: 0 }), position: start,
+    preview: chunk(source.locations ? source.source : row.attribute.value, valueStart, valueEnd, previewSize),
+    quote: source.locations ? source.source.charAt(valueStart - 1) : '', length: valueEnd - valueStart };
 }
 
 export function inspectWordSourceAttributes() {
-  let active: { bytes: Uint8Array; part: string; version: string; source: Source } | undefined;
-  return (entries: ReadonlyMap<string, Uint8Array>, part: WordSourcePart, working: boolean, request: { query?: unknown; offset?: unknown;
+  const cache = new WeakMap<DocxXmlPart, Source>();
+  return (xml: DocxXmlPart, key: string, part: WordSourcePart, working: boolean, request: { query?: unknown; offset?: unknown;
     valuePosition?: unknown; valueOffset?: unknown; version?: unknown }, signal?: AbortSignal): WordSourceAttributes => {
-    const bytes = entries.get(part.path);
-    if (!bytes) throw new Error('Word 文档缺少 XML 部件 ' + part.path);
-    if (active?.bytes !== bytes || active.part !== part.path) {
-      active = { bytes, part: part.path, version: sha256Hex(bytes), source: readSource(bytes, part.path) };
-    }
-    const source = active.source;
+    const source = cache.get(xml) ?? readSource(xml);
+    cache.set(xml, source);
+    const version = sha256Hex(Buffer.from(JSON.stringify([key, part.path])));
     signal?.throwIfAborted();
     const rows = listAttributes(source.children, source.locations);
     if (request.valuePosition !== undefined) {
-      if (request.version !== active.version) throw new Error('源 XML 已更改，请重新查找该属性');
+      if (request.version !== version) throw new Error('源 XML 已更改，请重新查找该属性');
       const location = offsetFrom(request.valuePosition);
       let row: Record | undefined;
       for (const item of rows) {
@@ -115,10 +116,11 @@ export function inspectWordSourceAttributes() {
       const offset = offsetFrom(request.valueOffset);
       const { valueStart, valueEnd } = row.location;
       const length = valueEnd - valueStart;
-      if (offset > length || offset > 0 && /[\uDC00-\uDFFF]/u.test(source.source.charAt(valueStart + offset))) {
+      const value = source.locations ? source.source : row.attribute.value;
+      if (offset > length || offset > 0 && /[\uDC00-\uDFFF]/u.test(value.charAt(valueStart + offset))) {
         throw new Error('源 XML 属性值的位置无效');
       }
-      const text = chunk(source.source, valueStart + offset, valueEnd, valueSize);
+      const text = chunk(value, valueStart + offset, valueEnd, valueSize);
       const nextOffset = offset + text.length;
       return { kind: 'value', text, offset, length, ...(nextOffset < length ? { nextOffset } : {}) };
     }
@@ -133,12 +135,12 @@ export function inspectWordSourceAttributes() {
       if (pattern.length) {
         const identity = [path, expandedName(row.owner.name), expandedName(row.attribute.name), '@' + row.attribute.name.qualifiedName,
           row.attribute.value].map(value => value.toLowerCase());
-        if (rawFilter) identity.push(source.source.slice(row.location.valueStart, row.location.valueEnd).toLowerCase());
+        if (source.locations && rawFilter) identity.push(source.source.slice(row.location.valueStart, row.location.valueEnd).toLowerCase());
         if (!pattern.every(token => identity.some(value => value.includes(token)))) continue;
       }
       if (total >= offset && page.length < pageSize) page.push(projectRow(source, row, path || pathText(row.path)));
       total++;
     }
-    return { kind: 'attributes', part, version: active.version, rows: page, total, offset, pageSize, working };
+    return { kind: 'attributes', part, version, rows: page, total, offset, pageSize, working };
   };
 }

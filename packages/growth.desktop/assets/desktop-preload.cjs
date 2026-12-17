@@ -8,6 +8,15 @@ contextBridge.exposeInMainWorld('mokrew', {
   onLocalFiles: handler => { ipcRenderer.on('mokrew/local-files-pending', () => handler()) },
   nextLocalFile: () => ipcRenderer.invoke('mokrew/next-local-file'),
   completeLocalFile: path => ipcRenderer.invoke('mokrew/complete-local-file', path),
+  ...(process.platform === 'darwin' ? {
+    publishWordMenu: (token,version,rows) => ipcRenderer.invoke('mokrew/word-menu',token,version,rows),
+    onWordMenu: handler => {
+      const listener=(_event,token,version,index)=>handler(token,version,index);
+      ipcRenderer.on('mokrew/word-menu-command',listener);
+      return ()=>ipcRenderer.removeListener('mokrew/word-menu-command',listener);
+    },
+  } : {}),
+  wordDictionaries: () => ipcRenderer.invoke('mokrew/word-dictionaries'),
   wordSuggestions: async (word, language) => {
     if (typeof word !== 'string' || word.length > 128 || !/^\p{L}[\p{L}\p{M}\p{N}'’\-]*$/u.test(word)) return [];
     return process.platform === 'darwin'
@@ -22,8 +31,11 @@ contextBridge.exposeInMainWorld('mokrew', {
       : words.filter(word => webFrame.isWordMisspelled(word)).map(word => ({word,suggestions:webFrame.getWordSuggestions(word).slice(0,12)}));
   },
   spellingLanguageOverride: process.platform === 'darwin',
+  ...(process.platform === 'darwin' ? { checkWordGrammar: (texts, language) => ipcRenderer.invoke('mokrew/check-word-grammar', texts, language) } : {}),
   wordPrinters: () => ipcRenderer.invoke('mokrew/word-printers'),
   wordPrint: (settings, format) => ipcRenderer.invoke('mokrew/word-print', settings, format),
+  wordWindow: (action,frame) => ipcRenderer.invoke('mokrew/word-window',action,frame),
+  wordClip: () => ipcRenderer.invoke('mokrew/word-clip'),
   wordPrintPdf: () => ipcRenderer.invoke('mokrew/word-print-pdf'),
   presentationDisplays: () => ipcRenderer.invoke('mokrew/presentation-displays'),
   presentationWindow: displayId => ipcRenderer.invoke('mokrew/presentation-window', displayId),

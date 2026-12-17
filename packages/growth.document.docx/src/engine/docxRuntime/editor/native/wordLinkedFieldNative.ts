@@ -1,13 +1,28 @@
 // @ts-nocheck
-import { cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/index';
+import { cacheNamespace } from '../../fieldCache.js';
+import { OOXML_NAMESPACE, ooxmlName, cloneOoxmlNode, getOoxmlAttribute, setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/index';
 import { scanWordParagraphFields, wordFieldText, wordFieldValue } from '../../wordFieldNodes.js';
 import { activeWordElements, requireParagraph } from './wordDocumentEditor.part04.js';
 import { createRun } from './wordDocumentEditor.part06.js';
 import { addWordImage } from './wordDocumentEditor.part07.js';
 import { removeRelationshipAndUnusedPart } from './wordDocumentEditor.part08.js';
-import { directWordChild, ensureNamespace, findParent, isWord, partRelationshipById, wordName, wordRelationshipNamespace } from './wordDocumentEditor.part09.js';
+import { directWordChild, ensureIgnorableNamespace, ensureNamespace, findParent, isWord, partRelationshipById, wordName, wordRelationshipNamespace } from './wordDocumentEditor.part09.js';
 
-export function writeWordLinkedFieldCache(entries, path, context, command) {
+export function markFieldRefresh(context,anchor,command) {
+  if(!command.stamp)return;
+  let prefix='mkField',suffix=0;
+  for(;;){
+    const existing=getOoxmlAttribute(context.root,OOXML_NAMESPACE.xmlns,prefix);
+    if(!existing||existing===cacheNamespace)break;
+    prefix='mkField'+(++suffix);
+  }
+  ensureIgnorableNamespace(context.root,prefix,cacheNamespace);
+  const updatedAt=command.revisionDate??new Date().toISOString();
+  for(const [name,value] of Object.entries({...command.stamp,updatedAt}))
+    setOoxmlAttribute(anchor,ooxmlName(prefix,name,cacheNamespace),value);
+}
+
+export function markLinkedFieldRefresh(context, command) {
   const paragraph = requireParagraph(context, command.paragraphId);
   const active = activeWordElements(context);
   const field = scanWordParagraphFields(paragraph, node => active.has(node)).fields[command.ordinal];
@@ -17,6 +32,12 @@ export function writeWordLinkedFieldCache(entries, path, context, command) {
   if (!anchor || code?.trim() !== command.instruction || /^(?:1|true|on)$/iu.test(wordFieldValue(anchor, 'fldLock') ?? '')) {
     throw new Error('The DOCX linked field changed before refresh');
   }
+  markFieldRefresh(context,anchor,command);
+  return { paragraph, field, anchor };
+}
+
+export function writeWordLinkedFieldCache(entries, path, context, command) {
+  const { paragraph, field, anchor } = markLinkedFieldRefresh(context, command);
   const makeRuns = () => {
     if (!command.picture) return command.runs.map(run => createRun(context, run));
     const imageParagraph = addWordImage(entries, path, context, command.picture);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { channel } from 'node:diagnostics_channel';
 import { test } from 'node:test';
 import { createHash, X509Certificate } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -356,4 +357,50 @@ test('DOCX-E292 preserves both Strict and Transitional conformance through ordin
     assert.ok(word(reopened).includes(text));
     assert.ok(reopened.ast().container.relationshipSets.find(set => set.sourcePart === '').relationships.some(item => item.type === rel));
   }
+});
+
+
+test('DOCX-K-068 encrypted input and signed export have distinct and credential-free diagnostics',async()=>{
+  const engine=channel('mokrew.docx.engine'),observed=[], log=record=>observed.push(record);
+  engine.subscribe(log);
+  try {
+    for(const name of encrypted) {
+      const format=create(),id='guarded',args={id,name,bytes:fixture(name),history:[],cleanCursor:0,cursor:0};
+      try {
+        for (const attempt of [undefined,'invalid-fixture-key']) {
+          await assert.rejects(format.open({...args,password:attempt}),error=>{
+            assert.equal(error.code,'office-password-required');
+            assert.ok(!error.message.includes('invalid-fixture-key'));
+            return true;
+          });
+        }
+        await format.open({...args,password});
+        assert.equal((await format.project(id,{})).wordPackage.identity,'document');
+        assert.deepEqual(await format.serialize(id,true),fixture(name));
+      } finally { await format.release() }
+    }
+    const s=load(signed);
+    assert.equal(signature(s).status,'integrity-valid');
+    assert.throws(()=>s.plan(change),/digitally signed/u);
+    assert.throws(()=>s.apply(change),/digitally signed/u);
+    assert.equal(s.state().dirty,false);
+    assert.deepEqual(s.save(),fixture(signed));
+    edit(s,{kind:'document.removeDigitalSignatures'});
+    assert.equal(pkg(s).signatures.length,0);
+    assert.equal(s.undo(),true);
+    assert.equal(signature(s).status,'integrity-valid');
+    assert.equal(s.redo(),true);
+    const bytes=s.save();
+    s.close();
+    const cold=open('unsigned-copy.docx',bytes);
+    assert.equal(pkg(cold).signatures.length,0);
+    assert.equal(pkg(cold).signatureOrigins.length,0);
+    cold.close();
+    assert.equal(signature(load(signed)).status,'integrity-valid');
+  } finally { engine.unsubscribe(log) }
+  const captured=JSON.stringify(observed);
+  for(const value of [password,'invalid-fixture-key']) assert.ok(!captured.includes(value));
+  assert.ok(observed.length>0);
+  writeFileSync(join(output,'access-status.json'),JSON.stringify({encrypted:encrypted.length,
+    original:'integrity-valid',explicitCopy:'signatures-removed',eventsChecked:observed.length}));
 });

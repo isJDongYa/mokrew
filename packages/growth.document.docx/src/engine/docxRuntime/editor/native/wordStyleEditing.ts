@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { newWordPart } from './wordNodes.js';
 import path from 'node:path';
 import { OOXML_NAMESPACE, childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, ooxmlName, parseOoxmlXml,
     setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
@@ -14,6 +15,7 @@ const styleTypes = new Set(['paragraph', 'character', 'table', 'numbering']);
 const styleOrder = ['name', 'aliases', 'basedOn', 'next', 'link', 'autoRedefine', 'hidden', 'uiPriority', 'semiHidden',
     'unhideWhenUsed', 'qFormat', 'locked', 'personal', 'personalCompose', 'personalReply', 'rsid', 'pPr', 'rPr', 'tblPr', 'trPr', 'tcPr', 'tblStylePr'];
 const runKeys = new Map([['fontFamily', ['rFonts']], ['fontSize', ['sz', 'szCs']], ['bold', ['b', 'bCs']],
+    ['complexScriptFontSize',['szCs']],
     ['italic', ['i', 'iCs']], ['color', ['color']], ['strike', ['strike', 'dstrike']],
     ['underlineStyle', ['u']], ['characterSpacing', ['spacing']], ['highlightName', ['highlight']], ['verticalAlign', ['vertAlign']]]);
 const paragraphKeys = new Set(['alignment', 'spaceBefore', 'spaceAfter', 'lineSpacing', 'lineRule', 'leftIndent', 'rightIndent',
@@ -32,11 +34,20 @@ export function editWordStyles(entries, context, command) {
     const name = command.name !== undefined || creating ? styleName(command.name) : undefined;
     const id = validateId(command.styleId ?? (creating ? allocateStyleId(name, parts) : undefined));
     const selected = graph.get(id);
+    for (const key of [id, command.basedOn, command.next, command.link, selected && childValue(selected, 'link')]) {
+        if (key && parts.some(part => part.duplicates.has(key))) {
+            throw Object.assign(new Error('DOCX style identifier is ambiguous: ' + key),
+                {code: 'docx-ambiguous-style', styleId: key});
+        }
+    }
     if (creating && parts.some(part => part.nodes.has(id))) throw new Error(`DOCX style identifier already exists: ${id}`);
     if (!creating && !selected) throw new Error(`DOCX style was not found: ${id}`);
     if (command.kind === 'word.deleteStyle') {
         if (parts.some(part => value(part.nodes.get(id), 'default') && !['0', 'false', 'off'].includes(value(part.nodes.get(id), 'default')))) {
             throw new Error('The default DOCX style is in use');
+        }
+        if (!['1', 'true', 'on'].includes(value(selected, 'customStyle'))) {
+            throw new Error('The built-in DOCX style is in use: ' + id);
         }
         guardStyleDeletion(entries, context.partChanges, parts, id, childValue(selected, 'name'));
         for (const part of parts) {
@@ -79,17 +90,25 @@ export function editWordStyles(entries, context, command) {
 
 function openStyles(entries, context, companion, create) {
     const changes = context.partChanges;
-    const relation = findRelatedWordPart(entries, context.partPath, companion ? /\/stylesWithEffects$/u : /\/styles$/u, changes);
     const ordinary = path.posix.join(path.posix.dirname(context.partPath), 'styles.xml');
-    const partPath = relation ?? (companion || !create && !changes.has(ordinary) ? undefined : ordinary);
+    const relation = companion ? findRelatedWordPart(entries, context.partPath, /\/stylesWithEffects$/u, changes)
+        : changes.definitionPart('styles', ordinary);
+    const partPath = relation ?? (companion || !create ? undefined : ordinary);
     if (!partPath) return undefined;
     const existing = changes.has(partPath);
     if (!existing && !create) throw new Error(`DOCX style definitions part is missing: ${partPath}`);
     const namespace = context.wordNamespace;
-    const document = existing ? changes.read(partPath) : parseOoxmlXml(`<w:styles xmlns:w="${namespace}"/>`, partPath);
+    const document = existing ? changes.read(partPath) : newWordPart(namespace, 'styles');
     const root = childOoxmlElements(document).find(node => node.name.namespaceUri === namespace && node.name.localName === 'styles');
     if (!root) throw new Error(`Invalid DOCX style definitions part: ${partPath}`);
-    const nodes = new Map(childOoxmlElements(root).filter(node => isWord(node, 'style') && value(node, 'styleId')).map(node => [value(node, 'styleId'), node]));
+    const nodes = new Map(), duplicates = new Set();
+    for (const node of childOoxmlElements(root)) {
+        if (!isWord(node, 'style')) continue;
+        const id = value(node, 'styleId');
+        if (!id) continue;
+        if (nodes.has(id)) duplicates.add(id);
+        nodes.set(id, node);
+    }
     if (!relation && !companion) {
         const base = namespace === OOXML_NAMESPACE.strictWordprocessingml ? 'http://purl.oclc.org/ooxml/officeDocument/relationships'
             : 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -98,7 +117,7 @@ function openStyles(entries, context, companion, create) {
     if (!companion && (!relation || !existing)) {
         ensureContentTypeOverride(entries, `/${partPath}`, 'application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml', changes);
     }
-    return { root, nodes, document, partPath, context: { ...context, root, wordPrefix: root.name.prefix || 'w' } };
+    return { root, nodes, duplicates, document, partPath, context: { ...context, root, wordPrefix: root.name.prefix || 'w' } };
 }
 
 function commitStylePart(part) {
@@ -162,7 +181,7 @@ function validateFormat(type, command) {
         for (const [key, value] of Object.entries(command.paragraphFormat)) {
             if (!paragraphKeys.has(key)) throw new TypeError(`Unsupported DOCX style paragraph property: ${key}`);
             if (value === null) continue;
-            if (key === 'alignment' && ['left', 'right', 'center', 'justify', 'start', 'end'].includes(value)) continue;
+            if (key === 'alignment' && ['left', 'right', 'center', 'justify', 'distribute', 'start', 'end'].includes(value)) continue;
             if (key === 'lineRule' && ['auto', 'exact', 'atLeast'].includes(value)) continue;
             if (key === 'outlineLevel') {
                 if (Number.isInteger(value) && value >= 0 && value <= 9) continue;
@@ -211,6 +230,9 @@ function patchStyle(context, style, command, name) {
             else filtered[key] = value;
         }
         patchRunProperties(context, node, filtered);
+        // A fontSize write sets both sizes. A style may deliberately leave
+        // the complex script value to its parent even when sz is explicit.
+        if (command.runFormat.complexScriptFontSize === null) removeDirectWordChild(node, 'szCs');
         if (!node.children.length && !node.attributes.length) removeNode(style, node);
         else if (!previous) reorderStyleChild(style, 'rPr');
     }

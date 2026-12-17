@@ -29,7 +29,7 @@ export async function checkDocxNumbering(context) {
     const paragraph = ${p('The overnight')};
     const bullet = paragraph?.querySelector('.word-list-marker img');
     return bullet?.complete && bullet.naturalWidth === 24 && bullet.style.width === '9pt'
-      && getComputedStyle(bullet).width === '12px';
+      && Math.abs(parseFloat(getComputedStyle(bullet).width) - 12) < .05; // Subpixel rounding under page-width zoom.
   })()`), 'authored PNG picture bullet is visible in read-only mode at its native size');
   assert.ok(await evaluate(`${label('一号泵')} === '三、' && ${label('二号泵')} === '四、' && ${label('Third inspection')} === 'iii.'`));
   const markers = prefixes => evaluate('[' + prefixes.map(label).join(', ') + ']');

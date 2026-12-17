@@ -1,31 +1,56 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/ast/documentTree.mjs
-export function findParagraph(blocks, paragraphId) {
-  const normalized = paragraphId.toLowerCase();
-  for (const block of blocks) {
-    if (block.type === 'paragraph' && block.id.toLowerCase() === normalized) return { paragraph: block };
-    if (block.type !== 'table') continue;
-    for (const row of block.rows) for (const cell of row.cells) {
-      const nested = findParagraph(cell.blocks, paragraphId);
-      if (nested) return nested;
+// The index only contains addresses. It never holds old paragraph objects after an edit.
+const addresses = new WeakMap();
+function paragraphAddresses(blocks) {
+  let paths = addresses.get(blocks);
+  if (paths) return paths;
+  paths = new Map();
+  function collect(nodes, parents) {
+    for (const [index, block] of nodes.entries()) {
+      if (block.type === 'paragraph') {
+        const key = block.id.toLowerCase();
+        paths.set(key, paths.has(key) ? null : { parents, index });
+      }
+      if (block.type !== 'table') continue;
+      for (const [r, row] of block.rows.entries()) for (const [c, cell] of row.cells.entries()) {
+        collect(cell.blocks, [...parents, [index, r, c]]);
+      }
     }
   }
-  return undefined;
+  collect(blocks, []);
+  if (Object.isFrozen(blocks)) addresses.set(blocks, paths);
+  return paths;
+}
+
+export function shareParagraphAddresses(original, edited) {
+  const paths = addresses.get(original);
+  if (paths) addresses.set(edited, paths);
+}
+
+export function findParagraph(blocks, paragraphId) {
+  const found = findParagraphLocation(blocks, paragraphId);
+  return found && { paragraph: found.paragraph };
 }
 
 export function findParagraphLocation(blocks, paragraphId) {
-  const normalized = paragraphId.toLowerCase();
-  for (const [index, block] of blocks.entries()) {
-    if (block.type === 'paragraph' && block.id.toLowerCase() === normalized) {
-      return { paragraph: block, container: blocks, index };
-    }
-    if (block.type !== 'table') continue;
-    for (const row of block.rows) for (const cell of row.cells) {
-      const nested = findParagraphLocation(cell.blocks, paragraphId);
-      if (nested) return nested;
-    }
+  if (typeof paragraphId !== 'string') return;
+  const address = paragraphAddresses(blocks).get(paragraphId.toLowerCase());
+  if (address === null) throw Object.assign(new Error('Ambiguous DOCX paragraph ID'),{code:'docx-ambiguous-reference'});
+  if (!address) return;
+  let container = blocks;
+  let tableId, rowId, cellId;
+  for (const [t,r,c] of address.parents) {
+    const table = container[t];
+    const row = table.rows[r];
+    const cell = row.cells[c];
+    tableId = table.id;
+    rowId = row.id;
+    cellId = cell.id;
+    container = cell.blocks;
   }
-  return undefined;
+  const { index } = address;
+  return { paragraph: container[index], container, index, tableId, rowId, cellId };
 }
 
 export function replaceParagraph(blocks, paragraphId, replacement) {
@@ -54,6 +79,7 @@ export function stripBlockMetadata(blocks) {
     if (block.type !== 'table') return plain;
     return {
       ...plain,
+      ...(_directTableProperties?.cellMargins && { directTableProperties: { cellMargins: _directTableProperties.cellMargins } }),
       rows: block.rows.map((row) => {
         const {
           meta: _rowMeta,
@@ -68,7 +94,16 @@ export function stripBlockMetadata(blocks) {
             inheritedCellProperties: _inheritedCellProperties,
             ...plainCell
           } = cell;
-          return { ...plainCell, blocks: stripBlockMetadata(cell.blocks) };
+          // Explicit overrides can equal the effective style. The properties
+          // dialog and the style gallery need their origin, not just the value.
+          const { margins, shading, borders } = _directCellProperties ?? {};
+          return {
+            ...plainCell,
+            ...(margins || shading || borders ? { directCellProperties: {
+              ...(margins && { margins }), ...(shading && { shading }), ...(borders && { borders }),
+            } } : {}),
+            blocks: stripBlockMetadata(cell.blocks),
+          };
         }) };
       }),
     };

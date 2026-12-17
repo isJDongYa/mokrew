@@ -108,9 +108,9 @@ function symbolRun(symbol, template = {}) {
 }
 
 function validatedSymbol(codePoint, requestedFontFamily) {
-  if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0xFFFF
+  if (!Number.isSafeInteger(codePoint) || codePoint < 0 || codePoint > 0x10FFFF
     || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
-    throw new TypeError('DOCX w:sym code point must be in the Unicode basic multilingual plane and outside the surrogate range');
+    throw new TypeError('DOCX symbol code point must be a Unicode scalar value outside the surrogate range');
   }
   const fontFamily = requestedFontFamily?.trim() || 'Segoe UI Symbol';
   if (fontFamily.length > 255) throw new TypeError('DOCX symbol font family is too long');

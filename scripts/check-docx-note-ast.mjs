@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { unzipSync } from 'fflate';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { compileDocxArchive } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/compiler/package.js';
 import { createDocxDocumentSession } from '../dist/tree/node_modules/@mokrew/growth.document.docx/dist/engine/docxRuntime/session.js';
 
-const fixtureRoot = resolve(process.argv[2] ?? '../../test_echo_code/test1');
+const fixtureRoot = resolve(process.argv[2] ?? process.env.MOKREW_TEST1_DIR ?? '../../test_echo_code/test1');
 const output = process.argv[3];
 const file = name => join(fixtureRoot, '__echoink_document_fixtures__', 'docx', name);
 const open = name => createDocxDocumentSession(name, readFileSync(file(name)));
@@ -31,6 +31,52 @@ function noteMarker(word, paragraphId, type, id, offset) {
 function assertChangedParts(ast, expected) {
   assert.deepEqual(ast.xmlParts.filter(part => part.modified).map(part => part.path).sort(), [...expected].sort());
 }
+
+test('D008 normal note zero survives alternate renumbering, editing and deletion', () => {
+  const name = 'docx-01-operations-handbook.docx';
+  const original = readFileSync(file(name));
+  const entries = unzipSync(original);
+  // Reproduce the three IDs for the alternate note numbering scheme.
+  const notes = 'word/footnotes.xml', doc = 'word/document.xml';
+  entries[doc] = strToU8(raw(entries[doc]).replace('<w:footnoteReference w:id="1"', '<w:footnoteReference w:id="0"'));
+  entries[notes] = strToU8(raw(entries[notes])
+    .replace('w:type="separator" w:id="-1"', 'w:type="separator" w:id="2"')
+    .replace('w:type="continuationSeparator" w:id="0"', 'w:type="continuationSeparator" w:id="3"')
+    .replace('<w:footnote w:id="1"', '<w:footnote w:id="0"'));
+  const sample = process.env.MOKREW_DOCX_EXTERNAL_NOTE ? readFileSync(process.env.MOKREW_DOCX_EXTERNAL_NOTE) : zipSync(entries);
+  const session = createDocxDocumentSession(name,sample);
+  const originalText = open(name).ast().word.footnotes[0].text.trim();
+  function verify(source,text) {
+    const { footnotes, noteSpecialStories, blocks } = source.ast().word;
+    assert.deepEqual(footnotes.map(n=>[n.id,n.text.trim()]),[['0',text]]);
+    assert.deepEqual(noteSpecialStories.filter(n=>n.noteType==='footnote').map(n=>n.id).sort(),['2','3']);
+    const ref = blocks.find(b=>b.id===footnotes[0].paragraphId);
+    assert.ok(ref.runs.some(run=>run.noteReference?.noteId==='0'));
+    const detail = source.read({scope:'paragraph',id:ref.id}).word;
+    assert.ok(detail.objects.some(obj=>obj.noteReference?.noteId==='0'));
+  }
+  verify(session,originalText);
+  const target = {noteType:'footnote',noteId:'0'};
+  const text = 'Gauge calibration completed.';
+  for (const noteId of ['2','3']) assert.throws(()=>session.apply({kind:'word.updateNote',...target,noteId,text}));
+  session.apply({kind:'word.updateNote',...target,text});
+  verify(session,text);
+  assert.ok(session.undo());
+  verify(session,originalText);
+  assert.ok(session.redo());
+  verify(session,text);
+  const edited = session.serialize();
+  verify(createDocxDocumentSession(name,edited),text);
+  assert.deepEqual(unzipSync(edited)[doc],unzipSync(sample)[doc]);
+  session.apply({kind:'word.deleteNote',...target});
+  const removed = createDocxDocumentSession(name,session.serialize()).ast().word;
+  assert.deepEqual(removed.footnotes,[]);
+  assert.ok(!removed.blocks.some(b=>b.runs?.some(r=>r.noteReference?.noteType==='footnote')));
+  assert.ok(session.undo());
+  verify(session,text);
+  assert.deepEqual(readFileSync(file(name)),original);
+  witness('docx-zero-note-edited.docx',edited);
+});
 
 test('DOCX native note transaction edits linked custom footnote and endnote parts and their settings snapshot', async () => {
   const name = 'docx-90-spillway-separate-stories.docx';
@@ -162,4 +208,113 @@ test('DOCX creates valid Strict note parts and unifies package changes with the 
   assert.equal(word.endnotes[0].text, end.text);
   assert.deepEqual((await reopened.validateSchema()).issues, []);
   witness('docx-37-strict-new-note-parts.docx', saved);
+});
+
+test('WM-22 moving ordinary references and visible custom marks keeps each original story, resource and diagnostic', async () => {
+  const name = 'docx-90-spillway-separate-stories.docx';
+  const parts = unzipSync(readFileSync(file(name)));
+  const png = unzipSync(readFileSync(file('docx-23-valve-marker-pictures.docx')));
+  const original = open(name);
+  const issues = (await original.validateSchema()).issues;
+  original.close();
+  const foot = 'word/annotations/field-notes.xml', end = 'word/notes/closing-record.xml';
+  const storyPaths = {footnote:foot,endnote:end};
+  const diagnostics = issues.filter(issue=>[foot,end].includes(issue.part));
+  assert.deepEqual(diagnostics.map(issue=>issue.part).sort(),[foot,end].sort());
+  for(const issue of diagnostics)assert.match(issue.detail,/paraId.*not allowed/u);
+  for(const [part,id] of [[foot,'00009031'],[end,'00009032']])
+    assert.ok(raw(parts[part]).includes('w14:paraId="'+id+'"'));
+  const relation = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const inline = raw(png['word/document.xml']).match(/<w:drawing>[\s\S]*?<\/w:drawing>/u)[0];
+  const picture = 'word/media/note-image.png';
+  const rels = 'word/annotations/_rels/field-notes.xml.rels';
+  parts[picture] = png['word/media/image1.png'];
+  parts['[Content_Types].xml'] = strToU8(raw(parts['[Content_Types].xml']).replace('</Types>',
+    '<Override PartName="/'+picture+'" ContentType="image/png"/></Types>'));
+  parts[foot] = strToU8(raw(parts[foot]).replace('<w:footnotes ',
+    '<w:footnotes xmlns:r="'+relation+'" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ')
+    .replace('before use.</w:t></w:r>', 'before use.</w:t></w:r><w:r>'+inline+'</w:r>'));
+  parts[rels] = strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+
+    '<Relationship Id="rId9" Type="'+relation+'/image" Target="../media/note-image.png"/></Relationships>');
+  const s = createDocxDocumentSession(name,zipSync(parts));
+  const first = 'word:para:00009002', middle = 'word:para:00009005', anchor = 'word:para:00009007';
+  const kinds = ['footnote','endnote'];
+  const change = (noteType,noteId,paragraphId,offset) => ({kind:'word.updateNote',noteType,noteId,moveTo:{paragraphId,offset}});
+  const prepare = [];
+  for (const noteType of kinds) {
+    prepare.push({kind:'word.insertNote',noteType,paragraphId:first,offset:2,customMark:noteType==='footnote'?'※':'†',
+      brackets:noteType==='endnote',text:'Check '+noteType});
+    for (const storyKind of ['continuation-separator','continuation-notice'])
+      prepare.push({kind:'word.updateNoteSpecialStory',noteType,storyKind,text:noteType+' '+storyKind});
+  }
+  s.apply({kind:'document.batch',commands:prepare});
+  const prior = s.serialize();
+  const baseline = unzipSync(prior);
+  const reserved = word => word.noteSpecialStories.map(({kind,id,noteType,text})=>({kind,id,noteType,text}));
+  const stories = reserved(s.ast().word);
+  for(const type of kinds)assert.deepEqual(stories.filter(story=>story.noteType===type).map(story=>story.kind).sort(),
+    ['continuation-notice','continuation-separator','separator']);
+  const observations = [];
+  const check = (doc, expected) => {
+    const {word}=doc.ast();
+    assert.deepEqual(reserved(word),stories);
+    for(const [noteType,id,paragraphId,mark] of expected){
+      const part=storyPaths[noteType];
+      const notes=word[noteType+'s'].filter(note=>note.id===id);
+      assert.equal(notes.length,1);
+      assert.equal(notes[0].paragraphId,paragraphId);
+      assert.equal(doc.preview().word.stories.filter(story=>story.kind===noteType && story.partPath===part && story.id.endsWith(':'+id)
+        && story.anchorParagraphId===paragraphId).length,1);
+      const anchors=word.blocks.flatMap(p=>(p.runs??[]).filter(r=>r.noteReference?.noteType===noteType && r.noteReference.noteId===id)
+        .map(r=>[p.id,r.noteReference.customMark]));
+      assert.deepEqual(anchors,[[paragraphId,mark]]);
+      if(mark)assert.equal(notes[0].text,mark+'Check '+noteType);
+    }
+    const image=word.footnotes.find(note=>note.id==='9').blocks[0].runs.find(run=>run.image)?.image;
+    assert.equal(image?.resourceId,picture);
+    assert.deepEqual(doc.readPreviewResource(picture).bytes,Buffer.from(parts[picture]));
+    assert.deepEqual(doc.readPart(rels),Buffer.from(parts[rels]));
+  };
+  const before=[['footnote','9',anchor],['endnote','11',anchor],['footnote','10',first,'※'],['endnote','12',first,'[†]']];
+  const after=[['footnote','9',first],['endnote','11',first],['footnote','10',middle,'※'],['endnote','12',middle,'[†]']];
+  check(s,before);
+  assert.throws(()=>s.apply(change('footnote','9',first,3)),/inside a note mark/u);
+  check(s,before);
+  const changes=s.apply({kind:'document.batch',commands:[
+    change('endnote','12',middle,6),change('footnote','10',middle,2),
+    change('footnote','9',first,1),change('endnote','11',first,5),
+  ]});
+  assert.deepEqual(changes.changedParts,['word/document.xml']);
+  check(s,after);
+  const p=()=>s.ast().word.blocks.find(block=>block.id===middle);
+  const length=p().text.length;
+  s.apply(change('endnote','12',middle,length));
+  assert.ok(p().text.endsWith('[†]'));
+  s.apply(change('endnote','12',middle,0));
+  assert.ok(p().text.startsWith('[†]'));
+  check(s,after);
+  for(let i=0;i<3;i++)assert.ok(s.undo());
+  check(s,before);
+  assert.deepEqual(s.serialize(),prior);
+  for(let i=0;i<3;i++)assert.ok(s.redo());
+  check(s,after);
+  const saved=s.serialize(), next=unzipSync(saved);
+  const modified=Object.keys(next).filter(path=>!Buffer.from(next[path]).equals(Buffer.from(baseline[path])));
+  assert.deepEqual(modified,['word/document.xml']);
+  assert.deepEqual(Object.keys(next).sort(),Object.keys(baseline).sort());
+  const cold=createDocxDocumentSession(name,saved);
+  check(cold,after);
+  const reopened=(await cold.validateSchema()).issues;
+  assert.deepEqual(reopened,issues);
+  for(const [noteType,id,paragraphId,mark] of after) {
+    const p=cold.ast().word.blocks.find(block=>block.id===paragraphId);
+    const i=p.runs.findIndex(r=>r.noteReference?.noteType===noteType && r.noteReference.noteId===id);
+    const offset=p.runs.slice(0,i).reduce((sum,run)=>sum+run.text.length,0);
+    observations.push({noteType,id,paragraphId,mark,offset});
+  }
+  witness('WM-22.json',JSON.stringify({name,diagnostics,stories,resources:[rels,picture],before,observations,
+    modified,undo:3,redo:3,diagnosticsUnchanged:true},null,2)+'\n');
+  witness('WM-22-moved.docx',saved);
+  cold.close();
+  s.close();
 });

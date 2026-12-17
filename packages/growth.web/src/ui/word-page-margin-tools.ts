@@ -45,19 +45,17 @@ export function wordPageBorderTools(tools: OfficeTools, sectionId: string, layou
   ];
 }
 
-export function wordLineNumberTools(tools: OfficeTools, sectionId: string, layout: Fields, writable: boolean): HTMLElement[] {
+type LineNumberExceptions = { suppressSelected:boolean; blanksSuppressed:boolean; selected?:Fields; blanks?:Fields };
+export function wordLineNumberTools(tools: OfficeTools, sectionId: string, layout: Fields, writable: boolean,
+  exceptions:LineNumberExceptions): HTMLElement[] {
   const settings = object(layout.lineNumbering);
   const start = numeric(settings.start) + 1;
   const countBy = numeric(settings.countBy) || 1;
   const distance = typeof settings.distance === 'number' ? settings.distance : null;
   const command = (restart?: string) => ({ kind: 'word.setSectionLineNumbers', sectionId,
     numbering: restart ? { start, countBy, distance, restart } : null });
-  return [
-    tools.menu(['行号', 'Line numbers'], 'list-ordered', writable ? [
-      tools.item(['无行号', 'No line numbers'], command()),
-      ...restarts.map(([restart, caption]) => tools.item(caption, command(restart))),
-    ] : []),
-    tools.form(['行号设置', 'Line numbering settings'], 'list-ordered', [
+  const active = numeric(settings.countBy) > 0 ? stringValue(settings.restart ?? 'newPage') : '';
+  const options = tools.form(['行号设置', 'Line numbering settings'], 'list-ordered', [
       { id: 'start', label: ['起始行号', 'First line number'], value: String(start), type: 'number' },
       { id: 'countBy', label: ['行号显示间隔', 'Show every nth line'], value: String(countBy), type: 'number' },
       { id: 'distance', label: ['行号与正文间距（pt）', 'Distance from text (pt)'], value: distance === null ? '' : String(distance), type: 'number' },
@@ -66,6 +64,18 @@ export function wordLineNumberTools(tools: OfficeTools, sectionId: string, layou
       kind: 'word.setSectionLineNumbers', sectionId,
       numbering: { start: Number(data.start), countBy: Number(data.countBy), distance: data.distance?.trim() ? Number(data.distance) : null,
         restart: data.restart },
-    }) : undefined),
+    }) : undefined);
+  const {suppressSelected,blanksSuppressed,selected,blanks}=exceptions;
+  return [
+    tools.menu(['行号', 'Line numbers'], 'list-ordered', writable ? [
+      {...tools.item(['无行号', 'No line numbers'], command()),checked:!active},
+      ...restarts.map(([restart, caption]) => ({...tools.item(caption, command(restart)),checked:active===restart})),
+      {...tools.item(['禁止用于当前段落','Suppress for selected paragraphs'], selected),checkbox:true,checked:suppressSelected},
+      {...tools.item(['空行不显示行号','Skip blank lines'], blanks),checkbox:true,checked:blanksSuppressed},
+      {label:tools.label(['行编号选项…','Line numbering options…']),run:()=>options.click()},
+    ] : []),
+    options,
+    tools.command(['当前段落取消行号','Suppress line numbers'], 'list-minus',selected,{pressed:suppressSelected}),
+    tools.command(['空行取消行号','Skip blank lines'],'list-minus',blanks,{pressed:blanksSuppressed}),
   ];
 }

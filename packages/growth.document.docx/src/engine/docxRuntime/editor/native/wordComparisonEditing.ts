@@ -31,11 +31,18 @@ export function writeWordComparisonEdits(context, edits, trackChanges, { revisio
         return id;
     };
     const targets = edits.map(edit => {
-        if (edit.kind === 'insert-paragraph') {
+        if (edit.kind === 'insert-paragraph' || edit.kind === 'move-paragraph') {
             const before = edit.beforeId && requireParagraph(context, edit.beforeId);
             const after = edit.afterId && requireParagraph(context, edit.afterId);
             if (!(before || after) || [before, after].some(paragraph => paragraph && findParent(context.body, paragraph) !== context.body)) {
                 throw new Error('DOCX comparison paragraph changed location');
+            }
+            if (edit.kind === 'move-paragraph') {
+                const paragraph = requireParagraph(context, edit.paragraphId);
+                if (paragraph === before || paragraph === after || findParent(context.body, paragraph) !== context.body
+                    || !editableParagraph(paragraph) || wordVisibleTextValue(paragraph) !== edit.expected)
+                    throw new Error('DOCX comparison move target changed');
+                return { edit, before, after, paragraph };
             }
             return { edit, before, after };
         }
@@ -88,11 +95,26 @@ export function writeWordComparisonEdits(context, edits, trackChanges, { revisio
         if (edit.kind === 'paragraph-format') {
             if (trackChanges) patchTrackedParagraphFormat(context, paragraph, edit.format, { author: revisionAuthor, date: revisionDate });
             else patchParagraphFormat(context, paragraph, edit.format);
-        } else if (edit.kind === 'insert-paragraph') {
-            const created = createParagraph(context, edit.runs, edit.format, newId(edit.paragraphId));
+        } else if (edit.kind === 'insert-paragraph' || edit.kind === 'move-paragraph') {
+            let created;
+            if (edit.kind === 'move-paragraph') {
+                if (trackChanges) {
+                    created = structuredClone(paragraph);
+                    const attr = created.attributes.find(a => a.name.localName === 'paraId');
+                    if (!attr) throw new Error('Tracked paragraph moves require a stable paragraph ID');
+                    attr.value = newId(edit.paragraphId).split(':').at(-1);
+                    markParagraph(paragraph, 'del');
+                } else {
+                    const source = context.body.children.indexOf(paragraph);
+                    if (source < 0) throw new Error('DOCX comparison duplicate move');
+                    context.body.children.splice(source, 1);
+                    created = paragraph;
+                }
+            } else created = createParagraph(context, edit.runs, edit.format, newId(edit.paragraphId));
             if (trackChanges) markParagraph(created, 'ins');
             const anchor = insertedAfter.get(after) ?? after;
             const siblingIndex = before ? context.body.children.indexOf(before) : context.body.children.indexOf(anchor) + 1;
+            if (siblingIndex < 0 || !before && siblingIndex === 0) throw new Error('DOCX comparison insertion target changed');
             context.body.children.splice(siblingIndex, 0, created);
             if (!before) insertedAfter.set(after, created);
         }

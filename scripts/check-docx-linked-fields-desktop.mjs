@@ -32,7 +32,10 @@ export async function checkDocxLinkedFields(context) {
     await until(() => evaluate('!' + ui(picker)), 'The selected local source is accepted');
   };
   const refresh = async (code, name) => {
-    await hit('Open the linked fields', tool('从文件刷新链接域'));
+    await context.mouseClick(tool('查找命令'));
+    await ready('.office-command-search input','command search ready');
+    await context.call('Input.insertText',{text:'从文件刷新链接域'});
+    await context.mouseClick('.office-command-result[aria-label="从文件刷新链接域"]');
     const label = '[role=menuitem][aria-label^=' + q(code + ' ') + '][aria-label*=' + q(name) + ']';
     await hit('Choose original native field ' + code, label);
     await pick(name);

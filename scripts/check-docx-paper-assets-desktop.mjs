@@ -249,7 +249,7 @@ export async function checkDocxPageAssets(context) {
   const ready = page => until(() => evaluate(`Boolean(${ui(paper(page) + '[data-word-page-assets=ready] img[src]')}?.naturalWidth)`), 'Word image painted ' + page);
   await openOffice(name,paper(123));
   await valueOf('.word-zoom-controls input[data-zoom]','100%');
-  await until(() => evaluate(`${ui(paper(1))}?.style.zoom === '1'`), 'Word long-document zoom has settled');
+  await until(() => evaluate(`${ui(paper(1))}?.style.getPropertyValue('--word-page-zoom') === '1'`), 'Word long-document zoom has settled');
   await ready(1);
   await ready(2);
   const first = await inspect();

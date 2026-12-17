@@ -33,7 +33,7 @@ export async function checkDocxReviewCount({ openOffice, reopenSavedOffice, save
   async function select(first, from, last, to) {
     await evaluate(`(() => {
       const node = ${ui(paragraph(first))};
-      node.focus({preventScroll:true});
+      node.closest('.document-body').focus({preventScroll:true});
       function endpoint(paragraph, offset) {
         const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT, {
           acceptNode: node => node.parentElement.closest('.word-run') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT,
@@ -95,16 +95,11 @@ export async function checkDocxReviewCount({ openOffice, reopenSavedOffice, save
   await select(2, starts, 2, starts);
   await count('document', [33, 175, 199]);
 
-  await hit('enter the actual paragraph editor', paragraph(3));
-  await evaluate(ui(paragraph(3)) + '.focus({preventScroll:true})');
-  await key('F2');
-  const input = paragraph(3) + ' .document-inline-input';
-  await until(() => evaluate('document.activeElement === ' + ui(input)), 'the selected paragraph can be edited inline');
-  await evaluate(ui(input) + '.setSelectionRange(8,22)');
-  assert.equal(await evaluate(ui(input) + '.value.slice(8,22)'), 'verified latch');
+  await hit('enter the page editor', paragraph(3));
+  await select(3,8,3,22);
+  assert.ok(await evaluate('document.activeElement.matches(".document-body[data-word-paper-editor]")'));
+  assert.equal(await evaluate('getSelection().toString()'), 'verified latch');
   await count('selection', [2, 13, 14]);
-  if (await evaluate('Boolean(' + ui(input) + ')')) await key('Escape');
-  await until(() => evaluate('!' + ui(input)), 'inline editing exits while entering native review');
 
   await select(2, starts, 3, ends);
   await hit('create the comment across the selected native paragraphs', button('新建批注'));
@@ -140,6 +135,8 @@ export async function checkDocxReviewCount({ openOffice, reopenSavedOffice, save
   await shot('docx-81-reopened-paragraph-comment');
   await edit();
   await select(2, starts, 2, starts + 'relay latch'.length);
+  await until(() => evaluate('!document.querySelector("button.document-mode[aria-busy=true]")'), 'edit transition settled');
+  assert.equal(await evaluate('getSelection().toString()'), 'relay latch');
   await count('selection', [2, 10, 11]);
   if (savedChecklistSamples) copyFileSync(join(project, name), join(savedChecklistSamples, 'docx-review-count-and-anchors-saved.docx'));
   passed('DOCX-E274', 'DOCX-V111');

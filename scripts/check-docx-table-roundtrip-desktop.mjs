@@ -96,7 +96,7 @@ export async function checkDocxTableLayout({
 
   const fit = async option => {
     await tool('自动调整');
-    await hit(option, '[role=menuitem][aria-label="' + option + '"]');
+    await hit(option, '[role=menuitemradio][aria-label="' + option + '"]');
   };
   await select('Task name');
   await fit('根据内容调整');
@@ -224,7 +224,8 @@ export async function checkDocxSparseTable({
   };
   await target('Insert a follow-up');
   await hit('open Insert', '[role=tab][aria-label="插入"]');
-  await submit('表格', { '行数': '2', '列数': '4' });
+  await hitButton('表格');
+  await hit('insert two rows by four columns', '.word-table-picker [aria-label="2 行 × 4 列"]');
   const newTable = `${p('Insert a follow-up')}?.nextElementSibling`;
   await countTracks(newTable, 4);
   await countRows(newTable, 2);
@@ -285,7 +286,7 @@ export async function checkDocxSparseTable({
   })()`), 'rectangular merge preserves all original paragraphs and both spans');
   passed('DOCX-E154');
   await target('North inlet task');
-  await hitButton('拆分单元格');
+  await submit('拆分单元格', { '拆分为几行': '2', '拆分为几列': '2' });
   await until(() => evaluate(`${cell('North inlet task')}.rowSpan === 1 && ${cell('North inlet task')}.colSpan === 1`), 'unmerging restores the original native grid');
   await target('Field team');
   await submit('拆分单元格', { '拆分为几行': '2', '拆分为几列': '2' });

@@ -1,3 +1,5 @@
+import { canStopWordRestriction } from './editRestriction.js';
+
 type Point = { paragraphId: string; offset: number };
 type PermissionRange = { id: string; group?: string; editor?: string; colFirst?: number; colLast?: number; start: Point; end: Point };
 type Block = { type?: string; id?: string; text?: string; rows?: Array<{ cells?: Array<{ blocks?: Block[] }> }> };
@@ -12,9 +14,23 @@ type Command = Record<string, unknown>;
 export function assertWordReadOnlyRangeEdit(word: Word, command: Command): void {
   const protection = word.settings?.documentProtection;
   if (!protection?.enforcement) return;
-  const canStop = !protection.hash && !protection.hashValue;
+  const canStop = canStopWordRestriction(protection,command);
+  if (!canStop && command.kind === 'word.setDocumentProtection') throw new Error('请先停止文档的编辑保护。');
+  if (protection.edit === 'comments' || protection.edit === 'trackedChanges') {
+    if (command.kind === 'word.setDocumentProtection' && command.protection === null && canStop) return;
+    if (['word.addComment','word.updateComment','word.deleteComment','word.replyComment','word.setCommentResolved'].includes(String(command.kind))) return;
+    if (protection.edit === 'comments') throw new Error('此文档仅允许添加、修改和管理批注。');
+    if (command.materializeDirect !== true) {
+      if (command.kind === 'word.setParagraph' && !command.paragraphFormat) return;
+      if (!protection.formatting && (command.kind === 'word.setRunFormat' || command.kind === 'word.setParagraphFormat')) return;
+    }
+    throw new Error('此文档强制修订。请保留修订标记，或先停止保护。');
+  }
   if (protection.edit === 'forms') {
     if (command.kind === 'word.setDocumentProtection' && canStop) return;
+    // The planner resolves the body field against this revision and accepts only
+    // a value. Generic field updates must remain unavailable under protection.
+    if (command.kind === 'word.fillLegacyFormField') return;
     const control = word.contentControls?.find(item => item.contentControlId === command.contentControlId);
     const editable = control && !['both', 'content'].includes(control.lock ?? '')
       && ['plain-text', 'text', 'rich-text', 'date', 'checkbox', 'dropdown', 'combo-box'].includes(control.type ?? '');

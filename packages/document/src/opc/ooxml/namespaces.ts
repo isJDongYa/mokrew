@@ -59,6 +59,7 @@ export const OOXML_NAMESPACE = Object.freeze({
     vml: 'urn:schemas-microsoft-com:vml',
     officeVml: 'urn:schemas-microsoft-com:office:office',
     wordVml: 'urn:schemas-microsoft-com:office:word',
+    word2010Drawing: 'http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing',
     word2010: 'http://schemas.microsoft.com/office/word/2010/wordml',
     word2012: 'http://schemas.microsoft.com/office/word/2012/wordml',
     word2015Symex: 'http://schemas.microsoft.com/office/word/2015/wordml/symex',
@@ -143,6 +144,7 @@ const wordExtensionNamespaces = new Set([
     OOXML_NAMESPACE.documentTasks,
 ]);
 export const SUPPORTED_DOCX_NAMESPACES = new Set([
+    OOXML_NAMESPACE.word2010Drawing,
     OOXML_NAMESPACE.strictLockedCanvas,
     OOXML_NAMESPACE.wordprocessingGroup,
     ...packageNamespaces,

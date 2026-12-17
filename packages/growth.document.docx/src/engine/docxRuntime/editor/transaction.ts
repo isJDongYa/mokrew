@@ -1,7 +1,14 @@
+import { reconcileWordNativeVersions } from './native/wordNativeVersions.js';
+import { checkDerivedPlan } from './derivedPlan.js';
+import { checkDocxPropertyTarget } from '../ast/propertyValues.js';
+import { editCoreProperty } from '../opc/coreProperties.js';
+import { anonymizeReviewers } from './reviewerPrivacy.js';
+import { DocxPartStore } from '../opc/partStore.js';
 import { isDeepStrictEqual } from 'node:util';
 import { removeOoxmlDigitalSignatures } from '@mokrew/document/opc/ooxml/digitalSignatures';
 import { applyOoxmlCustomPropertyCommand } from '@mokrew/document/opc/ooxml/properties';
 import type { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { writeStoryPicture } from './native/wordStoryPicture.js';
 import { applyWordDocumentCommand } from './native/wordDocumentEditor.js';
 import { isWordTableContentEdit } from './native/wordTableContentEditing.js';
 import { isWordTableLayoutEdit } from './native/wordTableLayoutEditing.js';
@@ -10,6 +17,11 @@ import { isWordTextBoxCommand } from './native/wordTextBoxEditing.js';
 import { isWordShapeGroupCommand } from './native/wordShapeGrouping.js';
 import { changedDocxXmlPart, createDocxXmlPartDraft, forkDocxXmlPart, type DocxXmlPart } from '../ast/xmlPart.js';
 import { readDocxXmlPart } from '../parser/xmlPart.js';
+import type { DocxWorkbook, ChartCell } from '../ast/chartWorkbook.js';
+import { freezeDocxTree } from '../ast/documentAst.js';
+import { docxStage, readDocxResourceInput } from '../diagnostics.js';
+import { inspectChartWorkbook } from '@mokrew/document/drawing/chart-workbook';
+import { stagedOfficeChartWorksheet, type OfficeChartSeriesData } from '@mokrew/document/drawing/chart-creation';
 import { docxXmlPartBytes } from '../opc/xmlPartBytes.js';
 
 const nativeCommands = new Set([
@@ -18,22 +30,27 @@ const nativeCommands = new Set([
   'word.pasteParagraphs',
   'word.setParagraphFormat',
   'word.setRunFormat',
+  'word.setHyperlinkTarget',
   'word.setParagraphColumnBreak',
   'word.insertParagraph',
   'word.deleteParagraph',
   'word.splitParagraph',
   'word.mergeParagraph',
   'word.moveParagraphs',
+  'word.moveChapter',
   'word.moveText',
   'word.replaceText',
   'word.insertPageBreak',
   'word.insertHardBreak',
+  'word.deleteHardBreak',
   'word.insertSectionBreak',
   'word.deleteSectionBreak',
+  'word.deleteSection',
   'word.insertTable',
   'word.setTableProperties',
   'word.setTableRowProperties',
   'word.setTableCellProperties',
+  'word.patchTableCellBorders',
   'word.insertTableRow',
   'word.deleteTableRow',
   'word.insertTableColumn',
@@ -51,14 +68,17 @@ const nativeCommands = new Set([
   'word.deleteHeaderFooter',
   'word.setSectionWatermark',
   'word.setTrackChanges',
+  'word.anonymizeReviewers',
   'word.setDocumentProtection',
   'word.insertNote',
   'word.updateNote',
+  'word.editNoteRange',
   'word.deleteNote',
   'word.updateNoteSpecialStory',
   'word.convertFootnoteToEndnote',
+  'word.convertEndnoteToFootnote',
   'word.insertBookmark',
-  'word.deleteBookmark',
+  'word.deleteBookmark', 'word.renameBookmark',
   'word.insertSymbol',
   'word.updateSymbol',
   'word.deleteSymbol',
@@ -78,6 +98,9 @@ const nativeCommands = new Set([
   'word.writeLinkedFieldCache',
   'word.insertMath',
   'word.updateMath',
+  'word.moveMath',
+  'word.setMathFont',
+  'word.toggleMathNumber',
   'word.editMathSlot',
   'word.writeMathLinear',
   'word.deleteMath',
@@ -91,10 +114,13 @@ const nativeCommands = new Set([
   'word.refreshDiagramDrawing',
   'word.changeDiagramLevel',
   'word.insertDiagramNode',
+  'word.insertDiagram','word.editLocalDiagram',
   'word.setImageProperties',
   'word.insertInk',
   'word.updateInk',
   'word.insertFileAttachment',
+  'word.replaceFileAttachment',
+  'word.insertDocumentContent',
   'word.setEmbeddedObjectPreview',
   'word.updateDrawing',
   'word.deleteDrawing',
@@ -112,6 +138,7 @@ const nativeCommands = new Set([
   'word.deleteRepeatingSectionItem',
   'word.insertCoverPage',
   'word.setCustomProperty',
+  'word.setCoreProperty',
   'word.addComment',
   'word.updateComment',
   'word.deleteComment',
@@ -136,21 +163,34 @@ export function supportsDocxPartEdit(command: { kind: string }) {
     || isWordShapeGroupCommand(command);
 }
 
+const workbooks = new WeakMap<Uint8Array, ReturnType<typeof inspectChartWorkbook>>();
+
 export function editDocxParts(
-  ast: { mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
+  ast: { word?: {
+      contentControls?: readonly {contentControlId:string; dataBinding?:unknown}[];
+      numbering?: {partPath:string};
+      styleSheet?: {partPath:string};
+      partDiagnostics?: readonly {part:string; role?:string}[];
+    };
+    embeddedWorkbooks?: readonly DocxWorkbook[]; mainPart: DocxXmlPart; xmlParts: readonly DocxXmlPart[]; container: ReturnType<typeof parseOoxmlPackageModel> },
   sourceEntries: ReadonlyMap<string, Uint8Array>,
   command: { kind: string },
   clock?: { now: () => Date },
+  importCache?: Map<string, unknown>,
 ) {
   if (!supportsDocxPartEdit(command)) throw new Error(`DOCX does not support edit command ${command.kind}`);
-  const resources = new Map(sourceEntries);
+  checkDerivedPlan(ast, command);
+  const resources = sourceEntries instanceof DocxPartStore ? sourceEntries.fork() : new Map(sourceEntries);
+  const embedded = new Map(ast.embeddedWorkbooks?.map(item => [item.path, item]));
+  docxStage('native-operation',command.kind);
   const parts = new Map(ast.xmlParts.map(part => [part.path, part]));
   const changedParts = new Set<string>();
   const compiled = new WeakMap<DocxXmlPart, Uint8Array>();
   const entries = {
-    get size() { return new Set([...resources.keys(), ...parts.keys()]).size; },
-    has: (path: string) => parts.has(path) || resources.has(path),
-    keys: () => new Set([...resources.keys(), ...parts.keys()]).keys(),
+    get size() { return new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).size; },
+    has: (path: string) => parts.has(path) || resources.has(path) || embedded.has(path),
+    peekXmlTree: (path: string) => parts.get(path)?.tree,
+    keys: () => new Set([...resources.keys(), ...parts.keys(), ...embedded.keys()]).keys(),
     get(path: string) {
       const part = parts.get(path);
       const resource = resources.get(path);
@@ -165,6 +205,7 @@ export function editDocxParts(
     set(path: string, bytes: Uint8Array) {
       const previous = this.get(path);
       if (previous === bytes || previous && Buffer.from(previous).equals(bytes)) return this;
+      embedded.delete(path);
       resources.set(path, bytes);
       parts.delete(path);
       if (path === '[Content_Types].xml' || path.toLowerCase().endsWith('.rels')) {
@@ -175,10 +216,11 @@ export function editDocxParts(
       return this;
     },
     delete(path: string) {
+      const child = embedded.delete(path);
       const part = parts.delete(path);
       const resource = resources.delete(path);
-      if (part || resource) changedParts.add(path);
-      return part || resource;
+      if (part || resource || child) changedParts.add(path);
+      return part || resource || child;
     },
     *[Symbol.iterator]() {
       for (const path of this.keys()) yield [path, this.get(path)] as const;
@@ -193,6 +235,50 @@ export function editDocxParts(
     return part;
   };
   const partChanges = {
+    importCache,
+    documentPart: ast.mainPart.path,
+    numberingPart: ast.word?.numbering?.partPath,
+    definitionPart(role: 'numbering' | 'styles', conventional: string) {
+      // Creating a missing definition is allowed. Adopting an unrelated XML
+      // part or trying to repair an invalid relationship is a separate edit.
+      const bound = role === 'styles' ? ast.word?.styleSheet?.partPath : ast.word?.numbering?.partPath;
+      if (bound) return bound;
+      if (changedParts.has(conventional) && parts.has(conventional)) return conventional;
+      if (entries.has(conventional) || ast.word?.partDiagnostics?.some(d => d.part === ast.mainPart.path && d.role === role)) {
+        throw Object.assign(new Error('DOCX definition is not bound to the main document: ' + role),
+          { code: 'docx-unbound-definition', role });
+      }
+      return undefined;
+    },
+    boundControlIds: () => ast.word?.contentControls?.filter(control=>control.dataBinding).map(control=>control.contentControlId) ?? [],
+    createWorkbook(path: string, series: readonly OfficeChartSeriesData[], strict: boolean) {
+      if (entries.has(path)) throw new Error('Chart workbook path already exists');
+      embedded.set(path, freezeDocxTree({path, seed:{ series:structuredClone(series), strict }, changes:[]}));
+      changedParts.add(path);
+    },
+    workbook(path: string) {
+      const child = embedded.get(path);
+      const bytes = resources.get(path);
+      const seed = child?.seed;
+      if (!seed && !bytes) return;
+      const base = !seed && bytes ? workbooks.get(bytes) ?? readDocxResourceInput('embedded-workbook', () => inspectChartWorkbook(bytes)) : undefined;
+      if (base && bytes) workbooks.set(bytes, base);
+      const changes = new Map((child?.changes ?? []).map(item => [item.sheet.toLowerCase() + '!' + item.cell, item]));
+      return {
+        sheet: seed ? stagedOfficeChartWorksheet(seed.series)
+          : (sheet:string) => {
+            const lookup = readDocxResourceInput('embedded-workbook', () => base!.sheet(sheet));
+            return (...args: Parameters<typeof lookup>) => readDocxResourceInput('embedded-workbook', () => lookup(...args));
+          },
+        pending: Object.fromEntries([...changes].map(([key, item]) => [key, item.value])),
+        update(updates: readonly ChartCell[]) {
+          if (base) readDocxResourceInput('embedded-workbook', () => base.validate(updates));
+          for (const cell of updates) changes.set(cell.sheet.toLowerCase() + '!' + cell.cell, cell);
+          embedded.set(path, freezeDocxTree({ path, seed, changes:[...changes.values()] }));
+          changedParts.add(path);
+        },
+      };
+    },
     has: entries.has,
     keys: entries.keys,
     delete: (path: string) => entries.delete(path),
@@ -200,7 +286,11 @@ export function editDocxParts(
     inspect: (path: string) => existingPart(path).tree,
     read: (path: string) => createDocxXmlPartDraft(existingPart(path)).tree,
     write(path: string, tree: DocxXmlPart['tree']) {
-      if (this.has(path) && isDeepStrictEqual(existingPart(path).tree, tree)) return;
+      if (this.has(path)) {
+        const source=existingPart(path).tree;
+        if(isDeepStrictEqual(source,tree))return;
+        reconcileWordNativeVersions(source,tree);
+      }
       parts.set(path, changedDocxXmlPart(path, tree));
       changedParts.add(path);
     },
@@ -209,15 +299,28 @@ export function editDocxParts(
       changedParts.add(target);
     },
   };
-  if (command.kind === 'document.removeDigitalSignatures') {
+  if ('storyId' in command && command.storyId !== undefined && ['word.replaceImage','word.setImageProperties',
+    'word.shiftImageLayer','word.moveImageAnchor','word.deleteDrawing'].includes(command.kind)) {
+    writeStoryPicture(entries, ast, partChanges, command);
+  } else if (command.kind === 'document.removeDigitalSignatures') {
     removeOoxmlDigitalSignatures(entries, ast.container, partChanges);
+  } else if(command.kind==='word.anonymizeReviewers'){
+    const paths=new Set([ast.mainPart.path]);
+    for(const set of ast.container.relationshipSets)if(set.sourcePart===ast.mainPart.path)
+      for(const rel of set.relationships)if(rel.targetMode==='Internal'&&rel.resolvedTarget
+        &&/\/(?:comments|people|header|footer|footnotes|endnotes)$/u.test(rel.type)) paths.add(rel.resolvedTarget);
+    anonymizeReviewers(partChanges,paths);
+  } else if (command.kind === 'word.setCoreProperty') {
+    editCoreProperty(entries,ast.container,partChanges,command);
   } else if (command.kind === 'word.setCustomProperty') {
-    applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges });
+    const path = (ast.container.propertyParts as {custom?:string}).custom;
+    checkDocxPropertyTarget(path?ast.xmlParts.find(part=>part.path===path):undefined,command as {name?:unknown;remove?:unknown;value?:unknown;valueType?:unknown});
+    applyOoxmlCustomPropertyCommand(entries, command, { model: ast.container, xmlParts: partChanges, preserveUnnamedProperties: true });
   } else {
     const main = ast.mainPart;
     const draft = createDocxXmlPartDraft(main);
     applyWordDocumentCommand(entries, command, clock, draft.tree, partChanges);
     partChanges.write(main.path, draft.tree);
   }
-  return { xmlParts: [...parts.values()], entries: resources, changedParts: Object.freeze([...changedParts].sort()) };
+  return { xmlParts: [...parts.values()], entries: resources, embeddedWorkbooks: Object.freeze([...embedded.values()]), changedParts: Object.freeze([...changedParts].sort()) };
 }

@@ -12,7 +12,7 @@ const directory = join(input, '__echoink_document_fixtures__', 'docx');
 const [master, appendix, picture, notes] = linkedFieldFixtures;
 const bytes = name => readFileSync(join(directory, name));
 const original = bytes(master);
-const sample = () => open(master, original);
+const sample = () => open(master, original, {clock:{now:()=>new Date('2026-02-03T04:05:06Z')}});
 const selectedField = (session, command, source) => session.ast().word.fields.find(field => field.instruction.startsWith(command + ' ') && field.linked?.name === source);
 const command = (session, opcode, source) => ({
   kind: 'word.refreshLinkedField', fieldId: selectedField(session, opcode, source).id,

@@ -135,6 +135,8 @@ export async function checkDocxNativePictures({
   await hit('redo the visual crop', '.office-quick-actions button[aria-label="重做"]');
   await until(async () => await leftCrop() === croppedLeft, 'one redo restores the visual crop');
 
+  // Redo remounts the drawing before the media request has finished.
+  await contentReady('1');
   const originalData = await evaluate(`${ui(image('1'))}.src`);
   await select(anchored);
   await hit('replace a floating picture from the fixture media', 'button[aria-label="替换图片"]');
@@ -145,6 +147,7 @@ export async function checkDocxNativePictures({
       && (image.currentSrc.startsWith('blob:') || image.currentSrc.startsWith('data:image/jpeg'));
   })()`);
   await until(replacementReady, 'only the selected drawing loads the replacement JPEG');
+  await contentReady('1');
   assert.equal(await evaluate(`${ui(image('1'))}.src`), originalData);
 
   const gate = '(Array.from(document.querySelectorAll("p[data-paragraph]")).find(node => node.textContent === "Gate mark: north inlet approved"))';
@@ -334,10 +337,16 @@ export async function checkDocxFloatingPictures({
   const end = await evaluate(`(() => { const b = ${destination}.getBoundingClientRect(); return {x: b.left + 22, y: b.top + b.height / 2}; })()`);
   await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 });
   await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...end, button: 'left', buttons: 1 });
-  assert.ok(await evaluate(`${destination}.hasAttribute('data-word-anchor-target')`));
+  await until(() => evaluate(`${destination}.hasAttribute('data-word-anchor-target')`), 'the actual target paragraph receives the anchor preview');
   await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, button: 'left', clickCount: 1 });
   await until(() => evaluate(`${ui(blue)}.dataset.wordFloatingAnchor === ${JSON.stringify(newAnchor)}`), 'drag changes the original owning paragraph');
   assert.equal(await evaluate(`${ui(red)}.dataset.wordFloatingAnchor`), oldAnchor);
+  await shot('docx-24-reanchored-in-native-paper');
+  const history = direction => '.office-quick-actions button[aria-label="' + direction + '"]:not(:disabled)';
+  await hit('undo only the picture anchor drag', history('撤销'));
+  await until(() => evaluate(`${ui(blue)}.dataset.wordFloatingAnchor === ${JSON.stringify(oldAnchor)}`), 'the original paragraph owns the picture again');
+  await hit('redo the picture anchor drag', history('重做'));
+  await until(() => evaluate(`${ui(blue)}.dataset.wordFloatingAnchor === ${JSON.stringify(newAnchor)}`), 'redo restores the destination anchor');
   await saveDocument();
   const saved = unzipSync(readFileSync(join(project, name)));
   const original = unzipSync(readFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'docx', name)));

@@ -1,3 +1,4 @@
+import { clickWordRibbon } from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { fieldDirectiveFixtures, readoutPositions } from './docx-field-directive
 
 export { fieldDirectiveFixtures };
 
-export async function checkDocxFieldDirectives({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit,
+export async function checkDocxFieldDirectives({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, mouseClick,
   toggleMax, resize, project, savedChecklistSamples, waitForForm, ui }) {
   const [name] = fieldDirectiveFixtures;
   const surface = '.office-page[data-document-page="1"]';
@@ -38,7 +39,7 @@ export async function checkDocxFieldDirectives({ openOffice, reopenSavedOffice, 
   await until(() => evaluate(paragraph('Archive copy:') + '?.querySelector("[data-word-field-code]")?.textContent.includes("GaugeAudit")'),
     'the native PRIVATE instruction is present in the code view');
   await hit('return to rendered word content', command('显示域代码'));
-  await hit('adjust the native text advance', command('调整文字位移'));
+  await clickWordRibbon({evaluate, mouseClick, until}, command('调整文字位移'));
   const form = ui('.form-popover form');
   await until(() => evaluate('Boolean(' + form + ')'), 'show the native advance controls');
   await evaluate('(() => {const form = ' + form + '; const select = form.querySelector(\'select[aria-label="域"]\');'

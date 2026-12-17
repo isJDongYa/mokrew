@@ -27,7 +27,7 @@ const fieldNodes = (part,filter) => {
 };
 
 function schemaText(family) {
-  const path=join(tree,'node_modules/@mokrew/growth.document.docx/assets/ooxml-schemas','OfficeOpenXML-XMLSchema-'+family+'.zip');
+  const path=join(tree,'node_modules/@mokrew/document/assets/ooxml-schemas','OfficeOpenXML-XMLSchema-'+family+'.zip');
   return xml(unzipSync(readFileSync(path)),'wml.xsd');
 }
 const strict=schemaText('Strict');

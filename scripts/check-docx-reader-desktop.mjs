@@ -1,3 +1,4 @@
+import {clickWordRibbon} from './docx-ribbon-controls.mjs';
 import assert from 'node:assert/strict';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -62,7 +63,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
     await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, modifiers, windowsVirtualKeyCode: codes[key] });
   }
   async function enterEdit() {
-    await hit('enter editable Word view', mode('编辑'));
+    if (await evaluate('Boolean(' + query(mode('编辑')) + ')')) await hit('enter editable Word view', mode('编辑'));
     await wait(ribbon, 'Word edit ribbon available');
   }
   async function returnToReader() {
@@ -182,7 +183,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   assert.equal(await evaluate(query(paper(1)) + '.style.backgroundColor'), 'rgb(247, 249, 243)');
   await click(button('护眼色', reading));
   assert.deepEqual(await evaluate(`[getComputedStyle(${query(paper(1))}).backgroundColor,${query(paper(1))}.style.backgroundColor]`),
-    ['rgb(245, 235, 207)', 'rgb(247, 249, 243)']);
+    ['rgb(247, 249, 243)', 'rgb(247, 249, 243)'], 'warm reading tone preserves the authored page background');
   await click(button('护眼色', reading));
   assert.equal(await evaluate(`getComputedStyle(${query(paper(1))}).backgroundColor`), 'rgb(247, 249, 243)');
   const previousTheme = await evaluate('document.documentElement.dataset.theme');
@@ -219,6 +220,8 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await shot('docx-42-outline');
   await click(button('大纲视图', reading));
   await wait(paper(1), 'page flow returns after outline reading');
+  assert.equal(await evaluate('getSelection().toString()'), 'Selected range witness');
+  assert.equal(await evaluate(query(button('大纲视图', reading)) + '.getAttribute("aria-pressed")'), 'false');
   assert.equal(await evaluate(query(paragraph(8)) + '.querySelector("span[hidden]").textContent.trim()'), 'Unsealed draft note');
   assert.doesNotMatch(await evaluate(query(paragraph(8)) + '.innerText'), /Unsealed draft note/u);
   passed('DOCX-R024', 'DOCX-P098');
@@ -226,6 +229,9 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await click(button('网页布局', reading));
   const web = '.document-body article[data-word-layout=web]';
   await wait(web + ' ' + paragraph(20).replace('.document-body ', ''), 'final native paragraph is present in web layout');
+  assert.equal(await evaluate('getSelection().toString()'), 'Selected range witness');
+  assert.equal(await evaluate(query(button('网页布局', reading)) + '.getAttribute("aria-pressed")'), 'true');
+  assert.equal(await evaluate('document.querySelector(".document-body").isContentEditable'), false);
   assert.equal(await evaluate(`Math.abs(${query(web)}.getBoundingClientRect().width -
     (${query('.document-body')}.clientWidth - 2 * parseFloat(getComputedStyle(${query('.document-body')}).paddingInlineStart))) < 4`), true);
   const wide = await evaluate(query(web) + '.clientWidth');
@@ -236,7 +242,7 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await frame();
   await click(button('网页布局', reading));
   await wait(paper(1), 'return from web layout to fixed paper geometry');
-  passed('DOCX-R025');
+  passed('DOCX-R025', 'DOCX-013-reader-layout-selection-and-focus');
 
   await click(button('单页查看', reading));
   await jump(readPage, 1);
@@ -349,11 +355,12 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await click(tab('视图'));
   await hit('show Word formatting marks', button('显示格式标记'));
   await jump(editPage, 2);
-  assert.equal(await evaluate(`getComputedStyle(${query(paragraph(12))},'::after').content`), '"¶"');
-  assert.equal(await evaluate(`getComputedStyle(${query(paragraph(12) + ' [data-word-tab]')},'::before').content`), '"→"');
-  assert.equal(await evaluate(`getComputedStyle(${query(paragraph(12) + ' [data-word-soft-break]')},'::before').content`), '"↵"');
+  // The DOCX editor now paints nonprinting marks on a viewport overlay.
+  const marks = () => evaluate('[...document.querySelectorAll(".word-format-mark")].filter(m=>m.getClientRects().length).map(m=>m.dataset.wordFormatMark+" "+m.textContent)');
+  await evaluate(`${query(paragraph(12))}.scrollIntoView({block:"center"})`);
+  await until(async()=>{const shown=await marks();return ['paragraph ¶','tab →','soft ↵'].every(s=>shown.includes(s))},'visible paragraph, tab, and soft break markers');
   await returnToReader();
-  assert.equal(await evaluate(`getComputedStyle(${query(paragraph(12))},'::after').content`), 'none');
+  await until(async()=>!(await marks()).length,'no formatting marks in reader');
   passed('DOCX-E034', 'DOCX-R023');
 
   await enterEdit();
@@ -386,9 +393,12 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await wait('.word-ruler-y:not([hidden])', 'vertical ruler follows the selected Word page');
   const rulers = await evaluate(`['.word-ruler-x','.word-ruler-y'].map(selector => {
     const ruler=document.querySelector(selector);
-    return [...ruler.querySelectorAll('[data-word-tick=inch]')].map(node=>Number(node.innerText));
+    const ticks=[...ruler.querySelectorAll('[data-word-tick=cm]')];
+    const distances=ticks.slice(0,3).map(node=>parseFloat(node.style.getPropertyValue('--word-tick-position')));
+    return {values:ticks.map(node=>Number(node.innerText)),distances};
   })`);
-  assert.deepEqual(rulers.map(ticks => ticks.slice(0,3)), [[0,1,2],[0,1,2]]);
+  assert.deepEqual(rulers.map(ticks => ticks.values.slice(0,3)), [[0,1,2],[0,1,2]]);
+  for (const ruler of rulers) assert.ok(Math.abs(ruler.distances[2]-2*ruler.distances[1])<.01&&ruler.distances[1]>0);
   passed('DOCX-E004', 'DOCX-E013', 'DOCX-E032');
 
   const saveButton = '.office-quick-actions button[aria-label="保存"]';
@@ -416,10 +426,9 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
 
   await click(tab('开始'));
   await resize(460, 880);
-  await hit('open the overflow of collapsed Word ribbon groups', ribbon + ' .office-group-overflow:not([hidden])');
-  await hit('unfold the Editing group at narrow width', '[role=menuitem][aria-label="编辑"]');
-  await hit('run the hidden Word Find command', '.office-group-popup button[aria-label="查找"]');
-  await wait('.form-popover input[aria-label="查找"]', 'the command in the overflow opens its actual form');
+  await frame();
+  await clickWordRibbon({evaluate,mouseClick,until},'button[aria-label="查找"]');
+  await wait('.word-advanced-find[open] input[aria-label="查找内容"]', 'the narrow ribbon opens the same find and replace dialog');
   await key('Escape');
   await resize(1536, 960);
   await frame();
@@ -579,14 +588,18 @@ export async function checkDocxReader({ openOffice, reopenSavedOffice, saveDocum
   await enterEdit();
   const pictureFrame = paper(1) + ' [data-word-picture][tabindex="0"]';
   await wait(pictureFrame, 'editable Word picture is exposed as a keyboard focus target');
+  await frame();
   await evaluate(`(() => {
     const picture = ${query(pictureFrame)};
-    const focusables = [...document.querySelectorAll('.document-body [tabindex="0"]')];
+    // Headings also contain a native collapse button with an implicit tab stop.
+    const focusables = [...document.querySelectorAll('.document-body :is([tabindex],button,a[href],input,select,textarea)')]
+      .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.checkVisibility());
     const previous = focusables[focusables.indexOf(picture) - 1];
     if (!previous) throw Error('No preceding Word tab stop');
     previous.focus({preventScroll:true});
   })()`);
   await key('Tab');
+  await frame();
   await until(() => evaluate(`document.activeElement.matches('[data-word-picture][data-selected]') && ${query(tab('图片格式'))}?.getAttribute('aria-selected') === 'true'`),
     'tab focuses the figure and activates the contextual Word Picture tab');
   await shot('docx-23-reopened-keyboard-picture');

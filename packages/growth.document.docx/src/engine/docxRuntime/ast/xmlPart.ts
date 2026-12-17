@@ -12,7 +12,9 @@ export type DocxXmlPart = Readonly<{
 const locationsByTree = new WeakMap<XmlTree, WeakMap<object, SourceSpan>>();
 const originalBytesByTree = new WeakMap<XmlTree, Uint8Array>();
 
-export type DocxArchiveReader = Pick<ReadonlyMap<string, Uint8Array>, 'get' | 'has' | 'keys' | 'size'>;
+export type DocxArchiveReader = Pick<ReadonlyMap<string, Uint8Array>, 'get' | 'has' | 'keys' | 'size'> & {
+  peekXmlTree?: (path: string) => XmlTree | undefined;
+};
 
 export function parsedDocxXmlPart(path: string, tree: XmlTree, locations: WeakMap<object, SourceSpan>,
   bytes?: Uint8Array): DocxXmlPart {
@@ -31,6 +33,47 @@ export function forkDocxXmlPart(part: DocxXmlPart, path: string): DocxXmlPart {
 
 export function docxXmlPartLocations(part: DocxXmlPart) {
   return locationsByTree.get(part.tree);
+}
+
+/** Copy just the requested subtree and its ancestors. The location map is append-only:
+ * new nodes have fresh identities and old nodes keep their immutable source spans. */
+export function editDocxSubtree(part: DocxXmlPart, path: readonly number[], edit: (draft: any) => void) {
+  const locations = locationsByTree.get(part.tree);
+  function remember(source: any, copy: any) {
+    const span = locations?.get(source);
+    if (span) locations!.set(copy, span);
+    return copy;
+  }
+  function clone(node: any): any {
+    if (node.kind === 'text') return remember(node, { ...node });
+    const copy = structuredClone(node);
+    function map(source: any, target: any) {
+      remember(source, target);
+      source.children?.forEach((child: any, i: number) => map(child, target.children[i]));
+    }
+    map(node, copy);
+    return copy;
+  }
+  function descend(node: any, depth: number): any {
+    if (depth === path.length) {
+      const draft = clone(node);
+      edit(draft);
+      freezeXml(draft);
+      return draft;
+    }
+    const i = path[depth]!;
+    // The XML child lists are dense frozen arrays. The array iterator
+    // avoids the generic per-index slice path on frozen V8 arrays.
+    const children = [...node.children];
+    children[i] = descend(children[i], depth + 1);
+    // All siblings and the parent's attributes belong to the frozen input snapshot.
+    // Walking the entire body again here makes each keystroke visit every paragraph.
+    Object.freeze(children);
+    return remember(node, Object.freeze({ ...node, children }));
+  }
+  const tree = descend(part.tree, 0);
+  if (locations) locationsByTree.set(tree, locations);
+  return changedDocxXmlPart(part.path, tree);
 }
 
 export function createDocxXmlPartDraft(part: DocxXmlPart) {
@@ -65,8 +108,9 @@ function snapshot(path: string, tree: XmlTree, modified: boolean): DocxXmlPart {
 }
 
 function freezeXml(value: object) {
+  if (Object.isFrozen(value)) return;
   for (const child of Object.values(value)) {
-    if (child && typeof child === 'object' && !Object.isFrozen(child)) freezeXml(child);
+    if (child && typeof child === 'object') freezeXml(child);
   }
   Object.freeze(value);
 }

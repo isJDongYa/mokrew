@@ -367,6 +367,10 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 }
 .menu > button { display: flex; gap: 8px; align-items: center; min-block-size: 30px; text-align: start; overflow-wrap: anywhere }
 .menu > button:is(:focus-visible, :hover):not(:disabled) { background: var(--accent-fill) }
+.menu-split-action { display: grid; grid-template-columns: 1fr 30px }
+.menu-split-action > button { display: flex; align-items: center; gap: 8px; min-block-size: 30px; text-align: start }
+.menu-split-action > button:last-child { justify-content: center; border-inline-start: 1px solid var(--line) }
+.menu-split-action > button:is(:focus-visible, :hover, [aria-expanded="true"]):not(:disabled) { background: var(--accent-fill) }
 .menu .icon { color: var(--muted) }
 .menu .danger .icon { color: inherit }
 .menu .shortcut { margin-inline-start: auto; color: var(--muted); font-size: var(--ui-font-small); white-space: nowrap }
@@ -475,12 +479,17 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 }
 [data-word-comment-anchor] { position: relative }
 .word-comment-rail { position: absolute; z-index: 1; inset-block-start: 0; inset-inline-start: calc(100% + 3px); display: flex; gap: 1px; flex-direction: column }
-.word-comment-rail .icon-button { display: grid; place-items: center; inline-size: 15px; min-block-size: 15px; border: 0; padding: 1px; color: #6c5a29; background: #fffaf1; border-radius: 2px }
+.word-comment-rail .icon-button { display: grid; place-items: center; inline-size: 15px; min-block-size: 15px; border: 0; padding: 1px; color: var(--word-review-ink); background: var(--word-handle-fill); border-radius: 2px }
 .word-comment-rail .icon-button[hidden] { display: none }
-.word-comment-rail .icon-button:hover, .word-comment-rail .icon-button[aria-pressed="true"] { color: #5c3900; background: #ffdb87 }
+.word-comment-rail .icon-button:hover, .word-comment-rail .icon-button[aria-pressed="true"] { color: var(--text); background: var(--accent-fill) }
 .word-comment-rail .icon { inline-size: 11px; block-size: 11px }
-::highlight(word-comment-mark) { background-color: #fdd77560 }
-::highlight(word-comment-selected) { background-color: #ffc74db0 }
+.word-comment-leader { position: fixed; inset: 0; pointer-events: none; z-index: 1 }
+.word-comment-leader > span { position: fixed; background: var(--word-review-ink) }
+.word-comment-leader > span:first-child { height: 1px }
+.word-comment-leader > span:last-child { width: 1px }
+::highlight(word-editable-range) { background-color: color-mix(in srgb, var(--success) 22%, transparent); text-decoration: underline dotted var(--success) }
+::highlight(word-comment-mark) { background-color: var(--word-review-fill) }
+::highlight(word-comment-selected) { background-color: var(--word-review-fill); text-decoration: underline var(--word-review-ink) }
 .office-word-review-moves {
   min-inline-size: 260px;
   max-block-size: min(420px, 55vh);
@@ -574,6 +583,17 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   white-space: pre-wrap;
   margin: 0;
 }
+@media screen {
+  [data-word-merge-shading] [data-word-merge-field] { box-shadow: inset 0 0 0 10em #4884c22e; }
+}
+.word-merge-unmapped { overflow-wrap: anywhere; color: var(--muted); }
+.word-merge-record input {
+  width: 3.4rem;
+  height: 1.6rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.word-merge-record input[aria-invalid="true"] { outline: 2px solid var(--danger, #b43b36); }
 .word-merge-record, .word-merge-source-notice {
   white-space: nowrap;
   align-self: center;
@@ -609,15 +629,14 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .word-xml-mapping > .primary-button {
   justify-self: end;
 }
-[data-word-control-design] {
-  outline: 1px dashed var(--accent);
+:is([data-word-control-design], [data-word-focused-control-label]:is(.office-active-object, :focus-within)) {
+  outline: 1px dashed var(--word-control-stroke);
   outline-offset: 2px;
   position: relative;
 }
-[data-word-control-design]::before {
+:is([data-word-control-design], [data-word-focused-control-label]:is(.office-active-object, :focus-within))::before {
   position: absolute;
   inset: auto auto calc(100% + 2px) 0;
-  content: attr(data-word-control-design);
   color: var(--text);
   background: var(--raised);
   border: 1px solid var(--line);
@@ -626,14 +645,30 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
   white-space: nowrap;
   pointer-events: none;
 }
+[data-word-control-design]::before { content: attr(data-word-control-design) }
+[data-word-focused-control-label]:is(.office-active-object, :focus-within):not([data-word-control-design])::before {
+  content: attr(data-word-focused-control-label);
+}
 [data-word-fill-control] {
   cursor: pointer;
-  text-decoration: underline dotted;
-  text-underline-offset: 3px;
 }
+[data-word-text-control] { caret-color: var(--word-caret); cursor: text }
+[data-word-fill-control]:is(:hover, :focus-within, :focus-visible) { outline: 1px dashed var(--word-control-stroke) }
 [data-word-fill-control]:focus-visible {
-  outline: 1px solid var(--accent);
+  outline: 1px solid var(--word-control-stroke);
 }
+.word-missing-reference, .word-date-picker { background: rgb(from var(--raised) r g b / 1) }
+.word-missing-reference, .word-ref-update-error { max-inline-size: min(320px, 85vw); overflow-wrap: anywhere }
+.word-date-picker { padding: 8px; inline-size: min(270px, calc(100vw - 12px)); gap: 6px }
+.word-date-picker input[type=date] { inline-size: 100%; min-inline-size: 0 }
+.word-date-picker input::-webkit-calendar-picker-indicator { display: none }
+.word-date-calendar, .word-date-days { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 2px; text-align: center; align-items: center }
+.word-date-calendar strong { grid-column: span 5 }
+.word-date-calendar > span { font-size: var(--ui-font-small); color: var(--muted) }
+.word-date-days { grid-column: 1 / -1; grid-template-rows: repeat(6,27px) }
+.word-date-calendar button { min-inline-size: 0; padding: 2px; block-size: 27px }
+.word-date-calendar button[aria-pressed=true] { background: var(--accent-fill); outline: 1px solid var(--accent); outline-offset: -2px }
+.word-date-actions { display: flex; justify-content: space-between; gap: 6px; padding-block-start: 4px; border-block-start: 1px solid var(--line) }
 
 .menu-with-toolbar {
   position: absolute; display: grid; justify-items: start; gap: 4px; max-inline-size: calc(100vw - 12px);

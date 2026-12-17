@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { localDocxDriver } from './check-docx-visual-desktop.mjs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { clock, fieldFormatCopy, formatFixtures, formats } from './docx-field-format-cases.mjs';
+import { assertTestCopy } from './check-docx-t021-desktop.mjs';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { addedBookmark, bookmarkLink, fieldCases, fieldsFixtures } from './docx-field-cases.mjs';
@@ -25,8 +28,11 @@ export async function checkDocxFields(context) {
     await hit('Word native field editor', command('编辑', 'button.document-mode'));
     await hit('references ribbon', '[role=tab][aria-label="引用"]');
   };
+  // Narrow ribbons collapse the Fields group. A synthetic click on its
+  // hidden original button has no live anchor for the popover.
+  const { command:fieldCommand }=localDocxDriver(context);
   const selectFieldForm = async (label, instruction, args = {}) => {
-    await hit(label, command(label));
+    await fieldCommand(label);
     const form = ui('.form-popover form');
     await until(() => evaluate('Boolean(' + form + ')'), 'field form ' + label);
     await evaluate(`(() => {
@@ -59,7 +65,7 @@ export async function checkDocxFields(context) {
   await waitForValue('Author', 'Rina Patel');
   await waitForValue('Created', 'Pending');
   passed('DOCX-E218');
-  await hit('recalculate the actual fields on all physical pages', command('更新所有正文域'));
+  await fieldCommand('更新所有正文域');
 
   const fixedValues = fieldCases.filter(([,label]) => label !== 'Live date' && label !== 'Live time');
   const waitForFixedValues = () => until(() => evaluate(`(() => {
@@ -82,7 +88,7 @@ export async function checkDocxFields(context) {
   await until(() => evaluate(`${linkExpression}?.dataset.wordBookmarkRef === 'ReserveRecord'`), 'the new bookmark route paints as a native link');
   passed('DOCX-E201');
   await selectFieldForm('锁定或解锁域', 'REVNUM', { 状态: 'lock' });
-  await hit('the locked revision no longer appears in the update selection', command('更新选定域'));
+  await fieldCommand('更新选定域');
   assert.equal(await evaluate(`Array.from(${ui('.form-popover select[aria-label="域"]')}.options).some(option => option.text === 'REVNUM')`), false);
   await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
@@ -103,7 +109,7 @@ export async function checkDocxFields(context) {
     return line.classList.contains('office-active-object');
   })()`), 'place the Word insertion point at the end of the signoff');
   await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
-  await hit('insert a native dynamic date at the signoff', command('动态日期'));
+  await fieldCommand('动态日期');
   await until(() => evaluate(`[...document.querySelectorAll(${JSON.stringify(signoff)})].some(p =>
     p.textContent.startsWith('Inspected by') && ${/\d{4}-\d{2}-\d{2}/u}.test(p.textContent))`), 'rendered native dynamic date in the edited signoff');
   await saveDocument();
@@ -127,7 +133,7 @@ export async function checkDocxFields(context) {
 }
 
 async function checkDocxBookmarkLinks({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit, toggleMax,
-  project, savedChecklistSamples, waitForForm, ui }, surface) {
+  project, savedChecklistSamples, waitForForm, ui, call }, surface) {
   const command = (label, selector = 'button') => selector + '[aria-label=' + JSON.stringify(label) + ']:not(:disabled)';
   const nameWithBookmark = fieldsFixtures[1];
   const internalLink = 'a[data-word-bookmark-ref="CalibrationProcedure"]';
@@ -161,6 +167,16 @@ async function checkDocxBookmarkLinks({ openOffice, reopenSavedOffice, saveDocum
       await hit('open the compact illustrations and links group', '.office-group-trigger[aria-label="插图与链接"]:not([inert])');
     }
     await hit('open ' + label, (group === 'inline' ? '' : '.office-group-popup ') + selector);
+    if (label === '链接') {
+      const dialog = 'dialog.word-link-dialog[open]';
+      const address = dialog + ' input[aria-label=' + JSON.stringify(field) + ']';
+      await until(() => evaluate('Boolean(' + ui(address) + ')'), 'hyperlink address');
+      await hit('enter the external link address', address);
+      await call('Input.insertText', { text: value });
+      await hit('apply the hyperlink', dialog + ' button[type=submit]:enabled');
+      await until(() => evaluate('!' + ui(dialog)), 'hyperlink dialog closes');
+      return;
+    }
     const form = ui('.form-popover form');
     await until(() => evaluate('Boolean(' + form + ')'), label + ' form');
     await evaluate(`(() => {
@@ -197,4 +213,65 @@ async function checkDocxBookmarkLinks({ openOffice, reopenSavedOffice, saveDocum
   await shot('docx-16-links-and-bookmark-reopened');
   passed('DOCX-P197', 'DOCX-P198', 'DOCX-E200');
   await toggleMax(false);
+}
+
+export { formatFixtures };
+export async function checkFieldFormats(context) {
+  const {project,resize,evaluate,shot,until,saveDocument,reopenSavedOffice,activeDocument,host,passed}=context;
+  const {scenario,status,history,record,word}=localDocxDriver(context);
+  const name=formatFixtures[0];
+  const source=assertTestCopy(project,name);
+  const path=join(project,name);
+  writeFileSync(path,fieldFormatCopy(readFileSync(path),true));
+  await resize(1700,1090);
+  await scenario(name);
+  const expected=formats.map(row=>row[2]);
+  const original=expected.map(()=>'OLD');
+  const reports=[];
+  const verify=async (step,values)=>{
+    const observed=await until(async()=>{
+      const list=await evaluate('('+function(){
+        return [...document.querySelectorAll('.document-body .office-page [data-word-field-id]')].map(span=>{
+          const style=getComputedStyle(span);
+          return {id:span.dataset.wordFieldId,shown:span.innerText,weight:style.fontWeight,style:style.fontStyle,color:style.color,
+            page:span.closest('[data-document-page]').dataset.documentPage};
+        });
+      }+')()');
+      return JSON.stringify(list.map(r=>r.shown))===JSON.stringify(values)&&list;
+    },'all formatted values on the paper after '+step);
+    const snapshot=(await word()).fields;
+    assert.deepEqual(snapshot.map(f=>f.result),values);
+    assert.deepEqual(snapshot.map(f=>f.id),observed.map(r=>r.id));
+    assert.deepEqual(snapshot.map(f=>f.instruction),formats.map(row=>row[1]));
+    if(values===expected) {
+      assert.ok(Number(observed[18].weight)>=600);
+      assert.equal(observed[18].color,'rgb(23, 92, 145)');
+      assert.equal(observed[19].color,'rgb(155, 50, 83)');
+      assert.equal(observed[19].style,'italic');
+      assert.equal(snapshot.at(-1).dirty,true);
+    }
+    const {revision,cursor,dirty}=await status();
+    reports.push({step,revision,cursor,dirty,observed});
+    record('field-formats',null,reports);
+  };
+  await verify('template',original);
+  // Fixed clock and locale are supplied to the actual document command.
+  const id=await activeDocument();
+  const before=await status();
+  await host.runtime.dispatch('document.command',{id,revision:before.revision,command:clock});
+  await verify('refreshed',expected);
+  await shot('field-formats-updated');
+  await history('撤销');
+  await verify('undo',original);
+  await history('重做');
+  await verify('redo',expected);
+  await saveDocument();
+  const xml=Buffer.from(unzipSync(readFileSync(path))['word/document.xml']).toString();
+  assert.equal((xml.match(/<w:fldChar\b/gu)??[]).length,3*formats.length);
+  assert.equal((xml.match(/<w:instrText\b/gu)??[]).length,formats.length);
+  await reopenSavedOffice(name,'.office-page');
+  await verify('reopened',expected);
+  await shot('field-formats-reopened');
+  record('field-formats',name,{original:source.hash,saved:source.check(),clock,reports});
+  passed('FD-08');
 }

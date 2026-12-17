@@ -59,6 +59,42 @@
       "types": "./src/drawing/shapeGeometry.ts",
       "default": "./dist/drawing/shapeGeometry.js"
     },
+    "./docx/reflow": {
+      "types": "./src/docx/reflow.ts",
+      "default": "./dist/docx/reflow.js"
+    },
+    "./docx/static-svg": {
+      "types": "./src/docx/static-svg.ts",
+      "default": "./dist/docx/static-svg.js"
+    },
+    "./docx/equation-latex": {
+      "types": "./src/docx/equation-latex.ts",
+      "default": "./dist/docx/equation-latex.js"
+    },
+    "./docx/positions": {
+      "types": "./src/docx/positions.ts",
+      "default": "./dist/docx/positions.js"
+    },
+    "./docx/word-statistics": {
+      "types": "./src/docx/word-statistics.ts",
+      "default": "./dist/docx/word-statistics.js"
+    },
+    "./docx/pagination": {
+      "types": "./src/docx/pagination.ts",
+      "default": "./dist/docx/pagination.js"
+    },
+    "./docx/reference-number": {
+      "types": "./src/docx/reference-number.ts",
+      "default": "./dist/docx/reference-number.js"
+    },
+    "./docx/table-formula": {
+      "types": "./src/docx/table-formula.ts",
+      "default": "./dist/docx/table-formula.js"
+    },
+    "./docx/clipboard-paste": {
+      "types": "./src/docx/clipboard-paste.ts",
+      "default": "./dist/docx/clipboard-paste.js"
+    },
     "./docx/revision-selection": {
       "types": "./src/docx/revision-selection.ts",
       "default": "./dist/docx/revision-selection.js"

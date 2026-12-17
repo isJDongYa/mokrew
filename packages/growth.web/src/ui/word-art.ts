@@ -14,7 +14,11 @@ export function wordInsertArtTool(view: OfficeView, disabled: boolean, afterPara
     { id: 'text', label: ['艺术字正文', 'WordArt text'] },
     { id: 'preset', label: ['形态', 'Transform'], options: presets, value: presets[0]![0] },
     { id: 'color', label: ['文字颜色', 'Text color'], type: 'color', value: '#125a7c' },
-  ], disabled ? undefined : values => ({ kind: 'word.insertWordArt', ...values,
+    { id: 'effect', label: ['文字效果', 'Text effects'], options: [
+      ['plain', ['无效果', 'None']], ['outlineShadow', ['轮廓与阴影', 'Outline and shadow']],
+    ], value: 'plain' },
+  ], disabled ? undefined : ({ effect, ...values }) => ({ kind: 'word.insertWordArt', ...values,
+    ...(effect === 'outlineShadow' ? { effect } : {}),
     name: tools.label(['艺术字', 'WordArt']), ...(afterParagraphId ? { afterParagraphId } : {}) }));
 }
 
@@ -22,12 +26,19 @@ export function wordArtRibbon(view: OfficeView, drawing: Fields, readOnly: boole
   const { tools } = view;
   const box = object(drawing.box);
   const drawingId = stringValue(drawing.drawingId);
-  const value = stringValue(records(box.paragraphs)[0]?.text);
+  const paragraph=records(box.paragraphs)[0];
+  const value = stringValue(paragraph?.text);
+  const preset=stringValue(box.wordArtPreset);
+  const color=stringValue(records(paragraph?.runs)[0]?.color).toLowerCase() || '#125a7c';
   const tab = tools.tab('word-text-box', ['艺术字格式', 'WordArt format'],
     tools.group(['文本', 'Text'], tools.form(['编辑艺术字', 'Edit WordArt text'], 'square-pen',
-      [{ id: 'text', label: ['艺术字正文', 'WordArt text'], value }],
+      [{ id: 'text', label: ['艺术字正文', 'WordArt text'], value },
+       { id: 'preset', label: ['形态','Transform'],options:presets,value:preset },
+       { id: 'color', label: ['文字颜色','Text color'],type:'color',value:color }],
       !readOnly && drawingId && box.simple === true
-        ? ({ text }) => ({ kind: 'word.setTextBoxText', drawingId, text }) : undefined)));
+        ? values => ({ kind: 'word.setTextBoxText', drawingId,text:values.text,
+          ...(values.preset!==preset ? {preset:values.preset} : {}),
+          ...(values.color!==color ? {color:values.color} : {}) }) : undefined)));
   return { ...tab, contextual: true };
 }
 
@@ -76,6 +87,20 @@ export function renderWordArt(box: Fields, width: number, height: number): SVGSV
   words.setAttribute('font-weight', run.bold ? '700' : '400');
   words.setAttribute('font-style', run.italic ? 'italic' : 'normal');
   words.setAttribute('text-anchor', 'middle');
+  const outline = object(run.glyphOutline), shadow = object(run.shadowProperties);
+  if (outline.color && numeric(outline.width) > 0) {
+    words.setAttribute('stroke', stringValue(outline.color));
+    words.setAttribute('stroke-width', String(numeric(outline.width)));
+    words.setAttribute('stroke-linejoin', 'round');
+  }
+  if (shadow.color) {
+    const radians = numeric(shadow.direction) * Math.PI / 180;
+    const distance = numeric(shadow.distance);
+    const alpha = Math.round(255 * Math.min(1, Math.max(0, numeric(shadow.alpha))));
+    const color = stringValue(shadow.color) + alpha.toString(16).padStart(2, '0');
+    words.style.filter = 'drop-shadow(' + distance * Math.cos(radians) + 'px ' + distance * Math.sin(radians) +
+      'px ' + numeric(shadow.blur) / 2 + 'px ' + color + ')';
+  }
   const measure = document.createElement('canvas').getContext('2d');
   if (measure) {
     measure.font = (run.italic ? 'italic ' : '') + (run.bold ? 'bold ' : '') + size + 'px ' + JSON.stringify(family);

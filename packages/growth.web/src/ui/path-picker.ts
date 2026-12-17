@@ -3,6 +3,9 @@ import type { Label } from '@mokrew/workbench/workbench-ui';
 import { button, element, field, icon, input, resourceIcon } from './dom.js';
 import type { Workbench } from './web.js';
 
+// A secondary confirmation can leave the current picker open with its selection intact.
+export const keepPathPickerOpen = Symbol('keepPathPickerOpen');
+
 interface PickerOptions {
   title: string;
   accept: string;
@@ -13,7 +16,7 @@ interface PickerOptions {
 }
 export type PathPickerOptions = PickerOptions & (
   { kind: 'directory' }
-  | { kind: 'file'; multiple?: boolean; extra?: HTMLElement }
+  | { kind: 'file'; multiple?: boolean; extra?: HTMLElement; path?: string; accepts?(name: string): boolean }
   | { kind: 'save'; name: string; path?: string }
 );
 
@@ -166,6 +169,11 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   } else details.append(selection);
   const extra = options.kind === 'file' ? options.extra : undefined;
   if (extra) details.append(extra);
+  if (options.kind === 'file' && options.accepts) {
+    extra?.addEventListener('change', () => {
+      if (listing && !saving) drawEntries(listing);
+    });
+  }
   const cancel = button(app.tr('cancel'), dismiss, undefined, 'path-picker-action');
   const accept = button(options.accept, () => { void commit() }, undefined, 'path-picker-action path-picker-accept');
   const actions = element('div', 'path-picker-actions');
@@ -219,7 +227,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     }
     selection.title = paths.length === 1 ? paths[0]! : '';
     selection.textContent = paths.length > 1 ? app.tr('pickerSelected', { count: paths.length }) : paths[0] ?? '';
-    empty.hidden = Boolean(listing?.entries.length) || !error.hidden;
+    empty.hidden = rows.size > 0 || !error.hidden;
     empty.textContent = request && !listing ? app.tr('pickerLoading') : app.tr('pickerEmpty');
   }
   function updateRows(scroll = false): void {
@@ -271,6 +279,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     const fragment = document.createDocumentFragment();
     for (const [index, entry] of next.entries.entries()) {
       const directory = entry.kind === 'directory';
+      if (!directory && options.kind === 'file' && options.accepts && !options.accepts(entry.name)) continue;
       const row = element('div', 'path-picker-row');
       row.id = 'path-picker-entry-' + index;
       row.dataset.path = row.title = entry.path;
@@ -329,7 +338,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     try {
       const next = await app.api<PathListing>('workspace.browse', {
         path, base: listing?.path, workspace: options.workspace,
-        parentOf: options.kind === 'save' && !path ? options.path : undefined, locations: !listing,
+        parentOf: options.kind !== 'directory' && !path ? options.path : undefined, locations: !listing,
       }, current.signal);
       if (current.signal.aborted) return;
       if (next.file && options.kind !== 'file') throw new Error(app.tr('pickerNeedsFolder'));
@@ -351,7 +360,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     saving = true;
     report();
     sync();
-    try { await options.confirm([first, ...rest]) }
+    try { if (await options.confirm([first, ...rest]) === keepPathPickerOpen) return }
     catch (failure) { report(failure); return }
     finally { saving = false; sync() }
     confirmed = true;

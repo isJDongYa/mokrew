@@ -1,6 +1,6 @@
 import { createPdfIncrementalUpdate, parsePdfDocumentModel } from './engine/pdfRuntime/document/pdfDocumentModel.js';
 import { pdfPageLabelNumberTree } from './engine/pdfRuntime/editing/pdfPageLabelEditing.js';
-import { pdfDict, pdfName } from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
+import { maxPdfObjectNumber, pdfDict, pdfName, pdfRef } from './engine/pdfRuntime/editing/pdfSessionMutationValues.js';
 import { isPdfRef } from './engine/pdfRuntime/syntax/pdfValues.js';
 
 import type { PrintedPage } from '@mokrew/contracts/document-engine';
@@ -18,9 +18,68 @@ export function labelPrintedPdf(bytes: Uint8Array, plan: readonly PrintedPage[])
   }
   const root = pdf.trailer.entries.Root;
   if (!isPdfRef(root)) throw new Error('The printed PDF has no editable catalog.');
-  if (plan.every((page, index) => page.label === String(index + 1))) return bytes;
-  const ranges = plan.map(({ label }, pageIndex) => ({ pageIndex, prefix: label, style: null, start: 1 }));
-  const labels = pdfPageLabelNumberTree(ranges, { dict: pdfDict, name: pdfName });
-  const catalog = pdfDict({ ...pdf.catalog.entries, PageLabels: labels });
-  return createPdfIncrementalUpdate(pdf, { objects: [{ ref: root, value: catalog }] });
+  const objects:{ref:ReturnType<typeof pdfRef>;value:ReturnType<typeof pdfDict>}[]=[];
+  const catalog={...pdf.catalog.entries};
+  const customLabels=plan.some((page,index)=>page.label!==String(index+1));
+  if(customLabels){
+    const ranges = plan.map(({ label }, pageIndex) => ({ pageIndex, prefix: label, style: null, start: 1 }));
+    catalog.PageLabels=pdfPageLabelNumberTree(ranges, { dict: pdfDict, name: pdfName });
+  }
+
+  let next=maxPdfObjectNumber(pdf)+1;
+  const metadata=plan[0]?.wordProperties;
+  const trailerEntries:Record<string,unknown>={};
+  if(metadata){
+    // The print surface uses a neutral title. Add only the explicitly selected
+    // DOCX core fields. Never copy custom properties, edit history or paths.
+    const info:Record<string,string>={};
+    if(metadata.title)info.Title=metadata.title;
+    if(metadata.author)info.Author=metadata.author;
+    if(metadata.subject)info.Subject=metadata.subject;
+    if(metadata.keywords)info.Keywords=metadata.keywords;
+    const ref=pdfRef(next++);
+    objects.push({ref,value:pdfDict(info)});
+    trailerEntries.Info=ref;
+  }
+
+  const withOutline=plan.some(page=>page.wordOutline?.length);
+  if(withOutline){
+    type Node={ref:ReturnType<typeof pdfRef>;level:number;entries:Record<string,unknown>;children:Node[]};
+    const tree:Node={ref:pdfRef(next++),level:0,entries:{Type:pdfName('Outlines')},children:[]};
+    const stack:Node[]=[tree];
+    for(const [i,page] of plan.entries()){
+      const target=pages[i];
+      const [,bottom,,top]=target.mediaBox;
+      for(const {title,level,top:offset} of page.wordOutline??[]){
+        // A skipped heading level attaches to its nearest preceding ancestor.
+        while(stack.length>1&&stack.at(-1)!.level>=level)stack.pop();
+        const parent=stack.at(-1)!;
+        const node:Node={ref:pdfRef(next++),level,children:[],entries:{
+          Title:title,Parent:parent.ref,Dest:[target.pageRef,pdfName('XYZ'),null,top-offset*(top-bottom),null],
+        }};
+        parent.children.push(node);
+        stack.push(node);
+      }
+    }
+    function write(node:Node):number{
+      const {ref,entries,children}=node;
+      let count=0;
+      for(const [i,child] of children.entries()){
+        if(i>0)child.entries.Prev=children[i-1]!.ref;
+        if(i+1<children.length)child.entries.Next=children[i+1]!.ref;
+        count+=write(child)+1;
+      }
+      if(count){
+        entries.First=children[0]!.ref;
+        entries.Last=children.at(-1)!.ref;
+        entries.Count=count;
+      }
+      objects.push({ref,value:pdfDict(entries)});
+      return count;
+    }
+    write(tree);
+    catalog.Outlines=tree.ref;
+  }
+  if(customLabels||withOutline)objects.push({ref:root,value:pdfDict(catalog)});
+  return objects.length?createPdfIncrementalUpdate(pdf,{objects,trailerEntries}):bytes;
 }
