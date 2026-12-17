@@ -118,9 +118,15 @@ export function printSheet(sheet:HTMLElement,image:HTMLImageElement,blob:Blob){
   const {paths,bounds,raster,paper}=mixed;
   sheet.dataset.pdfPrintRegion=JSON.stringify({bounds,paths:paths.length,ops:[...new Set(paths.map(p=>p.index))]});
   const copy=sheet.cloneNode(true) as HTMLElement;
-  const surface=document.createElement('div');
-  surface.style.cssText=image.style.cssText;
+  const width=Number.parseFloat(image.style.width), height=Number.parseFloat(image.style.height);
   const vector=document.createElementNS(svgNamespace,'svg');
+  // Use the same positioned artwork as the whole-page preview. An extra
+  // positioned wrapper can fragment onto the next printed page. SVG icons
+  // in the workbench use logical sizes, so specify those locally as well.
+  vector.style.cssText=image.style.cssText;
+  vector.style.inlineSize=image.style.width;
+  vector.style.blockSize=image.style.height;
+  vector.style.display='block';
   vector.setAttribute('viewBox','0 0 '+paper.width+' '+paper.height);
   vector.setAttribute('width','100%');vector.setAttribute('height','100%');
   vector.setAttribute('preserveAspectRatio','none');
@@ -133,10 +139,12 @@ export function printSheet(sheet:HTMLElement,image:HTMLImageElement,blob:Blob){
   }
   const part=document.createElement('img');
   part.src=raster;
-  const percent=(v:number)=>100*v+'%';
-  Object.assign(part.style,{position:'absolute',left:percent(bounds.left),top:percent(bounds.top),
-    width:percent(bounds.right-bounds.left),height:percent(bounds.bottom-bounds.top),maxWidth:'none'});
-  surface.append(vector,part);
-  copy.querySelector('img')!.replaceWith(surface);
+  part.style.cssText=image.style.cssText;
+  const center=(from:number,to:number,size:number)=>'calc(50% + '+((from+to-1)*size/2)+'px)';
+  part.style.left=center(bounds.left,bounds.right,width);
+  part.style.top=center(bounds.top,bounds.bottom,height);
+  part.style.width=(bounds.right-bounds.left)*width+'px';
+  part.style.height=(bounds.bottom-bounds.top)*height+'px';
+  copy.querySelector('img')!.replaceWith(vector,part);
   return copy;
 }
