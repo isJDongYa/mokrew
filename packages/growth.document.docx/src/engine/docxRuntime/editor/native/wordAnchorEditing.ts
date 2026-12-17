@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { forgetPlacementEdit } from './wordNativeVersions.js';
 import {
   OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute,
 } from '@mokrew/document/opc/ooxml/index';
@@ -168,9 +169,26 @@ export function moveWordPictureAnchor(context, command) {
   const destination = requireParagraph(context, command.paragraphId);
   if (!source || !findParent(context.body, destination)) throw new Error('DOCX picture anchor must stay in the body story');
   if (source === destination) return;
-  const drawing = findParent(source, anchor);
-  const run = drawing && findParent(source, drawing);
-  if (!run || !isWord(run, 'r') || !isWord(drawing, 'drawing')) throw new Error('DOCX picture anchor is outside a drawing run');
+  let drawing = findParent(source, anchor);
+  let run = drawing && findParent(source, drawing);
+  if (!run || !isWord(drawing, 'drawing')) throw new Error('DOCX picture anchor is outside a drawing run');
+  // The fallback picture belongs to the same object and moves with its
+  // selected branch. Do not pick up arbitrary siblings from another choice.
+  if(run.name.namespaceUri===OOXML_NAMESPACE.markupCompatibility && run.name.localName==='Choice'){
+    const alternate=findParent(source,run);
+    const branches=alternate && childOoxmlElements(alternate);
+    if(!alternate || alternate.name.namespaceUri!==OOXML_NAMESPACE.markupCompatibility ||
+       alternate.name.localName!=='AlternateContent' || !branches.every(branch=>{
+         const children=childOoxmlElements(branch);
+         return branch.name.namespaceUri===OOXML_NAMESPACE.markupCompatibility &&
+           ['Choice','Fallback'].includes(branch.name.localName) && children.length===1 &&
+           (isWord(children[0],'drawing')||isWord(children[0],'pict'));
+       }))throw new Error('Cannot move a compound DOCX picture alternative');
+    drawing=alternate;
+    run=findParent(source,drawing);
+  }
+  if (!run || !isWord(run, 'r')) throw new Error('DOCX picture anchor is outside a drawing run');
+  forgetPlacementEdit(anchor);
   const offset = validatedTextOffset(command.offset ?? 0, wordVisibleTextLength(destination), 'offset');
   const { before, after } = splitWordChildrenAtOffset(context, destination.children, offset);
   const properties = directWordChild(run, 'rPr');

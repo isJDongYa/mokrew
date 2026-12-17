@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { reidentifyWordDrawing } from './wordNativeVersions.js';
 import { checkWordReferenceCycle } from '../wordLinkedEdits.js';
 import { newWordPart } from './wordNodes.js';
 import {posix} from 'node:path';
@@ -209,8 +210,9 @@ export function insertWordDocument(entries,dest,context,command) {
       if (node.name.localName==='docPr'&&attr.name.localName==='id') {
         attr.value=nextNumericId(drawingIds,1);drawingIds.add(attr.value);
       }
-      if (['paraId','textId','anchorId','editId'].includes(attr.name.localName)) attr.value=randomWordId();
+      if (attr.name.namespaceUri===OOXML_NAMESPACE.word2010&&['paraId','textId'].includes(attr.name.localName)) attr.value=randomWordId();
     }
+    reidentifyWordDrawing(node);
     // A paragraph without a native ID used to reuse its ordinal in the source
     // and collide with a stabilized destination paragraph after insertion.
     if (owner===src && isWord(node,'p')) {

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { reidentifyWordDrawing } from './wordNativeVersions.js';
 import { wordControlBinding } from '../../wordControlBinding.js';
 import {writeLocalWordDiagram} from './wordDocumentEditor.part08.js';
 import { wordSettingsContext, writeWordSettingsPart } from './wordDocumentEditor.part04.js';
@@ -1329,10 +1330,7 @@ function insertWordRepeatingSectionItem(entries, pkg, mainContext, command) {
         while(used.has(String(next)))next++;
         setOoxmlAttribute(n,attr.name,String(next++));
     }
-    for(const name of ['anchor','inline']) for(const graphic of descendantElementsByLocalName(clone,name)){
-        for(const attr of [...graphic.attributes])if(['anchorId','editId'].includes(attr.name.localName))
-            setOoxmlAttribute(graphic,attr.name,randomWordId());
-    }
+    visit(clone,reidentifyWordDrawing);
     const sourceIndex = repeating.content.children.indexOf(sourceItem);
     repeating.content.children.splice(sourceIndex + (command.position === 'after' ? 1 : 0), 0, clone);
     if (resolved) {

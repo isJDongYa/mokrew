@@ -1,3 +1,4 @@
+import { hasTextVersion, updateWordTextVersion } from './native/wordNativeVersions.js';
 import { isDeepStrictEqual } from 'node:util';
 import { classifyOoxmlName } from '@mokrew/document/opc/ooxml/index';
 import { editDocxSubtree } from '../ast/xmlPart.js';
@@ -171,16 +172,18 @@ export function editInlineParagraph(ast: any, command: any) {
   let updated: any;
   const leaf = textLeaf(source, previous, command);
   if (leaf?.unchanged) return ast;
-  const next = leaf
+  const next = leaf && !hasTextVersion(source)
     ? editDocxSubtree(mainPart, [...target.xml, ...leaf.path], node => { node.value = leaf.result })
     : editDocxSubtree(mainPart, target.xml, draft => {
     updated = draft;
-    if (command.kind === 'word.setRunFormat') formatWordRunRange(context, draft, command, false);
+    if (leaf) leaf.path.reduce((n:any,i:number)=>n.children[i],draft).value=leaf.result;
+    else if (command.kind === 'word.setRunFormat') formatWordRunRange(context, draft, command, false);
     else if (command.kind === 'word.editTextSelection') writeWordTextSelectionEdit(context, command, draft);
     else {
       if (command.kind === 'word.setParagraph') replaceEditableParagraphContent(context, draft, command.runs);
       if (properties) patchParagraphFormat(context, draft, properties);
     }
+    updateWordTextVersion(source,draft);
   });
   if (leaf) updated = target.xml.reduce<any>((node, key) => node.children[key], next.tree);
   else {

@@ -21,23 +21,36 @@ export function isWordDrawingAnchor(node) {
   return !!node && node.name.localName === 'anchor' && wpFamily.has(node.name.namespaceUri);
 }
 
+function percentage(token) {
+  if (!token) return undefined;
+  if (/^-?\d+(?:\.\d+)?%$/u.test(token)) {
+    const value=Number(token.slice(0,-1));
+    return Number.isFinite(value)?value:undefined;
+  }
+  const value=integer(token);
+  return value!==undefined && value>=-2147483648 && value<=2147483647 ? value/1000 : undefined;
+}
+
 function axis(position, percentName) {
   const relativeFrom = attr(position, 'relativeFrom');
   if (!relativeFrom) return undefined;
   const align = text(child(position, 'align'));
   const offset = integer(text(child(position, 'posOffset')));
-  const token = text(childOoxmlElements(position, wp14, percentName)[0]);
-  const percent = token?.endsWith('%') ? Number(token.slice(0, -1)) : (integer(token) ?? Number.NaN) / 1000;
+  const offsets=childOoxmlElements(position, wp14, percentName);
+  const percent=offsets.length===1 ? percentage(text(offsets[0])) : undefined;
   return { relativeFrom, ...(align ? { align } : {}), ...(offset !== undefined ? { offset: offset / 12700 } : {}),
     ...(Number.isFinite(percent) ? { percent } : {}) };
 }
 
 function relativeSize(anchor, suffix) {
-  const container = childOoxmlElements(anchor, wp14, 'sizeRel' + suffix)[0];
-  if (!container) return;
-  const relativeFrom = attr(container, 'relativeFrom');
-  const token = text(child(container, suffix === 'H' ? 'pctWidth' : 'pctHeight'));
-  const percent = token?.endsWith('%') ? Number(token.slice(0, -1)) : (integer(token) ?? 0) / 1000;
+  const groups=childOoxmlElements(anchor,wp14,'sizeRel'+suffix);
+  if (groups.length!==1) return;
+  const container=groups[0], relativeFrom=attr(container,'relativeFrom');
+  const sides=suffix==='H'?['leftMargin','rightMargin']:['topMargin','bottomMargin'];
+  if(!['margin','page','insideMargin','outsideMargin',...sides].includes(relativeFrom))return;
+  const values=childOoxmlElements(container,wp14,suffix==='H'?'pctWidth':'pctHeight');
+  if(values.length!==1)return;
+  const percent=percentage(text(values[0]));
   // A zero percentage requests the fixed wp:extent fallback.
   if (relativeFrom && Number.isFinite(percent) && percent > 0) return {relativeFrom, percent};
 }

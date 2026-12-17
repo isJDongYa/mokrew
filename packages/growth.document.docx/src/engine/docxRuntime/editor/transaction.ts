@@ -1,3 +1,4 @@
+import { reconcileWordNativeVersions } from './native/wordNativeVersions.js';
 import { checkDerivedPlan } from './derivedPlan.js';
 import { checkDocxPropertyTarget } from '../ast/propertyValues.js';
 import { editCoreProperty } from '../opc/coreProperties.js';
@@ -285,7 +286,11 @@ export function editDocxParts(
     inspect: (path: string) => existingPart(path).tree,
     read: (path: string) => createDocxXmlPartDraft(existingPart(path)).tree,
     write(path: string, tree: DocxXmlPart['tree']) {
-      if (this.has(path) && isDeepStrictEqual(existingPart(path).tree, tree)) return;
+      if (this.has(path)) {
+        const source=existingPart(path).tree;
+        if(isDeepStrictEqual(source,tree))return;
+        reconcileWordNativeVersions(source,tree);
+      }
       parts.set(path, changedDocxXmlPart(path, tree));
       changedParts.add(path);
     },

@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { reidentifyWordDrawing } from './wordNativeVersions.js';
 import { OOXML_NAMESPACE, childOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/index';
 import { wordTableRowGrid, wordTableCellSpan } from '../../wordTableGrid.js';
 import { wordMeasure } from '../../parser/wordSchemaValues.js';
@@ -165,9 +166,6 @@ function copyTableBandNodes(context, items, from, to, wholeTable = false) {
   const used = new Set(), drawings = new Set();
   visit(context.root, node => {
     if (wholeTable && node.name.localName === 'docPr') drawings.add(getOoxmlAttribute(node, '', 'id'));
-    if (wholeTable) for (const attr of node.attributes) {
-      if (['anchorId', 'editId'].includes(attr.name.localName)) used.add(attr.value.toUpperCase());
-    }
     for (const name of Object.values(identities)) {
       const value = getOoxmlAttribute(node, name.namespaceUri, name.localName);
       if (value) used.add(value.toUpperCase());
@@ -193,9 +191,7 @@ function copyTableBandNodes(context, items, from, to, wholeTable = false) {
         drawings.add(id);
         setOoxmlAttribute(copy, ooxmlName('', 'id', ''), id);
       }
-      if (wholeTable) for (const attr of [...copy.attributes]) {
-        if (['anchorId', 'editId'].includes(attr.name.localName)) setOoxmlAttribute(copy, attr.name, identity(8));
-      }
+      if (wholeTable) reidentifyWordDrawing(copy);
       if (isWord(copy, 'p')) {
         setOoxmlAttribute(copy, identities.paragraph, identity(8));
         setOoxmlAttribute(copy, identities.text, undefined);

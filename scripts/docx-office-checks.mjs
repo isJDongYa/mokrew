@@ -60,15 +60,24 @@ export const act=(s,command)=>{
  assert.ok(s.redo());assert.strictEqual(s.ast(),after);
 };
 export const append=s=>act(s,{kind:'word.insertParagraph',afterParagraphId:s.ast().word.blocks.findLast(b=>b.type==='paragraph').id,text:'Change'});
-export function roundtrip(name,bytes,prepare,verify){
+export function roundtrip(name,bytes,prepare,verify,{addedResources=false}={}){
  const s=open(name+'.docx',bytes);
  try {
    const evidence=prepare(s);
    const view=verify(s.ast(),bytes,false);
    const outputs={};
+   const resources=readOoxmlArchive(bytes);
+   // The original archive cannot contain newly imported binary parts.
+   // Only supply those missing resources. Both XML writes still start at
+   // the edited immutable tree and the original input package.
+   if(addedResources){
+     const staged=readOoxmlArchive(s.serialize());
+     const text=new Set(s.ast().xmlParts.map(p=>p.path));
+     for(const [key,value] of staged)if(!text.has(key)&&!resources.has(key))resources.set(key,value);
+   }
    for(const mode of ['incremental','full']){
      const path=join(out,name+'-'+mode+'.docx');
-     writeFileSync(path,compileDocxArchive(s.ast(),readOoxmlArchive(bytes),mode));
+     writeFileSync(path,compileDocxArchive(s.ast(),resources,mode));
      const saved=readFileSync(path);assert.notEqual(sha(bytes),sha(saved));
      const cold=open(name+'.docx',saved);
      try{

@@ -1,3 +1,4 @@
+import { drawingIdentity } from './wordNativeVersions.js';
 import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
 import { cloneOoxmlNode } from './wordDocumentEditor.part03.js';
@@ -88,7 +89,7 @@ function frameSource(frame: FloatingShape, child: Xml, box: Rect, id: string, na
   const anchor = children(output).find(node=>placement.has(node.name.namespaceUri) && node.name.localName==='anchor')!;
   const identity = childAt(anchor,'docPr');
   set(anchor,'relativeHeight',z);
-  anchor.attributes = anchor.attributes.filter(item=>!['anchorId','editId'].includes(item.name.localName));
+  anchor.attributes = anchor.attributes.filter(item=>!drawingIdentity(anchor,item.name));
   const attributes = alternate?.attributes ?? [];
   set(identity,'id',id); set(identity,'name',name);
   identity.children = alternate ? cloneOoxmlNode(alternate).children : [];
