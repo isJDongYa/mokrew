@@ -2769,6 +2769,20 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     await app.openPath(path, tab.workspaceId, undefined, tab);
     if (app.activeEditorFile()?.localFile === path) rememberWordDocument(app, tab.workspaceId, path);
   }
+  function wordTemplateChoice():MenuAction {
+    const label=local(['本机上的模板…','Templates on this computer…']);
+    return {label,icon:'file-text',run:()=>{
+      const cancelled=wordFileReturn();
+      openPathPicker(app,{
+        kind:'file',title:label,accept:local(['新建','Create']),workspace:tab.workspaceId,
+        path:tab.localFile,accepts:name=>/\.dotx$/iu.test(name),cancelled,
+        confirm:async ([path])=>{
+          await commitInput(true);await pendingMutation;
+          if(!disposed&&document?.format==='docx')await app.newWordDraft(tab,undefined,path);
+        },
+      });
+    }};
+  }
   function chooseLocalWordDocument() {
     openWordDocument(app, tab.workspaceId, openLocalWordDocument, wordFileReturn());
   }
@@ -2803,7 +2817,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         icon: 'shield-check', disabled: true, disabledReason: local(['原始签名仅供查看', 'The original signature is read-only']), run: () => undefined,
       }] : []),
       ...(item.format==='docx' ? [{
-        fileCommand: 'new' as const, label:local(['新建…','New…']),icon:'file-plus',run:newWordDraft,
+        fileCommand: 'new' as const, label:local(['新建…','New…']),icon:'file-plus',run:newWordDraft,children:[wordTemplateChoice()],
       },{
         fileCommand: 'open' as const, label:local(['打开','Open']), icon:'folder-open', run:chooseLocalWordDocument,
       }]:[]),
@@ -3030,6 +3044,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const redoable=document.mode==='edit'&&document.canRedo;
     const entries:WordMenuEntry[]=[
       ...fileCommands().filter(action=>action.fileCommand||action.icon==='info').map(action=>({...action,section:files})),
+      {...wordTemplateChoice(),section:files},
       ...app.wordFileCommands(tab).map(action=>({...action,section:files})),
       {section:files,label:local(['设置…','Settings…']),run:()=>app.openWordSettings()},
       {section:local(['帮助','Help']),label:local(['查找命令','Find command']),run:()=>{

@@ -86,7 +86,7 @@ function readSource(input, {signal, archiveLimits} = {}) {
 
 // Start an unsaved document without manufacturing a backing ZIP. Templates
 // retain all their parts and relationships. Only the main content type changes.
-export function createDocxDraftSession(filePath = 'Untitled.docx', template = undefined, options = {}) {
+export function createDocxDraftSession(filePath = 'Untitled.docx', template?: Uint8Array, options = {}) {
   if (extname(filePath).toLowerCase() !== '.docx') throw new Error('A new DOCX draft needs a .docx destination');
   if (template === undefined) return sessionFromAst(filePath, createBlankDocxAst(), new Map(), new Map(), undefined, options);
   const { entries, compressed } = readSource(template, options);

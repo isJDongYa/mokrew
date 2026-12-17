@@ -1154,7 +1154,7 @@ export class Workbench {
     for (const key of retired) if (this.editors.has(key)) await this.saveEditor(key, null);
   }
   private creatingWordDraft=false;
-  async newWordDraft(origin:Tab, initialText?:string) {
+  async newWordDraft(origin:Tab, initialText?:string, wordTemplate?:string) {
     if (this.creatingWordDraft) return;
     this.creatingWordDraft=true;
     try {
@@ -1165,7 +1165,7 @@ export class Workbench {
       while(names.has(base+index+'.docx'))index++;
       const name=base+index+'.docx';
       const scope={workspace:origin.workspaceId,...toolOwnerArgs(owner)};
-      const value=await this.requestDocument(name,{...scope,editor:true,newWordDraft:name});
+      const value=await this.requestDocument(name,{...scope,editor:true,newWordDraft:name,...(wordTemplate?{wordTemplate}:{})});
       if (!value) return;
       const address={...scope,id:value.id};
       const edit=await this.api<{revision:number}>('document.mode',{...address,edit:true});

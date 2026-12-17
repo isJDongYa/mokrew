@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {chmodSync,copyFileSync,existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {unzipSync,strFromU8} from 'fflate';
 import {localDocxDriver} from './check-docx-visual-desktop.mjs';
 import {useMacInput} from './check-pdf-ime-desktop.mjs';
@@ -280,4 +281,137 @@ export async function checkFiles(c){
   assert.deepEqual(readFileSync(source),bytes);
   d.record('native-files-result',null,{restored,events,names,expected});
   c.passed('UI-N014','UI-N015','UI-N017');
+}
+
+export const createFixtures=[...fixtures,'docx-41-identity.dotx','docx-41-identity.dotm'];
+export async function checkCreate(c){
+  const helper=process.env.MOKREW_DOCX_NATIVE_MENU_HELPER;
+  assert.ok(helper&&process.platform==='darwin'&&process.env.MOKREW_TEST_DESKTOP_VISIBLE==='1');
+  const [name,other,template,macro]=createFixtures;
+  const d=localDocxDriver(c),title=d.line('E0000000'),menu=join(c.savedChecklistSamples,'menu-items.json');
+  const location=n=>join(c.project,n),bytes=n=>readFileSync(location(n));
+  const fingerprint=n=>{
+    const {ino,size,mtimeMs,ctimeMs}=statSync(location(n));
+    return {ino,size,mtimeMs,ctimeMs,sha256:createHash('sha256').update(bytes(n)).digest('hex')};
+  };
+  const sources=()=>createFixtures.map(fingerprint);
+  const starting=sources(),events=[];
+  const log=(stage,fields={})=>{events.push({stage,...fields});d.record('native-create',null,events)};
+  const choice=label=>' button[aria-label='+JSON.stringify(label)+']';
+  const click=async selector=>{await d.observe(selector);await c.mouseClick(selector)};
+  const exists=selector=>c.evaluate('!!document.querySelector('+JSON.stringify(selector)+')?.offsetWidth');
+  const range=()=>c.evaluate('({text:getSelection().toString(),direction:getSelection().direction,page:getSelection().focusNode?.parentElement?.closest("[data-document-page]")?.dataset.documentPage})');
+  const tabs=()=>c.evaluate('Array.from(document.querySelectorAll(".tab[data-document-id]"),t=>({id:t.dataset.documentId,name:t.querySelector("button.title").ariaLabel,dirty:!!t.querySelector(".tab-dirty:not([hidden])")}))');
+  const ribbon='.document-ribbon:not([hidden])',newLabel='本机上的模板…';
+  const ready=()=>c.until(async()=>existsSync(menu)&&JSON.parse(readFileSync(menu,'utf8')).some(m=>m.route.at(-1)===newLabel&&m.enabled),'document file commands available');
+  const skipped='非模板.dotx';copyFileSync(location(macro),location(skipped));
+  const originals=unzipSync(bytes(template));
+  await c.resize(1700,970);await d.scenario(name);
+  const owner=await c.activeDocument(),initial=await d.text(title);
+  await d.clickGlyph(title,2);await d.select(title,title,2,5,true);await d.typing('换班站');
+  const value='北湾换班站运行手册';await d.expect(title,value);
+  await d.roundtrip(w=>w.blocks[0].text===initial,w=>w.blocks[0].text===value);
+  await d.select(title,title,2,5,true);
+  const selection=await range(),primary=await d.status();
+  assert.ok(selection.page&&primary.dirty);
+  const origin=async stage=>{
+    await d.observe(title);await d.expect(title,value);await ready();
+    const active=await d.status(),current=await range();
+    log(stage,{id:active.id,revision:active.revision,dirty:active.dirty,selection:current,tabs:await tabs()});
+    assert.equal(active.id,owner);assert.equal(active.revision,primary.revision);
+    assert.equal(active.dirty,true);assert.deepEqual(current,selection);
+  };
+  const switchBack=async stage=>{
+    await click('.tab button.title[aria-label='+JSON.stringify(name)+']');
+    await c.until(async()=>await c.activeDocument()===owner,'origin document');await origin(stage);
+  };
+  const saveAs=async(send,target)=>{
+    await ready();const status=await d.status();
+    await send('menuSaveAs');
+    const field=d.picker+' .path-picker-details input';
+    await d.observe(field);await c.waitForFolder(c.project);
+    const input=await c.evaluate('document.querySelector('+JSON.stringify(field)+').value');
+    assert.equal(input,status.name);assert.ok(input.endsWith('.docx'));
+    await c.evaluate('document.querySelector('+JSON.stringify(field)+').select()');
+    await d.typing(target);await click(d.picker+' .path-picker-accept:enabled');
+    await c.until(async()=>!await exists(d.picker)&&(await d.status()).path===location(target),'saved '+target);
+    assert.equal(await c.activeDocument(),status.id);
+    assert.equal((await d.status()).dirty,false);
+    log('save as',{id:status.id,from:input,target,hash:fingerprint(target).sha256});
+  };
+  const built=[];
+  const result=await useMacInput(helper,c.desktopPid,async send=>{
+    await origin('initial');
+    for(const action of ['menuNew','shortcutNew']){
+      await send(action);await c.until(async()=>await c.activeDocument()!==owner&&await exists(ribbon),'new blank');
+      const info=await d.status();assert.equal(info.path,undefined);
+      const first=(await d.word()).blocks[0];assert.equal(first.text,'');
+      log(action,{id:info.id,name:info.name,blank:first.text});await switchBack(action+' returned');
+    }
+    await send('menuOpen');const open='.word-open-document[open]';await click(open+choice('取消'));await origin('open cancelled');
+    await send('shortcutOpen');await click(open+choice('浏览'));await d.pick(other);
+    await c.until(async()=>(await d.status()).path===location(other),'second document open');
+    await d.observe(title);const first=await d.text(title);
+    assert.ok(first.includes('Valve handover'));
+    const top=await c.evaluate('document.querySelector(".document-body").scrollTop');
+    assert.ok(top<40);log('opened second',{id:await c.activeDocument(),first,top});
+    await switchBack('opened returned');
+    for(const route of ['menu','file']){
+      const choose=async()=>{
+        await ready();
+        if(route==='menu')await send('menuTemplate');
+        else{
+          await click(ribbon+' .office-file-menu');
+          await click('.word-file-commands'+choice('新建…')+' + .word-file-expand');
+          await click('.word-file-submenu'+choice(newLabel));
+        }
+        await c.waitForFolder(c.project);
+        const row=f=>d.picker+' .path-picker-row[data-path='+JSON.stringify(location(f))+']';
+        await d.observe(row(template));assert.ok(!await exists(row(macro))&&!await exists(row(name)));
+        return row;
+      };
+      const count=await tabs();await choose();await click(d.picker+choice('取消'));
+      await origin(route+' cancelled');assert.deepEqual(await tabs(),count);
+      if(route==='menu'){
+        const row=await choose();await click(row(skipped));await click(d.picker+' .path-picker-accept:enabled');
+        const error=d.picker+' .path-picker-error:not([hidden])';
+        await d.observe(error);log('invalid template',{message:await d.text(error)});await click(d.picker+choice('取消'));
+        assert.deepEqual(await tabs(),count);await origin('invalid cancelled');
+      }
+      await choose();await d.pick(template);await d.observe(title);
+      await c.until(async()=>await c.activeDocument()!==owner&&await exists(ribbon),'new template document');
+      const status=await d.status();assert.equal(status.path,undefined);assert.notEqual(status.id,owner);
+      const source=await d.word(),heading=source.blocks[0];
+      assert.equal(heading.text,'Package Custody Register');assert.equal(heading.styleId,'Title');
+      const target='模板新稿-'+route+'.docx';
+      await saveAs(send,target);
+      const parts=unzipSync(bytes(target));assert.deepEqual(Object.keys(parts).sort(),Object.keys(originals).sort());
+      const changed=Object.keys(parts).filter(k=>!Buffer.from(parts[k]).equals(Buffer.from(originals[k])));
+      assert.deepEqual(changed,['[Content_Types].xml']);
+      assert.match(strFromU8(parts['[Content_Types].xml']),/wordprocessingml\.document\.main\+xml/);
+      log('template',{route,id:status.id,title:heading.text,style:heading.styleId,changed});built.push(target);
+      await d.clickGlyph(title,3);await d.select(title,title,0,7,true);await d.typing('Dock');
+      await d.expect(title,'Dock Custody Register');
+      await d.roundtrip(w=>w.blocks[0].text===heading.text,w=>w.blocks[0].text==='Dock Custody Register');
+      await send('shortcutSave');await c.until(async()=>!(await d.status()).dirty,'template saved');
+      assert.deepEqual(sources(),starting);await c.shot('template-'+route);await switchBack(route+' created');
+    }
+    const target='文稿另存.docx';await saveAs(send,target);
+    await d.clickGlyph(title,2);await d.select(title,title,2,5,true);await d.typing('巡检站');
+    await d.expect(title,'北湾巡检站运行手册');await d.roundtrip(w=>w.blocks[0].text===value,w=>w.blocks[0].text==='北湾巡检站运行手册');
+    await send('shortcutSave');await c.until(async()=>!(await d.status()).dirty,'save as target saved');
+    assert.deepEqual(sources(),starting);built.push(target);
+  });
+  for(const file of [...built].reverse()){
+    await click('.tab button.title[aria-label='+JSON.stringify(file)+']');
+    await c.until(async()=>(await d.status()).path===location(file),'reopen '+file);
+    await c.reopenSavedOffice(file,title);
+    const first=(await d.word()).blocks[0];
+    assert.equal(first.text,file===built[2]?'北湾巡检站运行手册':'Dock Custody Register');
+    if(file!==built[2])assert.equal(first.styleId,'Title');
+    d.record('native-reopen-'+file.slice(0,-5),file,{file,first:first.text,hash:fingerprint(file).sha256});
+  }
+  assert.deepEqual(sources(),starting);
+  d.record('native-create-result',null,{result,events,starting,ending:sources(),built});
+  c.passed('UI-N011','UI-N012','UI-N013','UI-N018','UI-F016');
 }

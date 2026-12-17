@@ -98,7 +98,7 @@ export function openWordFileMenu(app: Workbench, anchor: HTMLElement, actions: W
       line.append(item);
       if (action === load) initial = item;
       const options = action === print ? [print, preview, manual] : action === saveAs ? [saveWord, copy, protect?.protectedCopy] :
-        action === create ? [create] : action.children;
+        action === create ? [create,...(create.children??[])] : action.children;
       const children = options?.filter((child): child is MenuAction => !!child);
       if (children) {
         branches.set(item, children);

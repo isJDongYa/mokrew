@@ -541,8 +541,17 @@ export class Documents {
     if (editor && data.newWordDraft !== undefined) {
       if (data.path !== undefined || resourceId || typeof data.newWordDraft !== 'string'
         || !/^(?:文字文稿|Document)[1-9]\d{0,5}\.docx$/u.test(data.newWordDraft)) throw new Error('无效的空白稿名称');
-      const blank = this.createDocx?.()?.createBlankDocx();
-      if (!blank) throw new Error('Word 文档引擎不可用。');
+      const creator=this.createDocx?.();
+      if (!creator) throw new Error('Word 文档引擎不可用。');
+      let template:Uint8Array|undefined;
+      if(data.wordTemplate!==undefined) {
+        const path=this.tools.path(context,data.wordTemplate,{mode:'read'});
+        if(!/\.dotx$/iu.test(path))throw new Error('请选择不含宏的 DOTX 模板。');
+        context.signal.throwIfAborted();
+        template=this.files.readFileSync(path);
+      }
+      const blank=creator.createBlankDocx(template);
+      context.signal.throwIfAborted();
       resourceId = this.resources.create(data.newWordDraft,blank,this.tools.scope(context),
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document').id;
     }

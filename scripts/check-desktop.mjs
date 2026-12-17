@@ -1275,6 +1275,7 @@ try {
       localWindowSplit: ['./check-docx-view-ribbon-desktop.mjs','longBook','checkLocalWindowSplit'],
       localCommandTargets: ['./check-docx-toolbar-actions-desktop.mjs','toolbarFiles','checkLocalCommandTargets'],
       toolbarSearch: ['./check-docx-toolbar-actions-desktop.mjs','toolbarFiles','checkCommandSelection'],
+      nativeWordCreate: ['./check-docx-native-menu-desktop.mjs','createFixtures','checkCreate'],
       nativeWordFiles: ['./check-docx-native-menu-desktop.mjs','fixtures','checkFiles'],
       nativeWordLifecycle: ['./check-docx-native-menu-desktop.mjs','fixtures','checkLifecycle'],
       nativeWordMenu: ['./check-docx-native-menu-desktop.mjs','fixtures','checkMenus'],

@@ -59,7 +59,7 @@ export interface ScanPdfEngine {
 export const scanPdfEngine = trait<ScanPdfEngine>('mokrew.document.scan-pdf', 'call', 'inspectScanImage', 'composeScanPdf');
 
 export interface CreateDocxEngine {
-  createBlankDocx(): Uint8Array;
+  createBlankDocx(template?:Uint8Array): Uint8Array;
 }
 export const createDocxEngine = trait<CreateDocxEngine>('mokrew.document.create-docx', 'call', 'createBlankDocx');
 export interface CreateXlsxEngine {

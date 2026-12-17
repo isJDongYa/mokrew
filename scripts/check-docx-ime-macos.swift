@@ -161,6 +161,8 @@ func run() throws {
             try pressMenu(["文件", "保存所有文档"], app: app)
         case "menuSaveAs":
             try pressMenu(["文件", "另存为"], app: app)
+        case "menuTemplate":
+            try pressMenu(["文件", "本机上的模板…"], app: app)
         case "menuNew":
             try pressMenu(["文件", "新建…"], app: app)
         case "menuOpen":
