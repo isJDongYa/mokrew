@@ -26,7 +26,7 @@ export async function checkXlsxCompoundRevisions({openOffice,reopenSavedOffice,s
       requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(entry?.isConnected&&entry===${ui(nameBox)}&&entry.getBoundingClientRect().width>0)));
     })`),'name box is mounted and stable');
     await pressEnter(nameBox,ref);
-    await wait(cells(ref.split(':').at(-1))+'.worksheet-active-cell','select native cells '+ref);
+    await wait(cells(ref.split(':')[0])+'.worksheet-active-cell','select native cells '+ref);
   }
   async function setField(title,value) {
     await wait(field(title),title+' editing field is visible');

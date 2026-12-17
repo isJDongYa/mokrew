@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { cellOffset } from '../ast/gridIndex.js';
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/workbookProjection.mjs
 import { assertXlsxWorkbookAst, freezeXlsxTree } from '../ast/workbookAst.js';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
@@ -83,8 +84,17 @@ export function readXlsxWorkbookAstPage(ast, request) {
   if (!sheet || !worksheet) throw new Error(`XLSX worksheet was not found: ${request.sheetId}`);
   const rowEnd = Math.min(1_048_576, rowStart + rowCount - 1);
   const columnEnd = Math.min(16_384, columnStart + columnCount - 1);
-  const selected = worksheet.cells.filter((cell) => cell.row >= rowStart && cell.row <= rowEnd
-    && cell.column >= columnStart && cell.column <= columnEnd);
+  if (worksheet.opaqueSource) throw Object.assign(new Error('Unable to read worksheet ' + worksheet.partPath),
+    {code:'XLSX_OPAQUE_SHEET',partPath:worksheet.partPath});
+  const selected = [];
+  for (let at=cellOffset(worksheet.cells,{row:rowStart,column:columnStart}); at<worksheet.cells.length;) {
+    if ((at & 255) === 0) request.signal?.throwIfAborted();
+    const cell=worksheet.cells[at++];
+    if (cell.row > rowEnd) break;
+    if (cell.column >= columnStart && cell.column <= columnEnd) selected.push(cell);
+    if (cell.column > columnEnd && worksheet.cells[at]?.row === cell.row)
+      at = cellOffset(worksheet.cells,{row:cell.row+1,column:columnStart});
+  }
   const byRow = new Map();
   for (const item of selected) {
     const cells = byRow.get(item.row) ?? [];

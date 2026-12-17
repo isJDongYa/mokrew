@@ -24,6 +24,7 @@ export async function checkXlsxChartFormat({ openOffice, reopenSavedOffice, save
     await hit('apply native chart formatting', submit);
     await waitForForm();
   }
+  // Fixture 88 uses xl/theme/theme1.xml accent1 #156082 and accent2 #E97132.
   async function painted(title) {
     const selector = ui(plot(title));
     await until(() => evaluate(selector + '?.getBoundingClientRect().width >= 460'), 'paint chart ' + title);
@@ -38,7 +39,7 @@ export async function checkXlsxChartFormat({ openOffice, reopenSavedOffice, save
       };
       return {left:chart.dataset.valueAxisBounds, right:chart.dataset.secondaryAxisBounds,
         description:chart.getAttribute('aria-description'), legendKey:px(541,55).join(','),
-        firstBar:region(110,40,111,275,(r,g,b)=>r===66&&g===121&&b===181),
+        firstBar:region(110,40,111,275,(r,g,b)=>r===21&&g===96&&b===130),
         rightTickInk:region(586,43,617,282,(r,g,b)=>r>=144&&r<=160&&g>=94&&g<=112&&b>=82&&b<=105),
         demandPoint:px(516,102).join(','),
         labelInk:region(85,48,483,252,(r,g,b)=>r>=35&&r<=43&&g>=50&&g<=59&&b>=69&&b<=80),
@@ -55,7 +56,7 @@ export async function checkXlsxChartFormat({ openOffice, reopenSavedOffice, save
   }
   async function elementState(suffix) {
     const state = await painted(elementsChartTitle);
-    assert.equal(state.legendKey,'66,121,181');
+    assert.equal(state.legendKey,'21,96,130');
     assert.equal(state.description,'Observed · Harbor · 4 · Delta · 8 · Ridge · 5 · Meadow · 7');
     assert.ok(state.labelInk > 45, JSON.stringify(state));
     assert.ok(state.uncertaintyInk > 30 && state.left === '0:10', JSON.stringify(state));
@@ -76,13 +77,13 @@ export async function checkXlsxChartFormat({ openOffice, reopenSavedOffice, save
   await chartControl(dualChartTitle,'次数值轴范围',{'最小值（空白为自动）':'10','最大值（空白为自动）':'90'});
   const bounds = await axisState('2:14','10:90','bounds');
   assert.ok(bounds.firstBar > 34 && bounds.firstBar < 45, JSON.stringify(bounds));
-  assert.equal(bounds.demandPoint,'210,118,69');
+  assert.equal(bounds.demandPoint,'233,113,50');
 
   await gridValue('Series controls','A1');
   assert.equal((await painted(elementsChartTitle)).description,null);
   await chartControl(elementsChartTitle,'图例',{图例位置:'r'});
   const legend = await painted(elementsChartTitle);
-  assert.equal(legend.legendKey,'66,121,181');
+  assert.equal(legend.legendKey,'21,96,130');
   assert.equal(legend.description,'Observed');
   await shot('xlsx-88-added-right-legend');
 

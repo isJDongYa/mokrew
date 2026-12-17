@@ -78,14 +78,14 @@ export async function checkXlsxChartViewport({ openOffice, activeDocument, reope
   await locate('D188');
   const id = await activeDocument();
   const prior = (await host.runtime.dispatch('document.status',{id})).revision;
-  await pressEnter('.worksheet-formula > input:last-child','Viewport proof');
+  await pressEnter('.worksheet-formula-input','Viewport proof');
   await until(async () => (await host.runtime.dispatch('document.status',{id})).revision > prior,'native data cell saves separately');
   await saveDocument();
   const written = open(readFileSync(path));
   assert.equal(written.ast().worksheets.get(sheet.id).cells.find(c => c.reference === 'D188').content.value.text,'Viewport proof');
   assert.equal(written.preview().workbook.sheets.find(item => item.id === sheet.id).drawings.find(value => value.chart).anchor.from.row,149);
   assert.deepEqual(written.readPart('xl/drawings/drawing1.xml'),native.readPart('xl/drawings/drawing1.xml'));
-  await reopenSavedOffice(name,cell('A1'));
+  await reopenSavedOffice(name,'.worksheet-grid:not([hidden])');
   await hit('select Outline report after reopen','.worksheet-tab[aria-label="Outline report"]');
   await locate('F150');
   await until(() => evaluate('Boolean(' + ui(chart + '[data-chart-preview="painted"] canvas') + ')'),'reopened native chart paints from the worksheet');

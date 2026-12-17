@@ -70,12 +70,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.equal(right.anchor.from.row,left.anchor.from.row);
     assert.throws(()=>doc.apply(options),/duplicate XLSX sheet name/iu);
 
-    doc.apply({kind:'sheet.setCell',sheet:source.id,cell:'D4',value:'Verified flow'});
-    doc.apply({kind:'sheet.setTypedCell',sheetId:source.id,cell:'D5',content:{kind:'number',value:20}});
+    const title=doc.apply({kind:'sheet.setCell',sheet:source.id,cell:'D4',value:'Verified flow'});
+    assert.deepEqual(title.changedParts.filter(part=>part.startsWith('xl/charts/')),[chartPart(1)]);
+    const changed=doc.apply({kind:'sheet.setTypedCell',sheetId:source.id,cell:'D5',content:{kind:'number',value:20}});
+    assert.deepEqual(changed.changedParts.filter(part=>part.startsWith('xl/charts/')),[chartPart(1),chartPart(2)]);
+    assert.ok(changed.structuralChanges.some(change=>change.property==='chartCaches'));
     assert.deepEqual(charts(doc).map(chart=>[chart.title, chart.plots[0].series[0].values[0]]),[['Verified flow',20],['Reserve',40]]);
     const cache = doc.apply({kind:'sheet.refreshWorksheetCharts',sheetId:dashboard.id});
-    assert.equal(cache.structuralChanges[0].property,'chartCaches');
-    assert.deepEqual(cache.changedParts,[chartPart(1),chartPart(2)]);
+    assert.equal(cache.changed,false,'both charts were synchronized by the precedent edit');
     assert.equal(doc.state().legacyFallbackCount,0);
     const saved = doc.save();
     assertDashboardPackage(original,saved);

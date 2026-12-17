@@ -1,4 +1,6 @@
 import { button, element, field, input } from './dom.js';
+import { openConsolidation, type ConsolidationContext } from './sheet-consolidate.js';
+import { openInPlaceSubtotal } from './sheet-subtotal.js';
 import type { Workbench } from './web.js';
 import { sheetAddress, sheetColumn } from '@mokrew/document/sheet-layout';
 
@@ -13,11 +15,19 @@ type Result={
 };
 
 export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:SheetAnalysisTool, sheetId:string, range:string,
-  sheets: Source[], read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string)=>void):void {
+  sheets: Source[], read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string,end?:string)=>void,
+  context?:ConsolidationContext):void {
+  if (mode==='consolidate') return openConsolidation(app,sheetId,range,sheets,read,apply,locate,context);
+  const report=()=>openReport(app,anchor,mode,sheetId,range,read,apply,locate);
+  if (mode==='subtotal') return openInPlaceSubtotal(app,sheetId,range,read,apply,locate,report,context);
+  report();
+}
+
+function openReport(app:Workbench, anchor:HTMLElement, mode:'subtotal'|'cleanup', sheetId:string, range:string,
+  read:(query:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(edit:Fields)=>Promise<void>,locate:(cell:string)=>void):void {
   const local=(zh:string,en:string)=>app.language.startsWith('zh') ? zh : en;
-  const label=mode==='subtotal' ? local('分类汇总','Subtotals') : mode==='consolidate' ? local('合并计算','Consolidate')
-    : local('清理预览','Cleanup preview');
-  const view=mode==='subtotal' ? 'categorizedSubtotal' : mode==='consolidate' ? 'consolidateRanges' : 'cleanupPreview';
+  const label=mode==='subtotal' ? local('分类汇总','Subtotals') : local('清理预览','Cleanup preview');
+  const view=mode==='subtotal' ? 'categorizedSubtotal' : 'cleanupPreview';
   const panel=element('div','menu form-popover sheet-data-tool sheet-analysis-tool');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',label);
@@ -29,8 +39,7 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
   status.setAttribute('role','status');
   const actions=element('div','sheet-data-actions');
   const withHeader=check(local('跳过表头','Skip header'),true);
-  const top=check(local('使用首行标签','Use top-row labels'),false);
-  const left=check(local('使用首列标签','Use left-column labels'),false);
+  const excludeHidden=check(local('忽略手动隐藏的行','Exclude manually hidden rows'),false);
   const overwrite=check(local('覆盖已有目标单元格','Overwrite occupied output cells'),false);
   overwrite.item.hidden=true;
   const source=textField(local('源范围','Source range'),range);
@@ -60,8 +69,6 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
   const find=textField(local('查找文本','Find text'),'');
   const replacement=textField(local('替换为','Replace with'),'');
   const selectedColumns=textField(local('指定列序号（可选）','Column numbers (optional)'),'');
-  const refs=element('div','sheet-analysis-sources');
-  const entries:{sheet:HTMLSelectElement; range:HTMLInputElement; row:HTMLElement}[]=[];
   let schema:unknown[]=[];
   let groups=new Set([2]);
   let applying=false;
@@ -73,17 +80,10 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
   submit.disabled=true;
   const refreshButton=button(local('刷新预览','Refresh preview'),()=>void refresh());
 
-  if (mode==='consolidate') {
-    options.append(field(destination.label,destination.control),field(operation.label,operation.control),top.item,left.item);
-    const header=element('div','sheet-data-actions');
-    header.append(button(local('添加来源','Add source'),()=>{addSource('', ''); void refresh();}));
-    refs.append(header);
-    addSource(sheetId,'');
-    addSource(sheets.find(sheet=>sheet.id!==sheetId)?.id ?? sheetId,'');
-  } else {
+  {
     options.append(field(source.label,source.control));
     if (mode==='subtotal') options.append(field(destination.label,destination.control),field(grouping.label,grouping.control),
-      field(operation.label,operation.control),keys);
+      field(operation.label,operation.control),keys,excludeHidden.item);
     else {
       const ruleList=element('fieldset','sheet-data-keys');
       ruleList.append(element('legend','',local('按顺序预览规则','Rules in preview order')),...rules.map(rule=>rule.item));
@@ -93,7 +93,6 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
   actions.append(button(app.tr('close'),()=>app.popups.close(true)),refreshButton);
   if (mode!=='cleanup') actions.append(submit);
   form.append(options);
-  if(mode==='consolidate') form.append(refs);
   form.append(output,status,overwrite.item,actions);
   panel.append(element('strong','',label),form);
 
@@ -116,28 +115,6 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
     const item=element('label','sheet-data-check');
     item.append(control,element('span','',label));
     return {control,item};
-  }
-  function reindexSources() {
-    entries.forEach(({sheet,range,row},index)=>{
-      sheet.setAttribute('aria-label',local('来源工作表 ','Source sheet ')+(index+1));
-      range.setAttribute('aria-label',local('来源范围 ','Source range ')+(index+1));
-      const remove=row.querySelector('button');
-      if (remove) remove.disabled=entries.length<=2;
-    });
-  }
-  function addSource(id:string,value:string) {
-    const row=element('div','sheet-analysis-source');
-    const sheet=dropdown(local('工作表','Sheet'),sheets.map(({id,name})=>[id,name])).control;
-    sheet.value=id || sheets[0]?.id || '';
-    const range=input(local('范围，如 B4:D20','Range, e.g. B4:D20'),value);
-    const remove=button(local('移除','Remove'),()=>{
-      entries.splice(entries.findIndex(entry=>entry.row===row),1);
-      row.remove(); reindexSources(); void refresh();
-    });
-    entries.push({sheet,range,row});
-    row.append(sheet,range,remove);
-    refs.append(row);
-    reindexSources();
   }
   function selectableFields(headers:unknown[]) {
     if (JSON.stringify(headers)===JSON.stringify(schema)) return;
@@ -178,10 +155,8 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
           ? {kind,find:find.control.value,replace:replacement.control.value} : {kind})};
     }
     const target={...base,destination:destination.control.value.trim().toUpperCase(),operation:operation.control.value};
-    if (mode==='subtotal') return {...target,range:sourceRange,groupColumn:Number(grouping.control.value),
-      ...(schema.length ? {columns:[...groups]} : {})};
-    return {...target,useTopRow:top.control.checked,useLeftColumn:left.control.checked,
-      sources:entries.map(entry=>({sheetId:entry.sheet.value,range:entry.range.value.trim().toUpperCase()}))};
+    return {...target,range:sourceRange,groupColumn:Number(grouping.control.value),
+      ...(schema.length ? {columns:[...groups]} : {}),...(excludeHidden.control.checked ? {excludeHidden:true} : {})};
   };
   function render(result:Result) {
     if (result.schema && mode==='subtotal') selectableFields(result.schema);
@@ -229,6 +204,8 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
     pending=request;
     command=undefined;
     current=undefined;
+    overwrite.control.checked=false;
+    overwrite.item.hidden=true;
     submit.disabled=true;
     const fields=query();
     output.replaceChildren();
@@ -243,6 +220,15 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
       if(!request.signal.aborted) status.textContent=error instanceof Error ? error.message : String(error);
     }
   }
+  // Do not submit stale output coordinates when Enter precedes change.
+  form.addEventListener('input',event=>{
+    if (!(event.target instanceof HTMLInputElement) || event.target.type==='checkbox') return;
+    pending?.abort();
+    command=undefined;
+    current=undefined;
+    overwrite.control.checked=false;
+    submit.disabled=true;
+  });
   form.addEventListener('change',event=>{
     if(event.target===overwrite.control) {
       submit.disabled=!current || Boolean(current.blockers?.length || current.collisionCount && !overwrite.control.checked);
@@ -270,7 +256,7 @@ export function openSheetAnalysisTool(app:Workbench, anchor:HTMLElement, mode:Sh
     const {view:_view,...edit}=command;
     applying=true;
     submit.disabled=true;
-    void apply({kind:mode==='subtotal'?'sheet.categorizedSubtotal':'sheet.consolidateRanges',...edit,
+    void apply({kind:'sheet.categorizedSubtotal',...edit,
       allowOverwrite:overwrite.control.checked}).then(()=>{
       if(!panel.isConnected) return;
       app.popups.close(true);

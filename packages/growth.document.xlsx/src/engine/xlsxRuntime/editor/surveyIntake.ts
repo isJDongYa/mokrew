@@ -1,53 +1,37 @@
 import { sheetColumn } from '@mokrew/document/sheet-layout';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { readOoxmlArchive } from '@mokrew/document/opc/opc/package';
-import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
-import { childOoxmlElements, decodeOoxmlXmlSource, firstOoxmlElement, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
+import type { SurveyBindings } from '../spreadsheet/surveyBindings.js';
 import { parseXlsxWorkbookAst } from '../parser/workbook.js';
 import { planXlsxRecordForm } from '../ast/recordForm.js';
 
-type Entries = ReadonlyMap<string,Uint8Array>;
-type Link = {type:string;targetMode:'Internal'|'External';resolvedTarget:string};
 type SurveyField = {index:number;label:string;target:string;required:boolean};
 type Table = {partPath:string;displayName:string;range:string;columns:readonly {id:number;name:string;calculatedColumnFormula?:unknown}[]};
 type Binding = {id:string;part:string;title:string;sheet:string;sheetId:string;table:Table;fields:SurveyField[]};
 type SurveySheet = {name:string;tables?:readonly Table[];opaqueSource?:boolean;id:string};
-type Workbook = {worksheets: ReadonlyMap<string,SurveySheet>};
+type Workbook = {workbook?:{extensions?:{surveys?:SurveyBindings}};worksheets: ReadonlyMap<string,SurveySheet>};
 type SourceCell = {row:number;column:number;content?:{kind:string;value?:unknown;index?:number;iso?:string}};
 type Response = {id:string;answers:string[];missing:string[]};
 
-const schema = 'http://schemas.microsoft.com/office/spreadsheetml/2010/11/main';
-const surveyLink = 'http://schemas.microsoft.com/office/2010/relationships/Survey';
-const get = (node:unknown,key:string) => getOoxmlAttribute(node,'',key) as string|undefined;
-const truth = (value:string|undefined) => ['1','true'].includes(value??'0');
-
-function knownSurveys(entries:Entries, workbook:Workbook, sheetId:unknown) {
-  const packageModel = parseOoxmlPackageModel(entries);
-  const sources:Binding[] = [];
-  for(const [id,sheet] of workbook.worksheets) {
-    if(sheetId!==id||sheet.opaqueSource) continue;
-    for(const table of sheet.tables??[]) {
-      const links = (packageModel.relationshipSets.find(item=>item.sourcePart===table.partPath)?.relationships??[]) as Link[];
-      for(const link of links) {
-        if(link.type!==surveyLink||link.targetMode!=='Internal') continue;
-        const part=link.resolvedTarget;
-        const bytes=entries.get(part);
-        if(!bytes) continue;
-        const parsed=parseOoxmlXml(decodeOoxmlXmlSource(bytes),part);
-        const root=firstOoxmlElement(parsed,schema,'survey');
-        const questions=root&&firstOoxmlElement(root,schema,'questions');
-        if(!root||!questions) continue;
-        const fields:SurveyField[] = [];
-        for(const question of childOoxmlElements(questions,schema,'question')) {
-          const index=table.columns.findIndex(item=>String(item.id)===get(question,'binding'));
-          const column=table.columns[index];
-          if(!column||column.calculatedColumnFormula) continue;
-          fields.push({index,label:get(question,'text')??column.name,target:column.name,required:truth(get(question,'required'))});
-        }
-        if(fields.length) sources.push({id:get(root,'guid')??part,part,title:get(root,'title')??table.displayName,
-          sheet:sheet.name,sheetId:id,table,fields});
-      }
+function knownSurveys(workbook:Workbook,sheetId:unknown) {
+  const sources:Binding[]=[];
+  if(typeof sheetId!=='string')return sources;
+  const sheet=workbook.worksheets.get(sheetId);
+  if(!sheet||sheet.opaqueSource)return sources;
+  for(const survey of workbook.workbook?.extensions?.surveys?.items??[]){
+    if(survey.sheetId!==sheetId)continue;
+    const table=sheet.tables?.find(t=>t.partPath===survey.tablePart);
+    if(!table)continue;
+    const fields:SurveyField[]=[],seen=new Set<number>();
+    for(const q of survey.questions){
+      const column=table.columns[q.index];
+      // Never silently drop a question or map two answers onto one column.
+      if(!column||column.id!==q.binding||column.calculatedColumnFormula||seen.has(q.index))break;
+      seen.add(q.index);
+      fields.push({index:q.index,label:q.text??column.name,target:column.name,required:q.required});
     }
+    if(fields.length===survey.questions.length)sources.push({id:survey.guid,part:survey.partPath,
+      title:survey.title??table.displayName,sheet:sheet.name,sheetId,table,fields});
   }
   return sources;
 }
@@ -98,8 +82,8 @@ function sourceRecords(base64:unknown, source:Binding): Response[] {
   throw new Error('The response workbook does not match the registered form questions');
 }
 
-export function readXlsxSurveyIntake(entries:Entries,workbook:Workbook,request:DocumentFields) {
-  const candidates=knownSurveys(entries,workbook,request.sheet);
+export function readXlsxSurveyIntake(workbook:Workbook,request:DocumentFields) {
+  const candidates=knownSurveys(workbook,request.sheet);
   const view = (source:Binding) => ({id:source.id,part:source.part,title:source.title,sheet:source.sheet,
     sheetId:source.sheetId,table:source.table.displayName,range:source.table.range,fields:source.fields});
   if(request.action===undefined) return {sources:candidates.map(view)};

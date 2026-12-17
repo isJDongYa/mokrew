@@ -7,7 +7,7 @@ import { unzipSync } from 'fflate';
 const name = 'xlsx-69-native-dynamic-lab-arrays.xlsx';
 export const xlsxDynamicArraysFixtures = [name];
 const cell = ref => `.worksheet-grid td[data-cell="${ref}"]`;
-const formula = '.worksheet-formula > input:last-child';
+const formula = '.worksheet-formula-input';
 const address = '.worksheet-formula > input:first-child';
 
 export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until,
@@ -28,7 +28,7 @@ export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reope
   assert.equal(from(initial,'E2').formula.range.reference,'E2:F3');
   assert.equal(from(initial,'F3').formulaMembership.masterCell,'E2');
   assert.deepEqual(from(initial,'E2').formula.dynamicMetadata,{ partPath:'xl/metadata.xml', cellMetadataIndex:1,
-    metadataTypeIndex:1, futureMetadataIndex:0, collapsed:false });
+    metadataTypeIndex:1, futureMetadataIndex:0, sourceUri:"{BDBB8CDC-FA1E-496E-A857-3C3F30C029C3}", collapsed:false });
   const intersection = parseXlsxFormula('@B3:B6');
   assert.equal(intersection.operator,'@');
   assert.equal(intersection.operand.kind,'range');
@@ -68,7 +68,8 @@ export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reope
   await shown('F3','25');
   await hit('navigate from array result to its source', '.worksheet-formula button[aria-label="定位溢出源"]:not([hidden])');
   await until(() => evaluate('Boolean(' + ui(cell('E2') + '.worksheet-active-cell') + ')'), 'positioned at E2 formula');
-  assert.equal(await evaluate(ui(formula) + '?.value'),'=_xlfn.SEQUENCE(D2,2,10,5)');
+  assert.equal(await evaluate(ui(formula) + '?.value'),'=SEQUENCE(D2,2,10,5)');
+  assert.equal(from(initial,'E2').formula.text,'_xlfn.SEQUENCE(D2,2,10,5)');
   await shown('G4','13');
   await shown('G5','33');
   await shown('I6','#CALC!');
@@ -81,7 +82,8 @@ export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reope
   await shown('E10','#SPILL!');
   await hit('show grid cell that blocks the authored spill', '.worksheet-formula button[aria-label="查看占用溢出区的单元格"]:not([hidden])');
   await until(() => evaluate('Boolean(' + ui(cell('E11') + '[data-spill-blocker]') + ')'), 'E11 is visibly marked as blocking the fill');
-  assert.match(await evaluate('getComputedStyle(' + ui(cell('E11')) + ').outlineColor'), /206, 83, 45/u);
+  assert.deepEqual(await evaluate('(() => {const s=getComputedStyle(' + ui(cell('E11')) + ');return [s.outlineWidth,s.outlineStyle,s.outlineColor,s.getPropertyValue("--sheet-error-ink").trim()]})()'),
+    ['2px','solid','rgb(156, 53, 43)','#9c352b']);
   await shot('xlsx-69-real-spill-blocker');
 
   await hit('edit dynamic arrays using the normal formula bar', 'button.document-mode[aria-label="编辑"]');
@@ -92,7 +94,10 @@ export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reope
     const revision = (await host.runtime.dispatch('document.status',{id})).revision;
     await pressEnter(formula,value);
     await until(async () => (await host.runtime.dispatch('document.status',{id})).revision > revision, 'native edit at ' + ref);
-    await until(() => evaluate('Boolean(' + ui(cell(ref) + '.worksheet-active-cell') + ')'), 'edited cell remounted ' + ref);
+    // The revision can advance while the old grid is still committing. Enter moves down on these sheets.
+    const next = ref.replace(/\d+$/u,row=>String(Number(row)+1));
+    await until(() => evaluate('Boolean(' + ui('.worksheet-grid[data-entry-mode="ready"] td.worksheet-active-cell[data-cell="'+next+'"]') + ')'),
+      'the committed grid moved from '+ref+' to '+next);
   };
   await mutate('D2','3');
   await shown('F4','35');
@@ -139,8 +144,9 @@ export async function checkXlsxDynamicArrays({ openOffice, activeDocument, reope
   assert.match(Buffer.from(content['xl/metadata.xml']).toString(),/xda:dynamicArrayProperties fDynamic="1"/u);
   assert.match(Buffer.from(content['xl/worksheets/sheet2.xml']).toString(),/r="I2"[^>]*cm="1"[^>]*><x:f t="array" ref="I2:J5">_xlfn\._xlws\.FILTER/u);
   assert.deepEqual(content['xl/worksheets/sheet1.xml'],unzipSync(original)['xl/worksheets/sheet1.xml']);
-  await reopenSavedOffice(name,cell('A1'));
-  await gridValue('Array lab','A1','Basin sampling lab');
+  // Reopening restores the last viewport. A1 may be outside the virtualized window.
+  await reopenSavedOffice(name,'.worksheet-grid td[data-cell]');
+  await shown('A1','Basin sampling lab');
   await shown('G10','180');
   await shown('G12','180');
   await shown('G6','18');

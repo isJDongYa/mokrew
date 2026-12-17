@@ -30,8 +30,18 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
   sharedStrings: readonly Text[], request: DocumentFields) {
   const query = typeof request.query === 'string' ? request.query : '';
   const replacement = typeof request.replacement === 'string' && query ? request.replacement : undefined;
+  const formatCode=request.replacementFormat;
+  const replaceStyle=formatCode==='bold'||formatCode==='italic'?{font:{[formatCode]:true}}:
+    formatCode==='underline'?{font:{underline:'single'}}:formatCode==='0.00'||formatCode==='0%'?{numberFormat:formatCode}:undefined;
   const queryMode = request.queryMode === 'formula' || request.queryMode === 'annotation' ? request.queryMode : 'value';
-  const needle = query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const escape=(text:string)=>text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const needle=Array.from(query,char=>{
+    if (request.matchWidth===true) return escape(char);
+    if (char===' '||char==='　') return '[ 　]';
+    const point=char.codePointAt(0)!;
+    const half=point>=0xff01&&point<=0xff5e?point-0xfee0:point;
+    return half>=33&&half<=126?'(?:'+escape(String.fromCharCode(half))+'|'+String.fromCharCode(half+0xfee0)+')':escape(char);
+  }).join('');
   const flags = request.matchCase === true ? 'gu' : 'giu';
   const pattern = new RegExp(request.wholeCell === true ? '^(?:'+needle+')(?![\\s\\S])' : needle, flags);
   const start = typeof request.sheet === 'string' ? views.get(request.sheet) : undefined;
@@ -56,6 +66,24 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
     sampleStyle = worksheets.get(sample.outline.id)?.cellPresentations?.get(ref)?.effectiveStyleIndex ?? Number(cell?.styleId ?? 0);
   }
   const matches: Hit[] = [];
+  const columns=request.order==='columns';
+  const seek=request.seek as {direction?:number;sheet?:string;ref?:string}|undefined;
+  const direction=seek?.direction===-1?-1:1;
+  const sheetOrder=new Map([...views.keys()].map((id,index)=>[id,index]));
+  const compare=(a:{sheet:string;ref:string},b:{sheet:string;ref:string})=>{
+    const one=sheetAddress(a.ref)!,two=sheetAddress(b.ref)!;
+    return direction*((sheetOrder.get(a.sheet)!-sheetOrder.get(b.sheet)!)||
+      (columns?one.column-two.column||one.row-two.row:one.row-two.row||one.column-two.column));
+  };
+  const origin=seek?.sheet && sheetOrder.has(seek.sheet) && typeof seek.ref==='string' && sheetAddress(seek.ref)?
+    {sheet:seek.sheet,ref:seek.ref}:undefined;
+  let best:Hit|undefined;
+  let edge:Hit|undefined;
+  const record=(hit:Hit)=>{
+    if(!seek){matches.push(hit);return}
+    if(!edge||compare(hit,edge)<0)edge=hit;
+    if((!origin||compare(hit,origin)>0)&&(!best||compare(hit,best)<0))best=hit;
+  };
   if (!query && sampleStyle === undefined) return { matches, truncated: false };
   for (const { outline, rows } of start ? [start] : views.values()) {
     if (outline.state === 'hidden' || outline.state === 'veryHidden') continue;
@@ -65,7 +93,7 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
       const threaded = new Set(conversations.map(item => item.reference));
       const add = (ref: string, text: string) => {
         const address = sheetAddress(ref);
-        if (address && within(address) && text.search(pattern) >= 0) matches.push({
+        if (address && within(address) && text.search(pattern) >= 0) record({
           sheet: outline.id, name: outline.name, ref, text, formula: false,
         });
       };
@@ -82,8 +110,9 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
       continue;
     }
     if (outline.kind && outline.kind !== 'worksheet') continue;
-    const native = replacement === undefined ? undefined : new Map(worksheet?.cells.map(cell => [cell.reference,cell]));
-    for (const row of rows) {
+    const native = replacement === undefined && !replaceStyle ? undefined : new Map(worksheet?.cells.map(cell => [cell.reference,cell]));
+    const ordered=columns&&!seek?[{cells:rows.flatMap(row=>row.cells).sort((a,b)=>a.column-b.column||a.row-b.row)}]:rows;
+    for (const row of ordered) {
       for (const cell of row.cells) {
         if (!within(cell)) continue;
         const style = worksheet?.cellPresentations?.get(cell.ref)?.effectiveStyleIndex ?? Number(cell.styleId ?? 0);
@@ -94,21 +123,31 @@ export function searchXlsxWorkbook(views: ReadonlyMap<string, View>, worksheets:
         if (query && text.search(pattern) < 0) continue;
         const hit: Hit = { sheet: outline.id, name: outline.name, ref: cell.ref, text, formula };
         const source = native?.get(cell.ref);
-        if (replacement !== undefined) {
-          const next = text.replace(pattern, () => replacement);
+        if (replacement !== undefined || replaceStyle && (format || query)) {
+          const next = replacement === undefined ? text : text.replace(pattern, () => replacement);
           hit.replacement = next;
-          if (next === text) hit.issue = 'unchanged';
+          if (next === text && !replaceStyle) hit.issue = 'unchanged';
           else if (!sheetCellWritable(worksheet?.protection?.sheet === true, worksheet?.protectedRanges ?? [],
             cell.row, cell.column, cell.style?.locked !== false)) hit.issue = 'protected';
           else if (!source || worksheet?.opaqueSource || source.formulaMembership || source.metadata) hit.issue = 'unsupported';
-          else installReplacement(hit, source, cell, sharedStrings, next, queryMode);
+          else if (next===text && replaceStyle) {
+            hit.command={kind:'sheet.setRangeStyle',sheetId:hit.sheet,range:hit.ref,style:replaceStyle};
+          } else {
+            installReplacement(hit, source, cell, sharedStrings, next, queryMode);
+            if (hit.command && replaceStyle) hit.command={kind:'document.batch',commands:[hit.command,
+              {kind:'sheet.setRangeStyle',sheetId:hit.sheet,range:hit.ref,style:replaceStyle}]};
+          }
         }
-        matches.push(hit);
+        record(hit);
         if (matches.length > limit) break;
       }
       if (matches.length > limit) break;
     }
     if (matches.length > limit) break;
+  }
+  if(seek){
+    const hit=best??edge;
+    return {matches:hit?[hit]:[],truncated:false,wrapped:!!edge&&!best};
   }
   return { matches: matches.slice(0,limit), truncated: matches.length > limit };
 }

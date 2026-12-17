@@ -1,24 +1,39 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/gridAxisEditor.mjs
-import { retainXlsxRuleIdentities } from './rangeMoveRules.js';
+import { shiftVolatileDependencies } from './volatileDependencies.js';
+import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';
+import { isPassiveGridPart } from './gridSource.js';
+import { invalidateXlsxCalculationChain } from './calculationChain.js';
+import { retainXlsxRuleIdentities, rebaseDeletedRuleOrigins } from './rangeMoveRules.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, cloneOoxmlNode, findOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { MAX_XLSX_COLUMN, MAX_XLSX_ROW, formatXlsxCellReference, parseXlsxCellRangeReference, } from './cellReference.js';
+import { parseXlsxFilterRange } from './filter.js';
+import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
+import { rebaseSortAlternates } from './filterAlternates.js';
+import { rebaseRichSort } from './richFilterSort.js';
+import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { compactXlsxCellMetadata } from './metadataEditor.js';
 import { parseXlsxMetadataModel } from './metadata.js';
 import { inspectXlsxPackage } from './package.js';
 import { compactXlsxValueMetadata } from './richValueEditor.js';
 import { compactXlsxSharedStrings } from './sharedStrings.js';
 import { rewriteXlsxFormulaGridReferences } from './formulaReferences.js';
-import { createXlsxReferenceTransform } from './referenceTransform.js';
+import { rewriteConsolidationSources } from './consolidation.js';
+import { rewriteWorksheetColumns } from './worksheetDimensionEditor.js';
+import { createXlsxReferenceTransform, transformXlsxGridItem } from './referenceTransform.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { applyXlsxDeleteHyperlinkEdit } from './hyperlinkEditor.js';
 import { applyXlsxDeleteCommentEdit } from './commentEditor.js';
 import { applyXlsxDeleteTableEdit } from './tableEditor.js';
 import { applyXlsxWorksheetTypedCellEdit } from './worksheetGridEditor.js';
+import { relatedFormulaOwners, detachedFormulaParts, rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
+import { rewriteRuleExtensionScopes, worksheetRulePayloads } from './worksheetRuleExtensions.js';
+import { cameraChoice } from './cameraDrawing.js';
+import { cameraPair,moveCameraPair,syncCameraReferences } from './cameraLegacy.js';
 import { findXlsxVmlNoteClients } from './comments.js';
 import { XLSX_DATA_VALIDATION_X14_NAMESPACE, XLSX_DATA_VALIDATION_XM_NAMESPACE, } from './dataValidation.js';
-import { resolveXlsxCells, resolveXlsxRows, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
+import { selectedSheetData, resolveXlsxCells, resolveXlsxRows, ensureXlsxCell, ensureXlsxRow, updateXlsxWorksheetDimension, xlsxRowHasNoSemanticContent, } from './worksheetGridXml.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 /**
  * Inserts or deletes complete worksheet rows/columns in the sparse XML grid.
@@ -28,6 +43,8 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 export function applyXlsxGridAxisMutationEdit(entries, edit) {
     const before = snapshotXlsxPartState(entries);
     validateEdit(edit);
+    if (edit.mutation === 'move' && (edit.overwrite ? edit.before === edit.start
+        : edit.before >= edit.start && edit.before <= edit.start + edit.count)) return Object.freeze([]);
     const inspection = inspectXlsxPackage(entries);
     const workbook = parseXlsxWorkbookModel(entries);
     const sheet = workbook.sheets.find(({ id }) => id === edit.sheetId);
@@ -37,7 +54,10 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
         throw new Error(`XLSX ${sheet.kind} ${sheet.name} does not expose an editable cell grid`);
     }
     let model = parseXlsxWorksheetModel(entries, edit.sheetId);
+    if (edit.mutation === 'move') assertReorderScope(model,edit);
     assertInsertionDoesNotOverflow(model, edit);
+    shiftVolatileDependencies(entries,workbook,sheet,edit);
+    rewriteXlsxAxisPivots(entries,workbook.advancedData,model,edit,inspection.profile.spreadsheetml);
     removeSemanticsDeletedWithAxis(entries, edit, model);
     model = parseXlsxWorksheetModel(entries, edit.sheetId);
     const document = readXlsxPartTree(entries, sheet.partPath);
@@ -48,7 +68,8 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
     }
     const root = roots[0];
     retainXlsxRuleIdentities(root, model);
-    const sheetData = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'sheetData');
+    rebaseDeletedRuleOrigins(root,edit);
+    const sheetData = selectedSheetData(root, inspection.profile.spreadsheetml);
     if (!sheetData)
         throw new Error(`XLSX worksheet has no sheetData: ${sheet.partPath}`);
     relocateDeletedFormulaMasters(sheetData, inspection.profile.spreadsheetml, model, edit);
@@ -63,10 +84,13 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
     updateXlsxWorksheetDimension(root, sheetData, inspection.profile.spreadsheetml);
     writeXlsxPartTree(entries, sheet.partPath, document);
     rewriteCommentParts(entries, model, edit);
+    rewriteThreadedReview(entries,model,edit);
     rewriteDrawingAnchors(entries, model, edit);
     rewriteTableAxisParts(entries, model, inspection.profile.spreadsheetml, edit);
     rewriteCrossPartFormulaReferences(entries, workbook, sheet, inspection.profile.spreadsheetml, edit);
-    compactXlsxSharedStrings(entries);
+    // Moved formulas no longer occupy the addresses listed in the old calculation chain.
+    if (workbook.calculationChain) invalidateXlsxCalculationChain(entries);
+    if (edit.mutation !== 'insert') compactXlsxSharedStrings(entries);
     if (parseXlsxMetadataModel(entries)) {
         compactXlsxCellMetadata(entries);
         const metadata = parseXlsxMetadataModel(entries);
@@ -75,6 +99,51 @@ export function applyXlsxGridAxisMutationEdit(entries, edit) {
     }
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
+}
+function assertReorderScope(model,edit) {
+    const first = Math.min(edit.start,edit.before);
+    const last = Math.max(edit.start + edit.count,edit.before) - 1;
+    const intersects = range => {
+        const bounds = typeof range === 'string' ? parseXlsxCellRangeReference(range) : range;
+        // Reordering shifts the intervening strip. An overwrite touches
+        // only the source and the full destination, including its last row.
+        if (edit.overwrite) return [edit.start,edit.before].some(index=>
+            bounds.start[edit.axis] < index + edit.count && bounds.end[edit.axis] >= index);
+        return bounds.start[edit.axis] <= last && bounds.end[edit.axis] >= first;
+    };
+    if (edit.overwrite) {
+        // Replacing cells cannot implicitly delete independently owned objects.
+        const objects = [...model.comments, ...model.reviewConversations, ...model.hyperlinks];
+        const scopes = [...model.dataValidations,...model.conditionalFormattingRules].flatMap(rule=>rule.ranges);
+        for (const ref of [...objects.map(object=>object.reference), ...scopes]) {
+            if (!translatedAxisRange(ref,edit)) throw Object.assign(new Error('覆盖目标包含批注、链接或规则。'),
+                {code:'XLSX_BOUND_OBJECT',range:ref});
+        }
+    }
+    const splitAxis = edit.axis === 'row' ? 'ySplit' : 'xSplit';
+    if (model.views.some(view => view.pane?.state.startsWith('frozen') && Number(view.pane[splitAxis]) >= first))
+        throw new Error('重排范围包含冻结行列。');
+    if (model.autoFilter?.reference && intersects(model.autoFilter.reference) || model.tables.some(table => !translatedAxisRange(table.range,edit)))
+        throw new Error('重排范围包含筛选区域或结构化表格。');
+    if (model.mergedRanges.some(range => intersects(range.reference))
+        || model.cells.some(cell => cell.formula?.range && intersects(cell.formula.range)))
+        throw new Error('重排范围包含合并单元格或公式组。');
+}
+
+function rewriteThreadedReview(entries, model, edit) {
+    for (const part of new Set(model.threadedComments.map(comment => comment.partPath).filter(Boolean))) {
+        const xml = readXlsxPartTree(entries,part);
+        visitOoxmlElements(xml,node => {
+            if (node.name.localName !== 'threadedComment') return;
+            const reference = getOoxmlAttribute(node,undefined,'ref');
+            if (reference) {
+                const next = transformAnchorReference(reference,edit);
+                if (!next) throw Object.assign(new Error('不能移除仍有关联讨论的单元格'),{code:'XLSX_BOUND_OBJECT',cell:reference,partPath:part});
+                setOoxmlAttribute(node,ooxmlName('','ref',''),next.startCell);
+            }
+        });
+        writeXlsxPartTree(entries,part,xml);
+    }
 }
 function removeSemanticsDeletedWithAxis(entries, edit, model) {
     if (edit.mutation !== 'delete')
@@ -150,27 +219,14 @@ function relocateDeletedFormulaMasters(sheetData, namespaceUri, model, edit) {
         }
     }
 }
-const FORMULA_TEXT_ELEMENT_NAMES = new Set([
-    'f', 'formula', 'formula1', 'formula2', 'definedName', 'calculatedColumnFormula', 'totalsRowFormula',
-]);
+
 function rewriteWorksheetFormulaReferences(root, spreadsheetNamespace, sheetName, edit) {
-    const mutation = {
-        axis: edit.axis,
-        mutation: edit.mutation,
-        start: edit.start,
-        count: edit.count,
-    };
-    visitOoxmlElements(root, (element) => {
-        if (FORMULA_TEXT_ELEMENT_NAMES.has(element.name.localName)) {
-            for (const child of element.children) {
-                if (child.kind !== 'text' && child.kind !== 'cdata')
-                    continue;
-                child.value = rewriteXlsxFormulaGridReferences(child.value, mutation, {
-                    targetSheetName: sheetName,
-                    transformUnqualified: true,
-                });
-            }
-        }
+    const {mutation,range} = referenceTransform(edit);
+    visitFormulaElements(root, (element) => {
+        if (element.name.localName==='dataRefs') rewriteConsolidationSources(element,sheetName,ref=>range(ref)?.reference);
+        rewriteFormulaHost(element, text => rewriteXlsxFormulaGridReferences(text, mutation, {
+            targetSheetName: sheetName, transformUnqualified: true,
+        }));
         if (element.name.namespaceUri === spreadsheetNamespace && element.name.localName === 'f') {
             for (const name of ['ref', 'r1', 'r2']) {
                 const value = getOoxmlAttribute(element, undefined, name);
@@ -178,14 +234,6 @@ function rewriteWorksheetFormulaReferences(root, spreadsheetNamespace, sheetName
                     continue;
                 setOoxmlAttribute(element, ooxmlName('', name, ''), rewriteXlsxFormulaGridReferences(value, mutation, { targetSheetName: sheetName, transformUnqualified: true }));
             }
-        }
-        for (const attribute of element.attributes) {
-            if (attribute.name.localName !== 'formula')
-                continue;
-            attribute.value = rewriteXlsxFormulaGridReferences(attribute.value, mutation, {
-                targetSheetName: sheetName,
-                transformUnqualified: true,
-            });
         }
     });
 }
@@ -235,7 +283,8 @@ function rewriteWorksheetRangeAnchors(root, spreadsheetNamespace, edit) {
         }
         cleanupCountedContainer(root, container, spreadsheetNamespace, 'dataValidation');
     }
-    for (const container of [...findOoxmlElements(root, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'dataValidations')]) {
+    rewriteRuleExtensionScopes(root,value=>transformSequenceOfReferences(value,edit));
+    for (const container of worksheetRulePayloads(root,'dataValidations')) {
         for (const rule of [...childOoxmlElements(container, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'dataValidation')]) {
             const sqref = childOoxmlElements(rule, XLSX_DATA_VALIDATION_XM_NAMESPACE, 'sqref')[0];
             if (!sqref)
@@ -248,7 +297,7 @@ function rewriteWorksheetRangeAnchors(root, spreadsheetNamespace, edit) {
         }
         cleanupCountedNestedContainer(root, container, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'dataValidation');
     }
-    const sparklineGroups = findOoxmlElements(root, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'sparklineGroups');
+    const sparklineGroups = worksheetRulePayloads(root,'sparklineGroups');
     for (const groups of [...sparklineGroups]) {
         for (const group of [...childOoxmlElements(groups, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'sparklineGroup')]) {
             const sparklines = childOoxmlElements(group, XLSX_DATA_VALIDATION_X14_NAMESPACE, 'sparklines')[0];
@@ -327,17 +376,20 @@ function rewriteCustomSheetViewAnchors(root, spreadsheetNamespace, edit) {
         const selection = childOoxmlElements(view, spreadsheetNamespace, 'selection')[0];
         if (selection) {
             const rawRanges = getOoxmlAttribute(selection, undefined, 'sqref') ?? 'A1';
-            let ranges = transformSequenceOfReferences(rawRanges, edit);
+            const original = worksheetSelection({
+                activeCell: getOoxmlAttribute(selection, undefined, 'activeCell'),
+                activeCellId: Number(getOoxmlAttribute(selection, undefined, 'activeCellId') ?? '0'),
+                ranges: rawRanges.trim().split(/\s+/u),
+            }, true);
+            let ranges = transformSequenceOfReferences(original.ranges.join(' '), edit);
             if (ranges.length === 0)
                 ranges = ['A1'];
             setOoxmlAttribute(selection, ooxmlName('', 'sqref', ''), ranges.join(' '));
-            const oldActiveId = Number(getOoxmlAttribute(selection, undefined, 'activeCellId') ?? '0');
-            const activeId = Number.isSafeInteger(oldActiveId) ? Math.min(Math.max(0, oldActiveId), ranges.length - 1) : 0;
-            setOoxmlAttribute(selection, ooxmlName('', 'activeCellId', ''), String(activeId));
-            const rawActive = getOoxmlAttribute(selection, undefined, 'activeCell') ?? 'A1';
-            const transformedActive = transformAnchorReference(rawActive, edit);
-            const fallback = parseXlsxCellRangeReference(ranges[activeId]).startCell;
-            setOoxmlAttribute(selection, ooxmlName('', 'activeCell', ''), transformedActive?.startCell ?? fallback);
+            const transformed = transformAnchorReference(original.activeCell, edit);
+            const fallback = parseXlsxCellRangeReference(ranges[Math.min(original.activeCellId, ranges.length - 1)]).startCell;
+            const next = worksheetSelection({ ranges, activeCell: transformed?.startCell ?? fallback });
+            setOoxmlAttribute(selection, ooxmlName('', 'activeCellId', ''), String(next.activeCellId));
+            setOoxmlAttribute(selection, ooxmlName('', 'activeCell', ''), next.activeCell);
         }
         rewritePageBreaks(view, spreadsheetNamespace, edit);
         rewriteWorksheetFilterAnchors(view, spreadsheetNamespace, edit);
@@ -347,29 +399,29 @@ function rewriteOptionalCellAttribute(element, attribute, edit) {
     const value = getOoxmlAttribute(element, undefined, attribute);
     if (value === undefined)
         return;
-    const transformed = transformAnchorReference(value, edit);
+    const transformed = transformAnchorReference(viewCell(value), edit);
     setOoxmlAttribute(element, ooxmlName('', attribute, ''), transformed?.startCell);
 }
 function rewriteWorksheetFilterAnchors(root, spreadsheetNamespace, edit) {
     const autoFilter = childOoxmlElements(root, spreadsheetNamespace, 'autoFilter')[0];
     if (autoFilter) {
-        const rawReference = getOoxmlAttribute(autoFilter, undefined, 'ref');
+        const rawReference = getOoxmlAttribute(autoFilter, '', 'ref');
         let transformedFilter;
         let originalFilter;
         if (rawReference) {
-            originalFilter = parseXlsxCellRangeReference(rawReference);
-            transformedFilter = transformAnchorReference(rawReference, edit);
+            originalFilter = parseXlsxFilterRange(rawReference);
+            transformedFilter = transformAnchorReference(originalFilter.reference, edit);
             if (!transformedFilter) {
                 root.children.splice(root.children.indexOf(autoFilter), 1);
             }
-            else {
+            else if (transformedFilter.reference!==originalFilter.reference) {
                 setOoxmlAttribute(autoFilter, ooxmlName('', 'ref', ''), transformedFilter.reference);
             }
         }
         if (root.children.includes(autoFilter)) {
             if (edit.axis === 'column' && originalFilter && transformedFilter) {
                 for (const column of [...childOoxmlElements(autoFilter, spreadsheetNamespace, 'filterColumn')]) {
-                    const rawColumnId = requiredAttribute(column, 'colId', 'filterColumn');
+                    const rawColumnId = getOoxmlAttribute(column, '', 'colId');
                     if (!/^\d+$/u.test(rawColumnId))
                         throw new Error(`XLSX filterColumn colId is invalid: ${rawColumnId}`);
                     const sourceColumn = originalFilter.start.column + Number(rawColumnId);
@@ -395,33 +447,25 @@ function rewriteWorksheetFilterAnchors(root, spreadsheetNamespace, edit) {
     }
 }
 function rewriteSortStateAnchors(sortState, spreadsheetNamespace, edit) {
-    const transformedState = transformAnchorReference(requiredAttribute(sortState, 'ref', 'sortState'), edit);
+    const original = parseXlsxFilterRange(getOoxmlAttribute(sortState, '', 'ref')).reference;
+    const transformedState = transformAnchorReference(original, edit);
     if (!transformedState)
         return false;
-    setOoxmlAttribute(sortState, ooxmlName('', 'ref', ''), transformedState.reference);
+    if (transformedState.reference!==original)
+        setOoxmlAttribute(sortState, ooxmlName('', 'ref', ''), transformedState.reference);
     for (const condition of [...childOoxmlElements(sortState, spreadsheetNamespace, 'sortCondition')]) {
-        const transformed = transformAnchorReference(requiredAttribute(condition, 'ref', 'sortCondition'), edit);
+        const key = parseXlsxFilterRange(getOoxmlAttribute(condition, '', 'ref')).reference;
+        const transformed = transformAnchorReference(key, edit);
         if (!transformed)
             sortState.children.splice(sortState.children.indexOf(condition), 1);
-        else
+        else if (transformed.reference!==key)
             setOoxmlAttribute(condition, ooxmlName('', 'ref', ''), transformed.reference);
     }
+    rebaseSortAlternates(sortState,spreadsheetNamespace,ref=>transformAnchorReference(ref,edit)?.reference);
+    rebaseRichSort(sortState,spreadsheetNamespace,ref=>transformAnchorReference(ref,edit)?.reference);
     return true;
 }
 function rewriteWorksheetReviewAnchors(root, spreadsheetNamespace, edit) {
-    const protectedRanges = childOoxmlElements(root, spreadsheetNamespace, 'protectedRanges')[0];
-    if (protectedRanges) {
-        for (const range of [...childOoxmlElements(protectedRanges, spreadsheetNamespace, 'protectedRange')]) {
-            const transformed = transformSequenceOfReferences(requiredAttribute(range, 'sqref', 'protectedRange'), edit);
-            if (transformed.length === 0)
-                protectedRanges.children.splice(protectedRanges.children.indexOf(range), 1);
-            else
-                setOoxmlAttribute(range, ooxmlName('', 'sqref', ''), transformed.join(' '));
-        }
-        if (childOoxmlElements(protectedRanges, spreadsheetNamespace, 'protectedRange').length === 0) {
-            root.children.splice(root.children.indexOf(protectedRanges), 1);
-        }
-    }
     const scenarios = childOoxmlElements(root, spreadsheetNamespace, 'scenarios')[0];
     if (scenarios) {
         const rawSummaryRanges = getOoxmlAttribute(scenarios, undefined, 'sqref');
@@ -455,19 +499,7 @@ function rewriteWorksheetReviewAnchors(root, spreadsheetNamespace, edit) {
             root.children.splice(root.children.indexOf(cellWatches), 1);
         }
     }
-    const ignoredErrors = childOoxmlElements(root, spreadsheetNamespace, 'ignoredErrors')[0];
-    if (ignoredErrors) {
-        for (const error of [...childOoxmlElements(ignoredErrors, spreadsheetNamespace, 'ignoredError')]) {
-            const transformed = transformSequenceOfReferences(requiredAttribute(error, 'sqref', 'ignoredError'), edit);
-            if (transformed.length === 0)
-                ignoredErrors.children.splice(ignoredErrors.children.indexOf(error), 1);
-            else
-                setOoxmlAttribute(error, ooxmlName('', 'sqref', ''), transformed.join(' '));
-        }
-        if (childOoxmlElements(ignoredErrors, spreadsheetNamespace, 'ignoredError').length === 0) {
-            root.children.splice(root.children.indexOf(ignoredErrors), 1);
-        }
-    }
+    rebaseReviewScopes(root,refs=>transformSequenceOfReferences(refs.join(' '),edit));
 }
 function booleanXmlAttribute(element, name) {
     const value = getOoxmlAttribute(element, undefined, name);
@@ -620,6 +652,7 @@ function referenceTransform(edit) {
         mutation: edit.mutation,
         start: edit.start,
         count: edit.count,
+        ...(edit.mutation === 'move' ? { before:edit.before,overwrite:edit.overwrite } : {}),
     });
 }
 function vmlChildText(parent, localName) {
@@ -632,14 +665,18 @@ function setVmlChildText(parent, localName, value) {
         throw new Error(`XLSX VML Note ${localName} is missing during axis transformation`);
     setElementText(child, value);
 }
-function rewriteDrawingAnchors(entries, model, edit) {
+export function rewriteDrawingAnchors(entries, model, edit) {
     const coordinate = edit.axis === 'row' ? 'row' : 'col';
     const maximum = edit.axis === 'row' ? MAX_XLSX_ROW : MAX_XLSX_COLUMN;
     for (const part of new Set(model.drawings.map(item => item.drawingPartPath))) {
         const xml = readXlsxPartTree(entries, part);
         const root = xml.children.find(node => node.kind === 'element');
         const namespace = root.name.namespaceUri;
-        for (const anchor of childOoxmlElements(root, namespace)) {
+        let updatedModel;
+        for (const owner of childOoxmlElements(root)) {
+            const choice=cameraChoice(root,owner);
+            const anchor=choice?.anchor ?? owner;
+            if(anchor.name.namespaceUri!==namespace)continue;
             const kind = anchor.name.localName;
             const behavior = getOoxmlAttribute(anchor, undefined, 'editAs');
             if (!['oneCellAnchor', 'twoCellAnchor'].includes(kind) || behavior === 'absolute') continue;
@@ -648,19 +685,53 @@ function rewriteDrawingAnchors(entries, model, edit) {
                 ? firstOoxmlElement(firstOoxmlElement(anchor, namespace, 'to'), namespace, coordinate) : undefined;
             const first = Number(elementText(from));
             const updated = transformZeroBasedAnchor(first, edit);
+            if (edit.overwrite && transformXlsxGridItem(first+1,edit)===undefined)
+                throw Object.assign(new Error('覆盖目标包含绘图锚点。'),{code:'XLSX_BOUND_OBJECT',partPath:part});
+            if (edit.orthogonal) {
+                const cross = coordinate === 'row' ? 'col' : 'row';
+                const offset = local => Number(elementText(firstOoxmlElement(
+                    firstOoxmlElement(anchor,namespace,local),namespace,cross))) + 1;
+                const low = offset('from');
+                const high = to && behavior !== 'oneCell' ? offset('to') : low;
+                if (low > edit.orthogonal.last || high < edit.orthogonal.first) continue;
+                if (low < edit.orthogonal.first || high > edit.orthogonal.last) {
+                    const last = Number(elementText(to));
+                    if (updated !== first || transformZeroBasedAnchor(last,edit) !== last)
+                        throw new Error('局部移位会拆分绘图锚点。');
+                    continue;
+                }
+            }
+            if (edit.mutation === 'move' && to && behavior !== 'oneCell') {
+                const last = Number(elementText(to));
+                if (transformZeroBasedAnchor(last,edit) - last !== updated - first)
+                    throw new Error('行列重排会拆分绘图锚点。');
+            }
+            const points={};
+            let moved=false;
             for (const marker of [from, to]) {
                 if (!marker) continue;
                 const start = Number(elementText(marker));
                 const end = marker === to && behavior === 'oneCell' ? start + updated - first : transformZeroBasedAnchor(start, edit);
                 if (end >= maximum || end < 0) throw new RangeError('行列编辑会使图形锚点超出工作表。');
-                if (end !== start) setElementText(marker, String(end));
+                if (end !== start) { setElementText(marker, String(end));moved=true; }
+                points[marker===from?'from':'to']=end+1;
+            }
+            if(choice&&moved){
+                const id=Number(getOoxmlAttribute(findOoxmlElements(anchor,namespace,'cNvPr')[0],'','id'));
+                const pair=cameraPair(entries,part,root,id);
+                const prior=model.drawings.find(d=>d.drawingPartPath===part&&d.numericId===id).anchor;
+                const changed={...prior};
+                for(const [point,number] of Object.entries(points))changed[point]={...prior[point],[edit.axis]:number};
+                updatedModel??=parseXlsxWorksheetModel(entries,model.id);
+                moveCameraPair(entries,pair,updatedModel,changed);
             }
         }
         writeXlsxPartTree(entries, part, xml);
     }
 }
-function rewriteTableAxisParts(entries, model, namespace, edit) {
+export function rewriteTableAxisParts(entries, model, namespace, edit) {
     for (const table of model.tables) {
+        if (edit.orthogonal && translatedAxisRange(table.range,edit) === table.range) continue;
         const before = parseXlsxCellRangeReference(table.range);
         const after = transformAnchorReference(table.range, edit);
         if (!after || before.reference === after.reference) continue;
@@ -706,51 +777,30 @@ function rewriteTableAxisParts(entries, model, namespace, edit) {
 }
 function rewriteCrossPartFormulaReferences(entries, workbook, sheet, spreadsheetNamespace, edit) {
     const targetSheetIndex = workbook.sheets.indexOf(sheet);
-    const mutation = {
-        axis: edit.axis,
-        mutation: edit.mutation,
-        start: edit.start,
-        count: edit.count,
-    };
+    const owners = relatedFormulaOwners(entries, new Map(workbook.sheets.map(item => [item.partPath,item.name])));
+    const {mutation,range} = referenceTransform(edit);
+    const passive=detachedFormulaParts(entries);
     for (const partPath of [...entries.keys()].sort()) {
-        if (partPath === sheet.partPath || partPath === '[Content_Types].xml'
+        if (partPath === sheet.partPath || passive.has(partPath) || isPassiveGridPart(entries,partPath) || partPath === '[Content_Types].xml'
             || !partPath.endsWith('.xml'))
             continue;
         const document = readXlsxPartTree(entries, partPath);
         let changed = false;
-        visitOoxmlElements(document, (element) => {
-            if (FORMULA_TEXT_ELEMENT_NAMES.has(element.name.localName)) {
-                const scope = partPath === workbook.partPath && element.name.namespaceUri === spreadsheetNamespace && element.name.localName === 'definedName'
-                    ? getOoxmlAttribute(element, undefined, 'localSheetId')?.trim() : undefined;
-                const localName = Boolean(scope) && Number(scope) === targetSheetIndex;
-                for (const child of element.children) {
-                    if (child.kind !== 'text' && child.kind !== 'cdata')
-                        continue;
-                    const rewritten = rewriteXlsxFormulaGridReferences(child.value, mutation, {
-                        targetSheetName: sheet.name,
-                        transformUnqualified: localName,
-                    });
-                    if (rewritten !== child.value) {
-                        child.value = rewritten;
-                        changed = true;
-                    }
-                }
+        visitFormulaElements(document, (element) => {
+            if (element.name.localName==='dataRefs') {
+                changed = rewriteConsolidationSources(element,sheet.name,ref=>range(ref)?.reference) || changed;
             }
-            for (const attribute of element.attributes) {
-                if (attribute.name.localName !== 'formula')
-                    continue;
-                const rewritten = rewriteXlsxFormulaGridReferences(attribute.value, mutation, {
-                    targetSheetName: sheet.name,
-                    transformUnqualified: false,
-                });
-                if (rewritten !== attribute.value) {
-                    attribute.value = rewritten;
-                    changed = true;
-                }
-            }
+            const scope = partPath === workbook.partPath && element.name.namespaceUri === spreadsheetNamespace && element.name.localName === 'definedName'
+                ? getOoxmlAttribute(element, undefined, 'localSheetId')?.trim() : undefined;
+            const local = owners.get(partPath)===sheet.name || (Boolean(scope) && Number(scope)===targetSheetIndex);
+            changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaGridReferences(text, mutation, {
+                targetSheetName: sheet.name, transformUnqualified: local,
+            })) || changed;
         });
-        if (changed)
+        if (changed){
+            syncCameraReferences(entries,partPath,document);
             writeXlsxPartTree(entries, partPath, document);
+        }
     }
 }
 function validateEdit(edit) {
@@ -759,7 +809,7 @@ function validateEdit(edit) {
     if (edit.axis !== 'row' && edit.axis !== 'column') {
         throw new TypeError(`XLSX grid axis is invalid: ${edit.axis}`);
     }
-    if (edit.mutation !== 'insert' && edit.mutation !== 'delete') {
+    if (edit.mutation !== 'insert' && edit.mutation !== 'delete' && edit.mutation !== 'move') {
         throw new TypeError(`XLSX grid-axis mutation is invalid: ${edit.mutation}`);
     }
     const maximum = edit.axis === 'row' ? MAX_XLSX_ROW : MAX_XLSX_COLUMN;
@@ -771,6 +821,13 @@ function validateEdit(edit) {
     }
     if (edit.start + edit.count - 1 > maximum) {
         throw new RangeError(`XLSX ${edit.axis} mutation range exceeds ${maximum}: ${edit.start}+${edit.count}`);
+    }
+    if (edit.overwrite !== undefined && typeof edit.overwrite !== 'boolean')
+        throw new TypeError('XLSX axis overwrite must be a boolean');
+    if (edit.overwrite && edit.before + edit.count - 1 > maximum)
+        throw new RangeError('行列覆盖范围超出工作表。');
+    if (edit.mutation === 'move' && (!Number.isSafeInteger(edit.before) || edit.before < 1 || edit.before > maximum + 1)) {
+        throw new RangeError(`XLSX ${edit.axis} move destination is outside 1:${maximum + 1}: ${edit.before}`);
     }
 }
 function assertInsertionDoesNotOverflow(model, edit) {
@@ -791,15 +848,17 @@ function assertInsertionDoesNotOverflow(model, edit) {
     }
 }
 function mutateRows(sheetData, namespaceUri, edit) {
-    const end = edit.start + edit.count - 1;
+    const positions = edit.mutation === 'move' ? new Map() : undefined;
     for (const { element: row, index } of resolveXlsxRows(sheetData, namespaceUri)) {
-        if (edit.mutation === 'delete' && index >= edit.start && index <= end) {
+        const next = transformXlsxGridItem(index,edit);
+        if (next === undefined) {
             sheetData.children.splice(sheetData.children.indexOf(row), 1);
             continue;
         }
-        const next = edit.mutation === 'insert'
-            ? (index >= edit.start ? index + edit.count : index)
-            : (index > end ? index - edit.count : index);
+        if (positions) {
+            positions.set(row,next);
+            setOoxmlAttribute(row,ooxmlName('','r',''),String(next));
+        }
         if (next === index)
             continue;
         setOoxmlAttribute(row, ooxmlName('', 'r', ''), String(next));
@@ -813,93 +872,40 @@ function mutateRows(sheetData, namespaceUri, edit) {
             setOoxmlAttribute(cell, ooxmlName('', 'r', ''), `${column.toUpperCase()}${next}`);
         }
     }
+    if (positions?.size) reorderAxisNodes(sheetData,positions);
 }
 function mutateCellsByColumn(sheetData, namespaceUri, edit) {
-    const end = edit.start + edit.count - 1;
     for (const { element: row, index: rowIndex } of resolveXlsxRows(sheetData, namespaceUri)) {
+        // Removing the last cell may drop a row. An implicit index on
+        // its successor must still refer to the original worksheet row.
+        if (edit.mutation === 'delete' && getOoxmlAttribute(row,undefined,'r')===undefined)
+            setOoxmlAttribute(row,ooxmlName('','r',''),String(rowIndex));
+        const positions = edit.mutation === 'move' ? new Map() : undefined;
         for (const { element: cell, reference } of resolveXlsxCells(row, rowIndex, namespaceUri)) {
-            if (edit.mutation === 'delete' && reference.column >= edit.start && reference.column <= end) {
+            const next = transformXlsxGridItem(reference.column,edit);
+            if (next === undefined) {
                 row.children.splice(row.children.indexOf(cell), 1);
                 continue;
             }
-            const next = edit.mutation === 'insert'
-                ? (reference.column >= edit.start ? reference.column + edit.count : reference.column)
-                : (reference.column > end ? reference.column - edit.count : reference.column);
-            if (next !== reference.column) {
+            positions?.set(cell,next);
+            if (next !== reference.column || positions) {
                 setOoxmlAttribute(cell, ooxmlName('', 'r', ''), formatXlsxCellReference({
                     column: next,
                     row: rowIndex,
                 }));
             }
         }
+        if (positions?.size) reorderAxisNodes(row,positions);
         setOoxmlAttribute(row, ooxmlName('', 'spans', ''), undefined);
         if (xlsxRowHasNoSemanticContent(row))
             sheetData.children.splice(sheetData.children.indexOf(row), 1);
     }
 }
+function reorderAxisNodes(parent,positions) {
+    const ordered = [...positions.keys()].sort((left,right) => positions.get(left) - positions.get(right));
+    let next = 0;
+    parent.children = parent.children.map(node => positions.has(node) ? ordered[next++] : node);
+}
 function mutateColumnProperties(root, namespaceUri, edit) {
-    const containers = childOoxmlElements(root, namespaceUri, 'cols');
-    if (containers.length > 1)
-        throw new Error('XLSX worksheet contains duplicate cols elements');
-    const columns = containers[0];
-    if (!columns)
-        return;
-    const effective = new Array(MAX_XLSX_COLUMN + 1);
-    for (const column of childOoxmlElements(columns, namespaceUri, 'col')) {
-        const min = Number(getOoxmlAttribute(column, undefined, 'min'));
-        const max = Number(getOoxmlAttribute(column, undefined, 'max'));
-        for (let index = min; index <= max; index += 1)
-            effective[index] = column;
-    }
-    const transformed = new Array(MAX_XLSX_COLUMN + 1);
-    const end = edit.start + edit.count - 1;
-    for (let index = 1; index <= MAX_XLSX_COLUMN; index += 1) {
-        const column = effective[index];
-        if (!column)
-            continue;
-        if (edit.mutation === 'delete' && index >= edit.start && index <= end)
-            continue;
-        const next = edit.mutation === 'insert'
-            ? (index >= edit.start ? index + edit.count : index)
-            : (index > end ? index - edit.count : index);
-        transformed[next] = column;
-    }
-    const normalized = normalizeColumns(transformed, columns.name.prefix, namespaceUri);
-    const firstIndex = columns.children.findIndex((node) => node.kind === 'element'
-        && node.name.namespaceUri === namespaceUri && node.name.localName === 'col');
-    columns.children = columns.children.filter((node) => !(node.kind === 'element'
-        && node.name.namespaceUri === namespaceUri && node.name.localName === 'col'));
-    columns.children.splice(firstIndex < 0 ? 0 : Math.min(firstIndex, columns.children.length), 0, ...normalized);
-    if (normalized.length === 0 && childOoxmlElements(columns).length === 0) {
-        root.children.splice(root.children.indexOf(columns), 1);
-    }
-}
-function normalizeColumns(effective, prefix, namespaceUri) {
-    const output = [];
-    let index = 1;
-    while (index <= MAX_XLSX_COLUMN) {
-        const candidate = effective[index];
-        if (!candidate) {
-            index += 1;
-            continue;
-        }
-        const signature = columnSignature(candidate);
-        let max = index;
-        while (max < MAX_XLSX_COLUMN && effective[max + 1]
-            && columnSignature(effective[max + 1]) === signature)
-            max += 1;
-        const clone = cloneOoxmlNode(candidate);
-        const normalized = ooxmlElement(ooxmlName(prefix, 'col', namespaceUri), clone.attributes, clone.children);
-        setOoxmlAttribute(normalized, ooxmlName('', 'min', ''), String(index));
-        setOoxmlAttribute(normalized, ooxmlName('', 'max', ''), String(max));
-        output.push(normalized);
-        index = max + 1;
-    }
-    return output;
-}
-function columnSignature(element) {
-    return JSON.stringify(element.attributes
-        .filter(({ name }) => name.localName !== 'min' && name.localName !== 'max')
-        .map(({ name, value }) => [name.namespaceUri, name.localName, value])
-        .sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))));
+    rewriteWorksheetColumns(root, namespaceUri, [], index => transformXlsxGridItem(index, edit));
 }

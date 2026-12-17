@@ -96,6 +96,10 @@ export function textContent(node) {
 export function parseXmlPart(pkg, partPath) {
     const tree = pkg.peekXmlTree?.(partPath);
     if (tree) return projectOoxmlXmlDocument(tree);
+    if (pkg.readXmlPart && pkg.hasPart(partPath)) {
+        const tree = pkg.readXmlPart(partPath);
+        if (tree) return projectOoxmlXmlDocument(tree);
+    }
     const xml = pkg.readText(partPath);
     return xml ? parseXmlDocument(xml) : null;
 }

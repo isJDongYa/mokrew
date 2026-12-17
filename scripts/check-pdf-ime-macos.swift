@@ -119,7 +119,7 @@ func run() throws {
             try postKey(125, target: app)
         case "candidateUp":
             try postKey(126, target: app)
-        case "confirmReturn":
+        case "confirmReturn", "finish":
             try postKey(36, target: app)
         case "cancel":
             try postKey(53, target: app)

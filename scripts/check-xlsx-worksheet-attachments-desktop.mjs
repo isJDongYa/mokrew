@@ -7,7 +7,8 @@ import {attachmentName,externalLink,externalTip,internalLink,internalTip,linkAtt
 export const worksheetAttachmentFixtures=[linkAttachmentFixture,attachmentName];
 
 export async function checkXlsxWorksheetAttachments({openOffice,reopenSavedOffice,saveDocument,evaluate,ui,until,shot,hit,
-  resize,toggleMax,valueOf,waitForForm,pressEnter,project,savedChecklistSamples,gridValue,call,passed}) {
+  resize,toggleMax,valueOf,waitForForm,pressEnter,project,savedChecklistSamples,gridValue,call,passed,mousePoint,mouseClick,
+  activeDocument,host}) {
   const native=join(project,linkAttachmentFixture);
   const original=readFileSync(native), payload=readFileSync(join(project,attachmentName));
   const grid='.worksheet-grid:not([hidden])';
@@ -21,6 +22,15 @@ export async function checkXlsxWorksheetAttachments({openOffice,reopenSavedOffic
   const submit='.form-popover button[type=submit]';
   const nameBox='.worksheet-formula-editing input:first-child';
   const ready=(selector,detail)=>until(()=>evaluate('Boolean('+ui(selector)+')'),detail);
+  const revisedTip='Open the calibrated operator result';
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const sheetContent=async()=>{
+    const id=await activeDocument();
+    const {workbook}=(await host.runtime.dispatch('document.preview',{id,view:'workbench'})).content;
+    const {rows}=(await host.runtime.dispatch('document.preview',{id,view:'grid',sheet:workbook.sheets[0].id,
+      rowStart:1,rowCount:4,columnStart:1,columnCount:2})).content;
+    return rows.flatMap(row=>row.cells).map(({ref,value,rawValue,formula,textKind,styleId})=>({ref,value,rawValue,formula,textKind,styleId}));
+  };
 
   async function select(ref){
     await pressEnter(nameBox,ref);
@@ -38,8 +48,39 @@ export async function checkXlsxWorksheetAttachments({openOffice,reopenSavedOffic
     await waitForForm();
     await ready(marker(ref,kind),'paint native '+kind+' link');
   }
+  const showTip=tip=>until(()=>evaluate(ui(marker('A2','internal'))+'?.title.startsWith('+JSON.stringify(tip+'\n')+')'),
+    'show the native link screen tip '+tip);
+  async function editLink(){
+    const scope=await sheetContent(),before=await status();
+    await mouseClick(cell('A2')+' .worksheet-cell-content');
+    await ready(cell('A2')+'.worksheet-active-cell','clicking hyperlink text selects its cell without navigating');
+    const at=await mousePoint(marker('A2','internal'));
+    await call('Input.dispatchMouseEvent',{type:'mouseMoved',...at});
+    await showTip(internalTip);
+    const right=(type,buttons)=>call('Input.dispatchMouseEvent',{type,...at,button:'right',buttons,clickCount:1});
+    await right('mousePressed',2);
+    await right('mouseReleased',0);
+    await ready('[role=menuitem][aria-label="打开链接"]','native hyperlink menu offers navigation separately');
+    await mouseClick('[role=menuitem][aria-label="编辑链接"]:not(:disabled)');
+    await ready(submit,'open the existing hyperlink form');
+    const fields=['链接类型','链接目标','提示文字'].map(label=>ui(form(label))+'.value');
+    assert.deepEqual(await evaluate('['+fields.join(',')+']'),['internal',internalLink,internalTip]);
+    assert.equal((await status()).revision,before.revision);
+    await valueOf(form('提示文字'),revisedTip);
+    await mouseClick(submit);
+    await waitForForm();
+    await showTip(revisedTip);
+    assert.equal((await status()).cursor,before.cursor+1);
+    assert.deepEqual(await sheetContent(),scope);
+    await hit('undo only the link property','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+    await showTip(internalTip);
+    await hit('redo only the link property','.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+    await showTip(revisedTip);
+    await shot('xlsx-visual-094-hyperlink-context-edit');
+    return scope;
+  }
   async function inspectLinks(){
-    for(const [address,kind,target,tip] of [['A2','internal',internalLink,internalTip],['A3','external',externalLink,externalTip]]){
+    for(const [address,kind,target,tip] of [['A2','internal',internalLink,revisedTip],['A3','external',externalLink,externalTip]]){
       const node=ui(marker(address,kind));
       await until(()=>evaluate(node+'?.dataset.hyperlinkTarget==='+JSON.stringify(target)),'paint '+address+' URI');
       assert.ok(String(await evaluate(node+'.title')).includes(tip));
@@ -79,6 +120,7 @@ export async function checkXlsxWorksheetAttachments({openOffice,reopenSavedOffic
   await ready(nameBox,'mount native worksheet editing');
   await link('A2','internal',internalLink,internalTip);
   await link('A3','external',externalLink,externalTip);
+  const cellsBeforeAttachment=await editLink();
   await inspectLinks();
   await select('B7');
   await hit('open Insert ribbon for local file',tab('插入'));
@@ -87,8 +129,9 @@ export async function checkXlsxWorksheetAttachments({openOffice,reopenSavedOffic
   await visibleArt();
   await shot('xlsx-111-links-and-native-package');
   await saveDocument();
-  const artwork=testLinkAttachmentPackage(original,readFileSync(native),payload);
+  const artwork=testLinkAttachmentPackage(original,readFileSync(native),payload,revisedTip);
   await reopenSavedOffice(linkAttachmentFixture,grid);
+  assert.deepEqual(await sheetContent(),cellsBeforeAttachment);
   await inspectLinks();
   await visibleArt();
   const output=join(project,'native-attachment-download');

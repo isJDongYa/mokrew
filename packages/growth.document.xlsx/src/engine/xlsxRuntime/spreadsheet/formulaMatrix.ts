@@ -1,3 +1,5 @@
+import { NumericSum, sumNumbers } from '../ast/accumulator.js';
+
 type Matrix = ReadonlyArray<ReadonlyArray<number>>;
 type MatrixError = '#NUM!' | '#VALUE!' | '#N/A' | '#DIV/0!';
 type MatrixValue = number | MatrixError;
@@ -10,19 +12,54 @@ export function multiplyMatrices(left: Matrix, right: Matrix): number[][] | Matr
   const width = right[0]!.length;
   if (left.length * right.length * width > maxDenseOperations) return '#NUM!';
   const columns = transpose(right);
-  const result = left.map(row => columns.map(column => dot(row, column)));
+  const result = left.map(row => columns.map(column => {
+    const sum = new NumericSum();
+    for (let i = 0; i < row.length; i++) sum.add(row[i]! * column[i]!);
+    return sum.total();
+  }));
   return result.every(row => row.every(Number.isFinite)) ? result : '#NUM!';
+}
+
+// Fraction-free elimination gives an exact singularity test for small
+// integral matrices. Ordinary elimination can manufacture a tiny nonzero
+// final pivot, and a huge, spurious inverse for a dependent row.
+function integerDeterminant(source: Matrix) {
+  const data = source.map(row => row.map(BigInt));
+  const size = data.length;
+  let divisor = 1n, sign = 1n;
+  for (let col = 0; col < size - 1; col++) {
+    if (!data[col]![col]) {
+      const next = data.findIndex((row,i) => i > col && row[col] !== 0n);
+      if (next < 0) return 0n;
+      [data[col],data[next]] = [data[next]!,data[col]!];
+      sign = -sign;
+    }
+    const row = data[col]!, pivot = row[col]!;
+    for (let i = col + 1; i < size; i++) {
+      const target = data[i]!;
+      for (let j = col + 1; j < size; j++) {
+        target[j] = (target[j]! * pivot - target[col]! * row[j]!) / divisor;
+      }
+    }
+    divisor = pivot;
+  }
+  return sign * data[size-1]![size-1]!;
 }
 
 export function solveSquareMatrix(source: Matrix, invert: boolean): number | number[][] | MatrixError {
   const size = source.length;
   if (source[0]!.length !== size) return '#VALUE!';
   if (size ** 3 > maxDenseOperations) return '#NUM!';
+  if (size <= 16 && source.every(row => row.every(Number.isSafeInteger))) {
+    const exact = integerDeterminant(source);
+    if (!invert) return Number(exact);
+    if (!exact) return '#NUM!';
+  }
   const rowWidth = invert ? size * 2 : size;
   const data = source.map((row, index) => invert
     ? [...row, ...Array.from({ length: size }, (_, column) => Number(index === column))]
     : [...row]);
-  let determinant = 1;
+  let determinant = 1, exponent = 0;
   for (let index = 0; index < size; index++) {
     let pivot = index;
     for (let row = index + 1; row < size; row++) {
@@ -34,8 +71,16 @@ export function solveSquareMatrix(source: Matrix, invert: boolean): number | num
     }
     const row = data[index]!;
     const value = row[index]!;
+    if (!Number.isFinite(value)) return '#NUM!';
     if (!value) return invert ? '#NUM!' : 0;
-    determinant *= value;
+    if (!invert) {
+      // Keep the product in range even if very large pivots precede
+      // reciprocal ones. Apply the combined scale only at the end.
+      const power = Math.min(1023, Math.floor(Math.log2(Math.abs(value))));
+      determinant *= value / 2 ** power;
+      exponent += power;
+      if (Math.abs(determinant) >= 2) { determinant /= 2; exponent++; }
+    }
     if (invert) for (let column = index; column < rowWidth; column++) row[column] = row[column]! / value;
     for (let index2 = invert ? 0 : index + 1; index2 < size; index2++) {
       if (index2 === index) continue;
@@ -46,9 +91,10 @@ export function solveSquareMatrix(source: Matrix, invert: boolean): number | num
     }
   }
   if (invert) {
-    const inverse = data.map(row => row.slice(size).map(value => value || 0));
+    const inverse = data.map(row => row.slice(size).map(value => value === 0 ? 0 : value));
     return inverse.every(row => row.every(Number.isFinite)) ? inverse : '#NUM!';
   }
+  determinant *= 2 ** exponent;
   return Number.isFinite(determinant) ? determinant || 0 : '#NUM!';
 }
 
@@ -79,10 +125,20 @@ export function probabilityBetween(values: readonly number[], probabilities: rea
 
 /** Orthogonal columns avoid squaring the condition number as normal equations do. */
 function fitRegression(predictors: Matrix, observed: readonly number[], constant: boolean) {
-  const columns = transpose(predictors);
   const count = observed.length;
-  const columnsWithConstant = constant ? [observed.map(() => 1), ...columns] : columns;
-  if (count * columnsWithConstant.length ** 2 > maxDenseOperations) return;
+  if (count * (predictors[0]!.length + Number(constant)) ** 2 > maxDenseOperations) return;
+  // Translate before forming the QR basis. With an intercept this preserves
+  // the model, but prevents a narrow column at a large offset being dropped
+  // as collinear with the constant. No translation is valid through zero.
+  const offset = (v:readonly number[]) => constant && v.every(x => Number.isFinite(x-v[0]!)) ? v[0]! : 0;
+  const columns = transpose(predictors);
+  const origins = columns.map(offset);
+  const shifts = columns.map((column,j) => column.map(x => x - origins[j]!));
+  const scales = shifts.map(column => column.reduce((m,v) => Math.max(m,Math.abs(v)),0) || 1);
+  const normalized = shifts.map((column,j) => column.map(v => v / scales[j]!));
+  const y0 = offset(observed);
+  const target = observed.map(y => y-y0);
+  const columnsWithConstant = constant ? [observed.map(() => 1), ...normalized] : normalized;
   const retained: number[] = [];
   const basis: number[][] = [];
   const triangular: number[][] = [];
@@ -115,14 +171,16 @@ function fitRegression(predictors: Matrix, observed: readonly number[], constant
     }
     return target;
   };
-  solve(basis.map(axis => dot(axis, observed))).forEach((value, index) => { coefficients[retained[index]!] = value; });
+  solve(basis.map(axis => dot(axis, target))).forEach((value, index) => { coefficients[retained[index]!] = value; });
   if (!coefficients.every(Number.isFinite)) return;
-  const intercept = constant ? coefficients[0]! : 0;
-  const slopes = constant ? coefficients.slice(1) : coefficients;
-  const predict = (row: readonly number[]) => intercept + dot(row, slopes);
-  const residualSS = observed.reduce((sum, truth, index) => sum + (truth - predict(predictors[index]!)) ** 2, 0);
-  const mean = constant ? observed.reduce((sum, value) => sum + value, 0) / count : 0;
-  const totalSS = observed.reduce((sum, truth) => sum + (truth - mean) ** 2, 0);
+  const localConstant = constant ? coefficients[0]! : 0;
+  const slopes = coefficients.slice(Number(constant)).map((v,j) => v / scales[j]!);
+  const intercept = sumNumbers([y0, localConstant, ...slopes.map((s,j) => -s*origins[j]!)]);
+  const fitted = (row:readonly number[]) => sumNumbers([localConstant, ...row.map((x,j) => (x-origins[j]!)*slopes[j]!)]);
+  const predict = (row:readonly number[]) => y0 + fitted(row);
+  const residualSS = target.reduce((sum, truth, index) => sum + (truth - fitted(predictors[index]!)) ** 2, 0);
+  const mean = constant ? sumNumbers(target) / count : 0;
+  const totalSS = target.reduce((sum, truth) => sum + (truth - mean) ** 2, 0);
   const df = count - retained.length;
   const regressionDF = retained.length - Number(constant);
   const standardVariance = df ? residualSS / df : NaN;
@@ -130,10 +188,18 @@ function fitRegression(predictors: Matrix, observed: readonly number[], constant
     const variances = coefficients.map(() => 0);
     for (const col of retained.keys()) {
       const inverse = solve(retained.map((_, index) => Number(col === index)));
+      // The inverse triangular factors describe the translated model.
+      // Apply the same change of basis to each column before taking norms.
+      let interceptFactor = 0;
       inverse.forEach((value, index) => {
         const key = retained[index]!;
-        variances[key] = variances[key]! + value ** 2;
+        if (constant && key === 0) { interceptFactor = value; return; }
+        const axis = key - Number(constant);
+        const unscaled = value / scales[axis]!;
+        variances[key] = variances[key]! + unscaled ** 2;
+        interceptFactor -= origins[axis]! * unscaled;
       });
+      if (constant) variances[0] = variances[0]! + interceptFactor ** 2;
     }
     return variances.map(value => Math.sqrt(value * standardVariance));
   };

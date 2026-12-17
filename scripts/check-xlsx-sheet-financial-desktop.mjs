@@ -10,7 +10,7 @@ const primary='.document-body '+grid;
 const opposite='.worksheet-companion '+grid;
 const ribbon='.document-ribbon:not([hidden])';
 const dialog='.sheet-formula-freeze[role=dialog]';
-const input='.worksheet-formula-editing > input:last-child';
+const input='.worksheet-formula-editing > .worksheet-formula-input';
 const address='.worksheet-formula-editing > input:first-child';
 export const xlsxSheetFinancialFixtures=[workbook];
 
@@ -45,7 +45,7 @@ export async function checkXlsxSheetFinancial(context) {
   async function select(ref) {
     await until(()=>evaluate('Boolean('+ui(input+':not([readonly]):not(:disabled)')+')'),'enable the formula entry');
     await pressEnter(address,ref);
-    await until(()=>evaluate(ui(primary+' td.worksheet-active-cell')+'?.dataset.cell === '+JSON.stringify(ref.split(':').at(-1))),'select '+ref);
+    await until(()=>evaluate(ui(primary+' td.worksheet-active-cell')+'?.dataset.cell === '+JSON.stringify(ref.split(':')[0])),'select '+ref);
   }
   async function readFormula(ref, value) {
     await select(ref);
@@ -63,6 +63,22 @@ export async function checkXlsxSheetFinancial(context) {
   await openComparison();
   await comparison();
   await shot('checklist-xlsx-108-side-by-side-cell-differences');
+  const command=async label=>{
+    await hit('open comparison settings','button[aria-label="工作簿视图"]');
+    await hit(label,'[role=menuitem][aria-label="'+label+'"]');
+  };
+  const scroll=(side,y)=>evaluate(ui(side+' .worksheet-scroll')+'.scrollTop='+y);
+  const at=(side,y)=>until(()=>evaluate(ui(side+' .worksheet-scroll')+'.scrollTop==='+y),side+' synchronized scroll '+y);
+  await command('同步滚动');
+  await scroll(primary,180);
+  await at(opposite,180);
+  await scroll(opposite,60);
+  await at(primary,60);
+  await command('同步滚动');
+  await scroll(primary,0);
+  await command('重置窗口位置');
+  await at(opposite,0);
+  passed('XLSX-L-127');
   await closeComparison();
   await until(()=>evaluate('!'+ui('[data-sheet-difference]')),'closing comparison removes marks from the main sheet');
   await edit();

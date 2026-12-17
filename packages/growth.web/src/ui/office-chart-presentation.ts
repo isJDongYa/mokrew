@@ -1,11 +1,13 @@
 import { object, records, stringValue } from './office-ribbon.js';
 import type { ChartSeries } from './office-chart-special.js';
+import { sheetChartScale } from './sheet-chart-scale.js';
 
 type Fields = Record<string, unknown>;
-type Scale = { minimum: number; maximum: number; reversed: boolean; number: (value: number) => number; baseline: number };
+type Scale = { minimum: number; maximum: number; reversed: boolean; number: (value: number) => number; baseline: number;
+  logarithmicBase?: number | undefined; tick?: (portion: number) => number };
 
 export function chartValueScales(chart: Fields, series: ChartSeries[], top: number, bottom: number) {
-  const axes = records(chart.axes).filter(item => item.type === 'value' && item.hidden !== true);
+  const axes = records(chart.axes).filter(item => item.type === 'value' && (chart.workbookDateSystem !== undefined || item.hidden !== true));
   const primary = axes.find(item => item.position === 'left') ?? axes.find(item => item.position !== 'right');
   const secondary = axes.find(item => item.position === 'right' && series.some(series => series.axisIds.includes(item.id)));
   const onSecondary = (item: ChartSeries) => Boolean(secondary && item.axisIds.includes(secondary.id));
@@ -18,6 +20,10 @@ export function chartValueScales(chart: Fields, series: ChartSeries[], top: numb
         upper = Math.max(upper, value + plus);
       }
     }
+    if (chart.workbookDateSystem !== undefined) {
+      const custom = sheetChartScale(axis, axis?.logarithmicBase ? inputs.flatMap(s => s.values) : [], bottom, top, lower, upper);
+      if (custom) return custom;
+    }
     const minimum = typeof axis?.minimum === 'number' ? axis.minimum : lower;
     const maximum = typeof axis?.maximum === 'number' ? axis.maximum : upper;
     const range = maximum - minimum > 0 ? maximum - minimum : 1;
@@ -29,7 +35,7 @@ export function chartValueScales(chart: Fields, series: ChartSeries[], top: numb
   }
   const first = scale(primary, series.filter(item => !onSecondary(item)));
   const second = secondary && scale(secondary, series.filter(onSecondary));
-  return { first, second, forSeries: (item: ChartSeries) => onSecondary(item) && second ? second : first };
+  return { first, second: secondary?.hidden ? undefined : second, forSeries: (item: ChartSeries) => onSecondary(item) && second ? second : first };
 }
 
 function errorDeviation(source: Fields[]) {
@@ -48,6 +54,7 @@ export function paintFixedErrorBars(context: CanvasRenderingContext2D, series: C
   context.strokeStyle = '#6b5260';
   context.lineWidth = 1;
   for (const [index, value] of series.values.entries()) {
+    if (scale.logarithmicBase && value <= 0) continue;
     const x = xAt(index);
     for (const error of errors) {
       const [minus, plus] = errorDeviation([error]);
@@ -77,6 +84,7 @@ export function paintChartDataLabels(context: CanvasRenderingContext2D, series: 
   context.font = '12px sans-serif';
   const results: string[] = [];
   for (const [index, value] of series.values.entries()) {
+    if (scale.logarithmicBase && value <= 0) continue;
     const point = overrides.get(index);
     if (point?.hidden) continue;
     const position = stringValue(point?.position ?? labels.position);
@@ -88,7 +96,8 @@ export function paintChartDataLabels(context: CanvasRenderingContext2D, series: 
     const center = (y + scale.number(scale.baseline)) / 2;
     context.textAlign = position === 'l' ? 'right' : position === 'r' ? 'left' : 'center';
     const left = x + (position === 'l' ? -8 : position === 'r' ? 8 : 0);
-    const line = position === 'ctr' ? center + 4 : position === 'inEnd' || position === 'b' ? y + 14 : y - 7;
+    const line = position === 'ctr' ? center + 4 : position === 'inBase' ? scale.number(scale.baseline) + (value >= scale.baseline ? -5 : 13)
+      : position === 'inEnd' || position === 'b' ? y + 14 : y - 7;
     context.fillText(text, left, Math.max(top + 10, line), 125);
     if (results.length < 12) results.push(text);
   }

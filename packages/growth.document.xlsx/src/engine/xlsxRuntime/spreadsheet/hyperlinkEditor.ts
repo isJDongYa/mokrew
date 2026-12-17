@@ -12,9 +12,7 @@ import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
-export function applyXlsxSetHyperlinkEdit(entries, edit) {
-    const before = snapshotXlsxPartState(entries);
-    const context = resolveHyperlinkContext(entries, edit.sheetId);
+export function planXlsxSetHyperlink(model, edit) {
     const range = parseXlsxCellRangeReference(edit.range);
     const target = normalizedOptionalLinkText(edit.target, 'target');
     const location = normalizedOptionalLinkText(edit.location, 'location');
@@ -24,11 +22,18 @@ export function applyXlsxSetHyperlinkEdit(entries, edit) {
     if (target !== undefined && classifyXlsxHyperlinkTarget(target).activation === 'blocked') {
         throw new TypeError(`XLSX hyperlink target uses a blocked or unsafe protocol: ${target}`);
     }
-    const existing = context.model.hyperlinks.find(({ reference }) => reference === range.reference);
-    const overlap = context.model.hyperlinks.find(({ reference }) => reference !== range.reference
+    const existing = model.hyperlinks.find(({ reference }) => reference === range.reference);
+    const overlap = model.hyperlinks.find(({ reference }) => reference !== range.reference
         && rangesOverlap(parseXlsxCellRangeReference(reference), range));
     if (overlap)
         throw new Error(`XLSX hyperlink range overlaps ${overlap.reference}: ${range.reference}`);
+    if (!existing && model.hyperlinks.length >= 100_000) throw new RangeError('XLSX worksheet hyperlink count exceeds 100000');
+    return {existing, range, target, location, tooltip:nullableText(edit.tooltip,'tooltip'), display:nullableText(edit.display,'display')};
+}
+export function applyXlsxSetHyperlinkEdit(entries, edit) {
+    const before = snapshotXlsxPartState(entries);
+    const context = resolveHyperlinkContext(entries, edit.sheetId);
+    const {existing,range,target,location,tooltip,display} = planXlsxSetHyperlink(context.model,edit);
     const packageModel = readXlsxPackageGraph(entries);
     const relationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === context.sheet.partPath)?.relationships ?? [];
     const relationshipType = `${context.inspection.profile.documentRelationships}/hyperlink`;
@@ -36,7 +41,7 @@ export function applyXlsxSetHyperlinkEdit(entries, edit) {
     if (target !== undefined) {
         relationshipId = relationships.find((relationship) => relationship.type === relationshipType
             && relationship.targetMode === 'External' && relationship.target === target)?.id;
-        relationshipId ??= allocateRelationshipId(relationships.map(({ id }) => id));
+        relationshipId ??= allocateXlsxHyperlinkId(relationships.map(({ id }) => id));
     }
     const document = readXlsxPartTree(entries, context.sheet.partPath);
     const root = requiredWorksheetRoot(document, context.inspection.profile.spreadsheetml, context.sheet.partPath);
@@ -49,8 +54,8 @@ export function applyXlsxSetHyperlinkEdit(entries, edit) {
     }
     setOoxmlAttribute(element, ooxmlName('', 'ref', ''), range.reference);
     setOoxmlAttribute(element, ooxmlName('', 'location', ''), location);
-    setOoxmlAttribute(element, ooxmlName('', 'tooltip', ''), nullableText(edit.tooltip, 'tooltip'));
-    setOoxmlAttribute(element, ooxmlName('', 'display', ''), nullableText(edit.display, 'display'));
+    setOoxmlAttribute(element, ooxmlName('', 'tooltip', ''), tooltip);
+    setOoxmlAttribute(element, ooxmlName('', 'display', ''), display);
     if (relationshipId === undefined) {
         setOoxmlAttribute(element, ooxmlName('', 'id', context.inspection.profile.relationshipAttributes), undefined);
     }
@@ -160,7 +165,7 @@ function ensureNamespace(root, preferred, namespaceUri) {
     root.attributes.push({ name: ooxmlName('xmlns', prefix, OOXML_NAMESPACE.xmlns), value: namespaceUri });
     return prefix;
 }
-function allocateRelationshipId(existing) {
+export function allocateXlsxHyperlinkId(existing) {
     const ids = new Set(existing);
     let index = 1;
     while (ids.has(`rIdHyperlink${index}`))

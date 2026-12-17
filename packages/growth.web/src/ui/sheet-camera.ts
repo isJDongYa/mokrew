@@ -3,7 +3,7 @@ import { object,stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import { resolveSheetPaper } from './sheet-print-view.js';
 import { renderOfficeChart } from './office-chart.js';
-import { paintWorksheetPicture,paintWorksheetShape } from './sheet-drawing-source.js';
+import { paintWorksheetPicture,paintWorksheetShape,worksheetGroupPicture,worksheetMemberImages } from './sheet-drawing-source.js';
 import { paintSavedSlicer } from './sheet-slicer.js';
 import { exportSlideObjectImage } from './slide-picture-resources.js';
 
@@ -31,7 +31,9 @@ export async function renderSheetCamera(page:SheetCameraPage,pictureUrl:(id:stri
       Object.assign(image.style,{position:'absolute',width:'100%',height:'100%',objectFit:'fill'});
       frame.append(paintWorksheetPicture(drawing,image));
     } else if (drawing.tree) {
-      frame.append(paintWorksheetShape(object(drawing.tree),undefined,{width,height}));
+      const members=new Set(worksheetMemberImages(object(drawing.tree)));
+      const images=new Map(await Promise.all([...members].map(async id=>[id,await pictureUrl(id).catch(()=>'')] as const)));
+      frame.append(paintWorksheetShape(object(drawing.tree),undefined,{width,height},worksheetGroupPicture(images)));
     } else if (drawing.slicer) {
       frame.append(paintSavedSlicer(object(drawing.slicer),(_chinese,english)=>english));
     }

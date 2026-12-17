@@ -1,3 +1,5 @@
+import { localFunctions } from './formulaLocal.js';
+import { formulaSnapshot, formulaIssue } from './formulaSnapshot.js';
 import { xlsxFutureFunctionCatalog } from './futureFunctionCatalog.js';
 import type { WorkbookAuthoredExtension, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
@@ -12,20 +14,21 @@ type XmlElement = XmlNode & { kind: 'element'; name: XmlName; attributes: { name
 type RichField = { key: string; raw: string; valueType: string; value: unknown };
 type RichValue = { index: number; type: string; entries: readonly RichField[] };
 type Catalog = { parts: { data: string }; values: readonly RichValue[] };
-export type WorkbookExtensionWorksheet = { name: string; partPath?: string; cells?: readonly { reference: string; formula?: { text: string } }[] };
+type Table = { partPath?:string; displayName?:string; range?:string; altText?:string; altTextSummary?:string };
+export type WorkbookExtensionWorksheet = { tables?:readonly Table[]; name: string; partPath?: string; cells?: readonly { reference: string; formula?: { text: string } }[] };
 export type WorkbookExtensionAst = {
+  workbook?: unknown;
   worksheets: ReadonlyMap<string,WorkbookExtensionWorksheet>;
   metadataCatalog?: { richValues?: Catalog };
 };
 type Profile = { spreadsheetml: string; relationshipAttributes: string; documentRelationships: string };
-const surveyRelationship = 'http://schemas.microsoft.com/office/2010/relationships/Survey';
+import { surveyRelationship,type SurveyBindings } from './surveyBindings.js';
 const personRelationship = 'http://schemas.microsoft.com/office/2017/10/relationships/person';
 const threadRelationship = 'http://schemas.microsoft.com/office/2017/10/relationships/threadedComment';
 const threadNamespace = 'http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments';
-const surveyNamespace = 'http://schemas.microsoft.com/office/spreadsheetml/2010/11/main';
 const chartNamespaces = new Set([OOXML_NAMESPACE.chart, OOXML_NAMESPACE.strictChart, 'http://schemas.microsoft.com/office/drawing/2014/chartex']);
 const drawNamespaces = new Set([OOXML_NAMESPACE.spreadsheetDrawing, 'http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing']);
-const prefixedFunction = /^_xlfn\.(?:_xlws\.)?[\p{L}_][\p{L}\p{N}_.]*$/iu;
+const prefixedFunction = /^_(?:xlfn\.(?:_xlws\.)?|wpsfn\.)[\p{L}_][\p{L}\p{N}_.]*$/iu;
 
 const isElement = (node: XmlNode): node is XmlElement => node.kind === 'element';
 const attr = (node: XmlElement, local: string, namespace = ''): string | undefined => getOoxmlAttribute(node, namespace, local);
@@ -38,12 +41,21 @@ function text(node: XmlElement): string {
   return node.children.filter(child => child.kind === 'text' || child.kind === 'cdata').map(child => child.value ?? '').join('');
 }
 
-function authoredFunctions(formula: string): string[] {
-  if (!formula.includes('.')) return [];
+const capabilities = new Map([...xlsxFutureFunctionCatalog].map(([name,info])=>[name.replace(/^_XLFN\.(?:_XLWS\.)?/u,''),info]));
+function capability(token:string) {
+  const name=token.toUpperCase().replace(/^_(?:XLFN\.(?:_XLWS\.)?|WPSFN\.)/u,'');
+  if (localFunctions.has(name) || name==='WIDECHAR') return {support:'recalculate' as const,version:'Local'};
+  if (['XMATCH','ANCHORARRAY','SINGLE'].includes(name)) return {support:'recalculate' as const,version:'2021'};
+  return capabilities.get(name);
+}
+function authoredFunctions(formula: string,issue?:{name:string;dependency?:string}): string[] {
   try {
     const tokens: readonly { type: string; value: string }[] = tokenizeXlsxFormula(formula);
-    return [...new Set(tokens.filter((token, index) => token.type === 'identifier' && (prefixedFunction.test(token.value) || xlsxFutureFunctionCatalog.has(token.value.toUpperCase()))
-      && tokens[index + 1]?.value === '(').map(token => token.value))];
+    const calls=tokens.filter((token,index)=>token.type==='identifier' && tokens[index+1]?.value==='(');
+    const titles=calls.map(token=>token.value).filter(name=>prefixedFunction.test(name) || capability(name)
+      || !issue?.dependency && name.toUpperCase()===issue?.name.toUpperCase());
+    if (!titles.length && issue?.dependency && calls[0]) titles.push(calls[0].value);
+    return [...new Set(titles)];
   } catch { return [] }
 }
 
@@ -86,20 +98,25 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
     if (existing) existing.push(relation);
     else bySource.set(relation.source,[relation]);
   }
-  const worksheetOwners = new Map(relationships.flatMap(link => {
-    const sheet = sheets.get(link.source);
-    return internal(link) && sheet && (link.type === role('table') || link.type === role('drawing'))
-      ? [[link.resolved,sheet] as const] : [];
-  }));
+  const surveys=(ast.workbook as {extensions?:{surveys?:SurveyBindings}}|undefined)?.extensions?.surveys?.items;
 
-  for (const sheet of ast.worksheets.values()) {
+  const tableParts=new Map<string,Table>();
+  const calculation = ast.workbook ? formulaSnapshot(ast) : undefined;
+  for (const [sheetId,sheet] of ast.worksheets) {
     if (!sheet.partPath) continue;
+    for (const table of sheet.tables??[]) if(table.partPath)tableParts.set(table.partPath,table);
     for (const cell of sheet.cells ?? []) {
       signal?.throwIfAborted();
-      for (const title of authoredFunctions(cell.formula?.text ?? '')) {
-        const known = xlsxFutureFunctionCatalog.get(title.toUpperCase());
+      if (!cell.formula) continue;
+      const issue = calculation && formulaIssue(calculation,sheetId+'!'+cell.reference,ast.worksheets);
+      const titles = authoredFunctions(cell.formula.text ?? '',issue);
+      if (issue && !titles.length && issue.code!=='#BLOCKED!') titles.push(issue.name);
+      for (const title of titles) {
+        const known = capability(title);
         rows.push({ kind:'function', part:sheet.partPath, title, sheet:sheet.name, reference:cell.reference,
-          ...(known ? {functionSupport:known.support,functionVersion:known.version}:{}),
+          functionSupport:issue?.dependency ? 'blocked' : known?.support ?? 'unknown',
+          ...(known ? {functionVersion:known.version}:{}),
+          ...(issue?.dependency ? {functionDependency:issue.dependency+' · '+issue.name}:{}),
         });
       }
     }
@@ -112,19 +129,10 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
     if (!internal(link)) continue;
     const part = link.resolved;
     if (link.type === surveyRelationship) {
-      const survey = root(part);
-      if (survey?.name.namespaceUri !== surveyNamespace || survey.name.localName !== 'survey') continue;
-      const owner = root(link.source);
-      const columns = owner && children(owner,profile.spreadsheetml,'tableColumns')[0];
-      const columnNames = new Map(columns ? children(columns,profile.spreadsheetml,'tableColumn').map(column =>
-        [attr(column,'id'),attr(column,'name')]) : []);
-      const questions = children(survey,surveyNamespace,'questions')[0];
-      const details = questions ? children(questions,surveyNamespace,'question').map(question => {
-        const binding = attr(question,'binding');
-        return [attr(question,'text'),binding && (columnNames.get(binding) ?? binding)].filter(Boolean).join(' · ');
-      }) : [];
-      rows.push({ kind:'survey',part,title:attr(survey,'title') ?? link.id,description:attr(survey,'description'),
-        reference:attr(survey,'guid'),sheet:worksheetOwners.get(link.source),details });
+      const survey=surveys?.find(item=>item.partPath===part&&item.tablePart===link.source);
+      if(survey)rows.push({kind:'survey',part,title:survey.title??link.id,description:survey.description,
+        reference:survey.guid,sheet:survey.sheetName,details:survey.questions.map(q=>
+          [q.text,q.columnName].filter(Boolean).join(' · '))});
       continue;
     }
     if (link.type === personRelationship || link.type === threadRelationship) {
@@ -140,18 +148,10 @@ export function inspectWorkbookAuthoredExtensions(entries: Entries, relationship
       continue;
     }
     if (link.type === role('table')) {
-      const table = root(part);
-      if (!table) continue;
-      const extensionList = children(table,profile.spreadsheetml,'extLst')[0];
-      if (!extensionList) continue;
-      for (const ext of children(extensionList,profile.spreadsheetml,'ext')) {
-        for (const item of children(ext,OOXML_NAMESPACE.spreadsheet2010DataValidation,'table')) {
-          const description = attr(item,'altText'), summary = attr(item,'altTextSummary');
-          if (description === undefined && summary === undefined) continue;
-          rows.push({ kind:'table-access',part,title:attr(table,'displayName') ?? link.id,
-            sheet:sheets.get(link.source),reference:attr(table,'ref'),description,summary });
-        }
-      }
+      const table = tableParts.get(part);
+      if (table && (table.altText!==undefined || table.altTextSummary!==undefined))
+        rows.push({ kind:'table-access',part,title:table.displayName ?? link.id, sheet:sheets.get(link.source),
+          reference:table.range,description:table.altText,summary:table.altTextSummary });
       continue;
     }
     if (link.type !== role('drawing')) continue;

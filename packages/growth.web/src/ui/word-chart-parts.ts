@@ -1,5 +1,5 @@
 import { element } from './dom.js';
-import { officeChartSize, type OfficeChartRegion } from './office-chart.js';
+import { officeChartSize, type OfficeChartRegion } from './word-chart-render.js';
 import type { Caption } from './office-ribbon.js';
 
 export type WordChartPartOptions = {

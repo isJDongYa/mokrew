@@ -93,10 +93,15 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
     const hierarchy = /^(.*)\.(children|members)$/isu.exec(source);
     if (hierarchy) {
       const key = cubeKey(hierarchy[1]!);
+      if (!key) return;
       const parent = cube.members.get(key);
-      const list = hierarchy[2]!.toLowerCase() === 'children'
+      const children = hierarchy[2]!.toLowerCase() === 'children';
+      const list = children
         ? parent && cube.orderedMembers.filter(member => member.parent === parent)
         : cube.orderedMembers.filter(member => cubeKey(member.level ?? '') === key || member.group === key);
+      // A leaf has an empty set of children. An unknown hierarchy is not an
+      // empty set: returning one would turn a bad selector into a valid zero.
+      if (!children && !list?.length && !cube.hierarchyColumns.has(key)) return;
       return list && compatibleSet(list.map(member => [member]));
     }
     if (source.startsWith('{') && source.endsWith('}')) {
@@ -112,9 +117,12 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
   function evaluate(name: string, args: Input[]): CubeValue | undefined {
     const first = args[0];
     if (name === 'CUBESETCOUNT') {
+      if (args.length !== 1) return error('#VALUE!');
       const token = first && tokens.get(first);
       if (first?.kind === 'error') return first;
-      if (token) return token.kind === 'set' && args.length === 1 ? number(token.tuples.length) : error('#VALUE!');
+      // MS-OI29500 §2.1.916. A display caption is neither an MDX set nor
+      // a connection name. Consume only a live token from this evaluation.
+      return token?.kind === 'set' ? number(token.tuples.length) : error('#N/A');
     }
     const connectionName = stringArg(first);
     const cube = connectionName === undefined ? undefined : resolve(connectionName);
@@ -155,9 +163,9 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
         const tuple = set[rank - 1];
         return tuple ? tokenValue(optionalCaption(args[3], tupleCaption(tuple)), cube, [tuple], 'member') : error('#N/A');
       }
-      const sort = args[3]?.kind === 'blank' || !args[3] ? 0 : intArg(args[3]);
+      const sort = args[3]?.kind === 'blank' || !args[3] ? 0 : numericArg(args[3]);
       if (sort === undefined) return error('#VALUE!');
-      if (sort < 0 || sort > 6) return error('#N/A');
+      if (!Number.isInteger(sort) || sort < 0 || sort > 6) return error('#N/A');
       if (sort === 1 || sort === 2) {
         if (!args[4] || args[4].kind === 'blank') return error('#VALUE!');
         const measure = tupleInput(cube, args[4]);
@@ -172,6 +180,7 @@ export function createXlsxLocalCubeEvaluator(resolve: (connection: string) => Lo
       return tokenValue(optionalCaption(args[2], caption), cube, set, 'set');
     }
     if (name === 'CUBEVALUE') {
+      if (args.length > 255) return error('#VALUE!');
       const slicers = args.slice(1).map(input => {
         const token = tokens.get(input);
         if (token) return token.cube === cube ? token.tuples : undefined;
@@ -197,9 +206,13 @@ function arrayItems(input: Input): Input[] | undefined {
 function stringArg(input: Input | undefined): string | undefined {
   if (input?.kind === 'text') return input.value;
 }
-function intArg(input: Input | undefined): number | undefined {
+function numericArg(input: Input | undefined): number | undefined {
   const value = input?.kind === 'number' ? input.value : input?.kind === 'text' && input.value.trim() ? Number(input.value) : NaN;
-  return Number.isFinite(value) ? Math.trunc(value) : undefined;
+  return Number.isFinite(value) ? value : undefined;
+}
+function intArg(input: Input | undefined): number | undefined {
+  const value = numericArg(input);
+  return value === undefined ? undefined : Math.trunc(value);
 }
 function optionalCaption(input: Input | undefined, fallback: string) {
   return stringArg(input) ?? fallback;

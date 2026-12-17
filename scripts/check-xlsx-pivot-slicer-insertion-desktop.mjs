@@ -42,11 +42,12 @@ export async function checkXlsxPivotSlicerInsertion(context){
   assert.equal(await evaluate('Boolean('+ui(slicer)+')'),false);
   await edit();
   await menu();
-  await valueOf(dialog+' select[aria-label="切片器字段"]','0');
+  await hit('choose Port',dialog+' input[aria-label="Port"]');
+  await hit('customize location and caption',dialog+' details summary');
   await valueOf(dialog+' input[aria-label="锚定单元格"]','D3');
   await valueOf(dialog+' input[aria-label="切片器标题"]','Harbor location');
   await shot('checklist-xlsx-121-new-native-slicer');
-  await hit('insert the chosen PivotTable slicer',dialog+' button[aria-label="插入切片器"]:not(:disabled)');
+  await hit('insert the chosen PivotTable slicer',dialog+' button.primary-button:not(:disabled)');
   await until(async()=>{
     if(!await evaluate('Boolean('+ui(dialog)+')'))return true;
     assert.equal(await evaluate(ui(dialog+' [role=status]')+'.textContent'),'PortTotals');

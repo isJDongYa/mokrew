@@ -138,7 +138,7 @@ export async function checkXlsxMiniCharts({openOffice,reopenSavedOffice,saveDocu
   await hit('edit the Excel sparkline input','button.document-mode[aria-label="编辑"]');
   await ready('.worksheet-formula-editing','render editable Excel workbook');
   await active('B1');
-  await pressEnter('.worksheet-formula-editing input:last-child','20');
+  await pressEnter('.worksheet-formula-editing .worksheet-formula-input','20');
   await gridValue('Sheet1','B1','20');
   let updated;
   await until(async()=> (updated=await vendorPixels()).every((value,index)=>value!==null && value!==painted[index]),

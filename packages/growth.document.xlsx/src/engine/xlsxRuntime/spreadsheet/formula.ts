@@ -8,6 +8,13 @@ const FORMULA_ATTRIBUTES = new Set([
     'aca', 'bx', 'ca', 'del1', 'del2', 'dt2D', 'dtr', 'r1', 'r2', 'ref', 'si', 't',
 ]);
 const MAX_FORMULA_CHARACTERS = 8_192;
+export function readXlsxFormulaSpace(element) {
+    const rawSpace = getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space');
+    if (rawSpace !== undefined && rawSpace !== 'default' && rawSpace !== 'preserve') {
+        throw new Error(`XLSX formula xml:space is invalid: ${rawSpace}`);
+    }
+    return rawSpace;
+}
 export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
     if (childOoxmlElements(element).length > 0)
         throw new Error('XLSX cell formula must contain text only');
@@ -20,10 +27,7 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
             throw new Error(`Unsupported XLSX formula attribute: ${attribute.name.qualifiedName}`);
         }
     }
-    const rawSpace = getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space');
-    if (rawSpace !== undefined && rawSpace !== 'default' && rawSpace !== 'preserve') {
-        throw new Error(`XLSX formula xml:space is invalid: ${rawSpace}`);
-    }
+    const rawSpace = readXlsxFormulaSpace(element);
     const text = element.children
         .map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '')
         .join('');
@@ -102,7 +106,10 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
         throw new Error('XLSX data-table formula ref is required');
     assertRangeContains(reference, cellReference, 'data-table formula');
     const isTwoDimensional = twoDimensional ?? false;
-    const isRowInput = rowInput ?? false;
+    // P1 §18.3.1.40 gives dtr meaning only for a one-variable table.
+    // External sometimes emits dt2D=1 and dtr=1 together. Keep the authored
+    // direction as inactive metadata without changing the two input axes.
+    const isRowInput = !isTwoDimensional && (rowInput ?? false);
     const isInput1Deleted = input1Deleted ?? false;
     const isInput2Deleted = input2Deleted ?? false;
     if (!inputCell1 && !isInput1Deleted)
@@ -110,8 +117,6 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
     if (isTwoDimensional) {
         if (!inputCell2 && !isInput2Deleted)
             throw new Error('XLSX two-dimensional data-table formula r2 is required unless del2 is true');
-        if (isRowInput)
-            throw new Error('XLSX data-table dtr applies only to a one-dimensional table');
     }
     else if (inputCell2 || isInput2Deleted) {
         throw new Error('XLSX one-dimensional data-table formula must not specify r2 or del2');
@@ -127,7 +132,7 @@ export function parseXlsxCellFormula(element, cellReference, dynamicMetadata) {
         input1Deleted: isInput1Deleted,
         input2Deleted: isInput2Deleted,
         ...common,
-        ...inactiveFormulaAttributes({ sharedIndex, alwaysCalculateArray }),
+        ...inactiveFormulaAttributes({ sharedIndex, alwaysCalculateArray, rowInput: isTwoDimensional ? rowInput : undefined }),
     });
 }
 export function validateXlsxFormulaEdit(edit, cellReference) {
@@ -365,7 +370,7 @@ function booleanAttribute(element, name, defaultValue) {
     return optionalBooleanAttribute(element, name) ?? defaultValue;
 }
 function optionalBooleanAttribute(element, name) {
-    const raw = getOoxmlAttribute(element, undefined, name);
+    const raw = getOoxmlAttribute(element, undefined, name)?.replace(/^[\t\n\r ]+|[\t\n\r ]+$/gu,'');
     if (raw === undefined)
         return undefined;
     if (raw === '1' || raw === 'true')
@@ -375,13 +380,13 @@ function optionalBooleanAttribute(element, name) {
     throw new Error(`XLSX formula ${name} must be a boolean: ${raw}`);
 }
 function optionalUnsignedAttribute(element, name) {
-    const raw = getOoxmlAttribute(element, undefined, name);
+    const raw = getOoxmlAttribute(element, undefined, name)?.replace(/^[\t\n\r ]+|[\t\n\r ]+$/gu,'');
     if (raw === undefined)
         return undefined;
-    if (!/^\d+$/u.test(raw))
+    if (!/^(?:\+?\d+|-0+)$/u.test(raw))
         throw new Error(`XLSX formula ${name} must be an unsigned integer: ${raw}`);
     const value = Number(raw);
     if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF)
         throw new Error(`XLSX formula ${name} is out of range: ${raw}`);
-    return value;
+    return value===0?0:value;
 }

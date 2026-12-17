@@ -1,19 +1,19 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/ast/mergedRanges.mjs
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
+import { updateGridShape, updateSharedStringReferences } from './gridIndex.js';
 import { planXlsxMergedMetadata } from './metadataBindings.js';
-import { fallbackText, previewDataType } from '../preview/spreadsheet.js';
+import { fallbackText, previewDataType } from '../spreadsheet/cellPresentation.js';
 import { parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
+import { describeXlsxMergeRange, validateMergedRange } from '../spreadsheet/mergedCellEditor.js';
 
-const MAX_MERGED_RANGE_CELLS = 100_000;
-
-export function editXlsxAstMergedRanges(ast, command) {
+export function editXlsxAstMergedRanges(ast, command, review) {
   if (!['sheet.mergeCells', 'sheet.unmergeCells'].includes(command.kind)) return undefined;
   const worksheet = ast.worksheets.get(command.sheetId);
   if (!worksheet || worksheet.opaqueSource) throw new Error(`XLSX worksheet was not found: ${command.sheetId}`);
-  const range = validatedRange(command.range);
-  const existingIndex = worksheet.mergedRanges.findIndex(({ reference }) => reference === range.reference);
   if (command.kind === 'sheet.unmergeCells') {
+    const range = validateMergedRange(command.range);
+    const existingIndex = worksheet.mergedRanges.findIndex(({ reference }) => reference === range.reference);
     if (existingIndex < 0) throw new Error(`XLSX merged-cell range does not exist: ${range.reference}`);
     const metadata = planXlsxMergedMetadata(ast.metadataCatalog, worksheet, range, [], true);
     return mergedRangeChange(ast, worksheet, {
@@ -28,17 +28,17 @@ export function editXlsxAstMergedRanges(ast, command) {
       }),
     });
   }
-  const overlap = worksheet.mergedRanges.find((candidate) => rangesOverlap(parseXlsxCellRangeReference(candidate.reference), range));
-  if (overlap) throw new Error(`XLSX merged-cell range overlaps ${overlap.reference}: ${range.reference}`);
-  const grouped = worksheet.cells.find((cell) => inside(cell, range)
-    && (cell.formulaMembership !== undefined || (cell.formula && cell.formula.kind !== 'normal')));
-  if (grouped) throw new Error(`XLSX merged-cell edit would corrupt a formula group at ${grouped.reference}`);
-  const covered = worksheet.cells.filter((cell) => cell.reference !== range.startCell && inside(cell, range));
-  const destructive = covered.filter((cell) => cell.content !== undefined || cell.formula !== undefined || cell.metadata?.richValue);
-  if (destructive.length > 0 && command.discardCoveredContent !== true) {
-    throw new Error(`XLSX merged-cell range covers cell content (${destructive.map(({ reference }) => reference).join(', ')}); set discardCoveredContent to merge`);
+  const { range, covered, destructive } = describeXlsxMergeRange(worksheet, command.range);
+  if (destructive.length > 0) {
+    const issue = {code:'XLSX_MERGE_CONFIRMATION',severity:'warning',sheet:command.sheetId,
+      range:range.reference,cell:destructive[0].reference,count:destructive.length,
+      cells:destructive.slice(0,32).map(cell=>cell.reference)};
+    if (review) review.push(issue);
+    else if (command.discardCoveredContent !== true) throw Object.assign(
+      new Error('XLSX merged-cell range covers cell content ('+issue.cells.join(', ')+'); set discardCoveredContent to merge'),issue);
   }
   const metadata = planXlsxMergedMetadata(ast.metadataCatalog, worksheet, range, covered, false);
+  const clearedCells=new Set(destructive);
   const value = Object.freeze({
     id: `${command.sheetId}:merge:${range.reference}`,
     reference: range.reference,
@@ -54,11 +54,15 @@ export function editXlsxAstMergedRanges(ast, command) {
     ranges: Object.freeze(ranges),
     edit: Object.freeze({
       kind: command.kind, sheetId: command.sheetId,
-      range: range.reference, discardCoveredContent: command.discardCoveredContent === true,
+      range: range.reference, discardCoveredContent: destructive.length > 0 || command.discardCoveredContent === true,
     }),
     changedRange: value,
     structuralKind: 'insert',
-    removedContent: destructive,
+    // The compiler also removes empty, unstyled covered cells. Retire
+    // those nodes in the candidate so a saved selection cannot change
+    // from an explicit blank to an absent cell only on the next open.
+    removedContent: covered.filter(cell => clearedCells.has(cell) ||
+      cell.styleIndex===undefined && !cell.phonetic && !cell.metadata),
     inverse: mergeInverse(command.sheetId, range.reference, destructive),
   });
 }
@@ -89,17 +93,20 @@ function mergeInverse(sheetId, range, removedContent) {
   return Object.freeze({ kind: 'document.batch', commands: Object.freeze([unmerge, ...restore]) });
 }
 
-function clearCoveredPreview(preview, sheetId, cleared) {
-  if (!cleared.size) return preview;
+function clearCoveredPreview(preview, sheetId, cleared, cells, shape) {
+  const present = new Set(shape.rows.map(row=>row.index));
   const workbook = preview.workbook;
   const sheets = workbook.sheets.map(sheet => {
     if (sheet.id !== sheetId) return sheet;
-    return Object.freeze({ ...sheet, rows: Object.freeze(sheet.rows.map(row => {
+    return Object.freeze({ ...sheet, maxColumn:shape.maxColumn,
+      maxRow:Math.max(shape.maxRow,shape.rows.at(-1)?.index ?? 0),
+      rows: Object.freeze(sheet.rows.filter(row => present.has(row.index)).map(row => {
       if (!row.cells.some(cell => cleared.has(cell.ref))) return row;
-      return Object.freeze({ ...row, cells: Object.freeze(row.cells.map(cell => {
+      return Object.freeze({ ...row, cells: Object.freeze(row.cells.filter(cell => !cleared.has(cell.ref) || cells.has(cell.ref)).map(cell => {
         if (!cleared.has(cell.ref)) return cell;
-        const { formula, formulaBarValue, rawValue, value, dataType, richText, ...blank } = cell;
-        return Object.freeze({ ...blank, value: '' });
+        const { formula, formulaBarValue, rawValue, value, dataType, richText, textKind,
+          cellImage, temporal, formulaDiagnostic, ...blank } = cell;
+        return Object.freeze({ ...blank, value: '', occupied:false });
       })) });
     })) });
   });
@@ -153,20 +160,35 @@ function mergedRangeChange(ast, worksheet, options) {
     if (!current) continue;
     let next = current;
     if (cleared.has(ref)) {
-      const { content, formula, storageType, ...blank } = current;
+      const { content, formula, formulaResultSource, storageType, ...blank } = current;
       next = Object.freeze({ ...blank, storageType: 'n' });
     }
     if (next.content !== undefined || next.formula || next.metadata || next.styleIndex !== undefined || next.phonetic) cells.set(ref, next);
     else cells.delete(ref);
   }
+  // Retire the same entries in the live AST that the compiler removes. The
+  // merged rectangle itself contributes to the used extent, even if empty.
+  const changedRefs = new Set([...cleared, ...(metadata?.cells.keys() ?? [])]);
+  const plans = [...changedRefs].map(ref => ({
+    previous: originals.get(ref), nextSemantic: cells.get(ref), reference: originals.get(ref) ?? cells.get(ref),
+  }));
+  const sharedStrings = updateSharedStringReferences(ast.sharedStrings,plans);
+  const sorted = Object.freeze([...cells.values()].sort((a,b) => a.row - b.row || a.column - b.column));
+  const shape = updateGridShape(worksheet, sorted, plans, options.ranges);
+  const cellPresentations = cleared.size ? new Map(worksheet.cellPresentations) : worksheet.cellPresentations;
+  for (const ref of cleared) {
+    if (!cells.has(ref)) cellPresentations.delete(ref);
+    else if (cellPresentations.has(ref)) {
+      const { displayValue, temporal, numberFormatEvaluation, ...style } = cellPresentations.get(ref);
+      cellPresentations.set(ref,Object.freeze(style));
+    }
+  }
   worksheets.set(worksheet.id, Object.freeze({
-    ...worksheet,
-    cells: Object.freeze([...cells.values()].sort((a,b) => a.row - b.row || a.column - b.column)),
+    ...worksheet, cells:sorted, cellPresentations, rows:shape.rows, dimension:shape.dimension,
     mergedRanges: options.ranges,
     meta: dirtyMeta(worksheet.meta),
   }));
   const nodeId = `xlsx:merged-range:${worksheet.id}:${options.changedRange.reference}`;
-  const changedRefs = new Set([...cleared, ...(metadata?.cells.keys() ?? [])]);
   const cellChanges = [...changedRefs].map(ref => {
     const before = originals.get(ref), after = cells.get(ref);
     return Object.freeze({ kind: before && after ? 'replace' : before ? 'delete' : 'insert',
@@ -175,7 +197,7 @@ function mergedRangeChange(ast, worksheet, options) {
   const changedNodeIds = Object.freeze([nodeId, ...cellChanges.map(change => change.nodeId)]);
   const edit = Object.freeze({ ...options.edit,
     ...(ast.metadataCatalog ? { metadataPlan: metadata?.write ?? { additions: [], patches: [] } } : {}) });
-  let preview = clearCoveredPreview(ast.preview, worksheet.id, cleared);
+  let preview = clearCoveredPreview(ast.preview, worksheet.id, cleared, cells, shape);
   if (metadata) preview = applyMetadataPreview(preview, worksheet, originals, metadata.cells, cleared, ast.sharedStrings);
   return Object.freeze({
     ast: Object.freeze({
@@ -183,6 +205,8 @@ function mergedRangeChange(ast, worksheet, options) {
       meta: rootMeta,
       workbook: Object.freeze({ ...ast.workbook, meta: rootMeta }),
       worksheets,
+      sharedStrings,
+      ...(sharedStrings !== ast.sharedStrings && {sharedStringCountsDirty:true}),
       metadataCatalog: metadata?.catalog ?? ast.metadataCatalog,
       preview,
       dirtyNodeIds: Object.freeze([...new Set([...ast.dirtyNodeIds, ...changedNodeIds])]),
@@ -200,26 +224,6 @@ function mergedRangeChange(ast, worksheet, options) {
     inverse: metadata ? Object.freeze({ kind: 'xlsx.internal.restore', commandKind: edit.kind }) : options.inverse,
   });
 }
-function validatedRange(value) {
-  const range = parseXlsxCellRangeReference(value);
-  const size = (range.end.row - range.start.row + 1) * (range.end.column - range.start.column + 1);
-  if (size < 2) throw new Error(`XLSX merged-cell range must contain at least two cells: ${range.reference}`);
-  if (size > MAX_MERGED_RANGE_CELLS) {
-    throw new RangeError(`XLSX merged-cell range exceeds ${MAX_MERGED_RANGE_CELLS} cells: ${range.reference}`);
-  }
-  return range;
-}
-
-function rangesOverlap(left, right) {
-  return left.start.column <= right.end.column && left.end.column >= right.start.column
-    && left.start.row <= right.end.row && left.end.row >= right.start.row;
-}
-
-function inside(cell, range) {
-  return cell.row >= range.start.row && cell.row <= range.end.row
-    && cell.column >= range.start.column && cell.column <= range.end.column;
-}
-
 function compareRanges(left, right) {
   const a = parseXlsxCellRangeReference(left.reference);
   const b = parseXlsxCellRangeReference(right.reference);

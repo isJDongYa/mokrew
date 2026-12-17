@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { strFromU8,unzipSync } from 'fflate';
 import { drawingSourceRows, drawingSourcesFixture, updatedChartTitle, verifyDrawingSourceArchive } from './check-xlsx-drawing-sources.mjs';
 
 export const drawingSourceFixtures = [drawingSourcesFixture];
@@ -18,10 +19,16 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
     await gridValue('Drawings','A1');
     const image = drawing('Four-band tile') + ' img';
     await until(() => evaluate(ui(image) + '?.naturalWidth === 80'), 'load the true local native picture resource');
+    await until(()=>evaluate('Boolean('+ui(cell('J11'))+' && '+ui(shape('Inspection patch'))+')'),'mount the two-cell endpoint and nested shape');
     const shapes = await evaluate(`(() => {
       const rect = item => item?.getBoundingClientRect();
       const picture=${ui(drawing('Four-band tile'))}, key=${ui(drawing('Calibration key'))}, group=${ui(drawing('Assembly group'))};
       const sizes=[rect(picture),rect(key),rect(group)], anchors=[rect(${ui(cell('B4'))}),rect(${ui(cell('A1'))}),rect(${ui(cell('F4'))})];
+      // The rotation handle transforms the outer drawing. The OOXML anchors
+      // describe the box before rotation, around that same center.
+      const g=sizes[2],w=parseFloat(group.style.width),h=parseFloat(group.style.height);
+      const cx=(g.left+g.right)/2,cy=(g.top+g.bottom)/2;
+      sizes[2]={left:cx-w/2,right:cx+w/2,top:cy-h/2,bottom:cy+h/2,width:w,height:h};
       const end=rect(${ui(cell('J11'))});
       const img=${ui(image)}, pictureRect=rect(img);
       const root=${ui(shape('Assembly group'))}, nested=${ui(shape('Offset subgroup'))}, patch=${ui(shape('Inspection patch'))};
@@ -30,7 +37,7 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
         to:[Math.round(sizes[2].right-end.left),Math.round(sizes[2].bottom-end.top)],
         modes:[picture,key,group].map(node=>node.dataset.anchorMode), names:[...root.children].map(node=>node.dataset.nativeShape),
         descendants:[...nested.children].map(node=>node.dataset.nativeShape), top:top?.closest('[data-native-shape]')?.dataset.nativeShape,
-        groupTransform:root.style.transform,nestedTransform:nested.style.transform,
+        groupTransform:group.style.transform,nestedTransform:nested.style.transform,
         image:[img.alt,img.title,Math.round(pictureRect.left-sizes[0].left),Math.round(pictureRect.width),img.parentElement.className],
         text:key.textContent, alt:key.querySelector('[role=img]')?.getAttribute('aria-label') };
     })()`);
@@ -90,7 +97,10 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
     const date = ui(chart('Native time axis chart'));
     await until(() => evaluate(date + '?.dataset.categoryAxis === "date"'),'paint native calendar axis');
     const color = await evaluate('[...' + date + '.getContext("2d").getImageData(193,91,1,1).data].slice(0,3).join(",")');
-    assert.equal(color,'66,121,181');
+    // This chart has no color style of its own. It inherits accent1 from the workbook.
+    const theme=strFromU8(unzipSync(original)['xl/theme/theme1.xml']);
+    assert.match(theme,/<a:accent1>\s*<a:srgbClr val="156082"/u);
+    assert.equal(color,'21,96,130');
     await shot('xlsx-91-native-calendar-axis-' + suffix);
   }
 
@@ -102,10 +112,9 @@ export async function checkXlsxDrawingSources({ openOffice, reopenSavedOffice, s
   await gridValue('Chart records','A2','Regional release figures');
   await hit('switch to native workbook editing','button.document-mode[aria-label="编辑"]');
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'),'mount the editable worksheet input');
-  const inputs = '.worksheet-formula > input';
-  await pressEnter(inputs+':first-child','A2');
+  await pressEnter('.worksheet-formula > input:first-child','A2');
   await until(() => evaluate('Boolean(' + ui(cell('A2')+'.worksheet-active-cell') + ')'),'select the actual title source cell');
-  await pressEnter(inputs+':last-child',updatedChartTitle);
+  await pressEnter('.worksheet-formula-input',updatedChartTitle);
   await gridValue('Chart records','A2',updatedChartTitle);
   await paintedCharts(updatedChartTitle,'edited');
   await saveDocument();

@@ -24,11 +24,9 @@ function securityDate(input: number, system: DateSystem): SecurityDate {
 
 function countDays(start: SecurityDate, end: SecurityDate, basis: number, system: DateSystem): number {
     if (basis !== 0 && basis !== 4) return end.serial - start.serial;
-    if (basis === 4) return days360(start, end, true);
-    const startsAtFebruaryEnd = start.month === 2 && start.day === monthLength(start.year, 2, system);
-    const endsAtFebruaryEnd = end.month === 2 && end.day === monthLength(end.year, 2, system);
-    return days360(startsAtFebruaryEnd ? { ...start, day: 30 } : start,
-        startsAtFebruaryEnd && endsAtFebruaryEnd ? { ...end, day: 30 } : end, false);
+    // These definitions use the P1 financial adjustment table for
+    // 28/29 February and 31-day months, distinct from plain DAYS360.
+    return days360(start, end, basis === 4, true);
 }
 
 function daysInYear(start: SecurityDate, end: SecurityDate, basis: number, system: DateSystem): number {
@@ -65,6 +63,7 @@ function couponFraction(start: SecurityDate, end: SecurityDate, anchor: Security
     return fraction;
 }
 
+type Observer = (details:Record<string,string|number>)=>void;
 type Payments = { coupon: number; redemption: number; firstTime: number; count: number; firstShare: number; accrued: number; simple?: boolean };
 
 function presentValue(payments: Payments, logarithm: number): number {
@@ -78,7 +77,8 @@ function presentValue(payments: Payments, logarithm: number): number {
     return last + coupon * firstDiscount * (firstShare + couponSum);
 }
 
-function priceOrYield(payments: Payments, quote: number, frequency: number, yieldRequested: boolean): Result {
+function priceOrYield(payments: Payments, quote: number, frequency: number, name:string, observe?:Observer): Result {
+    const yieldRequested=name.endsWith('YIELD');
     const { coupon, redemption, firstShare, firstTime, accrued, simple } = payments;
     if (simple) {
         const cash = redemption + coupon * firstShare;
@@ -90,11 +90,11 @@ function priceOrYield(payments: Payments, quote: number, frequency: number, yiel
     const periodic = solveFinanceRate(logarithm => {
         const discounted = presentValue(payments, logarithm);
         return discounted === Infinity ? 1 : (discounted - dirtyPrice) / Math.max(discounted, dirtyPrice);
-    }, Math.min(.25, coupon / redemption));
+    }, Math.min(.25, coupon / redemption), observe, name);
     return typeof periodic === 'number' ? periodic * frequency : periodic;
 }
 
-function couponSecurity(name: string, numbers: (number | undefined)[], system: DateSystem): Result {
+function couponSecurity(name: string, numbers: (number | undefined)[], system: DateSystem, observe?:Observer): Result {
     const oddFirst = name.startsWith('ODDF');
     const oddLast = name.startsWith('ODDL');
     const frequencyIndex = oddFirst ? 7 : oddLast ? 6 : 5;
@@ -116,7 +116,7 @@ function couponSecurity(name: string, numbers: (number | undefined)[], system: D
         const accrued = coupon * couponFraction(last, settlement, last, frequency, basis, system);
         const firstShare = couponFraction(last, maturity, last, frequency, basis, system);
         const firstTime = couponFraction(settlement, maturity, last, frequency, basis, system);
-        return priceOrYield({ coupon, redemption, firstShare, firstTime, accrued, count: 1, simple: true }, quote, frequency, yieldRequested);
+        return priceOrYield({ coupon, redemption, firstShare, firstTime, accrued, count: 1, simple: true }, quote, frequency, name, observe);
     }
     const regular = couponSchedule(settlement.serial, maturity.serial, frequency, basis, system)!;
     if (oddFirst) {
@@ -127,12 +127,12 @@ function couponSecurity(name: string, numbers: (number | undefined)[], system: D
         const firstShare = couponFraction(issue, first, first, frequency, basis, system);
         const firstTime = couponFraction(settlement, first, first, frequency, basis, system);
         const accrued = coupon * couponFraction(issue, settlement, first, frequency, basis, system);
-        return priceOrYield({ coupon, redemption, count, firstShare, firstTime, accrued }, quote, frequency, yieldRequested);
+        return priceOrYield({ coupon, redemption, count, firstShare, firstTime, accrued }, quote, frequency, name, observe);
     }
     const simple = regular.count === 1;
     const firstTime = regular.after / regular.periodDays;
     const accrued = coupon * regular.before / regular.periodDays;
-    return priceOrYield({ coupon, redemption, count: regular.count, firstShare: 1, firstTime, accrued, simple }, quote, frequency, yieldRequested);
+    return priceOrYield({ coupon, redemption, count: regular.count, firstShare: 1, firstTime, accrued, simple }, quote, frequency, name, observe);
 }
 
 function accruedCoupon(numbers: (number | undefined)[], system: DateSystem): Result {
@@ -160,7 +160,8 @@ function annualSecurity(name: string, numbers: (number | undefined)[], system: D
     const basis = Math.trunc(numbers[basisIndex] ?? 0);
     if (start.serial >= end.serial || basis < 0 || basis > 4) return '#NUM!';
     const year = daysInYear(start, end, basis, system);
-    const time = countDays(start, end, basis, system) / year;
+    const days = countDays(start, end, basis, system);
+    const time = days / year;
     if (interestAtMaturity) {
         const issue = securityDate(numbers[2]!, system);
         const rate = numbers[3]!;
@@ -179,7 +180,12 @@ function annualSecurity(name: string, numbers: (number | undefined)[], system: D
         case 'DISC': return (second - first) / second / time;
         case 'INTRATE': case 'YIELDDISC': return (second - first) / first / time;
         case 'PRICEDISC': return second * (1 - first * time);
-        case 'RECEIVED': return second * time < 1 ? first / (1 - second * time) : '#NUM!';
+        case 'RECEIVED': {
+            // Form the denominator in days, before dividing. For 365/100
+            // the rounded year fraction can leave a false positive residual.
+            const remaining=year-second*days;
+            return remaining>0 ? first/(remaining/year) : '#NUM!';
+        }
         default: return '#VALUE!';
     }
 }
@@ -212,9 +218,7 @@ function depreciation(name: string, values: (number | undefined)[], system: Date
         || rate! < 0 || basis < 0 || basis > 4) return '#NUM!';
     const available = cost! - salvage!;
     if (!rate || !available) return 0;
-    const february = (date: SecurityDate): SecurityDate => date.month === 2 && date.day === monthLength(date.year, 2, system)
-        ? { ...date, day: 30 } : date;
-    const days = basis === 0 || basis === 4 ? days360(february(start), february(end), basis === 4) : end.serial - start.serial;
+    const days = countDays(start, end, basis, system);
     const fraction = days / daysInYear(start, end, basis, system);
     if (name === 'AMORLINC') {
         const full = cost! * rate;
@@ -240,13 +244,13 @@ function depreciation(name: string, values: (number | undefined)[], system: Date
     return 0;
 }
 
-export function evaluateSecurityFunction(name: string, numbers: (number | undefined)[], system: DateSystem): Result {
+export function evaluateSecurityFunction(name: string, numbers: (number | undefined)[], system: DateSystem, observe?:Observer): Result {
     try {
         if (amorts.has(name)) return depreciation(name, numbers, system);
         if (treasuryBills.has(name)) return treasuryBill(name, numbers, system);
         if (annualSecurities.has(name)) return annualSecurity(name, numbers, system);
         if (name === 'ACCRINT') return accruedCoupon(numbers, system);
-        return couponSecurity(name, numbers, system);
+        return couponSecurity(name, numbers, system, observe);
     } catch (error) {
         if (error instanceof RangeError) return '#NUM!';
         throw error;

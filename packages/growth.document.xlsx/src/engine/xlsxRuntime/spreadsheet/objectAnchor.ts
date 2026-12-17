@@ -1,0 +1,61 @@
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+
+type Element = { name: {namespaceUri: string; localName: string}; children: {kind: string; value?: string}[] };
+const units = new Map([['mm',36000],['cm',360000],['in',914400],['pt',12700],['pc',152400],['pi',152400]]);
+
+export function xlsxObjectFlag(node: Element, name: string, fallback = false) {
+    const value = getOoxmlAttribute(node, '', name)?.trim();
+    if (value === undefined) return fallback;
+    if (value === '0' || value === 'false') return false;
+    if (value === '1' || value === 'true') return true;
+    throw new Error('Invalid XLSX ' + node.name.localName + ' ' + name);
+}
+
+function position(element: Element, name: string) {
+    const raw = element.children.filter(node => node.kind === 'text' || node.kind === 'cdata')
+        .map(node => node.value).join('').trim();
+    if (element.name.localName !== name || element.children.some(node => node.kind === 'element'))
+        throw new Error('Invalid XLSX anchor ' + name);
+    const measure = name.endsWith('Off') && /^(-?\d+(?:\.\d+)?)(mm|cm|in|pt|pc|pi)$/u.exec(raw);
+    const value = measure ? Math.round(Number(measure[1]) * units.get(measure[2]!)!) : Number(raw);
+    if ((!measure && !/^[+-]?\d+$/u.test(raw)) || !Number.isSafeInteger(value)
+        || value < -27273042329600 || value > 27273042316900)
+        throw new Error('Invalid XLSX anchor ' + name + ': ' + raw);
+    return value;
+}
+
+// P1 §18.3.1.1. The same anchor is used by commentPr and controlPr.
+// DrawingML offsets use EMUs or universal measures. Legacy VML uses pixels.
+export function parseXlsxObjectAnchor(host: Element, formControl = false) {
+    const ns = host.name.namespaceUri;
+    const xdr = ns === OOXML_NAMESPACE.strictSpreadsheetml
+        ? OOXML_NAMESPACE.strictSpreadsheetDrawing : OOXML_NAMESPACE.spreadsheetDrawing;
+    const anchors: Element[] = childOoxmlElements(host, ns, undefined);
+    if (anchors.length !== 1 || anchors[0]?.name.localName !== 'anchor')
+        throw new Error('XLSX ' + host.name.localName + ' requires one anchor');
+    const anchor = anchors[0];
+    const markers: Element[] = childOoxmlElements(anchor, undefined, undefined);
+    // Some Excel-produced Transitional controls wrap xdr marker fields
+    // with worksheet from/to. Keep this exception local to controlPr.
+    const paired = formControl && host.name.localName === 'controlPr' && ns === OOXML_NAMESPACE.spreadsheetml &&
+        markers.every(marker => marker.name.namespaceUri === ns);
+    if (markers.length !== 2 || markers[0]?.name.localName !== 'from' || markers[1]?.name.localName !== 'to'
+        || (!paired && markers.some(item => item.name.namespaceUri !== xdr)))
+        throw new Error('XLSX object anchor requires from and to');
+    const points = markers.map(marker => {
+        const values: Element[] = childOoxmlElements(marker, undefined, undefined);
+        if (values.length !== 4 || values.some(item => item.name.namespaceUri !== xdr))
+            throw new Error('Invalid XLSX anchor marker');
+        const column = position(values[0]!, 'col'), columnOffset = position(values[1]!, 'colOff');
+        const row = position(values[2]!, 'row'), rowOffset = position(values[3]!, 'rowOff');
+        if (column < 0 || column > 16383 || row < 0 || row > 1048575)
+            throw new Error('Invalid XLSX anchor cell');
+        return Object.freeze({column,columnOffset,row,rowOffset});
+    });
+    const order = getOoxmlAttribute(anchor, '', 'z-order')?.trim() ?? '0';
+    if (!/^\+?\d+$/u.test(order) || Number(order) > 0xffffffff)
+        throw new Error('Invalid XLSX anchor z-order: ' + order);
+    return Object.freeze({from:points[0]!, to:points[1]!, moveWithCells:xlsxObjectFlag(anchor,'moveWithCells'),
+        sizeWithCells:xlsxObjectFlag(anchor,'sizeWithCells'), zOrder:Number(order)});
+}

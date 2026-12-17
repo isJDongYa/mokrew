@@ -1,6 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetReview.mjs
 import { childOoxmlElements, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { layoutBoolean } from './layoutAttributes.js';
 import { validateXlsxPasswordVerifier, } from './workbookModel.js';
 import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxSequenceOfReferences, } from './cellReference.js';
 export const XLSX_IGNORED_ERROR_BOOLEAN_FIELDS = Object.freeze([
@@ -197,6 +198,7 @@ export function parseXlsxIgnoredErrors(container, namespaceUri, stableSheetId) {
             throw new Error('XLSX ignoredError sqref is required');
         return Object.freeze({
             id: `${stableSheetId}:ignored-error:${index}`,
+            ...layoutBoolean(element, 'misleadingFormat'),
             index,
             ranges: Object.freeze(parseXlsxSequenceOfReferences(rawRanges)),
             ...Object.fromEntries(XLSX_IGNORED_ERROR_BOOLEAN_FIELDS.map((field) => [
@@ -211,12 +213,13 @@ export const XLSX_WORKSHEET_PROTECTION_BOOLEAN_FIELDS = Object.freeze([
     'selectLockedCells', 'sort', 'autoFilter', 'pivotTables', 'selectUnlockedCells',
 ]);
 function protectionVerifier(element, label) {
+    // External XML whitespace is collapsed before checking the two bytes.
     const legacy = getOoxmlAttribute(element, undefined, 'password');
     const modern = parseXlsxModernPasswordVerifier(element, label);
     if (legacy === undefined) return modern;
     if (modern) throw new Error(`XLSX ${label} password verifier is ambiguous`);
-    if (!/^[0-9A-F]{4}$/iu.test(legacy)) throw new Error(`XLSX ${label} legacy password verifier is invalid`);
-    return Object.freeze({ kind: 'legacy', hash: legacy.toUpperCase() });
+    if (!/^[\t\n\r ]*[0-9A-F]{4}[\t\n\r ]*$/iu.test(legacy)) throw new Error(`XLSX ${label} legacy password verifier is invalid`);
+    return Object.freeze({ kind: 'legacy', hash: legacy.trim().toUpperCase() });
 }
 export function parseXlsxModernPasswordVerifier(element, label) {
     const algorithm = getOoxmlAttribute(element, undefined, 'algorithmName');
@@ -257,10 +260,10 @@ function optionalUnsignedAttribute(element, name) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         return undefined;
-    if (!/^\d+$/u.test(raw))
+    if (!/^(?:\+?\d+|-0+)$/u.test(raw.trim()))
         throw new Error(`XLSX ${name} must be an unsigned integer: ${raw}`);
     const value = Number(raw);
     if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF)
         throw new Error(`XLSX ${name} is out of range: ${raw}`);
-    return value;
+    return value || 0;
 }

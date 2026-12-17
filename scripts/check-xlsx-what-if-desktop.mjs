@@ -3,21 +3,26 @@ import {copyFileSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {doubleMatrix,singleMatrix,verifyWhatIf,whatIfFixture} from './check-xlsx-what-if.mjs';
+import {checkWhatIfActions,review,plan,whatIfButton} from './check-xlsx-what-if-actions.mjs';
 
-export const xlsxWhatIfFixtures=[whatIfFixture];
+export const xlsxWhatIfFixtures=[whatIfFixture,review,{source:whatIfFixture,name:plan}];
 const room='.sheet-what-if[role=dialog]';
 const grid='.worksheet-grid:not([hidden])';
 const ribbon='.document-ribbon:not([hidden])';
 const field=(part,caption)=>part+'[aria-label='+JSON.stringify(caption)+']';
 const sceneName='Capacity plan';
 
-export async function checkXlsxWhatIf({openOffice,reopenSavedOffice,saveDocument,evaluate,until,activeDocument,host,tree,gridValue,
-  project,pressEnter,hit,ui,valueOf,resize,shot,passed,savedChecklistSamples}) {
+export async function checkXlsxWhatIf(context) {
+  const {openOffice,reopenSavedOffice,saveDocument,evaluate,until,activeDocument,host,tree,gridValue,
+    project,pressEnter,hit,ui,valueOf,resize,shot,passed,savedChecklistSamples}=context;
   const {createXlsxDocumentSession:open}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
   const path=join(project,whatIfFixture);
-  const mode=()=>hit('enter native worksheet editing','.document-mode[aria-label="编辑"]');
+  const mode=async()=>{
+    if(!await evaluate('Boolean('+ui('.worksheet-formula-editing')+'?.getClientRects().length)'))
+      await hit('enter native worksheet editing','.document-mode[aria-label="编辑"]');
+  };
   const data=()=>hit('open Data ribbon',field(ribbon+' [role=tab]','数据'));
-  const launch=label=>hit('open '+label,field(ribbon+' button',label));
+  const launch=label=>whatIfButton(context,label);
   const control=(selector,label)=>field(room+' '+selector,label);
   const action=(label)=>hit(label,control('button',label));
   const close=()=>action('关闭');
@@ -43,7 +48,8 @@ export async function checkXlsxWhatIf({openOffice,reopenSavedOffice,saveDocument
     Array.from(r.cells,c=>Number(c.textContent))).flat().join(',')===${JSON.stringify(cells.flat().join(','))}`),
   'actual scenario result matrix matches every cell');
 
-  await resize(1790,1010);
+  await checkWhatIfActions(context);
+  await resize(2060,1010);
   await openOffice(whatIfFixture,grid);
   await value('A1','Capacity simulation plan');
   await value('D3',62);
@@ -68,17 +74,16 @@ export async function checkXlsxWhatIf({openOffice,reopenSavedOffice,saveDocument
   await value('D3',106);
 
   async function table(area,type,input1,input2,expected) {
-    await launch('模拟数据表');
+    await launch('模拟运算表');
     await set('模拟表区域',area);
-    await set('模拟表类型',type);
-    await set('第一输入单元格',input1);
-    if(input2) await set('第二输入单元格',input2);
+    if(type==='two')await set('输入行变量的引用单元格',input1);
+    await set('输入列变量的引用单元格',input2??input1);
     await action('预览');
     await matches(expected);
     await value(area.startsWith('E')?'F6':'I6','');
     await painted(room+' .sheet-what-if-results table');
     await shot('xlsx-100-'+type+'-data-table-preview');
-    await edit('insert the native what-if data-table group',()=>action('应用结果'));
+    await edit('insert the native what-if data-table group',()=>action('确定'));
     await absent(room,'native data table committed and preview closed');
   }
   await table('E5:F8','column','B3',undefined,singleMatrix);
@@ -89,18 +94,18 @@ export async function checkXlsxWhatIf({openOffice,reopenSavedOffice,saveDocument
   await value('K8',177);
 
   await launch('单变量求解');
-  await set('结果公式单元格','D3');
+  await set('目标单元格','D3');
   await set('可变单元格','B3');
   await set('目标值','162');
   await set('试算下界','0');
   await set('试算上界','80');
-  await action('预览');
+  await action('确定');
   await present(room+' [data-proposed="40"]','goal seek proposes the actual solved input');
   await value('B3',26);
   await value('D3',106);
   await painted(room+' [data-proposed="40"]');
   await shot('xlsx-100-native-goal-seek-preview');
-  await edit('apply the user-reviewed goal-seek result',()=>action('应用结果'));
+  await edit('apply the user-reviewed goal-seek result',()=>action('确定'));
   await value('B3',40);
   await value('D3',162);
   await saveDocument();
@@ -122,7 +127,7 @@ export async function checkXlsxWhatIf({openOffice,reopenSavedOffice,saveDocument
   await close();
   await pressEnter('.worksheet-formula > input:first-child','C3');
   await present(grid+' td[data-cell="C3"].worksheet-active-cell','select the rate parameter');
-  await edit('recalculate saved native data table after editing its parameter',()=>pressEnter('.worksheet-formula > input:last-child','5'));
+  await edit('recalculate saved native data table after editing its parameter',()=>pressEnter('.worksheet-formula-input','5'));
   await value('F6',52);
   await value('F8',177);
   await value('I6',22);

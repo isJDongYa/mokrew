@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
@@ -10,8 +10,8 @@ const sheetGrid = '.worksheet-grid td[data-cell="B3"]';
 const preview = '.spreadsheet-print-preview';
 const paper = preview + ' .sheet-paper-surface';
 const operation = label => `.document-ribbon [data-office-command=${JSON.stringify(label)}]:not(:disabled)`;
-const menu = label => `[role=menuitem][aria-label=${JSON.stringify(label)}]:not(:disabled)`;
-const editor = '.form-popover';
+const menu = label => `[role^=menuitem][aria-label=${JSON.stringify(label)}]:not(:disabled)`;
+const editor = 'dialog.sheet-page-setup[open]';
 
 export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocument, saveDocument, evaluate, until, shot, passed,
   hit, click, valueOf, resize, project, savedChecklistSamples, host, ui, waitForForm, pressEnter, call, tree }) {
@@ -54,7 +54,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await until(() => evaluate('Boolean(' + ui('.worksheet-formula-editing') + ')'), 'the editable workbook is painted');
   const showPrint = async () => {
     await hit('workbook file menu', '.document-ribbon:not([hidden]) .office-file-menu');
-    await hit('actual spreadsheet print dialog', menu('打印'));
+    await hit('actual spreadsheet print dialog', menu('打印设置'));
     await until(() => evaluate('Boolean(' + ui(preview + ' button[aria-label="导出 PDF"]:not(:disabled)') + ')'), 'all requested sheets are painted');
   };
   const selectScope = async (scope, predicate) => {
@@ -70,8 +70,44 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
     await pressEnter('.worksheet-formula > input:first-child', range);
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   };
+  // The name box reports the current anchor during navigation. Read the actual
+  // selected cells and keyboard owner, both before and after the modal.
+  const selectedCells=()=>evaluate(`[...document.querySelectorAll('.worksheet-grid td[aria-selected="true"]')].map(td=>td.dataset.cell)`);
+  const nameBox=()=>evaluate(ui('.worksheet-formula > input:first-child')+'.value');
+  const renderPages=()=>evaluate(`[...document.querySelectorAll(${JSON.stringify(paper)})].map(page=>({
+    width:page.offsetWidth,height:page.offsetHeight,
+    cells:[...page.querySelectorAll('td[title]')].map(td=>[td.title,td.textContent,td.offsetWidth,td.offsetHeight])
+  }))`);
+  const scroll=()=>evaluate(ui('.worksheet-grid .worksheet-scroll')+'.scrollTop');
+  const printSheet=async label=>{
+    const directory=join(project,'printed-'+label);
+    mkdirSync(directory);
+    const file=join(directory,name.replace(/\.xlsx$/u,'.pdf'));
+    await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:directory});
+    await hit('export the printed area at '+label,preview+' button[aria-label="导出 PDF"]');
+    await until(()=>existsSync(file),'worksheet PDF at '+label,30000);
+    const output=await host.runtime.dispatch('document.open',{path:file});
+    const pages=(await host.runtime.dispatch('document.preview',{id:output.id,view:'text'})).content.pages;
+    assert.equal(pages.length,5);
+    if(savedChecklistSamples)copyFileSync(file,join(savedChecklistSamples,'worksheet-'+label+'.pdf'));
+    return pages.map(page=>page.text);
+  };
+  await evaluate('(()=>{let items=[];Object.defineProperty(navigator,"clipboard",{configurable:true,value:{write:async rows=>{items=rows},read:async()=>items}})})()');
   await select('B2:C4');
+  const initialOwner=await nameBox();
+  assert.equal(initialOwner,'B2');
+  const initialSelection=await selectedCells();
+  assert.deepEqual(initialSelection,['B2','C2','B3','C3','B4','C4']);
+  const initialScroll=await scroll();
+  const workbookId = await activeDocument();
+  const baseline = await host.runtime.dispatch('document.status',{id:workbookId});
+  const copy = '.worksheet-grid .worksheet-copy-outline';
+  const modifier = process.platform==='darwin' ? 4 : 2;
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:modifier});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'c',code:'KeyC',windowsVirtualKeyCode:67,modifiers:modifier});
+  await until(()=>evaluate('Boolean('+ui(copy)+')'),'native copy marks are present before entering print preview');
   await showPrint();
+  assert.equal(await evaluate('Boolean('+ui(preview+' :is(.worksheet-copy-outline,.worksheet-active-cell,.worksheet-paste-options,[data-sheet-difference],[data-sheet-reference-color])')+')'),false);
   assert.equal(await countPages(), 5);
   assert.equal(await evaluate(`(() => { const node = ${ui(sheets(1))}; const box = node.getBoundingClientRect();
     return Math.abs(box.width / box.height - ${f(1).width / f(1).height}) < .01 && box.height > 400; })()`), true, 'whole landscape sheets retain their physical aspect ratio in the preview stack');
@@ -87,8 +123,22 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   assert.equal(await evaluate(ui(sheets(1)) + '.dataset.monochrome'), 'true');
   assert.equal(await evaluate('getComputedStyle(' + ui(zone(1, 'header', 'left') + ' span:last-child') + ').color'), 'rgb(64, 64, 64)');
   await shot('xlsx-49-authored-print-layout');
+  const originalPages=await renderPages();
+  const originalPdf=await printSheet('top');
   await selectScope('workbook', 'document.querySelectorAll(' + JSON.stringify(paper) + ').length === 6');
   assert.equal(await visibleText(paper + '[data-sheet="Daily totals"] td[title="B4"]'), '25');
+  const allDownloads = join(project,'printed-workbook-output');
+  mkdirSync(allDownloads);
+  await call('Page.setDownloadBehavior',{behavior:'allow',downloadPath:allDownloads});
+  const allPdf = join(allDownloads,name.replace(/\.xlsx$/u,'.pdf'));
+  await hit('export the actual six-page workbook PDF',preview+' button[aria-label="导出 PDF"]');
+  await until(()=>existsSync(allPdf),'whole workbook PDF downloads',30_000);
+  const wholeOutput = await host.runtime.dispatch('document.open',{path:allPdf});
+  const printed = (await host.runtime.dispatch('document.preview',{id:wholeOutput.id,view:'text'})).content.pages;
+  assert.equal(printed.length,6);
+  assert.match(printed[0].text,/Survey cover/u);
+  assert.match(printed[5].text,/25/u);
+  if (savedChecklistSamples) copyFileSync(allPdf,join(savedChecklistSamples,'xlsx-visual-118-whole-workbook.pdf'));
   await selectScope('selection', 'document.querySelectorAll(' + JSON.stringify(paper) + ').length === 1');
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(paper + ' td[title]')}), td => td.title)`), ['B2','C2','B3','C3','B4','C4']);
   const downloads = join(project, 'printed-output');
@@ -107,8 +157,26 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   assert.doesNotMatch(pdfText, /North basin spring survey/u);
   await call('Page.setDownloadBehavior', { behavior: 'default' });
   await close();
+  await until(()=>evaluate('document.activeElement === '+ui('.worksheet-grid .worksheet-cell-input')),
+    'closing print restores keyboard focus to the grid');
+  assert.equal(await nameBox(),initialOwner);
+  assert.deepEqual(await selectedCells(),initialSelection);
+  await evaluate(ui('.worksheet-grid .worksheet-scroll')+'.scrollTop += 420');
+  await until(async()=>await scroll()>initialScroll+160,'scroll the data away from the paper origin');
+  const laterScroll=await scroll();
+  await showPrint();
+  const laterPages=await renderPages();
+  assert.deepEqual(laterPages,originalPages);
+  const laterPdf=await printSheet('scrolled');
+  assert.deepEqual(laterPdf,originalPdf);
+  await call('Page.setDownloadBehavior',{behavior:'default'});
+  await close();
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'scroll-pages.json'),JSON.stringify({
+    initialOwner,initialSelection,initialScroll,laterScroll,originalPages,laterPages,originalPdf,laterPdf,
+  },null,2));
+  assert.equal((await host.runtime.dispatch('document.status',{id:workbookId})).revision,baseline.revision);
 
-  await hit('page layout ribbon', '.document-ribbon-tabs [role=tab][aria-label="页面布局"]');
+  await hit('page layout ribbon', '.document-ribbon-tabs [role=tab][data-office-tab="layout"]');
   const projection = async () => (await host.runtime.dispatch('document.preview', { id: await activeDocument(), view: 'workbench' })).content.workbook.sheets[0];
   const mutate = async (caption, action, verify) => {
     const id = await activeDocument();
@@ -135,29 +203,34 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   }, verify);
   const form = (caption, values, verify) => mutate(caption, async () => {
     await hit(caption, operation(caption));
-    for (const [label, value] of Object.entries(values)) await valueOf(editor + ' [aria-label=' + JSON.stringify(label) + ']', value);
+    await until(()=>evaluate('Boolean('+ui(editor)+')'),caption+' page setup');
+    for (const [label, value] of Object.entries(values)) {
+      const selector=editor+' [aria-label='+JSON.stringify(label)+']';
+      await valueOf(selector, value);
+      await evaluate(ui(selector)+'.dispatchEvent(new Event("input",{bubbles:true}))');
+    }
     await evaluate(ui(editor + ' form') + '.requestSubmit()');
-    await waitForForm();
+    await until(()=>evaluate('!'+ui(editor)),caption+' close');
   }, verify);
-  await command('清除打印区域', data => !data.printArea);
+  await choose('打印区域', '清除打印区域', data => !data.printArea);
   await select('A1:G20');
-  await command('设置打印区域', data => data.printArea === "'Field report'!$A$1:$G$20");
-  await form('重复打印标题', { 行范围:'$1:$2',列范围:'$A:$B' }, data => data.printTitles === "'Field report'!$1:$2,'Field report'!$A:$B");
+  await choose('打印区域', '设置打印区域', data => data.printArea === "'Field report'!$A$1:$G$20");
+  await form('打印标题', { 顶端标题行:'$1:$2',左端标题列:'$A:$B' }, data => data.printTitles === "'Field report'!$1:$2,'Field report'!$A:$B");
   const breakPositions = (data, axis) => data.printSettings[axis + 'Breaks'].breaks.map(item => item.position);
   await select('F11');
-  await command('插入行分页符', data => breakPositions(data, 'row').join(',') === '9,10');
-  await command('插入列分页符', data => breakPositions(data, 'column').join(',') === '4,5');
+  await choose('分页符', '插入行分页符', data => breakPositions(data, 'row').join(',') === '9,10');
+  await choose('分页符', '插入列分页符', data => breakPositions(data, 'column').join(',') === '4,5');
   await select('F11');
-  await choose('移除当前分页符', '移除行分页符', data => breakPositions(data, 'row').join(',') === '9'
+  await choose('分页符', '移除行分页符', data => breakPositions(data, 'row').join(',') === '9'
     && breakPositions(data, 'column').join(',') === '4,5');
   await choose('纸张大小', 'A3', data => data.printSettings.pageSetup.paperSize === 8);
-  await command('纵向纸张', data => data.printSettings.pageSetup.orientation === 'portrait');
-  await form('页边距', { '左（英寸）':'0.55', '下（英寸）':'0.82' }, data => data.printSettings.margins.left === .55 && data.printSettings.margins.bottom === .82);
-  await form('编辑页眉', { 首页:'&LNorth basin&C&"Arial,Bold"Revised cover&R&P' }, data => data.printSettings.headerFooter.firstHeader.raw.includes('Revised cover'));
-  await form('编辑页脚', { 偶数页:'&LVerified&CPage &P+2&RShift lead' }, data => data.printSettings.headerFooter.evenFooter.raw.includes('Shift lead'));
+  await choose('纸张方向','纵向', data => data.printSettings.pageSetup.orientation === 'portrait');
+  await form('页面设置', { '左 (cm)':'1.397', '下 (cm)':'2.0828' }, data => Math.abs(data.printSettings.margins.left - .55)<1e-10 && Math.abs(data.printSettings.margins.bottom - .82)<1e-10);
+  await form('页眉和页脚', { 预览页:'first', '页眉 first':'&LNorth basin&C&"Arial,Bold"Revised cover&R&P' }, data => data.printSettings.headerFooter.firstHeader.raw.includes('Revised cover'));
+  await form('页眉和页脚', { 预览页:'even', '页脚 even':'&LVerified&CPage &P+2&RShift lead' }, data => data.printSettings.headerFooter.evenFooter.raw.includes('Shift lead'));
   await command('打印网格线', data => data.printSettings.options.gridLines === false);
   await command('打印行列标题', data => data.printSettings.options.headings === false);
-  await form('适应页数', { 横向页数:'1', 纵向页数:'2' }, data => data.fitToPage && data.printSettings.pageSetup.fitToWidth === 1 && data.printSettings.pageSetup.fitToHeight === 2);
+  await form('页面设置', { 缩放方式:'fit', 横向页数:'1', 纵向页数:'2' }, data => data.fitToPage && data.printSettings.pageSetup.fitToWidth === 1 && data.printSettings.pageSetup.fitToHeight === 2);
   await showPrint();
   assert.ok((await countPages()) <= 2, 'fitting reduces the paper stack to the requested height');
   assert.ok(await visibleText(sheets(1) + ' td[title="G1"]'), 'the rightmost selected column fits on the first horizontal page');
@@ -168,8 +241,12 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   assert.deepEqual([options(fitted).pageSetup.fitToWidth, options(fitted).pageSetup.fitToHeight], [1, 2]);
   assert.ok(fitted.readWorkbookView({ view: 'print', sheet: sheetId, page: 1 }).count <= 2);
   if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'xlsx-49-fitted-print-roundtrip.xlsx'));
-  await form('打印缩放', { 百分比:'91' }, data => !data.fitToPage && data.printSettings.pageSetup.scale === 91);
+  await form('页面设置', { 缩放方式:'scale', '打印比例 (%)':'91' }, data => !data.fitToPage && data.printSettings.pageSetup.scale === 91);
   await choose('打印顺序', '先纵向后横向', data => data.printSettings.pageSetup.pageOrder === 'downThenOver');
+  await hit('undo the native print order change','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await until(async()=>(await projection()).printSettings.pageSetup.pageOrder==='overThenDown','undo restores the format-defined print order');
+  await hit('redo the native print order change','.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await until(async()=>(await projection()).printSettings.pageSetup.pageOrder==='downThenOver','redo restores the selected print order');
   await saveDocument();
 
   const after = read();
@@ -201,6 +278,7 @@ export async function checkXlsxPrint({ openOffice, reopenSavedOffice, activeDocu
   await shot('xlsx-49-print-settings-reopened');
   await close();
   if (savedChecklistSamples) copyFileSync(file, join(savedChecklistSamples, 'xlsx-49-native-print-roundtrip.xlsx'));
+  console.log('XLSX-118 XLSX-UI-030: worksheet, selection and whole workbook PDF scope, native print order and history, clean output and restored grid checked.');
   passed(...[288,289,290,291,292,293,294,295,296,297,298,299,300,301,303,304,305,306].map(id => 'XLSX-P' + id),
     ...[297,298,299,300,301,302,304,305,306,307,308,309,310,311,312,313,314,315,316,317].map(id => 'XLSX-E' + id),
     'XLSX-R068', 'XLSX-R070', 'XLSX-R077', 'XLSX-R078', 'XLSX-R079');

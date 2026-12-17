@@ -17,6 +17,8 @@ export const OOXML_NAMESPACE = Object.freeze({
     strictSpreadsheetml: 'http://purl.oclc.org/ooxml/spreadsheetml/main',
     presentationml: 'http://schemas.openxmlformats.org/presentationml/2006/main',
     strictPresentationml: 'http://purl.oclc.org/ooxml/presentationml/main',
+    spreadsheetNumberFormat16: 'http://schemas.microsoft.com/office/spreadsheetml/2015/02/main',
+    spreadsheetMisleadingFormat: 'http://schemas.microsoft.com/office/spreadsheetml/2018/08/main',
     spreadsheet2010AdditionalCharacteristics: 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac',
     spreadsheet2010DataValidation: 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main',
     spreadsheet2012DataValidationList: 'http://schemas.microsoft.com/office/spreadsheetml/2011/1/ac',
@@ -49,8 +51,11 @@ export const OOXML_NAMESPACE = Object.freeze({
     chart: 'http://schemas.openxmlformats.org/drawingml/2006/chart',
     strictChart: 'http://purl.oclc.org/ooxml/drawingml/chart',
     chartDrawing: 'http://schemas.openxmlformats.org/drawingml/2006/chartDrawing',
+    strictChartDrawing: 'http://purl.oclc.org/ooxml/drawingml/chartDrawing',
     diagram: 'http://schemas.openxmlformats.org/drawingml/2006/diagram',
+    strictDiagram: 'http://purl.oclc.org/ooxml/drawingml/diagram',
     spreadsheetDrawing: 'http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing',
+    strictSpreadsheetDrawing: 'http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing',
     lockedCanvas: 'http://schemas.openxmlformats.org/drawingml/2006/lockedCanvas',
     strictLockedCanvas: 'http://purl.oclc.org/ooxml/drawingml/lockedCanvas',
     wordprocessingGroup: 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup',
@@ -161,7 +166,14 @@ export const SUPPORTED_DOCX_NAMESPACES = new Set([
     OOXML_NAMESPACE.xmlns,
     OOXML_NAMESPACE.mokrewWordIdentifiers,
 ]);
+const strictSheetDrawingNamespaces = new Set([
+    OOXML_NAMESPACE.strictChartDrawing,
+    OOXML_NAMESPACE.strictDiagram,
+    OOXML_NAMESPACE.strictSpreadsheetDrawing,
+]);
 export const SUPPORTED_XLSX_NAMESPACES = new Set([
+    ...strictSheetDrawingNamespaces,
+    OOXML_NAMESPACE.strictLockedCanvas,
     ...packageNamespaces,
     ...spreadsheetNamespaces,
     ...drawingNamespaces,
@@ -170,6 +182,8 @@ export const SUPPORTED_XLSX_NAMESPACES = new Set([
     OOXML_NAMESPACE.officeVml,
     OOXML_NAMESPACE.xml,
     OOXML_NAMESPACE.xmlns,
+    OOXML_NAMESPACE.spreadsheetNumberFormat16,
+    OOXML_NAMESPACE.spreadsheetMisleadingFormat,
     OOXML_NAMESPACE.spreadsheet2010AdditionalCharacteristics,
     OOXML_NAMESPACE.spreadsheet2010DataValidation,
     OOXML_NAMESPACE.spreadsheet2012DataValidationList,
@@ -205,7 +219,7 @@ export function classifyOoxmlName(name) {
         family = 'spreadsheetml';
     else if (presentationNamespaces.has(namespaceUri))
         family = 'presentationml';
-    else if (drawingNamespaces.has(namespaceUri) || namespaceUri === OOXML_NAMESPACE.strictLockedCanvas)
+    else if (drawingNamespaces.has(namespaceUri) || strictSheetDrawingNamespaces.has(namespaceUri) || namespaceUri === OOXML_NAMESPACE.strictLockedCanvas)
         family = 'drawingml';
     else if (namespaceUri === OOXML_NAMESPACE.math || namespaceUri === OOXML_NAMESPACE.strictMath)
         family = 'mathml';

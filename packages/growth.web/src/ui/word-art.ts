@@ -1,3 +1,4 @@
+import { drawingTextWarpPaths } from '@mokrew/document/drawing/shape-geometry-core';
 import { object, numeric, records, stringValue } from './office-ribbon.js';
 import type { Fields, OfficeOption, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';
@@ -49,7 +50,7 @@ function wordArtPath(preset: string, width: number, height: number): string | un
     case 'textArchDown': return 'M ' + left + ' ' + height * 0.43 + ' Q ' + middle + ' ' + height * 1.18 + ' ' + right + ' ' + height * 0.43;
     case 'textWave1': return 'M ' + left + ' ' + height * 0.65 + ' C ' + width * 0.29 + ' ' + height * 0.04
       + ' ' + width * 0.70 + ' ' + height * 1.10 + ' ' + right + ' ' + height * 0.57;
-    default: return undefined;
+    default: return drawingTextWarpPaths(preset,[],width,height)[0];
   }
 }
 

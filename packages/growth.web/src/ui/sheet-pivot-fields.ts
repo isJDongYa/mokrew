@@ -1,30 +1,47 @@
-import { button,element,field,textButton } from './dom.js';
+import { sheetRange } from '@mokrew/document/sheet-layout';
+import { button,element,field,input,textButton } from './dom.js';
 import { officeLabel,type Caption } from './office-ribbon.js';
 import type { SheetSelection } from './office-workbench.js';
 import type { Workbench } from './web.js';
+import {mountQueryPivot,type QueryReport} from './sheet-query-pivot.js';
 
 type Fields=Record<string,unknown>;
-type Axis='row'|'column'|'value';
+type Axis='row'|'column'|'value'|'filter';
+type Options={rowSort:string;columnSort:string;layout:string;style?:Record<string,boolean|string>;caption:string;summary:string;summaryTop:boolean;showAll:boolean;
+  insertBlankRow:boolean;insertPageBreak:boolean;showDataAs:string;baseField:number;baseItem:number;numberFormatId:number;
+  filter:number|null;selected:number|null};
 type Pivot={id:string;name:string;range:string;cacheId:number;records:number;dependentReports:string[];
-  fields:{index:number;name:string}[];rows:number;columns:number|null;values:number;subtotal:string;
+  presentation:Options;fields:{index:number;name:string;items:string[]}[];rows:number;columns:number|null;values:number;subtotal:string;
   dateFields:number[];grouping:{field:number;unit:string}|null;error?:string};
 
 export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:SheetSelection,
-    query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>) {
+    query:(fields:Fields,signal:AbortSignal)=>Promise<Fields>,apply:(command:Fields)=>Promise<void>,
+    dock?:{wrapper:HTMLElement;design:boolean;current:()=>SheetSelection|undefined;again:()=>void}) {
   const local=(caption:Caption)=>officeLabel(app,caption);
   const title=local(['透视字段布局','Pivot fields and layout']);
   const panel=element('div','menu form-popover sheet-pivot-fields');
   panel.setAttribute('role','dialog');
   panel.setAttribute('aria-label',title);
+  const content=element('div','sheet-pivot-panel-content');
   const source=element('div','sheet-pivot-field-list');
   const axes=element('div','sheet-pivot-axis-list');
   const status=element('p','muted sheet-data-status');
   status.setAttribute('role','status');
+  const required=element('p','muted sheet-data-status',local(['请保留行字段和值字段。','Choose a row field and a value field.']));
+  required.hidden=true;
   const tools=element('div','sheet-data-actions');
   const save=textButton(local(['应用透视字段','Apply pivot fields']),()=>void commit(false),'check');
   const refresh=textButton(local(['刷新共享缓存','Refresh shared cache']),()=>void commit(true),'refresh-cw');
-  tools.append(button(app.tr('close'),()=>app.popups.close(true),'x'),refresh,save);
-  panel.append(element('strong','',title),status,source,axes,tools);
+  const search=input(local(['搜索字段','Search fields']),'','search');
+  const details=element('details','sheet-pivot-preferences');
+  details.open=!!dock?.design;
+  details.append(element('summary','',local(['布局、分类汇总与值显示','Layout, subtotals and value display'])));
+  let collect:()=>Options;
+  let syncOptions=()=>{};
+  let close=()=>app.popups.close(true);
+  tools.append(button(app.tr('close'),()=>close(),'x'),refresh,save);
+  content.append(element('strong','',title),status,search,source,axes,details,required,tools);
+  panel.append(content);
   const controller=new AbortController();
   const context={view:'pivotRevision',sheetId:selection.sheet,cell:selection.cell};
   let value:Pivot|undefined;
@@ -35,11 +52,41 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
   let busy=false;
   const transfer='text/x-mokrew-pivot-field';
 
-  app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',()=>controller.abort());
+  if (dock) {
+    app.popups.closeAll();
+    dock.wrapper.querySelector<HTMLElement>('.sheet-pivot-dock')?.dispatchEvent(new Event('dismiss'));
+    panel.className='sheet-pivot-fields sheet-pivot-dock';
+    dock.wrapper.append(panel);
+    const observe=new MutationObserver(()=>{
+      const point=dock.current();
+      const area=value&&sheetRange(value.range);
+      if(!panel.isConnected || !point || point.sheet!==selection.sheet || area &&
+        (point.row<area.start.row || point.row>area.end.row || point.column<area.start.column || point.column>area.end.column))close();
+    });
+    observe.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-selected']});
+    close=()=>{observe.disconnect();controller.abort();panel.remove()};
+    panel.addEventListener('dismiss',close);
+    panel.onkeydown=event=>{if(event.key==='Escape')close()};
+  } else app.popups.open(anchor.getBoundingClientRect(),panel,true,false,'bottom',()=>controller.abort());
+  search.oninput=()=>{
+    for(const node of source.querySelectorAll<HTMLElement>('[data-pivot-field]'))
+      node.hidden=!node.textContent?.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase());
+  };
   void query(context,controller.signal).then(result=>{
     if(controller.signal.aborted)return;
     value=result as unknown as Pivot;
     if(value.error){status.textContent=value.error;return}
+    if(result.query===true){
+      const report=result as unknown as QueryReport;
+      mountQueryPivot(app,panel,report,close,async queryFields=>{
+        await apply({kind:'sheet.revisePivotFields',sheetId:selection.sheet,pivotId:report.id,
+          queryFields:{...queryFields,digest:report.digest}});
+        const remount=panel.isConnected;
+        close();
+        if(dock&&remount)requestAnimationFrame(dock.again);
+      },controller.signal);
+      return;
+    }
     mount(value);
   }).catch(report);
   status.textContent=local(['正在读取原生透视字段…','Reading native pivot fields…']);
@@ -54,6 +101,15 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       const node=element('span','sheet-pivot-drag-field',item.name);
       node.dataset.pivotField=String(item.index);
       node.draggable=true;
+      const checked=input(item.name,'','checkbox');
+      checked.onchange=()=>{
+        if (!choices)return;
+        const id=String(item.index);
+        const axis=(Object.keys(choices) as Axis[]).find(key=>choices![key].value===id);
+        if(axis)assign(axis,'');
+        else assign(!choices.row.value?'row':!choices.value.value?'value':!choices.column.value?'column':'filter',id);
+      };
+      node.prepend(checked);
       node.addEventListener('dragstart',event=>{
         event.dataTransfer?.setData(transfer,String(item.index));
         if(event.dataTransfer)event.dataTransfer.effectAllowed='move';
@@ -69,9 +125,17 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       const zone=field(name,dropdown);
       zone.dataset.pivotAxis=axis;
       zone.addEventListener('dragover',event=>{
-        if(event.dataTransfer?.types.includes(transfer))event.preventDefault();
+        if(!busy && event.dataTransfer?.types.includes(transfer)){
+          event.preventDefault();
+          event.dataTransfer.dropEffect='move';
+          zone.setAttribute('data-drop-target','');
+        }
+      });
+      zone.addEventListener('dragleave',event=>{
+        if (!(event.relatedTarget instanceof Node) || !zone.contains(event.relatedTarget)) zone.removeAttribute('data-drop-target');
       });
       zone.addEventListener('drop',event=>{
+        zone.removeAttribute('data-drop-target');
         if(busy)return;
         const item=event.dataTransfer?.getData(transfer)??'';
         if(!fields.some(field=>String(field.index)===item))return;
@@ -83,7 +147,9 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       return dropdown;
     };
     choices={row:select('row',['行字段','Row field'],model.rows),column:select('column',['列字段','Column field'],model.columns),
-      value:select('value',['值字段','Value field'],model.values)};
+      value:select('value',['值字段','Value field'],model.values),
+      filter:select('filter',['筛选器','Filter'],model.presentation.filter)};
+    panel.addEventListener('dragend',()=>{ for(const zone of axes.children) zone.removeAttribute('data-drop-target') });
     subtotal=element('select');
     const summaryName=local(['值汇总方式','Summarize values by']);
     subtotal.setAttribute('aria-label',summaryName);
@@ -102,6 +168,94 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       ['quarters',['按季度','By quarter']],['years',['按年份','By year']],
     ] as const).map(([unit,label])=>new Option(local(label),unit)));
     axes.append(field(groupCaption,grouping));
+    const settings=model.presentation;
+    const t=(zh:string,en:string)=>local([zh,en]);
+    function option(label:string,list:string[][],initial?:string) {
+      const node=element('select');
+      node.setAttribute('aria-label',label);
+      node.append(...list.map(([v,text])=>new Option(text,v)));
+      if (initial!=null)node.value=initial;
+      details.append(field(label,node));
+      return node;
+    }
+    function toggle(label:string,initial:unknown) {
+      const node=input(label,'','checkbox');
+      node.checked=!!initial;
+      details.append(field(label,node));
+      return node;
+    }
+    const selected=element('select');
+    selected.setAttribute('aria-label',t('筛选项','Filter item'));
+    axes.append(field(t('筛选项','Filter item'),selected));
+    const caption=input(t('显示名称','Display name'),settings.caption);
+    details.append(field(t('显示名称','Display name'),caption));
+    const layout=option(t('报表布局','Report layout'),[['compact',t('紧凑','Compact')],['outline',t('大纲','Outline')],['tabular',t('表格','Tabular')]],settings.layout);
+    const orders=[['manual',t('默认顺序','Default order')],['ascending',t('升序','Ascending')],['descending',t('降序','Descending')]];
+    const rowSort=option(t('行标签排序','Sort row labels'),orders,settings.rowSort);
+    const columnSort=option(t('列标签排序','Sort column labels'),orders,settings.columnSort);
+    const summary=option(t('分类汇总','Subtotals'),[['auto',t('自动','Automatic')],['none',t('无','None')],['sum',t('求和','Sum')],
+      ['countA',t('计数','Count')],['avg',t('平均值','Average')],['max',t('最大值','Max')],['min',t('最小值','Min')],
+      ['product',t('乘积','Product')],['count',t('数值计数','Count numbers')],['stdDev','StdDev'],['stdDevP','StdDevP'],['var','Var'],['varP','VarP']],settings.summary);
+    const summaryTop=toggle(t('组顶部显示汇总','Subtotals at top'),settings.summaryTop);
+    const syncSubtotals=()=>{
+      summaryTop.disabled=layout.value==='tabular'||summary.value==='none';
+    };
+    layout.addEventListener('change',syncSubtotals);
+    summary.addEventListener('change',syncSubtotals);
+    syncSubtotals();
+    const showAll=toggle(t('显示无数据的项','Show items without data'),settings.showAll);
+    const blank=toggle(t('每项后插入空行','Blank row after each item'),settings.insertBlankRow);
+    const page=toggle(t('每项后插入分页符','Page break after each item'),settings.insertPageBreak);
+    const show=option(t('值显示方式','Show values as'),[['normal',t('无计算','Normal')],['percentOfTotal',t('总计百分比','% of grand total')],
+      ['percentOfRow',t('行汇总百分比','% of row')],['percentOfCol',t('列汇总百分比','% of column')],['difference',t('差异','Difference from')],
+      ['percent',t('百分比','% of')],['percentDiff',t('差异百分比','% difference from')],['runTotal',t('按字段汇总','Running total')],['index',t('指数','Index')]],settings.showDataAs);
+    const base=option(t('基准字段','Base field'),[]),item=option(t('基准项','Base item'),[]);
+    const formats=[['0',t('常规','General')],['1','0'],['2','0.00'],['3','#,##0'],['4','#,##0.00'],['9','0%'],['10','0.00%']];
+    if(!formats.some(([id])=>id===String(settings.numberFormatId)))formats.push([String(settings.numberFormatId),t('原格式','Original format')]);
+    const number=option(t('值数字格式','Value number format'),formats,String(settings.numberFormatId));
+    const styleNames=['Light','Medium','Dark'].flatMap(name=>Array.from({length:28},(_,i)=>'PivotStyle'+name+(i+1)));
+    const original=String(settings.style?.name??'PivotStyleLight16');
+    if(!styleNames.includes(original))styleNames.unshift(original);
+    const style=option(t('透视表样式','Pivot style'),styleNames.map(name=>[name,name]),original);
+    const flags=[
+      ['showRowHeaders',t('行标题','Row headers')],['showColumnHeaders',t('列标题','Column headers')],
+      ['showRowStripes',t('镶边行','Banded rows')],['showColumnStripes',t('镶边列','Banded columns')],
+    ].map(([key,name])=>({key:key!,node:toggle(name!,settings.style?.[key!])}));
+    const members=(node:HTMLSelectElement,index:string,all:boolean,initial:number|null)=>{
+      if (node.dataset.field===index)return;
+      node.dataset.field=index;
+      const list=index!==''?fields[Number(index)]?.items??[]:[];
+      node.replaceChildren(...(all?[new Option(t('全部','All'),'')]:[]),...list.map((name,i)=>new Option(name,String(i))));
+      if(!all&&list.length)node.append(new Option(t('上一项','Previous item'),'1048828'),new Option(t('下一项','Next item'),'1048829'));
+      if(initial!=null&&[...node.options].some(option=>option.value===String(initial)))node.value=String(initial);
+    };
+    syncOptions=()=>{
+      if(!choices)return;
+      summaryTop.disabled=summary.value==='none'||layout.value==='tabular';
+      members(selected,choices.filter.value,true,settings.filter===Number(choices.filter.value)?settings.selected:null);
+      selected.disabled=!choices.filter.value;
+      columnSort.disabled=!choices.column.value;
+      const chosen=base.value||String(settings.baseField);
+      const indexes=[choices.row.value,choices.column.value].filter(Boolean);
+      base.replaceChildren(...indexes.map(id=>new Option(fields[Number(id)]?.name,id)));
+      if (indexes.includes(chosen))base.value=chosen;
+      members(item,base.value,false,settings.baseItem);
+      base.disabled=!['difference','percent','percentDiff','runTotal'].includes(show.value);
+      item.disabled=base.disabled||show.value==='runTotal';
+      for(const control of source.querySelectorAll<HTMLInputElement>('input')){
+        const id=control.parentElement?.dataset.pivotField;
+        control.checked=Object.values(choices).some(choice=>choice.value===id);
+      }
+    };
+    show.onchange=()=>{if (show.value.startsWith('percent'))number.value='10';syncOptions()};
+    layout.onchange=summary.onchange=base.onchange=syncOptions;
+    collect=()=>({rowSort:rowSort.value,columnSort:columnSort.value,caption:caption.value.trim(),summary:summary.value,summaryTop:summaryTop.checked,layout:layout.value,
+      showAll:showAll.checked,insertBlankRow:blank.checked,insertPageBreak:page.checked,numberFormatId:Number(number.value),
+      showDataAs:show.value,baseField:Number(base.value),baseItem:Number(item.value),
+      filter:!choices?.filter.value?null:Number(choices.filter.value),selected:selected.value===''?null:Number(selected.value),
+      style:{name:style.value,...Object.fromEntries(flags.map(f=>[f.key,f.node.checked]))}});
+    syncOptions();
+    refresh.dataset.hint=model.dependentReports.join(' · ');
     updateGrouping();
     status.textContent=model.name+' · '+model.range+' · '+local([
       model.records+' 条缓存记录 · '+model.dependentReports.length+' 份共享报表',
@@ -128,7 +282,10 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
     activeDate=selectedDate;
   }
   function enable() {
-    save.disabled=busy||!value||Boolean(value.error)||!choices?.row.value||!choices.value.value;
+    syncOptions();
+    const incomplete=Boolean(choices&&(!choices.row.value||!choices.value.value));
+    required.hidden=!incomplete;
+    save.disabled=busy||!value||Boolean(value.error)||incomplete;
     refresh.disabled=busy||!value||Boolean(value.error);
   }
   async function commit(rebuild:boolean) {
@@ -140,9 +297,11 @@ export function openSheetPivotFields(app:Workbench,anchor:HTMLElement,selection:
       await apply({kind:rebuild?'sheet.refreshPivotCache':'sheet.revisePivotFields',sheetId:selection.sheet,pivotId,
         rowField:Number(choices.row.value),columnField:choices.column.value===''?null:Number(choices.column.value),
         valueField:Number(choices.value.value),subtotal:subtotal.value,
+        ...(!rebuild?{presentation:collect()}:{}),
         ...(!rebuild&&activeDate!==undefined&&grouping?{grouping:grouping.value?{field:activeDate,unit:grouping.value}:null}:{}),
       });
-      if(!controller.signal.aborted)app.popups.close(true);
+      if (dock) {close();requestAnimationFrame(dock.again)}
+      else if(!controller.signal.aborted)app.popups.close(true);
     }catch(error){report(error)}
     finally{busy=false;enable()}
   }

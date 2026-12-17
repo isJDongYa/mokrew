@@ -85,6 +85,77 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.equal(art.tree.paragraphs[0].runs[0].bold,true);
     assert.equal(art.anchor.from.row,10);
   });
+
+  test('C-106 shape, text box and WordArt follow the three anchor policies across grid edits, zoom and grouping',t=>{
+    const book=open(path,bytes);
+    t.after(()=>book.close());
+    const sheetId=source.id;
+    const current=doc=>sheets(doc)[0].drawings;
+    const run=(kind,args)=>book.apply({kind:'sheet.'+kind,sheetId,...args});
+    const set=(index,anchor)=>run('setDrawingAnchor',{drawingId:current(book)[index].id,anchor});
+    const point=(row,column)=>({row,column,rowOffset:0,columnOffset:0});
+    const fixed={kind:'absolute',x:110,y:78,width:127,height:72};
+    set(0,{kind:'oneCell',from:point(3,3),width:135,height:92});
+    set(1,{kind:'twoCell',from:point(3,3),to:point(7,7)});
+    set(2,fixed);
+    run('setShapeText',{drawingId:current(book)[0].id,text:'West lane'});
+    run('setDrawingAppearance',{drawingId:current(book)[0].id,appearance:{fill:'#2460AA'}});
+    const verifyRound=check=>{
+      check(book);
+      for (const mode of ['incremental','full']) {
+        const copy=open(path,book.compile({mode}).bytes);
+        try {
+          check(copy);
+          assert.deepEqual(sheets(copy)[1].drawings,previous.drawings);
+        } finally {copy.close()}
+      }
+    };
+    const verify=(row,column,endRow,endColumn,scale)=>verifyRound(doc=>{
+      const anchors=[{kind:'oneCell',from:point(row,column),width:135,height:92},
+        {kind:'twoCell',from:point(row,column),to:point(endRow,endColumn)},fixed];
+      const items=current(doc);
+      assert.deepEqual(items.map(item=>item.anchor),anchors);
+      assert.equal(items[0].tree.text,'West lane');
+      assert.equal(items[0].tree.fill,'#2460AA');
+      assert.equal(items[1].tree.textBox,true);
+      assert.equal(items[2].tree.wordArtPreset,'textWave1');
+      assert.equal(sheets(doc)[0].view.zoomScale,scale);
+      const agent=doc.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'objects',sheetId}}).xlsx;
+      const objects=agent.items.filter(item=>item.kind==='drawing');
+      assert.deepEqual(objects.map(item=>item.anchor),anchors);
+      assert.deepEqual(objects.map(({anchorSource:a})=>[a.moveWithCells,a.resizeWithCells]),[[true,false],[true,true],[false,false]]);
+    });
+    run('setViewState',{workbookViewId:0,zoomScale:75});
+    verify(3,3,7,7,75);
+    run('insertRows',{beforeRow:2,count:2});
+    run('insertColumns',{beforeColumn:2,count:1});
+    verify(5,4,9,8,75);
+    run('insertRows',{beforeRow:6,count:3});
+    run('insertColumns',{beforeColumn:5,count:2});
+    run('setViewState',{workbookViewId:0,zoomScale:145});
+    verify(5,4,12,10,145);
+    run('deleteRows',{startRow:6,count:3});
+    run('deleteColumns',{startColumn:5,count:2});
+    verify(5,4,9,8,145);
+    run('deleteRows',{startRow:2,count:2});
+    run('deleteColumns',{startColumn:2,count:1});
+    verify(3,3,7,7,145);
+    run('groupDrawings',{drawingIds:current(book).slice(0,2).map(d=>d.id)});
+    const grouped=doc=>{
+      const [group,art]=current(doc);
+      assert.equal(group.kind,'group');
+      assert.deepEqual(group.tree.children.map(child=>child.text),['West lane',nativeShapeSamples.box.text]);
+      assert.equal(group.tree.children[0].fill,'#2460AA');
+      assert.deepEqual(art.anchor,fixed);
+    };
+    verifyRound(grouped);
+    run('deleteDrawing',{drawingId:current(book)[0].id});
+    verifyRound(doc=>assert.deepEqual(current(doc).map(d=>d.name),[nativeShapeSamples.art.name]));
+    assert.ok(book.undo());
+    verifyRound(grouped);
+    assert.ok(book.redo());
+    verifyRound(doc=>assert.deepEqual(current(doc).map(d=>d.anchor),[fixed]));
+  });
   mkdirSync(output,{recursive:true});
   writeFileSync(join(output,nativeShapeFixture),bytes);
 }

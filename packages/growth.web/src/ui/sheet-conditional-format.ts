@@ -1,3 +1,5 @@
+import {conditionalSample} from './sheet-conditional-gallery.js';
+import { sheetColumn,sheetRange } from '@mokrew/document/sheet-layout';
 import { button, element, field, input } from './dom.js';
 import type { Workbench } from './web.js';
 
@@ -7,14 +9,35 @@ export type SheetConditionalRule = {
     fill?: { foreground?: { rgb?: string }; background?: { rgb?: string } };
     font?: { color?: { rgb?: string }; bold?: boolean; italic?: boolean; strike?: boolean; underline?: string };
   };
-  visual?: Record<string, unknown>;
+  visual?: Record<string, unknown>; previewScale?: {low:number;high:number};
 };
 type Fields = Record<string, unknown>;
 
 export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLElement, sheetId: string, range: string,
-  rules: readonly SheetConditionalRule[], apply: (command: Fields) => Promise<void>,
-  preview: (rule?: SheetConditionalRule) => void): void {
+  allRules: readonly SheetConditionalRule[], apply: (command: Fields) => Promise<void>,
+  preview: (rule?: SheetConditionalRule) => void, readScale:()=>Promise<Fields>): void {
   const label = (zh: string, en: string) => app.language.startsWith('zh') ? zh : en;
+  let rules=allRules;
+  const active=sheetRange(range);
+  function remainder(source:string) {
+    const area=sheetRange(source);
+    if(!active||!area)return [source];
+    const {start:a,end:b}=area;
+    const x=Math.max(active.start.column,a.column), y=Math.max(active.start.row,a.row);
+    const right=Math.min(active.end.column,b.column),bottom=Math.min(active.end.row,b.row);
+    if(x>right||y>bottom)return [source];
+    const parts:string[]=[];
+    const keep=(l:number,t:number,r:number,d:number)=>{
+      if (r<l||d<t)return;
+      const start=sheetColumn(l)+t,end=sheetColumn(r)+d;
+      parts.push(start===end?start:start+':'+end);
+    };
+    keep(a.column,a.row,b.column,y-1);
+    keep(a.column,bottom+1,b.column,b.row);
+    keep(a.column,y,x-1,bottom);
+    keep(right+1,y,b.column,bottom);
+    return parts;
+  }
   const panel = element('div', 'menu form-popover sheet-conditional-manager');
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', label('条件格式', 'Conditional formatting'));
@@ -26,7 +49,66 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
   const status = element('div', 'sheet-conditional-status muted');
   status.setAttribute('role', 'status');
   const editor = element('div', 'sheet-conditional-editor');
-  panel.append(heading, list, controls, editor, status);
+  const scope=element('select');
+  scope.setAttribute('aria-label',label('显示规则','Show rules'));
+  scope.add(new Option(label('当前工作表','This worksheet'),'sheet'));
+  scope.add(new Option(label('当前选定区域','Current selection'),'selection'));
+  scope.onchange=()=>{
+    rules=scope.value==='selection'?allRules.filter(rule=>rule.ranges.some(ref=>remainder(ref)[0]!==ref)):allRules;
+    selected=0;show=false;editor.replaceChildren();refresh();
+  };
+  const presets=element('div','sheet-rule-presets');
+  const threshold=input(label('比较值','Threshold'),'0','number');
+  threshold.step='any';
+  presets.append(threshold);
+  for (const [operator,title,paint] of [['greaterThan',label('大于','Greater than'),'#ffc7ce'],
+    ['lessThan',label('小于','Less than'),'#c6efce'],['equal',label('等于','Equal to'),'#ffeb9c']] as const) {
+    const sample=button(title,()=>{
+      if(!Number.isFinite(threshold.valueAsNumber))return;
+      run({kind:'sheet.setConditionalFormattingRule',sheetId,ranges:[range],priority:1,type:'cellIs',operator,
+        formulas:[threshold.value],stopIfTrue:false,format:{fill:paint}});
+    });
+    sample.style.backgroundColor=paint;
+    sample.onmouseenter=sample.onfocus=()=>{
+      if(Number.isFinite(threshold.valueAsNumber)) preview({id:'preset',ranges:[range],type:'cellIs',priority:1,operator,
+        formulas:[threshold.value],stopIfTrue:false,differentialStyle:{fill:{foreground:{rgb:paint}}}});
+    };
+    sample.onmouseleave=sample.onblur=()=>preview(show?rules[selected]:undefined);
+    presets.append(sample);
+  }
+  const palette=element('div','sheet-rule-visuals');
+  const limits=[{type:'min'},{type:'max'}];
+  const rgb=(hex:string)=>({kind:'rgb',rgb:'FF'+hex});
+  const visuals=[
+    {title:label('数据条','Data bar'),visual:{kind:'dataBar',thresholds:limits,color:rgb('4472C4')}},
+    {title:label('色阶','Color scale'),visual:{kind:'colorScale',thresholds:limits,colors:[rgb('FEE68C'),rgb('4BB389')]}},
+    {title:label('图标集','Icon set'),visual:{kind:'iconSet',iconSet:'3TrafficLights1',
+      thresholds:[0,33,67].map(percent=>({type:'percent',value:String(percent)}))}},
+  ];
+  let scale:Promise<Fields>|undefined,hovered:HTMLElement|undefined;
+  for(const {title,visual} of visuals) {
+    const type=visual.kind;
+    const rule={ranges:[range],priority:1,type,visual,formulas:[],stopIfTrue:false};
+    const sample=button(title,()=>run({kind:'sheet.setConditionalFormattingRule',sheetId,...rule}));
+    sample.dataset.visualRule=type;
+    sample.prepend(element('span','',type==='iconSet'?'● ● ●':''));
+    sample.onmouseenter=sample.onfocus=()=>{
+      hovered=sample;
+      scale??=readScale();
+      void scale.then(({low,high})=>{
+        if(!panel.isConnected||hovered!==sample)return;
+        if(typeof low==='number'&&typeof high==='number')preview({...rule,id:'preset',previewScale:{low,high}});
+        else status.textContent=label('选区中没有可预览的数值','No numbers in this selection');
+      }).catch(()=>{scale=undefined});
+    };
+    sample.onmouseleave=sample.onblur=()=>{
+      if(hovered!==sample)return;
+      hovered=undefined;
+      preview(show?rules[selected]:undefined);
+    };
+    palette.append(sample);
+  }
+  panel.append(heading,presets,palette,scope,list,controls,editor,status);
   let selected = 0;
   let show = false;
   let pending = false;
@@ -50,7 +132,14 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
   const create = button(label('新建规则', 'New rule'), () => editRule(), 'plus');
   const deleteRule = button(label('删除规则', 'Delete rule'), () => {
     const rule = rules[selected];
-    if (rule) run({ kind: 'sheet.deleteConditionalFormattingRule', sheetId, ruleId: rule.id });
+    if(!rule)return;
+    if(scope.value==='selection') {
+      const left=rule.ranges.flatMap(remainder);
+      status.textContent=left.length?label('移除后保留 ','Remaining ranges ')+left.join(' '):label('将移除整条规则。','The entire rule will be removed.');
+      editor.replaceChildren(button(label('确认移除','Confirm removal'),()=>run(left.length?
+        {...rule,kind:'sheet.setConditionalFormattingRule',sheetId,ruleId:rule.id,ranges:left}:
+        {kind:'sheet.deleteConditionalFormattingRule',sheetId,ruleId:rule.id})));
+    } else run({ kind: 'sheet.deleteConditionalFormattingRule', sheetId, ruleId: rule.id });
   }, 'trash-2');
   const up = button(label('提高优先级', 'Move rule up'), () => move(-1), 'arrow-up');
   const down = button(label('降低优先级', 'Move rule down'), () => move(1), 'arrow-down');
@@ -60,21 +149,45 @@ export function openSheetConditionalFormatting(app: Workbench, anchor: HTMLEleme
   }, 'scan');
   const close = button(app.tr('close'), () => app.popups.close(true), 'x');
   controls.append(create, edit, deleteRule, up, down, rangePreview, close);
+  list.addEventListener('keydown',event=>{
+    if (!rules.length || !['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
+    event.preventDefault();
+    const target = event.key==='Home' ? 0 : event.key==='End' ? rules.length-1 : selected+(event.key==='ArrowDown' ? 1 : -1);
+    selected = Math.max(0,Math.min(rules.length-1,target));
+    editor.replaceChildren();
+    refresh();
+    list.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({block:'nearest'});
+  });
   function refresh() {
+    const keepFocus = list.contains(document.activeElement);
     list.replaceChildren(...rules.map((rule, index) => {
-      const item = button(describe(rule), () => { selected = index; editor.replaceChildren(); refresh() });
+      const description = describe(rule);
+      const item = button(description, () => { selected = index; editor.replaceChildren(); refresh() });
       item.className = 'sheet-conditional-rule';
       item.setAttribute('role', 'option');
       item.setAttribute('aria-selected', String(index === selected));
-      item.setAttribute('aria-label', describe(rule));
+      item.setAttribute('aria-label',[description,label('优先级 ','Priority ')+rule.priority,rule.ranges.join(' '),
+        ...(rule.stopIfTrue ? [label('为真则停止','Stop if true')] : [])].join(' · '));
+      item.tabIndex = index===selected ? 0 : -1;
+      item.dataset.rulePriority = String(rule.priority);
       const paint = rule.differentialStyle?.fill?.foreground?.rgb ?? rule.differentialStyle?.fill?.background?.rgb;
       const swatch = element('span', 'sheet-conditional-swatch');
       if (paint) swatch.style.backgroundColor = '#' + paint.slice(-6);
-      item.replaceChildren(element('span', '', String(rule.priority)), swatch, element('span', '', describe(rule)),
-        element('small', 'muted', rule.ranges.join(' ')));
+      const font = rule.differentialStyle?.font;
+      if (font?.color?.rgb) swatch.style.color='#'+font.color.rgb.slice(-6);
+      if (font?.bold) swatch.style.fontWeight='bold';
+      if (font?.italic) swatch.style.fontStyle='italic';
+      if (font?.underline&&font.underline!=='none') swatch.style.textDecoration='underline';
+      if (font?.strike) swatch.style.textDecoration='line-through';
+      if (rule.visual) swatch.append(conditionalSample(rule.visual));
+      else swatch.textContent='AaBb 123';
+      const absolute=rule.ranges.map(ref=>ref.replace(/\$?([A-Za-z]+)\$?(\d+)/gu,(_,col,row)=>'$'+col+'$'+row));
+      item.replaceChildren(element('span', '', String(rule.priority)), swatch, element('span', '', description),
+        element('small', 'muted', '='+absolute.join(' ')));
       item.toggleAttribute('data-stop', rule.stopIfTrue);
       return item;
     }));
+    if (keepFocus) list.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({preventScroll:true});
     const rule = rules[selected];
     edit.disabled = deleteRule.disabled = rangePreview.disabled = !rule || pending;
     create.disabled = pending;

@@ -1,6 +1,6 @@
-import { xlsxDateTimeToSerial, xlsxSerialToDateTime } from './dateSerial.js';
+import { xlsxMinimumSerial, xlsxDateTimeToSerial, xlsxSerialToDateTime } from './dateSerial.js';
 
-export type DateSystem = '1900' | '1904';
+export type DateSystem = '1900' | '1904' | 'strict1900';
 type Value = { kind: 'blank' } | { kind: 'number'; value: number } | { kind: 'boolean'; value: boolean }
   | { kind: 'text'; value: string } | { kind: 'error' } | { kind: 'array'; rows: readonly (readonly Value[])[] };
 export type CivilDate = { year: number; month: number; day: number };
@@ -17,7 +17,7 @@ const isLeap = (year: number) => year % 4 === 0 && (year % 100 !== 0 || year % 4
 const scalar = (value?: Value): Exclude<Value, { kind: 'array' }> => value?.kind === 'array' ? scalar(value.rows[0]?.[0]) : value ?? { kind: 'blank' };
 
 function maxSerial(system: DateSystem): number {
-  return system === '1900' ? 2_958_465 : 2_957_003;
+  return system === '1904' ? 2_957_003 : 2_958_465;
 }
 
 export function monthLength(year: number, month: number, system: DateSystem): number {
@@ -26,9 +26,17 @@ export function monthLength(year: number, month: number, system: DateSystem): nu
 }
 
 export function parseDateText(value: string, system: DateSystem, currentYear: () => number, requireDate = false): number | undefined {
+  const parsed = parseDateParts(value, system, currentYear);
+  if (!parsed || (requireDate && parsed.date === undefined)) return undefined;
+  return (parsed.date ?? 0) + (parsed.time ?? 0);
+}
+
+// Keep time separate until a full serial is requested. Adding and subtracting
+// the day loses fractional seconds near the upper limit of the calendar.
+function parseDateParts(value: string, system: DateSystem, currentYear: () => number): {date?: number;time?: number} | undefined {
   const input = value.trim();
   const time = /(?:^|[ T])(\d{1,2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(?:\s*([ap]m))?$/iu.exec(input);
-  let fraction = 0;
+  let fraction: number | undefined;
   if (time) {
     let hours = Number(time[1]);
     const minutes = Number(time[2]);
@@ -41,7 +49,7 @@ export function parseDateText(value: string, system: DateSystem, currentYear: ()
     fraction = (hours * 3600 + minutes * 60 + seconds + Number('0.' + (time[4] ?? '0'))) / secondsPerDay;
   }
   const date = (time ? input.slice(0, time.index) : input).trim();
-  if (!date) return time && !requireDate ? fraction : undefined;
+  if (!date) return time ? { time: fraction } : undefined;
   const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/u.exec(date);
   const numeric = /^(\d{1,2})[-/](\d{1,2})(?:[-/](\d{2}|\d{4}))?$/u.exec(date);
   const dayFirst = /^(\d{1,2})[-\s]+([A-Za-z]+)(?:[-,\s]+(\d{2}|\d{4}))?$/u.exec(date);
@@ -53,7 +61,7 @@ export function parseDateText(value: string, system: DateSystem, currentYear: ()
   if (rawYear?.length === 2) year += year < 30 ? 2000 : 1900;
   const month = name ? months.findIndex(full => name === full || name === full.slice(0, 3)) + 1 : Number(iso?.[2] ?? numeric?.[1]);
   const day = Number(iso?.[3] ?? numeric?.[2] ?? dayFirst?.[1] ?? monthFirst?.[2]);
-  try { return xlsxDateTimeToSerial({ year, month, day }, system) + fraction; }
+  try { return { date: xlsxDateTimeToSerial({ year, month, day }, system), time: fraction }; }
   catch { return undefined; }
 }
 
@@ -69,7 +77,7 @@ function toSerial(value: Value | undefined, system: DateSystem, year: () => numb
   const cell = scalar(value);
   const serial = numericValue(cell) ?? (cell.kind === 'text' ? parseDateText(cell.value, system, year) : undefined);
   if (serial === undefined) return '#VALUE!';
-  return Number.isFinite(serial) && serial >= 0 && serial < maxSerial(system) + 1 ? serial : '#NUM!';
+  return Number.isFinite(serial) && serial >= xlsxMinimumSerial(system) && serial < maxSerial(system) + 1 ? serial : '#NUM!';
 }
 
 function civil(serial: number, system: DateSystem): CivilDate {
@@ -86,14 +94,14 @@ function datePart(part: keyof typeof parts, serial: number, system: DateSystem):
   if (part === 'YEAR' || part === 'MONTH' || part === 'DAY') return civil(serial, system)[parts[part]];
   const fraction = (serial - Math.floor(serial)) * secondsPerDay;
   const nearest = Math.round(fraction);
-  const seconds = (Math.abs(nearest - fraction) <= Math.max(serial, 1) * Number.EPSILON * secondsPerDay ? nearest : Math.floor(fraction)) % secondsPerDay;
+  const seconds = (Math.abs(nearest - fraction) <= Math.max(Math.abs(serial), 1) * Number.EPSILON * secondsPerDay ? nearest : Math.floor(fraction)) % secondsPerDay;
   if (part === 'HOUR') return Math.floor(seconds / 3600);
   if (part === 'MINUTE') return Math.floor(seconds / 60) % 60;
   return seconds % 60;
 }
 
 function weekday(serial: number, system: DateSystem): number {
-  return mod(serial + (system === '1900' ? -2 : 4), 7);
+  return mod(serial + (system === '1904' ? 4 : -2), 7);
 }
 
 function firstWeekday(flag: number, day: boolean): number | undefined {
@@ -104,9 +112,13 @@ function firstWeekday(flag: number, day: boolean): number | undefined {
 
 function isoWeek(date: CivilDate): number {
   const oneDay = 86_400_000;
-  const thursday = new Date(Date.UTC(date.year, date.month - 1, date.day));
+  // Date.UTC maps 0..99 to 1900..1999; setUTCFullYear keeps the actual year.
+  const thursday = new Date(0);
+  thursday.setUTCFullYear(date.year,date.month-1,date.day);
   thursday.setUTCDate(thursday.getUTCDate() + 3 - mod(thursday.getUTCDay() - 1, 7));
-  return 1 + Math.floor((thursday.valueOf() - Date.UTC(thursday.getUTCFullYear(), 0, 1)) / (7 * oneDay));
+  const first = new Date(0);
+  first.setUTCFullYear(thursday.getUTCFullYear(),0,1);
+  return 1 + Math.floor((thursday.valueOf() - first.valueOf()) / (7 * oneDay));
 }
 
 export function days360(left: CivilDate, right: CivilDate, european: boolean, yearFraction = false): number {
@@ -119,7 +131,8 @@ export function days360(left: CivilDate, right: CivilDate, european: boolean, ye
 }
 
 function dateDifference(start: number, end: number, unit: string, system: DateSystem): CalendarResult {
-  if (end < start) return '#NUM!';
+  // P1 §18.17.7.75 requires a non-empty interval.
+  if (end <= start) return '#NUM!';
   const a = civil(start, system);
   const b = civil(end, system);
   const completeMonths = (b.year - a.year) * 12 + b.month - a.month - Number(b.day < a.day);
@@ -212,22 +225,22 @@ function workdays(name: string, args: readonly Value[], system: DateSystem, year
     }
     return date;
   }
-  if (Math.abs(offset) > maxSerial(system)) return '#NUM!';
+  if (Math.abs(offset) > maxSerial(system) - xlsxMinimumSerial(system)) return '#NUM!';
   let end = advance(start, Math.abs(offset));
   for (const holiday of [...holidays].sort((a, b) => direction * (a - b))) {
     if (direction * (holiday - start) > 0 && direction * (end - holiday) >= 0) end = advance(end, 1);
   }
-  return end >= 0 && end <= maxSerial(system) ? end : '#NUM!';
+  return end >= xlsxMinimumSerial(system) && end <= maxSerial(system) ? end : '#NUM!';
 }
 
 export function evaluateXlsxCalendar(name: string, args: readonly Value[], system: DateSystem, currentYear: () => number): CalendarResult | undefined {
   if (workdayFunctions.has(name)) return workdays(name, args, system, currentYear);
   if (name === 'DATEVALUE' || name === 'TIMEVALUE') {
     const input = scalar(args[0]);
-    if (args.length !== 1 || input.kind !== 'text' || name === 'TIMEVALUE' && !input.value.includes(':')) return '#VALUE!';
-    const dateOnly = name === 'DATEVALUE';
-    const parsed = parseDateText(input.value, system, currentYear, dateOnly);
-    return parsed === undefined ? '#VALUE!' : dateOnly ? Math.floor(parsed) : parsed % 1;
+    if (args.length !== 1 || input.kind !== 'text') return '#VALUE!';
+    const parsed = parseDateParts(input.value, system, currentYear);
+    if (!parsed) return '#VALUE!';
+    return name === 'DATEVALUE' ? parsed.date ?? 0 : parsed.time ?? '#VALUE!';
   }
   if (!(Object.hasOwn(parts, name) || pairedDates.has(name))) return undefined;
   if (!args.length) return '#VALUE!';
@@ -264,7 +277,11 @@ export function evaluateXlsxCalendar(name: string, args: readonly Value[], syste
   if (typeof dateEnd !== 'number') return dateEnd;
   const end = Math.floor(dateEnd);
   const option = scalar(args[2]);
-  if (name === 'DAYS') return start - end;
+  if (name === 'DAYS') {
+    // DAYS subtracts numeric arguments directly. Text dates are interpreted
+    // as DATEVALUE, discarding their time component.
+    return (scalar(args[0]).kind === 'text' ? start : date) - (scalar(args[1]).kind === 'text' ? end : dateEnd);
+  }
   if (name === 'DATEDIF') return option.kind === 'text' ? dateDifference(start, end, option.value.toUpperCase(), system) : '#NUM!';
   const flag = option.kind === 'text' && /^(true|false)$/iu.test(option.value) ? Number(option.value.toLowerCase() === 'true') : numericValue(option);
   if (flag === undefined) return '#VALUE!';

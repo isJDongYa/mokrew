@@ -78,7 +78,7 @@ export async function checkXlsxPackage(context) {
   await gridValue('Intake Ledger', 'B5', '14');
   await pressEnter('.worksheet-formula > input:first-child', 'B5');
   await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "B5"'), 'select the real survey cell');
-  await pressEnter('.worksheet-formula > input:last-child', '21');
+  await pressEnter('.worksheet-formula-input', '21');
   await gridValue('Intake Ledger', 'B5', '21');
   await gridValue('Intake Ledger', 'D9', '101');
   await saveDocument();

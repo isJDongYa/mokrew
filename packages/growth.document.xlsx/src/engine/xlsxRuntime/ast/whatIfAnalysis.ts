@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { groupedFormulas } from '../ast/gridIndex.js';
 import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
 import { formatXlsxCellReference as address, parseXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { applyXlsxNativeReportCellWrites } from '../spreadsheet/analysisReportEditor.js';
@@ -18,7 +19,21 @@ export function readXlsxWhatIf(ast, request, formulaEnvironment) {
     const plan = planXlsxTable(ast,sheet,request,formulaEnvironment);
     return {range:plan.range.reference, rows:plan.rows.map(row => row.map(cell=>cell.content.value ?? cell.content.code ?? ''))};
   }
-  if (request.action === 'seek') return seek(ast,sheet,request,formulaEnvironment);
+  if (request.action === 'seek') {
+    const solution=seek(ast,sheet,request,formulaEnvironment);
+    if (solution.found && Array.isArray(request.visible)) {
+      const visible=new Set(request.visible);
+      const refs=sheet.cells.filter(cell=>cell.formula && visible.has(cell.reference)).map(cell=>cell.reference);
+      if (refs.length) {
+        const model=trial(ast,sheet,refs,[[solution.input,solution.proposed]],formulaEnvironment);
+        solution.preview=refs.flatMap(ref=>{
+          const value=model.value(sheet.id,ref);
+          return value?.kind==='number'?[{ref,value:value.value}]:[];
+        });
+      }
+    }
+    return solution;
+  }
   throw new Error('无效的模拟分析命令');
 }
 
@@ -102,15 +117,19 @@ function finite(value,label) {
   return number;
 }
 
-function evaluate(ast,sheet,target,variables,formulaEnvironment) {
+function trial(ast,sheet,targets,variables,formulaEnvironment) {
   const updates=new Map(variables);
   const cells=sheet.cells.filter(cell=>!updates.has(cell.reference));
   for (const [reference,value] of updates) cells.push({reference,...parseXlsxCellReference(reference),content:{kind:'number',value}});
   const modeled=new Map(ast.worksheets);
   modeled.set(sheet.id,{...sheet,cells});
   return calculateXlsxModel(ast.workbook,modeled,ast.sharedStrings,{
-    references:[[sheet.id,target]],preserveUnavailable:false,skipDataTables:true,formulaEnvironment,
-  }).value(sheet.id,target);
+    references:targets.map(target=>[sheet.id,target]),preserveUnavailable:false,skipDataTables:true,formulaEnvironment,
+  });
+}
+
+function evaluate(ast,sheet,target,variables,formulaEnvironment) {
+  return trial(ast,sheet,[target],variables,formulaEnvironment).value(sheet.id,target);
 }
 
 export function recalculateXlsxWhatIfTables(ast,selection,options) {
@@ -118,7 +137,7 @@ export function recalculateXlsxWhatIfTables(ast,selection,options) {
   if (selection.references!==undefined && ast.workbook.calculation?.mode==='autoNoTable') return updated;
   for (const [sheetId,sheet] of ast.worksheets) {
     if (selection.sheetId && selection.sheetId!==sheetId) continue;
-    for (const cell of sheet.cells) {
+    for (const cell of groupedFormulas(sheet.cells)) {
       const formula=cell.formula;
       if (formula?.kind!=='dataTable' || formula.text || !formula.inputCell1 || formula.input1Deleted || formula.input2Deleted) continue;
       const {start,end}=formula.range;
@@ -211,16 +230,48 @@ function seek(ast,sheet,request,formulaEnvironment) {
   if (!index.get(target)?.formula || target===input) throw new Error('求解目标必须是另一格中的结果公式');
   const current=finite(index.get(input)?.content?.value,'当前输入');
   const goal=finite(request.goal,'目标值');
-  let min=finite(request.minimum,'下界'), max=finite(request.maximum,'上界');
-  if (min>=max) throw new RangeError('求解下界须小于上界');
-  const at=value=>{
+  const automatic=request.minimum===undefined && request.maximum===undefined && request.action==='seek';
+  let min,max;
+  if(!automatic){
+    min=finite(request.minimum,'下界');max=finite(request.maximum,'上界');
+    if(min>=max)throw new RangeError('求解下界须小于上界');
+  }
+  const at=(value,probe=false)=>{
     const result=evaluate(ast,sheet,target,[[input,value]],formulaEnvironment);
+    if (probe && (result?.kind!=='number'||!Number.isFinite(result.value)))return;
     if (result?.kind!=='number') throw new Error('此输入区间存在非数值结果：'+value);
     return result.value;
   };
   const baseline=at(current);
   const tolerance=Math.max(1e-9,Math.abs(goal)*1e-10);
-  const success=(proposed,result)=>({found:true,input,target,current,baseline,goal,proposed,result,residual:result-goal});
+  if (automatic) {
+    // Bracket from the actual input in both directions. Send the resulting
+    // interval with the command so the write repeats the exact bounded solve.
+    let step=Math.max(1,Math.abs(current)*.01);
+    outer:for(let i=0;i<32;i++,step*=2){
+      for(const sign of [1,-1]){
+        const probe=current+sign*step;
+        if(!Number.isFinite(probe))continue;
+        const sample=at(probe,true);
+        if(sample===undefined)continue;
+        let other=probe;
+        if(i===0 && sample!==baseline){
+          const estimate=current+(goal-baseline)/(sample-baseline)*(probe-current);
+          if(estimate!==current && Number.isFinite(estimate)){
+            const y=at(estimate,true);
+            if(y!==undefined&&Math.abs(y-goal)<=tolerance)other=estimate;
+          }
+        }
+        if(other!==probe||Math.abs(sample-goal)<=tolerance||Math.sign(sample-goal)!==Math.sign(baseline-goal)||Math.abs(baseline-goal)<=tolerance){
+          min=Math.min(current,other);max=Math.max(current,other);
+          break outer;
+        }
+      }
+    }
+    if(min===undefined)return {found:false,input,target,current,baseline,goal};
+  }
+  const minimum=min,maximum=max;
+  const success=(proposed,result)=>({found:true,input,target,current,baseline,goal,...(automatic?{minimum,maximum}:{}),proposed,result,residual:result-goal});
   let low=at(min), high=at(max);
   if (Math.abs(low-goal)<=tolerance) return success(min,low);
   if (Math.abs(high-goal)<=tolerance) return success(max,high);

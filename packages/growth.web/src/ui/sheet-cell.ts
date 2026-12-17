@@ -1,26 +1,29 @@
 import { sheetConditionalIcon } from './sheet-conditional-icons.js';
-import { sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
+import { sheetCellAlignment, sheetCellPresentation, sheetCellTextStyle as textStyle, sheetTextFamily, sheetTextFont, sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
 import type { SheetRichText, SheetTextLayout, SheetTextMeasure, SheetTextStyle } from '@mokrew/document/xlsx/text-layout';
 
 type CellStyle = SheetTextStyle & {
   backgroundColor?: string; background?: string; backgroundImage?: string; bold?: boolean; locked?: boolean;
-  horizontal?: string; wrapText?: boolean; borderTop?: string; borderRight?: string; borderBottom?: string; borderLeft?: string;
+  horizontalMode?:string; horizontal?: string; wrapText?: boolean; borderTop?: string; borderRight?: string; borderBottom?: string; borderLeft?: string;
   fontVerticalAlign?: string;
   numberFormat?: string;
-  conditionalUnderline?: string; conditionalStrike?: boolean;
+  underlineStyle?:string; conditionalUnderline?: string; conditionalStrike?: boolean;
   diagonalBorder?: { up: boolean; down: boolean; style: string; color: string; width: number };
 };
+export type SheetBorderSide = 'borderTop' | 'borderRight' | 'borderBottom' | 'borderLeft';
 type ConditionalVisual =
-  | { kind: 'dataBar'; percentage: number; color: string; showValue: boolean }
+  | { kind: 'dataBar'; gradient?:boolean; percentage: number; color: string; showValue: boolean }
   | { kind: 'iconSet'; iconSet: string; iconIndex: number; iconCount: number; showValue: boolean }
   | { kind: 'colorScale'; color: string };
-export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formulaBarValue?: string; style?: CellStyle;
+export type Cell = { ref: string; row: number; column: number; value?: unknown; rawValue?: unknown; formula?: string; formulaBarValue?: string; style?: CellStyle;
   textKind?: string; occupied?: boolean; richText?: SheetRichText;
-  temporal?: { kind: string };
+  temporal?: { kind:string; serial?:number; value?:{year:number;month:number;day:number;hour:number;minute:number;second:number;nanosecond?:number} };
+  dataType?: { type: string; icon?: { value: string; visible: boolean } };
   styleDiagnostic?: { code:'invalid-style-index'; value:string; styleCount:number; fallback:number };
+  calculationIssue?: {state:'cached'|'pending'; name:string; code:string; source:string; dependency?:string};
   offlineFormula?: {state:'cached'|'pending'; sources: string[] };
-  hyperlink?: { kind: string; target?: string; location?: string; tooltip?: string; display?: string; activation?: string; localPath?: string };
-  cellImage?: { resourceId: string; alt?: string };
+  hyperlink?: { ref?:string; kind: string; target?: string; location?: string; tooltip?: string; display?: string; activation?: string; localPath?: string };
+  cellImage?: { resourceId: string; alt?: string; displayMode?: number };
   conditionalFormatting?: { ruleIds: string[]; matchedRuleIds: string[]; style?: CellStyle; visuals?: ConditionalVisual[] } };
 export type SheetRows = { index: number; cells: Cell[] }[];
 export type SheetCellSize = { width: number; height: number };
@@ -53,17 +56,8 @@ export function layoutSheetCell(document: Document, cell: Cell, width: number) {
   return sheetTextLayout(scalar(cell.value), textStyle(cell), cell.richText, width, browserMeasure(document));
 }
 
-function textStyle(cell: Cell): CellStyle {
-  const style = cell.style;
-  const overlay = cell.conditionalFormatting?.style;
-  const combined = { ...style, ...(style?.bold ? { fontWeight: 700 } : {}),
-    ...(style?.wrapText ? { whiteSpace: 'pre-wrap' } : {}), ...overlay };
-  if (overlay?.conditionalUnderline !== undefined || overlay?.conditionalStrike !== undefined) {
-    const underline = overlay.conditionalUnderline === undefined ? combined.textDecoration?.includes('underline') : overlay.conditionalUnderline !== 'none';
-    const strike = overlay.conditionalStrike ?? combined.textDecoration?.includes('line-through');
-    combined.textDecoration = [underline ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';
-  }
-  return combined;
+export function sheetBorderWidth(cell: Cell | undefined, side: SheetBorderSide): number {
+  return Number.parseFloat(cell?.conditionalFormatting?.style?.[side] ?? cell?.style?.[side] ?? '') || 0;
 }
 
 function font(node: HTMLElement, style: SheetTextStyle) {
@@ -79,14 +73,7 @@ function font(node: HTMLElement, style: SheetTextStyle) {
   }
 }
 
-export function sheetCellAlignment(cell: Cell): 'left' | 'center' | 'right' {
-  const style = textStyle(cell);
-  const horizontal = style.textAlign ?? style.horizontal;
-  if (horizontal === 'left' || horizontal === 'center' || horizontal === 'right') return horizontal;
-  if (cell.textKind === 'boolean' || cell.textKind === 'error') return 'center';
-  if (cell.textKind === 'number' || cell.textKind === 'date' || cell.style?.readingOrder === 2) return 'right';
-  return 'left';
-}
+export { sheetCellAlignment };
 
 export function sheetTextLeft(cell: Cell, layout: SheetTextLayout, width: number) {
   const alignment = sheetCellAlignment(cell);
@@ -114,6 +101,17 @@ export function paintSheetText(container: HTMLElement, cell: Cell, size: SheetCe
   if (style.readingOrder === 2 || style.readingOrder === 1) block.dir = style.readingOrder === 2 ? 'rtl' : 'ltr';
   else block.dir = 'auto';
   font(block, { fontFamily: 'Calibri', fontSize: 11, ...style });
+  if (!layout.angle && cell.style?.underlineStyle?.endsWith('Accounting') && style.textDecoration?.includes('underline')) {
+    block.style.textDecorationLine=style.textDecoration.replace('underline','').trim()||'none';
+    const rule=document.createElement('span');
+    rule.className='worksheet-accounting-underline';
+    const double=cell.style.underlineStyle==='doubleAccounting';
+    const pad=3*pageScale;
+    Object.assign(rule.style,{position:'absolute',left:pad+'px',right:pad+'px',
+      top:Math.max(0,Math.min(size.height-1,y+boxHeight)*pageScale-(double?3:1))+'px',
+      borderBottom:double?'3px double':'1px solid',pointerEvents:'none'});
+    container.append(rule);
+  }
   if (style.fontVerticalAlign === 'superscript' || style.fontVerticalAlign === 'subscript') {
     block.dataset.fontScript = style.fontVerticalAlign;
   }
@@ -123,11 +121,14 @@ export function paintSheetText(container: HTMLElement, cell: Cell, size: SheetCe
     content.className = 'worksheet-cell-line';
     content.dataset.alignment = alignment;
     content.style.height = line.height + 'px';
-    content.style.textAlign = alignment;
+    content.style.textAlign = line.centered?'center':line.letterSpacing||line.wordSpacing?'left':alignment;
+    if (line.wordSpacing) content.style.wordSpacing=line.wordSpacing+'px';
+    if (line.letterSpacing) content.style.letterSpacing=line.letterSpacing+'px';
     if (line.height > line.baseHeight) content.classList.add('worksheet-cell-pronunciations');
     for (const atom of line.units) {
       const base = document.createElement('span');
       base.className = 'worksheet-cell-base';
+      base.dataset.sourceStart = String(atom.start);
       for (const run of atom.runs) {
         if (!run.style) {
           base.append(document.createTextNode(run.text));
@@ -167,13 +168,13 @@ export function paintSheetText(container: HTMLElement, cell: Cell, size: SheetCe
   container.append(block);
 }
 
-function paintConditionalVisual(content: HTMLElement, visual: ConditionalVisual, pageScale: number): number {
+export function paintConditionalVisual(content: HTMLElement, visual: ConditionalVisual, pageScale: number): number {
   if (visual.kind === 'colorScale') return 0;
   const node = content.ownerDocument.createElement('span');
   if (visual.kind === 'dataBar') {
     node.className = 'worksheet-conditional-bar';
     node.style.inlineSize = visual.percentage + '%';
-    node.style.background = 'linear-gradient(to right,' + visual.color + ', transparent)';
+    node.style.background = visual.gradient===false ? visual.color : 'linear-gradient(to right,' + visual.color + ', transparent)';
     node.dataset.percentage = String(visual.percentage);
     node.setAttribute('aria-hidden', 'true');
     content.append(node);
@@ -185,11 +186,48 @@ function paintConditionalVisual(content: HTMLElement, visual: ConditionalVisual,
   return 16;
 }
 
+// Diagonal headers use ordinary SpreadsheetML rich text, a line break and a down border.
+// Keep the leading indentation in a separate run for readers without split-label layout.
+export function diagonalHeaderLabels(runs:readonly {text:string}[]|undefined) {
+  if (!runs || runs.length!==4 || !/^ +$/u.test(runs[0]!.text) || runs[2]!.text!=='\n') return;
+  const row=runs[1]!.text, column=runs[3]!.text;
+  if (row && column && !/[\r\n]/u.test(row+column)) return {row,column};
+}
+
+function paintDiagonalLabels(content: HTMLElement, cell: Cell, style: CellStyle, size: SheetCellSize, scale: number) {
+  const labels=diagonalHeaderLabels(cell.richText?.runs);
+  if (!labels || !size.width || !size.height || cell.formula || style.textRotation) return false;
+  const measure=browserMeasure(content.ownerDocument);
+  const {width,height}=size;
+  const padX=Math.min(width*.06,3*scale),padY=Math.min(height*.08,2*scale);
+  for (const part of ['row','column'] as const) {
+    const row=part==='row';
+    const title=content.ownerDocument.createElement('span');
+    title.className='worksheet-cell-text';
+    title.dataset.diagonalLabel=part;
+    title.textContent=labels[part];
+    const text={fontFamily:'Calibri',fontSize:11,...style,...cell.richText?.runs[row?1:3]?.style};
+    font(title,text);
+    const box=measure(labels[part],text);
+    // The corner nearest the diagonal must satisfy x / width + y / height < 1,
+    // measuring both offsets from the outside corner of the corresponding triangle.
+    const fit=(.96-padX/width-padY/height)/(box.width/width+box.height/height);
+    const ratio=Math.min(scale,fit);
+    title.style.transform='scale('+ratio+')';
+    title.style.transformOrigin=row?'right top':'left bottom';
+    title.style[row?'right':'left']=padX+'px';
+    title.style[row?'top':'bottom']=padY+'px';
+    content.append(title);
+  }
+  return true;
+}
+
 export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined, size: SheetCellSize, pageScale = 1): void {
   const content = td.ownerDocument.createElement('div');
   content.className = 'worksheet-cell-content';
   td.replaceChildren(content);
   delete td.dataset.cellDisplay;
+  td.toggleAttribute('data-cell-fill',false);
   if (!cell) return;
   const style = textStyle(cell);
   // Keep the editor and table semantics on the same typeface and foreground as the visible text.
@@ -197,6 +235,7 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
   const background = style?.backgroundColor ?? style?.background;
   if (background) td.style.backgroundColor = background;
   if (style?.backgroundImage) td.style.backgroundImage = style.backgroundImage;
+  td.toggleAttribute('data-cell-fill',Boolean(background || style?.backgroundImage));
   for (const border of ['borderTop','borderRight','borderBottom','borderLeft'] as const) {
     if (style[border]) td.style[border] = style[border];
   }
@@ -204,33 +243,32 @@ export function applySheetCell(td: HTMLTableCellElement, cell: Cell | undefined,
   const visuals = cell.conditionalFormatting?.visuals ?? [];
   const inset = Math.max(0, ...visuals.map(visual => paintConditionalVisual(content, visual, pageScale)));
   if (scalar(cell.value) && !visuals.some(visual => visual.kind !== 'colorScale' && !visual.showValue)) {
+    if (style.diagonalBorder?.down && !style.diagonalBorder.up && paintDiagonalLabels(content, cell, style, size, pageScale)) {
+      td.dataset.cellDisplay='diagonal-header';
+      return;
+    }
     const natural = { width: Math.max(1, size.width / pageScale - inset), height: size.height / pageScale };
-    const layout = layoutSheetCell(td.ownerDocument, cell, natural.width);
-    if (cell.textKind === 'error') td.dataset.cellDisplay = 'error';
-    const isNumber = cell.textKind === 'number' || cell.textKind === 'date';
-    const available = natural.width - 2 * sheetTextPadding.horizontal - layout.indent;
-    if (isNumber && layout.angle === 0 && style.whiteSpace !== 'pre-wrap' && layout.boxWidth > available + .25) {
-      const measure = browserMeasure(td.ownerDocument);
-      const source = Number(cell.rawValue);
-      const compact = style.numberFormat?.toLocaleLowerCase('und') === 'general' && Number.isFinite(source)
-        ? compactSheetNumber(source, available, style, measure) : undefined;
-      const markerWidth = Math.max(1, measure('#', style).width);
-      const value = compact ?? '#'.repeat(Math.max(1, Math.floor(available / markerWidth)));
-      if (!compact) td.dataset.cellDisplay = 'width-overflow';
-      const presentation = { ...cell, richText: undefined, value };
-      paintSheetText(content, presentation, natural, layoutSheetCell(td.ownerDocument, presentation, natural.width), inset, pageScale);
-    } else paintSheetText(content, cell, natural, layout, inset, pageScale);
+    const {value,kind,layout}=sheetCellPresentation(cell,natural.width,browserMeasure(td.ownerDocument));
+    if (cell.textKind === 'error' && !cell.cellImage) td.dataset.cellDisplay = 'error';
+    if (kind==='fill' || kind==='width-overflow') td.dataset.cellDisplay=kind;
+    const presentation=kind==='original' ? cell : {...cell,richText:undefined,value};
+    const prefix=kind==='original' && !layout.angle && cell.textKind==='number'
+      && style.horizontalMode==='general' && /^_\("([^"]+)"\* /u.exec(style.numberFormat??'')?.[1];
+    if (prefix && value.startsWith(prefix)) {
+      const symbol={...cell,value:prefix,textKind:'text',style:{...style,textAlign:'left'}};
+      const amount={...cell,value:value.slice(prefix.length)};
+      const measure=browserMeasure(td.ownerDocument);
+      const labelLayout=sheetTextLayout(prefix,textStyle(symbol),undefined,natural.width,measure);
+      const valueLayout=sheetTextLayout(amount.value,textStyle(amount),undefined,natural.width,measure);
+      if(labelLayout.boxWidth+valueLayout.boxWidth+2*sheetTextPadding.horizontal<natural.width){
+        paintSheetText(content,symbol,natural,labelLayout,inset,pageScale);
+        paintSheetText(content,amount,natural,valueLayout,inset,pageScale);
+        td.dataset.cellDisplay='accounting';
+        return;
+      }
+    }
+    paintSheetText(content,presentation,natural,layout,inset,pageScale);
   }
-}
-
-function compactSheetNumber(value: number, width: number, style: CellStyle, measure: SheetTextMeasure): string | undefined {
-  for (let digits = 6; digits >= 0; digits -= 1) {
-    const rounded = String(Number(value.toPrecision(digits + 1)));
-    if (rounded !== '0' && measure(rounded, style).width <= width) return rounded;
-    const scientific = value.toExponential(digits).replace(/e([+-])(\d+)$/u, (_matched, sign, exponent) => `E${sign}${exponent.padStart(2, '0')}`);
-    if (measure(scientific, style).width <= width) return scientific;
-  }
-  return undefined;
 }
 
 function paintDiagonal(td: HTMLTableCellElement, size: SheetCellSize, border: NonNullable<CellStyle['diagonalBorder']>, scale: number) {

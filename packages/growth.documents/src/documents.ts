@@ -17,6 +17,10 @@ import type { Trait } from '@mokrew/trait';
 export type { Format } from '@mokrew/contracts/document-engine';
 import { randomUUID, createHash } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
+import { WorkbookPresence } from './sheet-presence.js';
+import { compileWorksheetOutput } from './xlsx-output.js';
+import { WorkbookRequests } from './xlsx-requests.js';
+import { readWorkbookAst } from './xlsx-read.js';
 import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { Resources } from '@mokrew/growth.resources/resources';
 import { now, optionalString, record, string } from '@mokrew/contracts/schema';
@@ -135,14 +139,25 @@ const xlsxAgentSelectorSchema = {
   additionalProperties: false,
   description: '读取 XLSX 当前工作副本。先读 overview 获取工作表节点 ID，再指定工作表、区域或搜索条件。',
   properties: {
-    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package'] },
+    scope: { type: 'string', enum: ['overview', 'sheet', 'range', 'cell', 'search', 'names', 'tables', 'objects', 'extensions', 'package', 'diagnostics', 'capabilities', 'functions', 'references', 'syntax', 'precedents', 'dependents', 'impact', 'changes', 'details', 'field', 'object', 'availability', 'changeLog', 'calculation', 'compatibility', 'dependencies'] },
+    section: { type: 'string', enum: ['nodes','parts','references','imports','structural'], description: 'changes 查询当前已发布变更的明细类型。' },
+    since: {type:'integer',minimum:0,description:'changeLog 从指定的 AST 发布代次之后开始读取，超出保留范围时重新获取完整快照。'},
+    scanLimit: {type:'integer',minimum:1,maximum:16384},
+    maxBytes: {type:'integer',minimum:1024,maximum:1048576},
+    locator: {type:'boolean',description:'活动文档单格查询可返回当前代次的 precondition。将它放入下一条命令的 preconditions 数组，变更后重新读取。'},
+    parameters: {type:'object',description:'availability 的单格或区域参数，用于估计本次命令需要展开多少单元格。'},
+    includeCost: {type:'boolean',description:'返回本页负载字节数、可测的扫描量和截断信息。'},
+    selectorVersion: {type:'integer',enum:[0,1]},
+    commandKind: { type: 'string', maxLength: 128, description: 'availability 查询指定命令在当前工作簿的执行条件。' },
     sheetId: { type: 'string', maxLength: 128, description: '工作表节点 ID，例如 workbook:sheet:1。' },
-    range: { type: 'string', maxLength: 48, description: 'range 范围的 A1 或 A1:B6 地址。' },
+    range: { type: 'string', maxLength: 48, description: 'range 范围支持 A1、A1:B6、B:B 或 3:5，只返回已有节点。' },
     cell: { type: 'string', maxLength: 48, description: 'cell 范围的单个 A1 地址。' },
-    query: { type: 'string', maxLength: 512, description: 'search 需要的字面文本，或 names 的可选名称筛选。' },
+    query: { type: 'string', maxLength: 512, description: 'search 使用字面文本，names 可按名称筛选，object 和 field 按对象或定义名称 ID 分段读取。' },
     target: { type: 'string', enum: ['value', 'formula', 'both'], description: 'search 查找单元格值、公式文本或两者。' },
     part: { type: 'string', maxLength: 2048, description: 'package 范围中的部件路径，取上一级索引项的 path。' },
-    offset: { type: 'integer', minimum: 0, description: '读取下一页时传入上次返回的 nextOffset。' },
+    cursor: { type: 'string', maxLength: 80, description: '保持查询条件不变，传入上次返回的 nextCursor。版本发生变化须重新读取。' },
+    snapshot: { type: 'string', maxLength: 64, description: '按同一版本继续读取，传回上次 xlsx.snapshot。' },
+    offset: { type: 'integer', minimum: 0, description: '按位置取数时需带上 snapshot。连续翻页用 cursor。' },
     limit: { type: 'integer', minimum: 1, maximum: 100, description: '每页返回的项目数。' },
   },
 };
@@ -176,6 +191,8 @@ function withWordCommandDates(command: Fields, fromAgent: boolean): Fields {
     operation && typeof operation === 'object' && !Array.isArray(operation) ? stamp(operation as Fields) : operation) };
 }
 
+type RelocatedWorkbook={bytes:Uint8Array;baseline?:Uint8Array;history:Fields[]};
+
 export interface DocumentEntry {
   lineage?: string[];
   id: string;
@@ -194,6 +211,8 @@ export interface DocumentEntry {
   history: Fields[];
   docxSelections?: DocxSelection[];
   docxRecovery?: { source?:string; parts:{part:string; detail:string; retained:true}[] };
+  xlsxJournal?: {version:1;digest:string;baseline?:string};
+  xlsxAudit?: {revision:number;actor:'agent'|'human';kind:string;time:string;approved:boolean;nodes:number;parts:number}[];
   protectedHistory?: { credential: string; length: number };
   cursor: number;
   cleanCursor: number;
@@ -204,7 +223,7 @@ export interface DocumentEntry {
   modifyPasswordCredential?: string;
   pdfXrefCompanions?: PdfXrefCompanion[];
   pending?: { saveId?: string; node?: string; revision?: number; hash: string; path: string; cursor: number; wordBackup?: string;
-    docxStage?: { name: string; dev: number; ino: number } };
+    staging?: {id:string; dev:number; ino:number}; docxStage?: { name: string; dev: number; ino: number } };
 }
 
 export class Documents {
@@ -219,6 +238,13 @@ export class Documents {
   // (save, reload, undo or another engine) prevents speculative remapping.
   private readonly wordMovements = new WeakMap<object, {base:number; steps:readonly unknown[]}[]>();
   private readonly docxRequests = new Map<string, Map<string, { digest: string; response: Promise<unknown> }>>();
+  private readonly presence = new WorkbookPresence();
+  private readonly workbookRequests = new WorkbookRequests();
+  sheetPresence(id: string, args: Fields) {
+    const entry = this.get(id);
+    if (entry.format !== 'xlsx') throw new Error('请选择工作簿');
+    return this.presence.sync(id, entry.revision, args);
+  }
   private readonly sourceStamps = new Map<string, string>();
 
   constructor(readonly store: Store, readonly resources: Pick<Resources, 'bytes' | 'create' | 'describe' | 'get'>,
@@ -244,7 +270,12 @@ export class Documents {
     const loaded = this.originals.get(entry.id);
     if (loaded) return loaded;
     if (!entry.liveSource) return this.files.readFileSync(join(this.folder, entry.id));
-    if (entry.recoveryBase) return this.files.readFileSync(join(this.folder, entry.recoveryBase));
+    if (entry.recoveryBase) {
+      const data=this.files.readFileSync(join(this.folder, entry.recoveryBase));
+      if (entry.format==='xlsx' && 'base-'+versionOf(data)!==entry.recoveryBase)
+        throw Object.assign(new Error('工作簿恢复基线损坏，已保留原文件'),{code:'XLSX_RECOVERY_BASE'});
+      return data;
+    }
     if (entry.path) return this.files.readFileSync(entry.path);
     if (entry.resourceId) return this.resources.bytes(entry.resourceId);
     throw new Error('文档来源已不可用');
@@ -280,6 +311,7 @@ export class Documents {
           if (reset.has(entry.id)) {
             entry.history = [];
             delete entry.docxSelections;
+            delete entry.xlsxJournal;
             delete entry.protectedHistory;
             delete entry.recoveryBase;
             entry.cursor = entry.cleanCursor = 0;
@@ -307,7 +339,7 @@ export class Documents {
     const length = this.historyLength(entry);
     if ((entry.schema !== undefined && entry.schema !== 1) || !Array.isArray(entry.history)
       || entry.recoveryBase && !/^base-[a-f0-9]{64}$/u.test(entry.recoveryBase)
-      || sealed && (entry.format !== 'pdf' && entry.format !== 'docx' || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
+      || sealed && (!['pdf','xlsx','docx'].includes(entry.format) || entry.history.length || !Number.isSafeInteger(sealed.length) || sealed.length < 1)
       || entry.pdfXrefCompanions && (entry.format !== 'pdf' || !Array.isArray(entry.pdfXrefCompanions)
         || entry.pdfXrefCompanions.length > xrefCompanionLimit || entry.pdfXrefCompanions.some(item =>
           !xrefStorageId.test(item.id) || !pdfExternalXrefName.test(item.name) || !isAbsolute(item.path)
@@ -326,12 +358,26 @@ export class Documents {
   }
   private history(entry: DocumentEntry): Fields[] {
     const sealed = entry.protectedHistory;
-    if (!sealed) return entry.history;
-    const description = entry.format === 'docx' ? '受保护的 Word 编辑历史' : '受保护的 PDF 编辑历史';
-    const saved = record(JSON.parse(this.credentials.get(sealed.credential)), description);
-    if (saved.id !== entry.id || !Array.isArray(saved.commands) || saved.commands.length !== sealed.length)
+    const description = entry.format === 'docx' ? '受保护的 Word 编辑历史' : entry.format === 'pdf' ? '受保护的 PDF 编辑历史' : '受保护的文档编辑历史';
+    const saved = sealed && record(JSON.parse(this.credentials.get(sealed.credential)), description);
+    if (sealed && (!saved || saved.id !== entry.id || !Array.isArray(saved.commands) || saved.commands.length !== sealed.length))
       throw new Error(description + '无效');
-    return saved.commands;
+    const commands = (saved ? saved.commands : entry.history) as Fields[];
+    if (entry.format==='xlsx' && entry.xlsxJournal) {
+      const journal=entry.xlsxJournal;
+      if (journal.version!==1 || journal.digest!==this.xlsxDigest(entry.id,journal.baseline,entry.cursor,commands)
+          || entry.recoveryBase && entry.recoveryBase!==journal.baseline)
+        throw Object.assign(new Error('工作簿恢复记录不完整，已保留原文件'),{code:'XLSX_RECOVERY_HISTORY'});
+    }
+    return commands;
+  }
+  private xlsxDigest(id:string,base:string|undefined,cursor:number,commands:Fields[]) {
+    return versionOf(Buffer.from(JSON.stringify([1,id,base,cursor,commands])));
+  }
+  workbookAuditTrail(id:string) {
+    const item=this.get(id);
+    if(item.format!=='xlsx') throw new Error('请选择工作簿');
+    return structuredClone(item.xlsxAudit ?? []);
   }
   private input(entry: DocumentEntry): OpenDocument {
     this.checkState(entry);
@@ -378,10 +424,10 @@ export class Documents {
       }
     };
   }
-  private get(id: string): DocumentEntry {
+  private get(id: string, relocation?: RelocatedWorkbook): DocumentEntry {
     const entry = this.store.read().documents?.find(item => item.id === id);
     if (!entry) throw new Error('文档会话已关闭');
-    return entry.pending ? this.recoverSave(entry) : entry;
+    return entry.pending ? this.recoverSave(entry,relocation) : entry;
   }
   private referenced(id: string, context: ToolContext): boolean {
     return Boolean(sessionOwner(context) && context.session.turns.some(turn => [turn.input,
@@ -402,7 +448,7 @@ export class Documents {
     this.store.write(next => { next.documents!.find(item => item.id === id)!.sessionId = sessionId });
     return id;
   }
-  private recoverSave(entry: DocumentEntry): DocumentEntry {
+  private recoverSave(entry: DocumentEntry, relocation?: RelocatedWorkbook): DocumentEntry {
     const pending = entry.pending!;
     if (pending.node !== undefined && pending.node !== historyNode(entry, pending.cursor))
       throw new Error('待确认保存对应的历史分支已失效');
@@ -426,6 +472,13 @@ export class Documents {
         if (leftover.state === 'available' && leftover.file.version === pending.hash) this.files.unlinkSync(temporary);
       }
     }
+    const workbookStage = pending.staging;
+    if (entry.format === 'xlsx' && workbookStage && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(workbookStage.id)) {
+      const file = join(dirname(pending.path), '.' + workbookStage.id + '.tmp');
+      const stat = this.files.lstatSync(file, {throwIfNoEntry:false});
+      if (stat?.isFile() && stat.dev === workbookStage.dev && stat.ino === workbookStage.ino &&
+          versionOf(this.files.readFileSync(file)) === pending.hash) this.files.unlinkSync(file);
+    }
     if (pending.wordBackup) this.wordBackups.settle(pending.path, pending.wordBackup, saved);
     const result = this.store.write(next => {
       const document = next.documents!.find(item => item.id === entry.id)!;
@@ -436,13 +489,20 @@ export class Documents {
         document.cleanCursor = pending.cursor;
         delete document.recoveryBase;
         delete document.peerDiskVersion;
+        if(document.format==='xlsx' && relocation) {
+          document.history=relocation.history;
+          document.xlsxJournal={version:1,digest:this.xlsxDigest(document.id,undefined,document.cursor,document.history)};
+        }
         if (document.format === 'xlsx') for (const peer of next.documents ?? []) {
-          if (peer.id !== document.id && peer.format === 'xlsx' && peer.path === pending.path) peer.peerDiskVersion = pending.hash;
+          if (peer.id === document.id || peer.format !== 'xlsx' || peer.path !== pending.path) continue;
+          if (peer.version === pending.hash) delete peer.peerDiskVersion;
+          else peer.peerDiskVersion = pending.hash;
         }
       }
       delete document.pending;
       return document;
     });
+    if (saved && relocation?.baseline) this.originals.set(entry.id,Buffer.from(relocation.baseline));
     if (saved) this.releaseBase(entry.recoveryBase);
     return result;
   }
@@ -468,13 +528,17 @@ export class Documents {
       if (latest.revision !== entry.revision || this.engines.get(entry.id) !== live) return latest;
       this.update(entry.id, entry.revision, item => {
         item.version = version;
+        // A clean editor refreshes automatically. Keep the peer notice for the version it just loaded.
+        if (item.peerDiskVersion !== version) delete item.peerDiskVersion;
         item.history = [];
         delete item.docxSelections;
+        delete item.xlsxJournal;
         item.cursor = item.cleanCursor = 0;
         delete item.lineage;
         delete item.protectedHistory;
         delete item.recoveryBase;
       });
+      this.presence.close(entry.id);
       if (live && live.provider === this.formatEngine(live.format)) live.provider.close(entry.id);
       this.engines.delete(entry.id);
       this.originals.delete(entry.id);
@@ -523,16 +587,20 @@ export class Documents {
   }
 
   private view(entry: DocumentEntry) {
-    const { lineage: _lineage, history: _history, docxSelections: _docxSelections, protectedHistory: _protectedHistory, password: _password, pending: _pending,
+    const { lineage: _lineage, history: _history, docxSelections: _docxSelections, xlsxAudit: _audit, xlsxJournal: _journal, protectedHistory: _protectedHistory, password: _password, pending: _pending,
       modifyPasswordCredential: _modifyPasswordCredential, pdfXrefCompanions: _pdfXrefCompanions,
       recoveryBase: _recoveryBase, liveSource: _liveSource, peerDiskVersion, ...display } = entry;
     const peerChanges = entry.format === 'xlsx' && entry.path ? {
       drafts: (this.store.read().documents ?? []).filter(peer => peer.id !== entry.id && peer.path === entry.path
         && peer.format === 'xlsx' && peer.cursor !== peer.cleanCursor).length,
-      saved: Boolean(peerDiskVersion && peerDiskVersion !== entry.version),
+      saved: Boolean(peerDiskVersion),
     } : undefined;
+    const window = entry.format === 'xlsx' ? this.engines.get(entry.id)?.provider.historyInfo?.(entry.id) : undefined;
     return { ...display, source: 'session' as const, binding: this.sessions.generation(entry.id), historyNode: historyNode(entry),
-      savedNode: historyNode(entry, entry.cleanCursor), dirty: entry.cleanCursor !== entry.cursor, canUndo: entry.cursor > 0, canRedo: entry.cursor < this.historyLength(entry),
+      savedNode: historyNode(entry, entry.cleanCursor), dirty: entry.cleanCursor !== entry.cursor,
+      canUndo: entry.cursor > 0 && (!window || window.undo > 0),
+      canRedo: entry.cursor < this.historyLength(entry) && (!window || window.redo > 0),
+      ...(window?.discarded ? { historyWindow: window } : {}),
       ...(peerChanges ? { peerChanges } : {}) };
   }
 
@@ -738,6 +806,20 @@ export class Documents {
   }
   async preview(id: string, request: Fields = {}, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
+    if (request.view === 'workbook-relocation') throw new Error('请使用工作簿另存命令。');
+    if (entry.format==='xlsx' && request.view==='sheet-compatible-copy' && request.export===true) {
+      // Admission precedes the first await. Closing the final view must keep
+      // the provider alive for the accepted export without locking new edits.
+      return this.sessions.snapshot(id,async()=>{
+        signal?.throwIfAborted();
+        const provider=await this.engine(entry);
+        if (this.get(id).revision!==entry.revision) throw new Error('工作簿已变更，请重新预览兼容副本。');
+        const document=this.view(entry);
+        const content=await provider.project(id,request,signal);
+        signal?.throwIfAborted();
+        return {document,content};
+      });
+    }
     const wordAst = request.view === 'word-agent-ast' || request.view === 'word-paper-positions';
     if (request.view === 'word-paper-positions' && request.revision !== entry.revision)
       throw new Error('Word 纸面布局的版本已过期');
@@ -758,6 +840,10 @@ export class Documents {
     if (officeConversion) {
       const cancel=signal ?? new AbortController().signal;
       return this.previewPdfOffice(entry,officeConversion,request.pages,this.context(request,cancel));
+    }
+    if (request.view === 'worksheet-output') {
+      const content=await this.worksheetOutput(id,request,signal??new AbortController().signal);
+      return {document:this.view(entry),content};
     }
     if (request.view === 'sheet-copy-package') throw new Error('请使用工作表复制命令。');
     if (Object.values(officeSourceVersionViews).some(view => view === request.view)) {
@@ -803,7 +889,9 @@ export class Documents {
     checkBinding(this.get(id));
     const source = versionedWord && wordReadSource(entry, 'preview', request.view === 'word-agent-ast'
       ? (request.selector as Fields | undefined)?.scope ?? 'overview' : request.view ?? 'paper');
-    return { document: this.view(entry), content, ...(source ? {source} : {}) };
+    const view = this.view(entry);
+    const clipboardVersion = entry.format==='xlsx' && request.view==='workbench' ? this.selectionVersion(entry) : undefined;
+    return { document:clipboardVersion ? {...view,clipboardVersion} : view,content, ...(source ? {source} : {}) };
   }
 
   private async previewPptx(entry: DocumentEntry, request: Fields, signal?: AbortSignal) {
@@ -1065,7 +1153,7 @@ export class Documents {
     if (!provider.probe(name, signature)) throw new Error('引擎不支持此文档格式');
     const id = randomUUID();
     try {
-      await provider.open({ id, name, path, bytes, history: [], cursor: 0, cleanCursor: 0 });
+      await provider.open({ id, name, path, bytes, history: [], cursor: 0, cleanCursor: 0, isolatedRead:true });
       signal.throwIfAborted();
       return await read({ id, name, path, format, version: versionOf(bytes) }, provider);
     } finally {
@@ -1116,6 +1204,13 @@ export class Documents {
   }
   async command(id: string, args: Fields, fromAgent = false, signal?: AbortSignal, owner?: string): Promise<unknown> {
     signal?.throwIfAborted();
+    if (this.get(id).format === 'xlsx') {
+      const input = structuredClone(args);
+      if (input.requestId !== undefined) {
+        return this.workbookRequests.apply(id,fromAgent,input,() => this.changeDocument(id,input,fromAgent,false,signal),() => this.get(id).revision);
+      }
+      return this.changeDocument(id,input,fromAgent,false,signal);
+    }
     const { requestId, revision } = args;
     if (requestId === undefined || this.get(id).format !== 'docx') return this.changeDocument(id, args, fromAgent, false, signal);
     if (typeof requestId !== 'string' || !requestId.trim() || requestId.length > 256 || !Number.isSafeInteger(revision))
@@ -1156,9 +1251,17 @@ export class Documents {
     if (nested.some(item => item && typeof item === 'object' && item.kind === 'workbook.importWorksheet')) {
       throw new Error('请选择要跨文件复制的现有工作表。');
     }
-    const proposed = supplied.kind === 'word.mergeComparison'
+    let proposed = supplied.kind === 'word.mergeComparison'
       ? record((await this.compareDocx(entry, supplied, true)).content, 'DOCX 比对合并命令')
       : supplied.kind === 'workbook.copyWorksheetFrom' ? await this.copyWorkbookSheet(entry,supplied) : supplied;
+    if (entry.format==='xlsx' && supplied.kind==='document.batch' &&
+        nested.some(item=>item?.kind==='workbook.copyWorksheetFrom')) {
+      const commands:Fields[]=[];
+      for(const item of nested)commands.push(item?.kind==='workbook.copyWorksheetFrom'
+        ?await this.copyWorkbookSheet(entry,item,nested.filter(other=>
+          other?.kind==='workbook.copyWorksheetFrom'&&other.sourceId===item.sourceId&&other.sourceRevision===item.sourceRevision)):item);
+      proposed={...supplied,commands};
+    }
     if (entry.format === 'docx') return withWordCommandDates(resolveDocxReferences(proposed, JSON.stringify([entry.id,entry.revision])),fromAgent);
     if (entry.format === 'xlsx' && proposed.kind === 'document.batch') return { ...proposed, revisionIdentity: {
       guid: '{' + randomUUID().toUpperCase() + '}', dateTime: now(), author: 'mokrew',
@@ -1169,25 +1272,37 @@ export class Documents {
   private async changeDocument(id: string, args: Fields, fromAgent: boolean, pdfEditor = false, signal?: AbortSignal): Promise<unknown> {
     const execute = () => this.applyChange(id, args, fromAgent, pdfEditor, signal);
     if (this.get(id).format === 'docx') return this.sessions.run(id, execute);
+    if (this.get(id).format === 'xlsx') {
+      // The source projection may be waiting on another workbook. Keep the
+      // destination editable and check both revisions again before applying.
+      if ((args.command as Fields | undefined)?.kind === 'workbook.copyWorksheetFrom')
+        return this.sessions.snapshot(id, execute);
+      return this.sessions.run(id, execute);
+    }
     return this.sessions.edit(id, args, fromAgent, execute);
   }
 
   private async applyChange(id: string, args: Fields, fromAgent: boolean, pdfEditor = false, signal?: AbortSignal): Promise<unknown> {
     const entry = this.get(id);
-    if (entry.mode !== 'edit' && !fromAgent) throw new Error('文档处于只读模式');
+    const editOnCopy = entry.mode === 'read' && entry.format === 'xlsx' && !pdfEditor && args.direction === undefined
+      && args.editOnApply === true && args.command && typeof args.command === 'object'
+      && 'kind' in args.command && args.command.kind === 'workbook.copyWorksheetFrom';
+    if (entry.mode !== 'edit' && !fromAgent && !editOnCopy) throw new Error('文档处于只读模式');
     const checkRevision = (expected:unknown,actual:number) => {
       if (expected === actual) return;
       if (entry.format === 'docx') throw docxRevisionConflict(expected,actual);
+      if (entry.format === 'xlsx') throw Object.assign(new Error('请先读取当前文档版本'),{code:'XLSX_STALE_REVISION',currentRevision:actual});
       throw new Error(expected === entry.revision ? '文档版本已更改' : '请先读取当前文档版本');
     };
     if (args.revision !== undefined) checkRevision(args.revision,entry.revision);
     const native = await this.engine(entry);
     const verify = this.sessions.guard(entry, native);
     if (args.binding !== undefined && args.binding !== this.sessions.generation(id)) throw new Error('文档绑定已变更，请重新读取');
+    if (editOnCopy) native.editable(id);
     const sealed = entry.protectedHistory;
     // DOCX replay commands contain the text and resources of a draft.
     // Keep them out of the workspace database and its write-ahead log.
-    let protectHistory = entry.format === 'docx' ? !!entry.password || !!sealed : entry.format === 'pdf' && (!!sealed || !!entry.password
+    let protectHistory = entry.format === 'docx' || entry.format === 'xlsx' ? !!entry.password || !!sealed : entry.format === 'pdf' && (!!sealed || !!entry.password
       && (await native.project(id, {view:'security'}) as {writable?: boolean}).writable === true);
     checkRevision(entry.revision,this.get(id).revision);
     signal?.throwIfAborted();
@@ -1196,6 +1311,8 @@ export class Documents {
     let cursor = entry.cursor;
     const history = [...this.history(entry)];
     const verb = args.direction;
+    let xlsxChange:unknown;
+    let applied = verb === 'undo' ? history[cursor-1] : history[cursor];
     let clean = entry.cleanCursor;
     verify(this.get(id));
     if (verb === 'undo') {
@@ -1210,6 +1327,27 @@ export class Documents {
       const change = pdfEditor ? record(args.edit, 'PDF 编辑操作') : await this.legacyEdit(entry, args.command,fromAgent);
       if (pdfEditor && (typeof change.operation !== 'string' || Object.hasOwn(change, 'kind'))) {
         throw new Error('请选择 PDF Editor 操作');
+      }
+      const interaction = change.xlsxInteraction;
+      if (entry.format === 'xlsx' && interaction && typeof interaction === 'object' && 'replace' in interaction
+          && interaction.replace === true && args.revision !== entry.revision) throw new Error('请先读取当前工作簿版本');
+      if (entry.format === 'xlsx' && args.revision === undefined) {
+        const operations = change.kind === 'document.batch' && Array.isArray(change.commands) ? change.commands : [change];
+        if (operations.some(item=>item?.kind === 'sheet.mergeCells' && item.discardCoveredContent === true))
+          throw Object.assign(new Error('请读取当前工作簿版本再确认合并范围'),{code:'XLSX_STALE_REVISION',currentRevision:entry.revision});
+      }
+      // The transfer may have awaited another provider. Verify both
+      // endpoints again immediately before publishing the destination.
+      const suppliedEdit=entry.format==='xlsx'?record(args.command,'工作簿命令'):undefined;
+      const transfers:Fields[]=suppliedEdit?.kind==='document.batch'&&Array.isArray(suppliedEdit.commands)?
+        suppliedEdit.commands.filter(item=>item?.kind==='workbook.copyWorksheetFrom'):
+        suppliedEdit?.kind==='workbook.copyWorksheetFrom'?[suppliedEdit]:[];
+      for(const request of transfers){
+        const from=this.get(string(request.sourceId,'来源工作簿 ID'));
+        if (from.revision!==request.sourceRevision || from.sessionId!==entry.sessionId ||
+            from.workspaceId!==entry.workspaceId || from.homeWorkspaceId!==entry.homeWorkspaceId ||
+            this.get(id).revision!==entry.revision || !this.engines.has(from.id))
+          throw Object.assign(new Error('来源或目标工作簿已更改，请重新开始复制。'),{code:'XLSX_STALE_REVISION'});
       }
       checkRevision(entry.revision,this.get(id).revision);
       // Resolving the comparison and preparing its command both yield. Recheck
@@ -1240,12 +1378,13 @@ export class Documents {
         if (replaceWordPaste) native.redo(id);
         throw error;
       }
+      if (entry.format === 'xlsx' && result && typeof result === 'object' && 'summary' in result) xlsxChange = {...(result.summary as object),status:'status' in result ? result.status : undefined,historyPosition:'revision' in result ? result.revision : cursor};
       if (result && typeof result === 'object' && 'changed' in result && result.changed === false) {
         if (replaceWordPaste) native.redo(id);
         if (entry.format==='docx' && 'diagnostics' in result && Array.isArray(result.diagnostics) && result.diagnostics.length)
           return { ...this.view(entry), change: { changed:false, documentId:id, revision:entry.revision,
             baseRevision:entry.revision, warnings:result.diagnostics } };
-        return this.view(entry);
+        return xlsxChange ? {...this.view(entry),xlsxChange} : this.view(entry);
       }
       if (entry.format === 'docx' && result && typeof result === 'object') {
         const { changedParts, changedNodeIds, structuralChanges, positionChanges, historyMerged, typingGroup, paragraphUpdate } = result as Fields;
@@ -1260,23 +1399,31 @@ export class Documents {
         if (commands.some(item => item?.kind === 'word.setDocumentProtection' && item.editRestrictionProof !== undefined))
           protectHistory = true;
       }
+      applied = change;
       const replay = result && typeof result === 'object' && 'replayCommand' in result
         ? nativeDocumentCommand(result.replayCommand) : change;
-      if (clean > cursor) clean = -1;
-      const join=receipt?.historyMerged===true;
-      const replacing = replaceWordPaste || join ? cursor - 1 : cursor;
-      const last=history[replacing];
-      const prior=join && last?.kind==='document.batch' && Array.isArray(last.commands) ? last.commands : [last];
-      history.splice(replacing, history.length - replacing, join ? {kind:'document.batch',commands:[...prior,replay]} : replay);
-      if (selections) {
-        const selected=docxSelection(change,fromAgent?undefined:args.beforeSelection,
-          fromAgent?undefined:args.afterSelection,receipt?.positionChanges);
-        if (join || replaceWordPaste) selected.before=selections[replacing]?.before??selected.before;
-        selections.length=replacing;
-        selections.push(selected);
-        receipt={...receipt,selection:selected.after};
+      if (entry.format === 'xlsx' && result && typeof result === 'object' && 'replacedLast' in result && result.replacedLast) {
+        if ('removedLast' in result && result.removedLast) {
+          cursor -= 1;
+          history.splice(cursor,1);
+        } else history[cursor - 1] = replay;
+      } else {
+        if (clean > cursor) clean = -1;
+        const join=receipt?.historyMerged===true;
+        const replacing = replaceWordPaste || join ? cursor - 1 : cursor;
+        const last=history[replacing];
+        const prior=join && last?.kind==='document.batch' && Array.isArray(last.commands) ? last.commands : [last];
+        history.splice(replacing, history.length - replacing, join ? {kind:'document.batch',commands:[...prior,replay]} : replay);
+        if (selections) {
+          const selected=docxSelection(change,fromAgent?undefined:args.beforeSelection,
+            fromAgent?undefined:args.afterSelection,receipt?.positionChanges);
+          if (join || replaceWordPaste) selected.before=selections[replacing]?.before??selected.before;
+          selections.length=replacing;
+          selections.push(selected);
+          receipt={...receipt,selection:selected.after};
+        }
+        cursor = replacing + 1;
       }
-      cursor = replacing + 1;
     }
     let next = sealed;
     let recoveryBase = entry.recoveryBase;
@@ -1287,12 +1434,22 @@ export class Documents {
         next = {credential:this.credentials.put(JSON.stringify({id,commands:history})),length:history.length};
       }
       updated = this.update(id, entry.revision, item => {
+        if (editOnCopy) item.mode = 'edit';
         item.cursor = cursor;
         item.cleanCursor = clean;
         if (verb !== 'undo' && verb !== 'redo') item.lineage = branchHistory(entry, cursor);
         item.history = next ? [] : history;
         if (selections) item.docxSelections=selections;
         item.recoveryBase = recoveryBase;
+        if (entry.format==='xlsx') {
+          item.xlsxJournal={version:1,baseline:recoveryBase,digest:this.xlsxDigest(id,recoveryBase,cursor,history)};
+          const summary=xlsxChange as {nodeCount?:number;partCount?:number}|undefined;
+          const action=verb==='undo'||verb==='redo'?verb:String(applied?.kind ?? 'edit');
+          const audit= item.xlsxAudit ??= [];
+          audit.push({revision:item.revision+1,time:now(),actor:fromAgent?'agent':'human',
+            kind:action,approved:!!applied?.validationApproval,nodes:summary?.nodeCount??0,parts:summary?.partCount??0});
+          if(audit.length>1024) audit.splice(0,audit.length-1024);
+        }
         if (next) item.protectedHistory = next;
       });
     } catch (error) {
@@ -1301,6 +1458,9 @@ export class Documents {
       if (recoveryBase !== entry.recoveryBase) this.releaseBase(recoveryBase);
       if (next && next !== sealed) this.credentials.remove(next.credential);
       throw error;
+    }
+    if (entry.format === 'xlsx') {
+      this.presence.record(id, updated.revision, applied, verb === 'undo');
     }
     if (sealed && next !== sealed) this.credentials.remove(sealed.credential);
     if (recoveryBase !== entry.recoveryBase) this.releaseBase(entry.recoveryBase);
@@ -1320,24 +1480,65 @@ export class Documents {
       warnings:receipt?.warnings ?? [],
       origin: fromAgent ? 'agent' : 'editor', action: verb ?? 'apply',
     } };
-    return updated;
+    return xlsxChange ? {...updated,xlsxChange} : updated;
   }
 
-  private async copyWorkbookSheet(destination: DocumentEntry, command: Fields): Promise<Fields> {
+  private async copyWorkbookSheet(destination: DocumentEntry, command: Fields, group:Fields[]=[]): Promise<Fields> {
+    if(command.sourceId===destination.id)throw new Error('请选择当前会话内的另一个 Excel 工作簿。');
+    return this.worksheetImport(destination,command,group);
+  }
+
+  // Both ordinary cross-book edits and new output books resolve all content
+  // from an authorized, revision-checked session. Never accept a transfer from a caller.
+  private async worksheetImport(destination: DocumentEntry, command: Fields, group:Fields[]): Promise<Fields> {
     const source = this.get(string(command.sourceId,'来源工作簿 ID'));
     const sheet = string(command.sheetId,'来源工作表 ID');
-    if (source.id===destination.id || source.format!=='xlsx' || destination.format!=='xlsx' || source.workspaceId!==destination.workspaceId
+    if (source.format!=='xlsx' || destination.format!=='xlsx' || source.workspaceId!==destination.workspaceId
         || source.sessionId!==destination.sessionId || source.homeWorkspaceId!==destination.homeWorkspaceId) {
       throw new Error('请选择当前会话内的另一个 Excel 工作簿。');
     }
     if (command.sourceRevision!==source.revision) throw new Error('来源工作簿已更改，请重新开始复制。');
     const provider = await this.engine(source);
-    const transfer = await provider.project(source.id,{ view:'sheet-copy-package',sheet });
+    const peers=group.filter(member=>member.sheetId!==sheet).map(member=>({sheet:member.sheetId,name:member.name}));
+    const transfer = await provider.project(source.id,{ view:'sheet-copy-package',sheet,peers });
     if (this.get(source.id).revision!==source.revision || this.get(destination.id).revision!==destination.revision) {
       throw new Error('工作簿在复制期间已更改，请重新开始复制。');
     }
     return { kind:'workbook.importWorksheet',transfer:record(transfer,'原生工作表'),
-      ...(typeof command.name==='string' ? { name:command.name } : {}) };
+      ...(typeof command.name==='string' ? { name:command.name } : {}),
+      ...(command.position!==undefined ? { position:command.position } : {}),
+      ...(command.state!==undefined ? { state:command.state } : {}) };
+  }
+
+  async worksheetOutput(id:string,request:Fields,signal:AbortSignal,path?:string){
+    const entry=this.get(id);
+    if(entry.format!=='xlsx'||!Array.isArray(request.sheets)||!request.sheets.length||
+       (path!==undefined&&extname(path).toLowerCase()!=='.xlsx'))throw new Error('请指定要导出的工作表和 XLSX 文件。');
+    const sheets=request.sheets.map((row,index)=>{
+      const item=record(row,'工作表');
+      return {sourceId:string(item.sourceId,'来源工作簿 ID'),sourceRevision:item.sourceRevision,
+        sheetId:string(item.sheetId,'来源工作表 ID'),name:string(item.name,'目标工作表名'),state:'visible',position:index+1};
+    });
+    if(new Set(sheets.map(s=>JSON.stringify([s.sourceId,s.sheetId]))).size!==sheets.length)
+      throw new Error('请勿重复指定同一工作表。');
+    signal.throwIfAborted();
+    if(entry.revision!==request.revision)throw new Error('来源工作簿已更改，请重新预览。');
+    const engine=await this.engine(entry);
+    const blank=this.createXlsx?.()?.createBlankXlsx();
+    if(!blank)throw new Error('工作簿引擎不可用。');
+    const imports:Fields[]=[];
+    for(const source of sheets){
+      signal.throwIfAborted();
+      const group=sheets.filter(other=>other.sourceId===source.sourceId);
+      try{imports.push(await this.worksheetImport(entry,source,group))}
+      catch(error){throw new Error(source.name+' · '+(error instanceof Error?error.message:String(error)))}
+    }
+    const {bytes,names}=await compileWorksheetOutput(engine,blank,imports,signal);
+    signal.throwIfAborted();
+    if(this.get(id).revision!==entry.revision||sheets.some(s=>this.get(s.sourceId).revision!==s.sourceRevision))
+      throw new Error('来源工作簿已更改，请重新预览。');
+    if(path!==undefined)this.files.atomicWriteNew(path,Buffer.from(bytes),0o644);
+    return {sheets:names,size:bytes.byteLength};
   }
 
   async serialized(id: string): Promise<Buffer> {
@@ -1538,7 +1739,15 @@ export class Documents {
         code:'docx-recovery-copy-required', action:'save-as', parts:entry.docxRecovery.parts,
       });
     }
-    const bytes = unchanged ? undefined : Buffer.from(await engine.serialize(id, this.historyLength(entry) === 0, { saveId }));
+    const relocated = entry.format==='xlsx' && entry.path && dirname(entry.path)!==dirname(path)
+      ? await engine.project(id,{view:'workbook-relocation',destination:path,history:this.history(entry)}) as RelocatedWorkbook|undefined
+      : undefined;
+    if (relocated!==undefined && (!(relocated?.bytes instanceof Uint8Array) || entry.protectedHistory ||
+        relocated.baseline!==undefined && !(relocated.baseline instanceof Uint8Array) ||
+        !Array.isArray(relocated.history) || relocated.history.length!==this.historyLength(entry)))
+      throw new Error('工作簿另存结果无效');
+    const output = unchanged ? undefined : relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, { saveId });
+    const bytes = output && Buffer.from(output);
     assertSaveRevision();
     for (const companion of entry.pdfXrefCompanions ?? []) {
       if (dirname(path) !== dirname(companion.path)) {
@@ -1607,11 +1816,27 @@ export class Documents {
         if (latest.state !== 'available' || latest.file.version !== (replace?.version ?? entry.version)) throw externalChange();
       }
     } : undefined;
+    // Keep the temporary file identity in the crash record. A late editor or
+    // withdrawn grant must stop the publish even when serialization succeeded.
+    const stagingId = randomUUID();
+    const guard = entry.format !== 'xlsx' ? undefined : {
+      stagingId, beforePublish: (identity:{dev:number; ino:number}) => {
+        this.store.write(next => {
+          const request = next.documents!.find(item => item.id === id)?.pending;
+          if (!request || request.hash !== hash || request.cursor !== pending.cursor || request.path !== path)
+            throw externalChange();
+          request.staging = {id:stagingId, ...identity};
+        });
+        if (context && this.tools.path(context, destination, {mode:'write'}) !== path) throw externalChange();
+        if (entry.path === path && (!this.files.existsSync(path) ||
+            versionOf(this.files.readFileSync(path)) !== entry.version)) throw externalChange();
+      },
+    };
     try {
       if (path === entry.path || replace) {
         const mode = current?.state === 'available' ? current.mode : this.files.statSync(path).mode & 0o777;
-        this.files.atomicWrite(path, bytes, mode, verify);
-      } else this.files.atomicWriteNew(path, bytes, 0o644, verify);
+        this.files.atomicWrite(path, bytes, mode, verify ?? guard);
+      } else this.files.atomicWriteNew(path, bytes, 0o644, verify ?? guard);
     } catch (error) {
       const settled = this.get(id);
       // A failure before verification leaves no pending record to settle.
@@ -1620,13 +1845,13 @@ export class Documents {
         engine.saved(id, undefined, saveId);
       throw error;
     }
-    const result = this.get(id);
+    const result = this.get(id,relocated);
     if (result.path !== path || result.version !== hash || result.cleanCursor !== pending.cursor
       || historyNode(result, result.cleanCursor) !== pending.node || this.engines.get(id) !== binding
       || this.formatEngine(entry.format) !== engine) throw externalChange();
     // Acknowledge the compiled cursor before a queued edit can advance the live AST.
     // XLSX saved to a new path reopens from the persisted cursor on the next access.
-    if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id, undefined, saveId);
+    if (entry.format !== 'xlsx' || result.path === entry.path) engine.saved(id, output, saveId);
     return this.view(result);
   }
   async saveProtectedOfficeCopy(id: string, target: string, password: string, revision: unknown, signal: AbortSignal) {
@@ -1817,6 +2042,7 @@ export class Documents {
     this.engines.delete(id);
     this.originals.delete(id);
     this.sourceStamps.delete(id);
+    this.workbookRequests.discard(id);
     const modifyPasswordCredential = this.store.write(next => {
       const current = next.documents?.find(item => item.id === id);
       if (!current || current.revision !== entry.revision) throw new Error('文档已被另一个操作修改');
@@ -1825,6 +2051,7 @@ export class Documents {
       return credential;
     });
     this.releaseBase(entry.recoveryBase);
+    this.presence.close(id);
     for (const companion of entry.pdfXrefCompanions ?? []) this.files.unlinkSync(join(this.folder, companion.id));
     if (entry.password) this.credentials.remove(entry.password);
     if (modifyPasswordCredential) this.credentials.remove(modifyPasswordCredential);
@@ -1839,6 +2066,7 @@ export class Documents {
     this.docxRequests.clear();
     this.originals.clear();
     this.sourceStamps.clear();
+    this.workbookRequests.clear();
   }
   private async closeLive(id: string): Promise<void> {
     this.docxRequests.delete(id);
@@ -1884,7 +2112,14 @@ export class Documents {
     const withTarget = async <T>(view: ReturnType<typeof target>['view'], execute: () => Promise<T>) => {
       try { return await execute() }
       catch (error) {
-        throw new ToolExecutionError(error, { ok: false, text: error instanceof Error ? error.message : String(error), views: [view] });
+        const failure=error as {code?:unknown;commandIndex?:number;commandKind?:string;sheetId?:string;cell?:string;currentRevision?:number;severity?:string;offset?:number;endOffset?:number;fields?:string[];partPath?:string;range?:string}|undefined;
+        const detail=typeof failure?.code==='string' && /^XLSX_[A-Z_]+$/u.test(failure.code)
+          ? {code:failure.code,commandIndex:failure.commandIndex,kind:failure.commandKind,sheetId:failure.sheetId,
+              cell:failure.cell,currentRevision:failure.currentRevision,severity:failure.severity,
+              offset:failure.offset,endOffset:failure.endOffset,fields:failure.fields,partPath:failure.partPath,range:failure.range}
+          : undefined;
+        throw new ToolExecutionError(error, { ok: false, text: error instanceof Error ? error.message : String(error),
+          ...(detail && {value:{error:detail}}),views:[view] });
       }
     };
     const createDocument = (args: Record<string, unknown>, context: ToolContext) => {
@@ -1928,9 +2163,29 @@ export class Documents {
       };
       return { canRetry: true,
         execute: () => withTarget(view, async () => {
-          const content = entry ? await this.preview(entry.id, readRequest(entry.format), context.signal)
+          const activeWorkbook = async () => {
+            const now = document(args, context);
+            const { id, revision, version } = now;
+            const engine = await this.engine(now);
+            const checkBinding = this.sessions.guard(now, engine);
+            const content = await readWorkbookAst(args, now, request => engine.project(id, request, context.signal));
+            const latest = document(args, context);
+            if (latest.id !== id || latest.revision !== revision || latest.version !== version)
+              throw Object.assign(new Error('工作簿版本已更改，请重新读取'), { code:'XLSX_STALE_READ' });
+            checkBinding(latest);
+            return { document: this.view(now), content };
+          };
+          const content = entry ? entry.format === 'xlsx' ? await activeWorkbook()
+            : await this.preview(entry.id, readRequest(entry.format), context.signal)
             : await this.withSavedDocument(path!, context.signal, async ({ id, ...document }, provider) => ({
-              document, content: await provider.project(id, { ...readRequest(document.format),
+              document: { ...document, source: 'disk' }, content: document.format === 'xlsx'
+                ? await readWorkbookAst(args, { id, ...document }, async request => {
+                  const result = await provider.project(id, request, context.signal);
+                  if (versionOf(this.files.readFileSync(path!)) !== document.version)
+                    throw Object.assign(new Error('已保存的工作簿已更改，请重新读取'), { code:'XLSX_STALE_READ' });
+                  return result;
+                })
+                : await provider.project(id, { ...readRequest(document.format),
                 ...(document.format === 'docx' ? { snapshotKey: JSON.stringify([document.path, document.version]) } : {}) }, context.signal),
             }));
           const response = record(content, '文档读取结果');
@@ -1960,15 +2215,20 @@ export class Documents {
     }, true));
     const editDocument = (args: Record<string, unknown>, context: ToolContext) => {
       const value = document(args, context);
-      if ((args.command === undefined) === (args.edit === undefined)) throw new Error('请选择一种文档编辑操作');
+      if ([args.command,args.edit,args.direction].filter(v=>v!==undefined).length!==1) throw new Error('请选择一种文档编辑操作');
+      const direction=args.direction;
+      if (direction!==undefined && (value.format!=='xlsx'||direction!=='undo'&&direction!=='redo'))
+        throw new Error('请选择 XLSX 撤销或重做操作');
       const command = args.command === undefined ? undefined : nativeDocumentCommand(args.command);
       const revision = args.revision;
-      if ((value.shared || context.callId !== undefined || command === undefined || revision !== undefined)
+      if ((value.shared || value.format === 'xlsx' || context.callId !== undefined || command === undefined || revision !== undefined)
         && (!Number.isSafeInteger(revision) || Number(revision) < 0)) throw new Error('请提交当前文档 revision');
       const target = value.path ? this.tools.path(context, value.path, { mode: 'write' }) : undefined;
       const view = documentView(value);
       return this.tools.plan(context, false, () => withTarget(view, async () => {
-        const result = command === undefined
+        const result = direction!==undefined
+          ? await this.command(value.id,{direction,revision,requestId:args.requestId},true,context.signal,sessionOwner(context))
+          : command === undefined
           ? await this.editPdf(value.id, { edit: record(args.edit, 'PDF 编辑操作'), revision }, true)
           : await this.command(value.id, { command, revision, requestId: args.requestId }, true, context.signal, sessionOwner(context));
         return { ok: true, text: JSON.stringify(result), value: result, views: [view] };
@@ -1976,7 +2236,8 @@ export class Documents {
     };
     this.tools.register(tool('document_edit', '将格式支持的编辑操作交给与图形端共用的 Editor。DOCX、XLSX、PPTX 使用 command，PDF 对象编辑支持 edit。', {
       id: text, command: nativeDocumentCommandSchema, edit: pdfEditSchema,
-      requestId: { type: 'string', maxLength: 256, description: 'DOCX 写操作的幂等请求 ID。相同文档、版本和命令的重试返回原始回执。' },
+      direction: {type:'string',enum:['undo','redo'],description:'仅限 XLSX。撤销或重做最近一条文档操作，须核对当前 revision，不能同时提交 command。'},
+      requestId: { type: 'string', maxLength: 256, description: 'DOCX 或 XLSX（最多 128 字符）写操作的幂等请求 ID。相同文档、版本和命令的重试返回原始回执。' },
       revision: { type: 'integer', minimum: 0, description: '使用 document_read 返回的当前 revision，防止基于过期选区写入。' },
     }, ['id', 'revision'], editDocument));
     this.tools.register(tool('document_save', '核对版本后写回本机原文件，或另存为同格式本地文件，并返回保存路径。', {
@@ -2068,6 +2329,7 @@ export const documentOperations = {
   'document.open': (owner, args, signal) => owner.open(args, owner.context(args, signal), args.editor === true),
   'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal), signal,
     args.checkSource === true, args.keepDraft === true, args.wordFromRevision),
+  'document.sheetPresence': (owner, args, signal) => owner.sheetPresence(documentId(owner, args, signal), args),
   'document.preview': (owner, args, signal) => owner.preview(documentId(owner, args, signal), args, signal),
   'document.scanSources': (owner, args, signal) => owner.scanSources(args.paths, owner.context(args, signal)),
   'document.scanCreate': (owner, args, signal) => owner.scanCreate(args, owner.context(args, signal)),
@@ -2086,6 +2348,11 @@ export const documentOperations = {
   'document.pdfEdit': (owner, args, signal) => owner.editPdf(documentId(owner, args, signal), args),
   'document.save': (owner, args, signal) => {
     const id = documentId(owner, args, signal);
+    if(args.copy==='xlsx-worksheets'){
+      if(args.password!==undefined)throw new Error('整表副本不支持同时设置文件密码。');
+      const target=owner.tools.path(owner.context(args,signal),string(args.path,'保存路径'),{mode:'write'});
+      return owner.worksheetOutput(id,args,signal,target);
+    }
     if (args.copy === 'word-backup' || args.copy === 'word-reviewed' || args.copy === 'word-conformance'
       || args.copy === 'xlsx-backup' || args.copy === 'pptx-backup') {
       if (args.path === undefined) throw new Error('请先选择保存副本的位置');

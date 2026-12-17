@@ -13,7 +13,7 @@ const tab=name=>'.worksheet-tab[aria-label='+JSON.stringify(name)+']';
 const chart=name=>grid+' .worksheet-drawing[data-drawing-name='+JSON.stringify(name)+']';
 const canvas='.worksheet-chartsheet-chart .office-chart';
 const drawingRibbon='.document-ribbon [role=tab][aria-label="图表格式"]';
-const tool='.document-ribbon button[aria-label="移到图表工作表"]';
+const tool='.document-ribbon button[aria-label="移动图表"]';
 const control='.form-popover input[aria-label="图表工作表名"]';
 
 export async function checkXlsxChartSheet({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,resize,

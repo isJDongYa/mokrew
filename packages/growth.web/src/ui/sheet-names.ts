@@ -1,5 +1,6 @@
+import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
 import { button,element,field,input } from './dom.js';
-import { stringValue } from './office-ribbon.js';
+import { records, stringValue } from './office-ribbon.js';
 import type { Fields } from './office-ribbon.js';
 import type { Workbench } from './web.js';
 
@@ -31,7 +32,20 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
   const footer = element('div','actions');
   footer.append(close);
   const contents = element('div','sheet-name-manager-content');
-  contents.append(creation,list,status,footer);
+  const search=input(local('搜索名称或引用','Find name or reference'),'','search');
+  const filter=element('select');
+  filter.setAttribute('aria-label',local('筛选名称','Filter names'));
+  filter.append(new Option(local('全部名称','All names'),''),
+    new Option(local('工作簿名称','Workbook names'),'book'),new Option(local('工作表名称','Worksheet names'),'sheet'),
+    new Option(local('表格名称','Table names'),'table'),new Option(local('含错误的名称','Names with errors'),'error'));
+  const comment=input(local('备注','Comment'),'');
+  comment.maxLength=255;
+  creation.insertBefore(field(local('备注','Comment'),comment),create);
+  const filters=element('div','actions');
+  filters.append(search,filter);
+  search.oninput=render;
+  filter.onchange=render;
+  contents.append(creation,filters,list,status,footer);
   panel.append(contents);
 
   function scope(active:string,caption:string) {
@@ -60,7 +74,10 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
   };
 
   function render() {
-    const names = readNames();
+    const test=(...values:unknown[])=>values.join(' ').toLowerCase().includes(search.value.trim().toLowerCase());
+    const names = readNames().filter(n=>test(n.name,n.formula,n.comment,n.value) &&
+      (!filter.value || filter.value==='book' && !n.scopeSheetId || filter.value==='sheet' && !!n.scopeSheetId ||
+       filter.value==='error' && /#(REF!|DIV\/0!|N\/A|NAME\?|VALUE!|NUM!)/u.test(String(n.formula)+' '+String(n.value))));
     list.replaceChildren(...names.map(record => {
       const name = stringValue(record.name);
       const current = stringValue(record.scopeSheetId);
@@ -69,7 +86,51 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       row.dataset.scope = current;
       const caption = element('div','sheet-name-target');
       const expression=stringValue(record.formula);
-      caption.append(element('strong','',name),element('span','',expression));
+      const reference = input(local('引用位置','Refers to')+' · '+name,expression);
+      const note=input(local('备注','Comment')+' · '+name,stringValue(record.comment));
+      note.maxLength=255;
+      const referenceControls = element('div','sheet-name-reference');
+      const newReference = () => reference.value.replace(/^=/u,'');
+      const applyReference = button(local('更新引用','Update reference'),() => void run({
+        kind:'workbook.upsertDefinedName',name,scopeSheetId:current || undefined,formula:newReference(),comment:note.value,
+      }),'check','flat-button');
+      const updateReferenceState = () => { applyReference.disabled = !newReference().trim() || newReference()===expression && note.value===stringValue(record.comment) };
+      note.oninput=updateReferenceState;
+      reference.addEventListener('input',updateReferenceState);
+      reference.addEventListener('change',updateReferenceState);
+      reference.addEventListener('keydown',event=>{
+        if (event.isComposing) return;
+        if (event.key==='Enter') {
+          event.preventDefault();
+          applyReference.click();
+        } else if (event.key==='Escape' && reference.value!==expression) {
+          event.preventDefault();
+          event.stopPropagation();
+          reference.value = expression;
+          updateReferenceState();
+        }
+      });
+      updateReferenceState();
+      referenceControls.append(reference,applyReference);
+      const value=element('output','sheet-name-value',local('值 ','Value ')+String(record.value??'')+(record.multiple?' …':''));
+      const nameControls=element('div','sheet-name-reference');
+      const updatedName=input(local('名称','Name')+' · '+name,name);
+      updatedName.maxLength=255;
+      const rename=button(local('重命名','Rename')+' · '+name,()=>void run({
+        kind:'workbook.renameDefinedName',name,newName:updatedName.value.trim(),
+        ...(current?{scopeSheetId:current}:{}),
+      }),'pencil','flat-button');
+      rename.disabled=true;
+      updatedName.oninput=()=>{rename.disabled=!updatedName.value.trim()||updatedName.value.trim()===name};
+      updatedName.onkeydown=event=>{
+        if (event.isComposing) return;
+        if (event.key==='Enter') {event.preventDefault();rename.click()}
+        if (event.key==='Escape' && updatedName.value!==name) {
+          event.preventDefault();event.stopPropagation();updatedName.value=name;rename.disabled=true;
+        }
+      };
+      nameControls.append(updatedName,rename);
+      caption.append(nameControls,value,referenceControls,note);
       caption.title=expression;
       const next = scope(current,local('作用域','Scope')+' · '+name);
       const update = button(local('更改作用域','Change scope'),() => void run({
@@ -83,22 +144,106 @@ export function openSheetNames(app: Workbench, anchor: HTMLElement, sheets: Fiel
       row.append(caption,next,update,remove);
       return row;
     }));
-    if (!names.length) list.append(element('p','muted',local('暂无自定义名称','No defined names')));
+    if (!filter.value || filter.value==='table') for (const item of sheets) for (const table of records(item.tables)) {
+      const name=stringValue(table.displayName)||stringValue(table.name);
+      if (!name || !test(name,item.name,table.range)) continue;
+      const row=element('div','sheet-table-name');
+      row.dataset.name=name;
+      row.append(element('strong','',name),element('span','',local('表格','Table')+' · '+item.name+'!'+table.range));
+      list.append(row);
+    }
+    if (!list.children.length) list.append(element('p','muted',local('暂无自定义名称','No defined names')));
   }
 
   creation.addEventListener('submit',event=>{
     event.preventDefault();
     const name = sourceName.value.trim();
     const scopeSheetId = scopeField.value;
+    if (sheets.some(item=>records(item.tables).some(table=>String(table.displayName??table.name).toLowerCase()===name.toLowerCase()))) {
+      status.textContent=local('名称与现有表格同名。','A table already uses that name.');
+      return;
+    }
     if (readNames().some(record => stringValue(record.name).toLocaleLowerCase('und') === name.toLocaleLowerCase('und')
         && stringValue(record.scopeSheetId) === scopeSheetId)) {
       status.textContent=local('此作用域中已有同名名称。','A name in this scope already uses that spelling.');
       return;
     }
-    void run({kind:'workbook.upsertDefinedName',name,formula:formulaField.value.trim().replace(/^=/u,''),
-      scopeSheetId:scopeSheetId || undefined},() => {sourceName.value=''});
+    void run({kind:'workbook.upsertDefinedName',name,formula:formulaField.value.replace(/^=/u,''),
+      comment:comment.value,scopeSheetId:scopeSheetId || undefined},() => {sourceName.value='';comment.value=''});
   });
   render();
   app.popups.open(anchor.getBoundingClientRect(),panel);
   sourceName.focus();
+}
+
+export function createNamesFromLabels(app:Workbench,anchor:HTMLElement,selection:string,sheet:string,prefix:string,
+  existing:string[],read:(fields:Fields)=>Promise<Fields>,dispatch:(fields:Fields)=>Promise<void>) {
+  const area=sheetRange(selection);
+  if (!area) return;
+  const local=(zh:string,en:string)=>app.language.startsWith('zh')?zh:en;
+  const {start,end}=area;
+  const caption=local('根据所选内容创建名称','Create names from selection');
+  const panel=element('form','menu form-popover sheet-names-from-labels');
+  panel.setAttribute('role','dialog');
+  panel.setAttribute('aria-label',caption);
+  const options=element('div','sheet-label-sides');
+  const sides=[local('首行','Top row'),local('最左列','Left column'),local('末行','Bottom row'),local('最右列','Right column')].map((text,i)=>{
+    const c=input(text,'','checkbox');
+    c.checked=i===0&&end.row>start.row || i===1&&end.row===start.row;
+    c.disabled=i%2===0 ? end.row===start.row : end.column===start.column;
+    options.append(field(text,c));
+    return c;
+  });
+  const status=element('p','muted');
+  status.setAttribute('role','status');
+  const accept=element('button','primary-button',local('确定','OK'));
+  accept.type='submit';
+  panel.append(element('strong','',caption),element('code','',prefix+selection),options,status,accept);
+  const address=(row:number,col:number)=>'$'+sheetColumn(col)+'$'+row;
+  panel.onsubmit=event=>{
+    event.preventDefault();
+    if (accept.disabled) return;
+    const [top,left,bottom,right]=sides.map(c=>Number(!c.disabled&&c.checked));
+    const r1=start.row+top!,r2=end.row-bottom!,c1=start.column+left!,c2=end.column-right!;
+    if (r1>r2 || c1>c2 || !(top||left||bottom||right)) {
+      status.textContent=local('请保留标题和数据区域。','Select labels and keep at least one data cell.');
+      return;
+    }
+    accept.disabled=true;
+    app.act(async()=>{
+      try {
+        const taken=new Set(existing.map(x=>x.toLowerCase()));
+        const commands:Fields[]=[];
+        for (const [index,c] of sides.entries()) {
+          if (!c.checked || c.disabled) continue;
+          const horizontal=index%2===0;
+          const fixed=index===0?start.row:index===1?start.column:index===2?end.row:end.column;
+          const last=horizontal?c2:r2;
+          for (let first=horizontal?c1:r1;first<=last;first+=128) {
+            const length=Math.min(last-first+1,128);
+            const data=await read({view:'grid',sheet,rowStart:horizontal?fixed:first,columnStart:horizontal?first:fixed,
+              rowCount:horizontal?1:length,columnCount:horizontal?length:1});
+            if (!panel.isConnected) return;
+            for (const cell of records(data.rows).flatMap(row=>records(row.cells))) {
+              const source=sheetRange(stringValue(cell.ref))?.start;
+              if (!source) continue;
+              const name=String(cell.value??'').trim().replace(/\s+/gu,'_');
+              if (!name) continue;
+              if (taken.has(name.toLowerCase())) throw new Error(local('名称重复，未写入 ','Duplicate name, no changes made ')+name);
+              taken.add(name.toLowerCase());
+              const range=horizontal ? [address(r1,source.column),address(r2,source.column)] :
+                [address(source.row,c1),address(source.row,c2)];
+              commands.push({kind:'workbook.upsertDefinedName',name,formula:prefix+range.join(':')});
+            }
+          }
+        }
+        if (!commands.length) throw new Error(local('未找到可用的标题','No usable labels'));
+        await dispatch({kind:'document.batch',commands});
+        app.popups.close();
+      } catch (e) { status.textContent=e instanceof Error?e.message:String(e) }
+      finally { accept.disabled=false }
+    });
+  };
+  app.popups.open(anchor.getBoundingClientRect(),panel);
+  sides.find(c=>!c.disabled)?.focus();
 }

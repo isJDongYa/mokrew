@@ -16,18 +16,25 @@ const tab = name => '.tab button.title[aria-label=' + JSON.stringify(name) + ']'
 const ribbon = name => '.office-quick-actions button[aria-label=' + JSON.stringify(name) + ']';
 const menu = name => '[role=menuitem][aria-label=' + JSON.stringify(name) + ']';
 const nameBox = '.worksheet-formula:not([hidden]) > input:first-child';
-const formula = '.worksheet-formula-editing > input:last-child';
-const editor = '.worksheet-editing .worksheet-active-cell input';
+const formula = '.worksheet-formula-editing > .worksheet-formula-input';
+const editor = '.worksheet-editing .worksheet-cell-input';
 const sheet = 'workbook:sheet:1';
 
+export function checkXlsxDraftLifecycle(context) {
+  return checkXlsxEditing(context, true);
+}
+
 export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocument,activeDocument,evaluate,until,shot,hit,click,toggleMax,resize,
-  project,savedChecklistSamples,host,call,pressEnter,valueOf,ui,passed}) {
+  project,savedChecklistSamples,host,call,pressEnter,valueOf,ui,passed}, draftOnly = false) {
   const wait = (selector,description) => until(() => evaluate('Boolean('+ui(selector)+')'),description);
   const hidden = (selector,description) => until(() => evaluate('!'+ui(selector)),description);
   const cellValue = (ref,value) => until(() => evaluate(ui(cell(ref)) + '?.textContent.trim() === ' + JSON.stringify(value)),
     ref + ' displays ' + value);
   const status = id => host.runtime.dispatch('document.status',{id});
-  const clickMode = async () => { await hit('edit the open native workbook',modeEdit); await wait(formula,'editable formula bar') };
+  const clickMode = async () => {
+    if (!await evaluate('Boolean('+ui(formula)+')')) await hit('edit the open native workbook',modeEdit);
+    await wait(formula,'editable formula bar');
+  };
   const select = async ref => { await pressEnter(nameBox,ref); await wait(active(ref),'worksheet selection '+ref) };
   const key = async (key, modifiers = 0) => {
     const codes = {F2:113, Enter:13, Escape:27, '1':49};
@@ -64,6 +71,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   await select('B2');
   await key('F2');
   await wait(editor,'native XLSX in-cell editor supports composition');
+  await evaluate(ui(editor)+'.select()');
   await pressIme('待取消',3);
   assert.equal(await evaluate(ui(editor)+'.value'),'待取消');
   await pressIme('',0);
@@ -75,6 +83,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
 
   await key('F2');
   await wait(editor,'open the XLSX editor for IME commit');
+  await evaluate(ui(editor)+'.select()');
   await pressIme('jiǎo yàn',8);
   await pressIme('校验完毕',4);
   assert.equal((await status(id)).revision,source.revision);
@@ -101,7 +110,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   const close = '.editor-close-dialog[open]';
   await wait(close,'close asks what to do with the unsaved native workbook');
   assert.ok(await evaluate(`Array.from(${ui(close)}.querySelectorAll('button')).some(button => button.textContent.includes('保存'))`));
-  assert.ok(await evaluate(`Array.from(${ui(close)}.querySelectorAll('button')).some(button => button.textContent.includes('放弃'))`));
+  assert.ok(await evaluate(`Array.from(${ui(close)}.querySelectorAll('button')).some(button => button.textContent.includes('不保存'))`));
   await hit('cancel closing to preserve workbook draft',close + ' button[aria-label="取消"]');
   await cellValue('B2','校验完毕');
   assert.equal((await status(id)).dirty,true);
@@ -129,6 +138,7 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   await click(section('font') + ' input[type=checkbox]');
   await hit('open border settings',formatTab('border'));
   await valueOf(section('border') + ' select','thin');
+  await hit('apply the pen to the perimeter',section('border')+' [data-preset="outside"]');
   await hit('open fill settings',formatTab('fill'));
   await valueOf(section('fill') + ' select','solid');
   await hit('open protection settings',formatTab('protection'));
@@ -209,7 +219,8 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   await toggleMax(false);
   const activeTab = '[data-view=document] .tab[data-active=true]';
   const savedKey = await evaluate(ui(activeTab) + '.dataset.tabKey');
-  assert.deepEqual(JSON.parse(savedKey).slice(0, 2), ['document', id]);
+  assert.deepEqual(JSON.parse(savedKey).slice(0, 2), ['local-file', saved]);
+  assert.equal(await activeDocument(), id, 'Save As updates the file tab while keeping the active document session');
   const savedTab = '[data-view=document] .tab[data-tab-key=' + JSON.stringify(savedKey) + ']';
   await until(() => evaluate(ui(savedTab + ' .tab-name') + '?.textContent === ' + JSON.stringify(preserved)),
     'the active workbook tab takes the saved copy name');
@@ -224,21 +235,85 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
   await cellValue('D2','Edited after the disk conflict');
   passed('XLSX-E021','XLSX-V408');
 
+  if (draftOnly) {
+    const previous = await evaluate(ui(cell('B4'))+'?.textContent.trim()') ?? '';
+    const preservedBytes = readFileSync(saved);
+    const closeCopy = async label => {
+      const openId = await activeDocument();
+      await toggleMax(false);
+      await hit('request close on the edited copy',savedTab+' .tab-close');
+      await wait(close,'the copy prompts before closing a dirty workbook');
+      await hit(label,close+' button[aria-label='+JSON.stringify(label)+']');
+      await hidden(savedTab,'the edited copy was closed');
+      if (label==='保存并关闭') await host.runtime.dispatch('document.discard',{id:openId});
+      await showFiles();
+      await openOffice(preserved,grid);
+      assert.notEqual(await activeDocument(),openId);
+    };
+    await clickMode();
+    await select('B4');
+    await pressEnter(formula,'Discard this cell edit');
+    await cellValue('B4','Discard this cell edit');
+    await closeCopy('放弃');
+    assert.deepEqual(readFileSync(saved),preservedBytes);
+    await cellValue('B4',previous);
+    await clickMode();
+    await select('B4');
+    await pressEnter(formula,'Saved on closing the copy');
+    await cellValue('B4','Saved on closing the copy');
+    await hit('undo the edit before closing the copy',ribbon('撤销'));
+    await cellValue('B4',previous);
+    await hit('redo the edit before closing the copy',ribbon('重做'));
+    await cellValue('B4','Saved on closing the copy');
+    await closeCopy('保存并关闭');
+    await cellValue('B4','Saved on closing the copy');
+    await cellValue('B2','校验完毕');
+    await cellValue('C2','618.00');
+    await cellValue('D2','Edited after the disk conflict');
+    assert.deepEqual(readFileSync(path),disk);
+    const savedCell = (await host.runtime.dispatch('document.preview',{
+      id:await activeDocument(),view:'grid',sheet,rowStart:4,columnStart:2,rowCount:1,columnCount:1,
+    })).content.rows.flatMap(row=>row.cells).find(cell=>cell.ref==='B4');
+    assert.deepEqual([savedCell.value,savedCell.textKind],['Saved on closing the copy','text']);
+    await shot('xlsx-visual-ui-039-save-and-close-reopened');
+    if (savedChecklistSamples) copyFileSync(saved,join(savedChecklistSamples,'xlsx47-save-and-close-reopened.xlsx'));
+    console.log('XLSX GUI draft lifecycle confirmed: cancel, retain through an external disk change, save as, discard, save and close, reopen.');
+    return;
+  }
+
   await clickMode();
   await select('B4');
   await pressEnter(formula,'Calibrated from GUI');
   await cellValue('B4','Calibrated from GUI');
   const native = await activeDocument();
   const entry = host.runtime.store.read().documents.find(item=>item.id===native);
-  const owner = {workspace:entry.workspaceId, ...(entry.homeWorkspaceId ? {homeWorkspace:entry.homeWorkspaceId} : {}),
-    ...(entry.sessionId ? {session:entry.sessionId} : {})};
-  const invoke = (name, input) => host.runtime.dispatch('tool.invoke', { ...owner, name, input });
-  const read = async (id, xlsx) => {
-    let result = await invoke('document_read', { id, xlsx });
-    if (result.detailResource) result = JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
-    assert.equal(result.ok,true);
+  assert.equal(entry.shared,true);
+  const workspace=host.runtime.snapshot().workspaces.find(item=>item.path===project);
+  assert.ok(workspace);
+  const invoke=async(name,input)=>{
+    let result=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name,input});
+    if(result.detailResource)result=JSON.parse(host.runtime.resources.bytes(result.detailResource).toString());
+    return result;
+  };
+  // A shared GUI document can only be read through the desktop projection.
+  // Agent tools must open a session-scoped document, even for the same path.
+  const blocked=await invoke('document_read',{id:native,xlsx:{scope:'cell',sheetId:sheet,cell:'B4'}})
+    .catch(error=>({ok:false,text:error.message}));
+  assert.equal(blocked.ok,false);
+  assert.match(JSON.stringify(blocked),/当前 Agent 会话/u);
+  const opened=await invoke('document_open',{path:preserved});
+  assert.equal(opened.ok,true,opened.text);
+  const agentId=JSON.parse(opened.text).id;
+  assert.notEqual(agentId,native);
+  const read=(id,selector)=>host.runtime.dispatch('document.preview',{id,view:'xlsx-agent-ast',selector});
+  const agentRead=async(xlsx)=>{
+    const result=await invoke('document_read',{id:agentId,xlsx});
+    assert.equal(result.ok,true,result.text);
     return JSON.parse(result.text);
   };
+  const agentView=await agentRead({scope:'cell',sheetId:sheet,cell:'B4'});
+  assert.equal(agentView.content.kind,'xlsx.ast-selection');
+  assert.notEqual(agentView.content.xlsx.cell.value,'Calibrated from GUI');
   const sourceView = await read(native, { scope: 'cell', sheetId: sheet, cell: 'B4' });
   assert.equal(sourceView.document.id,native);
   assert.equal(sourceView.content.kind, 'xlsx.ast-selection');
@@ -250,9 +325,13 @@ export async function checkXlsxEditing({openOffice,reopenSavedOffice,saveDocumen
       {kind:'sheet.setCell',sheet,cell:'B3',value:'Typed Agent calibration'},
     ],
   }};
-  const completed = await invoke('document_edit', edit);
-  assert.equal(completed.ok,true);
-  assert.equal(completed.value.revision,edit.revision+1);
+  const completed=await invoke('document_edit',{...edit,id:agentId,revision:agentView.document.revision});
+  assert.equal(completed.ok,true,completed.text);
+  assert.equal(completed.value.revision,agentView.document.revision+1);
+  assert.equal((await agentRead({scope:'cell',sheetId:sheet,cell:'B3'})).content.xlsx.cell.value,'Typed Agent calibration');
+  assert.equal((await status(native)).revision,edit.revision);
+  const uiChange=await host.runtime.dispatch('document.command',edit);
+  assert.equal(uiChange.revision,edit.revision+1);
   await cellValue('B3','Typed Agent calibration');
   await cellValue('B5','Calibrated from GUI');
   assert.equal(await activeDocument(),native);

@@ -23,11 +23,14 @@ export interface Panel {
   pendingWordExit?: () => Promise<'ready'|'draft'|'composing'>;
   preserveCloseSelection?: () => (() => void) | undefined;
   saveWordTab?: (asCopy: boolean) => void;
+  restoreViewport?: () => void;
+  restoreLayoutFocus?: () => void;
   flushEdits?: () => Promise<void>;
   dispose?: () => void;
   refreshFiles?: (paths: Set<string>) => Promise<void>;
   reveal?: () => void;
   selectPage?: (id: string) => void;
+  runSheetAction?: (action: import('./sheet-file-menu.js').SheetTabAction) => Promise<void>;
 }
 export const documentFormats = /\.(doc|docx|docm|dotx|dotm|xlsx|ppt|pptx|pptm|potx|potm|ppsx|ppsm|pdf)$/i;
 

@@ -1,4 +1,4 @@
-import { readXlsxPackageGraph } from '../opc/partTrees.js';
+import { readXlsxPackageGraph, inspectXlsxPartTree } from '../opc/partTrees.js';
 import { decodeOoxmlXmlSource, parseOoxmlXml, serializeOoxmlXml, getOoxmlAttribute, childOoxmlElements,
   ooxmlElement, ooxmlName, setOoxmlAttribute, cloneOoxmlNode } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
@@ -9,11 +9,11 @@ import { inspectXlsxPackage } from './package.js';
 type Entries = ReadonlyMap<string, Uint8Array>;
 type XmlName = { qualifiedName: string; prefix: string; localName: string; namespaceUri: string };
 type XmlText = {kind: 'text' | 'cdata'; value: string};
-type XmlElement = {kind: 'element'; name: XmlName; attributes: {name:XmlName;value:string}[]; children: (XmlElement | XmlText)[]};
+export type XmlElement = {kind: 'element'; name: XmlName; attributes: {name:XmlName;value:string}[]; children: (XmlElement | XmlText)[]};
 type XmlLink = {type:string;targetMode:string;resolvedTarget:string};
 type PathPart = { name: XmlName; attribute?: true; filter?: { name: XmlName; value: string } };
 type Binding = { name: string; part: string; sheet: string; sheetId: string; type: string; xpath: string;
-  first: string; last: string; repeat?: number; error?: string; path?: PathPart[] };
+  first: string; last: string; target:'single-cell'|'table-column'; repeat?: number; error?: string; path?: PathPart[] };
 type XmlMap = { id: string; name: string; part: string; schemaId: string; rootName: string; namespace: string;
   bindings: Binding[]; error?: string; schema?: XmlElement; namespaces: Map<string,string> };
 type Value = string | number | boolean | null;
@@ -82,6 +82,22 @@ function parsePath(xpath: string, namespaces: Map<string,string>): PathPart[] {
   });
 }
 
+function checkMappedAttribute(map: XmlMap, model: XmlElement | undefined, name: PathPart['name']) {
+  const extension = first(first(model,xsdNamespace,'simpleContent'),xsdNamespace,'extension');
+  const owner = extension ?? model;
+  const declared = children(owner,xsdNamespace,'attribute');
+  const field = declared.find(item=>(attr(item,'name')??attr(item,'ref')?.split(':').at(-1))===name.localName);
+  if (!field) {
+    if (declared.length && !first(owner,xsdNamespace,'anyAttribute') && !first(owner,xsdNamespace,'attributeGroup'))
+      throw new Error('Undeclared XML mapping attribute: '+name.localName);
+    return;
+  }
+  if (attr(field,'ref')) return;
+  const qualified = (attr(field,'form') ?? attr(map.schema,'attributeFormDefault'))==='qualified';
+  if (name.namespaceUri!==(qualified?map.namespace:''))
+    throw new Error('Incorrect XML mapping attribute namespace: '+name.qualifiedName);
+}
+
 function repeatStep(map: XmlMap, path: PathPart[]) {
   const roots = children(map.schema,xsdNamespace,'element');
   let definition = roots.find(node => attr(node,'name') === path[0]!.name.localName);
@@ -93,10 +109,24 @@ function repeatStep(map: XmlMap, path: PathPart[]) {
   let repeating: number | undefined;
   for (let index=1; index<path.length; index++) {
     const key = path[index]!;
-    if (key.attribute) break;
     const model = complex(definition);
+    if (key.attribute) {
+      checkMappedAttribute(map,model,key.name);
+      break;
+    }
     const fields = ['sequence','all','choice'].flatMap(kind=>children(first(model,xsdNamespace,kind),xsdNamespace,'element'));
     definition = fields.find(item => (attr(item,'name') ?? attr(item,'ref')?.split(':').at(-1)) === key.name.localName);
+    // Only bind direct local declarations. Imported schemas and wildcard models
+    // cannot be expanded here and must not trigger any external lookup.
+    if (fields.length && !first(first(model,xsdNamespace,'sequence'),xsdNamespace,'any')) {
+      if (!definition) throw new Error('Undeclared XML mapping field: '+key.name.localName);
+      if (!attr(definition,'ref')) {
+        const qualified = (attr(definition,'form') ?? attr(map.schema,'elementFormDefault'))==='qualified';
+        if (key.name.namespaceUri!==(qualified?map.namespace:''))
+          throw new Error('Incorrect XML mapping field namespace: '+key.name.qualifiedName);
+      }
+    }
+    if (key.filter) checkMappedAttribute(map,complex(definition),key.filter.name);
     const limit = attr(definition,'maxOccurs') ?? '1';
     if (limit !== 'unbounded' && Number(limit) < 2) continue;
     if (repeating!==undefined) throw new Error('Nested repeating groups require separate XML mappings');
@@ -105,50 +135,128 @@ function repeatStep(map: XmlMap, path: PathPart[]) {
   return repeating;
 }
 
-function discover(entries: Entries, workbook: Workbook): XmlMap[] {
-  const model = readXlsxPackageGraph(entries);
-  const {parts,profile} = inspectXlsxPackage(entries,model);
+function readMaps(contents: XmlElement | undefined, part: string) {
+  if (contents?.name.localName!=='MapInfo') throw new Error('Invalid XML mapping part: '+part);
+  const ns = contents.name.namespaceUri;
+  const namespaces = mapNamespaces(contents);
+  const maps = new Map<string,XmlMap>();
+  const schemas = new Map<string,XmlElement>();
+  for (const schema of children(contents,ns,'Schema')) {
+    const key = attr(schema,'ID');
+    if (!key || schemas.has(key)) throw new Error('Missing or duplicate XML Schema ID: '+key+' in '+part);
+    schemas.set(key,schema);
+  }
+  for (const item of children(contents,ns,'Map')) {
+    const id=attr(item,'ID'), rootName=attr(item,'RootElement'), schemaId=attr(item,'SchemaID');
+    if (!id || !schemaId || !rootName || !/^\d+$/u.test(id)) throw new Error('Incomplete XML map in '+part);
+    const key = String(Number(id));
+    if (maps.has(key)) throw new Error('Duplicate XML mapping ID: '+id+' in '+part);
+    const schema = schemas.get(schemaId);
+    if (!schema) throw new Error('Unresolved XML SchemaID '+schemaId+' in '+part);
+    const embedded = first(schema,xsdNamespace,'schema');
+    const namespace = attr(schema,'Namespace')??attr(embedded,'targetNamespace')??'';
+    if (embedded && namespace!==(attr(embedded,'targetNamespace')??''))
+      throw new Error('XML mapping schema namespace mismatch: '+schemaId+' in '+part);
+    const roots = children(embedded,xsdNamespace,'element');
+    if (roots.length && !roots.some(root=>attr(root,'name')===rootName.split(':').at(-1)))
+      throw new Error('Unresolved XML RootElement '+rootName+' in '+part);
+    const append = ['true','1'].includes(attr(item,'Append')??'0');
+    maps.set(key,{ id,rootName,part,schemaId,namespace,
+      name:attr(item,'Name')??rootName,schema:embedded,namespaces,bindings:[],
+      ...(append?{error:'This map appends data, which requires expanding the authored table range'}:{}) });
+  }
+  return maps;
+}
+
+function resolveMapField(map: XmlMap, xpath: string) {
+  const path = parsePath(xpath,map.namespaces);
+  if (path[0]!.name.localName !== map.rootName.split(':').at(-1) || path[0]!.name.namespaceUri !== map.namespace)
+    throw new Error('Binding root does not match the XML map');
+  return {path,repeat:repeatStep(map,path)};
+}
+
+// P1 §18.18.93 restricts ST_XmlDataType to XML Schema 1.0 simple
+// type names even though sml.xsd only specifies a string. The same
+// constraint applies to both single-cell and repeating-column bindings.
+const mappedTypes = new Set([
+  'anySimpleType','string','boolean','decimal','float','double','duration','dateTime','time','date',
+  'gYearMonth','gYear','gMonthDay','gDay','gMonth','hexBinary','base64Binary','anyURI','QName','NOTATION',
+  'normalizedString','token','language','NMTOKEN','NMTOKENS','Name','NCName','ID','IDREF','IDREFS',
+  'ENTITY','ENTITIES','integer','nonPositiveInteger','negativeInteger','long','int','short','byte',
+  'nonNegativeInteger','unsignedLong','unsignedInt','unsignedShort','unsignedByte','positiveInteger',
+]);
+function checkMappedType(value: string | undefined) {
+  if (!value || !mappedTypes.has(value)) throw new Error('Invalid XLSX xmlDataType: ' + value);
+}
+
+export function xmlMapBindingValidator(contents: XmlElement | undefined, location: string) {
+  const maps = contents ? readMaps(contents,location) : new Map<string,XmlMap>();
+  return (descriptor: XmlElement, part: string, table: boolean) => {
+    const id = attr(descriptor,'mapId');
+    const map = maps.get(String(Number(id)));
+    if (!map) throw new Error('Unresolved XML mapId '+id+' in '+part);
+    const xpath = attr(descriptor,'xpath');
+    if (!xpath) throw new Error('Missing XML binding XPath in '+part);
+    try {
+      checkMappedType(attr(descriptor,'xmlDataType'));
+      const {repeat} = resolveMapField(map,xpath);
+      if (!table && repeat!==undefined) throw new Error('Repeated XML field in singleXmlCell');
+    } catch (error) {
+      throw new Error(part+' '+xpath+': '+(error instanceof Error?error.message:String(error)));
+    }
+  };
+}
+
+type MapInspection = {parts:{workbook:string};profile:{spreadsheetml:string;documentRelationships:string}};
+type MapGraph = ReturnType<typeof readXlsxPackageGraph>;
+type MapSheet = {id:string;name:string;partPath:string};
+export function inspectXmlMapBindings(entries:Entries,model:MapGraph,inspection:MapInspection,sheets:readonly MapSheet[]) {
+  const links=model.relationshipSets.find(set=>set.sourcePart===inspection.parts.workbook)?.relationships;
+  if(!links?.some((link:XmlLink)=>link.type===inspection.profile.documentRelationships+'/xmlMaps'))return;
+  try {
+    const maps=discover(entries,sheets.map(sheet=>[sheet.id,sheet] as const),model,inspection);
+    return maps.flatMap(map=>{
+      const header={mapId:map.id,schemaId:map.schemaId,rootName:map.rootName,namespace:map.namespace,mapPart:map.part};
+      return [
+        {...header,kind:'xml-map',name:map.name,embeddedSchema:!!map.schema,bindings:map.bindings.length,readOnly:true},
+        ...map.bindings.map(({path,repeat,sheet,...row})=>({...header,kind:'xml-binding',...row,readOnly:true,
+          cellAccess:'per-cell'})),
+      ];
+    });
+  } catch {
+    // Invalid relationships stay available to package diagnostics. Do not
+    // create an editable mapping from a partially discovered set of fields.
+    return [{kind:'xml-map',readOnly:true,unresolved:true}];
+  }
+}
+function discover(entries:Entries,sheets:Iterable<readonly [string,{name:string;partPath:string}]>,
+  model:MapGraph=readXlsxPackageGraph(entries),{parts,profile}:MapInspection=inspectXlsxPackage(entries,model)):XmlMap[] {
   const ns = profile.spreadsheetml as string;
   const links = (owner: string, role: string): string[] =>
     ((model.relationshipSets.find(set=>set.sourcePart===owner)?.relationships ?? []) as XmlLink[])
       .filter(link=>link.type===profile.documentRelationships+'/'+role&&link.targetMode==='Internal'&&entries.has(link.resolvedTarget))
       .map(link=>link.resolvedTarget);
   const read = (part: string) => documentRoot(processMarkupCompatibility(
-    parseOoxmlXml(decodeOoxmlXmlSource(entries.get(part)!),part),SUPPORTED_XLSX_NAMESPACES));
-  const maps = new Map<string,XmlMap>();
-  for (const part of links(parts.workbook,'xmlMaps')) {
-    const contents = read(part);
-    if (contents?.name.localName !== 'MapInfo' || contents.name.namespaceUri !== ns) continue;
-    const namespaces = mapNamespaces(contents);
-    for (const item of children(contents,ns,'Map')) {
-      const id=attr(item,'ID'), rootName=attr(item,'RootElement'), schemaId=attr(item,'SchemaID');
-      if (!id || !schemaId || !rootName) continue;
-      if (maps.has(id)) throw new Error('Duplicate XML mapping ID: '+id);
-      const schema = children(contents,ns,'Schema').find(item=>attr(item,'ID')===schemaId);
-      const embedded = first(schema,xsdNamespace,'schema');
-      const append = ['true','1'].includes(attr(item,'Append')??'0');
-      maps.set(id,{ id,rootName,part,schemaId,namespace:attr(schema,'Namespace')??attr(embedded,'targetNamespace')??'',
-        name:attr(item,'Name')??rootName,schema:embedded,namespaces,bindings:[],
-        ...(append?{error:'This map appends data, which requires expanding the authored table range'}:{}) });
-    }
-  }
-  const register = (descriptor: XmlElement | undefined, binding: Omit<Binding,'xpath'|'type'>, table: boolean) => {
-    const id = attr(descriptor,'mapId');
-    const map = id && maps.get(id);
+    inspectXlsxPartTree(entries,part),SUPPORTED_XLSX_NAMESPACES));
+  const [part,duplicate] = links(parts.workbook,'xmlMaps');
+  if (duplicate) throw new Error('Multiple XML mapping parts');
+  const maps = part ? readMaps(read(part),part) : new Map<string,XmlMap>();
+  const register = (descriptor: XmlElement | undefined, binding: Omit<Binding,'xpath'|'type'|'target'>, table: boolean) => {
+    if (!descriptor) return;
+    const map = maps.get(String(Number(attr(descriptor,'mapId'))));
     const xpath = attr(descriptor,'xpath');
-    if (!map || !xpath) return;
+    if (!map || !xpath) throw new Error('Unresolved XML binding in '+binding.part);
     const type = attr(descriptor,'xmlDataType') ?? 'string';
+    const target=table?'table-column':'single-cell';
     try {
-      const path = parsePath(xpath,map.namespaces);
-      if (path[0]!.name.localName !== map.rootName.split(':').at(-1) || path[0]!.name.namespaceUri !== map.namespace)
-        throw new Error('Binding root does not match the XML map');
-      const repeat = repeatStep(map,path);
+      checkMappedType(attr(descriptor,'xmlDataType'));
+      const {path,repeat} = resolveMapField(map,xpath);
       if (table ? repeat===undefined : repeat!==undefined)
         throw new Error(table ? 'No repeating XML ancestor declared in the embedded schema' : 'A repeated XML field cannot target a single cell');
-      map.bindings.push({...binding,xpath,type,path,repeat});
-    } catch (error) { map.bindings.push({...binding,xpath,type,error:error instanceof Error?error.message:String(error)}) }
+      map.bindings.push({...binding,xpath,type,path,repeat,target});
+    } catch (error) { map.bindings.push({...binding,xpath,type,target,error:error instanceof Error?error.message:String(error)}) }
   };
-  for (const [sheetId,sheet] of workbook.worksheets) {
+  for (const [sheetId,sheet] of sheets) {
     const location = {sheet:sheet.name,sheetId};
     for (const part of links(sheet.partPath,'tableSingleCells')) {
       for (const cell of children(read(part),ns,'singleXmlCell')) {
@@ -383,10 +491,10 @@ function standaloneSchema(map: XmlMap) {
 }
 
 export async function readXlsxXmlMap(entries: Entries, workbook: Workbook, request: Record<string,unknown>) {
-  const maps = discover(entries,workbook);
+  const maps = discover(entries,workbook.worksheets);
   if (request.action===undefined) return { maps:maps.map(({schema,namespaces,bindings,...map})=>({
     ...map, available: Boolean(schema && !map.error && bindings.length && !bindings.some(item=>item.error)),
-    bindings: bindings.map(({path,repeat,...binding})=>binding),
+    bindings: bindings.map(({path,repeat,target,...binding})=>binding),
   })) };
   const selected = maps.find(map=>map.id===request.mapId);
   if (!selected?.schema || selected.error || !selected.bindings.length || selected.bindings.some(item=>item.error))

@@ -4,22 +4,27 @@ import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference } from './cellReference.js';
 import { inspectXlsxPackage } from './package.js';
-import { XLSX_WEB_SOURCE_TYPES, } from './webPublish.js';
+import { XLSX_WEB_SOURCE_TYPES, patchWebPublishRecords } from './webPublish.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 export function applyXlsxSetWebPublishItemsEdit(entries, edit) {
-    const items = normalizeItems(edit);
     const inspection = inspectXlsxPackage(entries);
     const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
     if (!sheet)
         throw new Error(`XLSX worksheet was not found: ${edit.sheetId}`);
-    if (sheet.kind !== 'worksheet')
+    const chart = sheet.kind === 'chartSheet';
+    if (!chart && sheet.kind !== 'worksheet')
         throw new Error(`XLSX ${sheet.kind} does not expose web publish items: ${sheet.name}`);
-    parseXlsxWorksheetModel(entries, edit.sheetId);
+    if (!chart) parseXlsxWorksheetModel(entries, edit.sheetId);
     const document = readXlsxPartTree(entries, sheet.partPath);
-    const root = requiredWorksheetRoot(document, inspection.profile.spreadsheetml, sheet.partPath);
+    const root = requiredSheetRoot(document, inspection.profile.spreadsheetml, sheet.partPath, chart ? 'chartsheet' : 'worksheet');
     const existing = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'webPublishItems');
+    if (edit.patch === true) {
+        patchWebPublishRecords(existing, edit.items, inspection.profile.spreadsheetml, edit.sheetId);
+        return Object.freeze(writeXlsxPartTree(entries, sheet.partPath, document) ? [sheet.partPath] : []);
+    }
+    const items = normalizeItems(edit);
     if (existing)
         root.children.splice(root.children.indexOf(existing), 1);
     if (items.length > 0) {
@@ -48,7 +53,7 @@ export function applyXlsxSetWebPublishItemsEdit(entries, edit) {
     }
     if (!writeXlsxPartTree(entries, sheet.partPath, document))
         return Object.freeze([]);
-    parseXlsxWorksheetModel(entries, edit.sheetId);
+    if (!chart) parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze([sheet.partPath]);
 }
 function normalizeItems(edit) {
@@ -118,9 +123,9 @@ function validateText(value, label) {
         throw new TypeError(`XLSX web publish ${label} is invalid`);
     }
 }
-function requiredWorksheetRoot(document, namespaceUri, partPath) {
+function requiredSheetRoot(document, namespaceUri, partPath, kind) {
     const roots = document.children.filter((node) => node.kind === 'element');
-    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== 'worksheet') {
+    if (roots.length !== 1 || roots[0].name.namespaceUri !== namespaceUri || roots[0].name.localName !== kind) {
         throw new Error(`XLSX worksheet root is invalid: ${partPath}`);
     }
     return roots[0];
@@ -129,6 +134,8 @@ function insertWorksheetChild(root, element) {
     const desired = xlsxWorksheetChildOrder('webPublishItems');
     const index = root.children.findIndex((node) => node.kind === 'element'
         && node.name.namespaceUri === root.name.namespaceUri
-        && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired);
+        && (root.name.localName === 'chartsheet'
+            ? node.name.localName === 'extLst'
+            : (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > desired));
     root.children.splice(index < 0 ? root.children.length : index, 0, element);
 }

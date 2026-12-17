@@ -1,6 +1,8 @@
+import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName,
-  setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { sheetRangeAxis } from '@mokrew/document/sheet-layout';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, parseXlsxCellReference } from './cellReference.js';
 import { applyXlsxMoveCellEdit } from './cellTransferEditor.js';
 import { rewriteXlsxMovedFormulaReferences } from './formulaReferences.js';
@@ -16,19 +18,23 @@ type Address = { row: number; column: number };
 type Rectangle = { start: Address; end: Address };
 
 export function xlsxRangeMoveBounds(command: Record<string, unknown>) {
-  const { sourceSheetId, destinationSheetId, range, destinationCell } = command;
+  const { sourceSheetId, destinationSheetId, destinationCell } = command;
+  const range = command.kind === 'sheet.moveCell' ? command.sourceCell : command.range;
   if (typeof sourceSheetId !== 'string' || !sourceSheetId || typeof destinationSheetId !== 'string'
     || !destinationSheetId || typeof range !== 'string' || typeof destinationCell !== 'string') {
     throw new TypeError('Cut requires a source worksheet, a range, and a destination cell');
   }
-  const source: Rectangle = parseXlsxCellRangeReference(range);
+  // A cell command was authorized for exactly one address, never an area.
+  const point: Address | undefined = command.kind === 'sheet.moveCell' ? parseXlsxCellReference(range) : undefined;
+  const source: Rectangle = point ? { start: point, end: point } : parseXlsxCellRangeReference(range);
   const start: Address = parseXlsxCellReference(destinationCell);
   const height = source.end.row - source.start.row + 1;
   const width = source.end.column - source.start.column + 1;
-  if (height * width > 1_000) throw new RangeError('原生剪切区域超过 1000 格。');
+  const axis = command.kind==='sheet.copyRange' ? sheetRangeAxis(source) : undefined;
+  if (!axis && height * width > 1_000) throw new RangeError('原生剪切和粘贴区域超过 1000 格。');
   const destination: Rectangle = { start, end: { row: start.row + height - 1, column: start.column + width - 1 } };
   formatXlsxCellReference(destination.end);
-  return { sourceSheetId, destinationSheetId, source, destination, height, width };
+  return { sourceSheetId, destinationSheetId, source, destination, height, width, axis };
 }
 
 function overlaps(left: Rectangle, right: Rectangle): boolean {
@@ -54,9 +60,23 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
     const spill = sheet.cells.find((cell: { formula?: { kind: string; range?: ReturnType<typeof parseXlsxCellRangeReference> } }) =>
       cell.formula?.kind === 'dynamicArray' && cell.formula.range && overlaps(bounds, cell.formula.range));
     if (spill) throw new Error('剪切选区不能与动态数组的溢出区域相交。');
-    for (const item of [...sheet.mergedRanges, ...sheet.tables]) {
-      if (overlaps(bounds, parseXlsxCellRangeReference(item.reference))) {
-        throw new Error('剪切选区不能与合并单元格或表格相交。');
+    for (const merge of sheet.mergedRanges) {
+      if (overlaps(bounds,parseXlsxCellRangeReference(merge.reference))) {
+        throw new Error('剪切选区不能与合并单元格相交。');
+      }
+    }
+    // Moving the contents of ordinary data cells does not resize the table.
+    // Keep structural rows and columns owned by the table editor.
+    for (const table of sheet.tables) {
+      const area = parseXlsxCellRangeReference(table.range);
+      if (!overlaps(bounds,area)) continue;
+      const insideBody = bounds.start.row >= area.start.row + table.headerRowCount
+        && bounds.end.row <= area.end.row - table.totalsRowCount
+        && bounds.start.column >= area.start.column && bounds.end.column <= area.end.column;
+      const columns = table.columns.slice(bounds.start.column-area.start.column,bounds.end.column-area.start.column+1);
+      if (!insideBody || columns.length!==width || columns.some((column:{calculatedColumnFormula?:unknown;xmlColumn?:unknown})=>
+        column.calculatedColumnFormula || column.xmlColumn)) {
+        throw new Error('剪切仅支持表格数据区内的普通单元格。请避开表头、合计行、计算列、映射列和跨表格边界的选区。');
       }
     }
     sheets.push(entry);
@@ -106,15 +126,9 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       return sheetName;
     };
     const rewrite = (formula: ReturnType<typeof firstOoxmlElement>, previous?: string) => {
-      for (const node of formula?.children ?? []) {
-        if (node.kind !== 'text' && node.kind !== 'cdata') continue;
-        const updated = rewriteXlsxMovedFormulaReferences(node.value,movement,previous,sheetName ?? previous);
-        if (updated === node.value) continue;
-        node.value = updated;
-        changed = true;
-      }
+      changed=rewriteFormulaHost(formula,text=>rewriteXlsxMovedFormulaReferences(text,movement,previous,sheetName ?? previous)) || changed;
     };
-    visitOoxmlElements(xml, (element: ReturnType<typeof firstOoxmlElement>) => {
+    visitFormulaElements(xml, (element: ReturnType<typeof firstOoxmlElement>) => {
       if (sheetName && element.name.namespaceUri===XLSX_DATA_VALIDATION_X14_NAMESPACE) {
         const xm=XLSX_DATA_VALIDATION_XM_NAMESPACE;
         if (element.name.localName==='sparkline') {
@@ -133,13 +147,7 @@ export function applyXlsxRangeMove(entries: Map<string, Uint8Array>, command: Re
       if (sheetName && element.name.localName === 'c') {
         rewrite(firstOoxmlElement(element,namespace,'f'),previousAt(getOoxmlAttribute(element,undefined,'r')));
       } else if (sheetName && element.name.localName==='hyperlink') {
-        const previous=getOoxmlAttribute(element,undefined,'location');
-        if (!previous) return;
-        const next=rewriteXlsxMovedFormulaReferences(previous,movement,previousAt(getOoxmlAttribute(element,undefined,'ref')),sheetName);
-        if (next!==previous) {
-          setOoxmlAttribute(element,ooxmlName('','location',''),next);
-          changed=true;
-        }
+        rewrite(element,previousAt(getOoxmlAttribute(element,undefined,'ref')));
       } else if (!sheetName && element.name.localName === 'definedName') {
         const name = getOoxmlAttribute(element, undefined, 'name');
         if (name?.toLowerCase().startsWith('_xlnm.')) return;

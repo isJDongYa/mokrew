@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { unzipSync } from 'fflate';
@@ -8,13 +8,13 @@ const fixture = 'xlsx-66-native-ledger-writeback.xlsx';
 const sparse = 'xlsx-134-sparse-authored-dimension.xlsx';
 export const xlsxNativeWritebackFixtures = [fixture, sparse];
 const cell = ref => `.worksheet-window td[data-cell="${ref}"]`;
-const formula = '.worksheet-formula-editing > input:last-child';
+const formula = '.worksheet-formula-editing > .worksheet-formula-input';
 const nameBox = '.worksheet-formula > input:first-child';
 const ribbon = label => '.document-ribbon [data-office-command="' + label + '"]:not(:disabled)';
 const tab = label => '.document-ribbon-tabs [role=tab][aria-label="' + label + '"]';
 
 export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until,
-  gridValue, project, host, tree, ui, hit, valueOf, pressEnter, waitForForm, resize, shot, passed, savedChecklistSamples, toggleMax }) {
+  gridValue, project, host, tree, ui, hit, call, valueOf, pressEnter, waitForForm, resize, shot, passed, savedChecklistSamples, toggleMax }) {
   const directory = join(tree, 'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime');
   const { createXlsxDocumentSession } = await import(pathToFileURL(join(directory, 'session.js')).href);
   const { calculateXlsxModel } = await import(pathToFileURL(join(directory, 'spreadsheet/formulaCalculation.js')).href);
@@ -69,8 +69,19 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
   await gridValue('Field report','A3','Shared calibration label');
   await hit('reopen Home tab', tab('开始'));
   await mutate(async () => {
-    await hit('rename worksheet', ribbon('重命名工作表'));
-    await valueOf('.form-popover [aria-label="工作表名"]', 'Calibration Log');
+    // The current workbook exposes rename in the worksheet tab's context menu.
+    const sheetTab = '.worksheet-tab[aria-label="Field report"]';
+    await until(() => evaluate('Boolean(' + ui(sheetTab) + ')'), 'visible source worksheet');
+    const point = await evaluate(`(() => {
+      const rect = ${ui(sheetTab)}.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    await call('Input.dispatchMouseEvent', { type:'mousePressed', ...point, button:'right', buttons:2, clickCount:1 });
+    await call('Input.dispatchMouseEvent', { type:'mouseReleased', ...point, button:'right', clickCount:1 });
+    await hit('rename worksheet', '[role=menuitem][aria-label="重命名"]:not(:disabled)');
+    const fieldName = '.form-popover form input:not([type=hidden])';
+    await until(() => evaluate(ui(fieldName) + '?.value === "Field report"'), 'name of the selected worksheet');
+    await valueOf(fieldName, 'Calibration Log');
     await evaluate(ui('.form-popover form') + '.requestSubmit()');
     await waitForForm();
   }, 'sheet renamed with workbook links');
@@ -80,6 +91,12 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
     await hit('row insertion command', ribbon('插入与删除'));
     await hit('insert a row above the active cell', '[role=menuitem][aria-label="插入行"]:not(:disabled)');
   }, 'worksheet rows and local name rebased');
+  await gridValue('Calibration Log','A4','Shared calibration label');
+  const history = async label => mutate(() => hit(label,
+    '.office-quick-actions button[aria-label="' + label + '"]:not(:disabled)'), 'ledger ' + label);
+  await history('撤销');
+  await gridValue('Calibration Log','A3','Shared calibration label');
+  await history('重做');
   await gridValue('Calibration Log','A4','Shared calibration label');
   await gridValue('Calibration Log','A2','Corrected calibration label');
   await pressEnter(nameBox,'AnchorOnField');
@@ -123,6 +140,13 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
   assert.equal(workbook.calculationChain,undefined);
   assert.equal(workbook.calculation.fullCalculationOnLoad,true);
   assert.equal(workbook.calculation.forceFullCalculation,true);
+  const recalculated = [];
+  after.apply({kind:'workbook.recalculate'});
+  for (const [owner,reference,expected] of [[field,'I4',254],[field,'J4',2],[totals,'B4',279]]) {
+    const item = nativeCell(after,owner,reference);
+    assert.equal(item.content.value,expected);
+    recalculated.push({sheet:owner.id,reference,formula:item.formula.text,value:item.content.value});
+  }
   const beforeZip = unzipSync(source);
   const afterZip = unzipSync(written);
   assert.equal(afterZip[chain.partPath],undefined);
@@ -139,6 +163,9 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
   assert.equal(nativeCell(after,field,'I4').formula.text,'SUM(C4*2)');
   await reopenSavedOffice(fixture,cell('B4'));
   await gridValue('Daily totals','B4','279');
+  await hit('return to the ledger after reopening','.worksheet-tab[aria-label="Calibration Log"]');
+  // Relative column widths can leave A outside the virtual window after a jump to J.
+  await select('A2');
   await gridValue('Calibration Log','A2','Corrected calibration label');
   await gridValue('Calibration Log','A4','Shared calibration label');
   await select('J4');
@@ -167,6 +194,37 @@ export async function checkXlsxNativeWriteback({ openOffice, activeDocument, reo
   await until(() => evaluate(ui(cell('A4')) + '?.textContent.trim() === "Updated origin marker"'), 'paint the committed origin marker after reopening');
   await select(last);
   await until(() => evaluate(ui(cell(last)) + '?.textContent.includes("SPARSE END / XFD1048576")'), 'paint the distant authored cell after reopening');
+  await select('K500000');
+  await until(() => evaluate(ui(cell('K500000')) + '?.textContent.trim() === ""'), 'empty interior window');
+  const reader = createXlsxDocumentSession(sparsePath,sparseWritten,{preview:false});
+  const sheetId = reader.ast().workbook.sheets[0].id;
+  const book = reader.ast();
+  const window = reader.readWorkbookPage({sheetId,rowStart:500000,columnStart:8000,rowCount:200,columnCount:120});
+  assert.equal(window.returnedCells,0);
+  assert.equal(window.rows.length,0);
+  assert.equal(reader.ast(),book);
+  const refs = book.worksheets.get(sheetId).cells.map(c => c.reference);
+  assert.ok(refs.includes('A1') && refs.includes(last));
+  assert.equal(window.totalMaterializedCells,refs.length);
+  reader.apply({kind:'sheet.setCell',sheet:sheetId,cell:'A1',value:'Second save'});
+  const next = reader.serialize();
+  reader.close();
+  const rowIds = bytes => [...Buffer.from(unzipSync(bytes)['xl/worksheets/sheet1.xml']).toString()
+    .matchAll(/<(?:[\w.-]+:)?row\b[^>]*\br="(\d+)"/gu)].map(match=>Number(match[1]));
+  const rows = rowIds(next);
+  assert.ok(rows.includes(1) && rows.includes(1048576));
+  assert.deepEqual(rows,rowIds(sparseWritten));
+  assert.deepEqual(rows,rowIds(sparseSource));
+  const again = createXlsxDocumentSession(sparsePath,next,{preview:false});
+  assert.deepEqual(again.ast().worksheets.get(sheetId).cells.map(c=>c.reference),refs);
+  again.close();
+  if (savedChecklistSamples) {
+    writeFileSync(join(savedChecklistSamples,'sparse-next.xlsx'),next);
+    writeFileSync(join(savedChecklistSamples,'writeback.json'),JSON.stringify({
+      previousChain:chain.partPath, removed:true, recalculated, rows, window, count:refs.length,
+    },null,2)+'\n');
+  }
+  await select(last);
   await shot('xlsx-134-authored-dimension-reopened');
   if (savedChecklistSamples) copyFileSync(sparsePath,join(savedChecklistSamples,'xlsx-134-authored-dimension-reopened.xlsx'));
   passed('XLSX-P089','XLSX-P090');

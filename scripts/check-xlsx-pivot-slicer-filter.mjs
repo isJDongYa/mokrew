@@ -26,7 +26,7 @@ const pairs=result=>result.rows.slice(1).map(row=>row.cells.map(cell=>cell.value
 const all=[['North','80'],['South','130'],['Grand Total','210']];
 const south=[['South','130'],['Grand Total','130']];
 const selected=result=>result.workbook.sheets.find(item=>item.id===sheetId).drawings[0].slicer.items.map(item=>item.selected);
-const changed=['xl/pivotTables/mokrewPivot1.xml',cachePart,'xl/worksheets/sheet2.xml'].sort();
+const changed=['xl/pivotTables/echoInkPivot1.xml',cachePart,'xl/worksheets/sheet2.xml'].sort();
 
 test('XLSX E216 selected native slicer items rebuild their connected PivotTable and survive reopening',async()=>{
   const direct=createXlsxDocumentSession(workbook,original);
@@ -75,7 +75,7 @@ test('XLSX E216 selected native slicer items rebuild their connected PivotTable 
     assert.deepEqual(Object.keys(unfiltered).filter(key=>!Buffer.from(unfiltered[key]).equals(filtered[key])).sort(),changed);
     const text=part=>Buffer.from(filtered[part]).toString();
     assert.match(text(cachePart),/<x14:i x="0" s="0"\/><x14:i x="1" s="1"\/>/u);
-    assert.match(text('xl/pivotTables/mokrewPivot1.xml'),/<items count="2"><item x="1"\/><item x="0" h="1"\/><\/items>/u);
+    assert.match(text('xl/pivotTables/echoInkPivot1.xml'),/<items count="2"><item x="1"\/><item x="0" h="1"\/><\/items>/u);
     await dispatch('document.discard',{id});
     const reopened=await open();
     assert.deepEqual(pairs(await preview(reopened,grid(sheetId))),south);

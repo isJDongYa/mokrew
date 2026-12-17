@@ -47,9 +47,13 @@ export type OfficeView = {
   wordGoTo?: (anchor:HTMLElement)=>void;
   selectWordTablePart?: (scope: 'cell' | 'row' | 'column' | 'table') => void;
   holdWordColorTarget?: () => (() => void) | undefined;
-  sheetData: (kind:'shareRange'|'surveyIntake',request:Fields) => Promise<Fields>;
+  sheetData: (kind:'protection-verifier'|'shareRange'|'surveyIntake'|'selection-sort'|'selection-region'|'table-style-preview'|'grid'|'delimitedTarget',request:Fields) => Promise<Fields>;
+  localData:import('./sheet-local-data.js').DataContext;
+  openSheetWindow?:()=>Promise<void>;
   sheetAttachment: (sheetId:string,drawingId:string) => Promise<void>;
+  placeSheetCamera: (selection: SheetSelection, control: HTMLElement) => void;
   sheetCamera: (selection:SheetSelection,source:string,name:string) => Promise<void>;
+  sheetMerge: (anchor:HTMLElement,selection:SheetSelection,variant?:'all'|'rows'|'center'|'join'|'equal') => Promise<void>;
   sheetRtd: (anchor: HTMLElement) => void;
   xmlMap: {
     sources: () => Promise<WorkbookXmlMap[]>;
@@ -85,13 +89,14 @@ export type WordSelection = {
   cell?: Fields;
 };
 
-export type SheetFillEdit = { mode: 'repeat' | 'linear' | 'growth' | 'date'; step?: number; unit?: string;
+export type SheetFillEdit = { mode: 'repeat' | 'linear' | 'growth' | 'date' | 'direction'; direction?:'down'|'right'|'up'|'left'; step?: number; unit?: string;
   visibleOnly?: boolean; range?: string; source?: string };
 
 export type SheetSelectionEdit = { operation: 'to-number' | 'to-text' }
   | { operation: 'insert-text'; text: string; placement: string };
 
 export type SheetSelection = {
+  writable?:boolean;
   sheet: string;
   cell: string;
   range: string;
@@ -100,8 +105,11 @@ export type SheetSelection = {
   endRow: number;
   endColumn: number;
   ranges?: readonly string[];
+  visibleRange?: string;
   value: string;
   style?: Fields;
+  mixedStyles?: readonly string[];
+  hyperlink?:import('./sheet-cell.js').Cell['hyperlink'];
 };
 
 export type SlideSelection = { slide?: Fields; shapes: Fields[]; shapeOrder?: readonly string[]; cellId?: string; sectionId?: string; textRange?: { start: number; end: number } };

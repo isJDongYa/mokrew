@@ -1,18 +1,23 @@
+import { timelineSourceKey } from '../spreadsheet/timelineDate.js';
+import { reportSettings } from './pivotRevision.js';
+import { canRebuildPivotRows } from '../spreadsheet/pivotGroupEditor.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetAddress, sheetRange } from '@mokrew/document/sheet-layout';
 import type { XlsxPivotChartLink, XlsxSlicerLink, XlsxTimelineLink } from '../spreadsheet/pivotLinkedParts.js';
 
-type PivotField = { index: number; name?: string; formula?: string; caption?: string; group?: DocumentFields; sharedItems?: unknown[]; sharedItemTypes?:string[] };
-type Cache = { cacheId?: number; partPath: string; recordCount?: number; source: DocumentFields;
-  fields: PivotField[]; calculatedItems: DocumentFields[]; extensionCacheId?: number; timelineData?: boolean };
+type PivotField = { index: number; databaseField?: boolean; name?: string; formula?: string; caption?: string; group?: DocumentFields; sharedItems?: unknown[]; sharedItemTypes?:string[] };
+type Cache = { dynamicSource?:import('../spreadsheet/pivotDynamicSource.js').PivotDynamicSource;cacheId?: number; partPath: string; recordCount?: number; records?:{rows?:readonly (readonly unknown[])[]}; source: DocumentFields;
+  fields: PivotField[]; calculatedItems: DocumentFields[]; extensionCacheId?: number; timelineData?: boolean;
+  relationshipId?:string; slicerData?:boolean; supportSubqueryNonVisual?:boolean; supportSubqueryCalcMem?:boolean;
+  supportAddCalcMems?:boolean };
 type Axis = { fields: number[]; items?: { kind: string; repeat: number; indexes: number[] }[] };
-export type Pivot = { id: string; name: string; cacheId: number; sourcePart: string; cachePartPath?: string;
+export type Pivot = { id: string; name: string; cacheId: number; sourcePart: string; partPath?: string; cachePartPath?: string;
   location?: { reference: string; firstDataRow?: number; firstDataColumn?: number };
   layout?: DocumentFields;
   rowAxis?: Axis;
   columnAxis?: Axis;
-  fields?: { items?: { hidden?: boolean; detailsHidden?: boolean }[] }[];
-  showDrill?: boolean;
+  fields?: { insertPageBreak?:boolean; items?: { cacheIndex?:number;hidden?: boolean; detailsHidden?: boolean }[] }[];
+  showDrill?: boolean; showHeaders?:boolean;
   dataFields: (DocumentFields & { field: number; name: string })[];
   pageFields?: (DocumentFields & { field?: number })[];
   chartFormats?: { chart?: number; format?: number; series: boolean }[];
@@ -42,17 +47,36 @@ export function readXlsxSlicerDrawing(catalog: XlsxPivotMetadata | undefined, sh
   if (matches.length !== 1) return;
   const { link, view } = matches[0]!;
   const cache = declaredCache(catalog, link.extensionCacheId, false);
+  if(cache && link.kind==='olap' && link.olap) {
+    const level=link.olap.levels[view.level??0];
+    if(!level)return;
+    const selected=new Set(link.olap.selections.map(member=>member.name));
+    const items=level.ranges.flatMap(range=>range.items.map((item,index)=>({
+      index:(range.startItem??0)+index,value:item.caption??item.name,selected:selected.has(item.name),noData:item.noData,
+    })));
+    if(level.sortOrder!=='natural')items.sort((a,b)=>String(a.value).localeCompare(String(b.value),undefined,{numeric:true})
+      *(level.sortOrder==='descending'?-1:1));
+    if(level.crossFilter==='showItemsWithDataAtTop')items.sort((a,b)=>Number(a.noData)-Number(b.noData));
+    return {...view,cachePart:link.partPath,field:link.field,items,missingMode:level.crossFilter,
+      descending:level.sortOrder==='descending',selectable:false,
+      connectedReports:[...link.references,...link.workbookReports??[]].map(report=>report.name)};
+  }
   if (!cache || link.kind !== 'tabular') return;
   const field=cache.fields.find(item=>sameName(item.name,link.field));
   const references=(catalog?.pivotTables??[]).filter(table=>usesCache(table,cache)
     &&link.references.some(reference=>sameName(table.name,reference.name)));
   const selectable=field!==undefined&&references.length===link.references.length&&references.length>0
-    &&references.every(table=>table.rowAxis?.fields.includes(field.index)||table.columnAxis?.fields.includes(field.index))
-    &&!cache.fields.some(item=>item.group||item.formula);
-  return { ...view, cachePart:link.partPath, field: link.field, items: slicerItems(link, cache),selectable };
+    &&references.every(table=>table.rowAxis?.fields.includes(field.index)||table.columnAxis?.fields.includes(field.index)
+      ||table.rowAxis?.fields.length===1&&table.columnAxis&&table.columnAxis.fields.length<=1&&!!cache.records)
+    &&(!cache.fields.some(item=>item.group||item.formula) || references.every(table=>canRebuildPivotRows(table,cache)));
+  const items=slicerItems(link,cache);
+  if(view.descending)items.sort((a,b)=>String(b.value).localeCompare(String(a.value),undefined,{numeric:true}));
+  if(link.missingMode==='showItemsWithDataAtTop')items.sort((a,b)=>Number(a.noData)-Number(b.noData));
+  return { ...view, cachePart:link.partPath, field: link.field, items,missingMode:link.missingMode,selectable,
+    connectedReports:references.map(report=>report.name) };
 }
 
-export function readXlsxTimelineDrawing(catalog:XlsxPivotMetadata|undefined,sheetPart:string|undefined,name:unknown) {
+export function readXlsxTimelineDrawing(catalog:XlsxPivotMetadata|undefined,sheetPart:string|undefined,name:unknown,sheets:readonly Sheet[]=[]) {
   const matches=(catalog?.pivotLinks?.timelines??[]).flatMap(link=>link.views.filter(view=>
     view.sheetPart===sheetPart&&sameName(view.name,name)).map(view=>({link,view})));
   if(matches.length!==1)return;
@@ -60,13 +84,29 @@ export function readXlsxTimelineDrawing(catalog:XlsxPivotMetadata|undefined,shee
   if(!link.bounds)return;
   const cache=declaredCache(catalog,link.extensionCacheId,true);
   const field=cache?.fields.find(item=>sameName(item.name,link.field));
-  const references=!cache?[]:(catalog?.pivotTables??[]).filter(table=>usesCache(table,cache)
-    &&link.references.some(reference=>sameName(table.name,reference.name)));
-  const selectable=field?.sharedItemTypes?.includes('d')&&link.singleRange
-    &&['unknown','dateEqual','dateBetween'].includes(link.filter??'unknown')&&references.length===link.references.length
-    &&references.length>0&&references.every(table=>table.rowAxis?.fields.includes(field.index)||table.columnAxis?.fields.includes(field.index))
-    &&!cache?.fields.some(item=>item.group||item.formula);
-  return {...view,cachePart:link.partPath,field:link.field,selection:link.selection,bounds:link.bounds,selectable:Boolean(selectable)};
+  const targets=link.references.map(ref=>{
+    const owner=sheets.find(sheet=>sheet.sheetId===ref.sheetId);
+    const report=catalog?.pivotTables?.find(table=>table.sourcePart===owner?.partPath&&sameName(table.name,ref.name));
+    const data=catalog?.pivotCacheDefinitions?.find(entry=>report&&usesCache(report,entry));
+    const date=data?.fields.find(item=>sameName(item.name,link.field));
+    return {ref,report,data,date};
+  });
+  const shared=!!cache&&targets.some(t=>t.data===cache);
+  const reportCache=targets[0]?.data;
+  const selectable=field?.sharedItemTypes?.includes('d')&&link.singleRange&&!!reportCache?.source.reference&&
+    ['unknown','dateEqual','dateBetween'].includes(link.filter??'unknown')&&
+    timelineSourceKey(cache!.source)===timelineSourceKey(reportCache.source)&&
+    targets.every(({report,data,date})=>report&&data===reportCache&&date?.sharedItemTypes?.includes('d')
+      &&(report.rowAxis?.fields.includes(date.index)||report.columnAxis?.fields.includes(date.index)))
+    &&!reportCache.fields.some(item=>item.group||item.formula);
+  const consumers=targets.map(({ref,report,data,date})=>({...ref,reportPart:report?.partPath,cachePart:data?.partPath,
+    fieldIndex:date?.index,groups:data?.fields.filter(item=>item.group?.base===date?.index&&item.group?.range)
+      .map(item=>({field:item.name,range:item.group?.range}))}));
+  return {...view,cachePart:link.partPath,cacheRelationshipId:link.relationshipId,pivotCachePart:cache?.partPath,
+    extensionCacheId:link.extensionCacheId,field:link.field,fieldIndex:field?.index,consumers,filter:link.filter,
+    minimalRefreshVersion:link.minimalRefreshVersion,lastRefreshVersion:link.lastRefreshVersion,
+    singleRange:link.singleRange,selection:link.selection,bounds:link.bounds,selectable:Boolean(selectable),
+    ...(shared&&{compatibility:'XLSX_TIMELINE_SHARED_REPORT_CACHE'})};
 }
 
 function relatedPivots(catalog: XlsxPivotMetadata | undefined, sheets: readonly Sheet[], source: Sheet, table: Pivot,
@@ -103,10 +143,58 @@ function startOf(reference: string | undefined) {
 function usesCache(table: Pivot, cache: Cache): boolean {
   return table.cacheId === cache.cacheId && (!table.cachePartPath || table.cachePartPath === cache.partPath);
 }
+export function pivotCalculations(catalog:XlsxPivotMetadata|undefined,table:Pivot,cache:Cache|undefined){
+  const fields=cache?.fields.filter(f=>!!f.formula).map(f=>({name:f.name,formula:f.formula,index:f.index}))??[];
+  const items=(cache?.calculatedItems??[]).map((item,index)=>{
+    const area=item.area as {references?:{field?:number;members?:number[]}[]}|undefined;
+    const ref=area?.references?.[0],member=ref?.members?.[0],field=Number(item.field??ref?.field);
+    return {index,name:member===undefined?undefined:cache?.fields[field]?.sharedItems?.[member],
+      member,field,formula:item.formula};
+  });
+  const axis=table.rowAxis?.fields[0],measure=table.dataFields[0];
+  const reason=!cache?.records?.rows?.length||cache.source.kind!=='worksheet'?'需要本地工作表和完整的缓存记录。':
+    catalog?.pivotTables?.filter(t=>usesCache(t,cache)).length!==1||cache.extensionCacheId!==undefined?
+      '请先分离共享缓存和切片器。':
+    !table.location||!table.rowAxis?.items?.length||table.rowAxis.fields.length!==1||
+      !table.columnAxis||table.columnAxis.fields.length>1||table.dataFields.length!==1||measure?.subtotal!=='sum'||
+      measure.showDataAs!=='normal'||table.pageFields?.length||cache.fields.some(f=>f.group)||
+      table.fields?.some(f=>f.items?.some(i=>i.hidden))?'需要单行字段、至多一个列字段、未筛选的求和透视表。':
+    items.some(i=>i.field!==axis||!i.name||!i.formula)?'当前计算项的轴或作用区域不支持修改。':'';
+  return {fields,items,reason,available:!reason};
+}
+
 export function xlsxPivotOutline(catalog: XlsxPivotMetadata | undefined, partPath: string | undefined) {
   if (!partPath) return [];
   return (catalog?.pivotTables ?? []).filter(table => table.sourcePart === partPath)
-    .map(table => ({ id: table.id, name: table.name, reference: table.location?.reference }));
+    .map(table=>{
+      const cache=catalog?.pivotCacheDefinitions?.find(c=>usesCache(table,c));
+      const row=table.rowAxis?.fields[0],column=table.columnAxis?.fields[0],measure=table.dataFields[0];
+      const linked=catalog?.pivotLinks?.slicers.filter(link=>link.kind==='tabular'&&cache?.extensionCacheId!==undefined&&link.extensionCacheId===cache.extensionCacheId);
+      return {id:table.id,name:table.name,reference:table.location?.reference,location:table.location,
+        ...(cache?.source.kind==='external'&&table.pageFields?.length===1?{pageField:table.pageFields[0]?.field}:{}),
+        calculations:pivotCalculations(catalog,table,cache),
+        grouped:cache?.fields.some(f=>!!f.group),
+        rowLabels:row===undefined?undefined:table.rowAxis?.items?.map(item=>{
+          const cacheIndex=table.fields?.[row]?.items?.[item.indexes[0]!]?.cacheIndex;
+          return item.kind==='grand'||cacheIndex===undefined?null:cache?.fields[row]?.sharedItems?.[cacheIndex];
+        }),
+        names:cache?.fields.map(f=>f.name),source:cache?.source,cacheId:cache?.cacheId,
+        hierarchy:table.rowAxis&&table.rowAxis.fields.length>1&&canRebuildPivotRows(table,cache)?
+          table.rowAxis.items?.map((item,index,rows)=>{
+            const field=table.rowAxis!.fields[item.repeat],next=rows[index+1];
+            if(field===undefined||item.repeat>=table.rowAxis!.fields.length-1||item.kind==='grand'||item.kind==='blank')return null;
+            const member=table.fields?.[field]?.items?.[item.indexes[0]!];
+            if(!member||member.hidden)return null;
+            return {index,level:item.repeat,field,child:table.rowAxis!.fields[item.repeat+1],
+              collapsed:member.detailsHidden??(item.kind==='default'&&(!next||next.repeat<=item.repeat||next.kind==='grand'))};
+          }):undefined,
+        rowIndexes:table.rowAxis?.fields,columnIndexes:table.columnAxis?.fields,rowField:row,columnField:column??null,
+        valueField:measure?.field,subtotal:measure?.subtotal,showHeaders:table.showHeaders,showDrill:table.showDrill,
+        filtered:table.fields?.some(f=>f.items?.some(i=>i.hidden)),
+        connections:linked?.map(link=>({name:link.field,cachePart:link.partPath,refs:link.references.map(r=>r.name),
+          filtered:link.items.some(i=>!i.selected)})),
+        presentation:row!==undefined&&table.fields?.[row]&&measure?reportSettings(table):undefined};
+    });
 }
 
 export function readXlsxPivotMetadata(catalog: XlsxPivotMetadata | undefined, sheets: readonly Sheet[], request: DocumentFields,
@@ -135,7 +223,7 @@ export function readXlsxPivotMetadata(catalog: XlsxPivotMetadata | undefined, sh
     measures: table.dataFields.map(field => ({ ...field, source: names([field.field])[0]?.name })),
     filters: (table.pageFields ?? []).map(field => ({ ...field, source: field.field === undefined ? undefined : names([field.field])[0]?.name,
       item: field.field === undefined || typeof field.selected !== 'number' ? undefined
-        : cache?.fields[field.field]?.sharedItems?.[field.selected] })),
+        : cache?.fields[field.field]?.sharedItems?.[table.fields?.[field.field]?.items?.[field.selected]?.cacheIndex??field.selected] })),
     cache: cache && { id: cache.cacheId, partPath: cache.partPath, records: cache.recordCount, source: cache.source },
     calculatedFields: cache?.fields.filter(field => field.formula !== undefined).map(field => ({ name: field.name, formula: field.formula })) ?? [],
     calculatedItems: cache?.calculatedItems.map(item => ({ ...item, name: typeof item.field === 'number' ? names([item.field])[0]?.name : undefined })) ?? [],

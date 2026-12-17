@@ -2,7 +2,7 @@
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/hyperlink.mjs
 import { readXlsxPackageGraph } from '../opc/partTrees.js';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { localHyperlink } from './localHyperlink.js';
 import { getOoxmlAttribute, childOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { parseXlsxCellRangeReference } from './cellReference.js';
@@ -47,14 +47,14 @@ export function parseXlsxWorksheetHyperlinks(entries, container, context) {
             if (relationship.type !== expectedType) {
                 throw new Error(`XLSX hyperlink relationship type is invalid: ${relationship.type}`);
             }
-            if (relationship.targetMode !== 'External') {
-                throw new Error(`XLSX hyperlink relationship must be external: ${relationshipId}`);
-            }
+            if (relationship.targetMode === 'Internal' && !entries.has(relationship.resolvedTarget.split('#', 1)[0]))
+                throw new Error(`XLSX internal hyperlink target is missing: ${relationshipId}`);
         }
         const location = optionalAttribute(element, 'location');
         const tooltip = optionalAttribute(element, 'tooltip');
         const display = optionalAttribute(element, 'display');
-        const target = relationship?.target;
+        const target = relationship?.targetMode === 'External' ? relationship.target : undefined;
+        const internalPart = relationship?.targetMode === 'Internal' ? relationship.resolvedTarget : undefined;
         const policy = target === undefined
             ? { activation: 'allowed' }
             : classifyXlsxHyperlinkTarget(target);
@@ -63,7 +63,8 @@ export function parseXlsxWorksheetHyperlinks(entries, container, context) {
             reference: range.reference,
             startCell: range.startCell,
             endCell: range.endCell,
-            kind: target !== undefined ? 'external' : location !== undefined ? 'internal' : 'none',
+            kind: target !== undefined ? 'external' : location !== undefined || internalPart !== undefined ? 'internal' : 'none',
+            ...(internalPart !== undefined ? { internalPart } : {}),
             ...(relationshipId !== undefined ? { relationshipId } : {}),
             ...(target !== undefined ? { target } : {}),
             ...(location !== undefined ? { location } : {}),
@@ -101,7 +102,7 @@ export function formulaXlsxHyperlink(target, sourcePath) {
     let localPath;
     if (policy.activation === 'confirmation-required') {
         try {
-            if (policy.scheme === 'file') localPath = fileURLToPath(new URL(destination));
+            if (policy.scheme === 'file') localPath = localHyperlink(destination);
             else if (!policy.scheme && sourcePath) localPath = resolve(dirname(sourcePath), destination);
         } catch { /* Invalid or platform-specific local path. */ }
     }

@@ -1,0 +1,651 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import {unzipSync,zipSync} from 'fflate';
+import {createXlsxDocumentSession as open,createEmptyXlsxDocumentSession as blank} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
+import {xlsxFunctionInventory} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/functionInventory.js';
+import {functions} from '../dist/tree/node_modules/@mokrew/growth.web/dist/ui/sheet-function-catalog.js';
+import {parseOoxmlXml,findOoxmlElements,firstOoxmlElement,getOoxmlAttribute} from '../dist/tree/node_modules/@mokrew/document/dist/opc/ooxml/xmlAst.js';
+import {xlsxFutureFunctionCases} from './xlsx-future-function-cases.mjs';
+
+const sheet='workbook:sheet:1', second='workbook:sheet:2';
+const name='formula-check.xlsx';
+const options={preview:false,formulaEnvironment:{locale:'zh-CN',documentPath:name}};
+const set=(cell,value,sheetId=sheet)=>({kind:'sheet.setCell',sheet:sheetId,cell,value});
+const formula=(cell,text,shape={},sheetId=sheet)=>({...set(cell,null,sheetId),formula:{kind:'normal',text,...shape}});
+const batch=(s,...commands)=>s.apply({kind:'document.batch',commands});
+const read=(s,cell,sheetId=sheet)=>s.readWorkbookView({view:'xlsx-agent-ast',selector:{scope:'cell',sheetId,cell}}).xlsx.cell;
+const values=(s,refs,sheetId=sheet)=>refs.split(' ').map(addr=>read(s,addr,sheetId)?.value??null);
+const recalc=s=>s.apply({kind:'workbook.recalculate'});
+function roundTrip(s,verify) {
+  verify(s);
+  for (const mode of ['incremental','full']) {
+    const bytes=s.compile({mode}).bytes;
+    const reopened=open(name,bytes,options);
+    try {
+      verify(reopened,bytes);
+      recalc(reopened);
+      verify(reopened);
+    } finally {reopened.close();}
+  }
+}
+function savedFormulas(bytes) {
+  const ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const xml=parseOoxmlXml(Buffer.from(unzipSync(bytes)['xl/worksheets/sheet1.xml']).toString());
+  return new Map(findOoxmlElements(xml,ns,'c').map(c=>[getOoxmlAttribute(c,'','r'),
+    firstOoxmlElement(c,ns,'f')?.children.map(n=>n.value).join('')]));
+}
+
+// ECMA-376 Part 1 §18.17.7.1–356, in clause order. Only spelling is tested
+// here. Deliberately isolate the calls from argument and provider evaluation.
+const standardNames=`
+ABS ACCRINT ACCRINTM ACOS ACOSH ADDRESS AMORDEGRC AMORLINC AND AREAS ASC ASIN ASINH ATAN ATAN2 ATANH
+AVEDEV AVERAGE AVERAGEA AVERAGEIF AVERAGEIFS BAHTTEXT BESSELI BESSELJ BESSELK BESSELY BETADIST BETAINV
+BIN2DEC BIN2HEX BIN2OCT BINOMDIST CEILING CELL CHAR CHIDIST CHIINV CHITEST CHOOSE CLEAN CODE COLUMN
+COLUMNS COMBIN COMPLEX CONCATENATE CONFIDENCE CONVERT CORREL COS COSH COUNT COUNTA COUNTBLANK COUNTIF
+COUNTIFS COUPDAYBS COUPDAYS COUPDAYSNC COUPNCD COUPNUM COUPPCD COVAR CRITBINOM CUBEKPIMEMBER CUBEMEMBER
+CUBEMEMBERPROPERTY CUBERANKEDMEMBER CUBESET CUBESETCOUNT CUBEVALUE CUMIPMT CUMPRINC DATE DATEDIF
+DATEVALUE DAVERAGE DAY DAYS360 DB DCOUNT DCOUNTA DDB DEC2BIN DEC2HEX DEC2OCT DEGREES DELTA DEVSQ DGET
+DISC DMAX DMIN DOLLAR DOLLARDE DOLLARFR DPRODUCT DSTDEV DSTDEVP DSUM DURATION DVAR DVARP ECMA.CEILING
+EDATE EFFECT EOMONTH ERF ERFC ERROR.TYPE EVEN EXACT EXP EXPONDIST FACT FACTDOUBLE FALSE FDIST FIND FINDB
+FINV FISHER FISHERINV FIXED FLOOR FORECAST FREQUENCY FTEST FV FVSCHEDULE GAMMADIST GAMMAINV GAMMALN GCD
+GEOMEAN GESTEP GETPIVOTDATA GROWTH HARMEAN HEX2BIN HEX2DEC HEX2OCT HLOOKUP HOUR HYPERLINK HYPGEOMDIST IF
+IFERROR IMABS IMAGINARY IMARGUMENT IMCONJUGATE IMCOS IMDIV IMEXP IMLN IMLOG10 IMLOG2 IMPOWER IMPRODUCT
+IMREAL IMSIN IMSQRT IMSUB IMSUM INDEX INDIRECT INFO INT INTERCEPT INTRATE IPMT IRR ISBLANK ISERR ISERROR
+ISEVEN ISLOGICAL ISNA ISNONTEXT ISNUMBER ISO.CEILING ISODD ISPMT ISREF ISTEXT JIS KURT LARGE LCM LEFT
+LEFTB LEN LENB LINEST LN LOG LOG10 LOGEST LOGINV LOGNORMDIST LOOKUP LOWER MATCH MAX MAXA MDETERM
+MDURATION MEDIAN MID MIDB MIN MINA MINUTE MINVERSE MIRR MMULT MOD MODE MONTH MROUND MULTINOMIAL N NA
+NEGBINOMDIST NETWORKDAYS NETWORKDAYS.INTL NOMINAL NORMDIST NORMINV NORMSDIST NORMSINV NOT NOW NPER NPV
+OCT2BIN OCT2DEC OCT2HEX ODD ODDFPRICE ODDFYIELD ODDLPRICE ODDLYIELD OFFSET OR PEARSON PERCENTILE
+PERCENTRANK PERMUT PHONETIC PI PMT POISSON POWER PPMT PRICE PRICEDISC PRICEMAT PROB PRODUCT PROPER PV
+QUARTILE QUOTIENT RADIANS RAND RANDBETWEEN RANK RATE RECEIVED REPLACE REPLACEB REPT RIGHT RIGHTB ROMAN
+ROUND ROUNDDOWN ROUNDUP ROW ROWS RSQ RTD SEARCH SEARCHB SECOND SERIESSUM SIGN SIN SINH SKEW SLN SLOPE
+SMALL SQRT SQRTPI STANDARDIZE STDEV STDEVA STDEVP STDEVPA STEYX SUBSTITUTE SUBTOTAL SUM SUMIF SUMIFS
+SUMPRODUCT SUMSQ SUMX2MY2 SUMX2PY2 SUMXMY2 SYD T TAN TANH TBILLEQ TBILLPRICE TBILLYIELD TDIST TEXT TIME
+TIMEVALUE TINV TODAY TRANSPOSE TREND TRIM TRIMMEAN TRUE TRUNC TTEST TYPE UPPER USDOLLAR VALUE VAR VARA
+VARP VARPA VDB VLOOKUP WEEKDAY WEEKNUM WEIBULL WORKDAY WORKDAY.INTL XIRR XNPV YEAR YEARFRAC YIELD
+YIELDDISC YIELDMAT ZTEST
+`.trim().split(/\s+/u);
+
+test('S-44 standard names, unprefixed and qualified MS-XLSX names, scoped calls and unknowns',()=>{
+  assert.equal(new Set(standardNames).size,356);
+  assert.equal(xlsxFutureFunctionCases.length,159);
+  const cases=standardNames.map(id=>[id,id]);
+  for(const [token] of xlsxFutureFunctionCases) {
+    const id=token.replace(/^_xlfn\.(?:_xlws\.)?/u,'');
+    cases.push([id,token]);
+    if(id!==token) cases.push([token,token]);
+  }
+  assert.equal(cases.length,356+314);
+  const pairs=cases.map(([before,after])=>['IF(FALSE,'+before+'(B1),1)','IF(FALSE,'+after+'(B1),1)']);
+  pairs.push(
+    ['xUnKnOwN(A1,"LET(1)",$B$2)','xUnKnOwN(A1,"LET(1)",$B$2)'],
+    ['_xlfn.vENDOR(A1)','_xlfn.vENDOR(A1)'],
+    ['IF(FALSE, SORT( FILTER(A1:A3,B1:B3="a") ), "SORT(")',
+     'IF(FALSE, _xlfn._xlws.SORT( _xlfn._xlws.FILTER(A1:A3,B1:B3="a") ), "SORT(")'],
+    ['LET(UNICODE,LAMBDA(z,z&z),UNICODE("a")) & UNICODE("a")',
+     '_xlfn.LET(UNICODE,_xlfn.LAMBDA(z,z&z),UNICODE("a")) & _xlfn.UNICODE("a")'],
+    ['IF(FALSE,LAMBDA(UNICODE,UNICODE("a")),unichar(65))','IF(FALSE,_xlfn.LAMBDA(UNICODE,UNICODE("a")),_xlfn.unichar(65))']);
+  const s=blank(name,options);
+  try {
+    batch(s,...pairs.map(([input],i)=>formula('D'+(i+1),input)));
+    roundTrip(s,(b,bytes)=>{
+      const xml=bytes && savedFormulas(bytes);
+      for (const [i,[input,expected]] of pairs.entries()) {
+        const addr='D'+(i+1);
+        assert.equal(read(b,addr).formula.text,expected,input);
+        if(xml) assert.equal(xml.get(addr),expected,input);
+      }
+    });
+    // Simulate authored legacy spelling. Editing a different cell must not rewrite it.
+    const parts=unzipSync(s.serialize());
+    const path='xl/worksheets/sheet1.xml';
+    parts[path]=Buffer.from(Buffer.from(parts[path]).toString().replaceAll('_xlfn.UNICODE(', 'UNICODE('));
+    const legacy=zipSync(parts);
+    const expected=savedFormulas(legacy);
+    const reopened=open(name,legacy,options);
+    try {
+      reopened.apply(set('Z1',42));
+      const after=savedFormulas(reopened.compile({mode:'full'}).bytes);
+      for(const [addr,text] of expected) assert.equal(after.get(addr),text,addr);
+    } finally {reopened.close();}
+  } finally {s.close();}
+});
+
+test('C-063 blank, empty, zero, boolean, numeric text, omitted arguments and lazy branches',()=>{
+  const s=blank(name,options);
+  const cases=[
+    ['ISBLANK(A1)',true,false],['ISBLANK(A2)',false,false],['ISNUMBER(A1)',false,true],
+    ['ISNUMBER(A5)',false,false],['ISTEXT(A2)',true,true],['ISLOGICAL(A4)',true,true],
+    ['COUNT(A1:A5)',1,2],['COUNTA(A1:A5)',4,5],['COUNTBLANK(A1:A5)',2,1],
+    ['SUM(A1:A5)',0,7],['AVERAGE(A1:A5)',0,3.5],['PRODUCT(A1,A5)',0,7],
+    ['IF(A1>0,A1,99)',99,7],['IF(A1>0,,99)',99,0],['IF(A1>0,A1)',false,7],
+    ['IF(A1=0,"safe",1/A1)','safe',1/7],['IFERROR(1/A1,88)',88,1/7],
+    ['IFERROR(A1+2,UNKNOWNLOCAL(A4))',2,9],['IF(FALSE,1/0,A1+1)',1,8],
+    ['IFNA(IF(A1=0,NA(),A1),77)',77,7],['IFNA(1/0,7)','#DIV/0!','#DIV/0!'],
+    ['SUM({1,#N/A,3},A1)','#N/A','#N/A'],['COUNT({1,#DIV/0!,3},A1)',2,3],
+    ['IF(A1=0,TRUE,UNKNOWNLOCAL(A4))',true,true],
+  ];
+  try {
+    batch(s,set('A2',''),set('A3',0),set('A4',false),set('A5','123'),
+      ...cases.map(([text],i)=>formula('D'+(i+1),text)));
+    for(const phase of [1,2]) {
+      if(phase===2) s.apply(set('A1',7));
+      roundTrip(s,b=>{
+        for(const [i,row] of cases.entries()){
+          const c=read(b,'D'+(i+1));
+          assert.equal(c.value,row[phase],row[0]);
+          const unresolved=row[0].includes('TRUE,UNKNOWNLOCAL(') && phase===2;
+          // Unsupported calls preserve the last good cache only when selected.
+          assert.equal(c.calculationIssue?.code,unresolved?'#NAME?':undefined,row[0]);
+          if (unresolved) assert.equal(c.calculationIssue.state,'cached');
+          if(typeof row[phase]==='string' && row[phase].startsWith('#')) assert.equal(c.valueKind,'error',row[0]);
+        }
+      });
+    }
+  } finally {s.close();}
+});
+
+test('JIS/ASC and aliases, regex defaults, invalid input, capture groups, occurrence and ignored case',()=>{
+  const catalog={JIS:[1,1],ASC:[1,1],DBCS:[1,1],WIDECHAR:[1,1],REGEXTEST:[2,3],REGEXEXTRACT:[2,4],REGEXREPLACE:[3,5]};
+  for(const [id,bounds] of Object.entries(catalog)) for(const list of [functions,xlsxFunctionInventory]) {
+    const rows=list.filter(x=>x.name===id);
+    assert.equal(rows.length,1,id);
+    assert.deepEqual([rows[0].minimumArguments,rows[0].maximumArguments],bounds,id);
+    assert.equal(rows[0].support,'recalculate',id);
+  }
+  const s=blank(name,options);
+  const pairs=[
+    ...['JIS','DBCS','WIDECHAR'].flatMap(fn=>[
+      [fn+'(A1)','Ａガ　１中','Ｂパ　２中'],[fn+'("原文")','原文'],[fn+'(1/0)','#DIV/0!'],[fn+'(A1,A1)','#VALUE!']]),
+    ['ASC(A2)','Aｶﾞ 1中','Bﾊﾟ 2中'],['ASC("unchanged")','unchanged'],['ASC(1/0)','#DIV/0!'],['ASC()','#VALUE!'],
+    ['REGEXTEST(A3,"^ab")',true,false],['REGEXTEST(A3,"^ab",1)',true,true],
+    ['REGEXTEST(A3,"[")','#VALUE!'],['REGEXTEST(A3,"x",2)','#VALUE!'],
+    ['REGEXEXTRACT(A3,"[0-9]+")','12','07'],['REGEXEXTRACT(A3,"Z+")','#N/A'],
+    ['REGEXEXTRACT(A3,"(")','#VALUE!'],['REGEXEXTRACT(A3,"x",3)','#VALUE!'],
+    ['REGEXREPLACE(A3,"[0-9]+","x")','abx-cdx','ABx-cdx'],
+    ['REGEXREPLACE(A3,"[0-9]+","x",-1)','ab12-cdx','AB07-cdx'],
+    ['REGEXREPLACE(A3,"([a-z]+)([0-9]+)","$2$1",1,1)','12ab-cd34','07AB-cd89'],
+    ['REGEXREPLACE(A3,"Z+","x")','ab12-cd34','AB07-cd89'],['REGEXREPLACE(A3,"(","x")','#VALUE!'],
+    ['REGEXREPLACE(A3,"[0-9]+","x",-3)','ab12-cd34','AB07-cd89'],
+    ['REGEXREPLACE(1/0,"a","b")','#DIV/0!'],
+  ];
+  try {
+    batch(s,set('A1','Aｶﾞ 1中'),set('A2','Ａガ　１中'),set('A3','ab12-cd34'),
+      ...pairs.map(([text],i)=>formula('D'+(i+1),text)),
+      formula('F1','REGEXEXTRACT(A3,"[0-9]+",1)'),formula('F2','REGEXEXTRACT(A3,"([a-z]+)([0-9]+)",2,1)'));
+    for(const updated of [false,true]){
+      if(updated) batch(s,set('A1','Bﾊﾟ 2中'),set('A2','Ｂパ　２中'),set('A3','AB07-cd89'));
+      roundTrip(s,b=>{
+        for(const [i,[text,initial,next=initial]] of pairs.entries()) {
+          const expected=updated?next:initial;
+          const c=read(b,'D'+(i+1));
+          assert.equal(c.value,expected,text);
+          assert.equal(c.valueKind,typeof expected==='boolean'?'boolean':expected.startsWith('#')?'error':'formulaString',text);
+        }
+        assert.deepEqual(values(b,'F1 G1 H1 F2 G2 H2'),updated?['07','89',null,'AB','07',null]:['12','34',null,'ab','12',null]);
+      });
+    }
+  } finally {s.close();}
+});
+
+test('C-066 spill blockers, release, shape shrink, element errors, cross-sheet consumers and replay',()=>{
+  const s=blank(name,options);
+  try {
+    s.apply({kind:'workbook.addSheet',name:'Consumer'});
+    batch(s,set('A1',3),set('A2',2),set('F2',91),
+      formula('E1','SEQUENCE(A1,A2)'),formula('A1','SUM(Sheet1!E1#)',{},second),
+      formula('H1','TRANSPOSE({1,#N/A;3,4})',{kind:'dynamicArray',range:'H1:I2'}));
+    const check=(b,vals,total,range,blocked)=>{
+      const anchor=read(b,'E1');
+      assert.equal(anchor.formula.kind,'dynamicArray');
+      assert.equal(anchor.formula.range,range);
+      assert.deepEqual(values(b,'E1 F1 E2 F2 E3 F3'),vals);
+      assert.deepEqual(values(b,'H1 I1 H2 I2'),[1,3,'#N/A',4]);
+      assert.equal(read(b,'H2').valueKind,'error');
+      assert.equal(read(b,'A1',second).value,total);
+      const spill=b.readWorkbookView({view:'formulaAudit',sheet,cell:'E1'}).spill;
+      assert.equal(spill.proposed.blocked,blocked);
+      assert.equal(spill.cachedBlocked,blocked);
+      assert.deepEqual(spill.proposed.blocker,blocked?{kind:'occupied-cell',cell:'F2'}:undefined);
+    };
+    roundTrip(s,b=>check(b,['#SPILL!',null,null,91,null,null],'#REF!','E1',true));
+    s.apply(set('F2',null));
+    roundTrip(s,b=>{
+      check(b,[1,2,3,4,5,6],21,'E1:F3',false);
+      assert.equal(read(b,'F3').formulaMembership.masterCell,'E1');
+    });
+    assert.throws(()=>s.apply(set('F3',42)),/spill|数组|溢出/u);
+    s.apply(set('A1',1));
+    roundTrip(s,b=>check(b,[1,2,null,null,null,null],3,'E1:F1',false));
+    s.apply(set('A2',1));
+    roundTrip(s,b=>check(b,[1,null,null,null,null,null],1,'E1',false));
+    s.apply(set('F3',42));
+    assert.equal(read(s,'F3').value,42);
+  } finally {s.close();}
+});
+
+test('TRANSPOSE explicit array modes preserve the whole rectangle through predecessor edits',()=>{
+  for(const kind of ['array','dynamicArray']){
+    const s=blank(name,options);
+    try {
+      batch(s,{kind:'sheet.setRange',sheet,startCell:'A1',values:[[1,2],[3,4],[5,6]]},
+        formula('D1','TRANSPOSE(A1:B3)',{kind,range:'D1:F2'}),
+        formula('D4','TRANSPOSE({1,#N/A;3,4})',{kind,range:'D4:E5'}));
+      for(const changed of [false,true]){
+        if(changed) s.apply(set('B2',-9));
+        roundTrip(s,b=>{
+          assert.deepEqual(values(b,'D1 E1 F1 G1 D2 E2 F2 G2'),[1,3,5,null,2,changed?-9:4,6,null]);
+          assert.deepEqual(values(b,'D4 E4 D5 E5'),[1,3,'#N/A',4]);
+          assert.equal(read(b,'F2').formulaMembership.range,'D1:F2');
+        });
+      }
+    } finally {s.close();}
+  }
+});
+
+// A local External save may remove XLDAPR, but leave both an array anchor and
+// ANCHORARRAY calls. Build a minimal, metadata-free equivalent for CI.
+test('B13 a External-style anchor retains #SPILL! after compilation without promoting a fixed array',()=>{
+  const s=blank(name,options);
+  try {
+    batch(s,set('E11',91),formula('E10','SEQUENCE(3,1,50,10)',{kind:'array',range:'E10'}),
+      formula('G10','SUM(_xlfn.ANCHORARRAY(E10))'),formula('K10','SEQUENCE(3)',{kind:'array',range:'K10'}));
+    recalc(s);
+    roundTrip(s,b=>{
+      assert.deepEqual(values(b,'E10 E11 E12 G10'),['#SPILL!',91,null,'#REF!']);
+      assert.equal(read(b,'E10').formula.kind,'array');
+      assert.equal(b.readWorkbookView({view:'formulaAudit',sheet,cell:'K10'}).spill,undefined);
+      assert.deepEqual(b.readWorkbookView({view:'formulaAudit',sheet,cell:'E10'}).spill.proposed.blocker,
+        {kind:'occupied-cell',cell:'E11'});
+    });
+    s.apply(set('E11',null));
+    roundTrip(s,b=>assert.deepEqual(values(b,'E10 E11 E12 G10'),[50,60,70,180]));
+  } finally {s.close();}
+});
+
+for(const [i,path] of process.argv.slice(2).entries()) {
+  test('B13 External L139 sample '+(i+1)+' recalculation, both save modes and blocker release',()=>{
+    const input=readFileSync(path);
+    const s=open(name,input,options);
+    try {
+      assert.deepEqual(values(s,'E10 G10 I6',second),[50,50,'#CALC!']);
+      s.apply(set('D2',3,second));
+      recalc(s);
+      roundTrip(s,b=>{
+        assert.deepEqual(values(b,'E10 G10 I6 G2',second),['#SPILL!','#REF!','#CALC!',135]);
+        assert.notEqual(read(b,'E10',second).resultSource,'missing');
+        assert.equal(b.readWorkbookView({view:'formulaAudit',sheet:second,cell:'E10'}).spill.proposed.blocker.cell,'E11');
+      });
+      s.apply(set('E11',null,second));
+      roundTrip(s,b=>assert.deepEqual(values(b,'E10 E11 E12 G10',second),[50,60,70,180]));
+    } finally {s.close();}
+  });
+}
+
+test('IFERROR and IFNA preserve empty text, blank anchors, lazy fallbacks and per-element errors',()=>{
+  for(const kind of ['array','dynamicArray']){
+    const s=blank(name,options);
+    try {
+      batch(s,formula('B1','IFERROR(A1,7)'),formula('B2','IFNA(A1,7)'),
+        formula('B3','IFERROR(1/0,A1)'),formula('B4','IFNA(NA(),A1)'),
+        formula('B5','IFERROR(,7)'),formula('B6','IFNA(,7)'),
+        formula('B7','IFERROR(1)'),formula('B8','IFNA(1)'),
+        formula('C1','HSTACK(A1,A1)'),formula('C2','REPTARRAY(A1,1)'),
+        formula('E1','IFERROR({#N/A,2;3,#DIV/0!},{5,6;7,8})',{kind,range:'E1:F2'}),
+        formula('E3','IFNA({1,#N/A;#VALUE!,3},A1)',{kind,range:'E3:F4'}),
+        formula('E5','IFERROR({5;6},UNSUPPORTEDLOCAL())',{kind,range:'E5:E6'}));
+      for (const changed of [false,true]) {
+        if (changed) s.apply(set('A1',23));
+        roundTrip(s,b=>{
+          const expected=changed?23:'';
+          assert.deepEqual(values(b,'B1 B2 B3 B4 B5 B6 B7 B8'),[expected,expected,expected,expected,0,0,'#VALUE!','#VALUE!']);
+          assert.deepEqual(values(b,'C1 D1 C2'),Array(3).fill(changed?23:0));
+          assert.deepEqual(values(b,'E1 F1 E2 F2 E3 F3 E4 F4 E5 E6'),[5,2,3,8,1,expected,'#VALUE!',3,5,6]);
+          assert.equal(read(b,'E5').calculationIssue,undefined);
+        });
+      }
+    } finally {s.close();}
+  }
+});
+
+// Each row relates a §18.17.7 call to a real precedent and a distinct
+// boundary call. Trigonometric and logarithmic values use identities and
+// known constants rather than the engine's evaluator or its saved caches.
+test('P1 scalar definitions, boundary calls, changed precedents, typed values and both compilers',()=>{
+  const div='#DIV/0!',num='#NUM!',bad='#VALUE!',na='#N/A';
+  const pi=Math.PI;
+  // A1 = 1 -> -2, A2 = 1 -> 0, A3 = 2 -> 5, A4 = "Ab" -> "xZa".
+  // A5 = absent -> 4, A6 = TRUE -> "3", A7 = #N/A -> #DIV/0!.
+  const cases=[
+    ['ABS(A1)',1,2,'ABS(0)',0],
+    ['ACOS(A2)',0,pi/2,'ACOS(-2)',num],
+    ['ACOSH(A2+1)',1.3169578969248166,0,'ACOSH(0.5)',num],
+    ['ASIN(A2)',pi/2,0,'ASIN(2)',num],
+    ['ASINH(A2)',0.881373587019543,0,'ASINH(-1)',-0.881373587019543],
+    ['ATAN(A2)',pi/4,0,'ATAN(-1)',-pi/4],
+    ['ATAN2(A2,1)',pi/4,pi/2,'ATAN2(0,0)',div],
+    ['ATANH(A2/2)',0.5493061443340548,0,'ATANH(1)',num],
+    ['COS(A2*PI())',-1,1,'COS("abc")',bad],
+    ['COSH(A2)',1.5430806348152437,1,'COSH(1000)',num],
+    ['SIN(A2*PI()/2)',1,0,'SIN("abc")',bad],
+    ['SINH(A2)',1.1752011936438014,0,'SINH(-1000)',num],
+    ['TAN(A2*PI()/4)',1,0,'TAN("abc")',bad],
+    ['TANH(A2)',0.7615941559557649,0,'TANH(-1)',-0.7615941559557649],
+    ['DEGREES(A1*PI()/4)',45,-90,'DEGREES(0)',0],
+    ['RADIANS(A1*45)',pi/4,-pi/2,'RADIANS(0)',0],
+    ['EXP(A2)',Math.E,1,'EXP(1000)',num],
+    ['LN(A3)',0.6931471805599453,1.6094379124341003,'LN(0)',num],
+    ['LOG(10^A1)',1,-2,'LOG(2,1)',div],
+    ['LOG10(10^A1)',1,-2,'LOG10(-1)',num],
+    ['POWER(A1,3)',1,-8,'POWER(-1,0.5)',num],
+    ['SQRT(A3^2)',2,5,'SQRT(-1)',num],
+    ['SQRTPI(A2)',1.772453850905516,0,'SQRTPI(-1)',num],
+    ['SIGN(A1)',1,-1,'SIGN(0)',0],
+    ['INT(A1/3)',0,-1,'INT(-3)',-3],
+    ['TRUNC(A1*1.4)',1,-2,'TRUNC(-125,-1)',-120],
+    ['ROUND(A1+0.5,0)',2,-2,'ROUND(-125,-1)',-130],
+    ['ROUNDUP(A1*1.4,0)',2,-3,'ROUNDUP(-121,-1)',-130],
+    ['ROUNDDOWN(A1*1.4,0)',1,-2,'ROUNDDOWN(-129,-1)',-120],
+    ['QUOTIENT(A1*5,2)',2,-5,'QUOTIENT(4,0)',div],
+    ['MOD(A1,2)',1,0,'MOD(4,0)',div],
+    ['MROUND(A3,2)',2,6,'MROUND(-1,2)',num],
+    ['EVEN(A1)',2,-2,'EVEN(0)',0],
+    ['ODD(A1)',1,-3,'ODD(0)',1],
+    ['FACT(A3)',2,120,'FACT(-1)',num],
+    ['FACTDOUBLE(A3)',2,15,'FACTDOUBLE(-2)',num],
+    ['COMBIN(A3,2)',1,10,'COMBIN(1,2)',num],
+    ['ROMAN(A3)','II','V','ROMAN(4000)',bad],
+    ['SUM(A1:A4)',4,3,'SUM({1,#N/A})',na],
+    ['SUMSQ(A1:A4)',6,29,'SUMSQ({1,#N/A})',na],
+    ['AVERAGE(A1:A4)',4/3,1,'AVERAGE(B2:B4)',div],
+    ['PRODUCT(A1:A4)',2,0,'PRODUCT({1,#N/A})',na],
+    ['MAX(A1:A4)',2,5,'MAX(B2:B4)',0],
+    ['MIN(A1:A4)',1,-2,'MIN(B2:B4)',0],
+    ['MEDIAN(A1:A4)',1,0,'MEDIAN({1,3})',2],
+    ['COUNT(A1:A7)',3,4,'COUNT({1,TRUE,"3",#N/A})',1],
+    ['COUNTA(A1:A7)',6,7,'COUNTA({1,TRUE,"",#N/A})',4],
+    ['COUNTBLANK(A4:A7)',1,0,'COUNTBLANK(B2:B4)',3],
+    ['ISBLANK(A5)',true,false,'ISBLANK("")',false],
+    ['ISNUMBER(A5)',false,true,'ISNUMBER("123")',false],
+    ['ISLOGICAL(A6)',true,false,'ISLOGICAL(0)',false],
+    ['ISTEXT(A6)',false,true,'ISTEXT("")',true],
+    ['ISNONTEXT(A6)',true,false,'ISNONTEXT(B2)',true],
+    ['ISNA(A7)',true,false,'ISNA(0)',false],
+    ['ISERR(A7)',false,true,'ISERR(#VALUE!)',true],
+    ['ISERROR(1/A2)',false,true,'ISERROR(NA())',true],
+    ['ISEVEN(A3)',true,false,'ISEVEN(-4.9)',true],
+    ['ISODD(A3)',false,true,'ISODD(-3.7)',true],
+    ['TYPE(A6)',4,2,'TYPE(1/0)',16],
+    ['N(A6)',1,0,'N(NA())',na],
+    ['T(A6)','','3','T(7)',''],
+    ['CHAR(A3+63)','A','D','CHAR(0)',bad],
+    ['CODE(A4)',65,120,'CODE("")',bad],
+    ['CLEAN(A4&CHAR(1))','Ab','xZa','CLEAN("")',''],
+    ['LEN(A4)',2,3,'LEN("")',0],
+    ['LEFT(A4)','A','x','LEFT("ab",-1)',bad],
+    ['RIGHT(A4)','b','a','RIGHT("ab",0)',''],
+    ['MID(A4,2,4)','b','Za','MID("abc",0,1)',bad],
+    ['UPPER(A4)','AB','XZA','UPPER("123")','123'],
+    ['LOWER(A4)','ab','xza','LOWER("123")','123'],
+    ['PROPER(A4)','Ab','Xza','PROPER("a-b")','A-B'],
+    ['EXACT(A4,"Ab")',true,false,'EXACT("a","A")',false],
+    ['TRIM("  "&A4&"  y  ")','Ab y','xZa y','TRIM("   ")',''],
+    ['REPT(A4,2)','AbAb','xZaxZa','REPT("a",-1)',bad],
+    ['REPLACE(A4,2,1,"!")','A!','x!a','REPLACE("a",0,1,"x")',bad],
+    ['SUBSTITUTE(A4,"a","!")','Ab','xZ!','SUBSTITUTE("aaa","a","x",2)','axa'],
+    ['FIND("A",A4)',1,bad,'FIND("b","ab",3)',bad],
+    ['SEARCH("a",A4)',1,3,'SEARCH("z","A")',bad],
+  ];
+  const ids=cases.map(([expr])=>expr.split('(')[0]);
+  assert.equal(new Set(ids).size,cases.length);
+  for (const id of ids) assert.ok(standardNames.includes(id),id);
+  const problems=new Set();
+  const s=blank(name,options);
+  try {
+    batch(s,set('A1',1),set('A2',1),set('A3',2),set('A4','Ab'),set('A6',true),formula('A7','IF(A2,NA(),1/0)'),
+      ...cases.flatMap(([expr,,,edge],i)=>[formula('D'+(i+1),expr),formula('E'+(i+1),edge)]));
+    for(const updated of [false,true]) {
+      if (updated) batch(s,set('A1',-2),set('A2',0),set('A3',5),set('A4','xZa'),set('A5',4),set('A6','3'));
+      roundTrip(s,b=>{
+        for(const [i,[expr,initial,next,edge,limit]] of cases.entries()){
+          for (const [address,expression,wanted] of [['D'+(i+1),expr,updated?next:initial],['E'+(i+1),edge,limit]]) {
+            const c=read(b,address);
+            const type=typeof wanted!=='string'?typeof wanted:wanted.startsWith('#')?'error':'formulaString';
+            const same=type==='number' ? Math.abs(c.value-wanted)<=1e-10*Math.max(1,Math.abs(wanted)) : c.value===wanted;
+            if (!same || c.valueKind!==type || c.formula.text!==expression)
+              problems.add(expression+' expected '+type+' '+wanted+' got '+c.valueKind+' '+c.value);
+          }
+        }
+      });
+    }
+    assert.deepEqual([...problems],[]);
+    console.log('ECMA names verified ('+ids.length+')',ids.join(' '));
+  } finally {s.close();}
+});
+
+test('C-067 nested LET, closure isolation, parameter counts, bounded recursion, MAP and accumulators',()=>{
+  const s=blank(name,options);
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'A1',values:[[1,2],[3,4]]},
+      formula('D1','LET(xx,A1,fn,LAMBDA(yy,xx+yy),LET(xx,100,fn(xx)))'),
+      formula('D2','LET(xx,10,LAMBDA(xx,LET(xx,xx+1,xx))(A1)+xx)'),
+      formula('D3','LET(xx,A1,xx,2)'),
+      formula('D4','LAMBDA(xx,xx+1)'),
+      formula('D5','LAMBDA(xx,xx+1)(1,2)'),
+      formula('D6','LAMBDA(fn,fn(fn))(LAMBDA(fn,fn(fn)))'),
+      formula('D7','REDUCE(0,A1:B2,LAMBDA(xx,yy,LET(yy,yy*2,xx+yy)))'),
+      formula('D8','REDUCE(,A1:B2,LAMBDA(xx,yy,xx+yy))'),
+      formula('D9','REDUCE(0,A1:B2,LAMBDA(xx,xx))'),
+      formula('F1','MAP(A1:B2,LAMBDA(xx,LET(xx,xx+1,xx*2)))'),
+      formula('F3','BYROW(A1:B2,LAMBDA(xx,SUM(xx)))'),
+      formula('F5','BYCOL(A1:B2,LAMBDA(xx,SUM(xx)))'),
+      formula('F6','SCAN(0,A1:B2,LAMBDA(xx,yy,xx+yy))'),
+      formula('F8','MAP(A1:B2,LAMBDA(xx,yy,xx+yy))'),
+      formula('F10','SCAN(0,A1:B2,LAMBDA(xx,xx))'),
+      formula('F12','BYROW(A1:B2,LAMBDA(xx,yy,xx+yy))'),
+      formula('F14','BYCOL(A1:B2,LAMBDA(xx,yy,xx+yy))'));
+    for(const changed of [false,true]) {
+      if (changed) s.apply(set('A1',8));
+      const x=changed?8:1;
+      roundTrip(s,b=>{
+        assert.deepEqual(values(b,'D1 D2 D3 D4 D5 D6 D7 D8 D9'),
+          [x+100,x+11,'#VALUE!','#CALC!','#VALUE!','#NUM!',2*(x+9),x+9,'#VALUE!']);
+        assert.deepEqual(values(b,'F1 G1 F2 G2 F3 G3 F4 G4 F5 G5 F6 G6 F7 G7'),
+          [2*(x+1),6,8,10,x+2,null,7,null,x+3,6,x,x+2,x+5,x+9]);
+        assert.deepEqual(values(b,'F8 F10 F12 F14'),Array(4).fill('#VALUE!'));
+        assert.deepEqual(['F1','F3','F5','F6'].map(a=>read(b,a).formula.range),['F1:G2','F3:F4','F5:G5','F6:G7']);
+      });
+    }
+  } finally {s.close();}
+});
+
+test('array functions preserve the exact shape, padding, ordering and boundary results after a source edit',()=>{
+  const s=blank(name,options);
+  const bad='#VALUE!',na='#N/A',empty='#CALC!';
+  const cases=[
+    ['SEQUENCE(2,2,A1)',x=>[[x,x+1],[x+2,x+3]],'SEQUENCE(2,1,1,-1)',[[1],[0]]],
+    ['CHOOSECOLS(A1:B2,-1,1)',x=>[[2,x],[4,3]],'CHOOSECOLS(A1:B2,0)',[[bad]]],
+    ['CHOOSEROWS(A1:B2,-1,1)',x=>[[3,4],[x,2]],'CHOOSEROWS(A1:B2,-3)',[[bad]]],
+    ['TAKE(A1:B2,1)',x=>[[x,2]],'TAKE(A1:B2,0)',[[empty]]],
+    ['DROP(A1:B2,-1)',x=>[[x,2]],'DROP(A1:B2,2)',[[empty]]],
+    ['EXPAND(A1:B1,2)',x=>[[x,2],[na,na]],'EXPAND(A1:B2,1)',[[bad]]],
+    ['HSTACK(A1:A2,B1)',x=>[[x,2],[3,na]],'HSTACK(C1,B1)',[[0,2]]],
+    ['VSTACK(A1:B1,A2)',x=>[[x,2],[3,na]],'VSTACK(C1,B1)',[[0],[2]]],
+    ['TOCOL(A1:B2,0,TRUE)',x=>[[x],[3],[2],[4]],'TOCOL({1,#N/A},2)',[[1]]],
+    ['TOROW(A1:B2)',x=>[[x,2,3,4]],'TOROW({1,#N/A},2)',[[1]]],
+    ['WRAPCOLS(A1:A3,2)',x=>[[x,5],[3,na]],'WRAPCOLS(A1:B2,2)',[[bad]]],
+    ['WRAPROWS(A1:A3,2,"-")',x=>[[x,3],[5,'-']],'WRAPROWS(A1:B2,2)',[[bad]]],
+    ['SORT(A1:B2)',x=>x<3?[[x,2],[3,4]]:[[3,4],[x,2]],'SORT(A1:B2,3)',[[bad]]],
+    ['SORTBY(B1:B2,A1:A2)',x=>x<3?[[2],[4]]:[[4],[2]],'SORTBY(B1:B2,A1:A3)',[[bad]]],
+    ['UNIQUE(A1:A3)',x=>x===5?[[5],[3]]:[[x],[3],[5]],'UNIQUE({1;1},FALSE,TRUE)',[[empty]]],
+    ['FILTER(A1:B2,A1:A2>2)',x=>x<3?[[3,4]]:[[x,2],[3,4]],'FILTER(A1:B2,A1:A2>9)',[[empty]]],
+  ];
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'A1',values:[[1,2],[3,4],[5,6]]},
+      ...cases.flatMap(([source,,edge],i)=>[formula('D'+(6*i+1),source),formula('K'+(6*i+1),edge)]));
+    for (const x of [1,5]){
+      if(x!==1) s.apply(set('A1',x));
+      roundTrip(s,b=>{
+        for(const [i,[source,expected,edge,limit]] of cases.entries()){
+          for (const [base,rows,text] of [[68,expected(x),source],[75,limit,edge]]) {
+            const address=(r,c)=>String.fromCharCode(base+c)+(6*i+1+r);
+            const top=address(0,0),last=address(rows.length-1,rows[0].length-1);
+            assert.equal(read(b,top).formula.range,last===top ? top : top+':'+last,text);
+            for(let r=0;r<=rows.length;r++) for(let c=0;c<=rows[0].length;c++){
+              const cell=read(b,address(r,c)),value=rows[r]?.[c]??null;
+              assert.equal(cell?.value??null,value,text+' '+address(r,c));
+              if (typeof value==='string' && value.startsWith('#')) assert.equal(cell.valueKind,'error',text);
+              if (value===null) assert.equal(cell?.formulaMembership,undefined,text);
+            }
+          }
+        }
+      });
+    }
+  } finally {s.close();}
+});
+
+test('B14 normal range results intersect, preserve syntax, and never collapse array or aggregate operands',()=>{
+  const s=blank(name,options);
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[27,42,43],[13,1,2],[33,4,5],[18,7,8]]},
+      formula('G4','B3:B6'),formula('G5','$B$3:$B$6'),formula('G8','B3:B6'),
+      formula('C9','$B$3:D$3'),formula('G9','B3:D3'),formula('H4','SUM(B3:B6)'),
+      formula('J10','B3:B6',{kind:'dynamicArray',range:'J10:J13'}),formula('M3','{40;50;60}'));
+    for (const changed of [false,true]) {
+      if (changed) batch(s,set('B4',22),set('C3',63));
+      roundTrip(s,b=>{
+        const input=changed?22:13;
+        assert.deepEqual(values(b,'G4 G5 G8 C9 G9 H4 J10 J11 J12 J13 M3'),
+          [input,33,'#VALUE!',changed?63:42,'#VALUE!',78+input,27,input,33,18,40]);
+        assert.equal(read(b,'G4').formula.text,'B3:B6');
+        assert.equal(read(b,'G5').formula.text,'$B$3:$B$6');
+        assert.equal(read(b,'G4').compatibility[0].risk,'bare-range');
+      });
+    }
+    s.undo();
+    assert.deepEqual(values(s,'G4 C9'),[13,42]);
+    s.redo();
+    assert.deepEqual(values(s,'G4 C9'),[22,63]);
+  } finally {s.close();}
+});
+
+test('B13 only edited dynamic anchors publish lower-case XLDAPR identifiers',()=>{
+  const s=blank(name,options);
+  const path='xl/metadata/formulas.xml';
+  const uri='{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}';
+  try {
+    batch(s,set('A1',2),formula('C2','SEQUENCE(A1,2,10,5)'),formula('G2','SUM(C2#)'));
+    const input=unzipSync(s.compile().bytes);
+    const metadata=Buffer.from(input[path]).toString();
+    assert.ok(metadata.includes(uri));
+    const original=metadata.replace(uri,uri.toUpperCase());
+    input[path]=Buffer.from(original);
+    const b=open(name,zipSync(input),options);
+    try {
+      const raw=mode=>Buffer.from(unzipSync(b.compile({mode}).bytes)[path]).toString();
+      assert.equal(raw('incremental'),original);
+      b.apply(set('A10',42));
+      assert.equal(raw('incremental'),original);
+      b.apply(set('A1',3));
+      for (const mode of ['incremental','full']) assert.ok(raw(mode).includes(uri));
+      roundTrip(b,t=>assert.deepEqual(values(t,'C4 D4 G2'),[30,35,135]));
+      b.undo();
+      assert.equal(raw('incremental'),original);
+      b.redo();
+      assert.ok(raw('incremental').includes(uri));
+    } finally {b.close();}
+  } finally {s.close();}
+});
+
+test('MS-XLSX 2.3.6.1.3 rich errors require typed fields and never mask unrelated caches',async()=>{
+  const {resolveRichError}=await import('../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/spreadsheet/metadata.js');
+  const legacy={kind:'error',code:'#VALUE!'};
+  const key=(key,value,valueType='integer')=>({key,valueType,value});
+  const resolve=(type,extra=[],content=legacy,kind='_error')=>resolveRichError(content,
+    {richValue:{type:kind,entries:[key('errorType',type),...extra]}});
+  for(const [type,code] of [[4,'#NAME?'],[9,'#CONNECT!'],[10,'#BLOCKED!'],[11,'#UNKNOWN!'],
+    [13,'#CALC!'],[14,'#BUSY!'],[19,'#TIMEOUT!']]){
+    assert.equal(resolve(type).code,code);
+    assert.equal(resolve(type,[key('errorType',type)]),legacy);
+    assert.equal(resolve(type,[key('subType','1','string')]),legacy);
+  }
+  assert.equal(resolve(17,[key('targetValue',{kind:'richValueReference',index:0},'richValueReference')]).code,'#BUSY!');
+  assert.equal(resolve(17,[key('targetValue',0)]),legacy);
+  assert.equal(resolve(12,[key('field','abc','string')]).code,'#FIELD!');
+  assert.deepEqual(resolve(8,[key('rwOffset',2),key('colOffset',0),key('subType',1)]),
+    {kind:'error',code:'#SPILL!',fallbackCode:'#VALUE!',errorType:8,propagated:false,propagatedPresent:false,spill:{rows:3,columns:1},subType:1});
+  assert.equal(resolve(8,[key('propagated',true,'boolean')]).code,'#SPILL!');
+  assert.equal(resolve(13).propagatedPresent,false);
+  assert.equal(resolve(13,[key('propagated',false,'boolean')]).propagatedPresent,true);
+  for(const n of [8,12,17,18,99,'13']) assert.equal(resolve(n),legacy);
+  for(const entries of [[key('rwOffset',2)],[key('propagated',1)],[key('rwOffset',-1),key('colOffset',0)],
+    [key('rwOffset',0),key('colOffset',16384)],[key('rwOffset',1048576),key('colOffset',0)]])
+    assert.equal(resolve(8,entries),legacy);
+  assert.equal(resolve(13,[],legacy,'_entity'),legacy);
+  for(const cache of [{kind:'number',value:2},{kind:'error',code:'#REF!'},{kind:'formulaString',value:'#VALUE!'}])
+    assert.equal(resolve(13,[],cache),cache);
+});
+
+test('B14 grouped ranges, entire axes and shared formulas use the scalar result position only',()=>{
+  const s=blank(name,options);
+  try {
+    batch(s,{kind:'sheet.setRange',sheet,startCell:'B3',values:[[27,42],[13,1],[33,4],[18,7]]},
+      formula('G4','((B3:B6))'),formula('H4','B:B'),formula('C12','(3:3)'),formula('I1','$B:$B'),
+      formula('J4','($B$3:$B$6)',{kind:'shared',range:'J4:J8',sharedIndex:0}));
+    for (const changed of [false,true]) {
+      if (changed) batch(s,set('B4',22),set('C3',65));
+      roundTrip(s,t=>{
+        const value=changed?22:13;
+        assert.deepEqual(values(t,'G4 H4 C12 I1 J4 J5 J6 J7 J8'),
+          [value,value,changed?65:42,0,value,33,18,'#VALUE!','#VALUE!']);
+        const preview=t.readWorkbookView({view:'formula-preview',sheet,cell:'G4',formula:'(B3:B6)',args:['B3:B6']});
+        assert.equal(preview.result.value,String(value));
+        assert.equal(preview.args[0].value,'{27 ; '+value+' ; 33 ; 18}');
+      });
+    }
+  } finally {s.close();}
+});
+
+// Limit the producer-specific repair to real evidence from the External file.
+// The name of this fixture is immaterial. Other CLI inputs may be older
+// versions where the workbook has already been through another editor.
+for (const file of process.argv.slice(2)) {
+  const data=unzipSync(readFileSync(file)),path='xl/worksheets/sheet2.xml';
+  const xml=Buffer.from(data[path]).toString();
+  const match='<c r="E10"><f t="array" ref="E10">_xlfn.SEQUENCE(3,1,50,10)</f><v>50</v></c>';
+  if (!xml.includes(match) || !Buffer.from(data['docProps/app.xml']??[]).toString().includes('External')) continue;
+  test('B13 an actual blocker with unchanged cached error restores cm, forwarded errors and fixed arrays do not',()=>{
+    const direct=match.replace('r="E10"','r="E10" t="e"').replace('>50</v>','>#SPILL!</v>');
+    for (const [label,cell,source,expected] of [
+      ['cached',direct,xml,'dynamicArray'],
+      ['no consumer',direct,xml.replaceAll('_xlfn.ANCHORARRAY(E10)','E10'),'array'],
+      ['unblocked single',match.replace('ref="E10"','ref="E10:E10"').replace('3,1,50,10','1,1,50,10'),xml,'array'],
+      ['error argument',direct.replace('3,1,50,10','A11,1,50,10'),
+        xml.replace(/(<row r="11"[^>]*>)/,'$1<c r="A11" t="e"><v>#SPILL!</v></c>'),'array'],
+    ]){
+      const input=source.replace(match,cell);
+      assert.ok(input.includes(cell));
+      if(label==='error argument')assert.ok(input.includes('r="A11" t="e"'));
+      const s=open(name,zipSync({...data,[path]:Buffer.from(input)}),options);
+      try {
+        assert.equal(read(s,'E10',second).formula.kind,'array');
+        recalc(s);
+        if(label==='error argument') {
+          assert.equal(read(s,'E10',second).value,'#SPILL!');
+          assert.equal(s.readWorkbookView({view:'formulaAudit',sheet:second,cell:'E10'}).spill.proposed.blocked,false);
+        }
+        roundTrip(s,(b,bytes)=>{
+          const f=read(b,'E10',second).formula;
+          assert.equal(f.kind,expected,label);
+          if(bytes && expected==='dynamicArray') {
+            assert.equal(f.dynamicMetadata.sourceUri,'{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}');
+            assert.equal(read(b,'E10',second).value,'#SPILL!');
+          }
+        });
+        s.undo();
+        assert.equal(read(s,'E10',second).formula.kind,'array');
+      } finally {s.close();}
+    }
+  });
+}

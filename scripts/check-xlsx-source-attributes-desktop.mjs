@@ -84,10 +84,10 @@ export async function checkXlsxSourceAttributes(context) {
   await verifyNote(true);
   await close(dialog);
 
-  await until(()=>evaluate('Boolean('+ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)')+')'),'editing formula field is writable');
+  await until(()=>evaluate('Boolean('+ui('.worksheet-formula-input:not([readonly]):not(:disabled)')+')'),'editing formula field is writable');
   await pressEnter('.worksheet-formula > input:first-child','B5');
   await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "B5"'),'select source-backed cell B5');
-  await pressEnter('.worksheet-formula > input:last-child','24');
+  await pressEnter('.worksheet-formula-input','24');
   await gridValue('Intake Ledger','D9','104');
   await saveDocument();
   const saved = unzipSync(readFileSync(path));

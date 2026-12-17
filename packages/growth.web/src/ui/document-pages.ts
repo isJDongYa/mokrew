@@ -92,19 +92,28 @@ function storedSlideViewport(key: string | undefined): SlideViewport | undefined
   } catch { /* Use the initial page for a damaged view preference. */ }
 }
 
-export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage: string, apply: (scale: number) => void) {
-  let scale = Math.min(300, Math.max(25, Number(localStorage.getItem(storage)) || 100));
+export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage: string, apply: (scale: number) => void, initial = 100, slider = false,
+  {min,max} = {min:25,max:300}) {
+  let scale = Math.min(max, Math.max(min, Number(localStorage.getItem(storage)) || initial));
   const tools = element('div', 'page-controls zoom-controls');
   const field = input(app.tr('zoomLevel'));
   field.dataset.zoom = '';
+  const range = slider ? input(app.tr('zoomLevel'), '', 'range') : undefined;
+  if (range) {
+    range.min = String(min);
+    range.max = String(max);
+    range.className = 'worksheet-zoom-slider';
+    range.oninput = () => change(range.valueAsNumber);
+  }
   const out = button(app.tr('zoomOut'), () => change(scale - 10), 'minus');
   const into = button(app.tr('zoomIn'), () => change(scale + 10), 'plus');
   const reset = button(app.tr('actualSize'), () => change(100), 'ratio');
   function change(value: number): void {
-    if (Number.isFinite(value) && value > 0) scale = Math.round(Math.min(300, Math.max(25, value)));
+    if (Number.isFinite(value) && value > 0) scale = Math.round(Math.min(max, Math.max(min, value)));
     field.value = scale + '%';
-    out.disabled = scale === 25;
-    into.disabled = scale === 300;
+    if (range) range.value = String(scale);
+    out.disabled = scale === min;
+    into.disabled = scale === max;
     localStorage.setItem(storage, String(scale));
     apply(scale / 100);
   }
@@ -112,7 +121,7 @@ export function mountZoomControls(app: Workbench, toolbar: HTMLElement, storage:
   field.addEventListener('keydown', event => {
     if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); field.blur() }
   });
-  tools.append(out, field, into, reset);
+  tools.append(out, field, ...(range ? [range] : []), into, reset);
   toolbar.append(tools);
   change(scale);
   return tools;

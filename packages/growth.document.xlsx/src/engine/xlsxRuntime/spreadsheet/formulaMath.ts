@@ -1,4 +1,10 @@
+import { multipleOfStep } from './formulaInteger.js';
+
 const unary = new Map<string, (value: number) => number>([
+  ['ACOT',x=>Math.atan2(1,x)], ['ACOTH',x=>Math.atanh(1/x)],
+  ['SEC',x=>Math.abs(x)>=2**27?NaN:1/Math.cos(x)], ['SECH',x=>Math.abs(x)>=2**27?NaN:1/Math.cosh(x)],
+  ['COT',x=>Math.abs(x)>=2**27?NaN:1/Math.tan(x)], ['COTH',x=>Math.abs(x)>=2**27?NaN:1/Math.tanh(x)],
+  ['CSC',x=>Math.abs(x)>=2**27?NaN:1/Math.sin(x)], ['CSCH',x=>Math.abs(x)>=2**27?NaN:1/Math.sinh(x)],
   ['ABS', Math.abs], ['ACOS', Math.acos], ['ACOSH', Math.acosh], ['ASIN', Math.asin], ['ASINH', Math.asinh],
   ['ATAN', Math.atan], ['ATANH', Math.atanh], ['COS', Math.cos], ['COSH', Math.cosh],
   ['SIN', Math.sin], ['SINH', Math.sinh], ['TAN', Math.tan], ['TANH', Math.tanh],
@@ -23,10 +29,10 @@ const binary = new Map<string, Operation>([
   ['TRUNC', { min: 1, max: 2, run: (x, precision = 0) => round(x, precision, Math.floor) }],
   ['CEILING', { min: 2, max: 2, run: signedCeiling }],
   ['ECMA.CEILING', { min: 2, max: 2, run: signedCeiling }],
-  ['ISO.CEILING', { min: 1, max: 2, run: (x, step = 1) => signedCeiling(x, Math.abs(step)) }],
+  ['ISO.CEILING', { min: 1, max: 2, run: (x, step = 1) => multipleOfStep(x, Math.abs(step), true) }],
   ['DELTA', { min: 1, max: 2, run: (first, second = 0) => Number(first === second) }],
   ['GESTEP', { min: 1, max: 2, run: (first, second = 0) => Number(first >= second) }],
-  ['FLOOR', { min: 2, max: 2, run: (x, step) => step === 0 ? 0 : x > 0 && step < 0 ? '#NUM!' : Math.floor(x / step) * step }],
+  ['FLOOR', { min: 2, max: 2, run: (x, step) => step === 0 ? 0 : x > 0 && step < 0 ? '#NUM!' : multipleOfStep(x,step,false) }],
   ['MROUND', { min: 2, max: 2, run: (x, step) => !step || !x ? 0 : Math.sign(x) !== Math.sign(step) ? '#NUM!' : Math.round(x / step) * step }],
   ['COMBIN', { min: 2, max: 2, run: (n, size) => permutations(n, size, true) }],
   ['PERMUT', { min: 2, max: 2, run: (n, size) => permutations(n, size, false) }],
@@ -37,7 +43,8 @@ export function evaluateXlsxMath(name: string, values: (number | undefined)[]): 
   if (name === 'STANDARDIZE') {
     const [value, mean, deviation] = values;
     if (values.length !== 3 || value === undefined || mean === undefined || deviation === undefined) return '#VALUE!';
-    return deviation <= 0 ? '#NUM!' : finite((value - mean) / deviation);
+    if (deviation <= 0) return '#NUM!';
+    return finite(Number.isFinite(value - mean) ? (value - mean) / deviation : value / deviation - mean / deviation);
   }
   if (name === 'GCD' || name === 'LCM') return commonFactor(name, values);
   const first = values[0];
@@ -53,7 +60,7 @@ export function evaluateXlsxMath(name: string, values: (number | undefined)[]): 
 function signedCeiling(value: number, significance: number): MathValue {
   if (!value || !significance) return 0;
   if (value > 0 && significance < 0) return '#NUM!';
-  return Math.ceil(value / significance) * significance;
+  return multipleOfStep(value, significance, true);
 }
 
 export function roundXlsxDecimal(value: number, places: number): number {
@@ -61,7 +68,7 @@ export function roundXlsxDecimal(value: number, places: number): number {
 }
 
 export function xlsxMultinomial(values: readonly number[]): MathValue {
-  if (!values.length || values.length > 255) return '#VALUE!';
+  if (!values.length) return '#VALUE!';
   let count = 0;
   let result = 1;
   for (const raw of values) {
@@ -126,7 +133,7 @@ function commonFactor(name: string, values: (number | undefined)[]): MathValue {
   let result = name === 'GCD' ? 0 : 1;
   for (const item of values) {
     const value = Math.trunc(item!);
-    if (value < 0 || value >= 2 ** 53) return '#NUM!';
+    if (item! < 0 || value >= 2 ** 53) return '#NUM!';
     result = name === 'GCD' ? gcd(result, value) : !value || !result ? 0 : result / gcd(result, value) * value;
     if (result >= 2 ** 53) return '#NUM!';
   }

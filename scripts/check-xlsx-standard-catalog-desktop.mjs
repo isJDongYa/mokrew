@@ -55,7 +55,7 @@ export const xlsxCoordinateFormulaFixtures = [xlsxCoordinateExampleFixture];
 
 const grid = '.worksheet-grid';
 const nameBox = '.worksheet-formula > input:first-child';
-const formulaBar = '.worksheet-formula > input:last-child';
+const formulaBar = '.worksheet-formula-input';
 const cellSelector = address => `${grid} td[data-cell="${address}"]`;
 
 export async function checkXlsxStandardExamples(context) {

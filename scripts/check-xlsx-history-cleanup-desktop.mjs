@@ -48,10 +48,10 @@ export async function checkXlsxHistoryCleanup(context) {
   await edit();
   await inspect();
   assert.deepEqual(readFileSync(file),initial);
-  await until(()=>evaluate('Boolean('+ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)')+')'),'show writable formula bar');
+  await until(()=>evaluate('Boolean('+ui('.worksheet-formula-input:not([readonly]):not(:disabled)')+')'),'show writable formula bar');
   await pressEnter('.worksheet-formula > input:first-child','B5');
   await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "B5"'),'select B5 in the native worksheet');
-  await pressEnter('.worksheet-formula > input:last-child','24');
+  await pressEnter('.worksheet-formula-input','24');
   await gridValue('Intake Ledger','D9','104');
   await saveDocument();
   const latest = readFileSync(file);

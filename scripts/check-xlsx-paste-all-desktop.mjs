@@ -24,7 +24,7 @@ export async function checkXlsxPasteAll({openOffice,reopenSavedOffice,saveDocume
   const frame=()=>evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   async function select(ref) {
     await pressEnter(names,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','selected worksheet range '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','selected worksheet range '+ref);
     await frame();
   }
   async function verify() {

@@ -5,6 +5,14 @@ import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
 import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationships';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { localQueryNode,localSourceKind,localTextProperties,validateLocalConnectionDescription,
+    validateLocalQuery,validateLocalQueryUpdate } from './localQuery.js';
+import { ensureLocalQueryTableStyle } from './styleEditor.js';
+import { setTextEncoding } from './textConnection.js';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { requireUnusedConnection } from './dataSourceBindings.js';
+import { validateWebScreenSize } from './workbookResources.js';
+import { patchWebPublishRecords } from './webPublish.js';
 import { inspectXlsxPackage } from './package.js';
 import { rewriteXlsxExternalReferenceIndexes } from './formulaReferences.js';
 import { deleteOwnedPartGraph } from './workbookEditor.js';
@@ -15,11 +23,77 @@ export function applyXlsxWorkbookResourceEdit(entries, edit) {
     if (edit.kind === 'setPivotCache' || edit.kind === 'removePivotCache')
         return editPivotCache(entries, edit);
     if (edit.kind === 'removeExternalReference')
-        return removeExternalReference(entries, edit.externalReferenceId);
+        return removeExternalReference(entries, edit);
     if (edit.kind === 'setWebPublishing')
         return setWebPublishing(entries, edit);
     return editCustomView(entries, edit);
 }
+// Update the two recipe copies together. The table/query association and
+// destination are checked against the source AST before the grid write.
+export function updateLocalQuerySteps(entries, {part,connectionId,nextSpec},tablePart) {
+    const inspection=inspectXlsxPackage(entries), ns=inspection.profile.spreadsheetml;
+    const link=singleWorkbookRelationship(readXlsxPackageGraph(entries),inspection.parts.workbook,
+        inspection.profile.documentRelationships+'/connections','connections');
+    if (!link || link.targetMode!=='Internal') throw new Error('本地查询的连接已失效。');
+    const connections=readXlsxPartTree(entries,link.resolvedTarget);
+    const list=requiredRoot(connections,ns,'connections',link.resolvedTarget);
+    const connection=childOoxmlElements(list,ns,'connection').find(c=>Number(getOoxmlAttribute(c,'','id'))===connectionId);
+    const table=readXlsxPartTree(entries,part);
+    const query=requiredRoot(table,ns,'queryTable',part);
+    if (!connection||Number(getOoxmlAttribute(query,'','connectionId'))!==connectionId)
+        throw new Error('本地查询的连接已变更。');
+    const first=localQueryNode(connection), second=localQueryNode(query);
+    const previous=getOoxmlAttribute(first,'','spec');
+    if (!previous||previous!==getOoxmlAttribute(second,'','spec'))throw new Error('本地查询参数已变更。');
+    validateLocalQueryUpdate(previous,nextSpec);
+    if(previous===nextSpec)return;
+    // A query-editor sort updates the preset, never a user-selected style.
+    if(tablePart&&JSON.parse(nextSpec).steps.some(step=>step.kind==='sort')){
+        const tree=readXlsxPartTree(entries,tablePart);
+        const host=requiredRoot(tree,ns,'table',tablePart);
+        const style=firstOoxmlElement(host,ns,'tableStyleInfo');
+        if(getOoxmlAttribute(style,'','name')==='TableStylePreset3_Accent1'){
+            setOoxmlAttribute(style,ooxmlName('','name',''),ensureLocalQueryTableStyle(entries,'sorted'));
+            writeXlsxPartTree(entries,tablePart,tree);
+        }
+    }
+    for(const node of [first,second])setOoxmlAttribute(node,ooxmlName('','spec',''),nextSpec);
+    writeXlsxPartTree(entries,link.resolvedTarget,connections);
+    writeXlsxPartTree(entries,part,table);
+}
+
+function updateLocalTextConnection(root,connection,edit) {
+    const ns=connection.name.namespaceUri;
+    const attr=(key)=>getOoxmlAttribute(connection,'',key);
+    const recipe=localQueryNode(connection), text=childOoxmlElements(connection,ns,'textPr');
+    if(attr('type')!=='6'||!recipe||localSourceKind(getOoxmlAttribute(recipe,'','spec'))!=='text'
+        ||text.length!==1||getOoxmlAttribute(text[0],'','sourceFile')!==''||
+        ['dbPr','olapPr','webPr','parameters'].some(key=>firstOoxmlElement(connection,ns,key))||
+        ['sourceFile','odcFile','credentials','singleSignOnId'].some(key=>attr(key)!==undefined)||
+        ['deleted','savePassword','refreshOnLoad','background','keepAlive'].some(key=>['1','true'].includes(attr(key))))
+        throw new Error('只能编辑未绑定的本地文本连接。');
+    const name=edit.name===undefined?attr('name'):edit.name;
+    const spec=edit.localSpec===undefined?getOoxmlAttribute(recipe,'','spec'):edit.localSpec;
+    validateLocalQuery({name,spec});
+    if(localSourceKind(spec)!=='text')throw new Error('本地文本连接只能更换为本地文本来源。');
+    if(childOoxmlElements(root,ns,'connection').some(item=>item!==connection&&
+        getOoxmlAttribute(item,'','name')?.toLowerCase()===name.toLowerCase()))
+        throw new Error('此连接名称已存在。');
+    if(edit.description!==undefined){
+        validateLocalConnectionDescription(edit.description);
+        setOoxmlAttribute(connection,ooxmlName('','description',''),edit.description||undefined);
+    }
+    if(edit.name!==undefined){
+        setOoxmlAttribute(connection,ooxmlName('','name',''),name);
+        setOoxmlAttribute(recipe,ooxmlName('','title',''),name);
+    }
+    if(edit.localSpec!==undefined){
+        const properties=localTextProperties(text[0].name.prefix,ns,spec);
+        connection.children[connection.children.indexOf(text[0])]=properties;
+        setOoxmlAttribute(recipe,ooxmlName('','spec',''),spec);
+    }
+}
+
 function editConnection(entries, edit) {
     validatePositiveId(edit.connectionId, 'connection id');
     const inspection = inspectXlsxPackage(entries);
@@ -35,6 +109,7 @@ function editConnection(entries, edit) {
     if (!connection)
         throw new Error(`XLSX connection was not found: ${edit.connectionId}`);
     if (edit.kind === 'removeConnection') {
+        requireUnusedConnection(entries, packageModel, inspection, edit.connectionId);
         root.children.splice(root.children.indexOf(connection), 1);
         if (childOoxmlElements(root, inspection.profile.spreadsheetml, 'connection').length === 0) {
             updateOoxmlRelationships(entries, inspection.parts.workbook, { removeIds: [relationship.id] }, xlsxPartDrafts(entries));
@@ -44,6 +119,17 @@ function editConnection(entries, edit) {
         }
     }
     else {
+        const recipe=localQueryNode(connection);
+        if(recipe&&(edit.background||edit.refreshOnLoad||edit.keepAlive||edit.textEncoding!==undefined))
+            throw new Error('本地查询不支持后台访问或独立更改连接编码。');
+        if(edit.localSpec!==undefined||edit.name!==undefined||edit.description!==undefined){
+            requireUnusedConnection(entries,packageModel,inspection,edit.connectionId);
+            updateLocalTextConnection(root,connection,edit);
+        }
+        if (edit.textEncoding !== undefined) {
+            const ns = inspection.profile.spreadsheetml;
+            setTextEncoding(firstOoxmlElement(connection, ns, 'textPr'), edit.textEncoding, ns === OOXML_NAMESPACE.strictSpreadsheetml);
+        }
         setBoolean(connection, 'background', edit.background);
         setBoolean(connection, 'refreshOnLoad', edit.refreshOnLoad);
         setBoolean(connection, 'saveData', edit.saveData);
@@ -83,12 +169,19 @@ function editPivotCache(entries, edit) {
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
     return Object.freeze([context.partPath, cache.partPath, '[Content_Types].xml']);
 }
-function removeExternalReference(entries, externalReferenceId) {
+function removeExternalReference(entries, { externalReferenceId, keepValues, part }) {
     const context = workbookContext(entries);
     const reference = context.model.externalReferences.find(({ id }) => id === externalReferenceId);
     if (!reference)
         throw new Error(`XLSX external reference was not found: ${externalReferenceId}`);
     const externalReferenceIndex = context.model.externalReferences.indexOf(reference) + 1;
+    if (keepValues !== undefined && typeof keepValues !== 'boolean') throw new TypeError('Invalid keepValues option');
+    if ((keepValues || part !== undefined) && (reference.kind !== 'externalBook' || part !== reference.partPath))
+        throw new Error('The selected external workbook has changed');
+    const freeze = keepValues ? {
+        namespace: context.inspection.profile.spreadsheetml,
+        worksheets: new Set(context.model.sheets.filter(s => s.kind === 'worksheet').map(s => s.partPath)),
+    } : undefined;
     const container = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'externalReferences');
     const element = childOoxmlElements(container ?? context.root, context.inspection.profile.spreadsheetml, 'externalReference').find((candidate) => getOoxmlAttribute(candidate, context.inspection.profile.relationshipAttributes, 'id') === reference.relationshipId);
     if (!container || !element)
@@ -101,7 +194,7 @@ function removeExternalReference(entries, externalReferenceId) {
     updateOoxmlRelationships(entries, context.partPath, { removeIds: [reference.relationshipId] }, xlsxPartDrafts(entries));
     deleteOwnedPartGraph(entries, context.packageModel, reference.partPath);
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
-    rewriteXlsxExternalReferenceIndexes(entries, externalReferenceIndex);
+    rewriteXlsxExternalReferenceIndexes(entries, externalReferenceIndex, freeze);
     return Object.freeze([context.partPath, reference.partPath, '[Content_Types].xml']);
 }
 function setWebPublishing(entries, edit) {
@@ -109,7 +202,18 @@ function setWebPublishing(entries, edit) {
     validateOptionalUnsigned(edit.codePage, 'web publishing code page');
     validateOptionalText(edit.targetScreenSize, 'web publishing target screen size');
     validateOptionalText(edit.characterSet, 'web publishing character set');
+    validateWebScreenSize(edit.targetScreenSize);
     const context = workbookContext(entries);
+    if (edit.codePage != null && context.inspection.profile.conformance !== 'transitional')
+        throw new TypeError('codePage is a Transitional XLSX web publishing attribute');
+    if (edit.objectChanges !== undefined) {
+        const namespace = context.inspection.profile.spreadsheetml;
+        patchWebPublishRecords(firstOoxmlElement(context.root, namespace, 'webPublishObjects'), edit.objectChanges, namespace);
+        const options = ['css', 'thicket', 'longFileNames', 'vml', 'allowPng', 'targetScreenSize', 'dpi', 'codePage', 'characterSet'];
+        if (!options.some(key => edit[key] !== undefined)) {
+            return Object.freeze(writeXlsxPartTree(entries, context.partPath, context.document) ? [context.partPath] : []);
+        }
+    }
     const element = firstOoxmlElement(context.root, context.inspection.profile.spreadsheetml, 'webPublishing')
         ?? insertWorkbookElement(context.root, context.inspection.profile.spreadsheetml, 'webPublishing', 15);
     setBoolean(element, 'css', edit.css);
@@ -139,9 +243,9 @@ function editCustomView(entries, edit) {
         }
     }
     else {
-        if (!edit.name)
+        if (typeof edit.name !== 'string' || !edit.name.trim())
             throw new TypeError('XLSX custom workbook view name is invalid');
-        if (!Number.isSafeInteger(edit.activeSheet) || edit.activeSheet < 0 || edit.activeSheet >= context.model.sheets.length) {
+        if (!Number.isSafeInteger(edit.activeSheet) || edit.activeSheet < 0 || context.model.sheets[edit.activeSheet]?.state !== 'visible') {
             throw new TypeError(`XLSX custom workbook view active sheet is invalid: ${edit.activeSheet}`);
         }
         if (edit.includePrintSettings !== undefined && typeof edit.includePrintSettings !== 'boolean') {
@@ -153,8 +257,14 @@ function editCustomView(entries, edit) {
             container.children.push(element);
         setOptional(element, 'name', edit.name);
         setOptional(element, 'guid', edit.guid.toUpperCase());
-        setOptional(element, 'activeSheetId', edit.activeSheet);
-        setBoolean(element, 'includePrintSettings', edit.includePrintSettings ?? false);
+        setOptional(element, 'activeSheetId', context.model.sheets[edit.activeSheet].sheetId);
+        // Leave dimensions captured by the original window alone. Required
+        // extents default to the current view, or zero for a headless book.
+        if (getOoxmlAttribute(element, undefined, 'windowWidth') === undefined)
+            setOptional(element, 'windowWidth', context.model.views[0]?.width ?? 0);
+        if (getOoxmlAttribute(element, undefined, 'windowHeight') === undefined)
+            setOptional(element, 'windowHeight', context.model.views[0]?.height ?? 0);
+        setBoolean(element, 'includePrintSettings', edit.includePrintSettings);
     }
     const changed = [];
     if (writeXlsxPartTree(entries, context.partPath, context.document)) {
@@ -168,10 +278,11 @@ function editCustomView(entries, edit) {
 function removeCustomSheetViewReferences(entries, context, guid) {
     const changed = [];
     for (const sheet of context.model.sheets) {
-        if (sheet.kind !== 'worksheet')
+        // All three sheet kinds can have a view linked by the workbook GUID.
+        if (!['worksheet', 'chartSheet', 'dialogSheet'].includes(sheet.kind))
             continue;
         const document = readXlsxPartTree(entries, sheet.partPath);
-        const root = requiredRoot(document, context.inspection.profile.spreadsheetml, 'worksheet', sheet.partPath);
+        const root = requiredRoot(document, context.inspection.profile.spreadsheetml, sheet.kind.toLowerCase(), sheet.partPath);
         const container = firstOoxmlElement(root, context.inspection.profile.spreadsheetml, 'customSheetViews');
         if (!container)
             continue;

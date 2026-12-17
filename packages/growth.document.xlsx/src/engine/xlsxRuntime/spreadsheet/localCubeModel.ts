@@ -16,7 +16,10 @@ type PackageLinks = {
   contentTypes: unknown;
   relationshipSets: readonly {sourcePart?: string;relationships: readonly { type: string; targetMode: string; resolvedTarget: string }[]}[];
 };
-type WorkbookConnection = { connectionId: number; name: string; source?: { kind: string; connectionString?: string } };
+type WorkbookConnection = {
+  connectionId: number; name: string; deleted: boolean; type?: number;
+  source?: { kind: string; connectionString?: string };
+};
 
 export type CubeMember = {
   name: string; caption: string; group: string; order: number; parent?: CubeMember; level?: string; key?: string;
@@ -48,7 +51,11 @@ export function parseXlsxLocalCubeDefinitions(entries: Map<string, Uint8Array>, 
     connections: readonly WorkbookConnection[]): LocalCubeDefinition[] {
   const links = model.relationshipSets.find(({sourcePart}) => sourcePart === workbookPath)?.relationships ?? [];
   const definitions = new Map<string, LocalCubeDefinition[]>();
-  for (const link of links.filter(({type}) => type === relationship).slice(0, 16)) {
+  const candidates = links.filter(({type}) => type === relationship);
+  // A duplicate beyond the bounded scan must not make the first binding look unique.
+  if (candidates.length > 16) return [];
+  const active = connections.filter(item => !item.deleted);
+  for (const link of candidates) {
     const partPath = link.resolvedTarget;
     const bytes = entries.get(partPath);
     if (link.targetMode !== 'Internal' || !bytes || bytes.length > 512 * 1024
@@ -58,11 +65,14 @@ export function parseXlsxLocalCubeDefinitions(entries: Map<string, Uint8Array>, 
       if (xml.children.some((item: {kind: string}) => item.kind === 'doctype')) continue;
       const node = xml.children.find((item: {kind: string}) => item.kind === 'element') as XmlElement | undefined;
       if (node?.name.namespaceUri !== cubeNamespace || node.name.localName !== 'cube') continue;
-      const connection = connections.filter(item => item.connectionId === Number(required(node, 'connectionId'))
-        && item.source?.connectionString === connectionMarker
-        && connections.filter(other => cubeKey(other.name) === cubeKey(item.name)).length === 1);
-      const [primary] = connection;
-      if (!primary || connection.length !== 1) continue;
+      const id = required(node, 'connectionId');
+      if (!/^\+?\d+$/u.test(id)) continue;
+      const primary = active.find(item => item.connectionId === Number(id));
+      // P1 §18.13.1. A deleted connection can leave stale provider fields.
+      // A Web, text or ODBC source cannot opt in by retaining the marker either.
+      if (!primary || primary.source?.kind !== 'database' || primary.source.connectionString !== connectionMarker
+          || primary.type !== undefined && ![2,3,5,7,8].includes(primary.type)
+          || active.some(other => other !== primary && cubeKey(other.name) === cubeKey(primary.name))) continue;
       const definition = parseDefinition(node, partPath, primary);
       const key = cubeKey(definition.connectionName);
       const matches = definitions.get(key) ?? [];

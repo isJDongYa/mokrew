@@ -1,18 +1,14 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaReferences.mjs
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { ooxmlName, setOoxmlAttribute, visitOoxmlElements, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { transformXlsxGridCoordinate, transformXlsxGridInterval, validateXlsxGridMutation } from './referenceTransform.js';
-const FORMULA_ELEMENT_NAMES = new Set([
-    'f',
-    'formula',
-    'formula1',
-    'formula2',
-    'definedName',
-    'calculatedColumnFormula',
-    'totalsRowFormula',
-]);
+import { detachedFormulaParts, rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
+import { syncCameraReferences } from './cameraLegacy.js';
+import { renameDashboardCaption } from './chartSheetLinks.js';
+import { rewriteConsolidationSources } from './consolidation.js';
+export { internalHyperlinkLocation } from './formulaHosts.js';
 /** Returns the sole A1 cell reference for assignment formulas such as A1 or 'Data 1'!$B$2. */
 export function parseXlsxDirectFormulaReference(formula) {
     let value = formula.trim();
@@ -399,7 +395,11 @@ function a1ReferenceToken(formula, start) {
         return undefined;
     const end = start + match[0].length;
     const next = formula[end];
-    if (next !== undefined && /[\p{L}\p{N}_.]/u.test(next))
+    // Shift the receiver in A1.Name, A1.[Long Name] and A1.HasField(...).
+    // A dotted sheet qualifier (A1.Data!B2) must stay intact.
+    const member = next === '.' && /^\.[\p{L}_\[]/u.test(formula.slice(end))
+        && !/^\.[\p{L}\p{N}_.]+(?::[\p{L}\p{N}_.]+)?!/u.test(formula.slice(end));
+    if (!member && next !== undefined && /[\p{L}\p{N}_.]/u.test(next))
         return undefined;
     if (next === '!' || next === '(')
         return undefined;
@@ -428,6 +428,7 @@ function translateA1Reference(value, rowDelta, columnDelta) {
 function bracketEnd(formula, start) {
     let depth = 0;
     for (let index = start; index < formula.length; index += 1) {
+        if (formula[index] === "'" && /[\[\]'#@]/u.test(formula[index+1] ?? '')) { index++; continue; }
         if (formula[index] === '[')
             depth += 1;
         else if (formula[index] === ']' && --depth === 0)
@@ -435,67 +436,102 @@ function bracketEnd(formula, start) {
     }
     return formula.length;
 }
-export function rewriteXlsxSheetReferences(entries, oldName, newName, partPaths) {
+// Three-dimensional references are positional. Plain moves can stay on
+// the sheet-order fast path, while moving an endpoint across the other
+// endpoint also changes OOXML formula hosts.
+const sheetSpanWorkbooks = new WeakMap();
+export function hasXlsxSheetSpans(ast) {
+    if (sheetSpanWorkbooks.has(ast)) return sheetSpanWorkbooks.get(ast);
+    const span = value => typeof value === 'string' && value.includes('!') && value.includes(':')
+        && /(?:'(?:[^']|'')+:(?:[^']|'')+'|[\p{L}\p{N}_.]+:[\p{L}\p{N}_.]+)!/u.test(value);
+    const found = ast.workbook.definedNames.some(name => span(name.formula))
+        || [...ast.worksheets.values()].some(sheet =>
+            (!sheet.pages || sheet.pages.formulas) && sheet.cells?.some(cell => span(cell.formula?.text))
+            || sheet.tables?.some(t => t.columns.some(c => span(c.calculatedColumnFormula?.text) || span(c.totalsRowFormula?.text)))
+            || sheet.sparklines?.some(line => span(line.dataFormula))
+            || sheet.sparklineGroups?.some(group => span(group.dateAxisFormula))
+            || sheet.dataValidations?.some(rule => span(rule.formula1) || span(rule.formula2))
+            || sheet.conditionalFormattingRules?.some(rule => rule.formulas?.some(span))
+            || sheet.drawings?.some(drawing => drawing.chart?.plots?.some(plot => plot.series?.some(series =>
+                Object.entries(series).some(([key,text]) => key.endsWith('Formula') && span(text))))));
+    sheetSpanWorkbooks.set(ast, found);
+    return found;
+}
+export function rewriteXlsxSheetReferences(entries, oldName, newName, partPaths, orderChange = undefined) {
     const changedParts = [];
+    const passive=detachedFormulaParts(entries);
     for (const partPath of [...entries.keys()].sort()) {
+        if (passive.has(partPath)) continue;
         if (partPaths && !partPaths.has(partPath))
             continue;
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml')
             continue;
         const document = readXlsxPartTree(entries, partPath);
-        let changed = false;
-        visitOoxmlElements(document, (element) => {
-            if (FORMULA_ELEMENT_NAMES.has(element.name.localName)) {
-                changed = rewriteFormulaElement(element, oldName, newName) || changed;
-            }
-            for (const attribute of element.attributes) {
-                if (attribute.name.localName !== 'formula')
-                    continue;
-                const rewritten = rewriteXlsxFormulaSheetReference(attribute.value, oldName, newName);
-                if (rewritten !== attribute.value) {
-                    setOoxmlAttribute(element, ooxmlName(attribute.name.prefix, attribute.name.localName, attribute.name.namespaceUri), rewritten);
-                    changed = true;
-                }
-            }
+        let changed = !partPaths && !orderChange && newName !== undefined &&
+            renameDashboardCaption(document.children.find(node=>node.kind==='element'),oldName,newName);
+        visitFormulaElements(document, (element) => {
+            if (!orderChange?.move && element.name.localName==='dataRefs') changed = rewriteConsolidationSources(element,oldName,newName) || changed;
+            changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaSheetReference(text, oldName, newName, orderChange)) || changed;
         });
         if (!changed)
             continue;
+        syncCameraReferences(entries,partPath,document);
         writeXlsxPartTree(entries, partPath, document);
         changedParts.push(partPath);
     }
     return Object.freeze(changedParts);
 }
-export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedIndex) {
+// Break Link materializes only the selected book's ordinary cell formulas.
+// Keep the typed cache and style in place. Never fabricate a value for an
+// absent cache or detach only one member of a shared/array formula.
+function freezeLinkedCells(document, ns, removedIndex) {
+    const worksheet = firstOoxmlElement(document, ns, 'worksheet');
+    const data = worksheet && firstOoxmlElement(worksheet, ns, 'sheetData');
+    if (!data) return false;
+    let changed = false;
+    const protection = firstOoxmlElement(worksheet, ns, 'sheetProtection');
+    for (const row of childOoxmlElements(data, ns, 'row')) {
+        for (const cell of childOoxmlElements(row, ns, 'c')) {
+            const formula = firstOoxmlElement(cell, ns, 'f');
+            if (!formula) continue;
+            let linked = false;
+            rewriteFormulaHost(formula, text => {
+                rewriteXlsxFormulaExternalReferenceIndex(text, removedIndex, () => { linked = true });
+                return text;
+            });
+            if (!linked) continue;
+            const ref = getOoxmlAttribute(cell, '', 'r') ?? '';
+            if (protection && ['true','1'].includes(getOoxmlAttribute(protection, '', 'sheet')))
+                throw new Error('Cannot break links on a protected sheet: '+ref);
+            if ((getOoxmlAttribute(formula, '', 't') ?? 'normal') !== 'normal' || getOoxmlAttribute(formula, '', 'ref'))
+                throw new Error('Cannot break an external link inside a formula group: '+ref);
+            const cache = firstOoxmlElement(cell, ns, 'v');
+            const type = getOoxmlAttribute(cell, '', 't') ?? 'n';
+            if (!cache || (type !== 'str' && !cache.children.some(n => (n.kind === 'text' || n.kind === 'cdata') && n.value.trim())))
+                throw new Error('Missing saved value for linked formula: '+ref);
+            cell.children.splice(cell.children.indexOf(formula), 1);
+            changed = true;
+        }
+    }
+    return changed;
+}
+export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedIndex, freeze) {
     if (!Number.isSafeInteger(removedOneBasedIndex) || removedOneBasedIndex <= 0) {
         throw new TypeError(`XLSX external reference index must be positive: ${removedOneBasedIndex}`);
     }
     const changedParts = [];
+    const passive=detachedFormulaParts(entries);
     for (const partPath of [...entries.keys()].sort()) {
+        if (passive.has(partPath)) continue;
         if (!partPath.endsWith('.xml') || partPath === '[Content_Types].xml')
             continue;
         const document = readXlsxPartTree(entries, partPath);
-        let changed = false;
-        visitOoxmlElements(document, (element) => {
-            if (FORMULA_ELEMENT_NAMES.has(element.name.localName)) {
-                for (const child of element.children) {
-                    if (child.kind !== 'text' && child.kind !== 'cdata')
-                        continue;
-                    const rewritten = rewriteXlsxFormulaExternalReferenceIndex(child.value, removedOneBasedIndex);
-                    if (rewritten !== child.value) {
-                        child.value = rewritten;
-                        changed = true;
-                    }
-                }
-            }
-            for (const attribute of element.attributes) {
-                if (attribute.name.localName !== 'formula')
-                    continue;
-                const rewritten = rewriteXlsxFormulaExternalReferenceIndex(attribute.value, removedOneBasedIndex);
-                if (rewritten !== attribute.value) {
-                    attribute.value = rewritten;
-                    changed = true;
-                }
-            }
+        let changed = freeze?.worksheets.has(partPath) && freezeLinkedCells(document, freeze.namespace, removedOneBasedIndex);
+        const unresolved = freeze ? () => {
+            throw new Error('Cannot keep values for an external link outside ordinary worksheet cells: '+partPath);
+        } : undefined;
+        visitFormulaElements(document, (element) => {
+            changed = rewriteFormulaHost(element, text => rewriteXlsxFormulaExternalReferenceIndex(text, removedOneBasedIndex, unresolved)) || changed;
         });
         if (!changed)
             continue;
@@ -504,7 +540,7 @@ export function rewriteXlsxExternalReferenceIndexes(entries, removedOneBasedInde
     }
     return Object.freeze(changedParts);
 }
-export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBasedIndex) {
+export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBasedIndex, onRemoved) {
     let output = '';
     let index = 0;
     while (index < formula.length) {
@@ -517,7 +553,7 @@ export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBase
         if (formula[index] === "'") {
             const token = quotedSheetToken(formula, index);
             if (token) {
-                output += rewriteExternalToken(token.value, removedOneBasedIndex, true);
+                output += rewriteExternalToken(token.value, removedOneBasedIndex, true, onRemoved);
                 output += '!';
                 index = token.end + 1;
                 continue;
@@ -526,7 +562,7 @@ export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBase
         if (formula[index] === '[') {
             const token = unquotedExternalToken(formula, index);
             if (token) {
-                output += rewriteExternalToken(token.value, removedOneBasedIndex, false);
+                output += rewriteExternalToken(token.value, removedOneBasedIndex, false, onRemoved);
                 output += '!';
                 index = token.end + 1;
                 continue;
@@ -537,13 +573,15 @@ export function rewriteXlsxFormulaExternalReferenceIndex(formula, removedOneBase
     }
     return output;
 }
-function rewriteExternalToken(value, removedIndex, quoted) {
+function rewriteExternalToken(value, removedIndex, quoted, onRemoved) {
     const match = /^\[(\d+)\](.*)$/u.exec(value);
     if (!match)
         return quoted ? quoteSheetToken(value) : value;
     const index = Number(match[1]);
-    if (index === removedIndex)
+    if (index === removedIndex) {
+        onRemoved?.();
         return '#REF';
+    }
     const rewritten = index > removedIndex ? `[${index - 1}]${match[2]}` : value;
     return quoted ? quoteSheetToken(rewritten) : rewritten;
 }
@@ -558,7 +596,8 @@ function unquotedExternalToken(formula, start) {
         return undefined;
     return { value: formula.slice(start, index), end: index };
 }
-export function rewriteXlsxFormulaSheetReference(formula, oldName, newName) {
+export function rewriteXlsxFormulaSheetReference(formula, oldName, newName, orderChange = undefined) {
+    if (!formula.includes('!')) return formula;
     let output = '';
     let index = 0;
     while (index < formula.length) {
@@ -569,10 +608,28 @@ export function rewriteXlsxFormulaSheetReference(formula, oldName, newName) {
             index = end;
             continue;
         }
+        if (character === '#') {
+            // The final ! in an error literal is not a worksheet separator.
+            const literal = /^#(?:DIV\/0|[A-Z][A-Z0-9_]*)!/iu.exec(formula.slice(index))?.[0];
+            if (literal) {
+                output += literal;
+                index += literal.length;
+                continue;
+            }
+        }
+        if (character === '[') {
+            const end = bracketEnd(formula, index);
+            // Skip the complete external qualifier, never just the book index.
+            const external = unquotedSheetToken(formula, end);
+            const stop = external ? external.end + 1 : end;
+            output += formula.slice(index, stop);
+            index = stop;
+            continue;
+        }
         const quoted = character === "'" ? quotedSheetToken(formula, index) : undefined;
         const token = quoted ?? unquotedSheetToken(formula, index);
         if (token) {
-            const qualifier = rewriteSheetToken(token.value, oldName, newName, Boolean(quoted));
+            const qualifier = rewriteSheetToken(token.value, oldName, newName, Boolean(quoted), orderChange);
             const begin = token.end + 1;
             output += qualifier + '!';
             if (qualifier === '#REF') {
@@ -589,25 +646,30 @@ export function rewriteXlsxFormulaSheetReference(formula, oldName, newName) {
     }
     return output;
 }
-function rewriteFormulaElement(element, oldName, newName) {
-    let changed = false;
-    for (const child of element.children) {
-        if (child.kind !== 'text' && child.kind !== 'cdata')
-            continue;
-        const rewritten = rewriteXlsxFormulaSheetReference(child.value, oldName, newName);
-        if (rewritten !== child.value) {
-            child.value = rewritten;
-            changed = true;
-        }
-    }
-    return changed;
-}
-function rewriteSheetToken(value, oldName, newName, wasQuoted) {
-    if (value.startsWith('['))
+function rewriteSheetToken(value, oldName, newName, wasQuoted, orderChange) {
+    if (value.includes('['))
         return wasQuoted ? quoteSheetToken(value) : value;
     const endpoints = value.split(':');
     if (endpoints.length > 2 || !endpoints.some((endpoint) => sameSheetName(endpoint, oldName))) {
         return wasQuoted ? quoteSheetToken(value) : value;
+    }
+    if (orderChange) {
+        const same = wasQuoted ? quoteSheetToken(value) : value;
+        if (endpoints.length === 2 && !sameSheetName(endpoints[0], endpoints[1])) {
+            const match = sameSheetName(endpoints[0], oldName) ? 0 : 1;
+            const { sheets, position, move } = orderChange;
+            const first = sheets.findIndex(s => sameSheetName(s.name, oldName));
+            const other = sheets.findIndex(s => sameSheetName(s.name, endpoints[1 - match]));
+            if (first >= 0 && other >= 0) {
+                if (move && (first < other ? position < other : position > other)) return same;
+                // Delete an endpoint, or move it across its opposite endpoint.
+                // Retain the remaining interval in its original direction.
+                const neighbor = first + Math.sign(other - first);
+                endpoints[match] = sheets[neighbor].name;
+                return quoteSheetToken(neighbor === other ? sheets[other].name : endpoints.join(':'));
+            }
+        }
+        if (orderChange.move) return same;
     }
     if (newName === null)
         return '#REF';
@@ -664,7 +726,7 @@ function unquotedSheetToken(formula, start) {
     return { value: formula.slice(start, index), end: index };
 }
 function isUnquotedSheetStart(value) {
-    return value !== undefined && /[\p{L}_\\]/u.test(value);
+    return value !== undefined && /[\p{L}\p{N}_\\]/u.test(value);
 }
 function isUnquotedSheetCharacter(value) {
     return value !== undefined && /[\p{L}\p{N}_.\\:]/u.test(value);

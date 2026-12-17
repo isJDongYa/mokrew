@@ -1,10 +1,13 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/packageModel.mjs
 import * as path from 'node:path';
+import { parsePackIri, resolveOoxmlInternalRelationshipTarget } from './packIri.js';
+export { composePackIri, parsePackIri, equivalentPackIris, resolvePackReference, resolveOoxmlInternalRelationshipTarget } from './packIri.js';
 import { createOoxmlPartLookup, opcPartComparisonKey, readArchiveText } from '../opc/package.js';
 import { normalizePartPath } from '../projection/pathUtils.js';
 import { childOoxmlElements, getOoxmlAttribute, parseOoxmlXml } from './xmlAst.js';
 import { OOXML_NAMESPACE } from './namespaces.js';
+import { readOoxmlPackageProperties } from './propertyValues.js';
 export function discoverOoxmlDigitalSignatureParts(entries) {
     const resolvePart = createOoxmlPartLookup(entries);
     const relationshipSets = [...entries.keys()]
@@ -68,11 +71,7 @@ export function parseOoxmlPackageModel(entries, limits = {}) {
         contentTypes,
         relationshipSets: Object.freeze(relationshipSets),
         propertyParts,
-        properties: Object.freeze({
-            core: Object.freeze(parseSimpleProperties(entries, propertyParts.core, readXmlPart)),
-            extended: Object.freeze(parseSimpleProperties(entries, propertyParts.extended, readXmlPart, true)),
-            custom: Object.freeze(parseCustomProperties(entries, propertyParts.custom, readXmlPart, limits.projectCustomProperties)),
-        }),
+        properties: readOoxmlPackageProperties(propertyParts, readXmlPart, limits.projectCustomProperties),
         specialParts: Object.freeze({
             macros: relatedParts(entries, relationshipSets, ({ type }) => type.endsWith('/vbaProject')),
             signatures: relatedParts(entries, relationshipSets, ({ type }) => type === 'http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/signature'),
@@ -217,33 +216,30 @@ function parseRelationshipSet(entries, relationshipPart, resolvePart, readXmlPar
     const ids = new Set();
     const relationships = childOoxmlElements(root, OOXML_NAMESPACE.relationships, 'Relationship')
         .map((element) => {
-        const id = getOoxmlAttribute(element, undefined, 'Id')?.trim() ?? '';
-        const type = getOoxmlAttribute(element, undefined, 'Type')?.trim() ?? '';
+            const id = getOoxmlAttribute(element, undefined, 'Id')?.trim() ?? '';
+            const type = getOoxmlAttribute(element, undefined, 'Type')?.trim() ?? '';
             const target = getOoxmlAttribute(element, undefined, 'Target') ?? '';
-        if (!id || !type || !target)
-            throw new Error(`OPC relationship is incomplete: ${relationshipPart}`);
-        if (ids.has(id))
-            throw new Error(`Duplicate relationship Id ${id} in ${relationshipPart}`);
-        ids.add(id);
-        const targetMode = getOoxmlAttribute(element, undefined, 'TargetMode') ?? 'Internal';
-        if (targetMode !== 'External' && targetMode !== 'Internal') throw new Error(`Invalid OPC TargetMode in ${relationshipPart}: ${targetMode}`);
-        const fragmentIndex = target.indexOf('#');
+            if (!id || !type || !target)
+                throw new Error(`OPC relationship is incomplete: ${relationshipPart}`);
+            if (ids.has(id))
+                throw new Error(`Duplicate relationship Id ${id} in ${relationshipPart}`);
+            ids.add(id);
+            const targetMode = getOoxmlAttribute(element, undefined, 'TargetMode') ?? 'Internal';
+            if (targetMode !== 'External' && targetMode !== 'Internal') throw new Error(`Invalid OPC TargetMode in ${relationshipPart}: ${targetMode}`);
+            const fragmentIndex = target.indexOf('#');
             let resolvedTarget = target;
             if (targetMode === 'Internal') {
-                resolvedTarget = resolveOoxmlInternalRelationshipTarget(sourcePart, target);
-                const [name] = resolvedTarget.split(/[?#]/u, 1);
-                resolvedTarget = (resolvePart(name) ?? name) + resolvedTarget.slice(name.length);
+                const resolved = resolveOoxmlInternalRelationshipTarget(sourcePart, target, type);
+                const [name] = resolved.split(/[?#]/u, 1);
+                // The query remains in target for serialization. It does not identify a different part.
+                resolvedTarget = (resolvePart(name) ?? name) + (fragmentIndex >= 0 ? target.slice(fragmentIndex) : '');
             }
             return Object.freeze({
-            id,
-            type,
-            target,
-            targetMode,
+                id, type, target, targetMode, resolvedTarget,
                 ...(fragmentIndex >= 0 ? { fragment: target.slice(fragmentIndex + 1) } : {}),
                 ...(targetMode === 'External' && !validExternalRelationshipTarget(target) ? { diagnostic: 'invalid-external-uri' } : {}),
-                resolvedTarget,
+            });
         });
-    });
     return Object.freeze({
         sourcePart,
         relationshipPart,
@@ -259,7 +255,10 @@ function sourcePartForRelationships(relationshipPart) {
     return `${match[1] ?? ''}${match[2]}`;
 }
 function validExternalRelationshipTarget(target) {
-    if (!target || /[^A-Za-z0-9:/?#\[\]@!$&'()*+,;=._~%-]|%(?![\dA-Fa-f]{2})/u.test(target)
+    if (/^pack:/iu.test(target)) {
+        try { parsePackIri(target); return true; } catch { return false; }
+    }
+    if (!target || /[^\u00A0-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF\u{10000}-\u{EFFFD}A-Za-z0-9:/?#\[\]@!$&'()*+,;=._~%-]|%(?![\dA-Fa-f]{2})/u.test(target)
         || target.indexOf('#') !== target.lastIndexOf('#')) return false;
     const first = target.split(/[/?#]/u, 1)[0];
     if (first.includes(':') && !/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(first)) return false;
@@ -271,96 +270,4 @@ function validExternalRelationshipTarget(target) {
         } catch { return false; }
     }
     return true;
-}
-export function resolveOoxmlInternalRelationshipTarget(sourcePart, target) {
-    const suffixIndex = target.search(/[?#]/u);
-    const targetPath = suffixIndex >= 0 ? target.slice(0, suffixIndex) : target;
-    const suffix = suffixIndex >= 0 ? target.slice(suffixIndex) : '';
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:/u.test(targetPath)) {
-        throw new Error(`Internal OPC relationship target cannot be an absolute URI: ${target}`);
-    }
-    if (targetPath.includes('\\') || targetPath.startsWith('//')) throw new Error(`Unsafe OPC relationship target: ${target}`);
-    const normalized = targetPath.startsWith('/')
-        ? normalizePartPath(targetPath)
-        : targetPath ? normalizePartPath(path.posix.join(path.posix.dirname(sourcePart), targetPath)) : sourcePart;
-    if (!normalized)
-        throw new Error(`Unsafe OPC relationship target: ${target}`);
-    return `${normalized}${suffix}`;
-}
-function parseSimpleProperties(entries, partPath, readXmlPart, coerce) {
-    if (!partPath || !entries.has(partPath))
-        return {};
-    const document = readXmlPart(partPath);
-    const root = document.children.find((node) => node.kind === 'element');
-    if (!root)
-        return {};
-    const namespaces = coerce ? extendedPropertyNamespaces : corePropertyNamespaces;
-    if (coerce ? !namespaces.has(root.name.namespaceUri) : root.name.namespaceUri !== corePropertiesNamespace) return {};
-    return Object.fromEntries(childOoxmlElements(root).filter(({ name }) => namespaces.has(name.namespaceUri)).map((element) => [
-        element.name.localName,
-        coerce ? coercePropertyValue(elementText(element)) : elementText(element),
-    ]));
-}
-const corePropertiesNamespace = 'http://schemas.openxmlformats.org/package/2006/metadata/core-properties';
-const corePropertyNamespaces = new Set([corePropertiesNamespace, 'http://purl.org/dc/elements/1.1/', 'http://purl.org/dc/terms/']);
-const extendedPropertyNamespaces = new Set(['http://schemas.openxmlformats.org/officeDocument/2006/extended-properties', 'http://purl.oclc.org/ooxml/officeDocument/extendedProperties']);
-function parseCustomProperties(entries, partPath, readXmlPart, project) {
-    if (!partPath || !entries.has(partPath))
-        return [];
-    const document = readXmlPart(partPath);
-    if (project) return project(document);
-    const root = document.children.find((node) => node.kind === 'element');
-    if (!root)
-        return [];
-    return childOoxmlElements(root)
-        .filter(({ name }) => name.localName === 'property')
-        .map((property) => {
-        const name = getOoxmlAttribute(property, undefined, 'name') ?? '';
-        const formatId = getOoxmlAttribute(property, undefined, 'fmtid') ?? '';
-        const propertyId = Number(getOoxmlAttribute(property, undefined, 'pid'));
-        const valueElement = childOoxmlElements(property)[0];
-        if (!name || !formatId || !Number.isSafeInteger(propertyId) || !valueElement) {
-            throw new Error(`Invalid OPC custom property: ${name || '<unnamed>'}`);
-        }
-        return Object.freeze({
-            name,
-            propertyId,
-            formatId,
-            valueType: valueElement.name.localName,
-            value: coerceCustomPropertyValue(valueElement.name.localName, elementText(valueElement)),
-        });
-    });
-}
-function coerceCustomPropertyValue(type, value) {
-    if (type === 'bool')
-        return value.trim().toLowerCase() === 'true' || value.trim() === '1';
-    if (/^(?:i1|i2|i4|i8|int|ui1|ui2|ui4|ui8|uint|r4|r8|decimal)$/u.test(type)) {
-        const number = Number(value);
-        if (!Number.isFinite(number))
-            throw new Error(`Invalid OPC custom numeric property: ${value}`);
-        return number;
-    }
-    return value;
-}
-function coercePropertyValue(value) {
-    const trimmed = value.trim();
-    if (trimmed === 'true')
-        return true;
-    if (trimmed === 'false')
-        return false;
-    if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u.test(trimmed)) {
-        const number = Number(trimmed);
-        if (Number.isFinite(number))
-            return number;
-    }
-    return value;
-}
-function elementText(element) {
-    return element.children.map((node) => {
-        if (node.kind === 'text' || node.kind === 'cdata')
-            return node.value;
-        if (node.kind === 'element')
-            return elementText(node);
-        return '';
-    }).join('');
 }

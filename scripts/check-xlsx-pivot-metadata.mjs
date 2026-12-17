@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withPivotOutputs } from './xlsx-pivot-test-source.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -99,11 +100,13 @@ test('XLSX-V020 recalculates all three dependent reports on one real cache and r
   editing.apply(typed('Shipment source', 'C2', 1111));
   assert.equal(value(editing, 'D5'), 750);
   assert.equal(value(editing, 'D11'), 750);
-  editing.apply(typed('Compact report', 'C9', 800));
-  editing.apply(typed('Outline report', 'D9', 850));
-  editing.apply(typed('Tabular report', 'F9', 135));
-  assert.deepEqual(['D5', 'D11', 'D8'].map(ref => value(editing, ref)), [800, 850, 135]);
-  const copy = open(path, editing.save());
+  const changes=[typed('Compact report', 'C9', 800),typed('Outline report', 'D9', 850),typed('Tabular report', 'F9', 135)];
+  for (const change of changes) assert.throws(()=>editing.apply(change),/透视表单元格/u);
+  const refreshed=open(path,withPivotOutputs(editing,changes));
+  refreshed.apply({kind:'workbook.recalculate'});
+  assert.deepEqual(['D5', 'D11', 'D8'].map(ref => value(refreshed, ref)), [800, 850, 135]);
+  assert.equal(refreshed.state().legacyFallbackCount,0);
+  const copy = open(path, refreshed.save());
   assert.deepEqual(['D5', 'D11', 'D8'].map(ref => value(copy, ref)), [800, 850, 135]);
   assert.deepEqual(copy.ast().workbook.advancedData.pivotCacheDefinitions[0].records, cache.records);
   assert.equal(editing.state().legacyFallbackCount, 0);

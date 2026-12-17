@@ -11,7 +11,7 @@ export const xlsxFinalInteropFixtures = [wholeColumn, axis, printing];
 const grid = '.worksheet-grid:not([hidden])';
 const formula = '.worksheet-formula:not([hidden])';
 const nameBox = formula + ' > input:first-child';
-const expression = formula + ' > input:last-child';
+const expression = formula + ' > .worksheet-formula-input';
 const modal = '.form-popover';
 const printControls = '.worksheet-print-controls:not([hidden])';
 const pageInput = printControls + ' input[type="number"]';

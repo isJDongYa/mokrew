@@ -16,7 +16,7 @@ interface PickerOptions {
 }
 export type PathPickerOptions = PickerOptions & (
   { kind: 'directory' }
-  | { kind: 'file'; multiple?: boolean; extra?: HTMLElement; path?: string; accepts?(name: string): boolean }
+  | { kind: 'file'; multiple?: boolean; extra?: HTMLElement; path?: string; extensions?:readonly string[]; accepts?(name: string): boolean }
   | { kind: 'save'; name: string; path?: string }
 );
 
@@ -280,6 +280,7 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
     for (const [index, entry] of next.entries.entries()) {
       const directory = entry.kind === 'directory';
       if (!directory && options.kind === 'file' && options.accepts && !options.accepts(entry.name)) continue;
+      if(!directory&&options.kind==='file'&&options.extensions?.length&&!options.extensions.includes(entry.name.split('.').pop()?.toLowerCase()??''))continue;
       const row = element('div', 'path-picker-row');
       row.id = 'path-picker-entry-' + index;
       row.dataset.path = row.title = entry.path;
@@ -391,6 +392,6 @@ export function openPathPicker(app: Workbench, options: PathPickerOptions): bool
   dialog.showModal();
   if (filename) { filename.focus(); filename.select() }
   else list.focus();
-  void navigate();
+  void navigate(options.kind === 'file' ? options.path : undefined);
   return true;
 }

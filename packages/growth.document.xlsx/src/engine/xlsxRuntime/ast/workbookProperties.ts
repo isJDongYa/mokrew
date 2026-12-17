@@ -5,7 +5,8 @@ import { createNodeMeta } from '@mokrew/document/metadata/metadata';
 const NATIVE_WORKBOOK_PROPERTY_FIELDS = Object.freeze(['codeName', 'defaultThemeVersion']);
 
 export function applyXlsxWorkbookPropertiesMutation(ast, command) {
-  if (command.dateSystem !== undefined || command.fileVersion !== undefined) return undefined;
+  if (command.dateSystem !== undefined || command.fileVersion !== undefined
+    || command.fileRecoveryChanges !== undefined || command.functionGroups !== undefined) return undefined;
   validateCommand(command);
   const touched = NATIVE_WORKBOOK_PROPERTY_FIELDS.filter((field) => command[field] !== undefined);
   if (touched.length === 0) return noChange(ast);

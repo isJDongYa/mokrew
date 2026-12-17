@@ -1,5 +1,5 @@
 import { element } from './dom.js';
-import { renderOfficeChart, type OfficeChartRegion } from './office-chart.js';
+import { renderOfficeChart, type OfficeChartRegion } from './word-chart-render.js';
 import { numeric, object, records, stringValue } from './office-ribbon.js';
 import type { Caption, Fields, OfficeTab } from './office-ribbon.js';
 import type { OfficeView } from './office-workbench.js';

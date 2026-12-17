@@ -16,8 +16,15 @@ export function xlsxFilterKey(filter) {
   return JSON.stringify([filter.reference, columns]);
 }
 
-function filterFingerprint(filter) {
-  return sha256Hex(Buffer.from(xlsxFilterKey(filter)));
+export function xlsxWorksheetFilterKey(filter,tables) {
+  const worksheet = xlsxFilterKey(filter);
+  const scoped = (tables ?? []).flatMap(table=>table.filter?.columns.some(column=>column.criteria)
+    ? [[table.partPath,xlsxFilterKey(table.filter)]] : []);
+  return scoped.length ? JSON.stringify([worksheet,...scoped]) : worksheet;
+}
+
+function filterFingerprint(filter,tables) {
+  return sha256Hex(Buffer.from(xlsxWorksheetFilterKey(filter,tables)));
 }
 
 function visibilitySlot(root) {
@@ -28,12 +35,12 @@ function visibilitySlot(root) {
   return { list, extensions };
 }
 
-export function readXlsxRowVisibilitySource(root, rows, filter) {
+export function readXlsxRowVisibilitySource(root, rows, filter,tables) {
   if (!root) return undefined;
   const { extensions } = visibilitySlot(root);
   if (extensions.length !== 1) return undefined;
   const payload = firstOoxmlElement(extensions[0], namespace, 'rowVisibility');
-  if (!payload || getOoxmlAttribute(payload, undefined, 'filter') !== filterFingerprint(filter)) return undefined;
+  if (!payload || getOoxmlAttribute(payload, undefined, 'filter') !== filterFingerprint(filter,tables)) return undefined;
   const hidden = new Set(rows.filter(row => row.hidden).map(row => row.index));
   const seen = new Set();
   const result = Object.fromEntries(groups.map(group => [group, new Set()]));
@@ -64,7 +71,9 @@ export function writeXlsxRowVisibilitySource(entries, worksheet) {
   const local = name => ooxmlName(root.name.prefix, name, root.name.namespaceUri);
   const attr = (element, name, value) => setOoxmlAttribute(element, ooxmlName('', name, ''), value);
   if (list) list.children = list.children.filter(child => !extensions.includes(child));
-  if (!visibility.unattributed.size && !visibility.excluded.size && !worksheet.autoFilter?.columns.some(column => column.criteria)) {
+  const active = worksheet.autoFilter?.columns.some(column=>column.criteria)
+    || worksheet.tables?.some(table=>table.filter?.columns.some(column=>column.criteria));
+  if (!visibility.unattributed.size && !visibility.excluded.size && !active) {
     if (!extensions.length) return;
     if (!list.children.some(node => node.kind === 'element')) root.children = root.children.filter(child => child !== list);
     writeXlsxPartTree(entries, part, tree);
@@ -79,7 +88,7 @@ export function writeXlsxRowVisibilitySource(entries, worksheet) {
   const payloadName = name => ooxmlName('mkVisibility', name, namespace);
   const payload = ooxmlElement(payloadName('rowVisibility'));
   setOoxmlAttribute(payload, ooxmlName('xmlns', 'mkVisibility', OOXML_NAMESPACE.xmlns), namespace);
-  attr(payload, 'filter', filterFingerprint(worksheet.autoFilter));
+  attr(payload, 'filter', filterFingerprint(worksheet.autoFilter,worksheet.tables));
   for (const group of groups) {
     if (!visibility[group].size) continue;
     const element = ooxmlElement(payloadName(group));

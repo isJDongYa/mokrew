@@ -6,7 +6,8 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { sheetAxes, sheetColumnPixels, sheetColumnWidth } from '@mokrew/document/sheet-layout';
 
 import { sheetTextLayout, sheetTextPadding } from '@mokrew/document/xlsx/text-layout';
-import { parseWorkbookPreview } from '../preview/spreadsheet.js';
+import { parseXlsxSharedStringTable } from './sharedStrings.js';
+import { previewCellStyle, previewTextDetails } from './cellPresentation.js';
 
 const DEFAULT_MAX_AUTOFIT_COLUMNS = 256;
 const DEFAULT_MAX_AUTOFIT_ROWS = 2_048;
@@ -39,7 +40,19 @@ export function applyXlsxAutoFitRowsEdit(entries, edit, options = {}) {
 
 function packageFitPlan(entries, edit, axis, options) {
     const worksheet = parseXlsxWorksheetModel(entries, edit.sheetId);
-    const rows = parseWorkbookPreview(entries).sheets.find(({ id }) => id === edit.sheetId)?.rows ?? [];
+    const strings=parseXlsxSharedStringTable(entries)?.items??[];
+    const byRow=new Map();
+    for(const c of worksheet.cells){
+      const presentation=worksheet.cellPresentations?.get(c.reference);
+      const value=c.content?.kind==='sharedString'?strings[c.content.index]?.text:
+        c.content?.value?.text??c.content?.value??c.content?.code??c.content?.iso;
+      const row=byRow.get(c.row)??{index:c.row,cells:[]};
+      row.cells.push({row:c.row,column:c.column,value:presentation?.numberFormatEvaluation?.text??value,
+        style:presentation?.resolvedStyle&&previewCellStyle(presentation.resolvedStyle,presentation.numberFormatEvaluation),
+        ...previewTextDetails(c,strings,worksheet.phoneticProperties)});
+      byRow.set(c.row,row);
+    }
+    const rows=byRow.values();
     const digitWidth = measureXlsxColumnDigitWidth(worksheet.layout.normalFont, options.layoutMetrics);
     return planXlsxAutoFit(worksheet, rows, edit, axis, digitWidth, options);
 }
@@ -51,16 +64,17 @@ export function planXlsxAutoFit(worksheet, rows, edit, axis, digitWidth, options
     const dimensions = new Map();
     const contains = mergedCellLookup(worksheet);
     const measure = sheetMeasure(metrics);
+    const hiddenRows = new Set(worksheet.rows.filter(row=>row.hidden || row.height===0).map(row=>row.index));
     const { columns } = sheetAxes({ ...worksheet.format, columns: worksheet.columnRanges, columnDigitWidth: digitWidth });
     for (const row of rows) {
-        if (axis === 'row' && (row.index < range.min || row.index > range.max)) continue;
+        if (hiddenRows.has(row.index) || axis === 'row' && (row.index < range.min || row.index > range.max)) continue;
         for (const cell of row.cells) {
             const index = axis === 'column' ? cell.column : cell.row;
             if (index < range.min || index > range.max || cell.value === '' || cell.value == null
                 || contains(cell.row, cell.column)) continue;
-            const width = axis === 'column' ? Infinity : columns.size(cell.column);
+            const width = columns.size(cell.column);
             if (!width) continue;
-            const layout = sheetTextLayout(String(cell.value), cell.style ?? {}, cell.richText, width, measure);
+            const layout = sheetTextLayout(String(cell.value), cell.style ?? {}, cell.richText, axis === 'column' ? Infinity : width, measure);
             const measured = axis === 'column'
                 ? clamp(sheetColumnWidth(Math.ceil(layout.boxWidth + layout.indent + 2 * sheetTextPadding.horizontal), digitWidth),
                     edit.minWidth ?? 0, edit.maxWidth ?? 255)

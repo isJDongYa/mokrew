@@ -47,7 +47,9 @@ export function paintSheetTimeline(source:Fields,local:(zh:string,en:string)=>st
   const validate=()=>{update.disabled=!first.input.value||!last.input.value||!first.input.validity.valid
     ||!last.input.validity.valid||first.input.value>last.input.value};
   for(const control of [first.input,last.input])control.addEventListener('change',validate);
-  controls.append(first.field,last.field,update);
+  const clear=textButton(local('清除日期筛选','Clear date filter'),()=>apply(min,max),'filter-x');
+  clear.disabled=!memo.start&&!memo.end;
+  controls.append(first.field,last.field,update,clear);
   box.append(controls);
   validate();
   return box;

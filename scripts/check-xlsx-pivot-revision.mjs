@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync } from 'node:fs';
+import { copyFileSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { test } from 'node:test';
@@ -45,7 +45,10 @@ test('XLSX E210–E212/E214/E521 native PivotTable axes, measure aggregation and
     assert.equal(direct.ast().source.xmlParts.get(parts.port).modified,true);
     assert.notEqual(direct.ast().source.xmlParts.get(parts.port),initial.source.xmlParts.get(parts.port));
     assert.deepEqual(sharedPivotFixtureParts(direct.ast()),parts);
-    assert.deepEqual(direct.readWorkbookView(working),{...original,range:'A3:D7',rows:1,columns:2,subtotal:'average'});
+    const view=direct.readWorkbookView(working);
+    assert.deepEqual(view,{...original,range:'A3:D7',rows:1,columns:2,subtotal:'average',
+      fields:original.fields.map((field,index)=>({...field,items:view.fields[index].items}))});
+    assert.deepEqual(view.fields[1].items,['Gate 1','Gate 2']);
     const introduced=cells(direct.readWorkbookView(grid(portId)));
     assert.deepEqual([introduced.A4,introduced.B4,introduced.C4,introduced.D7],['Zone','Dawn','Dusk','35']);
     assert.equal(cells(direct.readWorkbookView(grid(shiftId))).B6,'210');
@@ -109,4 +112,107 @@ test('XLSX E210–E212/E214/E521 native PivotTable axes, measure aggregation and
     else process.env.MOKREW_DEFAULT_WORKSPACE_DIR=prior;
     rmSync(root,{recursive:true,force:true});
   }
+});
+
+test('K2-046 shared cache freshness is visible on both reports without a preview',()=>{
+  const s=createXlsxDocumentSession(workbook,source,{preview:false});
+  const details=(book,sheetId)=>{
+    const read=selector=>book.readWorkbookView({view:'xlsx-agent-ast',selector:{...selector,sheetId}}).xlsx;
+    const table=read({scope:'objects'}).items.find(item=>item.kind==='pivot');
+    return read({scope:'object',query:table.id});
+  };
+  const check=(book,state)=>{
+    for(const sheet of [portId,shiftId]){
+      const view=details(book,sheet);
+      assert.equal(view.freshness,state);
+      assert.equal(view.cacheId,1);
+      assert.equal(view.total,2);
+      assert.equal(view.source.reference,'A1:E7');
+      assert.ok(!('rows' in view));
+    }
+  };
+  try{
+    check(s,'current');
+    s.apply(setValue);check(s,'stale');
+    const before=createXlsxDocumentSession(workbook,s.serialize(),{preview:false});
+    try{check(before,'stale')}finally{before.close()}
+    s.apply(refresh(details(s,portId)));check(s,'current');
+    const after=createXlsxDocumentSession(workbook,s.serialize(),{preview:false});
+    try{check(after,'current')}finally{after.close()}
+    s.undo();check(s,'stale');s.redo();check(s,'current');
+  }finally{s.close()}
+});
+
+test('XLSX-L-114–120 page filters, value display, native layout, and local style stay on one report',async()=>{
+  const direct=createXlsxDocumentSession(workbook,source);
+  try {
+    const initial=direct.readWorkbookView(working);
+    const revise=(patch)=>direct.apply({...edit(initial),rowField:0,columnField:null,subtotal:'sum',
+      presentation:{...initial.presentation,...patch}});
+    const other=()=>cells(direct.readWorkbookView(grid(shiftId)));
+    const current=()=>cells(direct.readWorkbookView(grid(portId)));
+    const style={...initial.presentation.style,showRowStripes:true,name:'PivotStyleMedium4'};
+    assert.throws(()=>revise({filter:0}),/筛选字段/u);
+    assert.equal(current().B6,'210');
+    revise({filter:2,selected:0,caption:'Harbor',style,layout:'outline'});
+    const filtered=direct.readWorkbookView(working);
+    assert.equal(filtered.presentation.style.showRowStripes,true);
+    assert.equal(filtered.presentation.layout,'outline');
+    assert.equal(filtered.presentation.filter,2);
+    assert.equal(current().A3,'Harbor');
+    assert.equal(current().B6,other().B4);
+    assert.equal(other().B6,'210');
+    assert.equal((await direct.validateSchema({})).invalidParts,0);
+    revise({showDataAs:'percentOfTotal',numberFormatId:10});
+    assert.equal(current().B6,'100.00%');
+    assert.equal(other().B6,'210');
+    if(process.argv[3]){
+      mkdirSync(output,{recursive:true});
+      writeFileSync(join(output,'L118-Harbor.xlsx'),direct.serialize());
+    }
+    const reopened=createXlsxDocumentSession(workbook,direct.serialize());
+    try {
+      assert.equal(reopened.readWorkbookView(working).presentation.showDataAs,'percentOfTotal');
+      assert.equal(cells(reopened.readWorkbookView(grid(portId))).B6,'100.00%');
+    } finally {reopened.close()}
+    revise({filter:2,selected:null});
+    assert.equal(current().B6,'210');
+    assert.ok(direct.undo());
+    assert.equal(current().B6,'100.00%');
+    assert.ok(direct.redo());
+    assert.equal(current().B6,'210');
+  } finally {direct.close()}
+});
+
+test('XLSX-L-115/116 item spacing and print breaks survive native reopening without changing the other report',async()=>{
+  const doc=createXlsxDocumentSession(workbook,source);
+  const page=(session,n)=>session.readWorkbookView({view:'print',sheet:portId,page:n});
+  const output=session=>cells(session.readWorkbookView(grid(portId)));
+  try{
+    const initial=doc.readWorkbookView(working);
+    const before=output(doc);
+    const peer=cells(doc.readWorkbookView(grid(shiftId)));
+    const verify=async session=>{
+      const data=output(session);
+      assert.equal(data.A3,'Harbor');
+      assert.equal(data.A4,before.A4);
+      assert.ok(!data.A5&&!data.B5);
+      assert.equal(data.A6,before.A5);
+      assert.equal(data.B7,'210');
+      assert.equal(page(session,1).count,2);
+      assert.equal(page(session,2).gridStart.row,6);
+      assert.equal(session.readWorkbookView(working).presentation.summary,'sum');
+      assert.deepEqual(cells(session.readWorkbookView(grid(shiftId))),peer);
+      assert.equal((await session.validateSchema({})).invalidParts,0);
+    };
+    doc.apply({...edit(initial),rowField:0,columnField:null,subtotal:'sum',presentation:{...initial.presentation,
+      caption:'Harbor',summary:'sum',layout:'outline',insertBlankRow:true,insertPageBreak:true}});
+    await verify(doc);
+    assert.ok(doc.undo());
+    assert.equal(page(doc,1).count,1);
+    assert.deepEqual(output(doc),before);
+    assert.ok(doc.redo());
+    const saved=createXlsxDocumentSession(workbook,doc.serialize());
+    try {await verify(saved)} finally {saved.close()}
+  } finally{doc.close()}
 });

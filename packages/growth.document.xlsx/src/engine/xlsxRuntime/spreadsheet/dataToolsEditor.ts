@@ -1,20 +1,66 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/dataToolsEditor.mjs
 import { parseXlsxCellRangeReference, formatXlsxCellReference } from './cellReference.js';
-import { applyXlsxWorksheetEdit } from './editor.js';
+import { xlsxCalendarSystem, xlsxIsoDateSerial } from './dateSerial.js';
+import { XLSX_ICON_SET_TYPES } from './filter.js';
+import { filterIconReader } from '../ast/filterRefresh.js';
 import { applyXlsxWorksheetRowPropertiesEdit } from './worksheetDimensionEditor.js';
-import { parseXlsxSharedStringTable } from './sharedStrings.js';
+import { parseXlsxStylesModel } from './styles.js';
+import { appendXlsxConditionalStyle, applyXlsxRangeStyleEdit } from './styleEditor.js';
+import { planTextToColumns } from '../ast/dataToolsView.js';
+import { checkDelimitedTarget } from '../ast/delimitedTarget.js';
+import { applyXlsxNativeReportCellWrites } from './analysisReportEditor.js';
+import { xlsxCellFilterRgb, xlsxFilterRgb } from '../ast/worksheetFilters.js';
+import { parseXlsxSharedStringTable, synchronizeSharedStringCounts } from './sharedStrings.js';
+import { applyXlsxDeleteConditionalFormattingRuleEdit, applyXlsxSetConditionalFormattingRuleEdit } from './conditionalFormattingEditor.js';
+import { applyXlsxDeleteDataValidationEdit, applyXlsxSetDataValidationEdit } from './dataValidationEditor.js';
+import { compactTableRules, planRowCompaction } from '../ast/deduplicateRows.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
+import { remapXlsxNotes } from './cellAxisEditor.js';
+import { inspectXlsxPackage } from './package.js';
+import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
+import { findOoxmlElements, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { compactXlsxNativeRows } from './dataCompactionEditor.js';
-import { applyXlsxSetAutoFilterEdit, applyXlsxSetSortStateEdit } from './filterEditor.js';
+import { applyXlsxSetAutoFilterEdit, applyXlsxSetSortStateEdit, applyXlsxTableSortState, tableSortBounds } from './filterEditor.js';
 
 const MAX_DATA_TOOL_CELLS = 1_000_000;
 
 export function applyXlsxSortRangeEdit(entries, edit) {
     const context = dataContext(entries, edit, true);
-    const { range, model, sharedStrings, sheet } = context;
-    const keys = edit.keys;
+    const { model, sharedStrings, sheet } = context;
+    if (edit.hasHeader !== undefined && typeof edit.hasHeader !== 'boolean' ||
+        edit.caseSensitive !== undefined && typeof edit.caseSensitive !== 'boolean' ||
+        edit.sortMethod !== undefined && !['pinYin','stroke'].includes(edit.sortMethod))
+        throw new TypeError('无效的排序选项。');
+    let range = context.range;
+    let first = range.start.row + Number(edit.hasHeader === true);
+    // A plain range command (including an entire-column selection) must
+    // never move records through a table boundary or detach one field.
+    // Resolve ownership before changing cells, styles or saved sort keys.
+    const overlaps = model.tables.filter(candidate => {
+        const {start,end} = parseXlsxCellRangeReference(candidate.range);
+        return start.row <= range.end.row && end.row >= range.start.row
+            && start.column <= range.end.column && end.column >= range.start.column;
+    });
+    const [table] = overlaps;
+    if (edit.tableId !== undefined && edit.tableId !== table?.id)
+        throw new Error('表格排序范围已改变。');
+    if (table) {
+        const bounds = tableSortBounds(table);
+        // Allow the complete table, header + records, or just the entire
+        // body. The stored sort always belongs to the table in each case.
+        if (overlaps.length !== 1 || ![table.range,bounds.records.reference,bounds.data.reference].includes(range.reference) ||
+            edit.hasHeader !== undefined && edit.hasHeader !== (range.start.row < bounds.first))
+            throw Object.assign(new Error('请选择完整的表格或全部数据行，并检查标题行设置。'),
+                {code:'XLSX_TABLE_SORT_RANGE',range:range.reference});
+        range = bounds.records;
+        first = bounds.first;
+    }
+    const collator = new Intl.Collator(edit.sortMethod === 'stroke' ? 'zh-CN-u-co-stroke' : 'zh-CN-u-co-pinyin',
+        {numeric:true,sensitivity:edit.caseSensitive?'variant':'base',caseFirst:'lower'});
+    const listKey = value => edit.caseSensitive ? String(value) : String(value).toLocaleLowerCase('und');
+    const keys = Array.isArray(edit.keys) && edit.keys.map(key=>({...key}));
     if (!Array.isArray(keys) || !keys.length || keys.length > 64)
         throw new TypeError('请输入 1 到 64 个排序条件');
     const width = range.end.column - range.start.column + 1;
@@ -24,9 +70,38 @@ export function applyXlsxSortRangeEdit(entries, edit) {
             throw new RangeError('排序列必须位于区域内，且不能重复');
         if (key.order !== 'ascending' && key.order !== 'descending')
             throw new TypeError('排序方向必须是升序或降序');
+        const by=key.sortBy===undefined?'value':key.sortBy;
+        if (!['value','cellColor','fontColor','icon'].includes(by) ||
+            (key.color!==undefined && by!=='cellColor' && by!=='fontColor') ||
+            ((key.iconSet!==undefined || key.iconId!==undefined) && by!=='icon') ||
+            (key.customList!==undefined && by!=='value') || key.differentialFormatId!==undefined)
+            throw new TypeError('排序依据与排序参数不一致。');
+        if (key.customList!==undefined) {
+            if (typeof key.customList!=='string' || /[\u0000-\u001f\ufffe\uffff]/u.test(key.customList))
+                throw new TypeError('请提供逗号分隔的自定义序列。');
+            const items=key.customList.split(',').map(v=>listKey(v.trim()));
+            key.ranks=new Map(items.map((value,index)=>[value,index]));
+            if (key.ranks.has('') || key.ranks.size!==items.length)
+                throw new TypeError('自定义序列不能包含空项或重复项。');
+        } else if (by==='icon') {
+            if (!XLSX_ICON_SET_TYPES.includes(key.iconSet) || !Number.isSafeInteger(key.iconId) ||
+                key.iconId<0 || key.iconId>=Number(key.iconSet[0]))
+                throw new TypeError('请选择有效的图标集和图标。');
+        } else if (by!=='value') {
+            if (typeof key.color!=='string' || !/^#[0-9a-f]{6}$/iu.test(key.color))
+                throw new TypeError('请选择填充或字体颜色');
+            const color={kind:'rgb',rgb:'FF'+key.color.slice(1).toUpperCase()};
+            const fill=key.sortBy==='cellColor';
+            const formats=parseXlsxStylesModel(entries)?.differentialFormats??[];
+            let id=formats.findIndex(style=>xlsxFilterRgb(style,fill)===color.rgb.slice(-6));
+            if(id<0) {
+                id=formats.length;
+                appendXlsxConditionalStyle(entries,id,fill?{fill:{kind:'pattern',pattern:'solid',background:color}}:{font:{color}});
+            }
+            key.differentialFormatId=id;
+        }
         columns.add(key.column);
     }
-    const first = range.start.row + Number(edit.hasHeader === true);
     if (first > range.end.row) throw new Error('请至少选择一行数据用于排序');
     const intersects = reference => {
         const bound = typeof reference === 'string' ? parseXlsxCellRangeReference(reference) : reference;
@@ -35,25 +110,51 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     };
     if (model.mergedRanges.some(merge => intersects(merge.reference))
         || model.cells.some(cell => cell.row >= first && inside(range,cell)
-            && (cell.formulaMembership || cell.formula && cell.formula.kind !== 'normal'))
-        || (model.hyperlinks ?? []).some(link => intersects(link.reference))
-        || [...model.comments,...model.threadedComments].some(comment => comment.reference && intersects(comment.reference))) {
-        throw new Error('排序区域包含合并单元格、公式组或独立的链接及批注对象。');
+            && (cell.formulaMembership || cell.formula && cell.formula.kind !== 'normal'))) {
+        throw new Error('排序区域包含合并单元格或公式组。');
     }
     const index = new Map(model.cells.filter(cell => cell.row >= first && inside(range,cell))
         .map(cell => [cell.reference,cell]));
     const hidden = new Set(model.rows.filter(row => row.hidden).map(row => row.index));
     const rows = Array.from({ length: range.end.row - first + 1 }, (_,offset) => first + offset);
+    const system=xlsxCalendarSystem(context.workbook);
+    const conditional=keys.some(k=>k.sortBy && k.sortBy!=='value')&&model.conditionalFormattingRules.length;
+    const colorContext=conditional?{workbook:context.workbook,sharedStrings,worksheets:new Map(
+        context.workbook.sheets.filter(s=>s.kind==='worksheet').map(s=>[s.id,s.id===sheet.id?model:parseXlsxWorksheetModel(entries,s.id)]))}:undefined;
+    const icon=keys.some(k=>k.sortBy==='icon')?filterIconReader(model,system,colorContext):undefined;
     const order = rows.filter(row => !hidden.has(row)).map(row => ({
         row, values: keys.map(key => {
             const reference = formatXlsxCellReference({ row, column: range.start.column + key.column - 1 });
-            return scalarValue(index.get(reference)?.content, sharedStrings, true);
+            if(key.sortBy==='icon') {
+                const cell=index.get(reference);
+                const mark=cell?icon(cell):null;
+                if(mark===undefined)throw new Error('排序列有尚未计算的图标，请先重新计算。');
+                return mark===key.iconSet+':'+key.iconId?0:1;
+            }
+            if(key.sortBy==='cellColor'||key.sortBy==='fontColor') {
+                const rgb=xlsxCellFilterRgb(model,index.get(reference),key.sortBy==='cellColor',colorContext);
+                return rgb===key.color.slice(1).toUpperCase()?0:1;
+            }
+            const content = index.get(reference)?.content;
+            if (content?.kind === 'error') return sortError;
+            if (content?.kind === 'date') return xlsxIsoDateSerial(content.iso, system);
+            return scalarValue(content, sharedStrings, true);
         }),
     }));
     order.sort((left, right) => {
         for (const [index,key] of keys.entries()) {
             const a = left.values[index], b = right.values[index];
-            const comparison = compareValues(a,b);
+            // The list ranks only its own entries. Unlisted values follow in
+            // ordinary order, and blanks stay last in both directions.
+            if (key.customList!==undefined && a!=null && b!=null) {
+                const leftRank=key.ranks.get(listKey(a)),rightRank=key.ranks.get(listKey(b));
+                if(leftRank!==undefined && rightRank!==undefined){
+                    if(leftRank===rightRank)continue;
+                    return key.order==='ascending'?leftRank-rightRank:rightRank-leftRank;
+                }
+                if(leftRank!==undefined || rightRank!==undefined)return leftRank!==undefined?-1:1;
+            }
+            const comparison = compareValues(a,b,collator);
             if (comparison) return a == null || b == null || key.order === 'ascending' ? comparison : -comparison;
         }
         return left.row - right.row;
@@ -62,21 +163,45 @@ export function applyXlsxSortRangeEdit(entries, edit) {
     const retained = rows.map(row => hidden.has(row) ? row : order[cursor++].row);
     const reordered = retained.some((row,index) => row !== rows[index]);
     if (reordered) {
+        const destination = new Map(retained.map((source,index)=>[source,first+index]));
+        const relocate = point => point.column >= range.start.column && point.column <= range.end.column && destination.has(point.row)
+            ? {...point,row:destination.get(point.row)} : point;
+        const links = new Map();
+        for (const link of model.hyperlinks ?? []) {
+            if (!intersects(link.reference)) continue;
+            const {start,end} = parseXlsxCellRangeReference(link.reference);
+            if (start.row !== end.row || start.column < range.start.column || end.column > range.end.column)
+                throw Object.assign(new Error('排序会拆分超链接范围。'), {code:'XLSX_SPLIT_HYPERLINK',range:link.reference});
+            const left = formatXlsxCellReference(relocate(start)), right = formatXlsxCellReference(relocate(end));
+            links.set(link.reference,left === right ? left : left+':'+right);
+        }
+        const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
         compactXlsxNativeRows(entries,{ sheetId:sheet.id, range:range.reference, first, retained, styles:{} });
+        if (links.size) {
+            const tree = readXlsxPartTree(entries,sheet.partPath);
+            for (const node of findOoxmlElements(tree,ns,'hyperlink')) {
+                const reference = getOoxmlAttribute(node,undefined,'ref');
+                if (links.has(reference)) setOoxmlAttribute(node,ooxmlName('','ref',''),links.get(reference));
+            }
+            writeXlsxPartTree(entries,sheet.partPath,tree);
+        }
+        if ([...model.comments,...model.threadedComments].some(note=>note.reference && intersects(note.reference)))
+            remapXlsxNotes(entries,model,'row',relocate,ns);
     }
-    const changed = new Set(applyXlsxSetSortStateEdit(entries,{
-        sheetId:sheet.id,
-        sortState:{
-            reference:range.reference,
+    const sortState = {
+            reference:range.reference,caseSensitive:edit.caseSensitive,sortMethod:edit.sortMethod,
             conditions:keys.map((key) => {
                 const column = range.start.column + key.column - 1;
                 return {
                     reference:formatXlsxCellReference({row:first,column}) + ':' + formatXlsxCellReference({row:range.end.row,column}),
-                    descending:key.order === 'descending',sortBy:'value',
+                    descending:key.order === 'descending',sortBy:key.sortBy??'value',differentialFormatId:key.differentialFormatId,
+                    customList:key.customList,iconSet:key.iconSet,iconId:key.iconId,
                 };
             }),
-        },
-    }));
+    };
+    const changed = new Set(table ? applyXlsxTableSortState(entries,sheet.id,table.id,sortState)
+        : applyXlsxSetSortStateEdit(entries,{sheetId:sheet.id,sortState}));
+    if (keys.some(key=>key.differentialFormatId!==undefined))changed.add(inspectXlsxPackage(entries).parts.styles);
     if (reordered) changed.add(sheet.partPath);
     return Object.freeze([...changed].sort());
 }
@@ -110,43 +235,56 @@ export function applyXlsxFilterRangeEdit(entries, edit) {
     return Object.freeze([...changed].sort());
 }
 
-export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
-    const context = dataContext(entries, edit);
-    const matrix = scalarMatrix(context);
-    const width = context.range.end.column - context.range.start.column + 1;
-    const columns = edit.columns ?? Array.from({ length: width }, (_, index) => index + 1);
-    if (!Array.isArray(columns) || columns.length < 1 || columns.some((column) => !Number.isSafeInteger(column) || column < 1 || column > width))
-        throw new RangeError(`XLSX duplicate columns must be within 1:${width}`);
-    const output = edit.hasHeader === true ? [matrix.shift()] : [];
-    const seen = new Set();
-    for (const row of matrix) {
-        const identity = JSON.stringify(columns.map((column) => normalizedKey(row[column - 1])));
-        if (seen.has(identity))
-            continue;
-        seen.add(identity);
-        output.push(row);
+export function dataToolAst(entries, edit) {
+    const { workbook, sheet, model, sharedStrings } = dataContext(entries, edit, true);
+    const worksheets = new Map([[sheet.id,model]]);
+    if (model.cells.some(cell => cell.formula) || model.conditionalFormattingRules.some(rule => rule.differentialStyle?.numberFormat)) {
+        for (const peer of workbook.sheets) if (peer.kind === 'worksheet' && peer.id !== sheet.id)
+            worksheets.set(peer.id, parseXlsxWorksheetModel(entries, peer.id));
     }
-    while (output.length < context.height)
-        output.push(Array.from({ length: width }, () => null));
-    return applyXlsxWorksheetEdit(entries, {
-        kind: 'setRange', sheet: context.sheet.id, startCell: context.range.startCell, values: output,
-    });
+    return { workbook, worksheets, sharedStrings };
+}
+
+export function applyXlsxRemoveDuplicatesEdit(entries, edit) {
+    const ast=dataToolAst(entries,edit);
+    const sheet=ast.worksheets.get(edit.sheetId);
+    const plan = planRowCompaction(ast, edit);
+    if (!plan) return Object.freeze([]);
+    const edits=compactTableRules(ast,plan.edit);
+    compactXlsxNativeRows(entries, plan.edit);
+    const changed=new Set([sheet.partPath]);
+    if(plan.edit.tablePart)changed.add(plan.edit.tablePart);
+    for(const rule of edits){
+        const apply=rule.kind==='sheet.deleteConditionalFormattingRule'?applyXlsxDeleteConditionalFormattingRuleEdit:
+            rule.kind==='sheet.deleteDataValidation'?applyXlsxDeleteDataValidationEdit:
+            rule.ruleId?applyXlsxSetConditionalFormattingRuleEdit:applyXlsxSetDataValidationEdit;
+        for(const path of apply(entries,rule))changed.add(path);
+    }
+    if (plan.active.some(cell => cell.content?.kind === 'sharedString' && !plan.targetOf.has(cell.row))) {
+        synchronizeSharedStringCounts(entries);
+        changed.add(inspectXlsxPackage(entries).parts.sharedStrings);
+    }
+    return Object.freeze([...changed].sort());
 }
 
 export function applyXlsxTextToColumnsEdit(entries, edit) {
-    const context = dataContext(entries, edit);
-    if (context.range.start.column !== context.range.end.column)
-        throw new Error('XLSX text-to-columns source must contain exactly one column');
-    if (typeof edit.delimiter !== 'string' || edit.delimiter.length !== 1)
-        throw new TypeError('XLSX text-to-columns delimiter must be one character');
-    const rows = scalarMatrix(context).map(([value]) => String(value ?? '').split(edit.delimiter));
-    const maximum = Math.max(...rows.map((row) => row.length));
-    if (context.range.start.column + maximum - 1 > 16_384)
-        throw new RangeError('XLSX text-to-columns output exceeds the worksheet');
-    return applyXlsxWorksheetEdit(entries, {
-        kind: 'setRange', sheet: context.sheet.id, startCell: context.range.startCell,
-        values: rows.map((row) => [...row, ...Array.from({ length: maximum - row.length }, () => null)]),
-    });
+    const plan=planTextToColumns(dataToolAst(entries,edit),edit);
+    checkDelimitedTarget(plan,edit,'split');
+    const {sheet,dateRanges,textRanges}=plan;
+    const writes=plan.rows.flatMap(row=>row.fields);
+    applyXlsxNativeReportCellWrites(entries,{sheetId:sheet.id,writes});
+    const changed=new Set([sheet.partPath]);
+    for(const [ranges,numberFormat] of [[dateRanges,'yyyy-mm-dd'],[textRanges,'@']]){
+        if(!ranges.length)continue;
+        const [range,...additionalRanges]=ranges;
+        for(const part of applyXlsxRangeStyleEdit(entries,{sheetId:sheet.id,range,additionalRanges,style:{numberFormat}}))
+            changed.add(part);
+    }
+    if(sheet.cells.some(cell=>cell.content?.kind==='sharedString')){
+        synchronizeSharedStringCounts(entries);
+        changed.add(inspectXlsxPackage(entries).parts.sharedStrings);
+    }
+    return Object.freeze([...changed].sort());
 }
 
 function dataContext(entries, edit, allowFormulas = false) {
@@ -208,13 +346,20 @@ function inside(range, cell) {
     return cell.row >= range.start.row && cell.row <= range.end.row
         && cell.column >= range.start.column && cell.column <= range.end.column;
 }
-function compareValues(left, right) {
+// Match SORT's type order. All errors tie, distinct from literal strings such as "#N/A".
+const sortError = Symbol('error');
+function sortRank(value) {
+    if (typeof value === 'number') return 0;
+    if (typeof value === 'string') return 1;
+    return value === sortError ? 3 : 2;
+}
+function compareValues(left, right, collator) {
     if (left === right) return 0;
     if (left === null || left === undefined) return 1;
     if (right === null || right === undefined) return -1;
-    if (typeof left === 'number' && typeof right === 'number') return left - right;
-    if (typeof left === 'number' || typeof right === 'number') return typeof left === 'number' ? -1 : 1;
-    return String(left).localeCompare(String(right), 'und', { numeric: true, sensitivity: 'base' });
+    const rank = sortRank(left) - sortRank(right);
+    if (rank) return rank;
+    return typeof left === 'string' ? collator.compare(left, right) : Number(left) - Number(right);
 }
 function normalizedKey(value) {
     return typeof value === 'string' ? value.toLocaleLowerCase('und') : JSON.stringify(value);

@@ -1,8 +1,10 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/customSheetViewEditor.mjs
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { childOoxmlElements, firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
-import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxSequenceOfReferences } from './cellReference.js';
+import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
+import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { setDataTypeIcons } from './viewDataIcons.js';
+import { viewCell, worksheetSelection } from './worksheetSelection.js';
 import { parseXlsxCustomSheetViews } from './customSheetView.js';
 import { buildXlsxAutoFilterElement } from './filterEditor.js';
 import { inspectXlsxPackage } from './package.js';
@@ -35,8 +37,14 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
         for (const view of childOoxmlElements(existing, inspection.profile.spreadsheetml, 'customSheetView')) {
             const guid = view.attributes.find(({ name }) => name.namespaceUri === '' && name.localName === 'guid')?.value;
             const extension = firstOoxmlElement(view, inspection.profile.spreadsheetml, 'extLst');
-            if (guid && extension)
-                extensions.set(guid.toUpperCase(), extension);
+            if (guid && extension && !edit.append) {
+                // The replacement view may use the worksheet prefix. Rebind only
+                // inherited declarations on the detached subtree, nearest first.
+                const copy = cloneOoxmlNode(extension);
+                inheritNamespaces(copy, view);
+                inheritNamespaces(copy, existing);
+                extensions.set(guid.toUpperCase(), copy);
+            }
         }
         root.children.splice(root.children.indexOf(existing), 1);
     }
@@ -50,6 +58,13 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
             documentRelationshipNamespace: inspection.profile.documentRelationships,
             extension: extensions.get(view.guid.toUpperCase()),
         }));
+        if (edit.append === true && existing) {
+            // Leave any prefix bindings on the retained views. New views
+            // must not inherit a prefix locally redefined by the old container.
+            for (const view of childOoxmlElements(existing, inspection.profile.spreadsheetml, 'customSheetView'))
+                inheritNamespaces(view, existing);
+            container.children.unshift(...existing.children);
+        }
         parseXlsxCustomSheetViews(entries, container, {
             namespaceUri: inspection.profile.spreadsheetml,
             stableSheetId: edit.sheetId,
@@ -64,6 +79,13 @@ export function applyXlsxSetCustomSheetViewsEdit(entries, edit) {
         return Object.freeze([]);
     return Object.freeze([sheet.partPath]);
 }
+function inheritNamespaces(target, ancestor) {
+    for (const {name, value} of ancestor.attributes) {
+        if (name.namespaceUri === OOXML_NAMESPACE.xmlns &&
+            !target.attributes.some(a => a.name.qualifiedName === name.qualifiedName))
+            setOoxmlAttribute(target, name, value);
+    }
+}
 function buildCustomView(entries, edit, context) {
     if (!edit || typeof edit !== 'object')
         throw new TypeError('XLSX custom sheet view must be an object');
@@ -75,26 +97,25 @@ function buildCustomView(entries, edit, context) {
         ['fitToPage', edit.fitToPage], ['printArea', edit.printArea], ['filter', edit.filter],
         ['showAutoFilter', edit.showAutoFilter], ['hiddenRows', edit.hiddenRows], ['hiddenColumns', edit.hiddenColumns],
         ['state', edit.state], ['filterUnique', edit.filterUnique], ['view', edit.view], ['showRuler', edit.showRuler],
-        ['topLeftCell', edit.topLeftCell ? formatXlsxCellReference(parseXlsxCellReference(edit.topLeftCell)) : undefined],
+        ['topLeftCell', edit.topLeftCell ? viewCell(edit.topLeftCell) : undefined],
     ];
     for (const [name, value] of values)
         setValue(element, name, value);
     if (edit.pane) {
         const pane = ooxmlElement(ooxmlName(context.prefix, 'pane', context.namespaceUri));
         for (const [name, value] of [['xSplit', edit.pane.xSplit], ['ySplit', edit.pane.ySplit],
-            ['topLeftCell', edit.pane.topLeftCell], ['activePane', edit.pane.activePane], ['state', edit.pane.state]]) {
+            ['topLeftCell', edit.pane.topLeftCell === undefined ? undefined : viewCell(edit.pane.topLeftCell)], ['activePane', edit.pane.activePane], ['state', edit.pane.state]]) {
             setValue(pane, name, value);
         }
         element.children.push(pane);
     }
     if (edit.selection) {
-        const ranges = edit.selection.ranges ?? ['A1'];
+        const view = worksheetSelection(edit.selection);
         const selection = ooxmlElement(ooxmlName(context.prefix, 'selection', context.namespaceUri));
-        setValue(selection, 'pane', edit.selection.pane);
-        setValue(selection, 'activeCell', edit.selection.activeCell
-            ? formatXlsxCellReference(parseXlsxCellReference(edit.selection.activeCell)) : undefined);
-        setValue(selection, 'activeCellId', edit.selection.activeCellId);
-        setValue(selection, 'sqref', parseXlsxSequenceOfReferences(ranges.join(' ')).join(' '));
+        setValue(selection, 'pane', view.pane);
+        setValue(selection, 'activeCell', view.activeCell);
+        setValue(selection, 'activeCellId', view.activeCellId);
+        setValue(selection, 'sqref', view.ranges.join(' '));
         element.children.push(selection);
     }
     if (edit.rowBreaks)
@@ -113,6 +134,8 @@ function buildCustomView(entries, edit, context) {
         element.children.push(buildXlsxAutoFilterElement(context.prefix, context.namespaceUri, edit.autoFilter));
     if (context.extension)
         element.children.push(context.extension);
+    if (edit.showDataTypeIcons !== undefined)
+        setDataTypeIcons(element, edit.showDataTypeIcons);
     return element;
 }
 function setValue(element, name, value) {

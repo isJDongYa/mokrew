@@ -43,7 +43,7 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
         && entry===document.querySelector(selector) && entry.getBoundingClientRect().width>0)));
     })`),'the editable name box is attached and laid out');
     await pressEnter(names,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','selected worksheet range '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','selected worksheet range '+ref);
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))');
   }
   async function openContext(name) {
@@ -89,9 +89,19 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
     await clickReady(command(caption),caption+' tool');
     await clickReady(item(option),option+' menu item');
   }
+  async function startGroup() {
+    const group='.office-tool-group[aria-label="分组"]';
+    const mode=await evaluate(ui(group)+'.closest(".office-group-slot").dataset.officeGroup');
+    if (mode==='hidden') {
+      await clickReady('.office-group-overflow','显示更多分组');
+      await clickReady(item('分组'),'分组');
+    }
+    if (mode==='compact') await clickReady('.office-group-trigger[aria-label="分组"]','分组');
+    await clickReady(group+' button[aria-label="创建组"]','创建组');
+  }
   async function groupToggle(caption,axis,collapsed) {
-    await wait(outline(caption),caption+' is shown on the actual worksheet headers');
-    await mouseClick(outline(caption));
+    // Reopening a saved file briefly renders read-only headers before edit mode.
+    await clickReady(outline(caption)+':not(:disabled)',caption+' on the editable worksheet headers');
     await until(async()=> (await sourceView()).outlineGroups.some(group=>group.axis===axis && group.collapsed===collapsed),
       axis+' native outline state '+collapsed);
   }
@@ -104,7 +114,7 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
   await graph();
   await hit('enter worksheet edit mode','.document-mode[aria-label="编辑"]');
   await wait(names,'editable worksheet tools have mounted');
-  await hit('add worksheet from the tab strip','.worksheet-new-tab');
+  await openContext(initial);await clickReady(item('新建工作表'),'name the new worksheet');
   await fillForm('Daily notes');
   await wait(tab('Daily notes'),'new native worksheet tab appears');
 
@@ -148,12 +158,14 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
   await isActive(renamed);
   await openContext(renamed);
   await clickReady(item('工作表标签颜色'),'worksheet tab color menu item');
+  await clickReady('.sheet-tab-palette button[aria-label="其他颜色…"]','choose custom tab color');
   await fillForm('#087f77','标签颜色');
   await until(async()=>(await sourceView()).tabColorRgb?.toUpperCase()==='FF087F77','worksheet tab color is set in the native model');
   await until(()=>evaluate(ui(tab(renamed))+'?.style.getPropertyValue("--sheet-tab-color").toLowerCase()==="#087f77"'),
     'native tab color is painted');
   await openContext('Retired');
   await clickReady(item('删除工作表'),'delete worksheet menu item');
+  await clickReady('.sheet-tab-dialog[open] button[aria-label="删除"]','confirm removing the worksheet');
   await until(()=>evaluate('!'+ui(tab('Retired'))),'deleted worksheet tab disappears');
   assert.equal((await gridSource(summary)).B2.formula,'#REF!');
   assert.equal((await gridSource(summary)).B2.value,'#REF!');
@@ -183,11 +195,14 @@ export async function checkXlsxSheetOps({openOffice,reopenSavedOffice,saveDocume
 
   await mouseClick('.document-ribbon [role=tab][aria-label="数据"]');
   await select('A3:A4');
-  await menu('行列分组','分组所选行');
+  await startGroup();
+  await clickReady('.sheet-outline-dialog [aria-label="确定"]','创建行组');
   await groupToggle('折叠行组 3:4','row',true);
   await until(()=>evaluate('!'+ui(cell('A4'))),'collapsing rows hides their cells from the grid');
   await select('C2:D2');
-  await menu('行列分组','分组所选列');
+  await startGroup();
+  await clickReady('.sheet-outline-dialog [aria-label="列"]','按列分组');
+  await clickReady('.sheet-outline-dialog [aria-label="确定"]','创建列组');
   await groupToggle('折叠列组 C:D','column',true);
   await until(()=>evaluate('!'+ui(cell('D2'))),'collapsing columns hides their cells from the grid');
   await shot('xlsx-85-native-collapsed-row-column-controls');

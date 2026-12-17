@@ -1,46 +1,217 @@
 // @ts-nocheck
 import { createNodeMeta } from '@mokrew/document/metadata/metadata';
-import { formatXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
+import { formatXlsxCellReference, parseXlsxCellReference, parseXlsxCellRangeReference } from '../spreadsheet/cellReference.js';
 import { translateXlsxFormulaA1References } from '../spreadsheet/formulaReferences.js';
+import { selectionRemovalPlan } from './validationView.js';
 import { planDuplicateRows } from './dataToolsView.js';
+import { updateGridShape, updateSharedStringReferences } from './gridIndex.js';
 
-export function deduplicateXlsxRows(ast, command) {
-  const {sheet,range,first,retained,duplicates} = planDuplicateRows(ast,command);
-  if (!duplicates.length) return {ast,changed:false,validateMaterialization:true};
-  if (sheet.mergedRanges?.some(merge => {
-    const box = parseXlsxCellRangeReference(merge.reference);
-    return box.start.row <= range.end.row && box.end.row >= first
-      && box.start.column <= range.end.column && box.end.column >= range.start.column;
-  })) throw new Error('XLSX duplicate removal intersects merged cells');
-  const selected = cell => cell.row >= first && cell.row <= range.end.row
-    && cell.column >= range.start.column && cell.column <= range.end.column;
-  const active = sheet.cells.filter(selected);
-  if (active.some(cell => cell.formula && cell.formula.kind !== 'normal' || cell.formulaMembership)) {
-    throw new Error('XLSX duplicate removal intersects a grouped formula');
+// Pending formats are compiled after grid edits. Retained source rows are
+// ordered, so an interval of source rows maps to at most one new interval.
+// Leave the header, unrelated columns and the styles of cleared tails intact.
+function compactFormats(formats, {sheet,range,retained,first}, last) {
+  if (!formats.length) return formats;
+  const result=[];
+  const destination=row=>{
+    let low=0,high=retained.length;
+    while (low<high) {
+      const mid=(low+high)>>>1;
+      if (retained[mid]<row) low=mid+1; else high=mid;
+    }
+    return first+low;
+  };
+  for (const item of formats) {
+    const {start,end}=item.range;
+    const left=Math.max(start.column,range.start.column),right=Math.min(end.column,range.end.column);
+    if (item.sheetId!==sheet.id || right<left || end.row<first || start.row>range.end.row) {
+      result.push(item);
+      continue;
+    }
+    const add=(top,bottom,min=left,max=right)=>{
+      if (top>bottom || min>max) return;
+      const a=formatXlsxCellReference({row:top,column:min});
+      const b=formatXlsxCellReference({row:bottom,column:max});
+      result.push(Object.freeze({...item,range:parseXlsxCellRangeReference(a+':'+b)}));
+    };
+    add(start.row,end.row,start.column,left-1);
+    add(start.row,end.row,right+1,end.column);
+    add(start.row,first-1);
+    add(destination(start.row),destination(end.row+1)-1);
+    add(Math.max(last+1,start.row),end.row);
+  }
+  return Object.freeze(result);
+}
+
+// Dropping records preserves their relative order. Contract only complete
+// top-to-bottom keys, never a horizontal, alternate or rich sort.
+function compactSortState(state,bounds,body,last,newLast) {
+  if(!state)return;
+  const unsupported=()=>{throw Object.assign(new Error('请先清除无法安全缩短的表格排序。'),{code:'XLSX_TABLE_DUPLICATES_SORT'})};
+  if(state.columnSort||state.richConditions?.length||!state.conditions?.length)unsupported();
+  const shrink=(item,key)=>{
+    const area=parseXlsxCellRangeReference(item.reference);
+    if(area.end.row!==last||area.start.column<bounds.start.column||area.end.column>bounds.end.column)unsupported();
+    if(key ? area.start.row!==body||area.start.column!==area.end.column||item.extensionNamespace
+        : ![bounds.start.row,body].includes(area.start.row)||area.start.column!==bounds.start.column||area.end.column!==bounds.end.column)
+      unsupported();
+    const end=formatXlsxCellReference({...area.end,row:newLast});
+    return area.startCell===end?end:area.startCell+':'+end;
+  };
+  return Object.freeze({...state,reference:shrink(state,false),
+    conditions:Object.freeze(state.conditions.map(c=>Object.freeze({...c,reference:shrink(c,true)})))});
+}
+
+export function planRowCompaction(ast, command, options = {}) {
+  const plan=planDuplicateRows(ast,command,options);
+  const {sheet,duplicates,table,last}=plan;
+  if (!duplicates.length) return;
+  let {range,first,selected,retained}=plan;
+  let resize;
+  if(table){
+    const bounds=parseXlsxCellRangeReference(table.range);
+    // Never move a header, even if it was included for the comparison.
+    const body=bounds.start.row+table.headerRowCount;
+    if(first>body)throw new Error('删除重复项时不能把第一条记录改作表头。');
+    if(first<body){
+      // The preview may count the heading as a candidate. It can never
+      // serve as the record that wins over data with the same value.
+      if(duplicates.some(group=>group.rows[0]<body))
+        throw Object.assign(new Error('表头与数据重复，请勾选标题行后重新删除重复项。'),{code:'XLSX_TABLE_DUPLICATES_HEADER'});
+      first=body;
+      retained=retained.filter(row=>row>=body);
+    }
+    if(table.filter?.columns?.some(column=>column.criteria))
+      throw Object.assign(new Error('请先清除表格中的筛选条件。'),{code:'XLSX_TABLE_DUPLICATES_FILTER'});
+    const ref=row=>{
+      const end=formatXlsxCellReference({...bounds.end,row});
+      return end===bounds.startCell?end:bounds.startCell+':'+end;
+    };
+    if(table.filter?.reference && table.filter.reference!==ref(last))throw new Error('筛选范围和表格数据区域不一致。');
+    retained=retained.concat(Array.from({length:table.totalsRowCount},(_,i)=>last+1+i));
+    const nextEnd=first+retained.length-1;
+    if(nextEnd-table.totalsRowCount<body)throw new Error('请保留至少一条表格数据。');
+    range=bounds;
+    selected=cell=>cell.column>=bounds.start.column&&cell.column<=bounds.end.column&&cell.row>=first&&cell.row<=bounds.end.row;
+    const newLast=nextEnd-table.totalsRowCount;
+    // Structured SUBTOTAL references follow the resized table. Moving a
+    // custom A1 total as a plain cell can silently change its start row.
+    for(const cell of sheet.cells)if(selected(cell)&&cell.row>last&&cell.formula){
+      const text=cell.formula.text;
+      if(cell.formulaMembership||cell.formula.kind!=='normal'||translateXlsxFormulaA1References(text,newLast-last,0)!==text)
+        throw Object.assign(new Error('请先将合计行中的相对引用改为表格结构化引用。'),{code:'XLSX_TABLE_DUPLICATES_TOTAL'});
+    }
+    resize={tablePart:table.partPath,previousRange:table.range,nextRange:ref(nextEnd),filterRange:ref(newLast),
+      ...(table.sortState&&{tableSort:compactSortState(table.sortState,bounds,body,last,newLast)}),
+      ...(table.filter?.sortState&&{filterSort:compactSortState(table.filter.sortState,bounds,body,last,newLast)})};
   }
   const targetOf=new Map(retained.map((row,index)=>[row,first+index]));
+  const active=sheet.cells.filter(selected);
+  if(table){
+    // Hyperlinks and notes are independent objects. Leave them attached
+    // to unchanged records, or fail the entire edit before writing anything.
+    const moves=row=>row>=first&&row<=range.end.row&&targetOf.get(row)!==row;
+    const affected=duplicates.reduce((row,group)=>Math.min(row,group.rows[1]),Infinity);
+    for(const link of sheet.hyperlinks??[]){
+      const {start,end}=parseXlsxCellRangeReference(link.reference);
+      if(start.column<=range.end.column&&end.column>=range.start.column&&end.row>=affected&&start.row<=range.end.row)
+        throw Object.assign(new Error('删除重复项会改变超链接所属的记录。'),{code:'XLSX_TABLE_DUPLICATES_LINK'});
+    }
+    if(sheet.rows.some(row=>row.hidden&&moves(row.index)))
+      throw Object.assign(new Error('请先显示将被移动或删除的隐藏行。'),{code:'XLSX_TABLE_DUPLICATES_HIDDEN'});
+    for(const note of [...(sheet.comments??[]),...(sheet.reviewConversations??[])]){
+      const point=parseXlsxCellReference(note.reference??note.ref);
+      if(selected(point)&&targetOf.get(point.row)!==point.row)
+        throw Object.assign(new Error('删除重复项会改变批注所属的记录，请先处理该批注。'),{code:'XLSX_TABLE_DUPLICATES_NOTE'});
+    }
+  }
+  const styles={};
+  const customRows=new Set(sheet.rows.filter(row=>row.customFormat).map(row=>row.index));
+  for (const cell of active) {
+    const row=targetOf.get(cell.row);
+    if (row===undefined || row===cell.row || cell.styleIndex!==undefined) continue;
+    // Preserve a source row's inherited style, including the default when
+    // the target would otherwise inherit a different row format.
+    const style=sheet.cellPresentations.get(cell.reference)?.effectiveStyleIndex;
+    if (style!==undefined || customRows.has(row))
+      styles[formatXlsxCellReference({row,column:cell.column})]=style ?? 0;
+  }
+  const edit=Object.freeze({kind:'sheet.compactDataRows',sheetId:sheet.id,range:range.reference,first,
+    retained:Object.freeze(retained),styles:Object.freeze(styles),...resize});
+  return {sheet,range,first,selected,retained,active,targetOf,edit,table};
+}
+
+// External contracts rules attached to a table body with the data. Rules
+// covering a larger area (e.g. the entire column) are not table-owned.
+export function compactTableRules(ast,edit) {
+  if(!edit?.tablePart)return [];
+  const sheet=ast.worksheets.get(edit.sheetId);
+  const table=sheet.tables.find(t=>t.partPath===edit.tablePart);
+  const old=parseXlsxCellRangeReference(edit.previousRange);
+  const last=old.end.row-table.totalsRowCount;
+  const first=parseXlsxCellRangeReference(edit.filterRange).end.row+1;
+  const owned=new Set([...sheet.dataValidations,...sheet.conditionalFormattingRules].filter(rule=>
+    rule.ranges.length===1&&rule.ranges.every(ref=>{
+      const area=parseXlsxCellRangeReference(ref);
+      return [old.start.row,old.start.row+table.headerRowCount].includes(area.start.row) && area.end.row===last &&
+        area.start.column>=old.start.column && area.end.column<=old.end.column;
+    })).map(rule=>rule.id));
+  if(!owned.size)return [];
+  const start=formatXlsxCellReference({...old.start,row:first});
+  const end=formatXlsxCellReference({...old.end,row:last});
+  return ['validation','conditions'].flatMap(scope=>
+    selectionRemovalPlan(ast,{sheet:sheet.id,ranges:[start+':'+end],scope}).commands)
+    .filter(c=>owned.has(c.validationId??c.ruleId));
+}
+
+export function deduplicateXlsxRows(ast, command) {
+  const plan=planRowCompaction(ast,command,{verified:true});
+  if (!plan) return {ast,changed:false,validateMaterialization:true};
+  const {sheet,range,first,selected,retained,active,targetOf,edit,table}=plan;
+  const resized=tables=>!table||!tables?tables:Object.freeze(tables.map(t=>{
+    if(t.id!==table.id)return t;
+    const {missingReference,...filter}=t.filter??{};
+    return Object.freeze({...t,range:edit.nextRange,...(edit.tableSort&&{sortState:edit.tableSort}),
+      ...(t.filter&&{filter:Object.freeze({...filter,reference:edit.filterRange,...(edit.filterSort&&{sortState:edit.filterSort})})})});
+  }));
+  // Grid edits are materialized before pending filter edits. A filter
+  // that was set then cleared still carries its pre-compaction reference.
+  const filterEdits=table ? Object.freeze(ast.filterEdits.map(pending=>
+    pending.sheetId===sheet.id&&pending.tableId===table.id
+      ? Object.freeze({...pending,reference:edit.filterRange}) : pending)) : ast.filterEdits;
   const last=first+retained.length-1;
+  const numberFormatRanges=compactFormats(ast.numberFormatRanges,plan,last);
+  const tailFormats=numberFormatRanges.filter(item=>item.sheetId===sheet.id && item.range.end.row>last &&
+    item.range.start.row<=range.end.row && item.range.start.column<=range.end.column && item.range.end.column>=range.start.column);
   const format=cell=>sheet.cellPresentations.get(cell.reference);
   const cells=sheet.cells.filter(cell=>!selected(cell));
   const presentations=new Map(sheet.cellPresentations);
   const references=new Set();
-  const styles={};
+  const removed=[];
+  const touchedRows=new Set();
   for (const cell of active) {
+    touchedRows.add(cell.row);
+    if (!targetOf.has(cell.row) && cell.content?.kind==='sharedString') removed.push({previous:cell});
     references.add(cell.reference);
-    if (cell.row<=last) presentations.delete(cell.reference);
-    if (cell.row>last && cell.styleIndex!==undefined) cells.push(Object.freeze({
-      id:cell.id,reference:cell.reference,row:cell.row,column:cell.column, styleIndex:cell.styleIndex, storageType:'n',
+    presentations.delete(cell.reference);
+    if (cell.row<=last || cell.styleIndex===undefined && !tailFormats.some(({range:{start,end}})=>
+      cell.row>=start.row && cell.row<=end.row && cell.column>=start.column && cell.column<=end.column)) continue;
+    cells.push(Object.freeze({
+      id:cell.id,reference:cell.reference,row:cell.row,column:cell.column,styleIndex:cell.styleIndex,storageType:'n',
     }));
+    if (format(cell)) {
+      const {displayValue,temporal,numberFormatEvaluation,...rest}=format(cell);
+      presentations.set(cell.reference,Object.freeze(rest));
+    }
   }
   for (const cell of active) {
     const row=targetOf.get(cell.row);
     if (row===undefined) continue;
+    touchedRows.add(row);
     const ref=formatXlsxCellReference({row,column:cell.column});
     const presentation=format(cell);
     if (row===cell.row) cells.push(cell);
     else {
-      const styleIndex=cell.styleIndex ?? presentation?.effectiveStyleIndex;
-      if (cell.styleIndex===undefined && styleIndex!==undefined) styles[ref]=styleIndex;
+      const styleIndex=cell.styleIndex ?? edit.styles[ref];
       const formula=cell.formula && Object.freeze({...cell.formula,text:translateXlsxFormulaA1References(cell.formula.text,row-cell.row,0)});
       cells.push(Object.freeze({...cell,id:`${sheet.id}:cell:${ref}`, reference:ref,row,
         ...(styleIndex!==undefined ? {styleIndex} : {}),...(formula?{formula}:{})}));
@@ -49,9 +220,12 @@ export function deduplicateXlsxRows(ast, command) {
     references.add(ref);
   }
   cells.sort((a,b)=>a.row-b.row || a.column-b.column);
+  const sharedStrings=updateSharedStringReferences(ast.sharedStrings,removed);
+  const shape=updateGridShape(sheet,cells,Array.from(touchedRows,row=>({reference:{row,column:range.start.column}})));
   const meta=createNodeMeta({...ast.meta,dirtyState:'modified'});
   const worksheets=new Map(ast.worksheets);
-  worksheets.set(sheet.id,Object.freeze({...sheet,cells:Object.freeze(cells),cellPresentations:presentations,
+  worksheets.set(sheet.id,Object.freeze({...sheet,tables:resized(sheet.tables),cells:Object.freeze(cells),cellPresentations:presentations,
+    ...(shape && {rows:shape.rows,dimension:shape.dimension}),
     meta:createNodeMeta({...sheet.meta,dirtyState:'modified'})}));
   const preview=ast.preview;
   const allSheets=preview.workbook.sheets.map(item=>{
@@ -70,17 +244,33 @@ export function deduplicateXlsxRows(ast, command) {
       }
       rows.set(row,target);
     }
-    return Object.freeze({...item,rows:Object.freeze([...rows.values()].sort((a,b)=>a.index-b.index)
+    const present=shape && new Set(shape.rows.map(row=>row.index));
+    return Object.freeze({...item,tables:resized(item.tables),...(shape && {maxRow:Math.max(shape.maxRow,shape.rows.at(-1)?.index??0),maxColumn:shape.maxColumn}),
+      rows:Object.freeze([...rows.values()].filter(row=>!present || row.cells.length || present.has(row.index)).sort((a,b)=>a.index-b.index)
       .map(row=>Object.freeze({...row,cells:Object.freeze(row.cells.sort((a,b)=>a.column-b.column))})))});
   });
-  const changedNodeIds=Object.freeze([...references].map(cell=>`xlsx:cell:${sheet.id}:${cell}`));
+  const changedNodeIds=Object.freeze([...references].map(cell=>'xlsx:cell:'+sheet.id+':'+cell)
+    .concat(table?['xlsx:table:'+table.id]:[]));
+  // Cached results compile after structural edits. If a retained formula
+  // recomputes to the same result, no later calculation will enqueue it again.
+  const formulaCacheEdits=[];
+  for (const entry of ast.formulaCacheEdits) {
+    if (entry.sheetId!==sheet.id || !references.has(entry.reference)) {
+      formulaCacheEdits.push(entry);
+      continue;
+    }
+    const point=parseXlsxCellReference(entry.reference);
+    const row=targetOf.get(point.row);
+    if (row!==undefined) formulaCacheEdits.push(row===point.row ? entry :
+      Object.freeze({...entry,reference:formatXlsxCellReference({row,column:point.column})}));
+  }
   const changes=Object.freeze([{kind:'property',nodeId:'xlsx:worksheet:'+sheet.id,property:'dataRows',
-    before:{range:range.reference,first},after:{retained}}]);
-  const edit=Object.freeze({kind:'sheet.compactDataRows',sheetId:sheet.id,range:range.reference,first,
-    retained:Object.freeze(retained),styles:Object.freeze(styles)});
+    before:{range:range.reference,first},after:{retained}},...(table?[Object.freeze({kind:'property',
+      nodeId:'xlsx:table:'+table.id,property:'range',before:table.range,after:edit.nextRange})]:[])]);
   return Object.freeze({ast:Object.freeze({...ast,meta,workbook:Object.freeze({...ast.workbook,meta}),worksheets,
+    numberFormatRanges,filterEdits,sharedStrings,...(sharedStrings!==ast.sharedStrings && {sharedStringCountsDirty:true}),
     gridEdits:Object.freeze([...ast.gridEdits,edit]),
-    formulaCacheEdits:Object.freeze(ast.formulaCacheEdits.filter(entry=>entry.sheetId!==sheet.id || !references.has(entry.reference))),
+    formulaCacheEdits:Object.freeze(formulaCacheEdits),
     dirtyNodeIds:Object.freeze([...new Set([...ast.dirtyNodeIds,...changedNodeIds])]),
     preview:Object.freeze({...preview,workbook:Object.freeze({...preview.workbook,sheets:Object.freeze(allSheets)})}),
   }),changed:true,validateMaterialization:true,changedNodeIds,structuralChanges:changes,

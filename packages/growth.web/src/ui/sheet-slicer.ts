@@ -3,14 +3,37 @@ import { numeric, records, stringValue } from './office-ribbon.js';
 
 type Fields = Record<string, unknown>;
 
-export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>string,apply?:(items:number[])=>void):HTMLElement {
+type SelectionMode = { multiple:boolean; set:(multiple:boolean)=>void };
+export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>string,
+  apply?:(items:number[])=>void,mode?:SelectionMode):HTMLElement {
   const figure = element('div', 'worksheet-slicer');
   const title = stringValue(source.caption) || stringValue(source.field) || stringValue(source.name);
-  const options = records(source.items);
+  const connected=Array.isArray(source.connectedReports)?source.connectedReports.map(String):[];
+  if(connected.length){
+    figure.title=local('同步筛选','Filters')+' · '+connected.join('、');
+    figure.dataset.reportCount=String(connected.length);
+  }
+  const items=records(source.items);
+  const options = items.filter(item=>!source.hideEmpty||!item.noData);
+  figure.dataset.slicerStyle=stringValue(source.style);
   const heading=element('div','worksheet-slicer-header');
   if(source.showCaption!==false) heading.append(element('strong','worksheet-slicer-caption',title));
-  if(apply) heading.append(button(local('清除切片筛选','Clear slicer filter'),()=>apply(options.map(item=>numeric(item.index))),
-    'filter-x','worksheet-slicer-clear'));
+  if (apply) {
+    const multi=button(local('切片器多选','Slicer multiselect'),()=>{
+      if (!mode) return;
+      mode.multiple=!mode.multiple;
+      mode.set(mode.multiple);
+      multi.setAttribute('aria-pressed',String(mode.multiple));
+    },'list-checks','worksheet-slicer-multi');
+    if (mode) {
+      multi.setAttribute('aria-pressed',String(mode.multiple));
+      heading.append(multi);
+    }
+    const clear=button(local('清除切片筛选','Clear slicer filter'),()=>apply(items.map(item=>numeric(item.index))),
+      'filter-x','worksheet-slicer-clear');
+    clear.disabled=items.every(item=>item.selected===true);
+    heading.append(clear);
+  }
   if(heading.childElementCount) figure.append(heading);
   const list = element('div', 'worksheet-slicer-items');
   list.setAttribute('role', 'listbox');
@@ -20,7 +43,8 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
   list.tabIndex = 0;
   const columns = Math.max(1, Math.min(12, numeric(source.columnCount) || 1));
   const rowHeight = Math.max(19, Math.min(80, numeric(source.rowHeight) / 9525 || 23));
-  list.style.gridTemplateColumns = 'repeat(' + String(columns) + ', minmax(0, 1fr))';
+  const width=numeric(source.buttonWidth)/9525;
+  list.style.gridTemplateColumns='repeat('+columns+', '+(width?width+'px':'minmax(0, 1fr)')+')';
   list.style.gridAutoRows = rowHeight + 'px';
   const first = Math.min(Math.floor(Math.max(0, numeric(source.startItem)) / columns), Math.max(0, Math.ceil(options.length / columns) - 1));
   const limit = 1000;
@@ -35,8 +59,8 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
       choice.setAttribute('type','button');
       choice.addEventListener('click',event=>{
         if(!(event instanceof MouseEvent))return;
-        const chosen=new Set(options.filter(entry=>entry.selected===true).map(entry=>numeric(entry.index)));
-        if(event.ctrlKey||event.metaKey){
+        const chosen=new Set(items.filter(entry=>entry.selected===true).map(entry=>numeric(entry.index)));
+        if(mode?.multiple || event.ctrlKey || event.metaKey){
           if(chosen.has(index))chosen.delete(index);else chosen.add(index);
           if(!chosen.size)return;
           apply([...chosen]);
@@ -44,7 +68,7 @@ export function paintSavedSlicer(source: Fields,local:(zh:string,en:string)=>str
       });
     }
     choice.setAttribute('aria-selected', String(item.selected === true));
-    choice.dataset.noData = String(item.noData === true);
+    choice.dataset.noData = String(item.noData === true&&source.missingMode!=='none');
     choice.title = label;
     list.append(choice);
   }

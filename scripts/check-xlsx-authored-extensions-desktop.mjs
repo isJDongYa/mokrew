@@ -11,7 +11,7 @@ const grid = '.worksheet-grid';
 export const xlsxAuthoredExtensionFixtures = [filename];
 
 export async function checkXlsxAuthoredExtensions(context) {
-  const { openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,valueOf,toggleMax,project,savedChecklistSamples,
+  const { resize,openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,valueOf,toggleMax,project,savedChecklistSamples,
     ui,pressEnter,passed,gridValue } = context;
   const file = join(project,filename);
   const original = unzipSync(readFileSync(file));
@@ -28,6 +28,8 @@ export async function checkXlsxAuthoredExtensions(context) {
     await hit('filter authored extension records',dialog+' button[aria-label="查找"]');
   }
 
+  // Chart rendering is deferred while its anchor is outside the visible sheet.
+  await resize(1480,960);
   await openOffice(filename,grid);
   await gridValue('Intake Ledger','A1','SOUNDINGS EXTENSION REGISTER');
   await gridValue('Intake Ledger','C3','14');
@@ -58,10 +60,10 @@ export async function checkXlsxAuthoredExtensions(context) {
   await shot('checklist-xlsx-67-accessible-chart-and-table');
   await close();
 
-  await until(()=>evaluate('Boolean('+ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)')+')'),'ensure formula text input can edit a native cell');
+  await until(()=>evaluate('Boolean('+ui('.worksheet-formula-input:not([readonly]):not(:disabled)')+')'),'ensure formula text input can edit a native cell');
   await pressEnter('.worksheet-formula > input:first-child','B5');
   await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === "B5"'),'select cell B5');
-  await pressEnter('.worksheet-formula > input:last-child','24');
+  await pressEnter('.worksheet-formula-input','24');
   await gridValue('Intake Ledger','D9','104');
   await saveDocument();
   const updated = unzipSync(readFileSync(file));

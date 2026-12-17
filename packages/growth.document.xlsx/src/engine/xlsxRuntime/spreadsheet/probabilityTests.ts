@@ -1,3 +1,4 @@
+import { centeredSample } from './formulaStatistics.js';
 import { gammaTails, gaussianTails } from './distributionMath.js';
 import { fTails, tTails } from './formulaProbability.js';
 
@@ -35,23 +36,29 @@ export function chiSquareTest(pairs: readonly (readonly [actual: number, expecte
 
 export function fTest(first: readonly number[], second: readonly number[]): TestResult {
     if (first.length < 2 || second.length < 2) return '#DIV/0!';
-    const scale = absoluteScale(first, second);
-    const a = sampleMoments(first, scale);
-    const b = sampleMoments(second, scale);
-    if (!a.variance || !b.variance) return '#DIV/0!';
-    const [below, above] = fTails(a.variance / b.variance, a.count - 1, b.count - 1);
+    const a = centeredSample(first), b = centeredSample(second);
+    if (!a.squared || !b.squared) return '#DIV/0!';
+    const df1 = first.length-1, df2 = second.length-1;
+    const ratio = a.scale/b.scale;
+    const [below, above] = fTails((a.squared/df1)/(b.squared/df2)*ratio*ratio,df1,df2);
     return 2 * Math.min(below, above);
 }
 
 export function tTest(first: readonly number[], second: readonly number[], tails: number, kind: number): TestResult {
     if (first.length < 2 || second.length < 2) return '#DIV/0!';
-    const scale = absoluteScale(first, second);
     if (kind === 1) {
+        const scale = first.some((x,i)=>!Number.isFinite(x-second[i]!)) ? 2 : 1;
         const differences = first.map((value, index) => value / scale - second[index]! / scale);
-        const { mean, variance, count } = sampleMoments(differences);
+        const { mean, variance, count } = sampleMoments(differences,absoluteScale(differences,[]));
         if (!variance) return '#DIV/0!';
         return tails * tTails(Math.abs(mean) / (Math.sqrt(variance) / Math.sqrt(count)), count - 1)[1];
     }
+    const origin = first[0]!;
+    if (first.every(x=>Number.isFinite(x-origin)) && second.every(x=>Number.isFinite(x-origin))) {
+        first = first.map(x=>x-origin);
+        second = second.map(x=>x-origin);
+    }
+    const scale = absoluteScale(first, second);
     const a = sampleMoments(first, scale);
     const b = sampleMoments(second, scale);
     const df = a.count + b.count - 2;
@@ -72,6 +79,10 @@ export function zTest(values: readonly number[], assumed: number, knownDeviation
     if (!values.length) return '#N/A';
     if (knownDeviation !== undefined && knownDeviation <= 0) return '#NUM!';
     if (knownDeviation === undefined && values.length < 2) return '#DIV/0!';
+    if (values.every(x=>Number.isFinite(x-assumed))) {
+        values = values.map(x=>x-assumed);
+        assumed = 0;
+    }
     const scale = absoluteScale(values, [assumed, knownDeviation ?? 0]);
     const { variance, mean, count } = sampleMoments(values, scale);
     const deviation = knownDeviation === undefined ? Math.sqrt(variance) : knownDeviation / scale;

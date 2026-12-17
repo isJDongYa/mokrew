@@ -8,7 +8,7 @@ export const rtdFixtures=[rtdFixture,rtdFeedFile];
 export async function checkXlsxRtd({openOffice,reopenSavedOffice,saveDocument,evaluate,ui,until,shot,hit,toggleMax,
   pressEnter,resize,project,savedChecklistSamples,gridValue,passed}) {
   const file=join(project,rtdFixture), feed=join(project,rtdFeedFile);
-  const grid='.worksheet-grid:not([hidden])', nameBox='.worksheet-formula-editing input:first-child', formula='.worksheet-formula-editing input:last-child';
+  const grid='.worksheet-grid:not([hidden])', nameBox='.worksheet-formula-editing input:first-child', formula='.worksheet-formula-editing .worksheet-formula-input';
   const ribbon='.document-ribbon:not([hidden])';
   const menu='.menu-item[aria-label="实时数据连接"], '+ribbon+' button[aria-label="实时数据连接"]';
   const item=label=>'[role=menuitem][aria-label='+JSON.stringify(label)+']:not(:disabled)';

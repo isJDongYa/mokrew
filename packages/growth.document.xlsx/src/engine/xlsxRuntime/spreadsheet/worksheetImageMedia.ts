@@ -1,3 +1,4 @@
+import { xlsxImageIssue } from './mediaResources.js';
 import { readXlsxPackageGraph, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -5,9 +6,9 @@ import { updateOoxmlRelationships } from '@mokrew/document/opc/ooxml/relationshi
 import { allocateXlsxRelationshipId } from './metadataPackage.js';
 
 const raster = new Map([
-    ['image/png', { extension: 'png', signature: /^89504e470d0a1a0a/u }],
-    ['image/jpeg', { extension: 'jpg', signature: /^ffd8ff/u }],
-    ['image/gif', { extension: 'gif', signature: /^47494638(?:3761|3961)/u }],
+    ['image/png', { extension: 'png' }],
+    ['image/jpeg', { extension: 'jpg' }],
+    ['image/gif', { extension: 'gif' }],
 ]);
 const maxImageBytes = 50 * 1024 * 1024;
 type Media = { mimeType: unknown; dataBase64: unknown };
@@ -17,11 +18,11 @@ export function storeWorksheetImage(entries: Map<string, Uint8Array>, workbookPa
     const format = typeof media.mimeType === 'string' ? raster.get(media.mimeType) : undefined;
     const encoded = media.dataBase64;
     if (!format || typeof encoded !== 'string' || encoded.length > Math.ceil(maxImageBytes / 3) * 4
-        || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(encoded))
+        || encoded.length%4!==0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded))
         throw new TypeError('XLSX picture requires PNG, JPEG or GIF data');
     const bytes = Buffer.from(encoded, 'base64');
     if (!bytes.length || bytes.length > maxImageBytes) throw new RangeError('XLSX picture must contain 1 byte to 50 MiB');
-    if (!format.signature.test(bytes.subarray(0, 8).toString('hex'))) throw new TypeError('XLSX picture content does not match its format');
+    if (xlsxImageIssue(bytes,String(media.mimeType))) throw new TypeError('XLSX picture content does not match its format');
     const directory = posix.join(posix.dirname(workbookPart), 'media');
     let index = 1;
     const candidate = () => posix.join(directory, 'image' + index + '.' + format.extension);

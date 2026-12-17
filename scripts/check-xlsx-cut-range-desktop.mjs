@@ -29,7 +29,7 @@ export async function checkXlsxCutRange({openOffice,reopenSavedOffice,saveDocume
   };
   async function select(ref) {
     await pressEnter(name,ref);
-    await wait(cell(ref.split(':').at(-1))+'.worksheet-active-cell','active named range '+ref);
+    await wait(cell(ref.split(':')[0])+'.worksheet-active-cell','active named range '+ref);
     await frame();
   }
   async function shortcut(key) {
@@ -83,6 +83,16 @@ export async function checkXlsxCutRange({openOffice,reopenSavedOffice,saveDocume
   await show('B2','12.0 kPa');
   await hit('open the actual worksheet editor','.document-mode[aria-label="编辑"]');
   await wait(name,'worksheet ribbon and formula bar are ready');
+  const cutOutline = grid+' .worksheet-copy-outline[data-sheet-copy="cut"]';
+  const status = async () => host.runtime.dispatch('document.status',{id:await activeDocument()});
+  const original = await status();
+  await cut('A2:B3',true);
+  await wait(cutOutline,'the cut command outlines the original cells');
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await until(() => evaluate('!'+ui(cutOutline)), 'Escape clears only the transient cut source');
+  await show('B2','12.0 kPa');
+  assert.equal((await status()).revision,original.revision);
   await cut('A2:B3');
   await show('B2','12.0 kPa');
   await paste('D5');
@@ -95,6 +105,12 @@ export async function checkXlsxCutRange({openOffice,reopenSavedOffice,saveDocume
   assert.equal(moved.C2.formula,'$D$5');
   assert.equal(moved.D2.formula,'SUM(D5:D6)');
   assert.equal((await native(reportId)).A2.formula,"'Intake calibration'!E5");
+  await until(() => evaluate('!'+ui(cutOutline)), 'successful cut and paste consumes the cut source');
+  await hit('undo the single move','.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
+  await show('B2','12.0 kPa');
+  assert.equal((await native(sourceId)).B2.formula,'A2*3');
+  await hit('redo the single move','.office-quick-actions button[aria-label="重做"]:not(:disabled)');
+  await show('E5','12.0 kPa');
   await shot('xlsx-68-same-sheet-native-cut');
 
   await cut('A8:A9',true);
@@ -103,6 +119,13 @@ export async function checkXlsxCutRange({openOffice,reopenSavedOffice,saveDocume
   await show('A10','7');
 
   await cut('D5:E6',true);
+  await wait(cutOutline,'cut source boundary belongs to the originating worksheet');
+  await shot('xlsx-visual-063-cut-source');
+  await mouseClick(tab(destinationTitle));
+  await show('C3','25');
+  await until(() => evaluate('!'+ui(cutOutline)), 'only the originating worksheet displays the cut boundary');
+  await mouseClick(tab(sourceTitle));
+  await wait(cutOutline,'the cut boundary returns on the originating worksheet');
   await mouseClick(tab(destinationTitle));
   await show('C3','25');
   await paste('C3');

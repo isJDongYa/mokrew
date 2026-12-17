@@ -1,11 +1,12 @@
 // @ts-nocheck
+import { resizeRecordTable } from './recordFormEditor.js';
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
 import { firstOoxmlElement, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference } from './cellReference.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxCellHasNoSemanticContent, xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 
 export function compactXlsxNativeRows(entries, edit) {
@@ -15,7 +16,7 @@ export function compactXlsxNativeRows(entries, edit) {
   if (!sheet) throw new Error('XLSX compaction worksheet is unavailable');
   const worksheet = readXlsxPartTree(entries, sheet.partPath);
   const root = worksheet.children.find(node => node.kind === 'element');
-  const sheetData = firstOoxmlElement(root, ns, 'sheetData');
+  const sheetData = selectedSheetData(root, ns);
   const range = parseXlsxCellRangeReference(edit.range);
   const inColumns = column => column >= range.start.column && column <= range.end.column;
   const originalRows = new Map(resolveXlsxRows(sheetData, ns).filter(row => row.index >= edit.first && row.index <= range.end.row)
@@ -56,4 +57,5 @@ export function compactXlsxNativeRows(entries, edit) {
   }
   updateXlsxWorksheetDimension(root,sheetData,ns);
   writeXlsxPartTree(entries, sheet.partPath, worksheet);
+  resizeRecordTable(entries,edit,ns);
 }

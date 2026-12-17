@@ -25,6 +25,8 @@ export function transformXlsxGridCoordinate(coordinate, mutation) {
     validateXlsxGridMutation(mutation);
     if (!Number.isSafeInteger(coordinate) || coordinate < 1)
         throw new RangeError(`XLSX grid coordinate must be a positive safe integer: ${coordinate}`);
+    if (mutation.mutation === 'move')
+        return reorderedCoordinate(coordinate, mutation);
     if (mutation.mutation === 'insert')
         return coordinate >= mutation.start ? coordinate + mutation.count : coordinate;
     const end = mutation.start + mutation.count - 1;
@@ -35,10 +37,42 @@ export function transformXlsxGridCoordinate(coordinate, mutation) {
     return coordinate - mutation.count;
 }
 
+// A formula pointing at an occupied destination remains a reference to that
+// address. The old cell, axis formatting and its handle must instead retire.
+export function transformXlsxGridItem(index, mutation) {
+    const next = transformXlsxGridCoordinate(index,mutation);
+    if (mutation.mutation === 'move' && mutation.overwrite && next === index && mutation.before !== mutation.start
+        && index >= mutation.before && index < mutation.before + mutation.count) return undefined;
+    return next;
+}
+
 export function transformXlsxGridInterval(start, end, mutation) {
     validateXlsxGridMutation(mutation);
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || start > end)
         throw new RangeError(`XLSX grid interval is invalid: ${start}:${end}`);
+    if (mutation.mutation === 'move') {
+        if (mutation.overwrite) {
+            const sourceEnd = mutation.start + mutation.count - 1;
+            if (end < mutation.start || start > sourceEnd) return Object.freeze({start,end});
+            if (start >= mutation.start && end <= sourceEnd) {
+                const delta = mutation.before - mutation.start;
+                return Object.freeze({start:start+delta,end:end+delta});
+            }
+            if (start <= mutation.before && end >= mutation.before + mutation.count - 1) return Object.freeze({start,end});
+            throw new Error('行列覆盖会将已有引用拆成多个区域。');
+        }
+        const edges = [...new Set([start, end + 1, mutation.start, mutation.start + mutation.count, mutation.before])]
+            .filter(edge => edge >= start && edge <= end + 1).sort((left, right) => left - right);
+        const spans = edges.slice(0, -1).map((edge,index) => {
+            const first = reorderedCoordinate(edge,mutation);
+            return { start:first, end:first + edges[index + 1] - edge - 1 };
+        });
+        const first = Math.min(...spans.map(span => span.start));
+        const last = Math.max(...spans.map(span => span.end));
+        if (last - first !== end - start)
+            throw new Error('行列重排会将已有引用拆成多个区域。');
+        return Object.freeze({ start:first, end:last });
+    }
     if (mutation.mutation === 'insert') {
         if (mutation.start <= start)
             return Object.freeze({ start: start + mutation.count, end: end + mutation.count });
@@ -94,6 +128,8 @@ export function transformXlsxZeroBasedCoordinate(coordinate, mutation) {
     validateXlsxGridMutation(mutation);
     if (!Number.isSafeInteger(coordinate) || coordinate < 0)
         throw new RangeError(`XLSX zero-based coordinate is invalid: ${coordinate}`);
+    if (mutation.mutation === 'move')
+        return reorderedCoordinate(coordinate + 1, mutation) - 1;
     const start = mutation.start - 1;
     if (mutation.mutation === 'insert')
         return coordinate >= start ? coordinate + mutation.count : coordinate;
@@ -109,6 +145,10 @@ export function transformXlsxZeroBasedInterval(min, max, maximum, mutation) {
     validateXlsxGridMutation(mutation);
     if (![min, max, maximum].every(Number.isSafeInteger) || min < 0 || min > max || max > maximum)
         throw new RangeError(`XLSX zero-based interval is invalid: ${min}:${max}/${maximum}`);
+    if (mutation.mutation === 'move') {
+        const interval = transformXlsxGridInterval(min + 1,max + 1,mutation);
+        return Object.freeze({ min:interval.start - 1, max:interval.end - 1 });
+    }
     const start = mutation.start - 1;
     const fullTail = max === maximum;
     if (mutation.mutation === 'insert') {
@@ -131,9 +171,21 @@ export function transformXlsxZeroBasedInterval(min, max, maximum, mutation) {
 export function validateXlsxGridMutation(mutation) {
     if (!mutation || (mutation.axis !== 'row' && mutation.axis !== 'column'))
         throw new TypeError('XLSX grid mutation axis is invalid');
-    if (mutation.mutation !== 'insert' && mutation.mutation !== 'delete')
+    if (mutation.mutation !== 'insert' && mutation.mutation !== 'delete' && mutation.mutation !== 'move')
         throw new TypeError('XLSX grid mutation operation is invalid');
     if (!Number.isSafeInteger(mutation.start) || mutation.start < 1
         || !Number.isSafeInteger(mutation.count) || mutation.count < 1)
         throw new RangeError('XLSX grid mutation start and count must be positive safe integers');
+    if (mutation.mutation === 'move' && (!Number.isSafeInteger(mutation.before) || mutation.before < 1))
+        throw new RangeError('XLSX grid move destination must be a positive safe integer');
+}
+
+function reorderedCoordinate(index, {start,count,before,overwrite}) {
+    const after = start + count;
+    if (overwrite) return index >= start && index < after ? before + index - start : index;
+    if (before >= start && before <= after) return index;
+    if (index >= start && index < after) return (before < start ? before : before - count) + index - start;
+    if (index >= before && index < start) return index + count;
+    if (index >= after && index < before) return index - count;
+    return index;
 }

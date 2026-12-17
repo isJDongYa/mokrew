@@ -10,11 +10,11 @@ const sheet='Spill Lab';
 const grid='.worksheet-grid';
 const field=`${grid} td[data-cell="E11"]`;
 const nameBox='.worksheet-formula > input:first-child';
-const formula='.worksheet-formula > input:last-child';
+const formula='.worksheet-formula-input';
 
 export async function checkXlsxSpillInterop(context){
   const {openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,toggleMax,project,savedChecklistSamples,
-    ui,pressEnter,gridValue,resize,passed}=context;
+    ui,pressEnter,gridValue,resize,passed,activeDocument,host,call,mouseClick}=context;
   const path=join(project,name);
   const original=unzipSync(readFileSync(path));
   const cells=async expected=>{
@@ -25,6 +25,8 @@ export async function checkXlsxSpillInterop(context){
     await pressEnter(nameBox,address);
     await until(()=>evaluate(ui(grid+' td.worksheet-active-cell')+'?.dataset.cell === '+JSON.stringify(address)),`select ${address}`);
   };
+  const history=caption=>hit(caption,'.office-quick-actions button:not(:disabled)[aria-label='+JSON.stringify(caption)+']');
+  const status=async()=>host.runtime.dispatch('document.status',{id:await activeDocument()});
   await resize(1540,920);
   await openOffice(name,grid);
   await cells({D10:'1',E10:'50',E11:'Occupied cell',G10:'50',H10:'2',I10:'7',I11:'#SPILL!'});
@@ -32,6 +34,10 @@ export async function checkXlsxSpillInterop(context){
   await until(()=>evaluate('Boolean('+ui(formula+':not([readonly]):not(:disabled)')+')'),'enable the native formula bar');
   await select('D10');
   await pressEnter(formula,'3');
+  await cells(blocked);
+  await history('撤销');
+  await cells({D10:'1',E10:'50',E11:'Occupied cell'});
+  await history('重做');
   await cells(blocked);
   await shot('checklist-xlsx-129-native-blocked-spill');
   await saveDocument();
@@ -71,17 +77,66 @@ export async function checkXlsxSpillInterop(context){
   await hit('edit the file with a preexisting spill error','.document-mode[aria-label="编辑"]');
   await select('E11');
   await until(()=>evaluate('Boolean('+ui(formula+':not([readonly])')+')'),'allow editing the occupied cell');
+  const blockedBefore = await status();
   await pressEnter(formula,'');
   const restored={D10:'3',E10:'50',E11:'60',E12:'70',G10:'50',H10:'6',I10:'7',I11:'#SPILL!'};
+  try { await cells(restored) }
+  catch(error) {
+    const id = await activeDocument();
+    const preview = (await host.runtime.dispatch('document.preview',{id,view:'grid',sheet:'workbook:sheet:1',
+      rowStart:10,rowCount:3,columnStart:4,columnCount:3})).content.rows;
+    throw new Error(error.message+' · '+JSON.stringify({revision:[blockedBefore.revision,(await status()).revision],
+      cells:preview.flatMap(row=>row.cells).map(cell=>[cell.ref,cell.rawValue,cell.formula,cell.textKind]),
+      notice:await evaluate(ui('#notice')+'?.textContent'),entry:await evaluate(ui(grid)+'?.dataset.entryMode')}),{cause:error});
+  }
+  await history('撤销');
+  await cells(blocked);
+  await history('重做');
   await cells(restored);
   await select('E11');
   await until(()=>evaluate('Boolean('+ui(formula+'[readonly]')+')'),'protect the generated spill follower');
+  const inspectOutline=range=>until(()=>evaluate(ui(grid)+'?.dataset.spillRange === '+JSON.stringify(range)),
+    'display the active spill boundary '+range);
+  await inspectOutline('E10:E12');
+  assert.ok(await evaluate(ui(formula)+'.title.includes("E10")'));
+  assert.equal(await evaluate(ui(grid+' .worksheet-fill-handle')+'?.hidden'),true,'a generated spill follower exposes no fill target');
+  const protectedRevision=(await status()).revision;
+  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'F2',code:'F2',windowsVirtualKeyCode:113});
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'F2',code:'F2',windowsVirtualKeyCode:113});
+  await call('Input.insertText',{text:'999'});
+  assert.equal((await status()).revision,protectedRevision);
+  await cells({E11:'60'});
+  await hit('show native clipboard actions','[role=tab][aria-label="开始"]');
+  await select('G10');
+  await mouseClick('.document-ribbon button[aria-label="复制选区"]');
+  await until(()=>evaluate('Boolean('+ui('.worksheet-copy-outline')+')'),'copy the native cached result from G10');
+  await select('E11');
+  const beforePaste = (await status()).revision;
+  const modifier = process.platform === 'darwin' ? 4 : 2;
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'v',code:'KeyV',windowsVirtualKeyCode:86,modifiers:modifier});
+  await until(()=>evaluate(ui('#notice')+'?.textContent.includes("E10:E12")'),'reject a full native paste into a spill follower');
+  assert.equal((await status()).revision,beforePaste);
+  await cells(restored);
+  for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await hit('return from the generated result to the source','.worksheet-formula button[aria-label="定位溢出源"]:not([hidden])');
+  await until(()=>evaluate(ui(grid+' td.worksheet-active-cell')+'?.dataset.cell === "E10"'),'the spill owner button jumps to its source');
+  await inspectOutline('E10:E12');
+  await shot('xlsx-visual-052-calculated-spill-outline');
+  await select('D10');
+  await pressEnter(formula,'1');
+  await cells({D10:'1',E10:'50',E11:'',E12:''});
+  await select('E10');
+  await inspectOutline('E10');
+  await history('撤销');
+  await cells(restored);
   await saveDocument();
   const repaired=readFileSync(blockedPath);
   const excelRepair=process.env.MOKREW_XLSX_SPILL_EXCEL_REPAIRED;
   if(excelRepair) assert.deepEqual(repaired,readFileSync(excelRepair),'desktop repair must match the Excel-verified bytes');
   await reopenSavedOffice(blockedName,grid);
   await cells(restored);
+  await select('E11');
+  await inspectOutline('E10:E12');
   await shot('checklist-xlsx-130-reopened-spill-repaired');
   await toggleMax(false);
   if(savedChecklistSamples) {

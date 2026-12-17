@@ -12,7 +12,7 @@ const makeNumber = (value: number): TextResult => ({ kind: 'number', value });
 const invalid = (): TextResult => ({ kind: 'error', code: '#VALUE!' });
 const badNumber = (): TextResult => ({ kind: 'error', code: '#NUM!' });
 const asText = (value: Operand): string => typeof value === 'boolean' ? value ? 'TRUE' : 'FALSE' : String(value ?? '');
-const textFunctions = new Set(['CHAR', 'CODE', 'CLEAN', 'PROPER', 'REPT', 'FIXED', 'DOLLAR', 'USDOLLAR', 'VALUE', 'BAHTTEXT', 'ROMAN']);
+const textFunctions = new Set(['CHAR', 'CODE', 'CLEAN', 'PROPER', 'REPT', 'FIXED', 'DOLLAR', 'RMB', 'USDOLLAR', 'VALUE', 'BAHTTEXT', 'ROMAN']);
 const macRoman = new TextDecoder('macintosh');
 const characterSet = Array.from({ length: 256 }, (_, byte) => process.platform === 'darwin'
   ? macRoman.decode(Uint8Array.of(byte)) : String.fromCharCode(byte));
@@ -27,7 +27,7 @@ function asNumber(value: Operand): number | undefined {
   return Number.isFinite(number) ? number : undefined;
 }
 
-function formattedNumber(name: string, operands: Operand[]): TextResult {
+function formattedNumber(name: string, operands: Operand[], locale?: string): TextResult {
   const [value, decimals, suppressGrouping] = operands;
   const fixed = name === 'FIXED';
   if (!operands.length || operands.length > (fixed ? 3 : 2)) return invalid();
@@ -40,19 +40,36 @@ function formattedNumber(name: string, operands: Operand[]): TextResult {
   const group = !(typeof suppressGrouping === 'string' ? suppressGrouping.toUpperCase() === 'TRUE' : suppressGrouping);
   const rounded = roundXlsxDecimal(number, places);
   const boundedPrecision = Math.max(0, Math.min(places, 100));
-  const rendered = new Intl.NumberFormat('en-US', { useGrouping: !fixed || group, minimumFractionDigits: boundedPrecision,
-    maximumFractionDigits: boundedPrecision }).format(Math.abs(rounded));
+  if (!Number.isFinite(rounded)) return badNumber();
+  let rendered: string;
+  try {
+    rendered = new Intl.NumberFormat(fixed && locale ? locale : 'en-US', { useGrouping: !fixed || group,
+      numberingSystem: 'latn', minimumFractionDigits: boundedPrecision, maximumFractionDigits: boundedPrecision }).format(Math.abs(rounded));
+  } catch { return invalid(); }
   const magnitude = rendered + '0'.repeat(Math.max(0, places - boundedPrecision));
+  const yuan = name === 'RMB' || name === 'DOLLAR' && /^zh(?:-Hans)?(?:-CN)?$/iu.test(locale ?? Intl.NumberFormat().resolvedOptions().locale);
   const signed = fixed ? (rounded < 0 ? '-' + magnitude : magnitude)
+    : yuan ? (rounded < 0 ? '￥-' : '￥') + magnitude
     : rounded < 0 ? '($' + magnitude + ')' : '$' + magnitude;
   return signed.length <= maxCellText ? makeText(signed) : invalid();
 }
 
-function valueOperand(operand: Operand, dateSystem: DateSystem, currentYear: () => number): TextResult {
+function valueOperand(operand: Operand, dateSystem: DateSystem, currentYear: () => number, locale?: string): TextResult {
   if (typeof operand === 'number') return makeNumber(operand);
   if (typeof operand !== 'string') return invalid();
   const source = operand.trim();
-  const numeric = /^(\()?([+-])?\s*(\$)?\s*([+-])?((?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%)?\s*(\))?$/iu.exec(source);
+  let literal = source;
+  if (locale) {
+    try {
+      const parts = new Intl.NumberFormat(locale,{numberingSystem:'latn'}).formatToParts(12345.6);
+      const radix = parts.find(item=>item.type==='decimal')?.value ?? '.';
+      const group = parts.find(item=>item.type==='group')?.value ?? ',';
+      if (radix !== '.' || group !== ',') {
+        literal = Array.from(source,c=>c===radix ? '.' : c===group ? ',' : c==='.' || c===',' ? '\u0000' : c).join('');
+      }
+    } catch { return invalid(); }
+  }
+  const numeric = /^(\()?([+-])?\s*([$￥¥])?\s*([+-])?((?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*(%)?\s*(\))?$/iu.exec(literal);
   if (numeric) {
     const [, left, sign, currency, afterCurrency, amount, percent, right] = numeric;
     if (Boolean(left) !== Boolean(right) || left && (sign || afterCurrency) || sign && afterCurrency
@@ -66,7 +83,7 @@ function valueOperand(operand: Operand, dateSystem: DateSystem, currentYear: () 
 
 const romanSymbols = ['M', 'D', 'C', 'L', 'X', 'V', 'I'];
 const romanNumbers = [1000, 500, 100, 50, 10, 5, 1];
-function roman(value: number, mode: number): string {
+export function roman(value: number, mode: number): string {
   let remaining = Math.trunc(value);
   let result = '';
   for (let index = 0; index < romanNumbers.length; index++) {
@@ -116,10 +133,10 @@ function baht(value: number): string {
 }
 
 export function evaluateAdditionalXlsxText(name: string, operands: Operand[], dateSystem: DateSystem,
-  currentYear: () => number): TextResult {
+  currentYear: () => number, locale?: string): TextResult {
   const [first, second] = operands;
   const source = asText(first);
-  if (name === 'FIXED' || name === 'DOLLAR' || name === 'USDOLLAR') return formattedNumber(name, operands);
+  if (name === 'FIXED' || name === 'DOLLAR' || name === 'USDOLLAR' || name === 'RMB') return formattedNumber(name, operands, locale);
   if (name === 'REPT') {
     const repeats = asNumber(second);
     if (operands.length !== 2 || repeats === undefined || repeats < 0) return invalid();
@@ -133,7 +150,7 @@ export function evaluateAdditionalXlsxText(name: string, operands: Operand[], da
       || mode === undefined || !Number.isInteger(mode) || mode < 0 || mode > 4 ? invalid() : makeText(roman(n, mode));
   }
   if (operands.length !== 1) return invalid();
-  if (name === 'VALUE') return valueOperand(first, dateSystem, currentYear);
+  if (name === 'VALUE') return valueOperand(first, dateSystem, currentYear, locale);
   if (name === 'CLEAN') return makeText(source.replace(/[\u0000-\u001f]/gu, ''));
   if (name === 'PROPER') return makeText(source.replace(/\p{L}+/gu, word => {
     const [initial, ...tail] = Array.from(word);

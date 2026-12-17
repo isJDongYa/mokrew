@@ -1,12 +1,14 @@
 // @ts-nocheck
 import { readXlsxPartTree, writeXlsxPartTree } from '../opc/partTrees.js';
-import { firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
+import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, ooxmlName, setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference } from './cellReference.js';
 import { translateXlsxFormulaA1References } from './formulaReferences.js';
 import { inspectXlsxPackage } from './package.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
+
+const attr = name => ooxmlName('',name,'');
 
 export function appendXlsxNativeRecordGrid(entries, edit) {
   const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
@@ -14,8 +16,7 @@ export function appendXlsxNativeRecordGrid(entries, edit) {
   if (!sheet) throw new Error('XLSX record worksheet is unavailable');
   const worksheet = readXlsxPartTree(entries, sheet.partPath);
   const root = worksheet.children.find(node => node.kind === 'element');
-  const sheetData = firstOoxmlElement(root,ns,'sheetData');
-  const attr = name => ooxmlName('',name,'');
+  const sheetData = selectedSheetData(root, ns);
   const rows = new Map(resolveXlsxRows(sheetData,ns).filter(({index})=>index>=edit.row && index<=edit.expansion)
     .map(({element,index})=>[index,element]));
   const inColumns = column => column >= edit.startColumn && column <= edit.endColumn;
@@ -58,12 +59,28 @@ export function appendXlsxNativeRecordGrid(entries, edit) {
   for (const row of rows.values()) if (xlsxRowHasNoSemanticContent(row)) sheetData.children.splice(sheetData.children.indexOf(row),1);
   updateXlsxWorksheetDimension(root,sheetData,ns);
   writeXlsxPartTree(entries, sheet.partPath, worksheet);
+  resizeRecordTable(entries,edit,ns);
+}
+
+export function resizeRecordTable(entries,edit,ns) {
   if (!edit.tablePart) return;
   const part = readXlsxPartTree(entries, edit.tablePart);
   const table = part.children.find(node => node.kind === 'element');
-  if (getOoxmlAttribute(table,undefined,'ref') !== edit.previousRange) throw new Error('The native table range changed before the record could be added');
+  if (getOoxmlAttribute(table,undefined,'ref') !== edit.previousRange) throw new Error('The native table range changed before the records could be updated');
   setOoxmlAttribute(table,attr('ref'),edit.nextRange);
-  const filter = firstOoxmlElement(table,ns,'autoFilter');
+  const children=(parent,name)=>childOoxmlElements(parent).filter(n=>n.name.namespaceUri===ns&&n.name.localName===name);
+  const [filter] = children(table,'autoFilter');
   if (filter) setOoxmlAttribute(filter,attr('ref'),edit.filterRange);
+  function resizeSort(parent,state) {
+    if (!state) return;
+    const sort=parent&&children(parent,'sortState')[0];
+    const keys=sort&&children(sort,'sortCondition');
+    if(!keys||keys.length!==state.conditions.length)
+      throw new Error('无法安全缩短含备用内容的表格排序。');
+    setOoxmlAttribute(sort,attr('ref'),state.reference);
+    keys.forEach((key,i)=>setOoxmlAttribute(key,attr('ref'),state.conditions[i].reference));
+  }
+  resizeSort(table,edit.tableSort);
+  resizeSort(filter,edit.filterSort);
   writeXlsxPartTree(entries, edit.tablePart, part);
 }

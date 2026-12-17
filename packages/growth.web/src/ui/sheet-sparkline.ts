@@ -1,11 +1,11 @@
 import { element } from './dom.js';
-import { numeric, object, stringValue } from './office-ribbon.js';
+import { object, stringValue } from './office-ribbon.js';
 
 type Fields = Record<string, unknown>;
 const number = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) ? value : null;
 
 function color(value: unknown, fallback: string) {
-  const rgb = stringValue(object(value).rgb);
+  const rgb = stringValue(typeof value === 'string' ? value : object(value).rgb);
   return /^[\da-f]{6,8}$/iu.test(rgb) ? '#' + rgb.slice(-6) : fallback;
 }
 
@@ -29,14 +29,14 @@ export function paintWorksheetSparkline(source: Fields, width: number, height: n
   canvas.dataset.sparklineType = type;
   const context = canvas.getContext('2d');
   if (!context) return canvas;
-  const colors = object(group.colors), series = color(colors.series, '#4279b5');
+  const colors = object(group.resolvedColors ?? group.colors), series = color(colors.series, '#4279b5');
   const lo = Math.min(...data), hi = Math.max(...data);
   const chosen = (type: unknown, individual: number, common: unknown, manual: unknown) => type === 'group' ? number(common) ?? individual
     : type === 'custom' ? number(manual) ?? individual : individual;
-  const min = type === 'line' ? chosen(group.minAxisType, lo, source.groupMinimum, group.manualMin)
-    : Math.min(0, chosen(group.minAxisType, lo, source.groupMinimum, group.manualMin));
-  const max = type === 'line' ? chosen(group.maxAxisType, hi, source.groupMaximum, group.manualMax)
-    : Math.max(0, chosen(group.maxAxisType, hi, source.groupMaximum, group.manualMax));
+  const lower = chosen(group.minAxisType, lo, source.groupMinimum, group.manualMin);
+  const upper = chosen(group.maxAxisType, hi, source.groupMaximum, group.manualMax);
+  const min = type === 'line' || group.minAxisType === 'custom' ? lower : Math.min(0, lower);
+  const max = type === 'line' || group.maxAxisType === 'custom' ? upper : Math.max(0, upper);
   const plot = { left: 3, right: canvas.width - 3, top: 2, bottom: canvas.height - 2 };
   const step = (plot.right - plot.left) / values.length;
   const history = date.filter((item): item is number => item !== null);
@@ -45,7 +45,8 @@ export function paintWorksheetSparkline(source: Fields, width: number, height: n
     const point = date[index];
     const relative = point !== null && point !== undefined && finish > start ? (point - start) / (finish - start)
       : type === 'line' ? index / Math.max(1, values.length - 1) : (index + .5) / values.length;
-    return plot.left + (group.rightToLeft ? 1 - relative : relative) * (plot.right - plot.left);
+    const inset = type !== 'line' && point != null && finish > start ? step / 2 : 0;
+    return plot.left + inset + (group.rightToLeft ? 1 - relative : relative) * (plot.right - plot.left - 2 * inset);
   };
   const y = (value: number) => max > min ? plot.bottom - (value - min) / (max - min) * (plot.bottom - plot.top) : (plot.top + plot.bottom) / 2;
   const zero = y(Math.max(min, Math.min(max, 0)));
@@ -53,9 +54,10 @@ export function paintWorksheetSparkline(source: Fields, width: number, height: n
     context.strokeStyle = color(colors.axis, '#9b9b9b');
     context.beginPath(); context.moveTo(plot.left, zero); context.lineTo(plot.right, zero); context.stroke();
   }
-  if (type === 'line') {
+  const weight = number(group.lineWeight) ?? .75;
+  if (type === 'line' && weight > 0) {
     context.strokeStyle = series;
-    context.lineWidth = (numeric(group.lineWeight) || .75) * 4 / 3;
+    context.lineWidth = weight * 4 / 3;
     context.beginPath();
     let linked = false;
     for (const [index, value] of values.entries()) {
@@ -75,7 +77,9 @@ export function paintWorksheetSparkline(source: Fields, width: number, height: n
       if (!mark) continue;
       context.beginPath(); context.arc(x(index), y(value), 1.8, 0, Math.PI * 2); context.fill();
     } else {
-      context.fillRect(x(index) - step * .31, Math.min(y(value), zero), step * .62, Math.max(1, Math.abs(y(value) - zero)));
+      const point = y(Math.max(min, Math.min(max, value)));
+      if (point === zero) continue;
+      context.fillRect(x(index) - step * .31, Math.min(point, zero), step * .62, Math.abs(point - zero));
     }
   }
   return canvas;

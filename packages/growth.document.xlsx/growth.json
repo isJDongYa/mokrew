@@ -23,6 +23,12 @@
       ]
     },
     {
+      "id": "mokrew.document.calculate-xlsx",
+      "version": 1,
+      "interaction": "mixed",
+      "operations": ["calculateWorkbook"]
+    },
+    {
       "id": "mokrew.document.create-xlsx",
       "version": 1,
       "interaction": "call",
@@ -31,7 +37,10 @@
   ],
   "needs": [],
   "environment": [
+    { "trait": { "id": "sand.process", "version": 1, "interaction": "mixed", "operations": ["spawn"] } },
+    { "trait": { "id": "sand.file", "version": 1, "interaction": "call", "operations": ["existsSync"] } },
     {
+      "optional": true,
       "trait": {
         "id": "sand.canvas",
         "version": 1,

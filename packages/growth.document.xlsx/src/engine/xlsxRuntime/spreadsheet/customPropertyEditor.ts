@@ -15,7 +15,6 @@ import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
     const before = snapshotXlsxPartState(entries);
-    const normalized = normalizeEdit(edit);
     const inspection = inspectXlsxPackage(entries);
     const sheet = parseXlsxWorkbookModel(entries).sheets.find(({ id }) => id === edit.sheetId);
     if (!sheet)
@@ -26,7 +25,16 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
     const worksheet = parseXlsxWorksheetModel(entries, edit.sheetId);
     const packageModel = readXlsxPackageGraph(entries);
     const worksheetRelationships = packageModel.relationshipSets.find(({ sourcePart }) => sourcePart === sheet.partPath)?.relationships ?? [];
-    const planned = planProperties(entries, normalized, worksheet.customProperties, worksheetRelationships, sheet.partPath);
+    const normalized = normalizeEdit(edit, worksheet.customProperties);
+    const incoming = new Map();
+    for (const { relationships } of packageModel.relationshipSets) {
+        for (const relationship of relationships) {
+            if (relationship.targetMode !== 'Internal') continue;
+            const target = splitTargetSuffix(relationship.resolvedTarget);
+            incoming.set(target, (incoming.get(target) ?? 0) + 1);
+        }
+    }
+    const planned = planProperties(entries, normalized, worksheet.customProperties, worksheetRelationships, sheet.partPath, incoming);
     const document = readXlsxPartTree(entries, sheet.partPath);
     const root = requiredWorksheetRoot(document, inspection.profile.spreadsheetml, sheet.partPath);
     const existingContainer = firstOoxmlElement(root, inspection.profile.spreadsheetml, 'customProperties');
@@ -47,6 +55,7 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
     writeXlsxPartTree(entries, sheet.partPath, document);
     const contentTypeOverrides = {};
     for (const property of planned) {
+        if (!property.bytes) continue;
         entries.set(property.partPath, new Uint8Array(property.bytes));
         contentTypeOverrides[property.partPath] = property.contentType;
     }
@@ -85,17 +94,20 @@ export function applyXlsxSetWorksheetCustomPropertiesEdit(entries, edit) {
     parseXlsxWorksheetModel(entries, edit.sheetId);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-function normalizeEdit(edit) {
+function normalizeEdit(edit, existing) {
     if (typeof edit.sheetId !== 'string' || !edit.sheetId.trim()) {
         throw new TypeError('XLSX worksheet custom property sheetId must not be empty');
     }
+    if (edit.patch === true && edit.properties === null)
+        throw new TypeError('XLSX custom property patch requires named properties');
     if (edit.properties === null)
         return Object.freeze([]);
     if (!Array.isArray(edit.properties) || edit.properties.length === 0) {
         throw new TypeError('XLSX worksheet custom properties must be a non-empty array or null');
     }
     const names = new Set();
-    return Object.freeze(edit.properties.map((property, index) => {
+    const previous = new Map(existing.map(property => [property.name, property]));
+    const updates = edit.properties.map((property, index) => {
         if (!property || typeof property !== 'object') {
             throw new TypeError(`XLSX custom property ${index} must be an object`);
         }
@@ -106,30 +118,33 @@ function normalizeEdit(edit) {
         if (names.has(property.name))
             throw new TypeError(`Duplicate XLSX custom property name: ${property.name}`);
         names.add(property.name);
-        const contentType = validatedContentType(property.contentType);
+        const original = edit.patch === true ? previous.get(property.name) : undefined;
+        if (edit.patch === true && !original) throw new Error('Unknown XLSX custom property: ' + property.name);
+        const contentType = validatedContentType(property.contentType === undefined ? original?.contentType : property.contentType);
         return Object.freeze({
             name: property.name,
             contentType,
             bytes: decodeXlsxCustomPropertyBase64(property.dataBase64, property.name),
         });
-    }));
+    });
+    if (edit.patch !== true) return updates;
+    const byName = new Map(updates.map(property => [property.name, property]));
+    return existing.map(({name}) => byName.get(name) ?? {name, unchanged: true});
 }
-function planProperties(entries, edits, existing, relationships, worksheetPart) {
+function planProperties(entries, edits, existing, relationships, worksheetPart, incoming) {
     const existingByName = new Map(existing.map((property) => [property.name, property]));
     const usedRelationshipIds = new Set(relationships.map(({ id }) => id));
     const usedPartPaths = new Set(entries.keys());
     return Object.freeze(edits.map((edit) => {
         const previous = existingByName.get(edit.name);
+        if (edit.unchanged) return previous;
         if (previous && previous.contentType === edit.contentType
             && sameBytes(entries.get(previous.partPath), edit.bytes)) {
             return Object.freeze({ ...edit, relationshipId: previous.relationshipId, partPath: previous.partPath });
         }
         const relationshipId = previous?.relationshipId ?? allocateRelationshipId(usedRelationshipIds);
         usedRelationshipIds.add(relationshipId);
-        const incomingCount = previous
-            ? relationships.filter((relationship) => relationship.targetMode === 'Internal'
-                && splitTargetSuffix(relationship.resolvedTarget) === previous.partPath).length
-            : 0;
+        const incomingCount = previous ? incoming.get(previous.partPath) : 0;
         const partPath = previous && incomingCount <= 1
             ? previous.partPath
             : allocatePartPath(usedPartPaths, worksheetPart);

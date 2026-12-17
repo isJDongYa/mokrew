@@ -7,7 +7,7 @@ const sample = 'xlsx-57-localized-selection-conversions.xlsx';
 export const xlsxSelectionInputFixtures = [sample];
 const grid = '.worksheet-grid:not([hidden])';
 const nameBox = '.worksheet-formula-editing > input:first-child';
-const formula = '.worksheet-formula-editing > input:last-child';
+const formula = '.worksheet-formula-editing > .worksheet-formula-input';
 const cell = ref => grid + ' td[data-cell=' + JSON.stringify(ref) + ']';
 const tool = label => '.document-ribbon button[aria-label=' + JSON.stringify(label) + ']';
 const menu = label => '[role=menuitem][aria-label=' + JSON.stringify(label) + ']';
@@ -23,7 +23,7 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   const active = ref => cell(ref)+'.worksheet-active-cell';
   const select = async (ref) => {
     await pressEnter(nameBox,ref);
-    await wait(active(ref.split(':').at(-1)),'selection reaches '+ref);
+    await wait(active(ref.split(':')[0]),'selection reaches '+ref);
     await frame();
   };
   const shown = (ref,text) => until(() => evaluate(ui(cell(ref))+'?.textContent.trim() === '+JSON.stringify(text)),ref+' shows '+text);
@@ -59,9 +59,9 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
 
   const status = async () => host.runtime.dispatch('document.status',{id:await activeDocument()});
   const before = (await status()).revision;
-  const inlineEditor = ref => cell(ref) + ' input';
+  const inlineEditor = ref => '.worksheet-editing .worksheet-cell-input[data-cell=' + JSON.stringify(ref) + ']';
   await key('F2');
-  await wait(inlineEditor('B2'),'F2 mounts the editor inside the active cell');
+  await wait(inlineEditor('B2'),'F2 anchors the editor at the active cell');
   assert.equal(await evaluate(ui(inlineEditor('B2')) + '.value'),'00125');
   await evaluate(ui(inlineEditor('B2')) + '.value = "Discard this draft"');
   await key('Escape');
@@ -118,17 +118,40 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   passed('XLSX-E054');
 
   await hit('activate worksheet editing commands',home);
-  const conversions = () => hit('open native selection conversion commands',tool('转换与批量填写'));
+  const conversions = async () => {
+    const label = '转换与批量填写';
+    const visible = selector => evaluate('Boolean('+ui(selector)+'?.getClientRects().length && !'+ui(selector)+'?.closest("[inert]"))');
+    if (await visible(tool(label))) return hit('open native selection conversion commands',tool(label));
+    const trigger = '.office-group-trigger[aria-label="编辑"]:not([hidden])';
+    if (await visible(trigger)) await hit('expand the compact Editing group',trigger);
+    else {
+      await hit('show remaining workbook action groups','.office-group-overflow:not([hidden])');
+      await hit('open the overflow Editing group',menu('编辑'));
+    }
+    await hit('open conversion commands from Editing', '.office-group-popup button[aria-label="转换与批量填写"]');
+  };
   await select('B2:B5');
   await conversions();
+  await shot('xlsx-57-native-conversion-menu');
+  const beforeConversion = await host.runtime.dispatch('document.status',{id:await activeDocument()});
+  await hit('inspect the type conversion',menu('文本转换成数值'));
+  await wait(menu('确认转换'),'typed changes and excluded text are shown');
+  const proposal = await evaluate(ui(menu('确认转换'))+'.parentElement.textContent');
+  assert.match(proposal,/转换会更改数据类型.*B2 → 125.*B3 → 3456\.75.*无法转换 B5/u);
+  await shot('L017-preview');
+  await hit('leave the numeric text intact',menu('取消'));
+  await shown('B2','00125');
+  assert.equal((await host.runtime.dispatch('document.status',{id:await activeDocument()})).revision,beforeConversion.revision);
+  await conversions();
   await hit('convert numeric text only',menu('文本转换成数值'));
+  await hit('review and confirm type changes',menu('确认转换'));
   await shown('B2','125');
   await shown('B3','3456.75');
   const converted = await read();
   assert.deepEqual(['B2','B3','B4'].map(ref=>[converted[ref].textKind,Number(converted[ref].rawValue)]),
     [['number',125],['number',3456.75],['number',420]]);
   assert.equal(converted.B5.value,'Review needed');
-  passed('XLSX-E055');
+  passed('XLSX-E055','XLSX-L-017');
 
   await select('C8:D9');
   await conversions();
@@ -147,10 +170,12 @@ export async function checkXlsxSelectionInput({openOffice,reopenSavedOffice,save
   await select('D2:D3');
   await conversions();
   await hit('convert displayed dates without losing formatting text',menu('数字和日期转换成文本'));
+  await hit('review and confirm type changes',menu('确认转换'));
   await until(async () => (await read()).D2.textKind === 'text','date range has native text content');
   await select('C2:C3');
   await conversions();
   await hit('convert displayed numeric cells to text',menu('数字和日期转换成文本'));
+  await hit('review and confirm type changes',menu('确认转换'));
   await until(async () => (await read()).C2.textKind === 'text','numeric range has native text content');
   const flattened = await read();
   assert.deepEqual(['D2','D3','C2','C3'].map(ref=>[flattened[ref].textKind,flattened[ref].value]),

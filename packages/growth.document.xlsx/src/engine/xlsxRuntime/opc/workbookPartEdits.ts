@@ -1,4 +1,7 @@
 // @ts-nocheck
+import { synchronizeSharedStringCounts } from '../spreadsheet/sharedStrings.js';
+import { registerPassiveGridParts } from '../spreadsheet/gridSource.js';
+import { writeXlsxCustomViewTargets } from '../spreadsheet/workbookEditor.js';
 import { applyXlsxCommand } from '../spreadsheet/commandProtocol.js';
 import { xlsxWorkbookPropertiesCommand } from '../ast/workbookProperties.js';
 import { compactXlsxNativeRows } from '../spreadsheet/dataCompactionEditor.js';
@@ -9,7 +12,7 @@ import { applyXlsxWorksheetEdit } from '../spreadsheet/editor.js';
 import { applyXlsxWorksheetTypedCellEdit } from '../spreadsheet/worksheetGridEditor.js';
 import { applyXlsxMergeCellsEdit, applyXlsxUnmergeCellsEdit } from '../spreadsheet/mergedCellEditor.js';
 import { setXlsxMetadataIndexBaseHint } from '../spreadsheet/metadata.js';
-import { preserveXlsxMetadataIndexDialect } from '../spreadsheet/metadataEditor.js';
+import { preserveXlsxMetadataIndexDialect, writeXlsxCacheBindings } from '../spreadsheet/metadataEditor.js';
 import { invalidateXlsxCalculationChain } from '../spreadsheet/calculationChain.js';
 import { writeXlsxFormulaCaches } from '../spreadsheet/calculationEditor.js';
 import { serializeXlsxNumberFormat } from '../spreadsheet/numberFormat.js';
@@ -32,11 +35,50 @@ const NULLABLE_CALCULATION_FIELDS = new Set([
   'calculationId', 'concurrentManualCount',
 ]);
 
+import { xlsxPartDrafts } from './partTrees.js';
+
 export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadataIndexBase = false) {
+  if(ast.paged)registerPassiveGridParts(entries,ast.worksheets.values());
+  return projectDomainEdits(entries, ast, options, keepMetadataIndexBase);
+}
+
+// Only a command which needs the same mutable source can consume pending
+// domain patches. This target accepts XML trees and does not emit an archive.
+export function bindXlsxDomainEdits(entries, ast, options) {
+  if (!xlsxPartDrafts(entries)) throw new TypeError('Expected XLSX source node drafts');
+  if(ast.paged)registerPassiveGridParts(entries,ast.worksheets.values());
+  if (!ast.sheetOrderDirty && !Object.keys(ast).some(key =>
+    (key.startsWith('dirty') || key.endsWith('Edits') || key === 'numberFormatRanges')
+    && (Array.isArray(ast[key]) ? ast[key].length : Object.keys(ast[key] ?? {}).length))) return;
+  projectDomainEdits(entries, ast, options, false);
+}
+
+function projectDomainEdits(entries, ast, options, keepMetadataIndexBase) {
   assertAst(ast);
   const metadataIndexBase = ast.metadataCatalog?.indexBase;
   setXlsxMetadataIndexBaseHint(entries, metadataIndexBase);
-  for (const edit of ast.gridEdits) applyXlsxMaterializedGridEdit(entries, edit, options);
+  // Each structural edit is an ordering barrier. Compile the intervening
+  // scalar writes once per run without re-opening the sheet for every cell.
+  for (let i = 0; i < ast.gridEdits.length;) {
+    const first = ast.gridEdits[i];
+    let end = i + 1;
+    if (first.kind === 'sheet.setCell' && !first.metadataPlan) {
+      while (end < ast.gridEdits.length) {
+        const next = ast.gridEdits[end];
+        if (next.kind !== first.kind || next.sheet !== first.sheet || next.metadataPlan) break;
+        end++;
+      }
+    }
+    if (end === i + 1) applyXlsxMaterializedGridEdit(entries, first, options);
+    else {
+      const changed = applyXlsxWorksheetEdit(entries, {
+        kind:'scalarWrites', sheet:first.sheet, writes:ast.gridEdits.slice(i,end),
+      }, undefined, true);
+      if (changed.length) invalidateXlsxCalculationChain(entries);
+    }
+    i = end;
+  }
+  if (ast.sharedStringCountsDirty) synchronizeSharedStringCounts(entries, ast.sharedStrings);
   for (const { index, style } of ast.differentialStyleEdits) appendXlsxConditionalStyle(entries,index,style);
   for (const { edit, uid } of ast.conditionalEdits) applyXlsxSetConditionalFormattingRuleEdit(entries, edit, undefined, uid);
   for (const { edit, uid } of ast.validationEdits) {
@@ -52,6 +94,7 @@ export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadat
     applyXlsxWorksheetRowPropertiesEdits(entries, edits);
   }
   const visibilityEdits = new Set([
+    ...[...ast.worksheets.values()].filter(sheet=>sheet.filterVisibilityDirty).map(sheet=>sheet.id),
     ...ast.filterEdits.map(edit => edit.sheetId),
     ...ast.rowEdits.filter(edit => 'hidden' in edit).map(edit => edit.sheetId),
   ]);
@@ -80,6 +123,7 @@ export function writeXlsxWorkbookChanges(entries, ast, options = {}, keepMetadat
 }
 
 export function applyXlsxMaterializedGridEdit(entries, edit, options) {
+  if (edit.kind === 'sheet.formulaCacheBindings') return writeXlsxCacheBindings(entries, edit);
   if (edit.kind === 'sheet.addPivotDefinition') return applyXlsxPivotDefinition(entries,edit);
   if (edit.kind === 'sheet.writeAnalysisCells') {
     applyXlsxNativeReportCellWrites(entries,edit);
@@ -147,7 +191,8 @@ function materializeWorksheetFormats(entries, ast, options) {
     if (!worksheet?.format) continue;
     applyXlsxCommand(entries, {
       kind: 'sheet.setFormatProperties', sheetId,
-      ...Object.fromEntries(fields.map((field) => [field, worksheet.format[field]])),
+      ...Object.fromEntries(fields.map((field) => [field, field === 'customHeight'
+        ? worksheet.format.declaredCustomHeight ?? worksheet.format.customHeight : worksheet.format[field]])),
     }, options);
   }
 }
@@ -158,11 +203,16 @@ function materializeSheetOrder(entries, ast, options) {
       applyXlsxCommand(entries, { kind: 'workbook.moveSheet', sheetId: sheet.id, position }, options);
     }
   }
-  for (const sheetId of ast.dirtySheetStateIds) {
-    const sheet = ast.workbook.sheets.find(({ id }) => id === sheetId);
-    if (sheet) applyXlsxCommand(entries, {
-      kind: 'workbook.setSheetState', sheetId, state: sheet.state,
+  if (ast.dirtySheetStateIds.length) {
+    // Reveal all final visible sheets first so a valid sequence can never
+    // hide the last visible sheet while coalescing repeated state edits.
+    const dirty = new Set(ast.dirtySheetStateIds);
+    const sheets = ast.workbook.sheets.filter(sheet => dirty.has(sheet.id));
+    sheets.sort((a,b) => Number(b.state === 'visible') - Number(a.state === 'visible'));
+    for (const sheet of sheets) applyXlsxCommand(entries, {
+      kind: 'workbook.setSheetState', sheetId:sheet.id, state:sheet.state,
     }, options);
+    if (ast.workbook.customWorkbookViews.length) writeXlsxCustomViewTargets(entries, ast.workbook);
   }
 }
 

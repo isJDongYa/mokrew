@@ -9,19 +9,24 @@ export type NativeSession = {
   assertEditable?(modifyPassword?: string): boolean | void;
   apply(command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown;
   replay?(command: DocumentFields): unknown;
+  historyInfo?(): { undo: number; redo: number; discarded: number };
   undo(): boolean;
   redo(): boolean;
   serialize(): Uint8Array;
+  serializeForSave?(password?: string): Uint8Array | Promise<Uint8Array>;
   serializeEncrypted?(options: DocumentFields): Promise<Uint8Array> | Uint8Array;
   readWorkbookPage?(request: DocumentFields): unknown;
   readWorkbookView?(request: DocumentFields): unknown;
+  readWorkbookWindow?(request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
   readPreviewResource?(id: string): DocumentAsset;
   preview?(options?: DocumentFields): unknown;
   ast?(): { model?: unknown };
-  acceptSaved(): void;
+  acceptSaved(expected?:unknown): void;
+  restoreCleanCursor?():void;
+  outputReceipt?():unknown;
   close(): void;
 };
-interface LiveDocument { source: OpenDocument; native?: NativeSession }
+interface LiveDocument { source: OpenDocument; native?: NativeSession; deferredRedo?: number }
 export type TargetDecision = Readonly<{
   rule: string; behavior: string; basis: 'standard' | 'document' | 'observed'; evidence?: string;
 }>;
@@ -52,6 +57,8 @@ export type FormatDriver = {
 export const resourceUrl = (_path: string, id: string): string => 'echo-resource:' + id;
 
 export class NativeFormat implements DocumentEngine {
+  // A concurrent export must never acknowledge a different output.
+  private readonly receipts = new WeakMap<Uint8Array, {id:string, revision:unknown}>();
   private readonly opened = new Map<string, Promise<LiveDocument>>();
 
   constructor(readonly format: Format, private readonly driver: FormatDriver) {}
@@ -69,13 +76,25 @@ export class NativeFormat implements DocumentEngine {
         if (source.history.length) native.assertEditable?.();
         for (let i = 0; i < source.history.length; i++) {
           signal?.throwIfAborted();
-          if (i === source.cleanCursor) native.acceptSaved();
+          if (i === source.cleanCursor) (native.restoreCleanCursor ?? native.acceptSaved).call(native);
           const command = source.history[i]!;
           if (native.replay) native.replay(command);
           else native.apply(command);
         }
-        if (source.history.length === source.cleanCursor) native.acceptSaved();
-        for (let i = source.history.length; i > source.cursor; i--) native.undo();
+        if (source.history.length === source.cleanCursor) (native.restoreCleanCursor ?? native.acceptSaved).call(native);
+        // Older journals can contain a redo tail larger than the live XLSX
+        // undo budget. Never silently reopen at a later position. Restore
+        // the prefix, then replay one journal record per explicit redo.
+        if (this.format==='xlsx' && native.historyInfo && native.replay && source.cursor>=0 &&
+            native.historyInfo().undo < source.history.length - source.cursor) {
+          native.close();
+          const prefix = await this.load({...source, history:source.history.slice(0,source.cursor)});
+          return {source, native:prefix.native, deferredRedo:source.cursor};
+        }
+        for (let i = source.history.length; i > source.cursor; i--) {
+          if (!native.undo() && this.format==='xlsx')
+            throw new Error('XLSX journal cannot restore the requested position');
+        }
       } catch (error) { native.close(); throw error }
     }
     return { source, native };
@@ -113,7 +132,17 @@ export class NativeFormat implements DocumentEngine {
   apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown {
     const native = this.requireNative(id);
     native.assertEditable?.();
-    return this.format === 'docx' ? native.apply(command, context) : native.apply(command);
+    const result = this.format === 'docx' ? native.apply(command, context) : native.apply(command);
+    if (this.format==='xlsx' && result && typeof result==='object' && 'changed' in result && result.changed)
+      delete this.get(id).deferredRedo;
+    return result;
+  }
+  historyInfo(id:string) {
+    const current=this.live.get(id);
+    const info=current?.native?.historyInfo?.();
+    if(!info || !current)return;
+    const deferred=current.deferredRedo===undefined?0:current.source.history.length-current.deferredRedo;
+    return {undo:info.undo,redo:info.redo+deferred,discarded:info.discarded};
   }
   undo(id: string): boolean {
     const native = this.requireNative(id);
@@ -123,7 +152,13 @@ export class NativeFormat implements DocumentEngine {
   redo(id: string): boolean {
     const native = this.requireNative(id);
     native.assertEditable?.();
-    return native.redo();
+    if (native.redo()) return true;
+    const current=this.get(id);
+    const index=current.deferredRedo;
+    if(index===undefined || !native.replay || index>=current.source.history.length)return false;
+    native.replay(current.source.history[index]!);
+    current.deferredRedo=index+1;
+    return true;
   }
   async project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown> {
     signal?.throwIfAborted();
@@ -155,19 +190,21 @@ export class NativeFormat implements DocumentEngine {
     if (this.get(id) !== live) throw new Error('文档已重新打开，请重新编译');
     if (options?.saveId) {
       const digest = createHash('sha256').update(output).digest('hex');
-      this.publications.set(live, { saveId: options.saveId, digest });
+      this.publications.set(live, { saveId: options.saveId, digest, receipt: this.receipts.get(output)?.revision });
     }
     return output;
   }
   private async compile(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const { source, native } = this.get(id);
-    if (options?.password !== undefined) {
-      if (!native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
-      return native.serializeEncrypted({ password: options.password });
-    }
-    if (unchanged && this.driver.originalIfUnchanged || !native) return source.bytes;
-    if (source.password && native.serializeEncrypted) return native.serializeEncrypted({ password: source.password });
-    return native.serialize();
+    if (options?.password !== undefined && !native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
+    if (!native || options?.password === undefined && unchanged && this.driver.originalIfUnchanged) return source.bytes;
+    const password = options?.password ?? source.password;
+    const serialized = options?.saveId && native.serializeForSave ? native.serializeForSave(password)
+      : password !== undefined && native.serializeEncrypted ? native.serializeEncrypted({ password }) : native.serialize();
+    const bytes = serialized instanceof Uint8Array ? serialized : await serialized;
+    const revision = native.outputReceipt?.();
+    if (revision) this.receipts.set(bytes, {id, revision});
+    return bytes;
   }
   asset(id: string, resource: string): Promise<DocumentAsset | undefined> {
     const value = this.get(id);
@@ -191,8 +228,10 @@ export class NativeFormat implements DocumentEngine {
         (publication && supplied && createHash('sha256').update(supplied).digest('hex') !== publication.digest)) {
       throw Object.assign(new Error('保存回执已过期或不属于此文档'), { code: 'DOCUMENT_STALE_SAVE' });
     }
+    const prior = supplied && this.receipts.get(supplied);
+    live.native?.acceptSaved(saveId !== undefined ? publication?.receipt : prior?.id === id ? prior.revision : undefined);
     this.publications.delete(live);
-    live.native?.acceptSaved();
+    if (supplied) this.receipts.delete(supplied);
   }
   close(id: string): void {
     const value = this.live.get(id);

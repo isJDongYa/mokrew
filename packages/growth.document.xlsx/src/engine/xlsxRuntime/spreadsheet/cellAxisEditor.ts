@@ -1,3 +1,7 @@
+import { rebaseReviewScopes } from './worksheetReviewExtensions.js';
+import { shiftVolatileDependencies } from './volatileDependencies.js';
+import { rewriteXlsxAxisPivots, translatedAxisRange } from './axisBindings.js';
+import { rewriteDrawingAnchors, rewriteTableAxisParts } from './gridAxisEditor.js';
 import { diffXlsxPartState, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree } from '../opc/partTrees.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, firstOoxmlElement, ooxmlName,
@@ -12,15 +16,16 @@ import { transformXlsxGridCoordinate } from './referenceTransform.js';
 import { compactXlsxValueMetadata } from './richValueEditor.js';
 import { compactXlsxSharedStrings } from './sharedStrings.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
+import { selectedSheetData, ensureXlsxCell, ensureXlsxRow, resolveXlsxCells, resolveXlsxRows, updateXlsxWorksheetDimension,
   xlsxRowHasNoSemanticContent } from './worksheetGridXml.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { applyXlsxDeleteHyperlinkEdit } from './hyperlinkEditor.js';
 import { applyXlsxDeleteCommentEdit } from './commentEditor.js';
 import { applyXlsxDeleteThreadedCommentEdit } from './threadedCommentEditor.js';
-import { retainXlsxRuleIdentities, shiftXlsxRuleScopes, shiftXlsxScopeRectangles } from './rangeMoveRules.js';
+import { rebaseDeletedRuleOrigins, retainXlsxRuleIdentities, shiftXlsxRuleScopes, shiftXlsxScopeRectangles } from './rangeMoveRules.js';
 import { findXlsxVmlNoteClients } from './comments.js';
-import { XLSX_DATA_VALIDATION_XM_NAMESPACE } from './dataValidation.js';
+import { relatedFormulaOwners, detachedFormulaParts, rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
+import { syncCameraReferences } from './cameraLegacy.js';
 
 type Axis = 'row' | 'column';
 type Point = { row: number; column: number };
@@ -29,7 +34,6 @@ type Shift = { axis: Axis; mutation: 'insert' | 'delete'; start: number; count: 
 const opposite = (axis: Axis): Axis => axis === 'row' ? 'column' : 'row';
 const limit = (axis: Axis) => axis === 'row' ? MAX_XLSX_ROW : MAX_XLSX_COLUMN;
 const key = (name: string) => ooxmlName('',name,'');
-const formulaNames = new Set(['f','formula','formula1','formula2','definedName','calculatedColumnFormula','totalsRowFormula']);
 const address = ({start,end}:Rectangle) => {
   const first = formatXlsxCellReference(start);
   const last = formatXlsxCellReference(end);
@@ -66,13 +70,28 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   const sheet = workbook.sheets.find((entry:{id:string})=>entry.id===command.sheetId);
   if (!sheet || sheet.kind !== 'worksheet' || sheet.capabilities.content !== 'grid-read-write') throw new Error('单元格移位需要可编辑的工作表。');
   const model = parseXlsxWorksheetModel(entries,sheet.id,undefined);
-  for (const item of [...model.mergedRanges,...model.tables]) {
-    if (affects(shift,parseXlsxCellRangeReference(item.reference ?? item.range))) throw new Error('移位区域包含合并单元格或结构化表格。');
+  // A band shift cannot preserve the relation between a rich key, its column
+  // id and the records in the remaining columns of the same filter/sort area.
+  // Table parts have their own translation/split check below.
+  for(const owner of [model,...(model.customViews??[])]) {
+    const filter=owner.autoFilter;
+    const rich=filter?.columns.some((column:{criteria?:{kind:string}})=>column.criteria?.kind==='rich');
+    const sort=owner.sortState;
+    const areas=[...(rich || filter?.sortState?.richConditions?.length ? [filter.reference]:[]),
+      ...(sort?.richConditions?.length ? [sort.reference]:[])];
+    if(areas.some(reference=>!reference || affects(shift,parseXlsxCellRangeReference(reference))))
+      throw new Error('XLSX cannot split a rich filter or sort area with a partial shift');
+  }
+  if (model.mergedRanges.some((item:{reference:string})=>affects(shift,parseXlsxCellRangeReference(item.reference))) ||
+      model.tables.some((item:{range:string})=>!translatedAxisRange(item.range,shift))) {
+    throw new Error('移位区域包含合并单元格或结构化表格。');
   }
   for (const cell of model.cells) {
     if (cell.formula?.range && affects(shift,cell.formula.range)) throw new Error('移位区域包含共享或数组公式区域。');
   }
   const ns = inspectXlsxPackage(entries).profile.spreadsheetml;
+  shiftVolatileDependencies(entries,workbook,sheet,shift);
+  rewriteXlsxAxisPivots(entries,workbook.advancedData,model,shift,ns);
   const rootPart = sheet.partPath;
   let modelChanged = false;
   for (const link of model.hyperlinks) {
@@ -93,9 +112,10 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   const remaining = modelChanged ? parseXlsxWorksheetModel(entries,sheet.id,undefined) : model;
   const xml = readXlsxPartTree(entries, rootPart);
   const root = firstOoxmlElement(xml,ns,'worksheet');
-  const grid = root && firstOoxmlElement(root,ns,'sheetData');
+  const grid = root && selectedSheetData(root, ns);
   if (!grid) throw new Error('工作表缺少单元格网格。');
   retainXlsxRuleIdentities(root, remaining);
+  rebaseDeletedRuleOrigins(root,shift);
   const moving = [];
   for (const row of resolveXlsxRows(grid,ns)) {
     if (getOoxmlAttribute(row.element,undefined,'r')===undefined) setOoxmlAttribute(row.element,key('r'),String(row.index));
@@ -123,6 +143,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   }
   updateXlsxWorksheetDimension(root,grid,ns,undefined);
   shiftXlsxRuleScopes(root,shift);
+  rebaseReviewScopes(root,refs=>refs.flatMap(ref=>shiftXlsxScopeRectangles(parseXlsxCellRangeReference(ref),shift).map(address)));
   for (const group of childOoxmlElements(root,ns,'hyperlinks')) for (const link of childOoxmlElements(group,ns,'hyperlink')) {
     const raw=getOoxmlAttribute(link,undefined,'ref');
     const shifted=shiftXlsxScopeRectangles(parseXlsxCellRangeReference(raw),shift);
@@ -130,7 +151,9 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
     setOoxmlAttribute(link,key('ref'),address(shifted[0]!));
   }
   writeXlsxPartTree(entries, rootPart, xml);
-  rewriteNotesAndThreads(entries,remaining,shift,ns);
+  remapXlsxNotes(entries,remaining,shift.axis,point=>addressAfter(shift,point),ns);
+  rewriteDrawingAnchors(entries,remaining,shift);
+  rewriteTableAxisParts(entries,remaining,ns,{...shift,sheetId:sheet.id});
   rewriteFormulas(entries,workbook,sheet,shift,ns);
   compactXlsxSharedStrings(entries);
   if (parseXlsxMetadataModel(entries)) {
@@ -142,7 +165,7 @@ export function applyXlsxCellAxisEdit(entries: Map<string,Uint8Array>, command: 
   return diffXlsxPartState(before, entries);
 }
 
-function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnType<typeof parseXlsxWorksheetModel>, shift: Shift, ns: string) {
+export function remapXlsxNotes(entries: Map<string,Uint8Array>, model: ReturnType<typeof parseXlsxWorksheetModel>, axis: Axis, locate:(point:Point)=>Point|undefined, ns: string) {
   const parts = new Map<string,string>();
   if (model.commentsPartPath) parts.set(model.commentsPartPath,'comment');
   for (const thread of model.reviewConversations) for (const msg of thread.messages) if (msg.partPath) parts.set(msg.partPath,'threadedComment');
@@ -152,7 +175,7 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
       if (node.name.localName !== kind || kind === 'comment' && node.name.namespaceUri !== ns) return;
       const ref = getOoxmlAttribute(node,undefined,'ref');
       if (!ref) return;
-      const moved = addressAfter(shift,parseXlsxCellReference(ref));
+      const moved = locate(parseXlsxCellReference(ref));
       if (moved) setOoxmlAttribute(node,key('ref'),formatXlsxCellReference(moved));
     });
     writeXlsxPartTree(entries, part, xml);
@@ -164,16 +187,16 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
     const value=(node: ReturnType<typeof firstOoxmlElement>)=>node?.children.find((child:{kind:string})=>child.kind==='text')?.value;
     const row=field('Row'),column=field('Column');
     const position={row:Number(value(row))+1,column:Number(value(column))+1};
-    const next=addressAfter(shift,position);
-    if (!next || next[shift.axis]===position[shift.axis]) continue;
-    const coordinate=shift.axis==='row' ? row : column;
-    coordinate.children=[{kind:'text',value:String(next[shift.axis]-1)}];
+    const next=locate(position);
+    if (!next || next[axis]===position[axis]) continue;
+    const coordinate=axis==='row' ? row : column;
+    coordinate.children=[{kind:'text',value:String(next[axis]-1)}];
     const anchor=field('Anchor');
     const values=value(anchor)?.split(',').map((part:string)=>Number(part.trim()));
     if (anchor && values?.length===8 && values.every(Number.isSafeInteger)) {
-      const delta=next[shift.axis]-position[shift.axis];
-      for (const index of shift.axis==='row' ? [2,6] : [0,4]) {
-        values[index]=Math.max(0,Math.min(limit(shift.axis)-1,values[index]+delta));
+      const delta=next[axis]-position[axis];
+      for (const index of axis==='row' ? [2,6] : [0,4]) {
+        values[index]=Math.max(0,Math.min(limit(axis)-1,values[index]+delta));
       }
       anchor.children=[{kind:'text',value:values.join(', ')}];
     }
@@ -184,29 +207,24 @@ function rewriteNotesAndThreads(entries: Map<string,Uint8Array>, model: ReturnTy
 function rewriteFormulas(entries: Map<string,Uint8Array>, workbook: ReturnType<typeof parseXlsxWorkbookModel>,
   target: {name:string;partPath:string}, shift: Shift, ns: string) {
   const targetIndex=workbook.sheets.findIndex((sheet:{partPath:string})=>sheet.partPath===target.partPath);
-  const formulaNamespaces = new Set([ns,OOXML_NAMESPACE.chart,OOXML_NAMESPACE.strictChart,XLSX_DATA_VALIDATION_XM_NAMESPACE]);
+  const owners=relatedFormulaOwners(entries,new Map(workbook.sheets.map((s:{partPath:string;name:string})=>[s.partPath,s.name])));
+  const passive=detachedFormulaParts(entries);
   for (const part of [...entries.keys()].filter(part=>part.endsWith('.xml') && part!=='[Content_Types].xml')) {
+    if (passive.has(part)) continue;
     const xml=readXlsxPartTree(entries, part);
     if (firstOoxmlElement(xml,ns,'externalLink')) continue;
     let changed=false;
     const rewrite=(formula:string,local:boolean)=>rewriteXlsxFormulaGridReferences(formula,shift,{
       targetSheetName:target.name, transformUnqualified:local, orthogonal:shift.orthogonal,
     });
-    visitOoxmlElements(xml,(node:ReturnType<typeof firstOoxmlElement>)=>{
-      if (!formulaNamespaces.has(node.name.namespaceUri)) return;
-      const local=part===target.partPath || part===workbook.partPath
+    visitFormulaElements(xml,(node:ReturnType<typeof firstOoxmlElement>)=>{
+      const local=owners.get(part)===target.name || part===target.partPath || part===workbook.partPath
         && node.name.localName==='definedName' && getOoxmlAttribute(node,undefined,'localSheetId')===String(targetIndex);
-      for (const child of node.children) if (formulaNames.has(node.name.localName) && (child.kind==='text' || child.kind==='cdata')) {
-        const next=rewrite(child.value,local);
-        if (next!==child.value) { changed=true; child.value=next; }
-      }
-      if (node.name.localName==='cfvo' && getOoxmlAttribute(node,undefined,'type')==='formula') {
-        const raw=getOoxmlAttribute(node,undefined,'val');
-        if (!raw) return;
-        const next=rewrite(raw,local);
-        if (next!==raw) { changed=true; setOoxmlAttribute(node,key('val'),next); }
-      }
+      changed=rewriteFormulaHost(node,text=>rewrite(text,local)) || changed;
     });
-    if (changed) writeXlsxPartTree(entries, part, xml);
+    if (changed) {
+      syncCameraReferences(entries,part,xml);
+      writeXlsxPartTree(entries, part, xml);
+    }
   }
 }

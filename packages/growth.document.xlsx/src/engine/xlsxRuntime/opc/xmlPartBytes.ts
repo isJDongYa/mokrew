@@ -7,7 +7,11 @@ export function xlsxXmlPartBytes(part: XlsxXmlPart): Uint8Array {
 }
 
 export function serializeXlsxXmlTree(tree: XlsxXmlTree): Uint8Array {
+  return Buffer.from(serializeXlsxXmlText(tree), 'utf8');
+}
+
+export function serializeXlsxXmlText(tree: XlsxXmlTree): string {
   const { declaration } = tree as XlsxXmlTree & { declaration?: { encoding?: string } };
   const utf8 = declaration?.encoding ? { ...tree, declaration: { ...declaration, encoding: 'UTF-8' } } : tree;
-  return Buffer.from(serializeOoxmlXml(utf8), 'utf8');
+  return serializeOoxmlXml(utf8);
 }

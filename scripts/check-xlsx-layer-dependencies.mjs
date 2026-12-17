@@ -5,11 +5,14 @@ import { fileURLToPath } from 'node:url';
 
 const runtime = fileURLToPath(new URL('../packages/growth.document.xlsx/src/engine/xlsxRuntime/', import.meta.url));
 const allowed = new Map([
-  ['ast', new Set(['ast'])],
-  ['parser', new Set(['parser', 'ast'])],
-  ['editor', new Set(['editor', 'parser', 'ast'])],
-  ['render', new Set(['render', 'ast'])],
-  ['compiler', new Set(['compiler', 'ast'])],
+  ['ast', new Set(['ast','spreadsheet'])],
+  ['spreadsheet',new Set(['spreadsheet','ast','opc'])],
+  ['opc',new Set(['opc','ast','spreadsheet'])],
+  ['preview',new Set(['preview','spreadsheet','ast'])],
+  ['parser', new Set(['parser','ast','spreadsheet','opc','preview'])],
+  ['editor', new Set(['editor','parser','ast','spreadsheet','opc'])],
+  ['render', new Set(['render','ast','spreadsheet','preview'])],
+  ['compiler', new Set(['compiler','ast','spreadsheet','opc'])],
 ]);
 
 function sources(directory) {
@@ -27,7 +30,7 @@ for (const [layer, permitted] of allowed) {
     for (const [, target] of source.matchAll(/\b(?:from\s+|import\s*\(\s*)['"](\.[^'"]+\.js)['"]/gu)) {
       const path = relative(runtime, resolve(dirname(file), target));
       const dependency = path.split(sep)[0];
-      assert.ok(!allowed.has(dependency) || permitted.has(dependency), relative(runtime, file) + ' depends on ' + path);
+      assert.ok(permitted.has(dependency), relative(runtime, file) + ' depends on ' + path);
     }
   }
 }

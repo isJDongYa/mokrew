@@ -1,5 +1,8 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/workbookEditor.mjs
+import { renamePivotSheetLinks } from './chartSheetLinks.js';
+import { shiftVolatileDependencies } from './volatileDependencies.js';
+import { parseXlsxSharedStringTable,synchronizeSharedStringCounts } from './sharedStrings.js';
 import { copyXlsxPackagePart, diffXlsxPartState, readXlsxPackageGraph, readXlsxPartTree, snapshotXlsxPartState, writeXlsxPartTree, writeXlsxTemplatePart, xlsxPartDrafts } from '../opc/partTrees.js';
 import * as path from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -33,7 +36,7 @@ export function applyXlsxWorkbookStructureEdit(entries, edit) {
         deleteSheet(entries, context, edit);
     return Object.freeze(diffXlsxPartState(before, entries));
 }
-export function applyXlsxWorksheetTransferParts(entries, source, preferred) {
+export function applyXlsxWorksheetTransferParts(entries, source, preferred, position) {
     const before = workbookEditContext(entries);
     validateXlsxSheetName(preferred);
     const names = new Set(before.model.sheets.map(sheet=>sheet.name.toLocaleLowerCase('und')));
@@ -42,7 +45,7 @@ export function applyXlsxWorksheetTransferParts(entries, source, preferred) {
         const suffix=' ('+index+')';
         name=preferred.slice(0,31-suffix.length)+suffix;
     }
-    addSheet(entries,before,{name});
+    addSheet(entries,before,{name,position});
     const after = workbookEditContext(entries);
     const sheet = after.model.sheets.find(item=>item.name===name);
     if (!sheet) throw new Error('找不到复制后的目标工作表。');
@@ -126,6 +129,7 @@ function renameSheet(entries, context, edit) {
         setOoxmlAttribute(element, ooxmlName('', 'name', ''), edit.name);
     }
     writeWorkbook(entries, context);
+    renamePivotSheetLinks(entries, context.model.advancedData, sheet, edit.name, edit.workbookName);
     rewriteXlsxSheetReferences(entries, sheet.name, edit.name);
 }
 function copySheet(entries, context, edit) {
@@ -135,7 +139,7 @@ function copySheet(entries, context, edit) {
     const sheetId = allocateSheetId(context);
     const relationshipId = allocateRelationshipId(context, sheetId);
     const partPath = allocateSiblingCopyPath(entries, source.partPath, sheetId);
-    const clonedParts = clonePartGraph(entries, context.packageModel, source.partPath, partPath, sheetId);
+    const clonedParts = cloneXlsxPartGraph(entries, context.packageModel, source.partPath, partPath, sheetId);
     const tableNames = assignCopyTableIdentities(entries, clonedParts, context.inspection.profile.spreadsheetml);
     const sourceRelationship = context.packageModel.relationshipSets
         .find(({ sourcePart }) => sourcePart === context.partPath)?.relationships
@@ -232,6 +236,7 @@ function moveSheet(entries, context, edit) {
     remapDefinedNameScopes(context, (value) => movedIndex(value, sheet.position, position));
     remapWorkbookViews(context, (value) => movedIndex(value, sheet.position, position));
     writeWorkbook(entries, context);
+    rewriteXlsxSheetReferences(entries, sheet.name, sheet.name, undefined, { sheets:context.model.sheets, move:true, position });
 }
 function setSheetState(entries, context, edit) {
     const sheet = requiredSheet(context, edit.sheetId);
@@ -259,6 +264,7 @@ function deleteSheet(entries, context, edit) {
     if (sheet.state === 'visible' && context.model.sheets.filter(({ state }) => state === 'visible').length === 1) {
         throw new Error('XLSX workbook must retain at least one visible sheet');
     }
+    shiftVolatileDependencies(entries,context.model,sheet);
     const previousCeiling = xlsxSheetIdCeiling(context.root);
     for (const container of context.sheetsContainers) {
         removeSheetElement(container, context, sheet.relationshipId);
@@ -270,7 +276,12 @@ function deleteSheet(entries, context, edit) {
     updateOoxmlRelationships(entries, context.partPath, { removeIds: [sheet.relationshipId] }, xlsxPartDrafts(entries));
     deleteOwnedPartGraph(entries, context.packageModel, sheet.partPath);
     updateOoxmlContentTypes(entries, { cleanupOrphans: true, cleanupUnusedDefaults: true }, xlsxPartDrafts(entries));
-    rewriteXlsxSheetReferences(entries, sheet.name, null);
+    rewriteXlsxSheetReferences(entries, sheet.name, null, undefined, { sheets:context.model.sheets });
+    if (sheet.kind === 'worksheet' && context.inspection.parts.sharedStrings) {
+        const strings=parseXlsxSharedStringTable(entries);
+        if (strings?.declaredCount!==undefined && strings.declaredCount!==strings.referenceCount)
+            synchronizeSharedStringCounts(entries,strings.items);
+    }
 }
 function workbookEditContext(entries) {
     const inspection = inspectXlsxPackage(entries);
@@ -293,7 +304,7 @@ function requiredSheet(context, sheetId) {
         throw new Error(`XLSX sheet was not found: ${sheetId}`);
     return sheet;
 }
-function assertAvailableSheetName(context, name, excludedId) {
+export function assertAvailableSheetName(context, name, excludedId) {
     validateXlsxSheetName(name);
     const duplicate = context.model.sheets.find(({ id, name: candidate }) => id !== excludedId && candidate.toLocaleLowerCase('und') === name.toLocaleLowerCase('und'));
     if (duplicate)
@@ -476,7 +487,41 @@ function viewIndex(view, attribute) {
 function setViewIndex(view, attribute, value) {
     setOoxmlAttribute(view, ooxmlName('', attribute, ''), String(value));
 }
+// activeSheetId is stable across reordering, unlike activeTab and
+// localSheetId. Resolve legacy zero-based input before positions change.
+function retainCustomViewTargets(context, removed, replacement) {
+    if (!context.model.customWorkbookViews.length) return;
+    const targets = new Map(context.model.customWorkbookViews.map(view => {
+        const index = view.activeSheet === removed ? replacement : view.activeSheet;
+        return [view.guid.toUpperCase(), context.model.sheets[index].sheetId];
+    }));
+    bindCustomViewTargets(context.root, targets);
+}
+function bindCustomViewTargets(root, targets) {
+    let changed = false;
+    for (const container of childOoxmlElements(root, root.name.namespaceUri, 'customWorkbookViews')) {
+        for (const view of childOoxmlElements(container, root.name.namespaceUri, 'customWorkbookView')) {
+            const guid = getOoxmlAttribute(view, undefined, 'guid')?.toUpperCase();
+            const sheetId = targets.get(guid);
+            if (sheetId !== undefined && viewIndex(view, 'activeSheetId') !== sheetId) {
+                setViewIndex(view, 'activeSheetId', sheetId);
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+// Domain changes may be batched and materialized in a different order
+// (move then hide). The replacement chosen at hide time belongs to the AST.
+export function writeXlsxCustomViewTargets(entries, workbook) {
+    const targets = new Map(workbook.customWorkbookViews.map(view =>
+        [view.guid.toUpperCase(), workbook.sheets[view.activeSheet].sheetId]));
+    const document = readXlsxPartTree(entries, workbook.partPath);
+    const root = document.children.find(node => node.kind === 'element');
+    if (bindCustomViewTargets(root, targets)) writeXlsxPartTree(entries, workbook.partPath, document);
+}
 function adjustWorkbookViewsForInsert(context, position) {
+    retainCustomViewTargets(context);
     for (const view of workbookViews(context)) {
         for (const attribute of ['activeTab', 'firstSheet']) {
             const value = viewIndex(view, attribute);
@@ -486,6 +531,7 @@ function adjustWorkbookViewsForInsert(context, position) {
     }
 }
 function remapWorkbookViews(context, map) {
+    retainCustomViewTargets(context);
     for (const view of workbookViews(context)) {
         for (const attribute of ['activeTab', 'firstSheet']) {
             setViewIndex(view, attribute, map(viewIndex(view, attribute)));
@@ -493,6 +539,7 @@ function remapWorkbookViews(context, map) {
     }
 }
 function remapActiveViewsAfterHide(context, hidden, replacement) {
+    retainCustomViewTargets(context, hidden, replacement);
     for (const view of workbookViews(context)) {
         if (viewIndex(view, 'activeTab') === hidden)
             setViewIndex(view, 'activeTab', replacement);
@@ -503,6 +550,7 @@ function remapActiveViewsAfterHide(context, hidden, replacement) {
 function adjustWorkbookViewsForDelete(context, deleted) {
     const remainingVisible = context.model.sheets.filter((sheet) => sheet.position !== deleted && sheet.state === 'visible');
     const replacementOriginal = remainingVisible[0]?.position ?? context.model.sheets.find(({ position }) => position !== deleted)?.position ?? 0;
+    retainCustomViewTargets(context, deleted, replacementOriginal);
     const replacement = replacementOriginal > deleted ? replacementOriginal - 1 : replacementOriginal;
     for (const view of workbookViews(context)) {
         for (const attribute of ['activeTab', 'firstSheet']) {
@@ -532,7 +580,7 @@ function relativeRelationshipTarget(sourcePart, targetPart) {
 function relationshipPartForSource(sourcePart) {
     return path.posix.join(path.posix.dirname(sourcePart), '_rels', `${path.posix.basename(sourcePart)}.rels`);
 }
-function clonePartGraph(entries, packageModel, sourceRoot, targetRoot, suffix) {
+export function cloneXlsxPartGraph(entries, packageModel, sourceRoot, targetRoot, suffix) {
     const mapping = new Map([[sourceRoot, targetRoot]]);
     const changed = new Set();
     const overrides = {};

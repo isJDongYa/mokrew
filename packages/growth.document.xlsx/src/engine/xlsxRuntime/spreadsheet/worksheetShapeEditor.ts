@@ -1,3 +1,4 @@
+import { freePaths, worksheetShapePresets, worksheetWordArt } from '@mokrew/document/drawing/worksheet-shapes';
 import { ooxmlElement, ooxmlName } from '@mokrew/document/opc/ooxml/xmlAst';
 
 type Name = { prefix: string; namespace: string };
@@ -6,11 +7,28 @@ type Attribute = { name: QName; value: string };
 type Node = {kind:'element'; name:QName; attributes:Attribute[]; children: (Node | {kind:'text'; value:string})[]};
 const makeElement = ooxmlElement as unknown as (name:QName, fields: Attribute[], children:Node[]) => Node;
 type ShapeEdit = {
+    flipH?: boolean; flipV?: boolean;
     kind: string; name?: unknown; geometry?: unknown; fill?: unknown; stroke?: unknown;
-    text?: unknown; color?: unknown; preset?: unknown;
+    text?: unknown; color?: unknown; preset?: unknown; marker?:unknown; points?:unknown; vertical?:boolean;
 };
-const geometries = new Set(['rect','roundRect','ellipse','triangle','diamond','rightArrow']);
-const wordArtPresets = new Set(['textArchUp','textArchDown','textWave1']);
+const wordArtPresets = new Set(worksheetWordArt);
+
+export function createShapeGeometry(prefix:string,namespace:string,geometry:string,points?:unknown) {
+    const a=(key:string,values:Record<string,string>={},children:Node[]=[])=>makeElement(ooxmlName(prefix,key,namespace),
+        Object.entries(values).map(([k,v])=>({name:ooxmlName('',k,''),value:v})),children);
+    if (!worksheetShapePresets.has(geometry)) throw new TypeError('Choose a supported worksheet shape');
+    if (!Object.hasOwn(freePaths,geometry)) return a('prstGeom',{prst:geometry},[a('avLst')]);
+    const vertices=points??freePaths[geometry];
+    if (!Array.isArray(vertices) || vertices.length<2 || vertices.length>1024) throw new Error('Invalid number of vertices');
+    const commands=vertices.map((pt,i)=>{
+        if (!pt || ![pt.x,pt.y].every(n=>Number.isFinite(n)&&n>=0&&n<=100)) throw new Error('Invalid shape vertex');
+        return a(i?'lnTo':'moveTo',{},[a('pt',{x:String(Math.round(pt.x*100)),y:String(Math.round(pt.y*100))})]);
+    });
+    if (geometry==='curve' && commands.length===4) commands.splice(1,3,a('cubicBezTo',{},commands.slice(1).flatMap(c=>c.children as Node[])));
+    if (geometry==='freeform') commands.push(a('close'));
+    return a('custGeom',{},[a('avLst'),a('gdLst'),a('ahLst'),a('cxnLst'),a('rect',{l:'l',t:'t',r:'r',b:'b'}),
+        a('pathLst',{},[a('path',{w:'10000',h:'10000',fill:geometry==='freeform'?'norm':'none'},commands)])]);
+}
 
 function color(value: unknown, fallback: string): string {
     const rgb = typeof value === 'string' ? value.replace(/^#/u,'') : fallback;
@@ -26,13 +44,15 @@ function title(value: unknown, fallback: string): string {
 }
 
 export function createWorksheetShape(edit: ShapeEdit, id: string, drawing: Name, art: Name) {
-    const plain = edit.kind === 'sheet.addShape', wordArt = edit.kind === 'sheet.addWordArt';
+    const box=edit.geometry==='textBox'||edit.geometry==='verticalTextBox';
+    const connector=/^(?:straight|curved|bent)Connector/u.test(String(edit.geometry));
+    const plain = edit.kind === 'sheet.addShape'&&!box, wordArt = edit.kind === 'sheet.addWordArt';
     const geometry = plain ? String(edit.geometry ?? 'rect') : 'rect';
-    if (!geometries.has(geometry)) throw new TypeError('Choose a supported worksheet shape');
+    if (edit.marker!==undefined && !['line','arrow','double'].includes(String(edit.marker))) throw new TypeError('Invalid connector marker');
     const preset = String(edit.preset ?? 'textArchUp');
     if (wordArt && !wordArtPresets.has(preset)) throw new TypeError('Choose a supported WordArt preset');
-    const text = edit.text === undefined && plain ? '' : edit.text;
-    if (typeof text !== 'string' || (!plain && !text.trim()) || text.length > (wordArt ? 160 : 4096)
+    const text = edit.text === undefined && (plain||box) ? '' : edit.text;
+    if (typeof text !== 'string' || (!plain && !box && !text.trim()) || text.length > (wordArt ? 160 : 4096)
         || /[\x00-\x08\x0B\x0C\x0E-\x1F]/u.test(text) || wordArt && /[\r\n\t]/u.test(text)) {
         throw new TypeError(wordArt ? 'Enter one line of WordArt text' : 'Enter valid worksheet drawing text');
     }
@@ -43,15 +63,19 @@ export function createWorksheetShape(edit: ShapeEdit, id: string, drawing: Name,
     const xdr = make(drawing), a = make(art);
     const solid = (value: unknown, fallback: string) => a('solidFill',{},[a('srgbClr',{val:color(value,fallback)})]);
     const style = xdr('spPr',{},[
-        a('prstGeom',{prst:geometry},[a('avLst')]),
-        wordArt ? a('noFill') : solid(edit.fill,plain ? 'BFDBEC' : 'FFFFFF'),
-        a('ln',{w:'12700'},[wordArt ? a('noFill') : solid(edit.stroke,plain ? '487991' : '717C86')]),
+        ...(connector && (edit.flipH||edit.flipV) ? [a('xfrm',{flipH:edit.flipH?'1':'0',flipV:edit.flipV?'1':'0'})] : []),
+        createShapeGeometry(art.prefix,art.namespace,geometry,edit.points),
+        wordArt || connector || geometry==='curve' || geometry==='scribble' ? a('noFill') : solid(edit.fill,plain ? 'BFDBEC' : 'FFFFFF'),
+        a('ln',{w:'12700'},[wordArt ? a('noFill') : solid(edit.stroke,plain ? '487991' : '717C86'),
+            ...(edit.marker==='double'?[a('headEnd',{type:'triangle'})]:[]),
+            ...(edit.marker==='double'||edit.marker==='arrow'?[a('tailEnd',{type:'triangle'})]:[])]),
     ]);
     const children = [xdr('nvSpPr',{},[xdr('cNvPr',{id,name}),xdr('cNvSpPr',plain ? {} : {txBox:'1'})]),style];
-    if (text) {
+    if (connector) return xdr('cxnSp',{},[xdr('nvCxnSpPr',{},[xdr('cNvPr',{id,name}),xdr('cNvCxnSpPr')]),style]);
+    if (text || box) {
         const properties = wordArt ? a('bodyPr',{wrap:'none',anchor:'ctr',fromWordArt:'1',lIns:'0',tIns:'0',rIns:'0',bIns:'0'},[
             a('prstTxWarp',{prst:preset},[a('avLst')]),a('noAutofit'),
-        ]) : a('bodyPr',{wrap:'square',anchor:plain ? 'ctr':'t'},[a('noAutofit')]);
+        ]) : a('bodyPr',{wrap:'square',anchor:plain ? 'ctr':'t',...((edit.vertical || edit.geometry==='verticalTextBox')?{vert:'eaVert'}:{})},[a('noAutofit')]);
         const paragraphs = text.split(/\r\n?|\n/u).map(line => {
             const style = a('rPr',{sz:wordArt ? '2800':'1350',...(wordArt ? {b:'1'} : {})},[
                 solid(edit.color,wordArt ? '125A7C':'243845'),a('latin',{typeface:'Arial'}),

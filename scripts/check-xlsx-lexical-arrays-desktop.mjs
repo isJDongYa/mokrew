@@ -7,7 +7,7 @@ const name = 'xlsx-76-native-lexical-closures.xlsx';
 export const xlsxLexicalArraysFixtures = [name];
 const cell = ref => `.worksheet-grid td[data-cell="${ref}"]`;
 const address = '.worksheet-formula > input:first-child';
-const formula = '.worksheet-formula > input:last-child';
+const formula = '.worksheet-formula-input';
 
 export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until,
   gridValue, project, host, tree, ui, hit, pressEnter, resize, shot, passed, savedChecklistSamples }) {
@@ -55,6 +55,10 @@ export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reope
     const revision=(await host.runtime.dispatch('document.status',{id})).revision;
     await pressEnter(formula,value);
     await until(async () => (await host.runtime.dispatch('document.status',{id})).revision>revision,'native edit at '+ref);
+    // The revision can advance while the old grid is still committing. Enter moves down on these sheets.
+    const next = ref.replace(/\d+$/u,row=>String(Number(row)+1));
+    await until(() => evaluate('Boolean(' + ui('.worksheet-grid[data-entry-mode="ready"] td.worksheet-active-cell[data-cell="'+next+'"]') + ')'),
+      'the committed grid moved from '+ref+' to '+next);
   };
   await mutate('B3','40');
   for (const [ref,value] of Object.entries({H15:46,I14:50,K14:41,M14:104})) await shown(ref,value);
@@ -76,8 +80,9 @@ export async function checkXlsxLexicalArrays({ openOffice, activeDocument, reope
   assert.equal(from(written,'I14').formula.text,from(initial,'I14').formula.text);
   assert.equal(from(written,'H17').formula.text,from(initial,'H17').formula.text);
   assert.deepEqual(written.ast().workbook.definedNames,ast.workbook.definedNames);
-  await reopenSavedOffice(name,cell('A1'));
-  await gridValue('Array lab','A1','Basin sampling lab');
+  // Reopening restores the last viewport. A1 may be outside the virtualized window.
+  await reopenSavedOffice(name,'.worksheet-grid td[data-cell]');
+  await shown('A1','Basin sampling lab');
   for (const [ref,value] of Object.entries({H15:46,I15:23,K15:14,N14:4,D23:3})) await shown(ref,value);
   await shot('xlsx-76-reopened-array-closures');
   if (savedChecklistSamples) copyFileSync(path,join(savedChecklistSamples,'xlsx-76-native-lexical-arrays-reopened.xlsx'));

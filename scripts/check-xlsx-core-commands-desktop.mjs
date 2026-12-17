@@ -6,7 +6,7 @@ const fixture = 'xlsx-47-retention-draft-journey.xlsx';
 export const xlsxCoreCommandFixtures = [fixture];
 const grid = '.worksheet-grid:not([hidden])';
 const nameBox = '.worksheet-formula:not([hidden]) > input:first-child';
-const formulaBar = '.worksheet-formula:not([hidden]) > input:last-child';
+const formulaBar = '.worksheet-formula:not([hidden]) > .worksheet-formula-input';
 const editing = '.worksheet-formula-editing:not([hidden])';
 const currentTab = '[data-view=document] .tab[data-active=true]';
 const cell = address => grid + ' td[data-cell=' + JSON.stringify(address) + ']';
@@ -22,7 +22,7 @@ export async function checkXlsxCoreCommands({ openOffice, reopenSavedOffice, sav
   const value = address => evaluate(ui(cell(address)) + '?.textContent.trim()');
   const select = async (reference, active = reference) => {
     await pressEnter(nameBox, reference);
-    await until(() => evaluate(`${ui(nameBox)}?.value === ${JSON.stringify(reference)}
+    await until(() => evaluate(`${ui(nameBox)}?.value === ${JSON.stringify(active)}
       && Boolean(${ui(cell(active) + '.worksheet-active-cell')})`), 'active worksheet selection ' + reference);
   };
   const showFormula = () => until(() => evaluate(`${ui(formulaBar)}?.value === '=C3+C4'
@@ -54,7 +54,7 @@ export async function checkXlsxCoreCommands({ openOffice, reopenSavedOffice, sav
   assert.equal((await status()).mode, 'edit');
   passed('XLSX-E001');
 
-  await select('B2:C4', 'C4');
+  await select('B2:C4', 'B2');
   const highlighted = grid + ' td[aria-selected="true"]';
   assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(highlighted)}),
     cell => cell.dataset.cell).sort()`), ['B2', 'B3', 'B4', 'C2', 'C3', 'C4']);
@@ -64,6 +64,8 @@ export async function checkXlsxCoreCommands({ openOffice, reopenSavedOffice, sav
   await select('C2');
   const beforeFormula = await status();
   await pressEnter(formulaBar, '=C3+C4');
+  await until(() => evaluate('Boolean('+ui(cell('C3')+'.worksheet-active-cell')+')'),'Enter commits the formula and advances to C3');
+  await select('C2');
   await showFormula();
   const afterFormula = await status();
   assert.equal(afterFormula.cursor, beforeFormula.cursor + 1);

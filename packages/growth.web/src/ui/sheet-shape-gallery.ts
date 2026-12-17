@@ -1,0 +1,137 @@
+import { renderWordArt } from './word-art.js';
+import { sheetAddress } from '@mokrew/document/sheet-layout';
+import { worksheetShapeGroups, worksheetWordArt, type ShapeTile } from '@mokrew/document/drawing/worksheet-shapes';
+import { button,element } from './dom.js';
+import type { OfficeTools, Fields } from './office-ribbon.js';
+import { shapePreview } from './sheet-shape-preview.js';
+
+type Host=()=>HTMLElement|undefined;
+type Tool='shape'|'text'|'art';
+const placements=new WeakMap<HTMLElement,AbortController>();
+
+export function openShapeGallery(tools:OfficeTools,anchor:HTMLElement,onChoose:(item:ShapeTile)=>void,change=false) {
+  const pane=element('div','menu sheet-shape-gallery');
+  pane.setAttribute('role','dialog');
+  pane.setAttribute('aria-label',tools.label(['形状','Shapes']));
+  const choices:HTMLButtonElement[]=[];
+  if(!change)pane.append(element('strong','',tools.label(['预设','Presets'])));
+  for(const group of worksheetShapeGroups) {
+    const grid=element('div','sheet-shape-grid');
+    for (const tile of group.items) {
+      if (change && (tile.marker || tile.geometry.endsWith('extBox'))) continue;
+      const label=tools.label([tile.label,tile.english]);
+      const option=button(label,()=>{tools.app.popups.close();onChoose(tile)},undefined,'flat-button');
+      option.dataset.preset=tile.geometry;
+      option.dataset.tile=String(tile.index);
+      option.title=label;
+      option.replaceChildren(shapePreview(tile.geometry,24,21,{marker:tile.marker}));
+      choices.push(option);grid.append(option);
+    }
+    if (grid.childElementCount) pane.append(element('strong','',tools.label(group.caption)),grid);
+  }
+  pane.onkeydown=e=>{
+    const index=choices.indexOf(document.activeElement as HTMLButtonElement);
+    if (index<0) return;
+    const columns=getComputedStyle(choices[index]!.parentElement!).gridTemplateColumns.split(' ').length;
+    const step=({ArrowRight:1,ArrowLeft:-1,ArrowUp:-columns,ArrowDown:columns} as Record<string,number>)[e.key];
+    if (!step) return;
+    e.preventDefault();e.stopPropagation();choices[index+step]?.focus();
+  };
+  tools.app.popups.open(anchor.getBoundingClientRect(),pane);
+  choices[0]?.focus();
+}
+
+export function shapeTools(tools:OfficeTools,sheetId:string|undefined,grid:Host,disabled:boolean) {
+  function place(kind:Tool,tile?:ShapeTile,preset?:string) {
+    const surface=grid();
+    if (!surface || !sheetId) return;
+    placements.get(surface)?.abort();
+    const events=new AbortController(),opts={signal:events.signal,capture:true};
+    placements.set(surface,events);
+    const preview=element('div','sheet-shape-placement');
+    if (tile) preview.append(shapePreview(tile.geometry,140,90,{marker:tile.marker}));
+    surface.classList.add('is-placing-shape');
+    surface.focus({preventScroll:true});
+    let start:{x:number;y:number;ref:string;box:DOMRect;scale:number}|undefined;
+    const points:{x:number;y:number}[]=[];
+    const observer=new MutationObserver(()=>{if (!surface.isConnected) events.abort()});
+    observer.observe(document.body,{childList:true,subtree:true});
+    events.signal.onabort=()=>{observer.disconnect();surface.classList.remove('is-placing-shape');preview.remove()};
+    window.addEventListener('keydown',e=>{
+      if (e.key==='Escape') {e.stopImmediatePropagation();e.preventDefault();events.abort()}
+    },opts);
+    window.addEventListener('pointerdown',e=>{
+      const td=e.target instanceof Element && e.target.closest<HTMLElement>('td[data-cell]');
+      if (!td||!surface.contains(td)||e.button!==0) {events.abort();return}
+      e.preventDefault();e.stopImmediatePropagation();
+      const box=td.getBoundingClientRect();
+      start={x:e.clientX,y:e.clientY,box,ref:td.dataset.cell!,scale:box.width/Math.max(1,td.offsetWidth)};
+      points.push(start);
+      document.body.append(preview);
+    },opts);
+    window.addEventListener('pointermove',e=>{
+      if (!start) return;
+      e.stopImmediatePropagation();
+      const p=points.at(-1)!;
+      if (points.length<1023 && Math.hypot(e.clientX-p.x,e.clientY-p.y)>4) points.push({x:e.clientX,y:e.clientY});
+      Object.assign(preview.style,{left:Math.min(start.x,e.clientX)+'px',top:Math.min(start.y,e.clientY)+'px',
+        width:Math.abs(e.clientX-start.x)+'px',height:Math.abs(e.clientY-start.y)+'px'});
+    },opts);
+    window.addEventListener('pointerup',e=>{
+      if (!start) return;
+      e.preventDefault();e.stopImmediatePropagation();events.abort();
+      const dx=e.clientX-start.x,dy=e.clientY-start.y;
+      const atX=Math.min(start.x,e.clientX),atY=Math.min(start.y,e.clientY);
+      const td=document.elementFromPoint(atX,atY)?.closest<HTMLElement>('td[data-cell]');
+      const location=sheetAddress(td?.dataset.cell??start.ref);
+      if (!location) return;
+      const rect=td?.getBoundingClientRect()??start.box;
+      const scale=start.scale;
+      const from={...location,columnOffset:Math.max(0,Math.round((atX-rect.left)/scale)),rowOffset:Math.max(0,Math.round((atY-rect.top)/scale))};
+      const click=Math.hypot(dx,dy)<5;
+      const width=click?(kind==='shape'?154:264):Math.max(2,Math.round(Math.abs(dx)/scale));
+      const height=click?(kind==='shape'?78:92):Math.max(2,Math.round(Math.abs(dy)/scale));
+      const anchor={kind:'oneCell',from,width,height};
+      const wordArt=kind==='art',box=kind==='text' || tile?.geometry==='textBox' || tile?.geometry==='verticalTextBox';
+      const description=tile ? tools.label([tile.label,tile.english]) : tools.label(wordArt?['艺术字','WordArt']:['文本框','Text box']);
+      const used=new Set(Array.from(surface.querySelectorAll<HTMLElement>('[data-drawing-name]'),n=>n.dataset.drawingName));
+      let name=description;
+      for(let i=2;used.has(name);i++) name=description+' '+i;
+      const insert=(props:Fields)=>tools.dispatch({kind:'sheet.'+(wordArt?'addWordArt':box?'addTextBox':'addShape'),sheetId,name,anchor,...props});
+      if (wordArt||box) {
+        const title=tools.label(wordArt?['艺术字正文','WordArt text']:['文本框内容','Text box contents']);
+        tools.app.form(rect,[{id:'text',label:title,type:wordArt?'text':'textarea',value:''}],
+          ({text})=>insert({text,...(wordArt?{preset}:{vertical:tile?.geometry==='verticalTextBox'})}));
+      } else if (tile) {
+        const details:Fields={geometry:tile.geometry,fill:'#bfdbec'};
+        if (tile.marker) details.marker=tile.marker;
+        if ((tile.geometry==='freeform'||tile.geometry==='scribble')&&!click && points.length>2) {
+          const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
+          const x0=Math.min(...xs),y0=Math.min(...ys);
+          const w=Math.max(1,Math.max(...xs)-x0),h=Math.max(1,Math.max(...ys)-y0);
+          details.points=points.map(p=>({x:(p.x-x0)*100/w,y:(p.y-y0)*100/h}));
+        }
+        tools.app.act(()=>insert(details));
+      }
+    },opts);
+  }
+  return [
+    tools.action(['形状','Shapes'],'shapes',anchor=>openShapeGallery(tools,anchor,tile=>place('shape',tile)),{disabled}),
+    tools.menu(['文本框','Text box'],'text-cursor-input',[
+      {label:tools.label(['横向文本框','Horizontal text box']),disabled,run:()=>place('text')},
+      {label:tools.label(['竖向文本框','Vertical text box']),disabled,run:()=>place('text',
+        worksheetShapeGroups.flatMap(g=>g.items).find(t=>t.geometry==='verticalTextBox'))},
+    ],false,'position'),
+    tools.action(['艺术字','WordArt'],'type',anchor=>{
+      const gallery=element('div','menu sheet-art-gallery');
+      const labels='上弧 下弧 波形 反向波形 双波形 圆形 按钮 三角形 倒三角形 上尖角 下尖角 内环 外环 上弯 下弯 膨胀 收缩 向右渐缩 向左渐缩 左斜 右斜 上阶梯 下阶梯'.split(' ');
+      worksheetWordArt.forEach((name,i)=>{
+        const b=button(tools.label([labels[i]!,name]),()=>{tools.app.popups.close();place('art',undefined,name)},undefined,'flat-button');
+        const visual=renderWordArt({wordArtPreset:name,paragraphs:[{runs:[{text:'Art',fontSize:14,color:'#3679ad',bold:true}]}]},62,38)
+          ??element('span','','A');
+        b.replaceChildren(visual,element('small','',tools.label([labels[i]!,name])));gallery.append(b);
+      });
+      tools.app.popups.open(anchor.getBoundingClientRect(),gallery);
+    },{disabled})
+  ];
+}

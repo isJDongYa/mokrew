@@ -119,13 +119,13 @@ function requiredUnsignedAttribute(element, name) {
     const raw = getOoxmlAttribute(element, undefined, name);
     if (raw === undefined)
         throw new Error(`XLSX smart tag ${name} is required`);
-    if (!/^(?:0|[1-9]\d*)$/u.test(raw))
+    if (!/^(?:\+?\d+|-0+)$/u.test(raw.trim()))
         throw new Error(`XLSX smart tag ${name} must be an unsigned integer`);
     const value = Number(raw);
     if (!Number.isSafeInteger(value) || value > 0xFFFF_FFFF) {
         throw new Error(`XLSX smart tag ${name} exceeds unsignedInt`);
     }
-    return value;
+    return value || 0;
 }
 function booleanAttribute(element, name, defaultValue) {
     const raw = getOoxmlAttribute(element, undefined, name);

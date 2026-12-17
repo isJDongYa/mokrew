@@ -1,7 +1,12 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/preview/wordDrawing.mjs
+import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
+import { readChartStyleChoice } from './chartSourceStyles.js';
+import { chart2012,importNativeChartFilter } from './chartFilter.js';
+import { parseXlsxPaperSetup } from './worksheetPrint.js';
+import { readChartLayout } from './chartManualLayout.js';
+import { textParagraphs } from './worksheetDrawingSource.js';
 import { getOoxmlAttribute, parseOoxmlXml, } from '@mokrew/document/opc/ooxml/index';
-import { parseRelationships } from '@mokrew/document/opc/projection/xml';
 const CHART_PLOTS = new Map([
     ['areaChart', 'area'],
     ['area3DChart', 'area'],
@@ -26,6 +31,8 @@ const AXIS_TYPES = new Map([
     ['serAx', 'series'],
     ['valAx', 'value'],
 ]);
+const chartExNamespace='http://schemas.microsoft.com/office/drawing/2014/chartex';
+const chartExVocabularies=new Set([chartExNamespace,ns.drawingml,ns.strictDrawingml]);
 const CHARTEX_PLOTS = new Map([
     ['boxWhisker', 'box-whisker'],
     ['clusteredColumn', 'clustered-column'],
@@ -37,40 +44,70 @@ const CHARTEX_PLOTS = new Map([
     ['waterfall', 'waterfall'],
 ]);
 export function parseWordChartContent(pkg, partPath) {
-    const xml = pkg.readText(partPath);
-    if (!xml)
-        return undefined;
-    const root = firstElement(parseOoxmlXml(xml));
-    if (root?.name.namespaceUri === 'http://schemas.microsoft.com/office/drawing/2014/chartex') {
+    const root = parsePartRoot(pkg, partPath);
+    if (!root) return undefined;
+    if (root?.name.namespaceUri === chartExNamespace) {
         return parseChartExContent(root);
     }
     const chart = firstDescendant(root, 'chart') ?? root;
-    const plotArea = firstDescendant(chart, 'plotArea');
-    const plots = childElements(plotArea)
-        .filter((element) => CHART_PLOTS.has(element.name.localName))
-        .map(parseChartPlot);
+    let plotArea = firstDescendant(chart, 'plotArea');
+    const mask=childElements(firstChild(chart,'extLst'),'ext').find(n=>getOoxmlAttribute(n,'','uri')==='urn:mokrew:xlsx:chart-selection:1');
+    const hidden=firstChild(mask,'hidden');
+    let native;
+    if(!hidden&&plotArea&&(descendants(plotArea,'ser').some(n=>n.name.namespaceUri===chart2012)||
+        descendants(plotArea,'fullRef').some(n=>n.name.namespaceUri===chart2012))){
+        plotArea=structuredClone(plotArea);
+        native=importNativeChartFilter(plotArea);
+    }
+    const sources=childElements(hidden,'source');
+    const plots = childElements(plotArea).flatMap((element,index)=>{
+        if(!CHART_PLOTS.has(element.name.localName))return [];
+        const source=sources.find(s=>s.name.namespaceUri===hidden.name.namespaceUri&&Number(getOoxmlAttribute(s,'','plot'))===index
+            &&getOoxmlAttribute(s,'','kind')===element.name.localName);
+        const original=childElements(source,'ser');
+        return [parseChartPlot(original.length?{...element,children:[
+            ...element.children.filter(n=>n.name?.localName!=='ser'),...original,
+        ]}:element)];
+    });
     const axes = childElements(plotArea)
         .filter((element) => AXIS_TYPES.has(element.name.localName))
         .map(parseChartAxis);
     const title = drawingText(firstChild(chart, 'title'));
     const titleSource = chartTextSource(firstChild(chart, 'title'));
-    const builtInStyle = integerValue(firstChild(root, 'style'));
+    const titleRich=firstChild(firstChild(firstChild(chart,'title'),'tx'),'rich');
+    const choice = readChartStyleChoice(root);
+    const builtInStyle = choice?.style ?? integerValue(firstChild(root, 'style'));
     const legendElement = firstChild(chart, 'legend');
     const legendPosition = chartLegendPosition(valueOf(firstChild(legendElement, 'legendPos')));
     const legendOverlay = booleanValue(firstChild(legendElement, 'overlay'));
+    const indices=key=>(getOoxmlAttribute(hidden,'',key)||'').split(' ').filter(v=>/^\d{1,5}$/u.test(v)).map(Number);
     const plotVisibleOnly = booleanValue(firstChild(chart, 'plotVisOnly'));
     const displayBlanksAs = valueOf(firstChild(chart, 'dispBlanksAs'));
+    const pageSetup = firstChild(firstChild(root, 'printSettings'), 'pageSetup');
     const pivotSource = textValue(firstChild(firstChild(root, 'pivotSource'), 'name'));
+    const manualLayout=readChartLayout(plotArea);
+    const titleLayout=readChartLayout(firstChild(chart,'title'));
+    const legendLayout=readChartLayout(legendElement);
     return {
         format: 'classic',
+        ...(manualLayout&&{manualLayout}),
+        ...(titleLayout&&{titleLayout}),
+        ...(pageSetup && {printSettings: {pageSetup: parseXlsxPaperSetup(pageSetup)}}),
+        ...(hidden?{hiddenCategories:indices('categories'),hiddenSeries:indices('series')}:native&&{...native,pointIndicesAreVisible:true}),
         ...(title ? { title } : {}),
+        ...(titleRich?{titleParagraphs:textParagraphs(titleRich)}:{}),
         ...(titleSource ? { titleSource } : {}),
+        ...(firstChild(plotArea,'dTable')?{dataTable:true}:{}),
+        elementAppearance:{chart:chartColors(root),plot:chartColors(plotArea),title:chartColors(firstChild(chart,'title')),legend:chartColors(legendElement)},
         ...(builtInStyle !== undefined ? { builtInStyle } : {}),
+        ...(choice && {styleChoice:choice.info}),
         plots,
         axes,
         ...(pivotSource ? { pivotSource } : {}),
+        ...(firstChild(legendElement,'legendEntry')?{explicitLegendEntries:true}:{}),
         ...(legendElement ? {
             legend: {
+                ...(legendLayout&&{manualLayout:legendLayout}),
                 ...(legendPosition ? { position: legendPosition } : {}),
                 ...(legendOverlay === undefined ? {} : { overlay: legendOverlay }),
             },
@@ -269,11 +306,9 @@ export function parseWordDiagramContent(pkg, input) {
     const dataRoot = parsePartRoot(pkg, input.data);
     if (!dataRoot)
         return undefined;
-    const dataRelationships = parseRelationships(pkg, input.data);
-    const drawing = [...dataRelationships.values()]
-        .find(({ type }) => type.endsWith('/diagramDrawing'))?.target;
-    const nodes = descendants(dataRoot, 'pt').map(parseDiagramNode);
-    const connections = descendants(dataRoot, 'cxn').map(parseDiagramConnection);
+    const drawing = input.drawing;
+    const nodes = input.points.map(parseDiagramNode);
+    const connections = input.edges.map(parseDiagramConnection);
     const layoutRoot = input.layout ? parsePartRoot(pkg, input.layout) : undefined;
     const styleRoot = input.quickStyle ? parsePartRoot(pkg, input.quickStyle) : undefined;
     const colorsRoot = input.colors ? parsePartRoot(pkg, input.colors) : undefined;
@@ -306,7 +341,8 @@ function parseChartPlot(element) {
     const grouping = valueOf(firstChild(element, 'grouping'));
     const scatterStyle = valueOf(firstChild(element, 'scatterStyle'));
     const radarStyle = valueOf(firstChild(element, 'radarStyle'));
-    const holeSize = numberValue(firstChild(element, 'holeSize'));
+    const hole = firstChild(element, 'holeSize');
+    const holeSize = hole && finiteNumber(valueOf(hole)?.replace(/%$/u, ''));
     const firstSliceAngle = numberValue(firstChild(element, 'firstSliceAng'));
     const varyColors = booleanValue(firstChild(element, 'varyColors'));
     const labels = firstChild(element, 'dLbls');
@@ -317,6 +353,10 @@ function parseChartPlot(element) {
             : {}),
         ...(grouping ? { grouping } : {}),
         ...(scatterStyle ? { scatterStyle } : {}),
+        ...(firstChild(element,'marker')?{markers:booleanValue(firstChild(element,'marker'))}:{}),
+        ...(firstChild(element,'ofPieType')?{pieVariant:valueOf(firstChild(element,'ofPieType'))}:{}),
+        ...(element.name.localName==='pie3DChart'?{pieVariant:'3d'}:{}),
+        ...Object.fromEntries(['dropLines','hiLowLines','upDownBars'].filter(key=>firstChild(element,key)).map(key=>[key,true])),
         ...(radarStyle ? { radarStyle } : {}),
         ...(holeSize === undefined ? {} : { holeSize }),
         ...(firstSliceAngle === undefined ? {} : { firstSliceAngle }),
@@ -339,6 +379,8 @@ function parseChartSeries(element) {
     const xData = referenceData(xSource, 'number');
     const yData = referenceData(ySource, 'number');
     const bubbleData = referenceData(bubbleSource, 'number');
+    const sparsePoints=Object.fromEntries(Object.entries({categories:categoryData,values:valueData,xValues:xData,yValues:yData,bubbleSizes:bubbleData})
+        .flatMap(([key,data])=>data.sparse?[ [key,data.sparse] ]:[]));
     const smooth = booleanValue(firstChild(element, 'smooth'));
     const marker = valueOf(firstDescendant(firstChild(element, 'marker'), 'symbol'));
     const trendlines = childElements(element, 'trendline').map(line => ({
@@ -355,6 +397,11 @@ function parseChartSeries(element) {
         ...(firstChild(item, 'plus') ? { plus: referenceData(firstChild(item, 'plus'), 'number') } : {}),
         ...(firstChild(item, 'minus') ? { minus: referenceData(firstChild(item, 'minus'), 'number') } : {}) }));
     return {
+        ...chartColors(element),
+        pointColors:Object.fromEntries(childElements(element,'dPt').map(n=>{
+            const source=descendants(n,'sourcePoint').find(item=>item.name.namespaceUri==='urn:mokrew:xlsx:source-point:1');
+            return [integerValue(source)??integerValue(firstChild(n,'idx')),chartColors(n)];
+        })),
         index: integerValue(firstChild(element, 'idx')) ?? 0,
         order: integerValue(firstChild(element, 'order')) ?? 0,
         ...(nameData.values[0] ? { name: String(nameData.values[0]) } : {}),
@@ -366,6 +413,7 @@ function parseChartSeries(element) {
         ...(bubbleData.formula ? { bubbleSizeFormula: bubbleData.formula } : {}),
         categories: categoryData.values.map(String),
         values: valueData.values,
+        ...(Object.keys(sparsePoints).length?{sparsePoints}:{}),
         ...(xData.values.length ? { xValues: xData.values } : {}),
         ...(yData.values.length ? { yValues: yData.values } : {}),
         ...(bubbleData.values.length ? { bubbleSizes: bubbleData.values } : {}),
@@ -384,6 +432,7 @@ function parseSeriesLabels(labels) {
         position: valueOf(firstChild(labels, 'dLblPos')),
         hidden: booleanValue(firstChild(labels, 'delete')) === true,
         showValue: booleanValue(firstChild(labels, 'showVal')) === true,
+        ...(firstChild(labels, 'showPercent') && {showPercent: booleanValue(firstChild(labels, 'showPercent')) === true}),
         showCategory: booleanValue(firstChild(labels, 'showCatName')) === true,
         showSeries: booleanValue(firstChild(labels, 'showSerName')) === true,
         separator: textValue(firstChild(labels, 'separator')) || undefined,
@@ -416,6 +465,7 @@ function parseChartAxis(element) {
     return {
         id,
         ...(booleanValue(firstChild(element, 'delete')) === true ? { hidden: true } : {}),
+        majorGridlines:Boolean(firstChild(element,'majorGridlines')),
         type: AXIS_TYPES.get(element.name.localName) ?? 'value',
         ...(position ? { position } : {}),
         ...(title ? { title } : {}),
@@ -436,6 +486,8 @@ function parseDiagramNode(element) {
     return {
         id: valueOf(element, 'modelId') ?? '',
         type: diagramNodeType(rawType),
+        ...stringProperty('connectionId',valueOf(element,'cxnId')),
+        ...optionalBooleanAttribute(properties,'coherent3DOff','coherent3DOff'),
         text: descendants(firstChild(element, 't'), 't').map(textValue).join(''),
         ...stringProperty('presentationAssociationId', valueOf(properties, 'presAssocID')),
         ...stringProperty('styleLabel', valueOf(properties, 'styleLbl')),
@@ -449,7 +501,9 @@ function parseDiagramConnection(element) {
     const destinationOrder = integerAttribute(element, 'destOrd');
     return {
         id: valueOf(element, 'modelId') ?? '',
-        type: diagramConnectionType(valueOf(element, 'type')),
+        type: diagramConnectionType(valueOf(element, 'type') ?? 'parOf'),
+        ...stringProperty('parentTransitionId',valueOf(element,'parTransId')),
+        ...stringProperty('siblingTransitionId',valueOf(element,'sibTransId')),
         sourceId: valueOf(element, 'srcId') ?? '',
         destinationId: valueOf(element, 'destId') ?? '',
         ...(sourceOrder === undefined ? {} : { sourceOrder }),
@@ -486,6 +540,7 @@ function referenceData(element, kind) {
     return {
         ...(formula ? { formula } : {}),
         values,
+        ...(seen.length<count&&{sparse:{count,indices:seen}}),
         ...(numberFormat ? { numberFormat } : {}),
     };
 }
@@ -571,7 +626,8 @@ function firstElement(parent) {
 function childElements(parent, localName) {
     if (!parent)
         return [];
-    return parent.children.filter((node) => (node.kind === 'element' && (!localName || node.name.localName === localName)));
+    return parent.children.filter((node) => (node.kind === 'element' && (!localName || node.name.localName === localName)
+        && (parent.name?.namespaceUri !== chartExNamespace || chartExVocabularies.has(node.name.namespaceUri))));
 }
 function firstChild(parent, localName) {
     return childElements(parent, localName)[0];
@@ -627,6 +683,7 @@ function booleanLexical(value) {
     return value !== '0' && value !== 'false' && value !== 'off';
 }
 function parsePartRoot(pkg, partPath) {
+    if (pkg.readXmlPart && pkg.hasPart(partPath)) return firstElement(pkg.readXmlPart(partPath));
     const xml = pkg.readText(partPath);
     return xml ? firstElement(parseOoxmlXml(xml)) : undefined;
 }
@@ -667,4 +724,15 @@ function isString(value) {
 }
 function isNumber(value) {
     return typeof value === 'number' && Number.isFinite(value);
+}
+
+
+function chartColors(element){
+    const shape=firstChild(element,'spPr');
+    const color=node=>{
+        const value=valueOf(firstChild(firstChild(node,'solidFill'),'srgbClr'));
+        return /^[a-f0-9]{6}$/iu.test(value)?'#'+value:undefined;
+    };
+    return {fillColor:color(shape),lineColor:color(firstChild(shape,'ln')),
+      ...(firstChild(firstChild(shape,'effectLst'),'outerShdw')?{shadow:true}:{})};
 }

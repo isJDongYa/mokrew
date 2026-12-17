@@ -11,8 +11,8 @@ export const xlsxAstEditorFixtures = [ledger, formulas, chartAuthoringFixture, w
 const worksheet = 'workbook:sheet:1';
 const grid = '.worksheet-grid:not([hidden])';
 const nameBox = '.worksheet-formula:not([hidden]) > input:first-child';
-const formulaField = '.worksheet-formula-editing > input:last-child';
-const inlineEditor = '.worksheet-editing .worksheet-active-cell input';
+const formulaField = '.worksheet-formula-editing > .worksheet-formula-input';
+const inlineEditor = '.worksheet-editing .worksheet-cell-input';
 const undo = '.office-quick-actions button[aria-label="撤销"]:not(:disabled)';
 
 export async function checkXlsxAstEditor(context) {
@@ -29,7 +29,7 @@ export async function checkXlsxAstEditor(context) {
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   };
   const enableEditing = async () => {
-    await hit('enter native XLSX editing', '.document-mode[aria-label="编辑"]');
+    if (!await evaluate('Boolean('+ui('.worksheet-formula-editing')+')')) await hit('enter native XLSX editing', '.document-mode[aria-label="编辑"]');
     await supports(formulaField, 'editable formula bar');
   };
   async function key(name, code) {
@@ -194,10 +194,11 @@ export async function checkXlsxAstEditor(context) {
   const originalSheet = await retiredSheet();
   await evaluate(ui(retiredTab) + ".dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true}))");
   await hit('remove the original worksheet', '[role=menuitem][aria-label="删除工作表"]');
+  await hit('confirm removing the original worksheet','.sheet-tab-dialog[open] button[aria-label="删除"]');
   await until(() => evaluate('!' + ui(retiredTab)), 'the old worksheet tab is removed from rendering');
   await gridValue('Linked summary', 'B2', '#REF!');
   const addSameName = async () => {
-    await hit('create a worksheet using the former label', '.worksheet-new-tab');
+    await evaluate(ui('.worksheet-new-tab')+'.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}))');
     const input = '.form-popover input[aria-label="工作表名"]';
     await supports(input, 'worksheet name field is visible');
     await evaluate("(() => { const input = " + ui(input) + "; input.value = 'Retired'; "

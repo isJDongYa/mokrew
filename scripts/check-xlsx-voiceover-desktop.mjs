@@ -9,7 +9,7 @@ const updated = 'North pier budget';
 const surface = '.worksheet-grid:not([hidden])';
 const ribbon = '.document-ribbon:not([hidden])';
 const address = '.worksheet-formula > input:first-child';
-const formula = '.worksheet-formula > input:last-child';
+const formula = '.worksheet-formula-input';
 export const xlsxVoiceOverFixtures = [workbook];
 
 export async function checkXlsxVoiceOver({ openOffice, reopenSavedOffice, saveDocument, hit, pressEnter, evaluate,

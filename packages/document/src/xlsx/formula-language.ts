@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/formulaLanguage.mjs
+import { parseXlsxNumberLiteral } from './number-literal.js';
+export { parseXlsxNumberLiteral, serializeXlsxNumberLiteral } from './number-literal.js';
 import { MAX_XLSX_ROW, parseXlsxCellReference } from './cell-reference.js';
 
 const MAX_FORMULA_LENGTH = 8_192;
@@ -10,9 +12,13 @@ const BINARY_PRECEDENCE = Object.freeze(new Map([
 const REFERENCE_PRECEDENCE = new Map([[':', 100], [' ', 95], [',', 90]]);
 const REFERENCE_KINDS = new Set(['reference', 'axisRange', 'range', 'structured', 'name', 'union', 'intersection', 'spill']);
 const SPILL_PRECEDENCE = 110;
+const DOT_METHODS = new Set('GETFIELDNAMES GETFIELDS GETFIELDVALUES HASFIELD REMOVEFIELDS SETENTITYTEXT SETFIELDS SETICON SETNUMBERFORMAT'.split(' '));
 const TABLE_SECTIONS = new Map([['#all', 'all'], ['#data', 'data'], ['#headers', 'headers'], ['#totals', 'totals'], ['#this row', 'thisRow']]);
 
 export const XLSX_FORMULA_FUNCTION_CATALOG = Object.freeze([
+    definition('MIDB', 'text', 3, 3, 'Substring by East Asian byte position'),
+    definition('RIGHTB', 'text', 1, 2, 'Rightmost characters by East Asian byte length'),
+    definition('PHONETIC', 'text', 1, 1, 'Phonetic guides from a local reference'),
     definition('ABS', 'math', 1, 1, 'Absolute value'),
     definition('AND', 'logical', 1, 255, 'True when every argument is true'),
     definition('AVERAGE', 'statistical', 1, 255, 'Arithmetic mean'),
@@ -33,7 +39,7 @@ export const XLSX_FORMULA_FUNCTION_CATALOG = Object.freeze([
     definition('IFNA', 'logical', 2, 2, 'Replace an #N/A value'),
     definition('IFS', 'logical', 2, 254, 'Return the result for the first true condition'),
     definition('HLOOKUP', 'lookup-reference', 3, 4, 'Look up a value in the first row of a table'),
-    definition('INDEX', 'lookup-reference', 2, 3, 'Return a value by row and column position'),
+    definition('INDEX', 'lookup-reference', 2, 4, 'Return a value by row and column position'),
     definition('INT', 'math', 1, 1, 'Round down to an integer'),
     definition('ISBLANK', 'information', 1, 1, 'Test whether a value is blank'),
     definition('ISERROR', 'information', 1, 1, 'Test whether a value is an error'),
@@ -43,7 +49,14 @@ export const XLSX_FORMULA_FUNCTION_CATALOG = Object.freeze([
     definition('ISTEXT', 'information', 1, 1, 'Test whether a value is text'),
     definition('LEFT', 'text', 1, 2, 'Take characters from the left'),
     definition('LEN', 'text', 1, 1, 'Count text characters'),
+    definition('JIS', 'text', 1, 1, 'Convert half-width letters and katakana to full-width characters'),
     definition('LOWER', 'text', 1, 1, 'Convert text to lowercase'),
+    definition('MAXIFS', 'statistical', 3, 255, 'Maximum for matching rows'),
+    definition('MINIFS', 'statistical', 3, 255, 'Minimum for matching rows'),
+    definition('AGGREGATE', 'math', 3, 255, 'Aggregate with hidden row and error options'),
+    definition('TAKE', 'lookup-reference', 2, 3, 'First or last rows and columns'),
+    definition('VSTACK', 'lookup-reference', 1, 255, 'Stack arrays vertically'),
+    definition('RMB', 'text', 1, 2, 'Format an amount in yuan'),
     definition('MAX', 'statistical', 1, 255, 'Largest numeric value'),
     definition('MATCH', 'lookup-reference', 2, 3, 'Return the position of a lookup value'),
     definition('MID', 'text', 3, 3, 'Take characters from the middle'),
@@ -82,8 +95,10 @@ export function tokenizeXlsxFormula(source) {
     if (typeof source !== 'string')
         throw new TypeError('XLSX formula must be a string');
     let index = source.startsWith('=') ? 1 : 0;
-    if (source.length === index || source.length - index > MAX_FORMULA_LENGTH)
-        throw new RangeError(`XLSX formula must contain 1 to ${MAX_FORMULA_LENGTH} characters`);
+    if (source.length === index || source.length - index > MAX_FORMULA_LENGTH) {
+        const offset = Math.min(source.length, index + MAX_FORMULA_LENGTH);
+        throw Object.assign(new RangeError(`XLSX formula must contain 1 to ${MAX_FORMULA_LENGTH} characters`), { offset });
+    }
     const formula = source;
     const tokens = [];
     while (index < formula.length) {
@@ -116,6 +131,25 @@ export function tokenizeXlsxFormula(source) {
             continue;
         }
         const rest = formula.slice(index);
+        // A dot after a primary designates a field or an object method. Keep
+        // dotted function identifiers (ECMA.CEILING, _xlfn.*) intact.
+        if (character === '.' && tokens.at(-1)?.end === start) {
+            const member = /^\.(\[(?:[^\]\r\n]|\]\])+\]|[\p{L}_][\p{L}\p{M}\p{N}_]*)/u.exec(rest);
+            if (member) {
+                index += member[0].length;
+                tokens.push(token('member',member[1],start,index));
+                continue;
+            }
+        }
+        // A PQSOURCE operand is a raw GUID, not a subtraction expression.
+        if (tokens.at(-1)?.value === '(' && /^(?:_xlfn\.)?PQSOURCE$/iu.test(tokens.at(-2)?.value ?? '')) {
+            const guid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?=\s*\))/iu.exec(rest)?.[0];
+            if (guid) {
+                index += guid.length;
+                tokens.push(token('guid',guid,start,index));
+                continue;
+            }
+        }
         const qualifier = qualifiedSheet(rest);
         if (qualifier) {
             index += qualifier.raw.length;
@@ -135,7 +169,9 @@ export function tokenizeXlsxFormula(source) {
             continue;
         }
         if (character === '#') {
-            const match = /^#[A-Z0-9_\/]+[!?]?/iu.exec(formula.slice(index));
+            // Only #DIV/0! and #N/A contain a slash. A following division
+            // must still be an operator after whitespace is normalized.
+            const match = /^#(?:DIV\/0!|N\/A|[A-Z0-9_]+[!?]?)/iu.exec(rest);
             if (match) {
                 index += match[0].length;
                 tokens.push(token('error', match[0].toUpperCase(), start, index));
@@ -151,9 +187,9 @@ export function tokenizeXlsxFormula(source) {
             tokens.push(token('axisRange', axis.start + ':' + axis.end, start, index, { axis: axis.kind, first: axis.start, last: axis.end }));
             continue;
         }
-        const cell = /^\$?[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{N}_.!?\[])/iu.exec(rest)?.[0];
+        const cell = /^\$?[A-Z]{1,3}\$?[1-9]\d*(?![\p{L}\p{N}_!?\[]|\.(?![\p{L}_\[]))/iu.exec(rest)?.[0];
         const suffix = cell && rest.slice(cell.length);
-        if (cell && !suffix.startsWith('(') && !(/^(LOG10|ATAN2)$/iu.test(cell) && /^\s+\(/u.test(suffix)) && validCell(cell)) {
+        if (cell && !suffix.startsWith('(') && validCell(cell)) {
             index += cell.length;
             tokens.push(token('reference', cell.toUpperCase(), start, index));
             continue;
@@ -166,8 +202,12 @@ export function tokenizeXlsxFormula(source) {
         }
         const identifier = /^[\p{L}_\\][\p{L}\p{M}\p{N}_.\\?]*/u.exec(rest);
         if (identifier) {
-            index += identifier[0].length;
-            tokens.push(token('identifier', identifier[0], start, index));
+            let name = identifier[0];
+            const dot = name.lastIndexOf('.');
+            if (dot > 0 && rest[name.length] === '(' && DOT_METHODS.has(name.slice(dot+1).toUpperCase()))
+                name = name.slice(0,dot);
+            index += name.length;
+            tokens.push(token('identifier', name, start, index));
             continue;
         }
         const pair = formula.slice(index, index + 2);
@@ -181,7 +221,7 @@ export function tokenizeXlsxFormula(source) {
             tokens.push(token('operator', character, start, index));
             continue;
         }
-        formulaSyntax(`Unsupported XLSX formula token ${character}`, start);
+        formulaSyntax(`Unsupported XLSX formula token ${String.fromCodePoint(formula.codePointAt(start))}`, start);
     }
     tokens.push(token('eof', '', formula.length, formula.length));
     return Object.freeze(tokens);
@@ -268,6 +308,10 @@ function tableSelector(raw, offset) {
         ...(columns[1] ? { lastColumn: columns[1] } : {}) });
 }
 
+// Keep lexical spelling outside the semantic node shape: it must not affect
+// structural comparisons or leak into a formula rewritten by a visitor.
+const formulaSources = new WeakMap();
+
 export function parseXlsxFormula(source) {
     return inspectXlsxFormula(source).expression;
 }
@@ -277,14 +321,19 @@ export function inspectXlsxFormula(source) {
     const parser = new FormulaParser(source, tokens);
     const ast = parser.expression(0);
     parser.expect('eof');
+    formulaSources.set(ast, source);
     return Object.freeze({ source, tokens, expression: ast });
 }
 
-export function xlsxStoredFormulaText(source) {
-    if (!/[#@]/u.test(source)) return source;
+const storedNamespaces=new Map([
+    ...'ROUNDBANK REGEXP SUBSTITUTES SHEETSNAME REPTARRAY BOOKNAME'.split(' ').map(name=>[name,'_wpsfn.']),
+    ...'REGEXEXTRACT REGEXTEST REGEXREPLACE PERCENTOF GROUPBY PIVOTBY TRIMRANGE ARRAYTOTEXT VALUETOTEXT'.split(' ').map(name=>[name,'_xlfn.']),
+]);
+export function xlsxStoredFormulaText(source, functionNamespaces?: ReadonlyMap<string, string>) {
+    if (!/[#@(]/u.test(source)) return source;
     const edits = [];
     try {
-        const parser = new FormulaParser(source, tokenizeXlsxFormula(source), edits);
+        const parser = new FormulaParser(source, tokenizeXlsxFormula(source), edits, functionNamespaces);
         parser.expression(0);
         parser.expect('eof');
     } catch { return source; }
@@ -295,29 +344,56 @@ export function xlsxStoredFormulaText(source) {
     return result;
 }
 
+// Apply edits to lexical name tokens only, preserving all other spelling.
+// LET and LAMBDA declarations are visible after their initializer, so a
+// reference used in its own initializer still resolves in the outer scope.
+export function rewriteXlsxFormulaNames(source, rewrite) {
+    const tokens = tokenizeXlsxFormula(source);
+    const parser = new FormulaParser(source, tokens);
+    const edits = [];
+    parser.nameVisitor = (token, scope, call, bindings) => {
+        if (scope.workbook || scope.sheetEnd || !scope.sheet && bindings?.has(token.value.toUpperCase())) return;
+        const next = rewrite(token.value, scope.sheet, call);
+        if (!next || next === token.value) return;
+        if (!scope.sheet && bindings?.has(next.toUpperCase()))
+            throw new Error(`改名后的引用会被局部变量 ${next} 遮蔽`);
+        edits.push([token.start, token.end, next]);
+    };
+    parser.expression(0);
+    parser.expect('eof');
+    for (const [start,end,name] of edits.reverse()) source = source.slice(0,start) + name + source.slice(end);
+    return source;
+}
+
 export function diagnoseXlsxFormula(source) {
     try {
         parseXlsxFormula(source);
         return Object.freeze({ valid: true, diagnostics: Object.freeze([]) });
     }
     catch (reason) {
-        const message = reason instanceof Error ? reason.message : String(reason);
-        const offset = Number.isSafeInteger(reason?.offset)
-            ? reason.offset
-            : Number(/offset (\d+)/u.exec(message)?.[1] ?? 0);
-        return Object.freeze({
-            valid: false,
-            diagnostics: Object.freeze([Object.freeze({ severity: 'error', message, offset })]),
-        });
+        return Object.freeze({ valid: false, diagnostics: Object.freeze([xlsxFormulaDiagnostic(source, reason)]) });
     }
+}
+
+// Positions are UTF-16 code units, relative to exactly the supplied text.
+// EOF has an empty selection. Never split a surrogate pair in a diagnostic.
+export function xlsxFormulaDiagnostic(source, reason) {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    const text = typeof source === 'string' ? source : '';
+    const at = Number.isSafeInteger(reason?.offset) ? reason.offset : 0;
+    const offset = Math.min(text.length, Math.max(0, at));
+    const width = text.codePointAt(offset) > 0xFFFF ? 2 : 1;
+    const endOffset = Math.min(text.length, offset + width);
+    return Object.freeze({ severity: 'error', message, offset, endOffset });
 }
 
 class FormulaParser {
     index = 0;
-    constructor(source, tokens, storageEdits) {
+    constructor(source, tokens, storageEdits, functionNamespaces) {
         this.source = source;
         this.tokens = tokens;
         this.storageEdits = storageEdits;
+        this.functionNamespaces = functionNamespaces;
     }
     current() {
         return this.tokens[this.index];
@@ -340,15 +416,36 @@ class FormulaParser {
     }
     arguments(functionName) {
         const args = [];
+        const outerBindings = this.localBindings;
+        const bind = (this.functionNamespaces || this.nameVisitor) && (functionName === 'LET' || functionName === 'LAMBDA');
+        if (bind) this.localBindings = new Set(outerBindings);
         if (!this.match(')')) {
             while (true) {
                 const token = this.current();
                 if (token.type === 'operator' && [',', ')'].includes(token.value)) args.push(node('missing', {}));
-                else args.push(this.expression(0, false, functionName === 'CUBEMEMBER' && args.length === 1));
+                else {
+                    if (this.nameVisitor && bind && (functionName === 'LAMBDA' || args.length % 2 === 0)
+                        && token.type === 'identifier' && this.tokens[this.index + 1]?.type === 'operator'
+                        && this.tokens[this.index + 1]?.value === ',') this.declaration = token;
+                    const value=this.expression(0, false, functionName === 'CUBEMEMBER' && args.length === 1);
+                    if (this.storageEdits && value.kind==='name' && !value.sheet &&
+                        (functionName==='GROUPBY' && args.length===2 || functionName==='PIVOTBY' && args.length===3) &&
+                        /^(?:SUM|COUNT|COUNTA|AVERAGE|MAX|MIN|MEDIAN|PRODUCT|STDEV|VAR)$/iu.test(value.name)) {
+                        this.storageEdits.push([token.start,token.start,'_xleta.']);
+                    }
+                    args.push(value);
+                }
                 if (this.match(')')) break;
+                // LET binds a name only after its value expression. LAMBDA binds
+                // each parameter for the body. Local calls are never future functions.
+                if (bind && (functionName === 'LAMBDA' || args.length % 2 === 0)) {
+                    const param = args[args.length - (functionName === 'LAMBDA' ? 1 : 2)];
+                    if (param.kind === 'name' && !param.sheet) this.localBindings.add(param.name.replace(/^_xlpm\./iu, '').toUpperCase());
+                }
                 this.expect('operator', ',');
             }
         }
+        if (bind) this.localBindings = outerBindings;
         return Object.freeze(args);
     }
     expression(minimum, allowUnion = true, cubeMemberArray = false) {
@@ -356,13 +453,32 @@ class FormulaParser {
         let left = this.prefix(allowUnion, cubeMemberArray);
         while (true) {
             const current = this.current();
-            if (current.value === '(' && current.start === this.tokens[this.index - 1]?.end
+            // The receiver is an actual expression. Visiting the argument list
+            // therefore visits its references during copy, move and calculation.
+            if (current.type === 'member' && minimum <= 100 && current.start === this.tokens[this.index - 1]?.end) {
+                this.take();
+                const spelling = current.value;
+                if (this.current().start === current.end && this.match('(')) {
+                    const name = spelling.toUpperCase();
+                    if (!DOT_METHODS.has(name)) formulaSyntax('Unknown XLSX value method',current.start);
+                    left = node('call',{ name, member:'method', spelling,
+                        arguments:Object.freeze([left,...this.arguments()]) });
+                } else {
+                    const field = spelling.startsWith('[') ? spelling.slice(1,-1).replaceAll(']]',']') : spelling;
+                    left = node('call',{ name:'FIELDVALUE', member:'field', spelling,
+                        arguments:Object.freeze([left,node('text',{value:field})]) });
+                }
+                continue;
+            }
+            // A string such as "+" or ":" is never an operator.
+            const operator = current.type === 'operator' ? current.value : undefined;
+            if (operator === '(' && current.start === this.tokens[this.index - 1]?.end
                 && ['call','invoke','group'].includes(left.kind)) {
                 this.take();
                 left = node('invoke', { callee: left, arguments: this.arguments() });
                 continue;
             }
-            if (current.value === '#') {
+            if (operator === '#') {
                 if (SPILL_PRECEDENCE < minimum) break;
                 if (!referenceOperand(left) || left.kind === 'spill') formulaSyntax('XLSX spill operator requires an anchor reference', current.start);
                 this.take();
@@ -370,10 +486,11 @@ class FormulaParser {
                 left = node('spill', { operand: left });
                 continue;
             }
-            const possibleReference = ['reference', 'sheet', 'axisRange', 'structured', 'identifier'].includes(current.type) || current.value === '(';
+            const possibleReference = ['reference', 'sheet', 'axisRange', 'structured', 'identifier'].includes(current.type)
+                || operator === '(' || current.type === 'error' && current.value === '#REF!';
             const intersection = referenceOperand(left) && possibleReference
                 && this.source.slice(this.tokens[this.index - 1]?.end, current.start).includes(' ');
-            const op = current.value === ':' || allowUnion && current.value === ',' ? current.value : intersection ? ' ' : undefined;
+            const op = operator === ':' || allowUnion && operator === ',' ? operator : intersection ? ' ' : undefined;
             const referencePrecedence = REFERENCE_PRECEDENCE.get(op);
             if (referencePrecedence !== undefined) {
                 if (referencePrecedence < minimum) break;
@@ -385,14 +502,14 @@ class FormulaParser {
                     : node(kind, { left, right });
                 continue;
             }
-            if (current.value === '%') {
+            if (operator === '%') {
                 if (70 < minimum)
                     break;
                 this.take();
                 left = node('percent', { operand: left });
                 continue;
             }
-            const precedence = BINARY_PRECEDENCE.get(current.value);
+            const precedence = BINARY_PRECEDENCE.get(operator);
             if (precedence === undefined || precedence < minimum)
                 break;
             this.take();
@@ -407,8 +524,11 @@ class FormulaParser {
         if (current.type === 'sheet') { scope = current.scope; current = this.take(); }
         if (Object.keys(scope).length && !['reference', 'axisRange', 'identifier', 'error', 'structured'].includes(current.type))
             formulaSyntax('Expected an XLSX reference after the qualifier', current.start);
-        if (current.type === 'number')
-            return node('number', { value: Number(current.value), lexical: current.value });
+        if (current.type === 'number') {
+            const value = parseXlsxNumberLiteral(current.value);
+            return Number.isFinite(value) ? node('number', { value, lexical: current.value }) : node('error',{code:'#NUM!'});
+        }
+        if (current.type === 'guid') return node('text',{value:current.value, guid:true});
         if (current.type === 'string')
             return node('text', { value: current.value });
         if (current.type === 'error')
@@ -426,31 +546,68 @@ class FormulaParser {
                 this.take();
                 return node('structured', { table: current.value, selector: following.selector, raw: following.value, ...scope });
             }
-            if (!Object.keys(scope).length && this.match('(')) {
+            // With a space, a name followed by a parenthesized reference
+            // is an intersection, not a function invocation (P1 §18.17.2).
+            if (!Object.keys(scope).length && current.end === following.start && this.match('(')) {
                 const functionName = parseFunctionName(current.value);
+                const prefix = !this.localBindings?.has(functionName.name) &&
+                    (this.functionNamespaces?.get(functionName.name) ?? storedNamespaces.get(functionName.name));
+                if (prefix && !functionName.namespace) this.storageEdits?.push([current.start,current.start,prefix]);
+                if (!functionName.namespace) this.nameVisitor?.(current, scope, true, this.localBindings);
                 return node('call', { ...functionName, arguments: this.arguments(functionName.name) });
             }
             if (!Object.keys(scope).length && (upper === 'TRUE' || upper === 'FALSE'))
                 return node('boolean', { value: upper === 'TRUE' });
+            if (current !== this.declaration) this.nameVisitor?.(current, scope, false, this.localBindings);
             return node('name', { name: current.value, ...scope });
         }
         if (current.value === '+' || current.value === '-' || current.value === '@') {
-            const operand = this.expression(75, allowUnion);
-            if (current.value === '@' && this.storageEdits) {
-                const end = this.tokens[this.index - 1].end;
-                this.storageEdits.push([current.start, current.end, '_xlfn.SINGLE('], [end, end, ')']);
+            const start = this.index - 1;
+            while (this.current().type === 'operator' && ['+', '-', '@'].includes(this.current().value)) this.take();
+            const last = this.index - 1;
+            let operand = this.expression(75, allowUnion);
+            for (let index = last; index >= start; index--) {
+                const prefix = this.tokens[index];
+                if (prefix.value === '@' && this.storageEdits) {
+                    const end = this.tokens[this.index - 1].end;
+                    this.storageEdits.push([prefix.start, prefix.end, '_xlfn.SINGLE('], [end, end, ')']);
+                }
+                operand = node('unary', { operator: prefix.value, operand });
             }
-            return node('unary', { operator: current.value, operand });
+            return operand;
         }
         if (current.value === '(') {
-            const expression = this.expression(0);
-            this.expect('operator', ')');
-            return node('group', { expression });
+            // Parse consecutive wrappers in one frame, but only when their
+            // closing tokens are adjacent too. ((a)+b) still has two expressions.
+            const outer = this.index - 1;
+            if (this.current().type === 'operator' && this.current().value === '(') {
+                if (!this.closes) {
+                    this.closes = new Map();
+                    const stack = [];
+                    for (const [i, token] of this.tokens.entries()) {
+                        if (token.type !== 'operator') continue;
+                        if (token.value === '(') stack.push(i);
+                        if (token.value === ')' && stack.length) this.closes.set(stack.pop(), i);
+                    }
+                }
+                const end = this.closes.get(outer);
+                while (this.current().type === 'operator' && this.current().value === '(' &&
+                       this.closes.get(this.index) === (end === undefined ? undefined : end - (this.index - outer))) this.take();
+            }
+            let count = this.index - outer;
+            let expression = this.expression(0);
+            while (count-- > 0) {
+                this.expect('operator', ')');
+                expression = node('group', { expression });
+            }
+            return expression;
         }
         if (current.value === '{') {
             const rows = [];
             let row = [];
             while (true) {
+                if (rows.length && row.length === rows[0].length)
+                    formulaSyntax('XLSX array constant rows must have equal width', this.current().start);
                 // Part 1 §18.17.7.66 also prints a tuple whose array entries are
                 // unquoted MDX names. They are lexical members only in this argument.
                 if (cubeMemberArray && this.current().type === 'cube-member') {
@@ -463,15 +620,14 @@ class FormulaParser {
                 }
                 if (this.match(','))
                     continue;
+                if (rows.length && row.length !== rows[0].length)
+                    formulaSyntax('XLSX array constant rows must have equal width', this.current().start);
                 rows.push(Object.freeze(row));
                 if (this.match('}'))
                     break;
                 this.expect('operator', ';');
                 row = [];
             }
-            const width = rows[0]?.length ?? 0;
-            if (width === 0 || rows.some((candidate) => candidate.length !== width))
-                formulaSyntax('XLSX array constant rows must have equal width', current.start);
             return node('array', { rows: Object.freeze(rows) });
         }
         formulaSyntax(`Unexpected XLSX formula token ${current.value || current.type}`, current.start);
@@ -485,18 +641,19 @@ function arrayConstantItem(value) {
 }
 
 function referenceOperand(value) {
+    while (value.kind === 'group') value = value.expression;
     if (REFERENCE_KINDS.has(value.kind) || value.kind === 'error' && value.code === '#REF!') return true;
-    if (value.kind === 'group') return referenceOperand(value.expression);
     return value.kind === 'call' && ['ANCHORARRAY', 'CHOOSE', 'IF', 'INDEX', 'INDIRECT', 'OFFSET', 'XLOOKUP'].includes(value.name);
 }
 
-export function serializeXlsxFormula(ast) {
+export function serializeXlsxFormula(ast, { preserveSource = false } = {}) {
+    if (preserveSource && formulaSources.has(ast)) return formulaSources.get(ast);
     return serialize(ast, 0);
 }
 
 function serialize(ast, parentPrecedence) {
     if (ast.kind === 'number') return ast.lexical ?? String(ast.value);
-    if (ast.kind === 'text') return `"${ast.value.replaceAll('"', '""')}"`;
+    if (ast.kind === 'text') return ast.guid ? ast.value : `"${ast.value.replaceAll('"', '""')}"`;
     if (ast.kind === 'cubeMember') return ast.value;
     if (ast.kind === 'boolean') return ast.value ? 'TRUE' : 'FALSE';
     if (ast.kind === 'error') return scopePrefix(ast) + ast.code;
@@ -511,15 +668,28 @@ function serialize(ast, parentPrecedence) {
         const result = serialize(ast.start ?? ast.left, precedence) + op + serialize(ast.end ?? ast.right, precedence + 1);
         return precedence < parentPrecedence ? '(' + result + ')' : result;
     }
-    if (ast.kind === 'group') return `(${serialize(ast.expression, 0)})`;
+    if (ast.kind === 'group' || ast.kind === 'unary' || ast.kind === 'percent') {
+        const before = [], after = [];
+        let precedence;
+        while (ast.kind === 'group' || ast.kind === 'unary' || ast.kind === 'percent') {
+            if (ast.kind === 'group') { before.push('('); after.push(')'); precedence = 0; }
+            else if (ast.kind === 'unary') { before.push(ast.operator); precedence = 75; }
+            else { after.push('%'); precedence = 70; }
+            ast = ast.expression ?? ast.operand;
+        }
+        return before.join('') + serialize(ast, precedence) + after.reverse().join('');
+    }
     if (ast.kind === 'array') return `{${ast.rows.map((row) => row.map((value) => serialize(value, 0)).join(',')).join(';')}}`;
     if (ast.kind === 'call' || ast.kind === 'invoke') {
+        if (ast.member) {
+            const access = serialize(ast.arguments[0], SPILL_PRECEDENCE) + '.' + ast.spelling;
+            if (ast.member === 'field') return access;
+            return access + '(' + ast.arguments.slice(1).map(arg=>serialize(arg,0)).join(',') + ')';
+        }
         const name = ast.kind === 'call' ? (ast.namespace ?? '') + ast.name : serialize(ast.callee, SPILL_PRECEDENCE);
         return `${name}(${ast.arguments.map(argument => serialize(argument, 0)).join(',')})`;
     }
     if (ast.kind === 'spill') return serialize(ast.operand, SPILL_PRECEDENCE) + '#';
-    if (ast.kind === 'percent') return `${serialize(ast.operand, 70)}%`;
-    if (ast.kind === 'unary') return `${ast.operator}${serialize(ast.operand, 75)}`;
     if (ast.kind === 'binary') {
         const precedence = BINARY_PRECEDENCE.get(ast.operator);
         const result = `${serialize(ast.left, precedence)}${ast.operator}${serialize(ast.right, precedence + 1)}`;
@@ -529,10 +699,13 @@ function serialize(ast, parentPrecedence) {
 }
 
 export function visitXlsxFormula(value, callback) {
-    if (!callback(value))
-        return;
-    for (const child of childNodes(value))
-        visitXlsxFormula(child, callback);
+    const stack = [value];
+    while (stack.length) {
+        const item = stack.pop();
+        if (!callback(item)) continue;
+        const children = childNodes(item);
+        for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
+    }
 }
 function childNodes(value) {
     if (value.kind === 'binary' || value.kind === 'union' || value.kind === 'intersection') return [value.left, value.right];
@@ -551,7 +724,7 @@ function scopePrefix({ sheet, sheetEnd, workbook, workbookPath }) {
     return (/^(?:\[\d+\])?(?:[\p{L}\p{N}_.]+(?::[\p{L}\p{N}_.]+)?)?$/u.test(value) ? value : "'" + value.replaceAll("'", "''") + "'") + '!';
 }
 function parseFunctionName(value) {
-    const futureNamespace = /^_xlfn\.(?:_xlws\.)?/iu.exec(value)?.[0];
+    const futureNamespace = /^_(?:xlfn\.(?:_xlws\.)?|wpsfn\.)/iu.exec(value)?.[0];
     if (futureNamespace && futureNamespace.length < value.length) {
         return Object.freeze({
             name: value.slice(futureNamespace.length).toUpperCase(),

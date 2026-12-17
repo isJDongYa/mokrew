@@ -5,12 +5,14 @@ const SECONDS_PER_DAY = 86_400;
 const NANOSECONDS_PER_DAY = SECONDS_PER_DAY * NANOSECONDS_PER_SECOND;
 const MAX_1900_SERIAL_DAY = 2_958_465;
 const MAX_1904_SERIAL_DAY = 2_957_003;
+const STRICT_EPOCH = daysFromCivil(1899, 12, 30);
 const EPOCH_1900 = daysFromCivil(1899, 12, 31);
 const EPOCH_1904 = daysFromCivil(1904, 1, 1);
 const MARCH_1_1900 = daysFromCivil(1900, 3, 1);
 /**
  * Converts a timezone-free civil date-time into SpreadsheetML's numeric serial.
- * The 1900 system deliberately preserves Excel's fictitious 1900-02-29 as serial 60.
+ * Transitional 1900 retains the compatibility day 60. Strict 1900 uses
+ * the proleptic Gregorian calendar and both 1904 variants share one epoch.
  */
 export function xlsxDateTimeToSerial(value, dateSystem) {
     assertDateSystem(dateSystem);
@@ -32,15 +34,12 @@ export function xlsxDateTimeToSerial(value, dateSystem) {
             }
         }
         else {
-            daySerial = absoluteDay - EPOCH_1904;
-            if (daySerial < 0 || daySerial > MAX_1904_SERIAL_DAY) {
-                throw new RangeError('XLSX date is outside the 1904 date-system range');
-            }
+            daySerial = absoluteDay - (dateSystem === '1904' ? EPOCH_1904 : STRICT_EPOCH);
         }
     }
     return daySerial + timeToNanoseconds(time) / NANOSECONDS_PER_DAY;
 }
-/** Converts a non-negative SpreadsheetML date-time serial without consulting the host timezone. */
+/** Converts a SpreadsheetML date-time serial without consulting the host timezone. */
 export function xlsxSerialToDateTime(serial, dateSystem) {
     assertDateSystem(dateSystem);
     const { day, time } = splitSerialDateTime(serial, dateSystem);
@@ -55,7 +54,7 @@ export function xlsxSerialToDateTime(serial, dateSystem) {
         const date = civilFromDays(EPOCH_1900 + day - (day > 60 ? 1 : 0));
         return Object.freeze({ kind: 'calendar', ...date, ...time });
     }
-    const date = civilFromDays(EPOCH_1904 + day);
+    const date = civilFromDays((dateSystem === '1904' ? EPOCH_1904 : STRICT_EPOCH) + day);
     return Object.freeze({ kind: 'calendar', ...date, ...time });
 }
 /** Converts a timezone-free time of day to the fractional part of an XLSX numeric value. */
@@ -108,8 +107,8 @@ export function xlsxSerialToDuration(serial) {
 function splitSerialDateTime(serial, dateSystem) {
     if (!Number.isFinite(serial))
         throw new TypeError('XLSX date-time serial must be finite');
-    const maximumDay = dateSystem === '1900' ? MAX_1900_SERIAL_DAY : MAX_1904_SERIAL_DAY;
-    if (serial < 0 || serial >= maximumDay + 1) {
+    const maximumDay = dateSystem === '1904' ? MAX_1904_SERIAL_DAY : MAX_1900_SERIAL_DAY;
+    if (serial < xlsxMinimumSerial(dateSystem) || serial >= maximumDay + 1) {
         throw new RangeError(`XLSX date-time serial is outside the ${dateSystem} date-system range`);
     }
     let day = Math.floor(serial);
@@ -172,8 +171,17 @@ function nonNegativeInteger(value, label) {
     }
     return value;
 }
+// Internal calculation key only. The workbook attribute and public AST
+// continue to report the selected '1900' or '1904' date system.
+export function xlsxCalendarSystem(workbook) {
+    return workbook.conformance === 'strict' && workbook.properties.dateSystem === '1900'
+        ? 'strict1900' : workbook.properties.dateSystem;
+}
+export function xlsxMinimumSerial(system) {
+    return system === '1904' ? -695055 : system === 'strict1900' ? -693593 : 0;
+}
 function assertDateSystem(value) {
-    if (value !== '1900' && value !== '1904')
+    if (value !== '1900' && value !== 'strict1900' && value !== '1904')
         throw new TypeError(`XLSX date system is invalid: ${value}`);
 }
 // Howard Hinnant's proleptic-Gregorian civil calendar algorithms, expressed with integer arithmetic.

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { strFromU8, unzipSync } from 'fflate';
 import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { assertDashboardPackage, dashboardFixture, dashboardRange, dashboardSource, dashboardTitle } from './check-xlsx-chart-dashboard.mjs';
@@ -10,7 +11,7 @@ export async function checkXlsxChartDashboard({ openOffice, reopenSavedOffice, s
   const path = join(project,dashboardFixture), original = readFileSync(path);
   const grid = '.worksheet-grid:not([hidden])';
   const nameBox = '.worksheet-formula-editing input:first-child';
-  const formula = '.worksheet-formula-editing input:last-child';
+  const formula = '.worksheet-formula-editing .worksheet-formula-input';
   const ribbon = '.document-ribbon:not([hidden])';
   const button = label => ribbon+' button[aria-label='+JSON.stringify(label)+']:not(:disabled)';
   const tab = label => ribbon+' [role=tab][aria-label='+JSON.stringify(label)+']';
@@ -21,21 +22,62 @@ export async function checkXlsxChartDashboard({ openOffice, reopenSavedOffice, s
   const plot = label => grid+' .worksheet-drawing[data-chart-preview="painted"] canvas[aria-label='+JSON.stringify(label)+']';
   const ready = (selector,detail) => until(()=>evaluate('Boolean('+ui(selector)+')'),detail);
 
-  async function actualVisiblePlots(titles) {
+  // Read accent1 from the fixture. #4279b5 is only a fallback for unthemed charts.
+  const theme = strFromU8(unzipSync(original)['xl/theme/theme1.xml']);
+  const accent = theme.match(/<a:accent1>\s*<a:srgbClr\s+val="([\da-f]{6})"/iu)?.[1];
+  assert.equal(accent?.toUpperCase(),'156082','fixture theme accent1');
+  const beforeEdit = [[6,12,9,15],[12,24,null,30]];
+  const afterEdit = [[20,12,9,15],[40,24,null,30]];
+
+  async function actualVisiblePlots(titles,values) {
     const charts = titles.map(plot);
     for (const [index,selector] of charts.entries()) await ready(selector,'paint '+titles[index]+' chart');
     const evidence = await evaluate(`(() => ${JSON.stringify(charts)}.map(selector => {
-      const canvas=document.querySelector(selector), holder=canvas.parentElement;
-      const box=holder.getBoundingClientRect();
-      const data=canvas.getContext('2d').getImageData(65,40,545,228).data;
+      const canvas = document.querySelector(selector);
+      const box = canvas.getBoundingClientRect();
+      const {width,height} = canvas;
+      const data = canvas.getContext('2d').getImageData(0,0,width,height).data;
+      const columns = new Uint32Array(width);
       let ink=0, hash=0;
-      for (let index=0; index<data.length; index+=4) if (data[index]===66 && data[index+1]===121 && data[index+2]===181) {
-        ink++; hash=(hash*31 + index)>>>0;
+      for (let i=0; i<data.length; i+=4) {
+        const rgb = (data[i]<<16) | (data[i+1]<<8) | data[i+2];
+        if (data[i+3]!==255 || rgb!==${parseInt(accent,16)}) continue;
+        columns[(i/4)%width]++;
+        ink++; hash=(hash*31+i)>>>0;
       }
-      return { left:box.left, top:box.top, right:box.right, width:box.width, height:box.height, ink, hash };
+      const bars = [];
+      for (let x=0; x<width; x++) {
+        if (!columns[x]) continue;
+        if (!columns[x-1]) bars.push({left:x,width:0,height:0});
+        const bar = bars.at(-1);
+        bar.width++;
+        bar.height = Math.max(bar.height,columns[x]);
+      }
+      return {left:box.left,top:box.top,right:box.right,width:box.width,height:box.height,
+        visible:box.left>=0 && box.top>=0 && box.bottom<=innerHeight && box.right<=innerWidth,
+        pixels:[width,height],bounds:canvas.dataset.valueAxisBounds,bars,ink,hash};
     }))()`);
-    assert.ok(evidence.every(plot=>plot.width>300 && plot.height>200 && plot.ink>500),JSON.stringify(evidence));
+    console.log('Dashboard accent1',accent,JSON.stringify(evidence));
+    assert.ok(evidence.every(plot=>plot.visible && plot.width>300 && plot.height>200 && plot.ink>500),JSON.stringify(evidence));
     assert.ok(evidence[0].right<=evidence[1].left && Math.abs(evidence[0].top-evidence[1].top)<1,JSON.stringify(evidence));
+    for (const [index,chart] of evidence.entries()) {
+      // The fixture has no legend. Logical plot bounds are x=58..617 and y=45..273
+      // inside the bitmap, independently of the worksheet's CSS layout.
+      const categories = values[index];
+      const maximum = Math.max(...categories);
+      const points = categories.flatMap((value,slot)=>value===null ? [] : [{value,slot}]);
+      assert.deepEqual(chart.pixels,[640,320]);
+      assert.equal(chart.bounds,'0:'+maximum);
+      assert.equal(chart.bars.length,points.length,JSON.stringify(chart));
+      for (const [j,{slot,value}] of points.entries()) {
+        const bar = chart.bars[j];
+        const center = 58+(slot+.5)*(617-58)/categories.length;
+        // Ignore antialiased edges. Reserve's missing third point must leave a gap.
+        assert.ok(bar.width>=28 && bar.width<=30,JSON.stringify(chart));
+        assert.ok(Math.abs(bar.left+bar.width/2-center)<=1,JSON.stringify(chart));
+        assert.ok(Math.abs(bar.height-(273-45)*value/maximum)<=1,JSON.stringify(chart));
+      }
+    }
     return evidence.map(({hash,ink})=>({hash,ink}));
   }
   async function edit(address,value) {
@@ -51,7 +93,7 @@ export async function checkXlsxChartDashboard({ openOffice, reopenSavedOffice, s
   await hit('open native workbook editing','button.document-mode[aria-label="编辑"]');
   await ready(nameBox,'establish the editable grid');
   await pressEnter(nameBox,dashboardRange);
-  await until(()=>evaluate(ui(nameBox)+'?.value === '+JSON.stringify(dashboardRange)),'select the real C4:F8 source range');
+  await until(()=>evaluate(ui(nameBox)+'?.value === '+JSON.stringify(dashboardRange.split(':')[0])),'select the real C4:F8 source range');
   await hit('open the Insert ribbon',tab('插入'));
   await hit('create a native worksheet chart dashboard',button('生成图表看板'));
   await ready(submit,'show the captured source and dashboard title');
@@ -62,7 +104,7 @@ export async function checkXlsxChartDashboard({ openOffice, reopenSavedOffice, s
   await ready(sheetTab(dashboardTitle)+'[aria-selected=true]','open the newly created dashboard tab');
   await until(()=>evaluate(ui(grid+"[data-gridlines=false] "+'td[data-cell="B1"]')+'?.textContent.trim() === '+JSON.stringify(dashboardTitle)),
     'paint the native dashboard heading with gridlines hidden');
-  const initial = await actualVisiblePlots(['Flow rate','Reserve']);
+  const initial = await actualVisiblePlots(['Flow rate','Reserve'],beforeEdit);
   await shot('xlsx-122-native-dashboard-original');
 
   await hit('follow the underlying worksheet source link',cell('B3')+' [data-hyperlink-kind="internal"]');
@@ -71,7 +113,7 @@ export async function checkXlsxChartDashboard({ openOffice, reopenSavedOffice, s
   await edit('D5','20');
   await gridValue(dashboardSource,'E5','40');
   await gridValue(dashboardTitle,'B1',dashboardTitle);
-  const live = await actualVisiblePlots(['Verified flow','Reserve']);
+  const live = await actualVisiblePlots(['Verified flow','Reserve'],afterEdit);
   assert.ok(live.every((item,index)=>item.hash!==initial[index].hash),JSON.stringify({initial,live}));
 
   await hit('return to the Insert ribbon',tab('插入'));
@@ -80,7 +122,7 @@ export async function checkXlsxChartDashboard({ openOffice, reopenSavedOffice, s
   assertDashboardPackage(original,readFileSync(path));
   await reopenSavedOffice(dashboardFixture,grid);
   await gridValue(dashboardTitle,'B1',dashboardTitle);
-  assert.deepEqual(await actualVisiblePlots(['Verified flow','Reserve']),live);
+  assert.deepEqual(await actualVisiblePlots(['Verified flow','Reserve'],afterEdit),live);
   await shot('xlsx-122-native-dashboard-refreshed-and-reopened');
   if (savedChecklistSamples) {
     mkdirSync(savedChecklistSamples,{recursive:true});

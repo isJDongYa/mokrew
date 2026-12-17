@@ -1,8 +1,10 @@
+import { localQueryTitle, readLocalQuery } from './localQuery.js';
 import type { WorkbookDataSourceRecord, WorkbookPackagePart, WorkbookPackageRelationship } from '@mokrew/contracts/spreadsheet-package';
 import { childOoxmlElements, decodeOoxmlXmlSource, getOoxmlAttribute, parseOoxmlXml } from '@mokrew/document/opc/ooxml/xmlAst';
 import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
 import { SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { parseXlsxFormula, serializeXlsxFormula, visitXlsxFormula } from '@mokrew/document/xlsx/formula-language';
+import { missingWorkbookPath } from './externalLinkExtensions.js';
 import { parseXlsxScenarios } from './worksheetReview.js';
 
 type Entries = ReadonlyMap<string, Uint8Array>;
@@ -48,7 +50,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
   const internal = (rel: Relationship) => rel.mode === 'Internal' && !rel.issue;
   const workbookLinks = bySource.get(layout.workbook) ?? [];
   const sheetByPart = new Map(layout.sheets.map(sheet => [sheet.partPath,sheet.name]));
-  const modelParts = new Map(parts.filter(part => part.contentType === modelContent).map(part => [part.path,part]));
+  const modelParts = new Map(parts.filter(part => part.contentType?.toLowerCase() === modelContent).map(part => [part.path,part]));
   const powerQueryConnections = new Set<string>();
   const foundTables = new Map(relationships.flatMap(rel => {
     const sheet = sheetByPart.get(rel.source);
@@ -149,23 +151,32 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     }
   }
 
+  // Formula indices follow workbook declaration order, not relationship order.
+  const referenceIds = kids(child(root(layout.workbook),'externalReferences'),'externalReference')
+    .map(entry=>attr(entry,'id',profile.relationshipAttributes));
   function bookLink(link: Relationship, owner: XmlElement) {
     const part = link.resolved;
     const resourceLinks = bySource.get(part) ?? [];
     const target = (node: XmlElement) => resourceLinks.find(relationship =>
+      relationship.type === profile.documentRelationships+'/externalLinkPath' &&
       relationship.id === attr(node,'id',profile.relationshipAttributes) && relationship.mode === 'External')?.target;
     const book = child(owner,'externalBook');
     const dde = child(owner,'ddeLink');
     const ole = child(owner,'oleLink');
     if (book) {
       const destination = target(book);
-      const title = externalBookName(destination,link.id);
+      const missing = resourceLinks.find(rel=>rel.id===attr(book,'id',profile.relationshipAttributes) &&
+        rel.mode==='External' && rel.type===missingWorkbookPath);
+      const title = externalBookName(destination ?? missing?.target,link.id);
+      const index = referenceIds.indexOf(link.id);
       const names = kids(child(book,'sheetNames'),'sheetName').map(sheet => attr(sheet,'val') ?? '');
       const namesAndRanges = kids(child(book,'definedNames'),'definedName').map(item =>
         [attr(item,'name'), attr(item,'refersTo'), names[optionalNumber(attr(item,'sheetId')) ?? -1]].filter(Boolean).join(' · '));
       const sheets = kids(child(book,'sheetDataSet'),'sheetData');
       const available = sheets.some(sheet => kids(sheet,'row').some(row => kids(row,'cell').some(cell => child(cell,'v'))));
-      rows.push({ kind:'external-book',part,title,target:destination,detail:[...names,...namesAndRanges],
+      rows.push({ kind:'external-book',part,title,target:destination,
+        ...(index<0?{}:{externalReferenceId:'workbook:external-reference:'+index}),
+        ...(missing?{pathMissing:true}:{}),detail:[...names,...namesAndRanges],
         cacheState:available ? 'saved' : 'unavailable' });
       for (const sheet of sheets) {
         const id = attr(sheet,'sheetId');
@@ -173,7 +184,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
         for (const row of kids(sheet,'row')) {
           for (const cell of kids(row,'cell')) {
             signal?.throwIfAborted();
-            rows.push({ kind:'external-cell',part,title,sheet:sheetName,reference:attr(cell,'r') ?? attr(row,'r'),
+            rows.push({ kind:'external-cell',part,title,sheet:sheetName,reference:attr(cell,'r'),
               dataType:attr(cell,'t') ?? 'n',value:raw(child(cell,'v')) });
           }
         }
@@ -225,34 +236,28 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
       }
       continue;
     }
-    if (![role('connections'),role('externalLink'),role('volatileDependencies')].includes(link.type)) continue;
+    if (![role('connections'),role('externalLink')].includes(link.type)) continue;
     const contents = root(part);
     if (!contents) continue;
     if (link.type === role('connections') && contents.name.localName === 'connections') {
       for (const source of kids(contents,'connection')) {
         const connection = attr(source,'id');
         const provider = attr(child(source,'dbPr'),'connection');
+        // A foreign workbook may contain an absolute file name. Expose the
+        // last component for identification only, never an authorized path.
+        const textFile=attr(source,'type')==='6'?attr(child(source,'textPr'),'sourceFile'):undefined;
+        const file=textFile?.split(/[?#]/u)[0]?.split(/[/\\]/u).pop();
+        const textSourceName=file&&/^[^\u0000-\u001f:]{1,251}\.(csv|txt|tsv)$/iu.test(file)?file:undefined;
         if (connection && /(?:^|;)\s*Provider\s*=\s*Microsoft\.Mashup\.OleDb\.1(?=;|$)/iu.test(provider ?? '')) powerQueryConnections.add(connection);
-        rows.push({ kind:'connection',part,title:attr(source,'name') ?? link.id,connection:attr(source,'id'),dataType:attr(source,'type'),
+        rows.push({ kind:'connection',part,...readLocalQuery(source),title:localQueryTitle(source) ?? attr(source,'name') ?? link.id,connection:attr(source,'id'),dataType:attr(source,'type'),
+          ...(textSourceName?{textSourceName}:{}),
+          ...(attr(source,'description')!==undefined?{description:attr(source,'description')}:{}),
           credentials:attr(source,'credentials'),signOn:attr(source,'singleSignOnId'),
           refresh:{ onLoad:flag(source,'refreshOnLoad'),background:flag(source,'background'),disabled:flag(source,'deleted') },
           detail:[attr(source,'description'),attr(source,'sourceFile'),attr(source,'odcFile')].filter((value): value is string => value !== undefined) });
       }
     }
     if (link.type === role('externalLink') && contents.name.localName === 'externalLink') bookLink(link,contents);
-    if (link.type === role('volatileDependencies') && contents.name.localName === 'volTypes') {
-      for (const group of kids(contents,'volType')) {
-        for (const source of kids(group,'main')) {
-          const title = attr(source,'first') ?? link.id;
-          for (const topic of kids(source,'tp')) {
-            signal?.throwIfAborted();
-            const bindings = kids(topic,'tr').map(item => [attr(item,'s'),attr(item,'r')].filter(Boolean).join(':'));
-            rows.push({ kind:'volatile',part,title,dataType:attr(group,'type'),value:raw(child(topic,'v')),
-              reference:bindings.join(' · '),detail:kids(topic,'stp').map(item => raw(item) ?? '') });
-          }
-        }
-      }
-    }
   }
 
   for (const link of relationships) {
@@ -264,7 +269,7 @@ export function inspectWorkbookDataSources(entries: Entries, relationships: read
     if (!table || table.name.localName !== 'queryTable' || parent?.name.localName !== 'table') continue;
     const tableFields = kids(child(child(table,'queryTableRefresh'),'queryTableFields'),'queryTableField');
     const connection = attr(table,'connectionId');
-    rows.push({ kind:'query',part:link.resolved,title:attr(table,'name') ?? link.id,sheet,reference:attr(parent,'ref'),
+    rows.push({ kind:'query',part:link.resolved,...readLocalQuery(table),title:localQueryTitle(table) ?? attr(table,'name') ?? link.id,sheet,reference:attr(parent,'ref'),
       dataType:connection && powerQueryConnections.has(connection) ? 'Power Query' : undefined,
       connection,refresh:{ onLoad:flag(table,'refreshOnLoad'),background:flag(table,'backgroundRefresh',true),
         disabled:flag(table,'disableRefresh') },

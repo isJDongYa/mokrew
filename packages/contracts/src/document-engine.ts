@@ -7,6 +7,14 @@ export { pptxModifyPasswordRequiredCode } from './presentation-protection.js';
 
 export type Format = 'docx' | 'xlsx' | 'pptx' | 'pdf';
 export type DocumentFields = Record<string, unknown>;
+export type SheetPosition = { row: number; column: number };
+export type SheetParticipant = {
+  name: string; color: number; sheet: string; start: SheetPosition; end: SheetPosition;
+};
+export type SheetRelocation =
+  | { sheet: string; action: 'insert' | 'delete' | 'move'; axis: 'row' | 'column'; start: number; count: number; before: number; range?: string }
+  | { sheet: string; action: 'cut'; range: string; destination: string; destinationSheet: string; undo: boolean };
+export type SheetPresence = { revision: number; peers: SheetParticipant[]; changes: SheetRelocation[] };
 export interface OpenDocument {
   id: string;
   name: string;
@@ -15,6 +23,8 @@ export interface OpenDocument {
   signal?: AbortSignal;
   password?: string;
   modifyPassword?: string;
+  /** A saved-file query must not participate in live workbook calculations. */
+  isolatedRead?: boolean;
   pdfRecipient?: { bundle: Uint8Array; password: string };
   pdfExternalXrefFiles?: ReadonlyMap<string, Uint8Array>;
   history: readonly DocumentFields[];
@@ -38,6 +48,7 @@ export interface DocumentEngine {
   project(id: string, request: DocumentFields, signal?: AbortSignal): Promise<unknown>;
   editable(id: string, modifyPassword?: string): boolean | void;
   apply(id: string, command: DocumentFields, context?: { signal?: AbortSignal; typingGroup?: string; mergeTyping?: boolean; wordParagraphUpdate?: boolean; typingCount?: number }): unknown;
+  historyInfo?(id: string): { undo: number; redo: number; discarded: number } | undefined;
   undo(id: string): boolean;
   redo(id: string): boolean;
   serialize(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array>;

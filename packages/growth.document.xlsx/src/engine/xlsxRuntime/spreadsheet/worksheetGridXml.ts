@@ -1,8 +1,57 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/worksheetGridXml.mjs
-import { childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
+import { processMarkupCompatibility } from '@mokrew/document/opc/ooxml/mce';
+import { OOXML_NAMESPACE, SUPPORTED_XLSX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
+import { firstOoxmlElement, childOoxmlElements, findOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, setOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, MAX_XLSX_ROW, parseXlsxCellRangeReference, parseXlsxCellReference, } from './cellReference.js';
+import { requireDirectGridContents } from './gridBranchMarkup.js';
 import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
+export function usesAlternateGrid(node) {
+    const namespace = OOXML_NAMESPACE.markupCompatibility;
+    return node.name.namespaceUri === namespace && node.name.localName === 'AlternateContent'
+        || node.attributes.some(({ name }) => name.namespaceUri === namespace && name.localName === 'ProcessContent')
+        || node.children.some(child => child.kind === 'element' && usesAlternateGrid(child));
+}
+export function activeGrid(root, namespace, indexCells = true) {
+    const originals = new WeakMap();
+    const projected = processMarkupCompatibility({ kind: 'document', children: [root] }, SUPPORTED_XLSX_NAMESPACES, {
+        onElement(original, element) { originals.set(element, original); },
+    }).children.find(node => node.kind === 'element');
+    const data = firstOoxmlElement(projected, namespace, 'sheetData');
+    if (!data) return undefined;
+    const originalData = originals.get(data);
+    if (!indexCells) return { root: projected, data, originalData, original: element => originals.get(element) };
+    const parents = new WeakMap();
+    function indexParents(parent) {
+        for (const element of childOoxmlElements(parent)) {
+            parents.set(element, parent);
+            indexParents(element);
+        }
+    }
+    indexParents(root);
+    const rows = new Map();
+    const columns = new Map();
+    for (const { element, index } of resolveXlsxRows(data, namespace)) {
+        const cells = new Map();
+        columns.set(index, cells);
+        rows.set(index, originals.get(element));
+        for (const { element: projectedCell, reference } of resolveXlsxCells(element, index, namespace)) {
+            cells.set(reference.column, originals.get(projectedCell));
+        }
+    }
+    return { originalData, rows, columns, parents };
+}
+
+// Always write to the selected source node. The MCE tree is a read view.
+export function selectedSheetData(root, namespace) {
+    if (!root) return undefined;
+    const grid = firstOoxmlElement(root, namespace, 'sheetData') ?? activeGrid(root, namespace, false)?.originalData;
+    // These writers enumerate direct rows and cells. Skipping a wrapped row
+    // during a structural edit silently changes formula results.
+    if (grid) requireDirectGridContents(grid, namespace);
+    return grid;
+}
+
 export function resolveXlsxRows(sheetData, namespaceUri) {
     let previous = 0;
     return childOoxmlElements(sheetData, namespaceUri, 'row').map((element) => {
@@ -62,6 +111,7 @@ export function ensureXlsxCell(row, namespaceUri, reference) {
     return cell;
 }
 export function updateXlsxWorksheetDimension(root, sheetData, namespaceUri, active) {
+    if (!active && !root.children.includes(sheetData)) active = activeGrid(root, namespaceUri, false);
     let minColumn = Number.MAX_SAFE_INTEGER;
     let minRow = Number.MAX_SAFE_INTEGER;
     let maxColumn = 0;
@@ -98,12 +148,19 @@ export function updateXlsxWorksheetDimension(root, sheetData, namespaceUri, acti
     if (!dimension) {
         dimension = ooxmlElement(ooxmlName(root.name.prefix, 'dimension', namespaceUri));
         const order = xlsxWorksheetChildOrder('dimension');
-        const semanticParent = findElementParent(root, sheetData) ?? root;
+        // sheetData may live in mc:Choice while cols or sheetViews precede
+        // that choice. Insert by the active grammar order, retaining the
+        // physical parent of the first successor (and the untouched fallback).
+        const following = active?.root.children.find(node => node.kind === 'element'
+            && node.name.namespaceUri === namespaceUri
+            && xlsxWorksheetChildOrder(node.name.localName) > order);
+        const anchor = following ? active.original(following) : sheetData;
+        const semanticParent = findElementParent(root, anchor) ?? root;
         let insertion = semanticParent.children.findIndex((node) => node.kind === 'element'
             && node.name.namespaceUri === namespaceUri
             && (xlsxWorksheetChildOrder(node.name.localName) ?? Number.MAX_SAFE_INTEGER) > order);
         if (insertion < 0 && semanticParent !== root)
-            insertion = semanticParent.children.indexOf(sheetData);
+            insertion = semanticParent.children.indexOf(anchor);
         semanticParent.children.splice(insertion >= 0 ? insertion : semanticParent.children.length, 0, dimension);
     }
     setOoxmlAttribute(dimension, ooxmlName('', 'ref', ''), start === end ? start : `${start}:${end}`);
@@ -156,4 +213,22 @@ function parseRowIndex(raw) {
 }
 function isTrue(value) {
     return value === '1' || value === 'true' || value === 'on';
+}
+
+// Removal must not renumber the next implicit coordinate. Its predecessor
+// may be the only reason that <row> or <c> originally acquired its address.
+export function pruneEmptyCell(sheetData, row, cell, reference, namespace) {
+    const drop = (parent, node, name, address) => {
+        const index = parent.children.indexOf(node);
+        if (index < 0) return;
+        parent.children.splice(index, 1);
+        const next = parent.children.slice(index).find(child => child.kind === 'element'
+            && child.name.namespaceUri === namespace && child.name.localName === name);
+        if (next && getOoxmlAttribute(next, undefined, 'r') === undefined)
+            setOoxmlAttribute(next, ooxmlName('', 'r', ''), address());
+    };
+    if (xlsxCellHasNoSemanticContent(cell))
+        drop(row, cell, 'c', () => formatXlsxCellReference({...reference, column:reference.column + 1}));
+    if (xlsxRowHasNoSemanticContent(row))
+        drop(sheetData, row, 'row', () => String(reference.row + 1));
 }

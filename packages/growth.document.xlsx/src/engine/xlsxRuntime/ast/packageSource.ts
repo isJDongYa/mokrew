@@ -14,6 +14,8 @@ export type XlsxPartRepresentation = 'xml-ast' | 'xml-source' | 'deferred-resour
 type XlsxSourcePart = Readonly<{
   path: string;
   contentType?: string;
+  sourceSha256?: string;
+  compressedSha256?: string;
   declaration: 'Override' | 'Default' | 'container' | 'missing';
   incoming: number;
   representation: XlsxPartRepresentation;

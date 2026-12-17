@@ -1,0 +1,112 @@
+name: XLSX engine
+on:
+  pull_request:
+    paths:
+      - 'packages/growth.document.xlsx/**'
+      - 'packages/growth.documents/**'
+      - 'packages/contracts/**'
+      - 'packages/document/src/xlsx/**'
+      - 'packages/document/src/engine/**'
+      - 'scripts/build-tree.mjs'
+      - 'package-lock.json'
+      - '.node-version'
+      - 'packages/document/src/opc/**'
+      - 'packages/document/src/sheet-layout.ts'
+      - 'packages/document/src/native.ts'
+      - 'packages/growth.web/src/ui/sheet-view.ts'
+      - 'scripts/*xlsx*'
+      - 'scripts/check-document-checklists.mjs'
+      - '.github/workflows/xlsx-engine.yml'
+  push:
+    branches: [main, 'chenjiandong/xlsx-visual-interactions']
+    tags: ['v*']
+  schedule:
+    - cron: '27 18 * * 6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  xlsx:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - run: npm run build
+      - run: node_modules/.bin/tsc -p tsconfig.json --noEmit
+      - name: Core and generated workbook checks
+        env:
+          TIER: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') && 'extended' || 'core' }}
+        run: node scripts/check-xlsx-tier.mjs "$TIER"
+
+  # Never dispatch a pull request to a host with the private offline corpus.
+  # Register an isolated trusted runner with these labels and set XLSX_LIBRARY.
+  corpus:
+    needs: xlsx
+    if: >-
+      (github.event_name == 'schedule' ||
+       (github.event_name == 'push' && github.ref_type == 'tag') ||
+       (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch))
+      && vars.XLSX_LIBRARY != ''
+    runs-on: [self-hosted, xlsx-offline]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - run: npm run build
+      - name: Full offline acceptance with immutable product captures
+        if: vars.XLSX_DESIGN != ''
+        env:
+          DESIGN: ${{ vars.XLSX_DESIGN }}
+          LIBRARY: ${{ vars.XLSX_LIBRARY }}
+        run: bash scripts/run-xlsx-acceptance.sh "$DESIGN" "$LIBRARY" "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Audit private samples without a product archive
+        if: vars.XLSX_DESIGN == ''
+        env:
+          XLSX_REPORTS: ${{ vars.XLSX_REPORTS }}
+          LIBRARY: ${{ vars.XLSX_LIBRARY }}
+        run: |
+          test -n "$XLSX_REPORTS"
+          OUTPUT="$XLSX_REPORTS/xlsx-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "::notice::XLSX_DESIGN unavailable. Only the private corpus and generated tests will run."
+          python3 scripts/run-xlsx-corpus.py "$LIBRARY" "$OUTPUT" --full
+          node scripts/check-xlsx-function-matrix.mjs "$OUTPUT/matrix"
+          node scripts/check-xlsx-regression.mjs "$OUTPUT/matrix" "$OUTPUT/transactions.tsv"
+          node scripts/check-xlsx-library.mjs "$LIBRARY/__echoink_document_fixtures__/xlsx" "$OUTPUT"
+          for code in S3b S4b S7 S7text S7grid
+          do
+            node --expose-gc --max-old-space-size=4096 scripts/benchmark-xlsx-engine.mjs "$code" "$OUTPUT" ci > "$OUTPUT/$code.json"
+          done
+      - name: Require tag-specific local review and full benchmark evidence
+        if: github.ref_type == 'tag'
+        env:
+          EVIDENCE: ${{ vars.XLSX_RELEASE_EVIDENCE }}
+          XLSX_REVIEWED_BASELINE: ${{ vars.XLSX_REVIEWED_BASELINE }}
+          XLSX_K3_CAPTURE: ${{ vars.XLSX_K3_CAPTURE }}
+          XLSX_K3_REVIEWED_BASELINE: ${{ vars.XLSX_K3_REVIEWED_BASELINE }}
+          XLSX_K3_REVIEW: ${{ vars.XLSX_K3_REVIEW }}
+        run: |
+          test -n "$EVIDENCE"
+          node scripts/check-xlsx-tier.mjs release "$EVIDENCE/$GITHUB_REF_NAME"
+
+  release-requirements:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.XLSX_LIBRARY == ''
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fail closed without local review
+        run: |
+          echo "::error::Release needs XLSX_LIBRARY, a trusted xlsx-offline runner and XLSX_RELEASE_EVIDENCE."
+          exit 1

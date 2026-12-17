@@ -1,3 +1,4 @@
+import { xlsxImageIssue } from './mediaResources.js';
 import { readXlsxPackageGraph, readXlsxPartTree, writeXlsxPartTree, xlsxPartDrafts } from '../opc/partTrees.js';
 import { posix } from 'node:path';
 import { updateOoxmlContentTypes } from '@mokrew/document/opc/ooxml/contentTypes';
@@ -11,8 +12,8 @@ import { xlsxWorksheetChildOrder } from './worksheetSchema.js';
 type XmlElement = {kind:'element'; name:ReturnType<typeof ooxmlName>; children:XmlNode[]};
 type XmlNode = XmlElement | {kind:'text'|'cdata'|'comment';value:string};
 type Link = { id:string; targetMode:string; type:string; resolvedTarget:string };
-const imageTypes = new Map([['image/png',{extension:'png',signature:'89504e470d0a1a0a'}],
-  ['image/jpeg',{extension:'jpg',signature:'ffd8ff'}],['image/gif',{extension:'gif',signature:'47494638'}]]);
+const imageTypes = new Map([['image/png',{extension:'png'}],
+  ['image/jpeg',{extension:'jpg'}],['image/gif',{extension:'gif'}]]);
 export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, command: Record<string,unknown>): void {
   const {sheetId, image} = command;
   if (typeof sheetId !== 'string' || image === undefined) throw new TypeError('Worksheet background requires a worksheet and image');
@@ -29,10 +30,10 @@ export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, co
   const packageModel = readXlsxPackageGraph(entries);
   const relationships: readonly Link[] = packageModel.relationshipSets.find(set=>set.sourcePart===sheet.partPath)?.relationships ?? [];
   const previousId = previous && getOoxmlAttribute(previous,relationshipNamespace,'id');
-  const resource = relationships.find(entry=>entry.id===previousId && entry.type.endsWith('/image'));
+  const resource = relationships.find(entry=>entry.id===previousId && entry.type===pack.profile.documentRelationships+'/image');
   if (previous) root.children.splice(root.children.indexOf(previous),1);
   let stillUsed = false;
-  if (previousId) visitOoxmlElements(root,(item:XmlElement)=>{ if (getOoxmlAttribute(item,relationshipNamespace,'id')===previousId) stillUsed=true });
+  if (previousId) visitOoxmlElements(root,(item:XmlElement)=>{ if (['id','embed','link'].some(key=>getOoxmlAttribute(item,relationshipNamespace,key)===previousId)) stillUsed=true });
   const removeIds = resource && !stillUsed ? [resource.id] : [];
 
   const links: { id: string; type:string; target:string; targetMode:'Internal' }[] = [];
@@ -41,12 +42,12 @@ export function applyXlsxWorksheetBackground(entries: Map<string,Uint8Array>, co
     const format = imageTypes.get(media.mimeType ?? '');
     const encoded = media.dataBase64;
     if (!format || typeof encoded!=='string' || encoded.length>70_000_000
-      || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(encoded)) {
+      || encoded.length%4!==0 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(encoded)) {
       throw new TypeError('工作表背景图需要 PNG、JPEG 或 GIF。');
     }
     const bytes = Buffer.from(encoded,'base64');
     if (!bytes.length || bytes.length>50*1024*1024) throw new RangeError('工作表背景图上限为 50 MiB。');
-    if (!bytes.subarray(0,format.signature.length/2).toString('hex').startsWith(format.signature)) {
+    if (xlsxImageIssue(bytes,media.mimeType)) {
       throw new TypeError('背景图的文件内容与格式不一致。');
     }
     let suffix = 1;

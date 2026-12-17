@@ -1,6 +1,7 @@
+import { rewriteFormulaHost, visitFormulaElements } from './formulaHosts.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, cloneOoxmlNode, firstOoxmlElement, getOoxmlAttribute, ooxmlElement, ooxmlName,
-  setOoxmlAttribute, visitOoxmlElements } from '@mokrew/document/opc/ooxml/xmlAst';
+  setOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { formatXlsxCellReference, parseXlsxCellRangeReference, MAX_XLSX_COLUMN, MAX_XLSX_ROW } from './cellReference.js';
 import { XLSX_DATA_VALIDATION_EXTENSION_URI, XLSX_DATA_VALIDATION_REVISION_NAMESPACE, XLSX_DATA_VALIDATION_X14_NAMESPACE,
   XLSX_DATA_VALIDATION_XM_NAMESPACE } from './dataValidation.js';
@@ -39,7 +40,7 @@ function intersect(a: Rectangle, b: Rectangle): Rectangle | undefined {
   const end = { row: Math.min(a.end.row,b.end.row), column: Math.min(a.end.column,b.end.column) };
   if (start.row <= end.row && start.column <= end.column) return { start, end };
 }
-function subtract(range: Rectangle, area: Rectangle): Rectangle[] {
+export function subtractXlsxRectangle(range: Rectangle, area: Rectangle): Rectangle[] {
   const inside = intersect(range, area);
   if (!inside) return [range];
   const { start, end } = range;
@@ -153,27 +154,16 @@ function rewriteFormulas(group: Element, move: XlsxRangeMovement, previousSheet:
   let changed = false;
   const translate = (formula: string) => rewriteXlsxMovedFormulaReferences(translateXlsxFormulaA1References(formula,
     newSourceAnchor.row-oldAnchor.row,newSourceAnchor.column-oldAnchor.column),move,previousSheet,currentSheet);
-  visitOoxmlElements(group,(node: Element) => {
+  visitFormulaElements(group,(node: Element) => {
     const { namespaceUri,localName } = node.name;
-    const regular = namespaceUri === group.name.namespaceUri && ['formula','formula1','formula2'].includes(localName);
-    if (regular || namespaceUri === xm && localName === 'f') {
-      for (const text of node.children) if (text.kind === 'text' || text.kind === 'cdata') {
-        const formula = translate(text.value);
-        if (formula !== text.value) { changed = true; text.value = formula; }
-      }
-    }
-    if (namespaceUri === group.name.namespaceUri && localName === 'cfvo' && attr(node,'type') === 'formula') {
-      const formula = attr(node,'val');
-      if (formula === undefined) return;
-      const adjusted = translate(formula);
-      if (adjusted !== formula) { changed = true; setOoxmlAttribute(node,key('val'),adjusted); }
-    }
+    if (namespaceUri===group.name.namespaceUri || namespaceUri===xm && localName==='f')
+      changed=rewriteFormulaHost(node,translate) || changed;
   });
   return changed;
 }
 function conditionalUsesFormula(group: Element): boolean {
   let present = false;
-  visitOoxmlElements(group,(node: Element) => {
+  visitFormulaElements(group,(node: Element) => {
     const { namespaceUri,localName } = node.name;
     if (namespaceUri === xm && localName === 'f' || namespaceUri === group.name.namespaceUri
       && (localName === 'formula' || localName === 'cfvo' && attr(node,'type') === 'formula')) present = true;
@@ -193,7 +183,7 @@ function adjustCloneIds(group: Element, generated: Map<string,string>, allocateI
     if (!value) { value = allocateIdentity(); generated.set(old.toUpperCase(),value); }
     return value;
   };
-  visitOoxmlElements({ children:[group] },(node: Element) => {
+  visitFormulaElements({ children:[group] },(node: Element) => {
     if (node.name.localName === 'dataValidation') {
       const uid = node.attributes.find(item => item.name.namespaceUri === XLSX_DATA_VALIDATION_REVISION_NAMESPACE && item.name.localName === 'uid');
       if (uid) setOoxmlAttribute(node,uid.name,newId(uid.value));
@@ -263,12 +253,12 @@ export function moveXlsxRangeRules(sheets: readonly XmlContents[], move: XlsxRan
       const { element, parent, ranges, type } = location;
       const anchor = ranges[0]!.start;
       const transfer = sheet === origin ? ranges.map(area => intersect(area,move.source)).filter((area): area is Rectangle => !!area) : [];
-      let remaining = transfer.length ? ranges.flatMap(area => subtract(area,move.source)) : ranges;
-      if (sheet === target && isValidation(type)) remaining = remaining.flatMap(area => subtract(area,move.destination));
+      let remaining = transfer.length ? ranges.flatMap(area => subtractXlsxRectangle(area,move.source)) : ranges;
+      if (sheet === target && isValidation(type)) remaining = remaining.flatMap(area => subtractXlsxRectangle(area,move.destination));
       if (transfer.length) {
         const shifted = transfer.map(area=>({ start:shift(area.start),end:shift(area.end) }));
         if (sheet === target && !isValidation(type) && !conditionalUsesFormula(element)) {
-          const extra = remaining.reduce((pieces,area)=>pieces.flatMap(piece=>subtract(piece,area)),shifted);
+          const extra = remaining.reduce((pieces,area)=>pieces.flatMap(piece=>subtractXlsxRectangle(piece,area)),shifted);
           setRanges(element,[...remaining,...extra]);
           changed.add(sheet.name);
           continue;
@@ -333,6 +323,29 @@ export function shiftXlsxScopeRectangles(range: Rectangle, shift: BandedShift): 
     end:{...range.end,[cross]:last,[axis]:Math.min(value.end,max)}});
   if (range.end[cross]>last) parts.push({start:{...range.start,[cross]:last+1},end:range.end});
   return parts;
+}
+
+// A relative rule is stored at the first cell of its first area. If that
+// cell is deleted, first evaluate the relative offset from the surviving
+// source cell. The ordinary reference rewrite then closes the deleted gap.
+export function rebaseDeletedRuleOrigins(root: Element, edit: Omit<BandedShift,'orthogonal'> & {
+  orthogonal?:BandedShift['orthogonal']}): void {
+  if (edit.mutation!=='delete') return;
+  const {axis,start,count}=edit;
+  const cross=axis==='row'?'column':'row';
+  const band=edit.orthogonal ?? {first:1,last:cross==='row'?MAX_XLSX_ROW:MAX_XLSX_COLUMN};
+  const inBand=(point:Address)=>point[cross]>=band.first && point[cross]<=band.last;
+  for (const {element,ranges} of locations(root)) {
+    const prior=ranges[0]!.start;
+    if (!inBand(prior) || prior[axis]<start || prior[axis]>=start+count) continue;
+    const next=ranges.flatMap(range=>shiftXlsxScopeRectangles(range,{...edit,orthogonal:band}))[0]?.start;
+    if (!next) continue;
+    const source=inBand(next) && next[axis]>=start ? {...next,[axis]:next[axis]+count} : next;
+    visitFormulaElements(element,(node:Element)=>{
+      if (node.name.namespaceUri===element.name.namespaceUri || node.name.namespaceUri===xm && node.name.localName==='f')
+        rewriteFormulaHost(node,(text:string)=>translateXlsxFormulaA1References(text,source.row-prior.row,source.column-prior.column));
+    });
+  }
 }
 
 export function shiftXlsxRuleScopes(root: Element, shift: BandedShift): void {

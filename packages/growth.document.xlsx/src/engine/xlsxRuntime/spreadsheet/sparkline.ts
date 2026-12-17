@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/sparkline.mjs
+import { sheetRange } from '@mokrew/document/sheet-layout';
+import { parseXlsxFormula } from '@mokrew/document/xlsx/formula-language';
 import { importedXlsxObjectIdentity } from './objectIdentity.js';
 import { childOoxmlElements, firstOoxmlElement, getOoxmlAttribute, } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseXlsxCellRangeReference, parseXlsxSequenceOfReferences } from './cellReference.js';
@@ -132,6 +134,20 @@ export function parseXlsxWorksheetSparklines(root, stableSheetId, spreadsheetNam
     }
     return Object.freeze({ groups: Object.freeze(groups), sparklines: Object.freeze(sparklines) });
 }
+// Only validate newly authored formulas here. Imported formulas, including
+// previously broken links, must survive unrelated workbook edits.
+function validateVector(value, label) {
+    validateFormula(value, label);
+    const area = sheetRange(value);
+    if (area) {
+        if (area.start.row !== area.end.row && area.start.column !== area.end.column)
+            throw new Error(`XLSX sparkline ${label} requires a single row or column`);
+        return;
+    }
+    const expression = parseXlsxFormula(value);
+    if (expression.kind !== 'name')
+        throw new Error(`XLSX sparkline ${label} requires a single row, column or defined name`);
+}
 export function validateXlsxSparklineGroup(value) {
     if (value.type !== undefined && !TYPES.includes(value.type))
         throw new TypeError(`XLSX sparkline type is invalid: ${value.type}`);
@@ -153,7 +169,7 @@ export function validateXlsxSparklineGroup(value) {
             throw new TypeError(`XLSX sparkline ${field} must be boolean`);
     }
     if (value.dateAxisFormula !== undefined && value.dateAxisFormula !== null)
-        validateFormula(value.dateAxisFormula, 'date-axis');
+        validateVector(value.dateAxisFormula, 'date-axis');
     for (const color of Object.values(value.colors ?? {}))
         if (color)
             validateColor(color);
@@ -162,7 +178,7 @@ export function validateXlsxSparklineGroup(value) {
     const targets = new Set();
     for (const sparkline of value.sparklines) {
         if (sparkline.dataFormula !== undefined && sparkline.dataFormula !== null)
-            validateFormula(sparkline.dataFormula, 'data');
+            validateVector(sparkline.dataFormula, 'data');
         const target = parseSingleCellTarget(sparkline.targetCell);
         if (targets.has(target))
             throw new Error(`Duplicate XLSX sparkline target cell: ${target}`);

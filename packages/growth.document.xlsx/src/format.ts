@@ -1,22 +1,29 @@
+import { workbookPolicy } from './engine/xlsxRuntime/render/workbookTarget.js';
 import { readFileSync } from 'node:fs';
-import { NativeFormat, resourceUrl } from '@mokrew/document/native';
+import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/native';
 import { hasLegacySpreadsheetBof, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
 import type { WorkbookPackageView, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
 import type { NativeSession } from '@mokrew/document/native';
 import { officePasswordRequiredCode } from '@mokrew/contracts/document-engine';
-import type { CanvasEnvironment } from '@mokrew/contracts/environment';
-import { sheetTextFont } from '@mokrew/document/xlsx/text-layout';
-import { readXlsxAgentView } from './engine/xlsxRuntime/ast/agentView.js';
+import { imageRecognition } from '@mokrew/document/canvas/image-recognition';
+import type { CanvasEnvironment, FileEnvironment, ProcessEnvironment } from '@mokrew/contracts/environment';
+import { resolveSheetFont, sheetTextFont } from '@mokrew/document/xlsx/text-layout';
 
 const release = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
-export function create(drawing?: CanvasEnvironment) {
+export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvironment,'existsSync'>,
+  processes?: Pick<ProcessEnvironment,'spawn'>) {
+  const ocr=files&&processes?imageRecognition(processes.spawn,files.existsSync):undefined;
   const workbookSessions = new Map<string, () => number>();
   const openWorksheetCount = () => [...workbookSessions.values()].reduce((total, count) => total + count(), 0);
+  const device = drawing === undefined ? undefined : new DocumentDevice(drawing ?? undefined, '工作表网格绘制',
+    request => ['grid', 'drawing-hit', 'selection-locate', 'print', 'print-band-preview', 'camera'].includes(String(request.view)));
   return new NativeFormat('xlsx', {
+    device,
+    policy: workbookPolicy,
     originalIfUnchanged: true,
-    async open({ id, name, path, bytes, password }) {
+    async open({ id, name, path, bytes, password, isolatedRead }) {
       const compound = inspectOfficeCompoundContainer(bytes);
       if (compound?.kind === 'other-compound' && compound.legacySpreadsheet || hasLegacySpreadsheetBof(bytes)) {
         throw new Error('此文件使用旧版 XLS 二进制格式，请在 Excel 中另存为 XLSX。');
@@ -24,17 +31,25 @@ export function create(drawing?: CanvasEnvironment) {
       if (!compound && !hasOoxmlZipSignature(bytes)) throw new Error('未找到 OOXML ZIP 文件签名，无法打开工作簿。');
       if (compound && compound.kind !== 'encrypted') throw new Error('OLE 复合文件缺少可识别的 Excel 工作簿或 Office 加密记录。');
       const engine = await import('./engine/xlsxRuntime/session.js');
-      const canvas = drawing && await drawing.context();
+      const canvas = await device?.context().catch(() => undefined);
       const measure = canvas?.createCanvas(1, 1).getContext('2d');
-      const layoutMetrics = measure && { measureText: ({ text, font }: {
+      const families=new Map<string,ReturnType<typeof resolveSheetFont>>();
+      const layoutMetrics = measure && canvas && {
+        substitutions:()=>[...families.values()].filter(item=>item.substituted),
+        measureText: ({ text, font }: {
         text: string; font: { family: string; sizePoints: number; bold: boolean; italic: boolean };
       }) => {
-        measure.font = sheetTextFont({ fontFamily: font.family, fontSize: font.sizePoints,
+        let resolution=families.get(font.family);
+        if (!resolution) {
+          resolution=resolveSheetFont(font.family,name=>canvas.GlobalFonts?.has(name) ?? true);
+          if(families.size<512) families.set(font.family,resolution);
+        }
+        measure.font = sheetTextFont({ fontFamily: resolution.family, fontSize: font.sizePoints,
           fontWeight: font.bold ? 700 : 400, fontStyle: font.italic ? 'italic' : 'normal' });
         return measure.measureText(text).width;
       } };
-      const options = { layoutMetrics, clock: { now: () => new Date() }, random: Math.random,
-        formulaEnvironment: { documentPath: path, openWorksheetCount, release } };
+      const options = { layoutMetrics, calculateOnOpen: true, clock: { now: () => new Date() }, random: Math.random,
+        formulaEnvironment: { documentPath: path, openWorksheetCount:isolatedRead ? undefined : openWorksheetCount, release } };
       const openWorkbook = async () => {
         if (compound?.kind !== 'encrypted') return engine.createXlsxDocumentSession(name, bytes, options);
         if (compound.method === 'unknown') throw new Error('不支持此 Office 加密版本 ' + compound.version);
@@ -47,18 +62,40 @@ export function create(drawing?: CanvasEnvironment) {
         }
       };
       const native = await openWorkbook();
-      const count = () => native.ast().workbook.sheets.filter((sheet: { kind: string; state?: string }) =>
-        sheet.kind === 'worksheet' && !['hidden', 'veryHidden'].includes(sheet.state ?? '')).length;
-      workbookSessions.set(id, count);
+      const count = () => native.visibleWorksheetCount();
+      if (!isolatedRead) workbookSessions.set(id, count);
       return { ...native, close() {
         if (workbookSessions.get(id) === count) workbookSessions.delete(id);
         native.close();
       } } as unknown as NativeSession;
     },
     projection(value, request, signal) {
-      if (request.view === 'xlsx-agent-ast') return readXlsxAgentView(value.native?.ast?.(), request.selector);
-      if (request.view === 'selection-reference') return value.native?.readWorkbookView?.(request);
-      if (request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
+      if (request.view === 'workbook-calculation-trial'||request.view==='workbook-relocation')
+        return value.native?.readWorkbookView?.({...request,signal});
+      if (request.view === 'screenshot-ocr') {
+        if (!ocr) throw new Error('本机文字识别服务不可用');
+        const raw=request.pngBase64;
+        if(typeof raw!=='string'||raw.length>16_000_000)throw new RangeError('请选择更小的识别区域。');
+        const image=Buffer.from(raw,'base64');
+        if(image.length<33||!image.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||
+          image.toString('ascii',12,16)!=='IHDR')throw new TypeError('本机文字识别需要 PNG 图片。');
+        const pixels=image.readUInt32BE(16)*image.readUInt32BE(20);
+        if(!pixels||pixels>32_000_000)throw new RangeError('请选择更小的识别区域。');
+        return ocr.recognize(image,request.languages??[],[0,0,1,1],signal).then(lines=>({lines}));
+      }
+      if (value.native?.readWorkbookWindow && (request.view==='grid' || request.view==='selection-summary' ||
+        request.view==='drawing-hit' || request.view==='xlsx-agent-ast')) {
+        return value.native.readWorkbookWindow(request,signal);
+      }
+      if (request.view === 'xlsx-agent-ast' || request.view === 'selection-reference') {
+        if (!value.native?.readWorkbookView) throw new Error('当前工作簿 AST 不可用');
+        return value.native.readWorkbookView(request);
+      }
+      if (request.view === 'selection-locate' || request.view === 'table-style-preview' || request.view === 'conditional-scale' || request.view === 'print-break-preview' || request.view === 'print-band-preview') {
+        return value.native?.readWorkbookView?.(request);
+      }
+      if (request.view === 'sheet-compatible-copy' || request.view === 'sheet-compressed-copy' || request.view === 'sheet-removable-objects' || request.view === 'sheet-picture-source') return value.native?.readWorkbookView?.(request);
+      if (request.view === 'sheet-organization' || request.view === 'blank-rows' || request.view === 'rtd-feed') return value.native?.readWorkbookView?.(request);
       if (request.view === 'sheet-copy-package') return value.native?.readWorkbookView?.(request);
       if (request.view === 'workbook-schema-validation') {
         const sheet = value.native as (NativeSession & { validateSchema(request: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> }) | undefined;
@@ -68,8 +105,8 @@ export function create(drawing?: CanvasEnvironment) {
         const sheet = value.native as (NativeSession & { inspectPackage(request: Record<string, unknown>, signal?: AbortSignal): WorkbookPackageView | WorkbookSourceView }) | undefined;
         return sheet?.inspectPackage(request, signal);
       }
-      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'spillBlockers', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotSlicerOptions'].includes(String(request.view))) {
-        return value.native?.readWorkbookView?.(request);
+      if (['workbench', 'grid', 'print', 'camera', 'worksheet-attachment', 'search', 'solver', 'what-if', 'formula-group', 'selection-summary', 'drawing-hit', 'selection-sort', 'selection-region', 'selection-edge', 'selection-transfer', 'selection-merge', 'selection-painter', 'filter-values', 'selection-spelling', 'selection-copy', 'selection-edit', 'selection-fill', 'selection-smart-fill', 'selection-split', 'foreign-clipboard', 'foreign-paste', 'selection-remove', 'spillBlockers', 'formula-preview', 'auto-sum-plan', 'protection-verifier', 'formulaAudit', 'revisionHistory', 'number-format', 'formula-steps', 'validateInput', 'validationOptions', 'textToColumns', 'delimitedTarget', 'duplicateRows', 'duplicateCells', 'recordForm', 'categorizedSubtotal', 'xmlMap', 'shareRange', 'surveyIntake', 'consolidateRanges', 'cleanupPreview', 'pivotSource', 'pivotPlan', 'pivotDetails', 'pivotRevision', 'pivotFieldFilter', 'pivotSlicerOptions'].includes(String(request.view))) {
+        return value.native?.readWorkbookView?.(request.view==='print' ? {...request,signal} : request);
       }
       const page = request.sheet ? value.native?.readWorkbookPage?.({
         rowStart: 1, columnStart: 1, rowCount: 30, columnCount: 16, ...request, sheetId: request.sheet,

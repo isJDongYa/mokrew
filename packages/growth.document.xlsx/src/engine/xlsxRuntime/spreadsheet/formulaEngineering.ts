@@ -1,3 +1,4 @@
+import { NumericSum } from '../ast/accumulator.js';
 import { convertXlsxUnits } from './formulaUnits.js';
 import { evaluateXlsxBessel, xlsxBesselFunctions } from './formulaBessel.js';
 type Scalar = number | boolean | string | null | undefined;
@@ -66,7 +67,7 @@ function parseComplex(input: Scalar): Complex | undefined {
     const [, real, sign, magnitude, suffix] = match;
     const x = real === undefined ? 0 : Number(real) || 0;
     const y = Number(magnitude ?? 1) * (sign === '-' ? -1 : 1) || 0;
-    if (Number.isFinite(x) && Number.isFinite(y)) return { coordinates: [x, y], suffix: y ? suffix as Suffix : undefined };
+    if (Number.isFinite(x) && Number.isFinite(y)) return { coordinates: [x, y], suffix: suffix as Suffix };
     return undefined;
 }
 
@@ -93,10 +94,35 @@ function multiply([a, b]: Coordinates, [c, d]: Coordinates): Coordinates {
 }
 
 function squareRoot([x, y]: Coordinates): Coordinates {
+    if (x===0 && y!==0) {
+        const component=Math.sqrt(Math.abs(y))*Math.SQRT1_2;
+        return [component,Math.sign(y)*component];
+    }
     const scale = Math.max(Math.abs(x), Math.abs(y));
     if (!scale) return [0, 0];
     const root = Math.sqrt(scale) * Math.sqrt((Math.hypot(x / scale, y / scale) + Math.abs(x) / scale) / 2);
     return x >= 0 ? [root, y / root / 2] : [Math.abs(y) / root / 2, y < 0 ? -root : root];
+}
+
+// Preserve zeros of Gaussian-integer powers exactly. The polar formula
+// introduces a spurious imaginary part even in i² and (-2)³.
+function integerPower(base: Coordinates, exponent: number): Coordinates {
+    let power = exponent < 0 ? divide([1, 0], base) : base;
+    let result: Coordinates = [1, 0];
+    for (let n = Math.abs(exponent); n > 0; n = Math.floor(n / 2)) {
+        if (n % 2) result = multiply(result, power);
+        if (n >= 2) power = multiply(power, power);
+    }
+    return result;
+}
+
+function sumComplex(terms: Complex[]): Coordinates {
+    const real = new NumericSum(), imag = new NumericSum();
+    for (const {coordinates:[x,y]} of terms) {
+        real.add(x);
+        imag.add(y);
+    }
+    return [real.total(), imag.total()];
 }
 
 function logMagnitude(x: number, y: number): number {
@@ -112,12 +138,33 @@ function logarithm(x: number, y: number, factor = 1): Coordinates {
     return [logMagnitude(x, y) / factor, Math.atan2(y, x) / factor];
 }
 
+const complexSine=([x,y]:Coordinates):Coordinates=>[Math.sin(x)*Math.cosh(y),Math.cos(x)*Math.sinh(y)];
+const complexCosine=([x,y]:Coordinates):Coordinates=>[Math.cos(x)*Math.cosh(y),-Math.sin(x)*Math.sinh(y)];
+const complexSinh=([x,y]:Coordinates):Coordinates=>[Math.sinh(x)*Math.cos(y),Math.cosh(x)*Math.sin(y)];
+const complexCosh=([x,y]:Coordinates):Coordinates=>[Math.cosh(x)*Math.cos(y),Math.sinh(x)*Math.sin(y)];
+
+// Factor out cosh before dividing. The quotient may be finite even if
+// both sine and cosine overflow. The reciprocal keeps the decaying tail.
+function scaledTrigonometric([x,y]: Coordinates, operation: 'cot'|'tan'|'csc'|'sec'|'csch'|'sech'): Coordinates {
+    const hyperbolic = operation === 'csch' || operation === 'sech';
+    const angle = hyperbolic ? y : x, growth = hyperbolic ? x : y;
+    const s = Math.sin(angle), c = Math.cos(angle), t = Math.tanh(growth);
+    const sin: Coordinates = hyperbolic ? [c*t, s] : [s, c*t];
+    const cos: Coordinates = hyperbolic ? [c, s*t] : [c, -s*t];
+    if (operation === 'tan') return divide(sin, cos);
+    if (operation === 'cot') return divide(cos, sin);
+    const scale = Math.abs(growth) < 700 ? 1 / Math.cosh(growth) : 2 * Math.exp(-Math.abs(growth));
+    return divide([scale,0], operation === 'sec' || operation === 'sech' ? cos : sin);
+}
+
 const unaryComplex = new Map<string, ([x, y]: Coordinates) => number | Coordinates>([
     ['IMABS', ([x, y]) => Math.hypot(x, y)], ['IMAGINARY', ([, y]) => y], ['IMREAL', ([x]) => x],
     ['IMARGUMENT', ([x, y]) => !x && !y ? NaN : Math.atan2(y, x)],
     ['IMCONJUGATE', ([x, y]) => [x, -y]], ['IMSQRT', squareRoot], ['IMEXP', ([x, y]) => polar(Math.exp(x), y)],
-    ['IMCOS', ([x, y]) => [Math.cos(x) * Math.cosh(y), -Math.sin(x) * Math.sinh(y)]],
-    ['IMSIN', ([x, y]) => [Math.sin(x) * Math.cosh(y), Math.cos(x) * Math.sinh(y)]],
+    ['IMCOS',complexCosine], ['IMSIN',complexSine], ['IMCOSH',complexCosh], ['IMSINH',complexSinh],
+    ['IMCOT',z=>scaledTrigonometric(z,'cot')], ['IMTAN',z=>scaledTrigonometric(z,'tan')],
+    ['IMSEC',z=>scaledTrigonometric(z,'sec')], ['IMSECH',z=>scaledTrigonometric(z,'sech')],
+    ['IMCSC',z=>scaledTrigonometric(z,'csc')], ['IMCSCH',z=>scaledTrigonometric(z,'csch')],
     ['IMLN', ([x, y]) => logarithm(x, y)], ['IMLOG10', ([x, y]) => logarithm(x, y, Math.LN10)],
     ['IMLOG2', ([x, y]) => logarithm(x, y, Math.LN2)],
 ]);
@@ -159,6 +206,7 @@ export function evaluateXlsxEngineering(name: string, values: Scalar[]): number 
         const imag = numeric(second);
         return real === undefined || imag === undefined ? '#VALUE!' : formatComplex([real, imag], suffix);
     }
+    if (values.some(value => typeof value === 'boolean')) return '#VALUE!';
     if (variadicEngineeringFunctions.has(name)) {
         if (!values.length) return name === 'IMSUM' ? '0' : '1';
         const source = values.map(parseComplex);
@@ -167,7 +215,7 @@ export function evaluateXlsxEngineering(name: string, values: Scalar[]): number 
         const unit = terms.find(value => value.suffix)?.suffix;
         if (terms.some(value => value.suffix && value.suffix !== unit)) return '#VALUE!';
         const coordinates = name === 'IMSUM'
-            ? terms.reduce<Coordinates>(([a, b], { coordinates: [c, d] }) => [a + c, b + d], [0, 0])
+            ? sumComplex(terms)
             : terms.reduce<Coordinates>((current, { coordinates }) => multiply(current, coordinates), [1, 0]);
         return formatComplex(coordinates, unit);
     }
@@ -184,6 +232,8 @@ export function evaluateXlsxEngineering(name: string, values: Scalar[]): number 
         if (exponent === undefined) return '#VALUE!';
         const [real, imag] = left.coordinates;
         if (!real && !imag) return '#NUM!';
+        if (Number.isSafeInteger(exponent)) return formatComplex(integerPower(left.coordinates, exponent), left.suffix);
+        if (exponent === 0.5) return formatComplex(squareRoot(left.coordinates), left.suffix);
         return formatComplex(polar(Math.exp(exponent * logMagnitude(real, imag)), exponent * Math.atan2(imag, real)), left.suffix);
     }
     const right = parseComplex(second);

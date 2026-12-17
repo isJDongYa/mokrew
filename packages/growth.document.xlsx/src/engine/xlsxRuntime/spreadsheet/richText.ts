@@ -1,13 +1,14 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.growth.document.xlsx/src/xlsxRuntime/spreadsheet/richText.mjs
+import { parseXlsxStyleColor } from './styleColor.js';
+import { encodeSpreadsheetText, decodeSpreadsheetText, validateSpreadsheetText } from './spreadsheetText.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';
 import { childOoxmlElements, getOoxmlAttribute, ooxmlElement, ooxmlName, } from '@mokrew/document/opc/ooxml/xmlAst';
 const MAX_EXCEL_CELL_CHARACTERS = 32_767;
-const RICH_PROPERTY_ORDER = Object.freeze([
+const RICH_PROPERTY_NAMES = new Set([
     'b', 'i', 'strike', 'condense', 'extend', 'outline', 'shadow', 'u', 'vertAlign',
     'sz', 'color', 'rFont', 'family', 'charset', 'scheme',
 ]);
-const RICH_PROPERTY_ORDER_INDEX = new Map(RICH_PROPERTY_ORDER.map((name, index) => [name, index]));
 export function parseXlsxRichString(element, namespaceUri, stableId) {
     const standardChildren = childOoxmlElements(element).filter(({ name }) => name.namespaceUri === namespaceUri);
     const plainTexts = [];
@@ -64,6 +65,59 @@ export function parseXlsxRichString(element, namespaceUri, stableId) {
         ...(parsedPhoneticProperties ? { phoneticProperties: parsedPhoneticProperties } : {}),
     });
 }
+
+function splitRuns(runs, offset) {
+    const before = [], after = [];
+    let cursor = 0;
+    for (const run of runs) {
+        const end = cursor + run.text.length;
+        if (end <= offset) before.push(run);
+        else if (cursor >= offset) after.push(run);
+        else {
+            before.push({ ...run, text: run.text.slice(0,offset-cursor) });
+            after.push({ ...run, text: run.text.slice(offset-cursor) });
+        }
+        cursor = end;
+    }
+    return [before,after];
+}
+
+function joinRuns(runs) {
+    const joined = [];
+    for (const run of runs) {
+        if (!run.text) continue;
+        const previous = joined.at(-1);
+        if (previous && previous.properties === run.properties && previous.preserveSpace === run.preserveSpace) {
+            joined[joined.length-1] = { ...previous, text: previous.text + run.text };
+        } else joined.push(run);
+    }
+    return joined;
+}
+
+export function editXlsxRichString(source, edits, desired) {
+    if (!Array.isArray(edits) || !source || (source.kind !== 'rich' && !source.phoneticRuns?.length)) {
+        throw new Error('找不到待编辑的富文本单元格 / The rich-text cell is unavailable');
+    }
+    let { text, runs, phoneticRuns } = source;
+    for (const edit of edits) {
+        const { start, end, text: inserted } = edit ?? {};
+        if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || end > text.length
+            || typeof inserted !== 'string') throw new RangeError('Invalid XLSX rich-text edit');
+        if (source.kind === 'rich') {
+            const [before, rest] = splitRuns(runs,start);
+            const [, after] = splitRuns(rest,end-start);
+            const style = before.at(-1) ?? rest[0];
+            runs = joinRuns([...before,...(inserted ? [{...style,text:inserted}] : []),...after]);
+        }
+        const shift = inserted.length - (end-start);
+        phoneticRuns = (phoneticRuns ?? []).flatMap(run => end <= run.start ? [{...run,start:run.start+shift,end:run.end+shift}]
+            : start >= run.end ? [run] : []);
+        text = text.slice(0,start)+inserted+text.slice(end);
+    }
+    if (text !== desired) throw new Error('富文本草稿与当前单元格不一致 / The rich-text draft no longer matches the cell');
+    return { ...source, text, runs, phoneticRuns };
+}
+
 export function createXlsxRichStringElement(prefix, namespaceUri, localName, edit) {
     validateXlsxRichStringEdit(edit);
     const element = ooxmlElement(ooxmlName(prefix, localName, namespaceUri));
@@ -211,18 +265,11 @@ export function classifyXlsxText(value) {
 }
 function parseRichTextProperties(element, namespaceUri) {
     const children = childOoxmlElements(element).filter(({ name }) => name.namespaceUri === namespaceUri);
-    const seen = new Set();
-    let previousOrder = -1;
+    // CT_RPrElt is a repeated choice, not a sequence. Keep the source
+    // elements intact and use the last occurrence for each displayed property.
     for (const child of children) {
-        const order = RICH_PROPERTY_ORDER_INDEX.get(child.name.localName);
-        if (order === undefined)
+        if (!RICH_PROPERTY_NAMES.has(child.name.localName))
             throw new Error(`Unsupported XLSX rich text run property: ${child.name.localName}`);
-        if (order < previousOrder)
-            throw new Error(`XLSX rich text run property order is invalid at ${child.name.localName}`);
-        if (seen.has(child.name.localName))
-            throw new Error(`Duplicate XLSX rich text run property: ${child.name.localName}`);
-        previousOrder = order;
-        seen.add(child.name.localName);
     }
     const byName = new Map(children.map((child) => [child.name.localName, child]));
     const value = {
@@ -352,53 +399,24 @@ function validatePhoneticRuns(runs, textLength) {
     }
 }
 function parseColor(element) {
-    const auto = getOoxmlAttribute(element, undefined, 'auto');
-    const rgb = getOoxmlAttribute(element, undefined, 'rgb');
-    const indexed = getOoxmlAttribute(element, undefined, 'indexed');
-    const theme = getOoxmlAttribute(element, undefined, 'theme');
-    const tint = getOoxmlAttribute(element, undefined, 'tint');
-    const specified = [auto, rgb, indexed, theme].filter((value) => value !== undefined).length;
-    if (specified !== 1)
-        throw new Error('XLSX rich text color must specify exactly one color source');
-    let value;
-    if (auto !== undefined) {
-        if (!parseBoolean(auto, 'rich text color auto'))
-            throw new Error('XLSX rich text auto color must be true');
-        value = Object.freeze({ kind: 'auto' });
-    }
-    else if (rgb !== undefined) {
-        if (!/^[0-9A-Fa-f]{8}$/u.test(rgb))
-            throw new Error(`XLSX rich text RGB color is invalid: ${rgb}`);
-        value = Object.freeze({ kind: 'rgb', argb: rgb.toUpperCase() });
-    }
-    else if (indexed !== undefined) {
-        value = Object.freeze({ kind: 'indexed', index: parseUnsigned(indexed, 'rich text indexed color') });
-    }
-    else {
-        const index = parseUnsigned(theme, 'rich text theme color');
-        const parsedTint = tint === undefined ? undefined : parseFinite(tint, -1, 1, 'rich text color tint');
-        value = Object.freeze({ kind: 'theme', index, ...(parsedTint !== undefined ? { tint: parsedTint } : {}) });
-    }
-    if (tint !== undefined && value.kind !== 'theme')
-        throw new Error('XLSX rich text color tint requires a theme color');
-    return value;
+    const color = parseXlsxStyleColor(element, 'rich text color');
+    if (color.kind !== 'rgb') return color;
+    const { rgb, ...source } = color;
+    return Object.freeze({ ...source, argb: rgb });
 }
 function createColor(prefix, namespaceUri, color) {
     validateColor(color);
-    if (color.kind === 'auto')
-        return propertyElement(prefix, namespaceUri, 'color', '1', 'auto');
-    if (color.kind === 'rgb')
-        return propertyElement(prefix, namespaceUri, 'color', color.argb, 'rgb');
-    if (color.kind === 'indexed')
-        return propertyElement(prefix, namespaceUri, 'color', String(color.index), 'indexed');
+    const value = color.kind === 'auto' ? '1' : color.kind === 'rgb' ? color.argb : String(color.index);
     return ooxmlElement(ooxmlName(prefix, 'color', namespaceUri), [
-        { name: ooxmlName('', 'theme', ''), value: String(color.index) },
+        { name: ooxmlName('', color.kind, ''), value },
         ...(color.tint !== undefined ? [{ name: ooxmlName('', 'tint', ''), value: String(color.tint) }] : []),
     ]);
 }
 function validateColor(color) {
     if (!color || typeof color !== 'object')
         throw new TypeError('XLSX rich text color must be an object');
+    if (color.tint !== undefined)
+        finiteNumber(color.tint, -1, 1, 'rich text color tint');
     if (color.kind === 'auto')
         return;
     if (color.kind === 'rgb') {
@@ -412,8 +430,6 @@ function validateColor(color) {
     }
     if (color.kind === 'theme') {
         boundedInteger(color.index, 0, 0xFFFF_FFFF, 'rich text theme color');
-        if (color.tint !== undefined)
-            finiteNumber(color.tint, -1, 1, 'rich text color tint');
         return;
     }
     throw new TypeError(`XLSX rich text color kind is invalid: ${color.kind}`);
@@ -457,7 +473,7 @@ function createTextElement(prefix, namespaceUri, value, preserveSpace) {
     const attributes = preserve
         ? [{ name: ooxmlName('xml', 'space', OOXML_NAMESPACE.xml), value: 'preserve' }]
         : [];
-    return ooxmlElement(ooxmlName(prefix, 't', namespaceUri), attributes, value ? [{ kind: 'text', value }] : []);
+    return ooxmlElement(ooxmlName(prefix, 't', namespaceUri), attributes, value ? [{ kind: 'text', value:encodeSpreadsheetText(value) }] : []);
 }
 function propertyElement(prefix, namespaceUri, localName, value, attributeName = 'val') {
     return ooxmlElement(ooxmlName(prefix, localName, namespaceUri), value === undefined ? [] : [
@@ -471,7 +487,7 @@ function textElementValue(element) {
     if (space !== undefined && space !== 'default' && space !== 'preserve') {
         throw new Error(`XLSX xml:space value is invalid: ${space}`);
     }
-    return element.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join('');
+    return decodeSpreadsheetText(element.children.map((node) => node.kind === 'text' || node.kind === 'cdata' ? node.value : '').join(''));
 }
 function textPreservesSpace(element) {
     return getOoxmlAttribute(element, OOXML_NAMESPACE.xml, 'space') === 'preserve';
@@ -484,6 +500,7 @@ function validatePreserveSpace(value) {
         throw new TypeError('XLSX preserveSpace must be a boolean');
 }
 function assertText(value, label) {
+    if (typeof value === 'string') validateSpreadsheetText(value);
     if (typeof value !== 'string')
         throw new TypeError(`XLSX ${label} must be a string`);
 }

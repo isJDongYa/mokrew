@@ -51,6 +51,10 @@
       "types": "./src/drawing/hierarchyDiagram.ts",
       "default": "./dist/drawing/hierarchyDiagram.js"
     },
+    "./drawing/worksheet-shapes": {
+      "types": "./src/drawing/worksheet-shapes.ts",
+      "default": "./dist/drawing/worksheet-shapes.js"
+    },
     "./drawing/shape-geometry-core": {
       "types": "./src/drawing/shape-geometry-core.ts",
       "default": "./dist/drawing/shape-geometry-core.js"
@@ -106,6 +110,10 @@
     "./xlsx/formula-language": {
       "types": "./src/xlsx/formula-language.ts",
       "default": "./dist/xlsx/formula-language.js"
+    },
+    "./xlsx/validation-list": {
+      "types": "./src/xlsx/validation-list.ts",
+      "default": "./dist/xlsx/validation-list.js"
     },
     "./xlsx/date-serial": {
       "types": "./src/xlsx/date-serial.ts",

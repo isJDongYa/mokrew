@@ -35,7 +35,7 @@ export async function checkXlsxFinancialErrors({ openOffice, reopenSavedOffice, 
   await shot('xlsx-118-financial-errors-recalculated');
   await pressEnter('.worksheet-formula > input:first-child', 'B4');
   await until(() => evaluate('Boolean(' + ui(grid + ' td[data-cell="B4"].worksheet-active-cell') + ')'), 'select the rate input');
-  await pressEnter('.worksheet-formula > input:last-child', '0.1');
+  await pressEnter('.worksheet-formula-input', '0.1');
   await verifyCorrected();
   await saveDocument();
   const bytes = readFileSync(path);

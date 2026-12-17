@@ -354,3 +354,8 @@ export async function printOfficePages(name: string, pages: readonly PrintablePa
 export function officeArchive(entries: Record<string, Uint8Array>): Uint8Array {
   return zipSync(entries, { level: 0 });
 }
+
+export async function getSheetPdfBytes(name:string,pages:readonly PrintablePage[],signal:AbortSignal) {
+  if(!window.mokrew?.wordPrintPdf||!pages.length)throw new Error('Spreadsheet PDF output is unavailable.');
+  return withPrintPages(name,pages,signal,()=>window.mokrew!.wordPrintPdf(),'sheet');
+}

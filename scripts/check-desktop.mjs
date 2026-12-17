@@ -1688,6 +1688,12 @@ try {
   if (process.env.MOKREW_XLSX_SCENARIO) {
     const modules = {
       styles: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyles'],
+      styleContext: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxStyleContext'],
+      cellPaint: ['./check-xlsx-cell-paint-desktop.mjs', 'cellPaintFixtures', 'checkCellPaint'],
+      cellEdges: ['./check-xlsx-cell-edges-desktop.mjs', 'cellEdgeFixtures', 'checkCellEdges'],
+      fontPalette: ['./check-xlsx-font-palette-desktop.mjs', 'fontPaletteFixtures', 'checkXlsxFontPalette'],
+      formatPickers: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxFormatPickers'],
+      quickFormat: ['./check-xlsx-styles-desktop.mjs', 'xlsxStyleFixtures', 'checkXlsxQuickFormat'],
       formulas: ['./check-xlsx-scalar-functions-desktop.mjs', 'xlsxFormulaFixtures', 'checkXlsxFormulas'],
       standardExamples: ['./check-xlsx-standard-catalog-desktop.mjs', 'xlsxStandardExampleFixtures', 'checkXlsxStandardExamples'],
       standardFamilies: ['./check-xlsx-standard-catalog-desktop.mjs', 'xlsxStandardFamilyFixtures', 'checkXlsxStandardFamilies'],
@@ -1704,17 +1710,109 @@ try {
       schema: ['./check-xlsx-schema-desktop.mjs', 'xlsxSchemaFixtures', 'checkXlsxSchema'],
       printing: ['./check-xlsx-print-desktop.mjs', 'xlsxPrintFixtures', 'checkXlsxPrint'],
       overflow: ['./check-xlsx-overflow-desktop.mjs', 'xlsxOverflowFixtures', 'checkXlsxOverflow'],
+      tableRules: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkTableRules'],
+      localNavigationTools: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalTools'],
+      localPaper: ['./check-xlsx-local-navigation-desktop.mjs', 'localPaperFixtures', 'checkLocalPaper'],
+      localLocate: ['./check-xlsx-local-navigation-desktop.mjs', 'localLocateFixtures', 'checkLocalLocate'],
+      viewControls: ['./check-xlsx-view-controls-desktop.mjs','viewControlFixtures','checkViewControls'],
+      localViews: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalViews'],
+      localFormatting: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalFormatting'],
+      localRibbon: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalRibbon'],
+      localFilters: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalFilters'],
+      localBrush: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalBrush'],
+      localRules: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalRules'],
+      localNavigation: ['./check-xlsx-local-navigation-desktop.mjs', 'localFixtures', 'checkLocalNavigation'],
+      localExperience: ['./check-xlsx-local-experience-desktop.mjs', 'localFixtures', 'checkLocalExperience'],
       workbench: ['./check-xlsx-workbench-desktop.mjs', 'xlsxWorkbenchFixtures', 'checkXlsxWorkbench'],
       editing: ['./check-xlsx-editing-desktop.mjs', 'xlsxEditingFixtures', 'checkXlsxEditing'],
+      workbookDraft: ['./check-xlsx-editing-desktop.mjs', 'xlsxEditingFixtures', 'checkXlsxDraftLifecycle'],
+      visualInput: ['./check-xlsx-visual-input-desktop.mjs', 'xlsxVisualInputFixtures', 'checkXlsxVisualInput'],
+      visualGroup: ['./check-xlsx-visual-group-desktop.mjs', 'xlsxVisualGroupFixtures', 'checkXlsxVisualGroup'],
+      visualMode: ['./check-xlsx-visual-mode-desktop.mjs', 'xlsxVisualModeFixtures', 'checkXlsxVisualMode'],
+      visualReferences: ['./check-xlsx-visual-references-desktop.mjs', 'xlsxVisualReferenceFixtures', 'checkXlsxVisualReferences'],
+      formulaAdjustments: ['./check-xlsx-visual-references-desktop.mjs', 'xlsxVisualReferenceFixtures', 'checkXlsxFormulaAdjustments'],
+      visualCreate: ['./check-xlsx-visual-create-desktop.mjs', 'xlsxVisualCreateFixtures', 'checkXlsxVisualCreate'],
+      visualMultiline: ['./check-xlsx-visual-multiline-desktop.mjs', 'xlsxVisualMultilineFixtures', 'checkXlsxVisualMultiline'],
+      visualNavigation: ['./check-xlsx-visual-navigation-desktop.mjs', 'xlsxVisualNavigationFixtures', 'checkXlsxVisualNavigation'],
+      visualTransfer: ['./check-xlsx-visual-transfer-desktop.mjs', 'xlsxVisualTransferFixtures', 'checkXlsxVisualTransfer'],
+      frozenTransfer: ['./check-xlsx-visual-transfer-desktop.mjs', 'xlsxFrozenTransferFixtures', 'checkXlsxFrozenTransfer'],
+      insertTransfer: ['./check-xlsx-visual-transfer-desktop.mjs', 'xlsxInsertTransferFixtures', 'checkXlsxInsertTransfer'],
+      cellAxes: ['./check-xlsx-visual-transfer-desktop.mjs', 'xlsxCellAxisFixtures', 'checkXlsxCellAxes'],
+      axisReorder: ['./check-xlsx-visual-transfer-desktop.mjs', 'xlsxAxisReorderFixtures', 'checkXlsxAxisReorder'],
+      chartClipboard: ['./check-xlsx-chart-authoring-desktop.mjs', 'xlsxChartClipboardFixtures', 'checkXlsxChartClipboard'],
+      chartParts: ['./check-xlsx-chart-authoring-desktop.mjs', 'chartAuthoringFixtures', 'checkXlsxChartParts'],
+      visualTypes: ['./check-xlsx-visual-types-desktop.mjs', 'xlsxVisualTypesFixtures', 'checkXlsxVisualTypes'],
+      visualMerge: ['./check-xlsx-visual-merge-desktop.mjs', 'xlsxVisualMergeFixtures', 'checkXlsxVisualMerge'],
+      visualOverflow: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxVisualOverflowFixtures', 'checkXlsxVisualOverflow'],
+      visualDirection: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxVisualDirectionFixtures', 'checkXlsxVisualDirection'],
+      localeLayout: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxLocaleLayoutFixtures', 'checkXlsxLocaleLayout'],
+      visualGridlines: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxVisualGridlinesFixtures', 'checkXlsxVisualGridlines'],
+      visualDimensions: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxVisualDimensionsFixtures', 'checkXlsxVisualDimensions'],
+      autoFitContext: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxAutoFitContextFixtures', 'checkXlsxAutoFitContext'],
+      numericProperties: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxVisualDimensionsFixtures', 'checkXlsxNumericProperties'],
+      visualWrappedHeight: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxVisualOverflowFixtures', 'checkXlsxWrappedHeight'],
+      visualGestures: ['./check-xlsx-visual-gestures-desktop.mjs', 'xlsxVisualGestureFixtures', 'checkXlsxVisualGestures'],
+      accessibleSelection: ['./check-xlsx-visual-geometry-desktop.mjs', 'xlsxAccessibleSelectionFixtures', 'checkXlsxAccessibleSelection'],
+      visualScroll: ['./check-xlsx-visual-scroll-desktop.mjs', 'xlsxVisualScrollFixtures', 'checkXlsxVisualScroll'],
+      dragAtWorksheetLimit: ['./check-xlsx-visual-scroll-desktop.mjs', 'xlsxSparseScrollFixtures', 'checkXlsxDragAtWorksheetLimit'],
+      sheetPresence: ['./check-xlsx-presence-desktop.mjs', 'xlsxPresenceFixtures', 'checkXlsxPresence'],
+      nativeViewport: ['./check-xlsx-paired-desktop.mjs', 'xlsxPairedFixtures', 'checkXlsxNativeViewport'],
+      touchSelection: ['./check-xlsx-visual-scroll-desktop.mjs', 'xlsxVisualScrollFixtures', 'checkXlsxTouchSelection'],
+      sparseScroll: ['./check-xlsx-visual-scroll-desktop.mjs', 'xlsxSparseScrollFixtures', 'checkXlsxSparseScroll'],
+      visualTabs: ['./check-xlsx-visual-tabs-desktop.mjs', 'xlsxVisualTabFixtures', 'checkXlsxVisualTabs'],
       presets: ['./check-xlsx-preset-styles-desktop.mjs', 'xlsxPresetStyleFixtures', 'checkXlsxPresetStyles'],
       metadataFormulas: ['./check-xlsx-metadata-formulas-desktop.mjs', 'metadataFormulaFixtures', 'checkXlsxMetadataFormulas'],
       revisionHistory: ['./check-xlsx-revision-history-desktop.mjs', 'xlsxRevisionHistoryFixtures', 'checkXlsxRevisionHistory'],
       protection: ['./check-xlsx-protection-desktop.mjs', 'xlsxProtectionFixtures', 'checkXlsxProtection'],
+      workbookWindows: ['./check-xlsx-workbook-windows-desktop.mjs', 'workbookWindowFixtures', 'checkWorkbookWindows'],
       pairedViews: ['./check-xlsx-paired-desktop.mjs', 'xlsxPairedFixtures', 'checkXlsxPaired'],
+      toolEntries: ['./check-xlsx-tool-entries-desktop.mjs', 'toolEntryFixtures', 'checkToolEntries'],
+      queryFilter: ['./check-xlsx-query-filter-desktop.mjs','queryFilterFixtures','checkQueryFilter'],
+      splitImport: ['./check-xlsx-pane-controls-desktop.mjs','splitImportFixtures','checkSplitImport'],
+      splitSelection: ['./check-xlsx-pane-controls-desktop.mjs','paneControlFixtures','checkSplitSelection'],
+      ...(process.env.MOKREW_XLSX_SCENARIO==='frozenBoundaries' ? {
+        frozenBoundaries: ['./check-xlsx-pane-controls-desktop.mjs','paneControlFixtures','checkFrozenBoundaries'],
+      } : {}),
+      paneControls: ['./check-xlsx-pane-controls-desktop.mjs','paneControlFixtures','checkPaneControls'],
+      visualSplit: ['./check-xlsx-paired-desktop.mjs', 'xlsxPairedFixtures', 'checkXlsxSplit'],
       selectionInput: ['./check-xlsx-selection-input-desktop.mjs', 'xlsxSelectionInputFixtures', 'checkXlsxSelectionInput'],
+      selectionConditions: ['./check-xlsx-selection-conditions-desktop.mjs', 'xlsxSelectionConditionFixtures', 'checkXlsxSelectionConditions'],
       selectionClipboard: ['./check-xlsx-selection-clipboard-desktop.mjs', 'xlsxSelectionClipboardFixtures', 'checkXlsxSelectionClipboard'],
+      axisClipboard: ['./check-xlsx-selection-clipboard-desktop.mjs', 'xlsxAxisClipboardFixtures', 'checkXlsxAxisClipboard'],
+      pasteSpecial: ['./check-xlsx-paste-special-desktop.mjs', 'xlsxPasteSpecialFixtures', 'checkXlsxPasteSpecial'],
+      dispatchFill: ['./check-xlsx-fill-series-desktop.mjs', 'dispatchFillFixtures', 'checkDispatchFill'],
+      reviewRanges: ['./check-xlsx-review-ranges-desktop.mjs','reviewRangesFixtures','checkReviewRanges'],
+      querySampleConnection: ['./check-xlsx-query-sample-desktop.mjs','querySampleFixtures','checkQuerySampleConnection'],
+      querySample: ['./check-xlsx-query-sample-desktop.mjs','querySampleFixtures','checkQuerySample'],
+      queryRebind: ['./check-xlsx-query-rebind-desktop.mjs','queryRebindFixtures','checkQueryRebind'],
+      zoom: ['./check-xlsx-zoom-desktop.mjs','zoomFixtures','checkZoom'],
+      zoomGeometry: ['./check-xlsx-zoom-geometry-desktop.mjs','zoomGeometryFixtures','checkZoomGeometry'],
+      zoomPersistence: ['./check-xlsx-zoom-persistence-desktop.mjs','zoomSaveFixtures','checkZoomSave'],
+      taskPane: ['./check-xlsx-task-pane-desktop.mjs','taskPaneFixtures','checkTaskPane'],
+      zoomSelection: ['./check-xlsx-zoom-selection-desktop.mjs','selectionZoomFixtures','checkSelectionZoom'],
+      queryRetarget: ['./check-xlsx-query-retarget-desktop.mjs','queryRetargetFixtures','checkQueryRetarget'],
+      queryOutputs: ['./check-xlsx-query-outputs-desktop.mjs','queryOutputsFixtures','checkQueryOutputs'],
+      localQueries: ['./check-xlsx-local-queries-desktop.mjs','localQueryFixtures','checkLocalQueries'],
+      subtotalUI: ['./check-xlsx-subtotal-desktop.mjs','subtotalFixtures','checkSubtotal'],
+      outline: ['./check-xlsx-outline-desktop.mjs','outlineFixtures','checkOutline'],
+      splitWizard: ['./check-xlsx-split-wizard-desktop.mjs','splitWizardFixtures','checkSplitWizard'],
+      editLinks: ['./check-xlsx-edit-links-desktop.mjs','editLinksFixtures','checkEditLinks'],
+      lookupEntry: ['./check-xlsx-lookup-entry-desktop.mjs','lookupEntryFixtures','checkLookupEntry'],
+      consolidateUI: ['./check-xlsx-consolidate-desktop.mjs','consolidateFixtures','checkConsolidate'],
+      validAlerts: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationAlerts'],
+      validConditions: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationConditions'],
+      validCircles: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationCircles'],
+      validLists: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationLists'],
+      validSource: ['./check-xlsx-validity-desktop.mjs','validationFixtures','checkValidationSource'],
+      dateExchange: ['./check-xlsx-date-exchange-desktop.mjs', 'dateExchangeFixtures', 'checkDateExchange'],
+      fillDirections: ['./check-xlsx-fill-options-desktop.mjs', 'fillControlsFixtures', 'checkFillDirections'],
+      fillDialog: ['./check-xlsx-fill-options-desktop.mjs', 'fillControlsFixtures', 'checkFillDialog'],
+      fillGrouped: ['./check-xlsx-fill-options-desktop.mjs', 'fillControlsFixtures', 'checkAcrossSheets'],
       fillSeries: ['./check-xlsx-fill-series-desktop.mjs', 'xlsxFillSeriesFixtures', 'checkXlsxFillSeries'],
       sheetReview: ['./check-xlsx-review-desktop.mjs', 'xlsxReviewFixtures', 'checkXlsxReview'],
+      reviewMarker: ['./check-xlsx-review-desktop.mjs', 'xlsxReviewMarkerFixtures', 'checkXlsxReviewMarker'],
+      reviewRibbon: ['./check-xlsx-review-desktop.mjs', 'xlsxReviewRibbonFixtures', 'checkXlsxReviewRibbon'],
+      noteLayout: ['./check-xlsx-review-desktop.mjs', 'xlsxNoteLayoutFixtures', 'checkXlsxNoteLayout'],
       pivotFormulas: ['./check-xlsx-pivot-formulas-desktop.mjs', 'pivotFormulaFixtures', 'checkXlsxPivotFormulas'],
       sourceAttributes: ['./check-xlsx-source-attributes-desktop.mjs', 'xlsxSourceAttributeFixtures', 'checkXlsxSourceAttributes'],
       sourceElements: ['./check-xlsx-source-elements-desktop.mjs', 'xlsxSourceElementFixtures', 'checkXlsxSourceElements'],
@@ -1725,21 +1823,143 @@ try {
       paginationParity: ['./check-xlsx-pagination-parity-desktop.mjs', 'xlsxPaginationParityFixtures', 'checkXlsxPaginationParity'],
       pageBoundaries: ['./check-xlsx-page-boundaries-desktop.mjs', 'xlsxPageBoundaryFixtures', 'checkXlsxPageBoundaries'],
       nativeWriteback: ['./check-xlsx-native-writeback-desktop.mjs', 'xlsxNativeWritebackFixtures', 'checkXlsxNativeWriteback'],
+      ...(process.env.MOKREW_XLSX_SCENARIO==='session417' ? {
+        session417: ['./check-xlsx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='widthRevisions' ? {
+        widthRevisions: ['./check-xlsx-width-revisions-desktop.mjs','widthFixtures','checkWidthRevisions'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='storage' ? {
+        storage: ['./check-xlsx-storage-desktop.mjs','storageFixtures','checkStorage'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='workbookEvents' ? {
+        workbookEvents: ['./check-xlsx-book-events-desktop.mjs','workbookEventFixtures','checkWorkbookEvents'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='ruleEvents' ? {
+        ruleEvents: ['./check-xlsx-rule-events-desktop.mjs','ruleEventFixtures','checkRuleEvents'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='viewportRecycle' ? {
+        viewportRecycle: ['./check-xlsx-viewport-recycling-desktop.mjs','recyclingFixtures','checkRecycling'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='handoff' ? {
+        handoff: ['./check-xlsx-handoff-desktop.mjs','handoffFixtures','checkHandoff'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='valueLayout' ? {
+        valueLayout: ['./check-xlsx-value-layout-desktop.mjs','layoutValueFixtures','checkValueLayout'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='derived' ? {
+        derived: ['./check-xlsx-derived-desktop.mjs','derivedFixtures','checkDerived'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='linked' ? {
+        linked: ['./check-xlsx-linked-desktop.mjs','linkedFixtures','checkLinked'],
+      } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='evaluation' ? {
+        evaluation: ['./check-xlsx-recalculation-desktop.mjs','spreadsheetEvaluationFixtures','checkSpreadsheetEvaluation'],
+      } : {}),
       astPipeline: ['./check-xlsx-ast-pipeline-desktop.mjs', 'xlsxAstPipelineFixtures', 'checkXlsxAstPipeline'],
       revisionRender: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxRevisionRender'],
+      viewportRevision: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxViewportRevision'],
       resourceRender: ['./check-xlsx-resource-render-desktop.mjs', 'xlsxResourceRenderFixtures', 'checkXlsxResourceRender'],
       coreCommands: ['./check-xlsx-core-commands-desktop.mjs', 'xlsxCoreCommandFixtures', 'checkXlsxCoreCommands'],
+      tableEdit: ['./check-xlsx-table-edit-desktop.mjs','tableEditFixtures','checkTableEdit'],
+      tableStyles: ['./check-xlsx-table-styles-desktop.mjs','tableStylesFixtures','checkTableStyles'],
+      tableRecommendations: ['./check-xlsx-table-styles-desktop.mjs','tableStylesFixtures','checkTableRecommendations'],
+      nameBoxRange: ['./check-xlsx-name-box-desktop.mjs','nameBoxFixtures','checkNameBoxRange'],
+      frozenHandoff: ['./check-xlsx-frozen-handoff-desktop.mjs','frozenFixtures','checkFrozenHandoff'],
+      diagramPaths: ['./check-xlsx-diagram-paths-desktop.mjs','diagramFixtures','checkFlowchart'],
+      mindmapPaths: ['./check-xlsx-diagram-paths-desktop.mjs','diagramFixtures','checkMindmap'],
+      bookGuard: ['./check-xlsx-book-guards-desktop.mjs','guardFixtures','checkBookGuard'],
+      localMacros: ['./check-xlsx-book-guards-desktop.mjs','macroFixtures','checkLocalMacros'],
+      watermarks: ['./check-xlsx-watermarks-desktop.mjs','watermarkFixtures','checkWatermarks'],
+      picturePlacement: ['./check-xlsx-picture-placement-desktop.mjs','placementFixtures','checkPicturePlacement'],
+      tilePlacement: ['./check-xlsx-picture-placement-desktop.mjs','placementFixtures','checkSheetBackground'],
+      pictureGeometry: ['./check-xlsx-picture-geometry-desktop.mjs','pictureGeometryFixtures','checkPictureGeometry'],
+      pictureCrop: ['./check-xlsx-picture-geometry-desktop.mjs','pictureGeometryFixtures','checkPictureCrop'],
+      clearMenu: ['./check-xlsx-cell-strokes-desktop.mjs','strokeFixtures','checkClearMenu'],
+      linePen: ['./check-xlsx-cell-strokes-desktop.mjs','strokeFixtures','checkLinePen'],
+      clipboardSettings: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardSettings'],
+      clipboardPicture: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardPicture'],
+      painterOptions: ['./check-xlsx-painter-options-desktop.mjs','painterFixtures','checkPainterOptions'],
+      tabTransfer: ['./check-xlsx-worksheet-transfer-desktop.mjs','xlsxWorksheetTransferFixtures','checkTabTransfer'],
+      visibleClipboard: ['./check-xlsx-grid-fill-desktop.mjs','fillFixtures','checkVisibleClipboard'],
+      fillHandles: ['./check-xlsx-grid-fill-desktop.mjs','fillFixtures','checkFillHandles'],
+      fillSuggestion: ['./check-xlsx-grid-fill-desktop.mjs','fillFixtures','checkFillSuggestion'],
+      drawingSelection: ['./check-xlsx-object-selection-desktop.mjs','drawingFixtures','checkDrawingSelection'],
+      drawingPrintable: ['./check-xlsx-object-selection-desktop.mjs','drawingFixtures','checkDrawingPrintable'],
+      drawingGroups: ['./check-xlsx-object-selection-desktop.mjs','drawingFixtures','checkDrawingGroups'],
+      drawingAlignment: ['./check-xlsx-object-selection-desktop.mjs','drawingFixtures','checkDrawingAlignment'],
+      searchControls: ['./check-xlsx-search-tabs-desktop.mjs','searchFixtures','checkSearchControls'],
+      searchScope: ['./check-xlsx-search-tabs-desktop.mjs','searchFixtures','checkSearchScope'],
+      stylesNamed: ['./check-xlsx-style-coordination-desktop.mjs','styleFixtures','checkStylesNamed'],
+      stylesTables: ['./check-xlsx-style-coordination-desktop.mjs','styleFixtures','checkStylesTables'],
+      rulesHighlights: ['./check-xlsx-conditional-menu-desktop.mjs','ruleFixtures','checkRulesHighlights'],
+      rulesRanges: ['./check-xlsx-conditional-menu-desktop.mjs','ruleFixtures','checkRulesRanges'],
+      rulesRanking: ['./check-xlsx-conditional-menu-desktop.mjs','ruleFixtures','checkRulesRanking'],
+      rulesGallery: ['./check-xlsx-conditional-menu-desktop.mjs','ruleFixtures','checkRulesGallery'],
+      rulesManager: ['./check-xlsx-conditional-menu-desktop.mjs','ruleFixtures','checkRulesManager'],
+      statusValues: ['./check-xlsx-status-tools-desktop.mjs','statusFixtures','checkStatusValues'],
+      statusGrouping: ['./check-xlsx-status-tools-desktop.mjs','statusFixtures','checkStatusGrouping'],
+      statusView: ['./check-xlsx-status-tools-desktop.mjs','statusFixtures','checkStatusView'],
+      tabEssentials: ['./check-xlsx-tab-actions-desktop.mjs','tabFixtures','checkTabEssentials'],
+      tabMenus: ['./check-xlsx-tab-actions-desktop.mjs','tabFixtures','checkTabMenus'],
+      tabDisplay: ['./check-xlsx-tab-actions-desktop.mjs','tabFixtures','checkTabDisplay'],
+      tabPositions: ['./check-xlsx-tab-actions-desktop.mjs','tabFixtures','checkTabPositions'],
+      tabNarrow: ['./check-xlsx-tab-actions-desktop.mjs','tabFixtures','checkTabNarrow'],
+      axisSizing: ['./check-xlsx-axes-menu-desktop.mjs','axisFixtures','checkAxisSizing'],
+      axisInsert: ['./check-xlsx-axes-menu-desktop.mjs','axisFixtures','checkAxisInsert'],
+      axisRemove: ['./check-xlsx-axes-menu-desktop.mjs','axisFixtures','checkAxisRemove'],
+      axisShift: ['./check-xlsx-axes-menu-desktop.mjs','axisFixtures','checkAxisShift'],
+      axisVisible: ['./check-xlsx-axes-menu-desktop.mjs','axisFixtures','checkAxisVisible'],
+      conversionMenu: ['./check-xlsx-conversions-desktop.mjs','conversionFixtures','checkConversionMenu'],
+      caseMenu: ['./check-xlsx-conversions-desktop.mjs','conversionFixtures','checkCaseMenu'],
+      cellSpacing: ['./check-xlsx-cell-alignment-desktop.mjs','alignmentFixtures','checkCellSpacing'],
+      numberPalette: ['./check-xlsx-home-numbers-desktop.mjs','numberFixtures','checkNumberPalette'],
+      numberDates: ['./check-xlsx-home-numbers-desktop.mjs','numberFixtures','checkNumberDates'],
+      numberKinds: ['./check-xlsx-home-numbers-desktop.mjs','numberFixtures','checkNumberKinds'],
+      clipboardCut: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardCut'],
+      clipboardBlock: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardBlock'],
+      clipboardModes: ['./check-xlsx-clipboard-tools-desktop.mjs','clipboardToolFixtures','checkClipboardModes'],
+      mergeSettings: ['./check-xlsx-merge-actions-desktop.mjs','mergeActionFixtures','checkMergeSettings'],
+      mergeRows: ['./check-xlsx-merge-actions-desktop.mjs','mergeActionFixtures','checkMergeRows'],
+      mergeArea: ['./check-xlsx-merge-actions-desktop.mjs','mergeActionFixtures','checkMergeArea'],
+      mergeConflict: ['./check-xlsx-merge-actions-desktop.mjs','mergeActionFixtures','checkMergeConflict'],
+      cellStrokes: ['./check-xlsx-cell-strokes-desktop.mjs','strokeFixtures','checkCellStrokes'],
+      cellAngle: ['./check-xlsx-cell-strokes-desktop.mjs','strokeFixtures','checkCellAngle'],
+      shapeText: ['./check-xlsx-shape-text-desktop.mjs','shapeTextFixtures','checkShapeText'],
+      pictureStyles: ['./check-xlsx-picture-styles-desktop.mjs','pictureStylesFixtures','checkPictureStyles'],
+      imageBoundary: ['./check-xlsx-tool-boundary-desktop.mjs','toolBoundaryFixtures','checkImageBoundary'],
+      toolBoundary: ['./check-xlsx-tool-boundary-desktop.mjs','toolBoundaryFixtures','checkToolBoundary'],
+      pageImages: ['./check-xlsx-page-images-desktop.mjs', 'pageImagesFixtures', 'checkPageImages'],
+      imageTables: ['./check-xlsx-image-tables-desktop.mjs', 'imageTableFixtures', 'checkImageTables'],
+      localTools: ['./check-xlsx-local-tools-desktop.mjs', 'localToolsFixtures', 'checkLocalTools'],
+      ribbonFit: ['./check-xlsx-ribbon-fit-desktop.mjs', 'ribbonFitFixtures', 'checkRibbonFit'],
+      fileTools: ['./check-xlsx-file-tools-desktop.mjs', 'fileToolsFixtures', 'checkFileTools'],
+      filePanel: ['./check-xlsx-file-panel-desktop.mjs', 'filePanelFixtures', 'checkFilePanel'],
       astEditor: ['./check-xlsx-ast-editor-desktop.mjs', 'xlsxAstEditorFixtures', 'checkXlsxAstEditor'],
       historyCleanup: ['./check-xlsx-history-cleanup-desktop.mjs', 'xlsxHistoryCleanupFixtures', 'checkXlsxHistoryCleanup'],
       foreignClipboard: ['./check-xlsx-foreign-clipboard-desktop.mjs', 'xlsxForeignClipboardFixtures', 'checkXlsxForeignClipboard'],
       authoredExtensions: ['./check-xlsx-authored-extensions-desktop.mjs', 'xlsxAuthoredExtensionFixtures', 'checkXlsxAuthoredExtensions'],
       pivotLinked: ['./check-xlsx-pivot-linked-desktop.mjs', 'pivotLinkedFixtures', 'checkXlsxPivotLinked'],
       cutRange: ['./check-xlsx-cut-range-desktop.mjs', 'xlsxCutRangeFixtures', 'checkXlsxCutRange'],
+      worksheetBranches: ['./check-xlsx-worksheet-branches-desktop.mjs', 'branchFixtures', 'checkWorksheetBranches'],
+      dataTypeIcons: ['./check-xlsx-data-icons-desktop.mjs', 'xlsxDataIconFixtures', 'checkXlsxDataIcons'],
+      advancedFilter: ['./check-xlsx-advanced-filter-desktop.mjs','xlsxAdvancedFilterFixtures','checkXlsxAdvancedFilter'],
+      filterPanel: ['./check-xlsx-filter-panel-desktop.mjs', 'xlsxFilterPanelFixtures', 'checkXlsxFilterPanel'],
+      duplicateRows: ['./check-xlsx-duplicate-controls-desktop.mjs','duplicateFixtures','checkDupRows'],
+      duplicateReport: ['./check-xlsx-duplicate-controls-desktop.mjs','duplicateFixtures','checkDupReport'],
+      duplicateRules: ['./check-xlsx-duplicate-controls-desktop.mjs','duplicateFixtures','checkDupRules'],
+      sortControls: ['./check-xlsx-sort-controls-desktop.mjs','xlsxSortControlsFixtures','checkXlsxSortControls'],
+      dataRibbon: ['./check-xlsx-data-ribbon-desktop.mjs','xlsxDataRibbonFixtures','checkXlsxDataRibbon'],
+      filterRefresh: ['./check-xlsx-filter-refresh-desktop.mjs', 'xlsxFilterRefreshFixtures', 'checkXlsxFilterRefresh'],
       dynamicArrays: ['./check-xlsx-dynamic-arrays-desktop.mjs', 'xlsxDynamicArraysFixtures', 'checkXlsxDynamicArrays'],
       spillInterop: ['./check-xlsx-spill-interop-desktop.mjs', 'xlsxSpillInteropFixtures', 'checkXlsxSpillInterop'],
       externalData: ['./check-xlsx-external-data-desktop.mjs', 'xlsxExternalDataFixtures', 'checkXlsxExternalData'],
       pivotRendering: ['./check-xlsx-pivot-rendering-desktop.mjs', 'pivotRenderingFixtures', 'checkXlsxPivotRendering'],
+      pivotHierarchy: ['./check-xlsx-pivot-hierarchy-desktop.mjs', 'pivotHierarchyFixtures', 'checkXlsxPivotHierarchy'],
+      pivotConnections: ['./check-xlsx-pivot-hierarchy-desktop.mjs', 'pivotConnectionFixtures', 'checkXlsxPivotConnections'],
+      pivotGroups: ['./check-xlsx-pivot-rendering-desktop.mjs', 'pivotRenderingFixtures', 'checkXlsxPivotGroups'],
       findReplace: ['./check-xlsx-find-replace-desktop.mjs', 'xlsxFindReplaceFixtures', 'checkXlsxFindReplace'],
+      validatedReplace: ['./check-xlsx-find-replace-desktop.mjs', 'xlsxValidatedReplaceFixtures', 'checkXlsxValidatedReplace'],
       analysisSources: ['./check-xlsx-analysis-source-desktop.mjs', 'xlsxAnalysisSourceFixtures', 'checkXlsxAnalysisSource'],
       smartFill: ['./check-xlsx-smart-fill-desktop.mjs', 'xlsxSmartFillFixtures', 'checkXlsxSmartFill'],
       chartAuthoring: ['./check-xlsx-chart-authoring-desktop.mjs', 'chartAuthoringFixtures', 'checkXlsxChartAuthoring'],
@@ -1747,6 +1967,8 @@ try {
       csvImport: ['./check-xlsx-csv-import-desktop.mjs', 'xlsxCsvImportFixtures', 'checkXlsxCsvImport'],
       pasteAll: ['./check-xlsx-paste-all-desktop.mjs', 'xlsxPasteAllFixtures', 'checkXlsxPasteAll'],
       chartViewport: ['./check-xlsx-chart-viewport-desktop.mjs', 'xlsxChartViewportFixtures', 'checkXlsxChartViewport'],
+      retainedPictures: ['./check-xlsx-retained-pictures-desktop.mjs','retainedPictureFixtures','checkRetainedPictures'],
+      retainedDrawings: ['./check-xlsx-retained-drawings-desktop.mjs','retainedDrawingFixtures','checkRetainedDrawings'],
       nativeShapes: ['./check-xlsx-native-shapes-desktop.mjs', 'nativeShapeFixtures', 'checkXlsxNativeShapes'],
       formControls: ['./check-xlsx-form-controls-desktop.mjs', 'formCheckboxFixtures', 'checkXlsxFormControls'],
       camera: ['./check-xlsx-camera-desktop.mjs', 'cameraFixtures', 'checkXlsxCamera'],
@@ -1762,6 +1984,8 @@ try {
       solver: ['./check-xlsx-solver-desktop.mjs', 'xlsxSolverFixtures', 'checkXlsxSolver'],
       pivotRevision: ['./check-xlsx-pivot-revision-desktop.mjs', 'xlsxPivotRevisionFixtures', 'checkXlsxPivotRevision'],
       pivotDateGroups: ['./check-xlsx-pivot-date-groups-desktop.mjs', 'xlsxPivotDateGroupFixtures', 'checkXlsxPivotDateGroups'],
+      slicerExchange: ['./check-xlsx-slicer-exchange-desktop.mjs', 'slicerExchangeFixtures', 'checkSlicerExchange'],
+      slicerChoices: ['./check-xlsx-slicer-choices-desktop.mjs', 'slicerChoicesFixtures', 'checkSlicerChoices'],
       pivotSlicerInsert: ['./check-xlsx-pivot-slicer-insertion-desktop.mjs', 'xlsxPivotSlicerInsertionFixtures', 'checkXlsxPivotSlicerInsertion'],
       pivotSlicerFilter: ['./check-xlsx-pivot-slicer-filter-desktop.mjs', 'xlsxPivotSlicerFilterFixtures', 'checkXlsxPivotSlicerFilter'],
       pivotTimeline: ['./check-xlsx-pivot-timeline-desktop.mjs', 'xlsxPivotTimelineFixtures', 'checkXlsxPivotTimeline'],
@@ -1774,7 +1998,10 @@ try {
       whatIf: ['./check-xlsx-what-if-desktop.mjs', 'xlsxWhatIfFixtures', 'checkXlsxWhatIf'],
       sheetDistribution: ['./check-xlsx-sheet-distribution-desktop.mjs', 'xlsxSheetDistributionFixtures', 'checkXlsxSheetDistribution'],
       worksheetImages: ['./check-xlsx-worksheet-images-desktop.mjs', 'worksheetImageFixtures', 'checkXlsxWorksheetImages'],
+      worksheetImageHit: ['./check-xlsx-worksheet-images-desktop.mjs', 'worksheetImageHitFixtures', 'checkXlsxWorksheetImageHit'],
       rangeRules: ['./check-xlsx-range-rules-desktop.mjs', 'xlsxRangeRuleFixtures', 'checkXlsxRangeRules'],
+      validationOverlay: ['./check-xlsx-range-rules-desktop.mjs', 'xlsxValidationOverlayFixtures', 'checkXlsxValidationOverlay'],
+      conditionalManager: ['./check-xlsx-range-rules-desktop.mjs', 'xlsxConditionalManagerFixtures', 'checkXlsxConditionalManager'],
       futureFunctions: ['./check-xlsx-future-functions-desktop.mjs', 'xlsxFutureFunctionFixtures', 'checkXlsxFutureFunctions'],
       definedNames: ['./check-xlsx-names-desktop.mjs', 'xlsxNameFixtures', 'checkXlsxNames'],
       offlineFormulas: ['./check-xlsx-offline-formulas-desktop.mjs', 'xlsxOfflineFormulaFixtures', 'checkXlsxOfflineFormulas'],
@@ -1782,7 +2009,9 @@ try {
       sheetAnalysis: ['./check-xlsx-sheet-analysis-desktop.mjs', 'xlsxSheetAnalysisFixtures', 'checkXlsxSheetAnalysis'],
       editorIsolation: ['./check-xlsx-editor-isolation-desktop.mjs', 'xlsxEditorIsolationFixtures', 'checkXlsxEditorIsolation'],
       cellDiagnostics: ['./check-xlsx-cell-diagnostics-desktop.mjs', 'xlsxCellDiagnosticFixtures', 'checkXlsxCellDiagnostic'],
+      errorMarkers: ['./check-xlsx-cell-diagnostics-desktop.mjs', 'xlsxErrorMarkerFixtures', 'checkXlsxErrorMarkers'],
       sortFilter: ['./check-xlsx-sort-and-filters-desktop.mjs', 'xlsxSortFilterFixtures', 'checkXlsxSortFilter'],
+      filterMonths: ['./check-xlsx-sort-and-filters-desktop.mjs', 'xlsxFilterMonthFixtures', 'checkXlsxFilterMonths'],
       compatibilityLexicals: ['./check-xlsx-compatibility-lexicals-desktop.mjs', 'xlsxCompatibilityLexicalFixtures', 'checkXlsxCompatibilityLexicals'],
       referenceApps: ['./check-xlsx-reference-apps-desktop.mjs', 'xlsxReferenceAppFixtures', 'checkXlsxReferenceApps'],
       finalInterop: ['./check-xlsx-final-interop-desktop.mjs', 'xlsxFinalInteropFixtures', 'checkXlsxFinalInterop'],
@@ -1791,16 +2020,26 @@ try {
       linkedWorkbooks: ['./check-xlsx-linked-workbooks-desktop.mjs', 'xlsxLinkedWorkbookFixtures', 'checkXlsxLinkedWorkbooks'],
       sheetOps: ['./check-xlsx-sheet-ops-desktop.mjs', 'xlsxSheetOpsFixtures', 'checkXlsxSheetOps'],
       structuredTables: ['./check-xlsx-structured-table-desktop.mjs', 'xlsxStructuredTableFixtures', 'checkXlsxStructuredTable'],
+      tableResize: ['./check-xlsx-structured-table-desktop.mjs', 'xlsxStructuredTableFixtures', 'checkXlsxTableResize'],
       specializedCharts: ['./check-xlsx-specialized-charts-desktop.mjs', 'specializedChartFixtures', 'checkXlsxSpecializedCharts'],
       xmlMaps: ['./check-xlsx-xml-maps-desktop.mjs', 'xlsxXmlMapFixtures', 'checkXlsxXmlMaps'],
+      formulaPriority: ['./check-xlsx-formula-priority-desktop.mjs', 'xlsxFormulaPriorityFixtures', 'checkXlsxFormulaPriority'],
       formulaWorkbench: ['./check-xlsx-formula-workbench-desktop.mjs', 'xlsxFormulaWorkbenchFixtures', 'checkXlsxFormulaWorkbench'],
+      formulaTracing: ['./check-xlsx-formula-workbench-desktop.mjs', 'xlsxFormulaWorkbenchFixtures', 'checkXlsxFormulaTracing'],
     };
     for (const scenario of new Set(process.env.MOKREW_XLSX_SCENARIO.split(','))) {
       assert.ok(Object.hasOwn(modules, scenario), 'Unknown XLSX desktop scenario: ' + scenario);
       const [path, fixtureExport, checkExport] = modules[scenario];
       const module = await import(path);
-      for (const name of module[fixtureExport]) {
-        copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'xlsx', name), join(project, name));
+      for (const fixture of module[fixtureExport]) {
+        // A generated fixture belongs to the disposable project only.
+        if (typeof fixture.create === 'function') {
+          await fixture.create(join(project, fixture.name));
+          continue;
+        }
+        // Mutating scenarios can request separate workbooks from the same original.
+        const {source,name}=typeof fixture==='string'?{source:fixture,name:fixture}:fixture;
+        copyFileSync(join(mediaFixture, '__echoink_document_fixtures__', 'xlsx', source), join(project, name));
       }
       xlsxScenarios.push(module[checkExport]);
     }
@@ -2349,20 +2588,25 @@ try {
   const firstChat = await host.runtime.dispatch('session.new', { name: 'Desktop fixture session', workspace: workspace.id });
   const secondChat = await host.runtime.dispatch('session.new', { name: 'Desktop second session', workspace: workspace.id });
   const nativeXlsxVoiceOver = process.env.MOKREW_VOICEOVER_SIGNAL_DIR && process.env.MOKREW_XLSX_SCENARIO === 'voiceOver';
+  const focusedXlsx = nativeXlsxVoiceOver || process.env.MOKREW_XLSX_SCENARIO_ONLY === '1' && xlsxScenarios.length > 0;
   const nativeVoiceOver = nativeXlsxVoiceOver || process.env.MOKREW_VOICEOVER_SIGNAL_DIR
     && (docxBatch === '46' && process.env.MOKREW_DOCX_SCENARIO === 'voiceOver'
       || process.env.MOKREW_PPTX_SCENARIO === 'voiceOver' || process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver');
   const nativeAudience = process.env.MOKREW_PPTX_SCENARIO === 'presenter' && process.env.MOKREW_PPTX_AUDIENCE_DISPLAY;
   const nativeIme = process.env.MOKREW_PDF_SCENARIO?.split(',').includes('macIme');
   const nativePptxIme = process.env.MOKREW_PPTX_SCENARIO === 'macIme';
+  const nativeXlsxIme = process.env.MOKREW_XLSX_MACOS_IME_HELPER && process.env.MOKREW_XLSX_SCENARIO?.split(',').includes('visualInput');
+  const nativeXlsxWindow = focusedXlsx && process.env.MOKREW_XLSX_NATIVE_WINDOW === '1';
   const docxPinyin = docxScenarioOnly && (['coreMacIme','paperImeProjection','nativeCompositionCommands'].includes(process.env.MOKREW_DOCX_SCENARIO)
     || (process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' && !!process.env.MOKREW_DOCX_MACOS_IME_HELPER
       && ['t410Input','t411Commands','t412Reflow','toolHandoff','nativeReplacement','nativeRegions','nativeModeReturn',
         'nativeStyled','nativeZoom','nativeVertical','nativeReflow','paperMacIme','paperFontMacIme'].includes(process.env.MOKREW_DOCX_SCENARIO)));
-  const visible = docxPinyin || process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme;
+  const visible = docxPinyin || process.env.MOKREW_TEST_DESKTOP_VISIBLE === '1' || nativeVoiceOver || nativeAudience || nativeIme || nativePptxIme || nativeXlsxIme || nativeXlsxWindow;
   const fixedDocxScale=docxScenarioOnly && ['corePaperUnits','coreFloatUnits'].includes(process.env.MOKREW_DOCX_SCENARIO);
   const renderScale=process.env.MOKREW_DOCX_RENDER_SCALE==='2'?2:1;
-  const args = [...(visible ? [] : ['--headless']), ...(fixedDocxScale?['--force-device-scale-factor='+renderScale]:[]), '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
+  const args = [...(visible ? [] : ['--headless']), ...(fixedDocxScale?['--force-device-scale-factor='+renderScale]:[]),
+    ...(process.env.MOKREW_XLSX_SCENARIO?.split(',').includes('workbookWindows')&&!nativeXlsxWindow?['--screen-info={1728x1080}']:[]),
+    '--disable-gpu', '--remote-debugging-port=0', '--user-data-dir=' + profile];
   // Hidden windows otherwise throttle requestAnimationFrame to one frame per second.
   // Keep the same paint cadence as the visible editor without taking macOS focus.
   if (docxScenarioOnly && !visible) args.push('--disable-background-timer-throttling',
@@ -2443,7 +2687,7 @@ try {
     return reply.result.value;
   };
   const autoFocusVoiceOver = nativeVoiceOver && process.env.MOKREW_VOICEOVER_PAUSE_READY !== '1';
-  if (autoFocusVoiceOver || nativeIme && !process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR) {
+  if (autoFocusVoiceOver || nativeXlsxWindow || nativeIme && !process.env.MOKREW_PDF_MACOS_IME_FOCUS_DIR) {
     await call('Page.bringToFront');
     await promisify(execFile)('/usr/bin/osascript', [
       '-e', 'tell application id "com.apple.systemevents" to set frontmost of (first application process whose unix id is ' + desktopPid + ') to true',
@@ -2481,7 +2725,7 @@ try {
     if (fixedDocxScale && renderScale===2)await resize(1570,910);
     const workbenchReady = docxScenarioOnly
       ? 'document.querySelector("#activity [data-rail-view=files]")'
-      : 'document.querySelectorAll(".dock").length === 2';
+      : focusedXlsx ? 'document.querySelectorAll(".dock").length > 0' : 'document.querySelectorAll(".dock").length === 2';
     await until(() => evaluate(`Boolean(window.mokrew && (${workbenchReady}) && document.body.innerText.includes("Desktop fixture session"))`),
       'Desktop workbench data and preload identity');
   } catch (error) {
@@ -2501,7 +2745,7 @@ try {
       ? '[role=menuitem]:is([aria-label="最大化"],[aria-label="Maximize"])'
       : '[role=menuitem]:is([aria-label="取消最大化"],[aria-label="Exit maximized Dock"])')}?.click()
   `);
-  const openOffice = async (name, surface) => {
+  const openOffice = async (name, surface, timeout) => {
     const file = ui('.file-row[aria-label="' + name + '"]');
     await until(() => evaluate('Boolean(' + file + ')'), 'visible checklist file ' + name);
     if (docxScenarioOnly && savedChecklistSamples && existsSync(join(project,name)))
@@ -2510,7 +2754,7 @@ try {
     const active = ui('.tab[data-active=true] button[aria-label="' + name + '"]');
     const ready = 'Boolean(' + active + ' && ' + ui('.document-pane ' + surface) + ')';
     try {
-      await until(() => evaluate(ready), 'checklist surface ' + name);
+      await until(() => evaluate(ready), 'checklist surface ' + name, timeout);
     } catch (error) {
       const diagnostic = await evaluate(`({
         tab: document.querySelector('.tab[data-active=true] button')?.getAttribute('aria-label'),
@@ -2521,7 +2765,7 @@ try {
       throw new Error(`${error.message} (${JSON.stringify(diagnostic)})`, { cause: error });
     }
     await toggleMax(true);
-    await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && ' + ready), 'expanded checklist surface ' + name);
+    await until(() => evaluate('document.querySelectorAll(".dock").length === 1 && ' + ready), 'expanded checklist surface ' + name, timeout);
   };
   const click = selector => evaluate(ui(selector) + '.click()');
   const mousePoint = selector => evaluate(`(() => {
@@ -2560,14 +2804,14 @@ try {
   };
   const waitForForm = () => until(() => evaluate('!' + ui('.form-popover')), 'the edit form closes after the fresh revision loads');
   const activeDocument = () => evaluate(`${ui('[data-view=document] .tab[data-active=true]')}.dataset.documentId`);
-  const saveDocument = async () => {
+  const saveDocument = async (timeout) => {
     const id = await activeDocument();
     recordDocx('save',{id});
     const pending = ui('[data-view=document] .tab[data-active=true] .tab-dirty:not([hidden])');
     await until(() => evaluate('Boolean(' + pending + ')'), 'the editor displays the unsaved native revision');
     await click('.office-quick-actions button[aria-label="保存"]');
     await until(async () => !(await host.runtime.dispatch('document.status', { id })).dirty && await evaluate('!' + pending),
-      'the editor reloads the saved native revision');
+      'the editor reloads the saved native revision', timeout);
     await waitForForm();
   };
   const readable = async label => {
@@ -2589,7 +2833,7 @@ try {
     return actual;
   };
 
-  const reopenSavedOffice = async (name, surface) => {
+  const reopenSavedOffice = async (name, surface, timeout) => {
     if (docxScenarioOnly && savedChecklistSamples && existsSync(join(project,name)))
       recordDocx('reopen',{file:join(project,name),sha256:sha256(join(project,name)),surface});
     const id = await activeDocument();
@@ -2601,13 +2845,19 @@ try {
     // A saved DOCX may reopen in edit mode, which always mounts pages before
     // switching to the source's web or outline reading layout.
     const waitForReader = docxScenarioOnly && surface.includes('data-word-layout');
-    await openOffice(name, waitForReader ? '.document-body .office-page' : surface);
+    await openOffice(name, waitForReader ? '.document-body .office-page' : surface, timeout);
     if (docxScenarioOnly && await evaluate('Boolean(' + ui('button.document-mode[aria-label="只读"]') + ')')) {
       await readable('switch the reopened DOCX to reading mode');
     }
-    await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'saved file reopened in the reader');
+    const reopened = await activeDocument();
+    assert.notEqual(reopened, id);
+    if (/\.xls[xm]$/iu.test(name) && (await host.runtime.dispatch('document.status', { id: reopened })).mode === 'edit') {
+      await readable('saved worksheet opened from disk and switched to the reader');
+    } else {
+      await until(() => evaluate('Boolean(' + ui('.document-reading-controls:not([hidden])') + ')'), 'saved file reopened in the reader');
+    }
+    await until(() => evaluate('Boolean(' + ui(surface) + ')'), 'the saved document surface has painted in the reader');
     if (waitForReader) await until(() => evaluate('Boolean(' + ui('.document-pane ' + surface) + ')'), 'source reading layout ' + name);
-    assert.notEqual(await activeDocument(), id);
   };
 
   const pathPicker = 'document.querySelector(".path-picker[open]")';
@@ -2627,11 +2877,15 @@ try {
     || docxBatch === '37' && process.env.MOKREW_DOCX_SCENARIO === 'quickEditing';
   const directPdfEditor = process.env.MOKREW_PDF_SCENARIO === 'pdfDirectEdit'
     || process.env.MOKREW_PDF_SCENARIO_ONLY === '1' && pdfScenarios.length > 0;
+  const referenceDraft = async () => (await host.runtime.dispatch('workbench.list'))
+    .find(item => item.kind === 'composer' && item.workspaceId === workspace.id && !item.sessionId)?.value.references ?? [];
+  const workspaceReferences = async () => (await host.runtime.dispatch('workbench.list'))
+    .filter(item => item.kind === 'composer' && item.workspaceId === workspace.id).flatMap(item => item.value.references ?? []);
   const nativePptxScenario = nativePptxIme || nativePptxVoiceOver || nativeAudience;
-  if (focusedDocx || directPdfEditor || nativeIme || nativePptxScenario || nativeXlsxVoiceOver
+  if (focusedDocx || directPdfEditor || nativeIme || nativePptxScenario || focusedXlsx
     || nativeVoiceOver && process.env.MOKREW_PDF_SCENARIO === 'pdfVoiceOver') {
     await hit('open the isolated fixture file tree', '#activity [data-rail-view="files"]');
-    const focused = focusedDocx ? docxScenarios : nativeXlsxVoiceOver ? xlsxScenarios : nativePptxScenario ? pptxScenarios : pdfScenarios;
+    const focused = focusedDocx ? docxScenarios : focusedXlsx ? xlsxScenarios : nativePptxScenario ? pptxScenarios : pdfScenarios;
     // Restart only the isolated DOCX test client. The runtime and temporary user profile stay the same.
     const restartDocxWindow = async () => {
       assert.ok(docxScenarioOnly && !launchServices && child?.pid);
@@ -2652,11 +2906,16 @@ try {
       }
       await until(() => evaluate('Boolean(' + ui('.file-row') + ')'), 'restored DOCX sample list');
     };
-    for (const checkNative of focused) await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument, restartDocxWindow,
+    for (const checkNative of focused) {
+      await checkNative({openOffice, activeDocument, reopenSavedOffice, saveDocument, restartDocxWindow, referenceDraft:workspaceReferences, cdpEvent,
       captureNativeMenu: !bundled && docxScenarioOnly && process.env.MOKREW_DOCX_SCENARIO === 'localScope' && !!savedChecklistSamples,
       evaluate, until, shot, passed, hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call,
       pressEnter, mouseClick, mousePoint, ui, mediaFixture, waitForForm, readable, workspace, gridValue, tree, desktopPid, debugHttp: http,
       pathPicker, pickerAddress, pickerRow, pickerButton, waitForFolder });
+      if (focusedXlsx && await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
+        await toggleMax(false);
+      }
+    }
   } else {
   const centerDock = await evaluate('document.querySelector("[data-view=session]").dataset.dock');
   assert.equal(await evaluate('document.querySelector("#connection").hidden'), true);
@@ -3194,8 +3453,6 @@ try {
   }
 
   await resize(1280, 900);
-  const referenceDraft = async () => (await host.runtime.dispatch('workbench.list'))
-    .find(item => item.kind === 'composer' && item.workspaceId === workspace.id && !item.sessionId)?.value.references ?? [];
   const referenceMenuItem = '[role="menuitem"][aria-label="添加到会话"]';
   await evaluate(`(() => {
     const editor = monaco.editor.getEditors().find(item => item.getModel()?.getValue().includes('24. Video'));
@@ -3340,8 +3597,8 @@ try {
 
   for (const checkXlsx of xlsxScenarios) {
     await checkXlsx({ openOffice, activeDocument, reopenSavedOffice, saveDocument, evaluate, until, shot, passed,
-      hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, ui, mediaFixture,
-      waitForForm, readable, gridValue, tree, desktopPid, referenceDraft });
+      hit, click, valueOf, toggleMax, resize, project, savedChecklistSamples, host, call, pressEnter, mouseClick, mousePoint, ui, mediaFixture,
+      waitForForm, readable, gridValue, tree, desktopPid, referenceDraft, debugHttp: http });
     if (await evaluate(`document.querySelectorAll('.dock').length === 1 && Boolean(${ui('[data-window=editor] .dock-nav-menu')})`)) {
       await toggleMax(false);
     }
@@ -4752,7 +5009,7 @@ try {
     await openOffice('xlsx-05-formula-references-and-errors.xlsx', '.worksheet-grid');
     await findSheet('SUM(Inputs!B4:B6)', 'formula');
     await hit('formula text result', '[role=menuitem][aria-label="Calculations!C4"]');
-    await until(() => evaluate(ui('.worksheet-formula > input:last-child') + '.value === "=SUM(Inputs!B4:B6)"'), 'formula source remains visible');
+    await until(() => evaluate(ui('.worksheet-formula-input') + '.value === "=SUM(Inputs!B4:B6)"'), 'formula source remains visible');
     passed('XLSX-R021');
     await findSheet('28', 'value');
     await hit('cross-sheet result address', '[role=menuitem][aria-label="Inputs!B5"]');
@@ -4768,7 +5025,7 @@ try {
     await until(async () => (await host.runtime.dispatch('document.status', { id: workbookId })).dirty, 'manual calc mode persists through the command endpoint');
     await pressEnter('.worksheet-formula > input:first-child', 'B5');
     await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "B5"'), 'select formula input');
-    await pressEnter('.worksheet-formula > input:last-child', '50');
+    await pressEnter('.worksheet-formula-input', '50');
     await until(() => evaluate(ui('td[data-cell="B5"]') + '.textContent.trim() === "50"'), 'update the formula input');
     assert.equal(await gridValue('Calculations', 'C4'), '55');
     await hit('calculate the visible worksheet', 'button[aria-label="重算当前工作表"]');
@@ -4776,7 +5033,7 @@ try {
     passed('XLSX-E165');
     await gridValue('Inputs', 'B5');
     await pressEnter('.worksheet-formula > input:first-child', 'B5');
-    await pressEnter('.worksheet-formula > input:last-child', '61');
+    await pressEnter('.worksheet-formula-input', '61');
     await until(() => evaluate(ui('td[data-cell="B5"]') + '.textContent.trim() === "61"'), 'second manual edit');
     await hit('calculate all worksheets', 'button[aria-label="重新计算"]');
     await gridValue('Calculations', 'C4', '88');
@@ -4785,7 +5042,7 @@ try {
     await until(() => evaluate(ui(calcSettings) + '?.value === "auto"'), 'automatic calculation selected');
     await gridValue('Inputs', 'B5');
     await pressEnter('.worksheet-formula > input:first-child', 'B5');
-    await pressEnter('.worksheet-formula > input:last-child', '25');
+    await pressEnter('.worksheet-formula-input', '25');
     await until(() => evaluate(ui('td[data-cell="B5"]') + '.textContent.trim() === "25"'), 'automatic input written');
     await gridValue('Calculations', 'C4', '52');
     passed('XLSX-E163', 'XLSX-E170');
@@ -4848,7 +5105,7 @@ try {
     await hit('find formula error values', 'button[aria-label="错误检查"]:not(:disabled)');
     await hit('open the formula containing the division error', '[role=menuitem][aria-label="Reference audit!B24 · #DIV/0!"]');
     await until(() => evaluate(ui('.worksheet-formula > input:first-child') + '?.value === "B24"'
-      + ' && ' + ui('.worksheet-formula > input:last-child') + '?.value === "=1/0"'), 'error navigation selects the original formula');
+      + ' && ' + ui('.worksheet-formula-input') + '?.value === "=1/0"'), 'error navigation selects the original formula');
     passed('XLSX-E161');
     await saveDocument();
     const auditXml = Buffer.from(unzipSync(readFileSync(join(project, auditWorkbook)))['xl/worksheets/sheet1.xml']).toString();
@@ -4864,7 +5121,7 @@ try {
     await toggleMax(false);
 
     const formulaEntryFile = 'xlsx-11-formula-entry.xlsx';
-    const formulaInput = '.worksheet-formula > input:last-child';
+    const formulaInput = '.worksheet-formula-input';
     await openOffice(formulaEntryFile, '.worksheet-grid');
     await click('button.document-mode[aria-label="编辑"]');
     await until(() => evaluate(ui(formulaInput) + '?.readOnly === false'), 'the workbook formula bar is editable');
@@ -4894,6 +5151,8 @@ try {
     const completedFormula = "=SUM('Shift''s notes'!$B$3:$B$5)";
     await pressEnter(formulaInput, completedFormula);
     await gridValue('Dispatch', 'D4', '73');
+    await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "D5"'), 'Enter advanced in the originating worksheet');
+    await pressEnter('.worksheet-formula > input:first-child', 'D4');
     await until(() => inFormula(completedFormula), 'the formula belongs to the originating worksheet and cell');
     await saveDocument();
     const pickedXml = Buffer.from(unzipSync(readFileSync(join(project, formulaEntryFile)))['xl/worksheets/sheet1.xml']).toString();
@@ -4915,7 +5174,7 @@ try {
     await gridValue('Range checks', 'G18', '42');
     await pressEnter('.worksheet-formula > input:first-child', 'B4');
     await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "B4"'), 'select a reading from the expanded result area');
-    await pressEnter('.worksheet-formula > input:last-child', '33');
+    await pressEnter('.worksheet-formula-input', '33');
     await gridValue('Range checks', 'G5', '19');
     await gridValue('Range checks', 'G13', '57');
     await saveDocument();
@@ -5091,7 +5350,7 @@ try {
       await gridValue('Orchard', 'J2', '9');
       await pressEnter('.worksheet-formula > input:first-child', 'J2');
       await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "J2"'), 'select the criterion threshold');
-      await pressEnter('.worksheet-formula > input:last-child', '11');
+      await pressEnter('.worksheet-formula-input', '11');
       await gridValue('Orchard', 'J2', '11');
       await gridValue('Filter behavior', 'C24', '14');
       await saveDocument();
@@ -5118,7 +5377,7 @@ try {
       await gridValue("Feed's inputs", 'B2', '10');
       await pressEnter('.worksheet-formula > input:first-child', 'B2');
       await until(() => evaluate(ui('td.worksheet-active-cell') + '?.dataset.cell === "B2"'), 'select the dynamic reference target');
-      await pressEnter('.worksheet-formula > input:last-child', '50');
+      await pressEnter('.worksheet-formula-input', '50');
       await gridValue("Feed's inputs", 'B2', '50');
       await gridValue('Lookup behavior', 'C13', '50');
       await gridValue('Lookup behavior', 'C14', '62');
@@ -5204,7 +5463,7 @@ try {
       const viewXml = () => savedPart('xl/worksheets/sheet1.xml');
       const pane = () => viewXml().match(/<(?:\w+:)?pane\b[^>]*>/u)?.[0];
       await go('A5');
-      await freeze('冻结活动格上方和左侧');
+      await freeze('冻结至第4行');
       await until(() => evaluate(`Boolean(${ui(fixedRows)}) && !${ui(fixedColumns)}`), 'four rows are pinned without freezing columns');
       await saveDocument();
       assert.match(pane(), /ySplit="4"/u);
@@ -5216,21 +5475,21 @@ try {
         nameBox.focus();
         nameBox.value = 'G1';
         nameBox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        ${ui('button[aria-label="冻结窗格"]')}.click();
-        ${ui('[role=menuitem][aria-label="冻结活动格上方和左侧"]')}.click();
       })()`);
+      await until(()=>evaluate(ui(field)+".value==='G1'"),'active cell for freezing columns');
+      await freeze('冻结至F列');
       await until(() => evaluate(`!${ui(fixedRows)} && Boolean(${ui(fixedColumns)})`), 'six columns are pinned without freezing rows');
       await saveDocument();
       assert.match(pane(), /xSplit="6"/u);
       assert.match(pane(), /topLeftCell="G1"/u);
       passed('XLSX-E142');
-      await freeze('取消冻结');
+      await freeze('取消冻结窗格');
       await until(() => evaluate(`!${ui(fixedRows)} && !${ui(fixedColumns)}`), 'all frozen regions disappear');
       await saveDocument();
       assert.equal(pane(), undefined);
       passed('XLSX-E143');
       await view();
-      await hit('toggle the current sheet headings', 'button[aria-label="行列标题"]');
+      await hit('toggle the current sheet headings', 'button[aria-label="行号列标"]');
       await until(() => evaluate(`${ui(grid)}.dataset.headings === 'false'
         && getComputedStyle(${ui('.worksheet-column-heads')}).visibility === 'hidden'
         && getComputedStyle(${ui('.worksheet-row-heads')}).visibility === 'hidden'`), 'both row and column headings are hidden');
@@ -5288,7 +5547,7 @@ try {
       const example = 'output[aria-label="格式预览"]';
       const submit = '.form-popover button[type="submit"]';
       const field = '.worksheet-formula > input:first-child';
-      const formulaBar = '.worksheet-formula > input:last-child';
+      const formulaBar = '.worksheet-formula-input';
       const format = '#,##0.00;[Red](#,##0.00);"-";"Ref: "@';
       const go = async (selection, end = selection) => {
         await pressEnter(field, selection);
@@ -5373,666 +5632,22 @@ try {
       await resize(1280, 900);
     }
 
-    {
-      const name = 'xlsx-24-axis-geometry-and-visibility.xlsx';
-      const grid = '.worksheet-grid';
-      const field = '.worksheet-formula > input:first-child';
-      const col = index => `.worksheet-column-heads > [data-index="${index}"]`;
-      const row = index => `.worksheet-row-heads > [data-index="${index}"]`;
-      const square = address => `td[data-cell="${address}"]`;
-      const rectangle = selector => evaluate(`(() => {
-        const target = ${ui(selector)};
-        const box = target?.getBoundingClientRect();
-        return box && { width: box.width, height: box.height };
-      })()`);
-      const measured = async (selector, axis, expected) => until(async () => {
-        const extent = (await rectangle(selector))?.[axis];
-        return extent !== undefined && Math.abs(extent - expected) < 1;
-      }, `${selector} is ${expected}px along its ${axis}`);
-      const open = file => openOffice(file, grid);
-      const go = async (selection, active = selection) => {
-        await pressEnter(field, selection);
-        await until(() => evaluate(`${ui(field)}?.value === ${JSON.stringify(selection)} &&
-          ${ui('.worksheet-active-cell')}?.dataset.cell === ${JSON.stringify(active)}`), 'worksheet selects ' + selection);
-      };
-      const saveGeometry = async () => {
-        await evaluate(`${ui(grid)}.setAttribute('data-checklist-before-save', '')`);
-        await saveDocument();
-        await until(() => evaluate(`Boolean(${ui(grid + ':not([data-checklist-before-save]) ' + square('B5'))})`),
-          'the saved worksheet remounts and paints its updated grid');
-      };
-      const pointerAt = selector => until(() => mousePoint(selector), 'pointer can reach ' + selector);
-      await resize(1536, 960);
-      await open('xlsx-24b-axis-geometry-arial.xlsx');
-      await gridValue('Measurements', 'B5', '81');
-      await measured(col(2), 'width', 100);
-      await measured(square('B5'), 'width', 100);
-      await toggleMax(false);
-      await open(name);
-      await gridValue('Measurements', 'B5', '81');
-      await measured(col(2), 'width', 175);
-      await measured(col(3), 'width', 175);
-      await measured(square('B5'), 'width', 175);
-      await measured(col(6), 'width', 157);
-      passed('XLSX-R029');
-      await measured(square('B5'), 'height', 43);
-      await measured(square('B7'), 'height', 24);
-      await measured(square('B8'), 'height', 17);
-      assert.equal(await evaluate(`Boolean(${ui(row(6))} || ${ui(col(4))} || ${ui(square('D6'))})`), false);
-      passed('XLSX-R030');
+    await (await import('./check-xlsx-visual-geometry-desktop.mjs')).checkXlsxVisualDimensions({
+      activeDocument, call, evaluate, gridValue, hit, host, mousePoint, openOffice, passed, pressEnter, project, reopenSavedOffice, resize, savedChecklistSamples, saveDocument, shot, toggleMax, ui, until, valueOf,
+    });
 
-      await hit('enable workbook geometry edits', 'button.document-mode[aria-label="编辑"]');
-      const id = await activeDocument();
-      const status = () => host.runtime.dispatch('document.status', { id });
-      await hit('show the workbook view ribbon', '[role=tab][aria-label="视图"]');
-      const zoom = '.zoom-controls input[data-zoom]';
-      await until(() => evaluate(`Boolean(${ui(zoom)})`), 'the zoom control is available');
-      await valueOf(zoom, '125%');
-      await until(() => evaluate(`${ui(grid)}.style.zoom === '1.25'`), 'grid zoom is set to 125 percent');
-      await go('B5:C5', 'C5');
-      const guide = '.worksheet-resize-guide:not([hidden])';
-      const moveHandle = async (header, x, y, cancel = false) => {
-        const at = await pointerAt(header + ' .worksheet-heading-resize');
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1 });
-        const position = { x: at.x + x, y: at.y + y };
-        await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position, button: 'left', buttons: 1 });
-        await until(() => evaluate(`Boolean(${ui(guide)})`), 'dragging an axis shows the live guide');
-        if (cancel) {
-          await call('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
-          await until(() => evaluate(`!${ui(guide)}`), 'Escape cancels resize and clears the guide');
-        }
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...position, button: 'left', buttons: 0, clickCount: 1 });
-        await until(() => evaluate(`!${ui(guide)}`), 'the temporary resize guide is removed');
-      };
-      const original = await status();
-      await moveHandle(col(2), 52.5, 0);
-      await measured(col(2), 'width', 217 * 1.25);
-      await measured(col(3), 'width', 175 * 1.25);
-      await measured(square('B5'), 'width', 217 * 1.25);
-      assert.equal((await status()).cursor, original.cursor + 1);
-      await go('B5:C5', 'C5');
-      await hit('undo one native column resize', 'button[aria-label="撤销"]:not(:disabled)');
-      await measured(col(2), 'width', 175 * 1.25);
-      assert.equal((await status()).dirty, false);
-      await hit('redo one native column resize', 'button[aria-label="重做"]:not(:disabled)');
-      await measured(col(2), 'width', 217 * 1.25);
-      assert.equal(await evaluate(`${ui(field)}.value`), 'B5:C5');
-      await saveGeometry();
-      passed('XLSX-E123');
+    await (await import('./check-xlsx-visual-merge-desktop.mjs')).checkXlsxVisualMerge({
+      activeDocument, call, evaluate, gridValue, hit, host, mousePoint, openOffice, passed, pressEnter, project,
+      reopenSavedOffice, resize, saveDocument, savedChecklistSamples, shot, toggleMax, tree, ui, until,
+    }, false);
 
-      await moveHandle(row(5), 0, 30, true);
-      assert.equal((await status()).dirty, false);
-      await measured(square('B5'), 'height', 43 * 1.25);
-      await moveHandle(row(5), 0, 30);
-      await measured(row(5), 'height', 67 * 1.25);
-      await measured(square('B5'), 'height', 67 * 1.25);
-      await measured(square('B8'), 'height', 17 * 1.25);
-      assert.equal(await evaluate(`${ui(field)}.value`), 'B5:C5');
-      await saveGeometry();
-      passed('XLSX-E124');
+    await (await import('./check-xlsx-visual-geometry-desktop.mjs')).checkXlsxVisualOverflow({
+      activeDocument, call, evaluate, gridValue, hit, host, openOffice, passed, pressEnter, project, resize, saveDocument, shot, toggleMax, tree, ui, until,
+    });
 
-      const visibility = async label => {
-        await hit('show spreadsheet cell ribbon', '[role=tab][aria-label="开始"]');
-        await hit('open row and column visibility commands', 'button[aria-label="行列可见性"]');
-        await hit(label, `[role=menuitem][aria-label="${label}"]`);
-      };
-      const at = await pointerAt(row(7));
-      await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'right', buttons: 2, clickCount: 1 });
-      await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'right', buttons: 0, clickCount: 1 });
-      await hit('hide via the row heading context menu', '[role=menuitem][aria-label="隐藏第 7 行"]');
-      await until(() => evaluate(`!${ui(row(7))} && !${ui(square('B7'))}`), 'row 7 no longer occupies the grid');
-      await go('C5');
-      await visibility('隐藏所选列');
-      await until(() => evaluate(`!${ui(col(3))} && !${ui(square('C5'))}`), 'column C no longer occupies the grid');
-      await saveGeometry();
-      const hiddenFile = readFileSync(join(project, name));
-      const reopened = async (filename, bytes) => {
-        const path = join(project, filename);
-        writeFileSync(path, bytes);
-        const doc = await host.runtime.dispatch('document.open', { workspace: workspace.id, path });
-        const view = async params => (await host.runtime.dispatch('document.preview', { id: doc.id, ...params })).content;
-        const sheets = (await view({ view: 'workbench' })).workbook.sheets;
-        const measured = (await view({ view: 'grid', sheet: sheets[0].id, rowStart: 5, rowCount: 3, columnStart: 2, columnCount: 3 })).rows.flatMap(row => row.cells);
-        const audit = (await view({ view: 'grid', sheet: sheets[1].id, rowStart: 5, rowCount: 1, columnStart: 2, columnCount: 1 })).rows[0].cells[0];
-        assert.equal(measured.find(cell => cell.ref === 'D6').value, '135');
-        assert.equal(audit.formulaBarValue, '=Measurements!D6');
-        assert.equal(audit.value, '135');
-        return sheets[0].layout;
-      };
-      const hidden = await reopened('axis-geometry-hidden-copy.xlsx', hiddenFile);
-      assert.ok(hidden.rows.find(row => row.row === 7).hidden);
-      assert.ok(hidden.columns.find(col => col.min <= 3 && col.max >= 3).hidden);
-      passed('XLSX-E127');
-
-      await hit('reveal the adjacent hidden columns with the heading marker', '.worksheet-column-heads .worksheet-hidden-axis[data-first="3"][data-last="4"]');
-      await gridValue('Measurements', 'D5', '40');
-      await measured(col(4), 'width', 276 * 1.25);
-      await pressEnter(field, 'A6:A7');
-      await until(() => evaluate(`${ui(field)}?.value === 'A6:A7'`), 'the hidden row range is selected by address');
-      await visibility('取消隐藏所选行');
-      await gridValue('Measurements', 'D6', '135');
-      await measured(row(6), 'height', 50 * 1.25);
-      await saveGeometry();
-      const saved = readFileSync(join(project, name));
-      const restored = await reopened('axis-geometry-restored-copy.xlsx', saved);
-      assert.deepEqual(restored.rows.filter(row => [5, 6].includes(row.row)).map(row => [row.height, row.hidden]), [[50.25, false], [37.5, false]]);
-      assert.deepEqual(restored.columns.filter(col => col.min >= 2 && col.min <= 4).map(col => [col.width, Boolean(col.hidden)]),
-        [[15.46484375, false], [12.5, false], [19.75, false]]);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) {
-        writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-xlsx-axis-hidden.xlsx'), hiddenFile);
-        writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'checklist-xlsx-axis-restored.xlsx'), saved);
-      }
-      passed('XLSX-E128');
-      await shot('checklist-xlsx-axis-geometry');
-      await toggleMax(false);
-      await resize(1280, 900);
-    }
-
-    // XLSX-MERGES-BEGIN
-    {
-      const name = 'xlsx-25-merge-anchors-and-edit-policy.xlsx';
-      const field = '.worksheet-formula > input:first-child';
-      const formula = '.worksheet-formula > input:last-child';
-      const cell = ref => 'td[data-cell="' + ref + '"]';
-      const active = ref => '.worksheet-active-cell[data-cell="' + ref + '"]';
-      const go = async (range, ref, shown = range) => {
-        await pressEnter(field, range);
-        await until(() => evaluate(`${ui(field)}?.value === ${JSON.stringify(shown)} && Boolean(${ui(active(ref))})`),
-          `the selection ${range} identifies the edit cell ${ref}`);
-      };
-      const span = (ref, text, rows, columns) => until(() => evaluate(`(() => {
-        const td = ${ui(cell(ref))};
-        return td?.rowSpan === ${rows} && td?.colSpan === ${columns} && td.textContent === ${JSON.stringify(text)};
-      })()`), `the anchor ${ref} paints once across ${rows} rows and ${columns} columns`);
-      const scroller = '.worksheet-scroll';
-      const ribbon = label => '.office-ribbon-body button[aria-label="' + label + '"]:not(:disabled)';
-      const option = label => '[role=menuitem][aria-label="' + label + '"]:not([aria-disabled="true"])';
-      const press = key => evaluate(`${ui(scroller)}.dispatchEvent(new KeyboardEvent('keydown', {
-        key: ${JSON.stringify(key)}, bubbles: true,
-      }))`);
-      const inspect = async (id, sheet, request) => (await host.runtime.dispatch('document.preview', { id, sheet, ...request })).content;
-      await resize(1536, 960);
-      await openOffice(name, '.worksheet-grid');
-      await gridValue('Layout', 'B5', 'P1 transfer clearance');
-      await until(() => evaluate(`Boolean(${ui('.worksheet-cross-merge ' + cell('B5'))})
-        && document.querySelectorAll(${JSON.stringify(cell('B5'))}).length === 1`), 'one anchor covers both freeze boundaries');
-      await span('B9', 'Chain B', 3, 1);
-      await hit('open the native worksheet print projection', '.document-reading-controls button[aria-label="打印预览"]');
-      const paper = '.sheet-paper[data-document-page="1"] td[title="B5"]';
-      await until(() => evaluate(`${ui(paper)}?.textContent === 'P1 transfer clearance'
-        && ${ui(paper)}.rowSpan === 3 && ${ui(paper)}.colSpan === 3`), 'print retains the native anchor and its two spans');
-      await hit('return to the worksheet grid', '.document-reading-controls button[aria-label="工作表网格"]');
-      await until(() => evaluate(`Boolean(${ui(cell('G14'))})`), 'worksheet grid finishes repainting after print');
-      await evaluate(`${ui(scroller)}.scrollTo(1200, 1000)`);
-      await until(() => evaluate(`${ui(scroller)}?.scrollTop >= 950 && ${ui(scroller)}.scrollLeft >= 1150
-        && ${ui(cell('G14'))}?.textContent === 'Distant survey corridor'`), 'the anchor value paints even when its real row and column are outside the grid window');
-      passed('XLSX-R031');
-      await hit('enable worksheet editing', 'button.document-mode[aria-label="编辑"]');
-      await until(() => evaluate(`Boolean(${ui(field)} && ${ui('.worksheet-formula-editing')})`), 'edit formula bar is mounted');
-      await go('C6', 'B5', 'B5');
-      assert.equal(await evaluate(`${ui(formula)}.value`), 'P1 transfer clearance');
-      await press('ArrowRight');
-      await until(() => evaluate(`${ui(field)}?.value === 'E5' && Boolean(${ui(active('E5'))})`), 'the arrow passes the complete merged region');
-      await go('D7', 'B5', 'B5');
-      await press('F2');
-      await until(() => evaluate(`${ui(cell('B5') + ' input')}?.value === 'P1 transfer clearance'`),
-        'F2 opens the actual upper-left editor for a covered address');
-      await pressEnter(cell('B5') + ' input', 'P1 transfer clearance reviewed');
-      await gridValue('Layout', 'B5', 'P1 transfer clearance reviewed');
-      assert.equal(await evaluate(`Boolean(${ui(cell('D7'))})`), false);
-      passed('XLSX-E048');
-
-      const id = await activeDocument();
-      const status = () => host.runtime.dispatch('document.status', { id });
-      await hit('show the home commands for merged selections', '[role=tab][aria-label="开始"]');
-      const unmergeButton = ribbon('取消合并');
-      await until(() => evaluate(`Boolean(${ui(unmergeButton)} && ${ui(active('B5'))})`), 'the original merged selection is active');
-      const beforeUnmerge = await status();
-      await evaluate(`(() => {
-        const name = ${ui(field)};
-        const control = ${ui(unmergeButton)};
-        name.focus();
-        name.value = 'B7:B10';
-        name.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-        if (name.value !== 'B5:B10') throw new Error('The latest selection did not resolve to the expected range');
-        control.click();
-      })()`);
-      await until(async () => {
-        const result = await inspect(id, undefined, { view: 'workbench' });
-        const ranges = result.workbook.sheets[0].merges.map(item => item.reference);
-        return !ranges.includes('B5:D7') && !ranges.includes('B9:B11') && ranges.includes('F7:H7');
-      }, 'the immediate unmerge command uses both ranges in the current selection');
-      await span('B5', 'P1 transfer clearance reviewed', 1, 1);
-      await go('B9', 'B9');
-      await span('B9', 'Chain B', 1, 1);
-      await go('F7', 'F7');
-      await span('F7', 'Gate 12 dock window', 1, 3);
-      assert.equal((await status()).cursor, beforeUnmerge.cursor + 1);
-      assert.ok(await evaluate(`Boolean(${ui(cell('D7'))} && ${ui(cell('B10'))})`));
-      passed('XLSX-E134');
-
-      await gridValue('Editing', 'C5', '11');
-      await go('B5:D6', 'D6');
-      const beforeMerge = await status();
-      const mergeButton = ribbon('合并单元格');
-      const safe = option('其他单元格为空时合并');
-      const keep = option('保留左上格并清空其他内容');
-      await hit('open merge rules for the populated region', mergeButton);
-      await until(() => evaluate(`Boolean(${ui(safe)} && ${ui(keep)})`), 'both merge rules are shown');
-      await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
-      await until(() => evaluate(`!${ui(keep)}`), 'Escape closes the rule menu without a revision');
-      assert.equal((await status()).cursor, beforeMerge.cursor);
-      assert.equal(await gridValue('Editing', 'C5', '11'), '11');
-      await hit('reopen the same merge rules', mergeButton);
-      await hit('select the upper-left retention rule', keep);
-      await span('B5', '74', 2, 3);
-      assert.equal(await evaluate(`Boolean(${ui(cell('C5'))} || ${ui(cell('D5'))})`), false);
-      await gridValue('Audit', 'B6', '0');
-      await gridValue('Audit', 'B7', '0');
-      await gridValue('Audit', 'B8', '74');
-      await hit('undo the content-removing merge', 'button[aria-label="撤销"]:not(:disabled)');
-      await gridValue('Audit', 'B8', '99');
-      await gridValue('Editing', 'C5', '11');
-      await hit('redo the merge with the same rule', 'button[aria-label="重做"]:not(:disabled)');
-      await span('B5', '74', 2, 3);
-      await go('B8:C8', 'C8');
-      await hit('open merge rules for an empty covered cell', mergeButton);
-      await hit('use the empty-only merge rule', safe);
-      await span('B8', 'Ready for release', 1, 2);
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const path = join(project, 'xlsx-25-reopened-copy.xlsx');
-      writeFileSync(path, saved);
-      const reopened = await host.runtime.dispatch('document.open', { workspace: workspace.id, path });
-      const sheets = (await inspect(reopened.id, undefined, { view: 'workbench' })).workbook.sheets;
-      assert.equal(sheets[0].merges.some(merge => merge.reference === 'B5:D7' || merge.reference === 'B9:B11'), false);
-      assert.ok(sheets[0].merges.some(merge => merge.reference === 'F7:H7'));
-      assert.ok(sheets[1].merges.some(merge => merge.reference === 'B5:D6' && merge.topLeftCell === 'B5'));
-      assert.ok(sheets[1].merges.some(merge => merge.reference === 'B8:C8' && merge.topLeftCell === 'B8'));
-      const audit = await inspect(reopened.id, sheets[2].id, { view: 'grid', rowStart: 5, rowCount: 5, columnStart: 2, columnCount: 1 });
-      assert.deepEqual(audit.rows.map(row => String(row.cells[0].value)), ['74', '0', '0', '74', '11']);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'xlsx-25-desktop-saved.xlsx'), saved);
-      passed('XLSX-E133');
-      await shot('checklist-xlsx-merge-rules');
-      await toggleMax(false);
-      await resize(1280, 900);
-    }
-    // XLSX-MERGES-END
-
-    // XLSX-METADATA-BEGIN
-    {
-      const name = 'xlsx-26-metadata-merge-and-split.xlsx';
-      const field = '.worksheet-formula > input:first-child';
-      const cell = ref => `td[data-cell="${ref}"]`;
-      const active = ref => `.worksheet-active-cell[data-cell="${ref}"]`;
-      const ribbon = label => `.office-ribbon-body button[aria-label="${label}"]:not(:disabled)`;
-      const go = async (range, ref) => {
-        await pressEnter(field, range);
-        await until(() => evaluate(`Boolean(${ui(active(ref))})`), `metadata worksheet selects ${range}`);
-      };
-      const span = (ref, text, rows, columns) => until(() => evaluate(`(() => {
-        const td = ${ui(cell(ref))};
-        return td?.rowSpan === ${rows} && td?.colSpan === ${columns} && td.textContent.trim() === ${JSON.stringify(text)};
-      })()`), `metadata anchor ${ref} spans ${rows} rows and ${columns} columns`);
-      const { createXlsxDocumentSession } = await import(pathToFileURL(join(tree,
-        'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
-      const inspect = (session, tab, ref) => [...session.ast().worksheets.values()][tab].cells.find(cell => cell.reference === ref);
-      const types = block => block?.records.map(({ type, valueIndex }) => [type.name, valueIndex]);
-      await resize(1536, 960);
-      await openOffice(name, '.worksheet-grid');
-      await gridValue('Treatment', 'B5', 'Anchor clearance');
-      await gridValue('Treatment', 'C6', 'Support clamp');
-      await gridValue('Shared', 'B8', 'Anchor clearance');
-      await gridValue('Treatment', 'B9', 'Split review');
-      passed('XLSX-P112', 'XLSX-P113');
-
-      await hit('enable metadata worksheet editing', 'button.document-mode[aria-label="编辑"]');
-      await until(() => evaluate(`Boolean(${ui('.worksheet-formula-editing')})`), 'metadata formula bar is editable');
-      await hit('show merged cell commands for metadata', '[role=tab][aria-label="开始"]');
-      await go('B5:D6', 'D6');
-      await hit('show the metadata merge policy', ribbon('合并单元格'));
-      await hit('keep the rich upper-left cell', '[role=menuitem][aria-label="保留左上格并清空其他内容"]');
-      await span('B5', 'Anchor clearance', 2, 3);
-      await gridValue('Audit', 'B5', '0');
-      await gridValue('Audit', 'B6', '0');
-      await gridValue('Audit', 'B7', '11');
-
-      await gridValue('Treatment', 'B9', 'Split review');
-      await go('B9', 'B9');
-      await hit('unmerge the split-metadata fixture range', ribbon('取消合并'));
-      await span('B9', 'Split review', 1, 1);
-      await gridValue('Treatment', 'C9', '');
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const reopened = createXlsxDocumentSession(name, saved);
-      assert.deepEqual(types(inspect(reopened, 0, 'B5').metadata.cell), [['ReviewKeep', 0], ['ReviewReplicate', 0]]);
-      assert.equal(inspect(reopened, 0, 'C6').metadata, undefined);
-      assert.equal(inspect(reopened, 0, 'C6').styleIndex > 0, true);
-      assert.equal(inspect(reopened, 1, 'B5').metadata.richValue.displayText, 'Anchor clearance');
-      assert.deepEqual(['B5', 'B6', 'B7', 'B8', 'B9'].map(ref => inspect(reopened, 2, ref).content.value), [0, 0, 11, 11, true]);
-      assert.equal(inspect(reopened, 2, 'G5').formula.kind, 'dynamicArray');
-      passed('XLSX-E133');
-
-      assert.equal(inspect(reopened, 0, 'B9').metadata.richValue.displayText, 'Split review');
-      assert.deepEqual(types(inspect(reopened, 0, 'C9').metadata.cell), [['ReviewNeighbor', 0], ['ReviewReplicate', 0]]);
-      assert.deepEqual(types(inspect(reopened, 0, 'C9').metadata.value), [['ValueNeighbor', 0], ['ValueReplicate', 1]]);
-      assert.deepEqual(types(inspect(reopened, 0, 'C10').metadata.cell), [['ReviewReplicate', 0]]);
-      assert.deepEqual(types(inspect(reopened, 0, 'C10').metadata.value), [['ValueReplicate', 1]]);
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'xlsx-26-desktop-saved.xlsx'), saved);
-      passed('XLSX-E134');
-      await shot('checklist-xlsx-merge-metadata');
-      await toggleMax(false);
-      await resize(1280, 900);
-    }
-    // XLSX-METADATA-END
-
-    // XLSX-TEXT-LAYOUT-BEGIN
-    {
-      const name = 'xlsx-27-text-layout-and-auto-fit.xlsx';
-      const ref = address => `.worksheet-window td[data-cell="${address}"]`;
-      const field = '.worksheet-formula > input:first-child';
-      const formulaValue = '.worksheet-formula > input:last-child';
-      const spill = address => `.worksheet-overflow-text[data-source-cell="${address}"]`;
-      const lineText = address => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(ref(address) + ' .worksheet-cell-line')}), node => node.textContent)`);
-      const cellRect = address => evaluate(ui(ref(address)) + '.getBoundingClientRect().toJSON()');
-      const pixelImage = async () => {
-        const { data } = await call('Page.captureScreenshot', { format: 'png' });
-        const image = await loadImage(Buffer.from(data, 'base64'));
-        const context = createCanvas(image.width, image.height).getContext('2d');
-        context.drawImage(image, 0, 0);
-        return context;
-      };
-      const ink = (image, rect, test, top = rect.top, bottom = rect.bottom) => {
-        const x = Math.ceil(rect.left + 1);
-        const y = Math.ceil(top + 1);
-        const block = image.getImageData(x, y, Math.max(1, Math.floor(rect.right - 1) - x), Math.max(1, Math.floor(bottom - 1) - y));
-        let count = 0;
-        for (let index = 0; index < block.data.length; index += 4) {
-          if (test(block.data[index], block.data[index + 1], block.data[index + 2])) count++;
-        }
-        return count;
-      };
-      const blue = (r, g, b) => r < 95 && g >= r + 12 && b >= g + 18;
-      const red = (r, g, b) => r >= g + 28 && r >= b + 28 && g < 125;
-      await resize(1536, 960);
-      await openOffice(name, '.worksheet-grid');
-      await gridValue('Overflow', 'B5', 'OPEN RUN 47 EAST SHIPPING RELEASE');
-      const overflow = await evaluate(`Array.from(document.querySelectorAll('.worksheet-overflow-text'), node => node.dataset.sourceCell)`);
-      for (const address of ['B5', 'E8', 'D9', 'B12', 'B13']) assert.ok(overflow.includes(address), address);
-      for (const address of ['B6', 'B7', 'B10', 'B11']) assert.ok(!overflow.includes(address), address);
-      assert.equal(overflow.filter(address => address === 'D9').length, 2);
-      const initialInk = await pixelImage();
-      for (const address of ['C5', 'D5', 'D8', 'C9', 'E9', 'C12', 'D13']) {
-        assert.ok(ink(initialInk, await cellRect(address), blue) >= 4, address);
-      }
-      for (const address of ['C6', 'C7', 'C10', 'D11']) assert.equal(ink(initialInk, await cellRect(address), blue), 0, address);
-      await shot('checklist-xlsx-text-overflow');
-      const start = await evaluate(ui(spill('B5')) + '.getBoundingClientRect().left');
-      const frozen = await cellRect('B5');
-      await evaluate(ui('.worksheet-scroll') + '.scrollLeft = 90');
-      await until(() => evaluate(`Math.abs(${ui(spill('B5'))}.getBoundingClientRect().left - ${start - 90}) < 1
-        && Math.abs(${ui(ref('B5'))}.getBoundingClientRect().left - ${frozen.left}) < 1`),
-      'overflow follows the virtual pane under the frozen columns');
-      assert.match(await evaluate(ui(spill('B5')) + '.parentElement.style.clipPath'), /90px/);
-      await evaluate(ui('.worksheet-scroll') + '.scrollLeft = 0');
-      passed('XLSX-R032');
-
-      await gridValue('Typography', 'B10', 'Hot / Cold');
-      const wrapped = await lineText('B5');
-      assert.ok(wrapped.length >= 2);
-      assert.equal(wrapped.map(line => line.trim()).join(' '), 'Harbor clearance pending');
-      assert.deepEqual(await lineText('C5'), ['Harbor', 'clearance']);
-      assert.deepEqual(await lineText('D6'), ['Harbor', 'clearance']);
-      assert.deepEqual(await lineText('B12'), ['Cold bay', 'HOT lane']);
-      passed('XLSX-R033');
-      assert.deepEqual(await lineText('D5'), ['Harbor clearance pending']);
-      const scale = address => evaluate(`new DOMMatrixReadOnly(getComputedStyle(${ui(ref(address) + ' .worksheet-cell-text')}).transform).a`);
-      assert.ok(await scale('D5') < 0.8);
-      assert.equal(await scale('B6'), 1);
-      assert.equal(await scale('D6'), 1);
-      const shrinkBounds = await evaluate(ui(ref('D5') + ' .worksheet-cell-text') + '.getBoundingClientRect().toJSON()');
-      assert.ok(shrinkBounds.right < (await cellRect('D5')).right);
-      passed('XLSX-R034');
-      const angle = address => evaluate(`(() => { const matrix = new DOMMatrixReadOnly(getComputedStyle(${ui(ref(address) + ' .worksheet-cell-text')}).transform);
-        return Math.round(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI); })()`);
-      assert.deepEqual(await Promise.all(['B8', 'C8', 'D8', 'E8'].map(angle)), [-45, 45, -90, 90]);
-      assert.deepEqual(await lineText('F8'), ['縦', 'A', 'B']);
-      passed('XLSX-R035');
-      const ruby = address => evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(ref(address) + ' ruby')}), node => {
-        const hint = node.querySelector('rt'), base = node.querySelector('.worksheet-cell-base');
-        return [Number(node.dataset.start), Number(node.dataset.end), hint.textContent, base.textContent,
-          hint.getBoundingClientRect().bottom <= base.getBoundingClientRect().top + 1];
-      })`);
-      assert.deepEqual(await ruby('C10'), [[0,2,'けんぴん','検品',true],[3,5,'きろく','記録',true]]);
-      assert.deepEqual(await ruby('D10'), []);
-      assert.deepEqual(await ruby('E10'), [[0,2,'とうきょう','東京',true],[3,4,'びん','便',true]]);
-      assert.deepEqual(await ruby('F10'), []);
-      assert.deepEqual(await ruby('B11'), [[1,3,'とうきょう','東京',true]]);
-      await pressEnter(field, 'E10');
-      assert.equal(await evaluate(ui(formulaValue) + '.value'), '東京 便');
-      const typographyInk = await pixelImage();
-      assert.ok(ink(typographyInk, await cellRect('B10'), red) >= 5);
-      assert.ok(ink(typographyInk, await cellRect('B10'), blue) >= 5);
-      await shot('checklist-xlsx-typography');
-      passed('XLSX-R036');
-
-      await gridValue('Fit audit', 'B7', '$3,298.40');
-      await hit('edit the native text layout workbook', 'button.document-mode[aria-label="编辑"]');
-      await hit('display worksheet Home commands', '[role=tab][aria-label="开始"]');
-      const heading = (axis, index) => `.worksheet-${axis}-heads > [data-index="${index}"]`;
-      const column = index => heading('column', index);
-      const row = index => heading('row', index);
-      const dimension = (selector, side) => evaluate(ui(selector) + '?.getBoundingClientRect().' + side);
-      await until(() => evaluate(`Boolean(${ui('.worksheet-formula-editing')} && ${ui(column(3) + '[data-axis]')}
-        && ${ui(row(10) + '[data-axis]')})`), 'fit audit headers are ready in editing mode');
-      const widthB = await dimension(column(2), 'width');
-      const widthC = await dimension(column(3), 'width');
-      const row9 = await dimension(row(9), 'height');
-      const row8 = await dimension(row(8), 'height');
-      assert.ok(row8 > 28 && row9 > 60, JSON.stringify({ row8, row9 }));
-      const id = await activeDocument();
-      const state = () => host.runtime.dispatch('document.status', { id });
-      await pressEnter(field, 'B5:C7');
-      await until(() => evaluate(`Boolean(${ui(ref('C7') + '[aria-selected="true"]')})`), 'the selected rectangle includes B and C');
-      await hit('open the worksheet AutoFit controls', '.office-ribbon-body button[aria-label="自动调整"]');
-      await hit('measure the selected columns', '[role=menuitem][aria-label="按内容调整列宽"]');
-      await until(async () => await dimension(column(2), 'width') > widthB + 20 && await dimension(column(3), 'width') < widthC - 20,
-        'AutoFit grows the long column and shrinks the small column');
-      assert.equal((await state()).cursor, 1);
-      await pressEnter(field, 'F8:F10');
-      await until(() => evaluate(`Boolean(${ui(ref('F10') + '[aria-selected="true"]')})`), 'the selected rectangle includes rows 8 through 10');
-      await evaluate(`${ui(row(8))}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))`);
-      await hit('measure the selected rows from their header', '[role=menuitem][aria-label="按内容调整行高"]');
-      await until(async () => await dimension(row(9), 'height') < row9 - 25, 'AutoFit shrinks excess row height');
-      assert.equal((await state()).cursor, 2);
-      assert.deepEqual(await lineText('F10'), ['North', 'East', 'South']);
-      await hit('undo worksheet AutoFit row heights', '.office-quick-actions button[aria-label="撤销"]:not(:disabled)');
-      await until(async () => Math.abs(await dimension(row(9), 'height') - row9) < 1, 'undo restores the fixed row height');
-      await hit('redo worksheet AutoFit row heights', '.office-quick-actions button[aria-label="重做"]:not(:disabled)');
-      await until(async () => await dimension(row(9), 'height') < row9 - 25, 'redo restores the measured row height');
-      await saveDocument();
-      const saved = readFileSync(join(project, name));
-      const { createXlsxDocumentSession } = await import(pathToFileURL(join(tree,
-        'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
-      const reopen = createXlsxDocumentSession(name, saved);
-      const fit = [...reopen.ast().worksheets.values()][2];
-      assert.ok(fit.columnRanges.find(record => record.min === 2).width > 10);
-      assert.ok(fit.columnRanges.find(record => record.min === 3).width < 22);
-      assert.ok(fit.rows.find(record => record.index === 9).height < 30);
-      assert.equal(fit.cells.find(record => record.reference === 'B7').content.value, 3298.4);
-      await hit('switch the fitted sheet to read-only', 'button.document-mode[aria-label="只读"]');
-      await hit('open the fitted sheet print preview', '.document-reading-controls button[aria-label="打印预览"]');
-      await until(() => evaluate(`Boolean(${ui('.sheet-paper-grid td[title="F10"] .worksheet-cell-line:nth-child(3)')})`),
-        'print preview uses the saved row and column geometry');
-      const visibleOnPaper = await evaluate(`(() => {
-        const cell = address => document.querySelector('.sheet-paper-grid td[title="' + address + '"] .worksheet-cell-content');
-        const text = (address, selector) => cell(address).querySelector(selector).getBoundingClientRect();
-        const wide = cell('B6').getBoundingClientRect();
-        const tall = cell('F10').getBoundingClientRect();
-        return [
-          text('B6', '.worksheet-cell-base').right - wide.right,
-          text('F10', '.worksheet-cell-line:last-child').bottom - tall.bottom,
-          new DOMMatrixReadOnly(getComputedStyle(cell('B6').firstElementChild).transform).a,
-        ];
-      })()`);
-      assert.ok(visibleOnPaper[0] <= 1 && visibleOnPaper[1] <= 1 && visibleOnPaper[2] < 1, JSON.stringify(visibleOnPaper));
-      if (process.env.MOKREW_TEST_SCREENSHOTS) writeFileSync(join(process.env.MOKREW_TEST_SCREENSHOTS, 'xlsx-27-desktop-saved.xlsx'), saved);
-      await shot('checklist-xlsx-auto-fit-print');
-      passed('XLSX-E125', 'XLSX-E126');
-      await toggleMax(false);
-      await resize(1280, 900);
-    }
-    // XLSX-TEXT-LAYOUT-END
-
-    // XLSX-PANE-DIRECTION-BEGIN
-    {
-      const canonical = 'xlsx-28-rtl-worksheet-and-split-view.xlsx';
-      const control = 'comparison-28-rtl-worksheet-and-split-view.xlsx';
-      const field = '.worksheet-formula > input:first-child';
-      const bar = '.worksheet-formula > input:last-child';
-      const grid = '.worksheet-grid';
-      const scroll = '.worksheet-scroll';
-      const td = address => `td[data-cell="${address}"]`;
-      const visible = (pane, address) => pane + ' ' + td(address);
-      const rect = selector => evaluate(ui(selector) + '?.getBoundingClientRect().toJSON()');
-      const go = async (reference, active) => {
-        await pressEnter(field, reference);
-        await until(() => evaluate(`Boolean(${ui(td(active) + '.worksheet-active-cell')})`), 'grid selects ' + reference);
-      };
-      const setScroll = (selector, axis, value) => evaluate(ui(selector) + '.' + axis + ' = ' + value);
-      const pressArrow = key => evaluate(`${ui(scroll)}.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true }))`);
-      await resize(1536, 960);
-      await openOffice(canonical, grid);
-      await gridValue('East Locks', 'A5', 'ORDER-A');
-      await gridValue('East Locks', 'E5', 'ORDER-E');
-      assert.equal(await evaluate(ui(grid) + '.dir'), 'rtl');
-      assert.ok((await rect(td('A5'))).left > (await rect(td('B5'))).left);
-      assert.ok((await rect('.worksheet-row-heads')).left >= (await rect(td('A5'))).right - 1);
-      for (const [column, address] of [[1,'A5'],[2,'B5'],[3,'C5'],[4,'D5']]) {
-        const header = await rect(`.worksheet-column-heads > [data-index="${column}"]`);
-        assert.ok(Math.abs(header.right - (await rect(td(address))).right) < 2);
-      }
-      const frozenA = await rect(td('A2'));
-      const movingE = await rect(td('E5'));
-      await setScroll(scroll, 'scrollLeft', -85);
-      await until(() => evaluate(`Math.abs(${ui(td('A2'))}.getBoundingClientRect().right - ${frozenA.right}) < 2
-        && Math.abs(${ui(td('E5'))}.getBoundingClientRect().right - ${movingE.right + 85}) < 2`), 'RTL pins A/B to the right while the moving body travels right');
-      await setScroll(scroll, 'scrollTop', 45);
-      await until(() => evaluate(`Math.abs(${ui(td('A2'))}.getBoundingClientRect().top - ${frozenA.top}) < 2`), 'RTL keeps the native frozen rows at the top');
-      assert.equal(await evaluate(`document.querySelectorAll(${JSON.stringify(td('B3'))}).length`), 1);
-      assert.equal(await evaluate(ui(td('B3')) + '.textContent'), 'GATE REVIEW B3');
-      await setScroll(scroll, 'scrollLeft', 0);
-      await setScroll(scroll, 'scrollTop', 0);
-      await go('E9', 'E9');
-      assert.equal(await evaluate(ui(bar) + '.value'), '=B8+C8*2');
-      await pressArrow('ArrowLeft');
-      assert.equal(await evaluate(ui(field) + '.value'), 'F9');
-      await pressArrow('ArrowRight');
-      assert.equal(await evaluate(ui(field) + '.value'), 'E9');
-      await go('EastConnector', 'E9');
-      assert.equal(await evaluate(ui(field) + '.value'), 'C7:E9');
-      await hit('edit the RTL workbook for formula pointing', 'button.document-mode[aria-label="编辑"]');
-      await until(() => evaluate(`Boolean(${ui('.worksheet-formula-editing')} && ${ui(td('C8'))})`), 'editable RTL grid is loaded');
-      await go('E9', 'E9');
-      await evaluate(`${ui(bar)}.focus(); ${ui(bar)}.value = '='; ${ui(bar)}.setSelectionRange(1,1)`);
-      await mouseClick(td('C8'));
-      assert.equal(await evaluate(ui(bar) + '.value'), '=C8');
-      await evaluate(`${ui(bar)}.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
-      assert.equal(await evaluate(ui(bar) + '.value'), '=B8+C8*2');
-      await hit('return the RTL workbook to read mode', 'button.document-mode[aria-label="只读"]');
-      await until(() => evaluate(`Boolean(${ui('.worksheet-formula:not(.worksheet-formula-editing)')} && ${ui(td('H6'))}
-        && ${ui(td('B6'))})`), 'the read-only RTL grid has repainted both sides');
-      await gridValue('East Locks', 'A6', 'ميناء ٤٢ / Dock A6');
-      await gridValue('East Locks', 'H6', 'PIN-LEFT-H6');
-      const block = address => td(address) + ' .worksheet-cell-text';
-      assert.equal(await evaluate(`getComputedStyle(${ui(block('A6'))}).direction`), 'rtl');
-      assert.equal(await evaluate(`getComputedStyle(${ui(block('E6'))}).direction`), 'rtl');
-      assert.ok((await rect(td('B6'))).right - (await rect(block('B6'))).right < 6);
-      assert.ok((await rect(block('H6'))).left - (await rect(td('H6'))).left < 6);
-      await shot('checklist-xlsx-rtl-grid');
-      await resize(1050, 850);
-      await go('K32', 'K32');
-      await gridValue('East Locks', 'K32', 'NAV TARGET K32');
-      const target = await rect(td('K32'));
-      const frame = await rect(scroll);
-      assert.ok(target.left >= frame.left - 1 && target.right <= frame.right - 40);
-      await gridValue('West Locks', 'E10', '37');
-      assert.equal(await evaluate(ui(grid) + '.dir'), 'ltr');
-      assert.ok((await rect(td('A5'))).left < (await rect(td('B5'))).left);
-      assert.ok((await rect('.worksheet-row-heads')).right <= (await rect(td('A5'))).left + 1);
-      await go('E10', 'E10');
-      assert.equal(await evaluate(ui(bar) + '.value'), "='East Locks'!E9+1");
-      await gridValue('East Locks', 'K32', 'NAV TARGET K32');
-      assert.equal(await evaluate(ui(field) + '.value'), 'K32');
-      await resize(1536, 960);
-      await hit('show paper for the RTL worksheet', '.document-reading-controls button[aria-label="打印预览"]');
-      await until(() => evaluate(`Boolean(${ui('.sheet-paper-grid td[title="A5"]')})`), 'RTL print surface');
-      const order = () => evaluate(`Array.from(document.querySelectorAll('.sheet-paper-grid thead th'))
-        .sort((a,b) => a.getBoundingClientRect().left-b.getBoundingClientRect().left).map(cell=>cell.textContent)`);
-      assert.deepEqual(await order(), ['H','G','F','E','D','C','B','A','']);
-      assert.ok((await rect('.sheet-paper-grid td[title="A5"]')).left > (await rect('.sheet-paper-grid td[title="H5"]')).left);
-      assert.ok((await rect('.sheet-paper-grid tr:nth-child(5) th')).left > (await rect('.sheet-paper-grid td[title="A5"]')).left);
-      assert.equal(await evaluate(ui('.sheet-paper-grid td[title="B3"]') + '.textContent'), 'GATE REVIEW B3');
-      await shot('checklist-xlsx-rtl-paper');
-      await hit('show grid after checking paper direction', '.document-reading-controls button[aria-label="工作表网格"]');
-      passed('XLSX-R011');
-
-      const roles = ['topLeft','topRight','bottomLeft','bottomRight'];
-      const pane = role => `.worksheet-pane[data-pane="${role}"]`;
-      const scroller = role => pane(role) + ' ' + scroll;
-      const offsets = () => evaluate(`[${roles.map(role => ui(scroller(role))).join(',')}].map(node=>[node.scrollLeft,node.scrollTop])`);
-      const leading = () => evaluate(`[${roles.map(role => ui(pane(role))).join(',')}].map((node,index) => {
-        const box = node.getBoundingClientRect();
-        const column = index % 2 === 0 ? 44 : 2;
-        const row = index < 2 ? 24 : 2;
-        return document.elementFromPoint(box.left+column, box.top+row)?.closest('td[data-cell]')?.dataset.cell;
-      })`);
-      const readySplit = async (expected, active, size) => {
-        await gridValue('Split Log', expected[3]);
-        await until(async () => JSON.stringify(await leading()) === JSON.stringify(expected), 'split leading cells ' + expected.join(' / '));
-        assert.equal(await evaluate(ui(pane(active) + '[data-active-pane]') + '?.dataset.pane'), active);
-        const box = await rect(pane('topLeft'));
-        assert.ok(Math.abs(box.width - size[0]) < 2 && Math.abs(box.height - size[1]) < 2, JSON.stringify(box));
-      };
-      await readySplit(['C7','H7','C27','H27'], 'bottomRight', [252,206]);
-      assert.equal(await evaluate(ui(field) + '.value'), 'J31');
-      assert.equal(await evaluate(ui(visible(pane('bottomRight'), 'J31') + '.worksheet-active-cell') + '.textContent'), 'S-J31');
-      const baseline = await offsets();
-      const point = await rect(scroller('bottomRight'));
-      await call('Input.dispatchMouseEvent', {
-        type:'mouseWheel', x:point.left+100, y:point.top+70, deltaX:0, deltaY:120,
-      });
-      await until(async () => {
-        const now = await offsets();
-        return now[2][1] > baseline[2][1] && now[2][1] === now[3][1] && now[0][1] === baseline[0][1] && now[1][1] === baseline[1][1];
-      }, 'lower split scrolls vertically independently of the upper band');
-      const upper = await rect(scroller('topLeft'));
-      await call('Input.dispatchMouseEvent', {
-        type:'mouseWheel', x:upper.left+100, y:upper.top+70, deltaX:125, deltaY:80,
-      });
-      await until(async () => {
-        const now = await offsets();
-        return now[0][0] > baseline[0][0] && now[0][0] === now[2][0]
-          && now[0][1] > baseline[0][1] && now[0][1] === now[1][1]
-          && now[1][0] === baseline[1][0] && now[3][0] === baseline[3][0]
-          && now[3][1] > baseline[3][1] && now[3][1] === now[2][1];
-      }, 'upper/left split scrolls without changing the opposite axes');
-      const moved = await offsets();
-      await gridValue('West Locks', 'A5', 'ORDER-A');
-      await gridValue('Split Log', 'J31', 'S-J31');
-      assert.deepEqual(await offsets(), moved);
-      await shot('checklist-xlsx-split-positions');
-      await toggleMax(false);
-      await openOffice(control, grid);
-      await gridValue('East Locks', 'A5', 'ORDER-A');
-      assert.ok((await rect(td('A5'))).left < (await rect(td('B5'))).left);
-      await readySplit(['E12','J12','E31','J31'], 'topRight', [200,246]);
-      await shot('checklist-xlsx-split-differential');
-      passed('XLSX-R007');
-      await toggleMax(false);
-      await resize(1280, 900);
-    }
-    // XLSX-PANE-DIRECTION-END
+    await (await import('./check-xlsx-visual-geometry-desktop.mjs')).checkXlsxVisualDirection({
+      call, evaluate, gridValue, hit, mouseClick, openOffice, passed, pressEnter, resize, shot, toggleMax, ui, until, valueOf,
+    });
 
     // XLSX-NATIVE-FILTER-BEGIN
     {
@@ -6040,7 +5655,7 @@ try {
       const compared = 'comparison-29-pressure-register-filters.xlsx';
       const editing = 'unfiltered-29-pressure-register-filters.xlsx';
       const grid = '.worksheet-grid';
-      const bar = '.worksheet-formula > input:last-child';
+      const bar = '.worksheet-formula-input';
       const field = '.worksheet-formula > input:first-child';
       const cell = address => `td[data-cell="${address}"]`;
       const filterButton = column => `button.worksheet-filter-button[aria-label="筛选 ${column} 列"]`;
@@ -6154,7 +5769,7 @@ try {
       const compared = 'comparison-30-validation-release-register.xlsx';
       const creating = 'unvalidated-30-validation-release-register.xlsx';
       const grid = '.worksheet-grid';
-      const bar = '.worksheet-formula > input:last-child';
+      const bar = '.worksheet-formula-input';
       const address = '.worksheet-formula > input:first-child';
       const picker = '.sheet-validation-picker:not([hidden])';
       const prompt = '.sheet-validation-prompt:not([hidden])';
@@ -6340,7 +5955,7 @@ try {
       const grid = '.worksheet-grid';
       const manager = '.sheet-conditional-manager';
       const address = '.worksheet-formula > input:first-child';
-      const formulaBar = '.worksheet-formula > input:last-child';
+      const formulaBar = '.worksheet-formula-input';
       const td = cell => 'td[data-cell="' + cell + '"]';
       const query = cell => ui(td(cell));
       const operation = name => manager + ' button[aria-label="' + name + '"]';
@@ -6514,21 +6129,34 @@ try {
       await openOffice(original,'.worksheet-grid');
       await edit();
       await openTool('分列');
-      await valueOf(field('源范围'),'B5:B10');
-      await valueOf(field('目标首格'),'D5');
+      const splitInput=(name,value)=>evaluate(`(()=>{
+        const el=`+ui(field(name))+`;el.value=`+JSON.stringify(value)+`;el.dispatchEvent(new Event('input',{bubbles:true}));
+      })()`);
+      const splitPreview=async()=>{
+        await splitInput('源范围','B5:B10');
+        await click(field('下一步'));
+        await until(()=>evaluate('Boolean('+ui(inputAt('B5'))+')'),'read source');
+        if(!await evaluate(ui(field('逗号'))+'.checked'))await click(field('逗号'));
+        await click(field('下一步'));
+        await splitInput('目标首格','D5');
+      };
+      await splitPreview();
       await message('待分列行数 6');
       assert.match(await tableText(),/Dock, east/u);
       assert.match(await tableText(),/Gate "A"/u);
       assert.match(await tableText(),/line one\nline two/u);
       const revision=(await status()).revision;
-      await valueOf(field('目标首格'),'D6');
+      await splitInput('目标首格','D6');
       await message('I11');
-      assert.equal(await evaluate(ui(popup+' button[type=submit]')+'.disabled'),true);
-      await valueOf(field('源范围'),'B12');
+      await click(field('完成'));
+      await until(()=>evaluate('Boolean('+ui(popup+' [role=alertdialog]:not([hidden])')+')'),'confirm split overwrite');
+      await click(field('否'));
+      assert.equal((await status()).revision,revision);
+      await openTool('分列');
+      await splitInput('源范围','B12');
       await message('Unclosed quote');
       assert.equal((await status()).revision,revision);
-      await valueOf(field('源范围'),'B5:B10');
-      await valueOf(field('目标首格'),'D5');
+      await splitPreview();
       await message('待分列行数 6');
       await valueOf(type(2),'number');
       await until(()=>evaluate(ui(inputAt('F5'))+'?.dataset.dataSplitKind === "number"'),'preview typed number');
@@ -6538,7 +6166,9 @@ try {
       await until(()=>evaluate(ui(inputAt('I6'))+'?.dataset.dataSplitKind === "boolean"'),'preview typed boolean');
       await shot('xlsx-32-split-preview');
       await click(popup+' button[type=submit]');
-      await waitForForm();
+      await until(()=>evaluate('Boolean('+ui(popup+' [role=alertdialog]:not([hidden])')+')'),'formatted output confirmation');
+      await click(field('是'));
+      await until(()=>evaluate('!'+ui(popup)),'split wizard closes');
       await gridValue('Inbound records','D5','00017');
       await gridValue('Inbound records','E5','Dock, east');
       await gridValue('Inbound records','H8','=2+3');
@@ -6750,6 +6380,7 @@ try {
       await edit();
       await gridValue('Route board','B5','Cedar');
       await openTool('分类汇总');
+      await click(control('生成独立汇总报表'));
       await set('源范围','B4:F10');
       await set('目标首格','K5');
       await until(()=>evaluate('Boolean('+ui(fieldChecked(3))+')'),'available summary columns');

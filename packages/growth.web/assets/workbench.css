@@ -535,18 +535,19 @@ svg, .icon { display: inline-block; inline-size: 16px; block-size: 16px; flex: n
 .sheet-validation-help, .sheet-validation-status { margin: 0; font-size: 12px; }
 .sheet-validation-status:empty { display: none; }
 .sheet-validation-actions { justify-content: flex-end; margin-top: 8px; }
-.sheet-validation-alert { width: min(324px, calc(100vw - 24px)); padding: 14px; white-space: pre-wrap; }
-.sheet-validation-alert p { margin: 8px 0; }
+:is(.sheet-validation-alert, .sheet-paste-extent) { width: min(324px, calc(100vw - 24px)); padding: 14px; white-space: pre-wrap; }
+:is(.sheet-validation-alert, .sheet-paste-extent) p { margin: 8px 0; }
 .sheet-validation-severity { display: flex; align-items: center; gap: 8px; }
 .sheet-validation-severity svg { flex: 0 0 17px; width: 17px; height: 17px; }
 .sheet-validation-alert[data-severity="stop"] .sheet-validation-severity svg { color: #d65454; }
 .sheet-validation-alert[data-severity="warning"] .sheet-validation-severity svg { color: #c98933; }
 .sheet-validation-alert[data-severity="information"] .sheet-validation-severity svg { color: #5693c8; }
 .sheet-validation-picker, .sheet-validation-prompt { position: absolute; z-index: 12; }
-.sheet-validation-picker:not([hidden]) { display: grid; place-items: center; width: 18px; padding: 0; background: var(--sheet-heading); color: #202126; border: 1px solid var(--sheet-grid-line); }
+.sheet-validation-picker:not([hidden]) { display: grid; place-items: center; width: 18px; padding: 0; background: var(--sheet-heading); color: var(--sheet-heading-ink); border: 1px solid var(--sheet-grid-line); }
+.sheet-validation-picker:is(:hover,[aria-expanded="true"]) { background: var(--sheet-heading-active); }
 .sheet-validation-picker svg { width: 13px; height: 13px; }
 .sheet-validation-prompt { width: max-content; min-width: 128px; max-width: min(235px, 90%); padding: 6px 8px; font-size: 12px;
-  background: #fffbe5; color: #302918; border: 1px solid #d3c692; box-shadow: 0 3px 12px #0002; pointer-events: none; }
+  background: var(--warning-fill); color: var(--text); border: 1px solid var(--warning-stroke); box-shadow: 0 3px 12px #0002; pointer-events: none; }
 .sheet-validation-prompt p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .word-merge-recipient-panel {

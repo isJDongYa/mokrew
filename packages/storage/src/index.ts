@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { State, ToolResult } from '@mokrew/contracts/schema';
 import { toolResultMime, toolResultPreviewBytes } from '@mokrew/contracts/schema';
@@ -17,32 +17,47 @@ function remove(path: string): void {
   try { unlinkSync(path) } catch (error) { if (!systemError(error, 'ENOENT')) throw error }
 }
 
-function stageWrite(path: string, data: string | Uint8Array, mode: number, publish: (staging: string, target: string) => void,
-  beforePublish?: (staging: string) => void): void {
-  const temporary = join(dirname(path), `.${randomUUID()}.tmp`);
+type PublishGuard = ((staging: string) => void) | {
+  stagingId: string;
+  beforePublish: (identity: {dev: number; ino: number}) => void;
+};
+
+function stageWrite(path: string, data: string | Uint8Array, mode: number,
+  publish: (staging: string, target: string) => void, guard?: PublishGuard): void {
+  const id = guard && typeof guard !== 'function' ? guard.stagingId : randomUUID();
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(id)) throw new TypeError('Invalid staging id');
+  const temporary = join(dirname(path), '.' + id + '.tmp');
+  // O_EXCL failure must never unlink a file created by someone else.
+  const handle = openSync(temporary, 'wx', mode);
+  let identity: {dev: number; ino: number} | undefined;
+  const ownsTemporary = () => {
+    const state = lstatSync(temporary, {throwIfNoEntry:false});
+    return state?.isFile() && identity?.dev === state.dev && identity.ino === state.ino;
+  };
   try {
-    const handle = openSync(temporary, 'wx', mode);
     try {
+      const {dev, ino} = fstatSync(handle);
+      identity = {dev, ino};
       writeFileSync(handle, data);
       fsyncSync(handle);
     } finally {
       closeSync(handle);
     }
-    beforePublish?.(temporary);
+    if (typeof guard === 'function') guard(temporary);
+    else guard?.beforePublish(identity);
+    if (!ownsTemporary()) throw new Error('Staged file changed before publication');
     publish(temporary, path);
   } finally {
-    remove(temporary);
+    if (ownsTemporary()) remove(temporary);
   }
 }
 
-export function atomicWrite(path: string, data: string | Uint8Array, mode = 0o600,
-  beforePublish?: (staging: string) => void): void {
-  stageWrite(path, data, mode, renameSync, beforePublish);
+export function atomicWrite(path: string, data: string | Uint8Array, mode = 0o600, guard?: PublishGuard): void {
+  stageWrite(path, data, mode, renameSync, guard);
 }
 
-export function atomicWriteNew(path: string, data: Uint8Array, mode = 0o600,
-  beforePublish?: (staging: string) => void): void {
-  stageWrite(path, data, mode, linkSync, beforePublish);
+export function atomicWriteNew(path: string, data: Uint8Array, mode = 0o600, guard?: PublishGuard): void {
+  stageWrite(path, data, mode, linkSync, guard);
 }
 
 function acquire(directory: string): () => void {

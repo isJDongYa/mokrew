@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, strFromU8, strToU8 } from 'fflate';
 
 export const drawingSourcesFixture = 'xlsx-91-drawing-sources.xlsx';
 export const updatedChartTitle = 'Approved regional release';
@@ -11,7 +11,11 @@ export const drawingSourceRows = Array.from({length:21},(_,index) => 'XLSX-P' + 
 export function verifyDrawingSourceArchive(beforeBytes, afterBytes) {
   const before = unzipSync(beforeBytes), after = unzipSync(afterBytes);
   for (const part of Object.keys(before).filter(name => /^xl\/(?:charts|drawings|media)\//u.test(name) || name === 'xl/worksheets/sheet1.xml')) {
-    assert.deepEqual(after[part], before[part], part);
+    if (part === 'xl/charts/chart1.xml') {
+      const expected=strFromU8(before[part]).replace('<c:v>Cached regional figures</c:v>','<c:v>'+updatedChartTitle+'</c:v>');
+      assert.ok(expected.includes('<c:v>'+updatedChartTitle+'</c:v>'));
+      assert.deepEqual(after[part],strToU8(expected),'only the linked title cache follows the A2 edit');
+    } else assert.deepEqual(after[part], before[part], part);
   }
   assert.notDeepEqual(after['xl/worksheets/sheet2.xml'],before['xl/worksheets/sheet2.xml']);
 }
@@ -121,7 +125,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.deepEqual(right.values,[7,11,9,16]);
   });
   test('XLSX-P257 reads independent title and point-label text source references', () => {
-    assert.deepEqual(chart.titleSource,{type:'reference',formula:"'Chart records'!$A$2",value:'Cached regional figures'});
+    assert.deepEqual(chart.titleSource,{type:'reference',formula:"'Chart records'!$A$2",value:updatedChartTitle});
     assert.equal(info(reopened,'Chart records').drawings[0].chart.title,updatedChartTitle);
     assert.deepEqual(left.dataLabels.points[0].textSource,{type:'reference',formula:"'Chart records'!$D$4",value:'Verified sample'});
   });

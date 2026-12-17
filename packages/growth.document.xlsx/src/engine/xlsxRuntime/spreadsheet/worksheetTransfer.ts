@@ -11,10 +11,10 @@ import { inspectXlsxPackage } from './package.js';
 import { rewriteXlsxFormulaSheetReference } from './formulaReferences.js';
 import { tokenizeXlsxFormula } from './formulaLanguage.js';
 import { ensureXlsxCellStyle,insertXlsxDifferentialStyleXml } from './styleEditor.js';
-import { parseXlsxStyleColor,resolveXlsxStyle,resolveXlsxStyleColor } from './styles.js';
+import { parseXlsxStylesModel,parseXlsxStyleColor,resolveXlsxStyle,resolveXlsxStyleColor } from './styles.js';
 import { parseXlsxWorksheetModel } from './worksheetModel.js';
 import { parseXlsxWorkbookModel } from './workbookModel.js';
-import { applyXlsxWorksheetTransferParts } from './workbookEditor.js';
+import { applyXlsxWorkbookStructureEdit, applyXlsxWorksheetTransferParts } from './workbookEditor.js';
 
 const supportedRelations=new Set(['drawing','chart','image','comments','vmlDrawing','table','hyperlink']);
 const formulaNodes=new Set(['f','formula','formula1','formula2','calculatedColumnFormula','totalsRowFormula']);
@@ -56,12 +56,12 @@ function styleKeys(element:Tree):string[] {
 function checkFormula(formula:string, siblings:string[]):void {
   if (/\[(?:\d+|[^\]]+\.(?:xlsx|xlsm|xltx|xltm|xlsb))\]/iu.test(formula)
       || siblings.some(name=>rewriteXlsxFormulaSheetReference(formula,name,null)!==formula)) {
-    throw new Error('所选工作表引用了其他工作表或工作簿，请先移除跨表依赖。');
+    throw new Error('无法保留跨表依赖。请将引用的工作表一起复制到同一文件，或检查外部工作簿引用。');
   }
 }
 
 /** Only the selected sheet, its owned related parts and the resources it actually uses cross the workbook boundary. */
-export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:SourceWorkbook,sheetId:unknown):WorksheetTransfer {
+export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:SourceWorkbook,sheetId:unknown,peers?:unknown):WorksheetTransfer {
   const selected=ast.workbook.sheets.find(item=>item.id===sheetId);
   if (!selected || selected.kind!=='worksheet' || ast.worksheets.get(selected.id)?.opaqueSource) throw new Error('请选择可解析的普通工作表。');
   if (ast.workbook.security?.protection?.lockStructure) throw new Error('当前来源工作簿的结构受保护。');
@@ -70,10 +70,34 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   const inspection=inspectXlsxPackage(entries,pack);
   const ns=inspection.profile.spreadsheetml;
   const sourceDateSystem=ast.workbook.properties.dateSystem;
-  const siblings=ast.workbook.sheets.filter(item=>item!==sheet).map(item=>item.name);
-  const sourceStyle=ast.textResources?.styles;
+  const renames=new Map<string,string>();
+  if(Array.isArray(peers))for(const peer of peers){
+    const sibling=ast.workbook.sheets.find(item=>item.id===peer?.sheet&&item.id!==sheet.id&&item.kind==='worksheet');
+    if(sibling&&typeof peer.name==='string'&&peer.name)renames.set(sibling.name,peer.name);
+  }
+  const siblings=ast.workbook.sheets.filter(item=>item.id!==sheet.id&&!renames.has(item.name)).map(item=>item.name);
+  function remap(source:string){
+    const swaps=new Map<string,string>();
+    let out=source;
+    for(const [key,value] of renames){
+      if(key===value)continue;
+      let alias='_copy_'+swaps.size;
+      while(out.includes(alias)||[...renames.values()].includes(alias))alias+='_';
+      const next=rewriteXlsxFormulaSheetReference(out,key,alias);
+      if(next!==out){swaps.set(alias,value);out=next}
+    }
+    for(const [alias,value] of swaps)out=rewriteXlsxFormulaSheetReference(out,alias,value);
+    return out;
+  }
+  // A pending domain edit may have introduced new styles while binding the
+  // source AST draft. Resolve indices against that same draft, not the prior snapshot.
+  const sourceStyle=parseXlsxStylesModel(entries);
   const theme=ast.textResources?.theme;
-  const worksheet= parseXlsxWorksheetModel(entries,sheet.id,undefined);
+  const worksheet=parseXlsxWorksheetModel(entries,sheet.id,undefined);
+  // DISPIMG refers to a workbook-wide catalogue outside the worksheet's
+  // relationships. Copying only the formula would orphan its image ID.
+  for(const cell of worksheet.cells)if(cell.displayImage)
+    throw new Error('工作表 '+sheet.name+'!'+cell.reference+' 含工作簿级单元格图片，无法完整复制。');
   const styleRoot=inspection.parts.styles ? root(readXlsxPartTree(entries, inspection.parts.styles)) : undefined;
   const sourceDxfs=children(children(styleRoot,ns,'dxfs')[0],ns,'dxf');
   const strings=inspection.parts.sharedStrings
@@ -109,18 +133,23 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   function visit(name:string):void {
     if (parts.has(name)) return;
     const contentType=ooxmlContentTypeForPart(pack.contentTypes,name);
-    const payload=entries.get(name);
-    if (!payload || !contentType) throw new Error('工作表关联部件不可读取。');
-    bytes+=payload.length;
-    if (parts.size>=limits.parts || bytes>limits.bytes) throw new Error('工作表及其关联部件超出单次复制大小。');
+    if (!entries.has(name) || !contentType) throw new Error('工作表关联部件不可读取。');
+    if (parts.size>=limits.parts) throw new Error('工作表及其关联部件超出单次复制大小。');
     const part:TransferPart={name,contentType,base64:'',relationships:[]};
     parts.set(name,part);
     if (name.endsWith('.xml')) {
       const document=readXlsxPartTree(entries, name);
       visitOoxmlElements(document,(element:Tree)=>{
-        if (formulaNodes.has(element.name.localName)) inspectFormula(text(element));
+        if(formulaNodes.has(element.name.localName)){
+          const original=text(element);
+          inspectFormula(original);
+          const rewritten=remap(original);
+          if(original!==rewritten)element.children=[{kind:'text',value:rewritten}];
+        }
         const location=getOoxmlAttribute(element,undefined,'location');
-        if (element.name.localName==='hyperlink' && location) checkFormula(location,siblings);
+        if (element.name.localName==='hyperlink' && location){
+          checkFormula(location,siblings);setOoxmlAttribute(element,rawAttr('location'),remap(location));
+        }
         if (element.name.namespaceUri===ns && name===sheet.partPath) {
           if (element.name.localName==='c') {
             if (getOoxmlAttribute(element,undefined,'cm')!==undefined || getOoxmlAttribute(element,undefined,'vm')!==undefined) {
@@ -150,7 +179,11 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
               setOoxmlAttribute(element,rawAttr('s'),key);
             }
           }
-          if (key!==undefined && styles[key]===undefined) styles[key]=xlsxPortableCellStyle(resolveXlsxStyle(sourceStyle,theme,Number(key)));
+          if (key!==undefined && styles[key]===undefined) {
+            const resolved=resolveXlsxStyle(sourceStyle,theme,Number(key));
+            if(resolved.cellControl)throw new Error('工作表 '+sheet.name+' 含单元格复选框，无法完整复制其控件属性。');
+            styles[key]=xlsxPortableCellStyle(resolved);
+          }
         }
         for (const key of styleKeys(element)) if (differentials[key]===undefined) {
           const dxf=sourceDxfs[Number(key)];
@@ -168,8 +201,16 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
           differentials[key]=serializeOoxmlXml({children:[copy]});
         }
       });
-      part.base64=Buffer.from(serializeOoxmlXml(document)).toString('base64');
-    } else part.base64=Buffer.from(payload).toString('base64');
+      const payload=Buffer.from(serializeOoxmlXml(document));
+      bytes+=payload.length;
+      if(bytes>limits.bytes)throw new Error('工作表及其关联部件超出单次复制大小。');
+      part.base64=payload.toString('base64');
+    } else {
+      const payload=entries.get(name)!;
+      bytes+=payload.length;
+      if(bytes>limits.bytes)throw new Error('工作表及其关联部件超出单次复制大小。');
+      part.base64=Buffer.from(payload).toString('base64');
+    }
     const set=rels.get(name) as {relationships:{id:string;type:string;targetMode:string;target:string;resolvedTarget:string}[]} | undefined;
     for (const relation of set?.relationships ?? []) {
       const kind=relation.type.slice(relation.type.lastIndexOf('/')+1);
@@ -184,7 +225,7 @@ export function exportXlsxWorksheetCopy(entries:Map<string,Uint8Array>,ast:Sourc
   visit(sheet.partPath);
   for (const item of localNames.values()) inspectFormula(item.formula);
   return {name:sheet.name,namespace:ns,root:sheet.partPath,parts:[...parts.values()],styles,differentials,calendar,sourceDateSystem,
-    localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula,hidden}))};
+    localNames:[...localNames.values()].map(({name,formula,hidden})=>({name,formula:remap(formula),hidden}))};
 }
 
 export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:DocumentFields):readonly string[] {
@@ -206,7 +247,8 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
   const dateSystem=workbookDateSystem(entries,workbook.parts.workbook,transfer.namespace);
   const viewCount=Math.max(1,parseXlsxWorkbookModel(entries).views.length);
   const preferred=typeof command.name==='string' ? command.name : transfer.name;
-  const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred);
+  if (command.state!==undefined && command.state!=='visible' && command.state!=='hidden') throw new Error('无效的工作表可见状态。');
+  const created=applyXlsxWorksheetTransferParts(entries,transfer,preferred,command.position);
   for (const name of created.parts as Set<string>) {
     if (!name.endsWith('.xml')) continue;
     const document=readXlsxPartTree(entries, name);
@@ -239,6 +281,7 @@ export function importXlsxWorksheetCopy(entries:Map<string,Uint8Array>,command:D
     writeXlsxPartTree(entries, name, document);
   }
   parseXlsxWorksheetModel(entries,created.sheetId,undefined);
+  if (command.state==='hidden') applyXlsxWorkbookStructureEdit(entries,{kind:'setSheetState',sheetId:created.sheetId,state:'hidden'});
   return diffXlsxPartState(before, entries);
 }
 

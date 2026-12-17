@@ -8,7 +8,7 @@ type Value = { kind: 'text'; value: string } | { kind: 'number'; value: number }
   | { kind: 'blank' } | ErrorValue;
 import type { RtdReader } from './realTimeFeed.js';
 
-export type XlsxFormulaEnvironment = { documentPath?: string; openWorksheetCount?: () => number; release?: string; rtd?: RtdReader };
+export type XlsxFormulaEnvironment = { externalVersion?:string|number;clockVersion?:string|number;randomVersion?:string|number;locale?: string; documentPath?: string; openWorksheetCount?: () => number; release?: string; rtd?: RtdReader };
 type CellDetails = {
   row: number; column: number; value: () => Value; hasFormula: boolean; columnWidth: number;
   worksheet: string; path?: string;

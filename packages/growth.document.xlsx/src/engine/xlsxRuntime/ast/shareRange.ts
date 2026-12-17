@@ -1,6 +1,5 @@
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import { sheetColumn, sheetRange } from '@mokrew/document/sheet-layout';
-import { createBlankXlsx } from '../../../blank.js';
 import { planForeignClipboardPaste, readForeignClipboardSource } from './foreignClipboard.js';
 
 type ForeignWorkbook = Parameters<typeof readForeignClipboardSource>[0];
@@ -21,7 +20,7 @@ const normalize = (range:NonNullable<ReturnType<typeof sheetRange>>) => {
 };
 const sharedFileName = (value:string) => value.replace(/[\\/:*?"<>|\u0000-\u001F]/gu,'-').slice(0,110);
 
-export function readXlsxRangeSharing(workbook:Workbook,request:DocumentFields,create:(name:string,data:Uint8Array)=>OutputSession) {
+export function readXlsxRangeSharing(workbook:Workbook,request:DocumentFields,create:(name:string)=>OutputSession) {
   const sheetId = request.sheet;
   const sheet = typeof sheetId==='string' ? workbook.worksheets.get(sheetId) : undefined;
   const range = typeof request.range==='string' ? sheetRange(request.range) : undefined;
@@ -44,7 +43,7 @@ export function readXlsxRangeSharing(workbook:Workbook,request:DocumentFields,cr
   const source = readForeignClipboardSource(workbook,{sheet:sheetId,range:reference});
   if (!source) throw new Error('Select a range of at most 500 cells to share');
   const name = sharedFileName(sheet.name)+'-'+reference.replace(':','-')+'.xlsx';
-  const target = create(name,createBlankXlsx());
+  const target = create(name);
   try {
     if (workbook.workbook.conformance==='strict' || source.cells.some(cell=>cell.content.kind==='date')) {
       target.apply({kind:'document.setConformance',conformance:'strict'});

@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { readArchiveText, writeArchiveText } from '@mokrew/document/opc/opc/package';
+import { writeArchiveText, cloneOoxmlResources, sharesDeferredOoxmlResource } from '@mokrew/document/opc/opc/package';
 import { normalizePartPath } from '@mokrew/document/opc/projection/pathUtils';
-import { parseOoxmlXml, serializeOoxmlXml, type OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
+import { decodeOoxmlXmlSource, parseOoxmlXml, type OoxmlPartDrafts } from '@mokrew/document/opc/ooxml/xmlAst';
 import { parseOoxmlPackageModel } from '@mokrew/document/opc/ooxml/packageModel';
+import { serializeXlsxXmlText } from './xmlPartBytes.js';
 import type { XlsxXmlPart, XlsxXmlTree } from '../ast/xmlPart.js';
 
 export const xlsxXmlPartDrafts = Symbol('xlsx.xmlPartDrafts');
@@ -27,20 +28,29 @@ export function xlsxPartDrafts(entries: PartArchive): XlsxPartDrafts | undefined
   return entries[xlsxXmlPartDrafts];
 }
 
+// XML bindings are determined by package roles, not filename extensions.
+// A UTF-16 part may be named *.data, as in the estuary custom XML fixture.
+function readPartSource(entries:PartArchive,path:string):string {
+  const normalized=normalizePartPath(path);
+  const bytes=normalized?entries.get(normalized):undefined;
+  if(!bytes)throw new Error('OOXML part is missing: '+path);
+  return decodeOoxmlXmlSource(bytes);
+}
+
 export function readXlsxPartTree(entries: PartArchive, path: string): XlsxXmlTree {
   const drafts = xlsxPartDrafts(entries);
   const normalized = normalizePartPath(path);
   if (drafts && normalized) return drafts.read(normalized);
   const current = normalized && entries[xlsxXmlPartReader]?.(normalized);
   if (current) return structuredClone(current);
-  return parseOoxmlXml(readArchiveText(entries, path), path);
+  return parseOoxmlXml(readPartSource(entries, path), path);
 }
 
 export function inspectXlsxPartTree(entries: PartArchive, path: string): XlsxXmlTree {
   const normalized = normalizePartPath(path);
   const current = normalized && entries[xlsxXmlPartReader]?.(normalized);
   if (current) return current;
-  return parseOoxmlXml(readArchiveText(entries, path), path);
+  return parseOoxmlXml(readPartSource(entries, path), path);
 }
 
 export function readXlsxPackageGraph(entries: PartArchive & Pick<ReadonlyMap<string, Uint8Array>, 'has' | 'keys'>) {
@@ -74,8 +84,8 @@ export function writeXlsxPartTree(
     const document = tree.kind === 'document' ? tree : { ...tree, kind: 'document' };
     return drafts.write(normalized, document as XlsxXmlTree);
   }
-  const serialized = serializeOoxmlXml(tree);
-  if (entries.has(normalized) && serialized === readArchiveText(entries, normalized)) return false;
+  const serialized = serializeXlsxXmlText(tree as XlsxXmlTree);
+  if (entries.has(normalized) && serialized === readPartSource(entries, normalized)) return false;
   writeArchiveText(entries, normalized, serialized);
   return true;
 }
@@ -86,20 +96,20 @@ export function writeXlsxTemplatePart(
   xml: string,
 ): boolean {
   if (xlsxPartDrafts(entries)) return writeXlsxPartTree(entries, path, parseOoxmlXml(xml, path));
-  if (entries.has(path) && readArchiveText(entries, path) === xml) return false;
+  if (entries.has(path) && readPartSource(entries, path) === xml) return false;
   writeArchiveText(entries, path, xml);
   return true;
 }
 
 export function snapshotXlsxPartState(entries: ReadonlyMap<string, Uint8Array> & PartArchive): PartState {
-  return xlsxPartDrafts(entries)?.snapshot() ?? new Map(entries);
+  return xlsxPartDrafts(entries)?.snapshot() ?? cloneOoxmlResources(entries);
 }
 
 export function snapshotXlsxAuthoredParts(
   xmlParts: ReadonlyMap<string, XlsxXmlPart>,
   resources: ReadonlyMap<string, Uint8Array>,
 ): PartState {
-  const snapshot = new Map<string, Uint8Array | XlsxXmlPart>(resources);
+  const snapshot:Map<string, Uint8Array | XlsxXmlPart> = cloneOoxmlResources(resources);
   for (const [path, part] of xmlParts) {
     if (part.modified || !snapshot.has(path)) snapshot.set(path, part);
   }
@@ -115,13 +125,13 @@ export function diffXlsxPartState(
 
 export function compareXlsxPartStates(before: PartState, after: PartState): string[] {
   const paths = new Set([...before.keys(), ...after.keys()]);
-  return [...paths].filter(path => !samePart(before.get(path), after.get(path))).sort();
+  return [...paths].filter(path => !sharesDeferredOoxmlResource(before,after,path) && !samePart(before.get(path), after.get(path))).sort();
 }
 
 function samePart(left: XlsxXmlPart | Uint8Array | undefined, right: XlsxXmlPart | Uint8Array | undefined) {
   if (left === right) return true;
   if (!left || !right) return false;
-  if (left instanceof Uint8Array && right instanceof Uint8Array) return Buffer.from(left).equals(right);
+  if (left instanceof Uint8Array && right instanceof Uint8Array) return Buffer.from(left.buffer,left.byteOffset,left.byteLength).equals(right);
   if (left instanceof Uint8Array || right instanceof Uint8Array) return false;
   return isDeepStrictEqual(left.tree, right.tree);
 }

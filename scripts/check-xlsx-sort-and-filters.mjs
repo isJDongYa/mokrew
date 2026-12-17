@@ -58,6 +58,38 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   }
   const sorting = {kind:'sheet.sortRange',sheetId:sheetId(1),range:'A3:D8',hasHeader:true};
   const filter = {kind:'sheet.setAutoFilterColumn',sheetId:sheetId(3),reference:'A3:C7',columnId:1};
+  test('worksheet sort uses pinyin, numeric labels and stable ties independently of the host locale',()=>{
+    const book=open(path,source);
+    const labels=['已复核','待跟进','待复核','a10','A2','a2','待复核'];
+    const sheet=sheetId(1);
+    book.apply({kind:'sheet.setRange',sheet,startCell:'H21',values:labels.map((label,i)=>[label,i])});
+    const order=()=> {
+      const cells=readGridCells(book,1);
+      return labels.map((_,i)=>cells.get('I'+(21+i)).content.value);
+    };
+    book.apply({kind:'sheet.sortRange',sheetId:sheet,range:'H21:I27',hasHeader:false,keys:[{column:1,order:'ascending'}]});
+    assert.deepEqual(order(),[2,6,1,0,4,5,3]);
+    book.undo();
+    assert.deepEqual(order(),[0,1,2,3,4,5,6]);
+  });
+  test('reject even a partial overlap with a PivotTable created earlier in the same transaction',()=>{
+    const book=open(path,source);
+    const sheet=sheetId(1);
+    book.apply({kind:'sheet.setRange',sheet,startCell:'H21',values:[['Site','Reading'],['Canal',1],['Harbour',2]]});
+    const create={kind:'sheet.createPivotTable',sheetId:sheet,sourceSheetId:sheet,range:'H21:I23',
+      rowField:0,columnField:null,valueField:1,subtotal:'sum',name:'Stations',destination:'K21'};
+    const filter=reference=>({kind:'sheet.setAutoFilter',sheetId:sheet,filter:{reference,columns:[]}});
+    const blocked=error=>error.code==='XLSX_PIVOT_FILTER';
+    assert.throws(()=>book.apply({kind:'document.batch',commands:[create,filter('J20:K21')]}),blocked);
+    assert(!readGridCells(book,1).get('K21'));
+    book.apply(create);
+    assert.throws(()=>book.apply({kind:'sheet.setAutoFilterColumn',sheetId:sheet,reference:'K21:L24',
+      columnId:0,criteria:{kind:'values',values:['Canal']}}),blocked);
+    assert.throws(()=>book.apply({kind:'sheet.filterRange',sheetId:sheet,range:'K21:L24',column:1,
+      acceptedValues:['Canal'],hasHeader:true}),blocked);
+    book.apply(filter('H21:I23'));
+    assert.equal(book.ast().worksheets.get(sheet).autoFilter.reference,'H21:I23');
+  });
   test('sorting preserves formula identities, style and label across native row permutations',()=>{
     const book=open(path,source);
     assert.throws(()=>book.apply({...sorting,keys:[{column:2,order:'ascending'},{column:2,order:'descending'}]}),/重复/u);

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withPivotOutputs } from './xlsx-pivot-test-source.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -76,10 +77,15 @@ test('GETPIVOTDATA respects visible cached worksheet outputs without recomputing
   whenEditing.apply(input('Sales detail', 'E3', 7777));
   assert.equal(value(whenEditing, 'D8'), 10201);
   assert.equal(value(whenEditing, 'B8', report), 10201);
-  whenEditing.apply(input('Reports', 'B8', 11111));
-  assert.equal(value(whenEditing, 'D8'), 11111);
-  assert.equal(value(whenEditing, 'D9'), 11111);
-  const after = open(path, whenEditing.save());
+  const change=input('Reports', 'B8', 11111);
+  assert.throws(()=>whenEditing.apply(change),/透视表单元格/u);
+  assert.equal(value(whenEditing, 'B8', report),10201);
+  const refreshed=open(path,withPivotOutputs(whenEditing,[change]));
+  refreshed.apply({kind:'workbook.recalculate'});
+  assert.equal(value(refreshed, 'D8'), 11111);
+  assert.equal(value(refreshed, 'D9'), 11111);
+  assert.equal(refreshed.state().legacyFallbackCount,0);
+  const after = open(path, refreshed.save());
   assert.equal(value(after, 'D8'), 11111);
   assert.equal(value(after, 'E3', sheetId('Sales detail')), 7777);
   assert.deepEqual(after.ast().workbook.advancedData.pivotCacheDefinitions,

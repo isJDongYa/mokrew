@@ -1,3 +1,5 @@
+import type { XlsxMedia } from './mediaResources.js';
+import type { VolatileDependencies } from './volatileDependencies.js';
 import type { LocalCubeDefinition } from './localCubeModel.js';
 import type { WorkbookAuthoredExtension, WorkbookCompatibilityLexical, WorkbookDataSourceRecord, WorkbookCompatibilityResource, WorkbookEmbeddedObject, WorkbookPackageOverview, WorkbookPackagePart, WorkbookPackageRelationship,
   WorkbookPackageView, WorkbookPasswordVerifier, WorkbookProtection, WorkbookSignature, WorkbookUnreferencedPart, WorkbookZipEntry } from '@mokrew/contracts/spreadsheet-package';
@@ -14,7 +16,7 @@ import type { WorkbookExtensionAst, WorkbookExtensionWorksheet } from './workboo
 
 const pageSize = 40;
 type Entries = ReadonlyMap<string, Uint8Array>;
-type ProtectionAst = Pick<WorkbookExtensionAst,'metadataCatalog'> & { workbook: { localCubes?: readonly LocalCubeDefinition[]; extensions?: { activeContent: WorkbookCompatibilityResource[] }; security: { protection: { lockStructure: boolean; lockWindows: boolean; lockRevision: boolean; workbookVerifier?: { kind: WorkbookPasswordVerifier } } } };
+type ProtectionAst = Pick<WorkbookExtensionAst,'metadataCatalog'> & { workbook: { volatileDependencies?: VolatileDependencies; localCubes?: readonly LocalCubeDefinition[]; extensions?: { activeContent: WorkbookCompatibilityResource[]; media?: XlsxMedia }; security: { protection: { lockStructure: boolean; lockWindows: boolean; lockRevision: boolean; workbookVerifier?: { kind: WorkbookPasswordVerifier } } } };
   worksheets: ReadonlyMap<string, WorkbookExtensionWorksheet & { protection?: { sheet: boolean; objects: boolean; scenarios: boolean; verifier?: { kind: WorkbookPasswordVerifier } };
     protectedRanges?: readonly { name: string; ranges: string[]; verifier?: { kind: WorkbookPasswordVerifier }; securityDescriptors: string[] }[] }> };
 
@@ -64,7 +66,8 @@ function buildReport(entries: Entries, physical: readonly WorkbookZipEntry[], as
   const { signatures } = inspectOoxmlDigitalSignatures(entries, model) as { signatures: WorkbookSignature[] };
   const overview: WorkbookPackageOverview = { section: 'overview', identity, contentType, family: profile.conformance, workbook: layout.workbook,
     working: false, parts: parts.length, relationships: relationships.length, issues: relationships.filter(item => item.issue).length,
-    physical: physical.length, signatures: signatures.length, macros: model.specialParts.macros.map(String), thumbnails: model.specialParts.thumbnails.map(String), properties: model.properties.core, protection: protectionOf(ast) };
+    physical: physical.length, signatures: signatures.length, macros: model.specialParts.macros.map(String), thumbnails: [...new Set((ast.workbook.extensions?.media?.items??[])
+      .filter(item=>item.role==='thumbnail'&&!item.issue&&item.partPath).map(item=>item.partPath!))].sort(), properties: model.properties.core, protection: protectionOf(ast) };
   return { overview, parts, relationships, signatures, relationshipSets: model.relationshipSets, layout, profile, resources: ast.workbook.extensions?.activeContent ?? [] };
 }
 
@@ -96,7 +99,14 @@ export function workbookPackageInspection(physical: readonly WorkbookZipEntry[])
     if (section === 'signatures') return { section, ...page(report.signatures) };
     if (section === 'resources') return { section, ...page(report.resources) };
     if (section === 'data-sources') {
+      const volatile = ast.workbook.volatileDependencies;
       const sources = report.dataSources ??= [
+        ...(volatile?.topics.map((topic):WorkbookDataSourceRecord=>({
+          kind:'volatile', part:volatile.partPath, title:topic.first, dataType:topic.type,
+          value:topic.value, valueType:topic.valueType, detail:[...topic.arguments],
+          reference:topic.dependencies.map(d=>d.sheetId.split(':').at(-1)+':'+d.reference).join(' · '),
+          dependencies:topic.dependencies.map(d=>({...d})),
+        })) ?? []),
         ...(ast.workbook.localCubes ?? []).map((cube): WorkbookDataSourceRecord => ({kind: 'local-cube', part: cube.partPath,
           title: cube.connectionName, sheet: cube.sheetName, reference: cube.reference, connection: String(cube.connectionId),
           dataType: 'OLAP', detail: [...cube.hierarchyColumns.values(), cube.defaultMeasure.name]})),
@@ -118,7 +128,8 @@ export function workbookPackageInspection(physical: readonly WorkbookZipEntry[])
       return { section, ...page(unreferenced) };
     }
     if (section === 'objects' || section === 'object-image') {
-      const objects = report.objects ??= inspectWorkbookEmbeddedObjects(entries, report.relationships, report.layout, report.profile, signal);
+      const objects = report.objects ??= inspectWorkbookEmbeddedObjects(entries, report.relationships, report.layout, report.profile,
+        new Map(report.parts.map(part=>[part.path,part.contentType])),signal);
       if (section === 'object-image') return workbookObjectImage(entries, objects, request.part);
       return { section, ...page(objects, item => JSON.stringify(item).toLowerCase().includes(term)) };
     }

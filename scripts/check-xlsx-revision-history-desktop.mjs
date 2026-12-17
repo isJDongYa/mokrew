@@ -14,7 +14,7 @@ export async function checkXlsxRevisionHistory({ openOffice, reopenSavedOffice, 
   const dialog = '.sheet-revision-history';
   const records = dialog + ' .sheet-revision-record';
   const namebox = '.worksheet-formula > input:first-child';
-  const formula = '.worksheet-formula > input:last-child';
+  const formula = '.worksheet-formula-input';
   const td = address => grid + ' td[data-cell=' + JSON.stringify(address) + ']';
   let pass = 0;
   async function select(address) {

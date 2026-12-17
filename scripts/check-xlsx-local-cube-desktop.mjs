@@ -25,11 +25,11 @@ export async function checkXlsxLocalCube(context) {
   const offline=(ref,state)=>until(()=>evaluate('Boolean('+ui(cell(ref)+' [data-formula-cache-state="'+state+'"]')+')'),
     'show '+state+' dependency state for '+ref);
   const editCell=async(address,value)=>{
-    await until(()=>evaluate('Boolean('+ui('.worksheet-formula > input:last-child:not([readonly]):not(:disabled)')+')'),
+    await until(()=>evaluate('Boolean('+ui('.worksheet-formula-input:not([readonly]):not(:disabled)')+')'),
       'enable native formula bar editing');
     await pressEnter('.worksheet-formula > input:first-child',address);
     await until(()=>evaluate(ui('td.worksheet-active-cell')+'?.dataset.cell === '+JSON.stringify(address)),'select '+address);
-    await pressEnter('.worksheet-formula > input:last-child',value);
+    await pressEnter('.worksheet-formula-input',value);
   };
   async function inspect(detached){
     await hit('open workbook file actions',ribbon+' .office-file-menu');

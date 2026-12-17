@@ -1,23 +1,67 @@
 // @ts-nocheck
 import { XLSX_WORKBOOK_AST_KIND, createXlsxNodeMeta, freezeXlsxTree } from '../ast/workbookAst.js';
+import { calculateXlsxModel } from '../spreadsheet/formulaCalculation.js';
+import { cellImageRelationship, calculatedDisplayImage } from '../spreadsheet/displayImages.js';
+import { indexedGrid } from '../spreadsheet/gridSource.js';
+import { XlsxRowPages } from '../ast/rowPages.js';
 import { xlsxArchiveView } from '../opc/archiveView.js';
 import { readXlsxPackageSource } from './package.js';
+import { bindSpecialSheets } from './specialSheets.js';
 import { readXlsxXmlPart } from './xmlPart.js';
 import { deriveUncachedXlsxSpillErrors } from '../ast/calculation.js';
+import { bindXlsxControlRanges } from '../ast/formControlLinks.js';
 import { xlsxTextResources } from '../preview/spreadsheet.js';
 import { parseXlsxPreviewArchive } from '../preview/index.js';
 import { parseXlsxMetadataModel } from '../spreadsheet/metadata.js';
 import { parseXlsxSharedStringTable } from '../spreadsheet/sharedStrings.js';
 import { parseXlsxWorkbookModel } from '../spreadsheet/workbookModel.js';
-import { parseXlsxWorksheetModel } from '../spreadsheet/worksheetModel.js';
+import { bindXlsxPreferredFormats, parseXlsxWorksheetModel } from '../spreadsheet/worksheetModel.js';
 import { parseXlsxStylesModel, resolveXlsxDifferentialFormat } from '../spreadsheet/styles.js';
 import { parseXlsxThemeModel } from '../spreadsheet/theme.js';
 import { measureXlsxColumnDigitWidth } from '../spreadsheet/layoutMetrics.js';
 
 export function parseXlsxWorkbookAst(resources, filePath, options = {}, authoredParts = new Map()) {
+  return bindWorkbook(resources, filePath, options, authoredParts);
+}
+
+export function bindXlsxSourceChanges(previous, draft, filePath, options) {
+  if (!draft.changedParts.length) return previous;
+  return bindWorkbook(draft.entries, filePath, options, draft.xmlParts, previous, draft.changedParts);
+}
+
+// Follow both graphs: an edge removed by this transaction still invalidates
+// its former owner. A workbook is not a dependency of every other sheet.
+function affectedParts(previous, next, changedParts) {
+  const owners = new Map();
+  const affected = new Set(changedParts);
+  let global = false;
+  const shared = new Set();
+  for (const source of [previous, next]) {
+    for (const link of source.relationships) {
+      const target = link.mode === 'Internal' && link.resolved?.split('#')[0].replace(/^\//u, '');
+      if (target && (link.type === cellImageRelationship || /\/(?:styles|theme|sheetMetadata|sharedStrings|person|persons|connections|pivotCacheDefinition|pivotCacheRecords)$/u.test(link.type)))
+        shared.add(target);
+      if (!link.source) continue;
+      for (const part of [target, link.part]) {
+        if (!part) continue;
+        if (!owners.has(part)) owners.set(part, new Set());
+        owners.get(part).add(link.source);
+      }
+    }
+  }
+  for (const part of affected) {
+    if (shared.has(part)) global = true;
+    for (const owner of owners.get(part) ?? []) affected.add(owner);
+  }
+  return { affected, global };
+}
+
+function bindWorkbook(resources, filePath, options, authoredParts, previous, changedParts) {
   const xmlParts = new Map(authoredParts);
   const entries = xmlParts.size ? xlsxArchiveView(resources, xmlParts) : resources;
+  const grids = new Map();
   const readXmlPart = path => {
+    if (grids.has(path)) return grids.get(path).header();
     let part = xmlParts.get(path);
     if (!part) {
       part = readXlsxXmlPart(path, entries);
@@ -25,8 +69,34 @@ export function parseXlsxWorkbookAst(resources, filePath, options = {}, authored
     }
     return part.tree;
   };
-  const workbookModel = parseXlsxWorkbookModel(entries, { readXmlPart });
+  const graph = previous && readXlsxPackageSource(entries, previous.workbook, xmlParts,previous.source);
+  const impact = previous && affectedParts(previous.source, graph, changedParts);
+  const refreshBook = !previous || impact.affected.has(previous.workbook.partPath)
+    || changedParts.some(path => /^(?:_rels\/|docProps\/|\[Content_Types\])/u.test(path));
+  const workbookModel = refreshBook ? parseXlsxWorkbookModel(entries, { readXmlPart }) : previous.workbook;
+  for (const sheet of workbookModel.sheets) {
+    if (sheet.kind !== 'worksheet' || xmlParts.has(sheet.partPath)) continue;
+    if (options.paged === false || !options.paged && resources.get(sheet.partPath)?.byteLength < 20*1024*1024) continue;
+    const grid = indexedGrid(resources.get(sheet.partPath),options.signal);
+    if (grid) grids.set(sheet.partPath,grid);
+  }
+  const reuse = new Map();
   const parseDiagnostics = [];
+  if (previous && !impact.global && workbookModel.properties.dateSystem === previous.workbook.properties.dateSystem) {
+    const existing = new Map(previous.preview.workbook.sheets.map(sheet => [sheet.id, sheet]));
+    for (const sheet of workbookModel.sheets) {
+      const prior = existing.get(sheet.id);
+      if (!prior || impact.affected.has(sheet.partPath) || !previous.worksheets.has(sheet.id)
+        || ['name','position','state','partPath','sheetId'].some(field => prior[field] !== sheet[field])) continue;
+      reuse.set(sheet.id, prior);
+      for (const diagnostic of previous.parseDiagnostics) {
+        if (diagnostic.partPath === sheet.partPath || diagnostic.sourceNodeId &&
+            (previous.worksheets.get(sheet.id).background?.id === diagnostic.sourceNodeId ||
+              previous.worksheets.get(sheet.id).drawings?.some(d => d.id === diagnostic.sourceNodeId)))
+          parseDiagnostics.push(diagnostic);
+      }
+    }
+  }
   let metadataCatalog;
   try {
     metadataCatalog = parseXlsxMetadataModel(entries);
@@ -36,15 +106,25 @@ export function parseXlsxWorkbookAst(resources, filePath, options = {}, authored
   const worksheets = new Map(workbookModel.sheets
     .filter(({ kind }) => kind === 'worksheet')
     .map((sheet) => {
+      if (reuse.has(sheet.id)) return [sheet.id, previous.worksheets.get(sheet.id)];
       let worksheet;
       try {
         worksheet = parseXlsxWorksheetModel(entries, sheet.id, metadataCatalog, { workbook: workbookModel, readXmlPart });
+        if (worksheet.background?.resourceDiagnostic) {
+          const issue = worksheet.background.resourceDiagnostic;
+          parseDiagnostics.push(Object.freeze({ ...issue, sourceNodeId: worksheet.background.id,
+            partPath: issue.partPath ?? sheet.partPath }));
+        }
         for (const drawing of worksheet.drawings ?? []) {
           if (!drawing.resourceDiagnostic) continue;
           parseDiagnostics.push(Object.freeze({ ...drawing.resourceDiagnostic, sourceNodeId: drawing.id,
             partPath: drawing.resourceDiagnostic.partPath ?? drawing.drawingPartPath }));
         }
       } catch (error) {
+        if (previous && !previous.worksheets.get(sheet.id)?.opaqueSource) {
+          throw Object.assign(new Error('Invalid XLSX worksheet candidate ' + sheet.partPath + ' · ' + error.message,
+            { cause: error }), { code: 'XLSX_INVALID_CANDIDATE', partPath: sheet.partPath });
+        }
         parseDiagnostics.push(Object.freeze({ partPath: sheet.partPath, message: error.message }));
         worksheet = Object.freeze({
           id: sheet.id,
@@ -63,11 +143,13 @@ export function parseXlsxWorkbookAst(resources, filePath, options = {}, authored
     }));
   const workbook = Object.freeze({
     ...workbookModel,
+    sheets: bindSpecialSheets(entries, workbookModel, readXmlPart),
     meta: createXlsxNodeMeta('xlsx:workbook', workbookModel.partPath),
   });
   let conditionalStyles = [];
   try {
     const styles = parseXlsxStylesModel(entries);
+    if (styles?.diagnostics) parseDiagnostics.push(...styles.diagnostics);
     if (styles?.differentialFormats.length) {
       const theme = parseXlsxThemeModel(entries);
       conditionalStyles = styles.differentialFormats.map((_, index) => resolveXlsxDifferentialFormat(styles, theme, index));
@@ -75,27 +157,88 @@ export function parseXlsxWorkbookAst(resources, filePath, options = {}, authored
   } catch { /* Unreadable worksheet styles are diagnosed by the worksheet parser. */ }
   let sharedStrings = [];
   try {
-    sharedStrings = parseXlsxSharedStringTable(entries)?.items ?? [];
+    const table = parseXlsxSharedStringTable(entries);
+    sharedStrings = table?.items ?? [];
+    // Counters are optional as a pair. A stale producer hint must not hide
+    // readable data or cause a reference to be rebound to a different si.
+    if (table && (table.declaredCount !== undefined || table.declaredUniqueCount !== undefined)) {
+      for (const [name, declared, actual] of [['count', table.declaredCount, table.referenceCount],
+        ['uniqueCount', table.declaredUniqueCount, table.uniqueCount]]) {
+        if (declared !== actual) parseDiagnostics.push(Object.freeze({
+          partPath: table.partPath, code:'XLSX_SHARED_STRING_COUNT',
+          message: 'sst/@' + name + ' = ' + (declared ?? 'missing') + ', expected ' + actual,
+        }));
+      }
+    }
   } catch (error) {
     parseDiagnostics.push(Object.freeze({ partPath: 'sharedStrings', message: error.message }));
   }
+  if (!grids.size) bindXlsxPreferredFormats(workbook, worksheets, sharedStrings, reuse);
+  // Only derive indirect pictures when the actual formula evaluates to
+  // the same display token. Never turn a stale cached string into a picture.
+  if (workbook.displayImages?.partPath && !grids.size) {
+    const references=[];
+    for (const [id,model] of worksheets) for (const cell of model.cells??[]) {
+      if (cell.formula && !cell.displayImage && cell.content?.kind==='formulaString' &&
+        cell.content.value.startsWith('=DISPIMG(')) references.push([id,cell.reference]);
+    }
+    if (references.length) {
+      const result=calculateXlsxModel(workbook,worksheets,sharedStrings,{
+        references,skipDataTables:true,preserveUnavailable:true,snapshot:true,signal:options.signal,
+      });
+      for (const [id,model] of worksheets) {
+        let changed=false;
+        const cells=model.cells?.map(cell=>{
+          if (!cell.formula || cell.displayImage || cell.content?.kind!=='formulaString') return cell;
+          const key=id+'!'+cell.reference;
+          const value=result.results.get(key);
+          if (result.unavailableDetails.has(key) || cell.content.value!==value?.value) return cell;
+          const binding=calculatedDisplayImage(workbook.displayImages,value);
+          if (!binding) return cell;
+          changed=true;
+          return Object.freeze({...cell,displayImage:binding});
+        });
+        if (changed) {
+          worksheets.set(id,Object.freeze({...model,cells:Object.freeze(cells)}));
+          reuse.delete(id);
+        }
+      }
+    }
+  }
+  bindXlsxControlRanges({workbook,worksheets,sharedStrings,conditionalStyles},worksheets);
   let preview;
   let textResources;
   try {
     textResources = xlsxTextResources(entries);
-    preview = freezeXlsxTree(parseXlsxPreviewArchive(filePath, entries, {
+    preview = options.preview === false
+      ? freezeXlsxTree({...minimalPreview(filePath,workbookModel),warnings:[],deferred:true})
+      : freezeXlsxTree(parseXlsxPreviewArchive(filePath, entries, {
       resourceUrlBuilder: () => '',
-      parsed: { workbookModel, worksheets, sharedStrings, textResources, readXmlPart },
+      parsed: { workbookModel:workbook, worksheets, sharedStrings, textResources, readXmlPart, reuse },
     }));
   } catch (error) {
     parseDiagnostics.push(Object.freeze({ partPath: 'preview', message: error.message }));
     preview = freezeXlsxTree(minimalPreview(filePath, workbookModel));
   }
+  if (grids.size) {
+    const sheets=preview.workbook.sheets.map(sheet=>{
+      const source=grids.get(sheet.partPath);
+      const model=worksheets.get(sheet.id);
+      if(!source || !model || model.opaqueSource) return sheet;
+      const pages=previous?.worksheets.get(sheet.id)?.pages?.source===source
+        ? previous.worksheets.get(sheet.id).pages : new XlsxRowPages(source,sheet.id);
+      worksheets.set(sheet.id,Object.freeze({...model,pages,cells:pages.cells,rows:pages.rows,dimension:pages.dimension}));
+      return Object.freeze({...sheet,rows:pages.preview(),maxRow:pages.number(pages.rowCount-1),maxColumn:pages.last});
+    });
+    preview=Object.freeze({...preview,workbook:Object.freeze({...preview.workbook,sheets:Object.freeze(sheets)})});
+  }
   const ast = Object.freeze({
     kind: XLSX_WORKBOOK_AST_KIND,
+    modelVersion: 1,
+    paged: grids.size>0,
     meta: workbook.meta,
     workbook,
-    source: readXlsxPackageSource(entries, workbookModel, xmlParts),
+    source: readXlsxPackageSource(entries, workbookModel, xmlParts,previous?.source),
     worksheets,
     metadataCatalog,
     columnDigitWidth: measureXlsxColumnDigitWidth(

@@ -1,5 +1,7 @@
 // @ts-nocheck
 // Ported from Echo Ink Studio echoink.document.opc/src/ooxml/properties.mjs
+import { checkPropertyScalar, validPropertyDate } from './propertyValues.js';
+export { validPropertyDate } from './propertyValues.js';
 import { readArchiveText, writeArchiveText } from '../opc/package.js';
 import { updateOoxmlContentTypes } from './contentTypes.js';
 import { parseOoxmlPackageModel } from './packageModel.js';
@@ -11,6 +13,7 @@ const DC_NAMESPACE = 'http://purl.org/dc/elements/1.1/';
 const DCTERMS_NAMESPACE = 'http://purl.org/dc/terms/';
 const DCMITYPE_NAMESPACE = 'http://purl.org/dc/dcmitype/';
 const XSI_NAMESPACE = 'http://www.w3.org/2001/XMLSchema-instance';
+const STRICT_EXTENDED_NAMESPACE = 'http://purl.oclc.org/ooxml/officeDocument/extendedProperties';
 const EXTENDED_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/extended-properties';
 const CUSTOM_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/custom-properties';
 const CUSTOM_VALUE_NAMESPACE = 'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes';
@@ -42,7 +45,7 @@ function editableCustomValue(type: unknown, value: unknown): { type: string; val
         return { type, value };
     if (type === 'r8' && typeof value === 'number' && Number.isFinite(value)) return { type, value };
     if (type === 'filetime' && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)
-        && Number.isFinite(Date.parse(value))) return { type, value: new Date(value).toISOString() };
+        && validPropertyDate(value, 'filetime') && Number.isFinite(Date.parse(value))) return { type, value: new Date(value).toISOString() };
     if (customTextTypes.has(type) && typeof value === 'string' && value.length <= 32767
         && !/[\x00-\x08\x0b\x0c\x0e-\x1f]/u.test(value)) return { type, value };
     throw new TypeError('自定义属性值与选定类型不匹配');
@@ -124,10 +127,18 @@ function editExtendedProperties(entries, partPath, update, xmlParts) {
 }
 function editSimpleProperties(entries, partPath, rootNamespace, rootLocalName, update, nameProfile, xmlParts) {
     const document = xmlParts ? xmlParts.read(partPath) : parseOoxmlXml(readArchiveText(entries, partPath), partPath);
+    const actual = document.children.find(node => node.kind === 'element')?.name.namespaceUri;
+    if (rootNamespace === EXTENDED_NAMESPACE && actual === STRICT_EXTENDED_NAMESPACE)
+        rootNamespace = actual;
     const root = propertyRoot(document, rootNamespace, rootLocalName, partPath);
     let changed = false;
     for (const [name, value] of Object.entries(update)) {
-        const existing = childOoxmlElements(root).find((element) => element.name.localName === name);
+        const profile = nameProfile(name);
+        if (profile.namespaceUri === EXTENDED_NAMESPACE) {
+            profile.namespaceUri = rootNamespace;
+            profile.prefix = root.name.prefix;
+        }
+        const existing = childOoxmlElements(root, profile.namespaceUri, name)[0];
         if (value === null) {
             if (existing) {
                 removeElement(root, existing);
@@ -144,7 +155,13 @@ function editSimpleProperties(entries, partPath, rootNamespace, rootLocalName, u
             }
             continue;
         }
-        const profile = nameProfile(name);
+        // A source can declare Dublin Core prefixes only on a sibling.
+        // Scope new bindings locally and never overwrite the root namespace.
+        const bindings = [[profile.prefix, profile.namespaceUri], ...profile.attributes.map(({name}) => [name.prefix, name.namespaceUri])];
+        for (const [prefix, uri] of bindings) {
+            if (prefix && getOoxmlAttribute(root, XMLNS_NAMESPACE, prefix) !== uri)
+                profile.attributes.push({ name: ooxmlName('xmlns', prefix, XMLNS_NAMESPACE), value: uri });
+        }
         root.children.push(ooxmlElement(ooxmlName(profile.prefix, name, profile.namespaceUri), [...profile.attributes], [{ kind: 'text', value: text }]));
         changed = true;
     }
@@ -173,10 +190,13 @@ function editCustomProperties(entries, partPath, update, xmlParts, preserveUnnam
         // A property can be addressed solely by its numeric pid. Reserve that
         // identifier even when only the named properties can be edited.
         if (!name && preserveUnnamedProperties && Number.isSafeInteger(propertyId)) continue;
-        if (!name || byName.has(name))
+        if (name && byName.has(name))
             throw new Error(`Duplicate or invalid OOXML custom property: ${name}`);
-        byName.set(name, property);
+        if (name) byName.set(name, property);
     }
+    const usedIds = new Set(properties.filter(property =>
+        getOoxmlAttribute(property, '', 'fmtid')?.toUpperCase() === CUSTOM_PROPERTY_FORMAT_ID)
+        .map(property => Number(getOoxmlAttribute(property, '', 'pid'))));
     const valuePrefix = () => {
         const declaration = root.attributes.find(attribute => attribute.name.namespaceUri === XMLNS_NAMESPACE
             && attribute.name.prefix === 'xmlns' && attribute.value === valueNamespace);
@@ -227,6 +247,9 @@ function editCustomProperties(entries, partPath, update, xmlParts, preserveUnnam
             if (propertyId > 2147483647) throw new RangeError('No free custom property id');
         }
         reservedIds?.add(propertyId);
+        if (propertyId > 2_147_483_647 || usedIds.has(propertyId))
+            throw new RangeError('Duplicate or out-of-range OOXML custom property ID: ' + propertyId);
+        usedIds.add(propertyId);
         maxPropertyId = Math.max(maxPropertyId, propertyId);
         const property = ooxmlElement(ooxmlName(root.name.prefix, 'property', namespace), [
             { name: ooxmlName('', 'fmtid', ''), value: CUSTOM_PROPERTY_FORMAT_ID },
@@ -250,6 +273,7 @@ function customValueElement(type, value, namespace, prefix) {
 function validatePropertyUpdate(update) {
     for (const [name, value] of update.core) {
         validatedPropertyName(name);
+        if (value !== null && typeof value === 'string') checkPropertyScalar('core', name, value);
         if (value !== null && typeof value !== 'string')
             throw new TypeError(`OOXML core property must be a string: ${name}`);
     }
@@ -258,6 +282,7 @@ function validatePropertyUpdate(update) {
         if (value !== null && !['string', 'number', 'boolean'].includes(typeof value)) {
             throw new TypeError(`OOXML extended property has an invalid value: ${name}`);
         }
+        if (value !== null) checkPropertyScalar('extended', name, String(value));
         if (typeof value === 'number' && !Number.isFinite(value))
             throw new TypeError(`OOXML extended property number must be finite: ${name}`);
     }
@@ -302,7 +327,7 @@ function customPropertyText(mutation) {
     }
     if (typeof mutation.value !== 'string')
         throw new TypeError(`OOXML ${mutation.type} custom property requires a string`);
-    if (mutation.type === 'filetime' && Number.isNaN(Date.parse(mutation.value))) {
+    if (mutation.type === 'filetime' && !validPropertyDate(mutation.value, 'filetime')) {
         throw new TypeError('OOXML filetime custom property requires an ISO date-time');
     }
     return mutation.value;
@@ -327,7 +352,7 @@ function propertyRoot(document, namespaceUri, localName, partPath) {
 function emptyPropertyDocument(kind, strict) {
     const declarations = kind === 'core'
         ? { cp:CORE_NAMESPACE, dc:DC_NAMESPACE, dcterms:DCTERMS_NAMESPACE, dcmitype:DCMITYPE_NAMESPACE, xsi:XSI_NAMESPACE }
-        : kind === 'extended' ? { '':EXTENDED_NAMESPACE }
+        : kind === 'extended' ? { '':strict ? STRICT_EXTENDED_NAMESPACE : EXTENDED_NAMESPACE }
         : { '':strict ? STRICT_CUSTOM_NAMESPACE : CUSTOM_NAMESPACE, vt:strict ? STRICT_CUSTOM_VALUE_NAMESPACE : CUSTOM_VALUE_NAMESPACE };
     const attributes = Object.entries(declarations).map(([key, value]) => ({
         name: ooxmlName(key ? 'xmlns' : '', key || 'xmlns', XMLNS_NAMESPACE), value,

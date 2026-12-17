@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
-import { unzipSync } from 'fflate';
+import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 
 const filename='xlsx-128-worksheet-spelling-selection.xlsx';
 const path=resolve(process.argv[2] ?? '../../test_echo_code/test1/__echoink_document_fixtures__/xlsx',filename);
@@ -11,6 +11,7 @@ const output=resolve(process.argv[3] ?? 'dist/test-results/xlsx-spelling');
 const tree=resolve(process.env.MOKREW_DOCUMENT_TREE ?? 'dist/tree');
 const {createXlsxDocumentSession}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js')).href);
 const {readXlsxSpelling}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/ast/spellingView.js')).href);
+const {spellingRichValue}=await import(pathToFileURL(join(tree,'node_modules/@mokrew/growth.web/dist/ui/sheet-spelling-runs.js')).href);
 const original=readFileSync(path);
 const workbook=(bytes=original)=>createXlsxDocumentSession(path,bytes);
 const id='workbook:sheet:1';
@@ -70,4 +71,75 @@ test('XLSX-E107 native spelling correction isolates a shared string alias and pr
   assert.deepEqual([schema.checkedParts,schema.invalidParts],[1,0],JSON.stringify(schema.issues));
   mkdirSync(output,{recursive:true});
   writeFileSync(join(output,'xlsx128-native-spelling-reopened.xlsx'),saved);
+});
+
+const richPage=(book,ranges)=>book.readWorkbookView({view:'selection-spelling',sheet:id,ranges,richText:true});
+function correct(book,item,edits){
+  assert.ok(item.writable);
+  const value=spellingRichValue(item.runs,edits);
+  book.apply({kind:'sheet.setTypedCell',sheetId:id,cell:item.cell,content:{kind:'inlineString',value}});
+}
+test('U-H02 native spelling keeps formatting boundaries when the selected word crosses two runs',async()=>{
+  const book=workbook();
+  try{
+    const items=richPage(book,['B4:B8']).cells;
+    assert.deepEqual(items.map(x=>x.cell),['B4','B5','B7']);
+    const item=items[2];
+    assert.deepEqual(item.runs,[{text:'Inspect te',properties:{bold:true}},{text:'h berth.'}]);
+    correct(book,item,[{start:8,word:'teh',replacement:'the'}]);
+    const expected=[{text:'Inspect th',properties:{bold:true}},{text:'e berth.'}];
+    assert.deepEqual(richPage(book,['B7']).cells[0].runs,expected);
+    assert.ok(book.undo());assert.deepEqual(richPage(book,['B7']).cells[0],item);
+    assert.ok(book.redo());
+    for(const mode of ['full','incremental']){
+      const copy=workbook(book.compile({mode}).bytes);
+      try{
+        assert.deepEqual(richPage(copy,['B7']).cells[0],{...item,text:'Inspect the berth.',runs:expected});
+        assert.equal(raw(copy,'B6').formula.text,'"Please recieve the permit."');
+        assert.equal(raw(copy,'B8').content.value,42);
+        const schema=await copy.validateSchema({part:'xl/worksheets/sheet1.xml'});
+        assert.equal(schema.invalidParts,0,JSON.stringify(schema.issues));
+      }finally{copy.close()}
+    }
+    book.apply({kind:'sheet.setProtection',sheetId:id,protection:{sheet:true}});
+    assert.equal(richPage(book,['B7']).cells[0].writable,false);
+  }finally{book.close()}
+});
+
+test('U-H02 batched replacements use original offsets, preserve rich shared-string aliases and isolate their properties',()=>{
+  const parts=unzipSync(original);
+  const shared='xl/sharedStrings.xml';
+  parts[shared]=strToU8(strFromU8(parts[shared]).replace('<t>Check teh route marker.</t>',
+    '<r><rPr><b/><color rgb="FF336699"/></rPr><t>🌕 misp</t></r>'+
+    '<r><rPr><i/></rPr><t>ell and te</t></r><r><rPr><u/></rPr><t>h.</t></r>'));
+  const book=workbook(zipSync(parts));
+  try{
+    const [a,b]=richPage(book,['B4:C4']).cells;
+    assert.equal(a.text,'🌕 mispell and teh.');
+    const edits=[{start:a.text.indexOf('teh'),word:'teh',replacement:'the'},
+      {start:a.text.indexOf('mispell'),word:'mispell',replacement:'misspell'}];
+    assert.throws(()=>spellingRichValue(a.runs,[edits[1],edits[1]]),/拼写/u);
+    assert.throws(()=>spellingRichValue(a.runs,[{...edits[0],start:0}]),/拼写/u);
+    correct(book,a,edits);
+    const copy=workbook(book.save());
+    try{
+      const [first,alias]=richPage(copy,['B4:C4']).cells;
+      assert.deepEqual(alias,b);
+      assert.equal(raw(copy,'C4').content.kind,'sharedString');
+      assert.equal(raw(copy,'B4').content.kind,'inlineString');
+      assert.equal(first.text,'🌕 misspell and the.');
+      assert.deepEqual(first.runs.map(r=>r.text),['🌕 miss','pell and th','e.']);
+      assert.deepEqual(first.runs.map(r=>r.properties),a.runs.map(r=>r.properties));
+    }finally{copy.close()}
+  }finally{book.close()}
+});
+
+test('U-H02 spelling omits phonetic data, mismatched text, stale metadata and unsupported formatting',()=>{
+  const base={kind:'rich',text:'teh',runs:[{text:'teh',properties:{bold:true}}]};
+  const cells=[{...base,phoneticRuns:[{start:0,end:3,text:'reading'}]},{...base,phoneticProperties:{fontId:1}},
+    {...base,text:'different'},{...base,runs:[{text:'teh',properties:{sizeHint:1}}]},
+    {...base,runs:[{text:'teh',properties:{bold:'yes'}}]},base,base]
+    .map((value,i)=>({reference:'A'+(i+1),row:i+1,column:1,...(i===5?{metadata:{}}:{}),content:{kind:'inlineString',value}}));
+  const result=readXlsxSpelling({worksheets:new Map([[id,{cells}]])},{sheet:id,ranges:['A1:A7'],richText:true});
+  assert.deepEqual(result.cells.map(c=>c.cell),['A7']);
 });
