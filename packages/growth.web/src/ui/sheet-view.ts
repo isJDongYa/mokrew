@@ -182,6 +182,7 @@ type SheetOptions = {
   painter?: { active(): boolean; cancel(): void; apply(selection: SheetSelection): Promise<void> };
   pasteNative?: () => Promise<void>;
   fill?: (edit: SheetGestureFill) => Promise<void>;
+  smartFill?: (edit: SheetGestureFill) => void;
   resizeTable?: (sheet: string, table: string, range: string) => Promise<void>;
   select: (index: number) => void;
   storage: string;
@@ -409,14 +410,17 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     if (!current || !options.fill) return;
     const choices = [
       ['repeat',label('复制单元格','Copy cells'),'copy'],
-      ['series',label('填充序列','Fill series'),'list-ordered'],
+      ['series',label('以序列方式填充','Fill series'),'list-ordered'],
       ['formats',label('仅填充格式','Fill formatting only'),'paintbrush'],
       ['unformatted',label('不带格式填充','Fill without formatting'),'text'],
     ] as const;
-    app.popups.menu(fillOptions, choices.map(([mode,caption,icon])=>({ label:caption,icon,checked:current.mode===mode,
+    app.popups.menu(fillOptions, [...choices.map(([mode,caption,icon])=>({ label:caption,icon,checked:current.mode===mode,
       run:()=>{ if (current.mode!==mode) app.act(()=>options.fill!({...current,mode})) },
-    })));
-  }, 'chevron-down','worksheet-fill-options');
+    })),{label:label('智能填充','Flash fill'),icon:'wand-sparkles',disabled:!options.smartFill||!!group.size,
+      run:()=>options.smartFill?.(current)}]);
+  }, 'table-2','worksheet-fill-options');
+  fillOptions.append(icon('chevron-down'));
+  fillOptions.setAttribute('aria-haspopup','menu');
   fillOptions.hidden = true;
   fillOptions.addEventListener('pointerdown',event => event.stopPropagation());
   const pasteOptions = button(label('粘贴选项','Paste options'),() => {
@@ -1801,7 +1805,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
     fillHandle.hidden = !canFill;
     const option = painterChoice ? painterOptions : canPaste ? pasteOptions : canFill && fillChoice?.sheet===current?.sheet.id && fillChoice?.range===selectedRanges[0] ? fillOptions : undefined;
     if (option) {
-      const optionWidth=option===fillOptions?23:39;
+      const optionWidth=39;
       option.style.left = Math.min(grid.clientWidth-optionWidth-2,Math.max(1,(corner-root.left)/scale+(rtl()?-optionWidth-6:6)))+'px';
       option.style.top = Math.min(grid.clientHeight-26,Math.max(1,(cell.bottom-root.top)/scale+6))+'px';
       option.hidden = false;
@@ -1927,12 +1931,22 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
   window.addEventListener('blur',clearTableResize,{signal:options.signal});
   function paintFillArea(target?: { from: Address; to: Address }, overwrite?: (row: number, column: number, ref: string) => boolean,
     shrink = false, insert?: SheetRangeTransfer['insert']): void {
+    const frame=target&&fillDrag?.target?fillBounds(fillDrag,fillDrag.target):undefined;
     for (const node of grid.querySelectorAll<HTMLElement>('td[data-cell]')) {
       const row = Number(node.dataset.row), column = Number(node.dataset.column);
       const inside = Boolean(target && row>=target.from.row && row<=target.to.row && column>=target.from.column && column<=target.to.column);
       node.toggleAttribute('data-fill-preview',inside);
       node.toggleAttribute('data-range-overwrite', Boolean(inside && overwrite?.(row,column,node.dataset.cell!)));
       node.toggleAttribute('data-fill-shrink', inside && shrink);
+      const prior=node.querySelector(':scope > .worksheet-fill-frame');
+      if(frame&&row>=frame.from.row&&row<=frame.to.row&&column>=frame.from.column&&column<=frame.to.column){
+        const outline=prior instanceof HTMLElement?prior:element('span','worksheet-fill-frame');
+        outline.style.borderBlockStartWidth=row===frame.from.row?'2px':'0';
+        outline.style.borderBlockEndWidth=row===frame.to.row?'2px':'0';
+        outline.style.borderInlineStartWidth=column===frame.from.column?'2px':'0';
+        outline.style.borderInlineEndWidth=column===frame.to.column?'2px':'0';
+        if(!prior){outline.setAttribute('aria-hidden','true');node.append(outline)}
+      }else prior?.remove();
       if (inside && insert && (insert==='right' ? column===target!.from.column : row===target!.from.row)) {
         node.dataset.insertEdge = insert;
       } else delete node.dataset.insertEdge;
@@ -2461,7 +2475,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       apply(result);
     });
   }
-  function selectCellsByCondition(mode:string,valueTypes:string[]=[]): void {
+  function selectCellsByCondition(mode:string,valueTypes:string[]=[],navigate=false): void {
     const source = selectionAnchor();
     if (options.signal.aborted || !source || !current || entry || writing || composing || !selectedRanges.length) return;
     const single = selectedRanges[0];
@@ -2488,7 +2502,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         row:Math.max(...areas.map(area=>area.end.row)),column:Math.max(...areas.map(area=>area.end.column)),
       }) : undefined;
       restoreSelection({...source,active:activeArea ? source.active : primary.start,origin:primary.start,extent:primary.end,
-        additional:areas.filter(area=>area!==primary),visibleRange});
+        additional:areas.filter(area=>area!==primary),visibleRange},navigate&&mode==='visible');
       focusGrid();
       schedule();
     };

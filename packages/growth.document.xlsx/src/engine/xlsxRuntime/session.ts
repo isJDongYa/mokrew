@@ -1115,7 +1115,15 @@ function openSession(filePath,originalBytes,options) {
           return {...view,xlsx:{...view.xlsx,fontSubstitutions:session.layoutDiagnostics().slice(0,32)}};
         return view;
       }
-      if (request.view === 'selection-smart-fill') return planXlsxSmartFill(documentAst,request,cellLocator);
+      if (request.view === 'selection-smart-fill') {
+        // After dragging the fill handle, the destination is already populated.
+        // Infer from the seed and blanks of the same replaceable gesture.
+        const gesture=request.fillInteraction;
+        const prior=gesture===undefined?undefined:replaceableInteraction({xlsxInteraction:{id:gesture,replace:true}});
+        const plan=planXlsxSmartFill(prior?.before.ast??documentAst,request,cellLocator);
+        if(prior&&plan.command)plan.command.xlsxInteraction={id:gesture,replace:true};
+        return plan;
+      }
       if (request.view === 'selection-reference') return readXlsxAgentSelection(documentAst, request, options.formulaEnvironment);
       if (request.view === 'rtd-feed') {
         if (typeof request.connection !== 'string' || !request.connection || request.connection.length > 64) throw new TypeError('Invalid real-time connection');

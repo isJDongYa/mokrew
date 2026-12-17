@@ -99,7 +99,7 @@ export async function checkXlsxFillSeries({openOffice,reopenSavedOffice,saveDocu
     };
     await pair(19,17,132);
     await shot('L093-series');
-    for(const mode of ['复制单元格','填充序列']){
+    for(const mode of ['复制单元格','以序列方式填充']){
       await hit('change gesture result','.worksheet-fill-options:not([hidden])');
       await hit(mode,'[role=menuitemradio][aria-label='+JSON.stringify(mode)+']');
       if (mode==='复制单元格') {

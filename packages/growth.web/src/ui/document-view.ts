@@ -2412,7 +2412,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     sheetSearchDialog?.close();
     const controller = openSheetFindReplace(app,host,replace,{
       initial: find.value,
-      special:(mode,type)=>sheetView?.selectCellsByCondition(mode,type),
+      special:(mode,type)=>sheetView?.selectCellsByCondition(mode,type,true),
       switchMode:openSheetSearch,
       selection: restored?.selection ?? sheetTarget,
       async search(criteria) {
@@ -7311,12 +7311,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (!selection) return Promise.resolve();
     return applySheetSelectionPlan({view:'selection-edit',sheet:selection.sheet,ranges:selection.ranges ?? [selection.range],...edit});
   }
-  function showSheetSmartFill(selection = sheetTarget): void {
+  function showSheetSmartFill(selection = sheetTarget,gesture?:SheetGestureFill): void {
     if (!selection || document?.format !== 'xlsx' || document.mode !== 'edit') return;
     if ((selection.ranges?.length ?? 1) > 1) {
       app.alert(local(['请选择连续的单列区域','Select a contiguous range in one column']));
       return;
     }
+    const fillInteraction=gesture?.transaction?.id;
+    if(gesture&&(gesture.sheet!==selection.sheet||gesture.range!==selection.range||gesture.transaction?.revision!==document.revision))return;
     smartFillDialog?.close();
     smartFillDialog = openSheetSmartFill(app,host,{
       range:selection.range,
@@ -7325,14 +7327,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         await pendingMutation;
         if (document?.format !== 'xlsx' || document.mode !== 'edit') throw new Error(local(['工作表已关闭','The worksheet closed']));
         const revision = document.revision;
-        const {content} = await get({view:'selection-smart-fill',sheet:selection.sheet,range:selection.range,suggestFirst:true},signal);
+        const {content} = await get({view:'selection-smart-fill',sheet:selection.sheet,range:selection.range,fillInteraction,suggestFirst:true},signal);
         if (document?.revision !== revision) throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
         const proposals = list(content.proposals).map(item=>({cell:text(item.cell),value:text(item.value)}));
         return {revision,status:text(content.status),examples:number(content.examples),proposals};
       },
       async apply(revision,proposals) {
         if (document?.revision !== revision || document.mode !== 'edit') throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
-        const {content}=await get({view:'selection-smart-fill',sheet:selection.sheet,range:selection.range,
+        const {content}=await get({view:'selection-smart-fill',sheet:selection.sheet,range:selection.range,fillInteraction,
           suggestFirst:true,accepted:proposals},request?.signal);
         if(document?.revision!==revision||!content.command||list(content.skipped).length)
           throw new Error(local(['工作簿已更改，请重新预览','The workbook changed. Open the preview again.']));
@@ -8690,7 +8692,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             toggleFilter:()=>toggleSheetFilter?.(),
             painter:{ active:() => Boolean(sheetPainter), cancel:() => setSheetPainter(), apply:applySheetPainter },
             transfer:transferSheetRange,
-            fill:gestureSheetFill,
+            fill:gestureSheetFill,smartFill:gesture=>showSheetSmartFill(sheetTarget,gesture),
           } : {}),
           commitValue: (sheetId, cell, value) => applyCommand({ command: { kind: 'sheet.setCell', sheet: sheetId, cell, value } }),
           selected: value => {

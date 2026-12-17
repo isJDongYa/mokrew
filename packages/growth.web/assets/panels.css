@@ -2736,7 +2736,8 @@ button.worksheet-pivot-group { z-index: 2; inline-size: 14px; block-size: 14px; 
 .worksheet-grid[dir="rtl"] .worksheet-window td[data-insert-edge="right"] { box-shadow: inset -3px 0 var(--sheet-active-outline), inset 0 0 0 12rem var(--sheet-fill-preview) }
 .worksheet-axis-insertion { position: absolute; z-index: 8; background: var(--sheet-active-outline); pointer-events: none; }
 .worksheet-axis-insertion[data-blocked] { background: var(--sheet-error-ink); }
-.worksheet-window td[data-fill-shrink] { outline: 2px dashed var(--sheet-error-ink); outline-offset: -2px }
+.worksheet-window td[data-fill-shrink], .worksheet-window td[data-fill-preview]:has(> .worksheet-fill-frame) { box-shadow: none }
+.worksheet-fill-frame { position:absolute; inset:0; pointer-events:none; border:0 solid var(--sheet-active-outline); z-index:2 }
 .worksheet-window td[data-range-overwrite] { outline: 2px dashed var(--sheet-error-ink); outline-offset: -2px }
 .worksheet-window td[aria-selected="true"] { box-shadow: inset 0 0 0 12rem var(--sheet-selection-inactive) }
 .worksheet:focus-within .worksheet-window td[aria-selected="true"] { box-shadow: inset 0 0 0 12rem var(--sheet-selection-fill) }
@@ -4056,8 +4057,8 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   position: absolute; z-index: 7; min-block-size: 22px; block-size: 22px; inline-size: 23px; padding: 2px;
   border: 1px solid var(--line); background: var(--raised); color: var(--text);
 }
-:is(.worksheet-paste-options,.worksheet-painter-options).icon-button { inline-size:39px; gap:4px }
-:is(.worksheet-paste-options,.worksheet-painter-options).icon-button > .icon:last-child { width:10px }
+:is(.worksheet-paste-options,.worksheet-fill-options,.worksheet-painter-options).icon-button { inline-size:39px; gap:4px }
+:is(.worksheet-paste-options,.worksheet-fill-options,.worksheet-painter-options).icon-button > .icon:last-child { width:10px }
 :is(.worksheet-fill-options, .worksheet-paste-options, .worksheet-painter-options)[hidden] { display: none }
 .worksheet-drawing:not([data-pivot-control]):has(.worksheet-drawing-handles),
 .worksheet-drawing[data-pivot-control] :is(.worksheet-slicer-caption,.worksheet-timeline-caption) { touch-action: none }
