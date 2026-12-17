@@ -884,8 +884,21 @@ function editWordHeadingContents(ast, command, filePath) {
   if (ast.word.trackChanges) throw new Error('Turn off change tracking before editing a DOCX table of contents');
   const inserting = command.kind === 'word.insertHeadingContents';
   const tables = ast.word.contentsTables ?? [];
-  const table = inserting ? undefined : tables.find(item => item.id === command.tableId);
+  const manualTables=ast.word.manualContents??[];
+  const remove=command.kind==='word.updateHeadingContents'&&command.scope==='remove';
+  const table = inserting ? undefined : (remove?[...tables,...manualTables]:tables).find(item => item.id === command.tableId);
+  if (command.manual!==undefined && (typeof command.manual!=='boolean'||!inserting))
+    throw new TypeError('Manual contents can only be inserted, not refreshed');
+  if(command.contentsPage!==undefined&&(!inserting||!['classic','simple'].includes(command.contentsPage)))
+    throw new TypeError('Invalid DOCX contents page mode');
+  if(command.before!==undefined&&(!inserting||typeof command.before!=='boolean'||!command.afterParagraphId))
+    throw new TypeError('Choose a body paragraph for the table of contents');
   if (!inserting && (!table || table.locked)) throw new Error('The DOCX table of contents is unavailable or locked');
+  if (remove) {
+    return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'replace'),
+      writeCommand:bindDerivedPlan(ast,{kind:'word.writeHeadingContents',remove:true,manual:table.manual===true,
+        startParagraphId:table.startParagraphId,previousInstruction:table.instruction}) });
+  }
   if (command.kind === 'word.updateHeadingContents' && command.scope === 'pages') {
     const paragraphs = new Set(table.paragraphIds);
     const fieldIds = ast.word.fields.filter(field => field.sourcePartPath === ast.container.documentPart
@@ -930,7 +943,7 @@ function editWordHeadingContents(ast, command, filePath) {
   const options = wordHeadingContentsOptions(instruction);
   if (!options) throw new Error('This DOCX table of contents uses entry types that cannot be rebuilt');
   const afterParagraphId = inserting ? command.afterParagraphId : undefined;
-  const excluded = new Set(tables.flatMap(item => item.paragraphIds));
+  const excluded = new Set([...tables,...manualTables].flatMap(item=>item.ownerParagraphIds??item.paragraphIds));
   if (afterParagraphId && (excluded.has(afterParagraphId)
     || !ast.word.blocks.some(block => block.type === 'paragraph' && block.id === afterParagraphId && !block.contentControl))) {
     throw new Error('Place the table of contents directly in the DOCX document body');
@@ -943,6 +956,14 @@ function editWordHeadingContents(ast, command, filePath) {
   const firstColumn = pageLayout.columns?.items?.[0]?.width;
   const width = firstColumn ?? (innerWidth - (columnCount - 1) * (pageLayout.columns?.spacing ?? 0)) / columnCount;
   const tabStop = Math.round(Math.min(Math.max(width * 20, 240), 31680));
+  if (command.manual) {
+    if(optionsDraft || command.depth!==undefined&&command.depth!==3) throw new Error('Manual contents use three editable rows');
+    const prefix=command.language==='en'?'Heading ':'标题 ';
+    const rows=[1,2,3].map(level=>({level,referenced:true,text:prefix+level,page:String(level)}));
+    return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, 'insert'),
+      writeCommand:bindDerivedPlan(ast,{kind:'word.writeHeadingContents',manual:true,rows,tabStop,afterParagraphId,
+        contentsPage:command.contentsPage,before:command.before===true,english:command.language==='en'}) });
+  }
   // Refresh only this label's SEQ fields in the same transaction as the table.
   // An ordinary TOC, other labels, and unrelated fields must keep their results.
   const sequence = options.caption ? ast.word.fields.filter(field =>
@@ -989,7 +1010,7 @@ function editWordHeadingContents(ast, command, filePath) {
   return Object.freeze({ ...reparseWordChange(ast, command, ast.meta.nodeId, inserting ? 'insert' : 'replace'),
     writeCommand: bindDerivedPlan(ast, { kind: 'word.writeHeadingContents', instruction, previousInstruction:table?.instruction, rows, tabStop, afterParagraphId,
       ...(target ? { reference: target.reference } : {}),
-      contentsPage:inserting && ['classic','simple'].includes(command.contentsPage) ? command.contentsPage : undefined,
+      contentsPage:inserting ? command.contentsPage : undefined, before:command.before===true,english:command.language==='en',
       sequenceEdits: nativeWordFieldEdits(sequenceWrites),
       leader:optionsDraft?.leader ?? table?.leader, alignRight:optionsDraft?.alignRight ?? table?.alignRight,
       startParagraphId: table?.startParagraphId, hyperlinks: options.hyperlinks }),

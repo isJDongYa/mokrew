@@ -317,6 +317,15 @@ function readTable(table: Table, offset: number, limit: number, column?: number)
   };
 }
 
+function contentsOverview(word:Fields,offset:number,limit:number) {
+  const tables=[...(Array.isArray(word.contentsTables)?word.contentsTables:[]),
+    ...(Array.isArray(word.manualContents)?word.manualContents:[])];
+  return tables.length?{contents:arrayPage(tables,offset,limit,t=>({
+    id:t.id,startParagraphId:t.startParagraphId,paragraphCount:t.paragraphIds.length,
+    page:!!t.page,manual:!!t.manual,locked:!!t.locked,
+  }))}:{};
+}
+
 const otherScopes = new Set(['stories', 'bookmarks', 'drawings', 'equations', 'revisions', 'resources', 'fonts']);
 type StoryIndex = { list: ReturnType<typeof wordStories>; blocks: Map<string, Block[]> };
 const indexes = new WeakMap<DocxReadAst, StoryIndex>();
@@ -608,6 +617,7 @@ function readSelection(ast: DocxReadAst, request: Fields, scope: typeof scopes[n
   if (scope === 'overview') return {
     ...pickProperties(word as Fields,['pageBackground','pageBackgroundTheme','pageBackgroundGradient','pageBackgroundImage']),
     ...((word as Fields).themePalette?{themePalette:pickProperties((word as Fields).themePalette as Fields,['colorName','fontName','palette','formats'])}:{}),
+    ...contentsOverview(word as Fields,offset,limit),
     firstEditablePosition:firstEditablePosition(word,request.reviewMode,signal),
     blockCount: word.blocks.length, trackChanges: word.trackChanges === true, revisionCount: word.revisions?.length ?? 0,
     ...(word.editableRanges?.length ? {

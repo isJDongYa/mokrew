@@ -836,7 +836,10 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     const label = tools.label(['目录', 'Contents']) + ' ' + (index + 1) + ' · ' + stringValue(item.instruction);
     return [[id, [label, label]] as const];
   });
-  const selectedContents = contentsTables.find(item => Array.isArray(item.paragraphIds) && item.paragraphIds.includes(paragraphId));
+  const containsSelection=(item:Fields)=>[item.paragraphIds,item.ownerParagraphIds].some(ids=>Array.isArray(ids)&&ids.includes(paragraphId));
+  const selectedContents = contentsTables.find(containsSelection);
+  const manualContents = records(word.manualContents).find(containsSelection);
+  const activeContents=selectedContents??manualContents;
   const canInsertNote=!!paragraphId && !across && !target.nestedTextRange && !target.textBox && permitted &&
     word.trackChanges!==true && protection.enforcement!==true;
   const stepNote=(kind:'footnote'|'endnote',direction:-1|1)=>{
@@ -850,30 +853,56 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
     noteType==='footnote'?['插入脚注','Insert footnote']:['插入尾注','Insert endnote'],'notebook-pen',
     canInsertNote?{...at,kind:'word.insertNote',noteType,text:''}:undefined));
   const contentsLevels = new Set(aligned.map(block=>block.outlineLevel??9));
-  const canBuildContents=!!paragraphId && !target.table && !selectedContents && !!fieldView && !protection.enforcement && !word.trackChanges;
-  const contentsMenu=tools.menu(['目录','Table of contents'],'list-tree',fieldView && paragraphId && !target.table && !protection.enforcement && !word.trackChanges ? [
-    ...([1,2,3] as const).map(depth=>({
-      label:tools.label([depth+' 级目录',depth+'-level contents']),
-      disabled:!canBuildContents || !bodyBlocks.some(p=>typeof p.outlineLevel==='number' && p.outlineLevel<depth && stringValue(p.text).trim()),
-      sample:()=>{
-        const sample=element('span');
-        Object.assign(sample.style,{display:'grid',gap:'3px',width:'36px'});
-        for (let i=0;i<depth;i++) {
-          const row=element('span');
-          Object.assign(row.style,{borderBottom:'2px dotted currentColor',borderInlineEnd:'3px solid currentColor',
-            borderInlineStart:'8px solid currentColor',marginInlineStart:i*4+'px'});
-          sample.append(row);
-        }
-        return sample;
-      },
-      run:()=>tools.app.act(async()=>{
-        await tools.dispatch(await fieldView.settle({kind:'word.insertHeadingContents',afterParagraphId:paragraphId,depth,
-          contentsOptions:{pages:true,alignRight:true,hyperlinks:true,leader:'dot'}}));
-      }),
-    })),
-    {label:tools.label(['自定义目录','Custom table of contents']),separated:true,disabled:selectedContents?.locked===true,
-      run:()=>wordContentsDialog(tools,contentsMenu,word,paragraphId,selectedContents,fieldView.settle)},
-  ]:[]);
+  const canBuildContents=!!paragraphId && !target.table && !activeContents && !!fieldView && !protection.enforcement && !word.trackChanges;
+  const placement={...(start===0&&end===0?{before:true}:{}),language:tools.label(['zh','en'])};
+  const contentsGallery=(page:boolean)=>{
+    const insertion={kind:'word.insertHeadingContents',afterParagraphId:paragraphId,...placement,...(page?{contentsPage:'classic'}:{})};
+    const menu:HTMLButtonElement=tools.menu(page?['目录页','Contents page']:['目录','Table of contents'],'list-tree',
+      fieldView && paragraphId && !target.table && !protection.enforcement && !word.trackChanges ? [
+      ...([1,2,3] as const).map(depth=>({
+        label:tools.label([depth+' 级目录',depth+'-level contents']),
+        disabled:!canBuildContents || !bodyBlocks.some(p=>typeof p.outlineLevel==='number' && p.outlineLevel<depth && stringValue(p.text).trim()),
+        sample:()=>{
+          const sample=element('span');
+          Object.assign(sample.style,{display:'grid',gap:'3px',width:'36px'});
+          for (let i=0;i<depth;i++) {
+            const row=element('span');
+            Object.assign(row.style,{borderBottom:'2px dotted currentColor',borderInlineEnd:'3px solid currentColor',
+              borderInlineStart:'8px solid currentColor',marginInlineStart:i*4+'px'});
+            sample.append(row);
+          }
+          return sample;
+        },
+        run:()=>tools.app.act(async()=>{
+          await tools.dispatch(await fieldView.settle({...insertion,depth,
+            contentsOptions:{pages:true,alignRight:true,hyperlinks:true,leader:'dot'}}));
+        }),
+      })),
+      {...tools.item(['手动目录','Manual contents'],canBuildContents?{...insertion,manual:true}:undefined),
+        sample:()=>{
+          const preview=element('span','word-manual-contents-sample');
+          Object.assign(preview.style,{display:'grid',fontSize:'10px',lineHeight:'1.4'});
+          for(const rank of [1,2,3]){
+            const line=element('span','',tools.label(['标题 ','Heading '])+rank+' ··· '+rank);
+            line.style.paddingInlineStart=rank*5+'px';
+            preview.append(line);
+          }
+          return preview;
+        }},
+      {label:tools.label(['自定义目录','Custom table of contents']),separated:true,disabled:selectedContents?.locked===true||!!manualContents,
+        run:()=>wordContentsDialog(tools,menu,word,paragraphId,selectedContents,fieldView.settle,false,insertion)},
+      tools.item(['删除目录','Delete table of contents'],activeContents&&!activeContents.locked?
+        {kind:'word.updateHeadingContents',tableId:activeContents.id,scope:'remove'}:undefined,'trash-2'),
+      ...(page?([['classic',['经典目录页','Classic contents page']],['simple',['简洁目录页','Simple contents page']]] as const)
+        .map(([preset,caption])=>({label:tools.label(caption),disabled:!canBuildContents,run:()=>tools.app.act(async()=>{
+          const command=await fieldView.settle({kind:'word.insertHeadingContents',afterParagraphId:paragraphId,depth:preset==='classic'?3:2,
+            contentsPage:preset,contentsOptions:{hyperlinks:true,pages:true,alignRight:true,leader:preset==='classic'?'dot':'none'}});
+          await tools.dispatch(command);
+        })})):[]),
+    ]:[]);
+    return menu;
+  };
+  const contentsMenu=contentsGallery(false);
   const contentsTools = [
     tools.primary(contentsMenu),
     tools.menu(['目录级别','Table of contents level'],'list-tree',paragraphId && permitted && !protection.enforcement && !word.trackChanges ?
@@ -883,7 +912,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       })):[]),
     tools.action(['目录设置','Table of contents settings'],'settings',anchor=>{
       if (fieldView && paragraphId) wordContentsDialog(tools,anchor,word,paragraphId,selectedContents,fieldView.settle);
-    },{disabled:!paragraphId || !!target.table || !fieldView || protection.enforcement===true || word.trackChanges===true || selectedContents?.locked===true}),
+    },{disabled:!paragraphId || !!target.table || !!manualContents || !fieldView || protection.enforcement===true || word.trackChanges===true || selectedContents?.locked===true}),
     tools.form(['按标题生成目录', 'Build contents from headings'], 'list-tree', [
       { id: 'depth', label: ['标题级数', 'Heading levels'], options: Array.from({ length: 9 }, (_, index) =>
         [String(index + 1), [String(index + 1), String(index + 1)]] as const), value: '3' },
@@ -895,7 +924,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
       { id: 'scope', label: ['更新范围', 'Update scope'], options: [
         ['pages', ['只更新页码', 'Page numbers only']], ['all', ['更新整个目录', 'Entire table']],
       ] },
-    ], contentsOptions.length && fieldView && !protection.enforcement && selectedContents?.locked!==true && word.trackChanges !== true ? values => fieldView.settle({
+    ], contentsOptions.length && !manualContents && fieldView && !protection.enforcement && selectedContents?.locked!==true && word.trackChanges !== true ? values => fieldView.settle({
       kind: 'word.updateHeadingContents', tableId: values.id, scope: values.scope,
     }) : undefined, 'position'),
   ];
@@ -1702,13 +1731,7 @@ export function wordRibbon(view: OfficeView, word: Fields, target: WordSelection
         ]:[])),
       tools.group(['页面编排','Page composition'],
         tools.primary(tools.action(['章节导航','Section navigation'],'panel-left',()=>view.wordSectionNavigation?.(),{ pressed:view.show('navigation') })),
-        tools.menu(['目录页','Contents page'],'list-tree',fieldView && paragraphId && !target.table && !selectedContents && !protection.enforcement && !word.trackChanges?
-          ([['classic',['经典目录页','Classic contents page']],['simple',['简洁目录页','Simple contents page']]] as const)
-            .map(([preset,caption])=>({label:tools.label(caption),run:()=>tools.app.act(async()=>{
-              const command=await fieldView.settle({kind:'word.insertHeadingContents',afterParagraphId:paragraphId,depth:preset==='classic'?3:2,
-                contentsPage:preset,contentsOptions:{hyperlinks:true,pages:true,alignRight:true,leader:preset==='classic'?'dot':'none'}});
-              await tools.dispatch(command);
-            })})):[])),
+        contentsGallery(true)),
       tools.group(['页面插入','Insert pages'], coverPage(),removeCover(),
         split(tools.command(['空白页','Blank page'],'file-plus',canSeparate?hardBreak('blank'):undefined),blankMenu())),
       tools.group(['纸张','Paper'],

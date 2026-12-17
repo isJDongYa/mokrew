@@ -11345,7 +11345,23 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     window.addEventListener('keydown', key => { if (key.key === 'Escape') stop() }, { signal: gestures.signal });
   }, { capture: true, signal: viewEvents.signal });
   documentRoot.addEventListener('click', event => {
-    if (editWordEquationSlot(event.target, true)) event.preventDefault();
+    if (editWordEquationSlot(event.target, true)) {event.preventDefault();return}
+    if (!wordEditable() || event.button!==0 || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
+    const target=event.target instanceof Element ? event.target.closest<HTMLElement>('p[data-paragraph]') : null;
+    const paragraphId=target?.dataset.paragraph;
+    if(!paragraphId)return;
+    const current=obj(snapshot.word);
+    const table=list(current.manualContents).find(item=>Array.isArray(item.paragraphIds)&&item.paragraphIds.includes(paragraphId));
+    if(!table||table.locked||!Array.isArray(table.paragraphIds))return;
+    const rank=table.paragraphIds.indexOf(paragraphId)+1;
+    const content=text(list(current.blocks).find(b=>b.id===paragraphId)?.text);
+    const tab=content.indexOf('\t');
+    if(tab<0)return;
+    const range=currentWordRange();
+    if(!range||range.start.paragraphId!==paragraphId||range.end.paragraphId!==paragraphId||range.start.offset!==range.end.offset)return;
+    const right=range.start.offset>tab,entry=right?content.slice(tab+1):content.slice(0,tab);
+    if(right?entry!==String(rank):!['标题 '+rank,'Heading '+rank].includes(entry))return;
+    placeWordRange?.(wordParagraphSelection(paragraphId,right?tab+1:0,right?content.length:tab),false);
   });
   documentRoot.addEventListener('dblclick', event => {
     if (editWordEquationSlot(event.target)) { event.preventDefault(); return }

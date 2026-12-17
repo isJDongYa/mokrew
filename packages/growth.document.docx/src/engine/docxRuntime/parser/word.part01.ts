@@ -10,7 +10,7 @@ import { wordBoolean } from './wordSchemaValues.js';
 import { parseWordThemePalette, resolveWordThemeColor } from './wordTheme.js';
 import { registerWordPermissionRanges } from './wordPermissionRanges.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part01.mjs
-import { collectWordContentsGroups, wordHeadingContentsOptions } from '../wordContentsGroups.js';
+import { collectWordContentsGroups, contentsOwners, wordHeadingContentsOptions } from '../wordContentsGroups.js';
 import { wordFieldAutoTextOptions } from '../wordInteractiveFields.js';
 import { parseWordMailMergeSource } from '../wordMailMergeSource.js';
 import { parseWordBibliography } from '../wordBibliography.js';
@@ -348,6 +348,18 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
     prepareWordFieldScans(body.children, context.fieldScans);
     const parsedBody = parseWordBody(body, relationships, context);
     const blocks = parsedBody.blocks;
+    const owners=contentsOwners(body);
+    const ownerInfo=owner=>({
+        page:owner.page,
+        ownerParagraphIds:owner.paragraphs.map(p=>context.nativeParagraphIds.get(p)).filter(Boolean),
+    });
+    const manualContents=owners.filter(o=>o.manual).flatMap(owner=>{
+        const paragraphIds=owner.rows.map(p=>context.nativeParagraphIds.get(p)).filter(Boolean);
+        const start=paragraphIds[0];
+        if(!start||paragraphIds.length!==owner.rows.length)return [];
+        return [{...ownerInfo(owner),manual:true,id:'word:manual-contents:'+start,startParagraphId:start,
+            paragraphIds,locked:owner.locked}];
+    });
     const contentsTables = collectWordContentsGroups(body).flatMap(group => {
         const start = context.nativeParagraphIds.get(group.start);
         const paragraphs = group.paragraphs.map(node => context.nativeParagraphIds.get(node)).filter(Boolean);
@@ -360,8 +372,9 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         const hasLabels = descendantsByLocalName(group.start, 'fldSimple')
             .some(field => /^PAGEREF\s/iu.test(wordAttribute(field, 'instr') ?? ''));
         const alignRight = tab?.attributes.some(a=>a.name?.localName==='val' && a.value==='right') ?? !hasLabels;
-        return [{ leader, alignRight, id: 'word:contents:' + start, startParagraphId: start, paragraphIds: paragraphs,
-            instruction: group.instruction, locked: group.locked, headingOptions: wordHeadingContentsOptions(group.instruction) }];
+        const owner=owners.find(o=>!o.manual&&o.content===group.parent&&o.rows[0]===group.start);
+        return [{ ...(owner?ownerInfo(owner):{}),leader, alignRight, id: 'word:contents:' + start, startParagraphId: start, paragraphIds: paragraphs,
+            instruction: group.instruction, locked: group.locked || !!owner?.locked, headingOptions: wordHeadingContentsOptions(group.instruction) }];
     });
     const legacyNumberingRevisions = [];
     const revisions = parseRevisionSummaries(body, sourceNodes, legacyNumberingRevisions);
@@ -444,6 +457,7 @@ export function parseWordContent(pkg, addResource, documentPart = resolveOfficeD
         fields: context.fields,
         ...(context.fieldDiagnostics.length ? { fieldDiagnostics: context.fieldDiagnostics } : {}),
         ...(contentsTables.length ? { contentsTables } : {}),
+        ...(manualContents.length ? { manualContents } : {}),
         ...(bibliography ? { bibliography } : {}),
         outline: context.outline,
         ...(documentSettings ? { settings: documentSettings } : {}),

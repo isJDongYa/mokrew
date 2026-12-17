@@ -123,10 +123,11 @@ function pageLabel(pane:Element|null,id:string) {
 }
 
 export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fields,paragraphId:string,table:Fields|undefined,
-  settle:(command:Fields)=>Promise<Fields>,figures=false) {
+  settle:(command:Fields)=>Promise<Fields>,figures=false,insertion?:Fields) {
   const pane=anchor.closest('.document-pane');
   const options = object(table?.headingOptions);
-  const ignored = new Set(records(word.contentsTables).flatMap(tab=>Array.isArray(tab.paragraphIds)?tab.paragraphIds:[]));
+  const ignored = new Set([...records(word.contentsTables),...records(word.manualContents)].flatMap(tab=>
+    Array.isArray(tab.ownerParagraphIds)?tab.ownerParagraphIds:Array.isArray(tab.paragraphIds)?tab.paragraphIds:[]));
   const blocks = records(word.blocks).filter(block=>block.type==='paragraph' && !ignored.has(block.id));
   const used = new Set(blocks.map(block=>block.styleId));
   const mappings = records(options.styles);
@@ -165,7 +166,7 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
     ...useFigureOptions?[]:[{name:['样式映射','Style mapping'] as Caption,fields:styles.map(style=>({key:'style-'+style.id,title:labelOf(stringValue(style.name??style.id)),
       value:mappings.find(item=>item.name===(style.name??style.id))?.level??'',options:styleLevels,disabled:(v:Values)=>!!v.caption}))}],
   ],values=>settle({...(table?{kind:'word.updateHeadingContents',tableId:table.id,scope:'all'}:
-    {kind:'word.insertHeadingContents',afterParagraphId:paragraphId}),depth:Number(values.depth),contentsOptions:settings(values)}),(preview,values)=>{
+    {kind:'word.insertHeadingContents',afterParagraphId:paragraphId,...insertion}),depth:Number(values.depth),contentsOptions:settings(values)}),(preview,values)=>{
     const draft=settings(values);
     preview.classList.add('word-contents-preview');
     preview.replaceChildren();
@@ -173,7 +174,9 @@ export function wordContentsDialog(tools:OfficeTools,anchor:HTMLElement,word:Fie
       const mapped=draft.styles.find(style=>style.styleId===block.styleId);
       const entry=draft.entryId&&records(word.fields).find(f=>f.paragraphId===block.id&&/^TC\s/iu.test(stringValue(f.instruction))&&
         /\\f\s+"?([a-z])/iu.exec(stringValue(f.instruction))?.[1]?.toUpperCase()===draft.entryId);
-      const text=entry?/^TC\s+"([^"]+)"/iu.exec(stringValue(entry.instruction))?.[1]??'':stringValue(block.text).trim();
+      const text=entry?/^TC\s+"([^"]+)"/iu.exec(stringValue(entry.instruction))?.[1]??'':
+        (Array.isArray(block.runs)?records(block.runs).filter(r=>!r.hidden&&!r.noteReference).map(r=>stringValue(r.text)).join(''):
+          stringValue(block.text)).replace(/\s+/gu,' ').trim();
       const level = draft.entryId?entry?1:0:draft.styleOnly?mapped?.level??0:draft.caption ? captionLabel(block)===draft.caption?1:0
         : mapped?.level ?? (typeof block.outlineLevel==='number' && block.outlineLevel<Number(values.depth) ? block.outlineLevel+1 : 0);
       if (!level || !text) continue;

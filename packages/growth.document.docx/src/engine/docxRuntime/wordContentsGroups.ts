@@ -20,7 +20,12 @@ function isWord(node: Child, name: string): boolean {
 
 export function collectWordContentsGroups(body: WordFieldElement, active?: WeakSet<WordFieldElement>): ContentsGroup[] {
   const groups: ContentsGroup[] = [];
-  function scanContainer(parent: WordFieldElement): void {
+  function scanContainer(parent: WordFieldElement, readOnly = false): void {
+    if (isWord(parent, 'sdt')) {
+      const properties = parent.children.filter(isElement).filter(n=>isWord(n,'sdtPr'));
+      readOnly ||= properties.some(p=>p.children.filter(isElement).some(n=>
+        isWord(n,'lock') && wordFieldValue(n,'val')!=='unlocked' || isWord(n,'dataBinding')));
+    }
     const pending: PendingField[] = [];
     for (const paragraph of parent.children) {
       if (!isElement(paragraph)) continue;
@@ -28,7 +33,7 @@ export function collectWordContentsGroups(body: WordFieldElement, active?: WeakS
         pending.length = 0;
         if (wordNamespaces.has(paragraph.name.namespaceUri)
           && ['sdt', 'sdtContent', 'tbl', 'tr', 'tc', 'customXml'].includes(paragraph.name.localName)) {
-          scanContainer(paragraph);
+          scanContainer(paragraph, readOnly);
         }
         continue;
       }
@@ -45,7 +50,7 @@ export function collectWordContentsGroups(body: WordFieldElement, active?: WeakS
             if (!pending.length && current.start !== paragraph && current.separate && /^TOC(?:\s|$)/iu.test(instruction)) {
               const paragraphs = parent.children.slice(parent.children.indexOf(current.start), parent.children.indexOf(paragraph) + 1)
                 .filter((node): node is WordFieldElement => isElement(node) && isWord(node, 'p'));
-              const locked = /^(?:1|true|on)$/iu.test(wordFieldValue(current.begin, 'fldLock') ?? '');
+              const locked = readOnly || /^(?:1|true|on)$/iu.test(wordFieldValue(current.begin, 'fldLock') ?? '');
               groups.push({ parent, start: current.start, end: paragraph, begin: current.begin,
                 separate: current.separate, close: node, paragraphs, instruction, locked });
             }
@@ -106,4 +111,47 @@ export function wordContentsLevel(block:{styleId?:string; outlineLevel?:number; 
   const level = (block.outlineLevel ?? 9)+1;
   return level>=options.levels[0] && level<=options.levels[1] ? level : undefined;
 
+}
+
+// The generated title and optional trailing paragraph share their owner's
+// native document-part wrapper. A refresh writes only the inner TOC field.
+// Existing fields without a marked wrapper are still readable independently.
+export function contentsTag(manual:boolean,page:boolean,tail:boolean) {
+  return 'mokrew.contents.'+(manual?'manual':'field')+'.'+(page?(tail?'page-tail':'page'):'inline');
+}
+
+export function contentsOwners(body:WordFieldElement) {
+  const elements=(p:WordFieldElement|undefined)=>p?.children.filter(isElement)??[];
+  const find=(n:WordFieldElement|undefined,k:string)=>elements(n).find(e=>isWord(e,k));
+  const value=(n:WordFieldElement|undefined)=>n?wordFieldValue(n,'val'):undefined;
+  const output=[];
+  for(const control of elements(body)){
+    if(!isWord(control,'sdt'))continue;
+    const props=find(control,'sdtPr'),content=find(control,'sdtContent');
+    if(!content||value(find(find(props,'docPartObj'),'docPartGallery'))!=='Table of Contents')continue;
+    const tag=value(find(props,'tag'));
+    const match=tag&&/^mokrew\.contents\.(manual|field)\.(inline|page|page-tail)$/u.exec(tag);
+    // An imported gallery with no private tag can only own the exact
+    // field range. Never infer ownership of a nearby title or page break.
+    if(!match&&tag!==undefined)continue;
+    const locked=value(find(props,'lock'));
+    const manual=match?.[1]==='manual',page=!!match&&match[2]!=='inline',tail=match?.[2]==='page-tail';
+    const paragraphs=elements(content);
+    if(!paragraphs.every(p=>isWord(p,'p')))continue;
+    const rows=paragraphs.slice(page?1:0,tail?-1:undefined);
+    if(!rows.length)continue;
+    const isBoundary=(p:WordFieldElement|undefined)=>{
+      const flag=find(find(p,'pPr'),'pageBreakBefore');
+      return !!flag&&!/^(0|off|false)$/iu.test(value(flag)??'');
+    };
+    const validTitle=!page||isBoundary(paragraphs[0]);
+    const validTail=!tail||isBoundary(paragraphs.at(-1))&&elements(paragraphs.at(-1)).every(n=>isWord(n,'pPr'));
+    const validManual=!manual||rows.length===3&&rows.every((row,i)=>value(find(find(row,'pPr'),'pStyle'))==='TOC'+(i+1));
+    const valid=validTitle&&validTail&&validManual
+      && elements(control).filter(n=>isWord(n,'sdtContent')).length===1
+      && elements(control).filter(n=>isWord(n,'sdtPr')).length===1
+      && !find(props,'dataBinding') && elements(props).filter(n=>isWord(n,'lock')).length<=1;
+    output.push({control,content,paragraphs,rows,manual,page,tail,locked:!valid||!!locked&&locked!=='unlocked'});
+  }
+  return output;
 }
