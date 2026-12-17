@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
+import {createHash} from 'node:crypto';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { headingContents, headingContentsFixtures, previousContents } from './docx-heading-contents-cases.mjs';
@@ -7,7 +8,7 @@ import { headingContents, headingContentsFixtures, previousContents } from './do
 export { headingContentsFixtures };
 
 export async function checkDocxHeadingContents({ openOffice, reopenSavedOffice, saveDocument, evaluate, until, shot, passed, hit,
-  toggleMax, resize, project, savedChecklistSamples, waitForForm, ui }) {
+  toggleMax, resize, project, savedChecklistSamples, waitForForm, ui, host, activeDocument, workspace, tree }) {
   const [name] = headingContentsFixtures;
   const surface = '.office-page[data-document-page="1"]';
   const firstPage = '.document-body .office-page[data-document-page="1"]';
@@ -60,9 +61,61 @@ export async function checkDocxHeadingContents({ openOffice, reopenSavedOffice, 
   passed('DOCX-E209');
 
   await inEditor();
+  const id=await activeDocument();
+  const native=host.runtime.tree.startById('mokrew.document.docx').get(id).native;
+  const original=native.ast();
+  const status=()=>host.runtime.dispatch('document.status',{id});
+  const states=[];
+  const snapshot=async step=>{
+    const {revision,cursor,historyNode,dirty}=await status();
+    const state={revision,cursor,historyNode,dirty,original:native.ast()===original,
+      file:createHash('sha256').update(readFileSync(file)).digest('hex')};
+    states.push({step,...state});
+    return state;
+  };
+  const before=await snapshot('source');
+  const view=(await host.runtime.dispatch('document.preview',{id})).content.word;
+  const [table]=view.contentsTables;
+  const paragraphId=view.blocks.find(b=>b.text==='Placement for new contents').id;
+  let result=await host.runtime.dispatch('tool.invoke',{workspace:workspace.id,name:'document_read',
+    input:{id,word:{scope:'paragraph',id:paragraphId}}});
+  if(result.detailResource)result=JSON.parse(host.runtime.resources.bytes(result.detailResource));
+  assert.ok(result.ok,result.text);
+  const paragraph=JSON.parse(result.text).content;
+  assert.equal(paragraph.kind,'docx.ast-selection');
+  assert.equal(paragraph.word.id,paragraphId);
+  assert.equal(paragraph.word.text,'Placement for new contents');
+  assert.deepEqual(await snapshot('paragraph'),before);
+  const pages=await evaluate(`(()=>{
+    const pages=[...document.querySelectorAll('.document-body .office-page[data-document-page]')];
+    const paragraphs={};
+    for(const page of pages)for(const p of page.querySelectorAll('p[data-paragraph]')){
+      const physical=Number(page.dataset.documentPage);
+      paragraphs[p.dataset.paragraph]={label:String(physical),physical,section:1,sectionPages:pages.length};
+    }
+    return {count:pages.length,paragraphs};
+  })()`);
+  assert.equal(pages.count,3);
+  const preview=await host.runtime.dispatch('document.preview',{id,view:'word-field-layout',
+    command:{kind:'word.updateHeadingContents',tableId:table.id,scope:'all',pagination:pages}});
+  const proposed=preview.content.word.blocks.map(b=>b.text).filter(t=>t?.startsWith('Check the tide board'));
+  assert.ok(proposed.some(t=>t.endsWith('2')));
+  assert.deepEqual(await snapshot('layout'),before);
+  await waitForTable(previousContents);
+  await shot('pending-contents');
   await fill('更新目录', { 更新范围: 'all' });
   await waitForTable(headingContents);
   assert.equal(await evaluate('Boolean(' + expression('Tide board instructions (old)') + ')'), false);
+  const confirmed=await snapshot('confirmed');
+  assert.equal(confirmed.cursor,before.cursor+1);
+  assert.ok(confirmed.dirty && !confirmed.original && confirmed.file===before.file);
+  for(const [action,expected,node] of [['撤销',previousContents,before.historyNode],['重做',headingContents,confirmed.historyNode]]){
+    await hit(action,'.office-quick-actions '+command(action));
+    await waitForTable(expected);
+    assert.equal((await snapshot(action)).historyNode,node);
+  }
+  if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,'queries.json'),JSON.stringify({
+    build:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(),states,paragraph,pages,proposed},null,2));
   await setCaret('Placement for new contents');
   await fill('按标题生成目录', { 标题级数: '2' });
   await waitForTable(headingContents, 2);

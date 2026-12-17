@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { unzipSync } from 'fflate';
 
 const transitional = 'docx-67-intake-transitional.docx';
@@ -19,7 +20,7 @@ export const wordConformanceFixtures = [transitional, strict, overlay];
 
 export async function checkDocxConformance(context) {
   const { openOffice, activeDocument, evaluate, until, shot, hit, click, valueOf, toggleMax, project, savedChecklistSamples,
-    host, ui, waitForForm, passed } = context;
+    host, ui, waitForForm, passed, saveDocument, reopenSavedOffice, tree } = context;
   const bytes = name => readFileSync(join(project, name));
   const shown = (selector, ...text) => until(() => evaluate(JSON.stringify(text) + '.every(text => ' + ui(selector)
     + '?.innerText.includes(text))'), text.join(', ') + ' are painted');
@@ -30,7 +31,12 @@ export async function checkDocxConformance(context) {
     assert.deepEqual([content.family, content.invalidParts, content.issueCount], [family, 0, 0]);
   };
   const edit = async () => {
-    await hit('show the editable Word ribbon', '.document-mode[aria-label="编辑"]');
+    const state=await host.runtime.dispatch('document.status',{id:await activeDocument()});
+    if(state.mode!=='edit')await hit('show the editable Word ribbon', '.document-mode[aria-label="编辑"]').catch(async error=>{
+      await shot('unexpected-mode');
+      console.log('Mode',state.mode,await evaluate('Array.from(document.querySelectorAll(".document-mode"),e=>[e.getAttribute("aria-label"),e.disabled,e.offsetWidth])'));
+      throw error;
+    });
     await until(() => evaluate('Boolean(' + ui(ribbon) + ')'), 'the Word ribbon has loaded');
   };
   const convert = async () => {
@@ -67,10 +73,38 @@ export async function checkDocxConformance(context) {
   await waitForForm();
   await shown(paper, handover);
 
+  const sourceStatus=()=>host.runtime.dispatch('document.status',{id:intakeId});
+  const native=host.runtime.tree.startById('mokrew.document.docx').get(intakeId).native;
+  const root=native.ast();
+  const rows=[];
+  const digest=data=>createHash('sha256').update(data).digest('hex');
+  const record=async step=>{
+    const {revision,historyNode,cursor,dirty}=await sourceStatus();
+    rows.push({step,revision,historyNode,cursor,dirty,sameRoot:native.ast()===root,
+      source:digest(bytes(transitional)),copy:existsSync(join(project,convertedStrict))?digest(bytes(convertedStrict)):null});
+    return rows.at(-1);
+  };
+  const live=await record('edited');
+  assert.ok(live.dirty && !live.copy);
   await convert();
   await shown(dialog, '当前类别 · Transitional', '目标类别 · Strict', '已通过目标 XML 模式验证', '受影响的部件',
     '关系类型', '布尔词法值 · 2', '_rels/brief.xml.rels', 'brief.xml');
   await shot('checklist-docx-67-transition-report-to-strict');
+  await click(button('关闭'));
+  await until(()=>evaluate('!'+ui(dialog)),'cancel conversion');
+  const cancelled=await record('cancelled');
+  assert.deepEqual(cancelled,{...live,step:'cancelled'});
+  for(const [action,offset] of [['撤销',-1],['重做',0]]){
+    await hit(action,'.office-quick-actions button[aria-label="'+action+'"]:enabled');
+    await until(async()=>(await sourceStatus()).cursor===live.cursor+offset,'one history step '+action);
+    await until(async()=>await evaluate(ui(paper)+'.innerText.includes('+JSON.stringify(handover)+')')===(offset===0),
+      'paper updated '+action);
+    await record(action);
+  }
+  assert.equal(rows.at(-1).historyNode,live.historyNode);
+  const beforeCopy=native.ast();
+  await convert();
+  await shown(dialog,'当前类别 · Transitional','目标类别 · Strict','已通过目标 XML 模式验证');
   await saveCopy(convertedStrict);
   await shown(paper, intake, handover, 'Canal operations', 'Override text:', 'Check synchronization:');
   await picture();
@@ -83,6 +117,28 @@ export async function checkDocxConformance(context) {
   assert.match(internal, /<w:b w:val="true"\/>/u);
   assert.match(internal, /w:conformance="strict"/u);
   await shot('checklist-docx-67-converted-strict-reopened');
+  assert.equal(native.ast(),beforeCopy);
+  const fork=await record('converted');
+  assert.equal(fork.historyNode,live.historyNode);
+  assert.ok(fork.dirty && fork.copy && fork.source===live.source);
+  await hit('resume the original tab','.tab button.title[aria-label='+JSON.stringify(transitional)+']');
+  await until(async()=>await activeDocument()===intakeId,'return to the original document');
+  await shown(paper,intake,handover);
+  await saveDocument();
+  await until(async()=>!(await sourceStatus()).dirty,'ordinary save of the original');
+  const ordinary=await record('ordinary');
+  assert.equal(ordinary.copy,fork.copy);
+  assert.notEqual(ordinary.source,live.source);
+  if(savedChecklistSamples){
+    copyFileSync(join(project,transitional),join(savedChecklistSamples,'ordinary.docx'));
+    writeFileSync(join(savedChecklistSamples,'branches.json'),JSON.stringify({
+      build:readFileSync(join(tree,'tree-lock.sha256'),'utf8').trim(),rows},null,2));
+  }
+  await reopenSavedOffice(transitional,paper);
+  await shown(paper,intake,handover);
+  await validate('transitional');
+  await picture();
+  await shot('ordinary-reopened');
   await toggleMax(false);
 
   await openOffice(strict, paper);
