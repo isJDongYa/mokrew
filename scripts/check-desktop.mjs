@@ -337,6 +337,9 @@ try {
       ...(process.env.MOKREW_XLSX_SCENARIO==='session417' ? {
         session417: ['./check-xlsx-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
+      ...(process.env.MOKREW_XLSX_SCENARIO==='storage' ? {
+        storage: ['./check-xlsx-storage-desktop.mjs','storageFixtures','checkStorage'],
+      } : {}),
       astPipeline: ['./check-xlsx-ast-pipeline-desktop.mjs', 'xlsxAstPipelineFixtures', 'checkXlsxAstPipeline'],
       revisionRender: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxRevisionRender'],
       viewportRevision: ['./check-xlsx-revision-render-desktop.mjs', 'xlsxRevisionRenderFixtures', 'checkXlsxViewportRevision'],
