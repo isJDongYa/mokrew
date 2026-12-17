@@ -203,6 +203,59 @@ export async function checkSessionDesktop(ctx, options) {
     log('removed',{originalShape});
     await mutate('paste-title',()=>hit('paste',button('粘贴')));
     await display(initial);
+  } else if(format==='pdf') {
+    const page='.pdf-stage[data-page="1"]:not([hidden])';
+    const title=detail.reply.content.items[0];
+    const ribbon='.document-ribbon:not([hidden]) ';
+    const point=async at=>{
+      for (const type of ['mousePressed','mouseReleased'])
+        await call('Input.dispatchMouseEvent',{type,...at,button:'left',buttons:type==='mousePressed'?1:0,clickCount:1});
+    };
+    const contents=async()=>{
+      const items=(await read({pdf:{scope:'text',page:1}})).content.items;
+      assert.equal(items.filter(v=>v.text==='CONTROL  /  Native page text').length,1);
+      return items.filter(v=>v.text.startsWith('ALPHA'));
+    };
+    inspect=async()=>{
+      const items=await contents();
+      assert.equal(items.length,1);
+      const [v]=items;
+      assert.ok(Math.abs(title.x-v.x)<1 && Math.abs(title.y-v.y)<1,JSON.stringify([title.x,title.y,v.x,v.y]));
+      assert.notEqual(v.editTarget.nodeId,title.editTarget.nodeId);
+      return {value:v.text,id:v.editTarget.nodeId,target:v.editTarget,x:v.x,y:v.y};
+    };
+    display=show;
+    changed=initial+'2';
+    apply=target=>({kind:'pdf.replaceText',pageNumber:1,target:target.target,text:changed});
+    await hit('native text controls',ribbon+'[role=tab][aria-label="编辑"]');
+    const run='[...document.querySelectorAll('+JSON.stringify(page+' [data-pdf-inline-text-target]')+')].find(v=>v.textContent==='+JSON.stringify(initial)+')';
+    const focus=await until(()=>evaluate(`(()=>{
+      const node=${run};if(!node)return;
+      node.scrollIntoView({block:'center',inline:'nearest'});
+      const rect=node.getBoundingClientRect();
+      return {x:rect.left+Math.min(12,rect.width*.4),y:rect.top+rect.height/2};
+    })()`),'native text target');
+    await point(focus);
+    await evaluate(run+'.focus()');
+    await mutate('delete-title',async()=>{
+      await key('Delete',46);
+      await hit('confirm delete','[role=menuitem][aria-label="删除文字块"]');
+    });
+    assert.deepEqual(await contents(),[]);
+    await until(()=>evaluate('!'+run),'original text node removed');
+    log('removed',{oldTarget:title.editTarget,x:title.x,y:title.y});
+    await hit('edit page',ribbon+'[role=tab][aria-label="编辑"]');
+    await hit('add at original position',ribbon+'button[aria-label="在页上添加文字"]:enabled');
+    await wait('[data-pdf-drawing="text-area"]');
+    const position=await evaluate(`(()=>{
+      const rect=${ui(page+' .pdf-surface')}.getBoundingClientRect();
+      return {x:rect.left+rect.width*${title.x/600},y:rect.top+rect.height*${1-title.y/720}};
+    })()`);
+    await point(position);
+    await until(()=>evaluate('document.activeElement==='+ui(page+' .pdf-inline-text-input')),'new native text entry');
+    await call('Input.insertText',{text:initial});
+    await mutate('recreate-title',()=>hit('apply native text','.pdf-context:not([hidden]) button[aria-label="应用改字"]:enabled'));
+    await display(initial);
   } else throw new Error('Unsupported identity case '+format);
   const same=await inspect();
   assert.equal(same.value,initial);
@@ -249,6 +302,7 @@ export async function checkSessionDesktop(ctx, options) {
   if(format==='docx')command.text='8';
   else if(format==='xlsx')command.value=4173;
   else if(format==='pptx') command.replacements[0].text='4173';
+  else if(format==='pdf') command.text='ALPHA 4173';
   await invoke('document_edit',{revision:next.revision,command});
   await advance('continued',format==='docx'?'ALPHA 418':format==='xlsx'?4173:'ALPHA 4173');
   assert.equal(disk(),saved.disk);
