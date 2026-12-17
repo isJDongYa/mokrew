@@ -1,5 +1,5 @@
 import {beautifySheet} from './sheet-beautify.js';
-import { button,element,field,input } from './dom.js';
+import { button,element,field,icon,input } from './dom.js';
 import { object,records,stringValue,type Fields,type OfficeTools } from './office-ribbon.js';
 import { openLookupEntry } from './sheet-lookup-entry.js';
 import type { RangePicker } from './sheet-page-setup.js';
@@ -51,18 +51,67 @@ export function localSheetPanels(view:OfficeView,sheets:Fields[],sheet:Fields,se
       {kind:'sheet.addWordArt',name:'Mokrew Watermark',sheetId,text,preset:'textSlantUp',color:'#BCC3CC',
         anchor:{kind:'oneCell',from:{row:7,column:3,rowOffset:0,columnOffset:0},width:420,height:144}});
   };
-  const watermark=()=>tools.menu(['水印','Watermark'],'droplet',[
-    ...([['保密','Confidential'],['绝密','Top secret'],['严禁复制','Do not copy'],['内部资料','Internal use']] as const).map(([zh,en])=>({
-      label:t(zh,en),disabled,run:()=>tools.app.act(()=>updateMark(t(zh,en)))})),
-    {label:t('自定义水印','Custom watermark'),disabled,run:()=>{
-      const origin=document.querySelector<HTMLElement>('.document-ribbon [aria-label="'+t('水印','Watermark')+'"]');
-      if(!origin)return;
-      const name=t('水印文字','Watermark text'),value=input(name,stringValue(object(mark?.tree).text));
-      const p=localPanel(tools,origin,t('自定义水印','Custom watermark'),t('应用','Apply'),async()=>{await updateMark(value.value);p.close()});
-      p.body.append(field(name,value));p.open();value.select();
-    }},
-    tools.item(['删除水印','Remove watermark'],!disabled&&mark?{kind:'sheet.deleteDrawing',sheetId,drawingId:mark.id}:undefined),
-  ]);
+  const watermark=()=>{
+    const title=t('水印','Watermark');
+    const control=tools.action(['水印','Watermark'],'droplet',origin=>{
+      const menu=element('div','menu sheet-watermarks');
+      menu.setAttribute('role','menu');
+      menu.setAttribute('aria-label',title);
+      const item=(label:string,run:()=>void,requiresMark=false)=>{
+        const entry=button(label,()=>{tools.app.popups.closeAll();run()});
+        entry.setAttribute('role','menuitem');
+        entry.disabled=disabled||requiresMark&&!mark;
+        return entry;
+      };
+      const custom=t('自定义水印','Custom watermark'),refresh=t('更新水印','Update watermark');
+      const edit=(caption:string)=>{
+        const name=t('水印文字','Watermark text');
+        const value=input(name,stringValue(object(mark?.tree).text));
+        const p=localPanel(tools,origin,caption,t('应用','Apply'),async()=>{
+          const next=value.value.trim();
+          if(!mark||next!==object(mark.tree).text)await updateMark(next);
+          p.close();
+        });
+        value.maxLength=80;
+        p.body.append(field(name,value));p.open();value.select();
+      };
+      const add=item(custom,()=>edit(custom));
+      add.classList.add('sheet-mark-card');
+      add.replaceChildren(icon('plus'),element('span','',t('点击添加','Add')));
+      const presets=element('div','sheet-mark-presets');
+      for(const [zh,en] of [['保密','Confidential'],['绝密','Top secret'],['严禁复制','Do not copy'],['内部资料','Internal use']] as const){
+        const text=t(zh,en);
+        const card=item(text,()=>{
+          if(!mark||object(mark.tree).text!==text)tools.app.act(()=>updateMark(text));
+        });
+        card.classList.add('sheet-mark-card');
+        card.setAttribute('role','menuitemradio');
+        card.setAttribute('aria-checked',String(Boolean(mark)&&object(mark?.tree).text===text));
+        card.replaceChildren(element('span','sheet-mark-text',text));
+        presets.append(card);
+      }
+      menu.append(element('strong','',custom),add,element('strong','',t('预设水印','Preset watermarks')),presets,
+        element('hr','menu-separator'),item(refresh,()=>edit(refresh),true),
+        item(t('删除水印','Remove watermark'),()=>tools.app.act(()=>tools.dispatch({
+          kind:'sheet.deleteDrawing',sheetId,drawingId:mark?.id,
+        })),true));
+      menu.addEventListener('keydown',event=>{
+        const delta=['ArrowDown','ArrowRight'].includes(event.key)?1:['ArrowUp','ArrowLeft'].includes(event.key)?-1:0;
+        if(!delta && event.key!=='Home' && event.key!=='End')return;
+        event.preventDefault();
+        const entries=[...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')];
+        const i=entries.indexOf(document.activeElement as HTMLButtonElement);
+        const next=event.key==='Home'?0:event.key==='End'?entries.length-1:(i+delta+entries.length)%entries.length;
+        entries[next]?.focus();
+      });
+      origin.setAttribute('aria-expanded','true');
+      tools.app.popups.open(origin,menu,true,false,'bottom',()=>origin.setAttribute('aria-expanded','false'));
+    },{disabled});
+    control.setAttribute('aria-haspopup','menu');
+    control.setAttribute('aria-expanded','false');
+    const arrow=icon('chevron-down');arrow.classList.add('office-menu-arrow');control.append(arrow);
+    return control;
+  };
   const beautify=()=>beautifySheet(view,sheet,selected,read,disabled);
   const lookup=()=>tools.action(['查找录入','Lookup and fill'],'search',()=>{
     openLookupEntry(tools,sheetId,sheets,pick,read);

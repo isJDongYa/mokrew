@@ -387,6 +387,7 @@ try {
       mindmapPaths: ['./check-xlsx-diagram-paths-desktop.mjs','diagramFixtures','checkMindmap'],
       bookGuard: ['./check-xlsx-book-guards-desktop.mjs','guardFixtures','checkBookGuard'],
       localMacros: ['./check-xlsx-book-guards-desktop.mjs','macroFixtures','checkLocalMacros'],
+      watermarks: ['./check-xlsx-watermarks-desktop.mjs','watermarkFixtures','checkWatermarks'],
       imageBoundary: ['./check-xlsx-tool-boundary-desktop.mjs','toolBoundaryFixtures','checkImageBoundary'],
       toolBoundary: ['./check-xlsx-tool-boundary-desktop.mjs','toolBoundaryFixtures','checkToolBoundary'],
       pageImages: ['./check-xlsx-page-images-desktop.mjs', 'pageImagesFixtures', 'checkPageImages'],
