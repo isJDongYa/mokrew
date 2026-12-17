@@ -10059,6 +10059,9 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     if (disposed || !document || checking) return;
     const editingInput = () => {
       const active = window.document.activeElement;
+      // Restoring focus after undo or Tab must not pin an unedited widget to
+      // an old AST revision when another editor publishes a new value.
+      if (document?.format === 'pdf' && active && !pdfReader?.hasTextEdit() && pdfReader?.canRefreshWidget(active)) return false;
       return Boolean(pdfReader?.hasTextEdit() || active instanceof HTMLElement && host.contains(active)
         && (active.matches('.document-inline-input, .office-properties :is(input, textarea, select)')
           || documentRoot.contains(active) && (active.isContentEditable || active.matches('input,textarea,select'))));

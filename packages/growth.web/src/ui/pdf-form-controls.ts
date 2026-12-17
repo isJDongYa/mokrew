@@ -174,8 +174,13 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
     const generation = ++revision;
     value = next;
     showValue(next);
+    const sent = JSON.stringify(selected());
     const update = (async () => {
-      try { await set(name, next); confirmed = next }
+      try {
+        await set(name, next);
+        confirmed = next;
+        if (generation === revision) displayed = sent;
+      }
       catch (error) {
         if (generation === revision) {
           value = confirmed;
@@ -197,6 +202,11 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
     await change(selected());
   }
   showValue(value);
+  // The DOM can represent an unset value as an empty string and unselected
+  // radio buttons as Off. Compare against the value actually shown at mount.
+  let displayed = JSON.stringify(selected());
+  const hasDraft = () => Boolean(composition || pending || control.validity.badInput ||
+    JSON.stringify(selected()) !== displayed);
   if (widget && editable && choice && (flags&(1<<17)) && control instanceof HTMLSelectElement && !control.multiple) {
     const dropdown=control;
     const open=(step=0)=>{
@@ -254,7 +264,7 @@ function formControl(app: Workbench, item: Fields, set: SetValue, widget?: Field
     if (validateDraft()) app.act(() => change(next));
     else control.focus({preventScroll:true});
   }, 'eraser') : undefined;
-  return { name, control, issue, clear, commit, validateDraft };
+  return { name, control, issue, clear, commit, validateDraft, hasDraft };
 }
 
 export function mountPdfFormFields(app: Workbench, target: HTMLElement, fields: Fields[], set: SetValue): void {
@@ -290,5 +300,5 @@ export function pdfPageFormWidget(app: Workbench, field: Fields, widget: Fields,
   if (shared) control.setAttribute('aria-description',shared);
   if (control instanceof HTMLInputElement && control.type === 'radio') control.name = 'pdf-widget-' + name;
   frame.append(control, issue);
-  return { frame, control, commit: entry.commit, validateDraft: entry.validateDraft };
+  return { frame, control, commit: entry.commit, validateDraft: entry.validateDraft, hasDraft: entry.hasDraft };
 }

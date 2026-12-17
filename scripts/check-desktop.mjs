@@ -464,6 +464,9 @@ try {
   const pdfScenarios = [];
   if (process.env.MOKREW_PDF_SCENARIO) {
     const modules = {
+      ...(process.env.MOKREW_PDF_SCENARIO==='sourceRevision' ? {
+        sourceRevision: ['./check-pdf-revision-desktop.mjs','samples','verifyRevision'],
+      } : {}),
       ...(process.env.MOKREW_PDF_SCENARIO==='session417' ? {
         session417: ['./check-pdf-session-desktop.mjs', 'sessionFixtures', 'checkSession417'],
       } : {}),
@@ -7422,6 +7425,8 @@ try {
     await evaluate('new Promise(resolve => requestAnimationFrame(resolve))');
     await hit('edit native presentation properties', '[role=tab][aria-label="工具"]');
     await hit('set the selected page dwell', 'button[aria-label="设置页停留时间"]');
+    await until(() => evaluate('Boolean(' + ui('.form-popover input[type=number]:enabled') + '?.form)'),
+      'page dwell form mounted and editable');
     await evaluate(`(() => { const control = ${ui('.form-popover input[type=number]')};
       control.value = '1.75'; control.form.requestSubmit(); })()`);
     await waitForForm();

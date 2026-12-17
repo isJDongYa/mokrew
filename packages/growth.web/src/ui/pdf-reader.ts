@@ -4086,6 +4086,7 @@ export function mountPdfReader(app: Workbench, viewport: HTMLElement, toolbar: H
     },
     cancelTextEdit: () => { inlineText?.cancel(); freeText?.cancel() },
     hasTextEdit: () => inlineText?.hasEdit() === true || freeText?.owns() === true,
+    canRefreshWidget: (active: Element) => focusedWidget?.control === active && !focusedWidget.hasDraft(),
     drawAnnotation,
     showAnnotation,
     showOcrRegion, clearOcrRegion,
