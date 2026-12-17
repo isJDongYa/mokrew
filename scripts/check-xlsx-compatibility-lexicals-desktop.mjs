@@ -16,11 +16,16 @@ export async function checkXlsxCompatibilityLexicals(context) {
   const {openOffice,reopenSavedOffice,saveDocument,evaluate,until,shot,hit,valueOf,toggleMax,project,
     savedChecklistSamples,ui,passed,gridValue,resize}=context;
   const ribbon='.document-ribbon:not([hidden])';
-  const edit=()=>hit('enable worksheet editing tools','.document-mode[aria-label="编辑"]');
+  const edit=async()=>{
+    const editing=()=>evaluate('Boolean('+ui('.worksheet-formula-editing')+')');
+    if(!await editing())await hit('enable worksheet editing tools','.document-mode[aria-label="编辑"]');
+    await until(editing,'worksheet editing tools ready');
+  };
   const close=selector=>hit('close workbook inspection',selector+' button[aria-label="关闭"]');
   const show=(selector,value)=>until(()=>evaluate(ui(selector)+'?.textContent.includes('+JSON.stringify(value)+')'),'show '+value);
   const displays={
-    strict:['1900-02-28T00:00:00','1900-03-01T00:00:00','1900-03-01T12:00:00'],
+    // The grid formats these ISO values with the author's yyyy-mm-dd hh:mm style.
+    strict:['1900-02-28 00:00','1900-03-01 00:00','1900-03-01 12:00'],
     transitional:['1900-02-28 00:00','1900-02-29 00:00','1900-03-01 12:00'],
   };
 
@@ -74,13 +79,18 @@ export async function checkXlsxCompatibilityLexicals(context) {
     const filename=name(family);
     const path=join(project,filename);
     const original=unzipSync(readFileSync(path));
+    if (family==='strict') {
+      const source=new TextDecoder().decode(original['xl/worksheets/sheet1.xml']);
+      for (const iso of ['1900-02-28T00:00:00','1900-03-01T00:00:00','1900-03-01T12:00:00'])
+        assert.ok(source.includes(iso),iso);
+    }
     await openOffice(filename,grid);
     await gridValue(sheet,'A1',family.toUpperCase()+' CALENDAR STORAGE');
     for (const [index,value] of displays[family].entries()) await gridValue(sheet,'ABC'[index]+'3',value);
     await shot('checklist-xlsx-90-'+family+'-calendar-grid');
     await edit();
     await report(family,true);
-    await hit('open page layout to change a native page setting',ribbon+' [role=tab][aria-label="页面布局"]');
+    await hit('open page layout to change a native page setting',ribbon+' [role=tab][aria-label="页面"]');
     const printLines=ribbon+' button[aria-label="打印网格线"]';
     await hit('enable native print gridlines without touching cell caches',printLines+'[aria-pressed="false"]');
     await until(()=>evaluate(ui(printLines)+'?.getAttribute("aria-pressed")==="true"'),'show pending native print setting');
@@ -88,7 +98,11 @@ export async function checkXlsxCompatibilityLexicals(context) {
     const saved=unzipSync(readFileSync(path));
     for (const part of ['xl/calendar-order.xml','xl/workbook.xml','xl/calibration-connections.xml','xl/pivotTables/compact-layout.xml'])
       assert.deepEqual(original[part],saved[part],part);
-    assert.match(new TextDecoder().decode(saved['xl/worksheets/sheet1.xml']),/printOptions gridLines="1"/u);
+    const savedSheet=new TextDecoder().decode(saved['xl/worksheets/sheet1.xml']);
+    assert.match(savedSheet,/printOptions [^>]*gridLines="1"/u);
+    const row=xml=>xml.match(/<x:row [^>]*r="3"[^>]*>.*?<\/x:row>/su)?.[0];
+    assert.ok(row(savedSheet));
+    assert.equal(row(savedSheet),row(new TextDecoder().decode(original['xl/worksheets/sheet1.xml'])));
     await reopenSavedOffice(filename,grid);
     for (const [index,value] of displays[family].entries()) await gridValue(sheet,'ABC'[index]+'3',value);
     await edit();

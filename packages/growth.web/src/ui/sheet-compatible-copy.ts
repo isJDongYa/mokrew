@@ -78,7 +78,18 @@ export function sheetCompatibleCopy(tools:OfficeTools, read:Read):MenuAction {
         if(images)summary.push(t(`${images} 张单元格图片将转为 DISPIMG 公式。`,`${images} in-cell images will use DISPIMG formulas.`));
         if(formulas)summary.push(t(`将改写 ${formulas} 个公式。`,`${formulas} formulas will be rewritten.`));
         info.textContent=summary.join(' ') || t('无需改写公式或图片。','No formula or image changes are proposed.');
-        if(Array.isArray(result.examples))examples.textContent=result.examples.join(' · ');
+        const places=Array.isArray(result.examples)?result.examples.slice():[];
+        if(Array.isArray(result.worksheetOrigins)){
+          for(const grid of result.worksheetOrigins.slice(0,6)){
+            for(const origin of grid.origins){
+              if(!origin.cells.length&&!origin.incomplete)continue;
+              const kind=origin.branch==='fallback'?t('回退分支','Fallback'):
+                origin.active?t('当前分支','Active branch'):t('其他分支','Other branch');
+              places.push(kind+' '+grid.name+'!'+origin.cells.join(', ')+(origin.incomplete?' …':''));
+            }
+          }
+        }
+        examples.textContent=places.join(' · ');
         const blocked=!!result.incomplete||Number(result.blocked)>0;
         status.textContent=pivots?t('无法安全生成兼容副本。请正常保存并保留原件。',
           'A compatible copy would be unsafe. Save normally and keep the original workbook.'):loss?t('普通备注无法保留回复关系。已停用兼容副本，请正常保存并保留原件。',

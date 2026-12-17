@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import {existsSync,readFileSync,mkdirSync} from 'node:fs';
+import {existsSync,readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {createXlsxDocumentSession as open} from '../dist/tree/node_modules/@mokrew/growth.document.xlsx/dist/engine/xlsxRuntime/session.js';
 import {unzipSync,strFromU8} from 'fflate';
 
-export const branchFixtures=['xlsx-39-strict-calibration-schema.xlsx','xlsx-39-transitional-calibration-schema.xlsx'];
-export async function checkWorksheetBranches({openOffice,resize,gridValue,until,hit,ui,evaluate,call,project,shot,toggleMax}) {
+const controls=process.env.MOKREW_XLSX_BRANCH_GUARD?.split(',')??[];
+export const branchFixtures=['xlsx-39-strict-calibration-schema.xlsx','xlsx-39-transitional-calibration-schema.xlsx',...controls];
+export async function checkWorksheetBranches({openOffice,resize,gridValue,until,hit,ui,evaluate,call,project,shot,toggleMax,savedChecklistSamples}) {
   const panel='另存为兼容副本',dialog='dialog[open][aria-label="'+panel+'"]';
   const button=label=>' button[aria-label="'+label+'"]';
   const checkbox=dialog+' input[type=checkbox]',save=dialog+button('保存副本');
@@ -23,6 +24,20 @@ export async function checkWorksheetBranches({openOffice,resize,gridValue,until,
     await until(()=>evaluate('Boolean('+ui('.worksheet-formula-editing')+')'),'editable grid');
     await hit('open file menu','.document-ribbon .office-file-menu');
     await hit('preview the External copy','.sheet-file-panel'+button(panel));
+    await until(()=>evaluate(ui(dialog)+'?.textContent.includes("Calibration!A1, A3, B3, A4, B4")'),'the five affected positions');
+    if(controls.includes(file)){
+      const text=await evaluate(ui(dialog)+'.textContent');
+      assert.match(text,/回退分支 Calibration!H9/u);
+      assert.match(text,/无法安全展开/u);
+      assert.equal(await evaluate(ui(save)+'.disabled'),true);
+      await shot('xlsx-branch-blocked-'+family);
+      if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,family+'.txt'),text);
+      await hit('cancel export',dialog+button('取消'));
+      assert.deepEqual(readFileSync(join(project,file)),before);
+      await gridValue('Calibration','B4','14');
+      await toggleMax(false);
+      continue;
+    }
     await until(()=>evaluate(ui(dialog)+'?.textContent.includes("5 个单元格")'),'number of affected cells');
     assert.match(await evaluate(ui(dialog)+'.textContent'),/Calibration/);
     assert.match(await evaluate(ui(dialog)+'.textContent'),/移除访问权限信息/);
@@ -39,6 +54,7 @@ export async function checkWorksheetBranches({openOffice,resize,gridValue,until,
     const path=join(output,file.replace('.xlsx','（兼容副本）.xlsx'));
     await until(()=>existsSync(path),'downloaded copy');
     const bytes=readFileSync(path);
+    if(savedChecklistSamples)writeFileSync(join(savedChecklistSamples,family+'.xlsx'),bytes);
     assert.doesNotMatch(strFromU8(unzipSync(bytes)['xl/worksheets/locked.xml']),/AlternateContent/);
     const b=open(file,bytes,{preview:false});
     try{

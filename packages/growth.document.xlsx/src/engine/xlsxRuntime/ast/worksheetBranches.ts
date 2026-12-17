@@ -2,8 +2,8 @@ import {processMarkupCompatibility} from '@mokrew/document/opc/ooxml/mce';
 import {OOXML_NAMESPACE as ns,SUPPORTED_XLSX_NAMESPACES} from '@mokrew/document/opc/ooxml/namespaces';
 import {createXlsxXmlPartDraft,type XlsxXmlPart} from './xmlPart.js';
 import type {XlsxPackageSource} from './packageSource.js';
-import {activeGrid} from '../spreadsheet/worksheetGridXml.js';
-import {parseXlsxCellReference} from '../spreadsheet/cellReference.js';
+import {activeGrid,resolveXlsxCells,resolveXlsxRows} from '../spreadsheet/worksheetGridXml.js';
+import {formatXlsxCellReference,parseXlsxCellReference} from '../spreadsheet/cellReference.js';
 import {hasGridBranches} from '../spreadsheet/gridBranchMarkup.js';
 import type {XmlElement as Element} from '../spreadsheet/xmlMappedFields.js';
 
@@ -65,10 +65,50 @@ function locate(part:XlsxXmlPart){
   return cache.get(part);
 }
 
-export function worksheetBranchRisk(part:XlsxXmlPart|undefined,sheetId:string,cellCount:number) {
+// The active branch uses authored grid coordinates. Read the other branches
+// only from their XML AST and never import their values into the active model.
+type Origin={branch:number|'fallback'|null;active:boolean;cells:string[];incomplete:boolean};
+function origins(part:XlsxXmlPart,match:Selection,cells:ArrayLike<{reference:string}>):Origin[] {
+  const limit=32;
+  const active:Origin={branch:match.selected,active:true,cells:[],incomplete:cells.length>limit};
+  for(let i=0;i<Math.min(limit,cells.length);i++)active.cells.push(cells[i]!.reference);
+  const result=[active];
+  if(match.container<0)return result;
+  const root:Element=part.tree.children.find((n:Element)=>n.kind==='element')!;
+  const wrapper=elements(root)[match.container]!;
+  const namespace=root.name.namespaceUri;
+  for(const [index,member] of elements(wrapper).entries()){
+    if(index===match.branch)continue;
+    const branch:Origin={branch:mc(member,'Fallback')?'fallback':index,active:false,cells:[],incomplete:false};
+    result.push(branch);
+    try{
+      for(const grid of elements(member)){
+        if(grid.name.namespaceUri!==namespace||grid.name.localName!=='sheetData'){
+          branch.incomplete=true;
+          continue;
+        }
+        if(hasGridBranches(grid,namespace))branch.incomplete=true;
+        for(const row of resolveXlsxRows(grid,namespace)){
+          if(branch.cells.length===limit){branch.incomplete=true;break;}
+          for(const cell of resolveXlsxCells(row.element,row.index,namespace)){
+            if(branch.cells.length===limit){branch.incomplete=true;break;}
+            branch.cells.push(cell.address);
+          }
+        }
+      }
+    }catch{
+      // Inactive, malformed content must still block export without invalidating the live grid.
+      branch.incomplete=true;
+    }
+  }
+  return result;
+}
+
+export function worksheetBranchRisk(part:XlsxXmlPart|undefined,sheetId:string,cells:ArrayLike<{reference:string}>) {
   const match=part && locate(part);
-  if(!match)return;
-  return {sheetId,cell:'',kind:'worksheetBranch' as const,cellCount,partPath:part!.path,
+  if(!match || !part)return;
+  return {sheetId,cell:'',kind:'worksheetBranch' as const,cellCount:cells.length,partPath:part.path,
+    origins:origins(part,match,cells),
     selected:match.selected,requires:[...match.requires],canProject:match.safe,
     issues:[{name:'sheetData',risk:'worksheet-data-loss',severity:'critical'}]};
 }
@@ -107,17 +147,24 @@ const gridStructure=new Set([
   'sheet.removeDuplicates','sheet.textToColumns','sheet.setAutoFilterColumn','sheet.filterRange',
 ]);
 const scalar=new Set(['sheet.setCell','sheet.setTypedCell','sheet.setRange']);
-const wrappedCells=new WeakMap<XlsxXmlPart,{row:number;column:number}[]>();
+// A whole row or cell inside an alternate can accept a scalar edit in
+// place. Moving the address would also require moving the dormant branch.
+type WrappedCell={row:number;column:number;nestedValue:boolean};
+const wrappedCells=new WeakMap<XlsxXmlPart,WrappedCell[]>();
 function wrappedValues(part:XlsxXmlPart) {
   const prior=wrappedCells.get(part);
   if(prior)return prior;
   const root:Element=part.tree.children.find((e:Element)=>e.kind==='element')!;
   const ns=root.name.namespaceUri;
   const grid=activeGrid(root,ns);
-  const cells:{row:number;column:number}[]=[];
-  for(const [row,columns] of grid?.columns??[]){
+  const cells:WrappedCell[]=[];
+  if(!grid?.columns||!grid.rows||!grid.parents)return cells;
+  for(const [row,columns] of grid.columns){
+    const sourceRow=grid.rows.get(row);
+    const wrappedRow=grid.parents.get(sourceRow)!==grid.originalData;
     for(const [column,cell] of columns){
-      if(hasGridBranches(cell,ns))cells.push({row,column});
+      const nestedValue=hasGridBranches(cell,ns);
+      if(nestedValue||wrappedRow||grid.parents.get(cell)!==sourceRow)cells.push({row,column,nestedValue});
     }
   }
   wrappedCells.set(part,cells);
@@ -139,14 +186,19 @@ export function assertGridBranchEdit(ast:BranchBook,input:GridInput) {
   if(!part)return;
   const match=locate(part);
   if(!match||match.safe)return;
+  const affected=wrappedValues(part);
+  let hits=affected;
   if(write){
-    const cells=wrappedValues(part);
+    const cells=affected.filter(hit=>hit.nestedValue);
     if(!cells.length)return;
     const start=parseXlsxCellReference((input.startCell??input.cell)!);
     const height=input.values?.length??1,width=input.values?.[0]?.length??1;
-    if(!cells.some(({row,column})=>row>=start.row&&row<start.row+height&&
-      column>=start.column&&column<start.column+width))return;
+    hits=cells.filter(({row,column})=>row>=start.row&&row<start.row+height&&
+      column>=start.column&&column<start.column+width);
+    if(!hits.length)return;
   }
-  throw Object.assign(new Error('工作表包含嵌套或多组兼容数据，无法安全地改写此区域。'),
-    {code:'XLSX_NESTED_GRID_BRANCH',path:part.path});
+  const coordinates=hits.slice(0,32).map(cell=>formatXlsxCellReference(cell));
+  const location=coordinates.length ? ws!.name+'!'+coordinates.join('、')+' ' : '';
+  throw Object.assign(new Error(location+'工作表包含嵌套或多组兼容数据，无法安全地改写此区域。'),
+    {code:'XLSX_NESTED_GRID_BRANCH',path:part.path,coordinates});
 }

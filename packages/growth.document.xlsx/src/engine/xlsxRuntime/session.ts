@@ -99,12 +99,16 @@ function openSession(filePath,originalBytes,options) {
   // Keep the byte baseline of an untouched package. The application and
   // isolated readers resolve an explicit automatic load before publishing
   // the first revision. Inspection sessions can still inspect stored caches.
+  const retainedParts = new Set();
   const load = documentAst.workbook.calculation;
   if (options.calculateOnOpen && load?.fullCalculationOnLoad && load.mode !== 'manual') {
     options.signal?.throwIfAborted();
     const calculated = recalculateXlsxAst(documentAst, { automatic: true }, options);
     options.signal?.throwIfAborted();
     documentAst = calculated.ast;
+    // Keep the exact write set for a later edit, including dependent sheets
+    // whose caches were already current by the time the author made that edit.
+    for (const path of calculated.changedParts) retainedParts.add(path);
   }
   let originalAst = documentAst;
   let handles = new Map();
@@ -147,7 +151,6 @@ function openSession(filePath,originalBytes,options) {
     while (history.length > cursor) releaseHistory(history.pop());
   };
   let historyOffset = 0;
-  const retainedParts = new Set();
   const record = (kind,actor,summary,approved=false) => {
     audit.push(Object.freeze({kind,sessionId,generation:validationGeneration,actor,approved,
       time:new Date().toISOString(),parts:summary?.partCount ?? 0,nodes:summary?.nodeCount ?? 0}));
@@ -170,13 +173,13 @@ function openSession(filePath,originalBytes,options) {
     return createHash('sha256').update(formulaContextKey(options.formulaEnvironment)).digest('base64url');
   };
   let publication = {direction:'initial',result:{}};
-  let receipt, savedParts, savedGeneration=0;
+  let receipt, saveCandidate, savedParts, savedGeneration=0;
   let saveEpoch=0;
   const publish = (result,direction) => {
     publication = {direction,result};
     publications.append(validationGeneration,direction,result);
     verified = undefined;
-    receipt = undefined;
+    saveCandidate = receipt = undefined;
   };
   const approvalKey = randomBytes(32);
   const approvalProof = command => createHmac('sha256',approvalKey)
@@ -267,7 +270,33 @@ function openSession(filePath,originalBytes,options) {
     ? documentAst : reserveXlsxWorkbookSheetIds(documentAst, issuedSheetIdCeiling);
   // Serialization, encrypted serialization and the explicit compiler all run
   // the same plan check. Only the caller responsible for writing confirms it.
-  const serializePackage = () => compileSnapshot().bytes;
+  const serializePackage = context => compileSnapshot({},false,context?.purpose==='save').bytes;
+  // Reuse the explicit command's binding, diagnostics and completion rules.
+  // Only the output being persisted sees this candidate until acknowledgement.
+  function calculateBeforeSave(ast) {
+    const settings=ast.workbook.calculation;
+    if (settings?.mode!=='manual' || !settings.calculateOnSave ||
+        settings.calculationCompleted!==false || ast.source.signatureParts.length) return;
+    const calculation=createCalculationRecord();
+    const {working,result}=applyXlsxTransaction({...snapshot(),ast},{kind:'workbook.recalculate'},{
+      filePath,options:{...options,cellLocator,traceCalculation:calculation.record},validationGeneration,
+      calculateFeed,allocateObjectIdentity:xlsxObjectIdentityAllocation().allocate,planValidation:true});
+    options.signal?.throwIfAborted();
+    return {working,result,calculation};
+  }
+  function adoptSavedCalculation(candidate) {
+    if (!candidate) return;
+    const {working,result,calculation}=candidate;
+    if (result.changed) {
+      documentAst=working.ast;
+      sourceEntries=working.sourceEntries;
+      for (const path of result.changedParts) retainedParts.add(path);
+      validationGeneration++;
+      publish(result,'derived');
+      updateHistorySnapshot();
+    }
+    if (calculation.ran) verified=calculation.finish(validationGeneration,++evaluationEpoch);
+  }
   const checkRevision = expected => {
     if (!documentAst) throw Object.assign(new Error('XLSX document session is closed'),{code:'XLSX_CLOSED'});
     options.signal?.throwIfAborted();
@@ -278,7 +307,7 @@ function openSession(filePath,originalBytes,options) {
   };
   const markClean = () => {
     saveEpoch++;
-    receipt = undefined;
+    saveCandidate = receipt = undefined;
     pending = undefined;
     const ast = serializableAst();
     if (ast !== documentAst) {
@@ -292,12 +321,14 @@ function openSession(filePath,originalBytes,options) {
   };
   const acceptSaved = expected => {
     checkRevision(expected);
-    if (!expected || expected.receiptVersion!==1 || !receipt || receipt.generation !== validationGeneration ||
-        expected.filePath !== filePath || expected.outputHash !== receipt.outputHash ||
-        expected.token !== receipt.token) {
+    const issued=saveCandidate?.token===expected?.token ? saveCandidate : receipt;
+    if (!expected || expected.receiptVersion!==1 || !issued || issued.generation !== validationGeneration ||
+        expected.filePath !== filePath || expected.outputHash !== issued.outputHash ||
+        expected.token !== issued.token) {
       throw Object.assign(new Error('Missing or expired XLSX output receipt'),{code:'XLSX_STALE_REVISION'});
     }
-    savedParts = receipt.parts;
+    savedParts = issued.parts;
+    adoptSavedCalculation(issued.calculated);
     savedGeneration = validationGeneration;
     markClean();
   };
@@ -448,17 +479,18 @@ function openSession(filePath,originalBytes,options) {
     });
   };
 
-  function bindOutput(bytes,parts) {
+  function bindOutput(bytes,parts,ordinary=false,calculated) {
     const outputHash=createHash('sha256').update(bytes).digest('hex');
     const token=createHmac('sha256',approvalKey).update(JSON.stringify([filePath,sessionId,saveEpoch,validationGeneration,outputHash])).digest('base64url');
-    receipt={generation:validationGeneration,outputHash,token,parts};
+    receipt={generation:validationGeneration,outputHash,token,parts,calculated};
+    if (ordinary) saveCandidate=receipt;
     return Object.freeze({...state(),receiptVersion:1,outputHash,token});
   }
 
   // An explicit compatibility export is an isolated AST transaction. It cannot
   // mark the editable workbook saved or replace an existing save receipt.
   function compileSnapshot({mode='incremental',strict=true,target,inspectCompatibility=false,
-      acceptFormulaTextChange=false,acceptCellImageConversion=false,acceptSheetDataProjection=false}={},detached=false) {
+      acceptFormulaTextChange=false,acceptCellImageConversion=false,acceptSheetDataProjection=false}={},detached=false,ordinary=false) {
       const copy=target==='compatible-copy';
       if(target!==undefined && !copy)throw new TypeError('Unknown XLSX compilation target');
       checkRevision();
@@ -468,6 +500,12 @@ function openSession(filePath,originalBytes,options) {
       let ast = serializableAst();
       let inputs=sourceEntries;
       if (ast !== documentAst) planned.add(ast.source.workbookPart);
+      const calculated=ordinary && cursor!==cleanCursor ? calculateBeforeSave(ast) : undefined;
+      if (calculated) {
+        ast=calculated.working.ast;
+        inputs=calculated.working.sourceEntries;
+        for (const path of calculated.result.changedParts) planned.add(path);
+      }
       const compatibility=(copy||inspectCompatibility) ? planCompatibility(ast,options.formulaEnvironment?.locale,options.signal):undefined;
       if(copy){
         const {commands,images,report}=compatibility;
@@ -559,7 +597,7 @@ function openSession(filePath,originalBytes,options) {
             ({sheetId,partPath,cellCount,selected,requires})=>({sheetId,partPath,cellCount,selected,requires}))}),
           ...(copy && compatibility.images.length && {convertedCellImages:compatibility.images}),
           rewritten:copy?compatibility.commands.map(c=>({sheetId:c.sheet,cell:c.cell})):[]}});
-        return copy || detached ? {bytes,report,copy:true} : {bytes,report,revision:bindOutput(bytes,parts)};
+        return copy || detached ? {bytes,report,copy:true} : {bytes,report,revision:bindOutput(bytes,parts,ordinary,calculated)};
       };
       if (originalBytes && mode === 'incremental' && ast === originalAst && sourceEntries === originalEntries) {
         inspect(originalEntries);
@@ -586,7 +624,8 @@ function openSession(filePath,originalBytes,options) {
         total:report.total,blocked:report.blocked,incomplete:report.incomplete,images:images.length,formulas:commands.length,
         ...(report.pivotLoss && {pivotLoss:report.pivotLoss}),
         ...(report.threadLoss && {threadLoss:report.threadLoss}),
-        ...(report.worksheetData && {worksheetData:report.worksheetData}),
+        ...(report.worksheetData && {worksheetData:report.worksheetData,
+          worksheetOrigins:report.worksheetOrigins.map(grid=>({...grid,name:documentAst.worksheets.get(grid.sheetId)?.name}))}),
         examples:places.slice(0,12).map(key=>documentAst.worksheets.get(key.sheetId)?.name+(key.cell?'!'+key.cell:''))};
     }
     if (request.export!==true || !request.expected || request.expected.environmentRevision===undefined)
@@ -812,7 +851,13 @@ function openSession(filePath,originalBytes,options) {
     restoreCleanCursor(){
       checkRevision();
       if(!restoringHistory || saveEpoch>0)throw Object.assign(new Error('Cannot change the saved cursor after initialization'),{code:'XLSX_STALE_REVISION'});
+      if (cursor>0) adoptSavedCalculation(calculateBeforeSave(serializableAst()));
       markClean();
+    },
+    serializeForSave(password) {
+      if (password !== undefined) return session.serializeEncrypted({password,purpose:'save'});
+      if (encryptedSource) throw new Error('Encrypted workbooks require an output password');
+      return serializePackage({purpose:'save'});
     },
     serialize() {
       checkRevision();
@@ -821,24 +866,27 @@ function openSession(filePath,originalBytes,options) {
     },
     save() {
       if (encryptedSource) throw new Error('This session came from an encrypted source; use saveEncrypted to avoid silently writing plaintext');
-      const output = serializePackage();
+      const output = serializePackage({purpose:'save'});
       acceptSaved(session.outputReceipt());
       return output;
     },
     serializeEncrypted(encryptionOptions = {}) {
-      const input=serializePackage();
-      const {parts}=receipt;
+      const {purpose,...encryption}=encryptionOptions;
+      const previous=saveCandidate;
+      const input=serializePackage({purpose});
+      const {parts,calculated}=receipt;
+      saveCandidate=previous;
       receipt=undefined;
       const output=encryptOfficeOpenXmlPackage(input, {
-        ...encryptionOptions,
+        ...encryption,
         cryptography: encryptionOptions.cryptography ?? options.cryptography ?? officeCryptography,
         entropy: encryptionOptions.entropy ?? options.entropy ?? officeEntropy,
       });
-      bindOutput(output,parts);
+      bindOutput(output,parts,purpose==='save',calculated);
       return output;
     },
     saveEncrypted(encryptionOptions = {}) {
-      const output = session.serializeEncrypted(encryptionOptions);
+      const output = session.serializeEncrypted({...encryptionOptions,purpose:'save'});
       acceptSaved(session.outputReceipt());
       encryptedSource = true;
       return output;
@@ -1243,7 +1291,7 @@ function openSession(filePath,originalBytes,options) {
       rtdProjection = undefined;
       publication = {direction:'closed',result:{}};
       printCache = undefined;
-      receipt = savedParts = undefined;
+      saveCandidate = receipt = savedParts = undefined;
       documentAst = undefined;
       history = [];
       cursor = 0;

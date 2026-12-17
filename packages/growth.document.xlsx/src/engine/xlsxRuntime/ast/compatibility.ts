@@ -81,7 +81,7 @@ export function compatibilityPage(ast:Workbook,query:Query,locale?:string,signal
         issues:[{risk:'thread-loss',reason:'threaded-comments'}]});
     }
     start+=threads.length;
-    const grid=worksheetBranchRisk(sheet.partPath?ast.source?.xmlParts.get(sheet.partPath):undefined,id,sheet.cells.length);
+    const grid=worksheetBranchRisk(sheet.partPath?ast.source?.xmlParts.get(sheet.partPath):undefined,id,sheet.cells);
     if(grid){
       if(start>=offset){
         if(scanned>=scanLimit||items.length>=limit)
@@ -164,7 +164,8 @@ export function planCompatibility(ast:Workbook,locale?:string,signal?:AbortSigna
     ...(timelineCount>0 && {pivotLoss:{timelineCaches:timelineCount,reports:affected.size,
       slicers:slicers.size,charts:charts.size,examples:pivotExamples}}),
     ...(threadCount>0 && {threadLoss:{threads:threadCount,messages:messageCount,authors:authors.size,examples:threadExamples}}),
-    ...(worksheetBranches.length && {worksheetData:{sheets:worksheetBranches.length,
+    ...(worksheetBranches.length && {worksheetOrigins:worksheetBranches.map(({sheetId,partPath,canProject,origins})=>
+      ({sheetId,partPath,canProject,origins})),worksheetData:{sheets:worksheetBranches.length,
       cells:worksheetBranches.reduce((n,grid)=>n+grid.cellCount,0),
       protectedSheets:worksheetBranches.filter(grid=>ast.worksheets.get(grid.sheetId)?.protectedRanges?.some(
         range=>range.securityDescriptors?.length)).length,

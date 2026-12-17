@@ -129,9 +129,20 @@ export async function checkXlsxFormulaGroups({openOffice,reopenSavedOffice,saveD
   await until(async () => (await audit('B25')).formula === mixed, 'commit the literal array source to the native AST');
   const recalculate = ribbon + ' button[aria-label="重新计算"]:not(:disabled)';
   await until(() => evaluate('Boolean(' + ui(recalculate) + ')'), 'the workbook recalculation button is ready');
-  const beforeCalculation = await revision();
+  const trace = async () => (await host.runtime.dispatch('document.preview', {
+    id: await activeDocument(),view:'xlsx-agent-ast',selector:{scope:'calculation',sheetId:auditId,cell:'B25'},
+  })).content.xlsx;
+  const beforeCalculation = await trace();
+  const beforeRevision = await revision();
   await mouseClick(recalculate);
-  await until(async () => await revision() > beforeCalculation, 'workbook recalculation commits its native revision');
+  // A complete pass that confirms all cached values should not add a history step.
+  await until(async () => (await trace()).evaluationEpoch > beforeCalculation.evaluationEpoch,
+    'the engine published a new calculation report');
+  const afterCalculation = await trace();
+  assert.equal(afterCalculation.generation,beforeCalculation.generation);
+  assert.equal(await revision(),beforeRevision);
+  assert.notEqual(afterCalculation.execution,'unverified');
+  console.log('Recalculated B25',afterCalculation.execution,beforeCalculation.evaluationEpoch,afterCalculation.evaluationEpoch);
   const rendered = async (sheetName, ref, expected) => {
     const tab = sel('.worksheet-tab', sheetName);
     if (await evaluate(ui(tab) + '?.getAttribute("aria-selected") !== "true"')) {

@@ -13,6 +13,7 @@ export type NativeSession = {
   undo(): boolean;
   redo(): boolean;
   serialize(): Uint8Array;
+  serializeForSave?(password?: string): Uint8Array | Promise<Uint8Array>;
   serializeEncrypted?(options: DocumentFields): Promise<Uint8Array> | Uint8Array;
   readWorkbookPage?(request: DocumentFields): unknown;
   readWorkbookView?(request: DocumentFields): unknown;
@@ -195,8 +196,8 @@ export class NativeFormat implements DocumentEngine {
     if (options?.password !== undefined && !native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
     if (!native || options?.password === undefined && unchanged && this.driver.originalIfUnchanged) return source.bytes;
     const password = options?.password ?? source.password;
-    const serialized = password !== undefined && native.serializeEncrypted
-      ? native.serializeEncrypted({ password }) : native.serialize();
+    const serialized = options?.saveId && native.serializeForSave ? native.serializeForSave(password)
+      : password !== undefined && native.serializeEncrypted ? native.serializeEncrypted({ password }) : native.serialize();
     const bytes = serialized instanceof Uint8Array ? serialized : await serialized;
     const revision = native.outputReceipt?.();
     if (revision) this.receipts.set(bytes, {id, revision});
