@@ -350,6 +350,10 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         legacyArrayMembers, legacyArrays, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers} =
         indexXlsxModel(workbook, models, sharedStrings, options);
     const reverseGraph = reuse?.reverseGraph ?? reverseDependencies(graph, signal);
+    // Report completed phases separately. A sorted address is not evidence
+    // of evaluation. Only a cache miss entering readCalculatedCell is claimed.
+    const observe=options.observeCalculation;
+    observe?.({stage:'bound',formulas:formulas.size,parsed:parsedFormulas,reverseKeys:reverseGraph.size});
     const bindingDiagnostics = options.captureBindings ? diagnostics.slice() : undefined;
     const state = new Map();
     const order = [];
@@ -357,7 +361,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     const clock = typeof options.clock?.now === 'function' ? { now: () => calculationTime ??= options.clock.now() } : undefined;
     const hyperlinkTargets = new Map();
     const context = {
-        workbook, sharedStrings, formulas, graph, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(),
+        workbook, sharedStrings, formulas, graph, results, storedValue, state, order, diagnostics, sheetById, referenceContext, solverReports:new Map(), observe,
         resolvedAddresses: options.snapshot && !reuse && !options.captureBindings ? new Map() : undefined,
         forecastCache:{}, snapshot: options.snapshot, clock, legacyArrays, legacyArrayMembers, dynamicArrays, dynamicRanges, spillBlockers, spillSources, arrayFollowers, preserveUnavailable: options.preserveUnavailable,
         unavailable: new Set(), unavailableDetails: new Map(), namesInProgress: new Set(), entityResults: new Map(),
@@ -413,6 +417,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
         : [...new Set([...changed.map(([sheetId, reference]) => cellKey(sheetId, canonicalCell(reference))),
             ...affectedFormulaCells(changed, reverseGraph, wideRanges, signal)])].filter(key => formulas.has(key));
     const active = targets.filter(key => !options.skipDataTables || formulas.get(key).cell.formula.kind !== 'dataTable');
+    observe?.({stage:'propagated',roots:changed?.length,targets:active.length});
     calculateXlsxNumericIterations(workbook.calculation,active,graph,reverseGraph,formulas,cells,(key,iterationGuesses)=>{
         const formula=formulas.get(key);
         return evaluateAst(formula.ast,formula.item,{...context,formulaTrace:undefined,cell:formula.cell,iterationGuesses});
@@ -434,6 +439,7 @@ export function calculateXlsxModel(workbook, models, sharedStrings, options = {}
     }
     progress('calculate',active.length,active.length);
     signal?.throwIfAborted();
+    observe?.({stage:'complete',executions:order.length,unavailable:context.unavailable.size});
     // Publish a complete binding plan only after evaluation and cancellation checks.
     if (reuse && options.captureBindings) options.captureBindings({...reuse,versions,sensitive});
     if (!reuse && scalarOnly && options.captureBindings) {
@@ -559,6 +565,11 @@ function readCalculatedCell(key, context) {
         context.diagnostics.push(Object.freeze({kind:'depth-limit',cell:key}));
         return error('#CALC!');
     }
+    if (context.observe) {
+        const ready=(context.graph.get(key) ?? []).every(predecessor=>
+            !context.formulas.has(predecessor) || context.state.get(predecessor)==='done');
+        context.observe({stage:'claimed',key,ready});
+    }
     context.state.set(key, 'visiting');
     const formula = context.formulas.get(key);
     let result;
@@ -617,6 +628,7 @@ function readCalculatedCell(key, context) {
     context.results.set(key, result);
     context.state.set(key, 'done');
     context.order.push(key);
+    context.observe?.({stage:'evaluated',key});
     return result;
 }
 
