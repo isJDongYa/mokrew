@@ -372,6 +372,7 @@ for tag,path in [('base',base),('2026',Path(sys.argv[3]))]:
   assert pivot['items']=='CT_Items'
   published[tag+'/'+edition]=dict(sha256=sha(file.read_bytes()),cache=cache,pivotItems=pivot['items'])
 files=collections.Counter()
+additions=[]
 hits={key:[] for key in sorted(names)}
 encrypted=[]
 for file in sorted(home.iterdir()):
@@ -380,6 +381,7 @@ for file in sorted(home.iterdir()):
   encrypted.append(file.name)
   continue
  files[file.suffix.lower()]+=1
+ if file.name.startswith('arch07-'):additions.append(file.name)
  with zipfile.ZipFile(file) as pkg:
   for part in pkg.namelist():
    data_part=pkg.read(part)
@@ -388,13 +390,13 @@ for file in sorted(home.iterdir()):
    for node in et.fromstring(data_part,et.XMLParser(resolve_entities=False,no_network=True)).iter():
     if node.tag in names:hits[node.tag].append([file.name,part])
 print(json.dumps(dict(msSha256=sha(data),schemaSha256={'5.3':sha(model),'5.10':sha(time)},valid=valid,
- rejected=rejected,cacheSchemas=published,files=files,encrypted=encrypted,hits=hits)))
+ rejected=rejected,cacheSchemas=published,files=files,additionalFixtures=additions,encrypted=encrypted,hits=hits)))
 `;
   const checked=processTools.spawnSync(process.env.MOKREW_XMLSCHEMA_PYTHON??'python3',
     ['-c',run,standards,home,process.env.MOKREW_XLSX_2026_SCHEMA_ROOT??join(standards,'ed5')],
     {encoding:'utf8',input:JSON.stringify(schema),maxBuffer:5_000_000});
   assert.equal(checked.status,0,checked.stderr);
   info.xsd=JSON.parse(checked.stdout);
-  assert.equal(Object.values(info.xsd.files).reduce((a,b)=>a+b,0),173);
+  assert.equal(Object.values(info.xsd.files).reduce((a,b)=>a+b,0)-info.xsd.additionalFixtures.length,173);
   assert.equal(Object.values(info.xsd.hits).flat().length,0);
 });

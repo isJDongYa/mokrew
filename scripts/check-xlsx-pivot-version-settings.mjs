@@ -456,7 +456,9 @@ for label,part,xml,valid in json.load(sys.stdin):
  assert bad==int(not valid),(label,part,bad)
 filterType=et.parse(str(sml),parser).find('{'+xs+'}simpleType[@name="ST_PivotFilterType"]')
 filters={v.get('value') for v in filterType.iter('{'+xs+'}enumeration')}
-section=ms.split('2.6.95 CT_PivotFilter')[-1].split('2.6.96 CT_PivotTableUISettings')[0]
+sections=re.findall(r'^2\.6\.95[ \t]*CT_PivotFilter[ \t]*\n(.*?)^2\.6\.96[ \t]*CT_PivotTableUISettings[ \t]*$',ms,re.M|re.S)
+assert len(sections)==1,'Cannot uniquely identify the pivot filter clause'
+section=sections[0]
 whole=set(re.findall(r'^([A-Za-z][A-Za-z0-9]+) \(',section,re.M)) & filters
 print(json.dumps(dict(msSha256=hashlib.sha256(doc).hexdigest(),smlSha256=hashlib.sha256(sml.read_bytes()).hexdigest(),
  files=len(files),zips=unpacked,stats=stats,hosts=hosts,wholeDay=sorted(whole),otherFilters=sorted(filters-whole))))
