@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { NativeFormat, resourceUrl } from '@mokrew/document/native';
+import { DocumentDevice, NativeFormat, resourceUrl } from '@mokrew/document/native';
 import { hasLegacySpreadsheetBof, inspectOfficeCompoundContainer } from '@mokrew/document/opc/ooxml/encryption';
 import { hasOoxmlZipSignature } from '@mokrew/document/opc/opc/package';
 import type { WorkbookPackageView, WorkbookSourceView } from '@mokrew/contracts/spreadsheet-package';
@@ -11,12 +11,15 @@ import { resolveSheetFont, sheetTextFont } from '@mokrew/document/xlsx/text-layo
 
 const release = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
-export function create(drawing?: CanvasEnvironment, files?: Pick<FileEnvironment,'existsSync'>,
+export function create(drawing?: CanvasEnvironment | null, files?: Pick<FileEnvironment,'existsSync'>,
   processes?: Pick<ProcessEnvironment,'spawn'>) {
   const ocr=files&&processes?imageRecognition(processes.spawn,files.existsSync):undefined;
   const workbookSessions = new Map<string, () => number>();
   const openWorksheetCount = () => [...workbookSessions.values()].reduce((total, count) => total + count(), 0);
+  const device = drawing === undefined ? undefined : new DocumentDevice(drawing ?? undefined, '工作表网格绘制',
+    request => ['grid', 'drawing-hit', 'selection-locate', 'print', 'print-band-preview', 'camera'].includes(String(request.view)));
   return new NativeFormat('xlsx', {
+    device,
     policy: target => [
       {rule:'date-epoch',behavior:'workbook-date-system',basis:'document'},
       {rule:'calculation',behavior:'workbook-calculation-mode',basis:'document'},
@@ -31,7 +34,7 @@ export function create(drawing?: CanvasEnvironment, files?: Pick<FileEnvironment
       if (!compound && !hasOoxmlZipSignature(bytes)) throw new Error('未找到 OOXML ZIP 文件签名，无法打开工作簿。');
       if (compound && compound.kind !== 'encrypted') throw new Error('OLE 复合文件缺少可识别的 Excel 工作簿或 Office 加密记录。');
       const engine = await import('./engine/xlsxRuntime/session.js');
-      const canvas = drawing && await drawing.context();
+      const canvas = await device?.context().catch(() => undefined);
       const measure = canvas?.createCanvas(1, 1).getContext('2d');
       const families=new Map<string,ReturnType<typeof resolveSheetFont>>();
       const layoutMetrics = measure && canvas && {

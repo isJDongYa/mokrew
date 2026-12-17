@@ -4,7 +4,7 @@ import { canvasSand, file, processSand } from '@mokrew/contracts/environment-tra
 import type { Wiring } from '@mokrew/growth';
 
 export function start(wiring: Wiring) {
-  return Object.assign(create(wiring.use(canvasSand), wiring.use({...file,operations:['existsSync']}),
+  return Object.assign(create(wiring.optional(canvasSand) ?? null, wiring.use({...file,operations:['existsSync']}),
     wiring.use({...processSand,operations:['spawn']})), { createBlankXlsx });
 }
 export function release(owner: ReturnType<typeof create>) { return owner.release() }
