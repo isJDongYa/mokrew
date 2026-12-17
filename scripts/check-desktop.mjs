@@ -752,6 +752,7 @@ try {
       accessibleReading: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfAccessibleReadingDesktop'],
       pdfNativeAccessibility: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfNativeAccessibilityDesktop'],
       pdfVoiceOver: ['./check-pdf-accessible-reading-desktop.mjs', 'pdfAccessibleReadingFixtures', 'checkPdfVoiceOverDesktop'],
+      pdfLateTile: ['./check-pdf-late-tile-desktop.mjs', 'pdfLateTileFixtures', 'checkPdfLateTileDesktop'],
       pdfCoreTileSwitch: ['./check-pdf-raster-tiles-desktop.mjs', 'pdfCoreTileSwitchFixtures', 'checkPdfCoreTileSwitchDesktop'],
       rasterTiles: ['./check-pdf-raster-tiles-desktop.mjs', 'pdfRasterTileFixtures', 'checkPdfRasterTilesDesktop'],
       pathHit: ['./check-pdf-path-hit-desktop.mjs', 'pdfPathHitFixtures', 'checkPdfPathHitDesktop'],
