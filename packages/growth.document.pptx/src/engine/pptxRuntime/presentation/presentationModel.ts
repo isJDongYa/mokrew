@@ -7,7 +7,7 @@ import { readPptxExtendedProperties } from '../parser/extendedProperties.js';
 import { pptxPackageProperties } from '../parser/customPropertyValue.js';
 import { readPptxLegacyThread } from './commentThread.js';
 import { readPptxSlideCreationId } from './slideCreationId.js';
-import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
+import { resolveSlideGeometry as resolveDrawingShapeGeometry } from '../presentation/slideGeometry.js';
 import { masterPlaceholderType, matchPptxSlot } from '../ast/placeholder.js';
 import { capturePptxTiming } from '../ast/timingModel.js';
 import { OOXML_NAMESPACE } from '@mokrew/document/opc/ooxml/namespaces';

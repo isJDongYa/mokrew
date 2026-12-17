@@ -37,6 +37,8 @@ export function editPptxShapeGeometry(shape: Shape, command: Change) {
     if (!('paths' in geometry) || !geometry.paths.length) throw new RangeError('Missing PPTX shape outline');
     return { field: 'geometryPreset', geometry };
   }
+  if (shape.geometry && 'unavailable' in shape.geometry)
+    throw new Error('PPTX path unavailable: cyclic geometry guide');
   const adjustment = command.kind === 'presentation.setShapeAdjustment';
   const lock = adjustment ? 'noAdjustHandles' : 'noEditPoints';
   if (shape.locks?.[lock]) throw new Error('PPTX shape geometry is locked (' + lock + ')');

@@ -375,6 +375,7 @@ export function* renderPageSteps(source: Source, slide: Props, options: Props, s
         }
       }
       else {
+        if (shape.geometry?.unavailable) limitations.add(shape.geometry.unavailable.reason + ':' + shape.id);
         const paths: Props[] = shape.geometry?.paths ?? [];
         const fill = paint(ctx, shape.fill, w, h);
         // A static frame uses the poster. Reading the stream here would

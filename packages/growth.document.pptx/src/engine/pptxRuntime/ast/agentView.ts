@@ -53,7 +53,7 @@ export type Shape = Fields & {
   readonly zoom?:PptxZoom;
   readonly drawingExtensions?: readonly import('./drawingExtensions.js').DrawingExtension[];
   readonly designMetadata?: import('./designMetadata.js').DesignMetadata;
-  readonly geometry?: DrawingGeometrySource & { readonly handles?: readonly unknown[] };
+  readonly geometry?: DrawingGeometrySource & { readonly handles?: readonly unknown[]; readonly unavailable?: Fields };
   readonly id: string;
   readonly type: string;
   readonly name?: string;
@@ -199,6 +199,7 @@ function shapeGeometrySelection(shape: Shape, options: Fields, offset: number, l
     ({ path, width, height, fill, stroke, stepCount: commands.length });
   const summary = {
     kind: geometry.kind, preset: geometry.preset, pathCount: paths.length,
+    ...(geometry.unavailable ? {unavailable:geometry.unavailable} : {}),
     adjustments: window(geometry.adjustments, offset, limit, guide => guide),
     handles: window(geometry.handles ?? [], offset, limit, (_, handle) => ({
       handle, axes: drawingShapeHandleAxes(geometry, bounds.width, bounds.height, handle),

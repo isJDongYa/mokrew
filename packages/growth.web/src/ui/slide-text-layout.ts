@@ -71,7 +71,8 @@ export function configureSlideTextBox(box: HTMLElement, layout: Fields, pointSiz
 
 export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fields,
   configured: ReturnType<typeof configureSlideTextBox>, showClipping?: (clipped: boolean) => void, signal?: AbortSignal,
-  paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map(), measured?: unknown, source = ''): void {
+  paragraphTabs: ReadonlyMap<Element, SlideTabLayout> = new Map(), measured?: unknown, source = '') {
+  let pending:Promise<unknown>|undefined;
   let frame=measured as SlideFrame | undefined;
   const makePainter=()=>frame?.lines?.length && source ? slideFramePainter(box,shape,frame,source) : undefined;
   let paint=makePainter();
@@ -123,7 +124,7 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
     deferredColumns = columns.length > 0;
   };
   const check = () => {
-    if (!box.clientWidth || !box.clientHeight || box.hasAttribute('data-slide-text-composing')
+    if (pending || !box.clientWidth || !box.clientHeight || box.hasAttribute('data-slide-text-composing')
       || box.querySelector(':scope > .document-inline-input')) return;
     const selection = box.hasAttribute('data-slide-inline-editor') ? slideInlineSelection(box) : undefined;
     const wasMeasured = box.dataset.slideTextOwner==='engine';
@@ -194,6 +195,7 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
   };
   if (measured) box.addEventListener('slide-resize-frame', event=>{
     const selection=box.hasAttribute('data-slide-inline-editor') ? slideInlineSelection(box) : undefined;
+    pending=undefined;
     paint?.clear();
     frame=((event as CustomEvent).detail ?? measured) as SlideFrame;
     paint=makePainter();
@@ -202,6 +204,25 @@ export function fitSlideTextBox(box: HTMLElement, shape: HTMLElement, layout: Fi
   },{signal});
   box.addEventListener('slide-text-layout', check, { signal });
   observeSlideTextLayout(box, check, signal, sizing ? shape.parentElement : undefined);
+
+  // Restore the single logical run before patching its text. Keep the last
+  // confirmed scale while the engine measures the candidate revision.
+  return (content:string, probe?:Promise<unknown>, restore=false)=>{
+    paint?.clear();
+    source=content;
+    pending=probe;
+    frame=restore ? measured as SlideFrame : undefined;
+    paint=makePainter();
+    if (!probe) return;
+    const accept=(data?:unknown)=>{
+      if (pending!==probe || signal?.aborted || !box.isConnected) return;
+      pending=undefined;
+      frame=data as SlideFrame|undefined;
+      paint=makePainter();
+      check();
+    };
+    void probe.then(accept,()=>accept());
+  };
 }
 
 // One font observer per document. A font can be requested long after the

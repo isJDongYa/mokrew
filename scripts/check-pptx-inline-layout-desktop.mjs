@@ -250,14 +250,15 @@ export async function checkPptxInlineLayout(context) {
   const editor = box + slideTextEditor;
   const scaleBox = canvas(2) + ' [data-slide-text-object="slide:5"] > .slide-text-box';
   const scale = () => evaluate(`Number(${ui(scaleBox)}?.style.getPropertyValue('--slide-text-scale'))`);
-  const originalScale = await until(() => scale(), 'measure the authored autofit geometry');
+  const measured = () => evaluate(ui(scaleBox)+'?.dataset.slideTextOwner==="engine"');
+  const originalScale = await until(async () => await measured() && scale(), 'measure the authored autofit geometry');
   const original = (await native(2, '5')).text;
   await edit(shrink, editor);
   const extension = ' Verify south gate access.'.repeat(10);
   await input(extension);
   const liveScale = await until(async () => {
     const value = await scale();
-    return value > 0 && value < originalScale - .03 && value;
+    return value > 0 && value < originalScale - .03 && await measured() && value;
   }, 'font shrink-to-fit recalculates while the caret is still in the original line boxes');
   await shot('pptx-081-live-shrink');
   await page(1);
@@ -270,7 +271,10 @@ export async function checkPptxInlineLayout(context) {
   await reopenSavedOffice(flow, canvas());
   assert.equal((await native(2, '5')).text, original + extension);
   await page(2);
-  await until(async () => Math.abs(await scale() - liveScale) < .03, 'reopened text fits the original geometry');
+  await until(async () => await measured() && Math.abs(await scale() - liveScale) < .03, 'reopened text fits the original geometry');
+  const reopened = await scale();
+  assert.equal(reopened, liveScale);
+  console.log('Reopened shrink', JSON.stringify({ originalScale, liveScale, reopened }));
   await shot('pptx-081-reopened-shrink');
   preserve(flow);
   passed('PPTX-081 live autofit and page switch');

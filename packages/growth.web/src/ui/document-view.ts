@@ -10707,6 +10707,10 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
       const directFill = obj(shape.fill);
       const effectiveFill = directFill.kind === 'group' ? inheritedFill : directFill;
       const geometry = obj(shape.geometry);
+      if (geometry.unavailable && documentSurface) {
+        node.dataset.slideGeometryUnavailable = text(obj(geometry.unavailable).reason);
+        node.title = local(['自定义几何公式循环，当前显示矩形外观。','Circular geometry reference. Showing a rectangle.']);
+      }
       const preset = text(shape.preset ?? geometry.preset);
       if (preset) node.dataset.shapePreset = preset;
       const stroke = color(obj(shape.line).color) || color(obj(obj(shape.line).fill).color);
@@ -11279,8 +11283,35 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           pointSize(typeof inset === 'number' ? inset : fallback);
       }
       const paragraphTabs = new Map<Element, SlideTabLayout>();
+      const measuredFrame=source==='slide' && typeof shape.id==='string' ? obj(item.textFrames)[shape.id] : undefined;
+      const textCommand=(edited:Fields[],slideId:string,shapeId:string):Fields|undefined=>{
+        const formatted=!protectedText && !sameSlideTextFormatting(paragraphs,edited);
+        const replacements=formatted?[]:slideCharacterEdits(inlineParagraphs,edited);
+        if(!formatted && !replacements.length)return;
+        return formatted
+          ? {kind:'presentation.setShapeText',slideId,shapeId,paragraphs:slideAuthoredParagraphs(edited)}
+          : {kind:'presentation.setShapeTextCharacters',slideId,shapeId,replacements};
+      };
       let renderedText: Fields[] | undefined;
+      let draftFrame:ReturnType<typeof fitSlideTextBox>|undefined;
+      let measureDraft:AbortController|undefined;
       const renderShapeText = (source: Fields[]) => {
+        if (measuredFrame && draftFrame && canEditText && request && !protectedText) {
+          measureDraft?.abort();
+          const command=textCommand(source,text(item.id),text(shape.id));
+          if (!command) draftFrame(shapeText,undefined,true);
+          else {
+            const value=source.map(p=>list(p.runs).map(r=>text(r.text)).join('')).join('\n');
+            const revision=document?.revision;
+            measureDraft=new AbortController();
+            const signal=AbortSignal.any([request.signal,measureDraft.signal]);
+            const probe=get({view:'presentation-frame-text',revision,command},signal).then(plan=>{
+              if (!signal.aborted && document?.revision===revision && plan.document.revision===revision)
+                return plan.content.frame;
+            });
+            draftFrame(value,probe);
+          }
+        }
         const previous = renderedText;
         if (canEditText && !protectedText && number(layout.columns) <= 1) renderedText = source;
         if (previous && !paragraphTabs.size && updateSlideRunText(textBox, previous, source)) {
@@ -11639,12 +11670,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             }
             return;
           }
-          const formatted=!protectedText && !sameSlideTextFormatting(paragraphs,edited);
-          const replacements=formatted?[]:slideCharacterEdits(inlineParagraphs,edited);
-          if(!formatted && !replacements.length)return;
-          let command:Fields=formatted
-            ? {kind:'presentation.setShapeText',slideId,shapeId,paragraphs:slideAuthoredParagraphs(edited)}
-            : {kind:'presentation.setShapeTextCharacters',slideId,shapeId,replacements};
+          let command=textCommand(edited,slideId,shapeId);
+          if (!command) return;
           if(reviewingFit(slideId,shapeId) && document && request) {
             const revision=document.revision,signal=request.signal;
             const plan=await get({view:'presentation-text-fit',command,revision},signal);
@@ -11741,8 +11768,8 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           }
           if (indicator) indicator.hidden = !clipped;
         } : undefined;
-        fitSlideTextBox(textBox, node, layout, textFlow, showClipping, request?.signal, paragraphTabs,
-          source==='slide' && typeof shape.id==='string' ? obj(item.textFrames)[shape.id] : undefined,shapeText);
+        draftFrame=fitSlideTextBox(textBox, node, layout, textFlow, showClipping, request?.signal, paragraphTabs,
+          measuredFrame,shapeText);
       }
       return node;
     };

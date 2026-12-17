@@ -849,6 +849,8 @@ try {
       slideWindows: ['./check-pptx-view-pair-desktop.mjs', 'slideWindowsFixtures', 'checkSlideWindows'],
       taskLifetime: ['./check-pptx-task-lifetime-desktop.mjs', 'taskLifetimeFixtures', 'checkTaskLifetime'],
       chartAlone: ['./check-pptx-workbook-inputs-desktop.mjs', 'sourceSamples', 'checkChartAlone'],
+      sceneBoundaries: ['./check-pptx-scene-boundaries-desktop.mjs','sceneBoundaryFixtures','checkSceneBoundariesDesktop'],
+      mediaArrival: ['./check-pptx-media-arrival-desktop.mjs','mediaArrivalFixtures','checkMediaArrivalDesktop'],
       expressionFlow: ['./check-pptx-expression-flow-desktop.mjs', 'expressionFlowFixtures', 'checkExpressionFlow'],
       flowViews: ['./check-pptx-flow-views-desktop.mjs', 'flowViewFixtures', 'checkFlowViews'],
       measureEnvironment: ['./check-pptx-measurement-desktop.mjs', 'measureSamples', 'checkMeasurement'],

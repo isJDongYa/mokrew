@@ -318,10 +318,13 @@ function attachSession(filePath, input, options, { ast: initialAst, entries: ini
     if (documentAst.identityConflicts?.length && ['shape-clipboard', 'slide-clipboard'].includes(previewOptions.view)) {
       throw new Error(documentAst.identityConflicts[0].message);
     }
-    if (previewOptions.view==='presentation-frame-resize') {
+    if (previewOptions.view==='presentation-frame-resize' || previewOptions.view==='presentation-frame-text') {
       assertEditable();
       const {command,signal}=previewOptions;
-      if (command?.kind!=='presentation.setShapeTransform' || !command.bounds) throw new TypeError('请选择一个文字框。');
+      if (previewOptions.view==='presentation-frame-resize'
+          ? command?.kind!=='presentation.setShapeTransform' || !command.bounds
+          : !['presentation.setShapeTextCharacters','presentation.setShapeText'].includes(command?.kind))
+        throw new TypeError('请选择一个文字框。');
       const candidate=applyPptxTransaction(snapshot(),command,{...options,signal,dryRun:true},revision);
       const source={ast:candidate.ast,entries:candidate.sourceEntries,snapshot:sessionId+'@'+revision};
       const page=createFrameProjection()(source,candidate.ast.presentation,command)

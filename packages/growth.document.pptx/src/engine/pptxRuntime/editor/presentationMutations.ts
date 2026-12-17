@@ -74,7 +74,7 @@ import { PPTX_DRAWING_ACTION_DEFAULTS, PPTX_RELATIVE_SHAPE_ACTIONS, readPptxActi
 import { validateSafePptxHyperlinkTarget } from '../presentation/editorTextTransition.js';
 import { replacePptxParagraphText } from '../ast/replaceTextRuns.js';
 import { pptxAspectRatioMatches } from '../presentation/aspectRatio.js';
-import { resolveDrawingShapeGeometry } from '@mokrew/document/drawing/shape-geometry';
+import { resolveSlideGeometry as resolveDrawingShapeGeometry } from '../presentation/slideGeometry.js';
 import { normalizeSlideBackground } from '../presentation/slideBackground.js';
 import { normalizePictureFillPlacement } from '../ast/pictureFills.js';
 import { stagePptxPictureFill } from './shapePictureFill.js';
