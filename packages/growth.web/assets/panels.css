@@ -4061,11 +4061,18 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
 :is(.worksheet-fill-options, .worksheet-paste-options, .worksheet-painter-options)[hidden] { display: none }
 .worksheet-drawing:not([data-pivot-control]):has(.worksheet-drawing-handles),
 .worksheet-drawing[data-pivot-control] :is(.worksheet-slicer-caption,.worksheet-timeline-caption) { touch-action: none }
-.worksheet-drawing.office-active-object:has(.worksheet-drawing-handles) { overflow: visible; z-index: 1; cursor: move }
+.worksheet-drawing:is(.office-active-object,.worksheet-selected-peer):has(.worksheet-drawing-handles) { overflow: visible; z-index: 1; cursor: move }
+.worksheet-grid[data-object-marquee], .worksheet-grid[data-object-marquee] * { cursor: crosshair !important }
+.worksheet-object-marquee { position: absolute; border: 1px dashed var(--sheet-active-outline); background: var(--accent-fill); pointer-events: none; z-index: 9 }
+.worksheet-selected-peer { outline: 1px solid var(--sheet-active-outline) }
+.sheet-object-strip { display: flex; position: absolute; z-index: 9; padding: 3px; max-width: 100%; overflow: auto; gap: 2px;
+  background: var(--raised); border-radius: 6px; box-shadow: var(--shadow); border: 1px solid var(--line) }
+.sheet-object-strip[hidden] { display: none }
+.sheet-object-strip > button { width: 24px; height: 24px; flex: none }
 .worksheet-drawing { --sheet-object-grip: calc(8px / var(--sheet-axis-zoom, 1)); }
 .worksheet-drawing-handles { position: absolute; inset: 0; pointer-events: none }
 .worksheet-drawing > .worksheet-drawing-handles { z-index: 2 }
-.worksheet-drawing:not(.office-active-object) > .worksheet-drawing-handles,
+.worksheet-drawing:not(.office-active-object,.worksheet-selected-peer) > .worksheet-drawing-handles,
 .worksheet-drawing[data-sheet-cropping] > .worksheet-drawing-handles { display: none }
 .worksheet-drawing-rotate {
   display: none; position: absolute; z-index: 2; left: 50%; top: calc(-24px / var(--sheet-axis-zoom, 1)); transform: translateX(-50%);
@@ -4074,14 +4081,14 @@ button.worksheet-slicer-item { color:inherit; cursor:pointer; text-align:start; 
   background: var(--raised); border-radius: 50%; pointer-events: auto; cursor: grab; touch-action: none;
 }
 .worksheet-drawing-rotate svg { width: 100%; height: 100% }
-.worksheet-drawing.office-active-object:not([data-sheet-cropping]) > .worksheet-drawing-rotate { display: grid; place-items: center }
+.worksheet-drawing:is(.office-active-object,.worksheet-selected-peer):not([data-sheet-cropping]) > .worksheet-drawing-rotate { display: grid; place-items: center }
 .worksheet-drawing-origin { position: absolute; z-index: 5; pointer-events: none; border: 1px dashed var(--sheet-active-outline); }
 .worksheet-drawing-readout { z-index: 8; pointer-events: none; }
 .worksheet-drawing[data-drawing-drag] { opacity: .82; }
 .worksheet-drawing-handle {
   position: absolute; inset: auto; padding: 0; min-block-size: 0; min-inline-size: 0;
   block-size: var(--sheet-object-grip); inline-size: var(--sheet-object-grip);
-  border: 1px solid #3178cf; border-radius: 2px; background: #fff; pointer-events: auto; touch-action: none;
+  border: 1px solid #3178cf; border-radius: 50%; background: #fff; pointer-events: auto; touch-action: none;
 }
 .worksheet-drawing-handle[data-x="left"] { left: 0; transform: translateX(-40%) }
 .worksheet-drawing-handle[data-x="right"] { right: 0; transform: translateX(40%) }

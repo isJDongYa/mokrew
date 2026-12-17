@@ -42,6 +42,8 @@ import { sheetFontFlags } from './sheet-edit-controls.js';
 import type { Anchor, MenuAction } from './dom.js';
 import { worksheetTabInteractions } from './sheet-tab-interactions.js';
 import { worksheetTabStrip } from './sheet-tab-strip.js';
+import { worksheetObjectSelection } from './sheet-object-selection.js';
+import { arrangeDrawings, anchorCommand } from './sheet-drawing-arrange.js';
 import { installSheetDrawingEditor } from './sheet-drawing-edit.js';
 import type { DrawingBox } from './sheet-drawing-edit.js';
 import { positionValidationPrompt, type SheetValidationRule, type SheetValidationCollection } from './sheet-validation.js';
@@ -3906,7 +3908,26 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
       node.replaceChildren(live);
     }).catch(()=>{ /* Retain the native camera fallback picture. */ });
   }
+  function objectModels(ids:string[]) {
+    const drawings=new Map((current?.sheet.drawings??[]).map(d=>[d.id,d]));
+    return ids.map(id=>drawings.get(id)).filter((item):item is Fields=>!!item);
+  }
+  const objectSelection=worksheetObjectSelection(grid,{
+    signal:options.signal,nodes:drawingActivators,label,primary:()=>drawnSelection?.node,focus:focusGrid,clear:clearDrawingSelection,
+    available:()=>!!(options.editable&&current&&!print&&!entry&&!writing&&!composing&&!cellDrag&&!rangeDrag&&!fillDrag),
+    editable:()=>!!changeAxis&&(!current?.sheet.protection?.sheet||current.sheet.protection.objects===false),
+    changed:ids=>{
+      const first=objectModels(ids)[0];
+      if(first)options.drawing(ids.length>1?{...first,selectionIds:ids}:first);
+    },
+    arrange:key=>{
+      if(!current||!changeAxis)return;
+      const commands=arrangeDrawings(axes,current.sheet.id,objectModels(objectSelection.ids()),key);
+      if(commands.length)app.act(()=>changeAxis({kind:'document.batch',commands}));
+    },
+  });
   function clearDrawingSelection(): void {
+    objectSelection.clear();
     pendingDrawingFocus=undefined;
     endChartRangeDrag?.();
     drawnSelection?.editor?.stop();
@@ -4228,7 +4249,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
           void options.pictureUrl(resource).catch(() => showUnavailable('load-error'));
         }
       }
-      else if (drawing.tree) node.append(paintWorksheetShape({...tree,transform:{...transform,rotation:0}},undefined,{width,height}));
+      else if (drawing.tree) node.append(paintWorksheetShape({...tree,transform:{...transform,rotation:0}},undefined,{width,height},id=>options.picture(id)));
       else continue;
       if (drawing.camera && current) paintCamera(node,drawing,Math.max(18,width || 280),Math.max(18,height || 170),current.sheet);
       if (options.editable&&!drawing.lockedCanvas) {
@@ -4386,8 +4407,19 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
               node.focus({preventScroll:true});
               return true;
             },active:() => drawnSelection?.node === node,
-            commit:(next,crop) => changeAxis({ kind:crop ? 'sheet.setDrawingCrop' : 'sheet.setDrawingAnchor',
-              sheetId:sheet.id,drawingId:drawing.id,anchor:nativeDrawingAnchor(anchor.kind,next), ...(crop ? {crop} : {}) }),
+            translate:(x,y)=>objectSelection.translate(x,y),
+            commit:(next,crop) => {
+              const objects=objectModels(objectSelection.ids());
+              if(!crop&&objects.length>1&&width===next.width&&height===next.height){
+                const move=anchorCommand(axes,sheet.id);
+                const frames=objects.map(d=>({d,...sheetDrawingBox(axes,object(d.anchor))}));
+                const dx=Math.max(-Math.min(...frames.map(f=>f.start.x)),Math.min(next.x-start.x,axes.columns.total-Math.max(...frames.map(f=>f.start.x+f.width))));
+                const dy=Math.max(-Math.min(...frames.map(f=>f.start.y)),Math.min(next.y-start.y,axes.rows.total-Math.max(...frames.map(f=>f.start.y+f.height))));
+                return changeAxis({kind:'document.batch',commands:frames.map(f=>move(f.d,f.start.x+dx,f.start.y+dy,f.width,f.height))});
+              }
+              return changeAxis({ kind:crop ? 'sheet.setDrawingCrop' : 'sheet.setDrawingAnchor',
+                sheetId:sheet.id,drawingId:drawing.id,anchor:nativeDrawingAnchor(anchor.kind,next), ...(crop ? {crop} : {}) });
+            },
           });
           if (drawing.kind === 'image' && resource && !diagnostic.code) node.addEventListener('contextmenu',event => {
             event.preventDefault();
@@ -5857,7 +5889,7 @@ export function mountSheetView(app: Workbench, root: HTMLElement, toolbar: HTMLE
         formulaBar.select();
       });
     },
-    locate,selectCellsByCondition,
+    locate,selectCellsByCondition,selectObjects:objectSelection.arm,
     activate(sheetId: string) {
       const match=available.find(item=>item.sheet.id===sheetId);
       if (match) changeSheet(match.index);

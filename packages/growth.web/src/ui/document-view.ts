@@ -3137,7 +3137,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
             insert:(category,name)=>sheetView?.insertFunction(category,name),sum:fn=>sheetView?.autoSum(fn),names:anchor=>sheetView?.pickName(anchor),symbol:s=>sheetView?.insertSymbol(s),locate:(id,ref)=>sheetView?.locate(id,ref.split(':')[0]!,ref.split(':')[1]),pick:change=>sheetView?.pickLocalRange(change),
             drawingGrid:()=>sheetView?.drawingGrid(),
             goTo:()=>openSheetSearch(false,undefined,true),
-            special:mode=>sheetView?.selectCellsByCondition(mode),
+            selectObjects:()=>sheetView?.selectObjects(),
             reviewVisibility:toggle=>sheetView?.reviewVisibility(toggle)??false,
             groupedSheets:()=>sheetView?.groupedSheets()??[],openSheetMenu:a=>sheetView?.openSheetMenu(a),
             viewMode:mode=>sheetView?.viewMode(mode),showLines:()=>sheetView?.showLines()??false,

@@ -43,7 +43,7 @@ function drawingHandles(label: (zh: string,en: string) => string, mode: 'size'|'
 export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, drawing: Fields, box: DrawingBox, options: {
   rtl: boolean; limit: { width: number; height: number }; select(): boolean; active(): boolean;
   commit(box: DrawingBox, crop?: Crop): Promise<void>; rotate?(rotation:number):Promise<void>; signal: AbortSignal;
-  overlay:HTMLElement; scale():number; snap(box:DrawingBox):DrawingBox; coordinates(box:DrawingBox):string;
+  translate?:(x:number,y:number)=>void; overlay:HTMLElement; scale():number; snap(box:DrawingBox):DrawingBox; coordinates(box:DrawingBox):string;
 }): { startCrop(): void; stop(): void } {
   const label = (zh: string,en: string) => app.language.startsWith('zh') ? zh : en;
   const sign = options.rtl ? -1 : 1;
@@ -146,6 +146,7 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
     if (!drag.frame) drag.frame = requestAnimationFrame(()=>{
       drag.frame = 0;
       show(drag.next,drag.turn?.next);
+      if(!drag.turn&&!drag.handle)options.translate?.((drag.next.x-box.x)*sign,drag.next.y-box.y);
     });
   }
   function release(drag: Gesture): void {
@@ -155,6 +156,7 @@ export function installSheetDrawingEditor(app: Workbench, node: HTMLElement, dra
     drag.outline?.remove();
     drag.readout?.remove();
     delete node.dataset.drawingDrag;
+    options.translate?.(0,0);
     if (node.hasPointerCapture(drag.pointer)) node.releasePointerCapture(drag.pointer);
   }
   function finish(event: PointerEvent, apply: boolean): void {

@@ -121,6 +121,14 @@ export function parseWorkbookPreview(entries, addResource = () => '', parsed = {
         extensions: workbookModel.extensions,
     };
 }
+function drawingSource(tree,addResource) {
+    if(tree.children)return {...tree,children:tree.children.map(child=>drawingSource(child,addResource))};
+    if(!tree.image)return tree;
+    const {image,...member}=tree;
+    return {...member,crop:image.crop,...(image.resourceDiagnostic ? {resourceDiagnostic:image.resourceDiagnostic}
+        : image.resourcePartPath?{resourceId:addResource(image.resourcePartPath)}:{})};
+}
+
 function parseWorksheet(pkg, worksheetPartPath, options) {
     const worksheetDocument = parseXlsxSemanticPart(pkg, worksheetPartPath, options.readXmlPart);
     const paperImages = readSpreadsheetPaperImages(pkg, worksheetPartPath, worksheetDocument, options.addResource, options.relationshipNamespace);
@@ -401,7 +409,7 @@ function parseWorksheet(pkg, worksheetPartPath, options) {
             ...(drawing.rotation===undefined ? {} : {rotation:drawing.rotation}),
             ...(drawing.alt ? { alt: drawing.alt } : {}),
             ...(drawing.title ? { title: drawing.title } : {}),
-            ...(drawing.tree ? { tree: drawing.tree } : {}),
+            ...(drawing.tree ? { tree: drawingSource(drawing.tree,options.addResource) } : {}),
             ...(drawing.lockedCanvas ? { lockedCanvas:true } : {}),
             ...(drawing.control ? { control:{...drawing.control,label:drawing.control.name || drawing.tree?.text || drawing.name} } : {}),
             ...(drawing.crop ? { crop: drawing.crop } : {}),

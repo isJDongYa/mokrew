@@ -968,9 +968,16 @@ export function applyXlsxGroupDrawings(entries, edit) {
     const a=(name,attrs=[],children=[])=>ooxmlElement(ooxmlName(prefix,name,art),attrs,children);
     const xdr=(name,attrs=[],children=[])=>ooxmlElement(ooxmlName(drawing.root.name.prefix,name,ns),attrs,children);
     const axes=sheetAxes({rows:model.rows.map(row=>({row:row.index,hidden:row.hidden,height:row.height})),columns:model.columnRanges});
+    const flags=items[0].anchorSource;
+    if (items.some(item=>item.anchorSource.printsWithSheet!==flags.printsWithSheet || item.anchorSource.locksWithSheet!==flags.locksWithSheet))
+        throw new Error('所选对象的打印或锁定属性不同，请先统一属性');
     const makeAnchor=({x,y,width,height},node)=>{
         const row=axes.rows.at(y),column=axes.columns.at(x);
-        return createAnchor(drawing,{kind:'oneCell',from:{row,column,rowOffset:y-axes.rows.offset(row),columnOffset:x-axes.columns.offset(column)},width,height},node);
+        const result=createAnchor(drawing,{kind:'oneCell',from:{row,column,rowOffset:y-axes.rows.offset(row),columnOffset:x-axes.columns.offset(column)},width,height},node);
+        const client=firstOoxmlElement(result,ns,'clientData');
+        if(!flags.printsWithSheet)client.attributes.push(unqualified('fPrintsWithSheet','0'));
+        if(!flags.locksWithSheet)client.attributes.push(unqualified('fLocksWithSheet','0'));
+        return result;
     };
     const extent=(name,w,h)=>a(name,[unqualified('cx',pixelsEmu(w)),unqualified('cy',pixelsEmu(h))]);
     const offset=(name,x,y)=>a(name,[unqualified('x',pixelsEmu(x)),unqualified('y',pixelsEmu(y))]);
@@ -988,7 +995,7 @@ export function applyXlsxGroupDrawings(entries, edit) {
         if (!info?.childWidth || !info.childHeight || info.rotation || info.flipX || info.flipY) throw new Error('请先还原组合的旋转和翻转');
         const sx=parent.width/info.childWidth,sy=parent.height/info.childHeight;
         const children=childOoxmlElements(original,ns).filter(node=>!['nvGrpSpPr','grpSpPr'].includes(node.name.localName));
-        if (!children.length||children.some(node=>!['sp','cxnSp'].includes(node.name.localName))) throw new Error('该组合包含不支持拆分的对象');
+        if (!children.length||children.some(node=>!['sp','cxnSp','pic'].includes(node.name.localName))) throw new Error('该组合包含不支持拆分的对象');
         const result=children.map((node,i)=>{
             const t=items[0].tree.children[i].transform;
             if (!t || !(t.width>0&&t.height>0)) throw new Error('组合子项缺少有效的位置尺寸');
@@ -997,7 +1004,9 @@ export function applyXlsxGroupDrawings(entries, edit) {
         });
         root.splice(pos,1,...result);
     } else {
-        if (items.length<2 || items.some(item=>item.kind!=='shape')) throw new Error('请选择至少两个形状或文本框');
+        if (items.length<2 || items.some(item=>!['shape','image'].includes(item.kind) || item.indirectObject || item.lockedCanvas
+          || item.kind==='image' && (item.external || item.resourceDiagnostic || !item.resourcePartPath || item.tree?.storage!=='pic')))
+            throw new Error('请选择至少两个形状、文本框或内嵌图片');
         const boxes=items.map(box);
         const x=Math.min(...boxes.map(b=>b.x)),y=Math.min(...boxes.map(b=>b.y));
         const width=Math.max(...boxes.map(b=>b.x+b.width))-x,height=Math.max(...boxes.map(b=>b.y+b.height))-y;

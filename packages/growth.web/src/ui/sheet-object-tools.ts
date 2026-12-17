@@ -1,3 +1,4 @@
+import { arrangementActions, arrangeDrawings, minimumObjects, canGroup, anchorCommand } from './sheet-drawing-arrange.js';
 import type {OfficeView} from './office-workbench.js';
 import {objectFonts,effectMenu,objectPaint} from './sheet-object-format.js';
 import { sheetAxes, sheetDrawingBox, type SheetLayout } from '@mokrew/document/sheet-layout';
@@ -13,7 +14,7 @@ const palette=['#347b68','#4472c4','#ed7d31','#7030a0','#87929e','#efb941','#ca5
 const sizeLocks=new WeakMap<OfficeTools['app'],string>();
 const paintJobs=new WeakMap<HTMLElement,AbortController>();
 
-export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fields,grid:()=>HTMLElement|undefined,locked:boolean,file:OfficeView['file']) {
+export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fields,grid:()=>HTMLElement|undefined,locked:boolean,file:OfficeView['file'],showPane:()=>void) {
   const sheetId=stringValue(sheet.id),tree=object(drawing.tree),transform=object(tree.transform);
   const id=stringValue(drawing.id);
   const shape=drawing.kind==='shape',isGroup=drawing.kind==='group';
@@ -58,6 +59,7 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
       if(!img?.naturalWidth)return;
       tools.app.act(()=>tools.dispatch(move(drawing,frame.start.x,frame.start.y,img.naturalWidth,img.naturalHeight)));
     },{disabled})]:[]));
+  const selected=()=>selectedDrawings(sheet,drawing);
   const positioning=tools.group(['排列','Arrange'],
     tools.menu(['旋转','Rotate'],'rotate-cw',[
       tools.item(['向左旋转 90°','Rotate left 90°'],disabled?undefined:rotate(-90)),
@@ -80,15 +82,14 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
       tools.item(['下移一层','Send backward'],disabled?undefined:cmd({order:'down'})),
       tools.item(['置于底层','Send to back'],disabled?undefined:cmd({order:'bottom'}))
     ],true),
-    tools.action(['选择窗格','Selection pane'],'list',pane),
-    tools.action(['对齐','Align'],'align-horizontal-justify-center',a=>pane(a,true),{disabled}),
-    tools.action(isGroup?['取消组合','Ungroup']:['组合','Group'],'group',a=>{
-      if (isGroup) tools.app.act(()=>tools.dispatch({kind:'sheet.groupDrawings',drawingIds:[id],sheetId}));
-      else pane(a,true);
-    },{disabled:disabled || !isGroup && !shape}));
-  function pane(anchor:HTMLElement,multi=false) {
-    openSelectionPane(tools,sheet,grid,locked,anchor,drawing,multi);
-  }
+    tools.action(['选择窗格','Selection pane'],'list',showPane),
+    tools.action(['对齐','Align'],'align-horizontal-justify-center',anchor=>openAlignment(tools,sheet,grid,locked,anchor,drawing),{disabled}),
+    tools.menu(['组合','Group'],'group',[
+      {label:tools.label(['组合所选','Group selected']),disabled:disabled||!canGroup(selected()),
+        run:()=>tools.app.act(()=>tools.dispatch({kind:'sheet.groupDrawings',sheetId,drawingIds:selected().map(d=>d.id)}))},
+      {label:tools.label(['取消组合','Ungroup']),disabled:disabled||!isGroup||selected().length!==1,
+        run:()=>tools.app.act(()=>tools.dispatch({kind:'sheet.groupDrawings',drawingIds:[id],sheetId}))},
+    ]));
   if (!shape) return {sizing,positioning};
   const styleGallery=element('div','sheet-shape-styles');
   for(const [i,color] of palette.entries()) {
@@ -165,33 +166,29 @@ export function worksheetDrawingTools(tools:OfficeTools,sheet:Fields,drawing:Fie
   return {styles,textOptions,sizing,positioning};
 }
 
-function anchorCommand(axes:ReturnType<typeof sheetAxes>,sheetId:string) {
-  return (o:Fields,x:number,y:number,width:number,height:number)=>{
-    const column=axes.columns.at(x),row=axes.rows.at(y);
-    return {kind:'sheet.setDrawingAnchor',sheetId,drawingId:o.id,anchor:{kind:'oneCell',
-      from:{row,column,columnOffset:x-axes.columns.offset(column),rowOffset:y-axes.rows.offset(row)},width,height}};
-  };
+function selectedDrawings(sheet:Fields,drawing:Fields) {
+  const ids=Array.isArray(drawing.selectionIds)?drawing.selectionIds:[drawing.id];
+  const objects=new Map(records(sheet.drawings).map(item=>[item.id,item]));
+  return ids.map(id=>objects.get(id)).filter((item):item is Fields=>!!item);
 }
-
-export function openSelectionPane(tools:OfficeTools,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,anchor:HTMLElement,drawing?:Fields,multi=false) {
-    const sheetId=stringValue(sheet.id),id=stringValue(drawing?.id);
+function openAlignment(tools:OfficeTools,sheet:Fields,grid:()=>HTMLElement|undefined,locked:boolean,anchor:HTMLElement,drawing:Fields) {
+    const sheetId=stringValue(sheet.id);
     const objects=records(sheet.drawings),hidden=records(sheet.hiddenDrawings);
     const axes=sheetAxes(object(sheet.layout) as SheetLayout);
-    const box=(d:Fields)=>sheetDrawingBox(axes,object(d.anchor));
-    const move=anchorCommand(axes,sheetId);
     const panel=element('div','menu form-popover sheet-selection-pane');
-    const heading=tools.label(multi?['对齐与组合','Align and group']:['选择窗格','Selection pane']);
+    const heading=tools.label(['对齐','Align']);
     panel.setAttribute('role','dialog');panel.setAttribute('aria-label',heading);
-    const selected=new Set<Fields>(drawing?[drawing]:[]);
+    const selected=new Set<Fields>(selectedDrawings(sheet,drawing));
     const body=element('div','sheet-selection-objects');
-    panel.append(element('strong','',heading),body);
+    panel.append(element('strong','',heading),element('span','muted',tools.label(['相对于对象组','Relative to selected objects'])),body);
+    const update:(()=>void)[]=[];
     for (const obj of [...objects,...hidden].reverse()) {
       const row=element('div','sheet-selection-row');
       const name=stringValue(obj.name);
       const check=input(name,'','checkbox');
-      check.checked=obj.id===id;
+      check.checked=selected.has(obj);
       check.disabled=!!obj.hidden;
-      check.onchange=()=>{if (check.checked) selected.add(obj);else selected.delete(obj)};
+      check.onchange=()=>{if (check.checked) selected.add(obj);else selected.delete(obj);update.forEach(refresh=>refresh())};
       const pick=button(name,()=>{
         const item=grid()?.querySelector<HTMLElement>('[data-drawing-id="'+CSS.escape(stringValue(obj.id))+'"]');
         if (!item) return;
@@ -206,60 +203,22 @@ export function openSelectionPane(tools:OfficeTools,sheet:Fields,grid:()=>HTMLEl
       row.append(check,pick,toggle);body.append(row);
     }
     const actions=element('div','sheet-alignment-actions');
-    const status=element('output');
-    function arrange(action:string) {
-      const list=[...selected];
-      if (!list.length || list.length<(action==='snap'?1:action.startsWith('distribute')?3:2)) {
-        status.textContent=tools.label(['请选择足够数量的对象','Select more objects']);return;
-      }
-      if (action==='group') {
-        if (list.some(d=>d.kind!=='shape')) {status.textContent=tools.label(['请选择形状或文本框','Select shapes or text boxes']);return}
+    for (const [key,zh,en] of arrangementActions) {
+      const b=button(tools.label([zh,en]),()=>{
+        const commands=arrangeDrawings(axes,sheetId,[...selected],key);
         tools.app.popups.close();
-        tools.app.act(()=>tools.dispatch({kind:'sheet.groupDrawings',sheetId,drawingIds:list.map(d=>d.id)}));
-        return;
-      }
-      const frame=box(list[0]!);
-      const boxes=list.map(d=>({d,...box(d)}));
-      const left=Math.min(...boxes.map(b=>b.start.x)),right=Math.max(...boxes.map(b=>b.start.x+b.width));
-      const top=Math.min(...boxes.map(b=>b.start.y)),bottom=Math.max(...boxes.map(b=>b.start.y+b.height));
-      const horizontal=action==='distributeX';
-      if (action.startsWith('distribute')) boxes.sort((a,b)=>horizontal?a.start.x-b.start.x:a.start.y-b.start.y);
-      const gap=((horizontal?right-left:bottom-top)-boxes.reduce((sum,b)=>sum+(horizontal?b.width:b.height),0))/(boxes.length-1);
-      let cursor=horizontal?left:top;
-      const commands=boxes.flatMap(b=>{
-        let {x,y}=b.start,{width,height}=b;
-        if (action==='left') x=left;
-        if (action==='center') x=(left+right-width)/2;
-        if (action==='right') x=right-width;
-        if (action==='top') y=top;
-        if (action==='middle') y=(top+bottom-height)/2;
-        if (action==='bottom') y=bottom-height;
-        if (action==='distributeX') {x=cursor;cursor+=width+gap}
-        if (action==='distributeY') {y=cursor;cursor+=height+gap}
-        if (action==='width'||action==='both') width=frame.width;
-        if (action==='height'||action==='both') height=frame.height;
-        if (action==='snap') {x=axes.columns.offset(axes.columns.at(x));y=axes.rows.offset(axes.rows.at(y))}
-        return x===b.start.x && y===b.start.y && width===b.width && height===b.height ? [] : [move(b.d,x,y,width,height)];
-      });
-      tools.app.popups.close();
-      if(commands.length) tools.app.act(()=>tools.dispatch({kind:'document.batch',commands}));
+        if(commands.length)tools.app.act(()=>tools.dispatch({kind:'document.batch',commands}));
+      },undefined,'flat-button');
+      update.push(()=>{b.disabled=locked||selected.size<minimumObjects(key)});
+      actions.append(b);
     }
-    for (const [key,zh,en] of [
-      ['left','左对齐','Left'],['center','水平居中','Center'],['right','右对齐','Right'],
-      ['top','顶端对齐','Top'],['middle','垂直居中','Middle'],['bottom','底端对齐','Bottom'],
-      ['distributeX','横向分布','Distribute horizontally'],['distributeY','纵向分布','Distribute vertically'],
-      ['width','等宽','Same width'],['height','等高','Same height'],['both','等尺寸','Same size'],
-      ['snap','对齐网格','Snap to grid'],['group','组合所选','Group selected'],
-    ] as const) {
-      const b=button(tools.label([zh,en]),()=>arrange(key),undefined,'flat-button');
-      b.disabled=locked;actions.append(b);
-    }
+    update.forEach(refresh=>refresh());
     actions.append(button(tools.label(['显示网格','Show grid']),()=>{
       const view=object(sheet.view);
       tools.app.act(()=>tools.dispatch({kind:'sheet.setViewState',sheetId,workbookViewId:numeric(view.workbookViewId),showGridLines:view.showGridLines===false}));
       tools.app.popups.close();
     },undefined,'flat-button'));
-    panel.append(actions,status);
+    panel.append(actions);
     tools.app.popups.open(anchor.getBoundingClientRect(),panel);
 }
 
@@ -317,7 +276,7 @@ export function sheetTaskPanes(view:OfficeView,sheet:Fields,grid:()=>HTMLElement
     node.dataset.pane=kind;
     node.dataset.sheet=stringValue(sheet.id);
     node.dataset.revision=surface.dataset.documentRevision;
-    node.dataset.drawing=stringValue(drawing?.id);
+    node.dataset.drawing=JSON.stringify(drawing?.selectionIds??drawing?.id??null);
     lastPane.set(owner,kind);
     const content=element('div','worksheet-task-content');
     const header=element('div','office-side-title');
@@ -413,7 +372,7 @@ export function sheetTaskPanes(view:OfficeView,sheet:Fields,grid:()=>HTMLElement
       },()=>edit(d,{hidden:!d.hidden}));
       control.eye.disabled=locked;
       control.label.disabled=!!d.hidden;
-      updates.push(()=>control.update(d.id===drawing?.id&&!notes()?.active(),!d.hidden));
+      updates.push(()=>control.update((d.id===drawing?.id||Array.isArray(drawing?.selectionIds)&&drawing.selectionIds.includes(d.id))&&!notes()?.active(),!d.hidden));
     }
     const order=element('div','worksheet-task-order',tools.label(['叠放次序','Stacking order']));
     const position=drawings.findIndex(d=>d.id===drawing?.id);
@@ -441,7 +400,7 @@ export function sheetTaskPanes(view:OfficeView,sheet:Fields,grid:()=>HTMLElement
   const owner=workspace(),existing=current();
   if(owner)bindings.set(owner,sync);
   if(existing&&(existing.dataset.sheet!==sheet.id||existing.dataset.revision!==grid()?.dataset.documentRevision||
-    existing.dataset.drawing!==stringValue(drawing?.id)))show(existing.dataset.pane==='data'?'data':'selection');
+    existing.dataset.drawing!==JSON.stringify(drawing?.selectionIds??drawing?.id??null)))show(existing.dataset.pane==='data'?'data':'selection');
   sync();
-  return {toggle,data,properties};
+  return {toggle,data,properties,showSelection:()=>show('selection')};
 }

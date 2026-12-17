@@ -43,7 +43,21 @@ function applyTextPaint(node:HTMLElement,paint:Fields){
   }else return;
   node.style.backgroundClip='text';node.style.color='transparent';
 }
-export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?: Pick<GroupCanvas,'width'|'height'>): HTMLElement {
+export function worksheetMemberImages(tree:Fields):string[]{
+  const id=stringValue(tree.resourceId);
+  return id && !tree.hidden?[id]:records(tree.children).flatMap(worksheetMemberImages);
+}
+export function worksheetGroupPicture(assets:ReadonlyMap<string,string>){
+  return (id:string)=>{
+    const url=assets.get(id);
+    if(!url)return;
+    const image=element('img');
+    image.src=url;
+    return image;
+  };
+}
+export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?: Pick<GroupCanvas,'width'|'height'>,
+  picture?:(id:string)=>HTMLElement|undefined): HTMLElement {
   const group = tree.storage === 'grpSp';
   const visual = element('div', group ? 'sheet-drawing-group' : 'sheet-drawing-shape');
   visual.dataset.nativeShape = stringValue(tree.name) || stringValue(tree.id);
@@ -54,7 +68,7 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
   const geometry = object(tree.transform);
   const rotate = numeric(geometry.rotation), scaleX = geometry.flipX === true ? -1 : 1, scaleY = geometry.flipY === true ? -1 : 1;
   if (rotate || scaleX !== 1 || scaleY !== 1) visual.style.transform = 'rotate(' + rotate + 'deg) scale(' + scaleX + ',' + scaleY + ')';
-  applyEffects(visual,tree);
+  if(tree.storage!=='pic')applyEffects(visual,tree);
   if (canvas) {
     visual.style.left = ((numeric(geometry.x) - canvas.x) / canvas.width * 100) + '%';
     visual.style.top = ((numeric(geometry.y) - canvas.y) / canvas.height * 100) + '%';
@@ -65,7 +79,15 @@ export function paintWorksheetShape(tree: Fields, canvas?: GroupCanvas, bounds?:
     const extent = { x: numeric(geometry.childX), y: numeric(geometry.childY),
       width: numeric(geometry.childWidth) || numeric(geometry.width) || 1,
       height: numeric(geometry.childHeight) || numeric(geometry.height) || 1 };
-    for (const child of records(tree.children)) visual.append(paintWorksheetShape(child, extent));
+    for (const child of records(tree.children)) if(!child.hidden)visual.append(paintWorksheetShape(child,extent,undefined,picture));
+  } else if(tree.storage==='pic') {
+    const resource=stringValue(tree.resourceId);
+    const image=resource&&picture?.(resource);
+    visual.style.border='none';
+    if(image){
+      Object.assign(image.style,{position:'absolute',width:'100%',height:'100%',objectFit:'fill'});
+      visual.append(paintWorksheetPicture({...tree,tree:{...tree,transform:{}}},image));
+    }else visual.textContent=alt||stringValue(tree.name);
   } else {
     const color = stringValue(tree.fill);
     const line = stringValue(tree.stroke);

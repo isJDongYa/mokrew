@@ -1,10 +1,29 @@
-import type {sheetAxes} from '@mokrew/document/sheet-layout';
+import {sheetDrawingBox,type sheetAxes} from '@mokrew/document/sheet-layout';
 type Axes=ReturnType<typeof sheetAxes>;
 type Line={index:number;size:number};
 type Page={rows:Line[];columns:Line[];scale:number;rightToLeft:boolean};
 type Point={column:number;row:number;columnOffset?:number;rowOffset?:number};
 type Anchor={from?:Point;to?:Point;x?:number;y?:number;width?:number;height?:number};
 type Drawing={tree?:unknown;chart?:unknown;id?:unknown;kind?:unknown;name?:unknown;anchor?:unknown;resourceId?:unknown;crop?:unknown;printObject?:unknown};
+
+function printable(drawing:Drawing){
+  const flags=(drawing as {anchorSource?:{printsWithSheet?:boolean}}).anchorSource;
+  return drawing.printObject!==false&&flags?.printsWithSheet!==false;
+}
+
+// A floating drawing can extend past the last cell. The default print range
+// must include it without changing the worksheet's used cells or a set area.
+export function printExtent(axes:Axes,sheet:{drawings:readonly Drawing[];maxRow:number;maxColumn:number}){
+  let {maxRow,maxColumn}=sheet;
+  for(const drawing of sheet.drawings){
+    if(!drawing.anchor||!printable(drawing))continue;
+    const {start,width,height}=sheetDrawingBox(axes,drawing.anchor as Anchor);
+    if(!(width>0&&height>0))continue;
+    maxColumn=Math.max(maxColumn,axes.columns.at(Math.max(0,start.x+width-1e-6)));
+    maxRow=Math.max(maxRow,axes.rows.at(Math.max(0,start.y+height-1e-6)));
+  }
+  return {maxRow,maxColumn};
+}
 
 // Manual breaks and repeated titles may put disjoint bands on one page.
 // Intersect the anchor with each band pair, in sheet coordinates, before
@@ -32,7 +51,7 @@ export function pageObjects(page:Page,axes:Axes,drawings:readonly Drawing[]){
   const result=[];
   for(const drawing of drawings){
     const anchor=drawing.anchor as Anchor|undefined;
-    if(!anchor || drawing.printObject===false) continue;
+    if(!anchor || !printable(drawing)) continue;
     const x=anchor.from?left(anchor.from):anchor.x??0;
     const y=anchor.from?top(anchor.from):anchor.y??0;
     const endX=anchor.to?left(anchor.to):x+(anchor.width??0);

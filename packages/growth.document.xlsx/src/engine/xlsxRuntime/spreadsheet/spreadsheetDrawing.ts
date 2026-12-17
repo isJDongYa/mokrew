@@ -219,8 +219,28 @@ export function parseXlsxWorksheetDrawings(entries, worksheetRoot, context, role
             return Object.freeze({...common,kind:'group',lockedCanvas:true,indirectObject:true,
                 tree:readWorksheetShapeTree(canvas,textImage,theme)});
         }
-        if (top?.name.localName === 'grpSp')
-            return Object.freeze({ ...common, kind: 'group', tree: readWorksheetShapeTree(top,textImage,theme) });
+        if (top?.name.localName === 'grpSp') {
+            const tree=readWorksheetShapeTree(top,textImage,theme);
+            // A grouped image keeps the relationship scope of the original drawing part.
+            // Validate the actual relationship once even when several members share it.
+            const pictures=new Map(),resources=new Map();
+            for(const pic of findOoxmlElements(top,expectedNamespace,'pic')){
+                const props=drawingObjectProperties(pic);
+                const blip=findOoxmlElements(pic,identityNamespace,'blip')[0];
+                if(!props||!blip)continue;
+                const embed=getOoxmlAttribute(blip,context.relationshipAttributeNamespace,'embed');
+                if(!embed)continue;
+                if(!resources.has(embed))resources.set(embed,imageResource(entries,packageModel,
+                    drawingRelationships.find(item=>item.id===embed),embed,context,'Internal'));
+                pictures.set(getOoxmlAttribute(props,'','id'),{...resources.get(embed),crop:readWorksheetCrop(pic)});
+            }
+            function attach(source){
+                if(source.storage==='pic'&&pictures.has(source.id))source.image=pictures.get(source.id);
+                for(const child of source.children??[])attach(child);
+            }
+            attach(tree);
+            return Object.freeze({ ...common, kind: 'group', tree });
+        }
         const control=controls.get(String(numericId));
         if (control) return Object.freeze({ ...common, kind:'control', control, ...(top ? {tree:readWorksheetShapeTree(top,textImage,theme)} : {}) });
         if(extension)return Object.freeze({...common,...readDrawingExtension({

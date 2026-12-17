@@ -40,7 +40,7 @@ import { sheetOrganizeTools } from './sheet-organize-tools.js';
 import { sheetFormulaTools } from './sheet-formula-tools.js';
 import { reviewHiddenRows } from './sheet-filter-visibility.js';
 import { rangeOperations } from './sheet-range-tools.js';
-import { openSelectionPane,worksheetDrawingTools,sheetTaskPanes } from './sheet-object-tools.js';
+import { worksheetDrawingTools,sheetTaskPanes } from './sheet-object-tools.js';
 import { shapeTools } from './sheet-shape-gallery.js';
 import { categories, recentFunctions } from './sheet-function-catalog.js';
 import { protectionAction } from './sheet-protection.js';
@@ -138,7 +138,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
   clipboard: ReturnType<typeof createSheetClipboard>, fillSelection: (edit: SheetFillEdit) => Promise<void>,
   painter: { mode?: 'once'|'persistent'; toggle(selection: SheetSelection,persistent?: boolean): void },
   cropPicture: (() => void) | undefined,palette:SheetPalette,formulaTools:{previewSort:(range:string)=>(()=>void)|undefined;sort:(fields:Fields,undoRange?:string)=>Promise<void>;insert:(category?:string,name?:string)=>void;names:(anchor:HTMLElement)=>void;sum:(fn?:string)=>void;pick:RangePicker;symbol:(value:string)=>void;locate:(id:string,ref:string)=>void;
-    goTo:()=>void;special:(mode:string)=>void;reviewVisibility:(toggle?:boolean)=>boolean; groupedSheets:()=>string[]; openSheetMenu:(a:HTMLElement)=>void;
+    goTo:()=>void;selectObjects:()=>void;reviewVisibility:(toggle?:boolean)=>boolean; groupedSheets:()=>string[]; openSheetMenu:(a:HTMLElement)=>void;
     viewMode:(mode:'breaks'|'lines'|'print')=>void;showLines:()=>boolean;
     drawingGrid:()=>HTMLElement|undefined;read:(fields:Fields)=>Promise<Fields>;pageHeadings:(fields:Fields)=>Promise<Fields>;pictureUrl:(resource:string)=>Promise<string>}, bindFilter:(toggle:()=>void)=>void): OfficeTab[] {
   const tools = view.tools;
@@ -1173,8 +1173,8 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
     {label:tools.label(['查找','Find']),shortcut:'⌘F',run:()=>view.search()},
     {label:tools.label(['替换','Replace']),shortcut:'⌃H',run:()=>view.search(true)},
     {label:tools.label(['定位','Go to']),shortcut:'⌘G',run:formulaTools.goTo},
-    {label:tools.label(['选择对象','Select objects']),run:()=>formulaTools.special('objects')},
-    {label:tools.label(['选择窗格','Selection pane']),run:()=>openSelectionPane(tools,sheet,formulaTools.drawingGrid,sheetProtected,view.pageTools)},
+    {label:tools.label(['选择对象','Select objects']),run:formulaTools.selectObjects},
+    {label:tools.label(['选择窗格','Selection pane']),run:taskPanes.showSelection},
   ],false,'position'), ['查找与选择','Find and select']);
   const conditions=()=>{
     const manage=(anchor:HTMLElement)=>{const selection=selected();if(selection)conditionalFormat(anchor,selection)};
@@ -2102,7 +2102,7 @@ export function sheetRibbon(view: OfficeView, sheets: Fields[], selected: () => 
       tools.form(['替代文字', 'Alternative text'], 'type', [field('alt', ['描述', 'Description'], stringValue(drawing.alt))],
         sheetProtected ? undefined : values => command('setDrawingAlternativeText', { drawingId:id, alt:values.alt ?? '' })),
     ];
-    const objectGroups=worksheetDrawingTools(tools,sheet,drawing,formulaTools.drawingGrid,sheetProtected,view.file);
+    const objectGroups=worksheetDrawingTools(tools,sheet,drawing,formulaTools.drawingGrid,sheetProtected,view.file,taskPanes.showSelection);
     const shape=drawing.kind==='shape';
     const inserts=shapeTools(tools,sheetId,formulaTools.drawingGrid,!sheetId||sheetProtected);
     tabs.push({ ...tools.tab('drawing', drawing.chart ? ['图表格式', 'Chart format'] : picture

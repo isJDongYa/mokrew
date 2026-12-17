@@ -2,7 +2,7 @@ import { intersectsSheetMerge, sheetColumn } from '@mokrew/document/sheet-layout
 import type { SheetMerge } from '@mokrew/document/sheet-layout';
 import { bindPageKeys, createPageControls, pageMode, pageNumber } from './document-pages.js';
 import { button, element, input } from './dom.js';
-import { paintWorksheetPicture,paintWorksheetShape } from './sheet-drawing-source.js';
+import { paintWorksheetPicture,paintWorksheetShape,worksheetGroupPicture,worksheetMemberImages } from './sheet-drawing-source.js';
 import { renderOfficeChart } from './office-chart.js';
 import { applySheetCell } from './sheet-cell.js';
 import type { Cell, SheetRows } from './sheet-cell.js';
@@ -33,7 +33,10 @@ type Read = (page: number, signal: AbortSignal, reference?: string) => Promise<R
 export async function resolveSheetPaper(page: PrintPage, pictureUrl: (resource: string) => Promise<string>): Promise<HTMLElement> {
   const images = new Set([...Object.values(page.headerSections ?? {}), ...Object.values(page.footerSections ?? {})]
     .flat().flatMap(run => run.image ? [run.image.resourceId] : []));
-  for(const item of page.objects??[]) if(item.resourceId) images.add(item.resourceId);
+  for(const item of page.objects??[]) {
+    if(item.resourceId)images.add(item.resourceId);
+    if(item.tree)for(const id of worksheetMemberImages(item.tree))images.add(id);
+  }
   const cells = [...page.cells.flatMap(row => row.cells), ...(page.mergeAnchors ?? [])];
   for (const cell of cells) if (cell.cellImage) images.add(cell.cellImage.resourceId);
   const assets = new Map(await Promise.all([...images].map(async id => [id, await pictureUrl(id).catch(() => '')] as const)));
@@ -168,7 +171,7 @@ export function renderSheetPaper(page: PrintPage, assets: ReadonlyMap<string, st
         Object.assign(image.style,{width:'100%',height:'100%',position:'absolute',objectFit:'fill'});
         frame.append(paintWorksheetPicture(item,image));
       }else if(item.tree){
-        frame.append(paintWorksheetShape(item.tree,undefined,{width:item.sourceWidth,height:item.sourceHeight}));
+        frame.append(paintWorksheetShape(item.tree,undefined,{width:item.sourceWidth,height:item.sourceHeight},worksheetGroupPicture(assets)));
       }else{
         frame.textContent=item.name??item.id;
         frame.style.border='1px dashed currentColor';

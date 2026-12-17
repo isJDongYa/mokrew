@@ -7,7 +7,7 @@ import { manualCalculationPending } from '../spreadsheet/formulaSnapshot.js';
 import type { DocumentFields } from '@mokrew/contracts/document-engine';
 import type { SheetLayout, SheetMerge, SheetProtectionRanges, SheetView } from '@mokrew/document/sheet-layout';
 import { intersectsSheetMerge, sheetAddress, sheetAxes, sheetDrawingHit, sheetColumn, sheetHiddenDimensions, sheetLimits, sheetRange, sheetSplitPanes } from '@mokrew/document/sheet-layout';
-import { pageObjects } from '../ast/pageObjects.js';
+import { pageObjects, printExtent } from '../ast/pageObjects.js';
 import { parseXlsxHeaderFooterContent } from '../spreadsheet/worksheetPrint.js';
 import { createSheetPrintLayout, createSheetSelectionImage, headerSections } from '../ast/printLayout.js';
 import { cameraSourceRange } from '../spreadsheet/cameraDrawing.js';
@@ -422,7 +422,7 @@ function sheetView(ast: WorkbookAst, sheet: Sheet, metrics: unknown, formula: Re
   const prior=preview?.printSettings;
   const settings=itemBreaks.size ? {...prior,rowBreaks:{breaks:[...(prior?.rowBreaks?.breaks??[]),
     ...[...itemBreaks].map(position=>({position,manual:true}))]}} : prior;
-  const printSource = {...outline,notes:preview?.review?.classicComments,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
+  const printSource = {...outline,...(!area&&printExtent(axes,outline)),notes:preview?.review?.classicComments,rightToLeft:outline.view?.rightToLeft===true,printSettings:settings,
     fitToPage:model?.properties?.fitToPage ?? false,autoPageBreaks:model?.properties?.autoPageBreaks ?? true,area,titles};
   function print(selection?: string, image = false) {
     const source = {...printSource,area:selection ?? area,titles:selection ? undefined : titles};
