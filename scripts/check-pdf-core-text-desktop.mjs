@@ -48,16 +48,30 @@ with pikepdf.open(sys.argv[1],attempt_recovery=False) as doc:
   await until(()=>evaluate('Boolean('+ui(session)+')'),'make the editor and Agent use the same session');
   await selectChat(firstChat.id);
   if (!await evaluate('Boolean('+ui('.file-list')+')')) await rail('files');
+  // Monotonic observations for the handoff. Keep explicit confirmation,
+  // status probing and file verification outside of the edit interval.
+  const stages={};
+  let start=performance.now();
+  const timed=key=>{stages[key]=performance.now()-start;};
+  const visible=()=>evaluate('Array.from(document.querySelectorAll(".pdf-stage .pdf-text span"),node=>node.textContent).join("")');
   await openOffice(file,canvas);
+  await until(async()=>(await visible()).includes('BOLD'),'visible native title before edit');
+  timed('open');
+  start=performance.now();
+  assert.match(await visible(),/BOLD/);
+  timed('read');
   await hit('enter editing',button('编辑')+'.document-mode');
   const before=await read();
   assert.ok(Math.abs(before.x-italicX)<.00001);
+  start=performance.now();
   await hit('show PDF search commands',ribbon+'[role=tab][aria-label="开始"]');
   await hit('open native replacement',ribbon+button('查找替换'));
   await valueOf(dialog+'input[aria-label="查找文字"]','BOLD');
   await valueOf(dialog+'input[aria-label="替换为"]',flow==='inline'?'RED':'BOLD PLUS');
   await valueOf(dialog+'select[aria-label="替换排版"]',flow);
   await hit('preview replacement',dialog+button('预览替换范围'));
+  timed('prepare');
+  start=performance.now();
   await hit('confirm the only matching range',dialog+'input[aria-label="确认第 1 项"]');
   const commit=()=>hit('replace selected letters',dialog+button('替换已确认项目'));
   const effects=dialog+'.pdf-replacement-impact';
@@ -77,6 +91,7 @@ with pikepdf.open(sys.argv[1],attempt_recovery=False) as doc:
     await valueOf(dialog+'input[aria-label="替换为"]','RED');
   }
   await until(()=>evaluate(ui(effects)+'.dataset.state==="ready"'),'measure changed glyphs before confirming');
+  timed('confirmAndPreview');
   const summary=await evaluate(ui(effects)+'.textContent');
   assert.match(summary,flow==='inline'?/涉及 11 个字形，移位 8 个/:/涉及 4 个字形，移位 1 个/);
   assert.ok(summary.endsWith('最大位移 '+displacement+' pt，替换字体 0 个。'),summary);
@@ -86,7 +101,10 @@ with pikepdf.open(sys.argv[1],attempt_recovery=False) as doc:
   assert.match(details,/Helvetica-Bold.*→/);
   await shot('pdf-k125-'+flow);
   assert.deepEqual(await read(),before);
+  start=performance.now();
   await commit();
+  await until(async()=>(await visible()).includes('RED'),'visible native title after commit');
+  timed('edit');
   const verify=async()=>{
     const after=await read();
     if (after.text!==before.text.replace('BOLD','RED')) return false;
@@ -100,8 +118,13 @@ with pikepdf.open(sys.argv[1],attempt_recovery=False) as doc:
   assert.equal((await read()).text,before.text);
   await host.runtime.dispatch('document.command',{id:before.id,workspace:workspace.id,session:firstChat.id,direction:'redo'});
   const redo=await until(verify,'restore the edit as one command');
+  start=performance.now();
   await saveDocument();
+  timed('save');
+  start=performance.now();
   await reopenSavedOffice(file,canvas);
+  await until(async()=>(await visible()).includes('RED'),'physical reopen shows the changed title');
+  timed('reopen');
   const reopened=await until(verify,'render the saved replacement');
   assert.notEqual(digest(),original);
   const extracted=execFileSync(process.env.MOKREW_PDF_VERIFY_PYTHON??'python3',['-c',
@@ -111,6 +134,6 @@ with pikepdf.open(sys.argv[1],attempt_recovery=False) as doc:
   await shot('pdf-text-'+flow+'-reopened');
   if (savedChecklistSamples) {
     copyFileSync(path,join(savedChecklistSamples,flow+'.pdf'));
-    writeFileSync(join(savedChecklistSamples,flow+'.json'),JSON.stringify({file,original,flow,widths,displacement,before,changed,redo,reopened,summary,details,output:digest()},null,2));
+    writeFileSync(join(savedChecklistSamples,flow+'.json'),JSON.stringify({file,original,flow,widths,displacement,before,changed,redo,reopened,summary,details,output:digest(),stages},null,2));
   }
 }
