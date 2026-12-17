@@ -1,3 +1,4 @@
+import { docxDrawingDeclarations } from './drawingDeclarations.js';
 import { SUPPORTED_DOCX_NAMESPACES } from '@mokrew/document/opc/ooxml/namespaces';
 import { docxXmlPartLocations, type DocxXmlPart } from './xmlPart.js';
 import { docxSharedValues } from './sharedValues.js';
@@ -90,11 +91,13 @@ export function readDocxPackageView(ast: DocxPackageView, id: string | undefined
   if (!part) throw new Error(`当前 Word AST 中没有部件 ${id}`);
   const xml = ast.xmlParts.find(value => value.path === part.path);
   const diagnostics = ast.word?.partDiagnostics?.filter(issue=>issue.part===part.path);
+  const drawingDeclarations=xml&&docxDrawingDeclarations(xml,standard.profile,offset,limit);
   const sharedValues=xml&&docxSharedValues(xml,standard.profile,offset,limit);
   const pictureFields=xml&&docxPictureFields(xml,offset,limit);
   const propertyValues = xml && docxPropertyView(xml,standard.profile,part.contentType,offset,limit);
   const relationshipFields=xml&&ast.container&&docxRelationshipFields(xml,ast.container.relationshipSets,offset,limit);
   const detail = { ...describe(part), ...referenceReport(ast, part.path, xml),
+    ...(drawingDeclarations?{drawingDeclarations}:{}),
     ...(sharedValues?{sharedValues}:{}),
     ...(pictureFields?{pictureFields}:{}),
     ...(propertyValues ? {propertyValues}:{}),
