@@ -6,6 +6,10 @@ import type { WordFontPart, WordTypography } from './word-typography.js';
 type Asset = { mime: string; base64: string };
 type ReadAsset = (resource: string, signal: AbortSignal) => Promise<Asset>;
 type PageFont = { owners: Set<Paper>; request: AbortController; result: Promise<void>; face?: FontFace };
+type PaperProjection = {
+  paragraphs: Map<string, HTMLElement[]>;
+  compose: () => HTMLElement[];
+};
 type Paper = {
   node: HTMLElement;
   parked: DocumentFragment;
@@ -13,6 +17,7 @@ type Paper = {
   fonts: Set<WordFontPart>;
   urls: Map<HTMLImageElement, string>;
   placeholderHeight?: number;
+  released?: boolean;
   request?: AbortController;
   retry?: HTMLButtonElement;
 };
@@ -48,7 +53,7 @@ async function readImage(image: HTMLImageElement, resource: string, signal: Abor
 }
 
 export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElement, typography: WordTypography | undefined,
-  read: ReadAsset, retryLabel: string, signal: AbortSignal) {
+  read: ReadAsset, retryLabel: string, signal: AbortSignal, projection?:PaperProjection) {
   const windowed = nodes.length > 100;
   // Whole-document flow was measured with exact embedded metrics. Reading now owns only the
   // image URLs and paint faces for pages in its current window.
@@ -75,6 +80,74 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     owners.set(paper.parked, index + 1);
     owners.set(paper.node, index + 1);
     if (windowed) park(paper);
+  }
+  // An evicted page keeps its measured shell and only logical paragraph
+  // addresses. Navigation closures may still hold an obsolete paragraph;
+  // never use that object as an event or selection target after eviction.
+  const retired=new WeakMap<Node,{page:number;ordinal:number}>();
+  let fresh:HTMLElement[]|undefined;
+  function source(paper:Paper) {
+    if(!fresh){
+      fresh=projection!.compose();
+      queueMicrotask(()=>{fresh=undefined});
+    }
+    const page=owners.get(paper.node)!;
+    if(!fresh[page-1]?.childNodes.length)fresh=projection!.compose();
+    return fresh[page-1]!;
+  }
+  const paragraphs=(node:ParentNode)=>Array.from(node.querySelectorAll<HTMLElement>('p[data-paragraph]'));
+  function replace(paper:Paper,old:HTMLElement[],updated:HTMLElement[]){
+    const page=owners.get(paper.node)!;
+    for(const [ordinal,p]of old.entries()){
+      const list=projection!.paragraphs.get(p.dataset.paragraph!);
+      const index=list?.indexOf(p)??-1;
+      if(index>=0)list![index]=updated[ordinal]!;
+      retired.set(p,{page,ordinal});
+    }
+  }
+  function evict(paper:Paper){
+    // A range spanning a split paragraph, a note or a repeated header
+    // still owns the original endpoints. Keep these fragments together.
+    if(!projection||paper.released||signal.aborted||paper.parked.querySelector(
+      '[data-word-continues],[data-word-fragment-start],.word-page-notes,[data-word-repeated-header],[data-word-text-box]'))return;
+    const old=paragraphs(paper.parked);
+    if(!old.length)return;
+    const page=owners.get(paper.node)!;
+    const addresses=old.map((p,ordinal)=>{
+      const marker=document.createElement('p');
+      retired.set(marker,{page,ordinal});
+      marker.dataset.paragraph=p.dataset.paragraph;
+      const story=p.closest<HTMLElement>('[data-word-story]');
+      if(story)marker.dataset.wordStory=story.dataset.wordStory;
+      return marker;
+    });
+    replace(paper,old,addresses);
+    // Release descendant event targets even if an outline row retains a
+    // reference to the retired heading until the view itself is closed.
+    for(const p of old){p.remove();p.replaceChildren()}
+    paper.parked.replaceChildren(...addresses);
+    paper.images=[];
+    paper.released=true;
+    paper.node.dataset.wordPageReleased='';
+  }
+  function hydrate(paper:Paper){
+    if(!paper.released||signal.aborted)return;
+    const projected=source(paper);
+    const old=paragraphs(paper.parked),next=paragraphs(projected);
+    if(old.length!==next.length || old.some((p,i)=>p.dataset.paragraph!==next[i]?.dataset.paragraph))
+      throw new Error('页面依赖已改变，请重新分页');
+    replace(paper,old,next);
+    paper.parked.replaceChildren(...projected.childNodes);
+    paper.images=imagesIn(paper.parked);
+    paper.released=false;
+    delete paper.node.dataset.wordPageReleased;
+  }
+  function resolve(node:HTMLElement) {
+    const point=retired.get(node);
+    if(!point)return node;
+    const paper=papers[point.page-1]!;
+    hydrate(paper);
+    return paragraphs(rootAt(paper))[point.ordinal]??node;
   }
   const mounted = new Set<number>();
   let current = 1;
@@ -135,11 +208,12 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     releasePageFonts(paper);
     for (const image of paper.images) image.removeAttribute('src');
     delete paper.node.dataset.wordPageAssets;
-    if (windowed) park(paper);
+    if (windowed) {park(paper);evict(paper)}
   }
 
   function load(paper: Paper): void {
     if (signal.aborted || paper.request) return;
+    hydrate(paper);
     if (paper.parked.childNodes.length) {
       paper.node.style.removeProperty('block-size');
       paper.node.append(paper.parked);
@@ -201,6 +275,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
   }
 
   function pageOf(node?: Node | null): number | undefined {
+    if(node && retired.has(node))return retired.get(node)!.page;
     for (let current = node; current; current = current.parentNode) {
       const owner = owners.get(current as ParentNode);
       if (owner !== undefined) return owner;
@@ -238,7 +313,7 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     preserveFonts(printSignal);
     const pages = papers.map(paper => {
       const clone = paper.node.cloneNode(false) as HTMLElement;
-      const logical = rootAt(paper);
+      const logical = paper.released ? source(paper) : rootAt(paper);
       clone.style.removeProperty('block-size');
       delete clone.dataset.wordPageAssets;
       for (const node of logical.childNodes) clone.append(node.cloneNode(true));
@@ -270,5 +345,8 @@ export function wordPageWindow(nodes: readonly HTMLElement[], viewport: HTMLElem
     printReaders.clear();
     if (windowed) for (const face of faces) document.fonts.delete(face);
   }, { once: true });
-  return { select, roots: () => papers.map(rootAt), pageOf, holdRange, windowed, preserveFonts, printSource };
+  return { select, roots: (materialize=false) => papers.map(paper=>{
+    if(materialize)hydrate(paper);
+    return rootAt(paper);
+  }), resolve, pageOf, holdRange, windowed, preserveFonts, printSource };
 }

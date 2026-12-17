@@ -372,7 +372,9 @@ function wordTableAppearance(node: HTMLElement, source: Fields, fallback: Fields
   }
 }
 
-type SearchCursor = Pick<Range, 'endContainer' | 'endOffset'>;
+type SearchCursor = Pick<Range, 'endContainer' | 'endOffset'> & {
+  word?:{page:number; paragraph:string; offset:number};
+};
 type WordHistorySelection = WordPaperRange & { collected?: (WordPaperRange & {active:boolean})[] };
 const officePendingPanels = new WeakMap<Workbench, Map<string, Promise<void>>>();
 type WordSelectionChange = { before?: WordHistorySelection; after?: WordHistorySelection };
@@ -3633,7 +3635,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         } else {
           let lastContainer = '';
           const rendered = new Map<string, WordFindGroup['paragraphs'][number]>();
-          for (const root of wordWindow?.roots() ?? [documentRoot]) for (const node of root.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
+          for (const root of wordWindow?.roots(true) ?? [documentRoot]) for (const node of root.querySelectorAll<HTMLElement>('p[data-paragraph]')) {
             if (node.closest('[data-word-repeated-header], .word-page-story, .word-page-notes')) continue;
             const id = node.dataset.paragraph!;
             const retained = rendered.get(id);
@@ -6728,7 +6730,16 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
   }
   function findWordPage(query: string, previous?: SearchCursor): Range | undefined {
     const stream = wordWindow;
-    return findWordText(stream?.roots() ?? [documentRoot], query, previous, paragraph => {
+    const roots=stream?.roots(true) ?? [documentRoot];
+    if(previous?.word && !previous.endContainer.isConnected){
+      const {page,paragraph,offset}=previous.word;
+      const source=roots[page-1]?.querySelector<HTMLElement>('p[data-paragraph="'+CSS.escape(paragraph)+'"]');
+      if(source){
+        const point=wordTextPoint(source,offset);
+        previous={endContainer:point.node,endOffset:point.offset};
+      }
+    }
+    return findWordText(roots, query, previous, paragraph => {
       const page = stream?.pageOf(paragraph) ?? number(Number(paragraph.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage));
       if (page) openPage?.(page);
       revealWordOutline(paragraph, documentRoot);
@@ -6764,6 +6775,12 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
     const range = findWordPage(query, lastQuery === query ? lastMatch : undefined);
     lastQuery = query;
     lastMatch = range && { endContainer: range.endContainer, endOffset: range.endOffset };
+    if(wordWindow?.windowed && lastMatch){
+      const p=lastMatch.endContainer.parentElement?.closest<HTMLElement>('p[data-paragraph]');
+      const page=wordWindow.pageOf(p);
+      if(page && p?.dataset.paragraph)lastMatch.word={page,paragraph:p.dataset.paragraph,
+        offset:wordSourceOffset(p,{node:lastMatch.endContainer,offset:lastMatch.endOffset})};
+    }
     lastFoundText = range?.toString() ?? '';
     clearWordSearch();
     if (range) {
@@ -13212,8 +13229,25 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         editableWordFragments = editable && !flowMode ? bodyParagraphs : undefined;
         const stream = !editable && !flowMode ? wordPageWindow(pages, documentRoot, wordTypography,
-          (resource, signal) => app.api<{ mime: string; base64: string }>('document.resource', { ...scope, resource }, signal),
-          app.tr('retryDocumentPage'), controller.signal) : undefined;
+          (resource, signal) => app.api<{ mime: string; base64: string }>('document.resource',
+            { ...scope, resource, revision:document?.revision }, signal),
+          app.tr('retryDocumentPage'), controller.signal,
+          // A review range can remain live while its page is out of view.
+          // It keeps ownership of those endpoints until the review closes.
+          wordPrefix||list(word.comments).length||list(word.revisions).length ? undefined : {
+            paragraphs:bodyParagraphs,
+            compose:()=>{
+              const surface=element('div','document-body office-print-measure');
+              documentRoot.parentElement!.append(surface);
+              const fonts=window.document.fonts;
+              const inactive=(wordTypography?.faces??[]).filter(face=>!fonts.has(face));
+              try{return renderWordPapers(word,surface,wordReview.mode==='markup',false,true,foldedBlocks)}
+              finally{
+                surface.remove();
+                for(const face of inactive)fonts.delete(face);
+              }
+            },
+          }) : undefined;
         wordWindow = stream;
         stream?.select(wordPage);
         if (pages.some(page => page.querySelector('[data-word-connector]'))) void placeWordDrawingConnections(documentRoot, controller.signal);
@@ -13221,13 +13255,14 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           const fragments = bodyParagraphs.get(id);
           const repeated = repeatedOnPage && fragments?.filter(node => node.closest('[data-word-repeated-header]') && pageOf(node) === repeatedOnPage);
           const candidates = repeated && repeated.length ? repeated : fragments?.filter(node => !node.closest('[data-word-repeated-header]'));
-          return candidates?.find((node,index) => {
+          const result=candidates?.find((node,index) => {
             const boundary = wordFragmentEnd(node);
             const next = candidates[index+1];
             // Soft wraps share an offset. An explicit break consumes a character
             // so a caret immediately before it stays on the preceding fragment.
             return offset < boundary || offset === boundary && (end || !next || wordFragmentStart(next) > offset);
           }) ?? candidates?.at(-1);
+          return result && stream ? stream.resolve(result) : result;
         };
         const pageOf = (node?: HTMLElement) => stream?.pageOf(node) ?? (Number(node?.closest<HTMLElement>('[data-document-page]')?.dataset.documentPage) || 1);
         placeWordRange = (range, reveal) => {
@@ -13282,6 +13317,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         };
         const jumpToParagraph = (node: HTMLElement) => {
           pagesView?.jump(pageOf(node));
+          node=stream?.resolve(node)??node;
           revealWordOutline(node, documentRoot);
           node.scrollIntoView({ block: 'nearest' });
           selectWord(node);
@@ -13457,7 +13493,7 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
         }
         refreshNavFind = undefined;
         if (pagesView) {
-          thumbs = wordReaderThumbnails(pages, () => stream?.roots() ?? pages, pagesView.jump,
+          thumbs = wordReaderThumbnails(pages, () => stream?.roots(true) ?? pages, pagesView.jump,
             (page, label) => local(['缩略图  ', 'Thumbnail ']) + label + (label === String(page) ? '' : ' · ' + page),
             controller.signal, pictureUrl);
           refreshWordThumbnail = thumbs.invalidate;

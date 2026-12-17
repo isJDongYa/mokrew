@@ -142,3 +142,35 @@ test('DOCX serialized page checkpoints are detached and bound to the exact flow 
   token.state.next.offset++;
   assert.throws(()=>resumeDocxPageCheckpoint(id,token),stale);
 });
+
+test('a moving Word float pins its later measured page without moving stable peers',async()=>{
+  const {docxFloatFeedback}=await import('../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js');
+  const box=(page,y)=>({id:'picture',page,x:25,y,width:55,height:30});
+  const peer={...box(1,30),id:'other'};
+  const first=[box(0,250),peer],next=[box(1,30),peer];
+  assert.equal(docxFloatFeedback([first],[box(0,250.125),peer]).action,'stable');
+  assert.equal(docxFloatFeedback([first],next).action,'continue');
+  const cycle=docxFloatFeedback([first,next],first);
+  assert.equal(cycle.reason,'float-anchor-cycle');
+  assert.equal(cycle.period,2);
+  assert.deepEqual(cycle.pinned,next);
+  assert.deepEqual([...cycle.changed],['picture']);
+  const limit=docxFloatFeedback([first,next,[box(1,41),peer]],[box(1,48),peer]);
+  assert.equal(limit.reason,'float-anchor-limit');
+  assert.equal(limit.period,0);
+  assert.deepEqual([...limit.changed],['picture']);
+});
+
+test('a later vertical section or drop cap disallows even an earlier hard-page prefix',async()=>{
+  const {docxContinuationLimit,docxVerticalParagraph,initialDocxExtent}=await import('../dist/tree/node_modules/@mokrew/document/dist/docx/reflow.js');
+  const blocks=Array.from({length:120},(_,index)=>({type:'paragraph',paragraphFormat:{pageBreakBefore:index%5===0}}));
+  const ordinary={sections:[{pageLayout:{}}],blocks};
+  assert.equal(initialDocxExtent(ordinary),15);
+  assert.equal(docxContinuationLimit(ordinary),undefined);
+  assert.equal(docxVerticalParagraph('tbRl').mode,'vertical-rl');
+  assert.equal(docxContinuationLimit({...ordinary,sections:[...ordinary.sections,{pageLayout:{textDirection:'tbRl'}}]}),'vertical');
+  const last={type:'paragraph',paragraphFormat:{dropCap:{variant:'drop',lines:3}}};
+  const mixed={...ordinary,blocks:[...blocks,last]};
+  assert.equal(docxContinuationLimit(mixed),'drop-cap');
+  assert.equal(initialDocxExtent(mixed),undefined);
+});

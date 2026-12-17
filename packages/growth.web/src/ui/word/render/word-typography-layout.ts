@@ -69,14 +69,7 @@ const brackets = new Map([
   ['none', ['','']], ['round',['(',')']], ['square',['[',']']], ['angle',['〈','〉']], ['curly',['{','}']],
 ]);
 
-const verticalParagraphs = new Map<string, { mode: 'vertical-lr' | 'vertical-rl'; orientation: 'mixed' | 'upright'; reverse?: true }>([
-  ['tbRl', { mode: 'vertical-rl', orientation: 'mixed' }], ['rl', { mode: 'vertical-rl', orientation: 'mixed' }],
-  ['tbRlV', { mode: 'vertical-rl', orientation: 'upright' }], ['rlV', { mode: 'vertical-rl', orientation: 'upright' }],
-  ['tbLrV', { mode: 'vertical-lr', orientation: 'upright' }], ['lrV', { mode: 'vertical-lr', orientation: 'upright' }],
-  ['btLr', { mode: 'vertical-lr', orientation: 'mixed', reverse: true }], ['lr', { mode: 'vertical-lr', orientation: 'mixed', reverse: true }],
-]);
-
-export function wordVerticalParagraph(flow: string) { return verticalParagraphs.get(flow) }
+export { docxVerticalParagraph as wordVerticalParagraph } from '@mokrew/document/docx/reflow';
 
 export function paintWordEastAsianLayout(node: HTMLElement, layout: Fields, verticalParagraph: boolean, turnedGlyphs: boolean): void {
   const content = node.textContent;

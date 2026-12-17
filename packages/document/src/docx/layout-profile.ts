@@ -60,12 +60,34 @@ export function docxLayoutTarget(target:{product:string;version:string;platform:
     ? docxLayoutProfiles.desktop : docxLayoutProfiles.standard;
 }
 
+const verticalParagraphs = new Map<string, { mode: 'vertical-lr' | 'vertical-rl'; orientation: 'mixed' | 'upright'; reverse?: true }>([
+  ['tbRl', { mode: 'vertical-rl', orientation: 'mixed' }], ['rl', { mode: 'vertical-rl', orientation: 'mixed' }],
+  ['tbRlV', { mode: 'vertical-rl', orientation: 'upright' }], ['rlV', { mode: 'vertical-rl', orientation: 'upright' }],
+  ['tbLrV', { mode: 'vertical-lr', orientation: 'upright' }], ['lrV', { mode: 'vertical-lr', orientation: 'upright' }],
+  ['btLr', { mode: 'vertical-lr', orientation: 'mixed', reverse: true }], ['lr', { mode: 'vertical-lr', orientation: 'mixed', reverse: true }],
+]);
+
+export function docxVerticalParagraph(flow: string) { return verticalParagraphs.get(flow) }
+
+// A cursor for a preceding section must never splice into a direction
+// change or a paragraph pair whose first letter has its own wrapping box.
+export function docxContinuationLimit(word:Fields):'vertical'|'drop-cap'|undefined {
+  const vertical=(layout:Fields|undefined)=>typeof layout?.textDirection==='string'&&docxVerticalParagraph(layout.textDirection);
+  if(vertical(word.pageLayout as Fields|undefined) ||
+    Array.isArray(word.sections)&&word.sections.some(s=>vertical(s?.pageLayout)))return 'vertical';
+  if(Array.isArray(word.blocks))for(const block of word.blocks){
+    const style=block?.paragraphFormat;
+    if(vertical(style))return 'vertical';
+    if(style?.dropCap?.variant==='margin'||style?.dropCap?.variant==='drop')return 'drop-cap';
+  }
+}
+
 // A leading, authored hard break is an exact checkpoint. Its first logical
 // position belongs to the new sheet. Multi-section or page-sensitive flows
 // require the full pass until all upstream state can be resumed exactly.
 export function initialDocxExtent(word:Fields, sheets=3):number|undefined {
   if (!Array.isArray(word.blocks) || word.blocks.length<80 || !Number.isSafeInteger(sheets) || sheets<1) return;
-  if (!Array.isArray(word.sections) || word.sections.length!==1) return;
+  if (!Array.isArray(word.sections) || word.sections.length!==1 || docxContinuationLimit(word)) return;
   const section=word.sections[0];
   if (!section || section.pageLayout?.columns?.count>1 || section.pageLayout?.textDirection) return;
   if (['fields','footnotes','endnotes','revisions','contentsTables'].some(key=>Array.isArray(word[key]) && word[key].length))return;

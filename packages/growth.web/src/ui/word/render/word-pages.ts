@@ -1,4 +1,4 @@
-import { docxOrphanLines, docxConstraintOrigins, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
+import { docxOrphanLines, docxConstraintOrigins, docxFloatFeedback, sameDocxFloatPositions, docxContinuationLimit, type DocxLayoutProfile, exactLineExtent, exactLineGrid, fragmentRoom, paragraphPlacement, reflowKeys } from '@mokrew/document/docx/reflow';
 import { docxCheckpointIdentity, resumeDocxPageCheckpoint, saveDocxPageCheckpoint, type DocxTableCursor } from '@mokrew/document/docx/reflow';
 import { continueNote, continueParagraph, continueTable, noteCursor, tableCursor, type WordPageState, type WordPageTransfer } from './word-continuation.js';
 import { wordFragmentStart } from './word-paragraph-flow.js';
@@ -13,7 +13,7 @@ import { planWordParagraphSplit } from './word-paragraph-flow.js';
 import { paintWordParagraphBorders } from './word-paragraph-surface.js';
 import { captureWordTabs, layoutWordTabs, paintWordTabBars, restoreWordTabs } from './word-tabs.js';
 import { expandWordTableMerges, measureWordTableContinuation, planWordTableRowSplit, wordTableFragment, wordTableGeometry, wordTableStartHeight } from './word-table-pagination.js';
-import { floatingWordPlacements, paintFloatingWordObjects, sameWordFloatPositions } from './word-floating-layout.js';
+import { floatingWordPlacements, paintFloatingWordObjects } from './word-floating-layout.js';
 import type { WordFloatingFrame, WordFloatingPlacement } from './word-floating-layout.js';
 import { planWordWrappedParagraph } from './word-wrapped-paragraph.js';
 import { wordFloatingTableOrigin } from './word-floating-table.js';
@@ -241,6 +241,9 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
   frames = new Map<string, WordFloatingFrame>(), watermark?: (mark: Fields) => HTMLElement | undefined,
   borderImage?: (resource: string) => Promise<string>, hiddenBlocks?: ReadonlySet<number>,
   reflow?:{cache:WordReflowCache;view:Fields}, profile?:DocxLayoutProfile, transfer?:WordPageTransfer): HTMLElement[] {
+  const fullLayout=docxContinuationLimit(word);
+  if(fullLayout && transfer?.resume)throw Object.assign(new Error('此版式需要从头完整分页'),{code:'docx-checkpoint-stale'});
+  if(fullLayout)transfer=undefined;
   // A first measurement discovers the actual font families. Bind a cursor
   // only once those families have been resolved, and verify before resuming.
   const identity=(job:WordPageTransfer)=>docxCheckpointIdentity(word,job.revision,[
@@ -249,12 +252,13 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
   const resume=transfer?.resume ? resumeDocxPageCheckpoint(identity(transfer),transfer.resume) : undefined;
   let checkpoint:WordPageState|undefined;
   let active:WordReflowPass|undefined;
+  let pinned:Map<string,number>|undefined;
   const layout = (floating:readonly WordFloatingPlacement[],labels:ReadonlyMap<string,string>) => {
-    active=!transfer && reflow && document.fonts.status==='loaded'
+    active=!fullLayout && !transfer && reflow && document.fonts.status==='loaded'
       ? startWordReflow(reflow.cache,word,{...reflow.view,noteLabels:[...labels],folded:hiddenBlocks && [...hiddenBlocks],layoutProfile:profile}) : undefined;
-    const result=layoutWordPages(word,viewport,render,editStories,floating,watermark,labels,hiddenBlocks,active,profile,resume,transfer?.after,
+    const result=layoutWordPages(word,viewport,render,editStories,floating,watermark,labels,hiddenBlocks,active,profile,resume,pinned?undefined:transfer?.after,
       transfer?.pause ? ()=>!!floating.length || ![...frames.values()].some(({picture})=>
-        object(picture.anchor).wrap !== 'none') : undefined);
+        object(picture.anchor).wrap !== 'none') : undefined,pinned);
     checkpoint=result.checkpoint;
     return result;
   };
@@ -277,15 +281,41 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
   if (frames.size) {
     let placements = floatingWordPlacements(papers, viewport, frames,resume?.completed);
     // Recompose floating objects with the measured anchors before adding margin decorations.
-    for (let pass = 0; pass < 3 && placements.some(item => item.anchor.wrap !== 'none'); pass++) {
+    const history:WordFloatingPlacement[][]=[];
+    while (placements.some(item => item.anchor.wrap !== 'none')) {
+      history.push(placements);
       frames.clear();
       papers = compose(placements);
       const next = floatingWordPlacements(papers, viewport, frames,resume?.completed);
       if(transfer?.pause && checkpoint)
         next.push(...placements.filter(item=>item.page>=papers.length));
-      const stable = sameWordFloatPositions(placements, next);
-      placements = next;
-      if (stable) break;
+      const result=docxFloatFeedback(history,next);
+      placements=next;
+      if(result.action==='continue')continue;
+      if(result.action==='pin'){
+        // Feedback crosses the proposed physical cut. Require a new complete
+        // pass for this revision instead of publishing a speculative prefix.
+        if(resume)throw Object.assign(new Error('浮动对象需要完整分页'),{code:'docx-checkpoint-stale'});
+        pinned=new Map();
+        for(const item of result.pinned)if(result.changed.has(item.id)) {
+          pinned.set(item.anchorParagraph,Math.max(pinned.get(item.anchorParagraph)??0,item.page));
+        }
+        frames.clear();
+        papers=compose(result.pinned);
+        placements=floatingWordPlacements(papers,viewport,frames);
+        const fixed=sameDocxFloatPositions(result.pinned,placements);
+        for(const item of placements)if(result.changed.has(item.id)){
+          const node=papers[item.page]!.node;
+          recordWordBreak(node,result.reason,item.id,0,item.height,papers[item.page]!.height-item.y);
+          const frame=frames.get(item.id)?.frame;
+          if(frame){
+            frame.dataset.wordFloatResolution=fixed?'pinned':'limited';
+            frame.dataset.wordFloatPeriod=String(result.period);
+            if(!fixed)frame.title='绕排位置未收敛 / Object wrap did not stabilize';
+          }
+        }
+      }
+      break;
     }
     paintFloatingWordObjects(papers, placements, frames);
   }
@@ -296,13 +326,14 @@ export function wordPages(word: Fields, viewport: HTMLElement, render: RenderBlo
     reflow.cache.generation = (reflow.cache.generation ?? 0) + 1;
     reflow.cache.last=undefined;
   }
+  if(fullLayout && papers[0])papers[0].node.dataset.wordFullLayout=fullLayout;
   return papers.map(paper => paper.node);
 }
 
 function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBlock, editStories: boolean,
   floating: readonly WordFloatingPlacement[], watermark: ((mark: Fields) => HTMLElement | undefined) | undefined,
   footnoteLabels: ReadonlyMap<string, string>, hiddenBlocks?: ReadonlySet<number>, reflow?:WordReflowPass,profile?:DocxLayoutProfile,
-  resume?:WordPageState, checkpointAfter?:number, pause? : ()=>boolean): WordPageLayout {
+  resume?:WordPageState, checkpointAfter?:number, pause? : ()=>boolean, pinned?:ReadonlyMap<string,number>): WordPageLayout {
   const completed=resume?.completed??0;
   let checkpointState:WordPageState|undefined;
   const deviceScale = wordDeviceScale();
@@ -937,6 +968,7 @@ function layoutWordPages(word: Fields, viewport: HTMLElement, render: RenderBloc
       if(start && index<start.next.block)continue;
       if(checkpointAfter!==undefined){nextIndex=index;pendingRow=undefined}
       if (before && (used > 0 || tallest > 0 || offset > 0)) advance(before);
+      if(pinned && (pinned.get(String(block.id))??-1)>=pages.length && (used>0||tallest>0||offset>0))advance('page');
       if (node.tagName === 'P') {
         for (const source of dependencies.get(index)??[]) {
           pass!.dependency(pages.length,identities![index]!,identities![source]!,source-index+1);

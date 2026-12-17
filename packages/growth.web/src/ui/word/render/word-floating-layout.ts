@@ -216,14 +216,6 @@ export function paintFloatingWordObjects(pages: readonly WordFloatingPage[], pla
   }
 }
 
-export function sameWordFloatPositions(first: readonly WordFloatingPlacement[], second: readonly WordFloatingPlacement[]): boolean {
-  return first.length === second.length && first.every((old, i) => {
-    const actual = second[i]!;
-    return old.id === actual.id && old.page === actual.page && Math.abs(old.x - actual.x) < .5 && Math.abs(old.y - actual.y) < .5
-      && Math.abs(old.width - actual.width) < .5 && Math.abs(old.height - actual.height) < .5;
-  });
-}
-
 function mergeIntervals(intervals: Interval[]): Interval[] {
   const merged: Interval[] = [];
   for (const interval of intervals.sort((a, b) => a[0] - b[0])) {

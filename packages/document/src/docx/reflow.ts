@@ -1,4 +1,4 @@
-export { initialDocxExtent, docxLayoutTarget, docxLayoutProfiles, docxLineRules, docxOrphanLines, docxConstraintOrigins, type DocxLayoutProfile } from './layout-profile.js';
+export { docxVerticalParagraph, docxContinuationLimit, initialDocxExtent, docxLayoutTarget, docxLayoutProfiles, docxLineRules, docxOrphanLines, docxConstraintOrigins, type DocxLayoutProfile } from './layout-profile.js';
 
 // Format-specific pagination rules. The device supplies measured line boxes,
 // note extents and column geometry, never a second editable paragraph model.
@@ -177,3 +177,39 @@ export function startDocxReflow<Metrics>(owner:DocxPaginationCache<Metrics>, wor
 
 export { docxCheckpointIdentity, saveDocxPageCheckpoint, resumeDocxPageCheckpoint,
   type DocxPageCheckpoint, type DocxPageCursor, type DocxRemainder, type DocxTableCursor } from './page-continuation.js';
+
+type FloatBox = Readonly<{id:string;page:number;x:number;y:number;width:number;height:number}>;
+
+function sameFloatBox(a:FloatBox,b:FloatBox|undefined) {
+  return !!b && a.id===b.id && a.page===b.page && Math.abs(a.x-b.x)<.5 && Math.abs(a.y-b.y)<.5 &&
+    Math.abs(a.width-b.width)<.5 && Math.abs(a.height-b.height)<.5;
+}
+
+export function sameDocxFloatPositions(previous:readonly FloatBox[], next:readonly FloatBox[]) {
+  return previous.length===next.length && previous.every((item,i)=>sameFloatBox(item,next[i]));
+}
+
+// A wrap contour may advance its own anchor, disappear from that page and
+// pull the anchor back. Break such a cycle before the device's pass limit.
+// Pin only moving objects, using a measured position on the later page.
+// Never accumulate probe nodes or make the chosen page an authored break.
+export function docxFloatFeedback<T extends FloatBox>(history:readonly (readonly T[])[], next:readonly T[]) {
+  const previous=history.at(-1);
+  if(previous && sameDocxFloatPositions(previous,next))return {action:'stable'} as const;
+  const start=history.findIndex(sample=>sameDocxFloatPositions(sample,next));
+  if(start<0 && history.length<3)return {action:'continue'} as const;
+  const states=history.slice(start<0 ? -1 : start);
+  const measurements=states.map(frame=>new Map(frame.map(item=>[item.id,item])));
+  const changed=new Set<string>();
+  const pinned=next.map(item=>{
+    let target=item;
+    for(const prior of measurements) {
+      const old=prior.get(item.id);
+      if(!sameFloatBox(item,old))changed.add(item.id);
+      if(old && old.page>target.page)target=old;
+    }
+    return target;
+  });
+  return {action:'pin',pinned,changed,reason:start<0?'float-anchor-limit':'float-anchor-cycle',
+    period:start<0?0:history.length-start} as const;
+}
