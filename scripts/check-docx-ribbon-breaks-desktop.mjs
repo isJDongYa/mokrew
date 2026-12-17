@@ -30,9 +30,10 @@ const split='分页选项',blank='空白页选项';
 const direction=(s)=>s.pageLayout.orientation??(s.pageLayout.width>s.pageLayout.height?'landscape':'portrait');
 
 export {scenario as layoutRibbonScenario};
-async function scenario(context,key,name,projection=fingerprint){
+async function scenario(context,key,name,projection=fingerprint,prepare){
   const fingerprint=projection;
   const source=assertTestCopy(context.project,name);
+  if(prepare)await prepare(join(context.project,name));
   const d=localDocxDriver(context);
   const {evaluate,until,mouseClick,shot,saveDocument,reopenSavedOffice,activeDocument,passed}=context;
   const {word,status,history,observe}=d;

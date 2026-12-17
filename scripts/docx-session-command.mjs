@@ -64,6 +64,7 @@ const fixtures={
     "docx-71-spillway-textbox-dispatch.docx",
     "bbe7a7fff9b3"
   ],
+  "D114": ["docx-73-south-reach-theme-schemes.docx", "3f61bde2b971"],
   "D116": ["docx-75-gantry-word-group.docx", "8bfec9c385fb"],
   "D136": [
     "docx-90-spillway-separate-stories.docx",

@@ -166,7 +166,7 @@ export function paint(properties: XmlElement | undefined, theme: Record<string, 
   return diagramColor(children(child(properties, 'solidFill'))[0], theme);
 }
 
-function diagramColor(solid: XmlElement | undefined, theme: Record<string, string>): string | undefined {
+export function diagramColor(solid: XmlElement | undefined, theme: Record<string, string>): string | undefined {
   const kind = local(solid);
   const key = attr(solid, 'val') ?? '';
   if (kind === 'prstClr' && /^[a-z][a-zA-Z]+$/u.test(key) && !children(solid).length) {

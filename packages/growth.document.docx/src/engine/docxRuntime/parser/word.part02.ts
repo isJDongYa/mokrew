@@ -5,6 +5,7 @@ import { wordVmlImage } from './wordVmlImage.js';
 import { diagramReference } from '../wordDiagramOptions.js';
 import { chartExRoot } from './wordChartEx.js';
 import { chartExNamespace, wordChartReferenceIssue } from '../wordChartDrawing.js';
+import { shapeStyleReferences } from './wordThemeFormats.js';
 import { internalDocxTarget } from '../opc/internalTarget.js';
 import { isWordSvgImage, wordSvgExtension } from '../wordVectorIcon.js';
 // Ported from Echo Ink Studio echoink.growth.document.docx/src/docxRuntime/preview/word.part02.mjs
@@ -515,7 +516,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         if (!partPath || !context.pkg.hasPart(partPath)) return;
         const model = kind === 'ink' ? parseWordInkContent(context.pkg, partPath) : parseWordChartContent(context.pkg, partPath);
         return model ? { partPath, model } : undefined;
-    }, context.themeFonts?.themePalette?.palette);
+    }, context.themeFonts?.themePalette?.palette, context.themeFonts?.themePalette?.formats);
     if (group) return [{
         type: 'drawing',
         id: `word:drawing:${context.drawingIndex++}`,
@@ -815,6 +816,7 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
         const line = properties && childOoxmlElements(properties, undefined, 'ln')[0];
         const transform = properties && childOoxmlElements(properties,undefined,'xfrm')[0];
         const geometryDetail = !box && readWordShapeGeometry(properties, (width ?? 0) * 12_700, (height ?? 0) * 12_700);
+        const refs=shapeStyleReferences(shape,properties,theme,context.themeFonts?.themePalette?.formats);
         const connection = shape && childOoxmlElements(shape, OOXML_NAMESPACE.wordprocessingShape, 'cNvCnPr')[0];
         const readEndpoint = name => {
             const endpoint = connection && childOoxmlElements(connection, undefined, name)[0];
@@ -848,8 +850,9 @@ function parseRunImages(run, relationships, context, sourcePartPath = context.st
             ...(locked('noEditPoints') ? { noEditPoints: true } : {}),
             ...(locked('noResize') ? { noResize: true } : {}),
             ...(locked('noRot') ? { noRotate: true } : {}),
-            ...(geometryDetail ? { geometryDetail, inParagraph: true, fill: paint(properties, theme), stroke: paint(line, theme),
-                strokeWidth: Number(getOoxmlAttribute(line, undefined, 'w')) || 0 } : {}),
+            ...(geometryDetail ? { geometryDetail, inParagraph: true, ...refs,
+                fill: paint(properties, theme) ?? refs.fill, stroke: paint(line, theme) ?? refs.stroke,
+                strokeWidth: Number(getOoxmlAttribute(line, undefined, 'w')) || refs.strokeWidth || 0 } : {}),
             ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipH')) ? { flipH:true } : {}),
             ...(['1','true'].includes(getOoxmlAttribute(transform,undefined,'flipV')) ? { flipV:true } : {}),
             ...optional('anchor', anchor),

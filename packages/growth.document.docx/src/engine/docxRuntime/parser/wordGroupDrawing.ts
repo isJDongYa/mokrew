@@ -1,3 +1,4 @@
+import { shapeStyleReferences, type ThemeFormats } from './wordThemeFormats.js';
 import { groupDrawingOptions } from '../wordDrawingOptions.js';
 import { childOoxmlElements, getOoxmlAttribute } from '@mokrew/document/opc/ooxml/xmlAst';
 import { OOXML_NAMESPACE as ns } from '@mokrew/document/opc/ooxml/namespaces';
@@ -71,7 +72,7 @@ function shapeLabel(shape:XmlElement):ReturnType<typeof parseLabel> {
 }
 
 export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: number; height?: number }, resolvePicture: Relationship,
-  resolveDrawing: RelatedDrawing, theme: Record<string, string> = {}): DrawingGroup | undefined {
+  resolveDrawing: RelatedDrawing, theme: Record<string, string> = {}, formats?:ThemeFormats): DrawingGroup | undefined {
   const graphic = children(drawing).find(item => main.has(item.name.namespaceUri) && item.name.localName === 'graphic');
   const data = child(graphic, 'graphicData');
   const uri = attr(data, 'uri');
@@ -168,8 +169,10 @@ export function readWordDrawingGroup(drawing: XmlElement, extent: { width?: numb
         const local=transform(child(localName==='txSp'?item:geometry,'xfrm'));
         const box=standalone&&!local.width&&!local.height?{...local,...frame}:local;
         const geometryDetail = readWordShapeGeometry(geometry, box.width, box.height);
+        const refs=shapeStyleReferences(item,geometry,theme,formats);
         items.push({ kind:'shape', ...box, modelId, geometry:geometryName, ...(geometryDetail ? { geometryDetail } : {}),
-          fill:paint(geometry, theme) ?? paint(properties, theme), stroke:paint(line, theme), strokeWidth:number(attr(line, 'w')),
+          ...refs, fill:paint(geometry, theme) ?? refs.fill ?? paint(properties, theme), stroke:paint(line, theme) ?? refs.stroke,
+          strokeWidth:number(attr(line, 'w')) || refs.strokeWidth || 0,
           label:standard&&namespaceUri===uri?shapeLabel(item):parseLabel(child(item, 'txSp') ?? item, theme),
         });
         continue;

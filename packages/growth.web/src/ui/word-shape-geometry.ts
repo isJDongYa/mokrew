@@ -24,6 +24,16 @@ export function wordShapeOutline(source: Fields): SVGSVGElement | undefined {
   vector.setAttribute('preserveAspectRatio','none');
   vector.setAttribute('aria-hidden','true');
   vector.classList.add('word-native-shape-outline');
+  if(numeric(source.themeEffectIndex)>0)vector.dataset.wordThemeEffect=stringValue(source.themeEffectIndex);
+  const shadow=object(source.outerShadow);
+  const ink=stringValue(shadow.color);
+  if(/^#(?:[\da-f]{6}|[\da-f]{8})$/iu.test(ink)||/^[a-z]+$/iu.test(ink)) {
+    const distance=Math.min(numeric(shadow.distance)/12700,720);
+    const blur=Math.min(numeric(shadow.blur)/25400,96);
+    const angle=numeric(shadow.direction)*Math.PI/10800000;
+    const x=distance*Math.cos(angle),y=distance*Math.sin(angle);
+    vector.style.filter='drop-shadow('+x+'pt '+y+'pt '+blur+'pt '+ink+')';
+  }
   const fill = stringValue(source.fill) || '#4472c4';
   const stroke = stringValue(source.stroke) || '#344d6a';
   const thickness = (numeric(source.strokeWidth) || 9_525).toString();

@@ -8211,6 +8211,13 @@ export function createDocumentView(app: Workbench, tab: Tab, host: HTMLElement):
           span.dataset.wordFieldInstruction = instruction;
         }
         const appearance = { ...run, ...obj(run.style) };
+        if(!printing){
+          if(appearance.themeColor && !appearance.themeTint && !appearance.themeShade)span.dataset.wordThemeInk=text(appearance.themeColor);
+          const fonts=obj(appearance.fontReferences);
+          const eastern=/[\u3000-\u9fff\uf900-\ufaff]/u.test(text(run.text));
+          const face=text(eastern?fonts.eastAsiaTheme:fonts.asciiTheme??fonts.hAnsiTheme);
+          if(/^(major|minor)/u.test(face))span.dataset.wordThemeFace=eastern?'east':face.slice(0,5);
+        }
         if (!printing && typeof appearance.styleId === 'string') setWordClipboardStyle(span, wordClipboardStyles(word), appearance.styleId, appearance);
         if (appearance.bold === true) span.style.fontWeight = 'bold';
         if (appearance.italic === true) span.style.fontStyle = 'italic';

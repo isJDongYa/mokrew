@@ -25,33 +25,93 @@ export function wordThemeTools(tools: OfficeTools, source: Fields, editable: boo
     id:group + '-' + role.id, label:role[group], value:stringValue(object(fonts[group])[role.model]),
   })));
   const presets=[
-    {name:['海港','Harbor'],accents:['14637D','D57630','537857','73578F','2F90AF','B64855'],heading:'Cambria',body:'Calibri',east:'宋体'},
-    {name:['山林','Forest'],accents:['266847','B87C22','415B72','6C8D4A','9C4B60','82739B'],heading:'Georgia',body:'Arial',east:'微软雅黑'},
-    {name:['墨蓝','Ink blue'],accents:['28427C','4C8CC3','73529C','36867F','AB6845','C24560'],heading:'Arial',body:'Times New Roman',east:'宋体'},
+    {name:['海港','Harbor'],accents:['14637D','D57630','537857','73578F','2F90AF','B64855'],heading:'Cambria',body:'Calibri',east:'宋体',effects:'soft'},
+    {name:['山林','Forest'],accents:['266847','B87C22','415B72','6C8D4A','9C4B60','82739B'],heading:'Georgia',body:'Arial',east:'微软雅黑',effects:'raised'},
+    {name:['墨蓝','Ink blue'],accents:['28427C','4C8CC3','73529C','36867F','AB6845','C24560'],heading:'Arial',body:'Times New Roman',east:'宋体',effects:'minimal'},
   ] as const;
-  const themeMenu=tools.menu(['文档主题','Document theme'],'palette',editable?presets.map(preset=>{
-    const colors={dk1:'000000',lt1:'FFFFFF',dk2:'263244',lt2:'E9EDF1',hlink:preset.accents[0],folHlink:preset.accents[3],
-      ...Object.fromEntries(preset.accents.map((color,i)=>['accent'+(i+1),color]))};
-    return {
-      ...tools.item(preset.name,{kind:'word.setDocumentTheme',colorName:preset.name[1],fontName:preset.name[1],colors,
-        fonts:{major:{latin:preset.heading,ea:preset.east},minor:{latin:preset.body,ea:preset.east}}}),
-      shortcut:preset.heading+' / '+preset.body,
-      checked:colorName===preset.name[1] && fontName===preset.name[1] &&
-        Object.entries(colors).every(([slot,color])=>stringValue(palette[slot]).toUpperCase()===color),
-      sample:()=>{
-        const chip=document.createElement('span');
-        chip.style.display='inline-flex';
-        for (const color of preset.accents) {
-          const swatch=document.createElement('span');
-          Object.assign(swatch.style,{width:'9px',height:'18px',backgroundColor:'#'+color});
-          chip.append(swatch);
-        }
-        return chip;
-      },
-    };
-  }):[]);
+  const schemesByEffect={
+    minimal:{name:['简洁','Minimal'],shading:'none',width:6350},
+    soft:{name:['柔和','Soft'],shading:'drop-shadow(1.06pt 1.06pt 1.5pt #0000003D)',width:12700},
+    raised:{name:['立体','Raised'],shading:'drop-shadow(2.12pt 2.12pt 2.5pt #00000069)',width:19050},
+  } as const;
+  const selectedEffect=stringValue(object(model.formats).name);
+  type Scope='theme'|'colors'|'fonts'|'effects';
+  const gallery=(title:Caption,glyph:string,scope:Scope)=>{
+    const trigger:HTMLButtonElement=tools.menu(title,glyph,editable?presets.map(preset=>{
+      const changeColor=scope==='theme'||scope==='colors';
+      const changeFont=scope==='theme'||scope==='fonts';
+      const changeEffects=scope==='theme'||scope==='effects';
+      const colors={dk1:'000000',lt1:'FFFFFF',dk2:'263244',lt2:'E9EDF1',hlink:preset.accents[0],folHlink:preset.accents[3],
+        ...Object.fromEntries(preset.accents.map((color,i)=>['accent'+(i+1),color]))};
+      const effect=schemesByEffect[preset.effects];
+      const command={
+        kind:'word.setDocumentTheme',
+        ...(changeColor?{colorName:preset.name[1],colors}:{}),
+        ...(changeFont?{fontName:preset.name[1],fonts:{major:{latin:preset.heading,ea:preset.east},minor:{latin:preset.body,ea:preset.east}}}:{}),
+        ...(changeEffects?{effects:preset.effects}:{}),
+      };
+      let cleanup:(()=>void)|undefined;
+      return {
+        ...tools.item(scope==='effects'?effect.name:preset.name,command),
+        shortcut:changeFont?preset.heading+' / '+preset.body:undefined,
+        checked:(!changeColor||colorName===preset.name[1]&&Object.entries(colors).every(([slot,col])=>stringValue(palette[slot]).toUpperCase()===col)) &&
+          (!changeFont||fontName===preset.name[1]&&object(fonts.major).latin===preset.heading&&object(fonts.minor).latin===preset.body&&
+            object(fonts.major).eastAsia===preset.east&&object(fonts.minor).eastAsia===preset.east) &&
+          (!changeEffects||selectedEffect===effect.name[1]),
+        sample:()=>{
+          const chip=document.createElement('span');
+          Object.assign(chip.style,{display:'inline-flex',alignItems:'center',gap:'1px'});
+          if(changeColor)for(const color of preset.accents) {
+            const swatch=document.createElement('span');
+            Object.assign(swatch.style,{width:'9px',height:'18px',backgroundColor:'#'+color});
+            chip.append(swatch);
+          }
+          if(changeFont){
+            const type=document.createElement('span');
+            type.style.fontFamily=preset.heading+', '+preset.east;
+            type.style.marginInlineStart='4px';
+            type.textContent='Aa 文';chip.append(type);
+          }
+          if(changeEffects){
+            const square=document.createElement('span');
+            Object.assign(square.style,{width:'16px',height:'14px',marginInline:'5px',backgroundColor:'#'+(changeColor?preset.accents[0]:'6793C5'),
+              border:effect.width/12700+'pt solid currentColor',filter:effect.shading});
+            chip.append(square);
+          }
+          return chip;
+        },
+        preview:(show:boolean)=>{
+          cleanup?.();cleanup=undefined;
+          const host=trigger.closest<HTMLElement>('.document-pane');
+          if(!show||!host)return;
+          // Only the current paper's theme-bound runs and shapes are previewed.
+          // The style sheet never touches a text node, selection or document draft.
+          const token=scope+'-'+preset.effects;
+          const target='.document-pane[data-word-theme-preview="'+token+'"] .document-body:not(.office-print-measure) ';
+          const rules:string[]=[];
+          if(changeColor)for(const [slot,value] of Object.entries(colors))
+            rules.push(target+'[data-word-theme-ink="'+slot+'"]{color:#'+value+'!important}');
+          if(changeFont)for(const [role,face] of [['major',preset.heading],['minor',preset.body],['east',preset.east]])
+            rules.push(target+'[data-word-theme-face="'+role+'"]{font-family:"'+face+'"!important}');
+          if(changeEffects)rules.push(target+'[data-word-theme-effect]{filter:'+effect.shading+'!important}');
+          const sheet=document.createElement('style');
+          sheet.textContent=rules.join('\n');
+          host.dataset.wordThemePreview=token;
+          host.append(sheet);
+          cleanup=()=>{
+            sheet.remove();
+            if(host.dataset.wordThemePreview===token)delete host.dataset.wordThemePreview;
+          };
+        },
+      };
+    }):[]);
+    return trigger;
+  };
   return [
-    themeMenu,
+    gallery(['文档主题','Document theme'],'palette','theme'),
+    gallery(['主题配色','Color schemes'],'palette','colors'),
+    gallery(['主题字体方案','Font schemes'],'type','fonts'),
+    gallery(['主题效果','Theme effects'],'sparkles','effects'),
     tools.form(['主题颜色','Theme colors'],'palette',[
       {id:'scheme',label:['颜色方案名称','Color scheme name'],value:colorName},
       ...colors,

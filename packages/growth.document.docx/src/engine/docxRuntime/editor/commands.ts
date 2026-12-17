@@ -503,7 +503,7 @@ export function prepareDocxCommand(ast, command, fieldContext = {}) {
   }
   if (command.kind === 'word.setDocumentTheme') {
     const change = wordThemeRequest(command);
-    if (command.drawingOptions===undefined && !Object.keys(change.colors).length && !Object.keys(change.fonts).length && !change.colorName && !change.fontName) {
+    if (command.drawingOptions===undefined && !Object.keys(change.colors).length && !Object.keys(change.fonts).length && !change.colorName && !change.fontName && !change.effects) {
       return Object.freeze({ ...noChange(ast), skipWrite: true });
     }
     return reparseWordChange(ast, command, ast.meta.nodeId, 'replace');
