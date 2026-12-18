@@ -5,7 +5,8 @@ import type { CompatibilityReport, CopyConfirmation, DocumentFields, DocumentTar
 import type { NativeSession } from './native.js';
 
 export type ReviewContext = Readonly<{
-  stage: ReviewStage; target?: Readonly<DocumentTarget>; object?: string;
+  stage: ReviewStage; target?: Readonly<DocumentTarget>; object?: string; viewId?: string;
+  origin: ReviewOrigin;
   decisions: readonly TargetDecision[]; signal?: AbortSignal;
 }>;
 export type ReviewResult = ReviewFindings & {
@@ -70,8 +71,7 @@ function labels(value: readonly string[]): readonly string[] {
 // A provider supplies the applicable rules for this exact object and stage.
 // Refuse conflicting choices rather than letting registration order decide.
 export function resolveDecisions(source: readonly TargetDecision[]) {
-  const choices = new Map<string, TargetDecision>();
-  const conflicts = new Set<string>();
+  const groups = new Map<string, TargetDecision[]>();
   for (const row of source) {
     const {basis}=row;
     if (!['document','standard','observed','local'].includes(basis)) fail('无效的目标依据');
@@ -79,17 +79,28 @@ export function resolveDecisions(source: readonly TargetDecision[]) {
     const rule=field(row.rule,'rule');
     const decision=Object.freeze({rule, behavior:field(row.behavior,'behavior'), basis,
       ...(row.evidence && {evidence:field(row.evidence,'evidence')})});
-    const previous=choices.get(rule);
-    if (previous && previous.basis==='document') {
-      if (basis==='document' && previous.behavior!==decision.behavior) conflicts.add(rule);
+    const group=groups.get(rule);
+    if (group) group.push(decision);
+    else groups.set(rule,[decision]);
+  }
+  const choices: TargetDecision[]=[];
+  const conflicts: string[]=[];
+  for (const [rule, group] of groups) {
+    const explicit=group.filter(row=>row.basis==='document');
+    const base=group.filter(row=>row.basis==='standard');
+    const variants=group.filter(row=>row.basis==='observed' || row.basis==='local');
+    const applicable=explicit.length ? explicit : variants.length ? variants : base;
+    const agree=(list: TargetDecision[])=>list.every(row=>row.behavior===list[0]!.behavior);
+    if (!agree(applicable)) {
+      conflicts.push(rule);
+      // Conflicting observations can only fall back to an unambiguous
+      // standard. Never discard conflicting explicit document settings.
+      if (!explicit.length && base.length && agree(base)) choices.push(base[0]!);
       continue;
     }
-    if (basis==='document') conflicts.delete(rule);
-    else if (previous && previous.behavior!==decision.behavior) conflicts.add(rule);
-    choices.set(rule,decision);
+    choices.push(applicable.find(row=>row.basis==='observed') ?? applicable[0]!);
   }
-  for (const rule of conflicts) choices.delete(rule);
-  return {decisions:Object.freeze([...choices.values()]), conflicts:[...conflicts].sort()};
+  return {decisions:Object.freeze(choices), conflicts:conflicts.sort()};
 }
 
 type Plan = {origin: ReviewOrigin; version: string; destination: string; copy: NonNullable<ReviewResult['copy']>};
@@ -121,7 +132,7 @@ export class CompatibilitySession {
     for (const target of query.targets?.length ? query.targets : [undefined]) {
       signal?.throwIfAborted();
       const defaults=resolveDecisions(target && policy ? policy(target) : []);
-      const context=Object.freeze({stage,target,object,decisions:defaults.decisions,signal});
+      const context=Object.freeze({stage,target,object,viewId,origin,decisions:defaults.decisions,signal});
       const result: ReviewResult=adapter ? await adapter.review(native,context) : {
         local:'unknown',recipient:'unknown',environment:'unverified',checked:[],unchecked:['object-review'],issues:[],
       };
@@ -137,12 +148,13 @@ export class CompatibilitySession {
         if(!['blocked','unknown','change','loss','preserve'].includes(effect)) fail('无效的文档差异类型');
         return {code:field(code,'code'),object:field(object,'object'),effect};
       });
-      const conflicts=[...new Set([...defaults.conflicts,...resolved.conflicts])];
+      const conflicts=[...new Set([...defaults.conflicts,...resolved.conflicts])]
+        .filter(rule=>!resolved.decisions.some(d=>d.rule===rule && d.basis==='document'));
       for (const rule of conflicts) issues.push({code:'rule-conflict',object:rule,effect:'unknown'});
       const incomplete=!!(unchecked.length || !checked.length || issues.some(i=>i.effect==='unknown'));
       const blocked=issues.some(i=>i.effect==='blocked');
       const local=blocked ? 'blocked' : result.local;
-      const recipient=result.recipient==='supported' && (!target || incomplete || blocked || issues.some(i=>i.effect==='loss'))
+      const recipient=result.recipient==='supported' && (!target || incomplete || local!=='allowed' || resolved.decisions.some(d=>d.basis==='local') || issues.some(i=>i.effect==='loss'))
         ? 'unknown' : result.recipient;
       const environment=field(result.environment,'environment');
       const decisions=resolved.decisions;

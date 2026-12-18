@@ -1029,6 +1029,7 @@ export class Documents {
       const verify=()=>{
         signal.throwIfAborted();
         check(this.get(id));
+        this.documentInScope(id,context);
         if (path===entry.path || this.files.existsSync(path) || path!==resolve()) throw new Error('副本目标已变化');
       };
       verify();
@@ -3509,7 +3510,19 @@ export const documentOperations = {
   'document.status': (owner, args, signal) => owner.status(documentId(owner, args, signal), signal,
     args.checkSource === true, args.keepDraft === true, args.wordFromRevision),
   'document.sheetPresence': (owner, args, signal) => owner.sheetPresence(documentId(owner, args, signal), args),
-  'document.preview': (owner, args, signal) => owner.preview(documentId(owner, args, signal), args, signal),
+  'document.preview': (owner, args, signal) => {
+    const id=documentId(owner,args,signal);
+    if (args.view!=='document-compatibility') return owner.preview(id,args,signal);
+    const context=owner.context(args,signal);
+    const resolve=()=>args.destination===undefined ? undefined :
+      owner.tools.path(context,string(args.destination,'副本路径'),{mode:'write',followTargetSymlink:false});
+    const destination=resolve();
+    return owner.preview(id,{...args,destination},signal).then(result=>{
+      signal.throwIfAborted();
+      if (documentId(owner,args,signal)!==id || resolve()!==destination) throw new Error('文档检查范围已变化');
+      return result;
+    });
+  },
   'document.scanSources': (owner, args, signal) => owner.scanSources(args.paths, owner.context(args, signal)),
   'document.scanCreate': (owner, args, signal) => owner.scanCreate(args, owner.context(args, signal)),
   'document.pdfSigningTargets': (owner, args, signal) => owner.pdfSigningTargets(documentId(owner, args, signal), args.revision, signal),
@@ -3561,6 +3574,8 @@ export const documentOperations = {
       if (args.path === undefined) throw new Error('请先选择保存副本的位置');
       return owner.saveOfficeCopy(id, owner.tools.path(owner.context(args, signal), args.path), args.copy, args, signal);
     }
+    if (args.copy!==undefined || args.planId!==undefined || args.approved!==undefined)
+      throw new Error('无法识别副本操作，请重新检查');
     if (args.password !== undefined) {
       if (args.path === undefined) throw new Error('请为受保护副本选择保存路径');
       const path = owner.tools.path(owner.context(args, signal), args.path);
