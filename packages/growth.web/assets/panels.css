@@ -3833,6 +3833,16 @@ footer.word-page-story > .word-paper-number-trigger { inset-block-end:calc(100% 
 .word-file-details header { justify-content:space-between; border-block-end:1px solid var(--line) }
 .word-file-details footer { justify-content:end; border-block-start:1px solid var(--line); flex-wrap:wrap }
 .word-file-details-body { padding:0 18px 8px; overflow:auto }
+.office-review { inline-size: min(600px, 94vw) }
+.office-review :is(p, label, summary, small) { overflow-wrap: anywhere }
+.office-review :is(label, section) { display: flex; gap: 8px; padding: 6px 0; align-items: center }
+.office-review input[type=checkbox] { inline-size: 16px; block-size: 16px; flex: none }
+.office-review-choices:not(:empty) { margin-block-start: 12px }
+.office-review-results section { align-items: stretch; flex-direction: column; border-block-start: 1px solid var(--line); padding-block: 12px }
+.office-review-results p { margin: 2px 0 }
+.office-review-results summary { color: var(--muted); cursor: pointer }
+.office-review-results button { align-self: end }
+.office-review footer button[hidden] { display: none }
 .word-file-details-body h3 { font-size:1em; margin-block:16px 8px }
 .word-file-details-body .word-versions-details { margin-block:8px; grid-template-columns:minmax(6.5em,1fr) minmax(0,2.4fr) }
 .word-conformance-dialog { inline-size: min(700px, 94vw) }
