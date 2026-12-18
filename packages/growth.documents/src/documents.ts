@@ -170,6 +170,7 @@ export class Documents {
   private readonly wordBackups: WordFileBackups;
   private readonly sessions = new DocumentSessions<{ format: Format; provider: DocumentEngine; path?: string; ready: Promise<void>; pdfAccess?:PdfLiveAccess }>(format => this.formatEngine(format));
   private readonly engines = this.sessions.bindings;
+  private readonly writing = new WeakMap<Binding,string>();
   private readonly workbookSaves = new Map<string, Promise<void>>();
   // Keep only registration IDs, scoped by the live engine instance.
   // Closing or replacing that engine drops any chance of reuse.
@@ -441,7 +442,9 @@ export class Documents {
     if (pending.node !== undefined && pending.node !== historyNode(entry, pending.cursor))
       throw new Error('待确认保存对应的历史分支已失效');
     const written = historyFormat(entry.format) ? readWordVersion(pending.path, this.files) : undefined;
-    const stage = entry.format === 'docx' ? pending.docxStage : undefined;
+    const stage = pending.docxStage ?? (pending.staging && {
+      name:'.'+pending.staging.id+'.tmp',dev:pending.staging.dev,ino:pending.staging.ino,
+    });
     const sameFile = (path: string) => {
       if (!stage) return true; // Existing pending records predate staging identities.
       try {
@@ -460,17 +463,14 @@ export class Documents {
         if (leftover.state === 'available' && leftover.file.version === pending.hash) this.files.unlinkSync(temporary);
       }
     }
-    const workbookStage = pending.staging;
-    if (entry.format === 'xlsx' && workbookStage && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u.test(workbookStage.id)) {
-      const file = join(dirname(pending.path), '.' + workbookStage.id + '.tmp');
-      const stat = this.files.lstatSync(file, {throwIfNoEntry:false});
-      if (stat?.isFile() && stat.dev === workbookStage.dev && stat.ino === workbookStage.ino &&
-          versionOf(this.files.readFileSync(file)) === pending.hash) this.files.unlinkSync(file);
-    }
     if (pending.wordBackup) this.wordBackups.settle(pending.path, pending.wordBackup, saved);
     const result = this.store.write(next => {
       const document = next.documents!.find(item => item.id === entry.id)!;
       if (saved) {
+        // Advancing the public revision is part of settlement. A failed
+        // staging attempt leaves the previously issued editor references valid.
+        // Older journals recorded the increment before publishing.
+        if (historyFormat(entry.format) && document.revision===pending.revision) document.revision++;
         document.version = pending.hash;
         if (document.path !== pending.path) document.name = basename(pending.path);
         document.path = pending.path;
@@ -2649,7 +2649,11 @@ export class Documents {
       return result;
     }
     const execute = () => this.saveInSession(id, target, context, signal, replace, revision);
-    return entry.format === 'pdf' ? this.sessions.snapshot(id,execute) : this.sessions.run(id,execute);
+    // An explicit revision has a place in the edit queue. An implicit save
+    // must let later commands run while the compiler holds an older snapshot.
+    // Revalidate that snapshot and its publication token just before writing.
+    return entry.format === 'pdf' || revision === undefined
+      ? this.sessions.snapshot(id,execute) : this.sessions.run(id,execute);
   }
   private async saveInSession(id: string, target?: string, context?: ToolContext, signal = context?.signal,
     replace?: { path: string; version: string; revision: number }, revision?: unknown): Promise<ReturnType<Documents['view']>> {
@@ -2675,10 +2679,13 @@ export class Documents {
       ? await this.assertWordDestination(entry, path, signal) : await this.engine(entry);
     const saveId = randomUUID();
     const binding = this.engines.get(id);
+    const optimistic=binding && (entry.format==='docx' || entry.format==='pptx');
+    let acquired=false;
     const assertSaveRevision = () => {
       if (entry.format !== 'pdf') signal?.throwIfAborted();
       const latest = this.get(id);
-      if (this.engines.get(id) !== binding || latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
+      if ((optimistic && acquired && this.writing.get(binding)!==saveId) ||
+          this.engines.get(id) !== binding || latest.revision !== entry.revision || latest.path !== entry.path || latest.version !== entry.version
         || this.engines.get(id)?.provider !== engine || this.formatEngine(entry.format) !== engine) {
         throw new Error('当前文档已变更，请重新保存');
       }
@@ -2725,6 +2732,10 @@ export class Documents {
     const session = this.engines.get(id)!;
     const publication = this.pdfPublications.get(session);
     const snapshotHistory = entry.format==='pdf' ? this.history(entry).slice(0,entry.cursor) : undefined;
+    if (optimistic && !unchanged) {
+      this.writing.set(binding,saveId);
+      acquired=true;
+    }
     const output = unchanged ? undefined : relocated?.bytes ?? await engine.serialize(id, this.historyLength(entry) === 0, { saveId, ...(entry.format!=='pdf' && {signal}) });
     const bytes = output && Buffer.from(output);
     const latest = this.get(id);
@@ -2774,7 +2785,7 @@ export class Documents {
         const latest = readWordVersion(path, this.files);
         if (latest.state !== 'available' || latest.file.version !== (replace?.version ?? entry.version)) throw externalChange();
       }
-      if (entry.format !== 'docx') this.update(id, latest.revision, item => { item.pending = pending });
+      if (entry.format === 'pdf') this.update(id, latest.revision, item => { item.pending = pending });
     }
     catch (error) {
       if (wordBackup) this.wordBackups.settle(path, wordBackup, false);
@@ -2782,38 +2793,40 @@ export class Documents {
     }
     // Verify the fsynced staging file, then recheck the destination after the
     // potentially slow write. Never publish corrupt bytes over the last good file.
-    const verify = entry.format === 'docx' ? (staging: string) => {
+    const stagingId=randomUUID();
+    const verify=(staging:string, identity?:{dev:number;ino:number})=>{
       signal?.throwIfAborted();
-      const staged = readWordVersion(staging, this.files);
-      if (staged.state !== 'available' || staged.file.version !== hash)
-        throw Object.assign(new Error('Word 临时文件校验失败，未写入目标文件。'), { code: 'docx-save-verification' });
-      // Record the exact verified inode before rename/link. Saving the hash
-      // alone cannot distinguish a racing writer of the same content.
-      const { dev, ino } = this.files.lstatSync(staging);
-      this.update(id, entry.revision, item => {
-        item.pending = { ...pending, docxStage: { name: basename(staging), dev, ino } };
-      });
-      if (path === entry.path || replace) {
-        checkReplacement();
-        const latest = readWordVersion(path, this.files);
-        if (latest.state !== 'available' || latest.file.version !== (replace?.version ?? entry.version)) throw externalChange();
+      if (!staging && path===entry.path) {
+        const disk=readWordVersion(path,this.files);
+        if (disk.state!=='available' || disk.file.version!==entry.version) throw externalChange();
       }
-    } : undefined;
-    // Keep the temporary file identity in the crash record. A late editor or
-    // withdrawn grant must stop the publish even when serialization succeeded.
-    const stagingId = randomUUID();
-    const guard = entry.format !== 'xlsx' ? undefined : {
-      stagingId, beforePublish: (identity:{dev:number; ino:number}) => {
-        this.store.write(next => {
-          const request = next.documents!.find(item => item.id === id)?.pending;
-          if (!request || request.hash !== hash || request.cursor !== pending.cursor || request.path !== path)
-            throw externalChange();
-          request.staging = {id:stagingId, ...identity};
+      const staged=readWordVersion(staging,this.files);
+      if (staged.state!=='available' || staged.file.version!==hash)
+        throw Object.assign(new Error('临时文件校验失败，未写入目标文件。'), {
+          code:entry.format==='docx' ? 'docx-save-verification' : 'DOCUMENT_SAVE_VERIFICATION',
         });
-        if (context && this.tools.path(context, destination, {mode:'write'}) !== path) throw externalChange();
-        if (entry.path === path && (!this.files.existsSync(path) ||
-            versionOf(this.files.readFileSync(path)) !== entry.version)) throw externalChange();
-      },
+      const {dev,ino}=this.files.lstatSync(staging);
+      if (identity && (identity.dev!==dev || identity.ino!==ino)) throw externalChange();
+      assertSaveRevision();
+      if (context && this.tools.path(context,destination,{mode:'write'})!==path) throw externalChange();
+      if (path===entry.path || replace) {
+        checkReplacement();
+        const disk=readWordVersion(path,this.files);
+        if (disk.state!=='available' || disk.file.version!==(replace?.version ?? entry.version)) throw externalChange();
+      }
+      this.store.write(next=>{
+        const item=next.documents!.find(candidate=>candidate.id===id);
+        if (!item || item.pending || item.revision!==entry.revision || item.path!==entry.path ||
+            item.version!==entry.version || item.cursor!==pending.cursor || historyNode(item)!==pending.node)
+          throw externalChange();
+        item.pending=entry.format==='docx'
+          ? {...pending,docxStage:{name:basename(staging),dev,ino}}
+          : {...pending,staging:{id:basename(staging).slice(1,-4),dev,ino}};
+      });
+    };
+    // Preserve the existing object guard for workbook staging faults.
+    const guard=entry.format==='pdf' ? undefined : entry.format!=='xlsx' ? verify : {
+      stagingId, beforePublish:(identity:{dev:number;ino:number})=>verify(join(dirname(path),'.'+stagingId+'.tmp'),identity),
     };
     try {
       if (path === entry.path || replace) {
@@ -2826,21 +2839,13 @@ export class Documents {
               throw externalChange();
             for (const companion of entry.pdfXrefCompanions ?? []) this.checkPdfCompanion(companion);
           });
-        } else this.files.atomicWrite(path, bytes, mode, entry.format === 'pptx' ? () => {
-          // A large presentation can take time to stage. Recheck after fsync,
-          // immediately before rename. Reading via get() would settle pending.
-          const latest = this.store.read().documents?.find(item => item.id === id);
-          if (latest?.revision !== entry.revision + 1 || latest.pending?.hash !== hash || latest.path !== path
-              || latest.cursor !== entry.cursor || latest.version !== entry.version) throw new Error('当前文档已变更，请重新保存');
-          const disk = readWordVersion(path, this.files);
-          if (disk.state !== 'available' || disk.file.version !== entry.version) throw externalChange();
-        } : verify ?? guard);
-      } else this.files.atomicWriteNew(path, bytes, 0o644, verify ?? guard);
+        } else this.files.atomicWrite(path, bytes, mode, guard);
+      } else this.files.atomicWriteNew(path, bytes, 0o644, guard);
     } catch (error) {
       const settled = this.get(id);
       // A failure before verification leaves no pending record to settle.
-      if (verify && wordBackup) this.wordBackups.settle(path, wordBackup, false);
-      if (verify && settled.path === path && settled.version === hash && settled.cleanCursor === entry.cursor)
+      if (wordBackup && settled.version!==hash) this.wordBackups.settle(path, wordBackup, false);
+      if (entry.format==='docx' && settled.path === path && settled.version === hash && settled.cleanCursor === entry.cursor)
         engine.saved(id, undefined, saveId);
       if (entry.format !== 'pptx' || path !== entry.path || hash === entry.version ||
           settled.version !== hash || settled.path !== path || settled.cleanCursor !== entry.cursor ||

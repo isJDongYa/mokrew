@@ -137,3 +137,33 @@ test('receipts also identify an unchanged original, including revision zero',asy
   assert.equal(revision,2);
   assert.deepEqual(acknowledgements,[0,1]);
 });
+
+test('only the current save attempt can publish across overlapping compilers and late exports',async t=>{
+  const waiting=Promise.withResolvers(),started=Promise.withResolvers();
+  let calls=0;
+  const accepted=[];
+  const engine=new NativeFormat('docx',{open:async()=>({
+    async serialize(){
+      const call=++calls;
+      if (call===2) {started.resolve();await waiting.promise}
+      return Uint8Array.of(call);
+    },
+    acceptSaved:()=>accepted.push(true), close(){},
+  })});
+  t.after(()=>engine.release());
+  await engine.open({id:'a',name:'file.docx',bytes:Uint8Array.of(0),history:[],cursor:0,cleanCursor:-1});
+  const original=await engine.serialize('a',false,{saveId:'previous'});
+  const late=engine.serialize('a',false,{saveId:'pending'});
+  await started.promise;
+  const copy=await engine.serialize('a',false);
+  const stale={code:'DOCUMENT_STALE_SAVE'};
+  assert.throws(()=>engine.saved('a',original,'previous'),stale);
+  assert.throws(()=>engine.saved('a',copy),stale);
+  const valid=await engine.serialize('a',false,{saveId:'next'});
+  waiting.resolve();
+  await assert.rejects(late,stale);
+  assert.deepEqual(accepted,[]);
+  engine.saved('a',valid.slice(),'next');
+  assert.throws(()=>engine.saved('a',copy),stale);
+  assert.deepEqual(accepted,[true]);
+});
