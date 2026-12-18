@@ -32,7 +32,7 @@ export type NativeSession = {
   ast?(): { model?: unknown };
   acceptSaved(expected?:unknown): void;
   restoreCleanCursor?():void;
-  outputReceipt?():unknown;
+  outputReceipt?(bytes: Uint8Array):unknown;
   close(): void;
 };
 interface LiveDocument { source: OpenDocument; native?: NativeSession; deferredRedo?: number }
@@ -233,13 +233,20 @@ export class NativeFormat implements DocumentEngine {
   private async compile(id: string, unchanged: boolean, options?: DocumentCompileOptions): Promise<Uint8Array> {
     const { source, native } = this.get(id);
     if (options?.password !== undefined && !native?.serializeEncrypted) throw new Error('此文档不支持加密保存');
-    if (!native || options?.password === undefined && unchanged && this.driver.originalIfUnchanged) return source.bytes;
+    if (!native) return source.bytes;
+    if (options?.password === undefined && unchanged && this.driver.originalIfUnchanged) {
+      if (options?.saveId) {
+        const revision=native.outputReceipt?.(source.bytes);
+        if (revision!==undefined) this.receipts.set(source.bytes,{id,revision});
+      }
+      return source.bytes;
+    }
     const password = options?.password ?? source.password;
     const serialized = options?.saveId && native.serializeForSave ? native.serializeForSave(password)
       : password !== undefined && native.serializeEncrypted ? native.serializeEncrypted({ password }) : native.serialize();
     const bytes = serialized instanceof Uint8Array ? serialized : await serialized;
-    const revision = native.outputReceipt?.();
-    if (revision) this.receipts.set(bytes, {id, revision});
+    const revision = native.outputReceipt?.(bytes);
+    if (revision!==undefined) this.receipts.set(bytes, {id, revision});
     return bytes;
   }
   asset(id: string, resource: string): Promise<DocumentAsset | undefined> {
